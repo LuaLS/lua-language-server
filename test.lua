@@ -112,11 +112,13 @@ ls.await.call(function ()
         print('测试完成')
     else
         print('测试失败：\n' .. err)
-        if LAST_URI then
-            print('最后处理的文件：' .. LAST_URI)
+        local lastUri = rawget(_G, 'LAST_URI')
+        if type(lastUri) == 'string' then
+            print('最后处理的文件：' .. lastUri)
         end
-        if LAST_CODE then
-            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', LAST_CODE)
+        local lastCode = rawget(_G, 'LAST_CODE')
+        if type(lastCode) == 'string' then
+            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', lastCode)
         end
     end
     thread.sleep(1000)

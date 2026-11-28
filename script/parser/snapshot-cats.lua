@@ -149,8 +149,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget)
         elseif tokenKind == 'Word'
         and (requireName or tokens:peek(1) == ':' or tokens:peek(1) == '?' and tokens:peek(2) == ':') then
             key = identifier('cat-entry-name')
-            local _, keyFinish = guide.getRange(ast, key)
-            finish = keyFinish
+            if key then
+                local _, keyFinish = guide.getRange(ast, key)
+                finish = keyFinish
+            end
         elseif requireName then
             return nil
         end

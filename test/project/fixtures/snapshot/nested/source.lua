@@ -1,1 +1,1 @@
-snapshotProjectValue = 40
+SnapshotProjectValue = 40

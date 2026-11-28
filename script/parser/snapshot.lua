@@ -560,10 +560,10 @@ local function parse(text, options, termOnly)
         if not tagStart then
             return nil
         end
-        local closing, finish = text:find(']' .. opening .. ']', tagStart, true)
+        local closing, closingFinish = text:find(']' .. opening .. ']', tagStart, true)
+        local finish = closingFinish or #text
         if not closing then
             report('unfinished-comment', nil, #text)
-            finish = #text
         end
         local annotation = cats.parse(text:sub(tagStart, closing and closing - 1 or finish), tagStart - 1, ast, add, report, minor, castTarget)
         tokens:fastForward(finish)

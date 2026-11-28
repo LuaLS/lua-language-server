@@ -1,2 +1,2 @@
-local result = snapshotProjectValue + 2
+local result = SnapshotProjectValue + 2
 return result

@@ -9,6 +9,14 @@ local escapes = {
     ['\\'] = '\\', ['"'] = '"', ["'"] = "'", ['`'] = '`',
 }
 
+--- 扫描短字符串并解码转义，遇到错误时通过回调报告。
+---@param text string
+---@param start integer # 开引号的零基字节偏移
+---@param quote string
+---@param minor integer # Lua 5.x 的次版本号
+---@param report fun(code: string, token: string?, offset: integer)
+---@return string value
+---@return integer finish # 结束位置，零基且不包含
 function Lexer:scanShortString(text, start, quote, minor, report)
     local cursor = start + 2
     local pieces = {}

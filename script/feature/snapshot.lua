@@ -84,6 +84,7 @@ function ls.feature.definition(uri, offset)
     if not target then
         return {}
     end
+    ---@cast nodeId integer
     return { {
         uri = uri,
         range = { guide.getRange(snapshot, target) },

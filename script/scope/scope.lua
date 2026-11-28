@@ -182,7 +182,10 @@ function M:getDocument(uri)
     return document
 end
 
+--- 获取当前版本的 AST 快照，尚未解析时等待解析。
 ---@async
+---@param uri Uri
+---@return LuaParser.AstSnapshot?
 function M:awaitSnapshot(uri)
     local document = self:getDocument(uri)
     if not document then

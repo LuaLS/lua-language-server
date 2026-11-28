@@ -9,6 +9,15 @@ local builtinTypes = {
     thread = true, truly = true, unknown = true, userdata = true,
 }
 
+--- 将一条 LuaCats 注解解析并挂入 AST 快照，返回注解根节点。
+---@param text string
+---@param offset integer # 注解正文在源码中的零基字节偏移
+---@param ast LuaParser.AstSnapshot
+---@param add fun(kind: string, start: integer, finish: integer, data?: string|number|boolean): integer
+---@param report fun(code: string, token: string?, offset: integer)
+---@param minor integer # Lua 5.x 的次版本号
+---@param castTarget fun(source: string, offset: integer): integer?
+---@return integer? nodeId
 local function parse(text, offset, ast, add, report, minor, castTarget)
     local tokens = lexer:parse(text)
     local expression

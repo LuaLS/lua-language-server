@@ -1,12 +1,22 @@
 local class = require 'class'
 local guide = require 'parser.guide'
 
+---@alias VM.Snapshot.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
+---@alias VM.Snapshot.Graph { initializers: table<integer, integer|false|nil>, definitions: table<integer, integer?> }
+---@alias VM.Snapshot.Declarations table<Uri, integer[]>
+---@alias VM.Snapshot.Value number|boolean|string|table
+---@alias VM.Snapshot.Evaluation { vm: VM.Snapshot, thread: thread, active: table<Uri, table<integer, true>> }
+
 ---@class VM.Snapshot
----@field files table<string, table>
----@field graphs table<string, {initializers: table<integer, integer>, definitions: table<integer, integer>}>
----@field values table<string, table<integer, number|boolean|string|table>>
+---@field files table<Uri, LuaParser.AstSnapshot?>
+---@field graphs table<Uri, VM.Snapshot.Graph?>
+---@field values table<Uri, table<integer, VM.Snapshot.Value?>?>
+---@field declarations table<string, VM.Snapshot.Declarations?>
 local VM = class.declare 'VM.Snapshot'
 
+--- 创建独立的快照 VM，可提供模块名解析函数。
+---@param resolveModule? fun(uri: Uri, name: string): Uri?
+---@return VM.Snapshot
 local function new(resolveModule)
     return class.new 'VM.Snapshot' (resolveModule)
 end
@@ -54,6 +64,7 @@ local function collectDeclarations(ast)
     return declarations
 end
 
+--- 应用待发布的快照，并在快照变化时清除绑定和求值缓存。
 function VM:flushPublications()
     if next(self.pending) == nil then
         return
@@ -69,6 +80,7 @@ function VM:flushPublications()
             if previous then
                 for name in pairs(previous) do
                     local files = self.declarations[name]
+                    ---@cast files VM.Snapshot.Declarations
                     files[uri] = nil
                     if next(files) == nil then
                         self.declarations[name] = nil
@@ -105,6 +117,9 @@ local function queuePublication(self, uri, ast, request)
     end
 end
 
+--- 发布或移除文件快照，求值期间延后生效。
+---@param uri Uri
+---@param ast? LuaParser.AstSnapshot # nil 表示移除
 function VM:publish(uri, ast)
     self.parseRequests[uri] = nil
     if not ast then
@@ -113,6 +128,10 @@ function VM:publish(uri, ast)
     queuePublication(self, uri, ast)
 end
 
+--- 登记当前文档版本和解析配置修订号，作废旧请求。
+---@param uri Uri
+---@param version integer
+---@param configRevision integer
 function VM:setParseState(uri, version, configRevision)
     local state = self.parseStates[uri]
     if state?.version == version and state?.configRevision == configRevision then
@@ -122,6 +141,12 @@ function VM:setParseState(uri, version, configRevision)
     self.parseRequests[uri] = nil
 end
 
+--- 请求解析快照，并将仍对应当前版本的结果排入发布队列。
+---@async
+---@param worker Async.Master|{ awaitRequest: fun(self: table, method: 'parse', input: VM.Snapshot.ParseInput): LuaParser.AstSnapshot? }
+---@param uri Uri
+---@param input VM.Snapshot.ParseInput
+---@return boolean queued # 是否接受解析结果进入发布队列
 function VM:parseSnapshot(worker, uri, input)
     local state = self.parseStates[uri]
     if not state or state.version ~= input.version or state.configRevision ~= input.configRevision then
@@ -141,10 +166,16 @@ function VM:parseSnapshot(worker, uri, input)
     return true
 end
 
+--- 按文件查询指定名称的声明节点。
+---@param name string
+---@return VM.Snapshot.Declarations?
 function VM:getDeclarations(name)
     return self.declarations[name]
 end
 
+--- 获取与当前文档版本和解析配置相符的已发布快照。
+---@param uri Uri
+---@return LuaParser.AstSnapshot?
 function VM:getCurrentSnapshot(uri)
     local state = self.parseStates[uri]
     if state and self.fileStates[uri] == state then
@@ -153,6 +184,9 @@ function VM:getCurrentSnapshot(uri)
     return nil
 end
 
+--- 按文件查询指定类名的声明节点。
+---@param name string
+---@return VM.Snapshot.Declarations?
 function VM:getClassDeclarations(name)
     return self.declarations['class:' .. name]
 end
@@ -180,6 +214,10 @@ local function unwrapEvaluation(ok, ...)
     return ...
 end
 
+--- 在当前求值上下文中执行回调，并原样返回回调的结果。
+---@param callback fun(context: VM.Snapshot.Evaluation, ...: any): ...any
+---@param ... any
+---@return ... any
 function VM:withEvaluation(callback, ...)
     local thread = coroutine.running()
     local current = self.evaluations[thread]
@@ -298,6 +336,9 @@ local function bind(ast)
     return graph
 end
 
+--- 获取文件快照的绑定图，首次访问时构建。
+---@param uri Uri
+---@return VM.Snapshot.Graph?
 function VM:getGraph(uri)
     local graph = self.graphs[uri]
     if not graph and self.files[uri] then
@@ -329,6 +370,10 @@ local function collectVisibleLocals(ast, parent, offset, visible)
     end
 end
 
+--- 查询指定位置可见的局部变量，返回名称到声明节点的映射。
+---@param uri Uri
+---@param offset integer # 零基字节偏移
+---@return table<string, integer>
 function VM:getVisibleLocals(uri, offset)
     local ast = self.files[uri]
     local visible = {}
@@ -550,6 +595,11 @@ function evaluateNode(context, uri, nodeId)
     return value, complete
 end
 
+--- 对快照节点求值，并区分结果为 nil 与未能完成求值。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 function VM:evaluate(uri, nodeId)
     return self:withEvaluation(evaluateNode, uri, nodeId)
 end

@@ -19,7 +19,7 @@ require 'feature.text-scanner'
 ---@param uri Uri
 ---@param offset integer  # 字节偏移量（0-based）
 ---@return CompletionItem[]
-ls.feature.completion = function (uri, offset)
+local function completion(uri, offset)
     ls.scope.waitReady(uri)
     if not offset then
         return {}
@@ -605,3 +605,5 @@ function util.buildFunctionSignature(name, func, isMethod)
     return string.format('%s(%s)', name, table.concat(labels, ', '))
         , string.format('%s(%s)', name, table.concat(snippets, ', '))
 end
+
+return completion

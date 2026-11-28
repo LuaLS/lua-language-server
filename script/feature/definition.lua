@@ -12,7 +12,7 @@ local providers = ls.feature.helper.providers()
 ---@param uri Uri
 ---@param offset integer
 ---@return Location[]
-function ls.feature.definition(uri, offset)
+local function definition(uri, offset)
     ls.scope.waitReady(uri)
     local sources, scope = ls.scope.findSources(uri, offset)
     if not sources or #sources == 0 or not scope then
@@ -336,3 +336,5 @@ ls.feature.provider.definition(function (param, action)
         end
     end
 end)
+
+return definition

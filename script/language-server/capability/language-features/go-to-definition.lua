@@ -12,33 +12,23 @@ ls.capability.register('textDocument/definition', function (server, params, task
         return
     end
 
-    local dconverter = document:makeLSPConverter(server.positionEncoding)
-
-    local results
-    ---@async
-    scope.rt:withEval(function ()
-        results = ls.feature.definition(uri, dconverter:at(params.position))
-    end)
-    local locations = {}
-
-    local sconverter = scope:makeLSPConverter(server.positionEncoding)
+    local converter = document:makeLSPConverter(server.positionEncoding)
+    local results = ls.feature.definition(uri, converter:at(params.position))
+    local scopeConverter = scope:makeLSPConverter(server.positionEncoding)
     local linkSupport = server.client.capabilities.textDocument?.definition?.linkSupport
-    for _, res in ipairs(results) do
+    local locations = {}
+    for _, result in ipairs(results) do
         if linkSupport then
-            local link = sconverter:locationLink(res)
-            if link and res.originRange then
-                -- originRange 位于请求文件中，需用请求文件的 converter 转换
-                link.originSelectionRange = dconverter:range(res.originRange)
+            local link = scopeConverter:locationLink(result)
+            if link and result.originRange then
+                link.originSelectionRange = converter:range(result.originRange)
             end
             locations[#locations+1] = link
         else
-            locations[#locations+1] = sconverter:location(res)
+            locations[#locations+1] = scopeConverter:location(result)
         end
     end
-
-    if #locations == 0 then
-        return
+    if #locations > 0 then
+        task:resolve(locations)
     end
-
-    task:resolve(locations)
 end)

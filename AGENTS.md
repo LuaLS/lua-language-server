@@ -7,6 +7,13 @@ It is intended for both human collaborators and coding agents.
 
 ## 项目实践
 
+用户明确要求记住的事项，必须写入当前仓库由 Git 管理的相关文档，不得只存在个人记忆或会话笔记中。
+
+- 按用户指定的方案和范围执行，不自行换方案、加探针或捎带清理。指定方案不可行，或遇到语义、设计冲突时，先说明并请用户决定。讨论中的设计意见不等于授权改代码，等用户明确开工再实施。
+- 只操作当前工作区；未获授权，不查看或修改其他仓库，也不做本机全局配置。未经讨论不删除代码，尤其是用户新增或改过的代码；若需要删除，先说明理由和影响并确认。这个删除限制不适用于 OpenSpec 工件，工件仍按仓库流程维护。
+- AI 编写或修改的内容获准提交时，提交标题使用 `【AI】<type>(<scope>): <中文说明>`。汇报提交给出提交号，不催促推送。修改 PR 描述、回复评论或解决线程前，先给用户审阅。
+- 持续采样或挂监控前先告知用户；会自行到期的看护脚本让它正常退出。
+
 - [诊断工作流程与常用命令](.agents/docs/diagnostic-workflow.md)
 - [诊断实践纪要与本仓库问题面板](.agents/docs/diagnostic-history.md)
 - [设计备忘与未决记录](.agents/docs/design-notes.md)
@@ -182,7 +189,10 @@ Remaining skipped cases are marked `[SKIPPED]` in each completion test file（�
   不要写成依赖收窄的 `a?.b and a.b.c`。
 - **字符串格式化用 `%` 形式**：`'{} = {}' % { var, value }`（位置 `{}`、命名 `{name}`、带格式 `{name%q}` / `{%d}`），
   不要用 `('%s = %s'):format(var, value)` 或 `string.format(...)`；多行模板直接用 `[[...{}...]]`。
-- 禁止写任何注释；确有必要写注释时，必须先询问用户并得到同意。即便用户同意，注释也只写意图、保持简练，不暴露内部实现细节。
+- 普通代码注释默认不写，确有必要须先征得同意。长期接口用一句简短中文说明职责，并补齐参数和返回值注解；表达类型或接口契约所需的 LuaDoc（如 `---@async`）、必要的简短测试说明可直接添加。
+- LuaDoc 的可选标记放在字段或参数名后（如 `---@field key? T`、`---@param key? T`），无名称的 `---@return` 则写在类型后。`__getter` 显式标注 `---@param self 类名`；类注解块和类声明之间不留空行。
+- 项目文档与字段名尽量用中文。Lua 方法链同一行写 `obj:method()`，续行写 `: method()`。
+- 模块加载顺序由外层入口统一安排；已由入口加载的子系统，不在单个 LSP 贡献里重复 `require`。LSP 贡献负责协议和坐标转换，语义查询经 `ls.feature`。
 - **语句不要以 `(` 开头**：Lua 的 newline-call 规则会把「上一行以函数调用结尾、下一行以 `(` 开头」连成一条链式调用（如 `print(...)` 后跟 `(g)(nil)` 会解析为 `print(...)(g)(nil)`，对 print 的返回值 nil 调用）。必要时在上一行末尾加 `;` 断句。测试用例同样遵守（`tmp/` 下诊断被屏蔽，此类问题不会被静态诊断提示）。
 - 清理诊断：**只关心 info（Information）及以上**（error / warning / information），**hint 一概不管**
   （hint 级存量为项目常态，不主动清理，避免无关重构）。读问题面板用 `minSeverity=information`
@@ -194,6 +204,7 @@ Remaining skipped cases are marked `[SKIPPED]` in each completion test file（�
 
 ## 9) Debugging Workflow Rule
 
+- 类型、参数或返回值形状不明时，先用 LuaLS Hover 看推断结果。问题面板有诊断时先核对代码；仅在怀疑缓存时才重启 LuaLS，等重新分析后再复查。
 - When needed, prefer VSCode-Operator tools to inspect LSP information and drive debugger-based flow tracing.
 - Before starting a new debugger run, always stop/disconnect any existing debugger session first.
 - Always stop/disconnect debugger sessions after use to avoid stale sessions affecting later tests and diagnosis.
@@ -238,7 +249,7 @@ Remaining skipped cases are marked `[SKIPPED]` in each completion test file（�
 - Windows PowerShell 默认编码为 GBK/UTF-16 LE，**严禁**写入项目文件时不指定编码（会导致 UTF8 文件乱码）。
 - `Set-Content`、`Out-File`、`echo >`、`Write-Output >` 等写入操作必须加 `-Encoding UTF8`。
 - 正确示例：`Set-Content -Path file.ts -Value "..." -Encoding UTF8`。
-- 项目所有源码文件统一 UTF-8（无 BOM），由 `.editorconfig` 和 ESLint 兜底。
+- 新建和编辑的文本文件（包括 Markdown）统一使用 UTF-8 无 BOM 和 CRLF；非空文件末尾恰好一个 CRLF，不另加空白行。
 
 ## 13) Diagnostic Feature Snapshot
 

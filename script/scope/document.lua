@@ -78,6 +78,10 @@ M.__getter.ast = function (self)
     return self.scope?.vm?:getCurrentSnapshot(self.file.uri)
 end
 
+---按字节位置查找当前快照中指定类别的首个节点，包含节点末端的光标位置。
+---@param offset integer # 从零开始的字节偏移
+---@param kind string # AST 节点类别
+---@return integer? nodeId # 仅在当前快照内有效；没有匹配时返回 nil
 function M:findSnapshotNode(offset, kind)
     local ast = self.ast
     if not ast then

@@ -15,19 +15,12 @@ ls.capability.register('textDocument/completion', function (server, params, task
 
     local uri = params.textDocument.uri
     local document = ls.scope.findDocument(uri)
-    local scope = document and ls.scope.find(uri)
-    if not document or not scope then
+    if not document then
         return
     end
 
     local converter = document:makeLSPConverter(server.positionEncoding)
-    local byteOffset = converter:at(params.position)
-
-    local items
-    ---@async
-    scope.rt:withEval(function ()
-        items = ls.feature.completion(uri, byteOffset)
-    end)
+    local items = ls.feature.completion(uri, converter:at(params.position))
 
     -- 将 CompletionItem[] 转换为 LSP.CompletionItem[]（用正确编码的 range 替换字节偏移）
     ---@param item CompletionItem

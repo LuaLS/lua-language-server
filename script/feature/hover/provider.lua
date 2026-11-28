@@ -23,7 +23,7 @@ local providers = ls.feature.helper.providers()
 ---@param uri Uri
 ---@param offset integer
 ---@return Feature.Hover.Result?
-function ls.feature.hover(uri, offset)
+local function hover(uri, offset)
     ls.scope.waitReady(uri)
     local sources, scope = ls.scope.findSources(uri, offset)
     if not sources or #sources == 0 or not scope then
@@ -71,3 +71,5 @@ function ls.feature.provider.hover(callback, priority)
         providers.queue:remove(callback)
     end
 end
+
+return hover

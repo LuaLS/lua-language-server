@@ -6,9 +6,7 @@ ls.feature.provider = {}
 
 require 'feature.helper'
 
-require 'feature.definition'
-require 'feature.hover'
+require 'feature.snapshot'
 require 'feature.implementation'
 require 'feature.references'
-require 'feature.completion'
 require 'feature.diagnostic'

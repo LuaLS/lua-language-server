@@ -28,6 +28,85 @@ local function expectIncomplete(code)
     lt.assertEquals(value, nil, code)
 end
 
+local function expectReturnType(code, expected)
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(type(value), 'table', code)
+    lt.assertEquals(value.type, expected, code)
+end
+
+-- 函数签名与调用返回
+expectReturnType([[
+local function identity(value)
+    return value
+end
+return identity(42)
+]], 'any')
+
+expectReturnType([[
+---@type fun<T>(value: T): T
+local function identity(value)
+    return false
+end
+return identity(identity('text'))
+]], 'string')
+
+expectReturnType([[
+---@type fun<T>(...: T): (...T)
+local function values(...) end
+local items = { values(nil, 'text') }
+return items[2]
+]], 'string')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'caller.lua', [[return identity(42)]])
+    local call = returnRead(ast)
+    local value, complete = vm:evaluate('caller.lua', call)
+    lt.assertEquals(value, nil)
+    lt.assertEquals(complete, false)
+    lt.assertEquals(vm.values['caller.lua']?[call], nil)
+
+    publishCode(vm, 'declaration.lua', [[
+    ---@type fun<T>(value: T): T
+    function identity(value) end
+    ]])
+    value, complete = vm:evaluate('caller.lua', call)
+    lt.assertEquals(complete, true)
+    assert(type(value) == 'table')
+    lt.assertEquals(value.type, 'integer')
+end
+
+expectReturnType([[
+---@type fun(): (nil, string)
+local function pair() end
+local first, second = pair()
+return second
+]], 'string')
+
+expectReturnType([[
+---@type fun(): (nil, string)
+local function pair() end
+---@type fun<T>(first: any, second: T): T
+local function pick(first, second) end
+return pick(pair())
+]], 'string')
+
+expectReturn([[
+---@type fun(): (nil, string)
+local function pair() end
+local first, second = (pair())
+return second
+]], nil)
+
+expectReturnType([[
+---@type fun<T>(...: T): (...T)
+local function values(...) end
+local first, second
+first, second = values(nil, 'text')
+return second
+]], 'string')
+
 -- 字面量与表达式
 expectReturn([[return true]], true)
 expectReturn([[return nil]], nil)

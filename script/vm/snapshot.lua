@@ -6,6 +6,8 @@ local guide = require 'parser.guide'
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
 ---@field environments table<integer, integer|boolean|nil>
+---@field signatures table<integer, integer>
+---@field returnSlots table<integer, { call: integer, index: integer }>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer }>
 ---@alias VM.Snapshot.Declarations table<Uri, integer[]>
@@ -309,6 +311,8 @@ local function isolatedBindings(graph)
     return {
         definitions = graph.definitions,
         environments = graph.environments,
+        signatures = graph.signatures,
+        returnSlots = graph.returnSlots,
         initializers = {},
         implicitEnvironment = graph.implicitEnvironment,
     }
@@ -359,6 +363,7 @@ local function bindExpression(ast, nodeId, locals, graph)
         local declaration = locals[ast.data[nodeId]]
         graph.definitions[nodeId] = declaration
         graph.initializers[nodeId] = declaration and graph.initializers[declaration]
+        graph.returnSlots[nodeId] = declaration and graph.returnSlots[declaration]
         if not declaration then
             graph.environments[nodeId] = bindEnvironment(locals, graph)
         end
@@ -385,12 +390,12 @@ local function bindAssignment(ast, statement, locals, graph)
         current = ast.next[current]
     end
     local target = first
-    local pendingTail = false
+    local tailCall, tailIndex
     local _, finish = guide.getRange(ast, statement)
     for _ = 1, count do
         local initializer = value
         if initializer == nil then
-            initializer = not pendingTail
+            initializer = not tailCall
         end
         if ast.kind[target] == 'read' then
             local declaration = graph.definitions[target]
@@ -401,6 +406,9 @@ local function bindAssignment(ast, statement, locals, graph)
                 end
                 graph.initializers[declaration] = localInitializer
                 graph.initializers[target] = localInitializer
+                local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
+                graph.returnSlots[declaration] = slot
+                graph.returnSlots[target] = slot
             elseif ast.data[target] == '_ENV' then
                 if initializer == true then
                     initializer = false
@@ -414,8 +422,13 @@ local function bindAssignment(ast, statement, locals, graph)
         end
         if value then
             local following = ast.next[value]
-            pendingTail = not following and ast.kind[value] == 'call'
+            if not following and ast.kind[value] == 'call' then
+                tailCall, tailIndex = value, 1
+            end
             value = following
+        end
+        if tailIndex then
+            tailIndex = tailIndex + 1
         end
         target = ast.next[target]
     end
@@ -448,6 +461,7 @@ end
 
 function bindBlock(ast, parent, locals, graph)
     local statement = ast.first[parent]
+    local signature
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
@@ -458,30 +472,41 @@ function bindBlock(ast, parent, locals, graph)
                 value = ast.next[value]
             end
             local initializer = value
+            if kind == 'local' and signature and ast.kind[value] == 'function' then
+                graph.signatures[value] = signature
+            end
             while initializer do
                 bindExpression(ast, initializer, locals, graph)
                 initializer = ast.next[initializer]
             end
-            local pendingTail = false
+            local tailCall, tailIndex
             local _, finish = guide.getRange(ast, statement)
             while ast.kind[child] == 'name' do
                 local name = ast.data[child]
                 local valueNode = value
                 if not valueNode then
-                    valueNode = not pendingTail
+                    valueNode = not tailCall
                 end
                 if kind == 'local' then
                     if valueNode ~= true then
                         graph.initializers[child] = valueNode
                     end
                     locals[name] = child
+                    if not value and tailCall then
+                        graph.returnSlots[child] = { call = tailCall, index = tailIndex }
+                    end
                 elseif graph.globalWrites and bindEnvironment(locals, graph) == true then
                     graph.globalWrites[child] = { initializer = valueNode, finish = finish }
                 end
                 if value then
                     local following = ast.next[value]
-                    pendingTail = not following and ast.kind[value] == 'call'
+                    if not following and ast.kind[value] == 'call' then
+                        tailCall, tailIndex = value, 1
+                    end
                     value = following
+                end
+                if tailIndex then
+                    tailIndex = tailIndex + 1
                 end
                 child = ast.next[child]
             end
@@ -490,6 +515,7 @@ function bindBlock(ast, parent, locals, graph)
                 local functionNode = ast.next[child]
                 locals[ast.data[child]] = child
                 graph.initializers[child] = functionNode
+                graph.signatures[functionNode] = signature
                 bindExpression(ast, functionNode, locals, graph)
             else
                 bindExpression(ast, child, locals, graph)
@@ -508,10 +534,12 @@ function bindBlock(ast, parent, locals, graph)
                 local name, receiver = environmentName(ast, child)
                 if declaration then
                     graph.initializers[declaration] = functionNode
+                    graph.returnSlots[declaration] = nil
                 elseif graph.globalWrites and name and name ~= '_ENV' and graph.environments[receiver or child] == true then
                     local _, finish = guide.getRange(ast, statement)
                     graph.globalWrites[child] = { initializer = functionNode, finish = finish }
                 end
+                graph.signatures[functionNode] = signature
                 bindExpression(ast, functionNode, locals, graph)
             end
         elseif ast.kind[statement] == 'return' then
@@ -540,12 +568,14 @@ function bindBlock(ast, parent, locals, graph)
         elseif ast.kind[statement] == 'assign' then
             bindAssignment(ast, statement, locals, graph)
         end
+        local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
+        signature = ast.kind[annotation] == 'cat-function' and annotation or nil
         statement = ast.next[statement]
     end
 end
 
 local function bind(ast)
-    local graph = { initializers = {}, definitions = {}, environments = {}, globalWrites = {} }
+    local graph = { initializers = {}, definitions = {}, environments = {}, signatures = {}, returnSlots = {}, globalWrites = {} }
     bindBlock(ast, ast.root, {}, graph)
     return graph
 end
@@ -648,6 +678,7 @@ function VM:getVisibleLocals(uri, offset)
 end
 
 local evaluateNode
+local abstractType = {}
 
 local unaryOperators = {
     ['not'] = function (value) return not value end,
@@ -688,6 +719,9 @@ local function evaluateOperation(context, uri, ast, nodeId, kind)
     if kind == 'paren' then
         return left, true
     end
+    if getmetatable(left) == abstractType then
+        return nil, false
+    end
     local ok, value
     if kind == 'unary' then
         ok, value = pcall(unaryOperators[operator], left)
@@ -700,6 +734,9 @@ local function evaluateOperation(context, uri, ast, nodeId, kind)
         end
         local right, rightComplete = evaluateNode(context, uri, ast.next[child])
         if not rightComplete then
+            return nil, false
+        end
+        if getmetatable(right) == abstractType then
             return nil, false
         end
         ok, value = pcall(binaryOperators[operator], left, right)
@@ -755,7 +792,14 @@ local function evaluateTable(context, uri, ast, nodeId)
             index = index + 1
             key = index
             if not ast.next[field] and ast.kind[child] == 'call' then
-                return nil, false
+                local results, complete = evaluateNode(context, uri, child, 0)
+                if not complete then
+                    return nil, false
+                end
+                for position = 1, results.n do
+                    result[index + position - 1] = results[position]
+                end
+                return result, true
             end
         elseif kind == 'table-name' then
             key = ast.data[field]
@@ -804,7 +848,7 @@ end
 local function evaluateField(context, uri, ast, nodeId)
     local receiver = ast.first[nodeId]
     local base, complete = evaluateNode(context, uri, receiver)
-    if not complete or type(base) ~= 'table' then
+    if not complete or type(base) ~= 'table' or getmetatable(base) == abstractType then
         return nil, false
     end
     local keyNode = ast.next[receiver]
@@ -824,6 +868,139 @@ local function evaluateField(context, uri, ast, nodeId)
     return base[key], true
 end
 
+local anyValue = setmetatable({ type = 'any' }, abstractType)
+local signatureKind = {}
+
+local function signatureEntry(ast, entry)
+    local nodeId = ast.first[entry]
+    local name
+    if ast.kind[nodeId] == 'cat-entry-name' then
+        name = ast.data[nodeId]
+        nodeId = ast.next[nodeId]
+    end
+    local mode = ast.data[entry]
+    return {
+        name = name,
+        type = ast.kind[nodeId] == 'cat-name' and ast.data[nodeId] or 'any',
+        variadic = mode == 'variadic' or mode == 'variadic-optional',
+        spread = mode == 'spread' or mode == 'spread-optional',
+    }
+end
+
+local function annotatedSignature(ast, nodeId)
+    local signature = { [signatureKind] = true, parameters = {}, returns = {}, generics = {} }
+    local group = ast.first[nodeId]
+    while group do
+        local kind = ast.kind[group]
+        local entry = ast.first[group]
+        while entry do
+            if kind == 'cat-generics' then
+                local name = ast.data[ast.first[entry]]
+                signature.generics[name] = true
+            elseif kind == 'cat-params' then
+                signature.parameters[#signature.parameters+1] = signatureEntry(ast, entry)
+            elseif kind == 'cat-returns' then
+                signature.returns[#signature.returns+1] = signatureEntry(ast, entry)
+            end
+            entry = ast.next[entry]
+        end
+        group = ast.next[group]
+    end
+    return signature
+end
+
+local function unannotatedSignature(ast, nodeId)
+    local parameters = {}
+    local parameter = ast.first[ast.first[nodeId]]
+    local variadic = false
+    while parameter do
+        if ast.kind[parameter] == 'param' then
+            parameters[#parameters+1] = { name = ast.data[parameter], type = 'any' }
+        else
+            variadic = true
+        end
+        parameter = ast.next[parameter]
+    end
+    return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = { { type = 'any' } }, generics = {} }
+end
+
+local function argumentType(value)
+    local kind = type(value)
+    if kind == 'table' then
+        if value[signatureKind] then
+            return 'function'
+        end
+        return getmetatable(value) == abstractType and value.type or 'table'
+    end
+    return kind == 'number' and math.type(value) or kind
+end
+
+local function typeValue(name)
+    if name == 'any' then
+        return anyValue
+    end
+    if name ~= 'nil' then
+        return setmetatable({ type = name }, abstractType)
+    end
+end
+
+local function evaluateSignature(context, uri, ast, callee, signature)
+    local arguments = { n = 0 }
+    if next(signature.generics) then
+        local argument = ast.next[callee]
+        while argument do
+            local following = ast.next[argument]
+            local expand = not following and ast.kind[argument] == 'call'
+            local value, complete = evaluateNode(context, uri, argument, expand and 0 or nil)
+            if not complete then
+                return nil, false
+            end
+            if expand then
+                for index = 1, value.n do
+                    arguments.n = arguments.n + 1
+                    arguments[arguments.n] = argumentType(value[index])
+                end
+            else
+                arguments.n = arguments.n + 1
+                arguments[arguments.n] = argumentType(value)
+            end
+            argument = following
+        end
+    end
+    local bindings = {}
+    local packs = {}
+    for index, parameter in ipairs(signature.parameters) do
+        local name = parameter.type
+        if signature.generics[name] then
+            if parameter.variadic then
+                local pack = {}
+                for position = index, arguments.n do
+                    pack[#pack+1] = arguments[position]
+                end
+                packs[name] = pack
+            else
+                local actual = arguments[index] or 'nil'
+                local previous = bindings[name]
+                bindings[name] = previous and previous ~= actual and 'any' or actual
+            end
+        end
+    end
+    local results = { n = 0 }
+    for _, result in ipairs(signature.returns) do
+        local name = result.type
+        if result.spread and packs[name] then
+            for _, item in ipairs(packs[name]) do
+                results.n = results.n + 1
+                results[results.n] = typeValue(item)
+            end
+        else
+            results.n = results.n + 1
+            results[results.n] = typeValue(bindings[name] or (signature.generics[name] and 'any') or name)
+        end
+    end
+    return results, true
+end
+
 local function evaluateInitializer(context, uri, nodeId)
     local vm = context.vm
     local ast = vm.files[uri]
@@ -832,9 +1009,18 @@ local function evaluateInitializer(context, uri, nodeId)
         return evaluateTable(context, uri, ast, nodeId)
     end
     local graph = vm:getGraph(uri)
+    if kind == 'function' then
+        local annotation = graph.signatures[nodeId]
+        return annotation and annotatedSignature(ast, annotation) or unannotatedSignature(ast, nodeId), true
+    end
     if kind == 'call' then
         local callee = ast.first[nodeId]
-        if ast.kind[callee] ~= 'read' or ast.data[callee] ~= 'require' or graph.definitions[callee] or not vm.resolveModule then
+        local signature, complete = evaluateNode(context, uri, callee)
+        if complete and type(signature) == 'table' and signature[signatureKind] then
+            return evaluateSignature(context, uri, ast, callee, signature)
+        end
+        if not complete or signature ~= nil or ast.kind[callee] ~= 'read' or ast.data[callee] ~= 'require'
+        or graph.environments[callee] ~= true or not vm.resolveModule then
             return nil, false
         end
         local name, complete = evaluateNode(context, uri, ast.next[callee])
@@ -845,7 +1031,15 @@ local function evaluateInitializer(context, uri, nodeId)
         if not targetUri then
             return nil, false
         end
-        return vm:getMainReturn(targetUri)
+        local value, resolved = vm:getMainReturn(targetUri)
+        if not resolved then
+            return nil, false
+        end
+        return table.pack(value), true
+    end
+    local slot = graph.returnSlots[nodeId]
+    if slot then
+        return evaluateNode(context, uri, slot.call, slot.index)
     end
     local initializer = graph.initializers[nodeId]
     local environment = graph.environments[nodeId]
@@ -882,13 +1076,20 @@ local function evaluateInitializer(context, uri, nodeId)
     return evaluateNode(context, uri, initializer)
 end
 
-function evaluateNode(context, uri, nodeId)
+function evaluateNode(context, uri, nodeId, returnIndex)
     local self = context.vm
     local ast = self.files[uri]
     if not ast then
         return nil, false
     end
     local kind = ast.kind[nodeId]
+    if kind == 'call' and returnIndex ~= 0 then
+        local results, complete = evaluateNode(context, uri, nodeId, 0)
+        if not complete then
+            return nil, false
+        end
+        return results[returnIndex or 1], true
+    end
     if kind == 'paren' or kind == 'unary' or kind == 'binary' then
         return evaluateOperation(context, uri, ast, nodeId, kind)
     end
@@ -898,7 +1099,7 @@ function evaluateNode(context, uri, nodeId)
     if kind == 'integer' or kind == 'float' or kind == 'boolean' or kind == 'nil' or kind == 'string' then
         return ast.data[nodeId], true
     end
-    if kind ~= 'read' and kind ~= 'call' and kind ~= 'table' then
+    if kind ~= 'read' and kind ~= 'call' and kind ~= 'table' and kind ~= 'function' then
         return nil, false
     end
     local values = self.values[uri]

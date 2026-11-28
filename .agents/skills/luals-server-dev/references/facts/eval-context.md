@@ -25,6 +25,13 @@
 - 代码：`script/vm/snapshot.lua` 的声明绑定、命名类型求值与类字段查询。
 - 状态：成立。
 
+## S4 普通函数注解进入共享调用签名
+
+- 断言：固定形参按名称补充基本类型，逆序注解不改变形参顺序；未标注项及默认返回仍为 `any`。多条返回注解保留 `integer, nil, string` 三个位置，不采用函数体或实参的值。跨文件全局函数的返回类型随发布从 `integer` 换为 `string`，删除声明后求值未完成且不缓存。
+- 证据：`test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/cache.lua`。参数和返回用例在接入前分别失败于默认 `any`；接入后 `--test vm.snapshot` 和当前启用的全量测试通过。目录夹具维持 2 个文件、0 条语法错误、3/3 个查询完成及 `integer` 返回类型。
+- 代码：`script/vm/snapshot.lua` 的普通函数声明绑定和 `declaredSignature`，调用仍由现有 `applySignature` 消费。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

@@ -122,6 +122,30 @@ do
 end
 
 -- 函数签名与调用返回
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@param last string
+    ---@param first integer
+    local function example(first, middle, last) end
+    local function nextFunction(first) end
+    return example, nextFunction
+    ]])
+    local read = returnRead(ast)
+    local signature, complete = vm:evaluate('test.lua', read)
+    assert(complete and type(signature) == 'table')
+    lt.assertEquals(signature.parameters, {
+        { name = 'first', type = 'integer' },
+        { name = 'middle', type = 'any' },
+        { name = 'last', type = 'string' },
+    })
+    lt.assertEquals(signature.returns, { { type = 'any' } })
+
+    local nextSignature, nextComplete = vm:evaluate('test.lua', assert(ast.next[read]))
+    assert(nextComplete and type(nextSignature) == 'table')
+    lt.assertEquals(nextSignature.parameters, { { name = 'first', type = 'any' } })
+end
+
 expectReturnType([[
 local function identity(value)
     return value
@@ -169,6 +193,31 @@ local function pair() end
 local first, second = pair()
 return second
 ]], 'string')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@return integer, nil
+    ---@return string
+    local function values(value)
+        return value, true, value
+    end
+    local first, second, third = values(false)
+    return first, second, third
+    ]])
+    local first = returnRead(ast)
+    local second = assert(ast.next[first])
+    local third = assert(ast.next[second])
+    local firstValue, firstComplete = vm:evaluate('test.lua', first)
+    local secondValue, secondComplete = vm:evaluate('test.lua', second)
+    local thirdValue, thirdComplete = vm:evaluate('test.lua', third)
+    assert(firstComplete and type(firstValue) == 'table')
+    lt.assertEquals(firstValue.type, 'integer')
+    lt.assertEquals(secondComplete, true)
+    lt.assertEquals(secondValue, nil)
+    assert(thirdComplete and type(thirdValue) == 'table')
+    lt.assertEquals(thirdValue.type, 'string')
+end
 
 expectReturnType([[
 ---@type fun(): (nil, string)

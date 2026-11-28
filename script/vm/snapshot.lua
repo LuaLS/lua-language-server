@@ -484,6 +484,7 @@ function bindBlock(ast, parent, locals, graph)
     local statement = ast.first[parent]
     local declaredType
     local signature
+    local signatureGroup
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
@@ -545,7 +546,7 @@ function bindBlock(ast, parent, locals, graph)
                 locals[ast.data[child]] = child
                 graph.initializers[child] = functionNode
                 graph.declaredInitializers[child] = functionNode
-                graph.signatures[functionNode] = signature
+                graph.signatures[functionNode] = signature or signatureGroup
                 bindExpression(ast, functionNode, locals, graph)
             else
                 bindExpression(ast, child, locals, graph)
@@ -572,7 +573,7 @@ function bindBlock(ast, parent, locals, graph)
                     local _, finish = guide.getRange(ast, statement)
                     graph.fieldWrites[#graph.fieldWrites+1] = { target = child, finish = finish, initializer = functionNode }
                 end
-                graph.signatures[functionNode] = signature
+                graph.signatures[functionNode] = signature or (ast.kind[child] == 'read' and signatureGroup or nil)
                 bindExpression(ast, functionNode, locals, graph)
             end
         elseif ast.kind[statement] == 'return' then
@@ -604,6 +605,14 @@ function bindBlock(ast, parent, locals, graph)
         local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
         declaredType = ast.kind[annotation] == 'cat-name' and annotation or nil
+        local group = ast.annotationGroups[statement]
+        if not group or group ~= ast.annotationGroups[signatureGroup] then
+            signatureGroup = nil
+        end
+        if not signatureGroup and (kind == 'cat-param' or kind == 'cat-return')
+        and not ast.trailingAnnotations[statement] then
+            signatureGroup = statement
+        end
         statement = ast.next[statement]
     end
 end
@@ -1058,19 +1067,77 @@ local function annotatedSignature(ast, nodeId)
     return signature
 end
 
-local function unannotatedSignature(ast, nodeId)
+local basicTypes = {
+    ['any'] = true, ['nil'] = true, ['boolean'] = true, ['string'] = true,
+    ['integer'] = true, ['float'] = true, ['number'] = true, ['table'] = true,
+    ['function'] = true, ['thread'] = true, ['userdata'] = true,
+}
+
+local function fixedSignatureType(ast, entry, typeNode)
+    if not ast.data[entry] and ast.kind[typeNode] == 'cat-name' then
+        local name = ast.data[typeNode]
+        if basicTypes[name] then
+            return name
+        end
+    end
+end
+
+local function declaredSignature(ast, nodeId, annotation)
+    local parameterTypes = annotation and {} or nil
+    local returns = {}
+    local group = ast.annotationGroups[annotation]
+    while annotation and ast.annotationGroups[annotation] == group do
+        local kind = ast.kind[annotation]
+        if ast.trailingAnnotations[annotation] then
+            annotation = ast.next[annotation]
+            goto continue
+        end
+        if kind == 'cat-param' then
+            local entry = ast.first[annotation]
+            local nameNode = ast.first[entry]
+            if ast.kind[nameNode] == 'cat-entry-name' then
+                local name = ast.data[nameNode]
+                local paramType = fixedSignatureType(ast, entry, ast.next[nameNode])
+                if paramType then
+                    if parameterTypes[name] == nil then
+                        parameterTypes[name] = paramType
+                    else
+                        parameterTypes[name] = false
+                    end
+                end
+            end
+        elseif kind == 'cat-return' then
+            local entry = ast.first[annotation]
+            while ast.kind[entry] == 'cat-return-entry' do
+                if not ast.data[entry] then
+                    local typeNode = ast.first[entry]
+                    if ast.kind[typeNode] == 'cat-entry-name' then
+                        typeNode = ast.next[typeNode]
+                    end
+                    returns[#returns+1] = { type = fixedSignatureType(ast, entry, typeNode) or 'any' }
+                end
+                entry = ast.next[entry]
+            end
+        end
+        annotation = ast.next[annotation]
+        ::continue::
+    end
     local parameters = {}
     local parameter = ast.first[ast.first[nodeId]]
     local variadic = false
     while parameter do
         if ast.kind[parameter] == 'param' then
-            parameters[#parameters+1] = { name = ast.data[parameter], type = 'any' }
+            local name = ast.data[parameter]
+            parameters[#parameters+1] = { name = name, type = parameterTypes?[name] or 'any' }
         else
             variadic = true
         end
         parameter = ast.next[parameter]
     end
-    return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = { { type = 'any' } }, generics = {} }
+    if #returns == 0 then
+        returns[1] = { type = 'any' }
+    end
+    return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }
 end
 
 function argumentType(value)
@@ -1092,12 +1159,6 @@ function typeValue(name)
         return setmetatable({ type = name }, abstractType)
     end
 end
-
-local basicTypes = {
-    ['any'] = true, ['nil'] = true, ['boolean'] = true, ['string'] = true,
-    ['integer'] = true, ['float'] = true, ['number'] = true, ['table'] = true,
-    ['function'] = true, ['thread'] = true, ['userdata'] = true,
-}
 
 local function uniqueTypeDeclaration(vm, uri, name)
     local localNodes = vm:getGraph(uri)?.localTypes?[name]
@@ -1241,7 +1302,10 @@ local function evaluateInitializer(context, uri, nodeId)
     end
     if kind == 'function' then
         local annotation = graph.signatures[nodeId]
-        return annotation and annotatedSignature(ast, annotation) or unannotatedSignature(ast, nodeId), true
+        if ast.kind[annotation] == 'cat-function' then
+            return annotatedSignature(ast, annotation), true
+        end
+        return declaredSignature(ast, nodeId, annotation), true
     end
     if kind == 'call' then
         local callee = ast.first[nodeId]

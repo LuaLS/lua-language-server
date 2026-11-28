@@ -71,6 +71,36 @@ do
     assert(vm.values['b.lua'] ~= secondValues)
 end
 
+do
+    local vm = newVM()
+    local ast, call = publishCode(vm, 'caller.lua', [[
+    return annotated(false), annotated
+    ]])
+    publishCode(vm, 'declaration.lua', [[
+    ---@param item boolean
+    ---@return integer
+    function annotated(item) end
+    return annotated
+    ]])
+    expectType(vm, 'caller.lua', call, 'integer')
+    local signature, complete = vm:evaluate('caller.lua', assert(ast.next[call]))
+    assert(complete and type(signature) == 'table')
+    lt.assertEquals(signature.parameters, { { name = 'item', type = 'boolean' } })
+
+    publishCode(vm, 'declaration.lua', [[
+    ---@return string
+    function annotated(item) end
+    return annotated
+    ]])
+    expectType(vm, 'caller.lua', call, 'string')
+
+    vm:publish('declaration.lua', nil)
+    local value, found = vm:evaluate('caller.lua', call)
+    lt.assertEquals(found, false)
+    lt.assertEquals(value, nil)
+    lt.assertEquals(vm.values['caller.lua']?[call], nil)
+end
+
 -- 嵌套求值复用上下文；异常退出最外层时应用待处理的删除。
 do
     local vm = newVM()

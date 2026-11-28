@@ -1,6 +1,6 @@
 local positionConverter = require 'tools.position-converter'
+local guide = require 'parser.guide'
 local class = require 'class'
-local parser = require 'parser'
 
 ---@class Document: Class.Base, GCHost
 local M = Class 'Document'
@@ -34,6 +34,9 @@ function M:__init(file, scope)
 
     file.onDidChange:on(function ()
         self.version = self.version + 1
+        if scope then
+            scope.vm:setParseState(file.uri, self.version, scope.configRevision)
+        end
         class.flush(self)
     end)
 
@@ -66,21 +69,29 @@ M.__getter.words = function (self)
     return words, true
 end
 
----@type LuaParser.Ast
+---@type table?
 M.ast = nil
 
 ---@param self Document
----@return LuaParser.Ast | false
----@return true
+---@return table?
 M.__getter.ast = function (self)
-    local options = self.scope and self.scope:makeCompileOptions(self.file.uri)
-    local suc, ast = xpcall(parser.compile, log.error, self.text, self.file.uri, options)
-    if not suc then
-        return false, true
+    return self.scope?.vm?:getCurrentSnapshot(self.file.uri)
+end
+
+function M:findSnapshotNode(offset, kind)
+    local ast = self.ast
+    if not ast then
+        return nil
     end
-    M.astPool:push(self, ls.timer.clock())
-    M.traceAstMap[ast] = true
-    return ast, true
+    for nodeId, nodeKind in ipairs(ast.kind) do
+        if nodeKind == kind then
+            local start, finish = guide.getRange(ast, nodeId)
+            if start <= offset and offset <= finish then
+                return nodeId
+            end
+        end
+    end
+    return nil
 end
 
 ---@type PositionConverter

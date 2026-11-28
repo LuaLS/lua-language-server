@@ -1,11 +1,13 @@
 local time = require 'bee.time'
+local snapshotVM = require 'vm.snapshot'
 require 'file'
 
----@class Scope: Node.RefModule, GCHost
+---@class Scope: GCHost
 local M = Class 'Scope'
 
-Extends('Scope', 'Node.RefModule')
 Extends('Scope', 'GCHost')
+
+local snapshotWorker
 
 --- 文件是否已加载完毕（扫描 + 读取）。
 M.loaded = false
@@ -32,9 +34,6 @@ function M:__init(name, uri, fs)
     ---@type Config
     self.config = ls.config.create(self.uri)
 
-    self.rt = ls.node.createRuntime(self)
-    self.rt:reset()
-
     ---@type Uri[]
     self.uris = {}
     ---@type table<Uri, Document?>
@@ -42,13 +41,12 @@ function M:__init(name, uri, fs)
 
     self.wordIndex = New 'Scope.WordIndex' (self)
 
-    self.vm = ls.vm.create(self)
-    self.vm.onDidIndex:on(function ()
-        self:checkReady()
+    self.configRevision = 0
+    self.vm = snapshotVM.new(function (uri, name)
+        return self:searchFiles(name, uri)[1]
     end)
     self.onDidLoad  = ls.sevent.create()
     self.onDidReady = ls.sevent.create()
-    self.diagnostic = self:bindGC(New 'Feature.Diagnostic.Scope' (self))
 end
 
 function M:__del()
@@ -61,6 +59,10 @@ end
 
 ---@param options Scope.Load.Options
 function M:reload(options)
+    self.configRevision = self.configRevision + 1
+    for uri, document in pairs(self.documents) do
+        self.vm:setParseState(uri, document.version, self.configRevision)
+    end
     self.loaded = false
     self.ready  = false
     ---@async
@@ -122,10 +124,6 @@ function M:checkReady()
     if not self.loaded or self.ready then
         return self.ready
     end
-    -- 该 scope 内所有文件都已完成索引（无正在编译中的 vfile）时才真正 ready
-    if #self.vm.indexingFiles > 0 then
-        return false
-    end
     self.ready = true
     ls.scope.onDidReady:fire(self)
     self.onDidReady:fire(self)
@@ -182,6 +180,31 @@ function M:getDocument(uri)
         end)
     end
     return document
+end
+
+---@async
+function M:awaitSnapshot(uri)
+    local document = self:getDocument(uri)
+    if not document then
+        return nil
+    end
+    local version = document.version
+    local configRevision = self.configRevision
+    self.vm:setParseState(uri, version, configRevision)
+    local snapshot = self.vm:getCurrentSnapshot(uri)
+    if snapshot then
+        return snapshot
+    end
+    if not snapshotWorker then
+        snapshotWorker = ls.async.create('snapshot', 2, 'parser.snapshot-worker')
+    end
+    self.vm:parseSnapshot(snapshotWorker, uri, {
+        text = document.text,
+        version = version,
+        configRevision = configRevision,
+        options = self:makeCompileOptions(uri),
+    })
+    return self.vm:getCurrentSnapshot(uri)
 end
 
 --- 文件根 return 的第一个返回值
@@ -362,8 +385,7 @@ function ls.scope.watchFiles()
         scope.wordIndex:markDirty(uri)
         ---@async
         ls.await.call(function ()
-            ls.scope.waitReady(uri)
-            scope.vm:awaitIndexFile(uri)
+            scope:awaitSnapshot(uri)
         end)
     end)
 
@@ -373,6 +395,6 @@ function ls.scope.watchFiles()
             return
         end
         scope.wordIndex:markRemoved(uri)
-        scope.vm:removeFile(uri)
+        scope.vm:publish(uri, nil)
     end)
 end

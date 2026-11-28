@@ -161,7 +161,7 @@ function M:loadFiles(targetUri, callback, status)
         end
     end)
     -- 扫描完成后批量失效 require 缓存（扫描过程中 uriSet 逐渐完整）
-    self.scope:flushCache()
+    self.scope:invalidateVisiblePaths()
     xpcall(callback, log.error, 'found', status)
 
     local loadTasks = {}
@@ -183,7 +183,7 @@ function M:loadFiles(targetUri, callback, status)
 
             ls.await.sleep(0)
 
-            self.scope.vm:awaitIndexFile(uri)
+            self.scope:awaitSnapshot(uri)
             status.indexed = status.indexed + 1
 
             xpcall(callback, log.error, 'indexing', status, uri)
@@ -343,7 +343,7 @@ end
 ---@param uri Uri
 function M:_onFileCreate(uri)
     self.uriSet[uri] = true
-    self.scope:flushCache()
+    self.scope:invalidateVisiblePaths()
     local content = self.fs.read(uri)
     if content then
         ls.file.setServerText(uri, content)
@@ -355,7 +355,7 @@ end
 ---@param uri Uri
 function M:_onFileDelete(uri)
     self.uriSet[uri] = nil
-    self.scope:flushCache()
+    self.scope:invalidateVisiblePaths()
     local file = ls.file.get(uri)
     if file then
         file:removeByServer()

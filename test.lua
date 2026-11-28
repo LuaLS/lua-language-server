@@ -95,8 +95,10 @@ ls.await.call(function ()
         ---@diagnostic disable-next-line
         lt = require 'test.ltest'
 
-        print('开始测试（当前仅运行基础工具测试）')
+        print('开始测试（当前仅运行基础工具和独立快照测试）')
         test.require 'test.tools'
+        test.require 'test.parser.snapshot'
+        test.require 'test.vm.snapshot'
         if test.filter and not test.loadedAnyFile then
             error('过滤器 "' .. test.filter .. '" 没有匹配到任何测试文件，请检查路径是否正确')
         end
@@ -124,4 +126,3 @@ ls.eventLoop.start(function ()
     ls.timer.update(1000)
     thread.sleep(1)
 end, log.error)
-

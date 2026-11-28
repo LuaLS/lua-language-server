@@ -4,6 +4,76 @@ local class = require 'class'
 ---@class Lexer
 local Lexer = class.declare 'Lexer'
 
+local escapes = {
+    a = '\a', b = '\b', f = '\f', n = '\n', r = '\r', t = '\t', v = '\v',
+    ['\\'] = '\\', ['"'] = '"', ["'"] = "'", ['`'] = '`',
+}
+
+function Lexer:scanShortString(text, start, quote, minor, report)
+    local cursor = start + 2
+    local pieces = {}
+    while true do
+        local boundary = text:find('[\\\r\n' .. quote .. ']', cursor) or #text + 1
+        pieces[#pieces+1] = text:sub(cursor, boundary - 1)
+        local marker = text:sub(boundary, boundary)
+        if marker == quote then
+            return table.concat(pieces), boundary
+        end
+        if marker ~= '\\' then
+            report('unfinished-string', nil, boundary - 1)
+            return table.concat(pieces), boundary - 1
+        end
+
+        local escapeStart = boundary + 1
+        local escape = text:sub(escapeStart, escapeStart)
+        local value = escapes[escape]
+        local minimum
+        cursor = escapeStart + #escape
+        if escape == '\r' or escape == '\n' then
+            local following = text:sub(cursor, cursor)
+            if (following == '\r' or following == '\n') and following ~= escape then
+                cursor = cursor + 1
+            end
+            value = '\n'
+        elseif escape == 'z' then
+            cursor = text:match('^%s*()', cursor)
+            value = ''
+        elseif escape == 'x' then
+            local digits = text:match('^%x%x', cursor)
+            if digits then
+                cursor = cursor + #digits
+                value = string.char(tonumber(digits, 16))
+                minimum = 2
+            end
+        elseif escape == 'u' then
+            local digits, finish = text:match('^{0*(%x+)}()', cursor)
+            if digits then
+                cursor = finish
+                local codepoint = #digits <= 8 and tonumber(digits, 16)
+                minimum = codepoint and codepoint > 0x10FFFF and codepoint <= 0x7FFFFFFF and 4 or 3
+                if codepoint and codepoint <= 0x7FFFFFFF then
+                    value = utf8.char(codepoint)
+                end
+            end
+        elseif escape:match('%d') then
+            local digits = text:match('^%d%d?%d?', escapeStart)
+            cursor = escapeStart + #digits
+            local byte = tonumber(digits)
+            if byte and byte <= 255 then
+                value = string.char(byte)
+            end
+        end
+        if minimum and minor < minimum then
+            report('unsupported-version-symbol', text:sub(boundary, cursor - 1), boundary - 1)
+        end
+        if value then
+            pieces[#pieces+1] = value
+        else
+            report('invalid-string-escape', text:sub(boundary, cursor - 1), boundary - 1)
+        end
+    end
+end
+
 Lexer.Sp = l.S' \t\v\f'
 Lexer.Nl = l.P'\r\n' + l.S'\r\n'
 Lexer.Number = l.R'09'^1

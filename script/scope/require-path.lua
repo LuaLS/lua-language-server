@@ -237,6 +237,10 @@ end
 ---@type {fingerprint: string?, data: table<Uri, {name: string, searcher: string}[]>}
 Scope.visiblePathCache = nil
 
+function Scope:invalidateVisiblePaths()
+    self.visiblePathCache = nil
+end
+
 Scope.__getter.visiblePathCache = function (self)
     return { data = {} }, true
 end

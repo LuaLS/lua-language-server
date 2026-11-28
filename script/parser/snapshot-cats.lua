@@ -1,0 +1,557 @@
+local lexer = require 'parser.lexer'.new()
+local guide = require 'parser.guide'
+
+local precedence = { ['|'] = 1, ['&'] = 2, ['~'] = 3 }
+local operators = { ['|'] = 'cat-union', ['&'] = 'cat-intersection', ['~'] = 'cat-subtract' }
+local builtinTypes = {
+    any = true, boolean = true, falsy = true, ['function'] = true, integer = true,
+    never = true, ['nil'] = true, number = true, string = true, table = true,
+    thread = true, truly = true, unknown = true, userdata = true,
+}
+
+local function parse(text, offset, ast, add, report, minor, castTarget)
+    local tokens = lexer:parse(text)
+    local expression
+    local nesting = 0
+
+    local function peek()
+        local token, kind, position = tokens:peek()
+        while nesting > 0 and kind == 'NL' do
+            token, kind, position = tokens:next()
+        end
+        return token, kind, position
+    end
+
+    local function operatorPeek()
+        local token, kind, position = peek()
+        if kind == 'NL' and precedence[tokens:peek(1)] then
+            return tokens:next()
+        end
+        return token, kind, position
+    end
+
+    local function consume(symbol)
+        peek()
+        local position = tokens:consume(symbol)
+        return position and offset + position + #symbol
+    end
+
+    local function expect(symbol, code, finish)
+        local closing = consume(symbol)
+        if closing then
+            return closing
+        end
+        local token, _, position = tokens:peek()
+        report(code, token, position and offset + position or offset + #text)
+        return finish
+    end
+
+    local function append(parent, previous, child)
+        if previous then
+            ast.next[previous] = child
+        else
+            ast.first[parent] = child
+        end
+    end
+
+    local function identifier(kind)
+        local name, tokenKind, position = peek()
+        if kind == 'cat-name' and position then
+            local spelling = text:match('^[%a_`\128-\255][%w_`\128-\255%.%*%-]*', position + 1)
+            if spelling and spelling:find('`', 1, true) then
+                local finish = position + #spelling
+                tokens:fastForward(finish)
+                local nodeId = add(kind, offset + position, offset + finish, spelling)
+                local previous
+                for opening, template in spelling:gmatch('()`([^`]+)`') do
+                    local start = offset + position + opening - 1
+                    local child = add('cat-template', start, start + #template + 2, template)
+                    append(nodeId, previous, child)
+                    previous = child
+                end
+                return nodeId
+            end
+        end
+        if tokenKind ~= 'Word' and name ~= '...' then
+            return nil
+        end
+        tokens:next()
+        local finish = position + #name
+        while tokens:peek() == '.' and select(2, tokens:peek(1)) == 'Word' do
+            local part, _, partStart = tokens:next()
+            tokens:next()
+            name = name .. '.' .. part
+            finish = partStart + #part
+        end
+        return add(kind, offset + position, offset + finish, name)
+    end
+
+    local function list(parent, previous, finish, parseItem)
+        while true do
+            local item = parseItem and parseItem() or not parseItem and expression(1, true)
+            if not item then
+                return finish
+            end
+            append(parent, previous, item)
+            previous = item
+            local _, itemFinish = guide.getRange(ast, item)
+            finish = itemFinish
+            local comma = consume(',')
+            if not comma then
+                return finish
+            end
+            finish = comma
+        end
+    end
+
+    local function entry(kind, requireName, bareType)
+        local token, tokenKind, position = peek()
+        if not token then
+            return nil
+        end
+        local start = offset + position
+        local finish = start
+        local key
+        local mode
+        local pack
+        if token == '[' and (kind == 'cat-table-field' or kind == 'cat-field-entry') then
+            tokens:next()
+            nesting = nesting + 1
+            key = expression(1)
+            local keyFinish = start + 1
+            if key then
+                local _, ending = guide.getRange(ast, key)
+                keyFinish = ending
+            end
+            finish = expect(']', 'expected-cat-close-bracket', keyFinish)
+            nesting = nesting - 1
+            mode = 'index'
+        elseif token == '...' then
+            key = identifier('cat-entry-name')
+            finish = start + #token
+            mode = (kind == 'cat-return-entry' or kind == 'cat-return') and 'spread' or 'variadic'
+            local packName, packKind, packStart = tokens:peek()
+            if kind == 'cat-param-entry' and packKind == 'Word' and offset + packStart == finish
+            and not builtinTypes[packName] then
+                tokens:next()
+                finish = offset + packStart + #packName
+                pack = add('cat-param-pack', offset + packStart, finish, packName)
+            end
+        elseif tokenKind == 'Word'
+        and (requireName or tokens:peek(1) == ':' or tokens:peek(1) == '?' and tokens:peek(2) == ':') then
+            key = identifier('cat-entry-name')
+            local _, keyFinish = guide.getRange(ast, key)
+            finish = keyFinish
+        elseif requireName then
+            return nil
+        end
+        local optional = key and consume('?')
+        if optional then
+            mode = mode and mode .. '-optional' or 'optional'
+            finish = optional
+        end
+        local separator = key and consume(':')
+        local value
+        if separator or not key or mode == 'variadic' or mode == 'spread' or bareType then
+            value = expression(1, true)
+            if value then
+                local _, valueFinish = guide.getRange(ast, value)
+                finish = valueFinish
+            elseif separator then
+                finish = separator
+                report('expected-cat-type', nil, finish)
+            elseif not key then
+                return nil
+            end
+        end
+        local nodeId = add(kind, start, finish, mode)
+        ast.first[nodeId] = key or value
+        if key then
+            ast.next[key] = pack or value
+        end
+        if pack then
+            ast.next[pack] = value
+        end
+        return nodeId
+    end
+
+    local function functionType(start, finish, isAsync, inList)
+        local nodeId = add('cat-function', start, finish, isAsync)
+        local previous
+        local function group(kind, opening, closing, parseItem)
+            local open = consume(opening)
+            if not open then
+                return
+            end
+            local groupStart = open - #opening
+            local groupId = add(kind, groupStart, open)
+            nesting = nesting + 1
+            finish = list(groupId, nil, open, parseItem)
+            finish = expect(closing, 'expected-cat-function-delimiter', finish)
+            nesting = nesting - 1
+            guide.setRange(ast, groupId, groupStart, finish)
+            append(nodeId, previous, groupId)
+            previous = groupId
+        end
+        group('cat-generics', '<', '>', function () return entry('cat-type-parameter', true) end)
+        group('cat-params', '(', ')', function () return entry('cat-param', true) end)
+        local separator = consume(':')
+        if separator then
+            local opening = consume('(')
+            local returns = add('cat-returns', separator, opening or separator)
+            local function result() return entry('cat-return', false) end
+            if opening then
+                nesting = nesting + 1
+            end
+            if opening or not inList then
+                finish = list(returns, nil, opening or separator, result)
+            else
+                local child = result()
+                ast.first[returns] = child
+                local _, returnFinish = guide.getRange(ast, child or returns)
+                finish = returnFinish
+            end
+            if opening then
+                finish = expect(')', 'expected-cat-close-paren', finish)
+                nesting = nesting - 1
+            end
+            guide.setRange(ast, returns, separator, finish)
+            append(nodeId, previous, returns)
+        end
+        guide.setRange(ast, nodeId, start, finish)
+        return nodeId
+    end
+
+    local function term(inList)
+        local token, kind, position = peek()
+        if not token then
+            return nil
+        end
+        local start = offset + position
+        if token == 'fun' or token == 'async' and tokens:peek(1) == 'fun' then
+            local finish = start + #token
+            if token == 'async' then
+                local _, _, funStart = tokens:next()
+                finish = offset + funStart + 3
+            end
+            tokens:next()
+            return functionType(start, finish, token == 'async' or nil, inList)
+        elseif token == '{' or token == '[' then
+            tokens:next()
+            nesting = nesting + 1
+            local isTable = token == '{'
+            local nodeId = add(isTable and 'cat-table' or 'cat-tuple', start, start + 1)
+            local parseItem
+            if isTable then
+                parseItem = function () return entry('cat-table-field', true) end
+            end
+            local finish = list(nodeId, nil, start + 1, parseItem)
+            finish = expect(isTable and '}' or ']', 'expected-cat-type-delimiter', finish)
+            nesting = nesting - 1
+            guide.setRange(ast, nodeId, start, finish)
+            return nodeId
+        elseif token == '"' or token == "'" then
+            local value, finish = lexer:scanShortString(text, position, token, minor, function (code, symbol, at)
+                report(code == 'unfinished-string' and 'unfinished-cat-string' or code, symbol, offset + at)
+            end)
+            tokens:fastForward(finish)
+            return add('cat-string', start, offset + finish, value)
+        elseif token == '(' then
+            tokens:next()
+            nesting = nesting + 1
+            local child = expression(1)
+            local finish = start + 1
+            if child then
+                local _, childFinish = guide.getRange(ast, child)
+                finish = childFinish
+            end
+            finish = expect(')', 'expected-cat-close-paren', finish)
+            nesting = nesting - 1
+            local nodeId = add('cat-paren', start, finish)
+            ast.first[nodeId] = child
+            return nodeId
+        elseif token == 'true' or token == 'false' then
+            tokens:next()
+            return add('cat-boolean', start, start + #token, token == 'true')
+        elseif token == '$' then
+            local spelling = text:match('^[%a_`\128-\255][%w_`\128-\255%.%*%-]*', position + 2)
+            if not spelling then
+                return nil
+            end
+            local finish = position + 1 + #spelling
+            tokens:fastForward(finish)
+            local nodeId = add('cat-reference', start, offset + finish, spelling)
+            ast.first[nodeId] = castTarget(spelling, start + 1)
+            return nodeId
+        elseif kind == 'Num' then
+            tokens:next()
+            return add('cat-integer', start, start + #token, tonumber(token))
+        elseif token == '-' then
+            tokens:next()
+            local digits, digitStart = tokens:consumeType('Num')
+            if not digits then
+                report('expected-cat-integer', nil, start + 1)
+                return add('cat-integer', start, start + 1)
+            end
+            return add('cat-integer', start, offset + digitStart + #digits, tonumber('-' .. digits))
+        end
+        return identifier('cat-name')
+    end
+
+    function expression(minimum, inList)
+        if minimum == 1 then
+            operatorPeek()
+            consume('|')
+        end
+        local left = term(inList)
+        if not left then
+            return nil
+        end
+        local start, finish = guide.getRange(ast, left)
+        while true do
+            local token, _, position = peek()
+            if token == '[' then
+                tokens:next()
+                local index = expression(1)
+                local _, indexFinish = guide.getRange(ast, index or left)
+                local invalidEnd = not index and text:match('^[ \t]*%*[,%* \t]*%]()', position + 2)
+                if invalidEnd then
+                    local invalid, _, invalidStart = tokens:peek()
+                    report('expected-cat-index-type', invalid, offset + invalidStart)
+                    finish = offset + invalidEnd - 1
+                    tokens:fastForward(invalidEnd - 1)
+                else
+                    finish = expect(']', 'expected-cat-close-bracket', math.max(offset + position + 1, indexFinish))
+                end
+                local nodeId = add(index and 'cat-index' or 'cat-array', start, finish)
+                ast.first[nodeId] = left
+                ast.next[left] = index
+                left = nodeId
+            elseif token == '<' or token == '(' then
+                tokens:next()
+                nesting = nesting + 1
+                finish = offset + position + 1
+                local nodeId = add(token == '<' and 'cat-generic' or 'cat-call', start, finish)
+                ast.first[nodeId] = left
+                finish = list(nodeId, left, finish)
+                local closing = token == '<' and '>' or ')'
+                finish = expect(closing, 'expected-cat-generic-end', finish)
+                nesting = nesting - 1
+                guide.setRange(ast, nodeId, start, finish)
+                left = nodeId
+            elseif token == '?' then
+                tokens:next()
+                finish = offset + position + 1
+                local nodeId = add('cat-optional', start, finish)
+                ast.first[nodeId] = left
+                left = nodeId
+            else
+                break
+            end
+        end
+        while true do
+            local description = consume('#')
+            if description then
+                local ending = text:find('[\r\n]', description - offset + 1) or #text + 1
+                local value = text:sub(description - offset + 1, ending - 1):match('^%s*(.-)%s*$')
+                local nodeId = add('cat-described', start, offset + ending - 1, value)
+                ast.first[nodeId] = left
+                left, finish = nodeId, offset + ending - 1
+                tokens:fastForward(ending - 1)
+            end
+            local operator, _, position = operatorPeek()
+            local level = operator and precedence[operator]
+            if not level or level < minimum then
+                return left
+            end
+            tokens:next()
+            while select(2, tokens:peek()) == 'NL' do
+                tokens:next()
+            end
+            local right = expression(level + 1, inList)
+            if right then
+                local _, rightFinish = guide.getRange(ast, right)
+                finish = rightFinish
+            else
+                finish = offset + position + #operator
+                report('expected-cat-type', nil, finish)
+            end
+            local nodeId = add(operators[operator], start, finish)
+            ast.first[nodeId] = left
+            ast.next[left] = right
+            left = nodeId
+        end
+    end
+
+    local tag, _, start = tokens:peek()
+    if not tag then
+        return nil
+    end
+    tokens:next()
+    start = offset + start
+    local finish = start + #tag
+    local attributes
+    local following, _, followingStart = tokens:peek()
+    if following == '(' and offset + followingStart == finish then
+        tokens:next()
+        attributes = add('cat-attributes', finish, finish + 1)
+        local ending = list(attributes, nil, finish + 1, function () return identifier('cat-attribute') end)
+        ending = expect(')', 'expected-cat-attribute-end', ending)
+        guide.setRange(ast, attributes, finish, ending)
+        finish = ending
+    end
+    local annotation
+    local previous
+    if tag == 'class' then
+        annotation = identifier('class')
+        if annotation then
+            _, finish = guide.getRange(ast, annotation)
+        end
+    end
+    annotation = annotation or add('cat-' .. tag, start, finish)
+
+    local function addChild(child)
+        if child then
+            append(annotation, previous, child)
+            previous = child
+            _, finish = guide.getRange(ast, child)
+        end
+    end
+
+    if attributes then
+        local valueFinish = finish
+        addChild(attributes)
+        finish = valueFinish
+    end
+
+    local function generics()
+        local opening = consume('<')
+        if opening then
+            local nodeId = add('cat-generics', opening - 1, opening)
+            nesting = nesting + 1
+            local ending = list(nodeId, nil, opening, function () return entry('cat-type-parameter', true) end)
+            ending = expect('>', 'expected-cat-generic-end', ending)
+            nesting = nesting - 1
+            guide.setRange(ast, nodeId, opening - 1, ending)
+            addChild(nodeId)
+        end
+    end
+
+    if tag == 'class' or tag == 'alias' then
+        if tag == 'alias' then
+            addChild(identifier('cat-entry-name'))
+        end
+        generics()
+        if tag == 'alias' or consume(':') then
+            finish = list(annotation, previous, finish)
+        end
+    elseif tag == 'param' or tag == 'field' then
+        local modifier = tokens:peek()
+        if tag == 'field' and (modifier == 'public' or modifier == 'private' or modifier == 'protected' or modifier == 'package') then
+            addChild(identifier('cat-visibility'))
+        end
+        local child = entry(tag == 'param' and 'cat-param-entry' or 'cat-field-entry', true, true)
+        addChild(child)
+    elseif tag == 'return' then
+        finish = list(annotation, previous, finish, function () return entry('cat-return-entry', false) end)
+    elseif tag == 'generic' then
+        finish = list(annotation, previous, finish, function () return entry('cat-type-parameter', true) end)
+    elseif tag == 'overload' or tag == 'as' then
+        addChild(expression(1))
+    elseif tag == 'type' or tag == 'vararg' then
+        local typeFinish = list(annotation, previous, finish)
+        if tag == 'type' and (not ast.first[annotation] or attributes and not ast.next[attributes]) then
+            report('expected-cat-type', nil, typeFinish)
+        end
+        finish = typeFinish
+    elseif tag == 'diagnostic' then
+        local _, _, position = tokens:peek()
+        local mode = position and text:match('^[%a%-]+', position + 1)
+        if mode == 'disable' or mode == 'enable' or mode == 'disable-line' or mode == 'disable-next-line' then
+            local ending = position + #mode
+            addChild(add('cat-diagnostic-mode', offset + position, offset + ending, mode))
+            local colon = text:match('^[ \t]*:()', ending + 1)
+            if colon then
+                finish = offset + colon - 1
+                while true do
+                    local nameStart, name, following = text:match('^[ \t,]*()([%a_][%w_%-]*)()', colon)
+                    if not name then
+                        break
+                    end
+                    addChild(add('cat-diagnostic-name', offset + nameStart - 1, offset + following - 1, name))
+                    colon = following
+                end
+            end
+        else
+            report('expected-cat-diagnostic-mode', mode, position and offset + position or finish)
+        end
+    elseif tag == 'see' then
+        local _, _, position = tokens:peek()
+        local name = position and text:match('^[%a\128-\255_][%w\128-\255_%.%*%-]*', position + 1)
+        if name then
+            addChild(add('cat-see-name', offset + position, offset + position + #name, name))
+        end
+    elseif tag == 'cast' then
+        local _, _, position = tokens:peek()
+        if position then
+            local ending = text:find('[\r\n]', position + 1) or #text + 1
+            local target = castTarget(text:sub(position + 1, ending - 1), offset + position)
+            if target then
+                addChild(target)
+                tokens:fastForward(finish - offset)
+            end
+        end
+        local function castItem()
+            local operator, _, position = tokens:peek()
+            if not position then
+                return nil
+            end
+            local itemStart = offset + position
+            if operator == '+' or operator == '-' then
+                tokens:next()
+            else
+                operator = nil
+            end
+            local optional = consume('?')
+            local value
+            local itemFinish = optional
+            if optional then
+                value = add('cat-cast-optional', optional - 1, optional)
+            else
+                value = expression(1, true)
+                if value then
+                    _, itemFinish = guide.getRange(ast, value)
+                elseif operator then
+                    itemFinish = itemStart + 1
+                    report('expected-cat-type', nil, itemFinish)
+                else
+                    return nil
+                end
+            end
+            local item = add('cat-cast-item', itemStart, itemFinish, operator)
+            ast.first[item] = value
+            return item
+        end
+        finish = list(annotation, previous, finish, castItem)
+    elseif tag == 'narrow' then
+        addChild(identifier('cat-entry-name'))
+        addChild(expression(1))
+    else
+        local _, _, position = tokens:peek()
+        if position then
+            local ending = (text:find('[\r\n]', position + 1) or #text + 1) - 1
+            addChild(add('cat-payload', offset + position, offset + ending, text:sub(position + 1, ending)))
+        end
+    end
+    local tailStart, tail = text:match('^[ \t]*[@#]?[ \t]*()([^\r\n]*)', finish - offset + 1)
+    tail = tail?:gsub('[ \t]+$', '')
+    if tail and tail ~= '' then
+        addChild(add('cat-tail', offset + tailStart - 1, offset + tailStart + #tail - 1, tail))
+    end
+    if ast.kind[annotation] ~= 'class' then
+        guide.setRange(ast, annotation, start, finish)
+    end
+    return annotation
+end
+
+return { parse = parse }

@@ -3,7 +3,7 @@
 This file is the single project-facing summary exported from previous AI progress.
 It is intended for both human collaborators and coding agents.
 
-当前 `explore/coder-flow-graph` 分支已移除旧 tracer 与 `Variable.staticValue`，替代流图尚未落地。下文旧 tracer、环境流追踪、`LAST_FLOW` / `LAST_PMAP` 和 `--probe-flow` 相关内容只作历史参考；当前入口及复用边界以 [luals-server-dev](.agents/skills/luals-server-dev/SKILL.md) 的架构和模块地图为准。
+当前按 [rewrite-ast-vm](openspec/changes/rewrite-ast-vm/design.md) 重写语义引擎。旧 AST、Coder、Node 和 VM 主链已移除，历史基线为 `688e8c889`。LSP 暂停启动，`--test` 当前仅运行基础工具及独立 AST/VM 快照用例；其余回归用例留待迁移。下文及 [luals-server-dev](.agents/skills/luals-server-dev/SKILL.md) 中引用已删除引擎、tracer、环境流追踪、`LAST_FLOW` / `LAST_PMAP` 和 `--probe-flow` 的实现说明只作历史参考。
 
 ## 项目实践
 

@@ -305,6 +305,15 @@ end
 
 local bindBlock
 
+local function isolatedBindings(graph)
+    return {
+        definitions = graph.definitions,
+        environments = graph.environments,
+        initializers = {},
+        implicitEnvironment = graph.implicitEnvironment,
+    }
+end
+
 local function bindFunction(ast, nodeId, locals, graph)
     local parameters = ast.first[nodeId]
     local body = parameters and ast.next[parameters]
@@ -321,11 +330,7 @@ local function bindFunction(ast, nodeId, locals, graph)
         end
         parameter = ast.next[parameter]
     end
-    bindBlock(ast, body, functionLocals, {
-        definitions = graph.definitions,
-        environments = graph.environments,
-        initializers = {},
-    })
+    bindBlock(ast, body, functionLocals, isolatedBindings(graph))
 end
 
 local function bindEnvironment(locals, graph)
@@ -416,6 +421,31 @@ local function bindAssignment(ast, statement, locals, graph)
     end
 end
 
+local function bindConditionAndBody(ast, child, locals, graph)
+    if child and ast.kind[child] ~= 'block' then
+        bindExpression(ast, child, locals, graph)
+        child = ast.next[child]
+    end
+    if child then
+        bindBlock(ast, child, setmetatable({}, { __index = locals }), graph)
+    end
+end
+
+local function bindFor(ast, child, locals, graph)
+    local loopLocals = setmetatable({}, { __index = locals })
+    while ast.kind[child] == 'name' do
+        loopLocals[ast.data[child]] = child
+        child = ast.next[child]
+    end
+    while child and ast.kind[child] ~= 'block' do
+        bindExpression(ast, child, locals, graph)
+        child = ast.next[child]
+    end
+    if child then
+        bindBlock(ast, child, loopLocals, graph)
+    end
+end
+
 function bindBlock(ast, parent, locals, graph)
     local statement = ast.first[parent]
     while statement do
@@ -491,6 +521,20 @@ function bindBlock(ast, parent, locals, graph)
             end
         elseif ast.kind[statement] == 'do' then
             bindBlock(ast, statement, setmetatable({}, { __index = locals }), graph)
+        elseif kind == 'if' then
+            while child do
+                bindConditionAndBody(ast, ast.first[child], locals, isolatedBindings(graph))
+                child = ast.next[child]
+            end
+        elseif kind == 'while' then
+            bindConditionAndBody(ast, child, locals, isolatedBindings(graph))
+        elseif kind == 'repeat' and child then
+            local loopLocals = setmetatable({}, { __index = locals })
+            local loopBindings = isolatedBindings(graph)
+            bindBlock(ast, child, loopLocals, loopBindings)
+            bindExpression(ast, ast.next[child], loopLocals, loopBindings)
+        elseif kind == 'for-numeric' or kind == 'for-in' then
+            bindFor(ast, child, locals, isolatedBindings(graph))
         elseif ast.kind[statement] == 'call' then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then

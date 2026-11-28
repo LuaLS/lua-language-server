@@ -181,6 +181,61 @@ do
     lt.assertEquals(vm:evaluate('test.lua', returnRead(ast)), 1)
 end
 
+local function expectReadBindings(code, name, expected)
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', code)
+    local graph = assert(vm:getGraph('test.lua'))
+    local declarations = {}
+    local reads = {}
+    for nodeId, kind in ipairs(ast.kind) do
+        if ast.data[nodeId] == name then
+            if kind == 'name' then
+                declarations[#declarations+1] = nodeId
+            elseif kind == 'read' then
+                reads[#reads+1] = nodeId
+            end
+        end
+    end
+    lt.assertEquals(#reads, #expected, code)
+    for index, declaration in ipairs(expected) do
+        local target = declaration and assert(declarations[declaration]) or nil
+        lt.assertEquals(graph.definitions[reads[index]], target, code)
+    end
+end
+
+expectReadBindings([[
+local value = 1
+if value then
+    local value = 2
+    use(value)
+elseif value then
+    use(value)
+else
+    local value = 3
+    use(value)
+end
+return value
+]], 'value', { 1, 2, 1, 1, 3, 1 })
+
+expectReadBindings([[
+local value = 1
+for value = value, 2 do
+    use(value)
+end
+for value in iterate(value) do
+    use(value)
+end
+while value do
+    local value = 2
+    use(value)
+end
+repeat
+    local value = 3
+    use(value)
+until value
+return value
+]], 'value', { 1, 2, 1, 3, 1, 4, 5, 5, 1 })
+
 -- 多值声明、赋值与返回
 expectReturn([[
 local x = 1

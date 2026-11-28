@@ -20,6 +20,181 @@
   由 `test/coder/metatable.lua` 钉住）；多行续行 `---@type fun<...>(a: T1, ...: T2)` + `---, desc: string`
   也不受影响（顶层 fun 不在列表项位置，由 `test/parser/ast/cat.lua` 钉住；具名返回值在 `fun` 返回列表里合法）。
 
+## 旧 Node.Type 规则清单
+
+对照基线：本仓库 `688e8c889`。以下是旧引擎行为，不是新 VM 的验收条款。从 `script/node/type.lua` 的入口出发，只追到决定结果的类型注册、继承遍历和表合并；未重跑旧引擎。
+
+| 入口 | 旧规则 |
+| --- | --- |
+| 名称与注册 | 同一 runtime 的 `rt.type(name)` 复用类型节点。节点分别保存同名 class 和 alias 的声明列表；注册按追加顺序，移除最后一项后清空对应列表，增删均使相关缓存失效。普通注解名经 `rt.type`，已绑定的局部符号或泛型走自己的绑定；可选名并入 `nil`。 |
+| 原型选择 | `getProtos` 按泛型形参数量筛选；无实参保留所有零形参原型及登记顺序。有实参还检查约束，再用 `getBestMatchs` 选最匹配的原型。`isClassLike` / `isAliasLike` 判的是登记列表是否存在，不是筛选后是否还有原型。 |
+| 类型取值 | 基本类型的 `value` 保留自身。`extendsValue` 先放 `NEVER` 作为再入保护；无 class 和 alias 时保留名义节点，不直接退成 `any`。有 class 时只走类分支；否则将各别名调用结果取联合。旧联合可以保留中间别名的名字，不要求展示时全部展开。 |
+| 类的直接字段 | 按原型登记顺序合并各 class 的声明字段。读取值另计入绑定变量字段，但只采纳字面量键，不把动态键写入传播到所有同类变量。 |
+| 类的继承 | 按各原型及其声明顺序收集所有直接基类；广度优先展开具名类型和类型调用，用节点身份去重展开，避免继承环死循环。基类可以是类、泛型类型调用或结构表；继承表还会收录基类的绑定变量字段。 |
+| 字段冲突 | 读取值的合并顺序是直接字段、绑定变量字段、继承字段。`Node.Table` 默认保留前项；两个字段都能找到表值时才递归合并子字段，普通同键字段不取联合。任一输入表为开放表，合并结果仍开放。 |
+| 字段查询与可见性 | `get` 对 `any`、`unknown` 和 `truly` 返回 `any` 且标记存在；没有可展开值的名义类型返回 `never` 且标记不存在，其余委托给展开值。可见性单独查，先查自身，再在继承来源选最宽松的显式标注；无标注不压过显式标注，显式 `public` 最宽松。 |
+| 期望类型 | `expectValue` 与读取值不同：class 分支只取合并后的自身声明字段，不从读取值继承绑定变量字段或继承表；alias 分支联合各原型的值。具体转换入口有独立规则，不能用这个 getter 推断所有赋值或传参结果。 |
+| 转换 | 目标侧先尝试自定义规则，再处理 class，最后才走 alias。匹配类名的字符串字面量可作为该类；表实参同时具有部分同名字段且缺少其他字段时，只比较交集内的字段类型，其他情况照常比较。自引用比较有 32 层相容兜底。来源侧先处理 alias，再检查同名类型、传递继承和结构值。 |
+| 真值与相等收窄 | `truthy` 和 `falsy` 会先检查 alias 分支再通过 `value` 推导；纯类为真，基本类型的默认 `falsy` 为 `never`。`narrowEqual` 单独处理真/假标记、`any` 和 `unknown`，比较值为多值类型时保留两侧；余下按同一节点、字面量/联合和值转换求交集。 |
+| 泛型调用与显示 | `Node.Type:call` 是类型层调用，按实参序列缓存 `Node.Call`，不是执行 Lua 函数。默认显示类型名，可配置显示名；展开值可以独立显示结构或联合。 |
+
+### 历史验收证据
+
+- `test/node/view_type.lua`：未声明名称保留自身，多基类字段可见、自身字段压过基类字段、同名别名取联合、联合保留中间别名名、结构表作为基类、互相继承仍能读到两边字段。
+- `test/node/alias-ring.lua`：互相引用的别名不被认成表，不会在真值求值中无限递归；旧返回是 `truthy = A`、`falsy = never`。新 VM 已有的「环返回未完成」与它不是同一个结果协议。
+- `test/node/cast_table.lua` 和 `test/node/cast_type.lua`：部分字段相容的前提是已写的同名字段相容；不把缺字段与类型不匹配混为一谈。
+
+### 对新设计的约束
+
+- 已确认：命名类型求值合并同名 class 的字段和继承；没有 class 时联合同名 alias；两者同名只取 class。类和别名分别合并，类的同键字段不能套用别名的联合规则。
+- 以上优先级适用于本轮命名类型结果。旧实现的部分消费入口先判断 alias，虽然后续还会读取可能已经选择 class 的 `value`，不能据此把「class 优先」或「alias 优先」推广到所有入口。
+- 同键字段的旧前项来自原型登记与继承顺序。若新 VM 不保留等价的跨文件顺序，改变冲突结果前需讨论；不要把文件路径排序或后发布覆盖写成已确认语义。
+- 开放表、推断字段、可见性、泛型实例化、转换和收窄是历史对照，不因记录而进入当前实施范围。涉及它们时再对照对应入口和测试。
+
+## 旧结构与组合类型注解
+
+对照基线：本仓库 `688e8c889`。本节只记录旧源码与已有测试的行为，不是实现规范或兼容性承诺；新 VM 遇到相关需求时单独讨论。未重跑旧用例。
+
+| 类型或操作 | 旧行为 |
+| --- | --- |
+| 结构表与字段 | 注解结构表由 `cattable` 构造，各字段分别携带键、类型和可选标记。字面量键先查精确键，不命中再匹配可接受该键的类型键；字面量读取不匹配动态写入记录。`any` / `unknown` 键可得到现有值的联合，动态键读取走独立的 `unknownkey` 分支，不传播其他动态写入的值。源码入口为 `script/vm/coder/cat.lua`、`script/node/table.lua`。 |
+| 普通表合并 | `mergeTables` 接受显式同键处理函数。默认同键保留较早的字段，只有两边都能找到结构表值时才递归合并子字段；不是同键字段取联合。任一输入表为开放表，合并结果仍开放。源码入口为 `script/node/runtime.lua`、`script/node/table.lua`。 |
+| 结构表转换 | 一般按目标键逐项比较读取类型；表类型入口对空源表有相容特例。遇到联合走成员比较，不把联合的字段先拼成一个表再比较；普通表与类类型各有独立的转换入口。源码入口为 `script/node/table.lua`。 |
+| 联合 `A \| B` | 展平嵌套联合、按节点去重、丢弃 `never`；可以保留具名类型节点。`true` 与 `false` 合成 `boolean`，已有 `boolean` 时去掉重复覆盖的布尔字面量。旧实现会滤去求值占位，成员全是占位时回退 `any`。源码入口为 `script/node/union.lua`。 |
+| 联合读字段与转换 | 每个成员都参与读取，其读值再取联合；任一成员命中即可标记存在，这不保证所有成员都有该字段。转入联合通常匹配任一成员，转出联合检查所有成员，但旧实现跳过 `unknown` 成员。源码入口为 `script/node/union.lua`。 |
+| 交集 `A & B` | 构造时拉平、按节点去重。求值会对不含泛型的联合分配交集，并剔除算成 `never` 的分支；兼容字面量保留为更具体的结果，不兼容的基本类型可化简为 `never`。旧实现跳过参与化简的 `nil`，例如 `nil & 1` 得到 `1`，不是按通常集合语义取交。源码入口为 `script/node/intersection.lua`。 |
+| 交集字段 | 合并各结构表的不同键，显式用交集函数处理同键值。tuple 在这条路径按整数键投影成表；若还剩其他约束，就保留交集节点，查询时将其他可读成员命中的同键值继续相交。这里不走普通表合并的前项优先。源码入口为 `script/node/intersection.lua`。 |
+| 数组 `T[]` 与 tuple | 数组以一个元素类型描述正整数索引。tuple 是一张有序位置表：构造保留各位置的类型，读键委托给内部 `List:select`。数组转 tuple 时按旧特例比较元素类型与各槽位而不检查长度；tuple 转数组则通过列表比较元素。源码入口为 `script/node/array.lua`、`script/node/tuple.lua`。 |
+| 多值列表与 pack | 列表描述参数或返回槽位，不等于运行时的一张 tuple 表。它保存最小、最大项数；越过有限最大项返回 `nil` 且不命中，超过最小项通常把 `nil` 并入槽位；无界单元素列表有不加 `nil` 的旧特例。旧泛型 pack 可以绑定为 tuple；返回 `T` 是一个值，`...T` 才展开成多个槽位。源码入口为 `script/node/list.lua`、`script/node/pack.lua`、`script/node/spread.lua`。 |
+
+### 历史用例
+
+- `test/node/view_intersection.lua`：不同字段的表相交后两边字段都在；`number & 1` 得 `1`，`number & string` 得 `never`，`nil & 1` 得 `1`，未展开的具名约束可保留。
+- `test/node/intersection.lua`：覆盖重复约束化简、保留多成员交集和单结构结果。
+- `test/node/pack.lua`：覆盖 `true` 与 `false` 的联合归并、泛型 pack 到 tuple、tuple 展开回多值、tuple 与带 `n` 的表相交，以及不定长返回的槽位选择。
+- `test/node/cast_table.lua`：结构表与类的部分字段相容测试；不把这条类转换特例当成所有结构表的合并规则。
+
+## 旧 VM 的其他行为
+
+对照基线仍为 `688e8c889`。以下是旧实现和测试的参考记录，不是新 VM 的验收要求。路径均指该提交；未重跑旧用例。
+
+### 变量、表达式与控制流
+
+- **全局名先经过词法环境**：文件入口把隐式环境变量的写入值设为 `rt.VAR_G`。解析器已给普通名字绑定局部声明时，coder 取该局部的键；有 `source.env` 则取对应环境的同名子字段；两者都没有才直接查 runtime 全局。旧测试先给全局 `x` 赋 `1`，再声明 `local _ENV = { x = 2 }`，前后读取分别得 `1` 和 `2`；另有 `local _ENV = nil` 后读取 `print` 报 `global-in-nil-env` 的测试。前一用例验证词法重绑，不等于测试同一 `_ENV` 变量的流式重赋值。源码：`script/vm/coder/block.lua`、`script/vm/coder/coder.lua`；历史证据：`test/coder/flow.lua`、`test/feature/diagnostic/global-in-nil-env.lua`。
+- **变量读取有多级回退**：旧 `Node.Variable.value` 先找动态键读值或当前读值，再依次回退到期望类型、猜测值、`any`。当前值查询中，若本文件对某全局的写入仍待生效，不用全局聚合值作当前值兜底，避免把自己的后续写入读回来。变量再入时，求值上下文内返回不缓存的占位。源码：`script/node/variable.lua`。
+- **赋值不只是替换一个值**：`compileAssign` 同时处理字段登记、注解绑定与写入值。普通表字面量赋值在这条路径不写 `assignValue`，`_ENV` 是例外；匹配到注解时还把变量设为右值的期望类型来源，赋值记录仍保留原右值。要分别对照变量读取、全局环境和字段登记，不能用这一个入口概括所有赋值。源码：`script/vm/coder/state.lua`。
+- **逻辑运算保留操作数类型**：`a and b` 左侧为假时取左侧的假值部分，否则取 `b`；`a or b` 左侧为真时取左侧的真值部分，否则取 `b`。旧 coder 用三元节点表达这个选择，而不是一律返回 `boolean`。源码：`script/vm/coder/exp.lua`。
+- **字面量折叠与普通运算分开**：旧二元 coder 可直接折叠两个数值字面量或两个字符串字面量的拼接；其他有映射的运算交给 `op.*` 类型调用。它检查的是操作数的源码节点类别，不是先追变量再判断拿到了什么字面量。源码：`script/vm/coder/exp.lua`。
+- **不落入后继语句的分支不能污染读值**：旧测试中，`if not x then goto SKIP end` 后、标签前的顺序路径可以把 `x` 收窄为非 `nil`。相同原则还覆盖字段守卫和循环里的 `goto continue`。历史证据：`test/coder/goto-narrow.lua`；不意味着新 VM 要复刻旧的控制流表示。
+- **安全访问和调用会带上缺值分支**：标记为可选的字段或调用读值并入 `nil`；普通访问不因此变成可选。源码：`script/node/variable.lua`、`script/node/fcall.lua`、`script/vm/coder/exp.lua`。历史证据：`test/coder/optchain.lua` 的安全字段、调用和索引对照。
+
+### 函数调用与多值
+
+- **重载、函数联合、函数可赋值是三个入口**：调用候选用实参匹配，旧调用节点会对选中的原型建立泛型映射，再处理其返回。重载转换可选择相容签名，函数联合不能套这一规则。函数类型相互转换时参数逆变，即源函数必须能接收调用者按目标签名传来的参数。源码：`script/node/fcall.lua`、`script/node/function.lua`；历史证据：`test/node/overload.lua`、`test/node/function-variance.lua`。
+- **选第几个返回值是单独的操作**：旧 coder 用 `rt.select` 表达槽位选择。已知定长返回缺槽时，测试结果是 `nil`；它不是第一个返回值的重复，也不等同于未知函数调用的回退。历史证据：`test/coder/multi-return.lua` 有单值与双值调用的缺项断言，也有结果为 `any` 的调用对照。
+- **表达式断言不自动改写原变量类型**：旧内联 cast 用例中，带断言的表达式结果是 `string`，另一次读原值仍为 `string | nil`；这与作用于后续控制流的变量收窄是不同测试入口。历史证据：`test/coder/inline-cast.lua`。
+- **泛型结果可以再取字段**：旧用例用 `---@alias f<T> T['__index']` 对泛型实参取字段，`f<{ __index: 1 }>` 解析为 `1`。这是普通类型索引能力的例子，不代表所有 `setmetatable` 实参都能推断出 `__index`；失败的例子见下方未决记录。历史证据：`test/coder/metatable.lua`。
+
+### 表构造与字段登记
+
+- **隐式整数键只按无键项编号**：旧解析器从 `1` 开始给无键表达式项补整数键，`name = value` 和 `[key] = value` 不消耗编号。历史用例把 `x`、`y`、`['abc']`、`[10]` 与无键项混写，无键项仍落在 `[1]`。源码：`script/parser/ast/table.lua`；历史证据：`test/coder/common.lua`。
+- **仅含一个无键 `...` 的构造器有专门分支**：旧 coder 生成 `rt.array(rt.select(varargs, 1))`；普通表字面量则创建 `rt.table()`、标记 `dynamic`，再逐个登记有值的字段。这个特例不推广到混合字段的构造器；开放标记让 `hasDynamicKey()` 成立，不等于缺失的具名字段读取会返回 `any`。源码：`script/vm/coder/exp.lua`、`script/node/table.lua`。
+- **计算键要先有可用的求值节点**：旧字段 coder 会先编译作为键的调用、一元或二元表达式，再引用对应的键；方括号键另有 `bracketKey` 标记。历史用例验证这些表达式写在构造器里能完成索引，不断言所有计算键都能推到一个精确字面量。源码：`script/vm/coder/exp.lua`；历史证据：`test/coder/block.lua`。
+- **可选字段的值与字段存在标记是两回事**：创建 `Node.Field` 时，可选字段直接把 `nil` 并入字段值；结构表查中精确键仍返回存在标记。没有匹配字段则走表的缺字段路径，两种情况可能都读出 `nil`，但不是同一种命中结果。源码：`script/node/field.lua`、`script/node/table.lua`。
+
+### 字段写入与读取时序
+
+- **赋值记录与读点取值分开**：普通赋值登记带左值位置和所属语句结束位置的 `Node.Field`；变量有 `masterVariable` 时，赋值记录转到主变量。增加或撤回记录会触发缓存失效。`hasAssign()` 查是否有赋值记录，`isDefined()` 还接受只有类型注入的变量；两者都不等同于某个读点已经看到一次写入。源码：`script/vm/coder/state.lua`、`script/node/variable.lua`。
+- **环境子字段的同文件写入不能提前充当读值兜底**：`hasPendingLocalAssign` 只看与读点同 URI 的记录；至少有一项同文件写入，且这些写入的语句结束位置均不早于读点，才判为全部未生效。缺少结束位置或已有较早写入都会让这个判断失败。`getGuessValue` 在环境子字段且全部未生效时跳过等价值和父字段值兜底。这不是通用的跨文件写入顺序，也不负责替代流分析。源码：`script/node/variable.lua`。
+- **调用结果上的后续字段写可通过交集补回**：当当前值是调用结果的 `select`，旧 `.value` 把主变量的 `childsValue` 与原结果相交。猜测值另有类似分支，但要求主变量有 `assignValue`，且原结果是 `select` 或 `table`。这不同于普通表合并的前项优先，也不同于联合读字段时把缺失成员的 `nil` 带进结果。源码：`script/node/variable.lua`。
+
+### 并行赋值与右值展开
+
+- **赋值列表先在 AST 层分配槽位**：普通赋值和局部声明共用 `convertValuesToSelect`。直接出现的调用或 `...` 都先包装成取第 1 槽的节点；只有最后一个右值符合这个条件且左侧仍缺槽时，才从同一个表达式取第 2 槽及以后。括号表达式本身不是 `call` 或 `varargs`，不会触发这条展开规则；不能由此推断其他语境的括号处理。源码：`script/parser/ast/state/state.lua`、`script/parser/ast/state/local.lua`。
+- **多个槽位指向同一右值，不为每个槽复制一次调用**：取槽节点引用原表达式，旧 coder 在第 1 槽编译它，后续槽位引用同一个键，再各自生成 `rt.select`。普通赋值先编译目标表达式和全部右值，再逐槽发出赋值登记；这个顺序是旧生成逻辑，不是交换赋值精度的测试证据。源码：`script/vm/coder/exp.lua`、`script/vm/coder/state.lua`。
+- **补位与取槽失败是不同入口**：普通赋值缺右值时写 `rt.NIL`；局部声明已有至少一个初始化表达式但缺位时也补 `rt.NIL`，完全没有初始化式则不提供右值给 `compileAssign`。尾项未知调用仍会生成取槽节点，历史用例中 `any` 函数和未知表字段调用的各槽均得到 `any`，不会当作语法列表缺位一律补 `nil`。源码：`script/vm/coder/state.lua`；历史证据：`test/coder/multi-return.lua`。
+
+### 方法接收者与参数期望类型
+
+- **冒号定义的隐式 `self` 绑定到接收者**：解析器给冒号方法定义生成带 `isSelf` 的形参。旧 coder 将其标为类似 `self` 的变量，并在可取得接收者时把接收者设为 `masterVariable`。历史用例中，`function m:init()` 里的 `self.x = 1` 和 `self.y = 2` 会进入 `m` 绑定的类结构，方法签名显示为 `fun(self: A)`。源码：`script/parser/ast/state/function.lua`、`script/vm/coder/var.lua`；历史证据：`test/coder/common.lua`。
+- **显式形参名 `self` 不是无条件绑定**：旧 `looksLikeSelf` 除了处理隐式形参，还识别 `obj.field = function(self, ...)` 形态中的首个、没有匹配 `@param` 的 `self`，接收者取该字段的父值。有匹配的参数注解时不走这条启发式。源码：`script/vm/coder/coder.lua`。
+- **调用参数列表与期望类型下标分开**：调用 AST 只存源码显式传入的表达式；旧调用 coder 以此构造 `rt.fcall` 的实参，却在每个显式实参连接 `paramOf` 时，为冒号方法访问把签名下标加一。这个偏移属于期望类型路径，不能据此断言 `rt.fcall` 收到了自动插入的接收者。源码：`script/parser/ast/call.lua`、`script/vm/coder/exp.lua`。
+- **实参的期望类型不是已经选中的重载结果**：`ParamOf:getExpectValue` 可从函数变量、主变量及等价值枚举签名，把同一个槽位的声明类型取联合；遇到泛型用其约束，跳过 `any`，没有候选则返回 `nil`。普通 `ParamOf.value` 另按 `getParam` 读槽位，找不到时返回 `unknown`。源码：`script/node/param_of.lua`。
+
+### 循环变量与迭代
+
+- **数值 `for` 的边界表达式与索引变量分别编码**：基线把 `for i = ...` 标记为 `loop`，局部变量走普通 `rt.variable` 创建；block coder 编译起始值、上限和步长，但没有在这里从它们推出或写入 `i` 的类型。Lua 5.5 下首个循环变量另有 `isForConst` 标记，用于解析器的赋值检查，不是 `integer` 类型标记。源码：`script/parser/ast/state/for.lua`、`script/parser/ast/state/local.lua`、`script/vm/coder/block.lua`、`script/vm/coder/var.lua`。
+- **泛型 `for` 复用函数调用和多值选择**：先把 `in` 后的表达式组成列表，取前三槽作为迭代器、状态和初始控制值，再建模为 `iterator(state, control)`，依次把返回槽写入循环变量。这个入口不按 `pairs` 或 `ipairs` 名称分派，也没有在写槽位时单独删掉第一项的 `nil`；Lua 5.4 及以上解析器计入第四个隐式局部名额，但它不作为迭代器实参传入。源码：`script/parser/ast/state/for.lua`、`script/vm/coder/block.lua`。
+- **循环体内的退出守卫能影响后续读值**：历史用例中，`s: string | nil` 经 `if not s then break end` 后，循环体内可继续执行的路径读到 `string`；跳到体末标签的 `goto` 守卫也有同样的断言。用例没有断言退出循环后的类型。历史证据：`test/coder/goto-narrow.lua`。
+- **迭代元素推断依赖签名和实参绑定**：旧 `ipairs` 退化用例记录了传参后进入循环、在嵌套分支里读元素字段时的异常结果，不能把迭代调用模型理解为对 `T[]` 总能稳定推出 `T`。复现和背景见下方「已知未决」。
+
+### 类型收窄与减法
+
+- **真假两侧分别求值**：旧 `Node.Narrow` 把真值、按类型匹配、字段判别、相等和调用关联分别交给各自的求值入口，`otherSide()` 切换到同一次判断的另一侧。旧真值测试中 `0` 保持为真，`boolean` 分成 `true` 和 `false`；`any` 的假侧是 `false | nil`，而 `unknown` 的假侧是 `false`。后者是旧类型模型的特例，不是 Lua 运行时规则。源码：`script/node/narrow.lua`；历史证据：`test/node/truthy.lua`。
+- **按类型匹配与按值判等不同**：联合的普通匹配可按成员是否能转换到目标拆成两份。判等时，比较值自身若是多值类型，则两侧保留原类型；拿单一字面量比较时，相等侧可变成该字面量，不等侧仍可保留宽类型。例如 `string` 与 `'doc.field'` 比较，两侧分别为 `'doc.field'` 和 `string`，不是把 `string` 整块删掉。源码：`script/node/union.lua`；历史证据：`test/node/narrow.lua`。
+- **字段判别筛选的是整个基值成员**：例如 `{ type: string }` 与 `type == 'x'` 比较，基值在两侧都能保留，不把字段改写成 `'x'`；字段恰为 `'x'` 的成员则不进不等侧。旧测试还验证了缺少判别字段的成员可以留在不等侧，以及字段为 `any` 的成员可同时出现在两侧。比较单值时不能简单取相等侧的补集。源码：`script/node/node.lua`、`script/node/union.lua`；历史证据：`test/node/narrow.lua`。
+- **调用关联可以跨参数和返回槽位**：旧 `Node.Narrow` 记录要推断的槽位、用于判定的目标槽位以及匹配方式。已知候选值时逐个试函数原型，布尔候选拆成 `true`、`false` 检查，并可先从当前槽位推断泛型再检查目标槽位。当前值为 `any` 或 `unknown` 时另走从目标反推的路径。这是旧节点能力，不等于所有普通调用都会触发收窄。源码：`script/node/narrow.lua`。
+- **类型表达式减法不等于判等的不等侧**：旧 `Node.Subtract` 先化简两侧，再按左侧成员能否转换到右侧做整项移除；泛型、`any`、`unknown` 有保留特例，移空返回 `never`。这里只记录 `catsubtract` 类型表达式，不套用到 `---@cast` 指令。源码：`script/vm/coder/cat.lua`、`script/node/subtract.lua`。
+
+### 泛型绑定与签名来源
+
+- **绑定以泛型节点为键，不以名称为键**：旧 `Node.Generic:inferGeneric` 对同一节点保留第一次绑定，不会因为在另一个槽位再次命中而自动取联合；替换时没有映射就保留原泛型。历史测试还用两个名字相同的泛型分别匹配表的键和值，两份绑定互不覆盖。源码：`script/node/generic.lua`；历史证据：`test/node/infer_generic.lua`。
+- **结构匹配可以先形成候选再绑定**：`T[]` 匹配空结构表不绑定 `T`；匹配 `{ [integer]: string }` 可以绑定 `string`；匹配 `[number, string]` 可以绑定 `number | string`。反过来，用 `[T1, T2]` 匹配实际值时按槽位读；匹配结构表还能让精确整数键与宽索引键给出不同结果。这与在多个参数位置反复匹配同一个 `T` 不是同一种联合。历史证据：`test/node/infer_generic.lua`。
+- **函数调用从参数列表推断泛型**：旧 `makeGenericMap` 用形参列表匹配实参列表。在有限形参列表的匹配中，遇到第一个不存在的实参槽位，尝试用 `unknown` 匹配该槽的形参，然后停止。形参列表中的不定长尾部另可把剩余实参收成 pack；已绑定且约束为 `truly` 或 `falsy` 的泛型另有收窄步骤。源码：`script/node/function.lua`、`script/node/list.lua`。
+- **形参可选性同时影响类型和项数**：旧 `paramsPack` 对可选参数并入 `nil`，下限按非可选参数的数量计，固定上限是声明的槽位数；有可变尾参时上限改为无界。源码：`script/node/function.lua`。
+- **注解返回与函数体推断是二选一**：有显式返回定义时，旧 `returnsPack` 只从定义构造，带可选标记的返回值并入 `nil`；没有显式定义时，才对 coder 收集的各条 `return` 按槽位取联合，缺项的 `nil` 可以进入结果。没有任何返回槽位时用空列表。这是旧 VM 的行为，不改变新 VM 当前只消费签名、不读函数体的边界。源码：`script/node/function.lua`、`script/vm/coder/state.lua`。
+
+### 基础类型与签名转换
+
+- **转换有方向，不是判等**：`source:canCast(target)` 会先把直接传入的 Lua 字面量变成节点；同一节点直接通过。其余先问来源侧的 `onCanCast`，没有放行才问目标侧的 `onCanBeCast`。旧缓存按有序节点对记录转换结果；同一对重入时命中的是求值中的占位，旧实现暂时放行，达到递归深度上限也放行。这两项是旧递归护栏，不是已经证明相容。源码：`script/node/node.lua`。
+- **`any`、`unknown`、`never`、`nil` 不能套同一条规则**：历史矩阵中，`any` 与 `nil` 双向相容，`unknown` 与 `nil` 双向不相容，但 `unknown` 与数值字面量 `1` 双向相容。`never` 作来源时能转到该矩阵的其他类型；作目标时，矩阵中的 `any`、`unknown` 和 `nil` 都不能转入。历史证据：`test/node/cast_base.lua`。
+- **字面量匹配值，宽类型不能倒推成某个值**：`1` 和 `1.0` 双向相容，均可转 `integer`；`1.1` 只能转到更宽的 `number`，不能转 `integer`。宽类型 `number` 不能转 `integer`，`integer` 也不能转成单独的 `1`；相同字符串内容不因引号样式不同而失配。源码：`script/node/value.lua`；历史证据：`test/node/cast_base.lua`。
+- **目标的每条签名都要被来源覆盖**：单签名比较把目标参数列表转向来源参数列表（逆变），把来源返回列表转向目标返回列表（协变）。有重载时，每条目标签名至少需要一条相容的来源签名；带重载的占位主签名不计入候选。旧测试中 `fun(number): integer` 可转成 `fun(integer): number`，反向不行。这是函数值转换，不是实参调用时选重载。源码：`script/node/function.lua`；历史证据：`test/node/function-variance.lua`、`test/node/overload.lua`。
+
+### 类型索引与模板
+
+- **类型索引区分字段值和期望类型**：普通 LuaCats `T[K]` 生成 `rt.index`，求值委托给 `T:get(K)`，索引节点自身不保留 `get` 的存在标记；带 `onlyExpect` 的内部索引则调用 `getExpect`。泛型替换同时处理表头和键；若替换需要新建索引，旧代码没有传递 `onlyExpect`，不能假定这个标记总能保留。源码：`script/vm/coder/cat.lua`、`script/node/index.lua`。
+- **索引也可以从值反推键**：旧 `Index:inferGeneric` 用传入类型调用表头的 `keyOf`，再拿所得键匹配索引位置的泛型。这和先有 `K` 再求 `T[K]` 方向相反，能反推出什么取决于表头的 `keyOf`。源码：`script/node/index.lua`；历史证据：`test/node/infer_generic.lua`。
+- **正向模板以字面量构造类型名**：旧 `Node.Template` 拼接固定片段和泛型绑定里的字面量，再以拼出的名字取 `rt.type`，不是搜索现有名称，也不是返回同内容的字符串字面量。有多个可展开的字面量时取组合所得类型的联合；没有拼出任何名称时返回 `unknown`。历史节点测试中，`X1 | X2` 和 `Y1 | Y2` 生成四种 `xyzX?.Y?.xyz` 名称；这里不据此确认对应源码写法都已接入。源码：`script/node/template.lua`；历史证据：`test/node/generic.lua`。
+- **反向模板从实参字面量构造泛型绑定**：旧 `Node.OddTemplate` 在推断时把实参字面量填进模板，用生成的名义类型绑定占位泛型，例如 `abc.` 加 `"X"` 绑定为 `abc.X`。相反，已有绑定时做泛型替换会直接返回首个可用映射，不重新拼接前缀；历史测试中的已有绑定为字符串字面量 `"X"` 时，结果仍为 `"X"`。源码：`script/node/odd_template.lua`；历史证据：`test/node/infer_generic.lua`、`test/node/generic.lua`。
+
+### 自定义别名与元编程
+
+- **定义期和求值期分开**：旧 `catblock` 在 coder 运行时通过 `playground.env` 提供注解块的环境。`alias:define` 当场声明类型参数或设置固定类型值；`onValue` 注册的是别名求值回调。回调按位置和参数名读取类型实参，缺项补 `never`。这走的是类型别名求值，不是执行普通 Lua 函数体。源码：`script/vm/coder/cat.lua`、`script/custom/alias.lua`。
+- **联合实参由回调决定是否分发**：同样传入 `10 | 20`，直接用 `c.array(c.args[1])` 得到 `(10 | 20)[]`；显式对每个成员构造数组则得到 `10[] | 20[]`。不是每次类型调用都自动展开联合。历史证据：`test/coder/custom.lua`。
+- **回调结果可以随依赖变化重新求值**：历史用例中，回调读取 `XXX.x`，`XXX` 未声明时结果为 `never`，分别登记值为 `123` 或 `345` 的别名后读到对应字面量，撤回又回到 `never`。依赖工作区文件集合的自定义别名还可用 `resetCacheOnScopeChanged` 声明该依赖。源码：`script/custom/context.lua`、`script/custom/alias.lua`；历史证据：`test/node/custom.lua`。
+- **撤回定义不等于删除名义类型**：coder 持有 playground，playground 持有自定义别名；历史测试释放 playground 后，`Test` 的展开值从 `1` 回到名义类型 `Test`。为 hover、补全和跳转注册的回调另有独立入口，不改变别名的值求解。源码：`script/vm/coder/cat.lua`、`script/custom/playground.lua`、`script/custom/alias.lua`；历史证据：`test/node/custom.lua`。
+
+### 文件与缓存
+
+- **按 URI 保留文件对象，按文档版本和 runtime 世代判断是否重索引**：同步索引在旧版本已覆盖当前文档且世代一致时跳过；需要更新时，先生成新 coder，释放旧 coder，再运行新 coder。异步入口可等待正在做的索引；等待期间被更高版本取代的请求可以跳过。源码：`script/vm/vm.lua`、`script/vm/virtual_file.lua`。
+- **索引的撤回挂在 coder 生命周期上**：旧中间代码把已登记的清理动作逆序绑定到 coder；赋值登记与变量、类之间的关联有对应的撤回动作。删除文件走文件对象的销毁路径，重索引则释放旧 coder。基线虽然仍有 `VM.Contribute`，其 `commit` 和 `revert` 的实际登记代码已停用，不能把它当成运行中的撤回入口。源码：`script/vm/virtual_file.lua`、`script/vm/coder/coder.lua`、`script/vm/coder/state.lua`、`script/vm/contribute.lua`。
+- **全局定义位置不只靠文件内偏移区分**：旧目录用例在第三个文件查询 `foo` 的定义，先索引 A，只返回 A；再索引 B，返回 A 和 B。即使 A、B 中两个定义位于相同偏移，或者改走异步索引，也要保留两个 URI。这里验证的是定义位置更新，不是断言 `foo` 的类型如何合并。历史证据：`test/project/global-cache.lua`、`test/project/global-cache2.lua`。
+- **文件顶层返回值是单独的查询入口**：根块编入 `@main` 函数记录顶层 `return`，虚拟文件通过 `getMainReturn` 取结果；旧模块用例通过 scope 查询命中文件的顶层返回，而不是从全局声明表找模块值。源码：`script/vm/coder/block.lua`、`script/vm/virtual_file.lua`；历史证据：`test/project/require.lua`。
+- **节点依赖用于定向失效**：读其他节点时可通过 `addRef` 登记弱引用依赖，`flushCache` 将节点交给 runtime 收集；实际清理也会清转换缓存。旧测试验证增删表字段、改类以及改函数后，已查询过的派生结果可以更新。源码：`script/node/ref_module.lua`、`script/node/runtime.lua`；历史证据：`test/node/flush.lua`。
+- **求值期间缓存身份稳定**：旧 runtime 每个协程维持求值上下文栈，嵌套求值压入独立上下文，退出后恢复外层。缓存锁归零才应用待处理的失效，异常也会清理上下文。历史证据：`test/node/eval-context.lua`，包括求值内读到旧缓存、退出后读到新值。与新快照 VM 的嵌套复用、整代失效不是同一种机制。
+- **模块路径搜索与模块结果分开**：默认 `scope:searchFiles('a.b')` 可同时列出 `a/b.lua` 与 `a/b/init.lua`，分别标记 `?.lua` 和 `?/init.lua`；`pathStrict` 会限制根下子目录的后缀匹配。模块结果另经泛型签名及 `Module<T>` 自定义 alias 求值，历史用例可以让同一套调用机制从模块名字面量取得结果。历史证据：`test/project/require-path.lua`、`test/project/require.lua`。
+- **模块缓存对候选集合的变化敏感**：旧用例先在工作区未加载完整时通过 `?/init.lua` 得到 `log/init.lua`；根目录的 `log.lua` 加入后，应重新解析到优先的 `?.lua` 结果，不继续用旧命中。历史证据：`test/project/require-cache.lua`。
+
+### 调用候选与返回合并
+
+- **求返回值时的候选回退，不代表实参合法**：`FCall` 枚举函数并排除占位原型；多候选时尝试按实参列表相容性筛选，有至少一个相容项才使用筛选结果，否则保留原候选。单一候选不做这轮筛选。旧排名在至少有一项未超过形参上限时优先这组，否则仍比较超限项；再按声明参数数与实参数的距离、逐槽类型具体程度排序。具体程度使用方向性转换，`any` 较宽。比较无法区分所有候选时可能保留多项，不保证总选唯一签名。源码：`script/node/fcall.lua`、`script/node/runtime-helper.lua`。
+- **候选确定后才实例化签名并合并返回**：选中的签名先按实参绑定泛型，仍无绑定的泛型优先用默认类型，再用约束。多个已选签名的返回值按相同槽位取联合，缺项补 `nil`。无可用函数原型时结果为 `any`，取任意槽也沿用该回退；可选链调用则在取每个返回槽时都并入 `nil`。不定长尾部另有合并分支，不可按固定返回项数解释。源码：`script/node/fcall.lua`；历史证据：`test/coder/multi-return.lua`、`test/node/pack.lua`。
+
+### 注解登记与版本特例
+
+- **注解被编译或登记，不等于已改变读值**：`@narrow` 的类型被编译并进入注解组，函数 coder 再将相邻的声明登记为参数名与收窄类型；不能把登记本身当成所有调用点都会收窄的证据。此基线的语句 `@cast` coder 只编译各项类型，不在该入口发出变量写入；它不是内联 cast，也不等同于类型表达式减法。`@see` 与 `@diagnostic` 可进入注解组但不产生求值节点；后者保留组末位置，仍可能影响相邻判断。源码：`script/vm/coder/cat.lua`、`script/vm/coder/function.lua`。
+- **Lua 5.5 的显式全局声明与环境仍有关联**：`global` 带初始化值时由 coder 在相应环境子字段登记写入。历史用例中，内层重绑 `_ENV` 后读 `x` 取内层字段，离开后又读外层值；该内层环境声明的 `y` 没有出现在共享 runtime 全局中。命名可变参数 `...args` 走专门的表建模，旧局部变量 coder 给它整数索引和 `n: integer` 字段；该表不等同于注解里的泛型 pack。源码：`script/vm/coder/state.lua`、`script/vm/coder/var.lua`；历史证据：`test/coder/lua55.lua`。
+
+### 类型展示与编译边界
+
+- **展示文本不决定语义**：节点可按值、键、变量、参数或列表来显示；显示器可省略表或函数细节，或者按外部/子类视角筛掉部分字段。这不等于字段不参与类型读取。深度或循环护栏可把显示截成 `...`；列表也会省略中间项。例如历史测试里的长列表显示 `1, 2, 3, 4, ...(+3)..., 8, 9, 10`，但末值仍能读到 `10`。字符串引号可保留原样，转换比较则按字面量内容。源码：`script/node/view.lua`、`script/node/table.lua`；历史证据：`test/node/view.lua`、`test/node/vararg.lua`。
+- **旧异步编译只跨线程传中间结果**：worker 用文本、URI 和编译选项生成中间代码与错误；调用侧加载代码，再由文件所属 scope 运行 coder，构建并登记语义节点。不跨线程传旧 AST 或 Node 对象，也不把这条历史流程当成新快照 VM 的设计要求。源码：`script/vm/coder/coder-worker.lua`、`script/vm/coder/coder.lua`、`script/vm/virtual_file.lua`。
+
+### 历史备忘范围
+
+以上按旧 VM 的可观察行为整理：声明和类型运算、变量和字段、函数和多值、控制流、扩展机制，以及文件和缓存。证据分为基线源码路径与历史测试断言；没有重跑基线，也没有逐条迁移 LSP 诊断、补全和跳转用例。文中的旧回退、实现护栏和已知限制均不自动成为新 VM 的要求；与新设计有实质差异时，回到相应入口和用例单独讨论。
+
 ## 已知未决
 
 - **元编程（后续需求）**：项目未来需要支持元编程。旧 v4 曾用 `Custom` 类做过初步实现，届时可作为历史参考。等重构推进到这一项再评估方案；目前不决定是否沿用 `Custom`，也不启动实现。

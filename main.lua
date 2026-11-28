@@ -39,4 +39,3 @@ ls.server = languageServer.create()
 ls.server:start()
 
 ls.eventLoop.start(nil, log.error)
-

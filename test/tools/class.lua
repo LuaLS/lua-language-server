@@ -20,4 +20,3 @@ assert(received == 1)
 class.declare 'Test.Tools.SetterBase'
 child.value = 2
 assert(received == 2)
-

@@ -14,4 +14,3 @@ assert(list:getSize() == 2)
 assert(list:getHead() == 'third')
 assert(list:getBefore('second') == 'third')
 assert(not list:has('first'))
-

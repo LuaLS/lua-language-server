@@ -28,4 +28,8 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 
 #### Scenario: 读取局部变量
 - **WHEN** 对 `local x = 1; return x` 快照中 `return` 的 `x` 读取节点求值
-- **THEN** VM SHALL 得到字面量 `1`
+- **THEN** VM SHALL 得到隐式声明类型 `integer`，而不是字面量 `1`
+
+#### Scenario: 数值常量折叠不跨变量读取
+- **WHEN** 分别查询 `local x = 1 + 1` 的右侧和 `local x = 1; local y = x + 1` 中 `y` 的右侧
+- **THEN** VM SHALL 将前者折叠为 `2`，并仅推导后者的类型 `integer`

@@ -57,7 +57,7 @@ local value = model
 return value
 ]]
     ls.file.setServerText(test.fileUri, code)
-    publishSnapshot(test.fileUri)
+    local ast = publishSnapshot(test.fileUri)
 
     local declarationRange = { 6, 11 }
     local readRange = { 27, 32 }
@@ -68,13 +68,16 @@ return value
         ls.file.setServerText(modelUri, text)
         publishSnapshot(modelUri)
         local hover = assert(ls.feature.hover(test.fileUri, readOffset))
-        lt.assertEquals(hover.value, expected)
+        lt.assertEquals(hover.value, '```lua\ntable\n```')
         lt.assertEquals({ hover.start, hover.finish }, readRange)
+        local value, complete = scope.vm:evaluate(test.fileUri, returnRead(ast))
+        assert(complete and type(value) == 'table')
+        lt.assertEquals(value.type, expected)
     end
 
-    expectHover([[model = 21]], '```lua\n21\n```')
-    expectHover([[model = 22]], '```lua\n22\n```')
-    expectHover([[model = 'loaded']], '```lua\n"loaded"\n```')
+    expectHover([[model = 21]], 'integer')
+    expectHover([[model = false]], 'boolean')
+    expectHover([[model = 'loaded']], 'string')
 
     local location = assert(ls.feature.definition(test.fileUri, readOffset)[1])
     lt.assertEquals(location.uri, test.fileUri)

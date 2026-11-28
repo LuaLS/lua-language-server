@@ -28,11 +28,97 @@ local function expectIncomplete(code)
     lt.assertEquals(value, nil, code)
 end
 
-local function expectReturnType(code, expected)
-    local value, complete = evaluateReturn(code)
+local function expectReturnType(code, expected, options)
+    local value, complete = evaluateReturn(code, options)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(type(value), 'table', code)
     lt.assertEquals(value.type, expected, code)
+end
+
+expectReturnType([[
+---@type string
+local value = 1
+return value
+]], 'string')
+
+expectReturnType([[
+---@type any
+local value = 1
+return value
+]], 'any')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@type Project.Id
+    local value = false
+    return value
+    ]])
+    local read = returnRead(ast)
+    local function expectType(expected)
+        local value, complete = vm:evaluate('usage.lua', read)
+        if expected then
+            assert(complete and type(value) == 'table')
+            lt.assertEquals(value.type, expected)
+        else
+            lt.assertEquals(complete, false)
+            lt.assertEquals(value, nil)
+            lt.assertEquals(vm.values['usage.lua']?[read], nil)
+        end
+    end
+
+    expectType(nil)
+    publishCode(vm, 'types.lua', '---@alias Project.Id integer')
+    expectType('integer')
+    publishCode(vm, 'types.lua', '---@alias Project.Id string')
+    expectType('string')
+    publishCode(vm, 'duplicate.lua', '---@alias Project.Id boolean')
+    expectType(nil)
+    vm:publish('duplicate.lua', nil)
+    expectType('string')
+    vm:publish('types.lua', nil)
+    expectType(nil)
+    publishCode(vm, 'types.lua', '---@alias(local) Project.Id integer')
+    expectType(nil)
+end
+
+expectIncomplete [[
+---@alias First Second
+---@alias Second First
+---@type First
+local value = 1
+return value
+]]
+
+expectReturnType([[
+---@alias(local) PrivateId integer
+---@type PrivateId
+local value = false
+return value
+]], 'integer')
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@class Project.Record
+    ---@field id integer
+    ---@class Project.Other
+    ---@field id boolean
+
+    ---@field detached string
+    ---@alias Project.Row Project.Record
+    ]])
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@type Project.Row
+    local record = {}
+    return record.id, record.detached
+    ]])
+    local field = returnRead(ast)
+    local value, complete = vm:evaluate('usage.lua', field)
+    assert(complete and type(value) == 'table')
+    lt.assertEquals(value.type, 'integer')
+    local _, detached = vm:evaluate('usage.lua', assert(ast.next[field]))
+    lt.assertEquals(detached, false)
 end
 
 -- 函数签名与调用返回
@@ -111,40 +197,44 @@ return second
 expectReturn([[return true]], true)
 expectReturn([[return nil]], nil)
 expectReturn([[return 0xA23p-4]], 162.1875)
-expectReturn([[
-local label = 'a\x62'
-return label
-]], 'ab')
+expectReturnType([[local x = 1; return x]], 'integer')
+expectReturnType([[local x = 1; x = 'text'; return x]], 'integer')
+expectReturn([[return 1 + 1]], 2)
+expectReturnType([[local x = 1; return x + 1]], 'integer')
+expectReturnType([[local object = { count = 1 }; return (object.count) + 1]], 'integer')
+expectReturnType([[return 1.0 - 1.0]], 'float')
+expectIncomplete [[return 1 / 0]]
+expectReturn([[return 'a\x62']], 'ab')
 
-expectReturn([[
+expectReturnType([[
 local value = 1
 local saved = ((value))
 return (saved)
-]], 1)
+]], 'integer')
 
-expectReturn([[
+expectReturnType([[
 local value = 2
 return -value^2 + 3 * value
-]], 2)
+]], 'float')
 
 expectReturn([[return 2^3^2]], 512)
 expectReturn([[return 10 - 3 - 2]], 5)
 expectReturn([[return 1 << 2 + 1]], 8)
-expectReturn([[return false and require 'missing']], false)
-expectReturn([[return 'ok' or require 'missing']], 'ok')
+expectReturnType([[return false and require 'missing']], 'any')
+expectReturnType([[return 'ok' or require 'missing']], 'any')
 expectIncomplete [[return 1 // 0]]
 
 -- 局部变量、遮蔽与块作用域
-expectReturn([[
+expectReturnType([[
 local value = 1
 return value
-]], 1)
+]], 'integer')
 
-expectReturn([[
+expectReturnType([[
 local value = 1
-local value = 2
+local value = 'shadow'
 return value
-]], 2)
+]], 'string')
 
 expectReturn([[
 local x = 1
@@ -157,36 +247,36 @@ local value = 1
 return missing
 ]], nil)
 
-expectReturn([[
+expectReturnType([[
 local value = 1
 local value = value
 return value
-]], 1)
+]], 'integer')
 
 expectReturn([[
 local value = value
 return value
 ]], nil)
 
-expectReturn([[
+expectReturnType([[
 local value = 1
 local saved = value
-local value = 2
+local value = 'shadow'
 return saved
-]], 1)
+]], 'integer')
 
-expectReturn([[
+expectReturnType([[
 local value = 1
 do
-    local value = 2
+    local value = 'shadow'
 end
 return value
-]], 1)
+]], 'integer')
 
-expectReturn([[
+expectReturnType([[
 local enabled = false
 return enabled
-]], false)
+]], 'boolean')
 
 do
     local code = [[
@@ -205,7 +295,9 @@ do
     local savedDeclaration = ast.first[block]
     local shadowingDeclaration = ast.next[savedDeclaration]
     local innerReturn = ast.next[shadowingDeclaration]
-    lt.assertEquals(vm:evaluate('test.lua', ast.first[innerReturn]), 1)
+    local saved = vm:evaluate('test.lua', ast.first[innerReturn])
+    assert(type(saved) == 'table')
+    lt.assertEquals(saved.type, 'integer')
     local value, complete = vm:evaluate('test.lua', returnRead(ast))
     lt.assertEquals(complete, true)
     lt.assertEquals(value, nil)
@@ -257,7 +349,9 @@ do
     local graph = assert(vm:getGraph('test.lua'))
 
     lt.assertEquals(graph.definitions[ast.first[innerReturn]], functionName)
-    lt.assertEquals(vm:evaluate('test.lua', returnRead(ast)), 1)
+    local value = vm:evaluate('test.lua', returnRead(ast))
+    assert(type(value) == 'table')
+    lt.assertEquals(value.type, 'integer')
 end
 
 local function expectReadBindings(code, name, expected)
@@ -316,11 +410,11 @@ return value
 ]], 'value', { 1, 2, 1, 3, 1, 4, 5, 5, 1 })
 
 -- 多值声明、赋值与返回
-expectReturn([[
+expectReturnType([[
 local x = 1
 local x, y = 2, x
 return y
-]], 1)
+]], 'integer')
 
 expectReturn([[
 local x, y = 1
@@ -337,31 +431,31 @@ local x, y = f()
 return y
 ]]
 
-expectReturn([[
+expectReturnType([[
 local x, y = 1, 2
 x, y = y, x
 return x * 10 + y
-]], 21)
+]], 'integer')
 
-expectReturn([[
+expectReturnType([[
 local x = 1
 local before = x
 do
     x = 2
 end
 return before * 10 + x
-]], 12)
+]], 'integer')
 
-expectReturn([[
+expectReturnType([[
 local x, y = 1, 2
 x, y = 3
 return y
-]], nil)
+]], 'integer')
 
-expectReturn([[
+expectReturnType([[
 local <const> x, y = 1, 2
 return y
-]], 2, { version = 'Lua 5.5' })
+]], 'integer', { version = 'Lua 5.5' })
 
 do
     local code = [[
@@ -371,7 +465,9 @@ do
     local vm = newVM()
     local ast = publishCode(vm, 'test.lua', code)
     local secondResult = assert(ast.next[returnRead(ast)], 'missing second return expression')
-    lt.assertEquals(vm:evaluate('test.lua', secondResult), 2)
+    local value = vm:evaluate('test.lua', secondResult)
+    assert(type(value) == 'table')
+    lt.assertEquals(value.type, 'integer')
 end
 
 -- 表字段与对象身份
@@ -380,8 +476,14 @@ expectIncomplete [[return setmetatable({}, {})]]
 expectReturn([[
 local object = { flag = false }
 setmetatable(object, { __index = { flag = true, count = 8 } })
-return object.flag == false and object.count == nil
-]], true)
+return object.flag
+]], false)
+
+expectReturn([[
+local object = {}
+setmetatable(object, { __index = { count = 8 } })
+return object.count
+]], nil)
 
 expectReturnType([[
 ---@type fun(): string
@@ -398,30 +500,36 @@ end
 return object:accept('text')
 ]], 'string')
 
-expectReturn([[
+expectReturnType([[
 local values = { count = 1 }
 local alias = values
 local before = values.count
 alias['count'] = 4
 return before * 10 + values.count
-]], 14)
-
-expectReturn([=[
-local key = 'size'
-local values = { 2, [key] = 4, extra = { 8 }, 16 }
-return values.size + values.extra[1] + values[2]
-]=], 28)
+]], 'integer')
 
 expectReturn([[
+local values = { count = 1 }
+local alias = values
+alias['count'] = 4
+return values.count
+]], 4)
+
+expectReturnType([=[
+local values = { 2, ['size'] = 4, extra = { 8 }, 16 }
+return values.size + values.extra[1] + values[2]
+]=], 'integer')
+
+expectReturnType([[
 local values = {}
 local alias = values
 return alias == values
-]], true)
+]], 'boolean')
 
-expectReturn([[
+expectReturnType([[
 local values = {}
 return values == {}
-]], false)
+]], 'boolean')
 
 expectReturn([[return ({ 1 }).missing]], nil)
 expectIncomplete [[return { [nil] = 1 }]]
@@ -486,7 +594,8 @@ do
     return value, 3
     ]])
     local value, found = vm:getMainReturn('module.lua')
-    lt.assertEquals(value, 2)
+    assert(type(value) == 'table')
+    lt.assertEquals(value.type, 'integer')
     lt.assertEquals(found, true)
 end
 

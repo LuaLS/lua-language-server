@@ -14,6 +14,13 @@ local function firstLocalName(ast)
     return ast.first[declaration]
 end
 
+local function expectType(vm, uri, node, expected)
+    local value, complete = vm:evaluate(uri, node)
+    assert(complete and type(value) == 'table')
+    lt.assertEquals(value.type, expected)
+    return value
+end
+
 -- 重发同一份快照保留缓存；替换任一文件的快照使整代缓存失效。
 do
     local vm = newVM()
@@ -22,18 +29,18 @@ do
     return value
     ]])
     local second, secondRead = publishCode(vm, 'b.lua', [[
-    local value = 2
+    local value = 'second'
     return value
     ]])
-    lt.assertEquals(vm:evaluate('a.lua', firstRead), 1)
-    lt.assertEquals(vm:evaluate('b.lua', secondRead), 2)
+    local firstValue = expectType(vm, 'a.lua', firstRead, 'integer')
+    local secondValue = expectType(vm, 'b.lua', secondRead, 'string')
 
     local firstGraph, secondGraph = vm.graphs['a.lua'], vm.graphs['b.lua']
     local firstValues = assert(vm.values['a.lua'])
     local secondValues = assert(vm.values['b.lua'])
     assert(vm:getGraph('a.lua') == firstGraph, 'expected the cached binding graph')
-    lt.assertEquals(firstValues[firstRead], 1)
-    lt.assertEquals(secondValues[secondRead], 2)
+    assert(firstValues[firstRead] == firstValue)
+    assert(secondValues[secondRead] == secondValue)
 
     vm:publish('b.lua', second)
     assert(vm.graphs['b.lua'] == secondGraph, 'publishing the same snapshot replaced the binding graph')
@@ -44,7 +51,7 @@ do
     lt.assertEquals(originalLocations['b.lua'][1], firstLocalName(second))
 
     local updated, updatedRead = publishCode(vm, 'b.lua', [[
-    local renamed = 3
+    local renamed = false
     return renamed
     ]])
     assert(vm.files['a.lua'] == first, 'publishing b.lua replaced the snapshot for a.lua')
@@ -56,8 +63,8 @@ do
     lt.assertEquals(next(vm.graphs), nil)
     lt.assertEquals(next(vm.values), nil)
 
-    lt.assertEquals(vm:evaluate('a.lua', firstRead), 1)
-    lt.assertEquals(vm:evaluate('b.lua', updatedRead), 3)
+    expectType(vm, 'a.lua', firstRead, 'integer')
+    expectType(vm, 'b.lua', updatedRead, 'boolean')
     assert(vm.graphs['a.lua'] ~= firstGraph)
     assert(vm.graphs['b.lua'] ~= secondGraph)
     assert(vm.values['a.lua'] ~= firstValues)
@@ -71,7 +78,7 @@ do
     local value = 3
     return value
     ]])
-    lt.assertEquals(vm:evaluate('test.lua', read), 3)
+    local original = expectType(vm, 'test.lua', read, 'integer')
 
     local expectedFailure = {}
     local ok, failure = pcall(function ()
@@ -82,7 +89,7 @@ do
                 assert(nested == context, 'nested evaluation did not reuse the context')
                 local locations = assert(vm:getDeclarations('value'))
                 lt.assertEquals(locations['test.lua'][1], firstLocalName(ast))
-                lt.assertEquals(vm:evaluate('test.lua', read), 3)
+                assert(vm:evaluate('test.lua', read) == original)
             end)
             error(expectedFailure)
         end)
@@ -112,7 +119,7 @@ do
     lt.assertEquals(vm.values['test.lua'], nil)
 
     graph.initializers[read] = initializer
-    lt.assertEquals(vm:evaluate('test.lua', read), 1)
+    expectType(vm, 'test.lua', read, 'integer')
 end
 
 -- 关闭暂停中的求值协程也会应用待处理的删除。

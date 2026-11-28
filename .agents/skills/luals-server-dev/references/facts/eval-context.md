@@ -5,10 +5,25 @@
 ## S1 新快照 VM 可独立加载目录并测量求值
 
 - 断言：目录测试不启动 LSP，递归发布 Lua 文件后，再在同一求值上下文内查询快照。默认夹具显式断言跨文件求值结果；外部目录的完成数表示查询覆盖情况，不表示语义正确率。
-- 证据：`test/project/snapshot.lua`。`--test project.snapshot --mem-limit=2`：2 个文件、0 条语法错误、3/3 个查询完成，跨文件返回值为 `42`。
+- 证据：`test/project/snapshot.lua`。`--test project.snapshot --mem-limit=2`：2 个文件、0 条语法错误、3/3 个查询完成，跨文件表达式的返回类型为 `integer`，不再断言具体值 `42`。
+
 - 实测：`--test project.snapshot --test-project=test/vm/snapshot --mem-limit=2`：6 个文件、30,032 字节，默认解析配置下报告 1 条语法错误，724/1,922 个查询完成；加载/求值 CPU 时间为 0.009/0.003 秒；GC 后 Lua 堆为加载前 0.74、加载后 0.98、求值后 1.06 MiB。Lua 堆不等于进程驻留或峰值内存。
 - 代码：`test/project/snapshot.lua`，通过 `script/vm/snapshot.lua` 发布并查询。
 - 状态：成立（2026-11-29；目录测试入口与内置夹具已运行）。
+
+## S2 局部读取提供声明类型，不向算术传播常量
+
+- 断言：`local x = 1; return x` 得到 `integer`。对 `x` 后续赋值不改变初始化给出的声明类型。`1 + 1` 折叠为 `2`，`x + 1` 和 `(object.count) + 1` 只得到 `integer`。
+- 证据：`test/vm/snapshot/evaluation.lua`。新增读取回归在修正前得到数字 `1` 而失败；修正后 `--test vm.snapshot` 和当前启用的全量测试通过。
+- 代码：`script/vm/snapshot.lua` 的局部声明绑定、`evaluateInitializer` 和 `evaluateOperation`。
+- 状态：成立。
+
+## S3 显式类型随发布换代，未完成结果不入缓存
+
+- 断言：单局部的显式 `string` 与 `any` 优先于隐式初始化类型。跨文件别名发布、替换、移除后，读取依次得到新类型或未完成；重名、循环和不可见别名不产生完成态缓存。类的直接声明字段不需要初始化表里存在同名字段。
+- 证据：`test/vm/snapshot/evaluation.lua`。显式 `string` 回归在接入前实际为 `integer`；修正后 `--test vm.snapshot` 和当前启用的全量测试通过。目录夹具仍为 2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。
+- 代码：`script/vm/snapshot.lua` 的声明绑定、命名类型求值与类字段查询。
+- 状态：成立。
 
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 

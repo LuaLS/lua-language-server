@@ -73,8 +73,8 @@ if root == fixtureRoot then
     lt.assertEquals(#uris, 2)
     lt.assertEquals(errors, 0)
     local value, ready = vm:getMainReturn(root / 'entry.lua')
-    lt.assertEquals(ready, true)
-    lt.assertEquals(value, 42)
+    assert(ready and type(value) == 'table')
+    lt.assertEquals(value.type, 'integer')
 end
 
 print('项目：{}，Lua 文件：{}，源码：{} 字节，语法错误：{}' % { root, #uris, bytes, errors })

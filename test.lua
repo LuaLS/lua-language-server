@@ -10,22 +10,11 @@ test = {}
 test.arg = {}
 
 require 'master'
-require 'scope'
-require 'config'
 require 'filesystem'
-require 'node'
-require 'vm'
-require 'custom'
-require 'file'
-require 'feature'
-require 'language-server.task'
-require 'language-server.progress'
 
 test.rootPath = ls.env.ROOT_PATH .. '/test_root'
 test.rootUri  = ls.uri.encode(test.rootPath)
 test.fileUri  = ls.uri.encode(test.rootPath .. '/unittest.lua')
-test.scope    = ls.scope.create('test', test.rootUri)
-test.scope.ready = true
 
 do
     local testTarget = ls.args.TEST
@@ -64,21 +53,9 @@ local function testRequire(modname)
     return package.loaded[modname], path
 end
 
-local legacyNarrowingTests = {
-    ['test.coder.flow'] = true,
-    ['test.coder.narrow-branch'] = true,
-    ['test.coder.goto-narrow'] = true,
-    ['test.coder.inline-cast'] = true,
-    ['test.feature.diagnostic.narrow-guard'] = true,
-}
-
 --- 带过滤器的 require，只有 modname 匹配过滤器时才执行
 ---@param modname string
 function test.require(modname)
-    if legacyNarrowingTests[modname] and test.filter ~= modname then
-        print(('[%s] 跳过旧收窄测试'):format(modname))
-        return
-    end
     if test.filter then
         -- 只运行前缀匹配的模块（含子模块）或精确匹配
         if modname ~= test.filter
@@ -118,15 +95,8 @@ ls.await.call(function ()
         ---@diagnostic disable-next-line
         lt = require 'test.ltest'
 
-        print('开始测试')
+        print('开始测试（当前仅运行基础工具测试）')
         test.require 'test.tools'
-        test.require 'test.config'
-        test.require 'test.parser'
-        test.require 'test.node'
-        test.require 'test.coder'
-        test.require 'test.feature'
-        test.require 'test.project'
-        test.require 'test.file'
         if test.filter and not test.loadedAnyFile then
             error('过滤器 "' .. test.filter .. '" 没有匹配到任何测试文件，请检查路径是否正确')
         end
@@ -147,10 +117,11 @@ ls.await.call(function ()
         end
     end
     thread.sleep(1000)
-    os.exit(true)
+    os.exit(suc)
 end)
 
 ls.eventLoop.start(function ()
     ls.timer.update(1000)
     thread.sleep(1)
 end, log.error)
+

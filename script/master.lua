@@ -79,8 +79,10 @@ log.info('VERSION:', ls.env.version)
 log.info('LOGLEVEL:', ls.args.LOGLEVEL)
 
 local function reportStatus()
+    if not ls.server then
+        return
+    end
     local document = require 'scope.document'
-    local vfile = require 'vm.virtual_file'
 
     local lines = {}
     lines[#lines+1] = ''
@@ -91,9 +93,9 @@ local function reportStatus()
     lines[#lines+1] = '  File Count: {} / {}' % { ls.util.countTable(ls.file.all), ls.util.countTable(ls.file.traceMap) }
     lines[#lines+1] = '  Document Count: {}' % { ls.util.countTable(document.traceDocumentMap) }
     lines[#lines+1] = '  AST Count: {}' % { ls.util.countTable(document.traceAstMap) }
-    lines[#lines+1] = '  Virtual File Count: {}' % { ls.util.countTable(vfile.traceMap) }
     lines[#lines+1] = '=============================='
     log.info(table.concat(lines, '\n'))
 end
 
 ls.timer.loop(60, reportStatus)
+

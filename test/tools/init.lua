@@ -6,4 +6,3 @@ test.require 'test.tools.facts'
 test.require 'test.tools.class'
 test.require 'test.tools.linked-table'
 -- test.require 'test.tools.filewatch'
-

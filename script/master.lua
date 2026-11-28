@@ -98,4 +98,3 @@ local function reportStatus()
 end
 
 ls.timer.loop(60, reportStatus)
-

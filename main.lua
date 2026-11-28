@@ -14,6 +14,10 @@ if ls.args.TEST then
     return
 end
 
+if not package.searchpath('vm', package.path) or not package.searchpath('parser', package.path) then
+    error('The new AST and VM are not connected to the language server yet.', 0)
+end
+
 xpcall(function ()
     if not ls.args.DEVELOP then
         return
@@ -35,3 +39,4 @@ ls.server = languageServer.create()
 ls.server:start()
 
 ls.eventLoop.start(nil, log.error)
+

@@ -375,6 +375,63 @@ do
 end
 
 -- 表字段与对象身份
+expectReturn([[
+local prototype = { count = 8, flag = true }
+local object = setmetatable({ flag = false }, { __index = prototype })
+return object.flag
+]], false)
+
+expectReturn([[
+local object = {}
+local before = object.count
+setmetatable(object, { __index = { count = 8 } })
+return before == nil and object.count
+]], 8)
+
+expectReturn([[
+local object = setmetatable({ count = 1 }, { __index = { count = 8 } })
+object.count = nil
+return object.count
+]], 8)
+
+expectReturnType([[
+---@type fun<T>(object: table, key: T): T
+local function fallback(object, key) return 42 end
+return setmetatable({}, { __index = fallback }).name
+]], 'string')
+
+expectReturnType([[
+local object = {}
+---@type fun<T>(self: table, value: T): T
+function object:accept(value)
+    return false
+end
+return object:accept('text')
+]], 'string')
+
+expectReturnType([[
+local prototype = {}
+---@type fun<T>(self: table, value: T): T
+function prototype:accept(value) end
+local object = setmetatable({}, { __index = prototype })
+return object:accept('text')
+]], 'string')
+
+expectIncomplete [[
+local left, right = {}, {}
+setmetatable(left, { __index = right })
+setmetatable(right, { __index = left })
+return left.missing
+]]
+
+expectReturn([[
+local values = { count = 1 }
+local alias = values
+local before = values.count
+alias['count'] = 4
+return before * 10 + values.count
+]], 14)
+
 expectReturn([=[
 local key = 'size'
 local values = { 2, [key] = 4, extra = { 8 }, 16 }

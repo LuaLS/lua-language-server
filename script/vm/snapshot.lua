@@ -8,6 +8,8 @@ local guide = require 'parser.guide'
 ---@field environments table<integer, integer|boolean|nil>
 ---@field signatures table<integer, integer>
 ---@field returnSlots table<integer, { call: integer, index: integer }>
+---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
+---@field metatableCalls? integer[]
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer }>
 ---@alias VM.Snapshot.Declarations table<Uri, integer[]>
@@ -374,6 +376,11 @@ local function bindExpression(ast, nodeId, locals, graph)
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
     end
+    local callee = ast.first[nodeId]
+    if graph.metatableCalls and ast.kind[nodeId] == 'call' and ast.kind[callee] == 'read'
+    and ast.data[callee] == 'setmetatable' and graph.environments[callee] == true then
+        graph.metatableCalls[#graph.metatableCalls+1] = nodeId
+    end
 end
 
 local function bindAssignment(ast, statement, locals, graph)
@@ -419,6 +426,13 @@ local function bindAssignment(ast, statement, locals, graph)
         local name, receiver = environmentName(ast, target)
         if graph.globalWrites and name and (receiver or name ~= '_ENV') and graph.environments[receiver or target] == true then
             graph.globalWrites[target] = { initializer = initializer, finish = finish }
+        elseif graph.fieldWrites and ast.kind[target] == 'field' then
+            graph.fieldWrites[#graph.fieldWrites+1] = {
+                target = target,
+                finish = finish,
+                initializer = not value and tailCall or initializer,
+                returnIndex = not value and tailIndex or nil,
+            }
         end
         if value then
             local following = ast.next[value]
@@ -538,6 +552,9 @@ function bindBlock(ast, parent, locals, graph)
                 elseif graph.globalWrites and name and name ~= '_ENV' and graph.environments[receiver or child] == true then
                     local _, finish = guide.getRange(ast, statement)
                     graph.globalWrites[child] = { initializer = functionNode, finish = finish }
+                elseif graph.fieldWrites and (ast.kind[child] == 'field' or ast.kind[child] == 'method') then
+                    local _, finish = guide.getRange(ast, statement)
+                    graph.fieldWrites[#graph.fieldWrites+1] = { target = child, finish = finish, initializer = functionNode }
                 end
                 graph.signatures[functionNode] = signature
                 bindExpression(ast, functionNode, locals, graph)
@@ -575,7 +592,10 @@ function bindBlock(ast, parent, locals, graph)
 end
 
 local function bind(ast)
-    local graph = { initializers = {}, definitions = {}, environments = {}, signatures = {}, returnSlots = {}, globalWrites = {} }
+    local graph = {
+        initializers = {}, definitions = {}, environments = {}, signatures = {},
+        returnSlots = {}, globalWrites = {}, fieldWrites = {}, metatableCalls = {},
+    }
     bindBlock(ast, ast.root, {}, graph)
     return graph
 end
@@ -679,6 +699,9 @@ end
 
 local evaluateNode
 local abstractType = {}
+local signatureKind = {}
+local argumentType
+local applySignature
 
 local unaryOperators = {
     ['not'] = function (value) return not value end,
@@ -793,7 +816,7 @@ local function evaluateTable(context, uri, ast, nodeId)
             key = index
             if not ast.next[field] and ast.kind[child] == 'call' then
                 local results, complete = evaluateNode(context, uri, child, 0)
-                if not complete then
+                if not complete or type(results) ~= 'table' then
                     return nil, false
                 end
                 for position = 1, results.n do
@@ -845,31 +868,120 @@ local function evaluateEnvironmentField(context, uri, nodeId, name)
     return evaluateNode(context, targetUri, write.initializer)
 end
 
+local function evaluateFieldKey(context, uri, ast, receiver)
+    local keyNode = ast.next[receiver]
+    if ast.kind[keyNode] == 'field-name' then
+        return ast.data[keyNode], true
+    end
+    return evaluateNode(context, uri, keyNode)
+end
+
+local function evaluateRawField(context, uri, ast, nodeId, base, key)
+    local graph = context.vm:getGraph(uri)
+    local writes = graph?.fieldWrites
+    if writes then
+        local offset = guide.getRange(ast, nodeId)
+        for index = #writes, 1, -1 do
+            local write = writes[index]
+            if write.finish <= offset then
+                local receiver = ast.first[write.target]
+                local writtenKey, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
+                if not keyComplete or rawequal(writtenKey, key) then
+                    local writtenBase, baseComplete = evaluateNode(context, uri, receiver)
+                    if baseComplete and rawequal(writtenBase, base) then
+                        if not keyComplete or write.initializer == false then
+                            return nil, false
+                        end
+                        if write.initializer == true then
+                            return nil, true
+                        end
+                        return evaluateNode(context, uri, write.initializer, write.returnIndex)
+                    end
+                end
+            end
+        end
+    end
+    return rawget(base, key), true
+end
+
+local function lookupMetatable(context, uri, ast, nodeId, base)
+    local calls = context.vm:getGraph(uri)?.metatableCalls
+    if not calls then
+        return nil, true
+    end
+    local _, offset = guide.getRange(ast, ast.first[nodeId])
+    for index = #calls, 1, -1 do
+        local call = calls[index]
+        local _, finish = guide.getRange(ast, call)
+        if finish <= offset then
+            local callee = ast.first[call]
+            local target = ast.next[callee]
+            local object, complete = evaluateNode(context, uri, target)
+            if complete and rawequal(object, base) then
+                local replacement, resolved = evaluateNode(context, uri, callee)
+                if resolved and replacement == nil then
+                    return evaluateNode(context, uri, ast.next[target])
+                end
+            end
+        end
+    end
+    return nil, true
+end
+
+local function lookupField(context, uri, ast, nodeId, base, key)
+    local visited = {}
+    while not visited[base] do
+        visited[base] = true
+        local value, complete = evaluateRawField(context, uri, ast, nodeId, base, key)
+        if not complete or value ~= nil then
+            return value, complete
+        end
+        local metatable, resolved = lookupMetatable(context, uri, ast, nodeId, base)
+        if not resolved then
+            return nil, false
+        end
+        if metatable == nil then
+            return nil, true
+        end
+        if type(metatable) ~= 'table' or getmetatable(metatable) == abstractType then
+            return nil, false
+        end
+        local fallback, ready = evaluateRawField(context, uri, ast, nodeId, metatable, '__index')
+        if not ready then
+            return nil, false
+        end
+        if fallback == nil then
+            return nil, true
+        end
+        if type(fallback) ~= 'table' or getmetatable(fallback) == abstractType then
+            return nil, false
+        end
+        if fallback[signatureKind] then
+            local results = applySignature(fallback, { n = 2, argumentType(base), argumentType(key) })
+            return results[1], true
+        end
+        base = fallback
+    end
+    return nil, false
+end
+
 local function evaluateField(context, uri, ast, nodeId)
     local receiver = ast.first[nodeId]
     local base, complete = evaluateNode(context, uri, receiver)
     if not complete or type(base) ~= 'table' or getmetatable(base) == abstractType then
         return nil, false
     end
-    local keyNode = ast.next[receiver]
-    local key
-    if ast.kind[keyNode] == 'field-name' then
-        key = ast.data[keyNode]
-    else
-        local keyComplete
-        key, keyComplete = evaluateNode(context, uri, keyNode)
-        if not keyComplete then
-            return nil, false
-        end
+    local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
+    if not keyComplete then
+        return nil, false
     end
     if base == context.vm.environment and type(key) == 'string' then
         return evaluateEnvironmentField(context, uri, nodeId, key)
     end
-    return base[key], true
+    return lookupField(context, uri, ast, nodeId, base, key)
 end
 
 local anyValue = setmetatable({ type = 'any' }, abstractType)
-local signatureKind = {}
 
 local function signatureEntry(ast, entry)
     local nodeId = ast.first[entry]
@@ -924,7 +1036,7 @@ local function unannotatedSignature(ast, nodeId)
     return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = { { type = 'any' } }, generics = {} }
 end
 
-local function argumentType(value)
+function argumentType(value)
     local kind = type(value)
     if kind == 'table' then
         if value[signatureKind] then
@@ -947,6 +1059,14 @@ end
 local function evaluateSignature(context, uri, ast, callee, signature)
     local arguments = { n = 0 }
     if next(signature.generics) then
+        if ast.kind[callee] == 'method' then
+            local receiver, complete = evaluateNode(context, uri, ast.first[callee])
+            if not complete then
+                return nil, false
+            end
+            arguments.n = 1
+            arguments[1] = argumentType(receiver)
+        end
         local argument = ast.next[callee]
         while argument do
             local following = ast.next[argument]
@@ -956,6 +1076,9 @@ local function evaluateSignature(context, uri, ast, callee, signature)
                 return nil, false
             end
             if expand then
+                if type(value) ~= 'table' then
+                    return nil, false
+                end
                 for index = 1, value.n do
                     arguments.n = arguments.n + 1
                     arguments[arguments.n] = argumentType(value[index])
@@ -967,6 +1090,10 @@ local function evaluateSignature(context, uri, ast, callee, signature)
             argument = following
         end
     end
+    return applySignature(signature, arguments), true
+end
+
+function applySignature(signature, arguments)
     local bindings = {}
     local packs = {}
     for index, parameter in ipairs(signature.parameters) do
@@ -998,7 +1125,7 @@ local function evaluateSignature(context, uri, ast, callee, signature)
             results[results.n] = typeValue(bindings[name] or (signature.generics[name] and 'any') or name)
         end
     end
-    return results, true
+    return results
 end
 
 local function evaluateInitializer(context, uri, nodeId)
@@ -1018,6 +1145,21 @@ local function evaluateInitializer(context, uri, nodeId)
         local signature, complete = evaluateNode(context, uri, callee)
         if complete and type(signature) == 'table' and signature[signatureKind] then
             return evaluateSignature(context, uri, ast, callee, signature)
+        end
+        if complete and signature == nil and ast.kind[callee] == 'read'
+        and ast.data[callee] == 'setmetatable' and graph.environments[callee] == true then
+            local target = ast.next[callee]
+            local metaArgument = ast.next[target]
+            if not metaArgument then
+                return nil, false
+            end
+            local base, baseComplete = evaluateNode(context, uri, target)
+            local metatable, metaComplete = evaluateNode(context, uri, metaArgument)
+            if not baseComplete or type(base) ~= 'table' or getmetatable(base) == abstractType or not metaComplete
+            or metatable ~= nil and (type(metatable) ~= 'table' or getmetatable(metatable) == abstractType) then
+                return nil, false
+            end
+            return table.pack(base), true
         end
         if not complete or signature ~= nil or ast.kind[callee] ~= 'read' or ast.data[callee] ~= 'require'
         or graph.environments[callee] ~= true or not vm.resolveModule then
@@ -1085,7 +1227,7 @@ function evaluateNode(context, uri, nodeId, returnIndex)
     local kind = ast.kind[nodeId]
     if kind == 'call' and returnIndex ~= 0 then
         local results, complete = evaluateNode(context, uri, nodeId, 0)
-        if not complete then
+        if not complete or type(results) ~= 'table' then
             return nil, false
         end
         return results[returnIndex or 1], true

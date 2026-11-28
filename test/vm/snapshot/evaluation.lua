@@ -132,6 +132,55 @@ do
     lt.assertEquals(value, nil)
 end
 
+do
+    local code = [[
+    local captured = 1
+    local value = 2
+    return function (value)
+        return captured, value
+    end
+    ]]
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', code)
+    local capturedDeclaration = ast.first[ast.first[ast.root]]
+    local functionNode = returnRead(ast)
+    local parameters = ast.first[functionNode]
+    local parameter = ast.first[parameters]
+    local body = assert(ast.next[parameters])
+    local returnStatement = ast.first[body]
+    local capturedRead = ast.first[returnStatement]
+    local parameterRead = assert(ast.next[capturedRead])
+    local graph = assert(vm:getGraph('test.lua'))
+
+    lt.assertEquals(graph.definitions[capturedRead], capturedDeclaration)
+    lt.assertEquals(graph.definitions[parameterRead], parameter)
+end
+
+do
+    local code = [[
+    local value = 1
+    local function recurse()
+        value = 2
+        return recurse
+    end
+    return value
+    ]]
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', code)
+    local valueDeclaration = ast.first[ast.root]
+    local functionDeclaration = assert(ast.next[valueDeclaration])
+    local functionName = ast.first[functionDeclaration]
+    local functionNode = assert(ast.next[functionName])
+    local parameters = ast.first[functionNode]
+    local body = assert(ast.next[parameters])
+    local assignment = ast.first[body]
+    local innerReturn = assert(ast.next[assignment])
+    local graph = assert(vm:getGraph('test.lua'))
+
+    lt.assertEquals(graph.definitions[ast.first[innerReturn]], functionName)
+    lt.assertEquals(vm:evaluate('test.lua', returnRead(ast)), 1)
+end
+
 -- 多值声明、赋值与返回
 expectReturn([[
 local x = 1
@@ -259,6 +308,133 @@ do
     lt.assertEquals(vm:getClassDeclarations('Ignored'), nil)
     local declarations = assert(vm:getDeclarations('model'))
     assert(declarations['model.lua'])
+end
+
+do
+    local vm = newVM()
+    local missing, complete = vm:getMainReturn('module.lua')
+    lt.assertEquals(missing, nil)
+    lt.assertEquals(complete, false)
+
+    publishCode(vm, 'module.lua', [[
+    local value = 2
+    return value, 3
+    ]])
+    local value, found = vm:getMainReturn('module.lua')
+    lt.assertEquals(value, 2)
+    lt.assertEquals(found, true)
+end
+
+do
+    local vm = newVM()
+    local types = publishCode(vm, 'types.lua', [[
+    ---@class Project.Record
+    ---@alias Project.Id integer
+    ---@alias(local) PrivateId integer
+    ]])
+    publishCode(vm, 'usage.lua', [[
+    ---@type Project.Id
+    local id = 1
+    ]])
+
+    local classes = assert(vm:getClassDeclarations('Project.Record'))
+    local aliases = assert(vm:getAliasDeclarations('Project.Id'))
+    lt.assertEquals(types.kind[classes['types.lua'][1]], 'class')
+    lt.assertEquals(types.kind[aliases['types.lua'][1]], 'cat-alias')
+    lt.assertEquals(aliases['usage.lua'], nil)
+    lt.assertEquals(vm:getAliasDeclarations('PrivateId'), nil)
+
+    vm:publish('types.lua', nil)
+    lt.assertEquals(vm:getClassDeclarations('Project.Record'), nil)
+    lt.assertEquals(vm:getAliasDeclarations('Project.Id'), nil)
+end
+
+-- 跨文件共享默认环境，不共享局部变量或局部 _ENV。
+do
+    local vm = newVM()
+    local source = publishCode(vm, 'source.lua', [[
+    _ENV.answer = 42
+    local private = 1
+    private = 2
+    do
+        local _ENV = {}
+        hidden = 3
+    end
+    return _ENV
+    ]])
+    local reader = publishCode(vm, 'reader.lua', [[
+    return answer, _ENV.answer, _ENV, private, hidden
+    ]])
+    local answer = returnRead(reader)
+    local field = assert(reader.next[answer])
+    local environment = assert(reader.next[field])
+    local private = assert(reader.next[environment])
+    local hidden = assert(reader.next[private])
+    local assignment = source.first[source.root]
+    local target = source.first[assignment]
+
+    lt.assertEquals(vm:getDefinitions('reader.lua', answer), { ['source.lua'] = { target } })
+    lt.assertEquals(vm:getDefinitions('reader.lua', field), { ['source.lua'] = { target } })
+    lt.assertEquals(vm:evaluate('reader.lua', answer), 42)
+    lt.assertEquals(vm:evaluate('reader.lua', field), 42)
+    local shared = assert(vm:getMainReturn('source.lua'))
+    assert(vm:evaluate('reader.lua', environment) == shared)
+    lt.assertEquals(vm:getDefinitions('reader.lua', private), nil)
+    lt.assertEquals(vm:getDefinitions('reader.lua', hidden), nil)
+
+    publishCode(vm, 'shadowed.lua', [[
+    local _ENV = { answer = 7 }
+    return answer
+    ]])
+    lt.assertEquals(vm:getMainReturn('shadowed.lua'), 7)
+
+    local rebound = publishCode(vm, 'rebound.lua', [[
+    _ENV = { answer = 8 }
+    return answer, _ENV.answer
+    ]])
+    local reboundRead = returnRead(rebound)
+    lt.assertEquals(vm:evaluate('rebound.lua', reboundRead), 8)
+    lt.assertEquals(vm:evaluate('rebound.lua', assert(rebound.next[reboundRead])), 8)
+    lt.assertEquals(vm:evaluate('reader.lua', answer), 42)
+
+    publishCode(vm, 'source.lua', [[answer = 43]])
+    lt.assertEquals(vm:evaluate('reader.lua', answer), 43)
+    vm:publish('source.lua', nil)
+    lt.assertEquals(vm:getDefinitions('reader.lua', answer), nil)
+    lt.assertEquals(vm:evaluate('reader.lua', answer), nil)
+end
+
+do
+    local vm = newVM()
+    local source = publishCode(vm, 'source.lua', [[global answer = 42]], { version = 'Lua 5.5' })
+    local reader = publishCode(vm, 'reader.lua', [[return answer]])
+    local declaration = source.first[source.first[source.root]]
+
+    lt.assertEquals(vm:getDefinitions('reader.lua', returnRead(reader)), { ['source.lua'] = { declaration } })
+    lt.assertEquals(vm:getMainReturn('reader.lua'), 42)
+
+    publishCode(vm, 'other.lua', [[answer = 7]])
+    local value, complete = vm:getMainReturn('reader.lua')
+    lt.assertEquals(value, nil)
+    lt.assertEquals(complete, false)
+end
+
+do
+    local vm = newVM()
+    local source = publishCode(vm, 'source.lua', [[
+    function exported()
+    end
+    local private
+    function private()
+    end
+    ]])
+    local reader = publishCode(vm, 'reader.lua', [[return exported, private]])
+    local exported = returnRead(reader)
+    local private = assert(reader.next[exported])
+    local declaration = source.first[source.first[source.root]]
+
+    lt.assertEquals(vm:getDefinitions('reader.lua', exported), { ['source.lua'] = { declaration } })
+    lt.assertEquals(vm:getDefinitions('reader.lua', private), nil)
 end
 
 -- 跨文件 require

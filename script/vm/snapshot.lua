@@ -2,7 +2,12 @@ local class = require 'class'
 local guide = require 'parser.guide'
 
 ---@alias VM.Snapshot.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
----@alias VM.Snapshot.Graph { initializers: table<integer, integer|false|nil>, definitions: table<integer, integer?> }
+---@class VM.Snapshot.Graph
+---@field initializers table<integer, integer|false|nil>
+---@field definitions table<integer, integer?>
+---@field environments table<integer, integer|boolean|nil>
+---@field implicitEnvironment? integer|false
+---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer }>
 ---@alias VM.Snapshot.Declarations table<Uri, integer[]>
 ---@alias VM.Snapshot.Value number|boolean|string|table
 ---@alias VM.Snapshot.Evaluation { vm: VM.Snapshot, thread: thread, active: table<Uri, table<integer, true>> }
@@ -32,12 +37,44 @@ function VM:__init(resolveModule)
     self.evaluations = {}
     self.declarations = {}
     self.fileDeclarations = {}
+    self.environment = {}
     self.resolveModule = resolveModule
 end
 
 local function firstLocalName(ast, statement)
     local first = ast.first[statement]
     return ast.kind[first] == 'prefix-attribute' and ast.next[first] or first
+end
+
+local function globalAnnotationName(ast, nodeId, nameNode)
+    local attributes = ast.first[nodeId]
+    if ast.kind[attributes] == 'cat-attributes' then
+        local attribute = ast.first[attributes]
+        while attribute do
+            if ast.data[attribute] == 'local' then
+                return nil
+            end
+            attribute = ast.next[attribute]
+        end
+        if not nameNode then
+            nameNode = ast.next[attributes]
+        end
+    end
+    return ast.data[nameNode or attributes]
+end
+
+local function environmentName(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    if kind == 'read' then
+        return ast.data[nodeId]
+    end
+    if kind == 'field' then
+        local receiver = ast.first[nodeId]
+        local field = ast.next[receiver]
+        if ast.kind[receiver] == 'read' and ast.data[receiver] == '_ENV' and ast.kind[field] == 'field-name' then
+            return ast.data[field], receiver
+        end
+    end
 end
 
 local function collectDeclarations(ast)
@@ -47,12 +84,44 @@ local function collectDeclarations(ast)
         nodes[#nodes+1] = nodeId
         declarations[name] = nodes
     end
-    local statement = ast?.first?[ast.root]
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'class' then
+            local name = globalAnnotationName(ast, nodeId, nodeId)
+            if name then
+                add('class:' .. name, nodeId)
+            end
+        elseif kind == 'cat-alias' then
+            local name = globalAnnotationName(ast, nodeId)
+            if name then
+                add('alias:' .. name, nodeId)
+            end
+        elseif kind == 'assign' then
+            local target = ast.first[nodeId]
+            for _ = 1, ast.data[nodeId] do
+                local name = environmentName(ast, target)
+                if name then
+                    add('global:' .. name, target)
+                end
+                target = ast.next[target]
+            end
+        elseif kind == 'global' then
+            local name = firstLocalName(ast, nodeId)
+            while ast.kind[name] == 'name' do
+                add('global:' .. ast.data[name], name)
+                name = ast.next[name]
+            end
+        elseif kind == 'function-declaration' or kind == 'global-function' then
+            local target = ast.first[nodeId]
+            local name = environmentName(ast, target)
+            if name then
+                add('global:' .. name, target)
+            end
+        end
+    end
+    local statement = ast.first[ast.root]
     while statement do
         local kind = ast.kind[statement]
-        if kind == 'class' then
-            add('class:' .. ast.data[statement], statement)
-        elseif kind == 'local' then
+        if kind == 'local' then
             local name = firstLocalName(ast, statement)
             while ast.kind[name] == 'name' do
                 add(ast.data[name], name)
@@ -191,6 +260,13 @@ function VM:getClassDeclarations(name)
     return self.declarations['class:' .. name]
 end
 
+--- 按文件查询指定全局别名的声明节点。
+---@param name string
+---@return VM.Snapshot.Declarations?
+function VM:getAliasDeclarations(name)
+    return self.declarations['alias:' .. name]
+end
+
 local evaluationGuard = {
     __close = function (context)
         local vm = context.vm
@@ -227,6 +303,42 @@ function VM:withEvaluation(callback, ...)
     return unwrapEvaluation(runEvaluation(self, thread, callback, ...))
 end
 
+local bindBlock
+
+local function bindFunction(ast, nodeId, locals, graph)
+    local parameters = ast.first[nodeId]
+    local body = parameters and ast.next[parameters]
+    if not body then
+        return
+    end
+
+    local functionLocals = setmetatable({}, { __index = locals })
+    local parameter = ast.first[parameters]
+    while parameter do
+        local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
+        if name then
+            functionLocals[ast.data[name]] = name
+        end
+        parameter = ast.next[parameter]
+    end
+    bindBlock(ast, body, functionLocals, {
+        definitions = graph.definitions,
+        environments = graph.environments,
+        initializers = {},
+    })
+end
+
+local function bindEnvironment(locals, graph)
+    local environment = locals._ENV
+    if environment then
+        return graph.initializers[environment] or false
+    end
+    if graph.implicitEnvironment ~= nil then
+        return graph.implicitEnvironment
+    end
+    return true
+end
+
 local function bindExpression(ast, nodeId, locals, graph)
     while ast.kind[nodeId] == 'paren' or ast.kind[nodeId] == 'unary' do
         nodeId = ast.first[nodeId]
@@ -235,12 +347,16 @@ local function bindExpression(ast, nodeId, locals, graph)
         return
     end
     if ast.kind[nodeId] == 'function' then
+        bindFunction(ast, nodeId, locals, graph)
         return
     end
     if ast.kind[nodeId] == 'read' then
         local declaration = locals[ast.data[nodeId]]
         graph.definitions[nodeId] = declaration
         graph.initializers[nodeId] = declaration and graph.initializers[declaration]
+        if not declaration then
+            graph.environments[nodeId] = bindEnvironment(locals, graph)
+        end
         return
     end
     local child = ast.first[nodeId]
@@ -265,17 +381,31 @@ local function bindAssignment(ast, statement, locals, graph)
     end
     local target = first
     local pendingTail = false
+    local _, finish = guide.getRange(ast, statement)
     for _ = 1, count do
+        local initializer = value
+        if initializer == nil then
+            initializer = not pendingTail
+        end
         if ast.kind[target] == 'read' then
             local declaration = graph.definitions[target]
             if declaration then
-                local initializer = value
-                if not initializer and pendingTail then
+                local localInitializer = initializer
+                if localInitializer == true then
+                    localInitializer = nil
+                end
+                graph.initializers[declaration] = localInitializer
+                graph.initializers[target] = localInitializer
+            elseif ast.data[target] == '_ENV' then
+                if initializer == true then
                     initializer = false
                 end
-                graph.initializers[declaration] = initializer
-                graph.initializers[target] = initializer
+                graph.implicitEnvironment = initializer
             end
+        end
+        local name, receiver = environmentName(ast, target)
+        if graph.globalWrites and name and (receiver or name ~= '_ENV') and graph.environments[receiver or target] == true then
+            graph.globalWrites[target] = { initializer = initializer, finish = finish }
         end
         if value then
             local following = ast.next[value]
@@ -286,11 +416,12 @@ local function bindAssignment(ast, statement, locals, graph)
     end
 end
 
-local function bindBlock(ast, parent, locals, graph)
+function bindBlock(ast, parent, locals, graph)
     local statement = ast.first[parent]
     while statement do
         local child = ast.first[statement]
-        if ast.kind[statement] == 'local' then
+        local kind = ast.kind[statement]
+        if kind == 'local' or kind == 'global' then
             child = firstLocalName(ast, statement)
             local value = child
             while ast.kind[value] == 'name' do
@@ -302,17 +433,56 @@ local function bindBlock(ast, parent, locals, graph)
                 initializer = ast.next[initializer]
             end
             local pendingTail = false
+            local _, finish = guide.getRange(ast, statement)
             while ast.kind[child] == 'name' do
+                local name = ast.data[child]
+                local valueNode = value
+                if not valueNode then
+                    valueNode = not pendingTail
+                end
+                if kind == 'local' then
+                    if valueNode ~= true then
+                        graph.initializers[child] = valueNode
+                    end
+                    locals[name] = child
+                elseif graph.globalWrites and bindEnvironment(locals, graph) == true then
+                    graph.globalWrites[child] = { initializer = valueNode, finish = finish }
+                end
                 if value then
-                    graph.initializers[child] = value
                     local following = ast.next[value]
                     pendingTail = not following and ast.kind[value] == 'call'
                     value = following
-                elseif pendingTail then
-                    graph.initializers[child] = false
                 end
-                locals[ast.data[child]] = child
                 child = ast.next[child]
+            end
+        elseif ast.kind[statement] == 'local-function' then
+            if ast.kind[child] == 'name' then
+                local functionNode = ast.next[child]
+                locals[ast.data[child]] = child
+                graph.initializers[child] = functionNode
+                bindExpression(ast, functionNode, locals, graph)
+            else
+                bindExpression(ast, child, locals, graph)
+            end
+        elseif kind == 'function-declaration' or kind == 'global-function' then
+            local functionNode = child and ast.next[child]
+            if not functionNode then
+                bindExpression(ast, child, locals, graph)
+            else
+                if kind == 'function-declaration' or ast.kind[child] ~= 'read' then
+                    bindExpression(ast, child, locals, graph)
+                else
+                    graph.environments[child] = bindEnvironment(locals, graph)
+                end
+                local declaration = graph.definitions[child]
+                local name, receiver = environmentName(ast, child)
+                if declaration then
+                    graph.initializers[declaration] = functionNode
+                elseif graph.globalWrites and name and name ~= '_ENV' and graph.environments[receiver or child] == true then
+                    local _, finish = guide.getRange(ast, statement)
+                    graph.globalWrites[child] = { initializer = functionNode, finish = finish }
+                end
+                bindExpression(ast, functionNode, locals, graph)
             end
         elseif ast.kind[statement] == 'return' then
             while child do
@@ -331,7 +501,7 @@ local function bindBlock(ast, parent, locals, graph)
 end
 
 local function bind(ast)
-    local graph = { initializers = {}, definitions = {} }
+    local graph = { initializers = {}, definitions = {}, environments = {}, globalWrites = {} }
     bindBlock(ast, ast.root, {}, graph)
     return graph
 end
@@ -346,6 +516,56 @@ function VM:getGraph(uri)
         self.graphs[uri] = graph
     end
     return graph
+end
+
+local function sharedEnvironmentWrites(vm, uri, nodeId, name)
+    local candidates = vm:getDeclarations('global:' .. name)
+    if not candidates then
+        return nil
+    end
+    local offset = guide.getRange(vm.files[uri], nodeId)
+    local writes = {}
+    for source, nodes in pairs(candidates) do
+        local graph = vm:getGraph(source)
+        local lastFinish = -1
+        for _, target in ipairs(nodes) do
+            local write = graph?.globalWrites?[target]
+            if write and write.finish >= lastFinish and (source ~= uri or write.finish <= offset) then
+                writes[source] = target
+                lastFinish = write.finish
+            end
+        end
+    end
+    return writes
+end
+
+--- 查询读取节点的词法声明或共享环境写入位置。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Snapshot.Declarations?
+function VM:getDefinitions(uri, nodeId)
+    local ast = self.files[uri]
+    local graph = self:getGraph(uri)
+    if not ast or not graph then
+        return nil
+    end
+    local declaration = graph.definitions[nodeId]
+    if declaration then
+        return { [uri] = { declaration } }
+    end
+    local name, receiver = environmentName(ast, nodeId)
+    if not name or graph.environments[receiver or nodeId] ~= true then
+        return nil
+    end
+    local writes = sharedEnvironmentWrites(self, uri, nodeId, name)
+    if not writes or next(writes) == nil then
+        return nil
+    end
+    local locations = {}
+    for source, target in pairs(writes) do
+        locations[source] = { target }
+    end
+    return locations
 end
 
 local function collectVisibleLocals(ast, parent, offset, visible)
@@ -462,6 +682,23 @@ local function firstReturn(ast, parent)
     end
 end
 
+--- 求取文件主块的第一个返回值。
+---@param uri Uri
+---@return VM.Snapshot.Value? value
+---@return boolean complete
+function VM:getMainReturn(uri)
+    local ast = self.files[uri]
+    if not ast then
+        return nil, false
+    end
+    local statement = firstReturn(ast, ast.root)
+    local result = statement and ast.first[statement]
+    if not result then
+        return nil, false
+    end
+    return self:evaluate(uri, result)
+end
+
 local function evaluateTable(context, uri, ast, nodeId)
     local result = {}
     local index = 0
@@ -496,6 +733,30 @@ local function evaluateTable(context, uri, ast, nodeId)
     return result, true
 end
 
+local function evaluateEnvironmentField(context, uri, nodeId, name)
+    local vm = context.vm
+    local writes = sharedEnvironmentWrites(vm, uri, nodeId, name)
+    if not writes or next(writes) == nil then
+        return nil, true
+    end
+    local targetUri, target = uri, writes[uri]
+    if not target then
+        targetUri, target = next(writes)
+        if next(writes, targetUri) then
+            return nil, false
+        end
+    end
+    local graph = vm:getGraph(targetUri)
+    local write = graph?.globalWrites?[target]
+    if not write or write.initializer == false then
+        return nil, false
+    end
+    if write.initializer == true then
+        return nil, true
+    end
+    return evaluateNode(context, targetUri, write.initializer)
+end
+
 local function evaluateField(context, uri, ast, nodeId)
     local receiver = ast.first[nodeId]
     local base, complete = evaluateNode(context, uri, receiver)
@@ -503,12 +764,18 @@ local function evaluateField(context, uri, ast, nodeId)
         return nil, false
     end
     local keyNode = ast.next[receiver]
+    local key
     if ast.kind[keyNode] == 'field-name' then
-        return base[ast.data[keyNode]], true
+        key = ast.data[keyNode]
+    else
+        local keyComplete
+        key, keyComplete = evaluateNode(context, uri, keyNode)
+        if not keyComplete then
+            return nil, false
+        end
     end
-    local key, keyComplete = evaluateNode(context, uri, keyNode)
-    if not keyComplete then
-        return nil, false
+    if base == context.vm.environment and type(key) == 'string' then
+        return evaluateEnvironmentField(context, uri, nodeId, key)
     end
     return base[key], true
 end
@@ -531,18 +798,37 @@ local function evaluateInitializer(context, uri, nodeId)
             return nil, false
         end
         local targetUri = vm.resolveModule(uri, name)
-        local target = vm.files[targetUri]
-        if not target then
+        if not targetUri then
             return nil, false
         end
-        local statement = firstReturn(target, target.root)
-        local result = statement and target.first[statement]
-        if not result then
-            return nil, false
-        end
-        return evaluateNode(context, targetUri, result)
+        return vm:getMainReturn(targetUri)
     end
     local initializer = graph.initializers[nodeId]
+    local environment = graph.environments[nodeId]
+    if environment == true then
+        local name = ast.data[nodeId]
+        if name == '_ENV' then
+            return vm.environment, true
+        end
+        return evaluateEnvironmentField(context, uri, nodeId, name)
+    end
+    if environment == false then
+        return nil, false
+    end
+    if environment then
+        local base, complete = evaluateNode(context, uri, environment)
+        local name = ast.data[nodeId]
+        if name == '_ENV' then
+            return base, complete
+        end
+        if not complete or type(base) ~= 'table' then
+            return nil, false
+        end
+        if base == vm.environment then
+            return evaluateEnvironmentField(context, uri, nodeId, name)
+        end
+        return base[name], true
+    end
     if initializer == false then
         return nil, false
     end

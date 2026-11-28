@@ -375,29 +375,18 @@ do
 end
 
 -- 表字段与对象身份
-expectReturn([[
-local prototype = { count = 8, flag = true }
-local object = setmetatable({ flag = false }, { __index = prototype })
-return object.flag
-]], false)
+expectIncomplete [[return setmetatable({}, {})]]
 
 expectReturn([[
-local object = {}
-local before = object.count
-setmetatable(object, { __index = { count = 8 } })
-return before == nil and object.count
-]], 8)
-
-expectReturn([[
-local object = setmetatable({ count = 1 }, { __index = { count = 8 } })
-object.count = nil
-return object.count
-]], 8)
+local object = { flag = false }
+setmetatable(object, { __index = { flag = true, count = 8 } })
+return object.flag == false and object.count == nil
+]], true)
 
 expectReturnType([[
----@type fun<T>(object: table, key: T): T
-local function fallback(object, key) return 42 end
-return setmetatable({}, { __index = fallback }).name
+---@type fun(): string
+function setmetatable() end
+return setmetatable({}, {})
 ]], 'string')
 
 expectReturnType([[
@@ -408,21 +397,6 @@ function object:accept(value)
 end
 return object:accept('text')
 ]], 'string')
-
-expectReturnType([[
-local prototype = {}
----@type fun<T>(self: table, value: T): T
-function prototype:accept(value) end
-local object = setmetatable({}, { __index = prototype })
-return object:accept('text')
-]], 'string')
-
-expectIncomplete [[
-local left, right = {}, {}
-setmetatable(left, { __index = right })
-setmetatable(right, { __index = left })
-return left.missing
-]]
 
 expectReturn([[
 local values = { count = 1 }
@@ -628,71 +602,23 @@ do
     lt.assertEquals(vm:getDefinitions('reader.lua', private), nil)
 end
 
--- 跨文件 require
-local function newModuleVM()
-    return newVM(function (uri, name)
-        lt.assertEquals(uri, 'entry.lua')
-        if name == 'runner' then
-            return 'model.lua'
-        end
-    end)
-end
-
+-- 主块返回接口不依赖 require 特判。
 do
-    local code = [[
-    local value = require('runner')
-    return value
-    ]]
-    local vm = newModuleVM()
-    local entry = publishCode(vm, 'entry.lua', code)
+    local vm = newVM()
+    local entry = publishCode(vm, 'entry.lua', [[return require 'model']])
     local result = returnRead(entry)
-
+    publishCode(vm, 'model.lua', [[return 21]])
+    lt.assertEquals(vm:getMainReturn('model.lua'), 21)
+    publishCode(vm, 'model.lua', [[return 22]])
+    lt.assertEquals(vm:getMainReturn('model.lua'), 22)
     local value, complete = vm:evaluate('entry.lua', result)
     lt.assertEquals(complete, false)
     lt.assertEquals(value, nil)
     lt.assertEquals(vm.values['entry.lua'], nil)
-
-    publishCode(vm, 'model.lua', [[return 21]])
-    lt.assertEquals(vm:evaluate('entry.lua', result), 21)
-
-    publishCode(vm, 'model.lua', [[return 22]])
-    lt.assertEquals(vm:evaluate('entry.lua', result), 22)
-
-    publishCode(vm, 'model.lua', [[return 'loaded']])
-    lt.assertEquals(vm:evaluate('entry.lua', result), 'loaded')
 end
 
-do
-    local code = [[
-    local name = 'run'
-    return require(name .. 'ner')
-    ]]
-    local vm = newModuleVM()
-    publishCode(vm, 'model.lua', [[return 'loaded']])
-    local entry = publishCode(vm, 'entry.lua', code)
-
-    lt.assertEquals(vm:evaluate('entry.lua', returnRead(entry)), 'loaded')
-end
-
-do
-    local vm = newModuleVM()
-    local entry = publishCode(vm, 'entry.lua', [[return require()]])
-
-    local value, complete = vm:evaluate('entry.lua', returnRead(entry))
-    lt.assertEquals(complete, false)
-    lt.assertEquals(value, nil)
-end
-
-do
-    local code = [[
-    local require = 1
-    return require 'runner'
-    ]]
-    local vm = newModuleVM()
-    publishCode(vm, 'model.lua', [[return 'loaded']])
-    local entry = publishCode(vm, 'entry.lua', code)
-
-    local value, complete = vm:evaluate('entry.lua', returnRead(entry))
-    lt.assertEquals(complete, false)
-    lt.assertEquals(value, nil)
-end
+expectReturnType([[
+---@type fun(): integer
+function require(name) end
+return require 'model'
+]], 'integer')

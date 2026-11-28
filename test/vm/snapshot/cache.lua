@@ -2,70 +2,138 @@ local snapshot = require 'parser.snapshot'
 local newVM = require 'vm.snapshot'.new
 local returnRead = require 'test.vm.snapshot.return-read'
 
-local vm = newVM()
-local first = snapshot.parse('local x = 1; return x')
-local second = snapshot.parse('local x = 2; return x')
-local firstRead, secondRead = returnRead(first), returnRead(second)
-vm:publish('a.lua', first)
-vm:publish('b.lua', second)
-assert(vm:evaluate('a.lua', firstRead) == 1)
-assert(vm:evaluate('b.lua', secondRead) == 2)
+local function publishCode(vm, uri, code)
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish(uri, ast)
+    return ast, returnRead(ast)
+end
 
-local firstGraph, secondGraph = vm.graphs['a.lua'], vm.graphs['b.lua']
-local firstValues, secondValues = vm.values['a.lua'], vm.values['b.lua']
-assert(vm:getGraph('a.lua') == firstGraph)
-assert(firstValues[firstRead] == 1 and secondValues[secondRead] == 2)
-vm:publish('b.lua', second)
-assert(vm.graphs['b.lua'] == secondGraph and vm.values['b.lua'] == secondValues)
+local function firstLocalName(ast)
+    local declaration = ast.first[ast.root]
+    return ast.first[declaration]
+end
 
-local originalLocations = vm:getDeclarations('x')
-assert(originalLocations['a.lua'][1] == first.first[first.first[first.root]])
-assert(originalLocations['b.lua'][1] == second.first[second.first[second.root]])
+-- 重发同一份快照保留缓存；替换任一文件的快照使整代缓存失效。
+do
+    local vm = newVM()
+    local first, firstRead = publishCode(vm, 'a.lua', [[
+    local value = 1
+    return value
+    ]])
+    local second, secondRead = publishCode(vm, 'b.lua', [[
+    local value = 2
+    return value
+    ]])
+    lt.assertEquals(vm:evaluate('a.lua', firstRead), 1)
+    lt.assertEquals(vm:evaluate('b.lua', secondRead), 2)
 
-local updated = snapshot.parse('local y = 3; return y')
-vm:publish('b.lua', updated)
-assert(vm.files['a.lua'] == first)
-assert(vm:getDeclarations('x')['a.lua'] and not vm:getDeclarations('x')['b.lua'])
-assert(vm:getDeclarations('y')['b.lua'][1] == updated.first[updated.first[updated.root]])
-assert(next(vm.graphs) == nil and next(vm.values) == nil)
-assert(vm:evaluate('a.lua', firstRead) == 1)
-assert(vm:evaluate('b.lua', returnRead(updated)) == 3)
-assert(vm.graphs['a.lua'] ~= firstGraph and vm.graphs['b.lua'] ~= secondGraph)
-assert(vm.values['a.lua'] ~= firstValues and vm.values['b.lua'] ~= secondValues)
+    local firstGraph, secondGraph = vm.graphs['a.lua'], vm.graphs['b.lua']
+    local firstValues = assert(vm.values['a.lua'])
+    local secondValues = assert(vm.values['b.lua'])
+    assert(vm:getGraph('a.lua') == firstGraph, 'expected the cached binding graph')
+    lt.assertEquals(firstValues[firstRead], 1)
+    lt.assertEquals(secondValues[secondRead], 2)
 
-local expectedFailure = {}
-local ok, failure = pcall(function ()
-    vm:withEvaluation(function (context)
-        vm:publish('b.lua', nil)
-        assert(vm.files['b.lua'] == updated)
-        vm:withEvaluation(function (nested)
-            assert(nested == context)
-            assert(vm:getDeclarations('y')['b.lua'])
-            assert(vm:evaluate('b.lua', returnRead(updated)) == 3)
+    vm:publish('b.lua', second)
+    assert(vm.graphs['b.lua'] == secondGraph, 'publishing the same snapshot replaced the binding graph')
+    assert(vm.values['b.lua'] == secondValues, 'publishing the same snapshot replaced the value cache')
+
+    local originalLocations = assert(vm:getDeclarations('value'))
+    lt.assertEquals(originalLocations['a.lua'][1], firstLocalName(first))
+    lt.assertEquals(originalLocations['b.lua'][1], firstLocalName(second))
+
+    local updated, updatedRead = publishCode(vm, 'b.lua', [[
+    local renamed = 3
+    return renamed
+    ]])
+    assert(vm.files['a.lua'] == first, 'publishing b.lua replaced the snapshot for a.lua')
+    local remainingLocations = assert(vm:getDeclarations('value'))
+    lt.assertEquals(remainingLocations['a.lua'][1], firstLocalName(first))
+    lt.assertEquals(remainingLocations['b.lua'], nil)
+    local renamedLocations = assert(vm:getDeclarations('renamed'))
+    lt.assertEquals(renamedLocations['b.lua'][1], firstLocalName(updated))
+    lt.assertEquals(next(vm.graphs), nil)
+    lt.assertEquals(next(vm.values), nil)
+
+    lt.assertEquals(vm:evaluate('a.lua', firstRead), 1)
+    lt.assertEquals(vm:evaluate('b.lua', updatedRead), 3)
+    assert(vm.graphs['a.lua'] ~= firstGraph)
+    assert(vm.graphs['b.lua'] ~= secondGraph)
+    assert(vm.values['a.lua'] ~= firstValues)
+    assert(vm.values['b.lua'] ~= secondValues)
+end
+
+-- 嵌套求值复用上下文；异常退出最外层时应用待处理的删除。
+do
+    local vm = newVM()
+    local ast, read = publishCode(vm, 'test.lua', [[
+    local value = 3
+    return value
+    ]])
+    lt.assertEquals(vm:evaluate('test.lua', read), 3)
+
+    local expectedFailure = {}
+    local ok, failure = pcall(function ()
+        vm:withEvaluation(function (context)
+            vm:publish('test.lua', nil)
+            assert(vm.files['test.lua'] == ast, 'deletion must wait for evaluation to end')
+            vm:withEvaluation(function (nested)
+                assert(nested == context, 'nested evaluation did not reuse the context')
+                local locations = assert(vm:getDeclarations('value'))
+                lt.assertEquals(locations['test.lua'][1], firstLocalName(ast))
+                lt.assertEquals(vm:evaluate('test.lua', read), 3)
+            end)
+            error(expectedFailure)
         end)
-        error(expectedFailure)
     end)
-end)
-    assert(not ok and failure == expectedFailure)
-assert(vm.files['b.lua'] == nil)
-assert(vm:getDeclarations('y') == nil)
-assert(next(vm.graphs) == nil and next(vm.values) == nil)
+    lt.assertEquals(ok, false)
+    assert(failure == expectedFailure, tostring(failure))
+    lt.assertEquals(vm.files['test.lua'], nil)
+    lt.assertEquals(vm:getDeclarations('value'), nil)
+    lt.assertEquals(next(vm.graphs), nil)
+    lt.assertEquals(next(vm.values), nil)
+end
 
-local graph = vm:getGraph('a.lua').initializers
-local initializer = graph[firstRead]
-graph[firstRead] = firstRead
-local incomplete, complete = vm:evaluate('a.lua', firstRead)
-assert(incomplete == nil and complete == false)
-assert(vm.values['a.lua'] == nil)
-graph[firstRead] = initializer
-assert(vm:evaluate('a.lua', firstRead) == 1)
+-- 循环依赖不写入求值缓存，修复依赖后可以重新求值。
+do
+    local vm = newVM()
+    local _, read = publishCode(vm, 'test.lua', [[
+    local value = 1
+    return value
+    ]])
+    local graph = assert(vm:getGraph('test.lua'))
+    local initializer = graph.initializers[read]
+    graph.initializers[read] = read
 
----@async
-local cancelled = coroutine.create(function ()
-    vm:withEvaluation(coroutine.yield)
-end)
-assert(coroutine.resume(cancelled))
-vm:publish('a.lua', nil)
-assert(vm:getDeclarations('x')['a.lua'])
-assert(coroutine.close(cancelled))
-assert(vm.files['a.lua'] == nil and vm:getDeclarations('x') == nil)
+    local value, complete = vm:evaluate('test.lua', read)
+    lt.assertEquals(complete, false)
+    lt.assertEquals(value, nil)
+    lt.assertEquals(vm.values['test.lua'], nil)
+
+    graph.initializers[read] = initializer
+    lt.assertEquals(vm:evaluate('test.lua', read), 1)
+end
+
+-- 关闭暂停中的求值协程也会应用待处理的删除。
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    local value = 1
+    return value
+    ]])
+
+    ---@async
+    local evaluation = coroutine.create(function ()
+        vm:withEvaluation(coroutine.yield)
+    end)
+    assert(coroutine.resume(evaluation))
+
+    vm:publish('test.lua', nil)
+    local locations = assert(vm:getDeclarations('value'))
+    lt.assertEquals(locations['test.lua'][1], firstLocalName(ast))
+
+    assert(coroutine.close(evaluation))
+    lt.assertEquals(vm.files['test.lua'], nil)
+    lt.assertEquals(vm:getDeclarations('value'), nil)
+end

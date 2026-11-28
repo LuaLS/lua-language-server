@@ -1,5 +1,6 @@
 require 'config'
 require 'scope'
+require 'feature'
 
 local snapshot = require 'parser.snapshot'
 local returnRead = require 'test.vm.snapshot.return-read'
@@ -11,6 +12,7 @@ local syncParser = {
     end,
 }
 
+---@async
 local function publishSnapshot(uri)
     local document = assert(scope:getDocument(uri))
     scope.vm:setParseState(uri, document.version, scope.configRevision)
@@ -23,48 +25,77 @@ local function publishSnapshot(uri)
     return assert(document.ast)
 end
 
-local visiblePaths = scope.visiblePathCache
-scope:invalidateVisiblePaths()
-assert(scope.visiblePathCache ~= visiblePaths)
-ls.file.setServerText(test.fileUri, 'return 1')
-local document = assert(scope:getDocument(test.fileUri))
-local firstDocument = publishSnapshot(test.fileUri)
-assert(document.ast == firstDocument and scope.vm:evaluate(test.fileUri, returnRead(firstDocument)) == 1)
-ls.file.setServerText(test.fileUri, 'return 2')
-assert(document.ast == nil)
-local secondDocument = publishSnapshot(test.fileUri)
-assert(document.ast == secondDocument and scope.vm:evaluate(test.fileUri, returnRead(secondDocument)) == 2)
-
-require 'feature'
-local modelUri = test.rootUri / 'model.lua'
-scope.roots[1] = { uri = test.rootUri, uriSet = { [test.fileUri] = true, [modelUri] = true } }
-ls.file.setServerText(test.fileUri, [[
-local value = require 'model'
-return value]])
-publishSnapshot(test.fileUri)
-
----@async
-local function checkHover(text, expected)
-    ls.file.setServerText(modelUri, text)
-    publishSnapshot(modelUri)
-    local hover = assert(ls.feature.hover(test.fileUri, 38))
-    lt.assertEquals(hover.value, expected)
-    lt.assertEquals(hover.start, 37)
-    lt.assertEquals(hover.finish, 42)
+-- 清除工作区可见路径缓存后，下次读取重新构建。
+do
+    local visiblePaths = scope.visiblePathCache
+    scope:invalidateVisiblePaths()
+    assert(scope.visiblePathCache ~= visiblePaths)
 end
 
-checkHover('return 21', '```lua\n21\n```')
-checkHover('return 22', '```lua\n22\n```')
-checkHover([[return 'loaded']], '```lua\n"loaded"\n```')
+-- 文档改动后，旧快照不可见；发布新快照后才能求新值。
+do
+    ls.file.setServerText(test.fileUri, [[return 1]])
+    local document = assert(scope:getDocument(test.fileUri))
+    local firstSnapshot = publishSnapshot(test.fileUri)
+    assert(document.ast == firstSnapshot)
+    lt.assertEquals(scope.vm:evaluate(test.fileUri, returnRead(firstSnapshot)), 1)
 
-local location = assert(ls.feature.definition(test.fileUri, 38)[1])
-lt.assertEquals(location.uri, test.fileUri)
-lt.assertEquals(location.range, { 6, 11 })
-lt.assertEquals(location.originRange, { 37, 42 })
+    ls.file.setServerText(test.fileUri, [[return 2]])
+    lt.assertEquals(document.ast, nil)
 
-ls.file.setServerText(test.fileUri, 'local value = 1; do local vacant = 2 end; return va')
-publishSnapshot(test.fileUri)
-local suggestions = ls.feature.completion(test.fileUri, 50)
-lt.assertEquals(#suggestions, 1)
-lt.assertEquals(suggestions[1].label, 'value')
-lt.assertEquals(suggestions[1].textEdit, { start = 49, finish = 51, newText = 'value' })
+    local secondSnapshot = publishSnapshot(test.fileUri)
+    assert(document.ast == secondSnapshot)
+    lt.assertEquals(scope.vm:evaluate(test.fileUri, returnRead(secondSnapshot)), 2)
+end
+
+-- 依赖文件更新后，悬浮读取新值，定义仍指向本文件的声明。
+do
+    local modelUri = test.rootUri / 'model.lua'
+    scope.roots[1] = { uri = test.rootUri, uriSet = { [test.fileUri] = true, [modelUri] = true } }
+    local code = [[
+local value = model
+return value
+]]
+    ls.file.setServerText(test.fileUri, code)
+    publishSnapshot(test.fileUri)
+
+    local declarationRange = { 6, 11 }
+    local readRange = { 27, 32 }
+    local readOffset = readRange[1] + 1
+
+    ---@async
+    local function expectHover(text, expected)
+        ls.file.setServerText(modelUri, text)
+        publishSnapshot(modelUri)
+        local hover = assert(ls.feature.hover(test.fileUri, readOffset))
+        lt.assertEquals(hover.value, expected)
+        lt.assertEquals({ hover.start, hover.finish }, readRange)
+    end
+
+    expectHover([[model = 21]], '```lua\n21\n```')
+    expectHover([[model = 22]], '```lua\n22\n```')
+    expectHover([[model = 'loaded']], '```lua\n"loaded"\n```')
+
+    local location = assert(ls.feature.definition(test.fileUri, readOffset)[1])
+    lt.assertEquals(location.uri, test.fileUri)
+    lt.assertEquals(location.range, declarationRange)
+    lt.assertEquals(location.originRange, readRange)
+end
+
+-- 在 va 的两个字母之间触发补全，只返回当前作用域可见的名称。
+do
+    local code = [[
+local value = 1
+do
+    local vacant = 2
+end
+return va]]
+    ls.file.setServerText(test.fileUri, code)
+    publishSnapshot(test.fileUri)
+
+    local prefixStart = #code - #'va'
+    local suggestions = ls.feature.completion(test.fileUri, prefixStart + 1)
+    lt.assertEquals(#suggestions, 1)
+    lt.assertEquals(suggestions[1].label, 'value')
+    lt.assertEquals(suggestions[1].textEdit, { start = prefixStart, finish = #code, newText = 'value' })
+end

@@ -42,9 +42,7 @@ function M:__init(name, uri, fs)
     self.wordIndex = New 'Scope.WordIndex' (self)
 
     self.configRevision = 0
-    self.vm = snapshotVM.new(function (uri, name)
-        return self:searchFiles(name, uri)[1]
-    end)
+    self.vm = snapshotVM.new()
     self.onDidLoad  = ls.sevent.create()
     self.onDidReady = ls.sevent.create()
 end

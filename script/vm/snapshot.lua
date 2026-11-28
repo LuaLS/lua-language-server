@@ -9,7 +9,6 @@ local guide = require 'parser.guide'
 ---@field signatures table<integer, integer>
 ---@field returnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
----@field metatableCalls? integer[]
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer }>
 ---@alias VM.Snapshot.Declarations table<Uri, integer[]>
@@ -23,14 +22,13 @@ local guide = require 'parser.guide'
 ---@field declarations table<string, VM.Snapshot.Declarations?>
 local VM = class.declare 'VM.Snapshot'
 
---- 创建独立的快照 VM，可提供模块名解析函数。
----@param resolveModule? fun(uri: Uri, name: string): Uri?
+--- 创建独立的快照 VM。
 ---@return VM.Snapshot
-local function new(resolveModule)
-    return class.new 'VM.Snapshot' (resolveModule)
+local function new()
+    return class.new 'VM.Snapshot' ()
 end
 
-function VM:__init(resolveModule)
+function VM:__init()
     self.files = {}
     self.fileStates = {}
     self.graphs = {}
@@ -42,7 +40,6 @@ function VM:__init(resolveModule)
     self.declarations = {}
     self.fileDeclarations = {}
     self.environment = {}
-    self.resolveModule = resolveModule
 end
 
 local function firstLocalName(ast, statement)
@@ -376,11 +373,6 @@ local function bindExpression(ast, nodeId, locals, graph)
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
     end
-    local callee = ast.first[nodeId]
-    if graph.metatableCalls and ast.kind[nodeId] == 'call' and ast.kind[callee] == 'read'
-    and ast.data[callee] == 'setmetatable' and graph.environments[callee] == true then
-        graph.metatableCalls[#graph.metatableCalls+1] = nodeId
-    end
 end
 
 local function bindAssignment(ast, statement, locals, graph)
@@ -594,7 +586,7 @@ end
 local function bind(ast)
     local graph = {
         initializers = {}, definitions = {}, environments = {}, signatures = {},
-        returnSlots = {}, globalWrites = {}, fieldWrites = {}, metatableCalls = {},
+        returnSlots = {}, globalWrites = {}, fieldWrites = {},
     }
     bindBlock(ast, ast.root, {}, graph)
     return graph
@@ -700,7 +692,6 @@ end
 local evaluateNode
 local abstractType = {}
 local signatureKind = {}
-local argumentType
 local applySignature
 
 local unaryOperators = {
@@ -904,67 +895,6 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key)
     return rawget(base, key), true
 end
 
-local function lookupMetatable(context, uri, ast, nodeId, base)
-    local calls = context.vm:getGraph(uri)?.metatableCalls
-    if not calls then
-        return nil, true
-    end
-    local _, offset = guide.getRange(ast, ast.first[nodeId])
-    for index = #calls, 1, -1 do
-        local call = calls[index]
-        local _, finish = guide.getRange(ast, call)
-        if finish <= offset then
-            local callee = ast.first[call]
-            local target = ast.next[callee]
-            local object, complete = evaluateNode(context, uri, target)
-            if complete and rawequal(object, base) then
-                local replacement, resolved = evaluateNode(context, uri, callee)
-                if resolved and replacement == nil then
-                    return evaluateNode(context, uri, ast.next[target])
-                end
-            end
-        end
-    end
-    return nil, true
-end
-
-local function lookupField(context, uri, ast, nodeId, base, key)
-    local visited = {}
-    while not visited[base] do
-        visited[base] = true
-        local value, complete = evaluateRawField(context, uri, ast, nodeId, base, key)
-        if not complete or value ~= nil then
-            return value, complete
-        end
-        local metatable, resolved = lookupMetatable(context, uri, ast, nodeId, base)
-        if not resolved then
-            return nil, false
-        end
-        if metatable == nil then
-            return nil, true
-        end
-        if type(metatable) ~= 'table' or getmetatable(metatable) == abstractType then
-            return nil, false
-        end
-        local fallback, ready = evaluateRawField(context, uri, ast, nodeId, metatable, '__index')
-        if not ready then
-            return nil, false
-        end
-        if fallback == nil then
-            return nil, true
-        end
-        if type(fallback) ~= 'table' or getmetatable(fallback) == abstractType then
-            return nil, false
-        end
-        if fallback[signatureKind] then
-            local results = applySignature(fallback, { n = 2, argumentType(base), argumentType(key) })
-            return results[1], true
-        end
-        base = fallback
-    end
-    return nil, false
-end
-
 local function evaluateField(context, uri, ast, nodeId)
     local receiver = ast.first[nodeId]
     local base, complete = evaluateNode(context, uri, receiver)
@@ -978,7 +908,7 @@ local function evaluateField(context, uri, ast, nodeId)
     if base == context.vm.environment and type(key) == 'string' then
         return evaluateEnvironmentField(context, uri, nodeId, key)
     end
-    return lookupField(context, uri, ast, nodeId, base, key)
+    return evaluateRawField(context, uri, ast, nodeId, base, key)
 end
 
 local anyValue = setmetatable({ type = 'any' }, abstractType)
@@ -1036,7 +966,7 @@ local function unannotatedSignature(ast, nodeId)
     return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = { { type = 'any' } }, generics = {} }
 end
 
-function argumentType(value)
+local function argumentType(value)
     local kind = type(value)
     if kind == 'table' then
         if value[signatureKind] then
@@ -1146,38 +1076,7 @@ local function evaluateInitializer(context, uri, nodeId)
         if complete and type(signature) == 'table' and signature[signatureKind] then
             return evaluateSignature(context, uri, ast, callee, signature)
         end
-        if complete and signature == nil and ast.kind[callee] == 'read'
-        and ast.data[callee] == 'setmetatable' and graph.environments[callee] == true then
-            local target = ast.next[callee]
-            local metaArgument = ast.next[target]
-            if not metaArgument then
-                return nil, false
-            end
-            local base, baseComplete = evaluateNode(context, uri, target)
-            local metatable, metaComplete = evaluateNode(context, uri, metaArgument)
-            if not baseComplete or type(base) ~= 'table' or getmetatable(base) == abstractType or not metaComplete
-            or metatable ~= nil and (type(metatable) ~= 'table' or getmetatable(metatable) == abstractType) then
-                return nil, false
-            end
-            return table.pack(base), true
-        end
-        if not complete or signature ~= nil or ast.kind[callee] ~= 'read' or ast.data[callee] ~= 'require'
-        or graph.environments[callee] ~= true or not vm.resolveModule then
-            return nil, false
-        end
-        local name, complete = evaluateNode(context, uri, ast.next[callee])
-        if not complete or type(name) ~= 'string' then
-            return nil, false
-        end
-        local targetUri = vm.resolveModule(uri, name)
-        if not targetUri then
-            return nil, false
-        end
-        local value, resolved = vm:getMainReturn(targetUri)
-        if not resolved then
-            return nil, false
-        end
-        return table.pack(value), true
+        return nil, false
     end
     local slot = graph.returnSlots[nodeId]
     if slot then

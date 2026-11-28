@@ -1,0 +1,1 @@
+snapshotProjectValue = 40

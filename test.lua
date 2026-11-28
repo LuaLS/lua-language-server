@@ -99,6 +99,7 @@ ls.await.call(function ()
         test.require 'test.tools'
         test.require 'test.parser.snapshot'
         test.require 'test.vm.snapshot'
+        test.require 'test.project.snapshot'
         if test.filter and not test.loadedAnyFile then
             error('过滤器 "' .. test.filter .. '" 没有匹配到任何测试文件，请检查路径是否正确')
         end

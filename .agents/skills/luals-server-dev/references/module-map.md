@@ -19,7 +19,13 @@
 - 优先使用公开 Node API，如 `findValue`、`each`、variable child accessors。
 - runtime 已有类型信息时，不要在 feature 层重复扫描原始 LuaDoc 文本。
 
-## VM And Coder
+## 快照 VM
+
+- `script/vm/init.lua`：声明 `ls.snapshot` 并统一加载 VM 的实现。
+- `script/vm/snapshot.lua`：管理快照发布、声明索引和缓存生命周期。
+- `script/vm/ast.lua`、`script/vm/semantic.lua`、`script/vm/flow.lua`、`script/vm/type.lua`：分别负责 AST 绑定、求值、流收窄和抽象类型。
+
+## 旧 VM And Coder（历史参考）
 - `script/vm/init.lua`：加载 VM 核心模块。
 - `script/vm/virtual_file.lua`：文件级语义容器。
 - `script/vm/coder/`：按 AST kind 注册 provider，用 `getKey`/`makeVarKey` 定位节点或变量；`addDisposer` 与正向登记配对，文件重编译时清除旧贡献。

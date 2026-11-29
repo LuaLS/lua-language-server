@@ -7,7 +7,7 @@
 
 - 断言：`if value ~= nil then` 只从真分支内同一局部绑定的已知联合读值排除 `nil`。`boolean` 成员、其他分支和分支出口不变；同一绑定直接或可能被写入后回到原类型。闭包可能写入的绑定和含 `goto` 的分支保守不使用该事实。
 - 证据：`test/vm/snapshot/narrowing.lua`。真分支用例改前为 `string | nil`；写入和闭包用例在只接通过滤后仍误得 `string`。迁移后独立收窄套件通过。目标工程语义诊断未启用，改前、改后、移除和新增均不可测。
-- 代码：`script/vm/snapshot/ast.lua` 遍历分支；`script/vm/snapshot/flow.lua` 处理分支事实、写入失效与读取收窄；`script/vm/snapshot/semantic.lua` 在缓存读值前应用收窄结果。
+- 代码：`script/vm/ast.lua` 遍历分支；`script/vm/flow.lua` 处理分支事实、写入失效与读取收窄；`script/vm/semantic.lua` 在缓存读值前应用收窄结果。
 - 状态：成立。
 
 ## F1 跳转结尾的分支不参与 fall-through 合并

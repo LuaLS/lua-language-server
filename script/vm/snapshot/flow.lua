@@ -115,7 +115,9 @@ function M.narrowRead(graph, nodeId, value, abstractType, unionValue)
     if not declaration or graph.capturedWrites[declaration] then
         return value
     end
-    local members = type(value) == 'table' and getmetatable(value) == abstractType and value.members
+    local members = type(value) == 'table'
+        and getmetatable(value) == abstractType
+        and value.members
     if not members then
         return value
     end

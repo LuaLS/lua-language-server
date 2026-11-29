@@ -1,6 +1,6 @@
 local lexer = require 'parser.lexer'.new()
 local guide = require 'parser.guide'
-local cats = require 'parser.snapshot-cats'
+local cats  = require 'parser.snapshot-cats'
 
 local reserved = {
     ['and'] = true, ['break'] = true, ['do'] = true, ['else'] = true, ['elseif'] = true,
@@ -153,8 +153,10 @@ local function parse(text, options, termOnly)
         ast.comments[#ast.comments+1] = commentId
         local previousRow = previousCommentFinish and tokens:rowcol(previousCommentFinish)
         local currentRow = tokens:rowcol(start)
-        if not previousCommentFinish or not previousRow or currentRow ~= previousRow + 1
-        or text:match('^[ \t\v\f\r\n]*()', previousCommentFinish + 1) ~= start + 1 then
+        if  not previousCommentFinish
+        or  not previousRow
+        or  currentRow ~= previousRow + 1
+        or  text:match('^[ \t\v\f\r\n]*()', previousCommentFinish + 1) ~= start + 1 then
             commentGroup = commentId
         end
         previousCommentFinish = finish

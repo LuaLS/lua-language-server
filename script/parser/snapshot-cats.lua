@@ -478,7 +478,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget)
     elseif tag == 'diagnostic' then
         local _, _, position = tokens:peek()
         local mode = position and text:match('^[%a%-]+', position + 1)
-        if mode == 'disable' or mode == 'enable' or mode == 'disable-line' or mode == 'disable-next-line' then
+        if  mode == 'disable'
+        or  mode == 'enable'
+        or  mode == 'disable-line'
+        or  mode == 'disable-next-line' then
             local ending = position + #mode
             addChild(add('cat-diagnostic-mode', offset + position, offset + ending, mode))
             local colon = text:match('^[ \t]*:()', ending + 1)

@@ -1,4 +1,4 @@
-local class = require 'class'
+local class    = require 'class'
 local analysis = require 'vm.snapshot.ast'
 require 'vm.snapshot.semantic'
 
@@ -116,7 +116,9 @@ end
 ---@return boolean queued # 是否接受解析结果进入发布队列
 function VM:parseSnapshot(worker, uri, input)
     local state = self.parseStates[uri]
-    if not state or state.version ~= input.version or state.configRevision ~= input.configRevision then
+    if  not state
+    or  state.version ~= input.version
+    or  state.configRevision ~= input.configRevision then
         return false
     end
     local request = {}

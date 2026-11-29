@@ -1,6 +1,6 @@
 local class = require 'class'
 local guide = require 'parser.guide'
-local flow = require 'vm.snapshot.flow'
+local flow  = require 'vm.snapshot.flow'
 
 ---@class VM.Snapshot.Graph
 ---@field initializers table<integer, integer|false|nil>
@@ -56,7 +56,9 @@ local function environmentName(ast, nodeId)
     if kind == 'field' then
         local receiver = ast.first[nodeId]
         local field = ast.next[receiver]
-        if ast.kind[receiver] == 'read' and ast.data[receiver] == '_ENV' and ast.kind[field] == 'field-name' then
+        if  ast.kind[receiver] == 'read'
+        and ast.data[receiver] == '_ENV'
+        and ast.kind[field] == 'field-name' then
             return ast.data[field], receiver
         end
     end
@@ -252,7 +254,10 @@ local function bindAssignment(ast, statement, locals, graph)
             end
         end
         local name, receiver = environmentName(ast, target)
-        if graph.globalWrites and name and (receiver or name ~= '_ENV') and graph.environments[receiver or target] == true then
+        if  graph.globalWrites
+        and name
+        and (receiver or name ~= '_ENV')
+        and graph.environments[receiver or target] == true then
             graph.globalWrites[target] = { initializer = initializer, finish = finish }
         elseif graph.fieldWrites and ast.kind[target] == 'field' then
             graph.fieldWrites[#graph.fieldWrites+1] = {
@@ -314,7 +319,9 @@ function bindBlock(ast, parent, locals, graph)
         local kind = ast.kind[statement]
         if kind == 'local' or kind == 'global' then
             child = firstLocalName(ast, statement)
-            if kind == 'local' and declaredType and ast.kind[child] == 'name'
+            if  kind == 'local'
+            and declaredType
+            and ast.kind[child] == 'name'
             and ast.kind[ast.next[child]] ~= 'name' then
                 graph.declaredTypes[child] = declaredType
             end
@@ -391,7 +398,10 @@ function bindBlock(ast, parent, locals, graph)
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
                     flow.invalidateWrite(graph, declaration, ast.data[child])
-                elseif graph.globalWrites and name and name ~= '_ENV' and graph.environments[receiver or child] == true then
+                elseif graph.globalWrites
+                and    name
+                and    name ~= '_ENV'
+                and    graph.environments[receiver or child] == true then
                     local _, finish = guide.getRange(ast, statement)
                     graph.globalWrites[child] = { initializer = functionNode, finish = finish }
                 elseif graph.fieldWrites and (ast.kind[child] == 'field' or ast.kind[child] == 'method') then
@@ -434,7 +444,8 @@ function bindBlock(ast, parent, locals, graph)
         if not group or group ~= ast.annotationGroups[signatureGroup] then
             signatureGroup = nil
         end
-        if not signatureGroup and (kind == 'cat-param' or kind == 'cat-return')
+        if  not signatureGroup
+        and (kind == 'cat-param' or kind == 'cat-return')
         and not ast.trailingAnnotations[statement] then
             signatureGroup = statement
         end
@@ -444,13 +455,19 @@ end
 
 local function bind(ast)
     local graph = {
-        initializers = {}, definitions = {}, environments = {}, signatures = {},
-        returnSlots = {}, globalWrites = {}, fieldWrites = {},
-        declaredInitializers = {}, declaredReturnSlots = {},
-        declaredTypes = {},
-        nonNilReads = {},
-        capturedWrites = {},
-        localTypes = {},
+        initializers         = {},
+        definitions          = {},
+        environments         = {},
+        signatures           = {},
+        returnSlots          = {},
+        globalWrites         = {},
+        fieldWrites          = {},
+        declaredInitializers = {},
+        declaredReturnSlots  = {},
+        declaredTypes        = {},
+        nonNilReads          = {},
+        capturedWrites       = {},
+        localTypes           = {},
     }
     for nodeId, kind in ipairs(ast.kind) do
         if kind == 'class' or kind == 'cat-alias' then
@@ -496,7 +513,9 @@ function M.sharedEnvironmentWrites(vm, uri, nodeId, name)
         local lastFinish = -1
         for _, target in ipairs(nodes) do
             local write = graph?.globalWrites?[target]
-            if write and write.finish >= lastFinish and (source ~= uri or write.finish <= offset) then
+            if  write
+            and write.finish >= lastFinish
+            and (source ~= uri or write.finish <= offset) then
                 writes[source] = target
                 lastFinish = write.finish
             end

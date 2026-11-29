@@ -1,6 +1,6 @@
-local snapshot = require 'parser.snapshot'
-local guide = require 'parser.guide'
-local newVM = require 'vm.snapshot'.new
+local snapshot   = require 'parser.snapshot'
+local guide      = require 'parser.guide'
+local newVM      = require 'vm.snapshot'.new
 local returnRead = require 'test.vm.snapshot.return-read'
 
 -- 真实 worker 保留 CRLF 字节范围，并接收主线程传来的解析选项。

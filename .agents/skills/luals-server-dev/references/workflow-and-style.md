@@ -88,7 +88,8 @@ while (-not $p.HasExited) {
 ## 风格约定
 - Lua 文件使用 4 空格缩进。
 - 行宽尽量接近仓库限制 120。
-- 保持现有对齐风格，尤其是 assign、参数列表和 `if` 分支。
+- 先看同层实现，不拿第三方库或待迁移代码当风格模板。参考 `script/async/worker.lua` 的连续导入、`script/scope/require-path.lua` 的数组追加与方法链，以及 `script/feature/completion/luacats.lua` 的条件布局。
+- 连续且职责相同的导入、赋值和表字段就近对齐 `=`，不跨空行对齐；状态表字段较多时逐项换行，短小的记录可写在一行。数组追加沿用 `items[#items+1] = value`。
 - 项目中多条件 `if` 的对齐格式是有意设计的，例如：
 
 ```lua
@@ -99,6 +100,7 @@ and condC then
 end
 ```
 
+- 短条件写在同一行；较长的条件按顶层 `and` / `or` 分行，续行放在原条件的缩进层级，保留原来的短路顺序和分组。
 - 延续 `script/class.lua` 中已有的 class 写法，包括 `Class` 和 `New` 的使用方式。
 - 避免大范围纯格式化改动。
 - 普通代码注释、长期接口说明及必要 LuaDoc 的规则见 [AGENTS.md 的风格约定](../../../../AGENTS.md#8-style-note)。

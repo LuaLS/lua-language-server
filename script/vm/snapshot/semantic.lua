@@ -1,7 +1,7 @@
-local class = require 'class'
-local guide = require 'parser.guide'
+local class    = require 'class'
+local guide    = require 'parser.guide'
 local analysis = require 'vm.snapshot.ast'
-local flow = require 'vm.snapshot.flow'
+local flow     = require 'vm.snapshot.flow'
 
 ---@alias VM.Snapshot.Value number|boolean|string|table
 
@@ -87,7 +87,12 @@ local function evaluateOperation(context, uri, ast, nodeId, kind)
     if not rightComplete then
         return nil, false
     end
-    if operator == '==' or operator == '~=' or operator == '<' or operator == '<=' or operator == '>' or operator == '>=' then
+    if  operator == '=='
+    or  operator == '~='
+    or  operator == '<'
+    or  operator == '<='
+    or  operator == '>'
+    or  operator == '>=' then
         return typeValue('boolean'), true
     end
     if operator == '..' then
@@ -99,7 +104,10 @@ local function evaluateOperation(context, uri, ast, nodeId, kind)
     end
     local bitwise = operator == '&' or operator == '|' or operator == '~' or operator == '<<' or operator == '>>'
     local resultType = (operator == '/' or operator == '^' or not bitwise and (leftType == 'float' or rightType == 'float')) and 'float' or 'integer'
-    if type(left) == 'number' and type(right) == 'number' and numericExpression(ast, child) and numericExpression(ast, rightNode) then
+    if  type(left) == 'number'
+    and type(right) == 'number'
+    and numericExpression(ast, child)
+    and numericExpression(ast, rightNode) then
         if right == 0 and (operator == '/' or operator == '//' or operator == '%') then
             return nil, false
         end

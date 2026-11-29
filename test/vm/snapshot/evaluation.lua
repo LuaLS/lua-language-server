@@ -1,6 +1,6 @@
-local snapshot = require 'parser.snapshot'
-local guide = require 'parser.guide'
-local newVM = require 'vm.snapshot'.new
+local snapshot   = require 'parser.snapshot'
+local guide      = require 'parser.guide'
+local newVM      = require 'vm.snapshot'.new
 local returnRead = require 'test.vm.snapshot.return-read'
 
 local function publishCode(vm, uri, code, options)

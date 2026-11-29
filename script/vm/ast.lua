@@ -1,5 +1,17 @@
 local guide = require 'parser.guide'
 
+local declaredTypeKinds = {
+    ['cat-name'] = true,
+    ['cat-integer'] = true,
+    ['cat-string'] = true,
+    ['cat-boolean'] = true,
+    ['cat-paren'] = true,
+    ['cat-described'] = true,
+    ['cat-union'] = true,
+    ['cat-intersection'] = true,
+    ['cat-optional'] = true,
+}
+
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
 
 ---@class VM.Graph
@@ -541,7 +553,7 @@ function bindBlock(ast, parent, locals, graph)
         end
         local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
-        declaredType = ast.kind[annotation] == 'cat-name' and annotation or nil
+        declaredType = declaredTypeKinds[ast.kind[annotation]] and annotation or nil
         local group = ast.annotationGroups[statement]
         if group ~= behaviorGroup then
             behaviorGroup = group

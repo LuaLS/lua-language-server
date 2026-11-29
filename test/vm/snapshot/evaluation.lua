@@ -47,6 +47,67 @@ local value = 1
 return value
 ]], 'any')
 
+expectReturnType([[
+---@type nil & 1
+local value = 1
+return value
+]], 'never')
+
+expectReturn([[
+---@type nil & nil
+local value = 1
+return value
+]], nil)
+
+expectReturnType([[
+---@alias Overlap (number | nil) & string
+---@type Overlap
+local value = 1
+return value
+]], 'never')
+
+expectReturn([[
+---@type 1 & number
+local value = 0
+return value
+]], 1)
+
+expectReturn([[
+---@type number & 1
+local value = 0
+return value
+]], 1)
+
+expectReturn([[
+---@type (number | nil) & nil
+local value = 1
+return value
+]], nil)
+
+expectReturnType([[
+---@type unknown & nil
+local value = 1
+return value
+]], 'never')
+
+expectReturn([[
+---@type unknown & false
+local value = 1
+return value
+]], false)
+
+expectReturnType([[
+---@type (nil | false | 1) & (number | boolean)
+local value = 0
+return value
+]], 'false | 1')
+
+expectIncomplete [[
+---@type Missing & 1
+local value = 0
+return value
+]]
+
 local function expectFalsy(value)
     assert(type(value) == 'table')
     lt.assertEquals(value.type, 'false | nil')
@@ -78,6 +139,57 @@ expectIncomplete [[
 local value
 return value
 ]]
+
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Maybe number?
+    ---@type Maybe
+    local value
+    return value
+    ]]
+    assert(complete and type(value) == 'table')
+    lt.assertEquals(value.type, 'number | nil')
+    local members = assert(value.members)
+    lt.assertEquals(members.n, 2)
+    lt.assertEquals(members[2], nil)
+end
+
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Choice 1 | (2 | 3) | 2
+    ---@type Choice
+    local value
+    return value
+    ]]
+    assert(complete and type(value) == 'table')
+    lt.assertEquals(value.members, { 1, 2, 3, n = 3 })
+end
+
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Choice false | 'on' # description
+    ---| nil
+    ---@type Choice?
+    local value
+    return value
+    ]]
+    assert(complete and type(value) == 'table')
+    lt.assertEquals(value.members, { false, 'on', n = 3 })
+end
+
+expectIncomplete [[
+---@alias Recursive string | Recursive?
+---@type Recursive
+local value
+return value
+]]
+
+expectReturn([[
+---@alias Disabled false
+---@return Disabled
+local function status() end
+return status()
+]], false)
 
 for _, code in ipairs {
     [[
@@ -466,7 +578,10 @@ return second
 
 -- 字面量与表达式
 expectReturn([[return true]], true)
+expectReturn([[return false]], false)
 expectReturn([[return nil]], nil)
+expectReturn([[return 123]], 123)
+expectReturn([[return 1.2345]], 1.2345)
 expectReturn([[return 0xA23p-4]], 162.1875)
 expectReturnType([[local x = 1; return x]], 'integer')
 expectReturnType([[local x = 1; x = 'text'; return x]], 'integer')
@@ -488,7 +603,17 @@ local value = 2
 return -value^2 + 3 * value
 ]], 'float')
 
-expectReturn([[return 2^3^2]], 512)
+for _, example in ipairs {
+    { 'return 2^3^2', 512.0 },
+    { 'return -1 ^ 2', -1.0 },
+    { 'return (-1) ^ 2', 1.0 },
+} do
+    local code, expected = table.unpack(example)
+    local value, complete = evaluateReturn(code)
+    assert(complete and type(value) == 'number', code)
+    lt.assertEquals(value, expected, code)
+    lt.assertEquals(math.type(value), 'float', code)
+end
 expectReturn([[return 10 - 3 - 2]], 5)
 expectReturn([[return 1 << 2 + 1]], 8)
 expectReturn([[return false and require 'missing']], false)
@@ -791,6 +916,24 @@ do
 end
 
 -- 表字段与对象身份
+expectFieldStatuses([[
+local values = { [1] = 100, [2] = 200 }
+return values[1], values[2], values[3]
+]], { { 'found', true, 100 }, { 'found', true, 200 }, { 'missing', true } })
+
+expectFieldStatuses([=[
+local values = { name = false, [ [[other]] ] = 2 }
+return values['name'], values["other"], values.missing
+]=], { { 'found', true, false }, { 'found', true, 2 }, { 'missing', true } })
+
+expectReturnType([[
+---@class Record
+---@field value number
+---@type Record
+local record = { value = true }
+return record.value
+]], 'number')
+
 expectIncomplete [[return setmetatable({}, {})]]
 
 expectReturn([[

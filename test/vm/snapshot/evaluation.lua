@@ -79,6 +79,57 @@ local value
 return value
 ]]
 
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Maybe number?
+    ---@type Maybe
+    local value
+    return value
+    ]]
+    assert(complete and type(value) == 'table')
+    lt.assertEquals(value.type, 'number | nil')
+    local members = assert(value.members)
+    lt.assertEquals(members.n, 2)
+    lt.assertEquals(members[2], nil)
+end
+
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Choice 1 | (2 | 3) | 2
+    ---@type Choice
+    local value
+    return value
+    ]]
+    assert(complete and type(value) == 'table')
+    lt.assertEquals(value.members, { 1, 2, 3, n = 3 })
+end
+
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Choice false | 'on' # description
+    ---| nil
+    ---@type Choice?
+    local value
+    return value
+    ]]
+    assert(complete and type(value) == 'table')
+    lt.assertEquals(value.members, { false, 'on', n = 3 })
+end
+
+expectIncomplete [[
+---@alias Recursive string | Recursive?
+---@type Recursive
+local value
+return value
+]]
+
+expectReturn([[
+---@alias Disabled false
+---@return Disabled
+local function status() end
+return status()
+]], false)
+
 for _, code in ipairs {
     [[
     ---@type falsy

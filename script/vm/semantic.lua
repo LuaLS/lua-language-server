@@ -309,7 +309,7 @@ local function fixedSignatureType(vm, uri, typeNode)
         return name, nil, true
     end
     local value, complete = ls.vm.evaluateType(vm, uri, typeNode)
-    return ls.vm.asType(value)?.type or 'nil', value, complete
+    return argumentType(value), value, complete
 end
 
 ---@param vm VM
@@ -560,7 +560,34 @@ end
 ---@return boolean complete
 function ls.vm.evaluateType(vm, uri, nodeId, seen)
     local ast = assert(vm.files[uri])
-    if ast.kind[nodeId] ~= 'cat-name' then
+    local kind = ast.kind[nodeId]
+    if kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
+        local value = ast.data[nodeId]
+        return value, value ~= nil
+    end
+    if kind == 'cat-paren' or kind == 'cat-described' then
+        return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen)
+    end
+    if kind == 'cat-union' or kind == 'cat-optional' then
+        local child = ast.first[nodeId]
+        local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen)
+        if not leftComplete then
+            return nil, false
+        end
+        local right
+        if kind == 'cat-union' then
+            local rightComplete
+            right, rightComplete = ls.vm.evaluateType(vm, uri, ast.next[child], seen)
+            if not rightComplete then
+                return nil, false
+            end
+        end
+        local members = { n = 0 }
+        addUnionMember(members, left)
+        addUnionMember(members, right)
+        return unionValue(members), true
+    end
+    if kind ~= 'cat-name' then
         return nil, false
     end
     local name = ast.data[nodeId]
@@ -781,7 +808,11 @@ function applySignature(signature, arguments)
             end
         else
             results.n = results.n + 1
-            results[results.n] = result.value or typeValue(bindings[name] or (signature.generics[name] and 'any') or name)
+            local value = result.value
+            if value == nil then
+                value = typeValue(bindings[name] or (signature.generics[name] and 'any') or name)
+            end
+            results[results.n] = value
         end
     end
     return results

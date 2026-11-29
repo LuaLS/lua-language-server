@@ -9,7 +9,7 @@ local M = Class 'VM.Snapshot'
 
 --- 创建独立的快照 VM。
 ---@return VM.Snapshot
-function ls.vm.createSnapshot()
+function ls.snapshot.create()
     return New 'VM.Snapshot' ()
 end
 

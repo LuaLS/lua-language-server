@@ -1,5 +1,4 @@
 local guide = require 'parser.guide'
-local flow  = require 'vm.snapshot.flow'
 
 ---@class VM.Snapshot.Graph
 ---@field initializers table<integer, integer|false|nil>
@@ -203,7 +202,7 @@ local function bindExpression(ast, nodeId, locals, graph)
         local declaration = locals[name]
         graph.definitions[nodeId] = declaration
         if declaration then
-            flow.recordRead(graph, nodeId, declaration)
+            ls.snapshot.recordRead(graph, nodeId, declaration)
             local declaredInitializer = name ~= '_ENV' and graph.declaredInitializers[declaration]
             local declaredSlot = name ~= '_ENV' and graph.declaredReturnSlots[declaration]
             if declaredInitializer or declaredSlot then
@@ -262,7 +261,7 @@ local function bindAssignment(ast, statement, locals, graph)
                 local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
                 graph.returnSlots[declaration] = slot
                 graph.returnSlots[target] = slot
-                flow.invalidateWrite(graph, declaration, ast.data[target])
+                ls.snapshot.invalidateWrite(graph, declaration, ast.data[target])
             elseif ast.data[target] == '_ENV' then
                 if initializer == true then
                     initializer = false
@@ -309,7 +308,7 @@ local function bindConditionAndBody(ast, child, locals, graph, guard)
         child = ast.next[child]
     end
     if guard then
-        flow.assumeNonNil(graph, guard)
+        ls.snapshot.assumeNonNil(graph, guard)
     end
     if child then
         bindBlock(ast, child, extendLocals(locals), graph)
@@ -427,7 +426,7 @@ function bindBlock(ast, parent, locals, graph)
                 if declaration then
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
-                    flow.invalidateWrite(graph, declaration, ast.data[child])
+                    ls.snapshot.invalidateWrite(graph, declaration, ast.data[child])
                 elseif graph.globalWrites
                 and    name
                 and    name ~= '_ENV'
@@ -449,21 +448,21 @@ function bindBlock(ast, parent, locals, graph)
         elseif ast.kind[statement] == 'do' then
             bindBlock(ast, statement, extendLocals(locals), graph)
         elseif kind == 'if' then
-            flow.bindBranches(ast, child, locals, graph, bindConditionAndBody)
+            ls.snapshot.bindBranches(ast, child, locals, graph, bindConditionAndBody)
         elseif kind == 'while' then
             local loopBindings = New 'VM.Snapshot.Graph' (ast, graph)
             bindConditionAndBody(ast, child, locals, loopBindings)
-            flow.clearFacts(graph)
+            ls.snapshot.clearFacts(graph)
         elseif kind == 'repeat' and child then
             local loopLocals = extendLocals(locals)
             local loopBindings = New 'VM.Snapshot.Graph' (ast, graph)
             bindBlock(ast, child, loopLocals, loopBindings)
             bindExpression(ast, ast.next[child], loopLocals, loopBindings)
-            flow.clearFacts(graph)
+            ls.snapshot.clearFacts(graph)
         elseif kind == 'for-numeric' or kind == 'for-in' then
             local loopBindings = New 'VM.Snapshot.Graph' (ast, graph)
             bindFor(ast, child, locals, loopBindings)
-            flow.clearFacts(graph)
+            ls.snapshot.clearFacts(graph)
         elseif ast.kind[statement] == 'call' then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then

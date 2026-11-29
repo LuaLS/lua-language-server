@@ -1,5 +1,5 @@
 local snapshot = require 'parser.snapshot'
-local newVM    = ls.vm.createSnapshot
+local newVM    = ls.snapshot.create
 
 local function expectReadTypes(code, expected)
     local vm = newVM()

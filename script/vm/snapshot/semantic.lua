@@ -1,6 +1,4 @@
 local guide = require 'parser.guide'
-local flow  = require 'vm.snapshot.flow'
-local types = require 'vm.snapshot.type'
 
 ---@alias VM.Snapshot.Value number|boolean|string|table
 ---@alias VM.Snapshot.ValuePack { n: integer, [integer]: VM.Snapshot.Value? }
@@ -400,7 +398,7 @@ local function evaluateField(context, uri, ast, nodeId)
     if not keyComplete then
         return nil, false
     end
-    local abstract = types.asType(base)
+    local abstract = ls.snapshot.asType(base)
     if abstract then
         if abstract.classes then
             return evaluateClassField(context.vm, abstract.classes, key)
@@ -413,7 +411,7 @@ local function evaluateField(context, uri, ast, nodeId)
     return evaluateRawField(context, uri, ast, nodeId, base, key)
 end
 
-local anyValue = types.create('any')
+local anyValue = ls.snapshot.createType('any')
 
 ---@param ast LuaParser.AstSnapshot
 ---@param entry integer
@@ -575,7 +573,7 @@ function argumentType(value)
         if value[signatureKind] then
             return 'function'
         end
-        return types.asType(value)?.type or 'table'
+        return ls.snapshot.asType(value)?.type or 'table'
     end
     return kind == 'number' and math.type(value) or kind
 end
@@ -679,7 +677,7 @@ local function unionValue(members)
         local member = members[index]
         names[index] = type(member) == 'table' and member.type or tostring(member)
     end
-    return types.create(table.concat(names, ' | '), members)
+    return ls.snapshot.createType(table.concat(names, ' | '), members)
 end
 
 ---@param name string
@@ -692,7 +690,7 @@ function typeValue(name)
         return unionValue { false, n = 2 }
     end
     if name ~= 'nil' then
-        return types.create(name)
+        return ls.snapshot.createType(name)
     end
 end
 
@@ -722,7 +720,7 @@ function evaluateType(vm, uri, nodeId, seen)
                 return nil, false
             end
         end
-        return types.create(name, nil, declarations), true
+        return ls.snapshot.createType(name, nil, declarations), true
     end
     seen = seen or {}
     local members = { n = 0 }
@@ -958,7 +956,7 @@ function evaluateNode(context, uri, nodeId, returnIndex)
         error(value, 0)
     end
     if complete and kind == 'read' then
-        value = flow.narrowRead(self.graphs[uri], nodeId, value, unionValue)
+        value = ls.snapshot.narrowRead(self.graphs[uri], nodeId, value, unionValue)
     end
     if complete and value ~= nil then
         values = self.values[uri] or {}

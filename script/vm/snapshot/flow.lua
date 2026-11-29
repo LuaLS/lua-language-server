@@ -1,7 +1,3 @@
-local types = require 'vm.snapshot.type'
-
-local API = {}
-
 ---@param ast LuaParser.AstSnapshot
 ---@param node integer
 ---@return boolean
@@ -46,7 +42,7 @@ end
 ---@param locals table<string, integer>
 ---@param graph VM.Snapshot.Graph
 ---@param bindBranch fun(ast: LuaParser.AstSnapshot, child: integer?, locals: table<string, integer>, graph: VM.Snapshot.Graph, guard?: integer)
-function API.bindBranches(ast, firstBranch, locals, graph, bindBranch)
+function ls.snapshot.bindBranches(ast, firstBranch, locals, graph, bindBranch)
     local child = firstBranch
     local invalidated = {}
     while child do
@@ -77,7 +73,7 @@ end
 --- 在分支体入口登记判空事实。
 ---@param graph VM.Snapshot.Graph
 ---@param declaration integer
-function API.assumeNonNil(graph, declaration)
+function ls.snapshot.assumeNonNil(graph, declaration)
     graph.nonNilLocals = graph.nonNilLocals or {}
     graph.nonNilLocals[declaration] = true
 end
@@ -86,7 +82,7 @@ end
 ---@param graph VM.Snapshot.Graph
 ---@param nodeId integer
 ---@param declaration integer
-function API.recordRead(graph, nodeId, declaration)
+function ls.snapshot.recordRead(graph, nodeId, declaration)
     if graph.nonNilLocals?[declaration] then
         graph.nonNilReads[nodeId] = declaration
     end
@@ -96,7 +92,7 @@ end
 ---@param graph VM.Snapshot.Graph
 ---@param declaration integer
 ---@param name string
-function API.invalidateWrite(graph, declaration, name)
+function ls.snapshot.invalidateWrite(graph, declaration, name)
     if graph.nonNilLocals then
         graph.nonNilLocals[declaration] = nil
     end
@@ -107,7 +103,7 @@ end
 
 --- 循环出口不保留入口判空事实。
 ---@param graph VM.Snapshot.Graph
-function API.clearFacts(graph)
+function ls.snapshot.clearFacts(graph)
     graph.nonNilLocals = nil
 end
 
@@ -117,12 +113,12 @@ end
 ---@param value? VM.Snapshot.Value
 ---@param unionValue fun(members: VM.Snapshot.ValuePack): VM.Snapshot.Value?
 ---@return VM.Snapshot.Value?
-function API.narrowRead(graph, nodeId, value, unionValue)
+function ls.snapshot.narrowRead(graph, nodeId, value, unionValue)
     local declaration = graph.nonNilReads[nodeId]
     if not declaration or graph.capturedWrites[declaration] then
         return value
     end
-    local members = types.asType(value)?.members
+    local members = ls.snapshot.asType(value)?.members
     if not members then
         return value
     end
@@ -139,5 +135,3 @@ function API.narrowRead(graph, nodeId, value, unionValue)
     end
     return unionValue(retained)
 end
-
-return API

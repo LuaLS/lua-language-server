@@ -14,11 +14,7 @@ ls.capability.register('textDocument/implementation', function (server, params, 
 
     local dconverter = document:makeLSPConverter(server.positionEncoding)
 
-    local results
-    ---@async
-    scope.rt:withEval(function ()
-        results = ls.feature.implementation(uri, dconverter:at(params.position))
-    end)
+    local results = ls.feature.implementation(uri, dconverter:at(params.position))
     local locations = {}
 
     local sconverter = scope:makeLSPConverter(server.positionEncoding)

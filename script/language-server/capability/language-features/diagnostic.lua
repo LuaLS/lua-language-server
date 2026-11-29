@@ -1,5 +1,7 @@
 local converter = require 'feature.diagnostic.converter'
 
+
+
 ---@async
 ls.capability.register('textDocument/diagnostic', function (_, params, task)
     ---@cast params LSP.DocumentDiagnosticParams

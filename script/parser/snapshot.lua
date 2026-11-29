@@ -379,7 +379,7 @@ local function parse(text, options, termOnly)
             end
 
             local fieldKind = 'table-item'
-            local name, key
+            local name, key, keyFinish
             if token == '[' and not text:find('^%[=*%[', position + 1) then
                 fieldKind = 'table-index'
                 tokens:next()
@@ -388,7 +388,8 @@ local function parse(text, options, termOnly)
                     local closing, _, closeStart = peek()
                     report('expected-close-bracket', closing, closeStart)
                 else
-                    tokens:next()
+                    local _, _, closeStart = tokens:next()
+                    keyFinish = closeStart + 1
                 end
             elseif kind == 'Word' and not isReserved(token) then
                 local offset = 1
@@ -412,15 +413,18 @@ local function parse(text, options, termOnly)
             end
 
             local value = expression()
-            if not value then
+            if value then
+                local _, valueFinish = guide.getRange(ast, value)
+                finish = valueFinish
+            elseif key and keyFinish and peek() == '}' then
+                finish = keyFinish
+            else
                 if peek() == '}' then
                     goto continue
                 end
                 report('expected-close-brace', nil, finish)
                 break
             end
-            local _, valueFinish = guide.getRange(ast, value)
-            finish = valueFinish
             local field = add(fieldKind, position, finish, name)
             if key then
                 ast.first[field] = key

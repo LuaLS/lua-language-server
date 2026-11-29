@@ -221,6 +221,116 @@ TEST [[local a, b = 1, 2]] {
 	},
 }
 
+do
+	local function checkLocal(code, children)
+		children.kind = 'local'
+		TEST(code) { tree = { kind = 'chunk', children } }
+		local ast = snapshot.parse(code)
+		expectRange(ast, ast.first[ast.root], 0, #code)
+	end
+	checkLocal('local x, y, z', {
+		{ kind = 'name', data = 'x' }, { kind = 'name', data = 'y' }, { kind = 'name', data = 'z' },
+	})
+	checkLocal('local x, y = 1, 2, 3', {
+		{ kind = 'name', data = 'x' }, { kind = 'name', data = 'y' },
+		{ kind = 'integer', data = 1 }, { kind = 'integer', data = 2 }, { kind = 'integer', data = 3 },
+	})
+	checkLocal('local x <const>, y < close > = 1, 2', {
+		{ kind = 'name', data = 'x', { kind = 'attribute', data = 'const' } },
+		{ kind = 'name', data = 'y', { kind = 'attribute', data = 'close' } },
+		{ kind = 'integer', data = 1 }, { kind = 'integer', data = 2 },
+	})
+end
+
+do
+	local function node(kind, data, ...)
+		return { kind = kind, data = data, ... }
+	end
+	local function check(source, expected, errors)
+		TEST('return ' .. source) {
+			tree = { kind = 'chunk', { kind = 'return', expected } },
+			errors = errors,
+		}
+	end
+	local function integer(value) return node('integer', value) end
+	local function read(name) return node('read', name) end
+	local function item(value) return node('table-item', nil, value) end
+	local function named(name, value) return node('table-name', name, value) end
+	local function indexed(key, value) return node('table-index', nil, key, value) end
+	local function constructor(...) return node('table', nil, ...) end
+	local function unary(operator, value) return node('unary', operator, value) end
+	local function binary(operator, left, right) return node('binary', operator, left, right) end
+	local function call(callee, ...) return node('call', nil, callee, ...) end
+	local function field(base, key) return node('field', nil, base, node('field-name', key)) end
+	local one, two, three = integer(1), integer(2), integer(3)
+	local a, b, x, y, z = read('a'), read('b'), read('x'), read('y'), read('z')
+	local varargs, empty, func = node('varargs'), constructor(), read('func')
+	local items = constructor(item(one), item(two), item(three))
+
+	check('{}', empty)
+	check('{...}', constructor(item(varargs)))
+	check('{1, 2, 3}', items)
+	check('{x = 1, y = 2}', constructor(named('x', one), named('y', two)))
+	check('{["x"] = 1, ["y"] = 2}', constructor(indexed(node('string', 'x'), one), indexed(node('string', 'y'), two)))
+	check('{[x] = 1, [y] = 2}', constructor(indexed(x, one), indexed(y, two)))
+	check('{x = 1, y = 2, 3}', constructor(named('x', one), named('y', two), item(three)))
+	check('{{}}', constructor(item(empty)))
+	check('{ a = { b = { c = {} } } }', constructor(named('a', constructor(named('b', constructor(named('c', empty)))))))
+	check('{{}, {}, {{}, {}}}', constructor(item(empty), item(empty), item(constructor(item(empty), item(empty)))))
+	check('{1, 2, 3,}', items)
+	check([=[{[[]]}]=], constructor(item(node('string', ''))))
+	check('{[xxx]}', constructor(indexed(read('xxx'))), {
+		{ code = 'expected-equals', start = 13 }, { code = 'expected-expression', start = 13 },
+	})
+
+	check('a.b.c', field(field(a, 'b'), 'c'))
+	check('func()', call(func))
+	check('a.b.c()', call(field(field(a, 'b'), 'c')))
+	check('1 or 2', binary('or', one, two))
+	check('1 < 2', binary('<', one, two))
+	check('- 1', unary('-', one))
+	check('- x', unary('-', x))
+	check('not not true', unary('not', unary('not', node('boolean', true))))
+	check('1 ^ 2', binary('^', one, two))
+	check('1 ^ -2', binary('^', one, unary('-', two)))
+	check('-1 ^ 2', unary('-', binary('^', one, two)))
+	check('1 + 2 + 3', binary('+', binary('+', one, two), three))
+	check('1 + 2 * 3', binary('+', one, binary('*', two, three)))
+	check('- 1 + 2 * 3', binary('+', unary('-', one), binary('*', two, three)))
+	check('-1 + 2 * 3', binary('+', unary('-', one), binary('*', two, three)))
+	check("x and y == 'unary' and z", binary('and', binary('and', x, binary('==', y, node('string', 'unary'))), z))
+	check("x and y or '' .. z", binary('or', binary('and', x, y), binary('..', node('string', ''), z)))
+	check('1 ^ 2 ^ 3', binary('^', one, binary('^', two, three)))
+	check('1 .. 2 .. 3', binary('..', one, binary('..', two, three)))
+	check('1 + - - 1', binary('+', one, unary('-', unary('-', one))))
+	check('(1)', node('paren', nil, one))
+	check('(1 + 2)', node('paren', nil, binary('+', one, two)))
+	check('func(1)', call(func, one))
+	check('func(1, 2)', call(func, one, two))
+	check('func(...)', call(func, varargs))
+	check('func(1, ...)', call(func, one, varargs))
+	check('func ""', call(func, node('string', '')))
+	check('func {}', call(func, empty))
+	check('table[1]', node('field', nil, read('table'), one))
+	check('table[[1]]', call(read('table'), node('string', '1')))
+	check('get_point().x', field(call(read('get_point')), 'x'))
+	check('obj:remove()', call(node('method', nil, read('obj'), node('field-name', 'remove'))))
+	check('(...)[1]', node('field', nil, node('paren', nil, varargs), one))
+	check('function () end', node('function', nil, node('params'), node('block')))
+	check('function (...) end', node('function', nil, node('params', nil, node('vararg-param')), node('block')))
+	check('function (a, ...) end', node('function', nil,
+		node('params', nil, node('param', 'a'), node('vararg-param')), node('block')))
+	check('a ^ - b', binary('^', a, unary('-', b)))
+	check([=[a --[[@as integer]]]=], node('annotated-expression', nil, a,
+		node('cat-as', nil, node('cat-name', 'integer'))))
+	check([=[t[1] --[[@as string]]]=], node('annotated-expression', nil, node('field', nil, read('t'), one),
+		node('cat-as', nil, node('cat-name', 'string'))))
+	check([=[a --[[@as]] + b]=], binary('+', a, b))
+	check([=[a --[[note]]]=], a)
+	local ast = snapshot.parse([=[return a --[[note]]]=])
+	lt.assertEquals(#ast.comments, 1)
+end
+
 TEST [[emit(1); return 2]] {
 	tree = {
 		kind = 'chunk',

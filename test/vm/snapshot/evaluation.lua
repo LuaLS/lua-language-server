@@ -488,7 +488,17 @@ local value = 2
 return -value^2 + 3 * value
 ]], 'float')
 
-expectReturn([[return 2^3^2]], 512)
+for _, example in ipairs {
+    { 'return 2^3^2', 512.0 },
+    { 'return -1 ^ 2', -1.0 },
+    { 'return (-1) ^ 2', 1.0 },
+} do
+    local code, expected = table.unpack(example)
+    local value, complete = evaluateReturn(code)
+    assert(complete and type(value) == 'number', code)
+    lt.assertEquals(value, expected, code)
+    lt.assertEquals(math.type(value), 'float', code)
+end
 expectReturn([[return 10 - 3 - 2]], 5)
 expectReturn([[return 1 << 2 + 1]], 8)
 expectReturn([[return false and require 'missing']], false)

@@ -216,12 +216,84 @@ check(nil, value)
 return value
 ]], { 'string | false | nil', 'string | false | nil' })
 
-expectReadTypes(maybeString .. [[
+local stringAssertion = [[
 ---@narrow checked string
+local function check(checked) end
+]]
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+local verify = check
+verify(value)
+return value
+]], { 'string | nil', 'string' })
+
+expectReadTypes([[
+---@type any
+local value
+]] .. stringAssertion .. [[
+check(value)
+return value
+]], { 'any', 'string' })
+
+expectReadTypes([[
+---@type number
+local value
+]] .. stringAssertion .. [[
+check(value)
+return value
+]], { 'number', 'number' })
+
+expectReadTypes([[
+---@alias Empty falsy
+---@type boolean
+local value
+---@narrow checked Empty
 local function check(checked) end
 check(value)
 return value
+]], { 'boolean', 'false' })
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+if condition then
+    check(value)
+end
+return value
 ]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+---@narrow checked string
+local function verify(checked) end
+if condition then
+    check(value)
+else
+    verify(value)
+end
+return value
+]], { 'string | nil', 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+check(value)
+value = nil
+return value
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+if swap then check = function () end end
+check(value)
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes([[
+---@type any
+local value
+---@narrow checked boolean
+local function checkBoolean(checked) end
+---@narrow checked
+local function checkTruthy(checked) end
+checkTruthy(value)
+checkBoolean(value)
+return value
+]], { 'any', 'any', 'true' })
 
 expectReadTypes([[
 ---@type boolean

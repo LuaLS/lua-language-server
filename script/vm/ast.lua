@@ -1,5 +1,7 @@
 local guide = require 'parser.guide'
 
+---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
+
 ---@class VM.Graph
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
@@ -7,6 +9,7 @@ local guide = require 'parser.guide'
 ---@field declaredInitializers table<integer, integer?>
 ---@field nonNilReads table<integer, integer?>
 ---@field truthyReads table<integer, true?>
+---@field typeReads table<integer, integer[]?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
 ---@field outerLocals? table<string, integer?>
@@ -14,7 +17,7 @@ local guide = require 'parser.guide'
 ---@field environments table<integer, integer|boolean|nil>
 ---@field signatures table<integer, integer>
 ---@field noReturnSignatures table<integer, true?>
----@field truthySignatures table<integer, table<integer, true>?>
+---@field narrowSignatures table<integer, table<integer, VM.NarrowArgument>?>
 ---@field returnSlots table<integer, { call: integer, index: integer }>
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
@@ -149,10 +152,10 @@ local bindBlock
 ---@param graph VM.Graph
 ---@param node integer
 ---@param noReturn? true
----@param truthyNames? table<string, true>
-local function bindSignatureBehavior(ast, graph, node, noReturn, truthyNames)
+---@param narrowNames? table<string, VM.NarrowArgument>
+local function bindSignatureBehavior(ast, graph, node, noReturn, narrowNames)
     graph.noReturnSignatures[node] = noReturn
-    if not truthyNames then
+    if not narrowNames then
         return
     end
     local positions = {}
@@ -160,19 +163,43 @@ local function bindSignatureBehavior(ast, graph, node, noReturn, truthyNames)
     local index = 1
     while ast.kind[parameter] == 'param' do
         local name = ast.data[parameter]
-        if truthyNames[name] then
+        if narrowNames[name] then
             positions[name] = index
         end
         parameter = ast.next[parameter]
         index = index + 1
     end
     local arguments = {}
-    for _, position in pairs(positions) do
-        arguments[position] = true
+    for name, position in pairs(positions) do
+        arguments[position] = narrowNames[name]
     end
     if next(arguments) then
-        graph.truthySignatures[node] = arguments
+        graph.narrowSignatures[node] = arguments
     end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param names table<string, VM.NarrowArgument>
+---@param annotation integer
+local function bindNarrowAnnotation(ast, names, annotation)
+    local nameNode = ast.first[annotation]
+    if ast.kind[nameNode] ~= 'cat-entry-name' then
+        return
+    end
+    local name = ast.data[nameNode]
+    local typeNode = ast.next[nameNode]
+    local kind = ast.kind[typeNode]
+    local entry = names[name] or {}
+    if not kind or kind == 'cat-tail' then
+        entry.truthy = true
+    elseif kind == 'cat-name' then
+        local types = entry.types or {}
+        types[#types+1] = typeNode
+        entry.types = types
+    else
+        return
+    end
+    names[name] = entry
 end
 
 ---@param parent table<string, integer>
@@ -381,8 +408,8 @@ function bindBlock(ast, parent, locals, graph)
     local signatureGroup
     local behaviorGroup
     local noReturn
-    ---@type table<string, true>?
-    local truthyNames
+    ---@type table<string, VM.NarrowArgument>?
+    local narrowNames
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
@@ -404,7 +431,7 @@ function bindBlock(ast, parent, locals, graph)
                 if kind == 'local' and signature then
                     graph.signatures[value] = signature
                 end
-                bindSignatureBehavior(ast, graph, value, noReturn, truthyNames)
+                bindSignatureBehavior(ast, graph, value, noReturn, narrowNames)
             end
             while initializer do
                 bindExpression(ast, initializer, locals, graph)
@@ -449,7 +476,7 @@ function bindBlock(ast, parent, locals, graph)
                 graph.declaredInitializers[child] = functionNode
                 if functionNode then
                     graph.signatures[functionNode] = signature or signatureGroup
-                    bindSignatureBehavior(ast, graph, functionNode, noReturn, truthyNames)
+                    bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
                     bindExpression(ast, functionNode, locals, graph)
                 end
             else
@@ -482,7 +509,7 @@ function bindBlock(ast, parent, locals, graph)
                     graph.fieldWrites[#graph.fieldWrites+1] = { target = child, finish = finish, initializer = functionNode }
                 end
                 graph.signatures[functionNode] = signature or (ast.kind[child] == 'read' and signatureGroup or nil)
-                bindSignatureBehavior(ast, graph, functionNode, noReturn, truthyNames)
+                bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
                 bindExpression(ast, functionNode, locals, graph)
             end
         elseif ast.kind[statement] == 'return' then
@@ -520,18 +547,14 @@ function bindBlock(ast, parent, locals, graph)
         if group ~= behaviorGroup then
             behaviorGroup = group
             noReturn = nil
-            truthyNames = nil
+            narrowNames = nil
         end
         if group and not ast.trailingAnnotations[statement] then
             if kind == 'cat-noreturn' then
                 noReturn = true
             elseif kind == 'cat-narrow' then
-                local name = ast.first[statement]
-                local following = ast.kind[ast.next[name]]
-                if ast.kind[name] == 'cat-entry-name' and (not following or following == 'cat-tail') then
-                    truthyNames = truthyNames or {}
-                    truthyNames[ast.data[name]] = true
-                end
+                narrowNames = narrowNames or {}
+                bindNarrowAnnotation(ast, narrowNames, statement)
             end
         end
         if not group or group ~= ast.annotationGroups[signatureGroup] then
@@ -561,8 +584,9 @@ function Graph:__init(ast, parent)
         self.environments         = parent.environments
         self.signatures           = parent.signatures
         self.noReturnSignatures   = parent.noReturnSignatures
-        self.truthySignatures     = parent.truthySignatures
+        self.narrowSignatures     = parent.narrowSignatures
         self.truthyReads          = parent.truthyReads
+        self.typeReads            = parent.typeReads
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
         self.declaredReturnSlots  = parent.declaredReturnSlots
@@ -575,8 +599,9 @@ function Graph:__init(ast, parent)
     self.environments         = {}
     self.signatures           = {}
     self.noReturnSignatures   = {}
-    self.truthySignatures     = {}
+    self.narrowSignatures     = {}
     self.truthyReads          = {}
+    self.typeReads            = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.fieldWrites          = {}

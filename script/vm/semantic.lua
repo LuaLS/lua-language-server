@@ -11,7 +11,7 @@ local guide = require 'parser.guide'
 ---@field generics table<string, true>
 ---@field variadic? boolean
 ---@field noReturn? true
----@field truthyArguments? table<integer, true>
+---@field narrowArguments? table<integer, VM.NarrowArgument>
 
 ---@class VM
 ---@field values table<Uri, table<integer, VM.Value?>?>
@@ -572,6 +572,110 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
     return unionValue(members), true
 end
 
+---@param value? VM.Value
+---@param constraint? VM.Value
+---@return VM.Value? member
+---@return boolean matches
+local function intersectAssertionMember(value, constraint)
+    local left, right = argumentType(value), argumentType(constraint)
+    if left == 'never' or right == 'never' then
+        return nil, false
+    end
+    if left == 'any' or left == 'unknown' then
+        return constraint, true
+    end
+    if right == 'any' or right == 'unknown' then
+        return value, true
+    end
+    if right == 'truly' then
+        if value == nil or value == false then
+            return nil, false
+        end
+        if left == 'boolean' and ls.vm.asType(value) then
+            return true, true
+        end
+        return value, true
+    end
+    if left == 'truly' then
+        return intersectAssertionMember(constraint, value)
+    end
+    if left == right then
+        if right == 'boolean' and type(constraint) == 'boolean' then
+            if type(value) == 'boolean' then
+                return value, value == constraint
+            end
+            return constraint, true
+        end
+        return value, true
+    end
+    if value == nil or constraint == nil then
+        return nil, false
+    end
+    if right == 'number' and (left == 'integer' or left == 'float') then
+        return value, true
+    end
+    if left == 'number' and (right == 'integer' or right == 'float') then
+        return constraint, true
+    end
+    if not basicTypes[left] or not basicTypes[right] then
+        return value, true
+    end
+    return nil, false
+end
+
+---@param value? VM.Value
+---@param constraint? VM.Value
+---@return VM.ValuePack
+local function intersectAssertion(value, constraint)
+    local left = ls.vm.asType(value)?.members or { value, n = 1 }
+    local right = ls.vm.asType(constraint)?.members or { constraint, n = 1 }
+    local members = { n = 0 }
+    for i = 1, left.n do
+        for j = 1, right.n do
+            local member, matches = intersectAssertionMember(left[i], right[j])
+            if matches then
+                addUnionMember(members, member)
+            end
+        end
+    end
+    return members
+end
+
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value?
+local function narrowTypedRead(vm, uri, graph, nodeId, value)
+    local types = graph.typeReads[nodeId]
+    if not types or graph.capturedWrites[graph.definitions[nodeId]] then
+        return value
+    end
+    local narrowed = value
+    for _, typeNode in ipairs(types) do
+        local constraint, complete = ls.vm.evaluateType(vm, uri, typeNode)
+        if complete then
+            local members = intersectAssertion(narrowed, constraint)
+            if members.n == 0 then
+                return value
+            end
+            narrowed = unionValue(members)
+        end
+    end
+    if graph.nonNilReads[nodeId] then
+        local members = ls.vm.asType(narrowed)?.members or { narrowed, n = 1 }
+        for index = 1, members.n do
+            local member = members[index]
+            if member ~= nil and (not graph.truthyReads[nodeId] or member ~= false) then
+                return narrowed
+            end
+        end
+        return value
+    end
+    return narrowed
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
@@ -682,7 +786,7 @@ local function evaluateInitializer(context, uri, nodeId)
         end
         if signature then
             signature.noReturn = graph.noReturnSignatures[nodeId]
-            signature.truthyArguments = graph.truthySignatures[nodeId]
+            signature.narrowArguments = graph.narrowSignatures[nodeId]
         end
         return signature, complete
     end
@@ -792,7 +896,9 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         error(value, 0)
     end
     if complete and kind == 'read' then
-        value = ls.vm.narrowRead(assert(self.graphs[uri]), nodeId, value, unionValue)
+        local graph = assert(self.graphs[uri])
+        value = narrowTypedRead(self, uri, graph, nodeId, value)
+        value = ls.vm.narrowRead(graph, nodeId, value, unionValue)
     end
     if complete and value ~= nil then
         values = self.values[uri] or {}

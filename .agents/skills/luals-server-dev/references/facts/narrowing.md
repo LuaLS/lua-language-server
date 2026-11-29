@@ -45,6 +45,13 @@
 - 代码：`script/vm/ast.lua` 将注解绑定到形参位置，`script/vm/flow.lua` 应用顺序路径上的真值事实并合流。
 - 状态：成立。目标工程语义诊断未启用，基线不可测。
 
+## S7 稳定局部调用正常返回后的显式类型收窄
+
+- 断言：显式命名类型断言只影响稳定局部调用正常返回后的直接局部实参读点；不相交时保留原类型，写入或可达路径绕过断言时不沿用约束。
+- 证据：`test/vm/snapshot/narrowing.lua`。稳定别名调用后改前为 `string | nil`，改后为 `string`；`any` 也收窄为 `string`，`number` 保持不变。另覆盖命名别名、两条路径的相同约束、真值组合和重绑。
+- 代码：`script/vm/ast.lua` 绑定形参约束，`script/vm/flow.lua` 传递共有约束，`script/vm/semantic.lua` 在读点解析并过滤类型。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

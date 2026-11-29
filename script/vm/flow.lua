@@ -1,8 +1,9 @@
 ---@alias VM.FlowKey string|number|boolean
----@alias VM.FlowField { root: integer, key: VM.FlowKey }
----@alias VM.FlowFields table<integer, table<VM.FlowKey, VM.FlowField>>
----@alias VM.FlowSubject integer|VM.FlowField
----@alias VM.FlowFact 'non-nil'|'truthy'
+---@alias VM.FlowKeyedSubject { root: integer, key: VM.FlowKey, typeNode?: integer }
+---@alias VM.FlowFields table<integer, table<VM.FlowKey, VM.FlowKeyedSubject>>
+---@alias VM.FlowTypes table<integer, table<string, VM.FlowKeyedSubject>>
+---@alias VM.FlowSubject integer|VM.FlowKeyedSubject
+---@alias VM.FlowFact 'non-nil'|'truthy'|'typed'
 ---@alias VM.FlowEdge { target: VM.FlowPoint, nonNil?: VM.FlowSubject, clear?: boolean }
 
 ---@class VM.FlowPoint
@@ -13,7 +14,7 @@
 ---@field clearFields? boolean
 ---@field calls? integer
 ---@field outerCall? boolean
----@field truthyOnReturn? table<integer, true>
+---@field assertions? table<VM.FlowSubject, VM.FlowFact>
 ---@field facts? table<VM.FlowSubject, VM.FlowFact?>
 
 ---@class VM.FlowScope
@@ -106,18 +107,29 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param point VM.FlowPoint
+---@param types VM.FlowTypes
 ---@param callee? integer
----@param signature table<integer, true>
-local function collectTruthyArguments(ast, graph, point, callee, signature)
+---@param signature table<integer, VM.NarrowArgument>
+local function collectArgumentAssertions(ast, graph, point, types, callee, signature)
     local argument = ast.next[callee]
     local index = 1
     while argument do
-        if signature[index] and ast.kind[argument] == 'read' then
-            local declaration = graph.definitions[argument]
-            if declaration then
-                point.truthyOnReturn = point.truthyOnReturn or {}
-                point.truthyOnReturn[declaration] = true
+        local assertion = signature[index]
+        local declaration = ast.kind[argument] == 'read' and graph.definitions[argument]
+        if assertion and declaration then
+            local facts = point.assertions or {}
+            if assertion.truthy then
+                facts[declaration] = 'truthy'
             end
+            for _, typeNode in ipairs(assertion.types or {}) do
+                local known = types[declaration] or {}
+                local name = ast.data[typeNode]
+                local subject = known[name] or { root = declaration, key = name, typeNode = typeNode }
+                known[name] = subject
+                types[declaration] = known
+                facts[subject] = 'typed'
+            end
+            point.assertions = facts
         end
         argument = ast.next[argument]
         index = index + 1
@@ -220,8 +232,9 @@ end
 ---@param root integer
 ---@param jumps VM.FlowJump[]
 ---@param fields VM.FlowFields
+---@param types VM.FlowTypes
 ---@return VM.FlowPoint?
-local function buildFlow(ast, graph, root, jumps, fields)
+local function buildFlow(ast, graph, root, jumps, fields, types)
 
     ---@param block integer
     ---@param following? VM.FlowPoint
@@ -340,9 +353,9 @@ local function buildFlow(ast, graph, root, jumps, fields)
                 end
                 local target = kind == 'call' and stableFunction(ast, graph, child) or nil
                 if kind ~= 'return' and not graph.noReturnSignatures[target] then
-                    local signature = graph.truthySignatures[target]
+                    local signature = graph.narrowSignatures[target]
                     if signature then
-                        collectTruthyArguments(ast, graph, point, child, signature)
+                        collectArgumentAssertions(ast, graph, point, types, child, signature)
                     end
                     connect(point, following)
                 end
@@ -382,6 +395,9 @@ local function invalidates(point, subject)
     if type(subject) == 'number' then
         return point.writes?[subject] == true
     end
+    if subject.typeNode then
+        return point.writes?[subject.root] == true
+    end
     return point.clearFields == true
         or point.calls ~= nil
         or point.writes?[subject.root] == true
@@ -394,8 +410,9 @@ end
 ---@param fact? VM.FlowFact
 ---@return VM.FlowFact?
 local function factOnEdge(point, edge, subject, fact)
-    if type(subject) == 'number' and point.truthyOnReturn?[subject] then
-        return 'truthy'
+    local assertion = point.assertions?[subject]
+    if assertion then
+        return assertion
     end
     if fact and not edge.clear and not invalidates(point, subject) then
         return fact
@@ -437,8 +454,8 @@ local function solveFacts(entry)
                 if edge.nonNil and not incoming[edge.nonNil] then
                     incoming[edge.nonNil] = 'non-nil'
                 end
-                for subject in pairs(point.truthyOnReturn or {}) do
-                    incoming[subject] = 'truthy'
+                for subject, fact in pairs(point.assertions or {}) do
+                    incoming[subject] = fact
                 end
                 target.facts = incoming
                 reached[#reached+1] = target
@@ -452,11 +469,27 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param fields VM.FlowFields
+---@param types VM.FlowTypes
 ---@param reached VM.FlowPoint[]
-local function recordNonNilReads(ast, graph, fields, reached)
+local function recordReadFacts(ast, graph, fields, types, reached)
     for _, point in ipairs(reached) do
         for _, read in ipairs(point.reads or {}) do
             local subject = subjectOf(ast, graph, fields, read)
+            if type(subject) == 'number' then
+                local known = types[subject]
+                if known then
+                    local nodes = {}
+                    for _, typed in pairs(known) do
+                        if point.facts?[typed] then
+                            nodes[#nodes+1] = assert(typed.typeNode)
+                        end
+                    end
+                    if #nodes > 0 then
+                        table.sort(nodes)
+                        graph.typeReads[read] = nodes
+                    end
+                end
+            end
             local fact = subject and point.facts?[subject]
             if subject and fact then
                 if type(subject) == 'number' then
@@ -478,15 +511,16 @@ end
 local function analyzeBlock(ast, graph, root)
     local jumps = {}
     local fields = {}
-    local entry = buildFlow(ast, graph, root, jumps, fields)
+    local types = {}
+    local entry = buildFlow(ast, graph, root, jumps, fields, types)
     if not entry then
         return
     end
     resolveJumps(jumps)
-    recordNonNilReads(ast, graph, fields, solveFacts(entry))
+    recordReadFacts(ast, graph, fields, types, solveFacts(entry))
 end
 
---- 按可达控制流为局部和固定字段读点计算非空事实。
+--- 按可达控制流为局部和固定字段读点计算收窄事实。
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 function ls.vm.analyzeFlow(ast, graph)

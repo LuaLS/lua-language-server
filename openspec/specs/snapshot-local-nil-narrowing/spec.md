@@ -53,3 +53,19 @@
 #### Scenario: 内层函数返回
 - **WHEN** 判空分支中的 `return` 只属于内层函数且外层分支仍可继续
 - **THEN** VM SHALL NOT 把该外层分支排除在合流之外
+
+### Requirement: 局部判空事实沿循环和跳转的可达路径传递
+
+VM SHALL 将 `while`、`repeat`、数值 `for` 和泛型 `for` 的正常路径、回边与出口分开处理，且只使用全部可达前驱共有的非空事实。`break` SHALL 到达最近一层循环的出口；能解析的 `goto` SHALL 到达同一函数或主块中可见的对应标签，不到达下一条语句。无法解析目标时 SHALL 保守回退。不可达语句 SHALL 仍参与词法绑定，不参与事实合流。
+
+#### Scenario: 循环正常退出与 break
+- **WHEN** 类型为 `string | nil` 的 `x` 经过 `while x == nil do ... end`
+- **THEN** 正常退出 SHALL 携带非空事实；若存在可达的 `break` 出口且该路径未证明非空，循环之后 SHALL 保留原类型
+
+#### Scenario: 回边可能写入
+- **WHEN** 循环入口前已证明 `x` 非空，但循环回边前可能给 `x` 赋值，且回到循环体时没有重新判空
+- **THEN** 循环体内的读取 SHALL NOT 沿用第一次进入循环时的非空事实
+
+#### Scenario: 跳转绕过守卫
+- **WHEN** `goto` 令一条路径绕过判空到达标签
+- **THEN** 标签之后 SHALL NOT 仅凭顺序路径上的判空收窄；若所有到达标签的路径都保有该事实，则 SHALL 保留它

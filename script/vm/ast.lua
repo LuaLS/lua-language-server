@@ -6,7 +6,6 @@ local guide = require 'parser.guide'
 ---@field declaredTypes table<integer, integer?>
 ---@field declaredInitializers table<integer, integer?>
 ---@field nonNilReads table<integer, integer?>
----@field nonNilLocals? table<integer, true?>
 ---@field capturedWrites table<integer, true?>
 ---@field outerLocals? table<string, integer?>
 ---@field localTypes? table<string, integer[]?>
@@ -207,7 +206,6 @@ local function bindExpression(ast, nodeId, locals, graph)
         local declaration = locals[name]
         graph.definitions[nodeId] = declaration
         if declaration then
-            ls.vm.recordRead(graph, nodeId, declaration)
             local declaredInitializer = name ~= '_ENV' and graph.declaredInitializers[declaration]
             local declaredSlot = name ~= '_ENV' and graph.declaredReturnSlots[declaration]
             if declaredInitializer or declaredSlot then
@@ -269,7 +267,7 @@ local function bindAssignment(ast, statement, locals, graph)
                 local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
                 graph.returnSlots[declaration] = slot
                 graph.returnSlots[target] = slot
-                ls.vm.invalidateWrite(graph, declaration, ast.data[target])
+                ls.vm.recordCapturedWrite(graph, declaration, ast.data[target])
             elseif ast.data[target] == '_ENV' then
                 if initializer == true then
                     initializer = false
@@ -309,20 +307,14 @@ end
 ---@param child? integer
 ---@param locals table<string, integer>
 ---@param graph VM.Graph
----@param guard? integer
----@return boolean fallsThrough
-local function bindConditionAndBody(ast, child, locals, graph, guard)
+local function bindConditionAndBody(ast, child, locals, graph)
     if child and ast.kind[child] ~= 'block' then
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
     end
-    if guard then
-        ls.vm.assumeNonNil(graph, guard)
-    end
     if child then
-        return bindBlock(ast, child, extendLocals(locals), graph)
+        bindBlock(ast, child, extendLocals(locals), graph)
     end
-    return true
 end
 
 ---@param ast LuaParser.AstSnapshot
@@ -348,19 +340,14 @@ end
 ---@param parent integer
 ---@param locals table<string, integer>
 ---@param graph VM.Graph
----@return boolean fallsThrough
 function bindBlock(ast, parent, locals, graph)
     local statement = ast.first[parent]
     local declaredType
     local signature
     local signatureGroup
-    local fallsThrough = true
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
-        if not fallsThrough or kind == 'label' then
-            ls.vm.clearFacts(graph)
-        end
         if kind == 'local' or kind == 'global' then
             child = firstLocalName(ast, statement)
             if  kind == 'local'
@@ -441,7 +428,7 @@ function bindBlock(ast, parent, locals, graph)
                 if declaration then
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
-                    ls.vm.invalidateWrite(graph, declaration, ast.data[child])
+                    ls.vm.recordCapturedWrite(graph, declaration, ast.data[child])
                 elseif graph.globalWrites
                 and    name
                 and    name ~= '_ENV'
@@ -460,27 +447,24 @@ function bindBlock(ast, parent, locals, graph)
                 bindExpression(ast, child, locals, graph)
                 child = ast.next[child]
             end
-            fallsThrough = false
         elseif ast.kind[statement] == 'do' then
-            local bodyFallsThrough = bindBlock(ast, statement, extendLocals(locals), graph)
-            fallsThrough = fallsThrough and bodyFallsThrough
+            bindBlock(ast, statement, extendLocals(locals), graph)
         elseif kind == 'if' then
-            local branchFallsThrough = ls.vm.bindBranches(ast, statement, locals, graph, bindConditionAndBody)
-            fallsThrough = fallsThrough and branchFallsThrough
+            while child do
+                bindConditionAndBody(ast, ast.first[child], locals, New 'VM.Graph' (ast, graph))
+                child = ast.next[child]
+            end
         elseif kind == 'while' then
             local loopBindings = New 'VM.Graph' (ast, graph)
             bindConditionAndBody(ast, child, locals, loopBindings)
-            ls.vm.clearFacts(graph)
         elseif kind == 'repeat' and child then
             local loopLocals = extendLocals(locals)
             local loopBindings = New 'VM.Graph' (ast, graph)
             bindBlock(ast, child, loopLocals, loopBindings)
             bindExpression(ast, ast.next[child], loopLocals, loopBindings)
-            ls.vm.clearFacts(graph)
         elseif kind == 'for-numeric' or kind == 'for-in' then
             local loopBindings = New 'VM.Graph' (ast, graph)
             bindFor(ast, child, locals, loopBindings)
-            ls.vm.clearFacts(graph)
         elseif ast.kind[statement] == 'call' then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then
@@ -500,7 +484,6 @@ function bindBlock(ast, parent, locals, graph)
         end
         statement = ast.next[statement]
     end
-    return fallsThrough
 end
 
 --- 构建文件绑定图，或从父图初始化隔离的绑定状态。
@@ -547,6 +530,7 @@ function Graph:__init(ast, parent)
         end
     end
     bindBlock(ast, ast.root, {}, self)
+    ls.vm.analyzeFlow(ast, self)
 end
 
 --- 获取文件快照的绑定图，首次访问时构建。

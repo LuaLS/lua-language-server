@@ -156,6 +156,84 @@ if value == nil then return end
 use(value)
 ]], { 'string | nil', 'string | nil' })
 
+expectReadTypes(maybeString .. [[
+while value == nil do
+    step()
+end
+use(value)
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+while value == nil do
+    break
+end
+use(value)
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+repeat
+    if value == nil then return end
+until check(value)
+use(value)
+]], { 'string | nil', 'string', 'string' })
+
+expectReadTypes(maybeString .. [[
+for _ = 1, 3 do
+    if value == nil then break end
+    use(value)
+end
+use(value)
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+while true do
+    while true do
+        break
+    end
+    if value == nil then return end
+    break
+end
+use(value)
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value ~= nil then
+    for _ in iterator do
+        use(value)
+        value = nil
+    end
+    use(value)
+end
+]], { 'string | nil', 'string | nil', 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+if value == nil then goto done end
+use(value)
+::done::
+use(value)
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+do
+    if value == nil then goto done end
+    do return end
+    ::done::
+end
+if value == nil then return end
+::done::
+use(value)
+]], { 'string | nil', 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value == nil then return end
+do
+    goto done
+    value = nil
+end
+::done::
+use(value)
+]], { 'string | nil', 'string | nil', 'string' })
+
 expectReadTypes([[
 ---@alias Maybe string
 ---@alias Maybe nil

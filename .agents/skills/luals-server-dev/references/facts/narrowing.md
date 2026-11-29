@@ -17,6 +17,13 @@
 - 代码：`script/vm/flow.lua` 合并出口事实；`script/vm/ast.lua` 传播是否可继续执行，并保留不可达语句的绑定。
 - 状态：成立。
 
+## S3 循环和跳转的局部判空合流
+
+- 断言：循环回边与 `break` 可撤销非空事实；`goto` 在词法范围内按标签合流，到达标签的路径都已证明非空时保留事实。
+- 证据：`test/vm/snapshot/narrowing.lua`。改前 `while value == nil` 的正常出口读取为 `string | nil`；改后为 `string`，可经 `break` 退出时仍为 `string | nil`。另覆盖 `repeat` 条件、两类 `for`、嵌套 `break`、同名标签和绕过守卫的路径。
+- 代码：`script/vm/flow.lua` 按函数或主块计算可达前驱的事实交集；`script/vm/ast.lua` 先完成词法绑定。
+- 状态：成立；标签和循环边界的保守清空规则由 S3 取代。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

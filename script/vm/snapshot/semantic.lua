@@ -1,9 +1,9 @@
 local guide = require 'parser.guide'
 local flow  = require 'vm.snapshot.flow'
+local types = require 'vm.snapshot.type'
 
 ---@alias VM.Snapshot.Value number|boolean|string|table
 ---@alias VM.Snapshot.ValuePack { n: integer, [integer]: VM.Snapshot.Value? }
----@alias VM.Snapshot.TypeDeclaration { uri: Uri, node: integer, filename: string }
 ---@alias VM.Snapshot.SignatureEntry { name?: string, type: string, value?: VM.Snapshot.Value, variadic?: boolean, spread?: boolean }
 
 ---@class VM.Snapshot.Signature
@@ -18,7 +18,6 @@ local flow  = require 'vm.snapshot.flow'
 local M = Class 'VM.Snapshot'
 
 local evaluateNode
-local abstractType = {}
 local typeValue
 local argumentType
 local evaluateType
@@ -401,9 +400,10 @@ local function evaluateField(context, uri, ast, nodeId)
     if not keyComplete then
         return nil, false
     end
-    if getmetatable(base) == abstractType then
-        if base.classes then
-            return evaluateClassField(context.vm, base.classes, key)
+    local abstract = types.asType(base)
+    if abstract then
+        if abstract.classes then
+            return evaluateClassField(context.vm, abstract.classes, key)
         end
         return nil, false
     end
@@ -413,7 +413,7 @@ local function evaluateField(context, uri, ast, nodeId)
     return evaluateRawField(context, uri, ast, nodeId, base, key)
 end
 
-local anyValue = setmetatable({ type = 'any' }, abstractType)
+local anyValue = New 'VM.Snapshot.Type' ('any')
 
 ---@param ast LuaParser.AstSnapshot
 ---@param entry integer
@@ -575,7 +575,7 @@ function argumentType(value)
         if value[signatureKind] then
             return 'function'
         end
-        return getmetatable(value) == abstractType and value.type or 'table'
+        return types.asType(value)?.type or 'table'
     end
     return kind == 'number' and math.type(value) or kind
 end
@@ -679,7 +679,7 @@ local function unionValue(members)
         local member = members[index]
         names[index] = type(member) == 'table' and member.type or tostring(member)
     end
-    return setmetatable({ type = table.concat(names, ' | '), members = members }, abstractType)
+    return New 'VM.Snapshot.Type' (table.concat(names, ' | '), members)
 end
 
 ---@param name string
@@ -692,7 +692,7 @@ function typeValue(name)
         return unionValue { false, n = 2 }
     end
     if name ~= 'nil' then
-        return setmetatable({ type = name }, abstractType)
+        return New 'VM.Snapshot.Type' (name)
     end
 end
 
@@ -722,7 +722,7 @@ function evaluateType(vm, uri, nodeId, seen)
                 return nil, false
             end
         end
-        return setmetatable({ type = name, classes = declarations }, abstractType), true
+        return New 'VM.Snapshot.Type' (name, nil, declarations), true
     end
     seen = seen or {}
     local members = { n = 0 }
@@ -958,7 +958,7 @@ function evaluateNode(context, uri, nodeId, returnIndex)
         error(value, 0)
     end
     if complete and kind == 'read' then
-        value = flow.narrowRead(self.graphs[uri], nodeId, value, abstractType, unionValue)
+        value = flow.narrowRead(self.graphs[uri], nodeId, value, unionValue)
     end
     if complete and value ~= nil then
         values = self.values[uri] or {}

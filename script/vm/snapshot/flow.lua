@@ -1,3 +1,5 @@
+local types = require 'vm.snapshot.type'
+
 local API = {}
 
 ---@param ast LuaParser.AstSnapshot
@@ -113,17 +115,14 @@ end
 ---@param graph VM.Snapshot.Graph
 ---@param nodeId integer
 ---@param value? VM.Snapshot.Value
----@param abstractType table
 ---@param unionValue fun(members: VM.Snapshot.ValuePack): VM.Snapshot.Value?
 ---@return VM.Snapshot.Value?
-function API.narrowRead(graph, nodeId, value, abstractType, unionValue)
+function API.narrowRead(graph, nodeId, value, unionValue)
     local declaration = graph.nonNilReads[nodeId]
     if not declaration or graph.capturedWrites[declaration] then
         return value
     end
-    local members = type(value) == 'table'
-        and getmetatable(value) == abstractType
-        and value.members
+    local members = types.asType(value)?.members
     if not members then
         return value
     end

@@ -184,6 +184,7 @@ Remaining skipped cases are marked `[SKIPPED]` in each completion test file（�
 
 ## 8) Style Note
 
+- **单个源码文件尽量不超过 1000 行**。按职责拆分，不为凑行数机械切割；快照引擎的 AST 分析、基础语义和流分析分别放在独立模块。同一个 Class 可以在多个文件中声明，由 class 库合并各文件的方法和字段。
 - For multi-condition `if` blocks using `and/or`, keep project-consistent aligned layout.
 - **判空链用可选链**：支持 `?.` `?:` `?(` `?[`，可任意链式——写 `a?.b?.c`、`p?.childs?[i]`、`f?.g()`、`o?:m()`，
   不要写 `a and a.b and a.b.c`。仅 `script/tools/` 例外（该目录不允许可选链）。

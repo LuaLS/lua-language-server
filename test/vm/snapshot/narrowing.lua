@@ -1,5 +1,84 @@
-local snapshot = require 'parser.snapshot'
-local newVM    = ls.vm.create
+local snapshot   = require 'parser.snapshot'
+local returnRead = require 'test.vm.snapshot.return-read'
+local newVM      = ls.vm.create
+
+local function expectFieldReturnType(code, expected)
+    local vm = newVM()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local value, complete = vm:evaluate('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true, code)
+    assert(type(value) == 'table')
+    lt.assertEquals(value.type, expected, code)
+end
+
+local maybeField = [[
+---@alias MaybeField string
+---@alias MaybeField nil
+---@class Box
+---@field uri MaybeField
+---@type Box
+local box
+]]
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+return box['uri']
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+box = anotherBox
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+local alias = box
+if box.uri == nil then return end
+alias['uri'] = nil
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+---@type Box
+local _ENV
+if _ENV.uri == nil then return end
+uri = nil
+return _ENV.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+box[key] = nil
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+box.other = nil
+return box.uri
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+mutate()
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+if condition then
+    box.uri = nil
+    return
+end
+return box.uri
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then end
+return box.uri
+]], 'string | nil')
 
 local function expectReadTypes(code, expected)
     local vm = newVM()

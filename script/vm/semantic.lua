@@ -754,6 +754,10 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
     end
     if kind == 'field' or kind == 'method' then
         local value, complete = ls.vm.evaluateField(context, uri, ast, nodeId)
+        local graph = self.graphs[uri]
+        if complete and graph then
+            value = ls.vm.narrowRead(graph, nodeId, value, unionValue)
+        end
         return value, complete
     end
     if kind == 'integer' or kind == 'float' or kind == 'boolean' or kind == 'nil' or kind == 'string' then

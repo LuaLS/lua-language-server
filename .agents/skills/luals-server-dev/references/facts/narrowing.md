@@ -24,6 +24,13 @@
 - 代码：`script/vm/flow.lua` 按函数或主块计算可达前驱的事实交集；`script/vm/ast.lua` 先完成词法绑定。
 - 状态：成立；标签和循环边界的保守清空规则由 S3 取代。
 
+## S4 固定字段读点应用非空事实
+
+- 断言：同一局部绑定的点号字段与等价的字符串下标共享非空事实；接收者重绑、同键可能写入与未知调用使事实失效，不同键的写入不影响该事实。
+- 证据：`test/vm/snapshot/narrowing.lua`。改前 `box.uri` 判空后读取 `box['uri']` 仍为 `string | nil`；改后为 `string`。另覆盖别名写入、动态键写入、环境写入、调用和分支出口合流。
+- 代码：`script/vm/flow.lua` 按绑定和字面量键计算字段事实；`script/vm/semantic.lua` 在字段完成求值后过滤读值。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

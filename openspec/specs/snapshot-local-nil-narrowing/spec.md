@@ -69,3 +69,15 @@ VM SHALL 将 `while`、`repeat`、数值 `for` 和泛型 `for` 的正常路径�
 #### Scenario: 跳转绕过守卫
 - **WHEN** `goto` 令一条路径绕过判空到达标签
 - **THEN** 标签之后 SHALL NOT 仅凭顺序路径上的判空收窄；若所有到达标签的路径都保有该事实，则 SHALL 保留它
+
+### Requirement: 固定字段读点应用非空事实
+
+VM SHALL 按同一局部绑定和固定字面量键识别字段判空事实，并在全部可达前驱都保有该事实时，只从对应字段读取排除 `nil`。VM SHALL NOT 改写字段声明、由字段推断接收者类型，或把事实传播给别名。接收者重绑、可能命中该字段的写入，以及无法证明无副作用的调用 SHALL 使事实失效。
+
+#### Scenario: 等价的字段写法
+- **WHEN** 类型为 `string | nil` 的 `box.uri` 经过 `if box.uri == nil then return end`
+- **THEN** 后续的 `box['uri']` SHALL 得到 `string`
+
+#### Scenario: 判空后发生潜在修改
+- **WHEN** 判空后到读取前，局部接收者被重绑、可能指向同一表的别名写入同一个键、发生无法确定键的写入或发生未知调用
+- **THEN** 字段读取 SHALL 保留未收窄的类型；单独写入另一个已知键 SHALL NOT 使该事实失效

@@ -73,9 +73,8 @@ function ls.vm.canCast(source, target)
     if sourceMembers then
         local complete = true
         for index = 1, sourceMembers.n do
-            local member = sourceMembers[index]
-            local compatible = ls.vm.canCast(member, target)
-            if compatible == false and ls.vm.asType(member)?.type ~= 'unknown' then
+            local compatible = ls.vm.canCast(sourceMembers[index], target)
+            if compatible == false then
                 return false
             end
             if compatible ~= true then

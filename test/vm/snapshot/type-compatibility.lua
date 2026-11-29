@@ -58,6 +58,7 @@ directions(1, twoOrNumber, true, false)
 directions(2, oneOrNumber, true, false)
 directions(nil, optional, true, false)
 directions(optional, unknown, false, true)
-directions(createType('unknown | nil', { unknown, n = 2 }), nil, nil, true)
+directions(createType('unknown | nil', { unknown, n = 2 }), nil, false, true)
+directions(false, unknown, true, true)
 
 lt.assertEquals(canCast(createType 'Record', number), nil)

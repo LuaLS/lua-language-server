@@ -100,6 +100,7 @@ ls.await.call(function ()
         test.require 'test.tools'
         test.require 'test.parser.lexical'
         test.require 'test.parser.snapshot'
+        test.require 'test.parser.snapshot-grammar'
         test.require 'test.vm.snapshot'
         test.require 'test.project.snapshot'
         test.require 'test.lsp.hover'

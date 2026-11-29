@@ -413,7 +413,7 @@ local function evaluateField(context, uri, ast, nodeId)
     return evaluateRawField(context, uri, ast, nodeId, base, key)
 end
 
-local anyValue = New 'VM.Snapshot.Type' ('any')
+local anyValue = types.create('any')
 
 ---@param ast LuaParser.AstSnapshot
 ---@param entry integer
@@ -679,7 +679,7 @@ local function unionValue(members)
         local member = members[index]
         names[index] = type(member) == 'table' and member.type or tostring(member)
     end
-    return New 'VM.Snapshot.Type' (table.concat(names, ' | '), members)
+    return types.create(table.concat(names, ' | '), members)
 end
 
 ---@param name string
@@ -692,7 +692,7 @@ function typeValue(name)
         return unionValue { false, n = 2 }
     end
     if name ~= 'nil' then
-        return New 'VM.Snapshot.Type' (name)
+        return types.create(name)
     end
 end
 
@@ -722,7 +722,7 @@ function evaluateType(vm, uri, nodeId, seen)
                 return nil, false
             end
         end
-        return New 'VM.Snapshot.Type' (name, nil, declarations), true
+        return types.create(name, nil, declarations), true
     end
     seen = seen or {}
     local members = { n = 0 }

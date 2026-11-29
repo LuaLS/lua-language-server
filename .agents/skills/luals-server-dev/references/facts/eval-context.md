@@ -46,6 +46,13 @@
 - 代码：`script/vm/semantic.lua` 的 `basicTypes`、`typeValue`、`evaluateType` 和 `applySignature`。
 - 状态：成立。
 
+## S7 求值器的类型警告复查
+
+- 断言：在 VS Code「问题」面板按 `**/script/vm/semantic.lua` 筛选，求值器不再显示这一轮核对的警告。
+- 证据：同一筛选改前 41 条，改后无结果；当前启用的全量测试及目录夹具通过。
+- 代码：`script/vm/semantic.lua` 的 AST 与绑定图断言、可选节点守卫及类型对象识别。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

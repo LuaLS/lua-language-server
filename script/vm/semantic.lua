@@ -366,7 +366,7 @@ local function evaluateClassField(vm, classes, key)
             return nil, false
         end
         local source = declaration.uri
-        local ast = vm.files[source]
+        local ast = assert(vm.files[source])
         local field = declaredField(ast, declaration.node, key)
         if field ~= nil then
             return evaluateType(vm, source, field)
@@ -377,8 +377,11 @@ local function evaluateClassField(vm, classes, key)
                 local value, complete = evaluateType(vm, source, base)
                 if not complete then
                     queue[#queue+1] = false
-                elseif value?.classes then
-                    enqueue(value.classes)
+                else
+                    local bases = ls.vm.asType(value)?.classes
+                    if bases then
+                        enqueue(bases)
+                    end
                 end
             end
             base = ast.next[base]
@@ -470,7 +473,7 @@ local basicTypes = {
 }
 
 ---@param ast LuaParser.AstSnapshot
----@param entry integer
+---@param entry? integer
 ---@param typeNode? integer
 ---@return integer?
 local function fixedSignatureNode(ast, entry, typeNode)
@@ -489,12 +492,13 @@ local function fixedSignatureType(vm, uri, typeNode)
     if not typeNode then
         return 'any', nil, true
     end
-    local name = vm.files[uri].data[typeNode]
+    local ast = assert(vm.files[uri])
+    local name = ast.data[typeNode]
     if basicTypes[name] then
         return name, nil, true
     end
     local value, complete = evaluateType(vm, uri, typeNode)
-    return value?.type or 'nil', value, complete
+    return ls.vm.asType(value)?.type or 'nil', value, complete
 end
 
 ---@param vm VM
@@ -508,7 +512,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterTypes = annotation and {} or nil
     local returns = {}
     local group = ast.annotationGroups[annotation]
-    while annotation and ast.annotationGroups[annotation] == group do
+    while parameterTypes and annotation and ast.annotationGroups[annotation] == group do
         local kind = ast.kind[annotation]
         if ast.trailingAnnotations[annotation] then
             annotation = ast.next[annotation]
@@ -593,7 +597,7 @@ local function typeDeclarations(vm, uri, name)
     ---@param source Uri
     ---@param nodes integer[]
     local function collect(source, nodes)
-        local ast = vm.files[source]
+        local ast = assert(vm.files[source])
         local filename = source:match('[^/\\]+$') or source
         for _, node in ipairs(nodes) do
             local declarations = ast.kind[node] == 'class' and classes or aliases
@@ -706,7 +710,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 function evaluateType(vm, uri, nodeId, seen)
-    local ast = vm.files[uri]
+    local ast = assert(vm.files[uri])
     if ast.kind[nodeId] ~= 'cat-name' then
         return nil, false
     end
@@ -720,7 +724,7 @@ function evaluateType(vm, uri, nodeId, seen)
     end
     if isClass then
         for _, declaration in ipairs(declarations) do
-            local targetAst = vm.files[declaration.uri]
+            local targetAst = assert(vm.files[declaration.uri])
             if targetAst.kind[declarationBody(targetAst, declaration.node)] == 'cat-generics' then
                 return nil, false
             end
@@ -731,7 +735,7 @@ function evaluateType(vm, uri, nodeId, seen)
     local members = { n = 0 }
     for _, declaration in ipairs(declarations) do
         local targetUri, target = declaration.uri, declaration.node
-        local targetAst = vm.files[targetUri]
+        local targetAst = assert(vm.files[targetUri])
         local child = declarationBody(targetAst, target)
         local aliasedType = targetAst.next[child]
         local following = targetAst.next[aliasedType]
@@ -757,7 +761,7 @@ end
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
----@param callee integer
+---@param callee? integer
 ---@param signature VM.Signature
 ---@return VM.ValuePack? results
 ---@return boolean complete
@@ -843,12 +847,12 @@ end
 ---@return boolean complete
 local function evaluateInitializer(context, uri, nodeId)
     local vm = context.vm
-    local ast = vm.files[uri]
+    local ast = assert(vm.files[uri])
     local kind = ast.kind[nodeId]
     if kind == 'table' then
         return evaluateTable(context, uri, ast, nodeId)
     end
-    local graph = vm:getGraph(uri)
+    local graph = assert(vm:getGraph(uri))
     local declaration = graph.definitions[nodeId]
     local annotation = declaration and graph.declaredTypes[declaration]
     if annotation then
@@ -885,7 +889,7 @@ local function evaluateInitializer(context, uri, nodeId)
     if environment == false then
         return nil, false
     end
-    if environment then
+    if type(environment) == 'number' then
         local base, complete = evaluateNode(context, uri, environment)
         local name = ast.data[nodeId]
         if name == '_ENV' then
@@ -921,7 +925,7 @@ end
 function evaluateNode(context, uri, nodeId, returnIndex)
     local self = context.vm
     local ast = self.files[uri]
-    if not ast then
+    if not ast or not nodeId then
         return nil, false
     end
     local kind = ast.kind[nodeId]
@@ -961,7 +965,7 @@ function evaluateNode(context, uri, nodeId, returnIndex)
         error(value, 0)
     end
     if complete and kind == 'read' then
-        value = ls.vm.narrowRead(self.graphs[uri], nodeId, value, unionValue)
+        value = ls.vm.narrowRead(assert(self.graphs[uri]), nodeId, value, unionValue)
     end
     if complete and value ~= nil then
         values = self.values[uri] or {}

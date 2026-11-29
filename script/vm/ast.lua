@@ -7,8 +7,7 @@ local guide = require 'parser.guide'
 ---@field definitions table<integer, integer?>
 ---@field declaredTypes table<integer, integer?>
 ---@field declaredInitializers table<integer, integer?>
----@field nonNilReads table<integer, integer?>
----@field truthyReads table<integer, true?>
+---@field flowReads table<integer, VM.FlowRead?>
 ---@field typeReads table<integer, integer[]?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
@@ -577,7 +576,7 @@ function Graph:__init(ast, parent)
     if parent then
         self.definitions          = parent.definitions
         self.declaredTypes        = parent.declaredTypes
-        self.nonNilReads          = parent.nonNilReads
+        self.flowReads            = parent.flowReads
         self.capturedWrites       = parent.capturedWrites
         self.reassignedLocals     = parent.reassignedLocals
         self.outerLocals          = parent.outerLocals
@@ -585,7 +584,6 @@ function Graph:__init(ast, parent)
         self.signatures           = parent.signatures
         self.noReturnSignatures   = parent.noReturnSignatures
         self.narrowSignatures     = parent.narrowSignatures
-        self.truthyReads          = parent.truthyReads
         self.typeReads            = parent.typeReads
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
@@ -600,7 +598,6 @@ function Graph:__init(ast, parent)
     self.signatures           = {}
     self.noReturnSignatures   = {}
     self.narrowSignatures     = {}
-    self.truthyReads          = {}
     self.typeReads            = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
@@ -608,7 +605,7 @@ function Graph:__init(ast, parent)
     self.declaredInitializers = {}
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}
-    self.nonNilReads          = {}
+    self.flowReads            = {}
     self.capturedWrites       = {}
     self.reassignedLocals     = {}
     self.localTypes           = localTypes

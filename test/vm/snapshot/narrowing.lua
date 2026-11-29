@@ -80,6 +80,34 @@ if box.uri == nil then end
 return box.uri
 ]], 'string | nil')
 
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+return box['uri']
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+mutate()
+return box.uri
+]], 'string | nil')
+
+local anyField = [[
+---@class Box
+---@field value any
+---@type Box
+local box
+]]
+
+expectFieldReturnType(anyField .. [[
+if not box.value then return end
+return box.value
+]], 'truly')
+
+expectFieldReturnType(anyField .. [[
+if box.value then return end
+return box.value
+]], 'false | nil')
+
 local function expectReadTypes(code, expected, options)
     local vm = newVM()
     local ast = snapshot.parse(code, options)
@@ -97,6 +125,66 @@ local function expectReadTypes(code, expected, options)
     end
     lt.assertEquals(index, #expected, code)
 end
+
+local anyLocal = [[
+---@type any
+local value
+]]
+
+expectReadTypes(anyLocal .. [[
+if value then
+    use(value)
+else
+    use(value)
+end
+return value
+]], { 'any', 'truly', 'false | nil', 'any' })
+
+expectReadTypes(anyLocal .. [[
+if not (value) then
+    use(value)
+else
+    use(value)
+end
+]], { 'any', 'false | nil', 'truly' })
+
+expectReadTypes([[
+---@alias Maybe string
+---@alias Maybe falsy
+---@type Maybe
+local value
+if value then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | false | nil', 'string', 'false | nil' })
+
+expectReadTypes([[
+---@type boolean
+local value
+if not value then return value end
+return value
+]], { 'boolean', 'false', 'true' })
+
+expectReadTypes(anyLocal .. [[
+if not value then return end
+value = nil
+return value
+]], { 'any', 'truly', 'any' })
+
+expectReadTypes(anyLocal .. [[
+if value then return end
+if value == nil then return end
+return value
+]], { 'any', 'false | nil', 'false' })
+
+expectReadTypes(anyLocal .. [[
+while not value do
+    use(value)
+end
+return value
+]], { 'any', 'false | nil', 'truly' })
 
 expectReadTypes([[
 ---@alias Maybe string

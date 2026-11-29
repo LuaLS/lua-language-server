@@ -121,3 +121,15 @@ VM SHALL 按同一局部绑定和固定字面量键识别字段判空事实，�
 #### Scenario: 路径绕过断言或后续写入
 - **WHEN** 存在可达前驱没有建立相同类型约束，或在断言后可能写入同一局部绑定
 - **THEN** VM SHALL NOT 在后续读点使用该约束
+
+### Requirement: 条件分支按真假收窄局部绑定和固定字段
+
+直接以局部绑定或固定字段作为条件时，VM SHALL 在真值路径排除 `false` 和 `nil`，在假值路径只保留这两个可能值；`not` SHALL 交换路径。VM SHALL 只收窄仍有相容值的读点，不改写声明。条件后的事实 SHALL 按可达前驱合流，并沿用局部绑定与固定字段原有的写入失效规则。
+
+#### Scenario: 开放类型的两侧和合流
+- **WHEN** `x` 的原类型为 `any`，查询 `if x then ... else ... end` 两侧及两侧均可达的合流读点
+- **THEN** 真侧 SHALL 为 `truly`，假侧 SHALL 为 `falsy`（`false | nil`），合流后 SHALL 为 `any`
+
+#### Scenario: 固定字段的假值守卫
+- **WHEN** `box.uri` 的原类型为 `string | nil`，且 `if not box.uri then return end` 后读取 `box['uri']`
+- **THEN** 在没有可能修改该字段的操作时，字段读值 SHALL 为 `string`

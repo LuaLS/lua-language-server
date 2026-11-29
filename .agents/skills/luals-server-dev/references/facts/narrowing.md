@@ -52,6 +52,13 @@
 - 代码：`script/vm/ast.lua` 绑定形参约束，`script/vm/flow.lua` 传递共有约束，`script/vm/semantic.lua` 在读点解析并过滤类型。
 - 状态：成立。目标工程语义诊断未启用，基线不可测。
 
+## S8 条件分支的局部和固定字段真假收窄
+
+- 断言：局部和固定字段的 `any` 读值在真侧为 `truly`，假侧为 `false | nil`；相反两侧无条件合流时恢复为 `any`。
+- 证据：`test/vm/snapshot/narrowing.lua`。固定字段守卫后改前为 `string | nil`，改后为 `string`；另覆盖 `not`、已知联合成员、布尔、写入与调用失效、与非空条件叠加及循环正常出口。
+- 代码：`script/vm/flow.lua` 按边传播真假约束，在读点过滤可能值；`script/vm/semantic.lua` 合用真假约束和显式类型断言。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

@@ -3,8 +3,16 @@
 ---@alias VM.FlowFields table<integer, table<VM.FlowKey, VM.FlowKeyedSubject>>
 ---@alias VM.FlowTypes table<integer, table<string, VM.FlowKeyedSubject>>
 ---@alias VM.FlowSubject integer|VM.FlowKeyedSubject
----@alias VM.FlowFact 'non-nil'|'truthy'|'typed'
----@alias VM.FlowEdge { target: VM.FlowPoint, nonNil?: VM.FlowSubject, clear?: boolean }
+---@alias VM.FlowRead { root: integer, fact: integer }
+---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean }
+
+local truthy   = 1 << 0
+local falseBit = 1 << 1
+local nilBit   = 1 << 2
+local openRead = 1 << 3
+local nonNil   = truthy | falseBit
+local falsy    = falseBit | nilBit
+local all      = truthy | falsy
 
 ---@class VM.FlowPoint
 ---@field edges VM.FlowEdge[]
@@ -14,8 +22,8 @@
 ---@field clearFields? boolean
 ---@field calls? integer
 ---@field outerCall? boolean
----@field assertions? table<VM.FlowSubject, VM.FlowFact>
----@field facts? table<VM.FlowSubject, VM.FlowFact?>
+---@field assertions? table<VM.FlowSubject, integer>
+---@field facts? table<VM.FlowSubject, integer?>
 
 ---@class VM.FlowScope
 ---@field parent? VM.FlowScope
@@ -25,11 +33,12 @@
 
 ---@param from VM.FlowPoint
 ---@param target? VM.FlowPoint
----@param nonNil? VM.FlowSubject
+---@param subject? VM.FlowSubject
+---@param fact? integer
 ---@param clear? boolean
-local function connect(from, target, nonNil, clear)
+local function connect(from, target, subject, fact, clear)
     if target then
-        from.edges[#from.edges+1] = { target = target, nonNil = nonNil, clear = clear }
+        from.edges[#from.edges+1] = { target = target, subject = subject, fact = fact, clear = clear }
     end
 end
 
@@ -119,7 +128,7 @@ local function collectArgumentAssertions(ast, graph, point, types, callee, signa
         if assertion and declaration then
             local facts = point.assertions or {}
             if assertion.truthy then
-                facts[declaration] = 'truthy'
+                facts[declaration] = truthy
             end
             for _, typeNode in ipairs(assertion.types or {}) do
                 local known = types[declaration] or {}
@@ -127,7 +136,7 @@ local function collectArgumentAssertions(ast, graph, point, types, callee, signa
                 local subject = known[name] or { root = declaration, key = name, typeNode = typeNode }
                 known[name] = subject
                 types[declaration] = known
-                facts[subject] = 'typed'
+                facts[subject] = truthy
             end
             point.assertions = facts
         end
@@ -205,8 +214,14 @@ end
 ---@param onFalse? VM.FlowPoint
 local function branch(ast, graph, fields, point, condition, onTrue, onFalse)
     collectReads(ast, graph, point, condition)
+    point.outerCall = isCall(ast.kind[condition])
+    while ast.kind[condition] == 'paren' or ast.kind[condition] == 'unary' and ast.data[condition] == 'not' do
+        if ast.kind[condition] == 'unary' then
+            onTrue, onFalse = onFalse, onTrue
+        end
+        condition = ast.first[condition]
+    end
     local kind = ast.kind[condition]
-    point.outerCall = isCall(kind)
     if kind == 'boolean' or kind == 'nil' then
         if ast.data[condition] == true then
             connect(point, onTrue)
@@ -217,14 +232,19 @@ local function branch(ast, graph, fields, point, condition, onTrue, onFalse)
     end
     local operator = ast.data[condition]
     local left = ast.first[condition]
-    local subject
+    local subject = subjectOf(ast, graph, fields, condition, true)
+    if subject then
+        connect(point, onTrue, subject, truthy | openRead)
+        connect(point, onFalse, subject, falsy)
+        return
+    end
     if  kind == 'binary'
     and (operator == '~=' or operator == '==')
     and ast.kind[ast.next[left]] == 'nil' then
         subject = subjectOf(ast, graph, fields, left, true)
     end
-    connect(point, onTrue, operator == '~=' and subject or nil)
-    connect(point, onFalse, operator == '==' and subject or nil)
+    connect(point, onTrue, operator == '~=' and subject or nil, nonNil)
+    connect(point, onFalse, operator == '==' and subject or nil, nonNil)
 end
 
 ---@param ast LuaParser.AstSnapshot
@@ -383,7 +403,7 @@ local function resolveJumps(jumps)
         if target then
             connect(jump.point, target)
         else
-            connect(jump.point, jump.following, nil, true)
+            connect(jump.point, jump.following, nil, nil, true)
         end
     end
 end
@@ -407,19 +427,17 @@ end
 ---@param point VM.FlowPoint
 ---@param edge VM.FlowEdge
 ---@param subject VM.FlowSubject
----@param fact? VM.FlowFact
----@return VM.FlowFact?
+---@param fact? integer
+---@return integer?
 local function factOnEdge(point, edge, subject, fact)
-    local assertion = point.assertions?[subject]
-    if assertion then
-        return assertion
+    local constraint = point.assertions?[subject] or (subject == edge.subject and edge.fact or nil)
+    if edge.clear or invalidates(point, subject) then
+        fact = nil
     end
-    if fact and not edge.clear and not invalidates(point, subject) then
-        return fact
+    if fact and constraint then
+        return (fact & constraint & all) | ((fact | constraint) & openRead)
     end
-    if subject == edge.nonNil then
-        return 'non-nil'
-    end
+    return constraint or fact
 end
 
 ---@param entry VM.FlowPoint
@@ -438,8 +456,12 @@ local function solveFacts(entry)
                 local changed = false
                 for subject, previous in pairs(incoming) do
                     local outgoing = factOnEdge(point, edge, subject, facts[subject])
-                    if not outgoing or previous == 'truthy' and outgoing == 'non-nil' then
-                        incoming[subject] = outgoing
+                    local combined = outgoing and (((previous | outgoing) & all) | (previous & outgoing & openRead))
+                    if combined == all then
+                        combined = nil
+                    end
+                    if combined ~= previous then
+                        incoming[subject] = combined
                         changed = true
                     end
                 end
@@ -451,11 +473,13 @@ local function solveFacts(entry)
                 for subject, fact in pairs(facts) do
                     incoming[subject] = factOnEdge(point, edge, subject, fact)
                 end
-                if edge.nonNil and not incoming[edge.nonNil] then
-                    incoming[edge.nonNil] = 'non-nil'
+                if edge.subject and not facts[edge.subject] then
+                    incoming[edge.subject] = edge.fact
                 end
                 for subject, fact in pairs(point.assertions or {}) do
-                    incoming[subject] = fact
+                    if not facts[subject] then
+                        incoming[subject] = fact
+                    end
                 end
                 target.facts = incoming
                 reached[#reached+1] = target
@@ -493,12 +517,9 @@ local function recordReadFacts(ast, graph, fields, types, reached)
             local fact = subject and point.facts?[subject]
             if subject and fact then
                 if type(subject) == 'number' then
-                    graph.nonNilReads[read] = subject
-                    if fact == 'truthy' then
-                        graph.truthyReads[read] = true
-                    end
+                    graph.flowReads[read] = { root = subject, fact = fact }
                 elseif not point.calls or point.calls == 1 and point.outerCall then
-                    graph.nonNilReads[read] = subject.root
+                    graph.flowReads[read] = { root = subject.root, fact = fact }
                 end
             end
         end
@@ -547,49 +568,82 @@ function ls.vm.recordLocalWrite(graph, declaration, name)
     end
 end
 
---- 按读点仍有效的非空或真值事实收窄类型。
+---@param value? VM.Value
+---@param fact integer
+---@param unionValue fun(members: VM.ValuePack): VM.Value?
+---@return VM.Value? value
+---@return boolean matches
+local function narrowMember(value, fact, unionValue)
+    local name = ls.vm.asType(value)?.type
+    local allowed = fact & all
+    if name == 'any' or name == 'unknown' then
+        if name == 'unknown' then
+            allowed = allowed & nonNil
+        end
+        if allowed == truthy and fact & openRead ~= 0 then
+            return ls.vm.createType('truly'), true
+        end
+        if allowed == falsy then
+            return unionValue { false, n = 2 }, true
+        end
+        if allowed == falseBit then
+            return false, true
+        end
+        if allowed == nilBit then
+            return nil, true
+        end
+        return value, allowed ~= 0
+    end
+    if name == 'boolean' then
+        allowed = allowed & nonNil
+        if allowed == truthy then
+            return true, true
+        end
+        if allowed == falseBit then
+            return false, true
+        end
+        return value, allowed ~= 0
+    end
+    local mask = value == nil and nilBit or value == false and falseBit or truthy
+    return value, name ~= 'never' and allowed & mask ~= 0
+end
+
+--- 按读点仍有效的流事实收窄类型，冲突时保留原值。
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param value? VM.Value
 ---@param unionValue fun(members: VM.ValuePack): VM.Value?
----@return VM.Value?
-function ls.vm.narrowRead(graph, nodeId, value, unionValue)
-    local declaration = graph.nonNilReads[nodeId]
-    if not declaration or graph.capturedWrites[declaration] then
-        return value
+---@param addUnionMember fun(members: VM.ValuePack, value?: VM.Value)
+---@return VM.Value? narrowed
+---@return boolean matches
+function ls.vm.narrowRead(graph, nodeId, value, unionValue, addUnionMember)
+    local read = graph.flowReads[nodeId]
+    if not read or graph.capturedWrites[read.root] then
+        return value, true
     end
-    local truthy = graph.truthyReads[nodeId]
-    local abstract = ls.vm.asType(value)
-    local members = abstract?.members
+    local members = ls.vm.asType(value)?.members
     if not members then
-        if truthy and abstract?.type == 'boolean' then
-            return true
+        local narrowed, matches = narrowMember(value, read.fact, unionValue)
+        if matches then
+            return narrowed, true
         end
-        return value
+        return value, false
     end
     local retained = { n = 0 }
     local changed = false
-    local retainedTrue = false
     for index = 1, members.n do
         local member = members[index]
-        if member == nil or truthy and member == false then
-            changed = true
-        else
-            if truthy and ls.vm.asType(member)?.type == 'boolean' then
-                member = true
-                changed = true
-            end
-            if truthy and member == true and retainedTrue then
-                changed = true
-            else
-                retained.n = retained.n + 1
-                retained[retained.n] = member
-                retainedTrue = retainedTrue or member == true
-            end
+        local narrowed, matches = narrowMember(member, read.fact, unionValue)
+        if matches then
+            addUnionMember(retained, narrowed)
         end
+        changed = changed or not matches or narrowed ~= member
     end
-    if retained.n == 0 or not changed then
-        return value
+    if retained.n == 0 then
+        return value, false
     end
-    return unionValue(retained)
+    if not changed then
+        return value, true
+    end
+    return unionValue(retained), true
 end

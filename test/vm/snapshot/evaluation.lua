@@ -466,7 +466,10 @@ return second
 
 -- 字面量与表达式
 expectReturn([[return true]], true)
+expectReturn([[return false]], false)
 expectReturn([[return nil]], nil)
+expectReturn([[return 123]], 123)
+expectReturn([[return 1.2345]], 1.2345)
 expectReturn([[return 0xA23p-4]], 162.1875)
 expectReturnType([[local x = 1; return x]], 'integer')
 expectReturnType([[local x = 1; x = 'text'; return x]], 'integer')
@@ -801,6 +804,24 @@ do
 end
 
 -- 表字段与对象身份
+expectFieldStatuses([[
+local values = { [1] = 100, [2] = 200 }
+return values[1], values[2], values[3]
+]], { { 'found', true, 100 }, { 'found', true, 200 }, { 'missing', true } })
+
+expectFieldStatuses([=[
+local values = { name = false, [ [[other]] ] = 2 }
+return values['name'], values["other"], values.missing
+]=], { { 'found', true, false }, { 'found', true, 2 }, { 'missing', true } })
+
+expectReturnType([[
+---@class Record
+---@field value number
+---@type Record
+local record = { value = true }
+return record.value
+]], 'number')
+
 expectIncomplete [[return setmetatable({}, {})]]
 
 expectReturn([[

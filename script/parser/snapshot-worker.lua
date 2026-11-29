@@ -1,6 +1,6 @@
 local snapshot = require 'parser.snapshot'
 
---- 在解析工作线程中处理 AST 快照请求。
+--- 在线程中解析 AST 快照。
 ---@param method 'parse'
 ---@param input VM.ParseInput
 ---@return LuaParser.AstSnapshot

@@ -1,6 +1,7 @@
-local lexer = require 'parser.lexer'.new()
-local guide = require 'parser.guide'
-local cats  = require 'parser.snapshot-cats'
+local guide             = require 'parser.guide'
+local cats              = require 'parser.snapshot-cats'
+local lexical           = require 'parser.snapshot-lexical'
+local createExpressions = require 'parser.snapshot-expression'
 
 local reserved = {
     ['and'] = true, ['break'] = true, ['do'] = true, ['else'] = true, ['elseif'] = true,
@@ -10,24 +11,11 @@ local reserved = {
     ['until'] = true, ['while'] = true,
 }
 
-local binaryLevel = {
-    ['or'] = 1, ['||'] = 1,
-    ['and'] = 2, ['&&'] = 2,
-    ['<='] = 3, ['>='] = 3, ['<'] = 3, ['>'] = 3, ['~='] = 3, ['=='] = 3, ['!='] = 3,
-    ['|'] = 4, ['~'] = 5, ['&'] = 6, ['<<'] = 7, ['>>'] = 7,
-    ['..'] = 8, ['+'] = 9, ['-'] = 9,
-    ['*'] = 10, ['//'] = 10, ['/'] = 10, ['%'] = 10,
-    ['^'] = 12,
-}
-local unaryLevel = 11
-local unary = { ['not'] = true, ['#'] = true, ['~'] = true, ['-'] = true, ['!'] = true }
-local aliases = { ['||'] = true, ['&&'] = true, ['!='] = true, ['!'] = true }
 local compound = {
     ['+='] = true, ['-='] = true, ['*='] = true, ['/='] = true, ['//='] = true,
     ['%='] = true, ['^='] = true, ['&='] = true, ['|='] = true,
 }
 local identifiers = { name = true, read = true, param = true, ['field-name'] = true, ['label-name'] = true }
-local rightAssociative = { ['..'] = true, ['^'] = true }
 local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until'] = true }
 
 ---@class LuaParser.AstSnapshot
@@ -56,14 +44,17 @@ local function parse(text, options, termOnly)
     local version = options?.version or 'Lua 5.4'
     local minor = tonumber(version:match('^Lua 5%.(%d+)$')) or 4
     local gotoKeyword = minor >= 2
+    ---@param token? string
+    ---@return boolean?
     local function isReserved(token)
         return reserved[token] and (token ~= 'goto' or gotoKeyword)
     end
+    ---@type table<string, boolean>
     local nonstandard = {}
     for _, symbol in ipairs(options?.nonestandardSymbols or {}) do
         nonstandard[symbol] = true
     end
-    local tokens = lexer:parse(text)
+    local tokens = lexical.tokenize(text)
     ---@type LuaParser.AstSnapshot
     local ast = {
         root = 1,
@@ -82,6 +73,9 @@ local function parse(text, options, termOnly)
     }
     guide.setRange(ast, ast.root, 0, #text)
 
+    ---@return string? token
+    ---@return Lexer.Type? kind
+    ---@return integer? start
     local function peek()
         local token, kind, start = tokens:peek()
         while kind == 'NL' do
@@ -90,21 +84,30 @@ local function parse(text, options, termOnly)
         return token, kind, start
     end
 
+    ---@param code string
+    ---@param token? string
+    ---@param start? integer
     local function report(code, token, start)
         start = start or #text
         ast.errors[#ast.errors+1] = { code = code, start = start, finish = start + (token and #token or 0) }
     end
 
+    ---@param minimum integer
+    ---@param token string
+    ---@param start integer
     local function requireVersion(minimum, token, start)
         if minor < minimum then
             report('unsupported-version-symbol', token, start)
         end
     end
 
-    local function recover(stop)
+    ---@param stopAtBlockEnd? boolean
+    local function recover(stopAtBlockEnd)
         while true do
             local token, kind = tokens:peek()
-            if  not token or stop and blockEnd[token] or kind == 'NL'
+            if  not token
+            or  (stopAtBlockEnd and blockEnd[token])
+            or  kind == 'NL'
             or  token == ';' or token == 'local' or token == 'return' or token == 'do' then
                 return
             end
@@ -112,9 +115,17 @@ local function parse(text, options, termOnly)
         end
     end
 
+    ---@param kind string
+    ---@param start integer
+    ---@param finish integer
+    ---@param data? string|number|boolean
+    ---@return integer
     local function add(kind, start, finish, data)
-        if identifiers[kind] and not options?.unicodeName and data:find('[\128-\255]') then
-            report('unicode-name', data, start)
+        if identifiers[kind] and not options?.unicodeName then
+            ---@cast data string
+            if data:find('[\128-\255]') then
+                report('unicode-name', data, start)
+            end
         end
         local id = #ast.kind + 1
         ast.kind[id] = kind
@@ -123,10 +134,17 @@ local function parse(text, options, termOnly)
         return id
     end
 
+    ---@param source string
+    ---@param offset integer
+    ---@return integer?
     local function castTarget(source, offset)
         local fragment = parse(source, options, true)
         for _, problem in ipairs(fragment.errors) do
-            ast.errors[#ast.errors+1] = { code = problem.code, start = offset + problem.start, finish = offset + problem.finish }
+            ast.errors[#ast.errors+1] = {
+                code   = problem.code,
+                start  = offset + problem.start,
+                finish = offset + problem.finish,
+            }
         end
         local target = fragment.first[fragment.root]
         if not target then
@@ -134,35 +152,42 @@ local function parse(text, options, termOnly)
         end
         local base = #ast.kind - 1
         for nodeId = 2, #fragment.kind do
-            local result = base + nodeId
+            local copiedId = base + nodeId
             local start, finish = guide.getRange(fragment, nodeId)
-            ast.kind[result] = fragment.kind[nodeId]
-            ast.data[result] = fragment.data[nodeId]
+            ast.kind[copiedId] = fragment.kind[nodeId]
+            ast.data[copiedId] = fragment.data[nodeId]
             local first, following = fragment.first[nodeId], fragment.next[nodeId]
-            ast.first[result] = first and base + first
-            ast.next[result] = following and base + following
-            guide.setRange(ast, result, offset + start, offset + finish)
+            ast.first[copiedId] = first and base + first
+            ast.next[copiedId] = following and base + following
+            guide.setRange(ast, copiedId, offset + start, offset + finish)
         end
         return base + target
     end
 
     local commentGroup
     local previousCommentFinish
+    ---@param kind string
+    ---@param start integer
+    ---@param finish integer
+    ---@return integer commentId
+    ---@return integer group
     local function recordComment(kind, start, finish)
         local commentId = add('comment', start, finish, kind)
         ast.comments[#ast.comments+1] = commentId
-        local previousRow = previousCommentFinish and tokens:rowcol(previousCommentFinish)
         local currentRow = tokens:rowcol(start)
         if  not previousCommentFinish
-        or  not previousRow
-        or  currentRow ~= previousRow + 1
+        or  currentRow ~= tokens:rowcol(previousCommentFinish) + 1
         or  text:match('^[ \t\v\f\r\n]*()', previousCommentFinish + 1) ~= start + 1 then
             commentGroup = commentId
         end
         previousCommentFinish = finish
-        return commentId, commentGroup
+        return commentId, commentGroup or commentId
     end
 
+    ---@param annotation? integer
+    ---@param commentId? integer
+    ---@param group? integer
+    ---@return integer?
     local function relateAnnotation(annotation, commentId, group)
         if annotation then
             ast.annotationComments[annotation] = commentId
@@ -171,490 +196,63 @@ local function parse(text, options, termOnly)
         return annotation
     end
 
-    local function comment(start, token)
-        local lineEnd = text:find('[\r\n]', start + 3) or #text + 1
-        if token ~= '--' then
-            local finish = lineEnd - 1
-            local symbol = token
-            if token == '/*' then
-                symbol = '/**/'
-                local _, closing = text:find('*/', start + 3, true)
-                finish = closing or #text
-                if not closing then
-                    report('unfinished-comment', nil, #text)
-                end
-            end
-            if not nonstandard[symbol] then
-                report('nonstandard-symbol', token, start)
-            end
-            tokens:fastForward(finish)
-            recordComment(token == '/*' and 'long' or 'line', start, finish)
+    ---@param start integer
+    ---@param token string
+    ---@return integer? annotation
+    local function parseComment(start, token)
+        local kind, annotationStart, annotationFinish, commentId, group =
+            lexical.scanComment(text, tokens, start, token, nonstandard, report, recordComment)
+        if not annotationStart or not annotationFinish then
             return nil
         end
-        local opening, content = text:match('^%[(=*)%[()', start + 3)
-        if opening then
-            local closing, finish = text:find(']' .. opening .. ']', content, true)
-            tokens:fastForward(finish or #text)
-            local commentId, group = recordComment('long', start, finish or #text)
-            if not finish then
-                report('unfinished-comment', nil, #text)
-            elseif text:sub(content, content + 2) == '@@@' then
-                return relateAnnotation(add('cat-block', content + 2, closing - 1), commentId, group)
-            end
-            return nil
+        if kind == 'block' then
+            return relateAnnotation(add('cat-block', annotationStart, annotationFinish), commentId, group)
         end
-        local line = text:sub(start + 3, lineEnd - 1)
-        local commentId, group = recordComment('line', start, lineEnd - 1)
-        local tagStart = line:match('^%-[ \t]*@()')
-        if tagStart then
-            local finish = lineEnd - 1
-            while true do
-                local nextLine = text:match('^\r\n()', finish + 1) or text:match('^[\r\n]()', finish + 1)
-                local continuation = nextLine and text:match('^[ \t]*()%-%-%-', nextLine)
-                if not continuation or text:find('^[ \t]*@', continuation + 3) then
-                    break
-                end
-                lineEnd = text:find('[\r\n]', continuation + 3) or #text + 1
-                finish = lineEnd - 1
-                recordComment('line', continuation - 1, finish)
-            end
-            tokens:fastForward(finish)
-            local offset = start + 1 + tagStart
-            local payload = text:sub(offset + 1, finish):gsub('([\r\n][ \t]*)%-%-%-', '%1   ')
-            return relateAnnotation(cats.parse(payload, offset, ast, add, report, minor, castTarget), commentId, group)
-        end
-        tokens:fastForward(lineEnd - 1)
-        return nil
+        local payload = text:sub(annotationStart + 1, annotationFinish):gsub('([\r\n][ \t]*)%-%-%-', '%1   ')
+        local annotation = cats.parse(payload, annotationStart, ast, add, report, minor, castTarget)
+        return relateAnnotation(annotation, commentId, group)
     end
 
+    ---@return string? token
+    ---@return Lexer.Type? kind
+    ---@return integer? start
     local function expressionPeek()
         local token, kind, start = peek()
-        while token == '--' or token == '/*' or token == '//' and nonstandard['//'] do
+        while token == '--' or token == '/*' or (token == '//' and nonstandard['//']) do
+            ---@cast start -nil
             if  token == '--'
             and (text:find('^%-[ \t]*@', start + 3)
               or text:find('^%[=*%[%s*@as[%s]', start + 3)
               or text:find('^%[=*%[@@@', start + 3)) then
                 break
             end
-            comment(start, token)
+            parseComment(start, token)
             token, kind, start = peek()
         end
         return token, kind, start
     end
 
-    local function number(start)
-        local cursor = start + 1
-        local hex = text:find('^0[xX]', cursor) ~= nil
-        local binary = text:find('^0[bB]', cursor) ~= nil
-        local digits = hex and '%x' or binary and '[01]' or '%d'
-        if hex or binary then
-            cursor = cursor + 2
-        end
-        cursor = text:match('^' .. digits .. '*()', cursor)
-        local integerEnd = cursor
-        if not binary then
-            cursor = text:match('^%.' .. digits .. '*()', cursor) or cursor
-            local exponent = hex and '[pP]' or '[eE]'
-            cursor = text:match('^' .. exponent .. '[+-]?%d*()', cursor) or cursor
-        end
-        local suffixStart = cursor
-        local suffix = text:match('^[iI]', cursor)
-        if not suffix and cursor == integerEnd then
-            suffix = text:match('^[uU][lL][lL]', cursor)
-                  or text:match('^[lL][lL][uU]', cursor)
-                  or text:match('^[lL][lL]', cursor)
-        end
-        local spelling = text:sub(start + 1, cursor - 1)
-        local imaginary = suffix == 'i' or suffix == 'I'
-        local value
-        if binary then
-            value = tonumber(spelling:sub(3), 2)
-        elseif suffix and not imaginary and not hex then
-            value = tonumber(spelling, 10)
-        else
-            value = tonumber(spelling)
-        end
-        if suffix then
-            cursor = cursor + #suffix
-        end
-        local tail = text:match('^[%.%w_\128-\255]+', cursor)
-        if tail then
-            cursor = cursor + #tail
-        end
-        tokens:fastForward(cursor - 1)
-        if not value or tail then
-            report('malformed-number', text:sub(start + 1, cursor - 1), start)
-            return nil
-        end
-        if not options?.jit then
-            if binary then
-                report('unsupported-version-symbol', spelling, start)
-            end
-            if suffix then
-                report('unsupported-version-symbol', suffix, suffixStart - 1)
-            end
-        end
-        local nodeId = add(imaginary and 'imaginary' or math.type(value), start, cursor - 1, value)
-        ast.numberSuffixes[nodeId] = suffix
-        return nodeId
-    end
-
-    local function stringLiteral(token, start)
-        if token == '[' then
-            local equals, content = text:match('^%[(=*)%[()', start + 1)
-            if not equals then
-                return nil
-            end
-            local closing, finish = text:find(']' .. equals .. ']', content, true)
-            if not finish then
-                report('unfinished-string', nil, #text)
-                finish = #text
-            end
-            if minor == 1 and equals == '' and closing then
-                local nested = text:find('[[', content, true)
-                if nested and nested < closing then
-                    report('nested-long-string', '[[', nested - 1)
-                end
-            end
-            local value = text:sub(content, closing and closing - 1 or finish)
-                : gsub('\r\n', '\n')
-                : gsub('\r', '\n')
-                : gsub('^\n', '')
-            tokens:fastForward(finish)
-            return add('string', start, finish, value)
-        end
-        if token ~= '"' and token ~= "'" and token ~= '`' then
-            return nil
-        end
-        if token == '`' and not nonstandard[token] then
-            report('nonstandard-symbol', token, start)
-        end
-
-        local value, finish = lexer:scanShortString(text, start, token, minor, report)
+    ---@param payload string
+    ---@param offset integer
+    ---@param start integer
+    ---@param finish integer
+    ---@return integer?
+    local function parseInlineAnnotation(payload, offset, start, finish)
+        local annotation = cats.parse(payload, offset, ast, add, report, minor, castTarget)
         tokens:fastForward(finish)
-        return add('string', start, finish, value)
+        local commentId, group = recordComment('long', start, finish)
+        return relateAnnotation(annotation, commentId, group)
     end
 
-    local expression
-    local functionBody
+    ---@type LuaParser.SnapshotExpressions
+    local expressions
     local inLoop = false
     local allowsVarargs = true
 
-    local function tableConstructor(start)
-        tokens:next()
-        local finish = start + 1
-        local first, previous
-        local annotations
-        local separated = true
-        while true do
-            local token, kind, position = peek()
-            if token == '}' then
-                tokens:next()
-                finish = position + 1
-                break
-            end
-            if not token or token == 'local' or token == 'return' or token == 'end' then
-                report('expected-close-brace', token, position)
-                break
-            end
-            if token == ',' or token == ';' then
-                if separated then
-                    report('expected-expression', token, position)
-                end
-                tokens:next()
-                separated = true
-                finish = position + 1
-                goto continue
-            end
-            if token == '--' or token == '/*' or token == '//' and nonstandard['//'] then
-                local annotation = comment(position, token)
-                if annotation then
-                    annotations = annotations or {}
-                    annotations[#annotations+1] = annotation
-                end
-                goto continue
-            end
-            if not separated then
-                report('expected-table-separator', token, position)
-            end
-
-            local fieldKind = 'table-item'
-            local name, key, keyFinish
-            if token == '[' and not text:find('^%[=*%[', position + 1) then
-                fieldKind = 'table-index'
-                tokens:next()
-                key = expression()
-                if peek() ~= ']' then
-                    local closing, _, closeStart = peek()
-                    report('expected-close-bracket', closing, closeStart)
-                else
-                    local _, _, closeStart = tokens:next()
-                    keyFinish = closeStart + 1
-                end
-            elseif kind == 'Word' and not isReserved(token) then
-                local offset = 1
-                local following, followingKind = tokens:peek(offset)
-                while followingKind == 'NL' do
-                    offset = offset + 1
-                    following, followingKind = tokens:peek(offset)
-                end
-                if following == '=' then
-                    fieldKind, name = 'table-name', token
-                    tokens:next()
-                end
-            end
-            if fieldKind ~= 'table-item' then
-                local equal, _, equalStart = peek()
-                if equal == '=' then
-                    tokens:next()
-                else
-                    report('expected-equals', equal, equalStart)
-                end
-            end
-
-            local value = expression()
-            if value then
-                local _, valueFinish = guide.getRange(ast, value)
-                finish = valueFinish
-            elseif key and keyFinish and peek() == '}' then
-                finish = keyFinish
-            else
-                if peek() == '}' then
-                    goto continue
-                end
-                report('expected-close-brace', nil, finish)
-                break
-            end
-            local field = add(fieldKind, position, finish, name)
-            if key then
-                ast.first[field] = key
-                ast.next[key] = value
-            elseif fieldKind ~= 'table-index' then
-                ast.first[field] = value
-            end
-            if previous then
-                ast.next[previous] = field
-            else
-                first = field
-            end
-            previous, separated = field, false
-            ::continue::
-        end
-        local constructor = add('table', start, finish)
-        ast.first[constructor] = first
-        ast.tableAnnotations[constructor] = annotations
-        return constructor
-    end
-
-    local function primary()
-        local token, kind, start = peek()
-        local valueKind, value
-        if kind == 'Num' or token == '.' and select(2, tokens:peek(1)) == 'Num' then
-            return number(start)
-        elseif token == 'true' or token == 'false' then
-            valueKind, value = 'boolean', token == 'true'
-        elseif token == 'nil' then
-            valueKind = 'nil'
-        elseif token == '...' then
-            if not allowsVarargs then
-                report('varargs-outside-function', token, start)
-            end
-            valueKind = 'varargs'
-        elseif token == 'function' then
-            tokens:next()
-            return functionBody(start, start + #token)
-        elseif token == '{' then
-            return tableConstructor(start)
-        elseif token == '(' then
-            tokens:next()
-            local child = expression()
-            local closing, _, closeStart = peek()
-            local finish = start + 1
-            if closing == ')' then
-                finish = closeStart + 1
-                tokens:next()
-            else
-                report('expected-close-paren', closing, closeStart)
-                if child then
-                    local _, childFinish = guide.getRange(ast, child)
-                    finish = childFinish
-                end
-            end
-            local paren = add('paren', start, finish)
-            ast.first[paren] = child
-            return paren
-        elseif token == '"' or token == "'" or token == '`' or token == '[' then
-            local literal = stringLiteral(token, start)
-            if not literal then
-                report('expected-expression', token, start)
-            end
-            return literal
-        elseif kind == 'Word' and not isReserved(token) then
-            tokens:next()
-            return add('read', start, start + #token, token)
-        else
-            report('expected-expression', token, start)
-            return nil
-        end
-        tokens:next()
-        return add(valueKind, start, start + #token, value)
-    end
-
-    local function expressionList(previous, finish)
-        local first
-        while true do
-            local item = expression()
-            if not item then
-                return first, finish
-            end
-            first = first or item
-            if previous then
-                ast.next[previous] = item
-            end
-            previous = item
-            local _, itemFinish = guide.getRange(ast, item)
-            finish = itemFinish
-            local separator, _, separatorStart = expressionPeek()
-            if separator ~= ',' then
-                return first, finish
-            end
-            tokens:next()
-            finish = separatorStart + 1
-        end
-    end
-
-    local function fieldAccess(base, token, position, start, safe)
-        tokens:next()
-        local key
-        local finish = position + 1
-        if token == '[' then
-            key = expression()
-            if key then
-                local _, keyFinish = guide.getRange(ast, key)
-                finish = keyFinish
-            end
-            local closing, _, closeStart = expressionPeek()
-            if closing == ']' then
-                tokens:next()
-                finish = closeStart + 1
-            else
-                report('expected-close-bracket', closing, closeStart)
-            end
-        else
-            local name, kind, nameStart = expressionPeek()
-            local keyword = kind == 'Word' and isReserved(name)
-            if kind == 'Word' and (not keyword or tokens:rowcol(nameStart) == tokens:rowcol(position)) then
-                tokens:next()
-                if keyword then
-                    report('keyword-field-name', name, nameStart)
-                end
-                finish = nameStart + #name
-                key = add('field-name', nameStart, finish, name)
-            else
-                report('expected-field-name', nil, finish)
-            end
-        end
-        local kind = token == ':' and 'method' or 'field'
-        local field = add(safe and 'safe-' .. kind or kind, start, finish)
-        ast.first[field] = base
-        ast.next[base] = key
-        return field
-    end
-
-    local function inlineCast(value, start, position)
-        local opening, tagStart = text:match('^%[(=*)%[%s*@()as[%s]+', position + 3)
-        if not tagStart then
-            return nil
-        end
-        local closing, closingFinish = text:find(']' .. opening .. ']', tagStart, true)
-        local finish = closingFinish or #text
-        if not closing then
-            report('unfinished-comment', nil, #text)
-        end
-        local annotation = cats.parse(text:sub(tagStart, closing and closing - 1 or finish), tagStart - 1, ast, add, report, minor, castTarget)
-        tokens:fastForward(finish)
-        local commentId, group = recordComment('long', position, finish)
-        relateAnnotation(annotation, commentId, group)
-        local nodeId = add('annotated-expression', start, finish)
-        ast.first[nodeId] = value
-        ast.next[value] = annotation
-        return nodeId
-    end
-
-    local function suffixes(callee, prefix)
-        local start = guide.getRange(ast, callee)
-        while true do
-            local token, _, position = expressionPeek()
-            local finish
-            local safe = false
-            if prefix and token == '?' then
-                local following, _, followingStart = tokens:peek(1)
-                if  followingStart and followingStart == position + 1
-                and (following == '.' or following == ':' or following == '[' or following == '(') then
-                    local symbol = '?' .. following
-                    if not nonstandard[symbol] then
-                        report('nonstandard-symbol', symbol, position)
-                    end
-                    tokens:next()
-                    token, position, safe = following, followingStart, true
-                end
-            end
-            local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
-            if token == '--' then
-                local annotated = inlineCast(callee, start, position)
-                if not annotated then
-                    return callee
-                end
-                callee = annotated
-                goto continue
-            elseif not prefix then
-                return callee
-            elseif not method
-            and (token == '.' or token == ':' or token == '[' and (safe or not text:find('^%[=*%[', position + 1))) then
-                callee = fieldAccess(callee, token, position, start, safe)
-                goto continue
-            elseif token == '(' then
-                tokens:next()
-                finish = position + 1
-                if expressionPeek() ~= ')' then
-                    local _, argumentsFinish = expressionList(callee, finish)
-                    finish = argumentsFinish
-                end
-                local closing, _, closeStart = expressionPeek()
-                if closing == ')' then
-                    tokens:next()
-                    finish = closeStart + 1
-                else
-                    report('expected-close-paren', closing, closeStart)
-                    local partial = add(safe and 'safe-call' or 'call', start, finish)
-                    ast.first[partial] = callee
-                    return partial
-                end
-            else
-                local argument = token == '{' and tableConstructor(position) or stringLiteral(token, position)
-                if not argument then
-                    if method and ast.next[ast.first[callee]] then
-                        report('expected-call-arguments', token, position)
-                    end
-                    return callee
-                end
-                ast.next[callee] = argument
-                local _, argumentFinish = guide.getRange(ast, argument)
-                finish = argumentFinish
-            end
-            if minor <= 1 then
-                local _, calleeFinish = guide.getRange(ast, callee)
-                if tokens:rowcol(calleeFinish) ~= tokens:rowcol(position) then
-                    report('ambiguous-call', text:sub(position + 1, finish), position)
-                end
-            end
-            local call = add(safe and 'safe-call' or 'call', start, finish)
-            ast.first[call] = callee
-            callee = call
-            ::continue::
-        end
-    end
-
+    ---@param token? string
+    ---@param position? integer
+    ---@return string? operator
+    ---@return integer? tokenCount
     local function assignmentOperator(token, position)
         if token and (token == '=' or compound[token]) then
             return token, 1
@@ -668,81 +266,8 @@ local function parse(text, options, termOnly)
         return nil
     end
 
-    local function term()
-        local value = primary()
-        if value then
-            return suffixes(value, ast.kind[value] == 'read' or ast.kind[value] == 'paren')
-        end
-    end
-
-    function expression(minimum)
-        local token, _, start = expressionPeek()
-        local left
-        if token and unary[token] then
-            tokens:next()
-            if aliases[token] and not nonstandard[token] then
-                report('nonstandard-symbol', token, start)
-            elseif token == '~' then
-                requireVersion(3, token, start)
-            end
-            local operand = expression(unaryLevel)
-            local finish = start + #token
-            if operand then
-                local _, operandFinish = guide.getRange(ast, operand)
-                finish = operandFinish
-            end
-            left = add('unary', start, finish, token)
-            ast.first[left] = operand
-        else
-            left = term()
-            if not left then
-                return nil
-            end
-        end
-        local leftStart, leftFinish = guide.getRange(ast, left)
-        while true do
-            local operator, _, operatorStart = expressionPeek()
-            if assignmentOperator(operator, operatorStart) then
-                return left
-            end
-            local shift = false
-            if operator == '<' or operator == '>' then
-                local following, _, followingStart = tokens:peek(1)
-                if following == operator and followingStart == operatorStart + 1 then
-                    operator = operator .. operator
-                    shift = true
-                end
-            end
-            local level = operator and binaryLevel[operator]
-            if not level or level < (minimum or 1) then
-                return left
-            end
-            tokens:next()
-            if shift then
-                tokens:next()
-            end
-            if level >= 4 and level <= 7 or operator == '//' then
-                requireVersion(3, operator, operatorStart)
-            end
-            if aliases[operator] and not nonstandard[operator] then
-                report('nonstandard-symbol', operator, operatorStart)
-            end
-            local right = expression(rightAssociative[operator] and level or level + 1)
-            local finish = operatorStart + #operator
-            if right then
-                local _, rightFinish = guide.getRange(ast, right)
-                finish = rightFinish
-            end
-            local binary = add('binary', leftStart, math.max(leftFinish, finish), operator)
-            ast.first[binary] = left
-            ast.next[left] = right
-            left, leftFinish = binary, finish
-            if not right then
-                return left
-            end
-        end
-    end
-
+    ---@param first integer
+    ---@return integer
     local function assignment(first)
         local start, finish = guide.getRange(ast, first)
         local target = first
@@ -760,7 +285,7 @@ local function parse(text, options, termOnly)
             end
             tokens:next()
             finish = separatorStart + 1
-            local nextTarget = expression()
+            local nextTarget = expressions.parse()
             if not nextTarget then
                 break
             end
@@ -770,13 +295,13 @@ local function parse(text, options, termOnly)
             finish = targetFinish
         end
         local equal, _, equalStart = peek()
-        local operator, length = assignmentOperator(equal, equalStart)
+        local operator, tokenCount = assignmentOperator(equal, equalStart)
         if operator then
             if operator ~= '=' and not nonstandard[operator] then
                 report('nonstandard-symbol', operator, equalStart)
             end
-            tokens:next(length)
-            local _, valuesFinish = expressionList(target, equalStart + #operator)
+            tokens:next(tokenCount)
+            local _, valuesFinish = expressions.list(target, equalStart + #operator)
             finish = valuesFinish
         else
             report('expected-equals', equal, equalStart)
@@ -785,6 +310,7 @@ local function parse(text, options, termOnly)
         local statement = add(kind, start, finish, count)
         ast.first[statement] = first
         if kind == 'compound-assign' then
+            ---@cast equalStart -nil
             local marker = add('assignment-operator', equalStart, equalStart + #operator, operator)
             ast.first[statement] = marker
             ast.next[marker] = first
@@ -792,8 +318,14 @@ local function parse(text, options, termOnly)
         return statement
     end
 
+    ---@type fun(parent: integer, stopAtBlockEnd?: boolean): integer?
     local block
 
+    ---@param kind string
+    ---@param start integer
+    ---@param declarationKind string
+    ---@return integer
+    ---@return integer finish
     local function attribute(kind, start, declarationKind)
         tokens:next()
         requireVersion(kind == 'prefix-attribute' and 5 or 4, '<', start)
@@ -820,6 +352,12 @@ local function parse(text, options, termOnly)
         return add(kind, start, finish, value), finish
     end
 
+    ---@param finish integer
+    ---@param errorCode string
+    ---@param declarationKind? string
+    ---@return integer? first
+    ---@return integer? last
+    ---@return integer finish
     local function nameList(finish, errorCode, declarationKind)
         local first, last
         while true do
@@ -828,6 +366,7 @@ local function parse(text, options, termOnly)
                 report(errorCode, name, start)
                 break
             end
+            ---@cast start -nil
             tokens:next()
             finish = start + #name
             local nodeId = add('name', start, finish, name)
@@ -838,6 +377,7 @@ local function parse(text, options, termOnly)
             last = nodeId
             local separator, _, separatorStart = expressionPeek()
             if declarationKind and separator == '<' then
+                ---@cast separatorStart -nil
                 local attr
                 attr, finish = attribute('attribute', separatorStart, declarationKind)
                 ast.first[nodeId] = attr
@@ -852,6 +392,9 @@ local function parse(text, options, termOnly)
         return first, last, finish
     end
 
+    ---@param start integer
+    ---@return integer body
+    ---@return integer finish
     local function bodyBlock(start)
         local body = add('block', start, start)
         local finish = block(body, true) or start
@@ -859,6 +402,9 @@ local function parse(text, options, termOnly)
         return body, finish
     end
 
+    ---@param start integer
+    ---@return integer body
+    ---@return integer finish
     local function loopBody(start)
         local outerLoop = inLoop
         inLoop = true
@@ -867,6 +413,10 @@ local function parse(text, options, termOnly)
         return body, finish
     end
 
+    ---@param nodeId integer
+    ---@param start integer
+    ---@param finish integer
+    ---@param expected string
     local function closeBlock(nodeId, start, finish, expected)
         local closing, _, closeStart = peek()
         if closing == expected then
@@ -885,6 +435,7 @@ local function parse(text, options, termOnly)
         local hasElse = false
         local keyword, _, position = peek()
         while keyword == 'if' or keyword == 'elseif' or keyword == 'else' do
+            ---@cast position -nil
             if hasElse then
                 report('branch-after-else', keyword, position)
             end
@@ -894,7 +445,7 @@ local function parse(text, options, termOnly)
             if keyword == 'else' then
                 hasElse = true
             else
-                condition = expression()
+                condition = expressions.parse()
                 if condition then
                     local _, conditionFinish = guide.getRange(ast, condition)
                     finish = conditionFinish
@@ -936,7 +487,7 @@ local function parse(text, options, termOnly)
         local finish = start + #keyword
         local statement = add(keyword, start, finish)
         if keyword == 'while' then
-            local condition = expression()
+            local condition = expressions.parse()
             if condition then
                 local _, conditionFinish = guide.getRange(ast, condition)
                 finish = conditionFinish
@@ -964,7 +515,7 @@ local function parse(text, options, termOnly)
             if separator == 'until' then
                 tokens:next()
                 finish = separatorStart + #separator
-                local condition = expression()
+                local condition = expressions.parse()
                 if condition then
                     ast.next[body] = condition
                     local _, conditionFinish = guide.getRange(ast, condition)
@@ -988,7 +539,7 @@ local function parse(text, options, termOnly)
         local values
         if numeric or operator == 'in' then
             tokens:next()
-            values, finish = expressionList(last, operatorStart + #operator)
+            values, finish = expressions.list(last, operatorStart + #operator)
             ast.first[statement] = first or values
             if numeric then
                 if first ~= last then
@@ -1039,6 +590,7 @@ local function parse(text, options, termOnly)
         local name, kind, nameStart = peek()
         local nameId
         if kind == 'Word' and not isReserved(name) then
+            ---@cast nameStart -nil
             tokens:next()
             finish = nameStart + #name
             nameId = add('label-name', nameStart, finish, name)
@@ -1059,6 +611,11 @@ local function parse(text, options, termOnly)
         return statement
     end
 
+    ---@param start integer
+    ---@return integer list
+    ---@return integer finish
+    ---@return boolean closed
+    ---@return boolean hasVarargs
     local function parameters(start)
         local finish = start + 1
         local first, previous
@@ -1068,10 +625,13 @@ local function parse(text, options, termOnly)
                 local token, kind, position = expressionPeek()
                 local parameter
                 if token == '...' then
+                    ---@cast position -nil
                     tokens:next()
                     finish = position + #token
                     local name, nameKind, nameStart = tokens:peek()
                     if nameKind == 'Word' and not isReserved(name) then
+                        ---@cast name -nil
+                        ---@cast nameStart -nil
                         requireVersion(5, name, nameStart)
                         tokens:next()
                         finish = nameStart + #name
@@ -1081,6 +641,7 @@ local function parse(text, options, termOnly)
                         parameter = add('vararg-param', position, finish)
                     end
                 elseif kind == 'Word' and not isReserved(token) then
+                    ---@cast position -nil
                     tokens:next()
                     finish = position + #token
                     parameter = add('param', position, finish, token)
@@ -1119,10 +680,14 @@ local function parse(text, options, termOnly)
         return list, finish, closed, hasVarargs
     end
 
-    function functionBody(start, finish)
+    ---@param start integer
+    ---@param finish integer
+    ---@return integer
+    local function functionBody(start, finish)
         local nodeId = add('function', start, finish)
         local opening, _, position = expressionPeek()
         if opening == '(' then
+            ---@cast position -nil
             tokens:next()
             local params, paramsFinish, closed, hasVarargs = parameters(position)
             ast.first[nodeId] = params
@@ -1145,17 +710,20 @@ local function parse(text, options, termOnly)
     local function functionStatement(start, statementKind)
         local isLocal = statementKind == 'local-function'
         local _, _, functionStart = tokens:next()
+        ---@cast functionStart -nil
         local finish = functionStart + #'function'
         local name, kind, nameStart = peek()
         local target
         if kind == 'Word' and not isReserved(name) then
+            ---@cast nameStart -nil
             tokens:next()
             finish = nameStart + #name
             target = add(isLocal and 'name' or 'read', nameStart, finish, name)
             if not isLocal then
                 local separator, _, position = peek()
                 while separator == '.' or separator == ':' do
-                    target = fieldAccess(target, separator, position, nameStart)
+                    ---@cast position -nil
+                    target = expressions.fieldAccess(target, separator, position, nameStart)
                     local _, targetFinish = guide.getRange(ast, target)
                     finish = targetFinish
                     if not ast.next[ast.first[target]] then
@@ -1194,11 +762,13 @@ local function parse(text, options, termOnly)
         local finish = start + #keyword
         local prefix
         if opening == '<' then
+            ---@cast position -nil
             prefix, finish = attribute('prefix-attribute', position, keyword)
             opening, _, position = peek()
         end
         local first, last
         if keyword == 'global' and opening == '*' then
+            ---@cast position -nil
             tokens:next()
             finish = position + 1
             first = add('global-wildcard', position, finish)
@@ -1209,7 +779,7 @@ local function parse(text, options, termOnly)
             end
             if peek() == '=' then
                 tokens:next()
-                local child, valuesFinish = expressionList(last, finish)
+                local child, valuesFinish = expressions.list(last, finish)
                 if not child then
                     return nil
                 end
@@ -1232,15 +802,16 @@ local function parse(text, options, termOnly)
         return kind == 'Word' or following == '*' or following == '<'
     end
 
-    function block(parent, stop)
+    function block(parent, stopAtBlockEnd)
         local previous
         local previousStatement
         local returned = false
         while true do
             local token, kind, start = peek()
-            if not token or stop and blockEnd[token] then
+            if not token or (stopAtBlockEnd and blockEnd[token]) then
                 break
             end
+            ---@cast start -nil
             if token == ';' then
                 tokens:next()
                 goto continue
@@ -1249,13 +820,13 @@ local function parse(text, options, termOnly)
             if returned and not isComment then
                 report('statement-after-return', token, start)
                 tokens:next()
-                recover(stop)
+                recover(stopAtBlockEnd)
                 goto continue
             end
 
             local statement
             if isComment then
-                statement = comment(start, token)
+                statement = parseComment(start, token)
                 if not statement then
                     goto continue
                 end
@@ -1268,7 +839,7 @@ local function parse(text, options, termOnly)
             elseif token == 'local' or startsGlobalDeclaration(token) then
                 statement = declaration(token, start)
                 if not statement then
-                    recover(stop)
+                    recover(stopAtBlockEnd)
                     goto continue
                 end
             elseif token == 'function' then
@@ -1278,9 +849,11 @@ local function parse(text, options, termOnly)
                 local finish = start + #token
                 local following = expressionPeek()
                 local child
-                if  following and following ~= ';' and following ~= '--'
-                and following ~= 'end' and following ~= 'else' and following ~= 'elseif' and following ~= 'until' then
-                    child, finish = expressionList(nil, finish)
+                if  following
+                and following ~= ';'
+                and following ~= '--'
+                and not blockEnd[following] then
+                    child, finish = expressions.list(nil, finish)
                 end
                 statement = add('return', start, finish)
                 ast.first[statement] = child
@@ -1296,26 +869,27 @@ local function parse(text, options, termOnly)
                 statement = loopStatement(token, start)
             elseif token == 'for' then
                 statement = forStatement(start)
-            elseif token == 'goto' and (gotoKeyword or select(2, tokens:peek(1)) == 'Word')
-            or token == '::' or token == 'break' then
+            elseif (token == 'goto' and (gotoKeyword or select(2, tokens:peek(1)) == 'Word'))
+            or     token == '::' or token == 'break' then
                 statement = jumpStatement(token, start)
             elseif token == 'continue' and nonstandard.continue then
                 tokens:next()
                 statement = add('continue', start, start + #token)
-            elseif token == '(' or kind == 'Word' and not isReserved(token) then
-                statement = expression()
+            elseif token == '(' or (kind == 'Word' and not isReserved(token)) then
+                statement = expressions.parse()
                 local following, _, position = peek()
                 if statement and (following == ',' or assignmentOperator(following, position)) then
                     statement = assignment(statement)
-                elseif not statement or ast.kind[statement] ~= 'call' and ast.kind[statement] ~= 'safe-call' then
+                elseif not statement
+                or     (ast.kind[statement] ~= 'call' and ast.kind[statement] ~= 'safe-call') then
                     report('unsupported-statement', token, start)
-                    recover(stop)
+                    recover(stopAtBlockEnd)
                     goto continue
                 end
             else
                 report('unsupported-statement', token, start)
                 tokens:next()
-                recover(stop)
+                recover(stopAtBlockEnd)
                 goto continue
             end
 
@@ -1335,8 +909,30 @@ local function parse(text, options, termOnly)
             return finish
         end
     end
+
+    expressions = createExpressions {
+        text                  = text,
+        ast                   = ast,
+        tokens                = tokens,
+        minor                 = minor,
+        jit                   = options?.jit,
+        nonstandard           = nonstandard,
+        peek                  = peek,
+        expressionPeek        = expressionPeek,
+        add                   = add,
+        report                = report,
+        requireVersion        = requireVersion,
+        isReserved            = isReserved,
+        parseComment          = parseComment,
+        parseInlineAnnotation = parseInlineAnnotation,
+        assignmentOperator    = assignmentOperator,
+        functionBody          = functionBody,
+        allowsVarargs         = function ()
+            return allowsVarargs
+        end,
+    }
     if termOnly then
-        ast.first[ast.root] = term()
+        ast.first[ast.root] = expressions.term()
     else
         if text:sub(1, 1) == '#' then
             local finish = (text:find('[\r\n]') or #text + 1) - 1

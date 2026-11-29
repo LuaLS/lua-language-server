@@ -1,6 +1,6 @@
 local guide             = require 'parser.guide'
 local cats              = require 'parser.cats'
-local lexical           = require 'parser.lexical'
+local lexer             = require 'parser.lexer'.new()
 local createExpressions = require 'parser.expression'
 
 local reserved = {
@@ -54,7 +54,7 @@ local function parse(text, options, termOnly)
     for _, symbol in ipairs(options?.nonestandardSymbols or {}) do
         nonstandard[symbol] = true
     end
-    local tokens = lexical.tokenize(text)
+    local tokens = lexer:parse(text)
     ---@type LuaParser.AstSnapshot
     local ast = {
         root = 1,
@@ -201,7 +201,7 @@ local function parse(text, options, termOnly)
     ---@return integer? annotation
     local function parseComment(start, token)
         local kind, annotationStart, annotationFinish, commentId, group =
-            lexical.scanComment(text, tokens, start, token, nonstandard, report, recordComment)
+            lexer:scanComment(text, tokens, start, token, nonstandard, report, recordComment)
         if not annotationStart or not annotationFinish then
             return nil
         end
@@ -913,6 +913,7 @@ local function parse(text, options, termOnly)
     expressions = createExpressions {
         text                  = text,
         ast                   = ast,
+        lexer                 = lexer,
         tokens                = tokens,
         minor                 = minor,
         jit                   = options?.jit,

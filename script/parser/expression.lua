@@ -1,5 +1,4 @@
-local guide   = require 'parser.guide'
-local lexical = require 'parser.lexical'
+local guide = require 'parser.guide'
 
 local binaryLevel = {
     ['or'] = 1, ['||'] = 1,
@@ -20,6 +19,7 @@ local rightAssociative = { ['..'] = true, ['^'] = true }
 ---@class LuaParser.SnapshotExpressionContext
 ---@field text string
 ---@field ast LuaParser.AstSnapshot
+---@field lexer Lexer
 ---@field tokens Lexer.Result
 ---@field minor integer
 ---@field jit? boolean
@@ -47,6 +47,7 @@ local rightAssociative = { ['..'] = true, ['^'] = true }
 ---@return LuaParser.SnapshotExpressions
 local function create(context)
     local text, ast, tokens = context.text, context.ast, context.tokens
+    local lexer = context.lexer
     local minor, nonstandard = context.minor, context.nonstandard
     local peek, expressionPeek = context.peek, context.expressionPeek
     local add, report = context.add, context.report
@@ -55,7 +56,7 @@ local function create(context)
     ---@param start integer
     ---@return integer?
     local function numberLiteral(start)
-        local kind, value, finish, suffix = lexical.scanNumber(text, tokens, start, context.jit, report)
+        local kind, value, finish, suffix = lexer:scanNumber(text, tokens, start, context.jit, report)
         if not kind or not finish then
             return nil
         end
@@ -71,7 +72,7 @@ local function create(context)
         if not token or not start then
             return nil
         end
-        local value, finish = lexical.scanString(text, tokens, token, start, minor, nonstandard, report)
+        local value, finish = lexer:scanString(text, tokens, token, start, minor, nonstandard, report)
         if not finish then
             return nil
         end

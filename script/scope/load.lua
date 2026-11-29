@@ -8,14 +8,14 @@ local Scope = Class 'Scope'
 ---@class Scope.Root
 ---@field uriSet table<Uri, true>
 ---@field private _watcher bee.filewatch.watch?
-local M = Class 'Scope.Root'
+local Root = Class 'Scope.Root'
 
 ---@param scope Scope
----@param kind 'workspace' | 'library'
+---@param kind 'workspace' | 'library' | 'meta'
 ---@param uri Uri
 ---@param fs FileSystem
 ---@param config Config
-function M:__init(scope, kind, uri, fs, config)
+function Root:__init(scope, kind, uri, fs, config)
     self.scope   = scope
     self.kind    = kind
     self.uri     = uri
@@ -25,8 +25,9 @@ function M:__init(scope, kind, uri, fs, config)
     self._watcher = nil
 end
 
+--- 初始化根目录的文件扫描器及忽略规则。
 ---@param options Scope.Load.Options
-function M:initGlob(options)
+function Root:initGlob(options)
     if self.glob then
         return
     end
@@ -48,14 +49,20 @@ function M:initGlob(options)
     self.glob:setInterface('type', function (uri)
         return self.fs.getType(uri)
     end)
-    self.glob:setInterface('list', function (uri)
+    ---@param uri Uri
+    ---@return Uri[]?
+    local function list(uri)
         do -- 顺便加载该目录下的 `.luarc.json` 配置文件
             local rcUri = uri / '.luarc.json'
             self.config:loadRC(rcUri)
         end
         return self.fs.getChilds(uri)
-    end)
-    self.glob:setInterface('patterns', function (uri)
+    end
+    self.glob:setInterface('list', list)
+
+    ---@param uri Uri
+    ---@return string[]
+    local function patternsFor(uri)
         local patterns = {}
         -- 应用 .gitignore 中定义的规则
         if self.config:get(uri, 'Lua.workspace.useGitIgnore') then
@@ -88,7 +95,8 @@ function M:initGlob(options)
             end
         end
         return patterns
-    end)
+    end
+    self.glob:setInterface('patterns', patternsFor)
 end
 
 ---@alias Scope.Load.Event
@@ -112,13 +120,16 @@ end
 ---@class Scope.Load.Options
 ---@field ignores? string[]
 
+---@alias Scope.Load.Callback fun(event: Scope.Load.Event, status: Scope.Load.Status, uri?: Uri)
+
+--- 扫描并加载指定根目录，报告进度并返回统计。
 ---@package
 ---@async
 ---@param uri Uri
 ---@param options Scope.Load.Options
----@param callback fun(event: Scope.Load.Event, status: Scope.Load.Status, uri?: Uri)
+---@param callback Scope.Load.Callback
 ---@return Scope.Load.Status
-function M:load(uri, options, callback)
+function Root:load(uri, options, callback)
     self:initGlob(options)
 
     ---@type Scope.Load.Status
@@ -144,13 +155,15 @@ function M:load(uri, options, callback)
     return status
 end
 
+--- 收集匹配的文件，并等待其快照解析完成。
 ---@package
 ---@async
 ---@param targetUri Uri
----@param callback fun(event: Scope.Load.Event, status: Scope.Load.Status, uri?: Uri)
+---@param callback Scope.Load.Callback
 ---@param status Scope.Load.Status
-function M:loadFiles(targetUri, callback, status)
-    self.glob:scan(targetUri, function (uri)
+function Root:loadFiles(targetUri, callback, status)
+    ---@param uri Uri
+    local function collect(uri)
         status.scanned = status.scanned + 1
         xpcall(callback, log.error, 'scanning', status, uri)
         if self.scope:isValidUri(uri) then
@@ -159,7 +172,8 @@ function M:loadFiles(targetUri, callback, status)
             status.found = status.found + 1
             xpcall(callback, log.error, 'finding', status, uri)
         end
-    end)
+    end
+    self.glob:scan(targetUri, collect)
     -- 扫描完成后批量失效 require 缓存（扫描过程中 uriSet 逐渐完整）
     self.scope:invalidateVisiblePaths()
     xpcall(callback, log.error, 'found', status)
@@ -201,7 +215,7 @@ local watchRoots = {}
 
 ---启动文件监控，在 load 完成后调用
 ---@package
-function M:startWatch()
+function Root:startWatch()
     if self._watcher then
         return
     end
@@ -216,7 +230,7 @@ end
 
 ---停止文件监控
 ---@package
-function M:stopWatch()
+function Root:stopWatch()
     if not self._watcher then
         return
     end
@@ -231,7 +245,7 @@ end
 
 ---轮询一次底层 watcher 事件
 ---@package
-function M:pollWatch()
+function Root:pollWatch()
     if not self._watcher then
         return
     end
@@ -251,7 +265,7 @@ end
 ---@package
 ---@param eventType string
 ---@param nativePath string
-function M:_onWatchEvent(eventType, nativePath)
+function Root:_onWatchEvent(eventType, nativePath)
     local uri = ls.uri.encode(nativePath)
 
     if ls.util.stringEndWith(uri, '/.luarc.json') then
@@ -293,7 +307,7 @@ end
 ---@param eventType string
 ---@param nativePath string
 ---@param uri Uri
-function M:_onRCEvent(eventType, nativePath, uri)
+function Root:_onRCEvent(eventType, nativePath, uri)
     local changed
     if eventType == 'modify' then
         changed = self.config:loadRC(uri)
@@ -312,7 +326,7 @@ end
 ---目录消失：遍历 uriSet 找前缀匹配的所有已知文件并删除
 ---@package
 ---@param dirUri Uri
-function M:_expandDirDelete(dirUri)
+function Root:_expandDirDelete(dirUri)
     local toDelete = {}
     for uri in pairs(self.uriSet) do
         if ls.uri.relativePath(uri, dirUri) then
@@ -327,7 +341,7 @@ end
 ---目录出现：用 glob 扫描新目录，将尚未记录的文件加入
 ---@package
 ---@param dirUri Uri
-function M:_expandDirCreate(dirUri)
+function Root:_expandDirCreate(dirUri)
     if not self.glob then
         return
     end
@@ -341,7 +355,7 @@ end
 ---文件出现：写入 ls.file 并记录到 uriSet
 ---@package
 ---@param uri Uri
-function M:_onFileCreate(uri)
+function Root:_onFileCreate(uri)
     self.uriSet[uri] = true
     self.scope:invalidateVisiblePaths()
     local content = self.fs.read(uri)
@@ -353,7 +367,7 @@ end
 ---文件消失：从 uriSet 移除并通知 ls.file
 ---@package
 ---@param uri Uri
-function M:_onFileDelete(uri)
+function Root:_onFileDelete(uri)
     self.uriSet[uri] = nil
     self.scope:invalidateVisiblePaths()
     local file = ls.file.get(uri)
@@ -369,6 +383,7 @@ function ls.scope.pollWatchers()
     end
 end
 
+--- 将配置中的库路径解析为文件 URI。
 ---@param path string
 ---@return Uri?
 function Scope:resolveLibraryUri(path)
@@ -392,6 +407,7 @@ function Scope:resolveLibraryUri(path)
     return ls.uri.normalize(self.uri / path)
 end
 
+--- 重建工作区、标准库和配置库的根目录列表。
 ---@async
 ---@param options Scope.Load.Options
 function Scope:buildRoots(options)
@@ -437,9 +453,10 @@ function Scope:buildRoots(options)
     end
 end
 
+--- 加载所有根目录，并汇总扫描、加载和索引进度。
 ---@async
 ---@param options Scope.Load.Options
----@param callback fun(event: Scope.Load.Event, status: Scope.Load.Status, uri?: Uri)
+---@param callback Scope.Load.Callback
 ---@return Scope.Load.Status
 function Scope:load(options, callback)
     if #self.roots == 0 then
@@ -460,23 +477,26 @@ function Scope:load(options, callback)
 
     xpcall(callback, log.error, 'start', status)
 
+    ---@type Scope.Load.Callback
+    local function onRootProgress(event, _, uri)
+        if event == 'start' or event == 'finish' then
+            return
+        end
+        if event == 'scanning' then
+            status.scanned = status.scanned + 1
+        elseif event == 'finding' then
+            status.found = status.found + 1
+            status.uris[#status.uris+1] = uri
+        elseif event == 'loading' then
+            status.loaded = status.loaded + 1
+        elseif event == 'indexing' then
+            status.indexed = status.indexed + 1
+        end
+        xpcall(callback, log.error, event, status, uri)
+    end
+
     for _, root in ipairs(self.roots) do
-        root:load(root.uri, options, function (event, _, uri)
-            if event == 'start' or event == 'finish' then
-                return
-            end
-            if event == 'scanning' then
-                status.scanned = status.scanned + 1
-            elseif event == 'finding' then
-                status.found = status.found + 1
-                status.uris[#status.uris+1] = uri
-            elseif event == 'loading' then
-                status.loaded = status.loaded + 1
-            elseif event == 'indexing' then
-                status.indexed = status.indexed + 1
-            end
-            xpcall(callback, log.error, event, status, uri)
-        end)
+        root:load(root.uri, options, onRootProgress)
         root:startWatch()
     end
 

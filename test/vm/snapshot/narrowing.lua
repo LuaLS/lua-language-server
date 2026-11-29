@@ -94,6 +94,68 @@ if value ~= nil then
 end
 ]], { 'string | nil', 'string | nil', 'string | nil' })
 
+local maybeString = [[
+---@alias Maybe string
+---@alias Maybe nil
+---@type Maybe
+local value
+]]
+
+expectReadTypes(maybeString .. [[
+if value == nil then
+    do
+        return
+    end
+elseif condition then
+    use(value)
+end
+use(value)
+]], { 'string | nil', 'string', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value ~= nil then
+    use(value)
+else
+    return
+end
+use(value)
+]], { 'string | nil', 'string', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value == nil then
+    local function inner()
+        return
+    end
+end
+use(value)
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+if value ~= nil then
+    if condition then
+        value = nil
+        return
+    end
+    use(value)
+end
+]], { 'string | nil', 'string', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value == nil then
+    return
+else
+    return
+end
+use(value)
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+if condition then goto resume end
+if value == nil then return end
+::resume::
+use(value)
+]], { 'string | nil', 'string | nil' })
+
 expectReadTypes([[
 ---@alias Maybe string
 ---@alias Maybe nil

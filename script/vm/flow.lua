@@ -22,52 +22,94 @@ end
 ---@param condition? integer
 ---@param locals table<string, integer>
 ---@return integer?
+---@return boolean? nonNilOnTrue
 local function nonNilCondition(ast, condition, locals)
-    if ast.kind[condition] ~= 'binary' or ast.data[condition] ~= '~=' then
+    local operator = ast.data[condition]
+    if ast.kind[condition] ~= 'binary' or (operator ~= '~=' and operator ~= '==') then
         return nil
     end
     local left = ast.first[condition]
     if ast.kind[left] == 'read' and ast.kind[ast.next[left]] == 'nil' then
         local declaration = locals[ast.data[left]]
-        local body = ast.next[condition]
-        if declaration and body and not hasGoto(ast, body) then
-            return declaration
+        if declaration then
+            return declaration, operator == '~='
         end
     end
 end
 
---- 为分支建立入口事实并在遍历后撤销可能失效的事实。
+---@param facts? table<integer, true?>
+---@return table<integer, true?>
+local function copyFacts(facts)
+    local copy = {}
+    if facts then
+        for declaration in pairs(facts) do
+            copy[declaration] = true
+        end
+    end
+    return copy
+end
+
+---@param joined? table<integer, true?>
+---@param facts? table<integer, true?>
+---@return table<integer, true?>
+local function joinFacts(joined, facts)
+    if not joined then
+        return facts or {}
+    end
+    for declaration in pairs(joined) do
+        if not facts?[declaration] then
+            joined[declaration] = nil
+        end
+    end
+    return joined
+end
+
+--- 为分支建立入口事实，只合并可继续执行的出口。
 ---@param ast LuaParser.AstSnapshot
----@param firstBranch? integer
+---@param statement integer
 ---@param locals table<string, integer>
 ---@param graph VM.Graph
----@param bindBranch fun(ast: LuaParser.AstSnapshot, child: integer?, locals: table<string, integer>, graph: VM.Graph, guard?: integer)
-function ls.vm.bindBranches(ast, firstBranch, locals, graph, bindBranch)
+---@param bindBranch fun(ast: LuaParser.AstSnapshot, child: integer?, locals: table<string, integer>, graph: VM.Graph, guard?: integer): boolean
+---@return boolean fallsThrough
+function ls.vm.bindBranches(ast, statement, locals, graph, bindBranch)
+    local firstBranch = ast.first[statement]
     local child = firstBranch
-    local invalidated = {}
+    local hasJump = hasGoto(ast, statement)
+    local remaining = copyFacts(graph.nonNilLocals)
+    local joined = hasJump and copyFacts(remaining) or nil
+    local hasElse = false
     while child do
         local condition = ast.first[child]
         local branch = New 'VM.Graph' (ast, graph)
-        if graph.nonNilLocals then
-            branch.nonNilLocals = {}
-            for declaration in pairs(graph.nonNilLocals) do
-                branch.nonNilLocals[declaration] = true
-            end
-        end
-        local guard = child == firstBranch and nonNilCondition(ast, condition, locals) or nil
-        bindBranch(ast, condition, locals, branch, guard)
-        if graph.nonNilLocals then
-            for declaration in pairs(graph.nonNilLocals) do
-                if not branch.nonNilLocals?[declaration] then
-                    invalidated[declaration] = true
+        branch.nonNilLocals = copyFacts(remaining)
+        local declaration, nonNilOnTrue = nonNilCondition(ast, condition, locals)
+        local guard
+        if declaration then
+            if nonNilOnTrue then
+                if not hasJump then
+                    guard = declaration
+                elseif child == firstBranch then
+                    local body = ast.next[condition]
+                    if body and not hasGoto(ast, body) then
+                        guard = declaration
+                    end
                 end
+            elseif not hasJump then
+                remaining[declaration] = true
             end
         end
+        local fallsThrough = bindBranch(ast, condition, locals, branch, guard)
+        if hasJump or fallsThrough then
+            joined = joinFacts(joined, branch.nonNilLocals)
+        end
+        hasElse = hasElse or ast.data[child] == 'else'
         child = ast.next[child]
     end
-    for declaration in pairs(invalidated) do
-        graph.nonNilLocals[declaration] = nil
+    if not hasElse then
+        joined = joinFacts(joined, remaining)
     end
+    graph.nonNilLocals = joined and next(joined) and joined or nil
+    return joined ~= nil
 end
 
 --- 在分支体入口登记判空事实。

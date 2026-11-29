@@ -310,6 +310,7 @@ end
 ---@param locals table<string, integer>
 ---@param graph VM.Graph
 ---@param guard? integer
+---@return boolean fallsThrough
 local function bindConditionAndBody(ast, child, locals, graph, guard)
     if child and ast.kind[child] ~= 'block' then
         bindExpression(ast, child, locals, graph)
@@ -319,8 +320,9 @@ local function bindConditionAndBody(ast, child, locals, graph, guard)
         ls.vm.assumeNonNil(graph, guard)
     end
     if child then
-        bindBlock(ast, child, extendLocals(locals), graph)
+        return bindBlock(ast, child, extendLocals(locals), graph)
     end
+    return true
 end
 
 ---@param ast LuaParser.AstSnapshot
@@ -346,14 +348,19 @@ end
 ---@param parent integer
 ---@param locals table<string, integer>
 ---@param graph VM.Graph
+---@return boolean fallsThrough
 function bindBlock(ast, parent, locals, graph)
     local statement = ast.first[parent]
     local declaredType
     local signature
     local signatureGroup
+    local fallsThrough = true
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
+        if not fallsThrough or kind == 'label' then
+            ls.vm.clearFacts(graph)
+        end
         if kind == 'local' or kind == 'global' then
             child = firstLocalName(ast, statement)
             if  kind == 'local'
@@ -453,10 +460,13 @@ function bindBlock(ast, parent, locals, graph)
                 bindExpression(ast, child, locals, graph)
                 child = ast.next[child]
             end
+            fallsThrough = false
         elseif ast.kind[statement] == 'do' then
-            bindBlock(ast, statement, extendLocals(locals), graph)
+            local bodyFallsThrough = bindBlock(ast, statement, extendLocals(locals), graph)
+            fallsThrough = fallsThrough and bodyFallsThrough
         elseif kind == 'if' then
-            ls.vm.bindBranches(ast, child, locals, graph, bindConditionAndBody)
+            local branchFallsThrough = ls.vm.bindBranches(ast, statement, locals, graph, bindConditionAndBody)
+            fallsThrough = fallsThrough and branchFallsThrough
         elseif kind == 'while' then
             local loopBindings = New 'VM.Graph' (ast, graph)
             bindConditionAndBody(ast, child, locals, loopBindings)
@@ -490,6 +500,7 @@ function bindBlock(ast, parent, locals, graph)
         end
         statement = ast.next[statement]
     end
+    return fallsThrough
 end
 
 --- 构建文件绑定图，或从父图初始化隔离的绑定状态。

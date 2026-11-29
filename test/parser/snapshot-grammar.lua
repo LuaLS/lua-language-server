@@ -104,8 +104,39 @@ for _, example in ipairs {
     { 'if a ', 'do', ' end', 'expected-then' },
     { 'while true ', 'then', ' end', 'expected-do' },
     { 'return 1\n', 'print', '(1)', 'statement-after-return' },
+    { 'n = ', '1a', '', 'malformed-number' },
+    { [[s = ']], [[\x]], [[zzzzz']], 'invalid-string-escape' },
+    { [[s = ']], [[\555]], [[']], 'invalid-string-escape' },
+    { '--[[unterminated', '', '', 'unfinished-comment' },
+    { '', '/*', ' comment */', 'nonstandard-symbol' },
+    { 'for i ', '=', ' 1 do end', 'invalid-numeric-for-range' },
+    { 'local function f(', 'true', ') end', 'expected-parameter' },
+    { '::label', '', '', 'expected-label-end' },
 } do
     local prefix, token, suffix, expected = table.unpack(example)
     local ast = parser.parse(prefix .. token .. suffix)
     expectError(ast, 1, expected, prefix, token)
+end
+
+for _, example in ipairs {
+    { '', '::', 'label::', 'Lua 5.1' },
+    { 'local x = 1 ', '//', ' 2', 'Lua 5.2' },
+    { 'local x = 1 ', '>>', ' 2', 'Lua 5.2' },
+    { 'local x ', '<', 'close> = 1', 'Lua 5.2' },
+    { 'x = 42', 'LL', '', 'Lua 5.4' },
+    { 'x = ', '0b11011', '', 'Lua 5.4' },
+    { 'x = 12.5', 'i', '', 'Lua 5.4' },
+    { [[s = ']], [[\u{ffffff}]], [[']], 'Lua 5.3' },
+} do
+    local prefix, token, suffix, version = table.unpack(example)
+    local ast = parser.parse(prefix .. token .. suffix, { version = version })
+    assert(#ast.errors == 1, prefix .. token .. suffix)
+    expectError(ast, 1, 'unsupported-version-symbol', prefix, token)
+end
+
+for _, literal in ipairs { "''", '""', '[[text]]', '{}' } do
+    local invalid = 'print(' .. literal .. ':gsub())'
+    local valid = 'print((' .. literal .. '):gsub())'
+    assert(#parser.parse(invalid).errors > 0, invalid)
+    assert(#parser.parse(valid).errors == 0, valid)
 end

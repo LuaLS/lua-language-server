@@ -6,6 +6,10 @@ local guide = require 'parser.guide'
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
 ---@field declaredTypes table<integer, integer?>
+---@field nonNilReads table<integer, integer?>
+---@field nonNilLocals? table<integer, true?>
+---@field capturedWrites table<integer, true?>
+---@field outerLocals? table<string, integer?>
 ---@field localTypes table<string, integer[]?>
 ---@field environments table<integer, integer|boolean|nil>
 ---@field signatures table<integer, integer>
@@ -313,6 +317,9 @@ local function isolatedBindings(graph)
     return {
         definitions = graph.definitions,
         declaredTypes = graph.declaredTypes,
+        nonNilReads = graph.nonNilReads,
+        capturedWrites = graph.capturedWrites,
+        outerLocals = graph.outerLocals,
         environments = graph.environments,
         signatures = graph.signatures,
         returnSlots = graph.returnSlots,
@@ -339,7 +346,9 @@ local function bindFunction(ast, nodeId, locals, graph)
         end
         parameter = ast.next[parameter]
     end
-    bindBlock(ast, body, functionLocals, isolatedBindings(graph))
+    local bindings = isolatedBindings(graph)
+    bindings.outerLocals = locals
+    bindBlock(ast, body, functionLocals, bindings)
 end
 
 local function bindEnvironment(locals, graph)
@@ -369,6 +378,9 @@ local function bindExpression(ast, nodeId, locals, graph)
         local declaration = locals[name]
         graph.definitions[nodeId] = declaration
         if declaration then
+            if graph.nonNilLocals?[declaration] then
+                graph.nonNilReads[nodeId] = declaration
+            end
             local declaredInitializer = name ~= '_ENV' and graph.declaredInitializers[declaration]
             local declaredSlot = name ~= '_ENV' and graph.declaredReturnSlots[declaration]
             if declaredInitializer or declaredSlot then
@@ -387,6 +399,15 @@ local function bindExpression(ast, nodeId, locals, graph)
     while child do
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
+    end
+end
+
+local function invalidateNonNil(graph, declaration, name)
+    if graph.nonNilLocals then
+        graph.nonNilLocals[declaration] = nil
+    end
+    if graph.outerLocals?[name] == declaration then
+        graph.capturedWrites[declaration] = true
     end
 end
 
@@ -423,6 +444,7 @@ local function bindAssignment(ast, statement, locals, graph)
                 local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
                 graph.returnSlots[declaration] = slot
                 graph.returnSlots[target] = slot
+                invalidateNonNil(graph, declaration, ast.data[target])
             elseif ast.data[target] == '_ENV' then
                 if initializer == true then
                     initializer = false
@@ -455,10 +477,45 @@ local function bindAssignment(ast, statement, locals, graph)
     end
 end
 
-local function bindConditionAndBody(ast, child, locals, graph)
+local function hasGoto(ast, node)
+    if ast.kind[node] == 'goto' then
+        return true
+    end
+    if ast.kind[node] == 'function' then
+        return false
+    end
+    local child = ast.first[node]
+    while child do
+        if hasGoto(ast, child) then
+            return true
+        end
+        child = ast.next[child]
+    end
+    return false
+end
+
+local function nonNilCondition(ast, condition, locals)
+    if ast.kind[condition] ~= 'binary' or ast.data[condition] ~= '~=' then
+        return nil
+    end
+    local left = ast.first[condition]
+    if ast.kind[left] == 'read' and ast.kind[ast.next[left]] == 'nil' then
+        local declaration = locals[ast.data[left]]
+        local body = ast.next[condition]
+        if declaration and body and not hasGoto(ast, body) then
+            return declaration
+        end
+    end
+end
+
+local function bindConditionAndBody(ast, child, locals, graph, guard)
     if child and ast.kind[child] ~= 'block' then
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
+    end
+    if guard then
+        graph.nonNilLocals = graph.nonNilLocals or {}
+        graph.nonNilLocals[guard] = true
     end
     if child then
         bindBlock(ast, child, setmetatable({}, { __index = locals }), graph)
@@ -566,6 +623,7 @@ function bindBlock(ast, parent, locals, graph)
                 if declaration then
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
+                    invalidateNonNil(graph, declaration, ast.data[child])
                 elseif graph.globalWrites and name and name ~= '_ENV' and graph.environments[receiver or child] == true then
                     local _, finish = guide.getRange(ast, statement)
                     graph.globalWrites[child] = { initializer = functionNode, finish = finish }
@@ -584,19 +642,43 @@ function bindBlock(ast, parent, locals, graph)
         elseif ast.kind[statement] == 'do' then
             bindBlock(ast, statement, setmetatable({}, { __index = locals }), graph)
         elseif kind == 'if' then
+            local firstBranch = child
+            local invalidated = {}
             while child do
-                bindConditionAndBody(ast, ast.first[child], locals, isolatedBindings(graph))
+                local condition = ast.first[child]
+                local branch = isolatedBindings(graph)
+                if graph.nonNilLocals then
+                    branch.nonNilLocals = {}
+                    for declaration in pairs(graph.nonNilLocals) do
+                        branch.nonNilLocals[declaration] = true
+                    end
+                end
+                local guard = child == firstBranch and nonNilCondition(ast, condition, locals) or nil
+                bindConditionAndBody(ast, condition, locals, branch, guard)
+                if graph.nonNilLocals then
+                    for declaration in pairs(graph.nonNilLocals) do
+                        if not branch.nonNilLocals?[declaration] then
+                            invalidated[declaration] = true
+                        end
+                    end
+                end
                 child = ast.next[child]
+            end
+            for declaration in pairs(invalidated) do
+                graph.nonNilLocals[declaration] = nil
             end
         elseif kind == 'while' then
             bindConditionAndBody(ast, child, locals, isolatedBindings(graph))
+            graph.nonNilLocals = nil
         elseif kind == 'repeat' and child then
             local loopLocals = setmetatable({}, { __index = locals })
             local loopBindings = isolatedBindings(graph)
             bindBlock(ast, child, loopLocals, loopBindings)
             bindExpression(ast, ast.next[child], loopLocals, loopBindings)
+            graph.nonNilLocals = nil
         elseif kind == 'for-numeric' or kind == 'for-in' then
             bindFor(ast, child, locals, isolatedBindings(graph))
+            graph.nonNilLocals = nil
         elseif ast.kind[statement] == 'call' then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then
@@ -623,6 +705,8 @@ local function bind(ast)
         returnSlots = {}, globalWrites = {}, fieldWrites = {},
         declaredInitializers = {}, declaredReturnSlots = {},
         declaredTypes = {},
+        nonNilReads = {},
+        capturedWrites = {},
         localTypes = {},
     }
     for nodeId, kind in ipairs(ast.kind) do
@@ -975,15 +1059,18 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key)
     return rawget(base, key), true
 end
 
-local function evaluateClassField(vm, classUri, classNode, key)
-    local ast = vm.files[classUri]
-    local group = ast.annotationGroups[classNode]
-    if not group or type(key) ~= 'string' then
-        return nil, false
+local function declarationBody(ast, node)
+    local child = ast.first[node]
+    if ast.kind[child] == 'cat-attributes' then
+        return ast.next[child]
     end
-    local typeNode
+    return child
+end
+
+local function declaredField(ast, classNode, key)
+    local group = ast.annotationGroups[classNode]
     local annotation = ast.next[classNode]
-    while annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
+    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
         if ast.kind[annotation] == 'cat-field' then
             local entry = ast.first[annotation]
             if ast.kind[entry] == 'cat-visibility' then
@@ -991,16 +1078,52 @@ local function evaluateClassField(vm, classUri, classNode, key)
             end
             local name = ast.first[entry]
             if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
-                if typeNode then
-                    return nil, false
-                end
-                typeNode = ast.next[name]
+                return ast.next[name] or false
             end
         end
         annotation = ast.next[annotation]
     end
-    if typeNode then
-        return evaluateType(vm, classUri, typeNode)
+end
+
+local function evaluateClassField(vm, classes, key)
+    if type(key) ~= 'string' then
+        return nil, false
+    end
+    local queue = {}
+    local visited = {}
+    local function enqueue(declarations)
+        for _, declaration in ipairs(declarations) do
+            local nodes = visited[declaration.uri] or {}
+            visited[declaration.uri] = nodes
+            if not nodes[declaration.node] then
+                nodes[declaration.node] = true
+                queue[#queue+1] = declaration
+            end
+        end
+    end
+    enqueue(classes)
+    for _, declaration in ipairs(queue) do
+        if not declaration then
+            return nil, false
+        end
+        local source = declaration.uri
+        local ast = vm.files[source]
+        local field = declaredField(ast, declaration.node, key)
+        if field ~= nil then
+            return evaluateType(vm, source, field)
+        end
+        local base = declarationBody(ast, declaration.node)
+        while base do
+            if ast.kind[base] == 'cat-name' then
+                local value, complete = evaluateType(vm, source, base)
+                if not complete then
+                    queue[#queue+1] = false
+                elseif value?.classes then
+                    enqueue(value.classes)
+                end
+            end
+            base = ast.next[base]
+        end
     end
     return nil, false
 end
@@ -1016,8 +1139,8 @@ local function evaluateField(context, uri, ast, nodeId)
         return nil, false
     end
     if getmetatable(base) == abstractType then
-        if base.classUri and base.classNode then
-            return evaluateClassField(context.vm, base.classUri, base.classNode, key)
+        if base.classes then
+            return evaluateClassField(context.vm, base.classes, key)
         end
         return nil, false
     end
@@ -1073,16 +1196,25 @@ local basicTypes = {
     ['function'] = true, ['thread'] = true, ['userdata'] = true,
 }
 
-local function fixedSignatureType(ast, entry, typeNode)
+local function fixedSignatureNode(ast, entry, typeNode)
     if not ast.data[entry] and ast.kind[typeNode] == 'cat-name' then
-        local name = ast.data[typeNode]
-        if basicTypes[name] then
-            return name
-        end
+        return typeNode
     end
 end
 
-local function declaredSignature(ast, nodeId, annotation)
+local function fixedSignatureType(vm, uri, typeNode)
+    if not typeNode then
+        return 'any', nil, true
+    end
+    local name = vm.files[uri].data[typeNode]
+    if basicTypes[name] then
+        return name, nil, true
+    end
+    local value, complete = evaluateType(vm, uri, typeNode)
+    return value?.type or 'nil', value, complete
+end
+
+local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterTypes = annotation and {} or nil
     local returns = {}
     local group = ast.annotationGroups[annotation]
@@ -1097,10 +1229,10 @@ local function declaredSignature(ast, nodeId, annotation)
             local nameNode = ast.first[entry]
             if ast.kind[nameNode] == 'cat-entry-name' then
                 local name = ast.data[nameNode]
-                local paramType = fixedSignatureType(ast, entry, ast.next[nameNode])
-                if paramType then
+                local typeNode = fixedSignatureNode(ast, entry, ast.next[nameNode])
+                if typeNode then
                     if parameterTypes[name] == nil then
-                        parameterTypes[name] = paramType
+                        parameterTypes[name] = typeNode
                     else
                         parameterTypes[name] = false
                     end
@@ -1114,7 +1246,11 @@ local function declaredSignature(ast, nodeId, annotation)
                     if ast.kind[typeNode] == 'cat-entry-name' then
                         typeNode = ast.next[typeNode]
                     end
-                    returns[#returns+1] = { type = fixedSignatureType(ast, entry, typeNode) or 'any' }
+                    local name, value, complete = fixedSignatureType(vm, uri, fixedSignatureNode(ast, entry, typeNode))
+                    if not complete then
+                        return nil, false
+                    end
+                    returns[#returns+1] = { type = name, value = value }
                 end
                 entry = ast.next[entry]
             end
@@ -1128,7 +1264,11 @@ local function declaredSignature(ast, nodeId, annotation)
     while parameter do
         if ast.kind[parameter] == 'param' then
             local name = ast.data[parameter]
-            parameters[#parameters+1] = { name = name, type = parameterTypes?[name] or 'any' }
+            local typeName, value, complete = fixedSignatureType(vm, uri, parameterTypes?[name])
+            if not complete then
+                return nil, false
+            end
+            parameters[#parameters+1] = { name = name, type = typeName, value = value }
         else
             variadic = true
         end
@@ -1137,7 +1277,7 @@ local function declaredSignature(ast, nodeId, annotation)
     if #returns == 0 then
         returns[1] = { type = 'any' }
     end
-    return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }
+    return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }, true
 end
 
 function argumentType(value)
@@ -1160,21 +1300,106 @@ function typeValue(name)
     end
 end
 
-local function uniqueTypeDeclaration(vm, uri, name)
-    local localNodes = vm:getGraph(uri)?.localTypes?[name]
-    if localNodes and #localNodes ~= 1 then
-        return nil, nil
-    end
-    local targetUri, target = uri, localNodes?[1]
-    for _, declarations in pairs({ aliases = vm:getAliasDeclarations(name), classes = vm:getClassDeclarations(name) }) do
-        for declarationUri, nodes in pairs(declarations) do
-            if target or #nodes ~= 1 then
-                return nil, nil
-            end
-            targetUri, target = declarationUri, nodes[1]
+local function typeDeclarations(vm, uri, name)
+    local classes, aliases = {}, {}
+    local function collect(source, nodes)
+        local ast = vm.files[source]
+        local filename = source:match('[^/\\]+$') or source
+        for _, node in ipairs(nodes) do
+            local declarations = ast.kind[node] == 'class' and classes or aliases
+            declarations[#declarations+1] = { uri = source, node = node, filename = filename }
         end
     end
-    return targetUri, target
+    collect(uri, vm:getGraph(uri)?.localTypes?[name] or {})
+    for source, nodes in pairs(vm:getClassDeclarations(name) or {}) do
+        collect(source, nodes)
+    end
+    if #classes == 0 then
+        for source, nodes in pairs(vm:getAliasDeclarations(name) or {}) do
+            collect(source, nodes)
+        end
+    end
+    local declarations = #classes > 0 and classes or aliases
+    table.sort(declarations, function (left, right)
+        if left.filename ~= right.filename then
+            return left.filename < right.filename
+        end
+        if left.uri ~= right.uri then
+            return left.uri < right.uri
+        end
+        return left.node < right.node
+    end)
+    return declarations, #classes > 0
+end
+
+local function sameType(left, right)
+    if left == right then
+        return true
+    end
+    if not left or not right or left.type ~= right.type then
+        return false
+    end
+    local leftClasses, rightClasses = left.classes, right.classes
+    if not leftClasses or not rightClasses then
+        return leftClasses == rightClasses
+    end
+    if #leftClasses ~= #rightClasses then
+        return false
+    end
+    for index, declaration in ipairs(leftClasses) do
+        local other = rightClasses[index]
+        if declaration.uri ~= other.uri or declaration.node ~= other.node then
+            return false
+        end
+    end
+    return true
+end
+
+local function addUnionMember(members, value)
+    local nested = value?.members
+    if nested then
+        for index = 1, nested.n do
+            addUnionMember(members, nested[index])
+        end
+        return
+    end
+    for index = 1, members.n do
+        if sameType(members[index], value) then
+            return
+        end
+    end
+    members.n = members.n + 1
+    members[members.n] = value
+end
+
+local function unionValue(members)
+    if members.n == 1 then
+        return members[1]
+    end
+    local names = {}
+    for index = 1, members.n do
+        names[index] = members[index]?.type or 'nil'
+    end
+    return setmetatable({ type = table.concat(names, ' | '), members = members }, abstractType)
+end
+
+local function withoutNil(value)
+    local members = type(value) == 'table' and getmetatable(value) == abstractType and value.members
+    if not members then
+        return value
+    end
+    local retained = { n = 0 }
+    for index = 1, members.n do
+        local member = members[index]
+        if member ~= nil then
+            retained.n = retained.n + 1
+            retained[retained.n] = member
+        end
+    end
+    if retained.n == 0 or retained.n == members.n then
+        return value
+    end
+    return unionValue(retained)
 end
 
 function evaluateType(vm, uri, nodeId, seen)
@@ -1186,33 +1411,44 @@ function evaluateType(vm, uri, nodeId, seen)
     if basicTypes[name] then
         return typeValue(name), true
     end
-    local targetUri, target = uniqueTypeDeclaration(vm, uri, name)
-    if not targetUri or not target then
+    local declarations, isClass = typeDeclarations(vm, uri, name)
+    if #declarations == 0 then
         return nil, false
     end
-    local targetAst = vm.files[targetUri]
-    local child = targetAst.first[target]
-    if targetAst.kind[child] == 'cat-attributes' then
-        child = targetAst.next[child]
-    end
-    if targetAst.kind[target] == 'class' then
-        if targetAst.kind[child] == 'cat-generics' then
-            return nil, false
+    if isClass then
+        for _, declaration in ipairs(declarations) do
+            local targetAst = vm.files[declaration.uri]
+            if targetAst.kind[declarationBody(targetAst, declaration.node)] == 'cat-generics' then
+                return nil, false
+            end
         end
-        return setmetatable({ type = name, classUri = targetUri, classNode = target }, abstractType), true
+        return setmetatable({ type = name, classes = declarations }, abstractType), true
     end
     seen = seen or {}
-    local visited = seen[targetUri] or {}
-    if visited[target] then
-        return nil, false
+    local members = { n = 0 }
+    for _, declaration in ipairs(declarations) do
+        local targetUri, target = declaration.uri, declaration.node
+        local targetAst = vm.files[targetUri]
+        local child = declarationBody(targetAst, target)
+        local aliasedType = targetAst.next[child]
+        local following = targetAst.next[aliasedType]
+        if targetAst.kind[child] == 'cat-generics' or (following and targetAst.kind[following] ~= 'cat-tail') then
+            return nil, false
+        end
+        local visited = seen[targetUri] or {}
+        if visited[target] then
+            return nil, false
+        end
+        seen[targetUri] = visited
+        visited[target] = true
+        local value, complete = evaluateType(vm, targetUri, aliasedType, seen)
+        visited[target] = nil
+        if not complete then
+            return nil, false
+        end
+        addUnionMember(members, value)
     end
-    seen[targetUri] = visited
-    visited[target] = true
-    local aliasedType = targetAst.next[child]
-    if targetAst.next[aliasedType] and targetAst.kind[targetAst.next[aliasedType]] ~= 'cat-tail' then
-        return nil, false
-    end
-    return evaluateType(vm, targetUri, aliasedType, seen)
+    return unionValue(members), true
 end
 
 local function evaluateSignature(context, uri, ast, callee, signature)
@@ -1281,7 +1517,7 @@ function applySignature(signature, arguments)
             end
         else
             results.n = results.n + 1
-            results[results.n] = typeValue(bindings[name] or (signature.generics[name] and 'any') or name)
+            results[results.n] = result.value or typeValue(bindings[name] or (signature.generics[name] and 'any') or name)
         end
     end
     return results
@@ -1305,7 +1541,7 @@ local function evaluateInitializer(context, uri, nodeId)
         if ast.kind[annotation] == 'cat-function' then
             return annotatedSignature(ast, annotation), true
         end
-        return declaredSignature(ast, nodeId, annotation), true
+        return declaredSignature(vm, uri, ast, nodeId, annotation)
     end
     if kind == 'call' then
         local callee = ast.first[nodeId]
@@ -1399,6 +1635,13 @@ function evaluateNode(context, uri, nodeId, returnIndex)
     active[nodeId] = nil
     if not ok then
         error(value, 0)
+    end
+    if complete and kind == 'read' then
+        local graph = self.graphs[uri]
+        local declaration = graph.nonNilReads[nodeId]
+        if declaration and not graph.capturedWrites[declaration] then
+            value = withoutNil(value)
+        end
     end
     if complete and value ~= nil then
         values = self.values[uri] or {}

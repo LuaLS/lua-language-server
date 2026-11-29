@@ -3,6 +3,13 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## S1 快照 VM 的首步局部判空收窄
+
+- 断言：`if value ~= nil then` 只从真分支内同一局部绑定的已知联合读值排除 `nil`。`boolean` 成员、其他分支和分支出口不变；同一绑定直接或可能被写入后回到原类型。闭包可能写入的绑定和含 `goto` 的分支保守不使用该事实。
+- 证据：`test/vm/snapshot/narrowing.lua`。真分支用例改前为 `string | nil`；写入和闭包用例在只接通过滤后仍误得 `string`。迁移后独立收窄套件通过。目标工程语义诊断未启用，改前、改后、移除和新增均不可测。
+- 代码：`script/vm/snapshot.lua` 的分支绑定、局部写入失效与读取求值。
+- 状态：成立。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

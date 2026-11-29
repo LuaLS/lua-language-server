@@ -152,6 +152,83 @@ do
     expectType(vm, 'test.lua', read, 'integer')
 end
 
+do
+    local vm = newVM()
+    publishCode(vm, 'a.lua', '---@alias Id integer\nreturn nil')
+    publishCode(vm, 'b.lua', '---@alias Id string\nreturn nil')
+    local _, read = publishCode(vm, 'usage.lua', '---@type Id\nlocal value\nreturn value')
+
+    local value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    assert(type(value) == 'table')
+    lt.assertEquals(value.type, 'integer | string')
+
+    publishCode(vm, 'b.lua', '---@alias Id Id\nreturn nil')
+    local partial, finished = vm:evaluate('usage.lua', read)
+    lt.assertEquals(partial, nil)
+    lt.assertEquals(finished, false)
+    lt.assertEquals(vm.values['usage.lua']?[read], nil)
+
+    publishCode(vm, 'b.lua', '---@alias Id nil\nreturn nil')
+    local updated = expectType(vm, 'usage.lua', read, 'integer | nil')
+    lt.assertEquals(updated.members.n, 2)
+    lt.assertEquals(updated.members[2], nil)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'a.lua', '---@class Record\n---@field id integer\nreturn nil')
+    publishCode(vm, 'b.lua', '---@class Record\n---@field id string\nreturn nil')
+    local _, read = publishCode(vm, 'usage.lua', '---@type Record\nlocal record\nreturn record.id')
+    expectType(vm, 'usage.lua', read, 'integer')
+
+    publishCode(vm, 'a.lua', '---@class Record\n---@field id boolean\nreturn nil')
+    expectType(vm, 'usage.lua', read, 'boolean')
+    vm:publish('a.lua', nil)
+    expectType(vm, 'usage.lua', read, 'string')
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'a.lua', '---@alias Id integer\nreturn nil')
+    publishCode(vm, 'b.lua', '---@alias Id string\nreturn nil')
+    publishCode(vm, 'declaration.lua', [[
+    ---@class(local) Record
+    ---@field id Id
+    ---@param item Record
+    ---@return Record, nil, Id
+    function exported(item) end
+    return exported
+    ]])
+    local ast, signatureRead = publishCode(vm, 'caller.lua', [[
+    ---@alias(local) Record boolean
+    local record, empty, id = exported()
+    return exported, record.id, empty, id
+    ]])
+    local signature, complete = vm:evaluate('caller.lua', signatureRead)
+    lt.assertEquals(complete, true)
+    assert(type(signature) == 'table')
+    lt.assertEquals(signature.parameters[1].type, 'Record')
+    lt.assertEquals(signature.parameters[1].value.classes[1].uri, 'declaration.lua')
+    local field = assert(ast.next[signatureRead])
+    local empty = assert(ast.next[field])
+    local id = assert(ast.next[empty])
+    expectType(vm, 'caller.lua', field, 'integer | string')
+    local nilValue, nilComplete = vm:evaluate('caller.lua', empty)
+    lt.assertEquals(nilValue, nil)
+    lt.assertEquals(nilComplete, true)
+    expectType(vm, 'caller.lua', id, 'integer | string')
+
+    publishCode(vm, 'b.lua', '---@alias Id boolean\nreturn nil')
+    expectType(vm, 'caller.lua', field, 'integer | boolean')
+    expectType(vm, 'caller.lua', id, 'integer | boolean')
+    vm:publish('a.lua', nil)
+    vm:publish('b.lua', nil)
+    local value, found = vm:evaluate('caller.lua', id)
+    lt.assertEquals(value, nil)
+    lt.assertEquals(found, false)
+end
+
 -- 关闭暂停中的求值协程也会应用待处理的删除。
 do
     local vm = newVM()

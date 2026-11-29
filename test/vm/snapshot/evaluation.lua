@@ -73,7 +73,7 @@ do
     publishCode(vm, 'types.lua', '---@alias Project.Id string')
     expectType('string')
     publishCode(vm, 'duplicate.lua', '---@alias Project.Id boolean')
-    expectType(nil)
+    expectType('boolean | string')
     vm:publish('duplicate.lua', nil)
     expectType('string')
     vm:publish('types.lua', nil)
@@ -81,6 +81,25 @@ do
     publishCode(vm, 'types.lua', '---@alias(local) Project.Id integer')
     expectType(nil)
 end
+
+expectReturnType([[
+---@alias Shared integer
+---@alias Choice Shared
+---@alias Choice string
+---@alias Choice Shared
+---@type Choice
+local value
+return value
+]], 'integer | string')
+
+expectReturnType([[
+---@alias Record Record
+---@class Record
+---@field id integer
+---@type Record
+local value
+return value.id
+]], 'integer')
 
 expectIncomplete [[
 ---@alias First Second
@@ -119,6 +138,56 @@ do
     lt.assertEquals(value.type, 'integer')
     local _, detached = vm:evaluate('usage.lua', assert(ast.next[field]))
     lt.assertEquals(detached, false)
+end
+
+do
+    local sources = {
+        ['z/a.lua'] = [[
+        ---@class Left: Record
+        ---@field left boolean
+        ---@field shared boolean
+        ---@class Record: Left
+        ---@field shared integer
+        ---@class Record
+        ---@field shared number
+        ]],
+        ['a/b.lua'] = [[
+        ---@class Right
+        ---@field right boolean
+        ---@class Record: Right, Left
+        ---@field shared string
+        ---@field extra string
+        ]],
+        ['zz/a.lua'] = [[
+        ---@class Record
+        ---@field shared float
+        ]],
+    }
+    for _, order in ipairs {
+        { 'z/a.lua', 'zz/a.lua', 'a/b.lua' },
+        { 'a/b.lua', 'zz/a.lua', 'z/a.lua' },
+    } do
+        local vm = newVM()
+        for _, uri in ipairs(order) do
+            publishCode(vm, uri, sources[uri])
+        end
+        local ast = publishCode(vm, 'usage.lua', [[
+        ---@type Record
+        local record
+        return record.shared, record.extra, record.left, record.right, record.missing
+        ]])
+        local read = returnRead(ast)
+        for _, expected in ipairs { 'integer', 'string', 'boolean', 'boolean' } do
+            local value, complete = vm:evaluate('usage.lua', read)
+            lt.assertEquals(complete, true, expected)
+            assert(type(value) == 'table')
+            lt.assertEquals(value.type, expected)
+            read = assert(ast.next[read])
+        end
+        local missing, complete = vm:evaluate('usage.lua', read)
+        lt.assertEquals(missing, nil)
+        lt.assertEquals(complete, false)
+    end
 end
 
 -- 函数签名与调用返回

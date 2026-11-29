@@ -7,10 +7,12 @@ local guide = require 'parser.guide'
 ---@field declaredInitializers table<integer, integer?>
 ---@field nonNilReads table<integer, integer?>
 ---@field capturedWrites table<integer, true?>
+---@field reassignedLocals table<integer, true?>
 ---@field outerLocals? table<string, integer?>
 ---@field localTypes? table<string, integer[]?>
 ---@field environments table<integer, integer|boolean|nil>
 ---@field signatures table<integer, integer>
+---@field noReturnSignatures table<integer, true?>
 ---@field returnSlots table<integer, { call: integer, index: integer }>
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
@@ -267,7 +269,7 @@ local function bindAssignment(ast, statement, locals, graph)
                 local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
                 graph.returnSlots[declaration] = slot
                 graph.returnSlots[target] = slot
-                ls.vm.recordCapturedWrite(graph, declaration, ast.data[target])
+                ls.vm.recordLocalWrite(graph, declaration, ast.data[target])
             elseif ast.data[target] == '_ENV' then
                 if initializer == true then
                     initializer = false
@@ -345,6 +347,7 @@ function bindBlock(ast, parent, locals, graph)
     local declaredType
     local signature
     local signatureGroup
+    local noReturnGroup
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
@@ -362,8 +365,11 @@ function bindBlock(ast, parent, locals, graph)
                 value = ast.next[value]
             end
             local initializer = value
-            if kind == 'local' and signature and value and ast.kind[value] == 'function' then
-                graph.signatures[value] = signature
+            if value and ast.kind[value] == 'function' then
+                if kind == 'local' and signature then
+                    graph.signatures[value] = signature
+                end
+                graph.noReturnSignatures[value] = noReturnGroup ~= nil or nil
             end
             while initializer do
                 bindExpression(ast, initializer, locals, graph)
@@ -408,6 +414,7 @@ function bindBlock(ast, parent, locals, graph)
                 graph.declaredInitializers[child] = functionNode
                 if functionNode then
                     graph.signatures[functionNode] = signature or signatureGroup
+                    graph.noReturnSignatures[functionNode] = noReturnGroup ~= nil or nil
                     bindExpression(ast, functionNode, locals, graph)
                 end
             else
@@ -428,7 +435,7 @@ function bindBlock(ast, parent, locals, graph)
                 if declaration then
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
-                    ls.vm.recordCapturedWrite(graph, declaration, ast.data[child])
+                    ls.vm.recordLocalWrite(graph, declaration, ast.data[child])
                 elseif graph.globalWrites
                 and    name
                 and    name ~= '_ENV'
@@ -440,6 +447,7 @@ function bindBlock(ast, parent, locals, graph)
                     graph.fieldWrites[#graph.fieldWrites+1] = { target = child, finish = finish, initializer = functionNode }
                 end
                 graph.signatures[functionNode] = signature or (ast.kind[child] == 'read' and signatureGroup or nil)
+                graph.noReturnSignatures[functionNode] = noReturnGroup ~= nil or nil
                 bindExpression(ast, functionNode, locals, graph)
             end
         elseif ast.kind[statement] == 'return' then
@@ -474,6 +482,12 @@ function bindBlock(ast, parent, locals, graph)
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
         declaredType = ast.kind[annotation] == 'cat-name' and annotation or nil
         local group = ast.annotationGroups[statement]
+        if group ~= noReturnGroup then
+            noReturnGroup = nil
+        end
+        if kind == 'cat-noreturn' and not ast.trailingAnnotations[statement] then
+            noReturnGroup = group
+        end
         if not group or group ~= ast.annotationGroups[signatureGroup] then
             signatureGroup = nil
         end
@@ -496,9 +510,11 @@ function Graph:__init(ast, parent)
         self.declaredTypes        = parent.declaredTypes
         self.nonNilReads          = parent.nonNilReads
         self.capturedWrites       = parent.capturedWrites
+        self.reassignedLocals     = parent.reassignedLocals
         self.outerLocals          = parent.outerLocals
         self.environments         = parent.environments
         self.signatures           = parent.signatures
+        self.noReturnSignatures   = parent.noReturnSignatures
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
         self.declaredReturnSlots  = parent.declaredReturnSlots
@@ -510,6 +526,7 @@ function Graph:__init(ast, parent)
     self.definitions          = {}
     self.environments         = {}
     self.signatures           = {}
+    self.noReturnSignatures   = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.fieldWrites          = {}
@@ -518,6 +535,7 @@ function Graph:__init(ast, parent)
     self.declaredTypes        = {}
     self.nonNilReads          = {}
     self.capturedWrites       = {}
+    self.reassignedLocals     = {}
     self.localTypes           = localTypes
     for nodeId, kind in ipairs(ast.kind) do
         if kind == 'class' or kind == 'cat-alias' then

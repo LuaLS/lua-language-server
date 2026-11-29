@@ -79,6 +79,30 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
+---@param node? integer
+---@return boolean
+local function noReturnCall(ast, graph, node)
+    while node do
+        local kind = ast.kind[node]
+        if kind == 'function' then
+            return graph.noReturnSignatures[node] == true
+        elseif kind == 'paren' then
+            node = ast.first[node]
+        elseif kind == 'read' then
+            local declaration = graph.definitions[node]
+            if not declaration or graph.reassignedLocals[declaration] then
+                return false
+            end
+            node = graph.declaredInitializers[declaration]
+        else
+            return false
+        end
+    end
+    return false
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
 ---@param point VM.FlowPoint
 ---@param node? integer
 local function collectReads(ast, graph, point, node)
@@ -291,7 +315,7 @@ local function buildFlow(ast, graph, root, jumps, fields)
                         child = ast.next[child]
                     end
                 end
-                if kind ~= 'return' then
+                if kind ~= 'return' and not (kind == 'call' and noReturnCall(ast, graph, child)) then
                     connect(point, following)
                 end
             end
@@ -430,11 +454,12 @@ function ls.vm.analyzeFlow(ast, graph)
     end
 end
 
---- 登记潜在的闭包写入。
+--- 登记局部重绑及潜在的闭包写入。
 ---@param graph VM.Graph
 ---@param declaration integer
 ---@param name string
-function ls.vm.recordCapturedWrite(graph, declaration, name)
+function ls.vm.recordLocalWrite(graph, declaration, name)
+    graph.reassignedLocals[declaration] = true
     if graph.outerLocals?[name] == declaration then
         graph.capturedWrites[declaration] = true
     end

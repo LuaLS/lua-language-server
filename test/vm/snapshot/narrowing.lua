@@ -80,9 +80,9 @@ if box.uri == nil then end
 return box.uri
 ]], 'string | nil')
 
-local function expectReadTypes(code, expected)
+local function expectReadTypes(code, expected, options)
     local vm = newVM()
-    local ast = snapshot.parse(code)
+    local ast = snapshot.parse(code, options)
     lt.assertEquals(#ast.errors, 0, code)
     vm:publish('test.lua', ast)
     local index = 0
@@ -179,6 +179,47 @@ local maybeString = [[
 ---@type Maybe
 local value
 ]]
+
+local noReturn = [[
+---@noreturn
+local function fail()
+    error('缺少值')
+end
+]]
+
+expectReadTypes(maybeString .. noReturn .. [[
+local f = fail
+if value == nil then f() end
+return value
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. noReturn .. [[
+local f = fail
+if recover then f = function () end end
+if value == nil then f() end
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. noReturn .. [[
+local f = fail
+local function replace()
+    f = function () end
+end
+replace()
+if value == nil then f() end
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+local function fail() end
+if value == nil then fail() end
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. noReturn .. [[
+if value == nil then fail?() end
+return value
+]], { 'string | nil', 'string | nil' }, { nonestandardSymbols = { '?(' } })
 
 expectReadTypes(maybeString .. [[
 if value == nil then

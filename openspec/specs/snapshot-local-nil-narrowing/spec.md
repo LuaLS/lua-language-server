@@ -81,3 +81,15 @@ VM SHALL 按同一局部绑定和固定字面量键识别字段判空事实，�
 #### Scenario: 判空后发生潜在修改
 - **WHEN** 判空后到读取前，局部接收者被重绑、可能指向同一表的别名写入同一个键、发生无法确定键的写入或发生未知调用
 - **THEN** 字段读取 SHALL 保留未收窄的类型；单独写入另一个已知键 SHALL NOT 使该事实失效
+
+### Requirement: 稳定局部调用的签名可以终止路径
+
+对普通调用语句，若 VM 能沿未重绑的局部初始化链确认唯一目标且其签名声明 `---@noreturn`，该调用 SHALL NOT 有顺序后继。目标未知、局部链可能重绑或调用可以被跳过时 SHALL 保留后继。该规则 SHALL NOT 修改签名的返回值类型。
+
+#### Scenario: 稳定的局部别名
+- **WHEN** `local f = fail` 中的 `fail` 签名明确声明 `---@noreturn`，两者均未重绑，且 `if x == nil then f() end` 后读取 `x`
+- **THEN** 判空分支 SHALL NOT 到达后续读点，原类型为 `string | nil` 的 `x` SHALL 收窄为 `string`
+
+#### Scenario: 可重绑或可跳过的调用
+- **WHEN** `f` 可能被重绑到能正常返回的函数，或守卫中的调用是可选调用
+- **THEN** 后续读点 SHALL NOT 据此排除判空分支

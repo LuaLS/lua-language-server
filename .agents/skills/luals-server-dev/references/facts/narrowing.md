@@ -31,6 +31,13 @@
 - 代码：`script/vm/flow.lua` 按绑定和字面量键计算字段事实；`script/vm/semantic.lua` 在字段完成求值后过滤读值。
 - 状态：成立。目标工程语义诊断未启用，基线不可测。
 
+## S5 稳定局部调用的不返回签名终止顺序路径
+
+- 断言：普通调用语句沿未重绑的局部初始化链找到 `---@noreturn` 目标时，不参与后续顺序合流；分支或闭包重绑、普通未标注目标和可选调用均不触发该规则。
+- 证据：`test/vm/snapshot/narrowing.lua`。稳定别名守卫后的读点改前为 `string | nil`，改后为 `string`；四个负例继续保留 `nil`。
+- 代码：`script/vm/ast.lua` 记录签名属性和局部重绑，`script/vm/flow.lua` 查证目标并决定顺序后继。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

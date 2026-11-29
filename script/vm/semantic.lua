@@ -10,6 +10,7 @@ local guide = require 'parser.guide'
 ---@field returns VM.SignatureEntry[]
 ---@field generics table<string, true>
 ---@field variadic? boolean
+---@field noReturn? true
 
 ---@class VM
 ---@field values table<Uri, table<integer, VM.Value?>?>
@@ -672,10 +673,16 @@ local function evaluateInitializer(context, uri, nodeId)
     end
     if kind == 'function' then
         local annotation = graph.signatures[nodeId]
+        local signature, complete
         if ast.kind[annotation] == 'cat-function' then
-            return annotatedSignature(ast, annotation), true
+            signature, complete = annotatedSignature(ast, annotation), true
+        else
+            signature, complete = declaredSignature(vm, uri, ast, nodeId, annotation)
         end
-        return declaredSignature(vm, uri, ast, nodeId, annotation)
+        if signature then
+            signature.noReturn = graph.noReturnSignatures[nodeId]
+        end
+        return signature, complete
     end
     if kind == 'call' then
         local callee = ast.first[nodeId]

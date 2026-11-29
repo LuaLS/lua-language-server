@@ -1,0 +1,278 @@
+local guide = require 'parser.guide'
+
+---@alias VM.FieldStatus 'found'|'missing'|'unknown'
+
+--- 读取共享环境中在该位置可见的字段值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+    local vm = context.vm
+    local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name)
+    if not writes then
+        return nil, true
+    end
+    local targetUri, target = uri, writes[uri]
+    if not target then
+        local source, node = next(writes)
+        if not source then
+            return nil, true
+        end
+        if next(writes, source) then
+            return nil, false
+        end
+        targetUri, target = source, node
+    end
+    local graph = vm:getGraph(targetUri)
+    local write = graph?.globalWrites?[target]
+    if not write or write.initializer == false then
+        return nil, false
+    end
+    if write.initializer == true then
+        return nil, true
+    end
+    return ls.vm.evaluateNode(context, targetUri, write.initializer)
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param receiver? integer
+---@return VM.Value? key
+---@return boolean complete
+local function evaluateFieldKey(context, uri, ast, receiver)
+    local keyNode = ast.next[receiver]
+    if ast.kind[keyNode] == 'field-name' then
+        return ast.data[keyNode], true
+    end
+    return ls.vm.evaluateNode(context, uri, keyNode)
+end
+
+---@param value? VM.Value
+---@return VM.FieldStatus
+local function rawFieldStatus(value)
+    if value == nil then
+        return 'missing'
+    end
+    local abstract = ls.vm.asType(value)
+    local members = abstract?.members
+    if members then
+        for index = 1, members.n do
+            if rawFieldStatus(members[index]) ~= 'found' then
+                return 'unknown'
+            end
+        end
+    elseif abstract?.type == 'any' or abstract?.type == 'never' then
+        return 'unknown'
+    end
+    return 'found'
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param base table
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+    local graph = context.vm:getGraph(uri)
+    local writes = graph?.fieldWrites
+    local uncertain = queryStatus and (key == nil or key ~= key or ls.vm.asType(key) ~= nil)
+    if writes then
+        local offset = guide.getRange(ast, nodeId)
+        for index = #writes, 1, -1 do
+            local write = writes[index]
+            if write.finish <= offset then
+                local receiver = ast.first[write.target]
+                local writtenKey, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
+                local matches = not keyComplete or rawequal(writtenKey, key)
+                local abstractKey = queryStatus and ls.vm.asType(writtenKey)
+                if matches or abstractKey then
+                    local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
+                    if not baseComplete then
+                        uncertain = true
+                    elseif rawequal(writtenBase, base) then
+                        if abstractKey then
+                            uncertain = true
+                        end
+                        if matches then
+                            local initializer = write.initializer
+                            if not keyComplete or initializer == false then
+                                return nil, false, 'unknown'
+                            end
+                            if type(initializer) == 'number' then
+                                local value, complete = ls.vm.evaluateNode(context, uri, initializer, write.returnIndex)
+                                if queryStatus and complete and not uncertain then
+                                    return value, complete, rawFieldStatus(value)
+                                end
+                                return value, complete, 'unknown'
+                            end
+                            return nil, true, queryStatus and not uncertain and 'missing' or 'unknown'
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local value = rawget(base, key)
+    return value, true, queryStatus and not uncertain and rawFieldStatus(value) or 'unknown'
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param classNode integer
+---@param key string
+---@return integer|false|nil
+local function declaredField(ast, classNode, key)
+    local group = ast.annotationGroups[classNode]
+    local annotation = ast.next[classNode]
+    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
+        if ast.kind[annotation] == 'cat-field' then
+            local entry = ast.first[annotation]
+            if ast.kind[entry] == 'cat-visibility' then
+                entry = ast.next[entry]
+            end
+            local name = ast.first[entry]
+            if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
+                return ast.next[name] or false
+            end
+        end
+        annotation = ast.next[annotation]
+    end
+end
+
+---@param vm VM
+---@param classes VM.TypeDeclaration[]
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateClassField(vm, classes, key, queryStatus)
+    if type(key) ~= 'string' then
+        return nil, false, 'unknown'
+    end
+    local queue = {}
+    local visited = {}
+    local unresolvedBase = false
+    ---@param declarations VM.TypeDeclaration[]
+    local function enqueue(declarations)
+        for _, declaration in ipairs(declarations) do
+            local nodes = visited[declaration.uri] or {}
+            visited[declaration.uri] = nodes
+            if not nodes[declaration.node] then
+                nodes[declaration.node] = true
+                queue[#queue+1] = declaration
+            end
+        end
+    end
+    enqueue(classes)
+    for _, declaration in ipairs(queue) do
+        if not declaration then
+            if not queryStatus then
+                return nil, false, 'unknown'
+            end
+            unresolvedBase = true
+        else
+            local source = declaration.uri
+            local ast = assert(vm.files[source])
+            local field = declaredField(ast, declaration.node, key)
+            if field ~= nil then
+                if queryStatus then
+                    return nil, false, 'found'
+                end
+                local value, complete = ls.vm.evaluateType(vm, source, field)
+                return value, complete, 'found'
+            end
+            local base = ls.vm.declarationBody(ast, declaration.node)
+            while base do
+                local kind = ast.kind[base]
+                if kind == 'cat-name' then
+                    local value, complete = ls.vm.evaluateType(vm, source, base)
+                    if not complete then
+                        queue[#queue+1] = false
+                    else
+                        local bases = ls.vm.asType(value)?.classes
+                        if bases then
+                            enqueue(bases)
+                        end
+                    end
+                elseif queryStatus and kind ~= 'cat-tail' then
+                    unresolvedBase = true
+                end
+                base = ast.next[base]
+            end
+        end
+    end
+    return nil, false, unresolvedBase and 'unknown' or 'missing'
+end
+
+--- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
+    local receiver = ast.first[nodeId]
+    local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+    if not complete or type(base) ~= 'table' then
+        return nil, false, 'unknown'
+    end
+    local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
+    if not keyComplete then
+        return nil, false, 'unknown'
+    end
+    local abstract = ls.vm.asType(base)
+    if abstract then
+        if abstract.classes then
+            return evaluateClassField(context.vm, abstract.classes, key, queryStatus)
+        end
+        return nil, false, 'unknown'
+    end
+    if base == context.vm.environment and type(key) == 'string' then
+        if queryStatus then
+            return nil, false, 'unknown'
+        end
+        local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, key)
+        return value, complete, 'unknown'
+    end
+    return evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@return VM.FieldStatus
+local function getFieldStatus(context, uri, nodeId)
+    local ast = context.vm.files[uri]
+    if not ast then
+        return 'unknown'
+    end
+    local kind = ast.kind[nodeId]
+    if kind ~= 'field' and kind ~= 'method' then
+        return 'unknown'
+    end
+    local _, _, status = ls.vm.evaluateField(context, uri, ast, nodeId, true)
+    return status
+end
+
+---@class VM
+local M = Class 'VM'
+
+--- 查询已知键的命中状态；未支持或证据不足时返回 unknown。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.FieldStatus
+function M:getFieldStatus(uri, nodeId)
+    return self:withEvaluation(getFieldStatus, uri, nodeId)
+end

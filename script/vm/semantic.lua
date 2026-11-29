@@ -15,10 +15,8 @@ local guide = require 'parser.guide'
 ---@field values table<Uri, table<integer, VM.Value?>?>
 local M = Class 'VM'
 
-local evaluateNode
 local typeValue
 local argumentType
-local evaluateType
 local signatureKind = {}
 local applySignature
 
@@ -64,7 +62,7 @@ end
 local function evaluateOperation(context, uri, ast, nodeId, kind)
     local operator = ast.data[nodeId]
     local child = ast.first[nodeId]
-    local left, complete = evaluateNode(context, uri, child)
+    local left, complete = ls.vm.evaluateNode(context, uri, child)
     if not complete then
         return nil, false
     end
@@ -98,7 +96,7 @@ local function evaluateOperation(context, uri, ast, nodeId, kind)
         return typeValue('any'), true
     end
     local rightNode = ast.next[child]
-    local right, rightComplete = evaluateNode(context, uri, rightNode)
+    local right, rightComplete = ls.vm.evaluateNode(context, uri, rightNode)
     if not rightComplete then
         return nil, false
     end
@@ -191,7 +189,7 @@ local function evaluateTable(context, uri, ast, nodeId)
             index = index + 1
             key = index
             if not ast.next[field] and ast.kind[child] == 'call' then
-                local results, complete = evaluateNode(context, uri, child, 0)
+                local results, complete = ls.vm.evaluateNode(context, uri, child, 0)
                 if not complete or type(results) ~= 'table' then
                     return nil, false
                 end
@@ -204,13 +202,13 @@ local function evaluateTable(context, uri, ast, nodeId)
             key = ast.data[field]
         else
             local complete
-            key, complete = evaluateNode(context, uri, child)
+            key, complete = ls.vm.evaluateNode(context, uri, child)
             if not complete or key == nil or key ~= key then
                 return nil, false
             end
             child = ast.next[child]
         end
-        local value, complete = evaluateNode(context, uri, child)
+        local value, complete = ls.vm.evaluateNode(context, uri, child)
         if not complete then
             return nil, false
         end
@@ -220,203 +218,16 @@ local function evaluateTable(context, uri, ast, nodeId)
     return result, true
 end
 
----@param context VM.Evaluation
----@param uri Uri
----@param nodeId integer
----@param name string
----@return VM.Value? value
----@return boolean complete
-local function evaluateEnvironmentField(context, uri, nodeId, name)
-    local vm = context.vm
-    local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name)
-    if not writes then
-        return nil, true
-    end
-    local targetUri, target = uri, writes[uri]
-    if not target then
-        local source, node = next(writes)
-        if not source then
-            return nil, true
-        end
-        if next(writes, source) then
-            return nil, false
-        end
-        targetUri, target = source, node
-    end
-    local graph = vm:getGraph(targetUri)
-    local write = graph?.globalWrites?[target]
-    if not write or write.initializer == false then
-        return nil, false
-    end
-    if write.initializer == true then
-        return nil, true
-    end
-    return evaluateNode(context, targetUri, write.initializer)
-end
-
----@param context VM.Evaluation
----@param uri Uri
----@param ast LuaParser.AstSnapshot
----@param receiver? integer
----@return VM.Value? key
----@return boolean complete
-local function evaluateFieldKey(context, uri, ast, receiver)
-    local keyNode = ast.next[receiver]
-    if ast.kind[keyNode] == 'field-name' then
-        return ast.data[keyNode], true
-    end
-    return evaluateNode(context, uri, keyNode)
-end
-
----@param context VM.Evaluation
----@param uri Uri
----@param ast LuaParser.AstSnapshot
----@param nodeId integer
----@param base table
----@param key? VM.Value
----@return VM.Value? value
----@return boolean complete
-local function evaluateRawField(context, uri, ast, nodeId, base, key)
-    local graph = context.vm:getGraph(uri)
-    local writes = graph?.fieldWrites
-    if writes then
-        local offset = guide.getRange(ast, nodeId)
-        for index = #writes, 1, -1 do
-            local write = writes[index]
-            if write.finish <= offset then
-                local receiver = ast.first[write.target]
-                local writtenKey, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
-                if not keyComplete or rawequal(writtenKey, key) then
-                    local writtenBase, baseComplete = evaluateNode(context, uri, receiver)
-                    if baseComplete and rawequal(writtenBase, base) then
-                        local initializer = write.initializer
-                        if not keyComplete or initializer == false then
-                            return nil, false
-                        end
-                        if type(initializer) == 'number' then
-                            return evaluateNode(context, uri, initializer, write.returnIndex)
-                        end
-                        return nil, true
-                    end
-                end
-            end
-        end
-    end
-    return rawget(base, key), true
-end
-
+--- 取得跳过属性后的类型声明内容。
 ---@param ast LuaParser.AstSnapshot
 ---@param node integer
 ---@return integer?
-local function declarationBody(ast, node)
+function ls.vm.declarationBody(ast, node)
     local child = ast.first[node]
     if ast.kind[child] == 'cat-attributes' then
         return ast.next[child]
     end
     return child
-end
-
----@param ast LuaParser.AstSnapshot
----@param classNode integer
----@param key string
----@return integer|false|nil
-local function declaredField(ast, classNode, key)
-    local group = ast.annotationGroups[classNode]
-    local annotation = ast.next[classNode]
-    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
-        if ast.kind[annotation] == 'cat-field' then
-            local entry = ast.first[annotation]
-            if ast.kind[entry] == 'cat-visibility' then
-                entry = ast.next[entry]
-            end
-            local name = ast.first[entry]
-            if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
-                return ast.next[name] or false
-            end
-        end
-        annotation = ast.next[annotation]
-    end
-end
-
----@param vm VM
----@param classes VM.TypeDeclaration[]
----@param key? VM.Value
----@return VM.Value? value
----@return boolean complete
-local function evaluateClassField(vm, classes, key)
-    if type(key) ~= 'string' then
-        return nil, false
-    end
-    local queue = {}
-    local visited = {}
-    ---@param declarations VM.TypeDeclaration[]
-    local function enqueue(declarations)
-        for _, declaration in ipairs(declarations) do
-            local nodes = visited[declaration.uri] or {}
-            visited[declaration.uri] = nodes
-            if not nodes[declaration.node] then
-                nodes[declaration.node] = true
-                queue[#queue+1] = declaration
-            end
-        end
-    end
-    enqueue(classes)
-    for _, declaration in ipairs(queue) do
-        if not declaration then
-            return nil, false
-        end
-        local source = declaration.uri
-        local ast = assert(vm.files[source])
-        local field = declaredField(ast, declaration.node, key)
-        if field ~= nil then
-            return evaluateType(vm, source, field)
-        end
-        local base = declarationBody(ast, declaration.node)
-        while base do
-            if ast.kind[base] == 'cat-name' then
-                local value, complete = evaluateType(vm, source, base)
-                if not complete then
-                    queue[#queue+1] = false
-                else
-                    local bases = ls.vm.asType(value)?.classes
-                    if bases then
-                        enqueue(bases)
-                    end
-                end
-            end
-            base = ast.next[base]
-        end
-    end
-    return nil, false
-end
-
----@param context VM.Evaluation
----@param uri Uri
----@param ast LuaParser.AstSnapshot
----@param nodeId integer
----@return VM.Value? value
----@return boolean complete
-local function evaluateField(context, uri, ast, nodeId)
-    local receiver = ast.first[nodeId]
-    local base, complete = evaluateNode(context, uri, receiver)
-    if not complete or type(base) ~= 'table' then
-        return nil, false
-    end
-    local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
-    if not keyComplete then
-        return nil, false
-    end
-    local abstract = ls.vm.asType(base)
-    if abstract then
-        if abstract.classes then
-            return evaluateClassField(context.vm, abstract.classes, key)
-        end
-        return nil, false
-    end
-    if base == context.vm.environment and type(key) == 'string' then
-        return evaluateEnvironmentField(context, uri, nodeId, key)
-    end
-    return evaluateRawField(context, uri, ast, nodeId, base, key)
 end
 
 local anyValue = ls.vm.createType('any')
@@ -497,7 +308,7 @@ local function fixedSignatureType(vm, uri, typeNode)
     if basicTypes[name] then
         return name, nil, true
     end
-    local value, complete = evaluateType(vm, uri, typeNode)
+    local value, complete = ls.vm.evaluateType(vm, uri, typeNode)
     return ls.vm.asType(value)?.type or 'nil', value, complete
 end
 
@@ -703,13 +514,14 @@ function typeValue(name)
     end
 end
 
+--- 在声明文件中解析注解引用的类型。
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer|false|nil
 ---@param seen? table<Uri, table<integer, true?>>
 ---@return VM.Value? value
 ---@return boolean complete
-function evaluateType(vm, uri, nodeId, seen)
+function ls.vm.evaluateType(vm, uri, nodeId, seen)
     local ast = assert(vm.files[uri])
     if ast.kind[nodeId] ~= 'cat-name' then
         return nil, false
@@ -725,7 +537,7 @@ function evaluateType(vm, uri, nodeId, seen)
     if isClass then
         for _, declaration in ipairs(declarations) do
             local targetAst = assert(vm.files[declaration.uri])
-            if targetAst.kind[declarationBody(targetAst, declaration.node)] == 'cat-generics' then
+            if targetAst.kind[ls.vm.declarationBody(targetAst, declaration.node)] == 'cat-generics' then
                 return nil, false
             end
         end
@@ -736,7 +548,7 @@ function evaluateType(vm, uri, nodeId, seen)
     for _, declaration in ipairs(declarations) do
         local targetUri, target = declaration.uri, declaration.node
         local targetAst = assert(vm.files[targetUri])
-        local child = declarationBody(targetAst, target)
+        local child = ls.vm.declarationBody(targetAst, target)
         local aliasedType = targetAst.next[child]
         local following = targetAst.next[aliasedType]
         if targetAst.kind[child] == 'cat-generics' or (following and targetAst.kind[following] ~= 'cat-tail') then
@@ -748,7 +560,7 @@ function evaluateType(vm, uri, nodeId, seen)
         end
         seen[targetUri] = visited
         visited[target] = true
-        local value, complete = evaluateType(vm, targetUri, aliasedType, seen)
+        local value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen)
         visited[target] = nil
         if not complete then
             return nil, false
@@ -769,7 +581,7 @@ local function evaluateSignature(context, uri, ast, callee, signature)
     local arguments = { n = 0 }
     if next(signature.generics) then
         if ast.kind[callee] == 'method' then
-            local receiver, complete = evaluateNode(context, uri, ast.first[callee])
+            local receiver, complete = ls.vm.evaluateNode(context, uri, ast.first[callee])
             if not complete then
                 return nil, false
             end
@@ -780,7 +592,7 @@ local function evaluateSignature(context, uri, ast, callee, signature)
         while argument do
             local following = ast.next[argument]
             local expand = not following and ast.kind[argument] == 'call'
-            local value, complete = evaluateNode(context, uri, argument, expand and 0 or nil)
+            local value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
             if not complete then
                 return nil, false
             end
@@ -856,7 +668,7 @@ local function evaluateInitializer(context, uri, nodeId)
     local declaration = graph.definitions[nodeId]
     local annotation = declaration and graph.declaredTypes[declaration]
     if annotation then
-        return evaluateType(vm, uri, annotation)
+        return ls.vm.evaluateType(vm, uri, annotation)
     end
     if kind == 'function' then
         local annotation = graph.signatures[nodeId]
@@ -867,7 +679,7 @@ local function evaluateInitializer(context, uri, nodeId)
     end
     if kind == 'call' then
         local callee = ast.first[nodeId]
-        local signature, complete = evaluateNode(context, uri, callee)
+        local signature, complete = ls.vm.evaluateNode(context, uri, callee)
         if complete and type(signature) == 'table' and signature[signatureKind] then
             return evaluateSignature(context, uri, ast, callee, signature)
         end
@@ -875,7 +687,7 @@ local function evaluateInitializer(context, uri, nodeId)
     end
     local slot = graph.returnSlots[nodeId]
     if slot then
-        return evaluateNode(context, uri, slot.call, slot.index)
+        return ls.vm.evaluateNode(context, uri, slot.call, slot.index)
     end
     local initializer = graph.initializers[nodeId]
     local environment = graph.environments[nodeId]
@@ -884,13 +696,13 @@ local function evaluateInitializer(context, uri, nodeId)
         if name == '_ENV' then
             return vm.environment, true
         end
-        return evaluateEnvironmentField(context, uri, nodeId, name)
+        return ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     end
     if environment == false then
         return nil, false
     end
     if type(environment) == 'number' then
-        local base, complete = evaluateNode(context, uri, environment)
+        local base, complete = ls.vm.evaluateNode(context, uri, environment)
         local name = ast.data[nodeId]
         if name == '_ENV' then
             return base, complete
@@ -899,7 +711,7 @@ local function evaluateInitializer(context, uri, nodeId)
             return nil, false
         end
         if base == vm.environment then
-            return evaluateEnvironmentField(context, uri, nodeId, name)
+            return ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
         end
         return base[name], true
     end
@@ -909,20 +721,21 @@ local function evaluateInitializer(context, uri, nodeId)
     if not initializer then
         return nil, true
     end
-    local value, complete = evaluateNode(context, uri, initializer)
+    local value, complete = ls.vm.evaluateNode(context, uri, initializer)
     if complete and value ~= nil and type(value) ~= 'table' then
         return typeValue(argumentType(value)), true
     end
     return value, complete
 end
 
+--- 在当前上下文中求指定节点的值，可选取指定返回槽位。
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId? integer
 ---@param returnIndex? integer
 ---@return VM.Value? value
 ---@return boolean complete
-function evaluateNode(context, uri, nodeId, returnIndex)
+function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
     local self = context.vm
     local ast = self.files[uri]
     if not ast or not nodeId then
@@ -930,7 +743,7 @@ function evaluateNode(context, uri, nodeId, returnIndex)
     end
     local kind = ast.kind[nodeId]
     if kind == 'call' and returnIndex ~= 0 then
-        local results, complete = evaluateNode(context, uri, nodeId, 0)
+        local results, complete = ls.vm.evaluateNode(context, uri, nodeId, 0)
         if not complete or type(results) ~= 'table' then
             return nil, false
         end
@@ -940,7 +753,8 @@ function evaluateNode(context, uri, nodeId, returnIndex)
         return evaluateOperation(context, uri, ast, nodeId, kind)
     end
     if kind == 'field' or kind == 'method' then
-        return evaluateField(context, uri, ast, nodeId)
+        local value, complete = ls.vm.evaluateField(context, uri, ast, nodeId)
+        return value, complete
     end
     if kind == 'integer' or kind == 'float' or kind == 'boolean' or kind == 'nil' or kind == 'string' then
         return ast.data[nodeId], true
@@ -981,5 +795,5 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 function M:evaluate(uri, nodeId)
-    return self:withEvaluation(evaluateNode, uri, nodeId)
+    return self:withEvaluation(ls.vm.evaluateNode, uri, nodeId)
 end

@@ -242,6 +242,64 @@ do
     end
 end
 
+local function expectFieldStatuses(code, results)
+    local vm = newVM()
+    local uri = 'test.lua'
+    local ast = publishCode(vm, uri, code)
+    local read = returnRead(ast)
+    for index, expected in ipairs(results) do
+        local value, complete = vm:evaluate(uri, read)
+        lt.assertEquals(vm:getFieldStatus(uri, read), expected[1], index)
+        lt.assertEquals(complete, expected[2], index)
+        lt.assertEquals(value, expected[3], index)
+        if index < #results then
+            read = assert(ast.next[read])
+        end
+    end
+end
+
+expectFieldStatuses([[
+local t = { flag = false, uncertain = false }
+t.flag = nil
+t.uncertain = unknownValue()
+return t.uncertain, t.flag
+]], { { 'unknown', false }, { 'missing', true } })
+
+expectFieldStatuses([[
+local t = { flag = false, restored = true }
+t.restored = unknownValue()
+t.restored = false
+return t.flag, t.restored
+]], { { 'found', true, false }, { 'found', true, false } })
+
+expectFieldStatuses([[
+---@class Base
+---@field declared UnresolvedType
+---@field empty nil
+---@class Child: Base
+---@type Child
+local t
+return t.declared, t.empty, t.absent
+]], { { 'found', false }, { 'found', true }, { 'missing', false } })
+
+expectFieldStatuses([[
+---@class Base
+---@field shared string
+---@class Child: UnresolvedBase, Base
+---@type Child
+local t
+return t.shared, t.absent
+]], { { 'found', false }, { 'unknown', false } })
+
+expectFieldStatuses([[
+---@class Base<T>
+---@field item T
+---@class Child: Base<string>
+---@type Child
+local t
+return t.item
+]], { { 'unknown', false } })
+
 -- 函数签名与调用返回
 do
     local vm = newVM()

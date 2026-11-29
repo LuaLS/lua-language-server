@@ -47,6 +47,67 @@ local value = 1
 return value
 ]], 'any')
 
+expectReturnType([[
+---@type nil & 1
+local value = 1
+return value
+]], 'never')
+
+expectReturn([[
+---@type nil & nil
+local value = 1
+return value
+]], nil)
+
+expectReturnType([[
+---@alias Overlap (number | nil) & string
+---@type Overlap
+local value = 1
+return value
+]], 'never')
+
+expectReturn([[
+---@type 1 & number
+local value = 0
+return value
+]], 1)
+
+expectReturn([[
+---@type number & 1
+local value = 0
+return value
+]], 1)
+
+expectReturn([[
+---@type (number | nil) & nil
+local value = 1
+return value
+]], nil)
+
+expectReturnType([[
+---@type unknown & nil
+local value = 1
+return value
+]], 'never')
+
+expectReturn([[
+---@type unknown & false
+local value = 1
+return value
+]], false)
+
+expectReturnType([[
+---@type (nil | false | 1) & (number | boolean)
+local value = 0
+return value
+]], 'false | 1')
+
+expectIncomplete [[
+---@type Missing & 1
+local value = 0
+return value
+]]
+
 local function expectFalsy(value)
     assert(type(value) == 'table')
     lt.assertEquals(value.type, 'false | nil')

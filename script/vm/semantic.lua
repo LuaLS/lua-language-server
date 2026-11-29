@@ -515,6 +515,74 @@ function typeValue(name)
     end
 end
 
+---@param left? VM.Value
+---@param right? VM.Value
+---@param never VM.Type
+---@return VM.Value? value
+---@return boolean complete
+local function intersectTypeMember(left, right, never)
+    if ls.vm.asType(left)?.classes or ls.vm.asType(right)?.classes then
+        return nil, false
+    end
+    local leftKind, rightKind = argumentType(left), argumentType(right)
+    if leftKind == 'never' or rightKind == 'never' then
+        return never, true
+    end
+    if leftKind == 'any' or sameType(left, right) then
+        return right, true
+    end
+    if rightKind == 'any' then
+        return left, true
+    end
+    if leftKind == 'unknown' or rightKind == 'unknown' then
+        if leftKind == 'nil' or rightKind == 'nil' then
+            return never, true
+        end
+        if leftKind == 'unknown' then
+            return right, true
+        end
+        return left, true
+    end
+    local forward = ls.vm.canCast(left, right)
+    local backward = ls.vm.canCast(right, left)
+    if forward then
+        return left, true
+    end
+    if backward then
+        return right, true
+    end
+    if forward == nil or backward == nil then
+        return nil, false
+    end
+    return never, true
+end
+
+---@param left? VM.Value
+---@param right? VM.Value
+---@return VM.Value? value
+---@return boolean complete
+local function intersectTypes(left, right)
+    local leftMembers = ls.vm.asType(left)?.members or { left, n = 1 }
+    local rightMembers = ls.vm.asType(right)?.members or { right, n = 1 }
+    local never = ls.vm.createType('never')
+    local members = { n = 0 }
+    for i = 1, leftMembers.n do
+        for j = 1, rightMembers.n do
+            local member, complete = intersectTypeMember(leftMembers[i], rightMembers[j], never)
+            if not complete then
+                return nil, false
+            end
+            if member ~= never then
+                addUnionMember(members, member)
+            end
+        end
+    end
+    if members.n == 0 then
+        return never, true
+    end
+    return unionValue(members), true
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param rightNode? integer
@@ -568,19 +636,22 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
     if kind == 'cat-paren' or kind == 'cat-described' then
         return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen)
     end
-    if kind == 'cat-union' or kind == 'cat-optional' then
+    if kind == 'cat-union' or kind == 'cat-optional' or kind == 'cat-intersection' then
         local child = ast.first[nodeId]
         local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen)
         if not leftComplete then
             return nil, false
         end
         local right
-        if kind == 'cat-union' then
+        if kind ~= 'cat-optional' then
             local rightComplete
             right, rightComplete = ls.vm.evaluateType(vm, uri, ast.next[child], seen)
             if not rightComplete then
                 return nil, false
             end
+        end
+        if kind == 'cat-intersection' then
+            return intersectTypes(left, right)
         end
         local members = { n = 0 }
         addUnionMember(members, left)

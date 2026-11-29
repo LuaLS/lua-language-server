@@ -11,6 +11,7 @@ local guide = require 'parser.guide'
 ---@field generics table<string, true>
 ---@field variadic? boolean
 ---@field noReturn? true
+---@field truthyArguments? table<integer, true>
 
 ---@class VM
 ---@field values table<Uri, table<integer, VM.Value?>?>
@@ -681,6 +682,7 @@ local function evaluateInitializer(context, uri, nodeId)
         end
         if signature then
             signature.noReturn = graph.noReturnSignatures[nodeId]
+            signature.truthyArguments = graph.truthySignatures[nodeId]
         end
         return signature, complete
     end

@@ -38,6 +38,13 @@
 - 代码：`script/vm/ast.lua` 记录签名属性和局部重绑，`script/vm/flow.lua` 查证目标并决定顺序后继。
 - 状态：成立。目标工程语义诊断未启用，基线不可测。
 
+## S6 稳定局部调用正常返回后的真值收窄
+
+- 断言：无目标类型的 `---@narrow 参数名` 在稳定局部调用正常返回后收窄对应的直接局部实参。真值与非空合流只保留非空，重新赋值清除事实。
+- 证据：`test/vm/snapshot/narrowing.lua`。稳定别名调用后改前为 `string | false | nil`，改后为 `string`；和仅非空路径合流为 `string | false`。覆盖重绑、显式类型注解不生效，以及 `boolean` 收窄为 `true`。
+- 代码：`script/vm/ast.lua` 将注解绑定到形参位置，`script/vm/flow.lua` 应用顺序路径上的真值事实并合流。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

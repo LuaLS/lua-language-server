@@ -91,8 +91,8 @@ local function expectReadTypes(code, expected, options)
             index = index + 1
             local value, complete = vm:evaluate('test.lua', nodeId)
             lt.assertEquals(complete, true, code)
-            assert(type(value) == 'table')
-            lt.assertEquals(value.type, expected[index], code)
+            local actual = type(value) == 'table' and value.type or tostring(value)
+            lt.assertEquals(actual, expected[index], code)
         end
     end
     lt.assertEquals(index, #expected, code)
@@ -179,6 +179,58 @@ local maybeString = [[
 ---@type Maybe
 local value
 ]]
+
+local maybeTruthy = [[
+---@alias Maybe string
+---@alias Maybe falsy
+---@type Maybe
+local value
+---@narrow checked
+local function check(ignored, checked) end
+]]
+
+expectReadTypes(maybeTruthy .. [[
+local verify = check
+verify(nil, value)
+return value
+]], { 'string | false | nil', 'string' })
+
+expectReadTypes(maybeTruthy .. [[
+if condition then
+    check(nil, value)
+elseif value == nil then
+    return
+end
+return value
+]], { 'string | false | nil', 'string | false | nil', 'string | false' })
+
+expectReadTypes(maybeTruthy .. [[
+check(nil, value)
+value = nil
+return value
+]], { 'string | false | nil', 'string', 'string | false | nil' })
+
+expectReadTypes(maybeTruthy .. [[
+if swap then check = function () end end
+check(nil, value)
+return value
+]], { 'string | false | nil', 'string | false | nil' })
+
+expectReadTypes(maybeString .. [[
+---@narrow checked string
+local function check(checked) end
+check(value)
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes([[
+---@type boolean
+local value
+---@narrow checked
+local function check(checked) end
+check(value)
+return value
+]], { 'boolean', 'true' })
 
 local noReturn = [[
 ---@noreturn

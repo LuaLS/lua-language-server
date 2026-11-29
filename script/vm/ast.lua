@@ -6,6 +6,7 @@ local guide = require 'parser.guide'
 ---@field declaredTypes table<integer, integer?>
 ---@field declaredInitializers table<integer, integer?>
 ---@field nonNilReads table<integer, integer?>
+---@field truthyReads table<integer, true?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
 ---@field outerLocals? table<string, integer?>
@@ -13,6 +14,7 @@ local guide = require 'parser.guide'
 ---@field environments table<integer, integer|boolean|nil>
 ---@field signatures table<integer, integer>
 ---@field noReturnSignatures table<integer, true?>
+---@field truthySignatures table<integer, table<integer, true>?>
 ---@field returnSlots table<integer, { call: integer, index: integer }>
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
@@ -142,6 +144,36 @@ function VM:collectDeclarations(ast)
 end
 
 local bindBlock
+
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param node integer
+---@param noReturn? true
+---@param truthyNames? table<string, true>
+local function bindSignatureBehavior(ast, graph, node, noReturn, truthyNames)
+    graph.noReturnSignatures[node] = noReturn
+    if not truthyNames then
+        return
+    end
+    local positions = {}
+    local parameter = ast.first[ast.first[node]]
+    local index = 1
+    while ast.kind[parameter] == 'param' do
+        local name = ast.data[parameter]
+        if truthyNames[name] then
+            positions[name] = index
+        end
+        parameter = ast.next[parameter]
+        index = index + 1
+    end
+    local arguments = {}
+    for _, position in pairs(positions) do
+        arguments[position] = true
+    end
+    if next(arguments) then
+        graph.truthySignatures[node] = arguments
+    end
+end
 
 ---@param parent table<string, integer>
 ---@return table<string, integer>
@@ -347,7 +379,10 @@ function bindBlock(ast, parent, locals, graph)
     local declaredType
     local signature
     local signatureGroup
-    local noReturnGroup
+    local behaviorGroup
+    local noReturn
+    ---@type table<string, true>?
+    local truthyNames
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
@@ -369,7 +404,7 @@ function bindBlock(ast, parent, locals, graph)
                 if kind == 'local' and signature then
                     graph.signatures[value] = signature
                 end
-                graph.noReturnSignatures[value] = noReturnGroup ~= nil or nil
+                bindSignatureBehavior(ast, graph, value, noReturn, truthyNames)
             end
             while initializer do
                 bindExpression(ast, initializer, locals, graph)
@@ -414,7 +449,7 @@ function bindBlock(ast, parent, locals, graph)
                 graph.declaredInitializers[child] = functionNode
                 if functionNode then
                     graph.signatures[functionNode] = signature or signatureGroup
-                    graph.noReturnSignatures[functionNode] = noReturnGroup ~= nil or nil
+                    bindSignatureBehavior(ast, graph, functionNode, noReturn, truthyNames)
                     bindExpression(ast, functionNode, locals, graph)
                 end
             else
@@ -447,7 +482,7 @@ function bindBlock(ast, parent, locals, graph)
                     graph.fieldWrites[#graph.fieldWrites+1] = { target = child, finish = finish, initializer = functionNode }
                 end
                 graph.signatures[functionNode] = signature or (ast.kind[child] == 'read' and signatureGroup or nil)
-                graph.noReturnSignatures[functionNode] = noReturnGroup ~= nil or nil
+                bindSignatureBehavior(ast, graph, functionNode, noReturn, truthyNames)
                 bindExpression(ast, functionNode, locals, graph)
             end
         elseif ast.kind[statement] == 'return' then
@@ -482,11 +517,22 @@ function bindBlock(ast, parent, locals, graph)
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
         declaredType = ast.kind[annotation] == 'cat-name' and annotation or nil
         local group = ast.annotationGroups[statement]
-        if group ~= noReturnGroup then
-            noReturnGroup = nil
+        if group ~= behaviorGroup then
+            behaviorGroup = group
+            noReturn = nil
+            truthyNames = nil
         end
-        if kind == 'cat-noreturn' and not ast.trailingAnnotations[statement] then
-            noReturnGroup = group
+        if group and not ast.trailingAnnotations[statement] then
+            if kind == 'cat-noreturn' then
+                noReturn = true
+            elseif kind == 'cat-narrow' then
+                local name = ast.first[statement]
+                local following = ast.kind[ast.next[name]]
+                if ast.kind[name] == 'cat-entry-name' and (not following or following == 'cat-tail') then
+                    truthyNames = truthyNames or {}
+                    truthyNames[ast.data[name]] = true
+                end
+            end
         end
         if not group or group ~= ast.annotationGroups[signatureGroup] then
             signatureGroup = nil
@@ -515,6 +561,8 @@ function Graph:__init(ast, parent)
         self.environments         = parent.environments
         self.signatures           = parent.signatures
         self.noReturnSignatures   = parent.noReturnSignatures
+        self.truthySignatures     = parent.truthySignatures
+        self.truthyReads          = parent.truthyReads
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
         self.declaredReturnSlots  = parent.declaredReturnSlots
@@ -527,6 +575,8 @@ function Graph:__init(ast, parent)
     self.environments         = {}
     self.signatures           = {}
     self.noReturnSignatures   = {}
+    self.truthySignatures     = {}
+    self.truthyReads          = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.fieldWrites          = {}

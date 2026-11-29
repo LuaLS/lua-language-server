@@ -2,16 +2,19 @@
 ---@alias VM.FlowField { root: integer, key: VM.FlowKey }
 ---@alias VM.FlowFields table<integer, table<VM.FlowKey, VM.FlowField>>
 ---@alias VM.FlowSubject integer|VM.FlowField
+---@alias VM.FlowFact 'non-nil'|'truthy'
+---@alias VM.FlowEdge { target: VM.FlowPoint, nonNil?: VM.FlowSubject, clear?: boolean }
 
 ---@class VM.FlowPoint
----@field edges { target: VM.FlowPoint, nonNil?: VM.FlowSubject, clear?: boolean }[]
+---@field edges VM.FlowEdge[]
 ---@field reads? integer[]
 ---@field writes? table<integer, true?>
 ---@field fieldWrites? table<VM.FlowKey, true?>
 ---@field clearFields? boolean
 ---@field calls? integer
 ---@field outerCall? boolean
----@field facts? table<VM.FlowSubject, true?>
+---@field truthyOnReturn? table<integer, true>
+---@field facts? table<VM.FlowSubject, VM.FlowFact?>
 
 ---@class VM.FlowScope
 ---@field parent? VM.FlowScope
@@ -80,25 +83,45 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param node? integer
----@return boolean
-local function noReturnCall(ast, graph, node)
+---@return integer?
+local function stableFunction(ast, graph, node)
     while node do
         local kind = ast.kind[node]
         if kind == 'function' then
-            return graph.noReturnSignatures[node] == true
+            return node
         elseif kind == 'paren' then
             node = ast.first[node]
         elseif kind == 'read' then
             local declaration = graph.definitions[node]
             if not declaration or graph.reassignedLocals[declaration] then
-                return false
+                return nil
             end
             node = graph.declaredInitializers[declaration]
         else
-            return false
+            return nil
         end
     end
-    return false
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param point VM.FlowPoint
+---@param callee? integer
+---@param signature table<integer, true>
+local function collectTruthyArguments(ast, graph, point, callee, signature)
+    local argument = ast.next[callee]
+    local index = 1
+    while argument do
+        if signature[index] and ast.kind[argument] == 'read' then
+            local declaration = graph.definitions[argument]
+            if declaration then
+                point.truthyOnReturn = point.truthyOnReturn or {}
+                point.truthyOnReturn[declaration] = true
+            end
+        end
+        argument = ast.next[argument]
+        index = index + 1
+    end
 end
 
 ---@param ast LuaParser.AstSnapshot
@@ -315,7 +338,12 @@ local function buildFlow(ast, graph, root, jumps, fields)
                         child = ast.next[child]
                     end
                 end
-                if kind ~= 'return' and not (kind == 'call' and noReturnCall(ast, graph, child)) then
+                local target = kind == 'call' and stableFunction(ast, graph, child) or nil
+                if kind ~= 'return' and not graph.noReturnSignatures[target] then
+                    local signature = graph.truthySignatures[target]
+                    if signature then
+                        collectTruthyArguments(ast, graph, point, child, signature)
+                    end
                     connect(point, following)
                 end
             end
@@ -360,6 +388,23 @@ local function invalidates(point, subject)
         or point.fieldWrites?[subject.key] == true
 end
 
+---@param point VM.FlowPoint
+---@param edge VM.FlowEdge
+---@param subject VM.FlowSubject
+---@param fact? VM.FlowFact
+---@return VM.FlowFact?
+local function factOnEdge(point, edge, subject, fact)
+    if type(subject) == 'number' and point.truthyOnReturn?[subject] then
+        return 'truthy'
+    end
+    if fact and not edge.clear and not invalidates(point, subject) then
+        return fact
+    end
+    if subject == edge.nonNil then
+        return 'non-nil'
+    end
+end
+
 ---@param entry VM.FlowPoint
 ---@return VM.FlowPoint[]
 local function solveFacts(entry)
@@ -374,10 +419,10 @@ local function solveFacts(entry)
             local incoming = target.facts
             if incoming then
                 local changed = false
-                for subject in pairs(incoming) do
-                    if subject ~= edge.nonNil
-                    and (edge.clear or not facts[subject] or invalidates(point, subject)) then
-                        incoming[subject] = nil
+                for subject, previous in pairs(incoming) do
+                    local outgoing = factOnEdge(point, edge, subject, facts[subject])
+                    if not outgoing or previous == 'truthy' and outgoing == 'non-nil' then
+                        incoming[subject] = outgoing
                         changed = true
                     end
                 end
@@ -386,15 +431,14 @@ local function solveFacts(entry)
                 end
             else
                 incoming = {}
-                if not edge.clear then
-                    for subject in pairs(facts) do
-                        if not invalidates(point, subject) then
-                            incoming[subject] = true
-                        end
-                    end
+                for subject, fact in pairs(facts) do
+                    incoming[subject] = factOnEdge(point, edge, subject, fact)
                 end
-                if edge.nonNil then
-                    incoming[edge.nonNil] = true
+                if edge.nonNil and not incoming[edge.nonNil] then
+                    incoming[edge.nonNil] = 'non-nil'
+                end
+                for subject in pairs(point.truthyOnReturn or {}) do
+                    incoming[subject] = 'truthy'
                 end
                 target.facts = incoming
                 reached[#reached+1] = target
@@ -413,9 +457,13 @@ local function recordNonNilReads(ast, graph, fields, reached)
     for _, point in ipairs(reached) do
         for _, read in ipairs(point.reads or {}) do
             local subject = subjectOf(ast, graph, fields, read)
-            if subject and point.facts?[subject] then
+            local fact = subject and point.facts?[subject]
+            if subject and fact then
                 if type(subject) == 'number' then
                     graph.nonNilReads[read] = subject
+                    if fact == 'truthy' then
+                        graph.truthyReads[read] = true
+                    end
                 elseif not point.calls or point.calls == 1 and point.outerCall then
                     graph.nonNilReads[read] = subject.root
                 end
@@ -465,7 +513,7 @@ function ls.vm.recordLocalWrite(graph, declaration, name)
     end
 end
 
---- 在判空事实仍有效时过滤联合类型的 nil 成员。
+--- 按读点仍有效的非空或真值事实收窄类型。
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param value? VM.Value
@@ -476,19 +524,37 @@ function ls.vm.narrowRead(graph, nodeId, value, unionValue)
     if not declaration or graph.capturedWrites[declaration] then
         return value
     end
-    local members = ls.vm.asType(value)?.members
+    local truthy = graph.truthyReads[nodeId]
+    local abstract = ls.vm.asType(value)
+    local members = abstract?.members
     if not members then
+        if truthy and abstract?.type == 'boolean' then
+            return true
+        end
         return value
     end
     local retained = { n = 0 }
+    local changed = false
+    local retainedTrue = false
     for index = 1, members.n do
         local member = members[index]
-        if member ~= nil then
-            retained.n = retained.n + 1
-            retained[retained.n] = member
+        if member == nil or truthy and member == false then
+            changed = true
+        else
+            if truthy and ls.vm.asType(member)?.type == 'boolean' then
+                member = true
+                changed = true
+            end
+            if truthy and member == true and retainedTrue then
+                changed = true
+            else
+                retained.n = retained.n + 1
+                retained[retained.n] = member
+                retainedTrue = retainedTrue or member == true
+            end
         end
     end
-    if retained.n == 0 or retained.n == members.n then
+    if retained.n == 0 or not changed then
         return value
     end
     return unionValue(retained)

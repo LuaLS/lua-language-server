@@ -43,14 +43,13 @@ end
 ---@param firstBranch? integer
 ---@param locals table<string, integer>
 ---@param graph VM.Snapshot.Graph
----@param isolate fun(graph: VM.Snapshot.Graph): VM.Snapshot.Graph
 ---@param bindBranch fun(ast: LuaParser.AstSnapshot, child: integer?, locals: table<string, integer>, graph: VM.Snapshot.Graph, guard?: integer)
-function API.bindBranches(ast, firstBranch, locals, graph, isolate, bindBranch)
+function API.bindBranches(ast, firstBranch, locals, graph, bindBranch)
     local child = firstBranch
     local invalidated = {}
     while child do
         local condition = ast.first[child]
-        local branch = isolate(graph)
+        local branch = New 'VM.Snapshot.Graph' (ast, graph)
         if graph.nonNilLocals then
             branch.nonNilLocals = {}
             for declaration in pairs(graph.nonNilLocals) do

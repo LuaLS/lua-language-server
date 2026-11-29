@@ -18,10 +18,11 @@ local flow  = require 'vm.snapshot.flow'
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer }>
+local Graph = Class 'VM.Snapshot.Graph'
 
 ---@class VM.Snapshot
 ---@field graphs table<Uri, VM.Snapshot.Graph?>
-local M = Class 'VM.Snapshot'
+local Snapshot = Class 'VM.Snapshot'
 
 ---@param ast LuaParser.AstSnapshot
 ---@param statement integer
@@ -77,7 +78,7 @@ end
 --- 收集快照对跨文件声明索引的贡献。
 ---@param ast LuaParser.AstSnapshot
 ---@return table<string, integer[]>
-function M:collectDeclarations(ast)
+function Snapshot:collectDeclarations(ast)
     local declarations = {}
     ---@param name string
     ---@param nodeId integer
@@ -137,23 +138,10 @@ end
 
 local bindBlock
 
----@param graph VM.Snapshot.Graph
----@return VM.Snapshot.Graph
-local function isolatedBindings(graph)
-    return {
-        definitions = graph.definitions,
-        declaredTypes = graph.declaredTypes,
-        nonNilReads = graph.nonNilReads,
-        capturedWrites = graph.capturedWrites,
-        outerLocals = graph.outerLocals,
-        environments = graph.environments,
-        signatures = graph.signatures,
-        returnSlots = graph.returnSlots,
-        initializers = {},
-        declaredInitializers = graph.declaredInitializers,
-        declaredReturnSlots = graph.declaredReturnSlots,
-        implicitEnvironment = graph.implicitEnvironment,
-    }
+---@param parent table<string, integer>
+---@return table<string, integer>
+local function extendLocals(parent)
+    return setmetatable({}, { __index = parent })
 end
 
 ---@param ast LuaParser.AstSnapshot
@@ -167,7 +155,7 @@ local function bindFunction(ast, nodeId, locals, graph)
         return
     end
 
-    local functionLocals = setmetatable({}, { __index = locals })
+    local functionLocals = extendLocals(locals)
     local parameter = ast.first[parameters]
     while parameter do
         local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
@@ -176,7 +164,7 @@ local function bindFunction(ast, nodeId, locals, graph)
         end
         parameter = ast.next[parameter]
     end
-    local bindings = isolatedBindings(graph)
+    local bindings = New 'VM.Snapshot.Graph' (ast, graph)
     bindings.outerLocals = locals
     bindBlock(ast, body, functionLocals, bindings)
 end
@@ -324,7 +312,7 @@ local function bindConditionAndBody(ast, child, locals, graph, guard)
         flow.assumeNonNil(graph, guard)
     end
     if child then
-        bindBlock(ast, child, setmetatable({}, { __index = locals }), graph)
+        bindBlock(ast, child, extendLocals(locals), graph)
     end
 end
 
@@ -333,7 +321,7 @@ end
 ---@param locals table<string, integer>
 ---@param graph VM.Snapshot.Graph
 local function bindFor(ast, child, locals, graph)
-    local loopLocals = setmetatable({}, { __index = locals })
+    local loopLocals = extendLocals(locals)
     while ast.kind[child] == 'name' do
         loopLocals[ast.data[child]] = child
         child = ast.next[child]
@@ -459,20 +447,22 @@ function bindBlock(ast, parent, locals, graph)
                 child = ast.next[child]
             end
         elseif ast.kind[statement] == 'do' then
-            bindBlock(ast, statement, setmetatable({}, { __index = locals }), graph)
+            bindBlock(ast, statement, extendLocals(locals), graph)
         elseif kind == 'if' then
-            flow.bindBranches(ast, child, locals, graph, isolatedBindings, bindConditionAndBody)
+            flow.bindBranches(ast, child, locals, graph, bindConditionAndBody)
         elseif kind == 'while' then
-            bindConditionAndBody(ast, child, locals, isolatedBindings(graph))
+            local loopBindings = New 'VM.Snapshot.Graph' (ast, graph)
+            bindConditionAndBody(ast, child, locals, loopBindings)
             flow.clearFacts(graph)
         elseif kind == 'repeat' and child then
-            local loopLocals = setmetatable({}, { __index = locals })
-            local loopBindings = isolatedBindings(graph)
+            local loopLocals = extendLocals(locals)
+            local loopBindings = New 'VM.Snapshot.Graph' (ast, graph)
             bindBlock(ast, child, loopLocals, loopBindings)
             bindExpression(ast, ast.next[child], loopLocals, loopBindings)
             flow.clearFacts(graph)
         elseif kind == 'for-numeric' or kind == 'for-in' then
-            bindFor(ast, child, locals, isolatedBindings(graph))
+            local loopBindings = New 'VM.Snapshot.Graph' (ast, graph)
+            bindFor(ast, child, locals, loopBindings)
             flow.clearFacts(graph)
         elseif ast.kind[statement] == 'call' then
             bindExpression(ast, statement, locals, graph)
@@ -495,25 +485,39 @@ function bindBlock(ast, parent, locals, graph)
     end
 end
 
+--- 构建文件绑定图，或从父图初始化隔离的绑定状态。
 ---@param ast LuaParser.AstSnapshot
----@return VM.Snapshot.Graph
-local function bind(ast)
+---@param parent? VM.Snapshot.Graph
+function Graph:__init(ast, parent)
+    self.initializers = {}
+    if parent then
+        self.definitions          = parent.definitions
+        self.declaredTypes        = parent.declaredTypes
+        self.nonNilReads          = parent.nonNilReads
+        self.capturedWrites       = parent.capturedWrites
+        self.outerLocals          = parent.outerLocals
+        self.environments         = parent.environments
+        self.signatures           = parent.signatures
+        self.returnSlots          = parent.returnSlots
+        self.declaredInitializers = parent.declaredInitializers
+        self.declaredReturnSlots  = parent.declaredReturnSlots
+        self.implicitEnvironment  = parent.implicitEnvironment
+        return
+    end
+
     local localTypes = {}
-    local graph = {
-        initializers         = {},
-        definitions          = {},
-        environments         = {},
-        signatures           = {},
-        returnSlots          = {},
-        globalWrites         = {},
-        fieldWrites          = {},
-        declaredInitializers = {},
-        declaredReturnSlots  = {},
-        declaredTypes        = {},
-        nonNilReads          = {},
-        capturedWrites       = {},
-        localTypes           = localTypes,
-    }
+    self.definitions          = {}
+    self.environments         = {}
+    self.signatures           = {}
+    self.returnSlots          = {}
+    self.globalWrites         = {}
+    self.fieldWrites          = {}
+    self.declaredInitializers = {}
+    self.declaredReturnSlots  = {}
+    self.declaredTypes        = {}
+    self.nonNilReads          = {}
+    self.capturedWrites       = {}
+    self.localTypes           = localTypes
     for nodeId, kind in ipairs(ast.kind) do
         if kind == 'class' or kind == 'cat-alias' then
             local name, fileLocal = annotationName(ast, nodeId, kind == 'class' and nodeId or nil)
@@ -524,17 +528,16 @@ local function bind(ast)
             end
         end
     end
-    bindBlock(ast, ast.root, {}, graph)
-    return graph
+    bindBlock(ast, ast.root, {}, self)
 end
 
 --- 获取文件快照的绑定图，首次访问时构建。
 ---@param uri Uri
 ---@return VM.Snapshot.Graph?
-function M:getGraph(uri)
+function Snapshot:getGraph(uri)
     local graph = self.graphs[uri]
     if not graph and self.files[uri] then
-        graph = bind(self.files[uri])
+        graph = New 'VM.Snapshot.Graph' (self.files[uri])
         self.graphs[uri] = graph
     end
     return graph
@@ -545,7 +548,7 @@ end
 ---@param nodeId integer
 ---@param name string
 ---@return table<Uri, integer?>?
-function M:getSharedEnvironmentWrites(uri, nodeId, name)
+function Snapshot:getSharedEnvironmentWrites(uri, nodeId, name)
     local candidates = self:getDeclarations('global:' .. name)
     if not candidates then
         return nil
@@ -572,7 +575,7 @@ end
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.Snapshot.Declarations?
-function M:getDefinitions(uri, nodeId)
+function Snapshot:getDefinitions(uri, nodeId)
     local ast = self.files[uri]
     local graph = self:getGraph(uri)
     if not ast or not graph then
@@ -627,7 +630,7 @@ end
 ---@param uri Uri
 ---@param offset integer # 零基字节偏移
 ---@return table<string, integer>
-function M:getVisibleLocals(uri, offset)
+function Snapshot:getVisibleLocals(uri, offset)
     local ast = self.files[uri]
     local visible = {}
     if ast then

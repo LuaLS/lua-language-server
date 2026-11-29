@@ -8,6 +8,8 @@
 ---@field parent? VM.FlowScope
 ---@field labels table<string, VM.FlowPoint|false|nil>
 
+---@alias VM.FlowJump { point: VM.FlowPoint, scope: VM.FlowScope, name?: string, following?: VM.FlowPoint }
+
 ---@param from VM.FlowPoint
 ---@param target? VM.FlowPoint
 ---@param nonNil? integer
@@ -49,38 +51,40 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
----@param root integer
-local function analyzeBlock(ast, graph, root)
-    ---@type { point: VM.FlowPoint, scope: VM.FlowScope, name?: string, following?: VM.FlowPoint }[]
-    local jumps = {}
-
-    ---@param point VM.FlowPoint
-    ---@param condition? integer
-    ---@param onTrue? VM.FlowPoint
-    ---@param onFalse? VM.FlowPoint
-    local function branch(point, condition, onTrue, onFalse)
-        collectReads(ast, graph, point, condition)
-        local kind = ast.kind[condition]
-        if kind == 'boolean' or kind == 'nil' then
-            if ast.data[condition] == true then
-                connect(point, onTrue)
-            else
-                connect(point, onFalse)
-            end
-            return
+---@param point VM.FlowPoint
+---@param condition? integer
+---@param onTrue? VM.FlowPoint
+---@param onFalse? VM.FlowPoint
+local function branch(ast, graph, point, condition, onTrue, onFalse)
+    collectReads(ast, graph, point, condition)
+    local kind = ast.kind[condition]
+    if kind == 'boolean' or kind == 'nil' then
+        if ast.data[condition] == true then
+            connect(point, onTrue)
+        else
+            connect(point, onFalse)
         end
-        local operator = ast.data[condition]
-        local left = ast.first[condition]
-        local declaration
-        if  kind == 'binary'
-        and (operator == '~=' or operator == '==')
-        and ast.kind[left] == 'read'
-        and ast.kind[ast.next[left]] == 'nil' then
-            declaration = graph.definitions[left]
-        end
-        connect(point, onTrue, operator == '~=' and declaration or nil)
-        connect(point, onFalse, operator == '==' and declaration or nil)
+        return
     end
+    local operator = ast.data[condition]
+    local left = ast.first[condition]
+    local declaration
+    if  kind == 'binary'
+    and (operator == '~=' or operator == '==')
+    and ast.kind[left] == 'read'
+    and ast.kind[ast.next[left]] == 'nil' then
+        declaration = graph.definitions[left]
+    end
+    connect(point, onTrue, operator == '~=' and declaration or nil)
+    connect(point, onFalse, operator == '==' and declaration or nil)
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param root integer
+---@param jumps VM.FlowJump[]
+---@return VM.FlowPoint?
+local function buildFlow(ast, graph, root, jumps)
 
     ---@param block integer
     ---@param following? VM.FlowPoint
@@ -119,14 +123,14 @@ local function analyzeBlock(ast, graph, root)
                         else
                             ---@type VM.FlowPoint
                             local condition = { edges = {} }
-                            branch(condition, nil, body, alternative)
+                            branch(ast, graph, condition, nil, body, alternative)
                             alternative = condition
                         end
                     elseif first then
                         ---@type VM.FlowPoint
                         local condition = { edges = {} }
                         local body = ast.next[first]
-                        branch(condition, first, body and build(body, following, scope, breakTarget) or following, alternative)
+                        branch(ast, graph, condition, first, body and build(body, following, scope, breakTarget) or following, alternative)
                         alternative = condition
                     end
                 end
@@ -135,12 +139,12 @@ local function analyzeBlock(ast, graph, root)
                 local condition = ast.kind[child] ~= 'block' and child or nil
                 local body = condition and ast.next[condition] or child
                 local entry = body and ast.kind[body] == 'block' and build(body, point, scope, following) or nil
-                branch(point, condition, entry or point, following)
+                branch(ast, graph, point, condition, entry or point, following)
             elseif kind == 'repeat' and child then
                 ---@type VM.FlowPoint
                 local condition = { edges = {} }
                 local entry = build(child, condition, scope, following)
-                branch(condition, ast.next[child], following, entry)
+                branch(ast, graph, condition, ast.next[child], following, entry)
                 connect(point, entry)
             elseif kind == 'for-numeric' or kind == 'for-in' then
                 ---@type VM.FlowPoint
@@ -197,10 +201,11 @@ local function analyzeBlock(ast, graph, root)
         return following
     end
 
-    local entry = build(root)
-    if not entry then
-        return
-    end
+    return build(root)
+end
+
+---@param jumps VM.FlowJump[]
+local function resolveJumps(jumps)
     for _, jump in ipairs(jumps) do
         local scope = jump.scope
         local target
@@ -217,7 +222,11 @@ local function analyzeBlock(ast, graph, root)
             connect(jump.point, jump.following, nil, true)
         end
     end
+end
 
+---@param entry VM.FlowPoint
+---@return VM.FlowPoint[]
+local function solveFacts(entry)
     entry.facts = {}
     local pending = { entry }
     local reached = { entry }
@@ -257,6 +266,12 @@ local function analyzeBlock(ast, graph, root)
             end
         end
     end
+    return reached
+end
+
+---@param graph VM.Graph
+---@param reached VM.FlowPoint[]
+local function recordNonNilReads(graph, reached)
     for _, point in ipairs(reached) do
         for _, read in ipairs(point.reads or {}) do
             local declaration = graph.definitions[read]
@@ -265,6 +280,19 @@ local function analyzeBlock(ast, graph, root)
             end
         end
     end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param root integer
+local function analyzeBlock(ast, graph, root)
+    local jumps = {}
+    local entry = buildFlow(ast, graph, root, jumps)
+    if not entry then
+        return
+    end
+    resolveJumps(jumps)
+    recordNonNilReads(graph, solveFacts(entry))
 end
 
 --- 按可达控制流为局部读点计算非空事实。

@@ -67,6 +67,13 @@
 - 代码：`script/vm/field.lua` 的 `VM:getFieldStatus`、普通表写入查找和类字段查找。
 - 状态：成立。
 
+## S10 跨文件快照换代反映在悬浮响应
+
+- 断言：依赖文件更新后，不变的请求文件仍使用同一份 AST，悬浮类型随依赖快照更新，UTF-16 范围不变。
+- 证据：`test/lsp/hover.lua`。修复前实际返回 `table`；修复后依次返回 `integer`、`boolean`、`string`，当前启用的全量测试通过。用例直接调用协议 handler，不经过消息传输。
+- 代码：`script/feature/snapshot.lua` 的抽象类型展示。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

@@ -32,7 +32,10 @@ function ls.feature.hover(uri, offset)
     if value == nil then
         return nil
     end
-    if type(value) == 'string' then
+    local abstract = ls.vm.asType(value)
+    if abstract then
+        value = abstract.type
+    elseif type(value) == 'string' then
         value = '{%q}' % { value }
     elseif type(value) == 'table' then
         value = 'table'

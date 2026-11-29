@@ -3,6 +3,69 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## S1 快照 VM 的首步局部判空收窄
+
+- 断言：`if value ~= nil then` 只从真分支内同一局部绑定的已知联合读值排除 `nil`。`boolean` 成员、其他分支和分支出口不变；同一绑定直接或可能被写入后回到原类型。闭包可能写入的绑定和含 `goto` 的分支保守不使用该事实。
+- 证据：`test/vm/snapshot/narrowing.lua`。真分支用例改前为 `string | nil`；写入和闭包用例在只接通过滤后仍误得 `string`。迁移后独立收窄套件通过。目标工程语义诊断未启用，改前、改后、移除和新增均不可测。
+- 代码：`script/vm/ast.lua` 遍历分支；`script/vm/flow.lua` 处理分支事实、写入失效与读取收窄；`script/vm/semantic.lua` 在缓存读值前应用收窄结果。
+- 状态：成立；正常落空路径的边界不变，提前退出后的扩展见 S2。
+
+## S2 局部判空在可达出口合流
+
+- 断言：同一函数或主块内，`x == nil` 的假路径携带非空事实。合流保留所有可继续执行的出口共有事实；显式 `return` 的路径不参与合流，闭包内的 `return` 不影响外层。跳转目标处不沿用先前判空事实。
+- 证据：`test/vm/snapshot/narrowing.lua`。改前提前返回后的 `elseif` 读出 `string | nil`；改后该读取和合流后的读取均为 `string`。可能继续执行的写入仍撤销事实，只有返回路径写入时则保留。目标工程语义诊断未启用，无基线。
+- 代码：`script/vm/flow.lua` 合并出口事实；`script/vm/ast.lua` 传播是否可继续执行，并保留不可达语句的绑定。
+- 状态：成立。
+
+## S3 循环和跳转的局部判空合流
+
+- 断言：循环回边与 `break` 可撤销非空事实；`goto` 在词法范围内按标签合流，到达标签的路径都已证明非空时保留事实。
+- 证据：`test/vm/snapshot/narrowing.lua`。改前 `while value == nil` 的正常出口读取为 `string | nil`；改后为 `string`，可经 `break` 退出时仍为 `string | nil`。另覆盖 `repeat` 条件、两类 `for`、嵌套 `break`、同名标签和绕过守卫的路径。
+- 代码：`script/vm/flow.lua` 按函数或主块计算可达前驱的事实交集；`script/vm/ast.lua` 先完成词法绑定。
+- 状态：成立；标签和循环边界的保守清空规则由 S3 取代。
+
+## S4 固定字段读点应用非空事实
+
+- 断言：同一局部绑定的点号字段与等价的字符串下标共享非空事实；接收者重绑、同键可能写入与未知调用使事实失效，不同键的写入不影响该事实。
+- 证据：`test/vm/snapshot/narrowing.lua`。改前 `box.uri` 判空后读取 `box['uri']` 仍为 `string | nil`；改后为 `string`。另覆盖别名写入、动态键写入、环境写入、调用和分支出口合流。
+- 代码：`script/vm/flow.lua` 按绑定和字面量键计算字段事实；`script/vm/semantic.lua` 在字段完成求值后过滤读值。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
+## S5 稳定局部调用的不返回签名终止顺序路径
+
+- 断言：普通调用语句沿未重绑的局部初始化链找到 `---@noreturn` 目标时，不参与后续顺序合流；分支或闭包重绑、普通未标注目标和可选调用均不触发该规则。
+- 证据：`test/vm/snapshot/narrowing.lua`。稳定别名守卫后的读点改前为 `string | nil`，改后为 `string`；四个负例继续保留 `nil`。
+- 代码：`script/vm/ast.lua` 记录签名属性和局部重绑，`script/vm/flow.lua` 查证目标并决定顺序后继。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
+## S6 稳定局部调用正常返回后的真值收窄
+
+- 断言：无目标类型的 `---@narrow 参数名` 在稳定局部调用正常返回后收窄对应的直接局部实参。真值与非空合流只保留非空，重新赋值清除事实。
+- 证据：`test/vm/snapshot/narrowing.lua`。稳定别名调用后改前为 `string | false | nil`，改后为 `string`；和仅非空路径合流为 `string | false`。覆盖重绑、显式类型注解不生效，以及 `boolean` 收窄为 `true`。
+- 代码：`script/vm/ast.lua` 将注解绑定到形参位置，`script/vm/flow.lua` 应用顺序路径上的真值事实并合流。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
+## S7 稳定局部调用正常返回后的显式类型收窄
+
+- 断言：显式命名类型断言只影响稳定局部调用正常返回后的直接局部实参读点；不相交时保留原类型，写入或可达路径绕过断言时不沿用约束。
+- 证据：`test/vm/snapshot/narrowing.lua`。稳定别名调用后改前为 `string | nil`，改后为 `string`；`any` 也收窄为 `string`，`number` 保持不变。另覆盖命名别名、两条路径的相同约束、真值组合和重绑。
+- 代码：`script/vm/ast.lua` 绑定形参约束，`script/vm/flow.lua` 传递共有约束，`script/vm/semantic.lua` 在读点解析并过滤类型。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
+## S8 条件分支的局部和固定字段真假收窄
+
+- 断言：局部和固定字段的 `any` 读值在真侧为 `truly`，假侧为 `false | nil`；相反两侧无条件合流时恢复为 `any`。
+- 证据：`test/vm/snapshot/narrowing.lua`。固定字段守卫后改前为 `string | nil`，改后为 `string`；另覆盖 `not`、已知联合成员、布尔、写入与调用失效、与非空条件叠加及循环正常出口。
+- 代码：`script/vm/flow.lua` 按边传播真假约束，在读点过滤可能值；`script/vm/semantic.lua` 合用真假约束和显式类型断言。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
+## S9 短路的读点、出口和操作数结果
+
+- 断言：右侧读点继承令其执行的左侧事实，条件与值位置分别合流，跳过的调用不清除字段事实；结果保留实际操作数的首值。
+- 证据：`test/vm/snapshot/narrowing.lua` 的右侧实参从 `string | nil` 收窄为 `string`，重复字段条件保护的调用不参与合流；`test/vm/snapshot/evaluation.lua` 的 `false and require 'missing'` 从 `any` 改为 `false`，另覆盖两侧值的联合、普通表和单返回槽位。
+- 代码：`script/vm/flow.lua` 按短路路径记事实，`script/vm/semantic.lua` 筛选左值并按需取右值。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

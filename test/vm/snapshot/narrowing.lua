@@ -1,0 +1,650 @@
+local snapshot   = require 'parser.snapshot'
+local returnRead = require 'test.vm.snapshot.return-read'
+local newVM      = ls.vm.create
+
+local function expectFieldReturnType(code, expected)
+    local vm = newVM()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local value, complete = vm:evaluate('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true, code)
+    assert(type(value) == 'table')
+    lt.assertEquals(value.type, expected, code)
+end
+
+local maybeField = [[
+---@alias MaybeField string
+---@alias MaybeField nil
+---@class Box
+---@field uri MaybeField
+---@type Box
+local box
+]]
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+return box['uri']
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+box = anotherBox
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+local alias = box
+if box.uri == nil then return end
+alias['uri'] = nil
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+---@type Box
+local _ENV
+if _ENV.uri == nil then return end
+uri = nil
+return _ENV.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+box[key] = nil
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+box.other = nil
+return box.uri
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+mutate()
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then return end
+if condition then
+    box.uri = nil
+    return
+end
+return box.uri
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if box.uri == nil then end
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+return box['uri']
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+mutate()
+return box.uri
+]], 'string | nil')
+
+local anyField = [[
+---@class Box
+---@field value any
+---@type Box
+local box
+]]
+
+expectFieldReturnType(anyField .. [[
+if not box.value then return end
+return box.value
+]], 'truly')
+
+expectFieldReturnType(anyField .. [[
+if box.value then return end
+return box.value
+]], 'false | nil')
+
+local function expectReadTypes(code, expected, options)
+    local vm = newVM()
+    local ast = snapshot.parse(code, options)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local index = 0
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'read' and ast.data[nodeId] == 'value' then
+            index = index + 1
+            local value, complete = vm:evaluate('test.lua', nodeId)
+            lt.assertEquals(complete, true, code)
+            local actual = type(value) == 'table' and value.type or tostring(value)
+            lt.assertEquals(actual, expected[index], code)
+        end
+    end
+    lt.assertEquals(index, #expected, code)
+end
+
+local anyLocal = [[
+---@type any
+local value
+]]
+
+expectReadTypes(anyLocal .. [[
+if value then
+    use(value)
+else
+    use(value)
+end
+return value
+]], { 'any', 'truly', 'false | nil', 'any' })
+
+expectReadTypes(anyLocal .. [[
+if not (value) then
+    use(value)
+else
+    use(value)
+end
+]], { 'any', 'false | nil', 'truly' })
+
+expectReadTypes([[
+---@alias Maybe string
+---@alias Maybe falsy
+---@type Maybe
+local value
+if value then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | false | nil', 'string', 'false | nil' })
+
+expectReadTypes([[
+---@type boolean
+local value
+if not value then return value end
+return value
+]], { 'boolean', 'false', 'true' })
+
+expectReadTypes(anyLocal .. [[
+if not value then return end
+value = nil
+return value
+]], { 'any', 'truly', 'any' })
+
+expectReadTypes(anyLocal .. [[
+if value then return end
+if value == nil then return end
+return value
+]], { 'any', 'false | nil', 'false' })
+
+expectReadTypes(anyLocal .. [[
+while not value do
+    use(value)
+end
+return value
+]], { 'any', 'false | nil', 'truly' })
+
+expectReadTypes([[
+---@alias Maybe string
+---@alias Maybe nil
+---@type Maybe
+local value
+use(value)
+if value ~= nil then
+    use(value)
+else
+    use(value)
+end
+return value
+]], { 'string | nil', 'string | nil', 'string', 'string | nil', 'string | nil' })
+
+expectReadTypes([[
+---@alias Maybe boolean
+---@alias Maybe nil
+---@type Maybe
+local value
+if value ~= nil then
+    use(value)
+    local function capture()
+        return value
+    end
+    do
+        ---@type Maybe
+        local value
+        value = nil
+        use(value)
+    end
+    use(value)
+end
+]], { 'boolean | nil', 'boolean', 'boolean | nil', 'boolean | nil', 'boolean | nil', 'boolean' })
+
+expectReadTypes([[
+---@alias Maybe string
+---@alias Maybe nil
+---@type Maybe
+local value
+if value ~= nil then
+    use(value)
+    value = value
+    use(value)
+end
+]], { 'string | nil', 'string', 'string', 'string', 'string | nil' })
+
+expectReadTypes([[
+---@alias Maybe string
+---@alias Maybe nil
+---@type Maybe
+local value
+if value ~= nil then
+    if condition then
+        value = nil
+    else
+        use(value)
+    end
+    use(value)
+end
+]], { 'string | nil', 'string', 'string', 'string | nil' })
+
+expectReadTypes([[
+---@alias Maybe string
+---@alias Maybe nil
+---@type Maybe
+local value
+local function clear()
+    value = nil
+end
+if value ~= nil then
+    clear()
+    use(value)
+end
+]], { 'string | nil', 'string | nil', 'string | nil' })
+
+local maybeString = [[
+---@alias Maybe string
+---@alias Maybe nil
+---@type Maybe
+local value
+]]
+
+expectReadTypes(maybeString .. [[
+local result = value and use(value)
+return value
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+return not value or use(value)
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+return value or use(value)
+]], { 'string | nil', 'nil' })
+
+expectReadTypes(maybeString .. [[
+return value == nil and use(value)
+]], { 'string | nil', 'nil' })
+
+expectReadTypes(maybeString .. [[
+if (value and guard) and use(value) then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | nil', 'string', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+if value or guard then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | nil', 'string | nil', 'nil' })
+
+expectReadTypes(maybeString .. [[
+if not value then return end
+while value or use(value) do
+    value = nil
+end
+]], { 'string | nil', 'string | nil', 'nil', 'string | nil' })
+
+expectFieldReturnType(maybeField .. [[
+---@type fun<T>(value: T): T
+local function identity(value) end
+return box.uri and identity(box['uri'])
+]], 'nil | string')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+local result = box.uri and (box.uri or mutate())
+return box.uri
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+local result = mutate() and box.uri
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+local result = false and mutate()
+return box.uri
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+local result = condition and mutate()
+return box.uri
+]], 'string | nil')
+
+local maybeTruthy = [[
+---@alias Maybe string
+---@alias Maybe falsy
+---@type Maybe
+local value
+---@narrow checked
+local function check(ignored, checked) end
+]]
+
+expectReadTypes(maybeTruthy .. [[
+local verify = check
+verify(nil, value)
+return value
+]], { 'string | false | nil', 'string' })
+
+expectReadTypes(maybeTruthy .. [[
+if condition then
+    check(nil, value)
+elseif value == nil then
+    return
+end
+return value
+]], { 'string | false | nil', 'string | false | nil', 'string | false' })
+
+expectReadTypes(maybeTruthy .. [[
+check(nil, value)
+value = nil
+return value
+]], { 'string | false | nil', 'string', 'string | false | nil' })
+
+expectReadTypes(maybeTruthy .. [[
+if swap then check = function () end end
+check(nil, value)
+return value
+]], { 'string | false | nil', 'string | false | nil' })
+
+local stringAssertion = [[
+---@narrow checked string
+local function check(checked) end
+]]
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+local verify = check
+verify(value)
+return value
+]], { 'string | nil', 'string' })
+
+expectReadTypes([[
+---@type any
+local value
+]] .. stringAssertion .. [[
+check(value)
+return value
+]], { 'any', 'string' })
+
+expectReadTypes([[
+---@type number
+local value
+]] .. stringAssertion .. [[
+check(value)
+return value
+]], { 'number', 'number' })
+
+expectReadTypes([[
+---@alias Empty falsy
+---@type boolean
+local value
+---@narrow checked Empty
+local function check(checked) end
+check(value)
+return value
+]], { 'boolean', 'false' })
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+if condition then
+    check(value)
+end
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+---@narrow checked string
+local function verify(checked) end
+if condition then
+    check(value)
+else
+    verify(value)
+end
+return value
+]], { 'string | nil', 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+check(value)
+value = nil
+return value
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. stringAssertion .. [[
+if swap then check = function () end end
+check(value)
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes([[
+---@type any
+local value
+---@narrow checked boolean
+local function checkBoolean(checked) end
+---@narrow checked
+local function checkTruthy(checked) end
+checkTruthy(value)
+checkBoolean(value)
+return value
+]], { 'any', 'any', 'true' })
+
+expectReadTypes([[
+---@type boolean
+local value
+---@narrow checked
+local function check(checked) end
+check(value)
+return value
+]], { 'boolean', 'true' })
+
+local noReturn = [[
+---@noreturn
+local function fail()
+    error('缺少值')
+end
+]]
+
+expectReadTypes(maybeString .. noReturn .. [[
+local f = fail
+if value == nil then f() end
+return value
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. noReturn .. [[
+local f = fail
+if recover then f = function () end end
+if value == nil then f() end
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. noReturn .. [[
+local f = fail
+local function replace()
+    f = function () end
+end
+replace()
+if value == nil then f() end
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+local function fail() end
+if value == nil then fail() end
+return value
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. noReturn .. [[
+if value == nil then fail?() end
+return value
+]], { 'string | nil', 'string | nil' }, { nonestandardSymbols = { '?(' } })
+
+expectReadTypes(maybeString .. [[
+if value == nil then
+    do
+        return
+    end
+elseif condition then
+    use(value)
+end
+use(value)
+]], { 'string | nil', 'string', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value ~= nil then
+    use(value)
+else
+    return
+end
+use(value)
+]], { 'string | nil', 'string', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value == nil then
+    local function inner()
+        return
+    end
+end
+use(value)
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+if value ~= nil then
+    if condition then
+        value = nil
+        return
+    end
+    use(value)
+end
+]], { 'string | nil', 'string', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value == nil then
+    return
+else
+    return
+end
+use(value)
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+if condition then goto resume end
+if value == nil then return end
+::resume::
+use(value)
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+while value == nil do
+    step()
+end
+use(value)
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+while value == nil do
+    break
+end
+use(value)
+]], { 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+repeat
+    if value == nil then return end
+until check(value)
+use(value)
+]], { 'string | nil', 'string', 'string' })
+
+expectReadTypes(maybeString .. [[
+for _ = 1, 3 do
+    if value == nil then break end
+    use(value)
+end
+use(value)
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+while true do
+    while true do
+        break
+    end
+    if value == nil then return end
+    break
+end
+use(value)
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value ~= nil then
+    for _ in iterator do
+        use(value)
+        value = nil
+    end
+    use(value)
+end
+]], { 'string | nil', 'string | nil', 'string | nil', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+if value == nil then goto done end
+use(value)
+::done::
+use(value)
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+do
+    if value == nil then goto done end
+    do return end
+    ::done::
+end
+if value == nil then return end
+::done::
+use(value)
+]], { 'string | nil', 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+if value == nil then return end
+do
+    goto done
+    value = nil
+end
+::done::
+use(value)
+]], { 'string | nil', 'string | nil', 'string' })
+
+expectReadTypes([[
+---@alias Maybe string
+---@alias Maybe nil
+---@type Maybe
+local value
+if value ~= nil then
+    ::again::
+    use(value)
+    value = nil
+    goto again
+end
+]], { 'string | nil', 'string | nil', 'string | nil' })

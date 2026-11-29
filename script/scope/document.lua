@@ -69,11 +69,12 @@ M.__getter.words = function (self)
     return words, true
 end
 
----@type table?
+--- 当前文档版本的已发布 AST 快照。
+---@type LuaParser.AstSnapshot?
 M.ast = nil
 
 ---@param self Document
----@return table?
+---@return LuaParser.AstSnapshot?
 M.__getter.ast = function (self)
     return self.scope?.vm?:getCurrentSnapshot(self.file.uri)
 end

@@ -1,5 +1,4 @@
 local time = require 'bee.time'
-local snapshotVM = require 'vm.snapshot'
 require 'file'
 
 ---@class Scope: GCHost
@@ -42,9 +41,7 @@ function M:__init(name, uri, fs)
     self.wordIndex = New 'Scope.WordIndex' (self)
 
     self.configRevision = 0
-    self.vm = snapshotVM.new(function (uri, name)
-        return self:searchFiles(name, uri)[1]
-    end)
+    self.vm = ls.vm.create()
     self.onDidLoad  = ls.sevent.create()
     self.onDidReady = ls.sevent.create()
 end
@@ -182,7 +179,10 @@ function M:getDocument(uri)
     return document
 end
 
+--- 获取当前版本的 AST 快照，尚未解析时等待解析。
 ---@async
+---@param uri Uri
+---@return LuaParser.AstSnapshot?
 function M:awaitSnapshot(uri)
     local document = self:getDocument(uri)
     if not document then

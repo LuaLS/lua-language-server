@@ -9,6 +9,15 @@ local builtinTypes = {
     thread = true, truly = true, unknown = true, userdata = true,
 }
 
+--- 将一条 LuaCats 注解解析并挂入 AST 快照，返回注解根节点。
+---@param text string
+---@param offset integer # 注解正文在源码中的零基字节偏移
+---@param ast LuaParser.AstSnapshot
+---@param add fun(kind: string, start: integer, finish: integer, data?: string|number|boolean): integer
+---@param report fun(code: string, token: string?, offset: integer)
+---@param minor integer # Lua 5.x 的次版本号
+---@param castTarget fun(source: string, offset: integer): integer?
+---@return integer? nodeId
 local function parse(text, offset, ast, add, report, minor, castTarget)
     local tokens = lexer:parse(text)
     local expression
@@ -140,8 +149,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget)
         elseif tokenKind == 'Word'
         and (requireName or tokens:peek(1) == ':' or tokens:peek(1) == '?' and tokens:peek(2) == ':') then
             key = identifier('cat-entry-name')
-            local _, keyFinish = guide.getRange(ast, key)
-            finish = keyFinish
+            if key then
+                local _, keyFinish = guide.getRange(ast, key)
+                finish = keyFinish
+            end
         elseif requireName then
             return nil
         end
@@ -467,7 +478,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget)
     elseif tag == 'diagnostic' then
         local _, _, position = tokens:peek()
         local mode = position and text:match('^[%a%-]+', position + 1)
-        if mode == 'disable' or mode == 'enable' or mode == 'disable-line' or mode == 'disable-next-line' then
+        if  mode == 'disable'
+        or  mode == 'enable'
+        or  mode == 'disable-line'
+        or  mode == 'disable-next-line' then
             local ending = position + #mode
             addChild(add('cat-diagnostic-mode', offset + position, offset + ending, mode))
             local colon = text:match('^[ \t]*:()', ending + 1)

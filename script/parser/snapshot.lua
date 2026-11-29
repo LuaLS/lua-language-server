@@ -1,6 +1,6 @@
 local lexer = require 'parser.lexer'.new()
 local guide = require 'parser.guide'
-local cats = require 'parser.snapshot-cats'
+local cats  = require 'parser.snapshot-cats'
 
 local reserved = {
     ['and'] = true, ['break'] = true, ['do'] = true, ['else'] = true, ['elseif'] = true,
@@ -30,6 +30,28 @@ local identifiers = { name = true, read = true, param = true, ['field-name'] = t
 local rightAssociative = { ['..'] = true, ['^'] = true }
 local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until'] = true }
 
+---@class LuaParser.AstSnapshot
+---@field root integer
+---@field kind string[]
+---@field first table<integer, integer?>
+---@field next table<integer, integer?>
+---@field data table<integer, any>
+---@field errors { code: string, start: integer, finish: integer }[]
+---@field positions integer[]
+---@field numberSuffixes table<integer, string?>
+---@field comments integer[]
+---@field annotationComments table<integer, integer?>
+---@field annotationGroups table<integer, integer?>
+---@field trailingAnnotations table<integer, integer?>
+---@field tableAnnotations table<integer, integer[]?>
+
+---@alias LuaParser.CompileOptions { version?: string, jit?: boolean, unicodeName?: boolean, nonestandardSymbols?: string[] }
+
+--- 将 Lua 源码解析成带位置和语法错误的 AST 快照。
+---@param text string
+---@param options? LuaParser.CompileOptions
+---@param termOnly? boolean # 只解析一个表达式项
+---@return LuaParser.AstSnapshot
 local function parse(text, options, termOnly)
     local version = options?.version or 'Lua 5.4'
     local minor = tonumber(version:match('^Lua 5%.(%d+)$')) or 4
@@ -42,6 +64,7 @@ local function parse(text, options, termOnly)
         nonstandard[symbol] = true
     end
     local tokens = lexer:parse(text)
+    ---@type LuaParser.AstSnapshot
     local ast = {
         root = 1,
         kind = { 'chunk' },
@@ -130,8 +153,10 @@ local function parse(text, options, termOnly)
         ast.comments[#ast.comments+1] = commentId
         local previousRow = previousCommentFinish and tokens:rowcol(previousCommentFinish)
         local currentRow = tokens:rowcol(start)
-        if not previousCommentFinish or not previousRow or currentRow ~= previousRow + 1
-        or text:match('^[ \t\v\f\r\n]*()', previousCommentFinish + 1) ~= start + 1 then
+        if  not previousCommentFinish
+        or  not previousRow
+        or  currentRow ~= previousRow + 1
+        or  text:match('^[ \t\v\f\r\n]*()', previousCommentFinish + 1) ~= start + 1 then
             commentGroup = commentId
         end
         previousCommentFinish = finish
@@ -537,10 +562,10 @@ local function parse(text, options, termOnly)
         if not tagStart then
             return nil
         end
-        local closing, finish = text:find(']' .. opening .. ']', tagStart, true)
+        local closing, closingFinish = text:find(']' .. opening .. ']', tagStart, true)
+        local finish = closingFinish or #text
         if not closing then
             report('unfinished-comment', nil, #text)
-            finish = #text
         end
         local annotation = cats.parse(text:sub(tagStart, closing and closing - 1 or finish), tagStart - 1, ast, add, report, minor, castTarget)
         tokens:fastForward(finish)

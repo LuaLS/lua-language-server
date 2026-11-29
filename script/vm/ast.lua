@@ -1,0 +1,732 @@
+local guide = require 'parser.guide'
+
+---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
+
+---@class VM.Graph
+---@field initializers table<integer, integer|false|nil>
+---@field definitions table<integer, integer?>
+---@field declaredTypes table<integer, integer?>
+---@field declaredInitializers table<integer, integer?>
+---@field flowReads table<integer, VM.FlowRead?>
+---@field typeReads table<integer, integer[]?>
+---@field capturedWrites table<integer, true?>
+---@field reassignedLocals table<integer, true?>
+---@field outerLocals? table<string, integer?>
+---@field localTypes? table<string, integer[]?>
+---@field environments table<integer, integer|boolean|nil>
+---@field signatures table<integer, integer>
+---@field noReturnSignatures table<integer, true?>
+---@field narrowSignatures table<integer, table<integer, VM.NarrowArgument>?>
+---@field returnSlots table<integer, { call: integer, index: integer }>
+---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
+---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
+---@field implicitEnvironment? integer|false
+---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer }>
+local Graph = Class 'VM.Graph'
+
+---@class VM
+---@field graphs table<Uri, VM.Graph?>
+local VM = Class 'VM'
+
+---@param ast LuaParser.AstSnapshot
+---@param statement integer
+---@return integer?
+local function firstLocalName(ast, statement)
+    local first = ast.first[statement]
+    return ast.kind[first] == 'prefix-attribute' and ast.next[first] or first
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param nameNode? integer
+---@return string? name
+---@return boolean fileLocal
+local function annotationName(ast, nodeId, nameNode)
+    local attributes = ast.first[nodeId]
+    local fileLocal = false
+    if ast.kind[attributes] == 'cat-attributes' then
+        local attribute = ast.first[attributes]
+        while attribute do
+            if ast.data[attribute] == 'local' then
+                fileLocal = true
+            end
+            attribute = ast.next[attribute]
+        end
+        if not nameNode then
+            nameNode = ast.next[attributes]
+        end
+    end
+    return ast.data[nameNode or attributes], fileLocal
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@return string? name
+---@return integer? receiver
+local function environmentName(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    if kind == 'read' then
+        return ast.data[nodeId]
+    end
+    if kind == 'field' then
+        local receiver = ast.first[nodeId]
+        local field = ast.next[receiver]
+        if  ast.kind[receiver] == 'read'
+        and ast.data[receiver] == '_ENV'
+        and ast.kind[field] == 'field-name' then
+            return ast.data[field], receiver
+        end
+    end
+end
+
+--- 收集快照对跨文件声明索引的贡献。
+---@param ast LuaParser.AstSnapshot
+---@return table<string, integer[]>
+function VM:collectDeclarations(ast)
+    local declarations = {}
+    ---@param name string
+    ---@param nodeId integer
+    local function add(name, nodeId)
+        local nodes = declarations[name] or {}
+        nodes[#nodes+1] = nodeId
+        declarations[name] = nodes
+    end
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'class' then
+            local name, fileLocal = annotationName(ast, nodeId, nodeId)
+            if name and not fileLocal then
+                add('class:' .. name, nodeId)
+            end
+        elseif kind == 'cat-alias' then
+            local name, fileLocal = annotationName(ast, nodeId)
+            if name and not fileLocal then
+                add('alias:' .. name, nodeId)
+            end
+        elseif kind == 'assign' then
+            local target = ast.first[nodeId]
+            for _ = 1, ast.data[nodeId] do
+                if not target then
+                    break
+                end
+                local name = environmentName(ast, target)
+                if name then
+                    add('global:' .. name, target)
+                end
+                target = ast.next[target]
+            end
+        elseif kind == 'global' then
+            local name = firstLocalName(ast, nodeId)
+            while name and ast.kind[name] == 'name' do
+                add('global:' .. ast.data[name], name)
+                name = ast.next[name]
+            end
+        elseif kind == 'function-declaration' or kind == 'global-function' then
+            local target = ast.first[nodeId]
+            if target then
+                local name = environmentName(ast, target)
+                if name then
+                    add('global:' .. name, target)
+                end
+            end
+        end
+    end
+    local statement = ast.first[ast.root]
+    while statement do
+        local kind = ast.kind[statement]
+        if kind == 'local' then
+            local name = firstLocalName(ast, statement)
+            while name and ast.kind[name] == 'name' do
+                add(ast.data[name], name)
+                name = ast.next[name]
+            end
+        end
+        statement = ast.next[statement]
+    end
+    return declarations
+end
+
+local bindBlock
+
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param node integer
+---@param noReturn? true
+---@param narrowNames? table<string, VM.NarrowArgument>
+local function bindSignatureBehavior(ast, graph, node, noReturn, narrowNames)
+    graph.noReturnSignatures[node] = noReturn
+    if not narrowNames then
+        return
+    end
+    local positions = {}
+    local parameter = ast.first[ast.first[node]]
+    local index = 1
+    while ast.kind[parameter] == 'param' do
+        local name = ast.data[parameter]
+        if narrowNames[name] then
+            positions[name] = index
+        end
+        parameter = ast.next[parameter]
+        index = index + 1
+    end
+    local arguments = {}
+    for name, position in pairs(positions) do
+        arguments[position] = narrowNames[name]
+    end
+    if next(arguments) then
+        graph.narrowSignatures[node] = arguments
+    end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param names table<string, VM.NarrowArgument>
+---@param annotation integer
+local function bindNarrowAnnotation(ast, names, annotation)
+    local nameNode = ast.first[annotation]
+    if ast.kind[nameNode] ~= 'cat-entry-name' then
+        return
+    end
+    local name = ast.data[nameNode]
+    local typeNode = ast.next[nameNode]
+    local kind = ast.kind[typeNode]
+    local entry = names[name] or {}
+    if not kind or kind == 'cat-tail' then
+        entry.truthy = true
+    elseif kind == 'cat-name' then
+        local types = entry.types or {}
+        types[#types+1] = typeNode
+        entry.types = types
+    else
+        return
+    end
+    names[name] = entry
+end
+
+---@param parent table<string, integer>
+---@return table<string, integer>
+local function extendLocals(parent)
+    return setmetatable({}, { __index = parent })
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param locals table<string, integer>
+---@param graph VM.Graph
+local function bindFunction(ast, nodeId, locals, graph)
+    local parameters = ast.first[nodeId]
+    local body = parameters and ast.next[parameters]
+    if not body then
+        return
+    end
+
+    local functionLocals = extendLocals(locals)
+    local parameter = ast.first[parameters]
+    while parameter do
+        local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
+        if name then
+            functionLocals[ast.data[name]] = name
+        end
+        parameter = ast.next[parameter]
+    end
+    local bindings = New 'VM.Graph' (ast, graph)
+    bindings.outerLocals = locals
+    bindBlock(ast, body, functionLocals, bindings)
+end
+
+---@param locals table<string, integer>
+---@param graph VM.Graph
+---@return integer|boolean
+local function bindEnvironment(locals, graph)
+    local environment = locals._ENV
+    if environment then
+        return graph.initializers[environment] or false
+    end
+    if graph.implicitEnvironment ~= nil then
+        return graph.implicitEnvironment
+    end
+    return true
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@param locals table<string, integer>
+---@param graph VM.Graph
+local function bindExpression(ast, nodeId, locals, graph)
+    while ast.kind[nodeId] == 'paren' or ast.kind[nodeId] == 'unary' do
+        nodeId = ast.first[nodeId]
+    end
+    if not nodeId then
+        return
+    end
+    if ast.kind[nodeId] == 'function' then
+        bindFunction(ast, nodeId, locals, graph)
+        return
+    end
+    if ast.kind[nodeId] == 'read' then
+        local name = ast.data[nodeId]
+        local declaration = locals[name]
+        graph.definitions[nodeId] = declaration
+        if declaration then
+            local declaredInitializer = name ~= '_ENV' and graph.declaredInitializers[declaration]
+            local declaredSlot = name ~= '_ENV' and graph.declaredReturnSlots[declaration]
+            if declaredInitializer or declaredSlot then
+                graph.initializers[nodeId] = declaredInitializer or nil
+                graph.returnSlots[nodeId] = declaredSlot or nil
+            else
+                graph.initializers[nodeId] = graph.initializers[declaration]
+                graph.returnSlots[nodeId] = graph.returnSlots[declaration]
+            end
+        else
+            graph.environments[nodeId] = bindEnvironment(locals, graph)
+        end
+        return
+    end
+    local child = ast.first[nodeId]
+    while child do
+        bindExpression(ast, child, locals, graph)
+        child = ast.next[child]
+    end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param statement integer
+---@param locals table<string, integer>
+---@param graph VM.Graph
+local function bindAssignment(ast, statement, locals, graph)
+    local first = ast.first[statement]
+    local count = ast.data[statement]
+    local value = first
+    for _ = 1, count do
+        bindExpression(ast, value, locals, graph)
+        value = ast.next[value]
+    end
+    local current = value
+    while current do
+        bindExpression(ast, current, locals, graph)
+        current = ast.next[current]
+    end
+    local target = first
+    local tailCall, tailIndex
+    local _, finish = guide.getRange(ast, statement)
+    for _ = 1, count do
+        if not target then
+            break
+        end
+        local initializer = value
+        if initializer == nil then
+            initializer = not tailCall
+        end
+        if ast.kind[target] == 'read' then
+            local declaration = graph.definitions[target]
+            if declaration then
+                local localInitializer = initializer
+                if localInitializer == true then
+                    localInitializer = nil
+                end
+                graph.initializers[declaration] = localInitializer
+                graph.initializers[target] = localInitializer
+                local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
+                graph.returnSlots[declaration] = slot
+                graph.returnSlots[target] = slot
+                ls.vm.recordLocalWrite(graph, declaration, ast.data[target])
+            elseif ast.data[target] == '_ENV' then
+                if initializer == true then
+                    initializer = false
+                end
+                graph.implicitEnvironment = initializer
+            end
+        end
+        local name, receiver = environmentName(ast, target)
+        if  graph.globalWrites
+        and name
+        and (receiver or name ~= '_ENV')
+        and graph.environments[receiver or target] == true then
+            graph.globalWrites[target] = { initializer = initializer, finish = finish }
+        elseif graph.fieldWrites and ast.kind[target] == 'field' then
+            graph.fieldWrites[#graph.fieldWrites+1] = {
+                target = target,
+                finish = finish,
+                initializer = not value and tailCall or initializer,
+                returnIndex = not value and tailIndex or nil,
+            }
+        end
+        if value then
+            local following = ast.next[value]
+            if not following and ast.kind[value] == 'call' then
+                tailCall, tailIndex = value, 1
+            end
+            value = following
+        end
+        if tailIndex then
+            tailIndex = tailIndex + 1
+        end
+        target = ast.next[target]
+    end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param child? integer
+---@param locals table<string, integer>
+---@param graph VM.Graph
+local function bindConditionAndBody(ast, child, locals, graph)
+    if child and ast.kind[child] ~= 'block' then
+        bindExpression(ast, child, locals, graph)
+        child = ast.next[child]
+    end
+    if child then
+        bindBlock(ast, child, extendLocals(locals), graph)
+    end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param child? integer
+---@param locals table<string, integer>
+---@param graph VM.Graph
+local function bindFor(ast, child, locals, graph)
+    local loopLocals = extendLocals(locals)
+    while ast.kind[child] == 'name' do
+        loopLocals[ast.data[child]] = child
+        child = ast.next[child]
+    end
+    while child and ast.kind[child] ~= 'block' do
+        bindExpression(ast, child, locals, graph)
+        child = ast.next[child]
+    end
+    if child then
+        bindBlock(ast, child, loopLocals, graph)
+    end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param parent integer
+---@param locals table<string, integer>
+---@param graph VM.Graph
+function bindBlock(ast, parent, locals, graph)
+    local statement = ast.first[parent]
+    local declaredType
+    local signature
+    local signatureGroup
+    local behaviorGroup
+    local noReturn
+    ---@type table<string, VM.NarrowArgument>?
+    local narrowNames
+    while statement do
+        local child = ast.first[statement]
+        local kind = ast.kind[statement]
+        if kind == 'local' or kind == 'global' then
+            child = firstLocalName(ast, statement)
+            if  kind == 'local'
+            and declaredType
+            and child
+            and ast.kind[child] == 'name'
+            and ast.kind[ast.next[child]] ~= 'name' then
+                graph.declaredTypes[child] = declaredType
+            end
+            local value = child
+            while ast.kind[value] == 'name' do
+                value = ast.next[value]
+            end
+            local initializer = value
+            if value and ast.kind[value] == 'function' then
+                if kind == 'local' and signature then
+                    graph.signatures[value] = signature
+                end
+                bindSignatureBehavior(ast, graph, value, noReturn, narrowNames)
+            end
+            while initializer do
+                bindExpression(ast, initializer, locals, graph)
+                initializer = ast.next[initializer]
+            end
+            local tailCall, tailIndex
+            local _, finish = guide.getRange(ast, statement)
+            while child and ast.kind[child] == 'name' do
+                local name = ast.data[child]
+                local valueNode = value or not tailCall
+                if kind == 'local' then
+                    if valueNode ~= true then
+                        graph.initializers[child] = valueNode
+                    end
+                    graph.declaredInitializers[child] = value
+                    locals[name] = child
+                    if not value and tailCall then
+                        local slot = { call = tailCall, index = tailIndex }
+                        graph.returnSlots[child] = slot
+                        graph.declaredReturnSlots[child] = slot
+                    end
+                elseif graph.globalWrites and bindEnvironment(locals, graph) == true then
+                    graph.globalWrites[child] = { initializer = valueNode, finish = finish }
+                end
+                if value then
+                    local following = ast.next[value]
+                    if not following and ast.kind[value] == 'call' then
+                        tailCall, tailIndex = value, 1
+                    end
+                    value = following
+                end
+                if tailIndex then
+                    tailIndex = tailIndex + 1
+                end
+                child = ast.next[child]
+            end
+        elseif ast.kind[statement] == 'local-function' then
+            if child and ast.kind[child] == 'name' then
+                local functionNode = ast.next[child]
+                locals[ast.data[child]] = child
+                graph.initializers[child] = functionNode
+                graph.declaredInitializers[child] = functionNode
+                if functionNode then
+                    graph.signatures[functionNode] = signature or signatureGroup
+                    bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
+                    bindExpression(ast, functionNode, locals, graph)
+                end
+            else
+                bindExpression(ast, child, locals, graph)
+            end
+        elseif kind == 'function-declaration' or kind == 'global-function' then
+            local functionNode = child and ast.next[child]
+            if not child or not functionNode then
+                bindExpression(ast, child, locals, graph)
+            else
+                if kind == 'function-declaration' or ast.kind[child] ~= 'read' then
+                    bindExpression(ast, child, locals, graph)
+                else
+                    graph.environments[child] = bindEnvironment(locals, graph)
+                end
+                local declaration = graph.definitions[child]
+                local name, receiver = environmentName(ast, child)
+                if declaration then
+                    graph.initializers[declaration] = functionNode
+                    graph.returnSlots[declaration] = nil
+                    ls.vm.recordLocalWrite(graph, declaration, ast.data[child])
+                elseif graph.globalWrites
+                and    name
+                and    name ~= '_ENV'
+                and    graph.environments[receiver or child] == true then
+                    local _, finish = guide.getRange(ast, statement)
+                    graph.globalWrites[child] = { initializer = functionNode, finish = finish }
+                elseif graph.fieldWrites and (ast.kind[child] == 'field' or ast.kind[child] == 'method') then
+                    local _, finish = guide.getRange(ast, statement)
+                    graph.fieldWrites[#graph.fieldWrites+1] = { target = child, finish = finish, initializer = functionNode }
+                end
+                graph.signatures[functionNode] = signature or (ast.kind[child] == 'read' and signatureGroup or nil)
+                bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
+                bindExpression(ast, functionNode, locals, graph)
+            end
+        elseif ast.kind[statement] == 'return' then
+            while child do
+                bindExpression(ast, child, locals, graph)
+                child = ast.next[child]
+            end
+        elseif ast.kind[statement] == 'do' then
+            bindBlock(ast, statement, extendLocals(locals), graph)
+        elseif kind == 'if' then
+            while child do
+                bindConditionAndBody(ast, ast.first[child], locals, New 'VM.Graph' (ast, graph))
+                child = ast.next[child]
+            end
+        elseif kind == 'while' then
+            local loopBindings = New 'VM.Graph' (ast, graph)
+            bindConditionAndBody(ast, child, locals, loopBindings)
+        elseif kind == 'repeat' and child then
+            local loopLocals = extendLocals(locals)
+            local loopBindings = New 'VM.Graph' (ast, graph)
+            bindBlock(ast, child, loopLocals, loopBindings)
+            bindExpression(ast, ast.next[child], loopLocals, loopBindings)
+        elseif kind == 'for-numeric' or kind == 'for-in' then
+            local loopBindings = New 'VM.Graph' (ast, graph)
+            bindFor(ast, child, locals, loopBindings)
+        elseif ast.kind[statement] == 'call' then
+            bindExpression(ast, statement, locals, graph)
+        elseif ast.kind[statement] == 'assign' then
+            bindAssignment(ast, statement, locals, graph)
+        end
+        local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
+        signature = ast.kind[annotation] == 'cat-function' and annotation or nil
+        declaredType = ast.kind[annotation] == 'cat-name' and annotation or nil
+        local group = ast.annotationGroups[statement]
+        if group ~= behaviorGroup then
+            behaviorGroup = group
+            noReturn = nil
+            narrowNames = nil
+        end
+        if group and not ast.trailingAnnotations[statement] then
+            if kind == 'cat-noreturn' then
+                noReturn = true
+            elseif kind == 'cat-narrow' then
+                narrowNames = narrowNames or {}
+                bindNarrowAnnotation(ast, narrowNames, statement)
+            end
+        end
+        if not group or group ~= ast.annotationGroups[signatureGroup] then
+            signatureGroup = nil
+        end
+        if  not signatureGroup
+        and (kind == 'cat-param' or kind == 'cat-return')
+        and not ast.trailingAnnotations[statement] then
+            signatureGroup = statement
+        end
+        statement = ast.next[statement]
+    end
+end
+
+--- 构建文件绑定图，或从父图初始化隔离的绑定状态。
+---@param ast LuaParser.AstSnapshot
+---@param parent? VM.Graph
+function Graph:__init(ast, parent)
+    self.initializers = {}
+    if parent then
+        self.definitions          = parent.definitions
+        self.declaredTypes        = parent.declaredTypes
+        self.flowReads            = parent.flowReads
+        self.capturedWrites       = parent.capturedWrites
+        self.reassignedLocals     = parent.reassignedLocals
+        self.outerLocals          = parent.outerLocals
+        self.environments         = parent.environments
+        self.signatures           = parent.signatures
+        self.noReturnSignatures   = parent.noReturnSignatures
+        self.narrowSignatures     = parent.narrowSignatures
+        self.typeReads            = parent.typeReads
+        self.returnSlots          = parent.returnSlots
+        self.declaredInitializers = parent.declaredInitializers
+        self.declaredReturnSlots  = parent.declaredReturnSlots
+        self.implicitEnvironment  = parent.implicitEnvironment
+        return
+    end
+
+    local localTypes = {}
+    self.definitions          = {}
+    self.environments         = {}
+    self.signatures           = {}
+    self.noReturnSignatures   = {}
+    self.narrowSignatures     = {}
+    self.typeReads            = {}
+    self.returnSlots          = {}
+    self.globalWrites         = {}
+    self.fieldWrites          = {}
+    self.declaredInitializers = {}
+    self.declaredReturnSlots  = {}
+    self.declaredTypes        = {}
+    self.flowReads            = {}
+    self.capturedWrites       = {}
+    self.reassignedLocals     = {}
+    self.localTypes           = localTypes
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'class' or kind == 'cat-alias' then
+            local name, fileLocal = annotationName(ast, nodeId, kind == 'class' and nodeId or nil)
+            if name and fileLocal then
+                local nodes = localTypes[name] or {}
+                nodes[#nodes+1] = nodeId
+                localTypes[name] = nodes
+            end
+        end
+    end
+    bindBlock(ast, ast.root, {}, self)
+    ls.vm.analyzeFlow(ast, self)
+end
+
+--- 获取文件快照的绑定图，首次访问时构建。
+---@param uri Uri
+---@return VM.Graph?
+function VM:getGraph(uri)
+    local graph = self.graphs[uri]
+    if not graph and self.files[uri] then
+        graph = New 'VM.Graph' (self.files[uri])
+        self.graphs[uri] = graph
+    end
+    return graph
+end
+
+--- 查询各文件在读取点可见的最近共享环境写入。
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@return table<Uri, integer?>?
+function VM:getSharedEnvironmentWrites(uri, nodeId, name)
+    local candidates = self:getDeclarations('global:' .. name)
+    if not candidates then
+        return nil
+    end
+    local offset = guide.getRange(self.files[uri], nodeId)
+    local writes = {}
+    for source, nodes in pairs(candidates) do
+        local graph = self:getGraph(source)
+        local lastFinish = -1
+        for _, target in ipairs(nodes) do
+            local write = graph?.globalWrites?[target]
+            if  write
+            and write.finish >= lastFinish
+            and (source ~= uri or write.finish <= offset) then
+                writes[source] = target
+                lastFinish = write.finish
+            end
+        end
+    end
+    return writes
+end
+
+--- 查询读取节点的词法声明或共享环境写入位置。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Declarations?
+function VM:getDefinitions(uri, nodeId)
+    local ast = self.files[uri]
+    local graph = self:getGraph(uri)
+    if not ast or not graph then
+        return nil
+    end
+    local declaration = graph.definitions[nodeId]
+    if declaration then
+        return { [uri] = { declaration } }
+    end
+    local name, receiver = environmentName(ast, nodeId)
+    if not name or graph.environments[receiver or nodeId] ~= true then
+        return nil
+    end
+    local writes = self:getSharedEnvironmentWrites(uri, nodeId, name)
+    if not writes or next(writes) == nil then
+        return nil
+    end
+    local locations = {}
+    for source, target in pairs(writes) do
+        locations[source] = { target }
+    end
+    return locations
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param parent integer
+---@param offset integer
+---@param visible table<string, integer>
+local function collectVisibleLocals(ast, parent, offset, visible)
+    local statement = ast.first[parent]
+    while statement do
+        local start, finish = guide.getRange(ast, statement)
+        if start >= offset then
+            return
+        end
+        local kind = ast.kind[statement]
+        if kind == 'local' and finish < offset then
+            local declaration = firstLocalName(ast, statement)
+            while ast.kind[declaration] == 'name' do
+                visible[ast.data[declaration]] = declaration
+                declaration = ast.next[declaration]
+            end
+        elseif kind == 'do' and offset < finish then
+            collectVisibleLocals(ast, statement, offset, visible)
+            return
+        end
+        statement = ast.next[statement]
+    end
+end
+
+--- 查询指定位置可见的局部变量，返回名称到声明节点的映射。
+---@param uri Uri
+---@param offset integer # 零基字节偏移
+---@return table<string, integer>
+function VM:getVisibleLocals(uri, offset)
+    local ast = self.files[uri]
+    local visible = {}
+    if ast then
+        collectVisibleLocals(ast, ast.root, offset, visible)
+    end
+    return visible
+end

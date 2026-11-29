@@ -237,6 +237,7 @@ end
 ---@type {fingerprint: string?, data: table<Uri, {name: string, searcher: string}[]>}
 Scope.visiblePathCache = nil
 
+--- 清除可见模块路径的缓存，使下次查询重新构建。
 function Scope:invalidateVisiblePaths()
     self.visiblePathCache = nil
 end

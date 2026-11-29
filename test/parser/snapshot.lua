@@ -735,11 +735,13 @@ do
 	assert(#ast.errors == 0)
 	local constructor = ast.first[ast.first[ast.root]]
 	local firstField = ast.first[constructor]
-	local annotations = ast.tableAnnotations[constructor]
+	local annotations = assert(ast.tableAnnotations[constructor])
+	local firstAnnotation = assert(annotations[1])
+	local secondAnnotation = assert(annotations[2])
 	assert(ast.kind[firstField] == 'table-name' and ast.kind[ast.next[firstField]] == 'table-item')
-	assert(#annotations == 2 and ast.kind[annotations[1]] == 'cat-type' and ast.kind[annotations[2]] == 'cat-type')
-	assert(ast.annotationComments[annotations[1]] == ast.comments[1])
-	assert(ast.annotationComments[annotations[2]] == ast.comments[2])
+	assert(#annotations == 2 and ast.kind[firstAnnotation] == 'cat-type' and ast.kind[secondAnnotation] == 'cat-type')
+	assert(ast.annotationComments[firstAnnotation] == ast.comments[1])
+	assert(ast.annotationComments[secondAnnotation] == ast.comments[2])
 end
 
 do

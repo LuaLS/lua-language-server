@@ -1,0 +1,151 @@
+# snapshot-local-nil-narrowing Specification
+
+## Purpose
+
+让快照 VM 对同一函数或主块内的局部变量读取应用明确的判空事实，同时保持原声明类型不变，为后续控制流分析提供一个独立可验收的起点。
+
+## Requirements
+
+### Requirement: 真分支内只排除同一局部绑定的 nil 成员
+
+在同一函数或主块内，`if value ~= nil then` 的真分支中，若已知局部绑定 `value` 的类型是包含 `nil` 的联合，且该读取前的判空事实仍成立，VM SHALL 只对该读取排除 `nil`。其他成员 SHALL 保留，声明类型 SHALL NOT 被改写。无法证明事实时 SHALL 保留原有读取行为。
+
+#### Scenario: 分支内外使用同一个声明
+- **WHEN** `value` 的原类型为 `string | nil`，分别查询条件之前、`if value ~= nil then` 的真分支内、`else` 内以及 `if` 之后对 `value` 的读取
+- **THEN** 真分支内 SHALL 得到 `string`，其他三个读取 SHALL 仍得到 `string | nil`
+
+#### Scenario: 排除 nil 不等于按真假收窄
+- **WHEN** 原类型为 `boolean | nil` 的局部变量通过同一判空条件
+- **THEN** 真分支的读取 SHALL 保留 `boolean`
+
+#### Scenario: 同名局部和内层函数不继承事实
+- **WHEN** 真分支内读取另一个同名局部绑定，或在内层函数中读取外层被判空的变量
+- **THEN** 这些读取 SHALL 继续使用它们原有的类型
+
+### Requirement: 局部写入使先前的判空事实失效
+
+若同一绑定的写入可能发生在该判空检查与读取之间，VM SHALL NOT 使用先前的事实；本阶段 SHALL 继续用原有类型求值，不用赋值右侧更新读值。
+
+#### Scenario: 写入前后各读一次
+- **WHEN** 类型为 `string | nil` 的局部变量在真分支内先被读取，再被重新赋值，随后再次读取
+- **THEN** 第一次读取 SHALL 得到 `string`，第二次 SHALL 保留 `string | nil`
+
+#### Scenario: 内层分支可能写入
+- **WHEN** 真分支内的嵌套条件分支可能给同一绑定赋值，之后在外层真分支内读取
+- **THEN** 后续读取 SHALL NOT 继续沿用外层判空事实
+
+### Requirement: 局部判空事实在可到达分支出口合流
+
+同一函数或主块内，VM SHALL 在 `x ~= nil` 的真路径和 `x == nil` 的假路径识别同一局部绑定的非空事实。`if` 后的读取 SHALL 只采用所有可到达出口共有且仍有效的非空事实；缺少 `else` 时 SHALL 计入全部条件不成立的路径。明确由同一函数或主块的 `return` 终止的路径 SHALL NOT 参与合流。无法证明时 SHALL 保留原有读取行为。
+
+#### Scenario: 判空后提前返回
+- **WHEN** `x` 为 `string | nil`，且 `if x == nil then return end` 后读取 `x`
+- **THEN** 该读取 SHALL 得到 `string`，声明仍为 `string | nil`
+
+#### Scenario: 判空分支未终止
+- **WHEN** `x` 为 `string | nil`，且 `if x == nil then end` 后读取 `x`
+- **THEN** 该读取 SHALL 仍得到 `string | nil`
+
+#### Scenario: 仅终止路径写入
+- **WHEN** 已判空的 `x` 在一个分支中被写入且该分支随后明确返回，其他可到达路径没有写入
+- **THEN** 后续读点 SHALL 保留非空事实；若写入路径没有返回，则 SHALL 不沿用该事实
+
+#### Scenario: 内层函数返回
+- **WHEN** 判空分支中的 `return` 只属于内层函数且外层分支仍可继续
+- **THEN** VM SHALL NOT 把该外层分支排除在合流之外
+
+### Requirement: 局部判空事实沿循环和跳转的可达路径传递
+
+VM SHALL 将 `while`、`repeat`、数值 `for` 和泛型 `for` 的正常路径、回边与出口分开处理，且只使用全部可达前驱共有的非空事实。`break` SHALL 到达最近一层循环的出口；能解析的 `goto` SHALL 到达同一函数或主块中可见的对应标签，不到达下一条语句。无法解析目标时 SHALL 保守回退。不可达语句 SHALL 仍参与词法绑定，不参与事实合流。
+
+#### Scenario: 循环正常退出与 break
+- **WHEN** 类型为 `string | nil` 的 `x` 经过 `while x == nil do ... end`
+- **THEN** 正常退出 SHALL 携带非空事实；若存在可达的 `break` 出口且该路径未证明非空，循环之后 SHALL 保留原类型
+
+#### Scenario: 回边可能写入
+- **WHEN** 循环入口前已证明 `x` 非空，但循环回边前可能给 `x` 赋值，且回到循环体时没有重新判空
+- **THEN** 循环体内的读取 SHALL NOT 沿用第一次进入循环时的非空事实
+
+#### Scenario: 跳转绕过守卫
+- **WHEN** `goto` 令一条路径绕过判空到达标签
+- **THEN** 标签之后 SHALL NOT 仅凭顺序路径上的判空收窄；若所有到达标签的路径都保有该事实，则 SHALL 保留它
+
+### Requirement: 固定字段读点应用非空事实
+
+VM SHALL 按同一局部绑定和固定字面量键识别字段判空事实，并在全部可达前驱都保有该事实时，只从对应字段读取排除 `nil`。VM SHALL NOT 改写字段声明、由字段推断接收者类型，或把事实传播给别名。接收者重绑、可能命中该字段的写入，以及无法证明无副作用的调用 SHALL 使事实失效。
+
+#### Scenario: 等价的字段写法
+- **WHEN** 类型为 `string | nil` 的 `box.uri` 经过 `if box.uri == nil then return end`
+- **THEN** 后续的 `box['uri']` SHALL 得到 `string`
+
+#### Scenario: 判空后发生潜在修改
+- **WHEN** 判空后到读取前，局部接收者被重绑、可能指向同一表的别名写入同一个键、发生无法确定键的写入或发生未知调用
+- **THEN** 字段读取 SHALL 保留未收窄的类型；单独写入另一个已知键 SHALL NOT 使该事实失效
+
+### Requirement: 稳定局部调用的签名可以终止路径
+
+对普通调用语句，若 VM 能沿未重绑的局部初始化链确认唯一目标且其签名声明 `---@noreturn`，该调用 SHALL NOT 有顺序后继。目标未知、局部链可能重绑或调用可以被跳过时 SHALL 保留后继。该规则 SHALL NOT 修改签名的返回值类型。
+
+#### Scenario: 稳定的局部别名
+- **WHEN** `local f = fail` 中的 `fail` 签名明确声明 `---@noreturn`，两者均未重绑，且 `if x == nil then f() end` 后读取 `x`
+- **THEN** 判空分支 SHALL NOT 到达后续读点，原类型为 `string | nil` 的 `x` SHALL 收窄为 `string`
+
+#### Scenario: 可重绑或可跳过的调用
+- **WHEN** `f` 可能被重绑到能正常返回的函数，或守卫中的调用是可选调用
+- **THEN** 后续读点 SHALL NOT 据此排除判空分支
+
+### Requirement: 稳定局部调用正常返回可以证明直接实参为真
+
+普通调用语句的唯一稳定局部目标带有无目标类型的 `---@narrow 参数名` 时，VM SHALL 将对应位置的直接局部实参标记为真，事实仅从正常返回后继开始生效。已知且有可保留成员的联合 SHALL 排除 `false` 和 `nil`；`boolean` 的真值子集 SHALL 为 `true`。VM SHALL NOT 改写声明或据此判断整条路径不可达。显式类型断言及不能证明目标稳定的调用 SHALL NOT 建立该事实。
+
+#### Scenario: 调用用原类型读取实参
+- **WHEN** `x` 为 `string | false | nil`，作为带真值断言的固定形参直接传入稳定局部函数
+- **THEN** 调用处实参 SHALL 保留原类型，正常返回后的读取 SHALL 为 `string`
+
+#### Scenario: 真值与非空合流
+- **WHEN** 一条路径断言 `x` 为真，另一条可达路径只证明 `x` 非空
+- **THEN** 合流后的读取 SHALL 保留 `false`；后续重新写入 `x` SHALL 撤销合流得到的事实
+
+### Requirement: 稳定局部调用正常返回可以收窄直接实参的类型
+
+普通调用语句的唯一稳定局部目标带有显式命名类型的 `---@narrow 参数名 类型` 时，VM SHALL 只对对应固定位置的直接局部实参建立正常返回后的类型约束。VM SHALL 在读点按约束与现有类型的可证交集收窄，不改声明或路径可达性。合流只使用所有可达前驱共有的显式约束；该绑定可能被写入时 SHALL 撤销先前约束。
+
+#### Scenario: 相容和开放类型
+- **WHEN** 将 `string | nil` 或 `any` 的直接局部实参传给声明 `---@narrow 参数名 string` 的稳定局部目标
+- **THEN** 调用处实参 SHALL 保留原类型；调用正常返回后 SHALL 读到 `string`
+
+#### Scenario: 类型不相交
+- **WHEN** 原类型为 `number` 的实参经过 `---@narrow 参数名 string` 断言
+- **THEN** 后续读点 SHALL 保留 `number`，该调用 SHALL NOT 据此失去顺序后继
+
+#### Scenario: 路径绕过断言或后续写入
+- **WHEN** 存在可达前驱没有建立相同类型约束，或在断言后可能写入同一局部绑定
+- **THEN** VM SHALL NOT 在后续读点使用该约束
+
+### Requirement: 条件分支按真假收窄局部绑定和固定字段
+
+直接以局部绑定或固定字段作为条件时，VM SHALL 在真值路径排除 `false` 和 `nil`，在假值路径只保留这两个可能值；`not` SHALL 交换路径。VM SHALL 只收窄仍有相容值的读点，不改写声明。条件后的事实 SHALL 按可达前驱合流，并沿用局部绑定与固定字段原有的写入失效规则。
+
+#### Scenario: 开放类型的两侧和合流
+- **WHEN** `x` 的原类型为 `any`，查询 `if x then ... else ... end` 两侧及两侧均可达的合流读点
+- **THEN** 真侧 SHALL 为 `truly`，假侧 SHALL 为 `falsy`（`false | nil`），合流后 SHALL 为 `any`
+
+#### Scenario: 固定字段的假值守卫
+- **WHEN** `box.uri` 的原类型为 `string | nil`，且 `if not box.uri then return end` 后读取 `box['uri']`
+- **THEN** 在没有可能修改该字段的操作时，字段读值 SHALL 为 `string`
+
+### Requirement: 短路表达式按实际执行路径传播事实并返回操作数
+
+`and` SHALL 只在左侧为真时执行右侧，`or` SHALL 只在左侧为假时执行右侧。条件位置 SHALL 分别合流到真假出口，值位置 SHALL 合流到表达式之后。右侧读点 SHALL 使用仍有效的局部和固定字段事实；被跳过的调用 SHALL NOT 清除字段事实。结果 SHALL 为选中操作数的单个值，两侧均可能返回时 SHALL 合并可作为短路结果的左值成员和右侧首值，确定跳过右侧时 SHALL NOT 求取右侧。
+
+#### Scenario: 右侧读点与值位置合流
+- **WHEN** `value` 的类型为 `string | nil`，求值 `value and use(value)` 后再读取 `value`
+- **THEN** 右侧实参 SHALL 为 `string`，表达式之后的读取 SHALL 仍为 `string | nil`
+
+#### Scenario: 只合流可到达的条件路径
+- **WHEN** `value` 的类型为 `string | nil`，且 `value or guard` 为假
+- **THEN** 假侧对 `value` 的读取 SHALL 为 `nil`，真侧 SHALL NOT 仅凭整个条件为真排除 `nil`
+
+#### Scenario: 选中操作数而非布尔结果
+- **WHEN** 求值 `false and missing()`，或 `value or false` 且 `value` 的类型为 `string | nil`
+- **THEN** 前者 SHALL 得到 `false` 且不求取 `missing()`，后者 SHALL 得到 `string | false`

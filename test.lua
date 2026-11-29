@@ -11,6 +11,7 @@ test.arg = {}
 
 require 'master'
 require 'filesystem'
+require 'vm'
 
 test.rootPath = ls.env.ROOT_PATH .. '/test_root'
 test.rootUri  = ls.uri.encode(test.rootPath)
@@ -95,10 +96,12 @@ ls.await.call(function ()
         ---@diagnostic disable-next-line
         lt = require 'test.ltest'
 
-        print('开始测试（当前仅运行基础工具和独立快照测试）')
+        print('开始测试（基础工具、快照和进程内 LSP 测试）')
         test.require 'test.tools'
         test.require 'test.parser.snapshot'
         test.require 'test.vm.snapshot'
+        test.require 'test.project.snapshot'
+        test.require 'test.lsp.hover'
         if test.filter and not test.loadedAnyFile then
             error('过滤器 "' .. test.filter .. '" 没有匹配到任何测试文件，请检查路径是否正确')
         end
@@ -111,11 +114,13 @@ ls.await.call(function ()
         print('测试完成')
     else
         print('测试失败：\n' .. err)
-        if LAST_URI then
-            print('最后处理的文件：' .. LAST_URI)
+        local lastUri = rawget(_G, 'LAST_URI')
+        if type(lastUri) == 'string' then
+            print('最后处理的文件：' .. lastUri)
         end
-        if LAST_CODE then
-            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', LAST_CODE)
+        local lastCode = rawget(_G, 'LAST_CODE')
+        if type(lastCode) == 'string' then
+            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', lastCode)
         end
     end
     thread.sleep(1000)

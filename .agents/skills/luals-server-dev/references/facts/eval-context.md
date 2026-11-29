@@ -2,6 +2,78 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
+## S1 新快照 VM 可独立加载目录并测量求值
+
+- 断言：目录测试不启动 LSP，递归发布 Lua 文件后，再在同一求值上下文内查询快照。默认夹具显式断言跨文件求值结果；外部目录的完成数表示查询覆盖情况，不表示语义正确率。
+- 证据：`test/project/snapshot.lua`。`--test project.snapshot --mem-limit=2`：2 个文件、0 条语法错误、3/3 个查询完成，跨文件表达式的返回类型为 `integer`，不再断言具体值 `42`。
+
+- 实测：`--test project.snapshot --test-project=test/vm/snapshot --mem-limit=2`：6 个文件、30,032 字节，默认解析配置下报告 1 条语法错误，724/1,922 个查询完成；加载/求值 CPU 时间为 0.009/0.003 秒；GC 后 Lua 堆为加载前 0.74、加载后 0.98、求值后 1.06 MiB。Lua 堆不等于进程驻留或峰值内存。
+- 代码：`test/project/snapshot.lua`，通过 `script/vm/vm.lua` 发布并查询。
+- 状态：成立（2026-11-29；目录测试入口与内置夹具已运行）。
+
+## S2 局部读取提供声明类型，不向算术传播常量
+
+- 断言：`local x = 1; return x` 得到 `integer`。对 `x` 后续赋值不改变初始化给出的声明类型。`1 + 1` 折叠为 `2`，`x + 1` 和 `(object.count) + 1` 只得到 `integer`。
+- 证据：`test/vm/snapshot/evaluation.lua`。新增读取回归在修正前得到数字 `1` 而失败；修正后 `--test vm.snapshot` 和当前启用的全量测试通过。
+- 代码：`script/vm/ast.lua` 的局部声明绑定、`script/vm/semantic.lua` 的 `evaluateInitializer` 和 `evaluateOperation`。
+- 状态：成立。
+
+## S3 显式类型随发布换代，未完成结果不入缓存
+
+- 断言：单局部的显式 `string` 与 `any` 优先于隐式初始化类型。跨文件别名发布、替换、移除后，读取依次得到新类型或未完成；循环和不可见别名不产生完成态缓存。同名声明结果见 S5。类的直接声明字段不需要初始化表里存在同名字段。
+- 证据：`test/vm/snapshot/evaluation.lua`。显式 `string` 回归在接入前实际为 `integer`；修正后 `--test vm.snapshot` 和当前启用的全量测试通过。目录夹具仍为 2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。
+- 代码：`script/vm/ast.lua` 的声明绑定、`script/vm/semantic.lua` 的命名类型求值与类字段查询。
+- 状态：成立。
+
+## S4 普通函数注解进入共享调用签名
+
+- 断言：固定形参按名称补充基本类型，逆序注解不改变形参顺序；未标注项及默认返回仍为 `any`。多条返回注解保留 `integer, nil, string` 三个位置，不采用函数体或实参的值。跨文件全局函数的返回类型随发布从 `integer` 换为 `string`，删除声明后求值未完成且不缓存。
+- 证据：`test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/cache.lua`。参数和返回用例在接入前分别失败于默认 `any`；接入后 `--test vm.snapshot` 和当前启用的全量测试通过。目录夹具维持 2 个文件、0 条语法错误、3/3 个查询完成及 `integer` 返回类型。
+- 代码：`script/vm/ast.lua` 的普通函数声明绑定、`script/vm/semantic.lua` 的 `declaredSignature` 与 `applySignature`。
+- 状态：成立。
+
+## S5 命名类型合并与普通签名共享求值
+
+- 断言：可见的同名别名求值取联合，若同名类可见则只取类。类的直接字段优先于继承字段，跨文件普通同键按文件名和 URI 顺序取第一项，反转发布次序不改变结果。类贡献换代立即更新后续查询；别名有循环时不缓存部分联合。普通签名按声明文件解析类型，并保留固定返回中的 `nil` 空槽。
+- 证据：`test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/cache.lua`。新用例分别在接入前失败于同名别名未完成、后续声明字段未完成、签名参数退回 `any`；接入后 `--test vm.snapshot` 和当前启用的全量测试通过。内置目录仍为 2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。目标工程语义诊断改前、改后、移除和新增均不可测。
+- 代码：`script/vm/ast.lua` 的命名类型声明收集、`script/vm/semantic.lua` 的 `evaluateType`、`evaluateClassField` 与 `declaredSignature`。
+- 状态：成立。
+
+## S6 内置类型经注解、别名和普通签名共享求值
+
+- 断言：`any`、`unknown`、`truly` 和 `never` 经直接注解或别名读取均返回各自的抽象类型；`never` 与已完成的 `nil` 和未完成查询不同。`falsy` 是成员为字面量 `false` 和 `nil` 的联合，同名别名合并不重复其成员。普通签名保留预设名，调用结果保留 `falsy, nil, never` 三个位置，不采用函数体返回值。
+- 证据：`test/vm/snapshot/evaluation.lua`。接入前 `unknown` 求值未完成；接入后 `--test vm.snapshot` 和当前启用的全量测试通过。独立目录夹具仍为 2 个文件、83 字节、0 条语法错误、3/3 个查询完成，跨文件返回 `integer`。
+- 代码：`script/vm/semantic.lua` 的 `basicTypes`、`typeValue`、`evaluateType` 和 `applySignature`。
+- 状态：成立。
+
+## S7 求值器的类型警告复查
+
+- 断言：在 VS Code「问题」面板按 `**/script/vm/semantic.lua` 筛选，求值器不再显示这一轮核对的警告。
+- 证据：同一筛选改前 41 条，改后无结果；当前启用的全量测试及目录夹具通过。
+- 代码：`script/vm/semantic.lua` 的 AST 与绑定图断言、可选节点守卫及类型对象识别。
+- 状态：成立。
+
+## S8 VM AST 绑定器的类型警告复查
+
+- 断言：在 VS Code「问题」面板按 `**/script/vm/**` 筛选，不再显示 AST 绑定器的可选节点 ID 和初始化值类型警告。
+- 证据：同一筛选改前 25 条，均在绑定器；改后无结果。当前启用的全量测试及目录夹具通过。
+- 代码：`script/vm/ast.lua` 的声明扫描、赋值遍历和函数签名绑定。
+- 状态：成立。
+
+## S9 已知键命中状态独立于求值完成状态
+
+- 断言：普通表的 `false` 值命中，写入 `nil` 后未命中，未完成的写入使存在性无法判定。类字段有声明即命中，即使其类型未解析；没有声明时，未解析的基类使查询返回无法判定。原求值结果不变。
+- 证据：`test/vm/snapshot/evaluation.lua`。新增断言在接口接入前失败，接入后 `--test vm.snapshot` 和当前启用的全量测试通过；项目夹具仍为 3/3 个查询完成。
+- 代码：`script/vm/field.lua` 的 `VM:getFieldStatus`、普通表写入查找和类字段查找。
+- 状态：成立。
+
+## S10 跨文件快照换代反映在悬浮响应
+
+- 断言：依赖文件更新后，不变的请求文件仍使用同一份 AST，悬浮类型随依赖快照更新，UTF-16 范围不变。
+- 证据：`test/lsp/hover.lua`。修复前实际返回 `table`；修复后依次返回 `integer`、`boolean`、`string`，当前启用的全量测试通过。用例直接调用协议 handler，不经过消息传输。
+- 代码：`script/feature/snapshot.lua` 的抽象类型展示。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

@@ -1191,7 +1191,8 @@ local function annotatedSignature(ast, nodeId)
 end
 
 local basicTypes = {
-    ['any'] = true, ['nil'] = true, ['boolean'] = true, ['string'] = true,
+    ['any'] = true, ['unknown'] = true, ['truly'] = true, ['falsy'] = true, ['never'] = true,
+    ['nil'] = true, ['boolean'] = true, ['string'] = true,
     ['integer'] = true, ['float'] = true, ['number'] = true, ['table'] = true,
     ['function'] = true, ['thread'] = true, ['userdata'] = true,
 }
@@ -1291,15 +1292,6 @@ function argumentType(value)
     return kind == 'number' and math.type(value) or kind
 end
 
-function typeValue(name)
-    if name == 'any' then
-        return anyValue
-    end
-    if name ~= 'nil' then
-        return setmetatable({ type = name }, abstractType)
-    end
-end
-
 local function typeDeclarations(vm, uri, name)
     local classes, aliases = {}, {}
     local function collect(source, nodes)
@@ -1336,7 +1328,7 @@ local function sameType(left, right)
     if left == right then
         return true
     end
-    if not left or not right or left.type ~= right.type then
+    if type(left) ~= 'table' or type(right) ~= 'table' or left.type ~= right.type then
         return false
     end
     local leftClasses, rightClasses = left.classes, right.classes
@@ -1356,7 +1348,7 @@ local function sameType(left, right)
 end
 
 local function addUnionMember(members, value)
-    local nested = value?.members
+    local nested = type(value) == 'table' and value.members
     if nested then
         for index = 1, nested.n do
             addUnionMember(members, nested[index])
@@ -1378,9 +1370,22 @@ local function unionValue(members)
     end
     local names = {}
     for index = 1, members.n do
-        names[index] = members[index]?.type or 'nil'
+        local member = members[index]
+        names[index] = type(member) == 'table' and member.type or tostring(member)
     end
     return setmetatable({ type = table.concat(names, ' | '), members = members }, abstractType)
+end
+
+function typeValue(name)
+    if name == 'any' then
+        return anyValue
+    end
+    if name == 'falsy' then
+        return unionValue { false, n = 2 }
+    end
+    if name ~= 'nil' then
+        return setmetatable({ type = name }, abstractType)
+    end
 end
 
 local function withoutNil(value)

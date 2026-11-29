@@ -47,6 +47,58 @@ local value = 1
 return value
 ]], 'any')
 
+local function expectFalsy(value)
+    assert(type(value) == 'table')
+    lt.assertEquals(value.type, 'false | nil')
+    lt.assertEquals(value.members, { false, n = 2 })
+end
+
+for _, name in ipairs { 'any', 'unknown', 'truly', 'never' } do
+    expectReturnType([[
+    ---@type {name}
+    local value
+    return value
+    ]] % { name = name }, name)
+    expectReturnType([[
+    ---@alias Preset {name}
+    ---@type Preset
+    local value
+    return value
+    ]] % { name = name }, name)
+end
+
+expectReturn([[
+---@type nil
+local value
+return value
+]], nil)
+
+expectIncomplete [[
+---@type MissingPreset
+local value
+return value
+]]
+
+for _, code in ipairs {
+    [[
+    ---@type falsy
+    local value
+    return value
+    ]],
+    [[
+    ---@alias Preset falsy
+    ---@alias Preset nil
+    ---@alias Preset falsy
+    ---@type Preset
+    local value
+    return value
+    ]],
+} do
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    expectFalsy(value)
+end
+
 do
     local vm = newVM()
     local ast = publishCode(vm, 'usage.lua', [[
@@ -286,6 +338,49 @@ do
     lt.assertEquals(secondValue, nil)
     assert(thirdComplete and type(thirdValue) == 'table')
     lt.assertEquals(thirdValue.type, 'string')
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@param left unknown
+    ---@param right truly
+    ---@param empty never
+    ---@param flag falsy
+    ---@return falsy, nil, never
+    local function values(left, right, empty, flag)
+        return left, right, flag
+    end
+    local first, second, third = values(true, 1, nil, false)
+    return values, first, second, third
+    ]])
+    local function evaluate(node)
+        local value, complete = vm:evaluate('test.lua', node)
+        lt.assertEquals(complete, true)
+        return value
+    end
+    local functionNode = returnRead(ast)
+    local signature = evaluate(functionNode)
+    assert(type(signature) == 'table')
+    lt.assertEquals(signature.parameters, {
+        { name = 'left', type = 'unknown' },
+        { name = 'right', type = 'truly' },
+        { name = 'empty', type = 'never' },
+        { name = 'flag', type = 'falsy' },
+    })
+    lt.assertEquals(signature.returns, {
+        { type = 'falsy' },
+        { type = 'nil' },
+        { type = 'never' },
+    })
+    local first = assert(ast.next[functionNode])
+    local second = assert(ast.next[first])
+    local third = assert(ast.next[second])
+    expectFalsy(evaluate(first))
+    lt.assertEquals(evaluate(second), nil)
+    local empty = evaluate(third)
+    assert(type(empty) == 'table')
+    lt.assertEquals(empty.type, 'never')
 end
 
 expectReturnType([[

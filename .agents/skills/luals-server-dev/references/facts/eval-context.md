@@ -39,6 +39,13 @@
 - 代码：`script/vm/snapshot.lua` 的命名类型声明收集、`evaluateType`、`evaluateClassField` 与 `declaredSignature`。
 - 状态：成立。
 
+## S6 内置类型经注解、别名和普通签名共享求值
+
+- 断言：`any`、`unknown`、`truly` 和 `never` 经直接注解或别名读取均返回各自的抽象类型；`never` 与已完成的 `nil` 和未完成查询不同。`falsy` 是成员为字面量 `false` 和 `nil` 的联合，同名别名合并不重复其成员。普通签名保留预设名，调用结果保留 `falsy, nil, never` 三个位置，不采用函数体返回值。
+- 证据：`test/vm/snapshot/evaluation.lua`。接入前 `unknown` 求值未完成；接入后 `--test vm.snapshot` 和当前启用的全量测试通过。独立目录夹具仍为 2 个文件、83 字节、0 条语法错误、3/3 个查询完成，跨文件返回 `integer`。
+- 代码：`script/vm/snapshot.lua` 的 `basicTypes`、`typeValue`、`evaluateType` 和 `applySignature`。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

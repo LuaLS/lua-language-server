@@ -1,4 +1,4 @@
-local snapshot   = require 'parser.snapshot'
+local snapshot   = require 'parser'
 local guide      = require 'parser.guide'
 local newVM      = ls.vm.create
 local returnRead = require 'test.vm.snapshot.return-read'
@@ -6,7 +6,7 @@ local returnRead = require 'test.vm.snapshot.return-read'
 -- 真实 worker 保留 CRLF 字节范围，并接收主线程传来的解析选项。
 do
     local vm = newVM()
-    local worker = ls.async.create('snapshot-test', 1, 'parser.snapshot-worker')
+    local worker = ls.async.create('snapshot-test', 1, 'parser.worker')
     local code = ([[
     local x = 1
     return x]]):gsub('\n', '\r\n')

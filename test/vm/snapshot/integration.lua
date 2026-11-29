@@ -2,7 +2,7 @@ require 'config'
 require 'scope'
 require 'feature'
 
-local snapshot = require 'parser.snapshot'
+local snapshot = require 'parser'
 local returnRead = require 'test.vm.snapshot.return-read'
 
 local scope <close> = ls.scope.create('snapshot-test-scope', test.rootUri)

@@ -1,0 +1,142 @@
+local parser = require 'parser'
+local guide = require 'parser.guide'
+
+for _, code in ipairs {
+    'local _, And, AND, _VERSION, _1',
+    'return function (...) return (...)[1] end',
+    'return get_point().x',
+    'return {1, 2, 3,}',
+    'obj:remove "a"',
+    "obj:remove 'a'",
+    'obj:remove {a}',
+    'obj:remove [[a]]',
+    'obj:remove [=[a]=]',
+    'for _ in _ do do return end end',
+} do
+    local ast = parser.parse(code)
+    assert(#ast.errors == 0, code)
+end
+
+for _, code in ipairs {
+    'f',
+    'f(',
+    'f(a,',
+    'f(,1)',
+    'f(1,)',
+    'f(,)',
+    'local f = function (,)',
+    'local f = function (,a)',
+    'local f = function (a,)',
+    't = { a = }',
+    't = { a = 1 b = 2 }',
+    'for',
+    'for i',
+    'for i = a',
+    'for i = a, b',
+    'for i = a, b do',
+    'for i,',
+    'for i, v in',
+    'for i, v in a',
+    'for i, v in a do',
+    't = {',
+    't = {a',
+    't = {a =',
+    't = {a = 1,',
+    's = "',
+    's = "123',
+    'if true then elseif end',
+    't[',
+    't[]',
+    't[#',
+    't[#]',
+    '<root>',
+    'table.02X',
+    [[
+return {
+    a
+    ---@param
+    b
+}
+]],
+} do
+    local ast = parser.parse(code)
+    assert(ast.kind[ast.root] == 'chunk', code)
+    assert(#ast.errors > 0, code)
+end
+
+do
+    local ast = parser.parse('-- 中文\r\nreturn 1')
+    local statement = assert(ast.first[ast.root])
+    local start, finish = guide.getRange(ast, statement)
+    assert(start == #'-- 中文\r\n' and finish == #'-- 中文\r\nreturn 1')
+end
+
+local function expectError(ast, index, code, prefix, token)
+    local diagnostic = assert(ast.errors[index], code)
+    assert(diagnostic.code == code, diagnostic.code)
+    assert(diagnostic.start == #prefix and diagnostic.finish == #prefix + #token, code)
+end
+
+for _, example in ipairs {
+    { '', 'global', ' value', 'global' },
+    { '', 'global', ' *', 'global' },
+    { '', 'global', ' function f() end', 'global-function' },
+    { 'local ', '<', 'const> value', 'local' },
+    { 'function named(...', 'args', ') return args[1], args.n, ... end', 'function-declaration' },
+} do
+    local prefix, token, suffix, kind = table.unpack(example)
+    local code = prefix .. token .. suffix
+    local current = parser.parse(code, { version = 'Lua 5.5' })
+    local previous = parser.parse(code, { version = 'Lua 5.4' })
+    assert(#current.errors == 0, code)
+    assert(#previous.errors == 1, code)
+    expectError(previous, 1, 'unsupported-version-symbol', prefix, token)
+    assert(current.kind[assert(current.first[current.root])] == kind, code)
+    assert(previous.kind[assert(previous.first[previous.root])] == kind, code)
+end
+
+for _, example in ipairs {
+    { 'local ', '中文', '', 'unicode-name' },
+    { [[s = ']], [[\c]], [[']], 'invalid-string-escape' },
+    { 't = {1 ', '2', '}', 'expected-table-separator' },
+    { 'function f(..., ', 'a', ') end', 'parameter-after-varargs' },
+    { 'if true then else ', 'elseif', ' true then end', 'branch-after-else' },
+    { 'if a ', 'do', ' end', 'expected-then' },
+    { 'while true ', 'then', ' end', 'expected-do' },
+    { 'return 1\n', 'print', '(1)', 'statement-after-return' },
+    { 'n = ', '1a', '', 'malformed-number' },
+    { [[s = ']], [[\x]], [[zzzzz']], 'invalid-string-escape' },
+    { [[s = ']], [[\555]], [[']], 'invalid-string-escape' },
+    { '--[[unterminated', '', '', 'unfinished-comment' },
+    { '', '/*', ' comment */', 'nonstandard-symbol' },
+    { 'for i ', '=', ' 1 do end', 'invalid-numeric-for-range' },
+    { 'local function f(', 'true', ') end', 'expected-parameter' },
+    { '::label', '', '', 'expected-label-end' },
+} do
+    local prefix, token, suffix, expected = table.unpack(example)
+    local ast = parser.parse(prefix .. token .. suffix)
+    expectError(ast, 1, expected, prefix, token)
+end
+
+for _, example in ipairs {
+    { '', '::', 'label::', 'Lua 5.1' },
+    { 'local x = 1 ', '//', ' 2', 'Lua 5.2' },
+    { 'local x = 1 ', '>>', ' 2', 'Lua 5.2' },
+    { 'local x ', '<', 'close> = 1', 'Lua 5.2' },
+    { 'x = 42', 'LL', '', 'Lua 5.4' },
+    { 'x = ', '0b11011', '', 'Lua 5.4' },
+    { 'x = 12.5', 'i', '', 'Lua 5.4' },
+    { [[s = ']], [[\u{ffffff}]], [[']], 'Lua 5.3' },
+} do
+    local prefix, token, suffix, version = table.unpack(example)
+    local ast = parser.parse(prefix .. token .. suffix, { version = version })
+    assert(#ast.errors == 1, prefix .. token .. suffix)
+    expectError(ast, 1, 'unsupported-version-symbol', prefix, token)
+end
+
+for _, literal in ipairs { "''", '""', '[[text]]', '{}' } do
+    local invalid = 'print(' .. literal .. ':gsub())'
+    local valid = 'print((' .. literal .. '):gsub())'
+    assert(#parser.parse(invalid).errors > 0, invalid)
+    assert(#parser.parse(valid).errors == 0, valid)
+end

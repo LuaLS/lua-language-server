@@ -1,4 +1,4 @@
-local snapshot   = require 'parser.snapshot'
+local snapshot   = require 'parser'
 local returnRead = require 'test.vm.snapshot.return-read'
 local newVM      = ls.vm.create
 

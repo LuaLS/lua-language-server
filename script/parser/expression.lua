@@ -1,0 +1,523 @@
+local guide = require 'parser.guide'
+
+local binaryLevel = {
+    ['or'] = 1, ['||'] = 1,
+    ['and'] = 2, ['&&'] = 2,
+    ['<='] = 3, ['>='] = 3, ['<'] = 3, ['>'] = 3, ['~='] = 3, ['=='] = 3, ['!='] = 3,
+    ['|'] = 4, ['~'] = 5, ['&'] = 6, ['<<'] = 7, ['>>'] = 7,
+    ['..'] = 8, ['+'] = 9, ['-'] = 9,
+    ['*'] = 10, ['//'] = 10, ['/'] = 10, ['%'] = 10,
+    ['^'] = 12,
+}
+local unaryLevel = 11
+local unary = { ['not'] = true, ['#'] = true, ['~'] = true, ['-'] = true, ['!'] = true }
+local aliases = { ['||'] = true, ['&&'] = true, ['!='] = true, ['!'] = true }
+local rightAssociative = { ['..'] = true, ['^'] = true }
+
+---@alias LuaParser.SnapshotPeek fun(): string?, Lexer.Type?, integer?
+
+---@class LuaParser.SnapshotExpressionContext
+---@field text string
+---@field ast LuaParser.AstSnapshot
+---@field lexer Lexer
+---@field tokens Lexer.Result
+---@field minor integer
+---@field jit? boolean
+---@field nonstandard table<string, boolean>
+---@field peek LuaParser.SnapshotPeek
+---@field expressionPeek LuaParser.SnapshotPeek
+---@field add fun(kind: string, start: integer, finish: integer, data?: string|number|boolean): integer
+---@field report fun(code: string, token?: string, start?: integer)
+---@field requireVersion fun(minimum: integer, token: string, start: integer)
+---@field isReserved fun(token?: string): boolean?
+---@field parseComment fun(start: integer, token: string): integer?
+---@field parseInlineAnnotation fun(payload: string, offset: integer, start: integer, finish: integer): integer?
+---@field assignmentOperator fun(token?: string, position?: integer): (string?, integer?)
+---@field functionBody fun(start: integer, finish: integer): integer
+---@field allowsVarargs fun(): boolean
+
+---@class LuaParser.SnapshotExpressions
+---@field parse fun(minimum?: integer): integer? # 解析完整表达式。
+---@field list fun(previous?: integer, finish: integer): (integer?, integer) # 解析并链接逗号分隔的表达式。
+---@field fieldAccess fun(base: integer, token: string, position: integer, start: integer, safe?: boolean): integer # 解析字段或方法访问。
+---@field term fun(): integer? # 仅解析一个表达式项及其后缀。
+
+--- 为当前快照创建共用游标的表达式解析器。
+---@param context LuaParser.SnapshotExpressionContext
+---@return LuaParser.SnapshotExpressions
+local function create(context)
+    local text, ast, tokens = context.text, context.ast, context.tokens
+    local lexer = context.lexer
+    local minor, nonstandard = context.minor, context.nonstandard
+    local peek, expressionPeek = context.peek, context.expressionPeek
+    local add, report = context.add, context.report
+    local requireVersion, isReserved = context.requireVersion, context.isReserved
+
+    ---@param start integer
+    ---@return integer?
+    local function numberLiteral(start)
+        local kind, value, finish, suffix = lexer:scanNumber(text, tokens, start, context.jit, report)
+        if not kind or not finish then
+            return nil
+        end
+        local nodeId = add(kind, start, finish, value)
+        ast.numberSuffixes[nodeId] = suffix
+        return nodeId
+    end
+
+    ---@param token? string
+    ---@param start? integer
+    ---@return integer?
+    local function stringLiteral(token, start)
+        if not token or not start then
+            return nil
+        end
+        local value, finish = lexer:scanString(text, tokens, token, start, minor, nonstandard, report)
+        if not finish then
+            return nil
+        end
+        return add('string', start, finish, value)
+    end
+
+    ---@type fun(minimum?: integer): integer?
+    local expression
+
+    ---@param start integer
+    ---@return integer
+    local function tableConstructor(start)
+        tokens:next()
+        local finish = start + 1
+        local first, previous
+        local annotations
+        local separated = true
+        while true do
+            local token, kind, position = peek()
+            if token == '}' then
+                tokens:next()
+                finish = position + 1
+                break
+            end
+            if not token or token == 'local' or token == 'return' or token == 'end' then
+                report('expected-close-brace', token, position)
+                break
+            end
+            ---@cast position -nil
+            if token == ',' or token == ';' then
+                if separated then
+                    report('expected-expression', token, position)
+                end
+                tokens:next()
+                separated = true
+                finish = position + 1
+                goto continue
+            end
+            if token == '--' or token == '/*' or (token == '//' and nonstandard['//']) then
+                local annotation = context.parseComment(position, token)
+                if annotation then
+                    annotations = annotations or {}
+                    annotations[#annotations+1] = annotation
+                end
+                goto continue
+            end
+            if not separated then
+                report('expected-table-separator', token, position)
+            end
+
+            local fieldKind = 'table-item'
+            local name, key, keyFinish
+            if token == '[' and not text:find('^%[=*%[', position + 1) then
+                fieldKind = 'table-index'
+                tokens:next()
+                key = expression()
+                if peek() ~= ']' then
+                    local closing, _, closeStart = peek()
+                    report('expected-close-bracket', closing, closeStart)
+                else
+                    local _, _, closeStart = tokens:next()
+                    keyFinish = closeStart + 1
+                end
+            elseif kind == 'Word' and not isReserved(token) then
+                local offset = 1
+                local following, followingKind = tokens:peek(offset)
+                while followingKind == 'NL' do
+                    offset = offset + 1
+                    following, followingKind = tokens:peek(offset)
+                end
+                if following == '=' then
+                    fieldKind, name = 'table-name', token
+                    tokens:next()
+                end
+            end
+            if fieldKind ~= 'table-item' then
+                local equal, _, equalStart = peek()
+                if equal == '=' then
+                    tokens:next()
+                else
+                    report('expected-equals', equal, equalStart)
+                end
+            end
+
+            local value = expression()
+            if value then
+                local _, valueFinish = guide.getRange(ast, value)
+                finish = valueFinish
+            elseif key and keyFinish and peek() == '}' then
+                finish = keyFinish
+            else
+                if peek() == '}' then
+                    goto continue
+                end
+                report('expected-close-brace', nil, finish)
+                break
+            end
+            local field = add(fieldKind, position, finish, name)
+            if key then
+                ast.first[field] = key
+                ast.next[key] = value
+            elseif fieldKind ~= 'table-index' then
+                ast.first[field] = value
+            end
+            if previous then
+                ast.next[previous] = field
+            else
+                first = field
+            end
+            previous, separated = field, false
+            ::continue::
+        end
+        local constructor = add('table', start, finish)
+        ast.first[constructor] = first
+        ast.tableAnnotations[constructor] = annotations
+        return constructor
+    end
+
+    ---@return integer?
+    local function primary()
+        local token, kind, start = peek()
+        if not token then
+            report('expected-expression', token, start)
+            return nil
+        end
+        ---@cast start -nil
+        local valueKind, value
+        if kind == 'Num' or (token == '.' and select(2, tokens:peek(1)) == 'Num') then
+            return numberLiteral(start)
+        elseif token == 'true' or token == 'false' then
+            valueKind, value = 'boolean', token == 'true'
+        elseif token == 'nil' then
+            valueKind = 'nil'
+        elseif token == '...' then
+            if not context.allowsVarargs() then
+                report('varargs-outside-function', token, start)
+            end
+            valueKind = 'varargs'
+        elseif token == 'function' then
+            tokens:next()
+            return context.functionBody(start, start + #token)
+        elseif token == '{' then
+            return tableConstructor(start)
+        elseif token == '(' then
+            tokens:next()
+            local child = expression()
+            local closing, _, closeStart = peek()
+            local finish = start + 1
+            if closing == ')' then
+                finish = closeStart + 1
+                tokens:next()
+            else
+                report('expected-close-paren', closing, closeStart)
+                if child then
+                    local _, childFinish = guide.getRange(ast, child)
+                    finish = childFinish
+                end
+            end
+            local paren = add('paren', start, finish)
+            ast.first[paren] = child
+            return paren
+        elseif token == '"' or token == "'" or token == '`' or token == '[' then
+            local literal = stringLiteral(token, start)
+            if not literal then
+                report('expected-expression', token, start)
+            end
+            return literal
+        elseif kind == 'Word' and not isReserved(token) then
+            tokens:next()
+            return add('read', start, start + #token, token)
+        else
+            report('expected-expression', token, start)
+            return nil
+        end
+        tokens:next()
+        return add(valueKind, start, start + #token, value)
+    end
+
+    ---@param previous? integer
+    ---@param finish integer
+    ---@return integer? first
+    ---@return integer finish
+    local function expressionList(previous, finish)
+        local first
+        while true do
+            local item = expression()
+            if not item then
+                return first, finish
+            end
+            first = first or item
+            if previous then
+                ast.next[previous] = item
+            end
+            previous = item
+            local _, itemFinish = guide.getRange(ast, item)
+            finish = itemFinish
+            local separator, _, separatorStart = expressionPeek()
+            if separator ~= ',' then
+                return first, finish
+            end
+            tokens:next()
+            finish = separatorStart + 1
+        end
+    end
+
+    ---@param base integer
+    ---@param token string
+    ---@param position integer
+    ---@param start integer
+    ---@param safe? boolean
+    ---@return integer
+    local function fieldAccess(base, token, position, start, safe)
+        tokens:next()
+        local key
+        local finish = position + 1
+        if token == '[' then
+            key = expression()
+            if key then
+                local _, keyFinish = guide.getRange(ast, key)
+                finish = keyFinish
+            end
+            local closing, _, closeStart = expressionPeek()
+            if closing == ']' then
+                tokens:next()
+                finish = closeStart + 1
+            else
+                report('expected-close-bracket', closing, closeStart)
+            end
+        else
+            local name, kind, nameStart = expressionPeek()
+            local keyword = kind == 'Word' and isReserved(name)
+            if  kind == 'Word'
+            and nameStart
+            and (not keyword or tokens:rowcol(nameStart) == tokens:rowcol(position)) then
+                tokens:next()
+                if keyword then
+                    report('keyword-field-name', name, nameStart)
+                end
+                finish = nameStart + #name
+                key = add('field-name', nameStart, finish, name)
+            else
+                report('expected-field-name', nil, finish)
+            end
+        end
+        local kind = token == ':' and 'method' or 'field'
+        local field = add(safe and 'safe-' .. kind or kind, start, finish)
+        ast.first[field] = base
+        ast.next[base] = key
+        return field
+    end
+
+    ---@param value integer
+    ---@param start integer
+    ---@param position integer
+    ---@return integer?
+    local function inlineCast(value, start, position)
+        local equals, payloadStart = text:match('^%[(=*)%[%s*@()as[%s]+', position + 3)
+        if not payloadStart then
+            return nil
+        end
+        local closingStart, closingFinish = text:find(']' .. equals .. ']', payloadStart, true)
+        local finish = closingFinish or #text
+        if not closingStart then
+            report('unfinished-comment', nil, #text)
+        end
+        local payload = text:sub(payloadStart, closingStart and closingStart - 1 or finish)
+        local annotation = context.parseInlineAnnotation(payload, payloadStart - 1, position, finish)
+        local nodeId = add('annotated-expression', start, finish)
+        ast.first[nodeId] = value
+        ast.next[value] = annotation
+        return nodeId
+    end
+
+    ---@param callee integer
+    ---@param allowsSuffix boolean
+    ---@return integer
+    local function suffixes(callee, allowsSuffix)
+        local start = guide.getRange(ast, callee)
+        while true do
+            local token, _, position = expressionPeek()
+            local finish
+            local safe = false
+            if allowsSuffix and token == '?' then
+                local following, _, followingStart = tokens:peek(1)
+                if  followingStart and followingStart == position + 1
+                and (following == '.' or following == ':' or following == '[' or following == '(') then
+                    local symbol = '?' .. following
+                    if not nonstandard[symbol] then
+                        report('nonstandard-symbol', symbol, position)
+                    end
+                    tokens:next()
+                    token, position, safe = following, followingStart, true
+                end
+            end
+            local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
+            if token == '--' then
+                ---@cast position -nil
+                local annotated = inlineCast(callee, start, position)
+                if not annotated then
+                    return callee
+                end
+                callee = annotated
+                goto continue
+            elseif not allowsSuffix then
+                return callee
+            elseif not method
+            and    (token == '.' or token == ':'
+                 or (token == '[' and (safe or not text:find('^%[=*%[', position + 1)))) then
+                ---@cast position -nil
+                callee = fieldAccess(callee, token, position, start, safe)
+                goto continue
+            elseif token == '(' then
+                tokens:next()
+                finish = position + 1
+                if expressionPeek() ~= ')' then
+                    local _, argumentsFinish = expressionList(callee, finish)
+                    finish = argumentsFinish
+                end
+                local closing, _, closeStart = expressionPeek()
+                if closing == ')' then
+                    tokens:next()
+                    finish = closeStart + 1
+                else
+                    report('expected-close-paren', closing, closeStart)
+                    local partial = add(safe and 'safe-call' or 'call', start, finish)
+                    ast.first[partial] = callee
+                    return partial
+                end
+            else
+                local argument
+                if token == '{' then
+                    ---@cast position -nil
+                    argument = tableConstructor(position)
+                else
+                    argument = stringLiteral(token, position)
+                end
+                if not argument then
+                    if method and ast.next[ast.first[callee]] then
+                        report('expected-call-arguments', token, position)
+                    end
+                    return callee
+                end
+                ast.next[callee] = argument
+                local _, argumentFinish = guide.getRange(ast, argument)
+                finish = argumentFinish
+            end
+            if minor <= 1 then
+                ---@cast position -nil
+                local _, calleeFinish = guide.getRange(ast, callee)
+                if tokens:rowcol(calleeFinish) ~= tokens:rowcol(position) then
+                    report('ambiguous-call', text:sub(position + 1, finish), position)
+                end
+            end
+            local call = add(safe and 'safe-call' or 'call', start, finish)
+            ast.first[call] = callee
+            callee = call
+            ::continue::
+        end
+    end
+
+    ---@return integer?
+    local function term()
+        local value = primary()
+        if value then
+            return suffixes(value, ast.kind[value] == 'read' or ast.kind[value] == 'paren')
+        end
+    end
+
+    function expression(minimum)
+        local token, _, start = expressionPeek()
+        local left
+        if token and unary[token] then
+            ---@cast start -nil
+            tokens:next()
+            if aliases[token] and not nonstandard[token] then
+                report('nonstandard-symbol', token, start)
+            elseif token == '~' then
+                requireVersion(3, token, start)
+            end
+            local operand = expression(unaryLevel)
+            local finish = start + #token
+            if operand then
+                local _, operandFinish = guide.getRange(ast, operand)
+                finish = operandFinish
+            end
+            left = add('unary', start, finish, token)
+            ast.first[left] = operand
+        else
+            left = term()
+            if not left then
+                return nil
+            end
+        end
+        local leftStart, leftFinish = guide.getRange(ast, left)
+        while true do
+            local operator, _, operatorStart = expressionPeek()
+            if context.assignmentOperator(operator, operatorStart) then
+                return left
+            end
+            local shift = false
+            if operator == '<' or operator == '>' then
+                local following, _, followingStart = tokens:peek(1)
+                if following == operator and followingStart == operatorStart + 1 then
+                    operator = operator .. operator
+                    shift = true
+                end
+            end
+            local level = operator and binaryLevel[operator]
+            if not level or level < (minimum or 1) then
+                return left
+            end
+            ---@cast operator -nil
+            ---@cast operatorStart -nil
+            tokens:next()
+            if shift then
+                tokens:next()
+            end
+            if (level >= 4 and level <= 7) or operator == '//' then
+                requireVersion(3, operator, operatorStart)
+            end
+            if aliases[operator] and not nonstandard[operator] then
+                report('nonstandard-symbol', operator, operatorStart)
+            end
+            local right = expression(rightAssociative[operator] and level or level + 1)
+            local finish = operatorStart + #operator
+            if right then
+                local _, rightFinish = guide.getRange(ast, right)
+                finish = rightFinish
+            end
+            local binary = add('binary', leftStart, math.max(leftFinish, finish), operator)
+            ast.first[binary] = left
+            ast.next[left] = right
+            left, leftFinish = binary, finish
+            if not right then
+                return left
+            end
+        end
+    end
+
+    return {
+        parse       = expression,
+        list        = expressionList,
+        fieldAccess = fieldAccess,
+        term        = term,
+    }
+end
+
+return create

@@ -1,4 +1,4 @@
-local snapshot = require 'parser.snapshot'
+local snapshot = require 'parser'
 local newVM = ls.vm.create
 local fs = require 'bee.filesystem'
 

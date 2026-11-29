@@ -196,7 +196,7 @@ function M:awaitSnapshot(uri)
         return snapshot
     end
     if not snapshotWorker then
-        snapshotWorker = ls.async.create('snapshot', 2, 'parser.snapshot-worker')
+        snapshotWorker = ls.async.create('snapshot', 2, 'parser.worker')
     end
     self.vm:parseSnapshot(snapshotWorker, uri, {
         text = document.text,

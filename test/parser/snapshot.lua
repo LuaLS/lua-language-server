@@ -1,4 +1,4 @@
-local snapshot = require 'parser.snapshot'
+local snapshot = require 'parser'
 local guide = require 'parser.guide'
 
 local function expectRange(ast, nodeId, expectedStart, expectedFinish)

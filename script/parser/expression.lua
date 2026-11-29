@@ -1,5 +1,5 @@
 local guide   = require 'parser.guide'
-local lexical = require 'parser.snapshot-lexical'
+local lexical = require 'parser.lexical'
 
 local binaryLevel = {
     ['or'] = 1, ['||'] = 1,

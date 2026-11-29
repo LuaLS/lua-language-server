@@ -1,7 +1,7 @@
 local guide             = require 'parser.guide'
-local cats              = require 'parser.snapshot-cats'
-local lexical           = require 'parser.snapshot-lexical'
-local createExpressions = require 'parser.snapshot-expression'
+local cats              = require 'parser.cats'
+local lexical           = require 'parser.lexical'
+local createExpressions = require 'parser.expression'
 
 local reserved = {
     ['and'] = true, ['break'] = true, ['do'] = true, ['else'] = true, ['elseif'] = true,

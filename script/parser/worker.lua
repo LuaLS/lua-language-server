@@ -1,4 +1,4 @@
-local snapshot = require 'parser.snapshot'
+local snapshot = require 'parser'
 
 --- 在线程中解析 AST 快照。
 ---@param method 'parse'

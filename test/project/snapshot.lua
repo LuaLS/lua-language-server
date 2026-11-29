@@ -1,5 +1,5 @@
 local snapshot = require 'parser.snapshot'
-local newVM = ls.snapshot.create
+local newVM = ls.vm.create
 local fs = require 'bee.filesystem'
 
 local function heapMiB()

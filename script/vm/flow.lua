@@ -40,14 +40,14 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param firstBranch? integer
 ---@param locals table<string, integer>
----@param graph VM.Snapshot.Graph
----@param bindBranch fun(ast: LuaParser.AstSnapshot, child: integer?, locals: table<string, integer>, graph: VM.Snapshot.Graph, guard?: integer)
-function ls.snapshot.bindBranches(ast, firstBranch, locals, graph, bindBranch)
+---@param graph VM.Graph
+---@param bindBranch fun(ast: LuaParser.AstSnapshot, child: integer?, locals: table<string, integer>, graph: VM.Graph, guard?: integer)
+function ls.vm.bindBranches(ast, firstBranch, locals, graph, bindBranch)
     local child = firstBranch
     local invalidated = {}
     while child do
         local condition = ast.first[child]
-        local branch = New 'VM.Snapshot.Graph' (ast, graph)
+        local branch = New 'VM.Graph' (ast, graph)
         if graph.nonNilLocals then
             branch.nonNilLocals = {}
             for declaration in pairs(graph.nonNilLocals) do
@@ -71,28 +71,28 @@ function ls.snapshot.bindBranches(ast, firstBranch, locals, graph, bindBranch)
 end
 
 --- 在分支体入口登记判空事实。
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 ---@param declaration integer
-function ls.snapshot.assumeNonNil(graph, declaration)
+function ls.vm.assumeNonNil(graph, declaration)
     graph.nonNilLocals = graph.nonNilLocals or {}
     graph.nonNilLocals[declaration] = true
 end
 
 --- 保存局部读取点可用的判空事实。
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 ---@param nodeId integer
 ---@param declaration integer
-function ls.snapshot.recordRead(graph, nodeId, declaration)
+function ls.vm.recordRead(graph, nodeId, declaration)
     if graph.nonNilLocals?[declaration] then
         graph.nonNilReads[nodeId] = declaration
     end
 end
 
 --- 撤销局部写入对应的事实，并登记潜在的闭包写入。
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 ---@param declaration integer
 ---@param name string
-function ls.snapshot.invalidateWrite(graph, declaration, name)
+function ls.vm.invalidateWrite(graph, declaration, name)
     if graph.nonNilLocals then
         graph.nonNilLocals[declaration] = nil
     end
@@ -102,23 +102,23 @@ function ls.snapshot.invalidateWrite(graph, declaration, name)
 end
 
 --- 循环出口不保留入口判空事实。
----@param graph VM.Snapshot.Graph
-function ls.snapshot.clearFacts(graph)
+---@param graph VM.Graph
+function ls.vm.clearFacts(graph)
     graph.nonNilLocals = nil
 end
 
 --- 在判空事实仍有效时过滤联合类型的 nil 成员。
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 ---@param nodeId integer
----@param value? VM.Snapshot.Value
----@param unionValue fun(members: VM.Snapshot.ValuePack): VM.Snapshot.Value?
----@return VM.Snapshot.Value?
-function ls.snapshot.narrowRead(graph, nodeId, value, unionValue)
+---@param value? VM.Value
+---@param unionValue fun(members: VM.ValuePack): VM.Value?
+---@return VM.Value?
+function ls.vm.narrowRead(graph, nodeId, value, unionValue)
     local declaration = graph.nonNilReads[nodeId]
     if not declaration or graph.capturedWrites[declaration] then
         return value
     end
-    local members = ls.snapshot.asType(value)?.members
+    local members = ls.vm.asType(value)?.members
     if not members then
         return value
     end

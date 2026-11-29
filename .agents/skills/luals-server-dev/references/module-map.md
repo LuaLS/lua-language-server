@@ -21,8 +21,8 @@
 
 ## 快照 VM
 
-- `script/vm/init.lua`：声明 `ls.snapshot` 并统一加载 VM 的实现。
-- `script/vm/snapshot.lua`：管理快照发布、声明索引和缓存生命周期。
+- `script/vm/init.lua`：声明 `ls.vm` 并统一加载 VM 的实现。
+- `script/vm/vm.lua`：声明主类 `VM`，通过 `ls.vm.create()` 创建实例；管理 AST 快照发布、声明索引和缓存生命周期。
 - `script/vm/ast.lua`、`script/vm/semantic.lua`、`script/vm/flow.lua`、`script/vm/type.lua`：分别负责 AST 绑定、求值、流收窄和抽象类型。
 
 ## 旧 VM And Coder（历史参考）

@@ -1,6 +1,6 @@
 local guide = require 'parser.guide'
 
----@class VM.Snapshot.Graph
+---@class VM.Graph
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
 ---@field declaredTypes table<integer, integer?>
@@ -17,11 +17,11 @@ local guide = require 'parser.guide'
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer }>
-local Graph = Class 'VM.Snapshot.Graph'
+local Graph = Class 'VM.Graph'
 
----@class VM.Snapshot
----@field graphs table<Uri, VM.Snapshot.Graph?>
-local Snapshot = Class 'VM.Snapshot'
+---@class VM
+---@field graphs table<Uri, VM.Graph?>
+local VM = Class 'VM'
 
 ---@param ast LuaParser.AstSnapshot
 ---@param statement integer
@@ -77,7 +77,7 @@ end
 --- 收集快照对跨文件声明索引的贡献。
 ---@param ast LuaParser.AstSnapshot
 ---@return table<string, integer[]>
-function Snapshot:collectDeclarations(ast)
+function VM:collectDeclarations(ast)
     local declarations = {}
     ---@param name string
     ---@param nodeId integer
@@ -146,7 +146,7 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
 ---@param locals table<string, integer>
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 local function bindFunction(ast, nodeId, locals, graph)
     local parameters = ast.first[nodeId]
     local body = parameters and ast.next[parameters]
@@ -163,13 +163,13 @@ local function bindFunction(ast, nodeId, locals, graph)
         end
         parameter = ast.next[parameter]
     end
-    local bindings = New 'VM.Snapshot.Graph' (ast, graph)
+    local bindings = New 'VM.Graph' (ast, graph)
     bindings.outerLocals = locals
     bindBlock(ast, body, functionLocals, bindings)
 end
 
 ---@param locals table<string, integer>
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 ---@return integer|boolean
 local function bindEnvironment(locals, graph)
     local environment = locals._ENV
@@ -185,7 +185,7 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId? integer
 ---@param locals table<string, integer>
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 local function bindExpression(ast, nodeId, locals, graph)
     while ast.kind[nodeId] == 'paren' or ast.kind[nodeId] == 'unary' do
         nodeId = ast.first[nodeId]
@@ -202,7 +202,7 @@ local function bindExpression(ast, nodeId, locals, graph)
         local declaration = locals[name]
         graph.definitions[nodeId] = declaration
         if declaration then
-            ls.snapshot.recordRead(graph, nodeId, declaration)
+            ls.vm.recordRead(graph, nodeId, declaration)
             local declaredInitializer = name ~= '_ENV' and graph.declaredInitializers[declaration]
             local declaredSlot = name ~= '_ENV' and graph.declaredReturnSlots[declaration]
             if declaredInitializer or declaredSlot then
@@ -227,7 +227,7 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param statement integer
 ---@param locals table<string, integer>
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 local function bindAssignment(ast, statement, locals, graph)
     local first = ast.first[statement]
     local count = ast.data[statement]
@@ -261,7 +261,7 @@ local function bindAssignment(ast, statement, locals, graph)
                 local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
                 graph.returnSlots[declaration] = slot
                 graph.returnSlots[target] = slot
-                ls.snapshot.invalidateWrite(graph, declaration, ast.data[target])
+                ls.vm.invalidateWrite(graph, declaration, ast.data[target])
             elseif ast.data[target] == '_ENV' then
                 if initializer == true then
                     initializer = false
@@ -300,7 +300,7 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param child? integer
 ---@param locals table<string, integer>
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 ---@param guard? integer
 local function bindConditionAndBody(ast, child, locals, graph, guard)
     if child and ast.kind[child] ~= 'block' then
@@ -308,7 +308,7 @@ local function bindConditionAndBody(ast, child, locals, graph, guard)
         child = ast.next[child]
     end
     if guard then
-        ls.snapshot.assumeNonNil(graph, guard)
+        ls.vm.assumeNonNil(graph, guard)
     end
     if child then
         bindBlock(ast, child, extendLocals(locals), graph)
@@ -318,7 +318,7 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param child? integer
 ---@param locals table<string, integer>
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 local function bindFor(ast, child, locals, graph)
     local loopLocals = extendLocals(locals)
     while ast.kind[child] == 'name' do
@@ -337,7 +337,7 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param parent integer
 ---@param locals table<string, integer>
----@param graph VM.Snapshot.Graph
+---@param graph VM.Graph
 function bindBlock(ast, parent, locals, graph)
     local statement = ast.first[parent]
     local declaredType
@@ -426,7 +426,7 @@ function bindBlock(ast, parent, locals, graph)
                 if declaration then
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
-                    ls.snapshot.invalidateWrite(graph, declaration, ast.data[child])
+                    ls.vm.invalidateWrite(graph, declaration, ast.data[child])
                 elseif graph.globalWrites
                 and    name
                 and    name ~= '_ENV'
@@ -448,21 +448,21 @@ function bindBlock(ast, parent, locals, graph)
         elseif ast.kind[statement] == 'do' then
             bindBlock(ast, statement, extendLocals(locals), graph)
         elseif kind == 'if' then
-            ls.snapshot.bindBranches(ast, child, locals, graph, bindConditionAndBody)
+            ls.vm.bindBranches(ast, child, locals, graph, bindConditionAndBody)
         elseif kind == 'while' then
-            local loopBindings = New 'VM.Snapshot.Graph' (ast, graph)
+            local loopBindings = New 'VM.Graph' (ast, graph)
             bindConditionAndBody(ast, child, locals, loopBindings)
-            ls.snapshot.clearFacts(graph)
+            ls.vm.clearFacts(graph)
         elseif kind == 'repeat' and child then
             local loopLocals = extendLocals(locals)
-            local loopBindings = New 'VM.Snapshot.Graph' (ast, graph)
+            local loopBindings = New 'VM.Graph' (ast, graph)
             bindBlock(ast, child, loopLocals, loopBindings)
             bindExpression(ast, ast.next[child], loopLocals, loopBindings)
-            ls.snapshot.clearFacts(graph)
+            ls.vm.clearFacts(graph)
         elseif kind == 'for-numeric' or kind == 'for-in' then
-            local loopBindings = New 'VM.Snapshot.Graph' (ast, graph)
+            local loopBindings = New 'VM.Graph' (ast, graph)
             bindFor(ast, child, locals, loopBindings)
-            ls.snapshot.clearFacts(graph)
+            ls.vm.clearFacts(graph)
         elseif ast.kind[statement] == 'call' then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then
@@ -486,7 +486,7 @@ end
 
 --- 构建文件绑定图，或从父图初始化隔离的绑定状态。
 ---@param ast LuaParser.AstSnapshot
----@param parent? VM.Snapshot.Graph
+---@param parent? VM.Graph
 function Graph:__init(ast, parent)
     self.initializers = {}
     if parent then
@@ -532,11 +532,11 @@ end
 
 --- 获取文件快照的绑定图，首次访问时构建。
 ---@param uri Uri
----@return VM.Snapshot.Graph?
-function Snapshot:getGraph(uri)
+---@return VM.Graph?
+function VM:getGraph(uri)
     local graph = self.graphs[uri]
     if not graph and self.files[uri] then
-        graph = New 'VM.Snapshot.Graph' (self.files[uri])
+        graph = New 'VM.Graph' (self.files[uri])
         self.graphs[uri] = graph
     end
     return graph
@@ -547,7 +547,7 @@ end
 ---@param nodeId integer
 ---@param name string
 ---@return table<Uri, integer?>?
-function Snapshot:getSharedEnvironmentWrites(uri, nodeId, name)
+function VM:getSharedEnvironmentWrites(uri, nodeId, name)
     local candidates = self:getDeclarations('global:' .. name)
     if not candidates then
         return nil
@@ -573,8 +573,8 @@ end
 --- 查询读取节点的词法声明或共享环境写入位置。
 ---@param uri Uri
 ---@param nodeId integer
----@return VM.Snapshot.Declarations?
-function Snapshot:getDefinitions(uri, nodeId)
+---@return VM.Declarations?
+function VM:getDefinitions(uri, nodeId)
     local ast = self.files[uri]
     local graph = self:getGraph(uri)
     if not ast or not graph then
@@ -629,7 +629,7 @@ end
 ---@param uri Uri
 ---@param offset integer # 零基字节偏移
 ---@return table<string, integer>
-function Snapshot:getVisibleLocals(uri, offset)
+function VM:getVisibleLocals(uri, offset)
     local ast = self.files[uri]
     local visible = {}
     if ast then

@@ -2,7 +2,7 @@ local snapshot = require 'parser.snapshot'
 
 --- 在解析工作线程中处理 AST 快照请求。
 ---@param method 'parse'
----@param input VM.Snapshot.ParseInput
+---@param input VM.ParseInput
 ---@return LuaParser.AstSnapshot
 local function resolve(method, input)
     assert(method == 'parse')

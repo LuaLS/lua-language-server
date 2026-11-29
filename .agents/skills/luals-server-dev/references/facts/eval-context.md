@@ -8,7 +8,7 @@
 - 证据：`test/project/snapshot.lua`。`--test project.snapshot --mem-limit=2`：2 个文件、0 条语法错误、3/3 个查询完成，跨文件表达式的返回类型为 `integer`，不再断言具体值 `42`。
 
 - 实测：`--test project.snapshot --test-project=test/vm/snapshot --mem-limit=2`：6 个文件、30,032 字节，默认解析配置下报告 1 条语法错误，724/1,922 个查询完成；加载/求值 CPU 时间为 0.009/0.003 秒；GC 后 Lua 堆为加载前 0.74、加载后 0.98、求值后 1.06 MiB。Lua 堆不等于进程驻留或峰值内存。
-- 代码：`test/project/snapshot.lua`，通过 `script/vm/snapshot.lua` 发布并查询。
+- 代码：`test/project/snapshot.lua`，通过 `script/vm/vm.lua` 发布并查询。
 - 状态：成立（2026-11-29；目录测试入口与内置夹具已运行）。
 
 ## S2 局部读取提供声明类型，不向算术传播常量

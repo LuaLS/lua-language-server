@@ -1,16 +1,16 @@
----@alias VM.Snapshot.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
----@alias VM.Snapshot.Declarations table<Uri, integer[]>
----@alias VM.Snapshot.Evaluation { vm: VM.Snapshot, thread: thread, active: table<Uri, table<integer, true>> }
+---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
+---@alias VM.Declarations table<Uri, integer[]>
+---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>> }
 
----@class VM.Snapshot
+---@class VM
 ---@field files table<Uri, LuaParser.AstSnapshot?>
----@field declarations table<string, VM.Snapshot.Declarations?>
-local M = Class 'VM.Snapshot'
+---@field declarations table<string, VM.Declarations?>
+local M = Class 'VM'
 
---- 创建独立的快照 VM。
----@return VM.Snapshot
-function ls.snapshot.create()
-    return New 'VM.Snapshot' ()
+--- 创建独立的 VM。
+---@return VM
+function ls.vm.create()
+    return New 'VM' ()
 end
 
 function M:__init()
@@ -43,7 +43,7 @@ function M:flushPublications()
             if previous then
                 for name in pairs(previous) do
                     local files = self.declarations[name]
-                    ---@cast files VM.Snapshot.Declarations
+                    ---@cast files VM.Declarations
                     files[uri] = nil
                     if next(files) == nil then
                         self.declarations[name] = nil
@@ -70,7 +70,7 @@ function M:flushPublications()
     end
 end
 
----@param self VM.Snapshot
+---@param self VM
 ---@param uri Uri
 ---@param ast? LuaParser.AstSnapshot
 ---@param request? table
@@ -110,9 +110,9 @@ end
 
 --- 请求解析快照，并将仍对应当前版本的结果排入发布队列。
 ---@async
----@param worker Async.Master|{ awaitRequest: fun(self: table, method: 'parse', input: VM.Snapshot.ParseInput): LuaParser.AstSnapshot? }
+---@param worker Async.Master|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): LuaParser.AstSnapshot? }
 ---@param uri Uri
----@param input VM.Snapshot.ParseInput
+---@param input VM.ParseInput
 ---@return boolean queued # 是否接受解析结果进入发布队列
 function M:parseSnapshot(worker, uri, input)
     local state = self.parseStates[uri]
@@ -137,7 +137,7 @@ end
 
 --- 按文件查询指定名称的声明节点。
 ---@param name string
----@return VM.Snapshot.Declarations?
+---@return VM.Declarations?
 function M:getDeclarations(name)
     return self.declarations[name]
 end
@@ -155,20 +155,20 @@ end
 
 --- 按文件查询指定类名的声明节点。
 ---@param name string
----@return VM.Snapshot.Declarations?
+---@return VM.Declarations?
 function M:getClassDeclarations(name)
     return self.declarations['class:' .. name]
 end
 
 --- 按文件查询指定全局别名的声明节点。
 ---@param name string
----@return VM.Snapshot.Declarations?
+---@return VM.Declarations?
 function M:getAliasDeclarations(name)
     return self.declarations['alias:' .. name]
 end
 
 local evaluationGuard = {
-    ---@param context VM.Snapshot.Evaluation
+    ---@param context VM.Evaluation
     __close = function (context)
         local vm = context.vm
         vm.evaluations[context.thread] = nil
@@ -178,9 +178,9 @@ local evaluationGuard = {
     end,
 }
 
----@param vm VM.Snapshot
+---@param vm VM
 ---@param thread thread
----@param callback fun(context: VM.Snapshot.Evaluation, ...: any): ...any
+---@param callback fun(context: VM.Evaluation, ...: any): ...any
 ---@param ... any
 ---@return boolean ok
 ---@return ... any
@@ -201,7 +201,7 @@ local function unwrapEvaluation(ok, ...)
 end
 
 --- 在当前求值上下文中执行回调，并原样返回回调的结果。
----@param callback fun(context: VM.Snapshot.Evaluation, ...: any): ...any
+---@param callback fun(context: VM.Evaluation, ...: any): ...any
 ---@param ... any
 ---@return ... any
 function M:withEvaluation(callback, ...)

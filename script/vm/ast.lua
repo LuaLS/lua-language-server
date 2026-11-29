@@ -100,6 +100,9 @@ function VM:collectDeclarations(ast)
         elseif kind == 'assign' then
             local target = ast.first[nodeId]
             for _ = 1, ast.data[nodeId] do
+                if not target then
+                    break
+                end
                 local name = environmentName(ast, target)
                 if name then
                     add('global:' .. name, target)
@@ -108,15 +111,17 @@ function VM:collectDeclarations(ast)
             end
         elseif kind == 'global' then
             local name = firstLocalName(ast, nodeId)
-            while ast.kind[name] == 'name' do
+            while name and ast.kind[name] == 'name' do
                 add('global:' .. ast.data[name], name)
                 name = ast.next[name]
             end
         elseif kind == 'function-declaration' or kind == 'global-function' then
             local target = ast.first[nodeId]
-            local name = environmentName(ast, target)
-            if name then
-                add('global:' .. name, target)
+            if target then
+                local name = environmentName(ast, target)
+                if name then
+                    add('global:' .. name, target)
+                end
             end
         end
     end
@@ -125,7 +130,7 @@ function VM:collectDeclarations(ast)
         local kind = ast.kind[statement]
         if kind == 'local' then
             local name = firstLocalName(ast, statement)
-            while ast.kind[name] == 'name' do
+            while name and ast.kind[name] == 'name' do
                 add(ast.data[name], name)
                 name = ast.next[name]
             end
@@ -245,6 +250,9 @@ local function bindAssignment(ast, statement, locals, graph)
     local tailCall, tailIndex
     local _, finish = guide.getRange(ast, statement)
     for _ = 1, count do
+        if not target then
+            break
+        end
         local initializer = value
         if initializer == nil then
             initializer = not tailCall
@@ -350,6 +358,7 @@ function bindBlock(ast, parent, locals, graph)
             child = firstLocalName(ast, statement)
             if  kind == 'local'
             and declaredType
+            and child
             and ast.kind[child] == 'name'
             and ast.kind[ast.next[child]] ~= 'name' then
                 graph.declaredTypes[child] = declaredType
@@ -359,7 +368,7 @@ function bindBlock(ast, parent, locals, graph)
                 value = ast.next[value]
             end
             local initializer = value
-            if kind == 'local' and signature and ast.kind[value] == 'function' then
+            if kind == 'local' and signature and value and ast.kind[value] == 'function' then
                 graph.signatures[value] = signature
             end
             while initializer do
@@ -368,12 +377,9 @@ function bindBlock(ast, parent, locals, graph)
             end
             local tailCall, tailIndex
             local _, finish = guide.getRange(ast, statement)
-            while ast.kind[child] == 'name' do
+            while child and ast.kind[child] == 'name' do
                 local name = ast.data[child]
-                local valueNode = value
-                if not valueNode then
-                    valueNode = not tailCall
-                end
+                local valueNode = value or not tailCall
                 if kind == 'local' then
                     if valueNode ~= true then
                         graph.initializers[child] = valueNode
@@ -401,19 +407,21 @@ function bindBlock(ast, parent, locals, graph)
                 child = ast.next[child]
             end
         elseif ast.kind[statement] == 'local-function' then
-            if ast.kind[child] == 'name' then
+            if child and ast.kind[child] == 'name' then
                 local functionNode = ast.next[child]
                 locals[ast.data[child]] = child
                 graph.initializers[child] = functionNode
                 graph.declaredInitializers[child] = functionNode
-                graph.signatures[functionNode] = signature or signatureGroup
-                bindExpression(ast, functionNode, locals, graph)
+                if functionNode then
+                    graph.signatures[functionNode] = signature or signatureGroup
+                    bindExpression(ast, functionNode, locals, graph)
+                end
             else
                 bindExpression(ast, child, locals, graph)
             end
         elseif kind == 'function-declaration' or kind == 'global-function' then
             local functionNode = child and ast.next[child]
-            if not functionNode then
+            if not child or not functionNode then
                 bindExpression(ast, child, locals, graph)
             else
                 if kind == 'function-declaration' or ast.kind[child] ~= 'read' then

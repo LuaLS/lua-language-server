@@ -59,6 +59,13 @@
 - 代码：`script/vm/flow.lua` 按边传播真假约束，在读点过滤可能值；`script/vm/semantic.lua` 合用真假约束和显式类型断言。
 - 状态：成立。目标工程语义诊断未启用，基线不可测。
 
+## S9 短路的读点、出口和操作数结果
+
+- 断言：右侧读点继承令其执行的左侧事实，条件与值位置分别合流，跳过的调用不清除字段事实；结果保留实际操作数的首值。
+- 证据：`test/vm/snapshot/narrowing.lua` 的右侧实参从 `string | nil` 收窄为 `string`，重复字段条件保护的调用不参与合流；`test/vm/snapshot/evaluation.lua` 的 `false and require 'missing'` 从 `any` 改为 `false`，另覆盖两侧值的联合、普通表和单返回槽位。
+- 代码：`script/vm/flow.lua` 按短路路径记事实，`script/vm/semantic.lua` 筛选左值并按需取右值。
+- 状态：成立。目标工程语义诊断未启用，基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

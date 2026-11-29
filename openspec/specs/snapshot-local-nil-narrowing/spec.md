@@ -133,3 +133,19 @@ VM SHALL 按同一局部绑定和固定字面量键识别字段判空事实，�
 #### Scenario: 固定字段的假值守卫
 - **WHEN** `box.uri` 的原类型为 `string | nil`，且 `if not box.uri then return end` 后读取 `box['uri']`
 - **THEN** 在没有可能修改该字段的操作时，字段读值 SHALL 为 `string`
+
+### Requirement: 短路表达式按实际执行路径传播事实并返回操作数
+
+`and` SHALL 只在左侧为真时执行右侧，`or` SHALL 只在左侧为假时执行右侧。条件位置 SHALL 分别合流到真假出口，值位置 SHALL 合流到表达式之后。右侧读点 SHALL 使用仍有效的局部和固定字段事实；被跳过的调用 SHALL NOT 清除字段事实。结果 SHALL 为选中操作数的单个值，两侧均可能返回时 SHALL 合并可作为短路结果的左值成员和右侧首值，确定跳过右侧时 SHALL NOT 求取右侧。
+
+#### Scenario: 右侧读点与值位置合流
+- **WHEN** `value` 的类型为 `string | nil`，求值 `value and use(value)` 后再读取 `value`
+- **THEN** 右侧实参 SHALL 为 `string`，表达式之后的读取 SHALL 仍为 `string | nil`
+
+#### Scenario: 只合流可到达的条件路径
+- **WHEN** `value` 的类型为 `string | nil`，且 `value or guard` 为假
+- **THEN** 假侧对 `value` 的读取 SHALL 为 `nil`，真侧 SHALL NOT 仅凭整个条件为真排除 `nil`
+
+#### Scenario: 选中操作数而非布尔结果
+- **WHEN** 求值 `false and missing()`，或 `value or false` 且 `value` 的类型为 `string | nil`
+- **THEN** 前者 SHALL 得到 `false` 且不求取 `missing()`，后者 SHALL 得到 `string | false`

@@ -268,6 +268,76 @@ local maybeString = [[
 local value
 ]]
 
+expectReadTypes(maybeString .. [[
+local result = value and use(value)
+return value
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+return not value or use(value)
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+return value or use(value)
+]], { 'string | nil', 'nil' })
+
+expectReadTypes(maybeString .. [[
+return value == nil and use(value)
+]], { 'string | nil', 'nil' })
+
+expectReadTypes(maybeString .. [[
+if (value and guard) and use(value) then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | nil', 'string', 'string', 'string | nil' })
+
+expectReadTypes(maybeString .. [[
+if value or guard then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | nil', 'string | nil', 'nil' })
+
+expectReadTypes(maybeString .. [[
+if not value then return end
+while value or use(value) do
+    value = nil
+end
+]], { 'string | nil', 'string | nil', 'nil', 'string | nil' })
+
+expectFieldReturnType(maybeField .. [[
+---@type fun<T>(value: T): T
+local function identity(value) end
+return box.uri and identity(box['uri'])
+]], 'nil | string')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+local result = box.uri and (box.uri or mutate())
+return box.uri
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+local result = mutate() and box.uri
+return box.uri
+]], 'string | nil')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+local result = false and mutate()
+return box.uri
+]], 'string')
+
+expectFieldReturnType(maybeField .. [[
+if not box.uri then return end
+local result = condition and mutate()
+return box.uri
+]], 'string | nil')
+
 local maybeTruthy = [[
 ---@alias Maybe string
 ---@alias Maybe falsy

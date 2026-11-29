@@ -21,6 +21,7 @@ local typeValue
 local argumentType
 local signatureKind = {}
 local applySignature
+local evaluateLogical
 
 local unaryOperators = {
     ['~'] = function (value) return ~value end,
@@ -71,11 +72,11 @@ local function evaluateOperation(context, uri, ast, nodeId, kind)
     if kind == 'paren' then
         return left, true
     end
+    if operator == 'and' or operator == 'or' or operator == 'not' then
+        return evaluateLogical(context, uri, ast.next[child], operator, left)
+    end
     local leftType = argumentType(left)
     if kind == 'unary' then
-        if operator == 'not' then
-            return typeValue('boolean'), true
-        end
         if operator == '#' then
             return typeValue('integer'), true
         end
@@ -93,9 +94,6 @@ local function evaluateOperation(context, uri, ast, nodeId, kind)
             end
         end
         return typeValue(resultType), true
-    end
-    if operator == 'and' or operator == 'or' then
-        return typeValue('any'), true
     end
     local rightNode = ast.next[child]
     local right, rightComplete = ls.vm.evaluateNode(context, uri, rightNode)
@@ -450,10 +448,11 @@ local function sameType(left, right)
     if left == right then
         return true
     end
-    if type(left) ~= 'table' or type(right) ~= 'table' or left.type ~= right.type then
+    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
+    if not leftType or not rightType or leftType.type ~= rightType.type then
         return false
     end
-    local leftClasses, rightClasses = left.classes, right.classes
+    local leftClasses, rightClasses = leftType.classes, rightType.classes
     if not leftClasses or not rightClasses then
         return leftClasses == rightClasses
     end
@@ -472,7 +471,7 @@ end
 ---@param members VM.ValuePack
 ---@param value? VM.Value
 local function addUnionMember(members, value)
-    local nested = type(value) == 'table' and value.members
+    local nested = ls.vm.asType(value)?.members
     if nested then
         for index = 1, nested.n do
             addUnionMember(members, nested[index])
@@ -497,7 +496,7 @@ local function unionValue(members)
     local names = {}
     for index = 1, members.n do
         local member = members[index]
-        names[index] = type(member) == 'table' and member.type or tostring(member)
+        names[index] = type(member) == 'table' and argumentType(member) or tostring(member)
     end
     return ls.vm.createType(table.concat(names, ' | '), members)
 end
@@ -514,6 +513,42 @@ function typeValue(name)
     if name ~= 'nil' then
         return ls.vm.createType(name)
     end
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param rightNode? integer
+---@param operator string
+---@param left? VM.Value
+---@return VM.Value? value
+---@return boolean complete
+function evaluateLogical(context, uri, rightNode, operator, left)
+    local wantTruthy = operator == 'or'
+    local kept, maySkip = ls.vm.filterTruth(left, wantTruthy, unionValue, addUnionMember)
+    local _, mayContinue = ls.vm.filterTruth(left, not wantTruthy, unionValue, addUnionMember)
+    if not maySkip and not mayContinue then
+        return typeValue('never'), true
+    end
+    if operator == 'not' then
+        if maySkip and mayContinue then
+            return typeValue('boolean'), true
+        end
+        return maySkip, true
+    end
+    if not mayContinue then
+        return kept, true
+    end
+    local right, complete = ls.vm.evaluateNode(context, uri, rightNode)
+    if not complete or not maySkip then
+        return right, complete
+    end
+    if argumentType(right) == 'never' then
+        return kept, true
+    end
+    local members = { n = 0 }
+    addUnionMember(members, kept)
+    addUnionMember(members, right)
+    return unionValue(members), true
 end
 
 --- 在声明文件中解析注解引用的类型。

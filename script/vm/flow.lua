@@ -4,7 +4,7 @@
 ---@alias VM.FlowTypes table<integer, table<string, VM.FlowKeyedSubject>>
 ---@alias VM.FlowSubject integer|VM.FlowKeyedSubject
 ---@alias VM.FlowRead { root: integer, fact: integer }
----@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean }
+---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean }
 
 local truthy   = 1 << 0
 local falseBit = 1 << 1
@@ -36,9 +36,10 @@ local all      = truthy | falsy
 ---@param subject? VM.FlowSubject
 ---@param fact? integer
 ---@param clear? boolean
-local function connect(from, target, subject, fact, clear)
+---@param checkFacts? boolean
+local function connect(from, target, subject, fact, clear, checkFacts)
     if target then
-        from.edges[#from.edges+1] = { target = target, subject = subject, fact = fact, clear = clear }
+        from.edges[#from.edges+1] = { target = target, subject = subject, fact = fact, clear = clear, checkFacts = checkFacts }
     end
 end
 
@@ -145,30 +146,6 @@ local function collectArgumentAssertions(ast, graph, point, types, callee, signa
     end
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
----@param point VM.FlowPoint
----@param node? integer
-local function collectReads(ast, graph, point, node)
-    if not node or ast.kind[node] == 'function' then
-        return
-    end
-    local kind = ast.kind[node]
-    if isCall(kind) then
-        point.calls = (point.calls or 0) + 1
-    end
-    if kind == 'field' or kind == 'read' and graph.definitions[node] then
-        local reads = point.reads or {}
-        reads[#reads+1] = node
-        point.reads = reads
-    end
-    local child = ast.first[node]
-    while child do
-        collectReads(ast, graph, point, child)
-        child = ast.next[child]
-    end
-end
-
 ---@param point VM.FlowPoint
 ---@param declaration? integer
 local function addWrite(point, declaration)
@@ -206,21 +183,84 @@ local function addTargetWrite(ast, graph, point, target)
 end
 
 ---@param ast LuaParser.AstSnapshot
+---@param node? integer
+---@return string?
+local function shortCircuit(ast, node)
+    if ast.kind[node] == 'binary' then
+        local operator = ast.data[node]
+        if operator == 'and' or operator == 'or' then
+            return operator
+        end
+    end
+end
+
+local branch
+
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param fields VM.FlowFields
+---@param point VM.FlowPoint
+---@param node? integer
+---@param outerCall? boolean
+---@return VM.FlowPoint
+local function evaluateFlow(ast, graph, fields, point, node, outerCall)
+    if not node or ast.kind[node] == 'function' then
+        return point
+    end
+    if shortCircuit(ast, node) then
+        ---@type VM.FlowPoint
+        local joined = { edges = {} }
+        branch(ast, graph, fields, point, node, joined, joined)
+        return joined
+    end
+    local child = ast.first[node]
+    while child do
+        point = evaluateFlow(ast, graph, fields, point, child)
+        child = ast.next[child]
+    end
+    local kind = ast.kind[node]
+    if isCall(kind) then
+        point.calls = (point.calls or 0) + 1
+        point.outerCall = outerCall
+    end
+    if kind == 'field' or kind == 'read' and graph.definitions[node] then
+        local reads = point.reads or {}
+        reads[#reads+1] = node
+        point.reads = reads
+    end
+    return point
+end
+
+---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param fields VM.FlowFields
 ---@param point VM.FlowPoint
 ---@param condition? integer
 ---@param onTrue? VM.FlowPoint
 ---@param onFalse? VM.FlowPoint
-local function branch(ast, graph, fields, point, condition, onTrue, onFalse)
-    collectReads(ast, graph, point, condition)
-    point.outerCall = isCall(ast.kind[condition])
+---@param checkFacts? boolean
+function branch(ast, graph, fields, point, condition, onTrue, onFalse, checkFacts)
+    local outerCall = isCall(ast.kind[condition])
     while ast.kind[condition] == 'paren' or ast.kind[condition] == 'unary' and ast.data[condition] == 'not' do
         if ast.kind[condition] == 'unary' then
             onTrue, onFalse = onFalse, onTrue
         end
         condition = ast.first[condition]
     end
+    local logical = shortCircuit(ast, condition)
+    local left = ast.first[condition]
+    if logical then
+        ---@type VM.FlowPoint
+        local right = { edges = {} }
+        branch(ast, graph, fields, right, ast.next[left], onTrue, onFalse, true)
+        if logical == 'and' then
+            branch(ast, graph, fields, point, left, right, onFalse, true)
+        else
+            branch(ast, graph, fields, point, left, onTrue, right, true)
+        end
+        return
+    end
+    point = evaluateFlow(ast, graph, fields, point, condition, outerCall)
     local kind = ast.kind[condition]
     if kind == 'boolean' or kind == 'nil' then
         if ast.data[condition] == true then
@@ -230,18 +270,27 @@ local function branch(ast, graph, fields, point, condition, onTrue, onFalse)
         end
         return
     end
+    if kind == 'integer' or kind == 'float' or kind == 'string' or kind == 'table' or kind == 'function' then
+        connect(point, onTrue)
+        return
+    end
     local operator = ast.data[condition]
-    local left = ast.first[condition]
     local subject = subjectOf(ast, graph, fields, condition, true)
     if subject then
-        connect(point, onTrue, subject, truthy | openRead)
-        connect(point, onFalse, subject, falsy)
+        connect(point, onTrue, subject, truthy | openRead, nil, checkFacts)
+        connect(point, onFalse, subject, falsy, nil, checkFacts)
         return
     end
     if  kind == 'binary'
     and (operator == '~=' or operator == '==')
     and ast.kind[ast.next[left]] == 'nil' then
         subject = subjectOf(ast, graph, fields, left, true)
+    end
+    if subject and checkFacts then
+        local equal = operator == '=='
+        connect(point, onTrue, subject, equal and nilBit or nonNil, nil, true)
+        connect(point, onFalse, subject, equal and nonNil or nilBit, nil, true)
+        return
     end
     connect(point, onTrue, operator == '~=' and subject or nil, nonNil)
     connect(point, onFalse, operator == '==' and subject or nil, nonNil)
@@ -319,15 +368,16 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
             elseif kind == 'for-numeric' or kind == 'for-in' then
                 ---@type VM.FlowPoint
                 local iteration = { edges = {}, clearFields = kind == 'for-in' }
+                local exit = point
                 while child and ast.kind[child] ~= 'block' do
                     if ast.kind[child] == 'name' then
                         addWrite(iteration, child)
                     else
-                        collectReads(ast, graph, point, child)
+                        exit = evaluateFlow(ast, graph, fields, exit, child)
                     end
                     child = ast.next[child]
                 end
-                connect(point, iteration)
+                connect(exit, iteration)
                 connect(iteration, child and build(child, iteration, scope, following))
                 connect(iteration, following)
             elseif kind == 'break' then
@@ -345,18 +395,17 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                 end
                 connect(point, following)
             else
-                collectReads(ast, graph, point, statement)
-                point.outerCall = isCall(kind)
+                local exit = evaluateFlow(ast, graph, fields, point, statement, isCall(kind))
                 if kind == 'assign' then
                     for _ = 1, ast.data[statement] do
-                        addTargetWrite(ast, graph, point, child)
+                        addTargetWrite(ast, graph, exit, child)
                         child = ast.next[child]
                     end
                 elseif kind == 'function-declaration' then
-                    addTargetWrite(ast, graph, point, child)
+                    addTargetWrite(ast, graph, exit, child)
                 elseif kind == 'global-function' then
                     if not graph.definitions[child] then
-                        addTargetWrite(ast, graph, point, child)
+                        addTargetWrite(ast, graph, exit, child)
                     end
                 elseif kind == 'local' or kind == 'local-function' or kind == 'global' then
                     if ast.kind[child] == 'prefix-attribute' then
@@ -364,9 +413,9 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                     end
                     while ast.kind[child] == 'name' do
                         if kind == 'global' then
-                            addFieldWrite(point, ast.data[child])
+                            addFieldWrite(exit, ast.data[child])
                         else
-                            addWrite(point, child)
+                            addWrite(exit, child)
                         end
                         child = ast.next[child]
                     end
@@ -375,9 +424,9 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                 if kind ~= 'return' and not graph.noReturnSignatures[target] then
                     local signature = graph.narrowSignatures[target]
                     if signature then
-                        collectArgumentAssertions(ast, graph, point, types, child, signature)
+                        collectArgumentAssertions(ast, graph, exit, types, child, signature)
                     end
-                    connect(point, following)
+                    connect(exit, following)
                 end
             end
             following = point
@@ -440,9 +489,24 @@ local function factOnEdge(point, edge, subject, fact)
     return constraint or fact
 end
 
+---@param graph VM.Graph
+---@param point VM.FlowPoint
+---@param edge VM.FlowEdge
+---@return boolean
+local function canFollow(graph, point, edge)
+    local subject, constraint = edge.subject, edge.fact
+    if not edge.checkFacts or not subject or not constraint or invalidates(point, subject) then
+        return true
+    end
+    local root = type(subject) == 'number' and subject or subject.root
+    local fact = point.facts?[subject]
+    return not fact or fact & all == 0 or fact & constraint & all ~= 0 or graph.capturedWrites[root] == true
+end
+
+---@param graph VM.Graph
 ---@param entry VM.FlowPoint
 ---@return VM.FlowPoint[]
-local function solveFacts(entry)
+local function solveFacts(graph, entry)
     entry.facts = {}
     local pending = { entry }
     local reached = { entry }
@@ -450,6 +514,9 @@ local function solveFacts(entry)
         local point = table.remove(pending)
         local facts = assert(point.facts)
         for _, edge in ipairs(point.edges) do
+            if not canFollow(graph, point, edge) then
+                goto continue
+            end
             local target = edge.target
             local incoming = target.facts
             if incoming then
@@ -485,6 +552,7 @@ local function solveFacts(entry)
                 reached[#reached+1] = target
                 pending[#pending+1] = target
             end
+            ::continue::
         end
     end
     return reached
@@ -538,7 +606,7 @@ local function analyzeBlock(ast, graph, root)
         return
     end
     resolveJumps(jumps)
-    recordReadFacts(ast, graph, fields, types, solveFacts(entry))
+    recordReadFacts(ast, graph, fields, types, solveFacts(graph, entry))
 end
 
 --- 按可达控制流为局部和固定字段读点计算收窄事实。
@@ -608,6 +676,47 @@ local function narrowMember(value, fact, unionValue)
     return value, name ~= 'never' and allowed & mask ~= 0
 end
 
+---@param value? VM.Value
+---@param fact integer
+---@param unionValue fun(members: VM.ValuePack): VM.Value?
+---@param addUnionMember fun(members: VM.ValuePack, value?: VM.Value)
+---@return VM.Value? narrowed
+---@return boolean matches
+local function filterValue(value, fact, unionValue, addUnionMember)
+    local members = ls.vm.asType(value)?.members
+    if not members then
+        return narrowMember(value, fact, unionValue)
+    end
+    local retained = { n = 0 }
+    local changed = false
+    for index = 1, members.n do
+        local member = members[index]
+        local narrowed, matches = narrowMember(member, fact, unionValue)
+        if matches then
+            addUnionMember(retained, narrowed)
+        end
+        changed = changed or not matches or narrowed ~= member
+    end
+    if retained.n == 0 then
+        return value, false
+    end
+    if not changed then
+        return value, true
+    end
+    return unionValue(retained), true
+end
+
+--- 筛出可作为指定真假结果的操作数成员。
+---@param value? VM.Value
+---@param wantTruthy boolean
+---@param unionValue fun(members: VM.ValuePack): VM.Value?
+---@param addUnionMember fun(members: VM.ValuePack, value?: VM.Value)
+---@return VM.Value? narrowed
+---@return boolean matches
+function ls.vm.filterTruth(value, wantTruthy, unionValue, addUnionMember)
+    return filterValue(value, wantTruthy and (truthy | openRead) or falsy, unionValue, addUnionMember)
+end
+
 --- 按读点仍有效的流事实收窄类型，冲突时保留原值。
 ---@param graph VM.Graph
 ---@param nodeId integer
@@ -621,29 +730,9 @@ function ls.vm.narrowRead(graph, nodeId, value, unionValue, addUnionMember)
     if not read or graph.capturedWrites[read.root] then
         return value, true
     end
-    local members = ls.vm.asType(value)?.members
-    if not members then
-        local narrowed, matches = narrowMember(value, read.fact, unionValue)
-        if matches then
-            return narrowed, true
-        end
-        return value, false
+    local narrowed, matches = filterValue(value, read.fact, unionValue, addUnionMember)
+    if matches then
+        return narrowed, true
     end
-    local retained = { n = 0 }
-    local changed = false
-    for index = 1, members.n do
-        local member = members[index]
-        local narrowed, matches = narrowMember(member, read.fact, unionValue)
-        if matches then
-            addUnionMember(retained, narrowed)
-        end
-        changed = changed or not matches or narrowed ~= member
-    end
-    if retained.n == 0 then
-        return value, false
-    end
-    if not changed then
-        return value, true
-    end
-    return unionValue(retained), true
+    return value, false
 end

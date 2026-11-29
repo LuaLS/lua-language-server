@@ -491,8 +491,57 @@ return -value^2 + 3 * value
 expectReturn([[return 2^3^2]], 512)
 expectReturn([[return 10 - 3 - 2]], 5)
 expectReturn([[return 1 << 2 + 1]], 8)
-expectReturnType([[return false and require 'missing']], 'any')
-expectReturnType([[return 'ok' or require 'missing']], 'any')
+expectReturn([[return false and require 'missing']], false)
+expectReturn([[return 'ok' or require 'missing']], 'ok')
+expectReturn([[return nil and missing()]], nil)
+expectReturn([[return 0 and 'right']], 'right')
+expectReturn([[return '' or missing()]], '')
+expectReturn([[return false or 'right']], 'right')
+expectReturn([[return (not false) or missing()]], true)
+expectIncomplete [[return true and missing()]]
+
+expectReturnType([[
+---@alias Maybe string
+---@alias Maybe nil
+---@type Maybe
+local value
+return value or false
+]], 'string | false')
+
+expectReturnType([[
+---@type any
+local value
+return value and 12
+]], 'false | nil | 12')
+
+expectReturnType([[
+---@alias Maybe string
+---@alias Maybe nil
+---@type Maybe
+local value
+---@type fun<T>(value: T): T
+local function identity(value) end
+return value and identity(value)
+]], 'nil | string')
+
+do
+    local value, complete = evaluateReturn [[
+    ---@type boolean
+    local flag
+    return flag and { type = 'record', members = false }
+    ]]
+    lt.assertEquals(complete, true)
+    assert(type(value) == 'table')
+    lt.assertEquals(value.members, { false, { type = 'record', members = false }, n = 2 })
+end
+
+expectReturn([[
+---@return nil, integer
+local function pair() end
+local first, second = true and pair()
+return second
+]], nil)
+
 expectIncomplete [[return 1 // 0]]
 
 -- 局部变量、遮蔽与块作用域

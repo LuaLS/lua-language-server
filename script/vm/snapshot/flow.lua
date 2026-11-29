@@ -1,5 +1,8 @@
-local M = {}
+local API = {}
 
+---@param ast LuaParser.AstSnapshot
+---@param node integer
+---@return boolean
 local function hasGoto(ast, node)
     if ast.kind[node] == 'goto' then
         return true
@@ -17,6 +20,10 @@ local function hasGoto(ast, node)
     return false
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param condition? integer
+---@param locals table<string, integer>
+---@return integer?
 local function nonNilCondition(ast, condition, locals)
     if ast.kind[condition] ~= 'binary' or ast.data[condition] ~= '~=' then
         return nil
@@ -33,12 +40,12 @@ end
 
 --- 为分支建立入口事实并在遍历后撤销可能失效的事实。
 ---@param ast LuaParser.AstSnapshot
----@param firstBranch integer
+---@param firstBranch? integer
 ---@param locals table<string, integer>
 ---@param graph VM.Snapshot.Graph
 ---@param isolate fun(graph: VM.Snapshot.Graph): VM.Snapshot.Graph
 ---@param bindBranch fun(ast: LuaParser.AstSnapshot, child: integer?, locals: table<string, integer>, graph: VM.Snapshot.Graph, guard?: integer)
-function M.bindBranches(ast, firstBranch, locals, graph, isolate, bindBranch)
+function API.bindBranches(ast, firstBranch, locals, graph, isolate, bindBranch)
     local child = firstBranch
     local invalidated = {}
     while child do
@@ -69,7 +76,7 @@ end
 --- 在分支体入口登记判空事实。
 ---@param graph VM.Snapshot.Graph
 ---@param declaration integer
-function M.assumeNonNil(graph, declaration)
+function API.assumeNonNil(graph, declaration)
     graph.nonNilLocals = graph.nonNilLocals or {}
     graph.nonNilLocals[declaration] = true
 end
@@ -78,7 +85,7 @@ end
 ---@param graph VM.Snapshot.Graph
 ---@param nodeId integer
 ---@param declaration integer
-function M.recordRead(graph, nodeId, declaration)
+function API.recordRead(graph, nodeId, declaration)
     if graph.nonNilLocals?[declaration] then
         graph.nonNilReads[nodeId] = declaration
     end
@@ -88,7 +95,7 @@ end
 ---@param graph VM.Snapshot.Graph
 ---@param declaration integer
 ---@param name string
-function M.invalidateWrite(graph, declaration, name)
+function API.invalidateWrite(graph, declaration, name)
     if graph.nonNilLocals then
         graph.nonNilLocals[declaration] = nil
     end
@@ -99,18 +106,18 @@ end
 
 --- 循环出口不保留入口判空事实。
 ---@param graph VM.Snapshot.Graph
-function M.clearFacts(graph)
+function API.clearFacts(graph)
     graph.nonNilLocals = nil
 end
 
 --- 在判空事实仍有效时过滤联合类型的 nil 成员。
 ---@param graph VM.Snapshot.Graph
 ---@param nodeId integer
----@param value VM.Snapshot.Value?
+---@param value? VM.Snapshot.Value
 ---@param abstractType table
----@param unionValue fun(members: table): VM.Snapshot.Value?
+---@param unionValue fun(members: VM.Snapshot.ValuePack): VM.Snapshot.Value?
 ---@return VM.Snapshot.Value?
-function M.narrowRead(graph, nodeId, value, abstractType, unionValue)
+function API.narrowRead(graph, nodeId, value, abstractType, unionValue)
     local declaration = graph.nonNilReads[nodeId]
     if not declaration or graph.capturedWrites[declaration] then
         return value
@@ -135,4 +142,4 @@ function M.narrowRead(graph, nodeId, value, abstractType, unionValue)
     return unionValue(retained)
 end
 
-return M
+return API

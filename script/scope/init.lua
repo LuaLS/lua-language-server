@@ -1,3 +1,5 @@
+require 'vm'
+
 ---@class LuaLS.Scope
 ls.scope = {}
 

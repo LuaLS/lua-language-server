@@ -1,5 +1,4 @@
 local time = require 'bee.time'
-local snapshotVM = require 'vm.snapshot'
 require 'file'
 
 ---@class Scope: GCHost
@@ -42,7 +41,7 @@ function M:__init(name, uri, fs)
     self.wordIndex = New 'Scope.WordIndex' (self)
 
     self.configRevision = 0
-    self.vm = snapshotVM.new()
+    self.vm = ls.vm.createSnapshot()
     self.onDidLoad  = ls.sevent.create()
     self.onDidReady = ls.sevent.create()
 end

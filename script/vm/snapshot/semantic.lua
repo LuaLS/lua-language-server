@@ -1,13 +1,21 @@
-local class    = require 'class'
-local guide    = require 'parser.guide'
-local analysis = require 'vm.snapshot.ast'
-local flow     = require 'vm.snapshot.flow'
+local guide = require 'parser.guide'
+local flow  = require 'vm.snapshot.flow'
 
 ---@alias VM.Snapshot.Value number|boolean|string|table
+---@alias VM.Snapshot.ValuePack { n: integer, [integer]: VM.Snapshot.Value? }
+---@alias VM.Snapshot.TypeDeclaration { uri: Uri, node: integer, filename: string }
+---@alias VM.Snapshot.SignatureEntry { name?: string, type: string, value?: VM.Snapshot.Value, variadic?: boolean, spread?: boolean }
+
+---@class VM.Snapshot.Signature
+---@field [table] boolean?
+---@field parameters VM.Snapshot.SignatureEntry[]
+---@field returns VM.Snapshot.SignatureEntry[]
+---@field generics table<string, true>
+---@field variadic? boolean
 
 ---@class VM.Snapshot
 ---@field values table<Uri, table<integer, VM.Snapshot.Value?>?>
-local VM = class.declare 'VM.Snapshot'
+local M = Class 'VM.Snapshot'
 
 local evaluateNode
 local abstractType = {}
@@ -37,6 +45,9 @@ local binaryOperators = {
     ['>>'] = function (left, right) return left >> right end,
 }
 
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return boolean
 local function numericExpression(ast, nodeId)
     local kind = ast.kind[nodeId]
     while kind == 'paren' do
@@ -46,6 +57,13 @@ local function numericExpression(ast, nodeId)
     return kind == 'integer' or kind == 'float' or kind == 'unary' or kind == 'binary'
 end
 
+---@param context VM.Snapshot.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param kind string
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 local function evaluateOperation(context, uri, ast, nodeId, kind)
     local operator = ast.data[nodeId]
     local child = ast.first[nodeId]
@@ -122,6 +140,9 @@ local function evaluateOperation(context, uri, ast, nodeId, kind)
     return typeValue(resultType), true
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param parent integer
+---@return integer?
 local function firstReturn(ast, parent)
     local statement = ast.first[parent]
     while statement do
@@ -142,7 +163,7 @@ end
 ---@param uri Uri
 ---@return VM.Snapshot.Value? value
 ---@return boolean complete
-function VM:getMainReturn(uri)
+function M:getMainReturn(uri)
     local ast = self.files[uri]
     if not ast then
         return nil, false
@@ -155,6 +176,12 @@ function VM:getMainReturn(uri)
     return self:evaluate(uri, result)
 end
 
+---@param context VM.Snapshot.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@return table? value
+---@return boolean complete
 local function evaluateTable(context, uri, ast, nodeId)
     local result = {}
     local index = 0
@@ -196,9 +223,15 @@ local function evaluateTable(context, uri, ast, nodeId)
     return result, true
 end
 
+---@param context VM.Snapshot.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 local function evaluateEnvironmentField(context, uri, nodeId, name)
     local vm = context.vm
-    local writes = analysis.sharedEnvironmentWrites(vm, uri, nodeId, name)
+    local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name)
     if not writes or next(writes) == nil then
         return nil, true
     end
@@ -220,6 +253,12 @@ local function evaluateEnvironmentField(context, uri, nodeId, name)
     return evaluateNode(context, targetUri, write.initializer)
 end
 
+---@param context VM.Snapshot.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param receiver? integer
+---@return VM.Snapshot.Value? key
+---@return boolean complete
 local function evaluateFieldKey(context, uri, ast, receiver)
     local keyNode = ast.next[receiver]
     if ast.kind[keyNode] == 'field-name' then
@@ -228,6 +267,14 @@ local function evaluateFieldKey(context, uri, ast, receiver)
     return evaluateNode(context, uri, keyNode)
 end
 
+---@param context VM.Snapshot.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param base table
+---@param key? VM.Snapshot.Value
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 local function evaluateRawField(context, uri, ast, nodeId, base, key)
     local graph = context.vm:getGraph(uri)
     local writes = graph?.fieldWrites
@@ -256,6 +303,9 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key)
     return rawget(base, key), true
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param node integer
+---@return integer?
 local function declarationBody(ast, node)
     local child = ast.first[node]
     if ast.kind[child] == 'cat-attributes' then
@@ -264,6 +314,10 @@ local function declarationBody(ast, node)
     return child
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param classNode integer
+---@param key string
+---@return integer|false|nil
 local function declaredField(ast, classNode, key)
     local group = ast.annotationGroups[classNode]
     local annotation = ast.next[classNode]
@@ -282,12 +336,18 @@ local function declaredField(ast, classNode, key)
     end
 end
 
+---@param vm VM.Snapshot
+---@param classes VM.Snapshot.TypeDeclaration[]
+---@param key? VM.Snapshot.Value
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 local function evaluateClassField(vm, classes, key)
     if type(key) ~= 'string' then
         return nil, false
     end
     local queue = {}
     local visited = {}
+    ---@param declarations VM.Snapshot.TypeDeclaration[]
     local function enqueue(declarations)
         for _, declaration in ipairs(declarations) do
             local nodes = visited[declaration.uri] or {}
@@ -325,6 +385,12 @@ local function evaluateClassField(vm, classes, key)
     return nil, false
 end
 
+---@param context VM.Snapshot.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 local function evaluateField(context, uri, ast, nodeId)
     local receiver = ast.first[nodeId]
     local base, complete = evaluateNode(context, uri, receiver)
@@ -349,6 +415,9 @@ end
 
 local anyValue = setmetatable({ type = 'any' }, abstractType)
 
+---@param ast LuaParser.AstSnapshot
+---@param entry integer
+---@return VM.Snapshot.SignatureEntry
 local function signatureEntry(ast, entry)
     local nodeId = ast.first[entry]
     local name
@@ -365,6 +434,9 @@ local function signatureEntry(ast, entry)
     }
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@return VM.Snapshot.Signature
 local function annotatedSignature(ast, nodeId)
     local signature = { [signatureKind] = true, parameters = {}, returns = {}, generics = {} }
     local group = ast.first[nodeId]
@@ -394,12 +466,22 @@ local basicTypes = {
     ['function'] = true, ['thread'] = true, ['userdata'] = true,
 }
 
+---@param ast LuaParser.AstSnapshot
+---@param entry integer
+---@param typeNode? integer
+---@return integer?
 local function fixedSignatureNode(ast, entry, typeNode)
     if not ast.data[entry] and ast.kind[typeNode] == 'cat-name' then
         return typeNode
     end
 end
 
+---@param vm VM.Snapshot
+---@param uri Uri
+---@param typeNode integer|false|nil
+---@return string name
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 local function fixedSignatureType(vm, uri, typeNode)
     if not typeNode then
         return 'any', nil, true
@@ -412,6 +494,13 @@ local function fixedSignatureType(vm, uri, typeNode)
     return value?.type or 'nil', value, complete
 end
 
+---@param vm VM.Snapshot
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param annotation? integer
+---@return VM.Snapshot.Signature? signature
+---@return boolean complete
 local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterTypes = annotation and {} or nil
     local returns = {}
@@ -478,6 +567,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }, true
 end
 
+---@param value? VM.Snapshot.Value
+---@return string
 function argumentType(value)
     local kind = type(value)
     if kind == 'table' then
@@ -489,8 +580,15 @@ function argumentType(value)
     return kind == 'number' and math.type(value) or kind
 end
 
+---@param vm VM.Snapshot
+---@param uri Uri
+---@param name string
+---@return VM.Snapshot.TypeDeclaration[] declarations
+---@return boolean isClass
 local function typeDeclarations(vm, uri, name)
     local classes, aliases = {}, {}
+    ---@param source Uri
+    ---@param nodes integer[]
     local function collect(source, nodes)
         local ast = vm.files[source]
         local filename = source:match('[^/\\]+$') or source
@@ -509,7 +607,10 @@ local function typeDeclarations(vm, uri, name)
         end
     end
     local declarations = #classes > 0 and classes or aliases
-    table.sort(declarations, function (left, right)
+    ---@param left VM.Snapshot.TypeDeclaration
+    ---@param right VM.Snapshot.TypeDeclaration
+    ---@return boolean
+    local function comesBefore(left, right)
         if left.filename ~= right.filename then
             return left.filename < right.filename
         end
@@ -517,10 +618,14 @@ local function typeDeclarations(vm, uri, name)
             return left.uri < right.uri
         end
         return left.node < right.node
-    end)
+    end
+    table.sort(declarations, comesBefore)
     return declarations, #classes > 0
 end
 
+---@param left? VM.Snapshot.Value
+---@param right? VM.Snapshot.Value
+---@return boolean
 local function sameType(left, right)
     if left == right then
         return true
@@ -544,6 +649,8 @@ local function sameType(left, right)
     return true
 end
 
+---@param members VM.Snapshot.ValuePack
+---@param value? VM.Snapshot.Value
 local function addUnionMember(members, value)
     local nested = type(value) == 'table' and value.members
     if nested then
@@ -561,6 +668,8 @@ local function addUnionMember(members, value)
     members[members.n] = value
 end
 
+---@param members VM.Snapshot.ValuePack
+---@return VM.Snapshot.Value?
 local function unionValue(members)
     if members.n == 1 then
         return members[1]
@@ -573,6 +682,8 @@ local function unionValue(members)
     return setmetatable({ type = table.concat(names, ' | '), members = members }, abstractType)
 end
 
+---@param name string
+---@return VM.Snapshot.Value?
 function typeValue(name)
     if name == 'any' then
         return anyValue
@@ -585,6 +696,12 @@ function typeValue(name)
     end
 end
 
+---@param vm VM.Snapshot
+---@param uri Uri
+---@param nodeId integer|false|nil
+---@param seen? table<Uri, table<integer, true?>>
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 function evaluateType(vm, uri, nodeId, seen)
     local ast = vm.files[uri]
     if ast.kind[nodeId] ~= 'cat-name' then
@@ -634,6 +751,13 @@ function evaluateType(vm, uri, nodeId, seen)
     return unionValue(members), true
 end
 
+---@param context VM.Snapshot.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param callee integer
+---@param signature VM.Snapshot.Signature
+---@return VM.Snapshot.ValuePack? results
+---@return boolean complete
 local function evaluateSignature(context, uri, ast, callee, signature)
     local arguments = { n = 0 }
     if next(signature.generics) then
@@ -671,6 +795,9 @@ local function evaluateSignature(context, uri, ast, callee, signature)
     return applySignature(signature, arguments), true
 end
 
+---@param signature VM.Snapshot.Signature
+---@param arguments { n: integer, [integer]: string? }
+---@return VM.Snapshot.ValuePack
 function applySignature(signature, arguments)
     local bindings = {}
     local packs = {}
@@ -706,6 +833,11 @@ function applySignature(signature, arguments)
     return results
 end
 
+---@param context VM.Snapshot.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 local function evaluateInitializer(context, uri, nodeId)
     local vm = context.vm
     local ast = vm.files[uri]
@@ -777,6 +909,12 @@ local function evaluateInitializer(context, uri, nodeId)
     return value, complete
 end
 
+---@param context VM.Snapshot.Evaluation
+---@param uri Uri
+---@param nodeId? integer
+---@param returnIndex? integer
+---@return VM.Snapshot.Value? value
+---@return boolean complete
 function evaluateNode(context, uri, nodeId, returnIndex)
     local self = context.vm
     local ast = self.files[uri]
@@ -835,6 +973,6 @@ end
 ---@param nodeId integer
 ---@return VM.Snapshot.Value? value
 ---@return boolean complete
-function VM:evaluate(uri, nodeId)
+function M:evaluate(uri, nodeId)
     return self:withEvaluation(evaluateNode, uri, nodeId)
 end

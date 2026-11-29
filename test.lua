@@ -11,6 +11,7 @@ test.arg = {}
 
 require 'master'
 require 'filesystem'
+require 'vm'
 
 test.rootPath = ls.env.ROOT_PATH .. '/test_root'
 test.rootUri  = ls.uri.encode(test.rootPath)

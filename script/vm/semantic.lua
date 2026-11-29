@@ -229,15 +229,19 @@ end
 local function evaluateEnvironmentField(context, uri, nodeId, name)
     local vm = context.vm
     local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name)
-    if not writes or next(writes) == nil then
+    if not writes then
         return nil, true
     end
     local targetUri, target = uri, writes[uri]
     if not target then
-        targetUri, target = next(writes)
-        if next(writes, targetUri) then
+        local source, node = next(writes)
+        if not source then
+            return nil, true
+        end
+        if next(writes, source) then
             return nil, false
         end
+        targetUri, target = source, node
     end
     local graph = vm:getGraph(targetUri)
     local write = graph?.globalWrites?[target]
@@ -285,13 +289,14 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key)
                 if not keyComplete or rawequal(writtenKey, key) then
                     local writtenBase, baseComplete = evaluateNode(context, uri, receiver)
                     if baseComplete and rawequal(writtenBase, base) then
-                        if not keyComplete or write.initializer == false then
+                        local initializer = write.initializer
+                        if not keyComplete or initializer == false then
                             return nil, false
                         end
-                        if write.initializer == true then
-                            return nil, true
+                        if type(initializer) == 'number' then
+                            return evaluateNode(context, uri, initializer, write.returnIndex)
                         end
-                        return evaluateNode(context, uri, write.initializer, write.returnIndex)
+                        return nil, true
                     end
                 end
             end

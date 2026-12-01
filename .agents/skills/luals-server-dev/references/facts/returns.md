@@ -14,14 +14,14 @@
 - 断言：接收者确定非 `nil` 时安全字段不额外加 `nil`；可能为 `nil` 时加缺值分支。可选调用的各返回槽、泛型与重载调用的末位开放实参保留正常路径和短路路径。
 - 证据：`test/vm/snapshot/evaluation.lua`。改前 `value?.name` 求值未完成；旧行为见 `test/coder/optchain.lua` 和 `test/node/fcall.lua`。
 - 代码：`script/vm/field.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua` 和 `script/vm/semantic.lua`。
-- 状态：成立；类索引字段读取另列。目标工程语义诊断入口未恢复，基线不可测。
+- 状态：成立；类数字索引字段读取见下，其他类索引读取另列。目标工程语义诊断入口未恢复，基线不可测。
 
-## 快照 VM：类的数字索引字段尚未接入
+## 快照 VM：类的数字索引字段读取
 
-- 断言：`---@class` 的 `---@field [number] string` 经 `box?[1]` 读取时求值未完成。
-- 证据：临时快照用例实测 `complete = false`；历史用例见 `test/coder/optchain.lua`。
-- 代码：`script/vm/field.lua` 的类字段查询目前只处理字符串键。
-- 状态：未满足；普通和安全下标的类索引字段读取已排入迁移任务。
+- 断言：`---@field [number] string` 的普通和安全数字下标读取为 `string`；安全读取的接收者可为 `nil` 时结果为 `string | nil`。未解析的索引或值、无法确定的重叠索引保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前 `box[1]` 求值未完成，历史用例见 `test/coder/optchain.lua`。
+- 代码：`script/vm/field.lua`、`script/vm/type.lua`。
+- 状态：成立；其他类型的键、动态键与多索引匹配另行验收。目标工程语义诊断入口未恢复，基线不可测。
 
 ## 宿主：可选链按整链短路并保留开放返回值
 
@@ -29,7 +29,7 @@
 - 证据：宿主子模块中的可选链测试，包括 `test_short_circuit_boundary`、`test_false_not_short_circuit`、`test_method_nil_errors`、`test_multi_value_return_count` 和实参、索引短路用例。
 - 测试位置：`3rd/bee.lua/test/test_optional_chain.lua`。
 - 代码：`3rd/bee.lua/3rd/lua-patch/optchain/README.md`。
-- 状态：宿主测试已有断言；快照 VM 尚未接入可选链。
+- 状态：宿主测试已有断言；快照 VM 的可选链已接入。
 
 ## 快照 VM：泛型返回保留联合结构
 

@@ -162,6 +162,56 @@ local function declaredField(ast, classNode, key)
 end
 
 ---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@param key VM.Value
+---@return integer|false|nil field
+---@return boolean complete
+local function declaredIndex(vm, declaration, key)
+    local ast = assert(vm.files[declaration.uri])
+    local group = ast.annotationGroups[declaration.node]
+    local annotation = ast.next[declaration.node]
+    ---@type VM.IndexField[]
+    local fields = {}
+    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
+        if ast.kind[annotation] == 'cat-field' then
+            local entry = ast.first[annotation]
+            if ast.kind[entry] == 'cat-visibility' then
+                entry = ast.next[entry]
+            end
+            local mode = ast.data[entry]
+            if mode == 'index-optional' then
+                return nil, false
+            end
+            if mode == 'index' then
+                local keyNode = ast.first[entry]
+                local indexKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode)
+                if not complete then
+                    return nil, false
+                end
+                if ls.vm.asType(key) then
+                    local forward = ls.vm.canCast(key, indexKey)
+                    local backward = ls.vm.canCast(indexKey, key)
+                    if forward == nil or not forward and backward ~= false then
+                        return nil, false
+                    end
+                end
+                fields[#fields+1] = { key = indexKey, value = ast.next[keyNode] or false }
+            end
+        end
+        annotation = ast.next[annotation]
+    end
+    local field, complete, found = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
+    if not complete then
+        return nil, false
+    end
+    if found then
+        assert(type(field) == 'number' or field == false)
+        return field, true
+    end
+    return nil, true
+end
+
+---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param key? VM.Value
 ---@param queryStatus? boolean
@@ -169,7 +219,9 @@ end
 ---@return boolean complete
 ---@return VM.FieldStatus status
 local function evaluateClassField(vm, classes, key, queryStatus)
-    if type(key) ~= 'string' then
+    local keyType = ls.vm.asType(key)?.type
+    local numericKey = type(key) == 'number' or keyType == 'integer' or keyType == 'number'
+    if type(key) ~= 'string' and not numericKey then
         return nil, false, 'unknown'
     end
     local queue = {}
@@ -196,7 +248,18 @@ local function evaluateClassField(vm, classes, key, queryStatus)
         else
             local source = declaration.uri
             local ast = assert(vm.files[source])
-            local field, optional = declaredField(ast, declaration.node, key)
+            local field, optional
+            if numericKey then
+                local complete
+                assert(key ~= nil)
+                field, complete = declaredIndex(vm, declaration, key)
+                if not complete then
+                    return nil, false, 'unknown'
+                end
+            else
+                assert(type(key) == 'string')
+                field, optional = declaredField(ast, declaration.node, key)
+            end
             if field ~= nil then
                 if queryStatus then
                     return nil, false, 'found'

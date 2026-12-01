@@ -663,6 +663,114 @@ return value.node
 ]], 'integer | nil')
 
 expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@type IndexedClass
+local value
+return value[1]
+]], 'string')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@type IndexedClass
+local value
+---@type integer
+local index
+return value[index]
+]], 'string')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@type IndexedClass
+local value
+return value?[1]
+]], 'string', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@type IndexedClass?
+local value
+return value?[1]
+]], 'string | nil', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@type IndexedChild
+local value
+return value[1]
+]], 'string')
+
+expectReturnType([[
+---@alias IndexKey number
+---@class IndexedClass
+---@field [IndexKey] string
+---@type IndexedClass
+local value
+return value[1]
+]], 'string')
+
+expectReturnType([[
+---@class StringIndexed
+---@field [string] string
+---@class NumberIndexed
+---@field [number] boolean
+---@type StringIndexed | NumberIndexed
+local value
+return value[1]
+]], 'nil | boolean')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@field [1] boolean
+---@type IndexedClass
+local value
+return value[1]
+]], 'boolean')
+
+expectIncomplete [[
+---@class IndexedClass
+---@field [number] string
+---@field [integer] boolean
+---@type IndexedClass
+local value
+return value[1]
+]]
+
+expectIncomplete [[
+---@class IntegerIndex
+---@field [integer] string
+---@class NumberIndex
+---@field [number] boolean
+---@type IntegerIndex | NumberIndex
+local value
+---@type number
+local index
+return value[index]
+]]
+
+expectIncomplete [[
+---@class IndexedClass
+---@field [MissingKey] string
+---@type IndexedClass
+local value
+return value[1]
+]]
+
+expectIncomplete [[
+---@class IndexedClass
+---@field [number] MissingValue
+---@type IndexedClass
+local value
+return value[1]
+]]
+
+expectReturnType([[
 ---@type { node: false } | { other: string }
 local value
 return value.node

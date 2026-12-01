@@ -105,9 +105,15 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **AND** `fun(): (T, T)` 接收 `fun(): (number, string)` 时，VM SHALL 推断 `T = number | string`
 
 #### Scenario: 单索引签名从注解表、数组和固定元组反推
-- **WHEN** `{ [K]: V }` 形参分别接收 `{ [number]: string }`、`string[]` 和 `[string, boolean]`
-- **THEN** VM SHALL 分别推断 `(K = number, V = string)`、`(K = integer, V = string)` 和 `(K = 1 | 2, V = string | boolean)`，并将绑定代入签名中的索引键和值
+- **WHEN** `{ [K]: V }` 形参分别接收 `{ [number]: string }`、`{ x = 1, y = false }`、`string[]` 和 `[string, boolean]`
+- **THEN** VM SHALL 分别从注解表提取 `(K = number, V = string)`，从直接表字面量提取键和值联合，从数组推断 `(K = integer, V = string)`，从元组推断 `(K = 1 | 2, V = string | boolean)`，并将绑定代入签名中的索引键和值
 - **AND** 固定元组 SHALL 按槽序合成键和值各自的候选，保留显式 `nil` 和 `false` 槽值，不因可能越界补 `nil`；空元组 SHALL NOT 提供候选
+
+#### Scenario: 多索引签名按已知键和值匹配表字面量
+- **WHEN** `{ [A]: 1, [B]: 2 }` 接收 `{ x = 2, y = 1 }`，或 `{ [1]: A, [2]: B }` 接收 `{ [1] = 'x', [2] = 'y' }`
+- **THEN** VM SHALL 分别推断 `[A, B] = ["y", "x"]` 和 `[A, B] = ["x", "y"]`
+- **AND** 同一签名中的两侧泛型字段 SHALL 从排除固定键和值后的剩余集合推断；无固定键和值时 SHALL 使用全部键和值
+- **AND** 仅直接传入的表构造式参与匹配，VM SHALL NOT 推断构造后字段写入
 
 #### Scenario: 具名记录字段参与泛型反推
 - **WHEN** `{ x: T1, y: T2 }` 形参接收 `{ x = 42, y = 'ready' }` 或注解为 `{ x: number, y: string }` 的记录

@@ -63,6 +63,15 @@ local function usesGeneric(ast, nodeId, generics)
         end
         return false
     end
+    local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId)
+    if indexFields then
+        for _, field in ipairs(indexFields) do
+            if usesGeneric(ast, field.key, generics) or usesGeneric(ast, field.value, generics) then
+                return true
+            end
+        end
+        return false
+    end
     local key, value = ls.vm.indexTableNodes(ast, nodeId)
     if key and value then
         return usesGeneric(ast, key, generics) or usesGeneric(ast, value, generics)
@@ -494,6 +503,10 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
             group = ast.next[group]
         end
         return true
+    end
+    local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId)
+    if indexFields and tableLiteral then
+        return ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, generics, actual, addCandidate, side, inferCompoundArgument, usesGeneric)
     end
     local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId)
     if keyNode and valueNode then

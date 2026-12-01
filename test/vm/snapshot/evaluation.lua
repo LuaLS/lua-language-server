@@ -853,6 +853,36 @@ return infer(value)
 ]], '[number, string]')
 
 expectReturnType([[
+---@type fun<A, B>(values: { [A]: 1, [B]: 2 }): [A, B]
+local function infer(values) end
+return infer({ x = 2, y = 1 })
+]], '["y", "x"]')
+
+expectReturnType([[
+---@type fun<A, B>(values: { [1]: A, [2]: B }): [A, B]
+local function infer(values) end
+return infer({ [1] = 'x', [2] = 'y' })
+]], '["x", "y"]')
+
+expectReturnType([[
+---@type fun<A, B>(values: { [1]: A, [B]: 'y' }): [A, B]
+local function infer(values) end
+return infer({ [1] = 'x', [2] = 'y' })
+]], '["x", 2]')
+
+expectReturnType([[
+---@type fun<K, V>(values: { [K]: V }): [K, V]
+local function infer(values) end
+return infer({ [2] = 'b', [1] = 'a' })
+]], '[1 | 2, "a" | "b"]')
+
+expectReturnType([[
+---@type fun<A, B, C, D>(values: { [1]: 'a', [A]: 'b', [3]: B, [C]: D }): [A, B, C, D]
+local function infer(values) end
+return infer({ [1] = 'a', [2] = 'b', [3] = 'c', [4] = 'd', [5] = 'e' })
+]], '[2, "c", 4 | 5, "d" | "e"]')
+
+expectReturnType([[
 ---@class Map<K, V>
 ---@field [K] V
 ---@type fun<A, B>(value: Map<B, A>): [A, B]

@@ -53,7 +53,7 @@ function ls.vm.viewValue(value)
                             or abstract?.indexers or abstract?.fields or abstract?.arguments
             names[index] = structured and ls.vm.viewValue(member)
                         or type(member) == 'table' and ls.vm.valueType(member)
-                        or tostring(member)
+                        or ls.vm.viewValue(member)
         end
         return table.concat(names, ' | ')
     end

@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean }
+---@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true }
 
 ---@class VM.Signature
 ---@field [table] boolean?
@@ -33,9 +33,9 @@ end
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
 ---@param entry integer
----@param resolveFixed? boolean
+---@param generics table<string, true>
 ---@return VM.SignatureEntry? result
-local function signatureEntry(vm, uri, ast, entry, resolveFixed)
+local function signatureEntry(vm, uri, ast, entry, generics)
     local nodeId = ast.first[entry]
     local name
     if ast.kind[nodeId] == 'cat-entry-name' then
@@ -44,16 +44,17 @@ local function signatureEntry(vm, uri, ast, entry, resolveFixed)
     end
     local mode = ast.data[entry]
     local kind = ast.kind[nodeId]
+    local generic = kind == 'cat-name' and generics[ast.data[nodeId]] or nil
     local typeName = 'any'
     local value
-    if kind == 'cat-name' and (not resolveFixed or ls.vm.isBasicType(ast.data[nodeId])) then
+    if generic or kind == 'cat-name' and ls.vm.isBasicType(ast.data[nodeId]) then
         typeName = ast.data[nodeId]
     elseif kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
         value = ast.data[nodeId]
         if value ~= nil then
             typeName = ls.vm.valueType(value)
         end
-    elseif resolveFixed and isFixedSignatureType(ast, nodeId) then
+    elseif kind == 'cat-name' or not next(generics) and isFixedSignatureType(ast, nodeId) then
         local complete
         value, complete = ls.vm.evaluateType(vm, uri, nodeId)
         if not complete then
@@ -65,6 +66,7 @@ local function signatureEntry(vm, uri, ast, entry, resolveFixed)
         name = name,
         type = typeName,
         value = value,
+        generic = generic,
         optional = mode == 'optional' or nil,
         variadic = mode == 'variadic' or mode == 'variadic-optional',
         spread = mode == 'spread' or mode == 'spread-optional',
@@ -88,7 +90,7 @@ local function annotatedSignature(vm, uri, ast, nodeId)
                 local name = ast.data[ast.first[entry]]
                 signature.generics[name] = true
             elseif kind == 'cat-params' or kind == 'cat-returns' then
-                local slot = signatureEntry(vm, uri, ast, entry, not next(signature.generics))
+                local slot = signatureEntry(vm, uri, ast, entry, signature.generics)
                 if not slot then
                     return nil, false
                 end
@@ -274,7 +276,7 @@ local function applySignature(signature, arguments)
     local packs = {}
     for index, parameter in ipairs(signature.parameters) do
         local name = parameter.type
-        if signature.generics[name] then
+        if parameter.generic then
             if parameter.variadic then
                 local pack = {}
                 for position = index, arguments.n do
@@ -291,7 +293,7 @@ local function applySignature(signature, arguments)
     local results = { n = 0 }
     for _, result in ipairs(signature.returns) do
         local name = result.type
-        if result.spread and packs[name] then
+        if result.generic and result.spread and packs[name] then
             for _, item in ipairs(packs[name]) do
                 results.n = results.n + 1
                 results[results.n] = boundValue(item)
@@ -300,7 +302,7 @@ local function applySignature(signature, arguments)
             results.n = results.n + 1
             local value = result.value
             if value == nil then
-                value = boundValue(bindings[name] or (signature.generics[name] and 'any') or name)
+                value = boundValue(result.generic and (bindings[name] or 'any') or name)
             end
             results[results.n] = value
         end

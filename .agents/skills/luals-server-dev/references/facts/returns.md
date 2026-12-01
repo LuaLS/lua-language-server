@@ -16,6 +16,13 @@
 - 代码：`script/vm/signature.lua`。
 - 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
 
+## 快照 VM：泛型签名解析非泛型命名槽
+
+- 断言：`fun<T>(value: T): (T, Status)` 中，`T` 按实参绑定，`Status` 按声明文件解析。别名为 `false` 时保留原值，未解析的返回名使调用未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`。改前返回抽象类型 `Status`，改后返回 `false`。
+- 代码：`script/vm/signature.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
 ## F1 无界返回的 List：一个值 = 任意位置都有；多个值 = 只有前 min 个保证有
 - 断言（单值无界）：`Node.List` 只有**一个值**且无上界（`max = false`，如 `rt.list({T}, 0, false)`）时，
   `select(i)` 对任意 i 都返回 `T`，**不加 `| NIL`**——即 `Node.List:select` 里的

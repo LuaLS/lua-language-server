@@ -524,6 +524,32 @@ return sample()
 ]] % { case[1] }), case[2])
 end
 
+expectReturn([[
+---@alias Status false
+---@type fun<T>(value: T): (T, Status)
+local function sample(value) end
+local results = { sample('text') }
+return results[2]
+]], false)
+
+do
+    local signature, complete = evaluateReturn [[
+    ---@alias Status false
+    ---@type fun<T>(status: Status, value: T): T
+    local function sample(status, value) end
+    return sample
+    ]]
+    assert(complete and type(signature) == 'table')
+    lt.assertEquals(signature.parameters[1].value, false)
+    lt.assertEquals(signature.parameters[2].type, 'T')
+end
+
+expectIncomplete [[
+---@type fun<T>(value: T): MissingResult
+local function sample(value) end
+return sample('text')
+]]
+
 expectReturnType([[
 ---@type fun(): string?
 local function sample() end

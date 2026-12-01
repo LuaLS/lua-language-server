@@ -80,6 +80,13 @@
 - 代码：`script/vm/flow.lua`、`script/vm/semantic.lua`、`script/vm/signature.lua`。
 - 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
 
+## S12 快照 VM 的联合字段读值
+
+- 断言：联合成员中确定缺失的字段贡献 `nil`；显式可选字段包含 `nil`。未解析的继承关系保持未完成，补齐声明后可重新求值。字段状态在成员混合命中与缺失时为 `unknown`，全部命中为 `found`，全部缺失为 `missing`。
+- 证据：`test/vm/snapshot/evaluation.lua` 的类与记录联合、可选字段、`false` 字段、未解析继承及发布后重试；接入前类联合读取未完成，接入后快照专项通过。
+- 代码：`script/vm/field.lua` 按联合成员求字段值并合并，同时保留状态查询与未完成边界；类字段读取保留可选标记。
+- 状态：成立。目标工程语义诊断入口未恢复，基线不可测；旧引擎历史见 F24。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

@@ -453,6 +453,98 @@ local value
 return value.key
 ]], { { 'unknown', false } })
 
+expectReturnType([[
+---@class WithNode
+---@field node integer
+---@class WithoutNode
+---@alias Choice WithNode | WithoutNode
+---@type Choice
+local value
+return value.node
+]], 'integer | nil')
+
+expectReturnType([[
+---@type { node: integer } | { other: string }
+local value
+return value.node
+]], 'integer | nil')
+
+expectReturnType([[
+---@type { node?: integer } | { node: string }
+local value
+return value.node
+]], 'integer | nil | string')
+
+expectReturnType([[
+---@class OptionalNode
+---@field node? integer
+---@class StringNode
+---@field node string
+---@type OptionalNode | StringNode
+local value
+return value.node
+]], 'integer | nil | string')
+
+expectReturnType([[
+---@class OptionalNode
+---@field node? integer
+---@type OptionalNode
+local value
+return value.node
+]], 'integer | nil')
+
+expectReturnType([[
+---@type { node: false } | { other: string }
+local value
+return value.node
+]], 'false | nil')
+
+expectIncomplete [[
+---@class Known
+---@field node integer
+---@class Unknown: MissingBase
+---@type Known | Unknown
+local value
+return value.node
+]]
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type { node: integer } | { other: string }
+    local value
+    return value.node, value.absent
+    ]])
+    local read = returnRead(ast)
+    lt.assertEquals(vm:getFieldStatus('test.lua', read), 'unknown')
+    lt.assertEquals(vm:getFieldStatus('test.lua', assert(ast.next[read])), 'missing')
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@class Known
+    ---@field node integer
+    ---@class Derived: Later
+    ---@type Known | Derived
+    local value
+    return value.node
+    ]])
+    local read = returnRead(ast)
+    local _, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, false)
+    lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'unknown')
+    publishCode(vm, 'types.lua', [[
+    ---@class Later
+    ---@field node string
+    ]])
+    local value
+    value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'integer | string')
+    lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'found')
+end
+
 -- 函数签名与调用返回
 do
     local vm = newVM()

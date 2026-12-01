@@ -142,6 +142,7 @@ end
 ---@param classNode integer
 ---@param key string
 ---@return integer|false|nil
+---@return boolean? optional
 local function declaredField(ast, classNode, key)
     local group = ast.annotationGroups[classNode]
     local annotation = ast.next[classNode]
@@ -153,7 +154,7 @@ local function declaredField(ast, classNode, key)
             end
             local name = ast.first[entry]
             if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
-                return ast.next[name] or false
+                return ast.next[name] or false, ast.data[entry] == 'optional'
             end
         end
         annotation = ast.next[annotation]
@@ -195,12 +196,18 @@ local function evaluateClassField(vm, classes, key, queryStatus)
         else
             local source = declaration.uri
             local ast = assert(vm.files[source])
-            local field = declaredField(ast, declaration.node, key)
+            local field, optional = declaredField(ast, declaration.node, key)
             if field ~= nil then
                 if queryStatus then
                     return nil, false, 'found'
                 end
                 local value, complete = ls.vm.evaluateType(vm, source, field)
+                if complete and optional then
+                    local members = ls.vm.createUnion()
+                    members:add(value)
+                    members:add(nil)
+                    value = members:result()
+                end
                 return value, complete, 'found'
             end
             local base = annotation.declarationBody(ast, declaration.node)
@@ -229,27 +236,46 @@ local function evaluateClassField(vm, classes, key, queryStatus)
     return nil, false, unresolvedBase and 'unknown' or 'missing'
 end
 
---- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
+---@param base? VM.Value
+---@param key? VM.Value
 ---@param queryStatus? boolean
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
-    local receiver = ast.first[nodeId]
-    local base, complete = ls.vm.evaluateNode(context, uri, receiver)
-    if complete then
-        base, complete = ls.vm.expandAliases(base)
-    end
-    if not complete or type(base) ~= 'table' then
+local function evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+    if type(base) ~= 'table' then
         return nil, false, 'unknown'
     end
-    local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
-    if not keyComplete then
-        return nil, false, 'unknown'
+    local union = ls.vm.asUnion(base)
+    if union then
+        local members = ls.vm.createUnion()
+        local status
+        for _, member in union:each() do
+            local value, complete, memberStatus = evaluateFieldMember(
+                context, uri, ast, nodeId, member, key, queryStatus
+            )
+            if queryStatus then
+                if memberStatus == 'unknown' or status and status ~= memberStatus then
+                    return nil, false, 'unknown'
+                end
+                status = memberStatus
+            else
+                if memberStatus == 'missing' then
+                    value = nil
+                elseif not complete then
+                    return nil, false, 'unknown'
+                end
+                members:add(value)
+            end
+        end
+        if queryStatus then
+            return nil, false, status or 'unknown'
+        end
+        return members:result(), true, 'unknown'
     end
     local abstract = ls.vm.asType(base)
     if abstract then
@@ -297,9 +323,6 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
         end
         return nil, false, 'unknown'
     end
-    if ls.vm.asUnion(base) then
-        return nil, false, 'unknown'
-    end
     if base == context.vm.environment and type(key) == 'string' then
         if queryStatus then
             return nil, false, 'unknown'
@@ -308,6 +331,31 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
         return value, complete, 'unknown'
     end
     return evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+end
+
+--- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
+    local receiver = ast.first[nodeId]
+    local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+    if complete then
+        base, complete = ls.vm.expandAliases(base)
+    end
+    if not complete or type(base) ~= 'table' then
+        return nil, false, 'unknown'
+    end
+    local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
+    if not keyComplete then
+        return nil, false, 'unknown'
+    end
+    return evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
 end
 
 ---@param context VM.Evaluation

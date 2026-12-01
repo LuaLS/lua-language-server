@@ -652,3 +652,49 @@ if value ~= nil then
     goto again
 end
 ]], { 'string | nil', 'string | nil', 'string | nil' })
+
+local castTypes = [[
+---@class CastBase
+---@field id integer
+---@class CastDerived: CastBase
+---@field name string
+---@class CastOther
+---@field flag boolean
+---@type CastBase | CastDerived
+local value
+]]
+
+expectFieldReturnType(castTypes .. [[
+---@cast value CastDerived
+return value
+]], 'CastDerived')
+
+expectFieldReturnType(castTypes .. [[
+---@cast value CastDerived
+return value.name
+]], 'string')
+
+expectFieldReturnType(castTypes .. [[
+---@cast value -CastBase
+return value
+]], 'CastDerived')
+
+expectFieldReturnType(castTypes .. [[
+---@type CastBase
+local value
+---@cast value +CastOther
+return value
+]], 'CastBase | CastOther')
+
+expectFieldReturnType(castTypes .. [[
+if condition then
+    ---@cast value CastOther
+end
+return value
+]], 'CastBase | CastDerived | CastOther')
+
+expectFieldReturnType(castTypes .. [[
+---@cast value CastOther
+value = nil
+return value
+]], 'CastBase | CastDerived')

@@ -70,3 +70,10 @@
   - 调大 `intersection` 的 `DEPTH_LIMIT`：护栏不在那条链上（`bailDepth=0`），无效。
 - 状态：成立（2026-09-30）
 
+## F4 语句式 `---@cast` 在后续读取点转换值
+
+- 断言：无运算符时以指定类型替换当前值；`+T` 并入 `T`；`-T` 按同名成员移除，不移除子类。控制流分支合流保留各路径的转换结果，写入使先前 cast 失效。
+- 证据：`test/vm/snapshot/narrowing.lua`（替换、追加、移除、分支合流、写入失效及派生类保留）。
+- 代码：`script/vm/ast.lua` 绑定 cast 目标；`script/vm/flow.lua` 传播可达路径上的 cast 状态；`script/vm/semantic.lua` 在读取点应用转换。
+- 状态：成立。`?` 形式暂不解释为 nil 的增删，等待语义确认。
+

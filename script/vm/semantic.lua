@@ -110,6 +110,92 @@ local function intersectAssertion(value, constraint)
     return members
 end
 
+---@param value? VM.Value
+---@param name string
+---@return VM.Value? result
+local function removeCastMember(value, name)
+    local union = ls.vm.asUnion(value)
+    local members = ls.vm.createUnion()
+    local removed = false
+    local function matches(member)
+        return ls.vm.asType(member)?.type == name
+    end
+    if union then
+        for _, member in union:each() do
+            if matches(member) then
+                removed = true
+            else
+                members:add(member)
+            end
+        end
+    elseif matches(value) then
+        removed = true
+    else
+        return value
+    end
+    if not removed then
+        return value
+    end
+    return members.n == 0 and ls.vm.typeValue('never') or members:result()
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param value? VM.Value
+---@param sequence VM.FlowCastSequence
+---@return VM.Value? result
+---@return boolean complete
+local function applyCastSequence(vm, uri, ast, value, sequence)
+    for _, action in ipairs(sequence) do
+        local castType
+        local complete = true
+        castType, complete = ls.vm.evaluateType(vm, uri, action.node)
+        if not complete then
+            return nil, false
+        elseif action.mode == 'add' then
+            local members = ls.vm.createUnion()
+            members:add(value)
+            members:add(castType)
+            value = members:result()
+        elseif action.mode == 'remove' then
+            if ast.kind[action.node] == 'cat-name' then
+                local name = ls.vm.asType(castType)?.type
+                if name then
+                    value = removeCastMember(value, name)
+                end
+            end
+        else
+            value = castType
+        end
+    end
+    return value, true
+end
+
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value? result
+---@return boolean complete
+local function applyCastReads(vm, uri, graph, nodeId, value)
+    local alternatives = graph.castReads[nodeId]
+    if not alternatives then
+        return value, true
+    end
+    local ast = assert(vm.files[uri])
+    local members = ls.vm.createUnion()
+    for _, sequence in ipairs(alternatives) do
+        local result, complete = applyCastSequence(vm, uri, ast, value, sequence)
+        if not complete then
+            return nil, false
+        end
+        members:add(result)
+    end
+    return members:result(), true
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -155,10 +241,13 @@ local function narrowRead(vm, uri, graph, nodeId, value)
         return nil, false
     end
     if matches or narrowed == value then
-        return result, true
+        return applyCastReads(vm, uri, graph, nodeId, result)
     end
     local fallback, fallbackMatches = ls.vm.narrowRead(graph, nodeId, value)
-    return fallback, fallbackMatches ~= nil
+    if fallbackMatches == nil then
+        return nil, false
+    end
+    return applyCastReads(vm, uri, graph, nodeId, fallback)
 end
 
 ---@param context VM.Evaluation

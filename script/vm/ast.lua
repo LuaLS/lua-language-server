@@ -25,6 +25,7 @@ local declaredTypeKinds = {
 ---@field flowReads table<integer, VM.FlowRead?>
 ---@field valueReads table<integer, integer[]|false?>
 ---@field typeReads table<integer, integer[]?>
+---@field castReads table<integer, VM.FlowCastSequence[]?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
 ---@field outerLocals? table<string, integer?>
@@ -561,6 +562,11 @@ function bindBlock(ast, parent, locals, graph)
         elseif kind == 'for-numeric' or kind == 'for-in' then
             local loopBindings = New 'VM.Graph' (ast, graph)
             bindFor(ast, child, locals, loopBindings)
+        elseif kind == 'cat-cast' then
+            while child do
+                bindExpression(ast, child, locals, graph)
+                child = ast.next[child]
+            end
         elseif ast.kind[statement] == 'call' then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then
@@ -616,6 +622,7 @@ function Graph:__init(ast, parent)
         self.noReturnSignatures   = parent.noReturnSignatures
         self.narrowSignatures     = parent.narrowSignatures
         self.typeReads            = parent.typeReads
+        self.castReads            = parent.castReads
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
         self.declaredReturnSlots  = parent.declaredReturnSlots
@@ -630,6 +637,7 @@ function Graph:__init(ast, parent)
     self.noReturnSignatures   = {}
     self.narrowSignatures     = {}
     self.typeReads            = {}
+    self.castReads            = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.fieldWrites          = {}

@@ -88,9 +88,11 @@ local function fixedSignatureType(vm, uri, typeNode)
         return 'any', nil, true
     end
     local ast = assert(vm.files[uri])
-    local name = ast.data[typeNode]
-    if ls.vm.isBasicType(name) then
-        return name, nil, true
+    if ast.kind[typeNode] == 'cat-name' then
+        local name = ast.data[typeNode]
+        if ls.vm.isBasicType(name) then
+            return name, nil, true
+        end
     end
     local value, complete = ls.vm.evaluateType(vm, uri, typeNode)
     return ls.vm.valueType(value), value, complete
@@ -135,7 +137,17 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                     if ast.kind[typeNode] == 'cat-entry-name' then
                         typeNode = ast.next[typeNode]
                     end
-                    local name, value, complete = fixedSignatureType(vm, uri, fixedSignatureNode(ast, entry, typeNode))
+                    local typeKind = ast.kind[typeNode]
+                    if typeKind ~= 'cat-name'
+                    and typeKind ~= 'cat-integer'
+                    and typeKind ~= 'cat-string'
+                    and typeKind ~= 'cat-boolean'
+                    and typeKind ~= 'cat-optional'
+                    and typeKind ~= 'cat-union'
+                    and typeKind ~= 'cat-intersection' then
+                        typeNode = nil
+                    end
+                    local name, value, complete = fixedSignatureType(vm, uri, typeNode)
                     if not complete then
                         return nil, false
                     end

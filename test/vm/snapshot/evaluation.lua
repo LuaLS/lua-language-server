@@ -488,6 +488,30 @@ return sample()
 end
 
 expectReturnType([[
+---@return string?
+local function sample() end
+return sample()
+]], 'string | nil')
+
+expectReturn([[
+---@return false
+local function sample() end
+return sample()
+]], false)
+
+expectReturn([[
+---@return nil & nil
+local function sample() end
+return sample()
+]], nil)
+
+expectIncomplete [[
+---@return string | UnresolvedResult
+local function sample() end
+return sample()
+]]
+
+expectReturnType([[
 ---@type fun(value: number): boolean
 local function check(value) end
 return check(1)

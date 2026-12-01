@@ -22,9 +22,21 @@ local function signatureEntry(ast, entry)
         nodeId = ast.next[nodeId]
     end
     local mode = ast.data[entry]
+    local kind = ast.kind[nodeId]
+    local typeName = 'any'
+    local value
+    if kind == 'cat-name' then
+        typeName = ast.data[nodeId]
+    elseif kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
+        value = ast.data[nodeId]
+        if value ~= nil then
+            typeName = ls.vm.valueType(value)
+        end
+    end
     return {
         name = name,
-        type = ast.kind[nodeId] == 'cat-name' and ast.data[nodeId] or 'any',
+        type = typeName,
+        value = value,
         variadic = mode == 'variadic' or mode == 'variadic-optional',
         spread = mode == 'spread' or mode == 'spread-optional',
     }

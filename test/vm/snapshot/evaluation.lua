@@ -474,6 +474,19 @@ end
 return identity(identity('text'))
 ]], 'string')
 
+for _, case in ipairs {
+    { 'false', false },
+    { 'true', true },
+    { '42', 42 },
+    { "'ready'", 'ready' },
+} do
+    expectReturn(([[
+---@type fun(): {}
+local function sample() end
+return sample()
+]] % { case[1] }), case[2])
+end
+
 expectReturnType([[
 ---@type fun(value: number): boolean
 local function check(value) end

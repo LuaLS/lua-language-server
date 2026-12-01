@@ -508,6 +508,30 @@ local first, second, third = 1, 'text'
 return third
 ]], nil)
 
+for _, case in ipairs {
+    { 'fun<T>(value: T): T', 'identity(input)' },
+    { 'fun<T>(left: T, right: T): T', 'identity(input, other)' },
+    { 'fun<T>(...: T): (...T)', 'selectSecond(identity(nil, input))' },
+} do
+    local code = [[
+    ---@type fun<A, B>(first: A, second: B): B
+    local function selectSecond(first, second) end
+    ---@type {}
+    local function identity(...) end
+    ---@type string | nil
+    local input
+    ---@type string | nil
+    local other
+    return {}
+    ]] % case
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    local union = assert(ls.vm.asUnion(value), code)
+    lt.assertEquals(union.n, 2, code)
+    lt.assertEquals(ls.vm.viewValue(union[1]), 'string', code)
+    lt.assertEquals(union[2], nil, code)
+end
+
 expectReturnType([[
 ---@type fun<T>(...: T): (...T)
 local function values(...) end

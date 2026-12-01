@@ -2,6 +2,13 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 快照 VM：泛型返回保留联合结构
+
+- 断言：显式泛型调用直接返回绑定的联合，保留 `nil` 成员；同序等价联合绑定到同一泛型时不会退化为 `any`，变参展开也不丢失联合结构。
+- 证据：`test/vm/snapshot/evaluation.lua`。改前 `identity(input)` 的显示仍为 `string | nil`，但 `asUnion` 识别失败；改后直接调用、重复绑定和变参展开用例均通过。
+- 代码：`script/vm/signature.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
 ## F1 无界返回的 List：一个值 = 任意位置都有；多个值 = 只有前 min 个保证有
 - 断言（单值无界）：`Node.List` 只有**一个值**且无上界（`max = false`，如 `rt.list({T}, 0, false)`）时，
   `select(i)` 对任意 i 都返回 `T`，**不加 `| NIL`**——即 `Node.List:select` 里的

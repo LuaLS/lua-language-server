@@ -169,8 +169,41 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }, true
 end
 
+---@param value? VM.Value
+---@return string|VM.Union
+local function argumentType(value)
+    return ls.vm.asUnion(value) or ls.vm.valueType(value)
+end
+
+---@param left string|VM.Union
+---@param right string|VM.Union
+---@return boolean
+local function sameArgumentType(left, right)
+    if left == right then
+        return true
+    end
+    if type(left) == 'string' or type(right) == 'string' or left.n ~= right.n then
+        return false
+    end
+    for index, member in left:each() do
+        if not ls.vm.sameTypeMember(member, right[index]) then
+            return false
+        end
+    end
+    return true
+end
+
+---@param binding string|VM.Union
+---@return VM.Value?
+local function boundValue(binding)
+    if type(binding) == 'string' then
+        return ls.vm.typeValue(binding)
+    end
+    return binding
+end
+
 ---@param signature VM.Signature
----@param arguments { n: integer, [integer]: string? }
+---@param arguments { n: integer, [integer]: (string|VM.Union)? }
 ---@return VM.ValuePack
 local function applySignature(signature, arguments)
     local bindings = {}
@@ -187,7 +220,7 @@ local function applySignature(signature, arguments)
             else
                 local actual = arguments[index] or 'nil'
                 local previous = bindings[name]
-                bindings[name] = previous and previous ~= actual and 'any' or actual
+                bindings[name] = previous and not sameArgumentType(previous, actual) and 'any' or actual
             end
         end
     end
@@ -197,13 +230,13 @@ local function applySignature(signature, arguments)
         if result.spread and packs[name] then
             for _, item in ipairs(packs[name]) do
                 results.n = results.n + 1
-                results[results.n] = ls.vm.typeValue(item)
+                results[results.n] = boundValue(item)
             end
         else
             results.n = results.n + 1
             local value = result.value
             if value == nil then
-                value = ls.vm.typeValue(bindings[name] or (signature.generics[name] and 'any') or name)
+                value = boundValue(bindings[name] or (signature.generics[name] and 'any') or name)
             end
             results[results.n] = value
         end
@@ -227,7 +260,7 @@ local function evaluateSignature(context, uri, ast, callee, signature)
                 return nil, false
             end
             arguments.n = 1
-            arguments[1] = ls.vm.valueType(receiver)
+            arguments[1] = argumentType(receiver)
         end
         local argument = ast.next[callee]
         while argument do
@@ -243,11 +276,11 @@ local function evaluateSignature(context, uri, ast, callee, signature)
                 end
                 for index = 1, value.n do
                     arguments.n = arguments.n + 1
-                    arguments[arguments.n] = ls.vm.valueType(value[index])
+                    arguments[arguments.n] = argumentType(value[index])
                 end
             else
                 arguments.n = arguments.n + 1
-                arguments[arguments.n] = ls.vm.valueType(value)
+                arguments[arguments.n] = argumentType(value)
             end
             argument = following
         end

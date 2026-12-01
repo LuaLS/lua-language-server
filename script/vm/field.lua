@@ -34,7 +34,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     if write.initializer == true then
         return nil, true
     end
-    return ls.vm.evaluateNode(context, targetUri, write.initializer)
+    return ls.vm.evaluateNode(context, targetUri, write.initializer, write.returnIndex)
 end
 
 ---@param context VM.Evaluation
@@ -48,20 +48,29 @@ local function evaluateFieldKey(context, uri, ast, receiver)
     if ast.kind[keyNode] == 'field-name' then
         return ast.data[keyNode], true
     end
-    return ls.vm.evaluateNode(context, uri, keyNode)
+    local key, complete = ls.vm.evaluateNode(context, uri, keyNode)
+    if not complete then
+        return nil, false
+    end
+    return ls.vm.expandAliases(key)
 end
 
 ---@param value? VM.Value
 ---@return VM.FieldStatus
 local function rawFieldStatus(value)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return 'unknown'
+    end
+    value = expanded
     if value == nil then
         return 'missing'
     end
     local abstract = ls.vm.asType(value)
-    local members = abstract?.members
+    local members = ls.vm.asUnion(value)
     if members then
-        for index = 1, members.n do
-            if rawFieldStatus(members[index]) ~= 'found' then
+        for _, member in members:each() do
+            if rawFieldStatus(member) ~= 'found' then
                 return 'unknown'
             end
         end
@@ -84,7 +93,9 @@ end
 local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
     local graph = context.vm:getGraph(uri)
     local writes = graph?.fieldWrites
-    local uncertain = queryStatus and (key == nil or key ~= key or ls.vm.asType(key) ~= nil)
+    local uncertain = queryStatus and (
+        key == nil or key ~= key or ls.vm.asType(key) ~= nil or ls.vm.asUnion(key) ~= nil
+    )
     if writes then
         local offset = guide.getRange(ast, nodeId)
         for index = #writes, 1, -1 do
@@ -93,7 +104,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 local receiver = ast.first[write.target]
                 local writtenKey, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
                 local matches = not keyComplete or rawequal(writtenKey, key)
-                local abstractKey = queryStatus and ls.vm.asType(writtenKey)
+                local abstractKey = queryStatus and (ls.vm.asType(writtenKey) or ls.vm.asUnion(writtenKey))
                 if matches or abstractKey then
                     local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
                     if not baseComplete then
@@ -195,6 +206,9 @@ local function evaluateClassField(vm, classes, key, queryStatus)
                 local kind = ast.kind[base]
                 if kind == 'cat-name' then
                     local value, complete = ls.vm.evaluateType(vm, source, base)
+                    if complete then
+                        value, complete = ls.vm.expandAliases(value)
+                    end
                     if not complete then
                         queue[#queue+1] = false
                     else
@@ -225,6 +239,9 @@ end
 function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     local receiver = ast.first[nodeId]
     local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+    if complete then
+        base, complete = ls.vm.expandAliases(base)
+    end
     if not complete or type(base) ~= 'table' then
         return nil, false, 'unknown'
     end
@@ -234,9 +251,27 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     end
     local abstract = ls.vm.asType(base)
     if abstract then
+        if abstract.array then
+            if type(key) == 'number' then
+                if key >= 1 and key % 1 == 0 then
+                    return abstract.array[1], true, 'found'
+                end
+                return nil, true, 'missing'
+            end
+            if ls.vm.asType(key)?.type == 'integer' then
+                return abstract.array[1], true, 'found'
+            end
+            if key == nil or type(key) == 'string' or type(key) == 'boolean' then
+                return nil, true, 'missing'
+            end
+            return nil, false, 'unknown'
+        end
         if abstract.classes then
             return evaluateClassField(context.vm, abstract.classes, key, queryStatus)
         end
+        return nil, false, 'unknown'
+    end
+    if ls.vm.asUnion(base) then
         return nil, false, 'unknown'
     end
     if base == context.vm.environment and type(key) == 'string' then

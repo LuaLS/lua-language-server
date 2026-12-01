@@ -16,8 +16,12 @@ end
 
 local function expectType(vm, uri, node, expected)
     local value, complete = vm:evaluate(uri, node)
-    assert(complete and type(value) == 'table')
-    lt.assertEquals(value.type, expected)
+    lt.assertEquals(complete, true)
+    if ls.vm.asType(value)?.aliases and ls.vm.viewValue(value) ~= expected then
+        value, complete = ls.vm.expandAliases(value)
+    end
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), expected)
     return value
 end
 
@@ -32,8 +36,8 @@ do
     local value = 'second'
     return value
     ]])
-    local firstValue = expectType(vm, 'a.lua', firstRead, 'integer')
-    local secondValue = expectType(vm, 'b.lua', secondRead, 'string')
+    local firstValue = expectType(vm, 'a.lua', firstRead, '1')
+    local secondValue = expectType(vm, 'b.lua', secondRead, ls.vm.viewValue('second'))
 
     local firstGraph, secondGraph = vm.graphs['a.lua'], vm.graphs['b.lua']
     local firstValues = assert(vm.values['a.lua'])
@@ -63,8 +67,8 @@ do
     lt.assertEquals(next(vm.graphs), nil)
     lt.assertEquals(next(vm.values), nil)
 
-    expectType(vm, 'a.lua', firstRead, 'integer')
-    expectType(vm, 'b.lua', updatedRead, 'boolean')
+    expectType(vm, 'a.lua', firstRead, '1')
+    expectType(vm, 'b.lua', updatedRead, 'false')
     assert(vm.graphs['a.lua'] ~= firstGraph)
     assert(vm.graphs['b.lua'] ~= secondGraph)
     assert(vm.values['a.lua'] ~= firstValues)
@@ -108,7 +112,7 @@ do
     local value = 3
     return value
     ]])
-    local original = expectType(vm, 'test.lua', read, 'integer')
+    local original = expectType(vm, 'test.lua', read, '3')
 
     local expectedFailure = {}
     local ok, failure = pcall(function ()
@@ -149,7 +153,7 @@ do
     lt.assertEquals(vm.values['test.lua'], nil)
 
     graph.initializers[read] = initializer
-    expectType(vm, 'test.lua', read, 'integer')
+    expectType(vm, 'test.lua', read, '1')
 end
 
 do
@@ -161,18 +165,25 @@ do
     local value, complete = vm:evaluate('usage.lua', read)
     lt.assertEquals(complete, true)
     assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer | string')
+    lt.assertEquals(ls.vm.viewValue(value), 'Id')
+    local expanded, expandedComplete = ls.vm.expandAliases(value)
+    lt.assertEquals(expandedComplete, true)
+    lt.assertEquals(ls.vm.viewValue(expanded), 'integer | string')
 
     publishCode(vm, 'b.lua', '---@alias Id Id\nreturn nil')
-    local partial, finished = vm:evaluate('usage.lua', read)
+    lt.assertEquals(select(2, ls.vm.expandAliases(value)), false)
+    local recursive = expectType(vm, 'usage.lua', read, 'Id')
+    local partial, finished = ls.vm.expandAliases(recursive)
     lt.assertEquals(partial, nil)
     lt.assertEquals(finished, false)
-    lt.assertEquals(vm.values['usage.lua']?[read], nil)
 
     publishCode(vm, 'b.lua', '---@alias Id nil\nreturn nil')
-    local updated = expectType(vm, 'usage.lua', read, 'integer | nil')
-    lt.assertEquals(updated.members.n, 2)
-    lt.assertEquals(updated.members[2], nil)
+    local updated = expectType(vm, 'usage.lua', read, 'Id')
+    local result, resolved = ls.vm.expandAliases(updated)
+    lt.assertEquals(resolved, true)
+    local union = assert(ls.vm.asUnion(result))
+    lt.assertEquals(union.n, 2)
+    lt.assertEquals(union[2], nil)
 end
 
 do
@@ -227,6 +238,50 @@ do
     local value, found = vm:evaluate('caller.lua', id)
     lt.assertEquals(value, nil)
     lt.assertEquals(found, false)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'declaration.lua', [[
+    ---@alias(local) Result false
+    ---@type fun<T>(item: Result, input: T): (T, Result)
+    function exported(item) end
+    return exported
+    ]])
+    local ast, signatureRead = publishCode(vm, 'caller.lua', [[
+    ---@alias(local) Result string
+    local results = { exported(false, 'text') }
+    return exported, results[2]
+    ]])
+    local call = assert(ast.next[signatureRead])
+    local signature, complete = vm:evaluate('caller.lua', signatureRead)
+    assert(complete and type(signature) == 'table')
+    local parameter = signature.parameters[1].value
+    lt.assertEquals(ls.vm.viewValue(parameter), 'Result')
+    local value, callComplete = vm:evaluate('caller.lua', call)
+    lt.assertEquals(callComplete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'Result')
+    lt.assertEquals(ls.vm.sameTypeMember(parameter, value), true)
+    local expanded, resolved = ls.vm.expandAliases(value)
+    lt.assertEquals(resolved, true)
+    lt.assertEquals(expanded, false)
+
+    publishCode(vm, 'declaration.lua', [[
+    ---@alias(local) Result integer
+    ---@type fun<T>(item: Result, input: T): (T, Result)
+    function exported(item) end
+    return exported
+    ]])
+    expectType(vm, 'caller.lua', call, 'integer')
+
+    publishCode(vm, 'declaration.lua', [[
+    ---@type fun<T>(item: Result, input: T): (T, Result)
+    function exported(item) end
+    return exported
+    ]])
+    value, callComplete = vm:evaluate('caller.lua', call)
+    lt.assertEquals(callComplete, false)
+    lt.assertEquals(value, nil)
 end
 
 -- 关闭暂停中的求值协程也会应用待处理的删除。

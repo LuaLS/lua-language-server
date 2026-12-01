@@ -17,7 +17,7 @@ local all      = truthy | falsy
 ---@class VM.FlowPoint
 ---@field edges VM.FlowEdge[]
 ---@field reads? integer[]
----@field writes? table<integer, true?>
+---@field writes? table<integer, integer?>
 ---@field fieldWrites? table<VM.FlowKey, true?>
 ---@field clearFields? boolean
 ---@field calls? integer
@@ -148,10 +148,11 @@ end
 
 ---@param point VM.FlowPoint
 ---@param declaration? integer
-local function addWrite(point, declaration)
+---@param source? integer
+local function addWrite(point, declaration, source)
     if declaration then
         point.writes = point.writes or {}
-        point.writes[declaration] = true
+        point.writes[declaration] = source or declaration
     end
 end
 
@@ -173,7 +174,7 @@ end
 ---@param target? integer
 local function addTargetWrite(ast, graph, point, target)
     local declaration = graph.definitions[target]
-    addWrite(point, declaration)
+    addWrite(point, declaration, target)
     local kind = ast.kind[target]
     if kind == 'field' or kind == 'method' then
         addFieldWrite(point, fieldKey(ast, ast.first[target]))
@@ -462,14 +463,14 @@ end
 ---@return boolean
 local function invalidates(point, subject)
     if type(subject) == 'number' then
-        return point.writes?[subject] == true
+        return point.writes?[subject] ~= nil
     end
     if subject.typeNode then
-        return point.writes?[subject.root] == true
+        return point.writes?[subject.root] ~= nil
     end
     return point.clearFields == true
         or point.calls ~= nil
-        or point.writes?[subject.root] == true
+        or point.writes?[subject.root] ~= nil
         or point.fieldWrites?[subject.key] == true
 end
 
@@ -606,7 +607,58 @@ local function analyzeBlock(ast, graph, root)
         return
     end
     resolveJumps(jumps)
-    recordReadFacts(ast, graph, fields, types, solveFacts(graph, entry))
+    local reached = solveFacts(graph, entry)
+    recordReadFacts(ast, graph, fields, types, reached)
+
+    local predecessors = {}
+    for _, point in ipairs(reached) do
+        for _, edge in ipairs(point.edges) do
+            if canFollow(graph, point, edge) then
+                local incoming = predecessors[edge.target] or {}
+                incoming[#incoming+1] = point
+                predecessors[edge.target] = incoming
+            end
+        end
+    end
+    for _, point in ipairs(reached) do
+        for _, read in ipairs(point.reads or {}) do
+            local declaration = graph.definitions[read]
+            if not declaration or not graph.reassignedLocals[declaration] then
+                goto continue
+            end
+            local captured = graph.capturedWrites[declaration]
+            local uncertain = captured == true and point.calls ~= nil
+            local visited, sources, pending = {}, {}, { point }
+            while #pending > 0 and not uncertain do
+                local current = table.remove(pending)
+                if not visited[current] then
+                    visited[current] = true
+                    if current == entry then
+                        uncertain = true
+                        break
+                    end
+                    for _, previous in ipairs(predecessors[current] or {}) do
+                        local source = previous.writes?[declaration]
+                        if source then
+                            sources[source] = true
+                        elseif captured and previous.calls then
+                            uncertain = true
+                            break
+                        else
+                            pending[#pending+1] = previous
+                        end
+                    end
+                end
+            end
+            local ordered = {}
+            for source in pairs(sources) do
+                ordered[#ordered+1] = source
+            end
+            table.sort(ordered)
+            graph.valueReads[read] = not uncertain and ordered or false
+            ::continue::
+        end
+    end
 end
 
 --- 按可达控制流为局部和固定字段读点计算收窄事实。
@@ -638,10 +690,9 @@ end
 
 ---@param value? VM.Value
 ---@param fact integer
----@param unionValue fun(members: VM.ValuePack): VM.Value?
 ---@return VM.Value? value
 ---@return boolean matches
-local function narrowMember(value, fact, unionValue)
+local function narrowMember(value, fact)
     local name = ls.vm.asType(value)?.type
     local allowed = fact & all
     if name == 'any' or name == 'unknown' then
@@ -652,7 +703,7 @@ local function narrowMember(value, fact, unionValue)
             return ls.vm.createType('truly'), true
         end
         if allowed == falsy then
-            return unionValue { false, n = 2 }, true
+            return ls.vm.falsyValue(), true
         end
         if allowed == falseBit then
             return false, true
@@ -678,22 +729,19 @@ end
 
 ---@param value? VM.Value
 ---@param fact integer
----@param unionValue fun(members: VM.ValuePack): VM.Value?
----@param addUnionMember fun(members: VM.ValuePack, value?: VM.Value)
 ---@return VM.Value? narrowed
 ---@return boolean matches
-local function filterValue(value, fact, unionValue, addUnionMember)
-    local members = ls.vm.asType(value)?.members
+local function filterExpandedValue(value, fact)
+    local members = ls.vm.asUnion(value)
     if not members then
-        return narrowMember(value, fact, unionValue)
+        return narrowMember(value, fact)
     end
-    local retained = { n = 0 }
+    local retained = ls.vm.createUnion()
     local changed = false
-    for index = 1, members.n do
-        local member = members[index]
-        local narrowed, matches = narrowMember(member, fact, unionValue)
+    for _, member in members:each() do
+        local narrowed, matches = narrowMember(member, fact)
         if matches then
-            addUnionMember(retained, narrowed)
+            retained:add(narrowed)
         end
         changed = changed or not matches or narrowed ~= member
     end
@@ -703,34 +751,49 @@ local function filterValue(value, fact, unionValue, addUnionMember)
     if not changed then
         return value, true
     end
-    return unionValue(retained), true
+    return retained:result(), true
+end
+
+---@param value? VM.Value
+---@param fact integer
+---@return VM.Value? narrowed
+---@return boolean? matches # nil 表示展开未完成
+local function filterValue(value, fact)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return nil, nil
+    end
+    local narrowed, matches = filterExpandedValue(expanded, fact)
+    if rawequal(narrowed, expanded) then
+        return value, matches
+    end
+    return narrowed, matches
 end
 
 --- 筛出可作为指定真假结果的操作数成员。
 ---@param value? VM.Value
 ---@param wantTruthy boolean
----@param unionValue fun(members: VM.ValuePack): VM.Value?
----@param addUnionMember fun(members: VM.ValuePack, value?: VM.Value)
 ---@return VM.Value? narrowed
----@return boolean matches
-function ls.vm.filterTruth(value, wantTruthy, unionValue, addUnionMember)
-    return filterValue(value, wantTruthy and (truthy | openRead) or falsy, unionValue, addUnionMember)
+---@return boolean? matches
+function ls.vm.filterTruth(value, wantTruthy)
+    return filterValue(value, wantTruthy and (truthy | openRead) or falsy)
 end
 
 --- 按读点仍有效的流事实收窄类型，冲突时保留原值。
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param value? VM.Value
----@param unionValue fun(members: VM.ValuePack): VM.Value?
----@param addUnionMember fun(members: VM.ValuePack, value?: VM.Value)
 ---@return VM.Value? narrowed
----@return boolean matches
-function ls.vm.narrowRead(graph, nodeId, value, unionValue, addUnionMember)
+---@return boolean? matches # nil 表示展开未完成
+function ls.vm.narrowRead(graph, nodeId, value)
     local read = graph.flowReads[nodeId]
     if not read or graph.capturedWrites[read.root] then
         return value, true
     end
-    local narrowed, matches = filterValue(value, read.fact, unionValue, addUnionMember)
+    local narrowed, matches = filterValue(value, read.fact)
+    if matches == nil then
+        return nil, nil
+    end
     if matches then
         return narrowed, true
     end

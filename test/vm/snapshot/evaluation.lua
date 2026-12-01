@@ -16,23 +16,31 @@ local function evaluateReturn(code, options)
     return vm:evaluate('test.lua', returnRead(ast))
 end
 
-local function expectReturn(code, expected, options)
+local function evaluateExpandedReturn(code, options)
     local value, complete = evaluateReturn(code, options)
+    if not complete then
+        return nil, false
+    end
+    return ls.vm.expandAliases(value)
+end
+
+local function expectReturn(code, expected, options)
+    local value, complete = evaluateExpandedReturn(code, options)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(value, expected, code)
 end
 
 local function expectIncomplete(code)
-    local value, complete = evaluateReturn(code)
+    local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, false, code)
     lt.assertEquals(value, nil, code)
 end
 
 local function expectReturnType(code, expected, options)
-    local value, complete = evaluateReturn(code, options)
+    local value, complete = evaluateExpandedReturn(code, options)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(type(value), 'table', code)
-    lt.assertEquals(value.type, expected, code)
+    lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
 expectReturnType([[
@@ -110,8 +118,11 @@ return value
 
 local function expectFalsy(value)
     assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'false | nil')
-    lt.assertEquals(value.members, { false, n = 2 })
+    lt.assertEquals(ls.vm.viewValue(value), 'false | nil')
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(union.n, 2)
+    lt.assertEquals(union[1], false)
+    lt.assertEquals(union[2], nil)
 end
 
 for _, name in ipairs { 'any', 'unknown', 'truly', 'never' } do
@@ -141,32 +152,33 @@ return value
 ]]
 
 do
-    local value, complete = evaluateReturn [[
+    local value, complete = evaluateExpandedReturn [[
     ---@alias Maybe number?
     ---@type Maybe
     local value
     return value
     ]]
     assert(complete and type(value) == 'table')
-    lt.assertEquals(value.type, 'number | nil')
-    local members = assert(value.members)
+    lt.assertEquals(ls.vm.viewValue(value), 'number | nil')
+    local members = assert(ls.vm.asUnion(value))
     lt.assertEquals(members.n, 2)
     lt.assertEquals(members[2], nil)
 end
 
 do
-    local value, complete = evaluateReturn [[
+    local value, complete = evaluateExpandedReturn [[
     ---@alias Choice 1 | (2 | 3) | 2
     ---@type Choice
     local value
     return value
     ]]
     assert(complete and type(value) == 'table')
-    lt.assertEquals(value.members, { 1, 2, 3, n = 3 })
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(table.pack(table.unpack(union, 1, union.n)), { 1, 2, 3, n = 3 })
 end
 
 do
-    local value, complete = evaluateReturn [[
+    local value, complete = evaluateExpandedReturn [[
     ---@alias Choice false | 'on' # description
     ---| nil
     ---@type Choice?
@@ -174,7 +186,11 @@ do
     return value
     ]]
     assert(complete and type(value) == 'table')
-    lt.assertEquals(value.members, { false, 'on', n = 3 })
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(union.n, 3)
+    lt.assertEquals(union[1], false)
+    lt.assertEquals(union[2], 'on')
+    lt.assertEquals(union[3], nil)
 end
 
 expectIncomplete [[
@@ -206,7 +222,7 @@ for _, code in ipairs {
     return value
     ]],
 } do
-    local value, complete = evaluateReturn(code)
+    local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, true, code)
     expectFalsy(value)
 end
@@ -221,9 +237,12 @@ do
     local read = returnRead(ast)
     local function expectType(expected)
         local value, complete = vm:evaluate('usage.lua', read)
+        if complete then
+            lt.assertEquals(ls.vm.viewValue(value), 'Project.Id')
+            value, complete = ls.vm.expandAliases(value)
+        end
         if expected then
-            assert(complete and type(value) == 'table')
-            lt.assertEquals(value.type, expected)
+            lt.assertEquals(ls.vm.viewValue(value), expected)
         else
             lt.assertEquals(complete, false)
             lt.assertEquals(value, nil)
@@ -299,7 +318,7 @@ do
     local field = returnRead(ast)
     local value, complete = vm:evaluate('usage.lua', field)
     assert(complete and type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
     local _, detached = vm:evaluate('usage.lua', assert(ast.next[field]))
     lt.assertEquals(detached, false)
 end
@@ -345,7 +364,7 @@ do
             local value, complete = vm:evaluate('usage.lua', read)
             lt.assertEquals(complete, true, expected)
             assert(type(value) == 'table')
-            lt.assertEquals(value.type, expected)
+            lt.assertEquals(ls.vm.viewValue(value), expected)
             read = assert(ast.next[read])
         end
         local missing, complete = vm:evaluate('usage.lua', read)
@@ -369,6 +388,20 @@ local function expectFieldStatuses(code, results)
         end
     end
 end
+
+expectFieldStatuses([[
+---@type string | false | nil
+local choice
+return choice[1], choice.n
+]], { { 'unknown', false }, { 'unknown', false } })
+
+expectFieldStatuses([[
+---@type 'a' | 'b'
+local key
+local t = { a = false }
+t[key] = true
+return t.a
+]], { { 'unknown', true, false } })
 
 expectFieldStatuses([[
 local t = { flag = false, uncertain = false }
@@ -437,6 +470,43 @@ do
     lt.assertEquals(nextSignature.parameters, { { name = 'first', type = 'any' } })
 end
 
+for _, annotation in ipairs {
+    '---@param item string?\n---@param flag false',
+    '---@type fun(item: string?, flag: false)',
+} do
+    local signature, complete = evaluateReturn(([=[
+{}
+local function sample(item, flag) end
+return sample
+]=] % { annotation }))
+    assert(complete and type(signature) == 'table', annotation)
+    local item, flag = table.unpack(signature.parameters)
+    lt.assertEquals(item.name, 'item', annotation)
+    local union = assert(ls.vm.asUnion(item.value), annotation)
+    lt.assertEquals(union.n, 2, annotation)
+    lt.assertEquals(ls.vm.viewValue(union[1]), 'string', annotation)
+    lt.assertEquals(union[2], nil, annotation)
+    lt.assertEquals(flag.name, 'flag', annotation)
+    lt.assertEquals(flag.value, false, annotation)
+end
+
+for _, annotation in ipairs {
+    '---@param item? string\n---@param other string?',
+    '---@type fun(item?: string, other: string?)',
+} do
+    local signature, complete = evaluateReturn(([[
+{}
+local function sample(item, other) end
+return sample
+]] % { annotation }))
+    assert(complete and type(signature) == 'table', annotation)
+    local item, other = table.unpack(signature.parameters)
+    lt.assertEquals(item.optional, true, annotation)
+    lt.assertEquals(item.type, 'string', annotation)
+    lt.assertEquals(other.optional, nil, annotation)
+    lt.assertEquals(ls.vm.viewValue(other.value), 'string | nil', annotation)
+end
+
 expectReturnType([[
 local function identity(value)
     return value
@@ -444,20 +514,790 @@ end
 return identity(42)
 ]], 'any')
 
-expectReturnType([[
+expectReturn([[
 ---@type fun<T>(value: T): T
 local function identity(value)
     return false
 end
 return identity(identity('text'))
+]], 'text')
+
+for _, case in ipairs {
+    { 'false', false },
+    { 'true', true },
+    { '42', 42 },
+    { "'ready'", 'ready' },
+} do
+    expectReturn(([[
+---@type fun(): {}
+local function sample() end
+return sample()
+]] % { case[1] }), case[2])
+end
+
+expectReturn([[
+---@type fun<T>(value: (T)): ((T))
+local function identity(value) end
+return identity('text')
+]], 'text')
+
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Status false
+    ---@type fun<T>(value: T): (T, (Status))
+    local function sample(value) end
+    local results = { sample('text') }
+    return results[2]
+    ]]
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'Status')
+    lt.assertEquals(ls.vm.canCast(value, false), true)
+    lt.assertEquals(ls.vm.canCast(value, true), false)
+end
+
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Status false | 'ok'
+    ---@type Status
+    local status
+    if not status then
+        return
+    end
+    return status
+    ]]
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 'ok')
+end
+
+expectIncomplete [[
+---@alias Status false | Missing
+---@type Status
+local status
+return not status
+]]
+
+do
+    local signature, complete = evaluateReturn [[
+    ---@alias Status false
+    ---@type fun<T>(status: Status, value: T): T
+    local function sample(status, value) end
+    return sample
+    ]]
+    assert(complete and type(signature) == 'table')
+    lt.assertEquals(ls.vm.viewValue(signature.parameters[1].value), 'Status')
+    lt.assertEquals(signature.parameters[2].type, 'T')
+end
+
+expectIncomplete [[
+---@type fun<T>(value: T): MissingResult
+local function sample(value) end
+return sample('text')
+]]
+
+do
+    local vm = newVM()
+    local uri = 'test.lua'
+    local ast = publishCode(vm, uri, [[
+    ---@type fun<T>(value: T, other: T?): (T?, T | false, T & number, T)
+    local function sample(value, other) end
+    local a, b, c, d = sample(42, nil)
+    local e, f, g, h = sample(false)
+    local i, j, k, l = sample(nil)
+    return a, b, c, d, e, f, g, h, i, j, k, l, sample
+    ]])
+    local read = returnRead(ast)
+    for _, expected in ipairs {
+        '42 | nil', '42 | false', '42', '42',
+        'false | nil', 'false', 'never', 'false',
+        'nil', 'nil | false', 'never', 'nil',
+    } do
+        local value, complete = vm:evaluate(uri, read)
+        lt.assertEquals(complete, true, expected)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+        read = assert(ast.next[read])
+    end
+    local signature, complete = vm:evaluate(uri, read)
+    assert(complete and type(signature) == 'table')
+    lt.assertEquals(signature.parameters[1].type, 'T')
+    lt.assertEquals(signature.returns[4].type, 'T')
+end
+
+expectReturnType([[
+---@type fun<T>(value: T): T[]
+local function wrap(value) end
+return wrap(42)
+]], '42[]')
+
+do
+    local vm = newVM()
+    local uri = 'test.lua'
+    local ast = publishCode(vm, uri, [[
+    ---@type fun<A, B>(first: A, second: B): (A[], B[])
+    local function wrap(first, second) end
+    ---@type number
+    local numberValue
+    ---@type string
+    local stringValue
+    local first, second = wrap(numberValue, stringValue)
+    return first, second
+    ]])
+    local first = returnRead(ast)
+    local firstValue, firstComplete = vm:evaluate(uri, first)
+    local secondValue, secondComplete = vm:evaluate(uri, assert(ast.next[first]))
+    lt.assertEquals(firstComplete, true)
+    lt.assertEquals(secondComplete, true)
+    lt.assertEquals(ls.vm.viewValue(firstValue), 'number[]')
+    lt.assertEquals(ls.vm.viewValue(secondValue), 'string[]')
+end
+
+expectReturn([[
+---@type fun<T>(value: T): T[]
+local function wrap(value) end
+return wrap(42)[1]
+]], 42)
+
+expectReturn([[
+---@type fun<T>(values: T[]): T
+local function first(values) end
+---@alias Flags false[]
+---@type Flags
+local flags
+return first(flags)
+]], false)
+
+expectReturnType([[
+---@type fun<T>(values: T[][]): T
+local function first(values) end
+---@type string[][]
+local values
+return first(values)
 ]], 'string')
 
 expectReturnType([[
+---@type fun<T>(values: T[], value: T): T
+local function choose(values, value) end
+---@type 42[]
+local values
+return choose(values, 21)
+]], '42 | 21')
+
+expectReturnType([[
+---@type string[]
+local values
+---@type integer
+local index
+return values[index]
+]], 'string')
+
+expectReturnType([[
+---@type string?[]
+local values
+return values[1]
+]], 'string | nil')
+
+expectReturn([[
+---@type nil[]
+local values
+return values[1]
+]], nil)
+
+expectReturn([[
+---@type string[]
+local values
+return values[0]
+]], nil)
+
+expectReturnType([[
+---@type [nil] | [false] | [nil] | table
+local values
+return values
+]], '[nil] | [false] | table')
+
+expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [B, A]
+local function swap(values) end
+---@type [number, string]
+local values
+return swap(values)
+]], '[string, number]')
+
+expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type string[]
+local values
+return infer(values)
+]], '[string, string]')
+
+expectReturnType([[
+---@type fun<A, B, C>(values: [A, B, C]): [A, B, C]
+local function infer(values) end
+---@type [nil, false]
+local values
+return infer(values)
+]], '[nil, false, any]')
+
+expectReturnType([[
+---@type fun<T>(values: [T, T]): T
+local function infer(values) end
+---@type [42, 21]
+local values
+return infer(values)
+]], '42 | 21')
+
+expectReturn([[
+---@type fun<T: 42>(values: [T, T]): T
+local function infer(values) end
+---@type [21, 42]
+local values
+return infer(values)
+]], 42)
+
+expectReturnType([[
+---@type fun<A, B>(values: [([A, B])]): [A, B]
+local function infer(values) end
+---@alias Pair [false, 42]
+---@type [Pair]
+local values
+return infer(values)
+]], '[false, 42]')
+
+expectReturnType([[
+---@type fun<A, B>(callback: fun(x: A): B): [A, B]
+local function infer(callback) end
+---@type fun(x: number): string
+local function callback(x) end
+return infer(callback)
+]], '[number, string]')
+
+expectReturnType([[
+---@type fun<A, B, C>(callback: fun(x: A, y: B, z: C)): [A, B, C]
+local function infer(callback) end
+---@type fun(x: nil, y: false)
+local function callback(x, y) end
+return infer(callback)
+]], '[nil, false, any]')
+
+for _, example in ipairs {
+    { 'number', 'string', 'never' },
+    { 'number', 'integer', 'integer' },
+    { 'integer', 'number', 'integer' },
+} do
+    expectReturnType([[
+    ---@type fun<T>(callback: fun(x: T, y: T)): T
+    local function infer(callback) end
+    ---@type fun(x: {}, y: {})
+    local function callback(x, y) end
+    return infer(callback)
+    ]] % { example[1], example[2] }, example[3])
+end
+
+expectReturnType([[
+---@type fun<T>(callback: fun(): (T, T, T)): T
+local function infer(callback) end
+---@type fun(): (number, string, nil)
+local function callback() end
+return infer(callback)
+]], 'number | string | nil')
+
+expectReturnType([[
+---@type fun<A, B>(callback: fun(): (A, B)): [A, B]
+local function infer(callback) end
+---@type fun(): nil
+local function callback() end
+return infer(callback)
+]], '[nil, any]')
+
+expectReturn([[
+---@type fun<T>(callback: fun(): T): fun(): T
+local function infer(callback) end
+---@type fun(): false
+local function callback() end
+local result = infer(callback)
+return result()
+]], false)
+
+expectReturnType([[
+---@type fun<K, V>(values: { [K]: V }): [K, V]
+local function infer(values) end
+---@type { [number]: string }
+local values
+return infer(values)
+]], '[number, string]')
+
+expectReturnType([[
+---@type fun<K, V>(values: { [K]: V }): [K, V]
+local function infer(values) end
+---@type string[]
+local values
+return infer(values)
+]], '[integer, string]')
+
+expectReturnType([[
+---@type fun<K, V>(values: { [K]: V }): [K, V]
+local function infer(values) end
+---@type [string, boolean]
+local values
+return infer(values)
+]], '[1 | 2, string | boolean]')
+
+expectReturnType([[
+---@type fun<K, V>(values: { [K]: V }): [K, V]
+local function infer(values) end
+---@type [nil, false]
+local values
+return infer(values)
+]], '[1 | 2, nil | false]')
+
+expectReturnType([[
+---@type fun<K, V>(values: { [K]: V }): [K, V]
+local function infer(values) end
+---@type []
+local values
+return infer(values)
+]], '[any, any]')
+
+expectReturnType([[
+---@type fun<K, V>(values: { [K]: V }): { [K]: V }
+local function infer(values) end
+---@type [nil, false]
+local values
+return infer(values)
+]], '{ [1 | 2]: nil | false }')
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type [number, string]
+local values
+return infer(values)
+]], 'number | string')
+
+expectReturnType([[
+---@type fun<T>(values: T[]?): T[]
+local function infer(values) end
+---@alias Slots [false, nil, 42]
+---@type Slots
+local values
+return infer(values)
+]], '(false | nil | 42)[]')
+
+expectReturn([[
+---@type fun<T>(value: T, values: T[]): T
+local function infer(value, values) end
+---@type []
+local values
+return infer(false, values)
+]], false)
+
+expectReturn([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type [nil]
+local values
+return infer(values)
+]], nil)
+
+expectReturn([[
+---@type fun<T: number>(value: T, values: T[]): T
+local function infer(value, values) end
+---@type [21, false]
+local values
+return infer(42, values)
+]], 42)
+
+expectReturnType([[
+---@type fun<T: number>(value: T, values: T[]): T
+local function infer(value, values) end
+---@type [21, 7]
+local values
+return infer(42, values)
+]], '42 | 21 | 7')
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T[]
+local function infer(values) end
+return infer({42, [4] = false, tag = 'x'})
+]], '(42 | false | nil)[]')
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T[]
+local function infer(values) end
+return infer({42, 21})
+]], '(42 | 21)[]')
+
+expectReturnType([[
+---@type fun<T>(values: T[]?): T
+local function infer(values) end
+return infer(({[1000000000] = false}))
+]], 'false | nil')
+
+expectReturnType([[
+---@type fun<T>(value: T, values: T[]): T
+local function infer(value, values) end
+return infer(42, {21})
+]], '42 | 21')
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+return infer({})
+]], 'any')
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+return infer({[0] = 42, [1.5] = 21, tag = 'x'})
+]], 'any')
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+local values = {42}
+values[2] = 21
+return infer(values)
+]], 'any')
+
+expectReturnType([[
+---@type fun<T>(value: T, other: T?): T
+local function choose(value, other) end
+return choose(42, 21)
+]], '42 | 21')
+
+expectReturn([[
+---@type fun<T>(value: T?): T
+local function choose(value) end
+---@type false | nil
+local value
+return choose(value)
+]], false)
+
+expectReturnType([[
+---@type fun<T>(value: T?): T
+local function choose(value) end
+return choose(nil)
+]], 'any')
+
+expectIncomplete [[
+---@type fun<T>(value: T, other: T | Missing): T
+local function sample(value, other) end
+return sample(42)
+]]
+
+expectIncomplete [[
+---@type fun<T>(value: T): (T | Missing)
+local function sample(value) end
+return sample(42)
+]]
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@alias(local) Status false
+    ---@type fun<T>(value: T): (T | Status)
+    function sample(value) end
+    ]])
+    local ast = publishCode(vm, 'caller.lua', [[
+    ---@alias(local) Status string
+    return sample(42)
+    ]])
+    local value, complete = vm:evaluate('caller.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(union[1], 42)
+    lt.assertEquals(ls.vm.viewValue(union[2]), 'Status')
+    lt.assertEquals(ls.vm.canCast(union[2], false), true)
+end
+
+for _, annotation in ipairs {
+    'fun(): string?',
+    'fun<T>(value: T): string?',
+} do
+    expectReturnType(([[
+---@type {}
+local function sample(value) end
+return sample(42)
+]] % { annotation }), 'string | nil')
+end
+
+expectIncomplete [[
+---@type fun<T>(value: T): (string | UnresolvedResult)
+local function sample(value) end
+return sample(42)
+]]
+
+expectReturnType([[
+---@type fun(): (false | nil)
+local function sample() end
+return sample()
+]], 'false | nil')
+
+expectReturn([[
+---@type fun(): ((nil & nil), false)
+local function sample() end
+return sample()
+]], nil)
+
+expectIncomplete [[
+---@type fun(): (string | UnresolvedResult)
+local function sample() end
+return sample()
+]]
+
+expectReturnType([[
+---@return string?
+local function sample() end
+return sample()
+]], 'string | nil')
+
+expectReturn([[
+---@return false
+local function sample() end
+return sample()
+]], false)
+
+expectReturn([[
+---@return nil & nil
+local function sample() end
+return sample()
+]], nil)
+
+expectIncomplete [[
+---@return string | UnresolvedResult
+local function sample() end
+return sample()
+]]
+
+expectReturnType([[
+---@class Record
+---@field id integer
+---@type Record
+local record
+---@type fun<T>(value: T): T
+local function identity(value) end
+local copy = identity(record)
+return copy.id
+]], 'integer')
+
+expectReturnType([[
+---@class Record
+---@field id integer
+---@type Record
+local record
+---@type Record
+local other
+---@type fun<T>(left: T, right: T): T
+local function choose(left, right) end
+local copy = choose(record, other)
+return copy.id
+]], 'integer')
+
+expectReturnType([[
+---@type fun(value: number): boolean
+local function check(value) end
+return check(1)
+]], 'boolean')
+
+expectReturn([[
+local first, second = 1
+return second
+]], nil)
+
+expectReturn([[
+local first, second = 1, 'text'
+return second
+]], 'text')
+
+expectReturn([[
+local first, second, third = 1, 'text'
+return third
+]], nil)
+
+for _, case in ipairs {
+    { 'fun<T>(value: T): T', 'identity(input)' },
+    { 'fun<T>(left: T, right: T): T', 'identity(input, other)' },
+    { 'fun<T>(...: T): (...T)', 'selectSecond(identity(nil, input))' },
+} do
+    local code = [[
+    ---@type fun<A, B>(first: A, second: B): B
+    local function selectSecond(first, second) end
+    ---@type {}
+    local function identity(...) end
+    ---@type string | nil
+    local input
+    ---@type string | nil
+    local other
+    return {}
+    ]] % case
+    local value, complete = evaluateExpandedReturn(code)
+    lt.assertEquals(complete, true, code)
+    local union = assert(ls.vm.asUnion(value), code)
+    lt.assertEquals(union.n, 2, code)
+    lt.assertEquals(ls.vm.viewValue(union[1]), 'string', code)
+    lt.assertEquals(union[2], nil, code)
+end
+
+expectReturnType([[
+---@type fun<T>(left: T, right: T): T
+local function choose(left, right) end
+---@type string | nil | false
+local first
+---@type false | string | nil
+local second
+return choose(first, second)
+]], 'false | string | nil')
+
+expectReturnType([[
+---@type fun<T>(left: T, right: T): T
+local function choose(left, right) end
+---@type string | nil
+local first
+---@type string | false
+local second
+return choose(first, second)
+]], 'any')
+
+expectReturnType([[
+---@type fun<T>(a: T | number): T
+local function choose(a) end
+---@alias Input string | number
+---@type Input
+local input
+return choose(input)
+]], 'string')
+
+expectReturnType([[
+---@type fun<T>(a: T | number): T
+local function choose(a) end
+return choose(42)
+]], 'any')
+
+expectReturn([[
+---@type fun<T>(a: nil | T): T
+local function choose(a) end
+---@type nil | false
+local input
+return choose(input)
+]], false)
+
+expectReturnType([[
+---@type fun<T>(a: T & number, b: T): T
+local function choose(a, b) end
+return choose(42, 21)
+]], '42 | 21')
+
+expectReturn([[
+---@type fun<T>(a: number & T, b: T): T
+local function choose(a, b) end
+return choose('ignored', 21)
+]], 21)
+
+expectReturn([[
+---@type fun<T>(a: (T | string) & number): T
+local function choose(a) end
+return choose(42)
+]], 42)
+
+expectReturnType([[
+---@type fun<T, U>(a: T | U): T
+local function choose(a) end
+return choose(42)
+]], 'any')
+
+expectReturnType([[
+---@type fun<T>(a: T | false, b: T): T
+local function choose(a, b) end
+return choose(42, 21)
+]], '42 | 21')
+
+expectReturn([[
+---@type fun<T: 42 | 7>(a: T | string, b: T): T
+local function choose(a, b) end
+return choose(21, 42)
+]], 42)
+
+expectReturnType([[
+---@type fun<T>(a: T, b: T, c: T): T
+local function choose(a, b, c) end
+---@type 42
+local a = 42
+local b = 21
+return choose(a, b, 7)
+]], '42 | 21 | 7')
+
+expectReturnType([[
+---@type fun<T>(a: T, b: T): T
+local function choose(a, b) end
+return choose(42, 'text')
+]], 'any')
+
+expectReturnType([[
+---@type fun<T: integer>(a: T, b: T): T
+local function choose(a, b) end
+return choose(42, 21)
+]], '42 | 21')
+
+expectReturn([[
+---@type fun<T: 42 | 7>(a: T, b: T): T
+local function choose(a, b) end
+return choose(21, 42)
+]], 42)
+
+expectReturn([[
+---@type fun<T: 42>(a: T): T
+local function choose(a) end
+return choose(21)
+]], 42)
+
+expectReturn([[
+---@type fun<T: false>(a: T): T
+local function choose(a) end
+return choose(true)
+]], false)
+
+expectReturn([[
+---@type fun<T: nil>(a: T): T
+local function choose(a) end
+return choose(21)
+]], nil)
+
+expectReturn([[
+---@type fun<T: 42>(...: T): (...T)
+local function values(...) end
+local first, second = values(21, 42)
+return first
+]], 42)
+
+expectIncomplete [[
+---@type fun<T: Missing>(a: T): T
+local function choose(a) end
+return choose(42)
+]]
+
+expectReturn([[
 ---@type fun<T>(...: T): (...T)
 local function values(...) end
 local items = { values(nil, 'text') }
 return items[2]
-]], 'string')
+]], 'text')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type fun<L, R>(left: L, right: R): (R, L)
+    local function swap(left, right) end
+    local first, second = swap(1, 'text')
+    return first, second
+    ]])
+    local first = returnRead(ast)
+    local second = assert(ast.next[first])
+    local firstValue, firstComplete = vm:evaluate('test.lua', first)
+    local secondValue, secondComplete = vm:evaluate('test.lua', second)
+    lt.assertEquals(firstComplete, true)
+    lt.assertEquals(secondComplete, true)
+    lt.assertEquals(firstValue, 'text')
+    lt.assertEquals(secondValue, 1)
+end
 
 do
     local vm = newVM()
@@ -474,8 +1314,72 @@ do
     ]])
     value, complete = vm:evaluate('caller.lua', call)
     lt.assertEquals(complete, true)
-    assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(value, 42)
+end
+
+for _, assignment in ipairs {
+    'firstValue, secondValue, _ENV.thirdValue, fourthValue, extra = first(), last()',
+    'global firstValue, secondValue, thirdValue, fourthValue, extra = first(), last()',
+} do
+    local vm = newVM()
+    local code = [[
+    ---@type fun(): (1, 2)
+    local function first() end
+    ---@type fun(): (false, nil, 'last')
+    local function last() end
+    {}
+    return firstValue, secondValue, thirdValue, fourthValue, extra
+    ]] % { assignment }
+    local ast = publishCode(vm, 'test.lua', code, { version = 'Lua 5.5' })
+    local read = returnRead(ast)
+    local expected = table.pack(1, false, nil, 'last', nil)
+    for index = 1, expected.n do
+        local value, complete = vm:evaluate('test.lua', assert(read))
+        lt.assertEquals(complete, true, index)
+        lt.assertEquals(value, expected[index], index)
+        read = ast.next[read]
+    end
+end
+
+for _, case in ipairs {
+    {
+        'local a, b, c, d, e = first(), last()',
+        'a, b, c, d, e',
+        true,
+    },
+    {
+        'local t = { c = true, e = true }\n    t.a, t.b, t.c, t.d, t.e = first(), last()',
+        't.a, t.b, t.c, t.d, t.e',
+    },
+    {
+        'local t = { first(), last() }',
+        't[1], t[2], t[3], t[4], t[5]',
+    },
+    {
+        'local t = { first(), (last()) }',
+        't[1], t[2], t[3], t[4], t[5]',
+        false,
+        table.pack(1, false, nil, nil, nil),
+    },
+} do
+    local vm = newVM()
+    local code = [[
+    ---@type fun(): (1, 2)
+    local function first() end
+    ---@type fun(): (false, nil, 'last')
+    local function last() end
+    {}
+    return {}
+    ]] % case
+    local ast = publishCode(vm, 'test.lua', code)
+    local read = returnRead(ast)
+    local expected = case[4] or table.pack(1, false, nil, 'last', nil)
+    for index = 1, expected.n do
+        local value, complete = vm:evaluate('test.lua', assert(read))
+        lt.assertEquals(complete, true, code)
+        lt.assertEquals(value, expected[index], code)
+        read = ast.next[read]
+    end
 end
 
 expectReturnType([[
@@ -553,13 +1457,24 @@ do
     lt.assertEquals(empty.type, 'never')
 end
 
-expectReturnType([[
----@type fun(): (nil, string)
-local function pair() end
----@type fun<T>(first: any, second: T): T
-local function pick(first, second) end
-return pick(pair())
-]], 'string')
+for _, case in ipairs {
+    { 'pick(pair())', 'string' },
+    { 'pick(pair(), false)', false },
+    { 'pick((pair()))' },
+} do
+    local code = [[
+    ---@type fun(): (nil, string)
+    local function pair() end
+    ---@type fun<T>(first: any, second: T): T
+    local function pick(first, second) end
+    return {}
+    ]] % case
+    if type(case[2]) == 'string' then
+        expectReturnType(code, case[2])
+    else
+        expectReturn(code, case[2])
+    end
+end
 
 expectReturn([[
 ---@type fun(): (nil, string)
@@ -568,40 +1483,116 @@ local first, second = (pair())
 return second
 ]], nil)
 
-expectReturnType([[
+expectReturn([[
 ---@type fun<T>(...: T): (...T)
 local function values(...) end
 local first, second
 first, second = values(nil, 'text')
 return second
-]], 'string')
+]], 'text')
 
 -- 字面量与表达式
 expectReturn([[return true]], true)
 expectReturn([[return false]], false)
 expectReturn([[return nil]], nil)
 expectReturn([[return 123]], 123)
+for _, case in ipairs {
+    { '345', '345' },
+    { '345.0', '345.0' },
+    { '0xff', '255' },
+    { '314.16e-2', '3.1416' },
+    { '0.31416E1', '3.1416' },
+    { '.31416E1', '3.1416' },
+    { '34e1', '340.0' },
+    { '0x0.1E', '0.1171875' },
+    { '0xA23p-4', '162.1875' },
+    { '0X1.921FB54442D18P+1', '3.1415926536' },
+    { '-345', '-345' },
+    { '0b110110', '54', { jit = true } },
+} do
+    local code = 'return {}' % { case[1] }
+    local value, complete = evaluateReturn(code, case[3])
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(type(value), 'number', code)
+    lt.assertEquals(ls.vm.viewValue(value), case[2], code)
+end
+
 expectReturn([[return 1.2345]], 1.2345)
 expectReturn([[return 0xA23p-4]], 162.1875)
-expectReturnType([[local x = 1; return x]], 'integer')
-expectReturnType([[local x = 1; x = 'text'; return x]], 'integer')
+expectReturn([[local x = 42; return x]], 42)
+expectReturn([[local x = 42; x = 7; return x]], 7)
 expectReturn([[return 1 + 1]], 2)
-expectReturnType([[local x = 1; return x + 1]], 'integer')
-expectReturnType([[local object = { count = 1 }; return (object.count) + 1]], 'integer')
-expectReturnType([[return 1.0 - 1.0]], 'float')
-expectIncomplete [[return 1 / 0]]
-expectReturn([[return 'a\x62']], 'ab')
+expectReturn([[local x = 1; return x + 1]], 2)
+expectReturn([[local x = 1; x = 2; return x + 1]], 3)
+expectReturn([[local object = { count = 1 }; return (object.count) + 1]], 2)
 
 expectReturnType([[
+local x = 42
+if flag then
+    x = 7
+end
+return x
+]], '42 | 7')
+
+expectReturnType([[
+local x = 42
+while flag do
+    x = 7
+end
+return x
+]], '42 | 7')
+
+expectReturn([[
+local x = 42
+if flag then
+    x = 7
+    return
+end
+return x
+]], 42)
+
+expectReturn([[
+---@type fun<T>(value: T): T
+local function identity(value) end
+local x = 42
+return identity(x)
+]], 42)
+for _, case in ipairs {
+    { 'return 0 ^ 2', math.huge },
+    { 'return 1.0 - 1.0', math.huge },
+    { 'return -(0 ^ 2)', -math.huge },
+} do
+    local code, reciprocal = table.unpack(case)
+    local value, complete = evaluateExpandedReturn(code)
+    lt.assertEquals(complete, true, code)
+    assert(type(value) == 'number', code)
+    lt.assertEquals(math.type(value), 'float', code)
+    lt.assertEquals(value, 0.0, code)
+    lt.assertEquals(1 / value, reciprocal, code)
+end
+
+expectReturn([[return 1 / 0]], math.huge)
+expectReturn([[return 1.0 // 0]], math.huge)
+for _, code in ipairs { 'return 0 / 0', 'return 1.0 % 0' } do
+    local value, complete = evaluateExpandedReturn(code)
+    lt.assertEquals(complete, true, code)
+    assert(type(value) == 'number', code)
+    lt.assertEquals(math.type(value), 'float', code)
+    lt.assertEquals(value ~= value, true, code)
+end
+expectIncomplete [[return 1 % 0]]
+expectReturn([[return 'a\x62']], 'ab')
+
+expectReturn([[
 local value = 1
 local saved = ((value))
 return (saved)
-]], 'integer')
+]], 1)
 
-expectReturnType([[
+expectReturn([[
 local value = 2
 return -value^2 + 3 * value
-]], 'float')
+]], 2.0)
 
 for _, example in ipairs {
     { 'return 2^3^2', 512.0 },
@@ -657,7 +1648,11 @@ do
     ]]
     lt.assertEquals(complete, true)
     assert(type(value) == 'table')
-    lt.assertEquals(value.members, { false, { type = 'record', members = false }, n = 2 })
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(union.n, 2)
+    lt.assertEquals(union[1], false)
+    lt.assertEquals(union[2], { type = 'record', members = false })
+    lt.assertEquals(ls.vm.asUnion(union[2]), nil)
 end
 
 expectReturn([[
@@ -670,16 +1665,16 @@ return second
 expectIncomplete [[return 1 // 0]]
 
 -- 局部变量、遮蔽与块作用域
-expectReturnType([[
+expectReturn([[
 local value = 1
 return value
-]], 'integer')
+]], 1)
 
-expectReturnType([[
+expectReturn([[
 local value = 1
 local value = 'shadow'
 return value
-]], 'string')
+]], 'shadow')
 
 expectReturn([[
 local x = 1
@@ -692,36 +1687,36 @@ local value = 1
 return missing
 ]], nil)
 
-expectReturnType([[
+expectReturn([[
 local value = 1
 local value = value
 return value
-]], 'integer')
+]], 1)
 
 expectReturn([[
 local value = value
 return value
 ]], nil)
 
-expectReturnType([[
+expectReturn([[
 local value = 1
 local saved = value
 local value = 'shadow'
 return saved
-]], 'integer')
+]], 1)
 
-expectReturnType([[
+expectReturn([[
 local value = 1
 do
     local value = 'shadow'
 end
 return value
-]], 'integer')
+]], 1)
 
-expectReturnType([[
+expectReturn([[
 local enabled = false
 return enabled
-]], 'boolean')
+]], false)
 
 do
     local code = [[
@@ -741,8 +1736,7 @@ do
     local shadowingDeclaration = ast.next[savedDeclaration]
     local innerReturn = ast.next[shadowingDeclaration]
     local saved = vm:evaluate('test.lua', ast.first[innerReturn])
-    assert(type(saved) == 'table')
-    lt.assertEquals(saved.type, 'integer')
+    lt.assertEquals(saved, 1)
     local value, complete = vm:evaluate('test.lua', returnRead(ast))
     lt.assertEquals(complete, true)
     lt.assertEquals(value, nil)
@@ -794,9 +1788,9 @@ do
     local graph = assert(vm:getGraph('test.lua'))
 
     lt.assertEquals(graph.definitions[ast.first[innerReturn]], functionName)
-    local value = vm:evaluate('test.lua', returnRead(ast))
-    assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    local value, complete = vm:evaluate('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 1)
 end
 
 local function expectReadBindings(code, name, expected)
@@ -855,11 +1849,11 @@ return value
 ]], 'value', { 1, 2, 1, 3, 1, 4, 5, 5, 1 })
 
 -- 多值声明、赋值与返回
-expectReturnType([[
+expectReturn([[
 local x = 1
 local x, y = 2, x
 return y
-]], 'integer')
+]], 1)
 
 expectReturn([[
 local x, y = 1
@@ -876,31 +1870,31 @@ local x, y = f()
 return y
 ]]
 
-expectReturnType([[
+expectReturn([[
 local x, y = 1, 2
 x, y = y, x
 return x * 10 + y
-]], 'integer')
+]], 21)
 
-expectReturnType([[
+expectReturn([[
 local x = 1
 local before = x
 do
     x = 2
 end
 return before * 10 + x
-]], 'integer')
+]], 12)
 
-expectReturnType([[
+expectReturn([[
 local x, y = 1, 2
 x, y = 3
 return y
-]], 'integer')
+]], nil)
 
-expectReturnType([[
+expectReturn([[
 local <const> x, y = 1, 2
 return y
-]], 'integer', { version = 'Lua 5.5' })
+]], 2, { version = 'Lua 5.5' })
 
 do
     local code = [[
@@ -911,8 +1905,7 @@ do
     local ast = publishCode(vm, 'test.lua', code)
     local secondResult = assert(ast.next[returnRead(ast)], 'missing second return expression')
     local value = vm:evaluate('test.lua', secondResult)
-    assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(value, 2)
 end
 
 -- 表字段与对象身份
@@ -954,22 +1947,22 @@ function setmetatable() end
 return setmetatable({}, {})
 ]], 'string')
 
-expectReturnType([[
+expectReturn([[
 local object = {}
 ---@type fun<T>(self: table, value: T): T
 function object:accept(value)
     return false
 end
 return object:accept('text')
-]], 'string')
+]], 'text')
 
-expectReturnType([[
+expectReturn([[
 local values = { count = 1 }
 local alias = values
 local before = values.count
 alias['count'] = 4
 return before * 10 + values.count
-]], 'integer')
+]], 14)
 
 expectReturn([[
 local values = { count = 1 }
@@ -978,10 +1971,10 @@ alias['count'] = 4
 return values.count
 ]], 4)
 
-expectReturnType([=[
+expectReturn([=[
 local values = { 2, ['size'] = 4, extra = { 8 }, 16 }
 return values.size + values.extra[1] + values[2]
-]=], 'integer')
+]=], 28)
 
 expectReturnType([[
 local values = {}
@@ -1057,8 +2050,7 @@ do
     return value, 3
     ]])
     local value, found = vm:getMainReturn('module.lua')
-    assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(value, 2)
     lt.assertEquals(found, true)
 end
 

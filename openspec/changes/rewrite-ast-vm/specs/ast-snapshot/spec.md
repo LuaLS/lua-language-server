@@ -26,13 +26,88 @@
 
 VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或 worker 调度。
 
-#### Scenario: 读取局部变量
-- **WHEN** 对 `local x = 1; return x` 快照中 `return` 的 `x` 读取节点求值
-- **THEN** VM SHALL 得到隐式声明类型 `integer`，而不是字面量 `1`
+#### Scenario: 局部读取保留当前字面量
+- **WHEN** 读取 `local x = 42` 后的 `x`，或读取明确执行 `x = 7` 后的 `x`
+- **THEN** VM SHALL 分别得到字面量 `42` 或 `7`，不因初始化或赋值宽化为 `integer`
 
-#### Scenario: 数值常量折叠不跨变量读取
-- **WHEN** 分别查询 `local x = 1 + 1` 的右侧和 `local x = 1; local y = x + 1` 中 `y` 的右侧
-- **THEN** VM SHALL 将前者折叠为 `2`，并仅推导后者的类型 `integer`
+#### Scenario: 合流只保留可达路径上的值
+- **WHEN** `x` 初始化为 `42`，且仅一条可达分支将它改为 `7`
+- **THEN** 合流后的读点 SHALL 得到 `42 | 7`
+
+#### Scenario: 数值常量折叠使用读点值
+- **WHEN** 在 `local x = 1; x = 2; return x + 1` 中查询返回表达式
+- **THEN** VM SHALL 折叠为 `3`，不得使用旧的初始化值
+
+#### Scenario: 泛型绑定不宽化实参
+- **WHEN** 将 `42` 或读点值已知为 `42` 的局部变量传给 `fun<T>(value: T): T`
+- **THEN** VM SHALL 绑定并返回字面量 `42`
+
+#### Scenario: 泛型绑定代入整个签名
+- **WHEN** 以 `42` 和 `nil` 调用 `fun<T>(value: T, other: T?): (T?, T | false, T & number)`
+- **THEN** VM SHALL 由 `value` 推断 `T = 42`，将形参实例化为 `42` 和 `42 | nil`，再从实例化后的签名依次读取 `42 | nil`、`42 | false` 和 `42`
+- **AND** VM SHALL NOT 修改原签名或读取函数体
+
+#### Scenario: 可选形参按联合规则反推
+- **WHEN** `T?` 接收 `false | nil`，或 `fun<T>(a: T, b: T?): T` 接收 `(42, 21)`
+- **THEN** VM SHALL 分别推断 `T` 为 `false` 和 `42 | 21`
+- **AND** `T?` 收到 `nil` 或省略时 SHALL NOT 提供候选
+
+#### Scenario: 泛型候选宽化只用于验证合并
+- **WHEN** 从求值结果为 `42` 和 `21` 的两个实参推断同一个无约束泛型 `T`
+- **THEN** VM SHALL 按宽化后的 `integer` 判断候选可以合并，但推断结果 SHALL 是原始候选的联合 `42 | 21`，而非 `integer`，不论实参的字面量来自显式注解还是隐式读点
+- **AND** 此规则 SHALL NOT 改变 VM 的赋值和读点行为
+
+#### Scenario: 泛型自身的约束按原始候选检查
+- **WHEN** 泛型 `T` 自身的约束是字面量 `42`
+- **THEN** 候选 `42` SHALL 满足该约束，候选 `21` SHALL NOT 因同为 `integer` 而满足该约束或参与推断
+- **AND** 没有合格候选时，VM SHALL 使用原约束作为绑定；受约束的变参按槽保留位置，不相容槽使用原约束
+
+#### Scenario: 联合形参只从固定分支未覆盖的值反推
+- **WHEN** `T | number` 接收 `string | number`
+- **THEN** VM SHALL 只将 `string` 作为 `T` 的候选；若固定分支覆盖全部成员，组合槽 SHALL NOT 提供候选
+
+#### Scenario: 交集形参验证固定分支后反推
+- **WHEN** `T & number` 接收 `42`，且另一个独立 `T` 形参接收 `21`
+- **THEN** VM SHALL 保留原始候选 `42`，与 `21` 合并成 `42 | 21`
+- **AND** 固定分支不相容时 SHALL NOT 提供候选，多个泛型分支竞争时 SHALL NOT 猜测归属
+
+#### Scenario: 注解数组保留元素并参与泛型推断
+- **WHEN** `fun<T>(x: T): T[]` 接收 `42`，或 `fun<T>(xs: T[]): T` 接收注解的 `string[]`
+- **THEN** VM SHALL 将前者实例化为 `42[]`，整数下标读取为 `42`；后者 SHALL 从数组元素反推 `T = string`
+- **AND** 读取注解数组 SHALL NOT 隐式添加 `nil`
+
+#### Scenario: 普通表字面量按已知数组范围反推
+- **WHEN** 直接将 `{42, [4] = false, tag = 'x'}` 或 `{42, 21}` 传给 `T[]` 形参
+- **THEN** VM SHALL 分别将 `T` 推断为 `42 | false | nil` 或 `42 | 21`，对应的实例化形参为 `(42 | false | nil)[]` 或 `(42 | 21)[]`
+- **AND** VM SHALL 忽略非正整数键，仅因 `1` 到最大已知正整数键之间的空洞额外加入 `nil`，不因可能越界而加入 `nil`
+- **AND** 没有已知正整数元素时 SHALL NOT 提供候选；本批不追踪构造后的字段写入
+
+#### Scenario: 固定元组按位置反推并代入泛型
+- **WHEN** `[T1, T2]` 形参接收注解元组 `[number, string]` 或注解数组 `string[]`
+- **THEN** VM SHALL 分别绑定 `(T1 = number, T2 = string)` 或 `(T1 = string, T2 = string)`，并按位置将绑定代入签名中的固定元组
+- **AND** 显式 `nil` 槽 SHALL 提供 `nil` 候选，缺槽 SHALL NOT 提供候选；变长元组不属于本批
+- **AND** 每个候选 SHALL 沿用现有泛型约束与合并规则，例如 `[T, T]` 接收 `[42, 21]` 时推断为 `42 | 21`
+
+#### Scenario: 从固定元组反推数组元素
+- **WHEN** `T[]` 形参接收固定元组 `[number, string]` 或其别名
+- **THEN** VM SHALL 按槽位顺序合成一个 `number | string` 候选，沿用现有泛型约束和候选合并规则
+- **AND** VM SHALL 保留显式 `nil` 和 `false` 槽值；空元组 SHALL NOT 提供候选，不因可能越界而补 `nil`
+- **AND** VM SHALL NOT 改变元组或数组的下标读取规则
+
+#### Scenario: 固定回调按形参和返回槽的位置反推
+- **WHEN** `fun(x: A): B` 形参接收 `fun(x: number): string`
+- **THEN** VM SHALL 仅从签名按位置绑定 `A = number`、`B = string`，不读取函数体
+- **AND** 缺槽 SHALL NOT 提供候选，无其他候选或声明约束时 SHALL 回退到 `any`；显式 `nil` SHALL 作为候选
+
+#### Scenario: 重复泛型在回调输入侧取交集、输出侧取联合
+- **WHEN** `fun(x: T, y: T)` 接收 `fun(x: number, y: string)` 或 `fun(x: number, y: integer)`
+- **THEN** VM SHALL 分别推断 `T = never` 或 `T = integer`；已知交集为空 SHALL NOT 按缺候选回退到 `any`
+- **AND** `fun(): (T, T)` 接收 `fun(): (number, string)` 时，VM SHALL 推断 `T = number | string`
+
+#### Scenario: 单索引签名从注解表、数组和固定元组反推
+- **WHEN** `{ [K]: V }` 形参分别接收 `{ [number]: string }`、`string[]` 和 `[string, boolean]`
+- **THEN** VM SHALL 分别推断 `(K = number, V = string)`、`(K = integer, V = string)` 和 `(K = 1 | 2, V = string | boolean)`，并将绑定代入签名中的索引键和值
+- **AND** 固定元组 SHALL 按槽序合成键和值各自的候选，保留显式 `nil` 和 `false` 槽值，不因可能越界补 `nil`；空元组 SHALL NOT 提供候选
 
 #### Scenario: 数值幂折叠保留浮点类型
 - **WHEN** VM 折叠内建数值幂运算 `^`

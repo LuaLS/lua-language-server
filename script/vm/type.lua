@@ -2,27 +2,57 @@
 
 ---@class VM.Type
 ---@field type string
----@field members? VM.ValuePack
+---@field array? VM.ValuePack
+---@field tuple? VM.ValuePack
+---@field indexer? VM.ValuePack
 ---@field classes? VM.TypeDeclaration[]
+---@field aliases? VM.TypeDeclaration[]
+---@field owner? VM
+---@field generation? integer
 local M = Class 'VM.Type'
 
---- 初始化抽象类型及其可选的联合成员或类声明。
+--- 初始化抽象类型及其可选的类声明。
 ---@param name string
----@param members? VM.ValuePack
 ---@param classes? VM.TypeDeclaration[]
-function M:__init(name, members, classes)
+function M:__init(name, classes)
     self.type    = name
-    self.members = members
     self.classes = classes
 end
 
 --- 创建快照抽象类型。
 ---@param name string
----@param members? VM.ValuePack
 ---@param classes? VM.TypeDeclaration[]
 ---@return VM.Type
-function ls.vm.createType(name, members, classes)
-    return New 'VM.Type' (name, members, classes)
+function ls.vm.createType(name, classes)
+    return New 'VM.Type' (name, classes)
+end
+
+--- 创建按整数下标读取的注解数组。
+---@param element? VM.Value
+---@return VM.Type
+function ls.vm.createArray(element)
+    local array = ls.vm.createType('table')
+    array.array = { element, n = 1 }
+    return array
+end
+
+--- 创建保留声明键和值的单索引表类型。
+---@param key? VM.Value
+---@param value? VM.Value
+---@return VM.Type
+function ls.vm.createIndexTable(key, value)
+    local result = ls.vm.createType('table')
+    result.indexer = { key, value, n = 2 }
+    return result
+end
+
+--- 创建保留槽位数量的固定元组类型。
+---@param slots VM.ValuePack
+---@return VM.Type
+function ls.vm.createTuple(slots)
+    local tuple = ls.vm.createType('table')
+    tuple.tuple = slots
+    return tuple
 end
 
 --- 取得抽象类型对象；普通 Lua 值返回 nil。
@@ -33,6 +63,80 @@ function ls.vm.asType(value)
         ---@cast value VM.Type
         return value
     end
+end
+
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean
+local function sameSlot(left, right)
+    local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
+    if not leftUnion and not rightUnion then
+        return ls.vm.sameTypeMember(left, right)
+    end
+    if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
+        return false
+    end
+    for _, member in leftUnion:each() do
+        local found = false
+        for _, other in rightUnion:each() do
+            if ls.vm.sameTypeMember(member, other) then
+                found = true
+                break
+            end
+        end
+        if not found then
+            return false
+        end
+    end
+    return true
+end
+
+--- 判断两个非联合成员是否相同。
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean
+function ls.vm.sameTypeMember(left, right)
+    if left == right then
+        return true
+    end
+    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
+    if not leftType or not rightType or leftType.type ~= rightType.type then
+        return false
+    end
+    local leftSlots, rightSlots = leftType.array or leftType.tuple, rightType.array or rightType.tuple
+    if leftType.indexer or rightType.indexer then
+        local a, b = leftType.indexer, rightType.indexer
+        return a ~= nil and b ~= nil and sameSlot(a[1], b[1]) and sameSlot(a[2], b[2])
+    end
+    if leftSlots or rightSlots then
+        if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n
+        or (leftType.array ~= nil) ~= (rightType.array ~= nil) then
+            return false
+        end
+        for index = 1, leftSlots.n do
+            if not sameSlot(leftSlots[index], rightSlots[index]) then
+                return false
+            end
+        end
+        return true
+    end
+    local leftClasses, rightClasses = leftType.classes or leftType.aliases, rightType.classes or rightType.aliases
+    if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation then
+        return false
+    end
+    if not leftClasses or not rightClasses then
+        return leftClasses == rightClasses
+    end
+    if #leftClasses ~= #rightClasses then
+        return false
+    end
+    for index, declaration in ipairs(leftClasses) do
+        local other = rightClasses[index]
+        if declaration.uri ~= other.uri or declaration.node ~= other.node then
+            return false
+        end
+    end
+    return true
 end
 
 local basicTypes = {
@@ -65,15 +169,15 @@ end
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@return boolean?
-function ls.vm.canCast(source, target)
+local function canCast(source, target)
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
-    local sourceMembers = sourceType?.members
-    local targetMembers = targetType?.members
+    local sourceMembers = ls.vm.asUnion(source)
+    local targetMembers = ls.vm.asUnion(target)
     if sourceMembers then
         local complete = true
         for index = 1, sourceMembers.n do
-            local compatible = ls.vm.canCast(sourceMembers[index], target)
+            local compatible = canCast(sourceMembers[index], target)
             if compatible == false then
                 return false
             end
@@ -89,7 +193,7 @@ function ls.vm.canCast(source, target)
     if targetMembers then
         local complete = true
         for index = 1, targetMembers.n do
-            local compatible = ls.vm.canCast(source, targetMembers[index])
+            local compatible = canCast(source, targetMembers[index])
             if compatible then
                 return true
             end
@@ -103,7 +207,17 @@ function ls.vm.canCast(source, target)
         return nil
     end
 
+    local sourceArray, targetArray = sourceType?.array, targetType?.array
+    if sourceArray and targetArray then
+        return ls.vm.canCast(sourceArray[1], targetArray[1])
+    end
     local from, to = basicKind(source, sourceType), basicKind(target, targetType)
+    if targetArray then
+        if from == 'any' or from == 'never' then
+            return true
+        end
+        return nil
+    end
     if not from or not to then
         return nil
     end
@@ -126,4 +240,18 @@ function ls.vm.canCast(source, target)
         return math.tointeger(source) ~= nil
     end
     return from == to or (to == 'number' and (from == 'integer' or from == 'float'))
+end
+
+--- 判断源类型能否转到目标类型，必要时展开别名。
+---@param source? VM.Value
+---@param target? VM.Value
+---@return boolean?
+function ls.vm.canCast(source, target)
+    local sourceComplete, targetComplete
+    source, sourceComplete = ls.vm.expandAliases(source)
+    target, targetComplete = ls.vm.expandAliases(target)
+    if not sourceComplete or not targetComplete then
+        return nil
+    end
+    return canCast(source, target)
 end

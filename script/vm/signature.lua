@@ -1,0 +1,857 @@
+---@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, expression?: integer, pack?: VM.ValuePack }
+
+---@class VM.Signature
+---@field [table] boolean?
+---@field uri? Uri
+---@field parameters VM.SignatureEntry[]
+---@field returns VM.SignatureEntry[]
+---@field generics table<string, true|integer>
+---@field variadic? boolean
+---@field noReturn? true
+---@field narrowArguments? table<integer, VM.NarrowArgument>
+
+local signatureKind = {}
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return integer?
+local function unwrapSignatureType(ast, nodeId)
+    while ast.kind[nodeId] == 'cat-paren' or ast.kind[nodeId] == 'cat-described' do
+        nodeId = ast.first[nodeId]
+    end
+    return nodeId
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return boolean
+local function isFixedSignatureType(ast, nodeId)
+    nodeId = unwrapSignatureType(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    return kind == 'cat-name'
+        or kind == 'cat-integer'
+        or kind == 'cat-string'
+        or kind == 'cat-boolean'
+        or kind == 'cat-array'
+        or kind == 'cat-tuple'
+        or ls.vm.indexTableNodes(ast, nodeId) ~= nil
+        or kind == 'cat-function'
+        or kind == 'cat-optional'
+        or kind == 'cat-union'
+        or kind == 'cat-intersection'
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@param generics table<string, true|integer>
+---@return boolean
+local function usesGeneric(ast, nodeId, generics)
+    nodeId = unwrapSignatureType(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    if kind == 'cat-name' then
+        return generics[ast.data[nodeId]] ~= nil
+    end
+    local key, value = ls.vm.indexTableNodes(ast, nodeId)
+    if key and value then
+        return usesGeneric(ast, key, generics) or usesGeneric(ast, value, generics)
+    end
+    if kind == 'cat-array' or kind == 'cat-optional' then
+        return usesGeneric(ast, ast.first[nodeId], generics)
+    end
+    if kind == 'cat-tuple' then
+        local child = ast.first[nodeId]
+        while child do
+            if usesGeneric(ast, child, generics) then
+                return true
+            end
+            child = ast.next[child]
+        end
+    end
+    if kind == 'cat-function' then
+        local group = ast.first[nodeId]
+        if ast.kind[group] == 'cat-generics' then
+            return false
+        end
+        while group do
+            local entry = ast.first[group]
+            while entry do
+                local child = ast.first[entry]
+                if ast.kind[child] == 'cat-entry-name' then
+                    child = ast.next[child]
+                end
+                if usesGeneric(ast, child, generics) then
+                    return true
+                end
+                entry = ast.next[entry]
+            end
+            group = ast.next[group]
+        end
+    end
+    if kind == 'cat-union' or kind == 'cat-intersection' then
+        local child = ast.first[nodeId]
+        return usesGeneric(ast, child, generics)
+            or usesGeneric(ast, ast.next[child], generics)
+    end
+    return false
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param entry integer
+---@param generics table<string, true|integer>
+---@param seen? table<Uri, table<integer, true?>>
+---@param bindings? table<string, VM.ValuePack?>
+---@return VM.SignatureEntry? result
+local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
+    local nodeId = ast.first[entry]
+    local name
+    if ast.kind[nodeId] == 'cat-entry-name' then
+        name = ast.data[nodeId]
+        nodeId = ast.next[nodeId]
+    end
+    nodeId = unwrapSignatureType(ast, nodeId)
+    local mode = ast.data[entry]
+    local kind = ast.kind[nodeId]
+    local generic = kind == 'cat-name' and generics[ast.data[nodeId]] ~= nil or nil
+    local typeName = 'any'
+    local value
+    local expression
+    if generic or kind == 'cat-name' and not bindings?[ast.data[nodeId]] and ls.vm.isBasicType(ast.data[nodeId]) then
+        typeName = ast.data[nodeId]
+    elseif isFixedSignatureType(ast, nodeId) then
+        if usesGeneric(ast, nodeId, generics) then
+            expression = nodeId
+        else
+            local complete
+            value, complete = ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
+            if not complete then
+                return nil
+            end
+            typeName = ls.vm.valueType(value)
+        end
+    end
+    return {
+        name = name,
+        type = typeName,
+        value = value,
+        generic = generic,
+        expression = expression,
+        optional = mode == 'optional' or nil,
+        variadic = mode == 'variadic' or mode == 'variadic-optional',
+        spread = mode == 'spread' or mode == 'spread-optional',
+    }
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param seen? table<Uri, table<integer, true?>>
+---@param bindings? table<string, VM.ValuePack?>
+---@return VM.Signature? signature
+---@return boolean complete
+local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings)
+    ---@type VM.Signature
+    local signature = { [signatureKind] = true, uri = uri, parameters = {}, returns = {}, generics = {} }
+    local group = ast.first[nodeId]
+    while group do
+        local kind = ast.kind[group]
+        local entry = ast.first[group]
+        while entry do
+            if kind == 'cat-generics' then
+                local nameNode = ast.first[entry]
+                local constraint = ast.next[nameNode]
+                signature.generics[ast.data[nameNode]] = constraint or true
+            elseif kind == 'cat-params' or kind == 'cat-returns' then
+                local slot = signatureEntry(vm, uri, ast, entry, signature.generics, seen, bindings)
+                if not slot then
+                    return nil, false
+                end
+                local slots = kind == 'cat-params' and signature.parameters or signature.returns
+                slots[#slots+1] = slot
+            end
+            entry = ast.next[entry]
+        end
+        group = ast.next[group]
+    end
+    return signature, true
+end
+
+--- 从类型注解构造函数签名，可代入外层泛型。
+---@param vm VM
+---@param uri Uri
+---@param nodeId integer
+---@param seen? table<Uri, table<integer, true?>>
+---@param bindings? table<string, VM.ValuePack?>
+---@return VM.Signature? signature
+---@return boolean complete
+function ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings)
+    return annotatedSignature(vm, uri, assert(vm.files[uri]), nodeId, seen, bindings)
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param entry? integer
+---@param typeNode? integer
+---@return integer?
+local function fixedSignatureNode(ast, entry, typeNode)
+    local mode = ast.data[entry]
+    if (not mode or mode == 'optional') and isFixedSignatureType(ast, typeNode) then
+        return typeNode
+    end
+end
+
+---@param vm VM
+---@param uri Uri
+---@param typeNode integer|false|nil
+---@return string name
+---@return VM.Value? value
+---@return boolean complete
+local function fixedSignatureType(vm, uri, typeNode)
+    if not typeNode then
+        return 'any', nil, true
+    end
+    local ast = assert(vm.files[uri])
+    if ast.kind[typeNode] == 'cat-name' then
+        local name = ast.data[typeNode]
+        if ls.vm.isBasicType(name) then
+            return name, nil, true
+        end
+    end
+    local value, complete = ls.vm.evaluateType(vm, uri, typeNode)
+    return ls.vm.valueType(value), value, complete
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param annotation? integer
+---@return VM.Signature? signature
+---@return boolean complete
+local function declaredSignature(vm, uri, ast, nodeId, annotation)
+    local parameterEntries = annotation and {} or nil
+    local returns = {}
+    local group = ast.annotationGroups[annotation]
+    while parameterEntries and annotation and ast.annotationGroups[annotation] == group do
+        local kind = ast.kind[annotation]
+        if ast.trailingAnnotations[annotation] then
+            annotation = ast.next[annotation]
+            goto continue
+        end
+        if kind == 'cat-param' then
+            local entry = ast.first[annotation]
+            local nameNode = ast.first[entry]
+            if ast.kind[nameNode] == 'cat-entry-name' then
+                local name = ast.data[nameNode]
+                local typeNode = fixedSignatureNode(ast, entry, ast.next[nameNode])
+                if typeNode then
+                    if parameterEntries[name] == nil then
+                        parameterEntries[name] = entry
+                    else
+                        parameterEntries[name] = false
+                    end
+                end
+            end
+        elseif kind == 'cat-return' then
+            local entry = ast.first[annotation]
+            while ast.kind[entry] == 'cat-return-entry' do
+                if not ast.data[entry] then
+                    local typeNode = ast.first[entry]
+                    if ast.kind[typeNode] == 'cat-entry-name' then
+                        typeNode = ast.next[typeNode]
+                    end
+                    if not isFixedSignatureType(ast, typeNode) then
+                        typeNode = nil
+                    end
+                    local name, value, complete = fixedSignatureType(vm, uri, typeNode)
+                    if not complete then
+                        return nil, false
+                    end
+                    returns[#returns+1] = { type = name, value = value }
+                end
+                entry = ast.next[entry]
+            end
+        end
+        annotation = ast.next[annotation]
+        ::continue::
+    end
+    local parameters = {}
+    local parameter = ast.first[ast.first[nodeId]]
+    local variadic = false
+    while parameter do
+        if ast.kind[parameter] == 'param' then
+            local name = ast.data[parameter]
+            local entry = parameterEntries?[name]
+            local typeNode = entry and ast.next[ast.first[entry]] or nil
+            local typeName, value, complete = fixedSignatureType(vm, uri, typeNode)
+            if not complete then
+                return nil, false
+            end
+            parameters[#parameters+1] = {
+                name = name,
+                type = typeName,
+                value = value,
+                optional = ast.data[entry] == 'optional' or nil,
+            }
+        else
+            variadic = true
+        end
+        parameter = ast.next[parameter]
+    end
+    if #returns == 0 then
+        returns[1] = { type = 'any' }
+    end
+    return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }, true
+end
+
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean
+local function sameArgumentType(left, right)
+    if ls.vm.sameTypeMember(left, right) then
+        return true
+    end
+    local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
+    if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
+        return false
+    end
+    for index, member in leftUnion:each() do
+        if not ls.vm.sameTypeMember(member, rightUnion[index]) then
+            local found = false
+            for _, candidate in rightUnion:each() do
+                if ls.vm.sameTypeMember(member, candidate) then
+                    found = true
+                    break
+                end
+            end
+            if not found then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+---@param value? VM.Value
+---@return string?
+local function literalFamily(value)
+    local union = ls.vm.asUnion(value)
+    if union then
+        local family = literalFamily(union[1])
+        if not family then
+            return nil
+        end
+        for index = 2, union.n do
+            if literalFamily(union[index]) ~= family then
+                return nil
+            end
+        end
+        return family
+    end
+    local kind = type(value)
+    if kind == 'number' then
+        return math.type(value)
+    end
+    if kind == 'string' or kind == 'boolean' then
+        return kind
+    end
+end
+
+---@alias VM.CallbackSlot 'parameters' | 'returns'
+---@alias VM.AddCandidate fun(name: string, actual: VM.Value?, side?: VM.CallbackSlot): boolean
+
+---@param vm VM
+---@param uri Uri
+---@param nodeId integer
+---@param generics table<string, true|integer>
+---@param actual? VM.Value
+---@param tableLiteral true?
+---@param addCandidate VM.AddCandidate
+---@param side? VM.CallbackSlot
+---@return boolean complete
+local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLiteral, addCandidate, side)
+    local ast = assert(vm.files[uri])
+    nodeId = assert(unwrapSignatureType(ast, nodeId))
+    local kind = ast.kind[nodeId]
+    if kind == 'cat-name' then
+        local name = ast.data[nodeId]
+        if generics[name] then
+            return addCandidate(name, actual, side)
+        end
+    end
+    if kind == 'cat-function' then
+        local expanded, complete = ls.vm.expandAliases(actual)
+        if not complete then
+            return false
+        end
+        if not ls.vm.isSignature(expanded) then
+            return true
+        end
+        ---@cast expanded VM.Signature
+        local group = ast.first[nodeId]
+        if ast.kind[group] == 'cat-generics' or next(expanded.generics) then
+            return true
+        end
+        while group do
+            local isParameter = ast.kind[group] == 'cat-params'
+            local slots = isParameter and expanded.parameters or expanded.returns
+            local slotSide = side or 'returns'
+            if isParameter then
+                slotSide = side == 'parameters' and 'returns' or 'parameters'
+            end
+            local entry, index = ast.first[group], 1
+            while entry do
+                local slot = slots[index]
+                local mode = ast.data[entry]
+                if not slot or slot.variadic or slot.spread or (mode and mode ~= 'optional') then
+                    break
+                end
+                local child = ast.first[entry]
+                if ast.kind[child] == 'cat-entry-name' then
+                    child = ast.next[child]
+                end
+                local value = slot.value
+                if value == nil then
+                    value = ls.vm.typeValue(slot.type)
+                end
+                if child and not inferCompoundArgument(vm, uri, child, generics, value, nil, addCandidate, slotSide) then
+                    return false
+                end
+                entry, index = ast.next[entry], index + 1
+            end
+            group = ast.next[group]
+        end
+        return true
+    end
+    local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId)
+    if keyNode and valueNode then
+        local expanded, complete = ls.vm.expandAliases(actual)
+        if not complete then
+            return false
+        end
+        local abstract = ls.vm.asType(expanded)
+        local key, value
+        local indexer, array, tuple = abstract?.indexer, abstract?.array, abstract?.tuple
+        if indexer then
+            key, value = indexer[1], indexer[2]
+        elseif array then
+            key, value = ls.vm.typeValue('integer'), array[1]
+        elseif tuple and tuple.n > 0 then
+            local keys, values = ls.vm.createUnion(), ls.vm.createUnion()
+            for index = 1, tuple.n do
+                keys:add(index)
+                values:add(tuple[index])
+            end
+            key, value = keys:result(), values:result()
+        else
+            return true
+        end
+        return inferCompoundArgument(vm, uri, keyNode, generics, key, nil, addCandidate, side)
+           and inferCompoundArgument(vm, uri, valueNode, generics, value, nil, addCandidate, side)
+    end
+    if kind == 'cat-tuple' or kind == 'cat-array' then
+        local expanded, complete = ls.vm.expandAliases(actual)
+        if not complete then
+            return false
+        end
+        local abstract = ls.vm.asType(expanded)
+        local array = abstract?.array
+        local tuple = abstract?.tuple
+        if kind == 'cat-tuple' then
+            local child, index = ast.first[nodeId], 1
+            while child and (array or tuple and index <= tuple.n) do
+                local slot
+                if array then
+                    slot = array[1]
+                else
+                    slot = tuple?[index]
+                end
+                if not inferCompoundArgument(vm, uri, child, generics, slot, nil, addCandidate, side) then
+                    return false
+                end
+                child, index = ast.next[child], index + 1
+            end
+            return true
+        end
+        if array then
+            return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, array[1], nil, addCandidate, side)
+        end
+        if tuple then
+            if tuple.n == 0 then
+                return true
+            end
+            local elements = ls.vm.createUnion()
+            for index = 1, tuple.n do
+                elements:add(tuple[index])
+            end
+            return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, elements:result(), nil, addCandidate, side)
+        end
+        if tableLiteral and type(expanded) == 'table' then
+            local elements = ls.vm.getTableArrayElements(expanded)
+            if elements.n > 0 then
+                return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, elements:result(), nil, addCandidate, side)
+            end
+        end
+        return true
+    end
+    local branch, constraint
+    if kind == 'cat-optional' then
+        branch = ast.first[nodeId]
+    elseif kind == 'cat-union' or kind == 'cat-intersection' then
+        local left = ast.first[nodeId]
+        local right = ast.next[left]
+        local leftGeneric = usesGeneric(ast, left, generics)
+        local rightGeneric = usesGeneric(ast, right, generics)
+        if leftGeneric == rightGeneric then
+            return true
+        end
+        branch = leftGeneric and left or right
+        local fixed = leftGeneric and right or left
+        local complete
+        constraint, complete = ls.vm.evaluateType(vm, uri, fixed)
+        if not complete then
+            return false
+        end
+    else
+        return true
+    end
+    if kind == 'cat-intersection' then
+        local compatible = ls.vm.canCast(actual, constraint)
+        if not compatible then
+            return compatible == false
+        end
+    else
+        local expanded, expandedComplete = ls.vm.expandAliases(actual)
+        if not expandedComplete then
+            return false
+        end
+        local union = ls.vm.asUnion(expanded)
+        if union then
+            local remaining = ls.vm.createUnion()
+            for _, member in union:each() do
+                local covered = ls.vm.canCast(member, constraint)
+                if covered == nil then
+                    return false
+                end
+                if not covered then
+                    remaining:add(member)
+                end
+            end
+            if remaining.n == 0 then
+                return true
+            end
+            actual = remaining:result()
+        elseif not (tableLiteral and constraint == nil) then
+            local covered = ls.vm.canCast(expanded, constraint)
+            if covered ~= false then
+                return covered == true
+            end
+        end
+    end
+    return inferCompoundArgument(vm, uri, assert(branch), generics, actual, tableLiteral, addCandidate, side)
+end
+
+---@param vm VM
+---@param signature VM.Signature
+---@param arguments VM.ValuePack
+---@param tableLiterals table<integer, true?>
+---@return table<string, VM.ValuePack?>? bindings
+---@return table<string, VM.ValuePack?>? packs
+local function inferTypeArguments(vm, signature, arguments, tableLiterals)
+    local bindings = {}
+    local packs = {}
+    local callbackInputs = {}
+    local callbackOutputs = {}
+    local constraints = {}
+    for name, node in pairs(signature.generics) do
+        if node ~= true then
+            local value, complete = ls.vm.evaluateType(vm, assert(signature.uri), node)
+            if not complete then
+                return nil
+            end
+            constraints[name] = { value, n = 1 }
+        end
+    end
+    ---@param name string
+    ---@param actual VM.Value?
+    ---@param side? VM.CallbackSlot
+    ---@return boolean
+    local function addCandidate(name, actual, side)
+        local constraint = constraints[name]
+        if constraint then
+            local compatible = ls.vm.canCast(actual, constraint[1])
+            if compatible ~= true then
+                return compatible == false
+            end
+        end
+        if side == 'parameters' then
+            local previous = callbackInputs[name]
+            if previous and not sameArgumentType(previous[1], actual) then
+                local complete
+                actual, complete = ls.vm.intersectTypes(previous[1], actual)
+                if not complete then
+                    return false
+                end
+            end
+            callbackInputs[name] = { actual, n = 1 }
+            return true
+        end
+        if side == 'returns' then
+            local members = callbackOutputs[name] or ls.vm.createUnion()
+            members:add(actual)
+            callbackOutputs[name] = members
+            return true
+        end
+        local previous = bindings[name]
+        if previous and not sameArgumentType(previous[1], actual) then
+            local family = literalFamily(actual)
+            if family and family == literalFamily(previous[1]) then
+                local members = ls.vm.createUnion()
+                members:add(previous[1])
+                members:add(actual)
+                actual = members:result()
+            elseif constraint then
+                actual = constraint[1]
+            else
+                actual = ls.vm.typeValue('any')
+            end
+        end
+        bindings[name] = { actual, n = 1 }
+        return true
+    end
+    for index, parameter in ipairs(signature.parameters) do
+        local name = parameter.generic and parameter.type or nil
+        local actual = arguments[index]
+        if parameter.expression and not parameter.variadic then
+            if not inferCompoundArgument(
+                vm, assert(signature.uri), parameter.expression, signature.generics, actual, tableLiterals[index], addCandidate
+            ) then
+                return nil
+            end
+        elseif name then
+            local constraint = constraints[name]
+            if parameter.variadic then
+                local pack = { n = math.max(0, arguments.n - index + 1) }
+                for position = index, arguments.n do
+                    local actual = arguments[position]
+                    if constraint then
+                        local compatible = ls.vm.canCast(actual, constraint[1])
+                        if compatible == nil then
+                            return nil
+                        end
+                        if not compatible then
+                            actual = constraint[1]
+                        end
+                    end
+                    pack[position - index + 1] = actual
+                end
+                packs[name] = pack
+            elseif not addCandidate(name, actual) then
+                return nil
+            end
+        end
+    end
+    for name in pairs(signature.generics) do
+        if not bindings[name] then
+            local input, output = callbackInputs[name], callbackOutputs[name]
+            if input and not output then
+                bindings[name] = input
+            elseif output and not input then
+                bindings[name] = { output:result(), n = 1 }
+            else
+                bindings[name] = constraints[name] or { ls.vm.typeValue('any'), n = 1 }
+            end
+        end
+    end
+    return bindings, packs
+end
+
+---@param vm VM
+---@param signature VM.Signature
+---@param bindings table<string, VM.ValuePack?>
+---@param packs table<string, VM.ValuePack?>
+---@return VM.Signature?
+local function instantiateSignature(vm, signature, bindings, packs)
+    local uri = assert(signature.uri)
+    local instance = {
+        [signatureKind] = true,
+        uri = uri,
+        parameters = {},
+        returns = {},
+        generics = {},
+        variadic = signature.variadic,
+        noReturn = signature.noReturn,
+        narrowArguments = signature.narrowArguments,
+    }
+    for _, key in ipairs { 'parameters', 'returns' } do
+        local slots = instance[key]
+        for index, entry in ipairs(signature[key]) do
+            if entry.generic or entry.expression then
+                local value, pack
+                if entry.expression then
+                    local complete
+                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, bindings)
+                    if not complete then
+                        return nil
+                    end
+                else
+                    local binding = assert(bindings[entry.type])
+                    value = binding[1]
+                    if entry.spread or entry.variadic then
+                        pack = packs[entry.type]
+                    end
+                end
+                slots[index] = {
+                    name = entry.name,
+                    type = ls.vm.valueType(value),
+                    value = value,
+                    optional = entry.optional,
+                    variadic = entry.variadic,
+                    spread = entry.spread,
+                    pack = pack,
+                }
+            else
+                slots[index] = entry
+            end
+        end
+    end
+    return instance
+end
+
+---@param signature VM.Signature
+---@return VM.ValuePack
+local function getReturnPack(signature)
+    local results = { n = 0 }
+    for _, result in ipairs(signature.returns) do
+        local pack = result.pack
+        if result.spread and pack then
+            for index = 1, pack.n do
+                results.n = results.n + 1
+                results[results.n] = pack[index]
+            end
+        else
+            local value = result.value
+            if value == nil then
+                value = ls.vm.typeValue(result.type)
+            end
+            results.n = results.n + 1
+            results[results.n] = value
+        end
+    end
+    return results
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return true?
+local function isTableLiteral(ast, nodeId)
+    while ast.kind[nodeId] == 'paren' do
+        nodeId = ast.first[nodeId]
+    end
+    return ast.kind[nodeId] == 'table' or nil
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param callee? integer
+---@param signature VM.Signature
+---@return VM.ValuePack? results
+---@return boolean complete
+local function evaluateSignature(context, uri, ast, callee, signature)
+    local arguments = { n = 0 }
+    if next(signature.generics) then
+        local tableLiterals = {}
+        if ast.kind[callee] == 'method' then
+            local receiverNode = ast.first[callee]
+            local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
+            if not complete then
+                return nil, false
+            end
+            arguments.n = 1
+            arguments[1] = receiver
+            tableLiterals[1] = isTableLiteral(ast, receiverNode)
+        end
+        local argument = ast.next[callee]
+        while argument do
+            local following = ast.next[argument]
+            local expand = not following and ast.kind[argument] == 'call'
+            local value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
+            if not complete then
+                return nil, false
+            end
+            if expand then
+                if type(value) ~= 'table' then
+                    return nil, false
+                end
+                for index = 1, value.n do
+                    arguments.n = arguments.n + 1
+                    arguments[arguments.n] = value[index]
+                end
+            else
+                arguments.n = arguments.n + 1
+                arguments[arguments.n] = value
+                tableLiterals[arguments.n] = isTableLiteral(ast, argument)
+            end
+            argument = following
+        end
+        local bindings, packs = inferTypeArguments(context.vm, signature, arguments, tableLiterals)
+        if not bindings or not packs then
+            return nil, false
+        end
+        local instance = instantiateSignature(context.vm, signature, bindings, packs)
+        if not instance then
+            return nil, false
+        end
+        signature = instance
+    end
+    return getReturnPack(signature), true
+end
+
+--- 判断值是否为函数签名。
+---@param value? VM.Value
+---@return boolean
+function ls.vm.isSignature(value)
+    return type(value) == 'table' and value[signatureKind] == true
+end
+
+--- 从函数声明构造签名，不读取函数体。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param nodeId integer
+---@return VM.Signature? signature
+---@return boolean complete
+function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
+    local annotation = graph.signatures[nodeId]
+    local signature, complete
+    if ast.kind[annotation] == 'cat-function' then
+        signature, complete = annotatedSignature(vm, uri, ast, annotation)
+    else
+        signature, complete = declaredSignature(vm, uri, ast, nodeId, annotation)
+    end
+    if signature then
+        signature.noReturn = graph.noReturnSignatures[nodeId]
+        signature.narrowArguments = graph.narrowSignatures[nodeId]
+    end
+    return signature, complete
+end
+
+--- 根据被调函数的签名求取调用返回值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@return VM.ValuePack? results
+---@return boolean complete
+function ls.vm.evaluateCall(context, uri, ast, nodeId)
+    local callee = ast.first[nodeId]
+    local signature, complete = ls.vm.evaluateNode(context, uri, callee)
+    if complete and ls.vm.isSignature(signature) then
+        ---@cast signature VM.Signature
+        return evaluateSignature(context, uri, ast, callee, signature)
+    end
+    return nil, false
+end

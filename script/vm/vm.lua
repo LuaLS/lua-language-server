@@ -16,6 +16,7 @@ end
 function M:__init()
     self.files = {}
     self.fileStates = {}
+    self.generation = 0
     self.graphs = {}
     self.values = {}
     self.pending = {}
@@ -65,6 +66,7 @@ function M:flushPublications()
     end
     self.pending = {}
     if changed then
+        self.generation = self.generation + 1
         self.graphs = {}
         self.values = {}
     end

@@ -3,7 +3,13 @@ ls.vm = {}
 
 require 'vm.vm'
 require 'vm.type'
+require 'vm.union'
 require 'vm.flow'
 require 'vm.ast'
 require 'vm.field'
+require 'vm.value'
+require 'vm.annotation'
+require 'vm.signature'
+require 'vm.expression'
+require 'vm.table'
 require 'vm.semantic'

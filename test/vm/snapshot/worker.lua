@@ -29,8 +29,8 @@ do
     lt.assertEquals({ guide.getRange(ast, declaration) }, { 10, 11 })
     lt.assertEquals({ guide.getRange(ast, read) }, { 28, 29 })
     local value, complete = vm:evaluate('a.lua', read)
-    assert(complete and type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 1)
 
     local versionedCode = 'global item = 1'
     vm:setParseState('a.lua', 1, 2)
@@ -90,8 +90,8 @@ do
     finishParse(newer, updated, true)
     assert(vm:getCurrentSnapshot('a.lua') == updated)
     local value, complete = vm:evaluate('a.lua', returnRead(updated))
-    assert(complete and type(value) == 'table')
-    lt.assertEquals(value.type, 'string')
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 'new')
     local graphs, values = vm.graphs, vm.values
 
     finishParse(older, stale, false)

@@ -9,6 +9,8 @@ local declaredTypeKinds = {
     ['cat-described'] = true,
     ['cat-union'] = true,
     ['cat-intersection'] = true,
+    ['cat-array'] = true,
+    ['cat-tuple'] = true,
     ['cat-optional'] = true,
 }
 
@@ -18,8 +20,9 @@ local declaredTypeKinds = {
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
 ---@field declaredTypes table<integer, integer?>
----@field declaredInitializers table<integer, integer?>
+---@field declaredInitializers table<integer, integer|false|nil>
 ---@field flowReads table<integer, VM.FlowRead?>
+---@field valueReads table<integer, integer[]|false?>
 ---@field typeReads table<integer, integer[]?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
@@ -33,7 +36,7 @@ local declaredTypeKinds = {
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
 ---@field implicitEnvironment? integer|false
----@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer }>
+---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
 local Graph = Class 'VM.Graph'
 
 ---@class VM
@@ -339,6 +342,8 @@ local function bindAssignment(ast, statement, locals, graph)
                 local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
                 graph.returnSlots[declaration] = slot
                 graph.returnSlots[target] = slot
+                graph.declaredInitializers[target] = localInitializer
+                graph.declaredReturnSlots[target] = slot
                 ls.vm.recordLocalWrite(graph, declaration, ast.data[target])
             elseif ast.data[target] == '_ENV' then
                 if initializer == true then
@@ -352,7 +357,11 @@ local function bindAssignment(ast, statement, locals, graph)
         and name
         and (receiver or name ~= '_ENV')
         and graph.environments[receiver or target] == true then
-            graph.globalWrites[target] = { initializer = initializer, finish = finish }
+            graph.globalWrites[target] = {
+                initializer = not value and tailCall or initializer,
+                finish = finish,
+                returnIndex = not value and tailIndex or nil,
+            }
         elseif graph.fieldWrites and ast.kind[target] == 'field' then
             graph.fieldWrites[#graph.fieldWrites+1] = {
                 target = target,
@@ -465,7 +474,11 @@ function bindBlock(ast, parent, locals, graph)
                         graph.declaredReturnSlots[child] = slot
                     end
                 elseif graph.globalWrites and bindEnvironment(locals, graph) == true then
-                    graph.globalWrites[child] = { initializer = valueNode, finish = finish }
+                    graph.globalWrites[child] = {
+                        initializer = not value and tailCall or valueNode,
+                        finish = finish,
+                        returnIndex = not value and tailIndex or nil,
+                    }
                 end
                 if value then
                     local following = ast.next[value]
@@ -508,6 +521,7 @@ function bindBlock(ast, parent, locals, graph)
                 if declaration then
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
+                    graph.declaredInitializers[child] = functionNode
                     ls.vm.recordLocalWrite(graph, declaration, ast.data[child])
                 elseif graph.globalWrites
                 and    name
@@ -553,7 +567,7 @@ function bindBlock(ast, parent, locals, graph)
         end
         local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
-        declaredType = declaredTypeKinds[ast.kind[annotation]] and annotation or nil
+        declaredType = (declaredTypeKinds[ast.kind[annotation]] or ls.vm.indexTableNodes(ast, annotation)) and annotation or nil
         local group = ast.annotationGroups[statement]
         if group ~= behaviorGroup then
             behaviorGroup = group
@@ -617,6 +631,7 @@ function Graph:__init(ast, parent)
     self.declaredInitializers = {}
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}
+    self.valueReads           = {}
     self.flowReads            = {}
     self.capturedWrites       = {}
     self.reassignedLocals     = {}

@@ -2,6 +2,48 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 快照 VM：固定返回槽保留基础组合类型
+
+- 断言：直接 `---@return` 的可选、联合、交集及字面量进入固定返回槽；明确的 `nil` 和 `false` 是完整结果，未解析的联合成员使调用结果未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`。改前 `---@return string?` 的调用结果为 `any`，改后为 `string | nil`。
+- 代码：`script/vm/signature.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
+## 快照 VM：泛型返回保留联合结构
+
+- 断言：显式泛型调用直接返回绑定的联合，保留 `nil` 成员；成员相同的联合绑定到同一泛型时不受成员顺序影响，成员不同仍回退为 `any`。变参展开也不丢失联合结构。
+- 证据：`test/vm/snapshot/evaluation.lua`。改前 `identity(input)` 的显示仍为 `string | nil`，但 `asUnion` 识别失败；改后直接调用、重复绑定和变参展开用例均通过。
+- 代码：`script/vm/signature.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
+## 快照 VM：泛型签名解析非泛型命名槽
+
+- 断言：`fun<T>(value: T): (T, Status)` 中，`T` 按实参绑定，`Status` 按声明文件绑定并保留名字。相容性查询按需展开为 `false`；未绑定的返回名使调用未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/cache.lua`。普通读取保留别名，调用方同名别名不影响展开；换代后旧引用不能展开。`false | 'ok'` 经真值收窄只剩 `'ok'`，不会沿用原别名。
+- 代码：`script/vm/signature.lua`、`script/vm/annotation.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
+## 快照 VM：泛型绑定代入整个签名
+
+- 断言：`fun<T>(value: T, other: T?): (T?, T | false, T & number, T)` 只从独立形参 `value` 推断 `T`，组合形参不参与反推；实例化不改写原签名。
+- 证据：`test/vm/snapshot/evaluation.lua`。实参 `42` 的首槽改前为 `any`，改后依次返回 `42 | nil`、`42 | false`、`42`、`42`；`false` 和 `nil` 槽位保留。组合类型中的别名按被调签名的声明文件解析，未解析成员使求值未完成。
+- 代码：`script/vm/signature.lua`、`script/vm/annotation.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
+## 快照 VM：泛型候选合并保留原始字面量
+
+- 断言：同类字面量候选合并后仍保留原值，不区分实参注解来源。泛型自身的约束检查原始候选；不相容候选不参与推断，无合格候选时保留约束。
+- 证据：`test/vm/snapshot/evaluation.lua`。`choose(42, 21, 7)` 改前为 `any`，改后为 `42 | 21 | 7`；`T: 42 | 7` 收到 `21, 42` 得到 `42`，不退化为整个约束。
+- 代码：`script/vm/signature.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
+## 快照 VM：联合和交集形参反推
+
+- 断言：联合只从固定分支未覆盖的实参成员反推；交集先验证固定分支，再把原值交给泛型。组合和独立槽复用候选合并。
+- 证据：`test/vm/snapshot/evaluation.lua`。`T | number` 接收 `string | number`，改前得到 `any`，改后得到 `string`；`(T & number, T)` 接收 `(42, 21)` 得到 `42 | 21`。
+- 代码：`script/vm/signature.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
 ## F1 无界返回的 List：一个值 = 任意位置都有；多个值 = 只有前 min 个保证有
 - 断言（单值无界）：`Node.List` 只有**一个值**且无上界（`max = false`，如 `rt.list({T}, 0, false)`）时，
   `select(i)` 对任意 i 都返回 `T`，**不加 `| NIL`**——即 `Node.List:select` 里的

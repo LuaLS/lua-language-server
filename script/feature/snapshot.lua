@@ -32,16 +32,9 @@ function ls.feature.hover(uri, offset)
     if value == nil then
         return nil
     end
-    local abstract = ls.vm.asType(value)
-    if abstract then
-        value = abstract.type
-    elseif type(value) == 'string' then
-        value = '{%q}' % { value }
-    elseif type(value) == 'table' then
-        value = 'table'
-    end
+    local view = ls.vm.viewValue(value)
     local start, finish = guide.getRange(snapshot, nodeId)
-    return { value = '```lua\n{}\n```' % { value }, start = start, finish = finish }
+    return { value = '```lua\n{}\n```' % { view }, start = start, finish = finish }
 end
 
 ---查询补全候选。

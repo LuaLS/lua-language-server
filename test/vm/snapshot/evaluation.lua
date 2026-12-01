@@ -535,10 +535,16 @@ return sample()
 ]] % { case[1] }), case[2])
 end
 
+expectReturnType([[
+---@type fun<T>(value: (T)): ((T))
+local function identity(value) end
+return identity('text')
+]], 'string')
+
 do
     local value, complete = evaluateReturn [[
     ---@alias Status false
-    ---@type fun<T>(value: T): (T, Status)
+    ---@type fun<T>(value: T): (T, (Status))
     local function sample(value) end
     local results = { sample('text') }
     return results[2]

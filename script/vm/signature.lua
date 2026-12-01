@@ -13,13 +13,19 @@ local signatureKind = {}
 
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId? integer
+---@return integer?
+local function unwrapSignatureType(ast, nodeId)
+    while ast.kind[nodeId] == 'cat-paren' or ast.kind[nodeId] == 'cat-described' do
+        nodeId = ast.first[nodeId]
+    end
+    return nodeId
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
 ---@return boolean
 local function isFixedSignatureType(ast, nodeId)
-    local kind = ast.kind[nodeId]
-    while kind == 'cat-paren' or kind == 'cat-described' do
-        nodeId = ast.first[nodeId]
-        kind = ast.kind[nodeId]
-    end
+    local kind = ast.kind[unwrapSignatureType(ast, nodeId)]
     return kind == 'cat-name'
         or kind == 'cat-integer'
         or kind == 'cat-string'
@@ -42,6 +48,7 @@ local function signatureEntry(vm, uri, ast, entry, generics)
         name = ast.data[nodeId]
         nodeId = ast.next[nodeId]
     end
+    nodeId = unwrapSignatureType(ast, nodeId)
     local mode = ast.data[entry]
     local kind = ast.kind[nodeId]
     local generic = kind == 'cat-name' and generics[ast.data[nodeId]] or nil

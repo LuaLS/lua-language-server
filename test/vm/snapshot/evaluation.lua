@@ -705,16 +705,20 @@ do
     lt.assertEquals(ls.vm.viewValue(value), 'integer')
 end
 
-do
+for _, assignment in ipairs {
+    'firstValue, secondValue, _ENV.thirdValue, fourthValue, extra = first(), last()',
+    'global firstValue, secondValue, thirdValue, fourthValue, extra = first(), last()',
+} do
     local vm = newVM()
-    local ast = publishCode(vm, 'test.lua', [[
+    local code = [[
     ---@type fun(): (1, 2)
     local function first() end
     ---@type fun(): (false, nil, 'last')
     local function last() end
-    firstValue, secondValue, _ENV.thirdValue, fourthValue, extra = first(), last()
+    {}
     return firstValue, secondValue, thirdValue, fourthValue, extra
-    ]])
+    ]] % { assignment }
+    local ast = publishCode(vm, 'test.lua', code, { version = 'Lua 5.5' })
     local read = returnRead(ast)
     local expected = table.pack(1, false, nil, 'last', nil)
     for index = 1, expected.n do

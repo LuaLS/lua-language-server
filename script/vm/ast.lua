@@ -469,7 +469,11 @@ function bindBlock(ast, parent, locals, graph)
                         graph.declaredReturnSlots[child] = slot
                     end
                 elseif graph.globalWrites and bindEnvironment(locals, graph) == true then
-                    graph.globalWrites[child] = { initializer = valueNode, finish = finish }
+                    graph.globalWrites[child] = {
+                        initializer = not value and tailCall or valueNode,
+                        finish = finish,
+                        returnIndex = not value and tailIndex or nil,
+                    }
                 end
                 if value then
                     local following = ast.next[value]

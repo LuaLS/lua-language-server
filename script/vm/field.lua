@@ -166,12 +166,14 @@ end
 ---@param key VM.Value
 ---@return integer|false|nil field
 ---@return boolean complete
+---@return boolean? optional
 local function declaredIndex(vm, declaration, key)
     local ast = assert(vm.files[declaration.uri])
     local group = ast.annotationGroups[declaration.node]
     local annotation = ast.next[declaration.node]
     ---@type VM.IndexField[]
     local fields = {}
+    local optionalFields = {}
     while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
         if ast.kind[annotation] == 'cat-field' then
             local entry = ast.first[annotation]
@@ -179,23 +181,20 @@ local function declaredIndex(vm, declaration, key)
                 entry = ast.next[entry]
             end
             local mode = ast.data[entry]
-            if mode == 'index-optional' then
-                return nil, false
-            end
-            if mode == 'index' then
+            if mode == 'index' or mode == 'index-optional' then
                 local keyNode = ast.first[entry]
+                if not keyNode then
+                    return nil, false
+                end
                 local indexKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode)
                 if not complete then
                     return nil, false
                 end
-                if ls.vm.asType(key) then
-                    local forward = ls.vm.canCast(key, indexKey)
-                    local backward = ls.vm.canCast(indexKey, key)
-                    if forward == nil or not forward and backward ~= false then
-                        return nil, false
-                    end
+                local valueNode = ast.next[keyNode]
+                fields[#fields+1] = { key = indexKey, value = valueNode or false }
+                if valueNode then
+                    optionalFields[valueNode] = mode == 'index-optional'
                 end
-                fields[#fields+1] = { key = indexKey, value = ast.next[keyNode] or false }
             end
         end
         annotation = ast.next[annotation]
@@ -206,9 +205,69 @@ local function declaredIndex(vm, declaration, key)
     end
     if found then
         assert(type(field) == 'number' or field == false)
-        return field, true
+        return field, true, field and optionalFields[field]
     end
     return nil, true
+end
+
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@param key VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return boolean found
+---@return VM.ValuePack keys
+local function declaredDynamicFields(vm, declaration, key, queryStatus)
+    local ast = assert(vm.files[declaration.uri])
+    local group = ast.annotationGroups[declaration.node]
+    local annotation = ast.next[declaration.node]
+    local members = ls.vm.createUnion()
+    local found = false
+    local keys = { n = 0 }
+    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
+        if ast.kind[annotation] == 'cat-field' then
+            local entry = ast.first[annotation]
+            if ast.kind[entry] == 'cat-visibility' then
+                entry = ast.next[entry]
+            end
+            local keyNode = ast.first[entry]
+            if not keyNode then
+                return nil, false, false, keys
+            end
+            local mode = ast.data[entry]
+            local fieldKey, complete
+            if ast.kind[keyNode] == 'cat-entry-name' then
+                fieldKey, complete = ast.data[keyNode], true
+            else
+                fieldKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode)
+            end
+            if not complete then
+                return nil, false, false, keys
+            end
+            local forward = ls.vm.canCast(key, fieldKey)
+            local backward = ls.vm.canCast(fieldKey, key)
+            if forward or backward then
+                found = true
+                keys.n = keys.n + 1
+                keys[keys.n] = fieldKey
+                if not queryStatus then
+                    local value, resolved = ls.vm.evaluateType(vm, declaration.uri, ast.next[keyNode] or false)
+                    if not resolved then
+                        return nil, false, false, keys
+                    end
+                    members:add(value)
+                    if mode == 'optional' or mode == 'index-optional' then
+                        members:add(nil)
+                    end
+                end
+            elseif forward == nil or backward == nil then
+                return nil, false, false, keys
+            end
+        end
+        annotation = ast.next[annotation]
+    end
+    return members:result(), true, found, keys
 end
 
 ---@param vm VM
@@ -219,12 +278,40 @@ end
 ---@return boolean complete
 ---@return VM.FieldStatus status
 local function evaluateClassField(vm, classes, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        local members = ls.vm.createUnion()
+        local status
+        for _, member in union:each() do
+            local value, complete, memberStatus = evaluateClassField(vm, classes, member, queryStatus)
+            if queryStatus then
+                if memberStatus == 'unknown' or status and status ~= memberStatus then
+                    return nil, false, 'unknown'
+                end
+                status = memberStatus
+            else
+                if memberStatus == 'missing' then
+                    value = nil
+                elseif not complete then
+                    return nil, false, 'unknown'
+                end
+                members:add(value)
+            end
+        end
+        if queryStatus then
+            return nil, false, status or 'unknown'
+        end
+        return members:result(), true, 'unknown'
+    end
     local keyType = ls.vm.asType(key)?.type
-    local numericKey = type(key) == 'number' or keyType == 'integer' or keyType == 'number'
-    if type(key) ~= 'string' and not numericKey then
+    local dynamicKey = keyType == 'integer' or keyType == 'number' or keyType == 'float'
+                    or keyType == 'string' or keyType == 'boolean' or keyType == 'any' or keyType == 'unknown'
+                    or keyType == 'table' or keyType == 'function' or keyType == 'thread' or keyType == 'userdata'
+    if not dynamicKey and type(key) ~= 'string' and type(key) ~= 'number' and type(key) ~= 'boolean' then
         return nil, false, 'unknown'
     end
     local queue = {}
+    local pendingIndexes = {}
     local visited = {}
     local unresolvedBase = false
     ---@param declarations VM.TypeDeclaration[]
@@ -249,15 +336,16 @@ local function evaluateClassField(vm, classes, key, queryStatus)
             local source = declaration.uri
             local ast = assert(vm.files[source])
             local field, optional
-            if numericKey then
+            if dynamicKey or type(key) == 'string' then
+                pendingIndexes[#pendingIndexes+1] = declaration
+            end
+            if type(key) == 'number' or type(key) == 'boolean' then
                 local complete
-                assert(key ~= nil)
-                field, complete = declaredIndex(vm, declaration, key)
+                field, complete, optional = declaredIndex(vm, declaration, key)
                 if not complete then
                     return nil, false, 'unknown'
                 end
-            else
-                assert(type(key) == 'string')
+            elseif type(key) == 'string' then
                 field, optional = declaredField(ast, declaration.node, key)
             end
             if field ~= nil then
@@ -295,6 +383,62 @@ local function evaluateClassField(vm, classes, key, queryStatus)
                 base = ast.next[base]
             end
         end
+    end
+    local dynamicValues = ls.vm.createUnion()
+    local dynamicKeys = { n = 0 }
+    local dynamicFound = false
+    for _, declaration in ipairs(pendingIndexes) do
+        if dynamicKey then
+            assert(key ~= nil)
+            local value, complete, found, keys = declaredDynamicFields(vm, declaration, key, queryStatus)
+            if not complete then
+                return nil, false, 'unknown'
+            end
+            if found then
+                for index = 1, keys.n do
+                    for other = 1, dynamicKeys.n do
+                        local forward = ls.vm.canCast(keys[index], dynamicKeys[other])
+                        local backward = ls.vm.canCast(dynamicKeys[other], keys[index])
+                        if forward ~= false or backward ~= false then
+                            return nil, false, 'unknown'
+                        end
+                    end
+                end
+                for index = 1, keys.n do
+                    dynamicKeys.n = dynamicKeys.n + 1
+                    dynamicKeys[dynamicKeys.n] = keys[index]
+                end
+                if not queryStatus then
+                    dynamicValues:add(value)
+                end
+                dynamicFound = true
+            end
+        else
+            assert(type(key) == 'string')
+            local field, complete, optional = declaredIndex(vm, declaration, key)
+            if not complete then
+                return nil, false, 'unknown'
+            end
+            if field ~= nil then
+                if queryStatus then
+                    return nil, false, 'found'
+                end
+                local value, resolved = ls.vm.evaluateType(vm, declaration.uri, field)
+                if resolved and optional then
+                    local members = ls.vm.createUnion()
+                    members:add(value)
+                    members:add(nil)
+                    value = members:result()
+                end
+                return value, resolved, 'found'
+            end
+        end
+    end
+    if dynamicFound then
+        if unresolvedBase then
+            return nil, false, 'unknown'
+        end
+        return dynamicValues:result(), not queryStatus, 'found'
     end
     return nil, false, unresolvedBase and 'unknown' or 'missing'
 end

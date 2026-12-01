@@ -60,6 +60,39 @@ function ls.vm.createMultiIndexTable(fields)
     return result
 end
 
+--- 比较两个类型的宽窄；没有明确优先关系时返回 nil。
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean?
+function ls.vm.isMoreSpecific(left, right)
+    local leftComplete, rightComplete
+    left, leftComplete = ls.vm.expandAliases(left)
+    right, rightComplete = ls.vm.expandAliases(right)
+    if not leftComplete or not rightComplete then
+        return nil
+    end
+    if ls.vm.sameTypeMember(left, right) then
+        return nil
+    end
+    local leftKind = ls.vm.valueType(left)
+    local rightKind = ls.vm.valueType(right)
+    if leftKind == 'any' then
+        return false
+    end
+    if rightKind == 'any' then
+        return true
+    end
+    local forward = ls.vm.canCast(left, right)
+    local backward = ls.vm.canCast(right, left)
+    if forward == true and backward == false then
+        return true
+    end
+    if forward == false and backward == true then
+        return false
+    end
+    return nil
+end
+
 --- 按具体键查找索引声明，精确匹配优先于类型匹配。
 ---@param abstract VM.Type
 ---@param key VM.Value
@@ -93,21 +126,33 @@ function ls.vm.findIndexField(abstract, key)
     if exact then
         return exact.value, true, true
     end
-    local matched
+    local matches = {}
     for index, field in ipairs(fields) do
         local compatible = ls.vm.canCast(key, keys[index][1])
         if compatible == nil then
             return nil, false, false
         end
         if compatible then
-            if matched then
-                return nil, false, false
-            end
-            matched = field
+            matches[#matches+1] = { field = field, key = keys[index][1] }
         end
     end
-    if matched then
-        return matched.value, true, true
+    if #matches == 1 then
+        return matches[1].field.value, true, true
+    end
+    for _, candidate in ipairs(matches) do
+        local best = true
+        for _, other in ipairs(matches) do
+            if other ~= candidate and ls.vm.isMoreSpecific(candidate.key, other.key) ~= true then
+                best = false
+                break
+            end
+        end
+        if best then
+            return candidate.field.value, true, true
+        end
+    end
+    if #matches > 0 then
+        return nil, false, false
     end
     return nil, true, false
 end

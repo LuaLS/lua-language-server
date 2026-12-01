@@ -135,10 +135,10 @@ do
     local f
     ---@overload fun(value: nil): 'nil'
     ---@overload fun(first: string, second: integer): 'pair'
-    ---@overload fun(first: any, second: any): 'wrong'
+    ---@overload fun(first: any, second: any): 'fallback'
     local function choose(...) end
     return choose(f?())
-    ]], '"pair" | "nil"', options)
+    ]], '"pair" | "fallback" | "nil"', options)
     expectReturnType([[
     ---@type (fun(): (string, integer))?
     local f
@@ -733,16 +733,166 @@ local value
 return value[1]
 ]], 'boolean')
 
-expectIncomplete [[
+expectReturnType([[
+---@alias AllKeys any
+---@class IndexedClass
+---@field [AllKeys] string
+---@field [number] boolean
+---@type IndexedClass
+local value
+return value[1]
+]], 'boolean')
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@class IndexedClass
+    ---@field [number] string
+    ]])
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@type IndexedClass
+    local value
+    return value[1]
+    ]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('usage.lua', read)
+    assert(complete)
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
+    publishCode(vm, 'types.lua', [[
+    ---@class IndexedClass
+    ---@field [number] boolean
+    ]])
+    value, complete = vm:evaluate('usage.lua', read)
+    assert(complete)
+    lt.assertEquals(ls.vm.viewValue(value), 'boolean')
+end
+
+expectReturnType([[
 ---@class IndexedClass
 ---@field [number] string
 ---@field [integer] boolean
 ---@type IndexedClass
 local value
 return value[1]
-]]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [string] integer
+---@type IndexedClass
+local value
+return value.name
+]], 'integer')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [table] integer
+---@type IndexedClass
+local value
+---@type table
+local index
+return value[index]
+]], 'integer')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [boolean] string
+---@type IndexedClass
+local value
+return value[false]
+]], 'string')
+
+expectReturnType([[
+---@class IndexedClass
+---@field name? boolean
+---@field [string] string
+---@type IndexedClass
+local value
+---@type string
+local index
+return value[index]
+]], 'boolean | nil | string')
+
+expectReturnType([[
+---@class IndexedBase
+---@field name string
+---@class IndexedChild: IndexedBase
+---@field [string] integer
+---@type IndexedChild
+local value
+return value.name
+]], 'string')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number]? string
+---@type IndexedClass
+local value
+return value[1]
+]], 'string | nil')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number]? false
+---@type IndexedClass
+local value
+return value[1]
+]], 'false | nil')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number]? string
+---@type IndexedClass?
+local value
+return value?[1]
+]], 'string | nil', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@class IndexedClass
+---@field [integer] boolean
+---@field [number] string
+---@type IndexedClass
+local value
+---@type number
+local index
+return value[index]
+]], 'boolean | string')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field name boolean
+---@type IndexedChild
+local value
+---@type any
+local index
+return value[index]
+]], 'boolean | string')
 
 expectIncomplete [[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field [integer] boolean
+---@type IndexedChild
+local value
+---@type number
+local index
+return value[index]
+]]
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@field [integer] boolean
+---@field [any] number
+---@type IndexedClass
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
 ---@class IntegerIndex
 ---@field [integer] string
 ---@class NumberIndex
@@ -752,7 +902,7 @@ local value
 ---@type number
 local index
 return value[index]
-]]
+]], 'string | boolean')
 
 expectIncomplete [[
 ---@class IndexedClass
@@ -944,12 +1094,70 @@ local value
 return describe(value)
 ]], '"text" | "integer"')
 
-expectReturnType([[
+expectReturn([[
 ---@overload fun(left: string, right: any): 'left'
 ---@overload fun(left: any, right: string): 'right'
 local function choose(left, right) end
 return choose('first', 'second')
-]], '"left" | "right"')
+]], 'left')
+
+expectReturn([[
+---@overload fun(left: number, right: integer): 'first'
+---@overload fun(left: integer, right: number): 'second'
+local function choose(left, right) end
+return choose(1, 1)
+]], 'second')
+
+expectReturn([[
+---@alias Anything any
+---@overload fun(value: Anything): 'broad'
+---@overload fun(value: number): 'narrow'
+local function choose(value) end
+return choose(1)
+]], 'narrow')
+
+expectReturn([[
+---@overload fun(value: number): 'short'
+---@overload fun(value: integer, other?: string): 'narrow'
+local function choose(value, other) end
+return choose(1)
+]], 'short')
+
+expectReturnType([[
+---@overload fun(value: 1, other: string): 'special'
+---@overload fun(value: number, other: any): 'normal'
+local function choose(value, other) end
+---@type number
+local value
+return choose(value, 'text')
+]], '"special" | "normal"')
+
+expectReturnType([[
+---@overload fun(value: integer): 'integer'
+---@overload fun(value: number): 'number'
+local function choose(value) end
+---@type integer
+local value
+return choose(value)
+]], '"integer" | "number"')
+
+expectReturnType([[
+---@overload fun(value: integer): 'integer'
+---@overload fun(value: number): 'number'
+local function choose(value) end
+---@type number
+local value
+return choose(value)
+]], '"integer" | "number"')
+
+expectReturnType([[
+---@overload fun(value: false): 'false'
+---@overload fun(value: nil): 'nil'
+local function choose(value) end
+---@type false | nil
+local value
+return choose(value)
+]], '"false" | "nil"')
 
 do
     local value, complete = evaluateReturn [[
@@ -1560,13 +1768,13 @@ local values
 return values
 ]], '{ [1]: number, [number]: string }')
 
-expectIncomplete [[
+expectReturnType([[
 ---@type fun<A>(values: [A]): A
 local function infer(values) end
 ---@type { [integer]: number, [number]: string }
 local values
 return infer(values)
-]]
+]], 'number')
 
 expectIncomplete [[
 ---@type fun<A>(values: [A]): A

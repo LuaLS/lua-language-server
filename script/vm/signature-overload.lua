@@ -325,23 +325,11 @@ end
 ---@param signature VM.Signature
 ---@param arguments VM.ValuePack
 ---@return boolean
+---@return table<integer, boolean> special
 local function matchesArguments(signature, arguments)
+    local special = {}
     for index = 1, arguments.n do
         local actual = arguments[index]
-        local members = ls.vm.asUnion(actual)
-        if members then
-            for _, member in members:each() do
-                local kind = ls.vm.valueType(member)
-                if kind == 'any' or kind == 'unknown' then
-                    return false
-                end
-            end
-        else
-            local kind = ls.vm.valueType(actual)
-            if kind == 'any' or kind == 'unknown' then
-                return false
-            end
-        end
         local parameter = signature.parameters[index]
         if not parameter and signature.parameters[#signature.parameters]?.variadic then
             parameter = signature.parameters[#signature.parameters]
@@ -349,20 +337,36 @@ local function matchesArguments(signature, arguments)
             parameter = { type = 'any' }
         end
         if not parameter then
-            return false
+            return false, special
         end
-        local compatible = ls.vm.canCast(actual, entryValue(parameter))
-        if compatible ~= true then
-            return false
+        local expected = entryValue(parameter)
+        local members = ls.vm.asUnion(actual)
+        local matched = false
+        local count = members and members.n or 1
+        for memberIndex = 1, count do
+            local member = actual
+            if members then
+                member = members[memberIndex]
+            end
+            local forward = ls.vm.canCast(member, expected)
+            if forward == true then
+                matched = true
+            elseif type(member) == 'table' and ls.vm.canCast(expected, member) == true then
+                matched = true
+                special[index] = true
+            end
+        end
+        if not matched then
+            return false, special
         end
     end
     for index = arguments.n + 1, #signature.parameters do
         local parameter = signature.parameters[index]
         if not parameter.optional and not parameter.variadic then
-            return false
+            return false, special
         end
     end
-    return true
+    return true, special
 end
 
 ---@param left VM.SignatureEntry?
@@ -372,29 +376,7 @@ local function isMoreExact(left, right)
     if not left or not right then
         return nil
     end
-    local leftValue = entryValue(left)
-    local rightValue = entryValue(right)
-    if leftValue == rightValue then
-        return nil
-    end
-    if not ls.vm.asType(leftValue) and ls.vm.asType(rightValue) then
-        return true
-    end
-    if ls.vm.asType(leftValue) and not ls.vm.asType(rightValue) then
-        return false
-    end
-    if ls.vm.valueType(leftValue) == 'any' then
-        return false
-    end
-    if ls.vm.valueType(rightValue) == 'any' then
-        return true
-    end
-    local leftToRight = ls.vm.canCast(leftValue, rightValue)
-    local rightToLeft = ls.vm.canCast(rightValue, leftValue)
-    if leftToRight == rightToLeft then
-        return nil
-    end
-    return leftToRight == true
+    return ls.vm.isMoreSpecific(entryValue(left), entryValue(right))
 end
 
 ---@param signature VM.Signature
@@ -432,36 +414,36 @@ end
 ---@param left VM.Signature
 ---@param right VM.Signature
 ---@param arguments VM.ValuePack
+---@param leftSpecial table<integer, boolean>
+---@param rightSpecial table<integer, boolean>
 ---@return boolean?
-local function compareSignatures(left, right, arguments)
-    local leftIsBetter
-    local rightIsBetter
+local function compareSignatures(left, right, arguments, leftSpecial, rightSpecial)
     for index = 1, arguments.n do
-        local moreExact = isMoreExact(parameterAt(left, index), parameterAt(right, index))
-        if moreExact == true then
-            leftIsBetter = true
-        elseif moreExact == false then
-            rightIsBetter = true
-        end
-        if leftIsBetter and rightIsBetter then
+        if leftSpecial[index] ~= rightSpecial[index] then
             return nil
         end
     end
-    if leftIsBetter then
-        return true
-    elseif rightIsBetter then
-        return false
+    for index = 1, arguments.n do
+        if type(arguments[index]) ~= 'table' then
+            local moreExact = isMoreExact(parameterAt(left, index), parameterAt(right, index))
+            if moreExact ~= nil then
+                return moreExact
+            end
+        end
     end
 end
 
 ---@param signatures VM.Signature[]
 ---@param arguments VM.ValuePack
----@return VM.Signature[]
+---@return VM.Signature[]?
 local function selectSignatures(signatures, arguments)
     local candidates = {}
+    local specialBySignature = {}
     for _, signature in ipairs(signatures) do
-        if matchesArguments(signature, arguments) then
+        local matched, special = matchesArguments(signature, arguments)
+        if matched then
             candidates[#candidates+1] = signature
+            specialBySignature[signature] = special
         end
     end
     if #candidates == 0 then
@@ -481,7 +463,8 @@ local function selectSignatures(signatures, arguments)
     for _, candidate in ipairs(nearest) do
         local dominated = false
         for _, other in ipairs(nearest) do
-            if other ~= candidate and compareSignatures(other, candidate, arguments) == true then
+            if  other ~= candidate
+            and compareSignatures(other, candidate, arguments, specialBySignature[other], specialBySignature[candidate]) == true then
                 dominated = true
                 break
             end
@@ -490,7 +473,9 @@ local function selectSignatures(signatures, arguments)
             best[#best+1] = candidate
         end
     end
-    return best
+    if #best > 0 then
+        return best
+    end
 end
 
 --- 合并返回槽并保留各条返回路径。
@@ -587,6 +572,9 @@ function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
     local packs = {}
     for _, alternative in ipairs(arguments.alternatives or { arguments }) do
         local signatures = selectSignatures(overloads.signatures, alternative)
+        if not signatures then
+            return nil, false
+        end
         for _, signature in ipairs(signatures) do
             local results, resolved = ls.vm.evaluateSignatureCall(
                 context,

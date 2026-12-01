@@ -801,6 +801,64 @@ local second
 return choose(first, second)
 ]], 'any')
 
+expectReturnType([[
+---@type fun<T>(a: T, b: T, c: T): T
+local function choose(a, b, c) end
+---@type 42
+local a = 42
+local b = 21
+return choose(a, b, 7)
+]], '42 | 21 | 7')
+
+expectReturnType([[
+---@type fun<T>(a: T, b: T): T
+local function choose(a, b) end
+return choose(42, 'text')
+]], 'any')
+
+expectReturnType([[
+---@type fun<T: integer>(a: T, b: T): T
+local function choose(a, b) end
+return choose(42, 21)
+]], '42 | 21')
+
+expectReturn([[
+---@type fun<T: 42 | 7>(a: T, b: T): T
+local function choose(a, b) end
+return choose(21, 42)
+]], 42)
+
+expectReturn([[
+---@type fun<T: 42>(a: T): T
+local function choose(a) end
+return choose(21)
+]], 42)
+
+expectReturn([[
+---@type fun<T: false>(a: T): T
+local function choose(a) end
+return choose(true)
+]], false)
+
+expectReturn([[
+---@type fun<T: nil>(a: T): T
+local function choose(a) end
+return choose(21)
+]], nil)
+
+expectReturn([[
+---@type fun<T: 42>(...: T): (...T)
+local function values(...) end
+local first, second = values(21, 42)
+return first
+]], 42)
+
+expectIncomplete [[
+---@type fun<T: Missing>(a: T): T
+local function choose(a) end
+return choose(42)
+]]
+
 expectReturn([[
 ---@type fun<T>(...: T): (...T)
 local function values(...) end

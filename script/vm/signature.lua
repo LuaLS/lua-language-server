@@ -5,7 +5,7 @@
 ---@field uri? Uri
 ---@field parameters VM.SignatureEntry[]
 ---@field returns VM.SignatureEntry[]
----@field generics table<string, true>
+---@field generics table<string, true|integer>
 ---@field variadic? boolean
 ---@field noReturn? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
@@ -38,13 +38,13 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId? integer
----@param generics table<string, true>
+---@param generics table<string, true|integer>
 ---@return boolean
 local function usesGeneric(ast, nodeId, generics)
     nodeId = unwrapSignatureType(ast, nodeId)
     local kind = ast.kind[nodeId]
     if kind == 'cat-name' then
-        return generics[ast.data[nodeId]] == true
+        return generics[ast.data[nodeId]] ~= nil
     end
     if kind == 'cat-optional' or kind == 'cat-union' or kind == 'cat-intersection' then
         local child = ast.first[nodeId]
@@ -58,7 +58,7 @@ end
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
 ---@param entry integer
----@param generics table<string, true>
+---@param generics table<string, true|integer>
 ---@return VM.SignatureEntry? result
 local function signatureEntry(vm, uri, ast, entry, generics)
     local nodeId = ast.first[entry]
@@ -70,7 +70,7 @@ local function signatureEntry(vm, uri, ast, entry, generics)
     nodeId = unwrapSignatureType(ast, nodeId)
     local mode = ast.data[entry]
     local kind = ast.kind[nodeId]
-    local generic = kind == 'cat-name' and generics[ast.data[nodeId]] or nil
+    local generic = kind == 'cat-name' and generics[ast.data[nodeId]] ~= nil or nil
     local typeName = 'any'
     local value
     local expression
@@ -115,8 +115,9 @@ local function annotatedSignature(vm, uri, ast, nodeId)
         local entry = ast.first[group]
         while entry do
             if kind == 'cat-generics' then
-                local name = ast.data[ast.first[entry]]
-                signature.generics[name] = true
+                local nameNode = ast.first[entry]
+                local constraint = ast.next[nameNode]
+                signature.generics[ast.data[nameNode]] = constraint or true
             elseif kind == 'cat-params' or kind == 'cat-returns' then
                 local slot = signatureEntry(vm, uri, ast, entry, signature.generics)
                 if not slot then
@@ -275,35 +276,103 @@ local function sameArgumentType(left, right)
     return true
 end
 
+---@param value? VM.Value
+---@return string?
+local function literalFamily(value)
+    local union = ls.vm.asUnion(value)
+    if union then
+        local family = literalFamily(union[1])
+        if not family then
+            return nil
+        end
+        for index = 2, union.n do
+            if literalFamily(union[index]) ~= family then
+                return nil
+            end
+        end
+        return family
+    end
+    local kind = type(value)
+    if kind == 'number' then
+        return math.type(value)
+    end
+    if kind == 'string' or kind == 'boolean' then
+        return kind
+    end
+end
+
+---@param vm VM
 ---@param signature VM.Signature
 ---@param arguments VM.ValuePack
----@return table<string, VM.ValuePack?> bindings
----@return table<string, VM.ValuePack?> packs
-local function inferTypeArguments(signature, arguments)
+---@return table<string, VM.ValuePack?>? bindings
+---@return table<string, VM.ValuePack?>? packs
+local function inferTypeArguments(vm, signature, arguments)
     local bindings = {}
     local packs = {}
+    local constraints = {}
+    for name, node in pairs(signature.generics) do
+        if node ~= true then
+            local value, complete = ls.vm.evaluateType(vm, assert(signature.uri), node)
+            if not complete then
+                return nil
+            end
+            constraints[name] = { value, n = 1 }
+        end
+    end
     for index, parameter in ipairs(signature.parameters) do
         local name = parameter.type
         if parameter.generic then
+            local constraint = constraints[name]
             if parameter.variadic then
                 local pack = { n = math.max(0, arguments.n - index + 1) }
                 for position = index, arguments.n do
-                    pack[position - index + 1] = arguments[position]
+                    local actual = arguments[position]
+                    if constraint then
+                        local compatible = ls.vm.canCast(actual, constraint[1])
+                        if compatible == nil then
+                            return nil
+                        end
+                        if not compatible then
+                            actual = constraint[1]
+                        end
+                    end
+                    pack[position - index + 1] = actual
                 end
                 packs[name] = pack
             else
                 local actual = arguments[index]
+                if constraint then
+                    local compatible = ls.vm.canCast(actual, constraint[1])
+                    if compatible == nil then
+                        return nil
+                    end
+                    if not compatible then
+                        goto continue
+                    end
+                end
                 local previous = bindings[name]
                 if previous and not sameArgumentType(previous[1], actual) then
-                    actual = ls.vm.typeValue('any')
+                    local family = literalFamily(actual)
+                    if family and family == literalFamily(previous[1]) then
+                        local members = ls.vm.createUnion()
+                        members:add(previous[1])
+                        members:add(actual)
+                        actual = members:result()
+                    else
+                        actual = ls.vm.typeValue('any')
+                        if constraint then
+                            actual = constraint[1]
+                        end
+                    end
                 end
                 bindings[name] = { actual, n = 1 }
             end
         end
+        ::continue::
     end
     for name in pairs(signature.generics) do
         if not bindings[name] then
-            bindings[name] = { ls.vm.typeValue('any'), n = 1 }
+            bindings[name] = constraints[name] or { ls.vm.typeValue('any'), n = 1 }
         end
     end
     return bindings, packs
@@ -424,7 +493,10 @@ local function evaluateSignature(context, uri, ast, callee, signature)
             end
             argument = following
         end
-        local bindings, packs = inferTypeArguments(signature, arguments)
+        local bindings, packs = inferTypeArguments(context.vm, signature, arguments)
+        if not bindings or not packs then
+            return nil, false
+        end
         local instance = instantiateSignature(context.vm, signature, bindings, packs)
         if not instance then
             return nil, false

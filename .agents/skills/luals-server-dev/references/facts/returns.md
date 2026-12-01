@@ -30,6 +30,13 @@
 - 代码：`script/vm/signature.lua`、`script/vm/annotation.lua`。
 - 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
 
+## 快照 VM：泛型候选合并保留原始字面量
+
+- 断言：同类字面量候选合并后仍保留原值，不区分实参注解来源。泛型自身的约束检查原始候选；不相容候选不参与推断，无合格候选时保留约束。
+- 证据：`test/vm/snapshot/evaluation.lua`。`choose(42, 21, 7)` 改前为 `any`，改后为 `42 | 21 | 7`；`T: 42 | 7` 收到 `21, 42` 得到 `42`，不退化为整个约束。
+- 代码：`script/vm/signature.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
 ## F1 无界返回的 List：一个值 = 任意位置都有；多个值 = 只有前 min 个保证有
 - 断言（单值无界）：`Node.List` 只有**一个值**且无上界（`max = false`，如 `rt.list({T}, 0, false)`）时，
   `select(i)` 对任意 i 都返回 `T`，**不加 `| NIL`**——即 `Node.List:select` 里的

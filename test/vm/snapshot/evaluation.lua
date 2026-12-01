@@ -459,6 +459,26 @@ do
     lt.assertEquals(nextSignature.parameters, { { name = 'first', type = 'any' } })
 end
 
+for _, annotation in ipairs {
+    '---@param item string?\n---@param flag false',
+    '---@type fun(item: string?, flag: false)',
+} do
+    local signature, complete = evaluateReturn(([=[
+{}
+local function sample(item, flag) end
+return sample
+]=] % { annotation }))
+    assert(complete and type(signature) == 'table', annotation)
+    local item, flag = table.unpack(signature.parameters)
+    lt.assertEquals(item.name, 'item', annotation)
+    local union = assert(ls.vm.asUnion(item.value), annotation)
+    lt.assertEquals(union.n, 2, annotation)
+    lt.assertEquals(ls.vm.viewValue(union[1]), 'string', annotation)
+    lt.assertEquals(union[2], nil, annotation)
+    lt.assertEquals(flag.name, 'flag', annotation)
+    lt.assertEquals(flag.value, false, annotation)
+end
+
 expectReturnType([[
 local function identity(value)
     return value

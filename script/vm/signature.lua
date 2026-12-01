@@ -14,7 +14,7 @@ local signatureKind = {}
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId? integer
 ---@return boolean
-local function isFixedReturnType(ast, nodeId)
+local function isFixedSignatureType(ast, nodeId)
     local kind = ast.kind[nodeId]
     while kind == 'cat-paren' or kind == 'cat-described' do
         nodeId = ast.first[nodeId]
@@ -33,9 +33,9 @@ end
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
 ---@param entry integer
----@param fixedReturn? boolean
+---@param resolveFixed? boolean
 ---@return VM.SignatureEntry? result
-local function signatureEntry(vm, uri, ast, entry, fixedReturn)
+local function signatureEntry(vm, uri, ast, entry, resolveFixed)
     local nodeId = ast.first[entry]
     local name
     if ast.kind[nodeId] == 'cat-entry-name' then
@@ -53,7 +53,7 @@ local function signatureEntry(vm, uri, ast, entry, fixedReturn)
         if value ~= nil then
             typeName = ls.vm.valueType(value)
         end
-    elseif fixedReturn and isFixedReturnType(ast, nodeId) then
+    elseif resolveFixed and isFixedSignatureType(ast, nodeId) then
         local complete
         value, complete = ls.vm.evaluateType(vm, uri, nodeId)
         if not complete then
@@ -86,14 +86,13 @@ local function annotatedSignature(vm, uri, ast, nodeId)
             if kind == 'cat-generics' then
                 local name = ast.data[ast.first[entry]]
                 signature.generics[name] = true
-            elseif kind == 'cat-params' then
-                signature.parameters[#signature.parameters+1] = assert(signatureEntry(vm, uri, ast, entry))
-            elseif kind == 'cat-returns' then
-                local result = signatureEntry(vm, uri, ast, entry, not next(signature.generics))
-                if not result then
+            elseif kind == 'cat-params' or kind == 'cat-returns' then
+                local slot = signatureEntry(vm, uri, ast, entry, not next(signature.generics))
+                if not slot then
                     return nil, false
                 end
-                signature.returns[#signature.returns+1] = result
+                local slots = kind == 'cat-params' and signature.parameters or signature.returns
+                slots[#slots+1] = slot
             end
             entry = ast.next[entry]
         end
@@ -107,7 +106,7 @@ end
 ---@param typeNode? integer
 ---@return integer?
 local function fixedSignatureNode(ast, entry, typeNode)
-    if not ast.data[entry] and ast.kind[typeNode] == 'cat-name' then
+    if not ast.data[entry] and isFixedSignatureType(ast, typeNode) then
         return typeNode
     end
 end
@@ -172,7 +171,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                     if ast.kind[typeNode] == 'cat-entry-name' then
                         typeNode = ast.next[typeNode]
                     end
-                    if not isFixedReturnType(ast, typeNode) then
+                    if not isFixedSignatureType(ast, typeNode) then
                         typeNode = nil
                     end
                     local name, value, complete = fixedSignatureType(vm, uri, typeNode)

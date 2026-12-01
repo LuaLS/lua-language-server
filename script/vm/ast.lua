@@ -15,6 +15,8 @@ local declaredTypeKinds = {
     ['cat-optional'] = true,
 }
 
+local MAX_ACTIVE_LOCALS = 200
+
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
 
 ---@class VM.Graph
@@ -39,6 +41,7 @@ local declaredTypeKinds = {
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
+---@field bindingDiagnostics { code: string, node: integer }[]
 local Graph = Class 'VM.Graph'
 
 ---@class VM
@@ -224,6 +227,23 @@ local function extendLocals(parent)
     return setmetatable({}, { __index = parent })
 end
 
+---@param graph VM.Graph
+---@param localCounter { reported?: true }
+---@param nodeId integer
+---@param localCount integer
+---@return integer
+local function addLocalBinding(graph, localCounter, nodeId, localCount)
+    localCount = localCount + 1
+    if localCount > MAX_ACTIVE_LOCALS and not localCounter.reported then
+        localCounter.reported = true
+        graph.bindingDiagnostics[#graph.bindingDiagnostics+1] = {
+            code = 'LOCAL_LIMIT',
+            node = nodeId,
+        }
+    end
+    return localCount
+end
+
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
 ---@param locals table<string, integer>
@@ -236,17 +256,20 @@ local function bindFunction(ast, nodeId, locals, graph)
     end
 
     local functionLocals = extendLocals(locals)
+    local localCounter = {}
+    local localCount = 0
     local parameter = ast.first[parameters]
     while parameter do
         local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
         if name then
             functionLocals[ast.data[name]] = name
+            localCount = addLocalBinding(graph, localCounter, name, localCount)
         end
         parameter = ast.next[parameter]
     end
     local bindings = New 'VM.Graph' (ast, graph)
     bindings.outerLocals = locals
-    bindBlock(ast, body, functionLocals, bindings)
+    bindBlock(ast, body, functionLocals, bindings, localCount, localCounter)
 end
 
 ---@param locals table<string, integer>
@@ -390,23 +413,35 @@ end
 ---@param child? integer
 ---@param locals table<string, integer>
 ---@param graph VM.Graph
-local function bindConditionAndBody(ast, child, locals, graph)
+---@param localCount integer
+---@param localCounter { reported?: true }
+local function bindConditionAndBody(ast, child, locals, graph, localCount, localCounter)
     if child and ast.kind[child] ~= 'block' then
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
     end
     if child then
-        bindBlock(ast, child, extendLocals(locals), graph)
+        bindBlock(ast, child, extendLocals(locals), graph, localCount, localCounter)
     end
 end
 
 ---@param ast LuaParser.AstSnapshot
+---@param kind string
 ---@param child? integer
 ---@param locals table<string, integer>
 ---@param graph VM.Graph
-local function bindFor(ast, child, locals, graph)
+---@param localCount integer
+---@param localCounter { reported?: true }
+local function bindFor(ast, kind, child, locals, graph, localCount, localCounter)
     local loopLocals = extendLocals(locals)
-    while ast.kind[child] == 'name' do
+    local versionMinor = tonumber(ast.version:match('^Lua 5%.(%d+)$')) or 4
+    local hiddenLocals = 3
+    if kind == 'for-in' and versionMinor >= 4 then
+        hiddenLocals = 4
+    end
+    localCount = localCount + hiddenLocals
+    while child and ast.kind[child] == 'name' do
+        localCount = addLocalBinding(graph, localCounter, child, localCount)
         loopLocals[ast.data[child]] = child
         child = ast.next[child]
     end
@@ -415,7 +450,7 @@ local function bindFor(ast, child, locals, graph)
         child = ast.next[child]
     end
     if child then
-        bindBlock(ast, child, loopLocals, graph)
+        bindBlock(ast, child, loopLocals, graph, localCount, localCounter)
     end
 end
 
@@ -423,7 +458,9 @@ end
 ---@param parent integer
 ---@param locals table<string, integer>
 ---@param graph VM.Graph
-function bindBlock(ast, parent, locals, graph)
+---@param localCount integer
+---@param localCounter { reported?: true }
+function bindBlock(ast, parent, locals, graph, localCount, localCounter)
     local statement = ast.first[parent]
     local declaredType
     local signature
@@ -470,6 +507,7 @@ function bindBlock(ast, parent, locals, graph)
                     end
                     graph.declaredInitializers[child] = value
                     locals[name] = child
+                    localCount = addLocalBinding(graph, localCounter, child, localCount)
                     if not value and tailCall then
                         local slot = { call = tailCall, index = tailIndex }
                         graph.returnSlots[child] = slot
@@ -498,6 +536,7 @@ function bindBlock(ast, parent, locals, graph)
             if child and ast.kind[child] == 'name' then
                 local functionNode = ast.next[child]
                 locals[ast.data[child]] = child
+                localCount = addLocalBinding(graph, localCounter, child, localCount)
                 graph.initializers[child] = functionNode
                 graph.declaredInitializers[child] = functionNode
                 if functionNode then
@@ -545,23 +584,30 @@ function bindBlock(ast, parent, locals, graph)
                 child = ast.next[child]
             end
         elseif ast.kind[statement] == 'do' then
-            bindBlock(ast, statement, extendLocals(locals), graph)
+            bindBlock(ast, statement, extendLocals(locals), graph, localCount, localCounter)
         elseif kind == 'if' then
             while child do
-                bindConditionAndBody(ast, ast.first[child], locals, New 'VM.Graph' (ast, graph))
+                bindConditionAndBody(
+                    ast,
+                    ast.first[child],
+                    locals,
+                    New 'VM.Graph' (ast, graph),
+                    localCount,
+                    localCounter
+                )
                 child = ast.next[child]
             end
         elseif kind == 'while' then
             local loopBindings = New 'VM.Graph' (ast, graph)
-            bindConditionAndBody(ast, child, locals, loopBindings)
+            bindConditionAndBody(ast, child, locals, loopBindings, localCount, localCounter)
         elseif kind == 'repeat' and child then
             local loopLocals = extendLocals(locals)
             local loopBindings = New 'VM.Graph' (ast, graph)
-            bindBlock(ast, child, loopLocals, loopBindings)
+            bindBlock(ast, child, loopLocals, loopBindings, localCount, localCounter)
             bindExpression(ast, ast.next[child], loopLocals, loopBindings)
         elseif kind == 'for-numeric' or kind == 'for-in' then
             local loopBindings = New 'VM.Graph' (ast, graph)
-            bindFor(ast, child, locals, loopBindings)
+            bindFor(ast, kind, child, locals, loopBindings, localCount, localCounter)
         elseif kind == 'cat-cast' then
             while child do
                 bindExpression(ast, child, locals, graph)
@@ -627,6 +673,7 @@ function Graph:__init(ast, parent)
         self.declaredInitializers = parent.declaredInitializers
         self.declaredReturnSlots  = parent.declaredReturnSlots
         self.implicitEnvironment  = parent.implicitEnvironment
+        self.bindingDiagnostics  = parent.bindingDiagnostics
         return
     end
 
@@ -649,6 +696,7 @@ function Graph:__init(ast, parent)
     self.capturedWrites       = {}
     self.reassignedLocals     = {}
     self.localTypes           = localTypes
+    self.bindingDiagnostics  = {}
     for nodeId, kind in ipairs(ast.kind) do
         if kind == 'class' or kind == 'cat-alias' then
             local name, fileLocal = annotationName(ast, nodeId, kind == 'class' and nodeId or nil)
@@ -659,7 +707,7 @@ function Graph:__init(ast, parent)
             end
         end
     end
-    bindBlock(ast, ast.root, {}, self)
+    bindBlock(ast, ast.root, {}, self, 0, {})
     ls.vm.analyzeFlow(ast, self)
 end
 

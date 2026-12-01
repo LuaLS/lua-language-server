@@ -37,6 +37,13 @@
 - 代码：`script/vm/signature.lua`。
 - 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
 
+## 快照 VM：联合和交集形参反推
+
+- 断言：联合只从固定分支未覆盖的实参成员反推；交集先验证固定分支，再把原值交给泛型。组合和独立槽复用候选合并。
+- 证据：`test/vm/snapshot/evaluation.lua`。`T | number` 接收 `string | number`，改前得到 `any`，改后得到 `string`；`(T & number, T)` 接收 `(42, 21)` 得到 `42 | 21`。
+- 代码：`script/vm/signature.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
 ## F1 无界返回的 List：一个值 = 任意位置都有；多个值 = 只有前 min 个保证有
 - 断言（单值无界）：`Node.List` 只有**一个值**且无上界（`max = false`，如 `rt.list({T}, 0, false)`）时，
   `select(i)` 对任意 i 都返回 `T`，**不加 `| NIL`**——即 `Node.List:select` 里的

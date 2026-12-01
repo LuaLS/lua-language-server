@@ -1,23 +1,27 @@
+---@alias VM.IndexedTableEntry { key: number|string|boolean, value: VM.Value }
+
+local keyTypeOrder = { number = 1, string = 2, boolean = 3 }
+
 --- 从直接传入的表构造式按索引声明反推泛型。
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
 ---@param indexFields VM.IndexFieldNode[]
----@param generics table<string, true|integer>
 ---@param actual? VM.Value
----@param addCandidate VM.AddCandidate
----@param side? VM.CallbackSlot
----@param infer fun(vm: VM, uri: Uri, nodeId: integer, generics: table<string, true|integer>, actual: VM.Value?, tableLiteral: true?, addCandidate: VM.AddCandidate, side: VM.CallbackSlot?): boolean
----@param usesGeneric fun(ast: LuaParser.AstSnapshot, nodeId: integer, generics: table<string, true|integer>): boolean
+---@param infer fun(nodeId: integer, candidate: VM.Value?): boolean
+---@param isGeneric fun(nodeId: integer): boolean
 ---@return boolean complete
-function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, generics, actual, addCandidate, side, infer, usesGeneric)
+function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, actual, infer, isGeneric)
     local expanded, complete = ls.vm.expandAliases(actual)
     if not complete then
         return false
     end
-    if type(expanded) ~= 'table' or ls.vm.asType(expanded) or ls.vm.asUnion(expanded) then
+    if type(expanded) ~= 'table'
+    or ls.vm.asType(expanded)
+    or ls.vm.asUnion(expanded) then
         return true
     end
+    ---@type VM.IndexedTableEntry[]
     local entries = {}
     for key, value in pairs(expanded) do
         local keyType = type(key)
@@ -26,8 +30,10 @@ function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, generics, act
         end
         entries[#entries+1] = { key = key, value = value }
     end
-    local keyTypeOrder = { number = 1, string = 2, boolean = 3 }
-    table.sort(entries, function (left, right)
+    ---@param left VM.IndexedTableEntry
+    ---@param right VM.IndexedTableEntry
+    ---@return boolean
+    local function comesBefore(left, right)
         local leftType, rightType = type(left.key), type(right.key)
         if leftType ~= rightType then
             return keyTypeOrder[leftType] < keyTypeOrder[rightType]
@@ -36,9 +42,13 @@ function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, generics, act
             return left.key == false and right.key == true
         end
         return left.key < right.key
-    end)
+    end
+    table.sort(entries, comesBefore)
 
     local knownKeys, knownValues, genericFields = {}, {}, {}
+    ---@param left? VM.Value
+    ---@param right? VM.Value
+    ---@return boolean?
     local function matches(left, right)
         local forward = ls.vm.canCast(left, right)
         local backward = ls.vm.canCast(right, left)
@@ -50,6 +60,9 @@ function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, generics, act
         end
         return false
     end
+    ---@param value? VM.Value
+    ---@param candidates VM.Value[]
+    ---@return boolean?
     local function matchesAny(value, candidates)
         local uncertain = false
         for _, candidate in ipairs(candidates) do
@@ -66,8 +79,8 @@ function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, generics, act
         return false
     end
     for _, field in ipairs(indexFields) do
-        local keyGeneric = usesGeneric(ast, field.key, generics)
-        local valueGeneric = usesGeneric(ast, field.value, generics)
+        local keyGeneric = isGeneric(field.key)
+        local valueGeneric = isGeneric(field.value)
         if keyGeneric and valueGeneric then
             genericFields[#genericFields+1] = field
         else
@@ -87,24 +100,25 @@ function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, generics, act
                 knownValues[#knownValues+1] = value
             end
             for _, entry in ipairs(entries) do
-                ---@type boolean|nil
-                local matched = true
+                local matched
                 if keyGeneric then
                     matched = matches(entry.value, value)
                 elseif valueGeneric then
                     matched = matches(entry.key, key)
+                else
+                    matched = true
                 end
                 if matched == nil then
                     return false
                 end
                 if matched then
                     if keyGeneric then
-                        if not infer(vm, uri, field.key, generics, entry.key, nil, addCandidate, side) then
+                        if not infer(field.key, entry.key) then
                             return false
                         end
                         knownKeys[#knownKeys+1] = entry.key
                     elseif valueGeneric then
-                        if not infer(vm, uri, field.value, generics, entry.value, nil, addCandidate, side) then
+                        if not infer(field.value, entry.value) then
                             return false
                         end
                         knownValues[#knownValues+1] = entry.value
@@ -134,10 +148,10 @@ function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, generics, act
         local keyCandidates = keys.n > 0 and keys:result() or nil
         local valueCandidates = values.n > 0 and values:result() or nil
         for _, field in ipairs(genericFields) do
-            if keyCandidates and not infer(vm, uri, field.key, generics, keyCandidates, nil, addCandidate, side) then
+            if keyCandidates and not infer(field.key, keyCandidates) then
                 return false
             end
-            if valueCandidates and not infer(vm, uri, field.value, generics, valueCandidates, nil, addCandidate, side) then
+            if valueCandidates and not infer(field.value, valueCandidates) then
                 return false
             end
         end

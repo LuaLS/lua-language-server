@@ -506,7 +506,20 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
     end
     local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId)
     if indexFields and tableLiteral then
-        return ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, generics, actual, addCandidate, side, inferCompoundArgument, usesGeneric)
+        ---@param fieldNode integer
+        ---@param candidate? VM.Value
+        ---@return boolean complete
+        local function infer(fieldNode, candidate)
+            return inferCompoundArgument(vm, uri, fieldNode, generics, candidate, nil, addCandidate, side)
+        end
+        ---@param fieldNode integer
+        ---@return boolean
+        local function isGeneric(fieldNode)
+            return usesGeneric(ast, fieldNode, generics)
+        end
+        return ls.vm.inferIndexedTableLiteral(
+            vm, uri, ast, indexFields, actual, infer, isGeneric
+        )
     end
     local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId)
     if keyNode and valueNode then

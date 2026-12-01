@@ -46,7 +46,7 @@ local function signatureEntry(vm, uri, ast, entry, resolveFixed)
     local kind = ast.kind[nodeId]
     local typeName = 'any'
     local value
-    if kind == 'cat-name' then
+    if kind == 'cat-name' and (not resolveFixed or ls.vm.isBasicType(ast.data[nodeId])) then
         typeName = ast.data[nodeId]
     elseif kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
         value = ast.data[nodeId]

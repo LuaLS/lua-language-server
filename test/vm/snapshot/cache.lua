@@ -230,6 +230,44 @@ do
     lt.assertEquals(found, false)
 end
 
+do
+    local vm = newVM()
+    publishCode(vm, 'declaration.lua', [[
+    ---@alias(local) Result false
+    ---@type fun(item: Result): Result
+    function exported(item) end
+    return exported
+    ]])
+    local ast, signatureRead = publishCode(vm, 'caller.lua', [[
+    ---@alias(local) Result string
+    return exported, exported()
+    ]])
+    local call = assert(ast.next[signatureRead])
+    local signature, complete = vm:evaluate('caller.lua', signatureRead)
+    assert(complete and type(signature) == 'table')
+    lt.assertEquals(signature.parameters[1].value, false)
+    local value, callComplete = vm:evaluate('caller.lua', call)
+    lt.assertEquals(callComplete, true)
+    lt.assertEquals(value, false)
+
+    publishCode(vm, 'declaration.lua', [[
+    ---@alias(local) Result integer
+    ---@type fun(item: Result): Result
+    function exported(item) end
+    return exported
+    ]])
+    expectType(vm, 'caller.lua', call, 'integer')
+
+    publishCode(vm, 'declaration.lua', [[
+    ---@type fun(item: Result): Result
+    function exported(item) end
+    return exported
+    ]])
+    value, callComplete = vm:evaluate('caller.lua', call)
+    lt.assertEquals(callComplete, false)
+    lt.assertEquals(value, nil)
+end
+
 -- 关闭暂停中的求值协程也会应用待处理的删除。
 do
     local vm = newVM()

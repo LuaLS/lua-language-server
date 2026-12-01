@@ -71,13 +71,13 @@ return value
         lt.assertEquals(hover.value, '```lua\n{}\n```' % { expected })
         lt.assertEquals({ hover.start, hover.finish }, readRange)
         local value, complete = scope.vm:evaluate(test.fileUri, returnRead(ast))
-        assert(complete and type(value) == 'table')
-        lt.assertEquals(value.type, expected)
+        lt.assertEquals(complete, true)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
     end
 
-    expectHover([[model = 21]], 'integer')
-    expectHover([[model = false]], 'boolean')
-    expectHover([[model = 'loaded']], 'string')
+    expectHover([[model = 21]], '21')
+    expectHover([[model = false]], 'false')
+    expectHover([[model = 'loaded']], '"loaded"')
 
     local location = assert(ls.feature.definition(test.fileUri, readOffset)[1])
     lt.assertEquals(location.uri, test.fileUri)

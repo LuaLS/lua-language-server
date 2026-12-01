@@ -20,7 +20,7 @@ local function expectType(vm, uri, node, expected)
     if ls.vm.asType(value)?.aliases and ls.vm.viewValue(value) ~= expected then
         value, complete = ls.vm.expandAliases(value)
     end
-    assert(complete and type(value) == 'table')
+    lt.assertEquals(complete, true)
     lt.assertEquals(ls.vm.viewValue(value), expected)
     return value
 end
@@ -36,8 +36,8 @@ do
     local value = 'second'
     return value
     ]])
-    local firstValue = expectType(vm, 'a.lua', firstRead, 'integer')
-    local secondValue = expectType(vm, 'b.lua', secondRead, 'string')
+    local firstValue = expectType(vm, 'a.lua', firstRead, '1')
+    local secondValue = expectType(vm, 'b.lua', secondRead, ls.vm.viewValue('second'))
 
     local firstGraph, secondGraph = vm.graphs['a.lua'], vm.graphs['b.lua']
     local firstValues = assert(vm.values['a.lua'])
@@ -67,8 +67,8 @@ do
     lt.assertEquals(next(vm.graphs), nil)
     lt.assertEquals(next(vm.values), nil)
 
-    expectType(vm, 'a.lua', firstRead, 'integer')
-    expectType(vm, 'b.lua', updatedRead, 'boolean')
+    expectType(vm, 'a.lua', firstRead, '1')
+    expectType(vm, 'b.lua', updatedRead, 'false')
     assert(vm.graphs['a.lua'] ~= firstGraph)
     assert(vm.graphs['b.lua'] ~= secondGraph)
     assert(vm.values['a.lua'] ~= firstValues)
@@ -112,7 +112,7 @@ do
     local value = 3
     return value
     ]])
-    local original = expectType(vm, 'test.lua', read, 'integer')
+    local original = expectType(vm, 'test.lua', read, '3')
 
     local expectedFailure = {}
     local ok, failure = pcall(function ()
@@ -153,7 +153,7 @@ do
     lt.assertEquals(vm.values['test.lua'], nil)
 
     graph.initializers[read] = initializer
-    expectType(vm, 'test.lua', read, 'integer')
+    expectType(vm, 'test.lua', read, '1')
 end
 
 do

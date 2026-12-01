@@ -17,7 +17,7 @@ local all      = truthy | falsy
 ---@class VM.FlowPoint
 ---@field edges VM.FlowEdge[]
 ---@field reads? integer[]
----@field writes? table<integer, true?>
+---@field writes? table<integer, integer?>
 ---@field fieldWrites? table<VM.FlowKey, true?>
 ---@field clearFields? boolean
 ---@field calls? integer
@@ -148,10 +148,11 @@ end
 
 ---@param point VM.FlowPoint
 ---@param declaration? integer
-local function addWrite(point, declaration)
+---@param source? integer
+local function addWrite(point, declaration, source)
     if declaration then
         point.writes = point.writes or {}
-        point.writes[declaration] = true
+        point.writes[declaration] = source or declaration
     end
 end
 
@@ -173,7 +174,7 @@ end
 ---@param target? integer
 local function addTargetWrite(ast, graph, point, target)
     local declaration = graph.definitions[target]
-    addWrite(point, declaration)
+    addWrite(point, declaration, target)
     local kind = ast.kind[target]
     if kind == 'field' or kind == 'method' then
         addFieldWrite(point, fieldKey(ast, ast.first[target]))
@@ -462,14 +463,14 @@ end
 ---@return boolean
 local function invalidates(point, subject)
     if type(subject) == 'number' then
-        return point.writes?[subject] == true
+        return point.writes?[subject] ~= nil
     end
     if subject.typeNode then
-        return point.writes?[subject.root] == true
+        return point.writes?[subject.root] ~= nil
     end
     return point.clearFields == true
         or point.calls ~= nil
-        or point.writes?[subject.root] == true
+        or point.writes?[subject.root] ~= nil
         or point.fieldWrites?[subject.key] == true
 end
 
@@ -606,7 +607,58 @@ local function analyzeBlock(ast, graph, root)
         return
     end
     resolveJumps(jumps)
-    recordReadFacts(ast, graph, fields, types, solveFacts(graph, entry))
+    local reached = solveFacts(graph, entry)
+    recordReadFacts(ast, graph, fields, types, reached)
+
+    local predecessors = {}
+    for _, point in ipairs(reached) do
+        for _, edge in ipairs(point.edges) do
+            if canFollow(graph, point, edge) then
+                local incoming = predecessors[edge.target] or {}
+                incoming[#incoming+1] = point
+                predecessors[edge.target] = incoming
+            end
+        end
+    end
+    for _, point in ipairs(reached) do
+        for _, read in ipairs(point.reads or {}) do
+            local declaration = graph.definitions[read]
+            if not declaration or not graph.reassignedLocals[declaration] then
+                goto continue
+            end
+            local captured = graph.capturedWrites[declaration]
+            local uncertain = captured == true and point.calls ~= nil
+            local visited, sources, pending = {}, {}, { point }
+            while #pending > 0 and not uncertain do
+                local current = table.remove(pending)
+                if not visited[current] then
+                    visited[current] = true
+                    if current == entry then
+                        uncertain = true
+                        break
+                    end
+                    for _, previous in ipairs(predecessors[current] or {}) do
+                        local source = previous.writes?[declaration]
+                        if source then
+                            sources[source] = true
+                        elseif captured and previous.calls then
+                            uncertain = true
+                            break
+                        else
+                            pending[#pending+1] = previous
+                        end
+                    end
+                end
+            end
+            local ordered = {}
+            for source in pairs(sources) do
+                ordered[#ordered+1] = source
+            end
+            table.sort(ordered)
+            graph.valueReads[read] = not uncertain and ordered or false
+            ::continue::
+        end
+    end
 end
 
 --- 按可达控制流为局部和固定字段读点计算收窄事实。

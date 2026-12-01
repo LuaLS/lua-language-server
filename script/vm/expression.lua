@@ -57,18 +57,6 @@ local function evaluateLogical(context, uri, rightNode, operator, left)
     return members:result(), true
 end
 
----@param ast LuaParser.AstSnapshot
----@param nodeId? integer
----@return boolean
-local function numericExpression(ast, nodeId)
-    local kind = ast.kind[nodeId]
-    while kind == 'paren' do
-        nodeId = ast.first[nodeId]
-        kind = ast.kind[nodeId]
-    end
-    return kind == 'integer' or kind == 'float' or kind == 'unary' or kind == 'binary'
-end
-
 --- 求值括号及一元、二元表达式。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -103,7 +91,7 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
             return nil, false
         end
         local resultType = operator == '~' and 'integer' or leftType
-        if type(left) == 'number' and numericExpression(ast, child) then
+        if type(left) == 'number' then
             local ok, value = pcall(unaryOperators[operator], left)
             if not ok then
                 return nil, false
@@ -140,10 +128,7 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     end
     local bitwise = operator == '&' or operator == '|' or operator == '~' or operator == '<<' or operator == '>>'
     local resultType = (operator == '/' or operator == '^' or not bitwise and (leftType == 'float' or rightType == 'float')) and 'float' or 'integer'
-    if  type(left) == 'number'
-    and type(right) == 'number'
-    and numericExpression(ast, child)
-    and numericExpression(ast, rightNode) then
+    if type(left) == 'number' and type(right) == 'number' then
         local ok, value = pcall(binaryOperators[operator], left, right)
         if not ok then
             return nil, false

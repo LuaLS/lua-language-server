@@ -26,13 +26,21 @@
 
 VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或 worker 调度。
 
-#### Scenario: 读取局部变量
-- **WHEN** 对 `local x = 1; return x` 快照中 `return` 的 `x` 读取节点求值
-- **THEN** VM SHALL 得到隐式声明类型 `integer`，而不是字面量 `1`
+#### Scenario: 局部读取保留当前字面量
+- **WHEN** 读取 `local x = 42` 后的 `x`，或读取明确执行 `x = 7` 后的 `x`
+- **THEN** VM SHALL 分别得到字面量 `42` 或 `7`，不因初始化或赋值宽化为 `integer`
 
-#### Scenario: 数值常量折叠不跨变量读取
-- **WHEN** 分别查询 `local x = 1 + 1` 的右侧和 `local x = 1; local y = x + 1` 中 `y` 的右侧
-- **THEN** VM SHALL 将前者折叠为 `2`，并仅推导后者的类型 `integer`
+#### Scenario: 合流只保留可达路径上的值
+- **WHEN** `x` 初始化为 `42`，且仅一条可达分支将它改为 `7`
+- **THEN** 合流后的读点 SHALL 得到 `42 | 7`
+
+#### Scenario: 数值常量折叠使用读点值
+- **WHEN** 在 `local x = 1; x = 2; return x + 1` 中查询返回表达式
+- **THEN** VM SHALL 折叠为 `3`，不得使用旧的初始化值
+
+#### Scenario: 泛型绑定不宽化实参
+- **WHEN** 将 `42` 或读点值已知为 `42` 的局部变量传给 `fun<T>(value: T): T`
+- **THEN** VM SHALL 绑定并返回字面量 `42`
 
 #### Scenario: 数值幂折叠保留浮点类型
 - **WHEN** VM 折叠内建数值幂运算 `^`

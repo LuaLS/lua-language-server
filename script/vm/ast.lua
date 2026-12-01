@@ -18,8 +18,9 @@ local declaredTypeKinds = {
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
 ---@field declaredTypes table<integer, integer?>
----@field declaredInitializers table<integer, integer?>
+---@field declaredInitializers table<integer, integer|false|nil>
 ---@field flowReads table<integer, VM.FlowRead?>
+---@field valueReads table<integer, integer[]|false?>
 ---@field typeReads table<integer, integer[]?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
@@ -339,6 +340,8 @@ local function bindAssignment(ast, statement, locals, graph)
                 local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
                 graph.returnSlots[declaration] = slot
                 graph.returnSlots[target] = slot
+                graph.declaredInitializers[target] = localInitializer
+                graph.declaredReturnSlots[target] = slot
                 ls.vm.recordLocalWrite(graph, declaration, ast.data[target])
             elseif ast.data[target] == '_ENV' then
                 if initializer == true then
@@ -516,6 +519,7 @@ function bindBlock(ast, parent, locals, graph)
                 if declaration then
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
+                    graph.declaredInitializers[child] = functionNode
                     ls.vm.recordLocalWrite(graph, declaration, ast.data[child])
                 elseif graph.globalWrites
                 and    name
@@ -625,6 +629,7 @@ function Graph:__init(ast, parent)
     self.declaredInitializers = {}
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}
+    self.valueReads           = {}
     self.flowReads            = {}
     self.capturedWrites       = {}
     self.reassignedLocals     = {}

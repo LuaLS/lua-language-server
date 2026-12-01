@@ -185,6 +185,30 @@ local function evaluateInitializer(context, uri, nodeId)
     if kind == 'call' then
         return ls.vm.evaluateCall(context, uri, ast, nodeId)
     end
+    local sources = graph.valueReads[nodeId]
+    if sources == false then
+        return ls.vm.typeValue('any'), true
+    end
+    if sources then
+        local members = ls.vm.createUnion()
+        for _, source in ipairs(sources) do
+            local slot = graph.declaredReturnSlots[source]
+            local initializer = graph.declaredInitializers[source]
+            local value, complete
+            if slot then
+                value, complete = ls.vm.evaluateNode(context, uri, slot.call, slot.index)
+            elseif initializer ~= nil then
+                value, complete = ls.vm.evaluateNode(context, uri, initializer or nil)
+            else
+                complete = true
+            end
+            if not complete then
+                return nil, false
+            end
+            members:add(value)
+        end
+        return members:result(), true
+    end
     local slot = graph.returnSlots[nodeId]
     if slot then
         return ls.vm.evaluateNode(context, uri, slot.call, slot.index)
@@ -221,11 +245,7 @@ local function evaluateInitializer(context, uri, nodeId)
     if not initializer then
         return nil, true
     end
-    local value, complete = ls.vm.evaluateNode(context, uri, initializer)
-    if complete and value ~= nil and type(value) ~= 'table' then
-        return ls.vm.typeValue(ls.vm.valueType(value)), true
-    end
-    return value, complete
+    return ls.vm.evaluateNode(context, uri, initializer)
 end
 
 --- 在当前上下文中求指定节点的值，可选取指定返回槽位。

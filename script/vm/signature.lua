@@ -244,20 +244,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }, true
 end
 
----@alias VM.GenericArgument string|VM.Type|VM.Union
-
----@param value? VM.Value
----@return VM.GenericArgument
-local function argumentType(value)
-    local abstract = ls.vm.asType(value)
-    if abstract and (abstract.classes or abstract.aliases) then
-        return abstract
-    end
-    return ls.vm.asUnion(value) or ls.vm.valueType(value)
-end
-
----@param left VM.GenericArgument
----@param right VM.GenericArgument
+---@param left? VM.Value
+---@param right? VM.Value
 ---@return boolean
 local function sameArgumentType(left, right)
     if ls.vm.sameTypeMember(left, right) then
@@ -284,17 +272,8 @@ local function sameArgumentType(left, right)
     return true
 end
 
----@param binding VM.GenericArgument
----@return VM.Value?
-local function boundValue(binding)
-    if type(binding) == 'string' then
-        return ls.vm.typeValue(binding)
-    end
-    return binding
-end
-
 ---@param signature VM.Signature
----@param arguments { n: integer, [integer]: VM.GenericArgument? }
+---@param arguments VM.ValuePack
 ---@return VM.ValuePack
 local function applySignature(signature, arguments)
     local bindings = {}
@@ -303,15 +282,18 @@ local function applySignature(signature, arguments)
         local name = parameter.type
         if parameter.generic then
             if parameter.variadic then
-                local pack = {}
+                local pack = { n = arguments.n - index + 1 }
                 for position = index, arguments.n do
-                    pack[#pack+1] = arguments[position]
+                    pack[position - index + 1] = arguments[position]
                 end
                 packs[name] = pack
             else
-                local actual = arguments[index] or 'nil'
+                local actual = arguments[index]
                 local previous = bindings[name]
-                bindings[name] = previous and not sameArgumentType(previous, actual) and 'any' or actual
+                if previous and not sameArgumentType(previous[1], actual) then
+                    actual = ls.vm.typeValue('any')
+                end
+                bindings[name] = { actual }
             end
         end
     end
@@ -319,17 +301,23 @@ local function applySignature(signature, arguments)
     for _, result in ipairs(signature.returns) do
         local name = result.type
         if result.generic and result.spread and packs[name] then
-            for _, item in ipairs(packs[name]) do
+            local pack = packs[name]
+            for index = 1, pack.n do
                 results.n = results.n + 1
-                results[results.n] = boundValue(item)
+                results[results.n] = pack[index]
             end
         else
             results.n = results.n + 1
-            local value = result.value
-            if value == nil then
-                value = boundValue(result.generic and (bindings[name] or 'any') or name)
+            local binding = result.generic and bindings[name]
+            if binding then
+                results[results.n] = binding[1]
+            else
+                local value = result.value
+                if value == nil then
+                    value = ls.vm.typeValue(result.generic and 'any' or name)
+                end
+                results[results.n] = value
             end
-            results[results.n] = value
         end
     end
     return results
@@ -351,7 +339,7 @@ local function evaluateSignature(context, uri, ast, callee, signature)
                 return nil, false
             end
             arguments.n = 1
-            arguments[1] = argumentType(receiver)
+            arguments[1] = receiver
         end
         local argument = ast.next[callee]
         while argument do
@@ -367,11 +355,11 @@ local function evaluateSignature(context, uri, ast, callee, signature)
                 end
                 for index = 1, value.n do
                     arguments.n = arguments.n + 1
-                    arguments[arguments.n] = argumentType(value[index])
+                    arguments[arguments.n] = value[index]
                 end
             else
                 arguments.n = arguments.n + 1
-                arguments[arguments.n] = argumentType(value)
+                arguments[arguments.n] = value
             end
             argument = following
         end

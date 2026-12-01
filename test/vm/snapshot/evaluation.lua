@@ -628,6 +628,28 @@ local function wrap(value) end
 return wrap(42)
 ]], '42[]')
 
+do
+    local vm = newVM()
+    local uri = 'test.lua'
+    local ast = publishCode(vm, uri, [[
+    ---@type fun<A, B>(first: A, second: B): (A[], B[])
+    local function wrap(first, second) end
+    ---@type number
+    local numberValue
+    ---@type string
+    local stringValue
+    local first, second = wrap(numberValue, stringValue)
+    return first, second
+    ]])
+    local first = returnRead(ast)
+    local firstValue, firstComplete = vm:evaluate(uri, first)
+    local secondValue, secondComplete = vm:evaluate(uri, assert(ast.next[first]))
+    lt.assertEquals(firstComplete, true)
+    lt.assertEquals(secondComplete, true)
+    lt.assertEquals(ls.vm.viewValue(firstValue), 'number[]')
+    lt.assertEquals(ls.vm.viewValue(secondValue), 'string[]')
+end
+
 expectReturn([[
 ---@type fun<T>(value: T): T[]
 local function wrap(value) end

@@ -28,6 +28,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field valueReads table<integer, integer[]|false?>
 ---@field typeReads table<integer, integer[]?>
 ---@field castReads table<integer, VM.FlowCastSequence[]?>
+---@field castTargets table<integer, true?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
 ---@field outerLocals? table<string, integer|false>
@@ -358,7 +359,7 @@ local function bindAssignment(ast, statement, locals, graph)
             initializer = not tailCall
         end
         local slot
-        if value and not ast.next[value] and ast.kind[value] == 'call' then
+        if value and not ast.next[value] and ls.vm.isCall(ast.kind[value]) then
             slot = { call = value, index = 1 }
         elseif not value and tailCall then
             slot = { call = tailCall, index = tailIndex }
@@ -404,7 +405,7 @@ local function bindAssignment(ast, statement, locals, graph)
         end
         if value then
             local following = ast.next[value]
-            if not following and ast.kind[value] == 'call' then
+            if not following and ls.vm.isCall(ast.kind[value]) then
                 tailCall, tailIndex = value, 1
             end
             value = following
@@ -509,7 +510,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 local name = ast.data[child]
                 local valueNode = value or not tailCall
                 local slot
-                if value and not ast.next[value] and ast.kind[value] == 'call' then
+                if value and not ast.next[value] and ls.vm.isCall(ast.kind[value]) then
                     slot = { call = value, index = 1 }
                 elseif not value and tailCall then
                     slot = { call = tailCall, index = tailIndex }
@@ -539,7 +540,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 end
                 if value then
                     local following = ast.next[value]
-                    if not following and ast.kind[value] == 'call' then
+                    if not following and ls.vm.isCall(ast.kind[value]) then
                         tailCall, tailIndex = value, 1
                     end
                     value = following
@@ -629,11 +630,16 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             local loopBindings = New 'VM.Graph' (ast, graph)
             bindFor(ast, kind, child, locals, loopBindings, localCount, localCounter)
         elseif kind == 'cat-cast' then
+            local target = child
             while child do
                 bindExpression(ast, child, locals, graph)
                 child = ast.next[child]
             end
-        elseif ast.kind[statement] == 'call' then
+            local declaration = graph.definitions[target]
+            if declaration then
+                graph.castTargets[declaration] = true
+            end
+        elseif ls.vm.isCall(ast.kind[statement]) then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then
             bindAssignment(ast, statement, locals, graph)
@@ -689,6 +695,7 @@ function Graph:__init(ast, parent)
         self.narrowSignatures     = parent.narrowSignatures
         self.typeReads            = parent.typeReads
         self.castReads            = parent.castReads
+        self.castTargets          = parent.castTargets
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
         self.declaredReturnSlots  = parent.declaredReturnSlots
@@ -705,6 +712,7 @@ function Graph:__init(ast, parent)
     self.narrowSignatures     = {}
     self.typeReads            = {}
     self.castReads            = {}
+    self.castTargets          = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.fieldWrites          = {}

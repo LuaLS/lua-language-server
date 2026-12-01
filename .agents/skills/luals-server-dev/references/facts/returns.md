@@ -9,6 +9,28 @@
 - 代码：`script/vm/signature.lua`。
 - 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
 
+## 快照 VM：可选链精确推导与返回路径
+
+- 断言：接收者确定非 `nil` 时安全字段不额外加 `nil`；可能为 `nil` 时加缺值分支。可选调用的各返回槽、泛型与重载调用的末位开放实参保留正常路径和短路路径。
+- 证据：`test/vm/snapshot/evaluation.lua`。改前 `value?.name` 求值未完成；旧行为见 `test/coder/optchain.lua` 和 `test/node/fcall.lua`。
+- 代码：`script/vm/field.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua` 和 `script/vm/semantic.lua`。
+- 状态：成立；类索引字段读取另列。目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：类的数字索引字段尚未接入
+
+- 断言：`---@class` 的 `---@field [number] string` 经 `box?[1]` 读取时求值未完成。
+- 证据：临时快照用例实测 `complete = false`；历史用例见 `test/coder/optchain.lua`。
+- 代码：`script/vm/field.lua` 的类字段查询目前只处理字符串键。
+- 状态：未满足；普通和安全下标的类索引字段读取已排入迁移任务。
+
+## 宿主：可选链按整链短路并保留开放返回值
+
+- 断言：仅 `nil` 触发短路；短路覆盖同一连续链，括号结束该链，跳过的下标和实参不求值。`?:` 只检查接收者。链末调用正常返回全部值，短路时开放返回恰好一个 `nil`，固定槽赋值按 Lua 补足 `nil`。
+- 证据：宿主子模块中的可选链测试，包括 `test_short_circuit_boundary`、`test_false_not_short_circuit`、`test_method_nil_errors`、`test_multi_value_return_count` 和实参、索引短路用例。
+- 测试位置：`3rd/bee.lua/test/test_optional_chain.lua`。
+- 代码：`3rd/bee.lua/3rd/lua-patch/optchain/README.md`。
+- 状态：宿主测试已有断言；快照 VM 尚未接入可选链。
+
 ## 快照 VM：泛型返回保留联合结构
 
 - 断言：显式泛型调用直接返回绑定的联合，保留 `nil` 成员；成员相同的联合绑定到同一泛型时不受成员顺序影响，成员不同仍回退为 `any`。变参展开也不丢失联合结构。

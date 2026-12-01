@@ -280,7 +280,7 @@ local function evaluateInitializer(context, uri, nodeId)
     if kind == 'function' then
         return ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     end
-    if kind == 'call' then
+    if ls.vm.isCall(kind) then
         return ls.vm.evaluateCall(context, uri, ast, nodeId)
     end
     local sources = graph.valueReads[nodeId]
@@ -366,7 +366,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         return nil, false
     end
     local kind = ast.kind[nodeId]
-    if kind == 'call' and returnIndex ~= 0 then
+    if ls.vm.isCall(kind) and returnIndex ~= 0 then
         local results, complete = ls.vm.evaluateNode(context, uri, nodeId, 0)
         if not complete or type(results) ~= 'table' then
             return nil, false
@@ -384,7 +384,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
     if kind == 'paren' or kind == 'unary' or kind == 'binary' then
         return ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     end
-    if kind == 'field' or kind == 'method' then
+    if kind == 'field' or kind == 'method' or kind == 'safe-field' or kind == 'safe-method' then
         local value, complete = ls.vm.evaluateField(context, uri, ast, nodeId)
         local graph = self.graphs[uri]
         if complete and graph then
@@ -395,7 +395,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
     if kind == 'integer' or kind == 'float' or kind == 'boolean' or kind == 'nil' or kind == 'string' then
         return ast.data[nodeId], true
     end
-    if kind ~= 'read' and kind ~= 'call' and kind ~= 'table' and kind ~= 'function' then
+    if kind ~= 'read' and not ls.vm.isCall(kind) and kind ~= 'table' and kind ~= 'function' then
         return nil, false
     end
     local values = self.values[uri]

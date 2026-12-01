@@ -345,8 +345,19 @@ end
 function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     local receiver = ast.first[nodeId]
     local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+    local kind = ast.kind[nodeId]
+    local safe = kind == 'safe-field' or kind == 'safe-method' or ls.vm.hasSafeChain(ast, receiver)
+    local hasNil = false
     if complete then
-        base, complete = ls.vm.expandAliases(base)
+        if safe then
+            local hasValue
+            base, hasValue, hasNil, complete = ls.vm.splitNil(base)
+            if complete and not hasValue then
+                return nil, true, 'unknown'
+            end
+        else
+            base, complete = ls.vm.expandAliases(base)
+        end
     end
     if not complete or type(base) ~= 'table' then
         return nil, false, 'unknown'
@@ -355,7 +366,14 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     if not keyComplete then
         return nil, false, 'unknown'
     end
-    return evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+    local value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+    if resolved and hasNil and not queryStatus then
+        local members = ls.vm.createUnion()
+        members:add(value)
+        members:add(nil)
+        value = members:result()
+    end
+    return value, resolved, status
 end
 
 ---@param context VM.Evaluation

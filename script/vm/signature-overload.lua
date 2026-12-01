@@ -245,7 +245,33 @@ local function isTableLiteral(ast, nodeId)
     return ast.kind[nodeId] == 'table'
 end
 
---- 按实参选择重载并合并候选返回槽。
+--- 将末位调用的各条返回路径追加到已有实参。
+---@param arguments VM.ValuePack
+---@param tail VM.ValuePack
+---@return VM.ValuePack
+function ls.vm.appendCallTail(arguments, tail)
+    if not tail.alternatives then
+        for index = 1, tail.n do
+            arguments.n = arguments.n + 1
+            arguments[arguments.n] = tail[index]
+        end
+        return arguments
+    end
+    local alternatives = {}
+    for _, values in ipairs(tail.alternatives) do
+        local combined = { n = arguments.n }
+        for index = 1, arguments.n do
+            combined[index] = arguments[index]
+        end
+        for index = 1, values.n do
+            combined.n = combined.n + 1
+            combined[combined.n] = values[index]
+        end
+        alternatives[#alternatives+1] = combined
+    end
+    return ls.vm.mergeReturnPacks(alternatives)
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
@@ -256,11 +282,18 @@ end
 local function evaluateArguments(context, uri, ast, callee)
     local arguments = { n = 0 }
     local tableLiterals = {}
-    if ast.kind[callee] == 'method' then
+    if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
         local receiverNode = assert(ast.first[callee])
         local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
         if not complete then
             return nil, nil, false
+        end
+        if ast.kind[callee] == 'safe-method' or ls.vm.hasSafeChain(ast, receiverNode) then
+            local hasValue, ignored
+            receiver, hasValue, ignored, complete = ls.vm.splitNil(receiver)
+            if not complete or not hasValue then
+                return nil, nil, false
+            end
         end
         arguments.n = 1
         arguments[1] = receiver
@@ -269,7 +302,7 @@ local function evaluateArguments(context, uri, ast, callee)
     local argument = ast.next[callee]
     while argument do
         local following = ast.next[argument]
-        local expand = not following and ast.kind[argument] == 'call'
+        local expand = not following and ls.vm.isCall(ast.kind[argument])
         local value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
         if not complete then
             return nil, nil, false
@@ -278,10 +311,7 @@ local function evaluateArguments(context, uri, ast, callee)
             if type(value) ~= 'table' then
                 return nil, nil, false
             end
-            for index = 1, value.n do
-                arguments.n = arguments.n + 1
-                arguments[arguments.n] = value[index]
-            end
+            arguments = ls.vm.appendCallTail(arguments, value)
         else
             arguments.n = arguments.n + 1
             arguments[arguments.n] = value
@@ -463,21 +493,82 @@ local function selectSignatures(signatures, arguments)
     return best
 end
 
+--- 合并返回槽并保留各条返回路径。
 ---@param packs VM.ValuePack[]
 ---@return VM.ValuePack
-local function mergePacks(packs)
-    local merged = { n = 0, alternatives = packs }
+function ls.vm.mergeReturnPacks(packs)
+    local alternatives = {}
+    ---@param pack VM.ValuePack
+    local function append(pack)
+        if pack.alternatives then
+            for _, alternative in ipairs(pack.alternatives) do
+                append(alternative)
+            end
+        else
+            alternatives[#alternatives+1] = pack
+        end
+    end
     for _, pack in ipairs(packs) do
+        append(pack)
+    end
+    local merged = { n = 0, alternatives = alternatives }
+    for _, pack in ipairs(alternatives) do
         merged.n = math.max(merged.n, pack.n)
     end
     for index = 1, merged.n do
         local members = ls.vm.createUnion()
-        for _, pack in ipairs(packs) do
+        for _, pack in ipairs(alternatives) do
             members:add(pack[index])
         end
         merged[index] = members:result()
     end
     return merged
+end
+
+--- 根据可选调用目标合并正常返回与短路路径。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param signature? VM.Value
+---@return VM.ValuePack? results
+---@return boolean complete
+function ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
+    local hasValue, hasNil, complete
+    signature, hasValue, hasNil, complete = ls.vm.splitNil(signature)
+    if not complete then
+        return nil, false
+    end
+    if not hasValue then
+        return { n = 1 }, true
+    end
+    local callee = ast.first[nodeId]
+    local signatures = ls.vm.asUnion(signature) or { signature, n = 1 }
+    local packs = {}
+    for index = 1, signatures.n do
+        local member = signatures[index]
+        local results
+        if ls.vm.isOverloadSet(member) then
+            ---@cast member VM.OverloadSet
+            results, complete = ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, member)
+        elseif ls.vm.isSignature(member) then
+            ---@cast member VM.Signature
+            results, complete = ls.vm.evaluateSignatureCall(context, uri, ast, callee, member)
+        else
+            return nil, false
+        end
+        if not complete or not results then
+            return nil, false
+        end
+        packs[#packs+1] = results
+    end
+    if hasNil then
+        packs[#packs+1] = { n = 1 }
+    end
+    if #packs == 1 then
+        return packs[1], true
+    end
+    return ls.vm.mergeReturnPacks(packs), true
 end
 
 ---@param context VM.Evaluation
@@ -493,27 +584,29 @@ function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
     if not complete or not arguments then
         return nil, false
     end
-    local signatures = selectSignatures(overloads.signatures, arguments)
     local packs = {}
-    for _, signature in ipairs(signatures) do
-        local results, resolved = ls.vm.evaluateSignatureCall(
-            context,
-            uri,
-            ast,
-            callee,
-            signature,
-            arguments,
-            tableLiterals
-        )
-        if not resolved or not results then
-            return nil, false
+    for _, alternative in ipairs(arguments.alternatives or { arguments }) do
+        local signatures = selectSignatures(overloads.signatures, alternative)
+        for _, signature in ipairs(signatures) do
+            local results, resolved = ls.vm.evaluateSignatureCall(
+                context,
+                uri,
+                ast,
+                callee,
+                signature,
+                alternative,
+                tableLiterals
+            )
+            if not resolved or not results then
+                return nil, false
+            end
+            packs[#packs+1] = results
         end
-        packs[#packs+1] = results
     end
     if #packs == 1 then
         return packs[1], true
     end
-    return mergePacks(packs), true
+    return ls.vm.mergeReturnPacks(packs), true
 end
 
 --- 按同一重载调用的兄弟返回槽收窄当前读值。

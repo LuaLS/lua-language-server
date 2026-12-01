@@ -262,6 +262,91 @@ local function shortCircuit(ast, node)
 end
 
 local branch
+local evaluateFlow
+
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param node? integer
+---@return boolean?
+local function knownNil(ast, graph, node)
+    while ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
+    local kind = ast.kind[node]
+    if kind == 'nil' then
+        return true
+    end
+    if kind == 'boolean' or kind == 'integer' or kind == 'float'
+    or kind == 'string' or kind == 'table' or kind == 'function' then
+        return false
+    end
+    if kind == 'read' then
+        local declaration = graph.definitions[node]
+        if declaration
+        and not graph.reassignedLocals[declaration]
+        and not graph.capturedWrites[declaration]
+        and not graph.castTargets[declaration]
+        and not graph.declaredTypes[declaration]
+        and not graph.declaredReturnSlots[declaration] then
+            local initializer = graph.declaredInitializers[declaration]
+            if type(initializer) == 'number' then
+                return knownNil(ast, graph, initializer)
+            end
+        end
+    end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param fields VM.FlowFields
+---@param comparisons VM.FlowComparisons
+---@param point VM.FlowPoint
+---@param node integer
+---@param skipped VM.FlowPoint
+---@param outerCall? boolean
+---@return VM.FlowPoint
+local function evaluateChainFlow(ast, graph, fields, comparisons, point, node, skipped, outerCall)
+    local kind = ast.kind[node]
+    if kind ~= 'field' and kind ~= 'safe-field'
+    and kind ~= 'method' and kind ~= 'safe-method'
+    and not isCall(kind) then
+        return evaluateFlow(ast, graph, fields, comparisons, point, node)
+    end
+    local receiver = ast.first[node]
+    if receiver then
+        point = evaluateChainFlow(ast, graph, fields, comparisons, point, receiver, skipped)
+    end
+    if kind == 'safe-field' or kind == 'safe-method' or kind == 'safe-call' then
+        ---@type VM.FlowPoint
+        local following = { edges = {} }
+        local subject = subjectOf(ast, graph, fields, receiver, true)
+        local isNil = knownNil(ast, graph, receiver)
+        if isNil == true then
+            connect(point, skipped)
+        elseif isNil == false then
+            connect(point, following, subject, nonNil, nil, true)
+        else
+            connect(point, following, subject, nonNil, nil, true)
+            connect(point, skipped, subject, nilBit, nil, true)
+        end
+        point = following
+    end
+    local child = ast.next[receiver]
+    while child do
+        point = evaluateFlow(ast, graph, fields, comparisons, point, child)
+        child = ast.next[child]
+    end
+    if isCall(kind) then
+        point.calls = (point.calls or 0) + 1
+        point.outerCall = outerCall
+    end
+    if kind == 'field' then
+        local reads = point.reads or {}
+        reads[#reads+1] = node
+        point.reads = reads
+    end
+    return point
+end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
@@ -271,7 +356,7 @@ local branch
 ---@param node? integer
 ---@param outerCall? boolean
 ---@return VM.FlowPoint
-local function evaluateFlow(ast, graph, fields, comparisons, point, node, outerCall)
+function evaluateFlow(ast, graph, fields, comparisons, point, node, outerCall)
     if not node or ast.kind[node] == 'function' then
         return point
     end
@@ -279,6 +364,13 @@ local function evaluateFlow(ast, graph, fields, comparisons, point, node, outerC
         ---@type VM.FlowPoint
         local joined = { edges = {} }
         branch(ast, graph, fields, comparisons, point, node, joined, joined)
+        return joined
+    end
+    if ls.vm.hasSafeChain(ast, node) then
+        ---@type VM.FlowPoint
+        local joined = { edges = {} }
+        local exit = evaluateChainFlow(ast, graph, fields, comparisons, point, node, joined, outerCall)
+        connect(exit, joined)
         return joined
     end
     local child = ast.first[node]

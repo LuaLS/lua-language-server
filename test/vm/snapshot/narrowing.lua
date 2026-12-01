@@ -25,6 +25,76 @@ local box
 ]]
 
 expectFieldReturnType(maybeField .. [[
+---@type (fun(value: any))?
+local f
+if f ~= nil then return end
+if not box.uri then return end
+f?(mutate())
+return box.uri
+]], 'string', { nonestandardSymbols = { '?(' } })
+
+expectFieldReturnType(maybeField .. [[
+local f = nil
+if not box.uri then return end
+f?(mutate())
+return box.uri
+]], 'string', { nonestandardSymbols = { '?(' } })
+
+expectFieldReturnType(maybeField .. [[
+local f = nil
+if not box.uri then return end
+local result = f?[mutate()]
+return box.uri
+]], 'string', { nonestandardSymbols = { '?[' } })
+
+expectFieldReturnType(maybeField .. [[
+local function f(value) end
+if not box.uri then return end
+f?(mutate())
+return box.uri
+]], 'string | nil', { nonestandardSymbols = { '?(' } })
+
+expectFieldReturnType(maybeField .. [[
+local f = nil
+---@cast f fun(value: any)
+if not box.uri then return end
+f?(mutate())
+return box.uri
+]], 'string | nil', { nonestandardSymbols = { '?(' } })
+
+do
+    local vm = newVM()
+    local ast = snapshot.parse(maybeField .. [[
+    local function run(f)
+        if not box.uri then return end
+        f?(mutate())
+        return box.uri
+    end
+    ]], { nonestandardSymbols = { '?(' } })
+    lt.assertEquals(#ast.errors, 0)
+    vm:publish('test.lua', ast)
+    local field
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' then
+            field = node
+        end
+    end
+    local value, complete = vm:evaluate('test.lua', assert(field))
+    lt.assertEquals(complete, true)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string | nil')
+end
+
+expectFieldReturnType([[
+---@type (fun(): (true, string))?
+local f
+local first, second = f?()
+if not first then return end
+return second
+]], 'string', { nonestandardSymbols = { '?(' } })
+
+expectFieldReturnType(maybeField .. [[
 if box.uri == nil then return end
 return box['uri']
 ]], 'string')

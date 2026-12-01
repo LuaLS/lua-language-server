@@ -50,6 +50,111 @@ return value
 ]], 'string')
 
 do
+    local options = { nonestandardSymbols = { '?.', '?[', '?(', '?:' } }
+    expectReturnType([[
+    ---@class OptionalBox
+    ---@field value string
+    ---@type OptionalBox
+    local box
+    return box?.value
+    ]], 'string', options)
+    expectReturnType([[
+    ---@class OptionalBox
+    ---@field value string
+    ---@type OptionalBox?
+    local box
+    return box?.value
+    ]], 'string | nil', options)
+    expectReturnType([[
+    ---@class GuardedOptionalBox
+    ---@field value string
+    ---@type GuardedOptionalBox?
+    local box
+    if box == nil then return end
+    return box?.value
+    ]], 'string', options)
+    expectReturnType([[
+    ---@type string[]?
+    local values
+    return values?[1]
+    ]], 'string | nil', options)
+    expectReturn([[
+    local values = nil
+    return values?[missing()]
+    ]], nil, options)
+    expectReturnType([[
+    ---@class OptionalOuter
+    ---@field child { value: string }
+    ---@type OptionalOuter?
+    local box
+    return box?.child.value
+    ]], 'string | nil', options)
+    expectReturnType([[
+    ---@type (fun(): string)?
+    local f
+    return f?()
+    ]], 'string | nil', options)
+    expectReturnType([[
+    ---@type (fun(): string)?
+    local f
+    if f == nil then return end
+    return f?()
+    ]], 'string', options)
+    expectReturn([[
+    local f = nil
+    return f?(missing())
+    ]], nil, options)
+    expectReturnType([[
+    ---@class OptionalMethod
+    ---@field get fun(self: OptionalMethod): string
+    ---@type OptionalMethod?
+    local box
+    return box?:get()
+    ]], 'string | nil', options)
+    expectReturnType([[
+    ---@class OptionalGenericMethod
+    ---@field identity fun<T>(self: T): T
+    ---@type OptionalGenericMethod?
+    local box
+    return box?:identity()
+    ]], 'OptionalGenericMethod | nil', options)
+    expectReturnType([[
+    ---@type (fun(): (string, integer))?
+    local f
+    local first, second = f?()
+    return second
+    ]], 'integer | nil', options)
+    expectReturnType([[
+    ---@type fun(): (string, integer)
+    local function f() end
+    local first, second = f?()
+    return second
+    ]], 'integer', options)
+    expectReturnType([[
+    ---@type (fun(): (string, integer))?
+    local f
+    ---@overload fun(value: nil): 'nil'
+    ---@overload fun(first: string, second: integer): 'pair'
+    ---@overload fun(first: any, second: any): 'wrong'
+    local function choose(...) end
+    return choose(f?())
+    ]], '"pair" | "nil"', options)
+    expectReturnType([[
+    ---@type (fun(): (string, integer))?
+    local f
+    ---@type fun<T>(first: T, second: T): T
+    local function choose(first, second) end
+    return choose(f?())
+    ]], 'any | nil', options)
+    expectReturnType([[
+    ---@type (fun(): (string, integer))?
+    local f
+    local result = { f?() }
+    return result[2]
+    ]], 'integer | nil', options)
+end
+
+do
     local vm = newVM()
     local ast = publishCode(vm, 'test.lua', [==[
     ---@type string?

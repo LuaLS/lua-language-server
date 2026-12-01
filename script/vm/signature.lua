@@ -875,11 +875,18 @@ local function evaluateSignature(context, uri, ast, callee, signature, arguments
         if not arguments then
             arguments = { n = 0 }
             tableLiterals = {}
-            if ast.kind[callee] == 'method' then
+            if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
                 local receiverNode = ast.first[callee]
                 local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
                 if not complete then
                     return nil, false
+                end
+                if ast.kind[callee] == 'safe-method' or ls.vm.hasSafeChain(ast, receiverNode) then
+                    local hasValue, ignored
+                    receiver, hasValue, ignored, complete = ls.vm.splitNil(receiver)
+                    if not complete or not hasValue then
+                        return nil, false
+                    end
                 end
                 arguments.n = 1
                 arguments[1] = receiver
@@ -888,7 +895,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, arguments
             local argument = ast.next[callee]
             while argument do
                 local following = ast.next[argument]
-                local expand = not following and ast.kind[argument] == 'call'
+                local expand = not following and ls.vm.isCall(ast.kind[argument])
                 local value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
                 if not complete then
                     return nil, false
@@ -897,10 +904,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, arguments
                     if type(value) ~= 'table' then
                         return nil, false
                     end
-                    for index = 1, value.n do
-                        arguments.n = arguments.n + 1
-                        arguments[arguments.n] = value[index]
-                    end
+                    arguments = ls.vm.appendCallTail(arguments, value)
                 else
                     arguments.n = arguments.n + 1
                     arguments[arguments.n] = value
@@ -908,6 +912,19 @@ local function evaluateSignature(context, uri, ast, callee, signature, arguments
                 end
                 argument = following
             end
+        end
+        if arguments.alternatives then
+            local results = {}
+            for _, alternative in ipairs(arguments.alternatives) do
+                local pack, complete = evaluateSignature(
+                    context, uri, ast, callee, signature, alternative, tableLiterals
+                )
+                if not complete or not pack then
+                    return nil, false
+                end
+                results[#results+1] = pack
+            end
+            return ls.vm.mergeReturnPacks(results), true
         end
         local inference = New 'VM.SignatureInference' (context.vm, signature)
         local bindings, packs = inference:inferTypeArguments(arguments, tableLiterals or {})
@@ -980,13 +997,20 @@ end
 function ls.vm.evaluateCall(context, uri, ast, nodeId)
     local callee = ast.first[nodeId]
     local signature, complete = ls.vm.evaluateNode(context, uri, callee)
-    if complete and ls.vm.isOverloadSet(signature) then
-        ---@cast signature VM.OverloadSet
-        return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, signature)
+    if not complete then
+        return nil, false
     end
-    if complete and ls.vm.isSignature(signature) then
-        ---@cast signature VM.Signature
-        return evaluateSignature(context, uri, ast, callee, signature)
+    local safe = ast.kind[nodeId] == 'safe-call' or ls.vm.hasSafeChain(ast, callee)
+    if not safe then
+        if ls.vm.isOverloadSet(signature) then
+            ---@cast signature VM.OverloadSet
+            return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, signature)
+        end
+        if ls.vm.isSignature(signature) then
+            ---@cast signature VM.Signature
+            return evaluateSignature(context, uri, ast, callee, signature)
+        end
+        return nil, false
     end
-    return nil, false
+    return ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
 end

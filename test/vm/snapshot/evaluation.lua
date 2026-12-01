@@ -594,11 +594,22 @@ local function sample(value) end
 return sample('text')
 ]]
 
-expectReturnType([[
----@type fun(): string?
-local function sample() end
-return sample()
-]], 'string | nil')
+for _, annotation in ipairs {
+    'fun(): string?',
+    'fun<T>(value: T): string?',
+} do
+    expectReturnType(([[
+---@type {}
+local function sample(value) end
+return sample(42)
+]] % { annotation }), 'string | nil')
+end
+
+expectIncomplete [[
+---@type fun<T>(value: T): (string | UnresolvedResult)
+local function sample(value) end
+return sample(42)
+]]
 
 expectReturnType([[
 ---@type fun(): (false | nil)

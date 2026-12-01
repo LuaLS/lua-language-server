@@ -35,6 +35,24 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-intersection'
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@param generics table<string, true>
+---@return boolean
+local function usesGeneric(ast, nodeId, generics)
+    nodeId = unwrapSignatureType(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    if kind == 'cat-name' then
+        return generics[ast.data[nodeId]] == true
+    end
+    if kind == 'cat-optional' or kind == 'cat-union' or kind == 'cat-intersection' then
+        local child = ast.first[nodeId]
+        return usesGeneric(ast, child, generics)
+            or kind ~= 'cat-optional' and usesGeneric(ast, ast.next[child], generics)
+    end
+    return false
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
@@ -61,7 +79,7 @@ local function signatureEntry(vm, uri, ast, entry, generics)
         if value ~= nil then
             typeName = ls.vm.valueType(value)
         end
-    elseif kind == 'cat-name' or not next(generics) and isFixedSignatureType(ast, nodeId) then
+    elseif isFixedSignatureType(ast, nodeId) and not usesGeneric(ast, nodeId, generics) then
         local complete
         value, complete = ls.vm.evaluateType(vm, uri, nodeId)
         if not complete then

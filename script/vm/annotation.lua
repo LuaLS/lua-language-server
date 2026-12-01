@@ -95,11 +95,19 @@ local function intersectTypeMember(left, right, never)
     return never, true
 end
 
+--- 求两个注解类型的交集；无法判定时保持未完成。
 ---@param left? VM.Value
 ---@param right? VM.Value
+---@param seen? table<Uri, table<integer, true?>>
 ---@return VM.Value? value
 ---@return boolean complete
-local function intersectTypes(left, right)
+function ls.vm.intersectTypes(left, right, seen)
+    local leftComplete, rightComplete
+    left, leftComplete = ls.vm.expandAliases(left, seen)
+    right, rightComplete = ls.vm.expandAliases(right, seen)
+    if not leftComplete or not rightComplete then
+        return nil, false
+    end
     local leftMembers = ls.vm.asUnion(left) or { left, n = 1 }
     local rightMembers = ls.vm.asUnion(right) or { right, n = 1 }
     local never = ls.vm.createType('never')
@@ -139,6 +147,9 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     if kind == 'cat-paren' or kind == 'cat-described' then
         return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings)
     end
+    if nodeId and kind == 'cat-function' then
+        return ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings)
+    end
     if kind == 'cat-array' then
         local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings)
         if not complete then
@@ -175,13 +186,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
             end
         end
         if kind == 'cat-intersection' then
-            left, leftComplete = ls.vm.expandAliases(left, seen)
-            local rightComplete
-            right, rightComplete = ls.vm.expandAliases(right, seen)
-            if not leftComplete or not rightComplete then
-                return nil, false
-            end
-            return intersectTypes(left, right)
+            return ls.vm.intersectTypes(left, right, seen)
         end
         local members = ls.vm.createUnion()
         members:add(left)

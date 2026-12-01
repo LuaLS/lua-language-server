@@ -763,6 +763,61 @@ return infer(values)
 ]], '[false, 42]')
 
 expectReturnType([[
+---@type fun<A, B>(callback: fun(x: A): B): [A, B]
+local function infer(callback) end
+---@type fun(x: number): string
+local function callback(x) end
+return infer(callback)
+]], '[number, string]')
+
+expectReturnType([[
+---@type fun<A, B, C>(callback: fun(x: A, y: B, z: C)): [A, B, C]
+local function infer(callback) end
+---@type fun(x: nil, y: false)
+local function callback(x, y) end
+return infer(callback)
+]], '[nil, false, any]')
+
+for _, example in ipairs {
+    { 'number', 'string', 'never' },
+    { 'number', 'integer', 'integer' },
+    { 'integer', 'number', 'integer' },
+} do
+    expectReturnType([[
+    ---@type fun<T>(callback: fun(x: T, y: T)): T
+    local function infer(callback) end
+    ---@type fun(x: {}, y: {})
+    local function callback(x, y) end
+    return infer(callback)
+    ]] % { example[1], example[2] }, example[3])
+end
+
+expectReturnType([[
+---@type fun<T>(callback: fun(): (T, T, T)): T
+local function infer(callback) end
+---@type fun(): (number, string, nil)
+local function callback() end
+return infer(callback)
+]], 'number | string | nil')
+
+expectReturnType([[
+---@type fun<A, B>(callback: fun(): (A, B)): [A, B]
+local function infer(callback) end
+---@type fun(): nil
+local function callback() end
+return infer(callback)
+]], '[nil, any]')
+
+expectReturn([[
+---@type fun<T>(callback: fun(): T): fun(): T
+local function infer(callback) end
+---@type fun(): false
+local function callback() end
+local result = infer(callback)
+return result()
+]], false)
+
+expectReturnType([[
 ---@type fun<T>(values: T[]): T
 local function infer(values) end
 ---@type [number, string]

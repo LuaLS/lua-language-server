@@ -94,6 +94,16 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **AND** VM SHALL 保留显式 `nil` 和 `false` 槽值；空元组 SHALL NOT 提供候选，不因可能越界而补 `nil`
 - **AND** VM SHALL NOT 改变元组或数组的下标读取规则
 
+#### Scenario: 固定回调按形参和返回槽的位置反推
+- **WHEN** `fun(x: A): B` 形参接收 `fun(x: number): string`
+- **THEN** VM SHALL 仅从签名按位置绑定 `A = number`、`B = string`，不读取函数体
+- **AND** 缺槽 SHALL NOT 提供候选，无其他候选或声明约束时 SHALL 回退到 `any`；显式 `nil` SHALL 作为候选
+
+#### Scenario: 重复泛型在回调输入侧取交集、输出侧取联合
+- **WHEN** `fun(x: T, y: T)` 接收 `fun(x: number, y: string)` 或 `fun(x: number, y: integer)`
+- **THEN** VM SHALL 分别推断 `T = never` 或 `T = integer`；已知交集为空 SHALL NOT 按缺候选回退到 `any`
+- **AND** `fun(): (T, T)` 接收 `fun(): (number, string)` 时，VM SHALL 推断 `T = number | string`
+
 #### Scenario: 数值幂折叠保留浮点类型
 - **WHEN** VM 折叠内建数值幂运算 `^`
 - **THEN** 结果 SHALL 是浮点数，即使操作数和结果的数值恰好都是整数；例如 `1 ^ 2` 折叠为 `1.0`，`-1 ^ 2` 折叠为 `-1.0`

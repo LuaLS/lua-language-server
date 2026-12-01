@@ -58,6 +58,13 @@ function ls.vm.viewValue(value)
     if type(value) == 'string' then
         return '{%q}' % { value }
     end
+    if type(value) == 'number' and math.type(value) == 'float' then
+        local text = ('{%.10f}' % { value }):gsub('0+$', '')
+        if text:sub(-1) == '.' then
+            return text .. '0'
+        end
+        return text
+    end
     return tostring(value)
 end
 

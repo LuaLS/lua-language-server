@@ -603,6 +603,27 @@ expectReturn([[return true]], true)
 expectReturn([[return false]], false)
 expectReturn([[return nil]], nil)
 expectReturn([[return 123]], 123)
+for _, case in ipairs {
+    { '345', '345' },
+    { '345.0', '345.0' },
+    { '0xff', '255' },
+    { '314.16e-2', '3.1416' },
+    { '0.31416E1', '3.1416' },
+    { '.31416E1', '3.1416' },
+    { '34e1', '340.0' },
+    { '0x0.1E', '0.1171875' },
+    { '0xA23p-4', '162.1875' },
+    { '0X1.921FB54442D18P+1', '3.1415926536' },
+    { '-345', '-345' },
+    { '0b110110', '54', { jit = true } },
+} do
+    local code = 'return {}' % { case[1] }
+    local value, complete = evaluateReturn(code, case[3])
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(type(value), 'number', code)
+    lt.assertEquals(ls.vm.viewValue(value), case[2], code)
+end
+
 expectReturn([[return 1.2345]], 1.2345)
 expectReturn([[return 0xA23p-4]], 162.1875)
 expectReturnType([[local x = 1; return x]], 'integer')

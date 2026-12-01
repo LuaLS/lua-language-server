@@ -853,6 +853,12 @@ return infer(value)
 ]], '[number, string]')
 
 expectReturnType([[
+---@type fun<T>(values: { [T]: 2 }): [T]
+local function infer(values) end
+return infer({ x = 1, y = 2 })
+]], '["y"]')
+
+expectReturnType([[
 ---@type fun<A, B>(values: { [A]: 1, [B]: 2 }): [A, B]
 local function infer(values) end
 return infer({ x = 2, y = 1 })

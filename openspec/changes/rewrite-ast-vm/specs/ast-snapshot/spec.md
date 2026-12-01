@@ -109,6 +109,10 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 分别从注解表提取 `(K = number, V = string)`，从直接表字面量提取键和值联合，从数组推断 `(K = integer, V = string)`，从元组推断 `(K = 1 | 2, V = string | boolean)`，并将绑定代入签名中的索引键和值
 - **AND** 固定元组 SHALL 按槽序合成键和值各自的候选，保留显式 `nil` 和 `false` 槽值，不因可能越界补 `nil`；空元组 SHALL NOT 提供候选
 
+#### Scenario: 固定索引值从表字面量反推键
+- **WHEN** `{ [T]: 2 }` 接收 `{ x = 1, y = 2 }`
+- **THEN** VM SHALL 根据值 `2` 匹配字段并推断 `T = "y"`
+
 #### Scenario: 多索引签名按已知键和值匹配表字面量
 - **WHEN** `{ [A]: 1, [B]: 2 }` 接收 `{ x = 2, y = 1 }`，或 `{ [1]: A, [2]: B }` 接收 `{ [1] = 'x', [2] = 'y' }`
 - **THEN** VM SHALL 分别推断 `[A, B] = ["y", "x"]` 和 `[A, B] = ["x", "y"]`

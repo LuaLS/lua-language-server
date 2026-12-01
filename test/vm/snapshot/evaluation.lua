@@ -743,6 +743,12 @@ for _, case in ipairs {
         'local t = { first(), last() }',
         't[1], t[2], t[3], t[4], t[5]',
     },
+    {
+        'local t = { first(), (last()) }',
+        't[1], t[2], t[3], t[4], t[5]',
+        false,
+        table.pack(1, false, nil, nil, nil),
+    },
 } do
     local vm = newVM()
     local code = [[
@@ -755,7 +761,7 @@ for _, case in ipairs {
     ]] % case
     local ast = publishCode(vm, 'test.lua', code)
     local read = returnRead(ast)
-    local expected = table.pack(1, false, nil, 'last', nil)
+    local expected = case[4] or table.pack(1, false, nil, 'last', nil)
     for index = 1, expected.n do
         local value, complete = vm:evaluate('test.lua', assert(read))
         lt.assertEquals(complete, true, code)
@@ -843,13 +849,24 @@ do
     lt.assertEquals(empty.type, 'never')
 end
 
-expectReturnType([[
----@type fun(): (nil, string)
-local function pair() end
----@type fun<T>(first: any, second: T): T
-local function pick(first, second) end
-return pick(pair())
-]], 'string')
+for _, case in ipairs {
+    { 'pick(pair())', 'string' },
+    { 'pick(pair(), false)', 'boolean' },
+    { 'pick((pair()))' },
+} do
+    local code = [[
+    ---@type fun(): (nil, string)
+    local function pair() end
+    ---@type fun<T>(first: any, second: T): T
+    local function pick(first, second) end
+    return {}
+    ]] % case
+    if case[2] then
+        expectReturnType(code, case[2])
+    else
+        expectReturn(code, nil)
+    end
+end
 
 expectReturn([[
 ---@type fun(): (nil, string)

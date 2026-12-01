@@ -849,6 +849,84 @@ return infer(values)
 ]], '[number, string]')
 
 expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type { [number]: string, [1]: number }
+local values
+return infer(values)
+]], '[number, string]')
+
+expectReturnType([[
+---@alias Indexed { [integer]: string, [2]: false }
+---@type fun<A, B, C>(values: [A, B, C]): [A, B, C]
+local function infer(values) end
+---@type Indexed
+local values
+return infer(values)
+]], '[string, false, string]')
+
+expectReturnType([[
+---@alias First 1
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type { [number]: string, [First]: number }
+local values
+return infer(values)
+]], '[number, string]')
+
+expectReturnType([[
+---@type fun<A, B, C>(values: [A, B, C]): [A, B, C]
+local function infer(values) end
+---@type { [1]: number, [2]: boolean }
+local values
+return infer(values)
+]], '[number, boolean, any]')
+
+expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type { [number]: string }
+local values
+return infer(values)
+]], '[string, string]')
+
+expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type { [2]: nil }
+local values
+return infer(values)
+]], '[any, nil]')
+
+expectReturnType([[
+---@type { [1]: number, [number]: string }
+local values
+return values
+]], '{ [1]: number, [number]: string }')
+
+expectReturnType([[
+---@type { [1]: number, [number]: string } | { [number]: string, [1]: number }
+local values
+return values
+]], '{ [1]: number, [number]: string }')
+
+expectIncomplete [[
+---@type fun<A>(values: [A]): A
+local function infer(values) end
+---@type { [integer]: number, [number]: string }
+local values
+return infer(values)
+]]
+
+expectIncomplete [[
+---@type fun<A>(values: [A]): A
+local function infer(values) end
+---@type { [1]: Missing, [number]: string }
+local values
+return infer(values)
+]]
+
+expectReturnType([[
 ---@type fun<T>(values: { x: T }): { x: T }
 local function infer(values) end
 local values = infer({ x = 42 })

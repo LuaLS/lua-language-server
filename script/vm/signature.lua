@@ -499,14 +499,20 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
         local tuple = abstract?.tuple
         if kind == 'cat-tuple' then
             local child, index = ast.first[nodeId], 1
-            while child and (array or tuple and index <= tuple.n) do
-                local slot
+            while child do
+                local slot, found
                 if array then
-                    slot = array[1]
-                else
-                    slot = tuple?[index]
+                    slot, found = array[1], true
+                elseif tuple then
+                    slot, found = tuple[index], index <= tuple.n
+                elseif abstract and (abstract.indexer or abstract.indexers) then
+                    local complete
+                    slot, complete, found = ls.vm.findIndexField(abstract, index)
+                    if not complete then
+                        return false
+                    end
                 end
-                if not inferCompoundArgument(vm, uri, child, generics, slot, nil, addCandidate, side) then
+                if found and not inferCompoundArgument(vm, uri, child, generics, slot, nil, addCandidate, side) then
                     return false
                 end
                 child, index = ast.next[child], index + 1

@@ -130,6 +130,34 @@ function ls.vm.intersectTypes(left, right, seen)
 end
 
 ---@alias VM.RecordFieldNode { name: string, type: integer, optional?: true }
+---@alias VM.IndexFieldNode { key: integer, value: integer }
+
+--- 取得仅包含索引声明的表注解节点。
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return VM.IndexFieldNode[]?
+function ls.vm.indexTableFieldNodes(ast, nodeId)
+    if ast.kind[nodeId] ~= 'cat-table' then
+        return
+    end
+    local fields = {}
+    local field = ast.first[nodeId]
+    while field do
+        if ast.data[field] ~= 'index' then
+            return
+        end
+        local key = ast.first[field]
+        local value = ast.next[key]
+        if not key or not value then
+            return
+        end
+        fields[#fields+1] = { key = key, value = value }
+        field = ast.next[field]
+    end
+    if #fields > 0 then
+        return fields
+    end
+end
 
 --- 取得单索引表的键和值节点。
 ---@param ast LuaParser.AstSnapshot
@@ -200,17 +228,24 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     if nodeId and kind == 'cat-function' then
         return ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings)
     end
-    local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId or nil)
-    if keyNode and valueNode then
-        local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings)
-        if not keyComplete then
-            return nil, false
+    local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId or nil)
+    if indexFields then
+        local fields = {}
+        for index, field in ipairs(indexFields) do
+            local key, keyComplete = ls.vm.evaluateType(vm, uri, field.key, seen, bindings)
+            if not keyComplete then
+                return nil, false
+            end
+            local value, complete = ls.vm.evaluateType(vm, uri, field.value, seen, bindings)
+            if not complete then
+                return nil, false
+            end
+            fields[index] = { key = key, value = value }
         end
-        local value, complete = ls.vm.evaluateType(vm, uri, valueNode, seen, bindings)
-        if not complete then
-            return nil, false
+        if #fields == 1 then
+            return ls.vm.createIndexTable(fields[1].key, fields[1].value), true
         end
-        return ls.vm.createIndexTable(key, value), true
+        return ls.vm.createMultiIndexTable(fields), true
     end
     local recordFieldNodes = ls.vm.recordFieldNodes(ast, nodeId or nil)
     if recordFieldNodes then

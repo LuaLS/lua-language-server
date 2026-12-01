@@ -1,11 +1,13 @@
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string }
 ---@alias VM.RecordField { name: string, value: VM.Value?, optional?: true }
+---@alias VM.IndexField { key: VM.Value?, value: VM.Value? }
 
 ---@class VM.Type
 ---@field type string
 ---@field array? VM.ValuePack
 ---@field tuple? VM.ValuePack
 ---@field indexer? VM.ValuePack
+---@field indexers? VM.IndexField[]
 ---@field fields? VM.RecordField[]
 ---@field classes? VM.TypeDeclaration[]
 ---@field aliases? VM.TypeDeclaration[]
@@ -46,6 +48,67 @@ function ls.vm.createIndexTable(key, value)
     local result = ls.vm.createType('table')
     result.indexer = { key, value, n = 2 }
     return result
+end
+
+--- 创建保留多条索引声明的表类型。
+---@param fields VM.IndexField[]
+---@return VM.Type
+function ls.vm.createMultiIndexTable(fields)
+    local result = ls.vm.createType('table')
+    result.indexers = fields
+    return result
+end
+
+--- 按具体键查找索引声明，精确匹配优先于类型匹配。
+---@param abstract VM.Type
+---@param key VM.Value
+---@return VM.Value? value
+---@return boolean complete
+---@return boolean found
+function ls.vm.findIndexField(abstract, key)
+    local fields = abstract.indexers
+    if abstract.indexer then
+        fields = { { key = abstract.indexer[1], value = abstract.indexer[2] } }
+    end
+    if not fields then
+        return nil, true, false
+    end
+    local keys = {}
+    local exact
+    for index, field in ipairs(fields) do
+        local fieldKey, complete = ls.vm.expandAliases(field.key)
+        if not complete then
+            return nil, false, false
+        end
+        keys[index] = { fieldKey }
+        if not ls.vm.asType(fieldKey) and not ls.vm.asUnion(fieldKey)
+        and ls.vm.sameTypeMember(key, fieldKey) then
+            if exact then
+                return nil, false, false
+            end
+            exact = field
+        end
+    end
+    if exact then
+        return exact.value, true, true
+    end
+    local matched
+    for index, field in ipairs(fields) do
+        local compatible = ls.vm.canCast(key, keys[index][1])
+        if compatible == nil then
+            return nil, false, false
+        end
+        if compatible then
+            if matched then
+                return nil, false, false
+            end
+            matched = field
+        end
+    end
+    if matched then
+        return matched.value, true, true
+    end
+    return nil, true, false
 end
 
 --- 创建保留字段声明顺序的具名记录类型。
@@ -118,6 +181,27 @@ function ls.vm.sameTypeMember(left, right)
     if leftType.indexer or rightType.indexer then
         local a, b = leftType.indexer, rightType.indexer
         return a ~= nil and b ~= nil and sameSlot(a[1], b[1]) and sameSlot(a[2], b[2])
+    end
+    if leftType.indexers or rightType.indexers then
+        local leftFields, rightFields = leftType.indexers, rightType.indexers
+        if not leftFields or not rightFields or #leftFields ~= #rightFields then
+            return false
+        end
+        local used = {}
+        for _, field in ipairs(leftFields) do
+            local matched
+            for index, other in ipairs(rightFields) do
+                if not used[index] and sameSlot(field.key, other.key) and sameSlot(field.value, other.value) then
+                    used[index] = true
+                    matched = true
+                    break
+                end
+            end
+            if not matched then
+                return false
+            end
+        end
+        return true
     end
     if leftType.fields or rightType.fields then
         local leftFields, rightFields = leftType.fields, rightType.fields

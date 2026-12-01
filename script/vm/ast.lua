@@ -569,7 +569,7 @@ function bindBlock(ast, parent, locals, graph)
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
         declaredType = (
             declaredTypeKinds[ast.kind[annotation]]
-            or ls.vm.indexTableNodes(ast, annotation)
+            or ls.vm.indexTableFieldNodes(ast, annotation)
             or ls.vm.recordFieldNodes(ast, annotation)
         ) and annotation or nil
         local group = ast.annotationGroups[statement]

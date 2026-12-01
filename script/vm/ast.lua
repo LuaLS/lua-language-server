@@ -33,7 +33,7 @@ local declaredTypeKinds = {
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
 ---@field implicitEnvironment? integer|false
----@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer }>
+---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
 local Graph = Class 'VM.Graph'
 
 ---@class VM
@@ -352,7 +352,11 @@ local function bindAssignment(ast, statement, locals, graph)
         and name
         and (receiver or name ~= '_ENV')
         and graph.environments[receiver or target] == true then
-            graph.globalWrites[target] = { initializer = initializer, finish = finish }
+            graph.globalWrites[target] = {
+                initializer = not value and tailCall or initializer,
+                finish = finish,
+                returnIndex = not value and tailIndex or nil,
+            }
         elseif graph.fieldWrites and ast.kind[target] == 'field' then
             graph.fieldWrites[#graph.fieldWrites+1] = {
                 target = target,

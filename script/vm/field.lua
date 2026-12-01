@@ -34,7 +34,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     if write.initializer == true then
         return nil, true
     end
-    return ls.vm.evaluateNode(context, targetUri, write.initializer)
+    return ls.vm.evaluateNode(context, targetUri, write.initializer, write.returnIndex)
 end
 
 ---@param context VM.Evaluation

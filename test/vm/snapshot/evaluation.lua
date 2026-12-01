@@ -705,6 +705,26 @@ do
     lt.assertEquals(ls.vm.viewValue(value), 'integer')
 end
 
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type fun(): (1, 2)
+    local function first() end
+    ---@type fun(): (false, nil, 'last')
+    local function last() end
+    firstValue, secondValue, _ENV.thirdValue, fourthValue, extra = first(), last()
+    return firstValue, secondValue, thirdValue, fourthValue, extra
+    ]])
+    local read = returnRead(ast)
+    local expected = table.pack(1, false, nil, 'last', nil)
+    for index = 1, expected.n do
+        local value, complete = vm:evaluate('test.lua', assert(read))
+        lt.assertEquals(complete, true, index)
+        lt.assertEquals(value, expected[index], index)
+        read = ast.next[read]
+    end
+end
+
 expectReturnType([[
 ---@type fun(): (nil, string)
 local function pair() end

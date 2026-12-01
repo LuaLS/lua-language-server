@@ -729,6 +729,45 @@ for _, assignment in ipairs {
     end
 end
 
+for _, case in ipairs {
+    {
+        'local a, b, c, d, e = first(), last()',
+        'a, b, c, d, e',
+        true,
+    },
+    {
+        'local t = { c = true, e = true }\n    t.a, t.b, t.c, t.d, t.e = first(), last()',
+        't.a, t.b, t.c, t.d, t.e',
+    },
+    {
+        'local t = { first(), last() }',
+        't[1], t[2], t[3], t[4], t[5]',
+    },
+} do
+    local vm = newVM()
+    local code = [[
+    ---@type fun(): (1, 2)
+    local function first() end
+    ---@type fun(): (false, nil, 'last')
+    local function last() end
+    {}
+    return {}
+    ]] % case
+    local ast = publishCode(vm, 'test.lua', code)
+    local read = returnRead(ast)
+    local expected = table.pack(1, false, nil, 'last', nil)
+    for index = 1, expected.n do
+        local value, complete = vm:evaluate('test.lua', assert(read))
+        lt.assertEquals(complete, true, code)
+        if case[3] and index <= 2 then
+            lt.assertEquals(ls.vm.asType(value)?.type, index == 1 and 'integer' or 'boolean', code)
+        else
+            lt.assertEquals(value, expected[index], code)
+        end
+        read = ast.next[read]
+    end
+end
+
 expectReturnType([[
 ---@type fun(): (nil, string)
 local function pair() end

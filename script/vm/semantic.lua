@@ -241,14 +241,22 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     if matches == nil then
         return nil, false
     end
-    if matches or narrowed == value then
-        return applyCastReads(vm, uri, graph, nodeId, result)
+    if not matches and narrowed ~= value then
+        local fallback, fallbackMatches = ls.vm.narrowRead(graph, nodeId, value)
+        if fallbackMatches == nil then
+            return nil, false
+        end
+        result = fallback
     end
-    local fallback, fallbackMatches = ls.vm.narrowRead(graph, nodeId, value)
-    if fallbackMatches == nil then
+    local cast, complete = applyCastReads(vm, uri, graph, nodeId, result)
+    if not complete then
         return nil, false
     end
-    return applyCastReads(vm, uri, graph, nodeId, fallback)
+    local compared, comparable = ls.vm.narrowComparisons(graph, nodeId, cast)
+    if comparable == nil then
+        return nil, false
+    end
+    return compared, true
 end
 
 ---@param context VM.Evaluation

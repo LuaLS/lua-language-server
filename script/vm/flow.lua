@@ -1,10 +1,15 @@
+local comparisonFlow = require 'vm.flow-comparison'
+
 ---@alias VM.FlowKey string|number|boolean
 ---@alias VM.FlowKeyedSubject { root: integer, key: VM.FlowKey, typeNode?: integer }
 ---@alias VM.FlowFields table<integer, table<VM.FlowKey, VM.FlowKeyedSubject>>
 ---@alias VM.FlowTypes table<integer, table<string, VM.FlowKeyedSubject>>
----@alias VM.FlowSubject integer|VM.FlowKeyedSubject
----@alias VM.FlowRead { root?: integer, fact?: integer, returnFacts?: table<integer, boolean> }
----@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean }
+---@alias VM.FlowValueSubject integer|VM.FlowKeyedSubject
+---@alias VM.FlowComparison { root: integer, subject: VM.FlowValueSubject, value: VM.FlowKey, order: integer }
+---@alias VM.FlowComparisons table<VM.FlowValueSubject, VM.FlowComparison[]>
+---@alias VM.FlowSubject VM.FlowValueSubject|VM.FlowComparison
+---@alias VM.FlowRead { root?: integer, fact?: integer, comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, returnFacts?: table<integer, boolean> }
+---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean, comparisonEqual?: boolean }
 ---@alias VM.FlowCastAction { node: integer, key: string, mode: 'replace'|'add'|'remove' }
 ---@alias VM.FlowCastSequence VM.FlowCastAction[]
 ---@alias VM.FlowCastAlternatives VM.FlowCastSequence[]
@@ -43,9 +48,17 @@ local all      = truthy | falsy
 ---@param fact? integer
 ---@param clear? boolean
 ---@param checkFacts? boolean
-local function connect(from, target, subject, fact, clear, checkFacts)
+---@param comparisonEqual? boolean
+local function connect(from, target, subject, fact, clear, checkFacts, comparisonEqual)
     if target then
-        from.edges[#from.edges+1] = { target = target, subject = subject, fact = fact, clear = clear, checkFacts = checkFacts }
+        from.edges[#from.edges+1] = {
+            target = target,
+            subject = subject,
+            fact = fact,
+            clear = clear,
+            checkFacts = checkFacts,
+            comparisonEqual = comparisonEqual,
+        }
     end
 end
 
@@ -65,8 +78,11 @@ end
 ---@param fields VM.FlowFields
 ---@param node? integer
 ---@param create? boolean
----@return VM.FlowSubject?
+---@return VM.FlowValueSubject?
 local function subjectOf(ast, graph, fields, node, create)
+    while ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
     local kind = ast.kind[node]
     if kind == 'read' then
         return graph.definitions[node]
@@ -89,6 +105,50 @@ local function subjectOf(ast, graph, fields, node, create)
         fields[root] = known
     end
     return field
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param node? integer
+---@return VM.FlowKey? value
+---@return boolean isLiteral
+local function literalOf(ast, node)
+    while ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
+    local kind = ast.kind[node]
+    if kind == 'nil' then
+        return nil, true
+    end
+    if kind == 'string' or kind == 'integer' or kind == 'float' or kind == 'boolean' then
+        return ast.data[node], true
+    end
+    if kind == 'unary' and ast.data[node] == '-' then
+        local child = ast.first[node]
+        if ast.kind[child] == 'integer' or ast.kind[child] == 'float' then
+            return -ast.data[child], true
+        end
+    end
+    return nil, false
+end
+
+---@param comparisons VM.FlowComparisons
+---@param subject VM.FlowValueSubject
+---@param value VM.FlowKey
+---@param order integer
+---@return VM.FlowComparison
+local function comparisonOf(comparisons, subject, value, order)
+    local known = comparisons[subject] or {}
+    comparisons[subject] = known
+    for _, comparison in ipairs(known) do
+        if comparison.value == value then
+            comparison.order = math.min(comparison.order, order)
+            return comparison
+        end
+    end
+    local root = type(subject) == 'number' and subject or subject.root
+    local comparison = { root = root, subject = subject, value = value, order = order }
+    known[#known+1] = comparison
+    return comparison
 end
 
 ---@param kind? string
@@ -206,23 +266,24 @@ local branch
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param fields VM.FlowFields
+---@param comparisons VM.FlowComparisons
 ---@param point VM.FlowPoint
 ---@param node? integer
 ---@param outerCall? boolean
 ---@return VM.FlowPoint
-local function evaluateFlow(ast, graph, fields, point, node, outerCall)
+local function evaluateFlow(ast, graph, fields, comparisons, point, node, outerCall)
     if not node or ast.kind[node] == 'function' then
         return point
     end
     if shortCircuit(ast, node) then
         ---@type VM.FlowPoint
         local joined = { edges = {} }
-        branch(ast, graph, fields, point, node, joined, joined)
+        branch(ast, graph, fields, comparisons, point, node, joined, joined)
         return joined
     end
     local child = ast.first[node]
     while child do
-        point = evaluateFlow(ast, graph, fields, point, child)
+        point = evaluateFlow(ast, graph, fields, comparisons, point, child)
         child = ast.next[child]
     end
     local kind = ast.kind[node]
@@ -241,12 +302,13 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param fields VM.FlowFields
+---@param comparisons VM.FlowComparisons
 ---@param point VM.FlowPoint
 ---@param condition? integer
 ---@param onTrue? VM.FlowPoint
 ---@param onFalse? VM.FlowPoint
 ---@param checkFacts? boolean
-function branch(ast, graph, fields, point, condition, onTrue, onFalse, checkFacts)
+function branch(ast, graph, fields, comparisons, point, condition, onTrue, onFalse, checkFacts)
     local outerCall = isCall(ast.kind[condition])
     while ast.kind[condition] == 'paren' or ast.kind[condition] == 'unary' and ast.data[condition] == 'not' do
         if ast.kind[condition] == 'unary' then
@@ -259,15 +321,15 @@ function branch(ast, graph, fields, point, condition, onTrue, onFalse, checkFact
     if logical then
         ---@type VM.FlowPoint
         local right = { edges = {} }
-        branch(ast, graph, fields, right, ast.next[left], onTrue, onFalse, true)
+        branch(ast, graph, fields, comparisons, right, ast.next[left], onTrue, onFalse, true)
         if logical == 'and' then
-            branch(ast, graph, fields, point, left, right, onFalse, true)
+            branch(ast, graph, fields, comparisons, point, left, right, onFalse, true)
         else
-            branch(ast, graph, fields, point, left, onTrue, right, true)
+            branch(ast, graph, fields, comparisons, point, left, onTrue, right, true)
         end
         return
     end
-    point = evaluateFlow(ast, graph, fields, point, condition, outerCall)
+    point = evaluateFlow(ast, graph, fields, comparisons, point, condition, outerCall)
     local kind = ast.kind[condition]
     if kind == 'boolean' or kind == 'nil' then
         if ast.data[condition] == true then
@@ -288,19 +350,31 @@ function branch(ast, graph, fields, point, condition, onTrue, onFalse, checkFact
         connect(point, onFalse, subject, falsy, nil, checkFacts)
         return
     end
-    if  kind == 'binary'
-    and (operator == '~=' or operator == '==')
-    and ast.kind[ast.next[left]] == 'nil' then
-        subject = subjectOf(ast, graph, fields, left, true)
+    if kind == 'binary' and (operator == '~=' or operator == '==') then
+        local right = ast.next[left]
+        local value, isLiteral = literalOf(ast, right)
+        local literalNode = right
+        subject = isLiteral and subjectOf(ast, graph, fields, left, true) or nil
+        if not subject then
+            value, isLiteral = literalOf(ast, left)
+            literalNode = left
+            subject = isLiteral and subjectOf(ast, graph, fields, right, true) or nil
+        end
+        if subject then
+            local equal = operator == '=='
+            if value == nil then
+                connect(point, onTrue, subject, equal and nilBit or nonNil, nil, checkFacts)
+                connect(point, onFalse, subject, equal and nonNil or nilBit, nil, checkFacts)
+            else
+                local comparison = comparisonOf(comparisons, subject, value, assert(literalNode))
+                connect(point, onTrue, comparison, equal and truthy or falseBit, nil, checkFacts, equal)
+                connect(point, onFalse, comparison, equal and falseBit or truthy, nil, checkFacts, not equal)
+            end
+            return
+        end
     end
-    if subject and checkFacts then
-        local equal = operator == '=='
-        connect(point, onTrue, subject, equal and nilBit or nonNil, nil, true)
-        connect(point, onFalse, subject, equal and nonNil or nilBit, nil, true)
-        return
-    end
-    connect(point, onTrue, operator == '~=' and subject or nil, nonNil)
-    connect(point, onFalse, operator == '==' and subject or nil, nonNil)
+    connect(point, onTrue)
+    connect(point, onFalse)
 end
 
 ---@param ast LuaParser.AstSnapshot
@@ -308,9 +382,10 @@ end
 ---@param root integer
 ---@param jumps VM.FlowJump[]
 ---@param fields VM.FlowFields
+---@param comparisons VM.FlowComparisons
 ---@param types VM.FlowTypes
 ---@return VM.FlowPoint?
-local function buildFlow(ast, graph, root, jumps, fields, types)
+local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
 
     ---@param block integer
     ---@param following? VM.FlowPoint
@@ -350,7 +425,7 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                         else
                             ---@type VM.FlowPoint
                             local condition = { edges = {} }
-                            branch(ast, graph, fields, condition, nil, body, alternative)
+                            branch(ast, graph, fields, comparisons, condition, nil, body, alternative)
                             alternative = condition
                         end
                     elseif first then
@@ -358,7 +433,7 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                         local condition = { edges = {} }
                         local body = ast.next[first]
                         local entry = body and build(body, following, scope, breakTarget, continueTarget) or following
-                        branch(ast, graph, fields, condition, first, entry, alternative)
+                        branch(ast, graph, fields, comparisons, condition, first, entry, alternative)
                         alternative = condition
                     end
                 end
@@ -367,12 +442,12 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                 local condition = ast.kind[child] ~= 'block' and child or nil
                 local body = condition and ast.next[condition] or child
                 local entry = body and ast.kind[body] == 'block' and build(body, point, scope, following, point) or nil
-                branch(ast, graph, fields, point, condition, entry or point, following)
+                branch(ast, graph, fields, comparisons, point, condition, entry or point, following)
             elseif kind == 'repeat' and child then
                 ---@type VM.FlowPoint
                 local condition = { edges = {} }
                 local entry = build(child, condition, scope, following, condition)
-                branch(ast, graph, fields, condition, ast.next[child], following, entry)
+                branch(ast, graph, fields, comparisons, condition, ast.next[child], following, entry)
                 connect(point, entry)
             elseif kind == 'for-numeric' or kind == 'for-in' then
                 ---@type VM.FlowPoint
@@ -382,7 +457,7 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                     if ast.kind[child] == 'name' then
                         addWrite(iteration, child)
                     else
-                        exit = evaluateFlow(ast, graph, fields, exit, child)
+                        exit = evaluateFlow(ast, graph, fields, comparisons, exit, child)
                     end
                     child = ast.next[child]
                 end
@@ -434,7 +509,7 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                 end
                 connect(point, following)
             else
-                local exit = evaluateFlow(ast, graph, fields, point, statement, isCall(kind))
+                local exit = evaluateFlow(ast, graph, fields, comparisons, point, statement, isCall(kind))
                 if kind == 'assign' then
                     for _ = 1, ast.data[statement] do
                         addTargetWrite(ast, graph, exit, child)
@@ -503,6 +578,9 @@ local function invalidates(point, subject)
     if type(subject) == 'number' then
         return point.writes?[subject] ~= nil
     end
+    if subject.subject then
+        return point.casts?[subject.subject] ~= nil or invalidates(point, subject.subject)
+    end
     if subject.typeNode then
         return point.writes?[subject.root] ~= nil
     end
@@ -510,6 +588,13 @@ local function invalidates(point, subject)
         or point.calls ~= nil
         or point.writes?[subject.root] ~= nil
         or point.fieldWrites?[subject.key] == true
+end
+
+---@param point VM.FlowPoint
+---@param subject VM.FlowSubject
+---@return boolean
+local function invalidatesComparison(point, subject)
+    return point.casts?[subject] ~= nil or invalidates(point, subject)
 end
 
 ---@param point VM.FlowPoint
@@ -523,7 +608,11 @@ local function factOnEdge(point, edge, subject, fact)
         fact = nil
     end
     if fact and constraint then
-        return (fact & constraint & all) | ((fact | constraint) & openRead)
+        local intersected = fact & constraint & all
+        if intersected == 0 then
+            return constraint
+        end
+        return intersected | ((fact | constraint) & openRead)
     end
     return constraint or fact
 end
@@ -600,10 +689,12 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param fields VM.FlowFields
+---@param comparisons VM.FlowComparisons
+---@param comparisonInputs table<VM.FlowPoint, VM.FlowComparisonState>
 ---@param types VM.FlowTypes
 ---@param reached VM.FlowPoint[]
 ---@param castOverridden table<integer, true>
-local function recordReadFacts(ast, graph, fields, types, reached, castOverridden)
+local function recordReadFacts(ast, graph, fields, comparisons, comparisonInputs, types, reached, castOverridden)
     local invalidReturnFacts = {}
     for _, point in ipairs(reached) do
         for _, read in ipairs(point.reads or {}) do
@@ -666,6 +757,20 @@ local function recordReadFacts(ast, graph, fields, types, reached, castOverridde
                 end
             end
             local fact = subject and point.facts?[subject]
+            local canUseComparison = type(subject) == 'number' or not point.calls or point.calls == 1 and point.outerCall
+            local known = subject and canUseComparison and comparisons[subject]
+            local restriction = subject and comparisonInputs[point]?[subject]
+            for _, comparison in ipairs(known or {}) do
+                local included = restriction?.included?[comparison.value]
+                local excluded = restriction?.excluded[comparison.value]
+                if included or excluded then
+                    local facts = flowRead.comparisons or { included = {}, excluded = {} }
+                    local values = included and facts.included or facts.excluded
+                    values[#values+1] = comparison.value
+                    flowRead.comparisons = facts
+                    flowRead.root = comparison.root
+                end
+            end
             if subject and fact then
                 if type(subject) == 'number' then
                     flowRead.root = subject
@@ -902,8 +1007,9 @@ end
 local function analyzeBlock(ast, graph, root)
     local jumps = {}
     local fields = {}
+    local comparisons = {}
     local types = {}
-    local entry = buildFlow(ast, graph, root, jumps, fields, types)
+    local entry = buildFlow(ast, graph, root, jumps, fields, comparisons, types)
     if not entry then
         return
     end
@@ -925,6 +1031,14 @@ local function analyzeBlock(ast, graph, root)
         end
     end
     local castInputs = solveCastStates(graph, entry, reached, castPredecessors)
+    for _, known in pairs(comparisons) do
+        table.sort(known, function (left, right)
+            return left.order < right.order
+        end)
+    end
+    local comparisonInputs = comparisonFlow.solve(
+        graph, entry, castPredecessors, comparisons, canFollow, invalidatesComparison
+    )
     recordCastReads(ast, graph, fields, reached, castInputs)
     local castOverridden = {}
     for read in pairs(graph.castReads) do
@@ -933,7 +1047,7 @@ local function analyzeBlock(ast, graph, root)
             castOverridden[declaration] = true
         end
     end
-    recordReadFacts(ast, graph, fields, types, reached, castOverridden)
+    recordReadFacts(ast, graph, fields, comparisons, comparisonInputs, types, reached, castOverridden)
     for _, point in ipairs(reached) do
         for _, read in ipairs(point.reads or {}) do
             local declaration = graph.definitions[read]
@@ -1104,15 +1218,15 @@ function ls.vm.narrowRead(graph, nodeId, value)
     if not read or read.root and graph.capturedWrites[read.root] then
         return value, true
     end
-    if not read.fact then
-        return value, true
+    if read.fact then
+        local narrowed, matches = filterValue(value, read.fact)
+        if matches == nil then
+            return nil, nil
+        end
+        if not matches then
+            return value, false
+        end
+        value = narrowed
     end
-    local narrowed, matches = filterValue(value, read.fact)
-    if matches == nil then
-        return nil, nil
-    end
-    if matches then
-        return narrowed, true
-    end
-    return value, false
+    return value, true
 end

@@ -101,6 +101,20 @@
 - 代码：`script/vm/flow.lua` 构建控制流时将 `continue` 连到循环后继，再按可达前驱计算事实和赋值来源。
 - 状态：成立。目标工程语义诊断入口未恢复，基线不可测；旧引擎历史见 F17。
 
+## S15 快照 VM 的单值判等尚未收窄
+
+- 断言：`---@type string` 的局部变量与字符串字面量判等时，快照 VM 的相等分支读值仍为 `string`。
+- 证据：临时快照 VM 用例 `if value == 'ready' then use(value) end` 实测为 `string`；旧引擎相等分支读作字面量，见 F18。
+- 代码：`script/vm/flow.lua` 的判等分支目前只为右侧 `nil` 建立收窄事实。
+- 状态：历史缺口；修复后的快照 VM 行为见 S16。
+
+## S16 快照 VM 的字面量判等收窄
+
+- 断言：局部变量和固定字段与字面量判等，相等侧取交集，不等侧保留宽类型或排除确定相等的成员；短路相等路径合流保留字面量联合。局部重赋值、字段写入、调用和语句式 cast 分别使相关旧事实失效。
+- 证据：`test/vm/snapshot/narrowing.lua` 的字符串、布尔、整数、`nil`、操作数换位、短路和失效回归；接入前 `string == 'ready'` 的相等分支仍读作 `string`。
+- 代码：`script/vm/flow.lua` 登记比较与读点事实，`script/vm/flow-comparison.lua` 合流比较限制，`script/vm/semantic.lua` 在语句式 cast 之后应用比较收窄。
+- 状态：成立。目标工程语义诊断入口未恢复，基线不可测；旧引擎历史见 F18。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

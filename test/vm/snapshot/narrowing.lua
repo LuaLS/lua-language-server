@@ -317,6 +317,169 @@ local anyLocal = [[
 local value
 ]]
 
+expectReadTypes([[
+---@type string
+local value
+if value == 'ready' then
+    use(value)
+else
+    use(value)
+end
+use(value)
+]], { 'string', '"ready"', 'string', 'string' })
+
+expectReadTypes([[
+---@type any
+local value
+---@cast value string
+if value == 'ready' then
+    use(value)
+end
+]], { 'any', 'string', '"ready"' })
+
+expectReadTypes([[
+---@type any
+local value
+if value == 'ready' then
+    ---@cast value number
+    if value == 4 then
+        use(value)
+    end
+end
+]], { 'any', 'any', 'number', '4' })
+
+expectReadTypes([[
+---@type 'red' | 'blue'
+local value
+if 'red' ~= value then
+    use(value)
+else
+    use(value)
+end
+]], { '"red" | "blue"', '"blue"', '"red"' })
+
+expectReadTypes([[
+---@type boolean
+local value
+if value == false then
+    use(value)
+else
+    use(value)
+end
+]], { 'boolean', 'false', 'true' })
+
+expectReadTypes([[
+---@type string
+local value
+if value == 'red' or value == 'blue' then
+    use(value)
+end
+]], { 'string', 'string', '"red" | "blue"' })
+
+expectReadTypes([[
+---@type 'red' | 'blue' | 'green'
+local value
+if value ~= 'red' and value ~= 'blue' then
+    use(value)
+end
+]], { '"red" | "blue" | "green"', '"blue" | "green"', '"green"' })
+
+expectReadTypes([[
+---@type 'red' | 'blue'
+local value
+while value ~= 'red' do
+    use(value)
+    value = 'red'
+end
+use(value)
+]], { '"red" | "blue"', '"blue"', '"blue"', '"red"' })
+
+expectReadTypes([[
+---@type string
+local value
+---@type string
+local other
+if value == 'red' or other then
+    use(value)
+end
+]], { 'string', 'string' })
+
+expectReadTypes([[
+---@type string
+local value
+---@type string
+local other
+if value == other then
+    use(value)
+end
+]], { 'string', 'string' })
+
+expectReadTypes([[
+---@type integer
+local value
+if (-2) == (value) then
+    use(value)
+else
+    use(value)
+end
+]], { 'integer', '-2', 'integer' })
+
+expectReadTypes([[
+---@type string?
+local value
+if nil == value then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | nil', 'nil', 'string' })
+
+expectReadTypes([[
+---@type string
+local value
+if value ~= 'ready' then return end
+value = 'other'
+use(value)
+]], { 'string', '"ready"', 'string' })
+
+do
+    local vm = newVM()
+    local code = [[
+    ---@class Box
+    ---@field value string
+    ---@type Box
+    local box
+    if box.value ~= 'ready' then return end
+    return box.value
+    ]]
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local value, complete = vm:evaluate('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 'ready')
+end
+
+expectFieldReturnType([[
+---@class Box
+---@field value string
+---@type Box
+local box
+if box.value ~= 'ready' then return end
+box.value = 'other'
+return box.value
+]], 'string')
+
+expectFieldReturnType([[
+---@class Box
+---@field value string
+---@type Box
+local box
+if box.value ~= 'ready' then return end
+mutate()
+return box.value
+]], 'string')
+
 expectReadTypes(anyLocal .. [[
 if value then
     use(value)
@@ -384,7 +547,7 @@ else
     use(value)
 end
 return value
-]], { 'string | nil', 'string | nil', 'string', 'string | nil', 'string | nil' })
+]], { 'string | nil', 'string | nil', 'string', 'nil', 'string | nil' })
 
 expectReadTypes([[
 ---@alias Maybe boolean
@@ -865,7 +1028,7 @@ end
 if value == nil then return end
 ::done::
 use(value)
-]], { 'string | nil', 'string | nil', 'string' })
+]], { 'string | nil', 'nil', 'string' })
 
 expectReadTypes(maybeString .. [[
 if value == nil then return end

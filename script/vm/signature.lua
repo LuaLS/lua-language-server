@@ -12,9 +12,30 @@
 local signatureKind = {}
 
 ---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return boolean
+local function isFixedReturnType(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    while kind == 'cat-paren' or kind == 'cat-described' do
+        nodeId = ast.first[nodeId]
+        kind = ast.kind[nodeId]
+    end
+    return kind == 'cat-name'
+        or kind == 'cat-integer'
+        or kind == 'cat-string'
+        or kind == 'cat-boolean'
+        or kind == 'cat-optional'
+        or kind == 'cat-union'
+        or kind == 'cat-intersection'
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
 ---@param entry integer
----@return VM.SignatureEntry
-local function signatureEntry(ast, entry)
+---@param fixedReturn? boolean
+---@return VM.SignatureEntry? result
+local function signatureEntry(vm, uri, ast, entry, fixedReturn)
     local nodeId = ast.first[entry]
     local name
     if ast.kind[nodeId] == 'cat-entry-name' then
@@ -32,6 +53,13 @@ local function signatureEntry(ast, entry)
         if value ~= nil then
             typeName = ls.vm.valueType(value)
         end
+    elseif fixedReturn and isFixedReturnType(ast, nodeId) then
+        local complete
+        value, complete = ls.vm.evaluateType(vm, uri, nodeId)
+        if not complete then
+            return nil
+        end
+        typeName = ls.vm.valueType(value)
     end
     return {
         name = name,
@@ -42,10 +70,13 @@ local function signatureEntry(ast, entry)
     }
 end
 
+---@param vm VM
+---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
----@return VM.Signature
-local function annotatedSignature(ast, nodeId)
+---@return VM.Signature? signature
+---@return boolean complete
+local function annotatedSignature(vm, uri, ast, nodeId)
     local signature = { [signatureKind] = true, parameters = {}, returns = {}, generics = {} }
     local group = ast.first[nodeId]
     while group do
@@ -56,15 +87,19 @@ local function annotatedSignature(ast, nodeId)
                 local name = ast.data[ast.first[entry]]
                 signature.generics[name] = true
             elseif kind == 'cat-params' then
-                signature.parameters[#signature.parameters+1] = signatureEntry(ast, entry)
+                signature.parameters[#signature.parameters+1] = assert(signatureEntry(vm, uri, ast, entry))
             elseif kind == 'cat-returns' then
-                signature.returns[#signature.returns+1] = signatureEntry(ast, entry)
+                local result = signatureEntry(vm, uri, ast, entry, not next(signature.generics))
+                if not result then
+                    return nil, false
+                end
+                signature.returns[#signature.returns+1] = result
             end
             entry = ast.next[entry]
         end
         group = ast.next[group]
     end
-    return signature
+    return signature, true
 end
 
 ---@param ast LuaParser.AstSnapshot
@@ -137,14 +172,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                     if ast.kind[typeNode] == 'cat-entry-name' then
                         typeNode = ast.next[typeNode]
                     end
-                    local typeKind = ast.kind[typeNode]
-                    if typeKind ~= 'cat-name'
-                    and typeKind ~= 'cat-integer'
-                    and typeKind ~= 'cat-string'
-                    and typeKind ~= 'cat-boolean'
-                    and typeKind ~= 'cat-optional'
-                    and typeKind ~= 'cat-union'
-                    and typeKind ~= 'cat-intersection' then
+                    if not isFixedReturnType(ast, typeNode) then
                         typeNode = nil
                     end
                     local name, value, complete = fixedSignatureType(vm, uri, typeNode)
@@ -319,7 +347,7 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     local annotation = graph.signatures[nodeId]
     local signature, complete
     if ast.kind[annotation] == 'cat-function' then
-        signature, complete = annotatedSignature(ast, annotation), true
+        signature, complete = annotatedSignature(vm, uri, ast, annotation)
     else
         signature, complete = declaredSignature(vm, uri, ast, nodeId, annotation)
     end

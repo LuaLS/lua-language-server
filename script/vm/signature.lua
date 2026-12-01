@@ -310,10 +310,11 @@ end
 ---@param nodeId integer
 ---@param generics table<string, true|integer>
 ---@param actual? VM.Value
+---@param tableLiteral? true
 ---@return string? name
 ---@return VM.Value? candidate
 ---@return boolean complete
-local function inferCompoundArgument(vm, uri, nodeId, generics, actual)
+local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLiteral)
     local ast = assert(vm.files[uri])
     nodeId = assert(unwrapSignatureType(ast, nodeId))
     local kind = ast.kind[nodeId]
@@ -329,10 +330,16 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual)
             return nil, nil, false
         end
         local array = ls.vm.asType(expanded)?.array
-        if not array then
-            return nil, nil, true
+        if array then
+            return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, array[1])
         end
-        return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, array[1])
+        if tableLiteral and type(expanded) == 'table' then
+            local elements = ls.vm.getTableArrayElements(expanded)
+            if elements.n > 0 then
+                return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, elements:result())
+            end
+        end
+        return nil, nil, true
     end
     local branch, constraint
     if kind == 'cat-optional' then
@@ -381,22 +388,23 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual)
                 return nil, nil, true
             end
             actual = remaining:result()
-        else
+        elseif not (tableLiteral and constraint == nil) then
             local covered = ls.vm.canCast(expanded, constraint)
             if covered ~= false then
                 return nil, nil, covered == true
             end
         end
     end
-    return inferCompoundArgument(vm, uri, assert(branch), generics, actual)
+    return inferCompoundArgument(vm, uri, assert(branch), generics, actual, tableLiteral)
 end
 
 ---@param vm VM
 ---@param signature VM.Signature
 ---@param arguments VM.ValuePack
+---@param tableLiterals table<integer, true?>
 ---@return table<string, VM.ValuePack?>? bindings
 ---@return table<string, VM.ValuePack?>? packs
-local function inferTypeArguments(vm, signature, arguments)
+local function inferTypeArguments(vm, signature, arguments, tableLiterals)
     local bindings = {}
     local packs = {}
     local constraints = {}
@@ -414,7 +422,9 @@ local function inferTypeArguments(vm, signature, arguments)
         local actual = arguments[index]
         if parameter.expression and not parameter.variadic then
             local complete
-            name, actual, complete = inferCompoundArgument(vm, assert(signature.uri), parameter.expression, signature.generics, actual)
+            name, actual, complete = inferCompoundArgument(
+                vm, assert(signature.uri), parameter.expression, signature.generics, actual, tableLiterals[index]
+            )
             if not complete then
                 return nil
             end
@@ -550,6 +560,16 @@ local function getReturnPack(signature)
     return results
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return true?
+local function isTableLiteral(ast, nodeId)
+    while ast.kind[nodeId] == 'paren' do
+        nodeId = ast.first[nodeId]
+    end
+    return ast.kind[nodeId] == 'table' or nil
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
@@ -560,13 +580,16 @@ end
 local function evaluateSignature(context, uri, ast, callee, signature)
     local arguments = { n = 0 }
     if next(signature.generics) then
+        local tableLiterals = {}
         if ast.kind[callee] == 'method' then
-            local receiver, complete = ls.vm.evaluateNode(context, uri, ast.first[callee])
+            local receiverNode = ast.first[callee]
+            local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
             if not complete then
                 return nil, false
             end
             arguments.n = 1
             arguments[1] = receiver
+            tableLiterals[1] = isTableLiteral(ast, receiverNode)
         end
         local argument = ast.next[callee]
         while argument do
@@ -587,10 +610,11 @@ local function evaluateSignature(context, uri, ast, callee, signature)
             else
                 arguments.n = arguments.n + 1
                 arguments[arguments.n] = value
+                tableLiterals[arguments.n] = isTableLiteral(ast, argument)
             end
             argument = following
         end
-        local bindings, packs = inferTypeArguments(context.vm, signature, arguments)
+        local bindings, packs = inferTypeArguments(context.vm, signature, arguments, tableLiterals)
         if not bindings or not packs then
             return nil, false
         end

@@ -48,3 +48,25 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId)
     end
     return result, true
 end
+
+--- 从表构造式的求值结果提取数组元素候选。
+---@param value table
+---@return VM.Union elements
+function ls.vm.getTableArrayElements(value)
+    local keys = {}
+    for key in pairs(value) do
+        if type(key) == 'number' and key >= 1 and math.tointeger(key) then
+            keys[#keys+1] = key
+        end
+    end
+    table.sort(keys)
+
+    local elements = ls.vm.createUnion()
+    for _, key in ipairs(keys) do
+        elements:add(rawget(value, key))
+    end
+    if #keys > 0 and keys[#keys] > #keys then
+        elements:add(nil)
+    end
+    return elements
+end

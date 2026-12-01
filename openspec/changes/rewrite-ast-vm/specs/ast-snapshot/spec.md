@@ -74,7 +74,13 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 #### Scenario: 注解数组保留元素并参与泛型推断
 - **WHEN** `fun<T>(x: T): T[]` 接收 `42`，或 `fun<T>(xs: T[]): T` 接收注解的 `string[]`
 - **THEN** VM SHALL 将前者实例化为 `42[]`，整数下标读取为 `42`；后者 SHALL 从数组元素反推 `T = string`
-- **AND** 读取注解数组 SHALL NOT 隐式添加 `nil`；普通表字面量 SHALL NOT 提供数组元素候选
+- **AND** 读取注解数组 SHALL NOT 隐式添加 `nil`
+
+#### Scenario: 普通表字面量按已知数组范围反推
+- **WHEN** 直接将 `{42, [4] = false, tag = 'x'}` 或 `{42, 21}` 传给 `T[]` 形参
+- **THEN** VM SHALL 分别将 `T` 推断为 `42 | false | nil` 或 `42 | 21`，对应的实例化形参为 `(42 | false | nil)[]` 或 `(42 | 21)[]`
+- **AND** VM SHALL 忽略非正整数键，仅因 `1` 到最大已知正整数键之间的空洞额外加入 `nil`，不因可能越界而加入 `nil`
+- **AND** 没有已知正整数元素时 SHALL NOT 提供候选；本批不追踪构造后的字段写入
 
 #### Scenario: 数值幂折叠保留浮点类型
 - **WHEN** VM 折叠内建数值幂运算 `^`

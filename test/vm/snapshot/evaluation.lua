@@ -686,9 +686,47 @@ return values[0]
 ]], nil)
 
 expectReturnType([[
+---@type fun<T>(values: T[]): T[]
+local function infer(values) end
+return infer({42, [4] = false, tag = 'x'})
+]], '(42 | false | nil)[]')
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T[]
+local function infer(values) end
+return infer({42, 21})
+]], '(42 | 21)[]')
+
+expectReturnType([[
+---@type fun<T>(values: T[]?): T
+local function infer(values) end
+return infer(({[1000000000] = false}))
+]], 'false | nil')
+
+expectReturnType([[
+---@type fun<T>(value: T, values: T[]): T
+local function infer(value, values) end
+return infer(42, {21})
+]], '42 | 21')
+
+expectReturnType([[
 ---@type fun<T>(values: T[]): T
-local function first(values) end
-return first({42})
+local function infer(values) end
+return infer({})
+]], 'any')
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+return infer({[0] = 42, [1.5] = 21, tag = 'x'})
+]], 'any')
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+local values = {42}
+values[2] = 21
+return infer(values)
 ]], 'any')
 
 expectReturnType([[

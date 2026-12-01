@@ -899,8 +899,30 @@ expectReturnType([[local x = 1; x = 'text'; return x]], 'integer')
 expectReturn([[return 1 + 1]], 2)
 expectReturnType([[local x = 1; return x + 1]], 'integer')
 expectReturnType([[local object = { count = 1 }; return (object.count) + 1]], 'integer')
-expectReturnType([[return 1.0 - 1.0]], 'float')
-expectIncomplete [[return 1 / 0]]
+for _, case in ipairs {
+    { 'return 0 ^ 2', math.huge },
+    { 'return 1.0 - 1.0', math.huge },
+    { 'return -(0 ^ 2)', -math.huge },
+} do
+    local code, reciprocal = table.unpack(case)
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    assert(type(value) == 'number', code)
+    lt.assertEquals(math.type(value), 'float', code)
+    lt.assertEquals(value, 0.0, code)
+    lt.assertEquals(1 / value, reciprocal, code)
+end
+
+expectReturn([[return 1 / 0]], math.huge)
+expectReturn([[return 1.0 // 0]], math.huge)
+for _, code in ipairs { 'return 0 / 0', 'return 1.0 % 0' } do
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    assert(type(value) == 'number', code)
+    lt.assertEquals(math.type(value), 'float', code)
+    lt.assertEquals(value ~= value, true, code)
+end
+expectIncomplete [[return 1 % 0]]
 expectReturn([[return 'a\x62']], 'ab')
 
 expectReturnType([[

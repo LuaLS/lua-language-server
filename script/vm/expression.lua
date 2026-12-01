@@ -101,9 +101,7 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
             if not ok then
                 return nil, false
             end
-            if resultType == 'integer' or value == value and value ~= 0 then
-                return value, true
-            end
+            return value, true
         end
         return ls.vm.typeValue(resultType), true
     end
@@ -133,16 +131,11 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     and type(right) == 'number'
     and numericExpression(ast, child)
     and numericExpression(ast, rightNode) then
-        if right == 0 and (operator == '/' or operator == '//' or operator == '%') then
-            return nil, false
-        end
         local ok, value = pcall(binaryOperators[operator], left, right)
         if not ok then
             return nil, false
         end
-        if resultType == 'integer' or value == value and value ~= 0 then
-            return value, true
-        end
+        return value, true
     end
     return ls.vm.typeValue(resultType), true
 end

@@ -94,6 +94,13 @@
 - 代码：`script/vm/field.lua` 从当前读点求值接收者，再读取字段和数组元素。
 - 状态：成立。目标工程语义诊断入口未恢复，基线不可测；旧引擎历史见 F11。
 
+## S14 终止分支、赋值和 continue 回边
+
+- 断言：`return`、`goto`、`break` 或 `continue` 的分支不会把守卫假值混入存活分支的新赋值。`continue` 跳到最近循环的条件或迭代，后续语句不参与本次循环合流；`repeat` 先执行 `until` 条件。
+- 证据：`test/vm/snapshot/narrowing.lua` 的四种分支和各类循环回归；改前 `continue` 分支的赋值读出 `any | string`，改后为 `string`。
+- 代码：`script/vm/flow.lua` 构建控制流时将 `continue` 连到循环后继，再按可达前驱计算事实和赋值来源。
+- 状态：成立。目标工程语义诊断入口未恢复，基线不可测；旧引擎历史见 F17。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

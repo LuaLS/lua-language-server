@@ -316,8 +316,9 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
     ---@param following? VM.FlowPoint
     ---@param parent? VM.FlowScope
     ---@param breakTarget? VM.FlowPoint
+    ---@param continueTarget? VM.FlowPoint
     ---@return VM.FlowPoint?
-    local function build(block, following, parent, breakTarget)
+    local function build(block, following, parent, breakTarget, continueTarget)
         ---@type VM.FlowScope
         local scope = { parent = parent, labels = {} }
         local statements = {}
@@ -332,7 +333,7 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
             ---@type VM.FlowPoint
             local point = { edges = {} }
             if kind == 'do' then
-                connect(point, build(statement, following, scope, breakTarget))
+                connect(point, build(statement, following, scope, breakTarget, continueTarget))
             elseif kind == 'if' then
                 local branches = {}
                 while child do
@@ -343,7 +344,7 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                 for branchIndex = #branches, 1, -1 do
                     local first = ast.first[branches[branchIndex]]
                     if first and ast.kind[first] == 'block' then
-                        local body = build(first, following, scope, breakTarget)
+                        local body = build(first, following, scope, breakTarget, continueTarget)
                         if ast.data[branches[branchIndex]] == 'else' then
                             alternative = body
                         else
@@ -356,7 +357,8 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                         ---@type VM.FlowPoint
                         local condition = { edges = {} }
                         local body = ast.next[first]
-                        branch(ast, graph, fields, condition, first, body and build(body, following, scope, breakTarget) or following, alternative)
+                        local entry = body and build(body, following, scope, breakTarget, continueTarget) or following
+                        branch(ast, graph, fields, condition, first, entry, alternative)
                         alternative = condition
                     end
                 end
@@ -364,12 +366,12 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
             elseif kind == 'while' then
                 local condition = ast.kind[child] ~= 'block' and child or nil
                 local body = condition and ast.next[condition] or child
-                local entry = body and ast.kind[body] == 'block' and build(body, point, scope, following) or nil
+                local entry = body and ast.kind[body] == 'block' and build(body, point, scope, following, point) or nil
                 branch(ast, graph, fields, point, condition, entry or point, following)
             elseif kind == 'repeat' and child then
                 ---@type VM.FlowPoint
                 local condition = { edges = {} }
-                local entry = build(child, condition, scope, following)
+                local entry = build(child, condition, scope, following, condition)
                 branch(ast, graph, fields, condition, ast.next[child], following, entry)
                 connect(point, entry)
             elseif kind == 'for-numeric' or kind == 'for-in' then
@@ -385,10 +387,12 @@ local function buildFlow(ast, graph, root, jumps, fields, types)
                     child = ast.next[child]
                 end
                 connect(exit, iteration)
-                connect(iteration, child and build(child, iteration, scope, following))
+                connect(iteration, child and build(child, iteration, scope, following, iteration))
                 connect(iteration, following)
             elseif kind == 'break' then
                 connect(point, breakTarget)
+            elseif kind == 'continue' then
+                connect(point, continueTarget)
             elseif kind == 'goto' then
                 jumps[#jumps+1] = { point = point, scope = scope, name = ast.data[child], following = following }
             elseif kind == 'label' then

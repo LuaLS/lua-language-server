@@ -2,9 +2,9 @@ local snapshot   = require 'parser'
 local returnRead = require 'test.vm.snapshot.return-read'
 local newVM      = ls.vm.create
 
-local function expectFieldReturnType(code, expected)
+local function expectFieldReturnType(code, expected, options)
     local vm = newVM()
-    local ast = snapshot.parse(code)
+    local ast = snapshot.parse(code, options)
     lt.assertEquals(#ast.errors, 0, code)
     vm:publish('test.lua', ast)
     local value, complete = vm:evaluate('test.lua', returnRead(ast))
@@ -199,6 +199,118 @@ local function expectReadTypes(code, expected, options, name)
     end
     lt.assertEquals(index, #expected, code)
 end
+
+local branchAssignment = [[
+---@type any
+local input
+---@type string
+local replacement
+]]
+
+expectReadTypes(branchAssignment .. [[
+local value = input
+if value then
+    return
+else
+    value = replacement
+end
+use(value)
+]], { 'any', 'false | nil', 'string' })
+
+expectReadTypes(branchAssignment .. [[
+local value = input
+if value then
+    goto done
+else
+    value = replacement
+end
+use(value)
+::done::
+]], { 'any', 'false | nil', 'string' })
+
+expectReadTypes(branchAssignment .. [[
+while condition do
+    local value = input
+    if value then
+        break
+    else
+        value = replacement
+    end
+    use(value)
+end
+]], { 'any', 'false | nil', 'string' })
+
+expectReadTypes(branchAssignment .. [[
+while condition do
+    local value = input
+    if value then
+        continue
+    else
+        value = replacement
+    end
+    use(value)
+end
+]], { 'any', 'false | nil', 'string' }, { nonestandardSymbols = { 'continue' } })
+
+local loopAssignments = [[
+---@class LoopOriginal
+---@class LoopReplacement
+---@class LoopDead
+---@type LoopOriginal
+local original
+---@type LoopReplacement
+local replacement
+---@type LoopDead
+local dead
+local value = original
+]]
+
+expectFieldReturnType(loopAssignments .. [[
+while condition do
+    value = replacement
+    continue
+    value = dead
+end
+return value
+]], 'LoopOriginal | LoopReplacement', { nonestandardSymbols = { 'continue' } })
+
+expectFieldReturnType(loopAssignments .. [[
+repeat
+    value = replacement
+    continue
+    value = dead
+until condition
+return value
+]], 'LoopReplacement', { nonestandardSymbols = { 'continue' } })
+
+expectFieldReturnType(loopAssignments .. [[
+for _ = 1, 3 do
+    value = replacement
+    continue
+    value = dead
+end
+return value
+]], 'LoopOriginal | LoopReplacement', { nonestandardSymbols = { 'continue' } })
+
+expectFieldReturnType(loopAssignments .. [[
+for _ in iterator do
+    value = replacement
+    continue
+    value = dead
+end
+return value
+]], 'LoopOriginal | LoopReplacement', { nonestandardSymbols = { 'continue' } })
+
+expectFieldReturnType(loopAssignments .. [[
+while condition do
+    while condition do
+        continue
+    end
+    value = replacement
+    break
+end
+return value
+]], 'LoopOriginal | LoopReplacement', { nonestandardSymbols = { 'continue' } })
 
 local anyLocal = [[
 ---@type any

@@ -69,6 +69,41 @@ box = anotherBox
 return box.uri
 ]], 'string | nil')
 
+expectFieldReturnType([[
+---@class State
+---@field lines integer[]
+---@return State?
+local function getState() end
+local state = getState()
+---@type integer
+local index
+if not state then return end
+local lines = state.lines
+return lines[index]
+]], 'integer')
+
+expectFieldReturnType([[
+---@class State
+---@field lines integer[]
+---@type State?
+local state
+---@type integer
+local index
+if not state then return end
+return state.lines[index]
+]], 'integer')
+
+expectFieldReturnType([[
+---@class State
+---@field lines integer?[]
+---@type State?
+local state
+---@type integer
+local index
+if not state then return end
+return state.lines[index]
+]], 'integer | nil')
+
 expectFieldReturnType(maybeField .. [[
 local alias = box
 if box.uri == nil then return end

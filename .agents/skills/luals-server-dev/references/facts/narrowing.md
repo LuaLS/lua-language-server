@@ -87,6 +87,13 @@
 - 代码：`script/vm/field.lua` 按联合成员求字段值并合并，同时保留状态查询与未完成边界；类字段读取保留可选标记。
 - 状态：成立。目标工程语义诊断入口未恢复，基线不可测；旧引擎历史见 F24。
 
+## S13 快照 VM 的收窄基值与动态索引
+
+- 断言：可选类实例经守卫排除 `nil` 后，从其实例字段取得数组，再用动态整数索引读取，得到元素类型；经局部变量和直接链式读取均成立，显式可选元素仍包含 `nil`。
+- 证据：`test/vm/snapshot/narrowing.lua` 的守卫后 `state.lines` 和 `lines[index]` 用例；快照收窄专项通过。
+- 代码：`script/vm/field.lua` 从当前读点求值接收者，再读取字段和数组元素。
+- 状态：成立。目标工程语义诊断入口未恢复，基线不可测；旧引擎历史见 F11。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

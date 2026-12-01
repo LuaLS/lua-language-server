@@ -88,6 +88,12 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **AND** 显式 `nil` 槽 SHALL 提供 `nil` 候选，缺槽 SHALL NOT 提供候选；变长元组不属于本批
 - **AND** 每个候选 SHALL 沿用现有泛型约束与合并规则，例如 `[T, T]` 接收 `[42, 21]` 时推断为 `42 | 21`
 
+#### Scenario: 从固定元组反推数组元素
+- **WHEN** `T[]` 形参接收固定元组 `[number, string]` 或其别名
+- **THEN** VM SHALL 按槽位顺序合成一个 `number | string` 候选，沿用现有泛型约束和候选合并规则
+- **AND** VM SHALL 保留显式 `nil` 和 `false` 槽值；空元组 SHALL NOT 提供候选，不因可能越界而补 `nil`
+- **AND** VM SHALL NOT 改变元组或数组的下标读取规则
+
 #### Scenario: 数值幂折叠保留浮点类型
 - **WHEN** VM 折叠内建数值幂运算 `^`
 - **THEN** 结果 SHALL 是浮点数，即使操作数和结果的数值恰好都是整数；例如 `1 ^ 2` 折叠为 `1.0`，`-1 ^ 2` 折叠为 `-1.0`

@@ -763,6 +763,55 @@ return infer(values)
 ]], '[false, 42]')
 
 expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type [number, string]
+local values
+return infer(values)
+]], 'number | string')
+
+expectReturnType([[
+---@type fun<T>(values: T[]?): T[]
+local function infer(values) end
+---@alias Slots [false, nil, 42]
+---@type Slots
+local values
+return infer(values)
+]], '(false | nil | 42)[]')
+
+expectReturn([[
+---@type fun<T>(value: T, values: T[]): T
+local function infer(value, values) end
+---@type []
+local values
+return infer(false, values)
+]], false)
+
+expectReturn([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type [nil]
+local values
+return infer(values)
+]], nil)
+
+expectReturn([[
+---@type fun<T: number>(value: T, values: T[]): T
+local function infer(value, values) end
+---@type [21, false]
+local values
+return infer(42, values)
+]], 42)
+
+expectReturnType([[
+---@type fun<T: number>(value: T, values: T[]): T
+local function infer(value, values) end
+---@type [21, 7]
+local values
+return infer(42, values)
+]], '42 | 21 | 7')
+
+expectReturnType([[
 ---@type fun<T>(values: T[]): T[]
 local function infer(values) end
 return infer({42, [4] = false, tag = 'x'})

@@ -340,8 +340,8 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
         end
         local abstract = ls.vm.asType(expanded)
         local array = abstract?.array
+        local tuple = abstract?.tuple
         if kind == 'cat-tuple' then
-            local tuple = abstract?.tuple
             local child, index = ast.first[nodeId], 1
             while child and (array or tuple and index <= tuple.n) do
                 local slot
@@ -359,6 +359,16 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
         end
         if array then
             return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, array[1], nil, addCandidate)
+        end
+        if tuple then
+            if tuple.n == 0 then
+                return true
+            end
+            local elements = ls.vm.createUnion()
+            for index = 1, tuple.n do
+                elements:add(tuple[index])
+            end
+            return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, elements:result(), nil, addCandidate)
         end
         if tableLiteral and type(expanded) == 'table' then
             local elements = ls.vm.getTableArrayElements(expanded)

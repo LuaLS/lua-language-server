@@ -445,6 +445,14 @@ local t
 return t.item
 ]], { { 'unknown', false } })
 
+expectFieldStatuses([[
+---@class Map<K, V>
+---@field [K] V
+---@type Map<string, number>
+local value
+return value.key
+]], { { 'unknown', false } })
+
 -- 函数签名与调用返回
 do
     local vm = newVM()
@@ -833,6 +841,90 @@ local function infer(values) end
 local values
 return infer(values)
 ]], '[string, number]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<A, B>): [A, B]
+local function infer(value) end
+---@type { [number]: string }
+local value
+return infer(value)
+]], '[number, string]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<B, A>): [A, B]
+local function infer(value) end
+---@type { [number]: false | nil }
+local value
+return infer(value)
+]], '[false | nil, number]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<A, B>): [A, B]
+local function infer(value) end
+---@type { [number]: nil }
+local value
+return infer(value)
+]], '[number, nil]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<A, B>): Map<A, B>
+local function infer(value) end
+---@type Map<number, string>
+local value
+return infer(value)
+]], 'Map<number, string>')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type Map<number, string> | Map<number, boolean>
+local value
+return value
+]], 'Map<number, string> | Map<number, boolean>')
+
+expectIncomplete [[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<A, B>): [A, B]
+local function infer(value) end
+---@type { [number]: Missing }
+local value
+return infer(value)
+]]
+
+expectIncomplete [[
+---@class Box<T>
+---@field item T
+---@type fun(): Box<string>
+local function make() end
+return make()
+]]
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@class Map<K, V>
+    ---@field [K] V
+    ---@type fun<A, B>(value: Map<A, B>): [A, B]
+    function infer(value) end
+    ]])
+    local ast = publishCode(vm, 'caller.lua', [[
+    ---@type { [integer]: string }
+    local value
+    return infer(value)
+    ]])
+    local value, complete = vm:evaluate('caller.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), '[integer, string]')
+end
 
 expectReturnType([[
 ---@type fun<T1, T2>(values: { x: T1, y: T2 }): [T1, T2]

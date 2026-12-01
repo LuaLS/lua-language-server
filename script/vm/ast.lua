@@ -2,6 +2,7 @@ local guide = require 'parser.guide'
 
 local declaredTypeKinds = {
     ['cat-name'] = true,
+    ['cat-generic'] = true,
     ['cat-integer'] = true,
     ['cat-string'] = true,
     ['cat-boolean'] = true,

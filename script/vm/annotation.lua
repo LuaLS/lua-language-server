@@ -53,6 +53,72 @@ local function typeDeclarations(vm, uri, name)
     return declarations, #classes > 0
 end
 
+--- 解析泛型类声明及其形参名称。
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@return VM.TypeDeclaration? declaration
+---@return string[]? parameters
+function ls.vm.genericClassDeclaration(vm, uri, name)
+    local declarations, isClass = typeDeclarations(vm, uri, name)
+    if not isClass or #declarations ~= 1 then
+        return nil, nil
+    end
+    local declaration = declarations[1]
+    local ast = assert(vm.files[declaration.uri])
+    local group = ls.vm.declarationBody(ast, declaration.node)
+    if ast.kind[group] ~= 'cat-generics' then
+        return nil, nil
+    end
+    local parameters = {}
+    local entry = ast.first[group]
+    while entry do
+        local nameNode = ast.first[entry]
+        if ast.kind[nameNode] ~= 'cat-entry-name' or ast.next[nameNode] then
+            return nil, nil
+        end
+        parameters[#parameters+1] = ast.data[nameNode]
+        entry = ast.next[entry]
+    end
+    return declaration, parameters
+end
+
+--- 取得泛型类唯一索引字段中的键和值形参名。
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@return string? key
+---@return string? value
+function ls.vm.genericClassIndexField(vm, declaration)
+    local ast = assert(vm.files[declaration.uri])
+    local generics = ls.vm.declarationBody(ast, declaration.node)
+    local base = ast.next[generics]
+    if base and ast.kind[base] ~= 'cat-tail' then
+        return nil, nil
+    end
+    local group = ast.annotationGroups[declaration.node]
+    local annotation = ast.next[declaration.node]
+    local keyName, valueName
+    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
+        if ast.kind[annotation] == 'cat-field' then
+            if keyName then
+                return nil, nil
+            end
+            local entry = ast.first[annotation]
+            if ast.kind[entry] == 'cat-visibility' then
+                entry = ast.next[entry]
+            end
+            local key = ast.first[entry]
+            local value = ast.next[key]
+            if ast.data[entry] ~= 'index' or ast.kind[key] ~= 'cat-name' or ast.kind[value] ~= 'cat-name' then
+                return nil, nil
+            end
+            keyName, valueName = ast.data[key], ast.data[value]
+        end
+        annotation = ast.next[annotation]
+    end
+    return keyName, valueName
+end
+
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param never VM.Type
@@ -227,6 +293,45 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     end
     if nodeId and kind == 'cat-function' then
         return ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings)
+    end
+    if kind == 'cat-generic' then
+        local nameNode = ast.first[nodeId]
+        if ast.kind[nameNode] ~= 'cat-name' then
+            return nil, false
+        end
+        local name = ast.data[nameNode]
+        local declaration, parameters = ls.vm.genericClassDeclaration(vm, uri, name)
+        if not declaration or not parameters then
+            return nil, false
+        end
+        local keyName, valueName = ls.vm.genericClassIndexField(vm, declaration)
+        local hasKey, hasValue = false, false
+        for _, parameter in ipairs(parameters) do
+            hasKey = hasKey or parameter == keyName
+            hasValue = hasValue or parameter == valueName
+        end
+        if not hasKey or not hasValue then
+            return nil, false
+        end
+        local arguments = { n = 0 }
+        local argument = ast.next[nameNode]
+        while argument do
+            local value, complete = ls.vm.evaluateType(vm, uri, argument, seen, bindings)
+            if not complete then
+                return nil, false
+            end
+            arguments.n = arguments.n + 1
+            arguments[arguments.n] = value
+            argument = ast.next[argument]
+        end
+        if arguments.n ~= #parameters then
+            return nil, false
+        end
+        local result = ls.vm.createType(name, { declaration })
+        result.arguments = arguments
+        result.owner = vm
+        result.generation = vm.generation
+        return result, true
     end
     local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId or nil)
     if indexFields then

@@ -288,6 +288,9 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
             return nil, true, 'missing'
         end
         if abstract.classes then
+            if abstract.arguments then
+                return nil, false, 'unknown'
+            end
             return evaluateClassField(context.vm, abstract.classes, key, queryStatus)
         end
         return nil, false, 'unknown'

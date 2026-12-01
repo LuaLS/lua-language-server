@@ -49,7 +49,8 @@ function ls.vm.viewValue(value)
         local names = {}
         for index, member in union:each() do
             local abstract = ls.vm.asType(member)
-            local structured = abstract?.array or abstract?.tuple or abstract?.indexer or abstract?.indexers or abstract?.fields
+            local structured = abstract?.array or abstract?.tuple or abstract?.indexer
+                            or abstract?.indexers or abstract?.fields or abstract?.arguments
             names[index] = structured and ls.vm.viewValue(member)
                         or type(member) == 'table' and ls.vm.valueType(member)
                         or tostring(member)
@@ -58,6 +59,14 @@ function ls.vm.viewValue(value)
     end
     if type(value) == 'table' then
         local abstract = ls.vm.asType(value)
+        local arguments = abstract?.arguments
+        if arguments then
+            local entries = {}
+            for index = 1, arguments.n do
+                entries[index] = ls.vm.viewValue(arguments[index])
+            end
+            return '{}<{}>' % { assert(abstract).type, table.concat(entries, ', ') }
+        end
         local array = abstract?.array
         if array then
             local element = ls.vm.viewValue(array[1])

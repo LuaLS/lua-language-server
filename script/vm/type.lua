@@ -10,6 +10,7 @@
 ---@field indexers? VM.IndexField[]
 ---@field fields? VM.RecordField[]
 ---@field classes? VM.TypeDeclaration[]
+---@field arguments? VM.ValuePack
 ---@field aliases? VM.TypeDeclaration[]
 ---@field owner? VM
 ---@field generation? integer
@@ -237,6 +238,17 @@ function ls.vm.sameTypeMember(left, right)
         return true
     end
     local leftClasses, rightClasses = leftType.classes or leftType.aliases, rightType.classes or rightType.aliases
+    local leftArguments, rightArguments = leftType.arguments, rightType.arguments
+    if leftArguments or rightArguments then
+        if not leftArguments or not rightArguments or leftArguments.n ~= rightArguments.n then
+            return false
+        end
+        for index = 1, leftArguments.n do
+            if not sameSlot(leftArguments[index], rightArguments[index]) then
+                return false
+            end
+        end
+    end
     if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation then
         return false
     end

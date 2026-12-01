@@ -35,6 +35,7 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-array'
         or kind == 'cat-tuple'
         or kind == 'cat-table'
+        or kind == 'cat-generic'
         or ls.vm.indexTableNodes(ast, nodeId) ~= nil
         or kind == 'cat-function'
         or kind == 'cat-optional'
@@ -51,6 +52,16 @@ local function usesGeneric(ast, nodeId, generics)
     local kind = ast.kind[nodeId]
     if kind == 'cat-name' then
         return generics[ast.data[nodeId]] ~= nil
+    end
+    if kind == 'cat-generic' then
+        local argument = ast.next[ast.first[nodeId]]
+        while argument do
+            if usesGeneric(ast, argument, generics) then
+                return true
+            end
+            argument = ast.next[argument]
+        end
+        return false
     end
     local key, value = ls.vm.indexTableNodes(ast, nodeId)
     if key and value then
@@ -389,6 +400,56 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
         if generics[name] then
             return addCandidate(name, actual, side)
         end
+    end
+    if kind == 'cat-generic' then
+        local nameNode = ast.first[nodeId]
+        if ast.kind[nameNode] ~= 'cat-name' then
+            return false
+        end
+        local declaration, parameters = ls.vm.genericClassDeclaration(vm, uri, ast.data[nameNode])
+        if not declaration or not parameters then
+            return false
+        end
+        local keyName, valueName = ls.vm.genericClassIndexField(vm, declaration)
+        if not keyName or not valueName then
+            return false
+        end
+        local argumentNodes = {}
+        local argument = ast.next[nameNode]
+        local index = 1
+        while argument and parameters[index] do
+            argumentNodes[parameters[index]] = argument
+            argument = ast.next[argument]
+            index = index + 1
+        end
+        if argument or index ~= #parameters + 1 or not argumentNodes[keyName] or not argumentNodes[valueName] then
+            return false
+        end
+        local expanded, complete = ls.vm.expandAliases(actual)
+        if not complete then
+            return false
+        end
+        local actualType = ls.vm.asType(expanded)
+        local indexer = actualType?.indexer
+        local actualArguments, actualClasses = actualType?.arguments, actualType?.classes
+        if not indexer and actualArguments and actualClasses then
+            local actualDeclaration = actualClasses[1]
+            if actualDeclaration
+            and #actualClasses == 1
+            and actualDeclaration.uri == declaration.uri
+            and actualDeclaration.node == declaration.node then
+                local values = {}
+                for position, parameter in ipairs(parameters) do
+                    values[parameter] = { actualArguments[position] }
+                end
+                indexer = { values[keyName][1], values[valueName][1], n = 2 }
+            end
+        end
+        if not indexer then
+            return true
+        end
+        return inferCompoundArgument(vm, uri, argumentNodes[keyName], generics, indexer[1], nil, addCandidate, side)
+           and inferCompoundArgument(vm, uri, argumentNodes[valueName], generics, indexer[2], nil, addCandidate, side)
     end
     if kind == 'cat-function' then
         local expanded, complete = ls.vm.expandAliases(actual)

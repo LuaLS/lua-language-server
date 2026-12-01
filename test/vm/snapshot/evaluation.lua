@@ -49,6 +49,70 @@ local value = 1
 return value
 ]], 'string')
 
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [==[
+    ---@type string?
+    local value
+    return value --[[@as string]], value --[[普通注释]]
+    ]==])
+    local first = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', first)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
+    value, complete = vm:evaluate('test.lua', assert(ast.next[first]))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string | nil')
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [==[
+    ---@class Box
+    ---@field value string?
+    ---@type Box
+    local box
+    return box.value --[[@as string]], box.value
+    ]==])
+    local first = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', first)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
+    value, complete = vm:evaluate('test.lua', assert(ast.next[first]))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string | nil')
+end
+
+expectReturnType([==[
+---@type fun<T>(value: T): T
+local function identity(value) end
+---@type string?
+local value
+return identity(value --[[@as string]])
+]==], 'string')
+
+expectReturn([==[
+local value = 1
+return value --[[@as nil]]
+]==], nil)
+
+expectReturn([==[
+local value = 1
+return value --[[@as false]]
+]==], false)
+
+expectReturnType([==[
+---@type string?
+local value
+if value then return end
+return value --[[@as string]]
+]==], 'string')
+
+expectIncomplete [==[
+local value = 1
+return value --[[@as MissingType]]
+]==]
+
 expectReturnType([[
 ---@type any
 local value = 1

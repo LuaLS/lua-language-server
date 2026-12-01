@@ -365,6 +365,14 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         end
         return results[returnIndex or 1], true
     end
+    if kind == 'annotated-expression' then
+        local expression = ast.first[nodeId]
+        local annotation = ast.next[expression]
+        if ast.kind[annotation] ~= 'cat-as' then
+            return nil, false
+        end
+        return ls.vm.evaluateType(self, uri, ast.first[annotation])
+    end
     if kind == 'paren' or kind == 'unary' or kind == 'binary' then
         return ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     end

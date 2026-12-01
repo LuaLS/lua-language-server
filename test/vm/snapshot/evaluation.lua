@@ -475,11 +475,50 @@ return identity(identity('text'))
 ]], 'string')
 
 expectReturnType([[
+---@type fun(value: number): boolean
+local function check(value) end
+return check(1)
+]], 'boolean')
+
+expectReturn([[
+local first, second = 1
+return second
+]], nil)
+
+expectReturnType([[
+local first, second = 1, 'text'
+return second
+]], 'string')
+
+expectReturn([[
+local first, second, third = 1, 'text'
+return third
+]], nil)
+
+expectReturnType([[
 ---@type fun<T>(...: T): (...T)
 local function values(...) end
 local items = { values(nil, 'text') }
 return items[2]
 ]], 'string')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type fun<L, R>(left: L, right: R): (R, L)
+    local function swap(left, right) end
+    local first, second = swap(1, 'text')
+    return first, second
+    ]])
+    local first = returnRead(ast)
+    local second = assert(ast.next[first])
+    local firstValue, firstComplete = vm:evaluate('test.lua', first)
+    local secondValue, secondComplete = vm:evaluate('test.lua', second)
+    lt.assertEquals(firstComplete, true)
+    lt.assertEquals(secondComplete, true)
+    lt.assertEquals(ls.vm.viewValue(firstValue), 'string')
+    lt.assertEquals(ls.vm.viewValue(secondValue), 'integer')
+end
 
 do
     local vm = newVM()

@@ -419,7 +419,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
             targetScope = targetScope.parent
         end
         if not label then
-            local nameNode = ast.first[jump.node]
+            local nameNode = assert(ast.first[jump.node])
             addDiagnostic(graph, 'NO_VISIBLE_LABEL', nameNode)
         else
             local _, labelFinish = guide.getRange(ast, label.statement)

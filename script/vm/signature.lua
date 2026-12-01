@@ -242,7 +242,16 @@ local function sameArgumentType(left, right)
     end
     for index, member in leftUnion:each() do
         if not ls.vm.sameTypeMember(member, rightUnion[index]) then
-            return false
+            local found = false
+            for _, candidate in rightUnion:each() do
+                if ls.vm.sameTypeMember(member, candidate) then
+                    found = true
+                    break
+                end
+            end
+            if not found then
+                return false
+            end
         end
     end
     return true

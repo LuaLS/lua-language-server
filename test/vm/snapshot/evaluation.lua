@@ -642,6 +642,26 @@ for _, case in ipairs {
 end
 
 expectReturnType([[
+---@type fun<T>(left: T, right: T): T
+local function choose(left, right) end
+---@type string | nil | false
+local first
+---@type false | string | nil
+local second
+return choose(first, second)
+]], 'false | string | nil')
+
+expectReturnType([[
+---@type fun<T>(left: T, right: T): T
+local function choose(left, right) end
+---@type string | nil
+local first
+---@type string | false
+local second
+return choose(first, second)
+]], 'any')
+
+expectReturnType([[
 ---@type fun<T>(...: T): (...T)
 local function values(...) end
 local items = { values(nil, 'text') }

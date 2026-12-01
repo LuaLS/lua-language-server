@@ -47,6 +47,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 由 `value` 推断 `T = 42`，将形参实例化为 `42` 和 `42 | nil`，再从实例化后的签名依次读取 `42 | nil`、`42 | false` 和 `42`
 - **AND** VM SHALL NOT 修改原签名或读取函数体
 
+#### Scenario: 泛型别名替换并参与调用反推
+- **WHEN** `Box<T>` 定义为 `{ value: T }`，`Outer<T>` 定义为 `Inner<T>`，且 `ABC<K>` 定义为 `K`
+- **THEN** 查询 `Box<string>.value` SHALL 得到 `string`；经嵌套别名接收的数组 SHALL 能反推出调用方泛型；`ABC<T>` 接收 `1` SHALL 推断 `T = 1`
+- **AND** 泛型别名 SHALL 按声明位置绑定实参，并在查询需要时递归展开，不改变调用方的别名解析环境
+
 #### Scenario: 可选形参按联合规则反推
 - **WHEN** `T?` 接收 `false | nil`，或 `fun<T>(a: T, b: T?): T` 接收 `(42, 21)`
 - **THEN** VM SHALL 分别推断 `T` 为 `false` 和 `42 | 21`

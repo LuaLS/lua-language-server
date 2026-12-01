@@ -412,11 +412,16 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
     end
     if kind == 'cat-generic' then
         local nameNode = ast.first[nodeId]
-        if ast.kind[nameNode] ~= 'cat-name' then
+        if not nameNode or ast.kind[nameNode] ~= 'cat-name' then
             return false
         end
         local declaration, parameters = ls.vm.genericClassDeclaration(vm, uri, ast.data[nameNode])
-        if not declaration or not parameters then
+        if not declaration then
+            return ls.vm.inferGenericAliasArgument(
+                vm, uri, ast, nameNode, generics, actual, tableLiteral, addCandidate, side, inferCompoundArgument
+            )
+        end
+        if not parameters then
             return false
         end
         local keyName, valueName = ls.vm.genericClassIndexField(vm, declaration)

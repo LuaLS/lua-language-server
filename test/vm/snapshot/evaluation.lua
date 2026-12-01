@@ -859,6 +859,42 @@ return infer({ x = 1, y = 2 })
 ]], '["y"]')
 
 expectReturnType([[
+---@alias Box<T> { value: T }
+---@type Box<string>
+local box
+return box.value
+]], 'string')
+
+expectReturn([[
+---@alias Maybe<T> T
+---@type Maybe<nil>
+local value
+return value
+]], nil)
+
+expectIncomplete([[
+---@alias Box<T> T
+---@type Box<string, number>
+local value
+return value
+]])
+
+expectReturnType([[
+---@alias ABC<K> K
+---@type fun<T>(value: ABC<T>): [T]
+local function infer(value) end
+return infer(1)
+]], '[1]')
+
+expectReturnType([[
+---@alias Inner<U> U[]
+---@alias Outer<T> Inner<T>
+---@type fun<T>(value: Outer<T>): [T]
+local function infer(value) end
+return infer({ 42 })
+]], '[42]')
+
+expectReturnType([[
 ---@type fun<A, B>(values: { [A]: 1, [B]: 2 }): [A, B]
 local function infer(values) end
 return infer({ x = 2, y = 1 })

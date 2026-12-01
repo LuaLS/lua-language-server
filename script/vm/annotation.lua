@@ -10,6 +10,26 @@ function ls.vm.declarationBody(ast, node)
     return child
 end
 
+--- 取得别名声明的形参组和定义体。
+---@param ast LuaParser.AstSnapshot
+---@param node integer
+---@return integer? generics
+---@return integer? body
+function ls.vm.genericAliasBody(ast, node)
+    local name = ast.first[node]
+    if ast.kind[name] == 'cat-attributes' then
+        name = ast.next[name]
+    end
+    if ast.kind[name] ~= 'cat-entry-name' then
+        return nil, nil
+    end
+    local generics = ast.next[name]
+    if ast.kind[generics] == 'cat-generics' then
+        return generics, ast.next[generics]
+    end
+    return nil, generics
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -53,6 +73,44 @@ local function typeDeclarations(vm, uri, name)
     return declarations, #classes > 0
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param group integer?
+---@return string[]? parameters
+local function genericParameterNames(ast, group)
+    if ast.kind[group] ~= 'cat-generics' then
+        return nil
+    end
+    local parameters = {}
+    local entry = ast.first[group]
+    while entry do
+        local nameNode = ast.first[entry]
+        if ast.kind[nameNode] ~= 'cat-entry-name' or ast.next[nameNode] then
+            return nil
+        end
+        parameters[#parameters+1] = ast.data[nameNode]
+        entry = ast.next[entry]
+    end
+    return parameters
+end
+
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@return string[]? parameters
+local function genericParameters(vm, declaration)
+    local ast = assert(vm.files[declaration.uri])
+    local group = ls.vm.declarationBody(ast, declaration.node)
+    return genericParameterNames(ast, group)
+end
+
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@return string[]? parameters
+local function genericAliasParameters(vm, declaration)
+    local ast = assert(vm.files[declaration.uri])
+    local group = ls.vm.genericAliasBody(ast, declaration.node)
+    return genericParameterNames(ast, group)
+end
+
 --- 解析泛型类声明及其形参名称。
 ---@param vm VM
 ---@param uri Uri
@@ -65,22 +123,40 @@ function ls.vm.genericClassDeclaration(vm, uri, name)
         return nil, nil
     end
     local declaration = declarations[1]
-    local ast = assert(vm.files[declaration.uri])
-    local group = ls.vm.declarationBody(ast, declaration.node)
-    if ast.kind[group] ~= 'cat-generics' then
-        return nil, nil
+    return declaration, genericParameters(vm, declaration)
+end
+
+---@alias VM.GenericAliasDeclaration { declaration: VM.TypeDeclaration, parameters: string[] }
+
+--- 解析泛型别名声明及其形参名称。
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@return VM.GenericAliasDeclaration[]? declarations
+function ls.vm.genericAliasDeclarations(vm, uri, name)
+    local declarations, isClass = typeDeclarations(vm, uri, name)
+    if isClass or #declarations == 0 then
+        return nil
     end
-    local parameters = {}
-    local entry = ast.first[group]
-    while entry do
-        local nameNode = ast.first[entry]
-        if ast.kind[nameNode] ~= 'cat-entry-name' or ast.next[nameNode] then
-            return nil, nil
+    local result = {}
+    local arity
+    for _, declaration in ipairs(declarations) do
+        local parameters = genericAliasParameters(vm, declaration)
+        if not parameters or arity and #parameters ~= arity then
+            return nil
         end
-        parameters[#parameters+1] = ast.data[nameNode]
-        entry = ast.next[entry]
+        arity = #parameters
+        result[#result+1] = { declaration = declaration, parameters = parameters }
     end
-    return declaration, parameters
+    return result
+end
+
+--- 取得泛型别名声明的简单形参名称。
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@return string[]? parameters
+function ls.vm.genericAliasParameters(vm, declaration)
+    return genericAliasParameters(vm, declaration)
 end
 
 --- 取得泛型类唯一索引字段中的键和值形参名。
@@ -301,33 +377,66 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
         end
         local name = ast.data[nameNode]
         local declaration, parameters = ls.vm.genericClassDeclaration(vm, uri, name)
-        if not declaration or not parameters then
+        if declaration and parameters then
+            local keyName, valueName = ls.vm.genericClassIndexField(vm, declaration)
+            local hasKey, hasValue = false, false
+            for _, parameter in ipairs(parameters) do
+                hasKey = hasKey or parameter == keyName
+                hasValue = hasValue or parameter == valueName
+            end
+            if not hasKey or not hasValue then
+                return nil, false
+            end
+            local arguments = { n = 0 }
+            local argument = ast.next[nameNode]
+            while argument do
+                local value, complete = ls.vm.evaluateType(vm, uri, argument, seen, bindings)
+                if not complete then
+                    return nil, false
+                end
+                arguments.n = arguments.n + 1
+                arguments[arguments.n] = value
+                argument = ast.next[argument]
+            end
+            if arguments.n ~= #parameters then
+                return nil, false
+            end
+            local result = ls.vm.createType(name, { declaration })
+            result.arguments = arguments
+            result.owner = vm
+            result.generation = vm.generation
+            return result, true
+        end
+
+        local aliasDeclarations = ls.vm.genericAliasDeclarations(vm, uri, name)
+        if not aliasDeclarations then
             return nil, false
         end
-        local keyName, valueName = ls.vm.genericClassIndexField(vm, declaration)
-        local hasKey, hasValue = false, false
-        for _, parameter in ipairs(parameters) do
-            hasKey = hasKey or parameter == keyName
-            hasValue = hasValue or parameter == valueName
-        end
-        if not hasKey or not hasValue then
-            return nil, false
-        end
-        local arguments = { n = 0 }
+        local argumentNodes = {}
         local argument = ast.next[nameNode]
         while argument do
-            local value, complete = ls.vm.evaluateType(vm, uri, argument, seen, bindings)
+            argumentNodes[#argumentNodes+1] = argument
+            argument = ast.next[argument]
+        end
+        for _, alias in ipairs(aliasDeclarations) do
+            if #alias.parameters ~= #argumentNodes then
+                return nil, false
+            end
+        end
+        local arguments = { n = #argumentNodes }
+        for index, argumentNode in ipairs(argumentNodes) do
+            local value, complete = ls.vm.evaluateType(vm, uri, argumentNode, seen, bindings)
             if not complete then
                 return nil, false
             end
-            arguments.n = arguments.n + 1
-            arguments[arguments.n] = value
-            argument = ast.next[argument]
+            arguments[index] = value
         end
-        if arguments.n ~= #parameters then
-            return nil, false
+        local declarations = {}
+        for index, alias in ipairs(aliasDeclarations) do
+            declarations[index] = alias.declaration
         end
-        local result = ls.vm.createType(name, { declaration })
+        local result = ls.vm.createType(name)
+        result.aliases = declarations
         result.arguments = arguments
         result.owner = vm
         result.generation = vm.generation
@@ -485,10 +594,26 @@ function ls.vm.expandAliases(value, seen)
     for _, declaration in ipairs(declarations) do
         local targetUri, target = declaration.uri, declaration.node
         local targetAst = assert(vm.files[targetUri])
-        local child = ls.vm.declarationBody(targetAst, target)
-        local aliasedType = targetAst.next[child]
+        local generics, aliasedType = ls.vm.genericAliasBody(targetAst, target)
+        if not aliasedType then
+            return nil, false
+        end
         local following = targetAst.next[aliasedType]
-        if targetAst.kind[child] == 'cat-generics' or (following and targetAst.kind[following] ~= 'cat-tail') then
+        if following and targetAst.kind[following] ~= 'cat-tail' then
+            return nil, false
+        end
+        local bindings
+        if generics then
+            local parameters = ls.vm.genericAliasParameters(vm, declaration)
+            local arguments = alias.arguments
+            if not parameters or not arguments or arguments.n ~= #parameters then
+                return nil, false
+            end
+            bindings = {}
+            for index, parameter in ipairs(parameters) do
+                bindings[parameter] = { arguments[index], n = 1 }
+            end
+        elseif alias.arguments then
             return nil, false
         end
         local visited = seen[targetUri] or {}
@@ -497,7 +622,7 @@ function ls.vm.expandAliases(value, seen)
         end
         seen[targetUri] = visited
         visited[target] = true
-        local value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen)
+        local value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings)
         if complete then
             value, complete = ls.vm.expandAliases(value, seen)
         end

@@ -30,7 +30,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field castReads table<integer, VM.FlowCastSequence[]?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
----@field outerLocals? table<string, integer?>
+---@field outerLocals? table<string, integer|false>
 ---@field localTypes? table<string, integer[]?>
 ---@field environments table<integer, integer|boolean|nil>
 ---@field signatures table<integer, integer>
@@ -41,7 +41,8 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
----@field bindingDiagnostics { code: string, node: integer }[]
+---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
+---@field collectBindingDiagnostics fun(self: VM.Graph, ast: LuaParser.AstSnapshot)
 local Graph = Class 'VM.Graph'
 
 ---@class VM
@@ -221,8 +222,8 @@ local function bindNarrowAnnotation(ast, names, annotation)
     names[name] = entry
 end
 
----@param parent table<string, integer>
----@return table<string, integer>
+---@param parent table<string, integer|false>
+---@return table<string, integer|false>
 local function extendLocals(parent)
     return setmetatable({}, { __index = parent })
 end
@@ -246,7 +247,7 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
----@param locals table<string, integer>
+---@param locals table<string, integer|false>
 ---@param graph VM.Graph
 local function bindFunction(ast, nodeId, locals, graph)
     local parameters = ast.first[nodeId]
@@ -272,7 +273,7 @@ local function bindFunction(ast, nodeId, locals, graph)
     bindBlock(ast, body, functionLocals, bindings, localCount, localCounter)
 end
 
----@param locals table<string, integer>
+---@param locals table<string, integer|false>
 ---@param graph VM.Graph
 ---@return integer|boolean
 local function bindEnvironment(locals, graph)
@@ -288,7 +289,7 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId? integer
----@param locals table<string, integer>
+---@param locals table<string, integer|false>
 ---@param graph VM.Graph
 local function bindExpression(ast, nodeId, locals, graph)
     while ast.kind[nodeId] == 'paren' or ast.kind[nodeId] == 'unary' do
@@ -304,8 +305,8 @@ local function bindExpression(ast, nodeId, locals, graph)
     if ast.kind[nodeId] == 'read' then
         local name = ast.data[nodeId]
         local declaration = locals[name]
-        graph.definitions[nodeId] = declaration
         if declaration then
+            graph.definitions[nodeId] = declaration
             local declaredInitializer = name ~= '_ENV' and graph.declaredInitializers[declaration]
             local declaredSlot = name ~= '_ENV' and graph.declaredReturnSlots[declaration]
             if declaredInitializer or declaredSlot then
@@ -316,6 +317,7 @@ local function bindExpression(ast, nodeId, locals, graph)
                 graph.returnSlots[nodeId] = graph.returnSlots[declaration]
             end
         else
+            graph.definitions[nodeId] = nil
             graph.environments[nodeId] = bindEnvironment(locals, graph)
         end
         return
@@ -329,7 +331,7 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param statement integer
----@param locals table<string, integer>
+---@param locals table<string, integer|false>
 ---@param graph VM.Graph
 local function bindAssignment(ast, statement, locals, graph)
     local first = ast.first[statement]
@@ -411,7 +413,7 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param child? integer
----@param locals table<string, integer>
+---@param locals table<string, integer|false>
 ---@param graph VM.Graph
 ---@param localCount integer
 ---@param localCounter { reported?: true }
@@ -428,7 +430,7 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param kind string
 ---@param child? integer
----@param locals table<string, integer>
+---@param locals table<string, integer|false>
 ---@param graph VM.Graph
 ---@param localCount integer
 ---@param localCounter { reported?: true }
@@ -456,7 +458,7 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param parent integer
----@param locals table<string, integer>
+---@param locals table<string, integer|false>
 ---@param graph VM.Graph
 ---@param localCount integer
 ---@param localCounter { reported?: true }
@@ -520,6 +522,9 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                         returnIndex = not value and tailIndex or nil,
                     }
                 end
+                if kind == 'global' then
+                    locals[name] = false
+                end
                 if value then
                     local following = ast.next[value]
                     if not following and ast.kind[value] == 'call' then
@@ -575,6 +580,9 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     graph.fieldWrites[#graph.fieldWrites+1] = { target = child, finish = finish, initializer = functionNode }
                 end
                 graph.signatures[functionNode] = signature or (ast.kind[child] == 'read' and signatureGroup or nil)
+                if kind == 'global-function' and ast.kind[child] == 'read' then
+                    locals[ast.data[child]] = false
+                end
                 bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
                 bindExpression(ast, functionNode, locals, graph)
             end
@@ -708,6 +716,7 @@ function Graph:__init(ast, parent)
         end
     end
     bindBlock(ast, ast.root, {}, self, 0, {})
+    self:collectBindingDiagnostics(ast)
     ls.vm.analyzeFlow(ast, self)
 end
 

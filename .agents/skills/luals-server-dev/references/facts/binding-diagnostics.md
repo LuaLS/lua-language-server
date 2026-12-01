@@ -6,3 +6,10 @@
 - 证据：`test/vm/snapshot/binding-diagnostics.lua`（200/201 边界、参数、块作用域复用、局部函数、数值循环及 Lua 5.1/5.4 泛型循环）；用例同时断言 AST `errors` 为空。
 - 代码：`script/parser/init.lua` 将解析版本保存在快照；`script/vm/ast.lua` 在构建绑定图时填充 `bindingDiagnostics`，错误码为 `LOCAL_LIMIT`，`node` 指向触发超限的名字节点。
 - 状态：成立（2026-12-01）。LSP 诊断消费者尚未接入，源码范围转换及旧标签/跳转/显式全局/常量写入诊断归属仍待后续验收。
+
+## F2 标签、常量写入与 Lua 5.5 全局声明在绑定阶段记录
+
+- 断言：标签仅在跳转目标不可见时报告错误；跨过局部声明的跳转只在该局部于标签之后仍被读取或写入时报告 `JUMP_LOCAL_SCOPE`，闭包中的后续引用也计入。局部常量、Lua 5.5 数值循环控制变量及泛型循环的第一个变量不可重赋值；泛型循环的后续变量可写。Lua 5.5 显式全局常量的后续写入记录 `SET_CONST`，初始化不算重赋值。显式名字优先于通配声明；显式 `global *` 在内层具名全局声明中仍可见，而隐式通配全局在所在词法作用域出现全局声明后失效。
+- 证据：`test/vm/snapshot/binding-diagnostics.lua`（标签可见性、局部后续读写及闭包引用、常量写入、全局遮蔽/通配/词法作用域、Lua 5.5 编译器对照）；用例同时断言 AST `errors` 与 VM.Graph 诊断。
+- 代码：`script/vm/binding-diagnostics.lua` 收集绑定诊断及局部引用；`script/vm/ast.lua` 在绑定图构建完成后挂接诊断；`script/vm/init.lua` 加载收集模块。
+- 状态：成立（本轮验证）。LSP 诊断消费者尚未接入，VM.Graph 节点范围之外的端到端诊断行为未验收。

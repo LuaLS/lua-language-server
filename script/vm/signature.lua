@@ -1,7 +1,8 @@
----@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true }
+---@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, expression?: integer, pack?: VM.ValuePack }
 
 ---@class VM.Signature
 ---@field [table] boolean?
+---@field uri? Uri
 ---@field parameters VM.SignatureEntry[]
 ---@field returns VM.SignatureEntry[]
 ---@field generics table<string, true>
@@ -72,26 +73,27 @@ local function signatureEntry(vm, uri, ast, entry, generics)
     local generic = kind == 'cat-name' and generics[ast.data[nodeId]] or nil
     local typeName = 'any'
     local value
+    local expression
     if generic or kind == 'cat-name' and ls.vm.isBasicType(ast.data[nodeId]) then
         typeName = ast.data[nodeId]
-    elseif kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
-        value = ast.data[nodeId]
-        if value ~= nil then
+    elseif isFixedSignatureType(ast, nodeId) then
+        if usesGeneric(ast, nodeId, generics) then
+            expression = nodeId
+        else
+            local complete
+            value, complete = ls.vm.evaluateType(vm, uri, nodeId)
+            if not complete then
+                return nil
+            end
             typeName = ls.vm.valueType(value)
         end
-    elseif isFixedSignatureType(ast, nodeId) and not usesGeneric(ast, nodeId, generics) then
-        local complete
-        value, complete = ls.vm.evaluateType(vm, uri, nodeId)
-        if not complete then
-            return nil
-        end
-        typeName = ls.vm.valueType(value)
     end
     return {
         name = name,
         type = typeName,
         value = value,
         generic = generic,
+        expression = expression,
         optional = mode == 'optional' or nil,
         variadic = mode == 'variadic' or mode == 'variadic-optional',
         spread = mode == 'spread' or mode == 'spread-optional',
@@ -105,7 +107,8 @@ end
 ---@return VM.Signature? signature
 ---@return boolean complete
 local function annotatedSignature(vm, uri, ast, nodeId)
-    local signature = { [signatureKind] = true, parameters = {}, returns = {}, generics = {} }
+    ---@type VM.Signature
+    local signature = { [signatureKind] = true, uri = uri, parameters = {}, returns = {}, generics = {} }
     local group = ast.first[nodeId]
     while group do
         local kind = ast.kind[group]
@@ -274,15 +277,16 @@ end
 
 ---@param signature VM.Signature
 ---@param arguments VM.ValuePack
----@return VM.ValuePack
-local function applySignature(signature, arguments)
+---@return table<string, VM.ValuePack?> bindings
+---@return table<string, VM.ValuePack?> packs
+local function inferTypeArguments(signature, arguments)
     local bindings = {}
     local packs = {}
     for index, parameter in ipairs(signature.parameters) do
         local name = parameter.type
         if parameter.generic then
             if parameter.variadic then
-                local pack = { n = arguments.n - index + 1 }
+                local pack = { n = math.max(0, arguments.n - index + 1) }
                 for position = index, arguments.n do
                     pack[position - index + 1] = arguments[position]
                 end
@@ -293,31 +297,88 @@ local function applySignature(signature, arguments)
                 if previous and not sameArgumentType(previous[1], actual) then
                     actual = ls.vm.typeValue('any')
                 end
-                bindings[name] = { actual }
+                bindings[name] = { actual, n = 1 }
             end
         end
     end
+    for name in pairs(signature.generics) do
+        if not bindings[name] then
+            bindings[name] = { ls.vm.typeValue('any'), n = 1 }
+        end
+    end
+    return bindings, packs
+end
+
+---@param vm VM
+---@param signature VM.Signature
+---@param bindings table<string, VM.ValuePack?>
+---@param packs table<string, VM.ValuePack?>
+---@return VM.Signature?
+local function instantiateSignature(vm, signature, bindings, packs)
+    local uri = assert(signature.uri)
+    local instance = {
+        [signatureKind] = true,
+        uri = uri,
+        parameters = {},
+        returns = {},
+        generics = {},
+        variadic = signature.variadic,
+        noReturn = signature.noReturn,
+        narrowArguments = signature.narrowArguments,
+    }
+    for _, key in ipairs { 'parameters', 'returns' } do
+        local slots = instance[key]
+        for index, entry in ipairs(signature[key]) do
+            if entry.generic or entry.expression then
+                local value, pack
+                if entry.expression then
+                    local complete
+                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, bindings)
+                    if not complete then
+                        return nil
+                    end
+                else
+                    local binding = assert(bindings[entry.type])
+                    value = binding[1]
+                    if entry.spread or entry.variadic then
+                        pack = packs[entry.type]
+                    end
+                end
+                slots[index] = {
+                    name = entry.name,
+                    type = ls.vm.valueType(value),
+                    value = value,
+                    optional = entry.optional,
+                    variadic = entry.variadic,
+                    spread = entry.spread,
+                    pack = pack,
+                }
+            else
+                slots[index] = entry
+            end
+        end
+    end
+    return instance
+end
+
+---@param signature VM.Signature
+---@return VM.ValuePack
+local function getReturnPack(signature)
     local results = { n = 0 }
     for _, result in ipairs(signature.returns) do
-        local name = result.type
-        if result.generic and result.spread and packs[name] then
-            local pack = packs[name]
+        local pack = result.pack
+        if result.spread and pack then
             for index = 1, pack.n do
                 results.n = results.n + 1
                 results[results.n] = pack[index]
             end
         else
-            results.n = results.n + 1
-            local binding = result.generic and bindings[name]
-            if binding then
-                results[results.n] = binding[1]
-            else
-                local value = result.value
-                if value == nil then
-                    value = ls.vm.typeValue(result.generic and 'any' or name)
-                end
-                results[results.n] = value
+            local value = result.value
+            if value == nil then
+                value = ls.vm.typeValue(result.type)
             end
+            results.n = results.n + 1
+            results[results.n] = value
         end
     end
     return results
@@ -363,8 +424,14 @@ local function evaluateSignature(context, uri, ast, callee, signature)
             end
             argument = following
         end
+        local bindings, packs = inferTypeArguments(signature, arguments)
+        local instance = instantiateSignature(context.vm, signature, bindings, packs)
+        if not instance then
+            return nil, false
+        end
+        signature = instance
     end
-    return applySignature(signature, arguments), true
+    return getReturnPack(signature), true
 end
 
 --- 判断值是否为函数签名。

@@ -594,6 +594,65 @@ local function sample(value) end
 return sample('text')
 ]]
 
+do
+    local vm = newVM()
+    local uri = 'test.lua'
+    local ast = publishCode(vm, uri, [[
+    ---@type fun<T>(value: T, other: T?): (T?, T | false, T & number, T)
+    local function sample(value, other) end
+    local a, b, c, d = sample(42, 'ignored')
+    local e, f, g, h = sample(false)
+    local i, j, k, l = sample(nil)
+    return a, b, c, d, e, f, g, h, i, j, k, l, sample
+    ]])
+    local read = returnRead(ast)
+    for _, expected in ipairs {
+        '42 | nil', '42 | false', '42', '42',
+        'false | nil', 'false', 'never', 'false',
+        'nil', 'nil | false', 'never', 'nil',
+    } do
+        local value, complete = vm:evaluate(uri, read)
+        lt.assertEquals(complete, true, expected)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+        read = assert(ast.next[read])
+    end
+    local signature, complete = vm:evaluate(uri, read)
+    assert(complete and type(signature) == 'table')
+    lt.assertEquals(signature.parameters[1].type, 'T')
+    lt.assertEquals(signature.returns[4].type, 'T')
+end
+
+expectIncomplete [[
+---@type fun<T>(value: T, other: T | Missing): T
+local function sample(value, other) end
+return sample(42)
+]]
+
+expectIncomplete [[
+---@type fun<T>(value: T): (T | Missing)
+local function sample(value) end
+return sample(42)
+]]
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@alias(local) Status false
+    ---@type fun<T>(value: T): (T | Status)
+    function sample(value) end
+    ]])
+    local ast = publishCode(vm, 'caller.lua', [[
+    ---@alias(local) Status string
+    return sample(42)
+    ]])
+    local value, complete = vm:evaluate('caller.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(union[1], 42)
+    lt.assertEquals(ls.vm.viewValue(union[2]), 'Status')
+    lt.assertEquals(ls.vm.canCast(union[2], false), true)
+end
+
 for _, annotation in ipairs {
     'fun(): string?',
     'fun<T>(value: T): string?',

@@ -23,6 +23,13 @@
 - 代码：`script/vm/signature.lua`、`script/vm/annotation.lua`。
 - 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
 
+## 快照 VM：泛型绑定代入整个签名
+
+- 断言：`fun<T>(value: T, other: T?): (T?, T | false, T & number, T)` 只从独立形参 `value` 推断 `T`，组合形参不参与反推；实例化不改写原签名。
+- 证据：`test/vm/snapshot/evaluation.lua`。实参 `42` 的首槽改前为 `any`，改后依次返回 `42 | nil`、`42 | false`、`42`、`42`；`false` 和 `nil` 槽位保留。组合类型中的别名按被调签名的声明文件解析，未解析成员使求值未完成。
+- 代码：`script/vm/signature.lua`、`script/vm/annotation.lua`。
+- 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
+
 ## F1 无界返回的 List：一个值 = 任意位置都有；多个值 = 只有前 min 个保证有
 - 断言（单值无界）：`Node.List` 只有**一个值**且无上界（`max = false`，如 `rt.list({T}, 0, false)`）时，
   `select(i)` 对任意 i 都返回 `T`，**不加 `| NIL`**——即 `Node.List:select` 里的

@@ -121,14 +121,15 @@ local function intersectTypes(left, right)
     return members:result(), true
 end
 
---- 在声明文件中解析注解引用的类型。
+--- 在声明文件中解析注解类型，按需代入泛型绑定。
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer|false|nil
 ---@param seen? table<Uri, table<integer, true?>>
+---@param bindings? table<string, VM.ValuePack?>
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateType(vm, uri, nodeId, seen)
+function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     local ast = assert(vm.files[uri])
     local kind = ast.kind[nodeId]
     if kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
@@ -136,18 +137,18 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
         return value, value ~= nil
     end
     if kind == 'cat-paren' or kind == 'cat-described' then
-        return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen)
+        return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings)
     end
     if kind == 'cat-union' or kind == 'cat-optional' or kind == 'cat-intersection' then
         local child = ast.first[nodeId]
-        local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen)
+        local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen, bindings)
         if not leftComplete then
             return nil, false
         end
         local right
         if kind ~= 'cat-optional' then
             local rightComplete
-            right, rightComplete = ls.vm.evaluateType(vm, uri, ast.next[child], seen)
+            right, rightComplete = ls.vm.evaluateType(vm, uri, ast.next[child], seen, bindings)
             if not rightComplete then
                 return nil, false
             end
@@ -170,6 +171,10 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
         return nil, false
     end
     local name = ast.data[nodeId]
+    local binding = bindings?[name]
+    if binding then
+        return binding[1], true
+    end
     if ls.vm.isBasicType(name) then
         return ls.vm.typeValue(name), true
     end

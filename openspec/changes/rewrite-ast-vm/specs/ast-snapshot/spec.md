@@ -42,6 +42,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **WHEN** 将 `42` 或读点值已知为 `42` 的局部变量传给 `fun<T>(value: T): T`
 - **THEN** VM SHALL 绑定并返回字面量 `42`
 
+#### Scenario: 泛型绑定代入整个签名
+- **WHEN** 使用 `42` 调用 `fun<T>(value: T, other: T?): (T?, T | false, T & number)`
+- **THEN** VM SHALL 由 `value` 推断 `T = 42`，将形参实例化为 `42` 和 `42 | nil`，再从实例化后的签名依次读取 `42 | nil`、`42 | false` 和 `42`
+- **AND** VM SHALL NOT 修改原签名、读取函数体或根据 `other` 的组合类型反推 `T`
+
 #### Scenario: 数值幂折叠保留浮点类型
 - **WHEN** VM 折叠内建数值幂运算 `^`
 - **THEN** 结果 SHALL 是浮点数，即使操作数和结果的数值恰好都是整数；例如 `1 ^ 2` 折叠为 `1.0`，`-1 ^ 2` 折叠为 `-1.0`

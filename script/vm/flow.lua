@@ -621,14 +621,16 @@ local function recordReadFacts(ast, graph, fields, types, reached, castOverridde
                 end
                 ---@type { call: integer, index: integer }?
                 local slot = graph.returnSlots[subject] or graph.declaredReturnSlots[subject]
-                if graph.reassignedLocals[subject] or graph.capturedWrites[subject] or castOverridden[subject] then
+                if graph.reassignedLocals[subject]
+                or graph.capturedWrites[subject]
+                or castOverridden[subject] then
                     slot = nil
                 end
                 if slot then
                     for related, relatedFact in pairs(point.facts or {}) do
                         local relatedSlot = type(related) == 'number'
                             and (graph.returnSlots[related] or graph.declaredReturnSlots[related])
-                        if relatedSlot?.call == slot.call
+                        if  relatedSlot?.call == slot.call
                         and related ~= subject
                         and not graph.reassignedLocals[related]
                         and not graph.capturedWrites[related]

@@ -380,11 +380,14 @@ end
 function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     local flow = graph.flowReads[nodeId]
     local declaration = graph.definitions[nodeId]
-    if not declaration or graph.reassignedLocals[declaration]
-    or graph.capturedWrites[declaration] or graph.castReads[nodeId] then
+    if not declaration
+    or graph.reassignedLocals[declaration]
+    or graph.capturedWrites[declaration]
+    or graph.castReads[nodeId] then
         return value
     end
-    local slot = graph.returnSlots[nodeId] or graph.returnSlots[declaration]
+    local slot = graph.returnSlots[nodeId]
+        or graph.returnSlots[declaration]
         or graph.declaredReturnSlots[declaration]
     local returnFacts = flow?.returnFacts
     if not slot or not returnFacts then

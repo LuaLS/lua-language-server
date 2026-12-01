@@ -686,6 +686,61 @@ return values[0]
 ]], nil)
 
 expectReturnType([[
+---@type [nil] | [false] | [nil] | table
+local values
+return values
+]], '[nil] | [false] | table')
+
+expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [B, A]
+local function swap(values) end
+---@type [number, string]
+local values
+return swap(values)
+]], '[string, number]')
+
+expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type string[]
+local values
+return infer(values)
+]], '[string, string]')
+
+expectReturnType([[
+---@type fun<A, B, C>(values: [A, B, C]): [A, B, C]
+local function infer(values) end
+---@type [nil, false]
+local values
+return infer(values)
+]], '[nil, false, any]')
+
+expectReturnType([[
+---@type fun<T>(values: [T, T]): T
+local function infer(values) end
+---@type [42, 21]
+local values
+return infer(values)
+]], '42 | 21')
+
+expectReturn([[
+---@type fun<T: 42>(values: [T, T]): T
+local function infer(values) end
+---@type [21, 42]
+local values
+return infer(values)
+]], 42)
+
+expectReturnType([[
+---@type fun<A, B>(values: [([A, B])]): [A, B]
+local function infer(values) end
+---@alias Pair [false, 42]
+---@type [Pair]
+local values
+return infer(values)
+]], '[false, 42]')
+
+expectReturnType([[
 ---@type fun<T>(values: T[]): T[]
 local function infer(values) end
 return infer({42, [4] = false, tag = 'x'})

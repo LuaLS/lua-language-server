@@ -48,7 +48,8 @@ function ls.vm.viewValue(value)
     if union then
         local names = {}
         for index, member in union:each() do
-            names[index] = ls.vm.asType(member)?.array and ls.vm.viewValue(member)
+            local abstract = ls.vm.asType(member)
+            names[index] = (abstract?.array or abstract?.tuple) and ls.vm.viewValue(member)
                         or type(member) == 'table' and ls.vm.valueType(member)
                         or tostring(member)
         end
@@ -63,6 +64,14 @@ function ls.vm.viewValue(value)
                 return '({})[]' % { element }
             end
             return '{}[]' % { element }
+        end
+        local tuple = abstract?.tuple
+        if tuple then
+            local slots = {}
+            for index = 1, tuple.n do
+                slots[index] = ls.vm.viewValue(tuple[index])
+            end
+            return '[{}]' % { table.concat(slots, ', ') }
         end
         return abstract?.type or 'table'
     end

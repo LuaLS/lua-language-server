@@ -32,6 +32,7 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-string'
         or kind == 'cat-boolean'
         or kind == 'cat-array'
+        or kind == 'cat-tuple'
         or kind == 'cat-optional'
         or kind == 'cat-union'
         or kind == 'cat-intersection'
@@ -49,6 +50,15 @@ local function usesGeneric(ast, nodeId, generics)
     end
     if kind == 'cat-array' or kind == 'cat-optional' then
         return usesGeneric(ast, ast.first[nodeId], generics)
+    end
+    if kind == 'cat-tuple' then
+        local child = ast.first[nodeId]
+        while child do
+            if usesGeneric(ast, child, generics) then
+                return true
+            end
+            child = ast.next[child]
+        end
     end
     if kind == 'cat-union' or kind == 'cat-intersection' then
         local child = ast.first[nodeId]
@@ -310,36 +320,53 @@ end
 ---@param nodeId integer
 ---@param generics table<string, true|integer>
 ---@param actual? VM.Value
----@param tableLiteral? true
----@return string? name
----@return VM.Value? candidate
+---@param tableLiteral true?
+---@param addCandidate fun(name: string, actual: VM.Value?): boolean
 ---@return boolean complete
-local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLiteral)
+local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLiteral, addCandidate)
     local ast = assert(vm.files[uri])
     nodeId = assert(unwrapSignatureType(ast, nodeId))
     local kind = ast.kind[nodeId]
     if kind == 'cat-name' then
         local name = ast.data[nodeId]
         if generics[name] then
-            return name, actual, true
+            return addCandidate(name, actual)
         end
     end
-    if kind == 'cat-array' then
+    if kind == 'cat-tuple' or kind == 'cat-array' then
         local expanded, complete = ls.vm.expandAliases(actual)
         if not complete then
-            return nil, nil, false
+            return false
         end
-        local array = ls.vm.asType(expanded)?.array
+        local abstract = ls.vm.asType(expanded)
+        local array = abstract?.array
+        if kind == 'cat-tuple' then
+            local tuple = abstract?.tuple
+            local child, index = ast.first[nodeId], 1
+            while child and (array or tuple and index <= tuple.n) do
+                local slot
+                if array then
+                    slot = array[1]
+                else
+                    slot = tuple?[index]
+                end
+                if not inferCompoundArgument(vm, uri, child, generics, slot, nil, addCandidate) then
+                    return false
+                end
+                child, index = ast.next[child], index + 1
+            end
+            return true
+        end
         if array then
-            return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, array[1])
+            return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, array[1], nil, addCandidate)
         end
         if tableLiteral and type(expanded) == 'table' then
             local elements = ls.vm.getTableArrayElements(expanded)
             if elements.n > 0 then
-                return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, elements:result())
+                return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, elements:result(), nil, addCandidate)
             end
         end
-        return nil, nil, true
+        return true
     end
     local branch, constraint
     if kind == 'cat-optional' then
@@ -350,27 +377,27 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
         local leftGeneric = usesGeneric(ast, left, generics)
         local rightGeneric = usesGeneric(ast, right, generics)
         if leftGeneric == rightGeneric then
-            return nil, nil, true
+            return true
         end
         branch = leftGeneric and left or right
         local fixed = leftGeneric and right or left
         local complete
         constraint, complete = ls.vm.evaluateType(vm, uri, fixed)
         if not complete then
-            return nil, nil, false
+            return false
         end
     else
-        return nil, nil, true
+        return true
     end
     if kind == 'cat-intersection' then
         local compatible = ls.vm.canCast(actual, constraint)
         if not compatible then
-            return nil, nil, compatible == false
+            return compatible == false
         end
     else
         local expanded, expandedComplete = ls.vm.expandAliases(actual)
         if not expandedComplete then
-            return nil, nil, false
+            return false
         end
         local union = ls.vm.asUnion(expanded)
         if union then
@@ -378,24 +405,24 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
             for _, member in union:each() do
                 local covered = ls.vm.canCast(member, constraint)
                 if covered == nil then
-                    return nil, nil, false
+                    return false
                 end
                 if not covered then
                     remaining:add(member)
                 end
             end
             if remaining.n == 0 then
-                return nil, nil, true
+                return true
             end
             actual = remaining:result()
         elseif not (tableLiteral and constraint == nil) then
             local covered = ls.vm.canCast(expanded, constraint)
             if covered ~= false then
-                return nil, nil, covered == true
+                return covered == true
             end
         end
     end
-    return inferCompoundArgument(vm, uri, assert(branch), generics, actual, tableLiteral)
+    return inferCompoundArgument(vm, uri, assert(branch), generics, actual, tableLiteral, addCandidate)
 end
 
 ---@param vm VM
@@ -417,19 +444,44 @@ local function inferTypeArguments(vm, signature, arguments, tableLiterals)
             constraints[name] = { value, n = 1 }
         end
     end
+    ---@param name string
+    ---@param actual VM.Value?
+    ---@return boolean
+    local function addCandidate(name, actual)
+        local constraint = constraints[name]
+        if constraint then
+            local compatible = ls.vm.canCast(actual, constraint[1])
+            if compatible ~= true then
+                return compatible == false
+            end
+        end
+        local previous = bindings[name]
+        if previous and not sameArgumentType(previous[1], actual) then
+            local family = literalFamily(actual)
+            if family and family == literalFamily(previous[1]) then
+                local members = ls.vm.createUnion()
+                members:add(previous[1])
+                members:add(actual)
+                actual = members:result()
+            elseif constraint then
+                actual = constraint[1]
+            else
+                actual = ls.vm.typeValue('any')
+            end
+        end
+        bindings[name] = { actual, n = 1 }
+        return true
+    end
     for index, parameter in ipairs(signature.parameters) do
         local name = parameter.generic and parameter.type or nil
         local actual = arguments[index]
         if parameter.expression and not parameter.variadic then
-            local complete
-            name, actual, complete = inferCompoundArgument(
-                vm, assert(signature.uri), parameter.expression, signature.generics, actual, tableLiterals[index]
-            )
-            if not complete then
+            if not inferCompoundArgument(
+                vm, assert(signature.uri), parameter.expression, signature.generics, actual, tableLiterals[index], addCandidate
+            ) then
                 return nil
             end
-        end
-        if name then
+        elseif name then
             local constraint = constraints[name]
             if parameter.variadic then
                 local pack = { n = math.max(0, arguments.n - index + 1) }
@@ -447,35 +499,10 @@ local function inferTypeArguments(vm, signature, arguments, tableLiterals)
                     pack[position - index + 1] = actual
                 end
                 packs[name] = pack
-            else
-                if constraint then
-                    local compatible = ls.vm.canCast(actual, constraint[1])
-                    if compatible == nil then
-                        return nil
-                    end
-                    if not compatible then
-                        goto continue
-                    end
-                end
-                local previous = bindings[name]
-                if previous and not sameArgumentType(previous[1], actual) then
-                    local family = literalFamily(actual)
-                    if family and family == literalFamily(previous[1]) then
-                        local members = ls.vm.createUnion()
-                        members:add(previous[1])
-                        members:add(actual)
-                        actual = members:result()
-                    else
-                        actual = ls.vm.typeValue('any')
-                        if constraint then
-                            actual = constraint[1]
-                        end
-                    end
-                end
-                bindings[name] = { actual, n = 1 }
+            elseif not addCandidate(name, actual) then
+                return nil
             end
         end
-        ::continue::
     end
     for name in pairs(signature.generics) do
         if not bindings[name] then

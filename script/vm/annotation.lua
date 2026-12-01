@@ -146,6 +146,20 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
         end
         return ls.vm.createArray(element), true
     end
+    if kind == 'cat-tuple' then
+        local slots = { n = 0 }
+        local child = ast.first[nodeId]
+        while child do
+            local value, complete = ls.vm.evaluateType(vm, uri, child, seen, bindings)
+            if not complete then
+                return nil, false
+            end
+            slots.n = slots.n + 1
+            slots[slots.n] = value
+            child = ast.next[child]
+        end
+        return ls.vm.createTuple(slots), true
+    end
     if kind == 'cat-union' or kind == 'cat-optional' or kind == 'cat-intersection' then
         local child = ast.first[nodeId]
         local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen, bindings)

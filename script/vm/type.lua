@@ -3,6 +3,7 @@
 ---@class VM.Type
 ---@field type string
 ---@field array? VM.ValuePack
+---@field tuple? VM.ValuePack
 ---@field classes? VM.TypeDeclaration[]
 ---@field aliases? VM.TypeDeclaration[]
 ---@field owner? VM
@@ -34,6 +35,15 @@ function ls.vm.createArray(element)
     return array
 end
 
+--- 创建保留槽位数量的固定元组类型。
+---@param slots VM.ValuePack
+---@return VM.Type
+function ls.vm.createTuple(slots)
+    local tuple = ls.vm.createType('table')
+    tuple.tuple = slots
+    return tuple
+end
+
 --- 取得抽象类型对象；普通 Lua 值返回 nil。
 ---@param value? VM.Value
 ---@return VM.Type?
@@ -42,6 +52,32 @@ function ls.vm.asType(value)
         ---@cast value VM.Type
         return value
     end
+end
+
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean
+local function sameSlot(left, right)
+    local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
+    if not leftUnion and not rightUnion then
+        return ls.vm.sameTypeMember(left, right)
+    end
+    if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
+        return false
+    end
+    for _, member in leftUnion:each() do
+        local found = false
+        for _, other in rightUnion:each() do
+            if ls.vm.sameTypeMember(member, other) then
+                found = true
+                break
+            end
+        end
+        if not found then
+            return false
+        end
+    end
+    return true
 end
 
 --- 判断两个非联合成员是否相同。
@@ -56,31 +92,18 @@ function ls.vm.sameTypeMember(left, right)
     if not leftType or not rightType or leftType.type ~= rightType.type then
         return false
     end
-    local leftArray, rightArray = leftType.array, rightType.array
-    if leftArray or rightArray then
-        if not leftArray or not rightArray then
+    local leftSlots, rightSlots = leftType.array or leftType.tuple, rightType.array or rightType.tuple
+    if leftSlots or rightSlots then
+        if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n
+        or (leftType.array ~= nil) ~= (rightType.array ~= nil) then
             return false
         end
-        local leftUnion, rightUnion = ls.vm.asUnion(leftArray[1]), ls.vm.asUnion(rightArray[1])
-        if leftUnion or rightUnion then
-            if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
+        for index = 1, leftSlots.n do
+            if not sameSlot(leftSlots[index], rightSlots[index]) then
                 return false
             end
-            for _, member in leftUnion:each() do
-                local found = false
-                for _, other in rightUnion:each() do
-                    if ls.vm.sameTypeMember(member, other) then
-                        found = true
-                        break
-                    end
-                end
-                if not found then
-                    return false
-                end
-            end
-            return true
         end
-        return ls.vm.sameTypeMember(leftArray[1], rightArray[1])
+        return true
     end
     local leftClasses, rightClasses = leftType.classes or leftType.aliases, rightType.classes or rightType.aliases
     if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation then

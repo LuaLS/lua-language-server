@@ -26,13 +26,15 @@ end
 ---@param nodeId? integer
 ---@return boolean
 local function isFixedSignatureType(ast, nodeId)
-    local kind = ast.kind[unwrapSignatureType(ast, nodeId)]
+    nodeId = unwrapSignatureType(ast, nodeId)
+    local kind = ast.kind[nodeId]
     return kind == 'cat-name'
         or kind == 'cat-integer'
         or kind == 'cat-string'
         or kind == 'cat-boolean'
         or kind == 'cat-array'
         or kind == 'cat-tuple'
+        or ls.vm.indexTableNodes(ast, nodeId) ~= nil
         or kind == 'cat-function'
         or kind == 'cat-optional'
         or kind == 'cat-union'
@@ -48,6 +50,10 @@ local function usesGeneric(ast, nodeId, generics)
     local kind = ast.kind[nodeId]
     if kind == 'cat-name' then
         return generics[ast.data[nodeId]] ~= nil
+    end
+    local key, value = ls.vm.indexTableNodes(ast, nodeId)
+    if key and value then
+        return usesGeneric(ast, key, generics) or usesGeneric(ast, value, generics)
     end
     if kind == 'cat-array' or kind == 'cat-optional' then
         return usesGeneric(ast, ast.first[nodeId], generics)
@@ -417,6 +423,32 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
             group = ast.next[group]
         end
         return true
+    end
+    local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId)
+    if keyNode and valueNode then
+        local expanded, complete = ls.vm.expandAliases(actual)
+        if not complete then
+            return false
+        end
+        local abstract = ls.vm.asType(expanded)
+        local key, value
+        local indexer, array, tuple = abstract?.indexer, abstract?.array, abstract?.tuple
+        if indexer then
+            key, value = indexer[1], indexer[2]
+        elseif array then
+            key, value = ls.vm.typeValue('integer'), array[1]
+        elseif tuple and tuple.n > 0 then
+            local keys, values = ls.vm.createUnion(), ls.vm.createUnion()
+            for index = 1, tuple.n do
+                keys:add(index)
+                values:add(tuple[index])
+            end
+            key, value = keys:result(), values:result()
+        else
+            return true
+        end
+        return inferCompoundArgument(vm, uri, keyNode, generics, key, nil, addCandidate, side)
+           and inferCompoundArgument(vm, uri, valueNode, generics, value, nil, addCandidate, side)
     end
     if kind == 'cat-tuple' or kind == 'cat-array' then
         local expanded, complete = ls.vm.expandAliases(actual)

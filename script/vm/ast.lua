@@ -567,7 +567,7 @@ function bindBlock(ast, parent, locals, graph)
         end
         local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
-        declaredType = declaredTypeKinds[ast.kind[annotation]] and annotation or nil
+        declaredType = (declaredTypeKinds[ast.kind[annotation]] or ls.vm.indexTableNodes(ast, annotation)) and annotation or nil
         local group = ast.annotationGroups[statement]
         if group ~= behaviorGroup then
             behaviorGroup = group

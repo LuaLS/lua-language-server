@@ -104,6 +104,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 分别推断 `T = never` 或 `T = integer`；已知交集为空 SHALL NOT 按缺候选回退到 `any`
 - **AND** `fun(): (T, T)` 接收 `fun(): (number, string)` 时，VM SHALL 推断 `T = number | string`
 
+#### Scenario: 单索引签名从注解表、数组和固定元组反推
+- **WHEN** `{ [K]: V }` 形参分别接收 `{ [number]: string }`、`string[]` 和 `[string, boolean]`
+- **THEN** VM SHALL 分别推断 `(K = number, V = string)`、`(K = integer, V = string)` 和 `(K = 1 | 2, V = string | boolean)`，并将绑定代入签名中的索引键和值
+- **AND** 固定元组 SHALL 按槽序合成键和值各自的候选，保留显式 `nil` 和 `false` 槽值，不因可能越界补 `nil`；空元组 SHALL NOT 提供候选
+
 #### Scenario: 数值幂折叠保留浮点类型
 - **WHEN** VM 折叠内建数值幂运算 `^`
 - **THEN** 结果 SHALL 是浮点数，即使操作数和结果的数值恰好都是整数；例如 `1 ^ 2` 折叠为 `1.0`，`-1 ^ 2` 折叠为 `-1.0`

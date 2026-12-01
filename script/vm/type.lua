@@ -4,6 +4,7 @@
 ---@field type string
 ---@field array? VM.ValuePack
 ---@field tuple? VM.ValuePack
+---@field indexer? VM.ValuePack
 ---@field classes? VM.TypeDeclaration[]
 ---@field aliases? VM.TypeDeclaration[]
 ---@field owner? VM
@@ -33,6 +34,16 @@ function ls.vm.createArray(element)
     local array = ls.vm.createType('table')
     array.array = { element, n = 1 }
     return array
+end
+
+--- 创建保留声明键和值的单索引表类型。
+---@param key? VM.Value
+---@param value? VM.Value
+---@return VM.Type
+function ls.vm.createIndexTable(key, value)
+    local result = ls.vm.createType('table')
+    result.indexer = { key, value, n = 2 }
+    return result
 end
 
 --- 创建保留槽位数量的固定元组类型。
@@ -93,6 +104,10 @@ function ls.vm.sameTypeMember(left, right)
         return false
     end
     local leftSlots, rightSlots = leftType.array or leftType.tuple, rightType.array or rightType.tuple
+    if leftType.indexer or rightType.indexer then
+        local a, b = leftType.indexer, rightType.indexer
+        return a ~= nil and b ~= nil and sameSlot(a[1], b[1]) and sameSlot(a[2], b[2])
+    end
     if leftSlots or rightSlots then
         if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n
         or (leftType.array ~= nil) ~= (rightType.array ~= nil) then

@@ -129,6 +129,25 @@ function ls.vm.intersectTypes(left, right, seen)
     return members:result(), true
 end
 
+--- 取得单索引表的键和值节点。
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return integer? key
+---@return integer? value
+function ls.vm.indexTableNodes(ast, nodeId)
+    if ast.kind[nodeId] ~= 'cat-table' then
+        return
+    end
+    local field = ast.first[nodeId]
+    if ast.data[field] == 'index' and not ast.next[field] then
+        local key = ast.first[field]
+        local value = ast.next[key]
+        if value then
+            return key, value
+        end
+    end
+end
+
 --- 在声明文件中解析注解类型，按需代入泛型绑定。
 ---@param vm VM
 ---@param uri Uri
@@ -149,6 +168,18 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     end
     if nodeId and kind == 'cat-function' then
         return ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings)
+    end
+    local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId or nil)
+    if keyNode and valueNode then
+        local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings)
+        if not keyComplete then
+            return nil, false
+        end
+        local value, complete = ls.vm.evaluateType(vm, uri, valueNode, seen, bindings)
+        if not complete then
+            return nil, false
+        end
+        return ls.vm.createIndexTable(key, value), true
     end
     if kind == 'cat-array' then
         local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings)

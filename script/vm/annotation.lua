@@ -2,7 +2,7 @@
 ---@param ast LuaParser.AstSnapshot
 ---@param node integer
 ---@return integer?
-function ls.vm.declarationBody(ast, node)
+local function declarationBody(ast, node)
     local child = ast.first[node]
     if ast.kind[child] == 'cat-attributes' then
         return ast.next[child]
@@ -15,7 +15,7 @@ end
 ---@param node integer
 ---@return integer? generics
 ---@return integer? body
-function ls.vm.genericAliasBody(ast, node)
+local function genericAliasBody(ast, node)
     local name = ast.first[node]
     if ast.kind[name] == 'cat-attributes' then
         name = ast.next[name]
@@ -98,7 +98,7 @@ end
 ---@return string[]? parameters
 local function genericParameters(vm, declaration)
     local ast = assert(vm.files[declaration.uri])
-    local group = ls.vm.declarationBody(ast, declaration.node)
+    local group = declarationBody(ast, declaration.node)
     return genericParameterNames(ast, group)
 end
 
@@ -107,7 +107,7 @@ end
 ---@return string[]? parameters
 local function genericAliasParameters(vm, declaration)
     local ast = assert(vm.files[declaration.uri])
-    local group = ls.vm.genericAliasBody(ast, declaration.node)
+    local group = genericAliasBody(ast, declaration.node)
     return genericParameterNames(ast, group)
 end
 
@@ -117,7 +117,7 @@ end
 ---@param name string
 ---@return VM.TypeDeclaration? declaration
 ---@return string[]? parameters
-function ls.vm.genericClassDeclaration(vm, uri, name)
+local function genericClassDeclaration(vm, uri, name)
     local declarations, isClass = typeDeclarations(vm, uri, name)
     if not isClass or #declarations ~= 1 then
         return nil, nil
@@ -133,7 +133,7 @@ end
 ---@param uri Uri
 ---@param name string
 ---@return VM.GenericAliasDeclaration[]? declarations
-function ls.vm.genericAliasDeclarations(vm, uri, name)
+local function genericAliasDeclarations(vm, uri, name)
     local declarations, isClass = typeDeclarations(vm, uri, name)
     if isClass or #declarations == 0 then
         return nil
@@ -151,22 +151,14 @@ function ls.vm.genericAliasDeclarations(vm, uri, name)
     return result
 end
 
---- 取得泛型别名声明的简单形参名称。
----@param vm VM
----@param declaration VM.TypeDeclaration
----@return string[]? parameters
-function ls.vm.genericAliasParameters(vm, declaration)
-    return genericAliasParameters(vm, declaration)
-end
-
 --- 取得泛型类唯一索引字段中的键和值形参名。
 ---@param vm VM
 ---@param declaration VM.TypeDeclaration
 ---@return string? key
 ---@return string? value
-function ls.vm.genericClassIndexField(vm, declaration)
+local function genericClassIndexField(vm, declaration)
     local ast = assert(vm.files[declaration.uri])
-    local generics = ls.vm.declarationBody(ast, declaration.node)
+    local generics = declarationBody(ast, declaration.node)
     local base = ast.next[generics]
     if base and ast.kind[base] ~= 'cat-tail' then
         return nil, nil
@@ -376,9 +368,9 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
             return nil, false
         end
         local name = ast.data[nameNode]
-        local declaration, parameters = ls.vm.genericClassDeclaration(vm, uri, name)
+        local declaration, parameters = genericClassDeclaration(vm, uri, name)
         if declaration and parameters then
-            local keyName, valueName = ls.vm.genericClassIndexField(vm, declaration)
+            local keyName, valueName = genericClassIndexField(vm, declaration)
             local hasKey, hasValue = false, false
             for _, parameter in ipairs(parameters) do
                 hasKey = hasKey or parameter == keyName
@@ -408,7 +400,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
             return result, true
         end
 
-        local aliasDeclarations = ls.vm.genericAliasDeclarations(vm, uri, name)
+        local aliasDeclarations = genericAliasDeclarations(vm, uri, name)
         if not aliasDeclarations then
             return nil, false
         end
@@ -538,7 +530,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     if isClass then
         for _, declaration in ipairs(declarations) do
             local targetAst = assert(vm.files[declaration.uri])
-            if targetAst.kind[ls.vm.declarationBody(targetAst, declaration.node)] == 'cat-generics' then
+            if targetAst.kind[declarationBody(targetAst, declaration.node)] == 'cat-generics' then
                 return nil, false
             end
         end
@@ -594,7 +586,7 @@ function ls.vm.expandAliases(value, seen)
     for _, declaration in ipairs(declarations) do
         local targetUri, target = declaration.uri, declaration.node
         local targetAst = assert(vm.files[targetUri])
-        local generics, aliasedType = ls.vm.genericAliasBody(targetAst, target)
+        local generics, aliasedType = genericAliasBody(targetAst, target)
         if not aliasedType then
             return nil, false
         end
@@ -604,7 +596,7 @@ function ls.vm.expandAliases(value, seen)
         end
         local bindings
         if generics then
-            local parameters = ls.vm.genericAliasParameters(vm, declaration)
+            local parameters = genericAliasParameters(vm, declaration)
             local arguments = alias.arguments
             if not parameters or not arguments or arguments.n ~= #parameters then
                 return nil, false
@@ -634,3 +626,19 @@ function ls.vm.expandAliases(value, seen)
     end
     return members:result(), true
 end
+
+---@class VM.AnnotationHelpers
+---@field declarationBody fun(ast: LuaParser.AstSnapshot, node: integer): integer?
+---@field genericAliasBody fun(ast: LuaParser.AstSnapshot, node: integer): integer?, integer?
+---@field genericClassDeclaration fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?
+---@field genericClassIndexField fun(vm: VM, declaration: VM.TypeDeclaration): string?, string?
+---@field genericAliasDeclarations fun(vm: VM, uri: Uri, name: string): VM.GenericAliasDeclaration[]?
+---@field genericAliasParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
+return {
+    declarationBody = declarationBody,
+    genericAliasBody = genericAliasBody,
+    genericClassDeclaration = genericClassDeclaration,
+    genericClassIndexField = genericClassIndexField,
+    genericAliasDeclarations = genericAliasDeclarations,
+    genericAliasParameters = genericAliasParameters,
+}

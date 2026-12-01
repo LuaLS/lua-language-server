@@ -1,17 +1,19 @@
 ---@alias VM.IndexedTableEntry { key: number|string|boolean, value: VM.Value }
 
 local keyTypeOrder = { number = 1, string = 2, boolean = 3 }
+---@class VM.SignatureInference
+local Inference = Class 'VM.SignatureInference'
 
 --- 从直接传入的表构造式按索引声明反推泛型。
----@param vm VM
----@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param scope VM.SignatureInferenceScope
 ---@param indexFields VM.IndexFieldNode[]
 ---@param actual? VM.Value
----@param infer fun(nodeId: integer, candidate: VM.Value?): boolean
----@param isGeneric fun(nodeId: integer): boolean
+---@param side? VM.CallbackSlot
 ---@return boolean complete
-function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, actual, infer, isGeneric)
+function Inference:inferIndexedTableLiteral(scope, indexFields, actual, side)
+    local vm = self.vm
+    local uri = scope.uri
+    local ast = assert(vm.files[uri])
     local expanded, complete = ls.vm.expandAliases(actual)
     if not complete then
         return false
@@ -79,8 +81,8 @@ function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, actual, infer
         return false
     end
     for _, field in ipairs(indexFields) do
-        local keyGeneric = isGeneric(field.key)
-        local valueGeneric = isGeneric(field.value)
+        local keyGeneric = self:usesGeneric(scope, field.key)
+        local valueGeneric = self:usesGeneric(scope, field.value)
         if keyGeneric and valueGeneric then
             genericFields[#genericFields+1] = field
         else
@@ -113,12 +115,12 @@ function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, actual, infer
                 end
                 if matched then
                     if keyGeneric then
-                        if not infer(field.key, entry.key) then
+                        if not self:inferCompoundArgument(scope, field.key, entry.key, nil, side) then
                             return false
                         end
                         knownKeys[#knownKeys+1] = entry.key
                     elseif valueGeneric then
-                        if not infer(field.value, entry.value) then
+                        if not self:inferCompoundArgument(scope, field.value, entry.value, nil, side) then
                             return false
                         end
                         knownValues[#knownValues+1] = entry.value
@@ -148,10 +150,10 @@ function ls.vm.inferIndexedTableLiteral(vm, uri, ast, indexFields, actual, infer
         local keyCandidates = keys.n > 0 and keys:result() or nil
         local valueCandidates = values.n > 0 and values:result() or nil
         for _, field in ipairs(genericFields) do
-            if keyCandidates and not infer(field.key, keyCandidates) then
+            if keyCandidates and not self:inferCompoundArgument(scope, field.key, keyCandidates, nil, side) then
                 return false
             end
-            if valueCandidates and not infer(field.value, valueCandidates) then
+            if valueCandidates and not self:inferCompoundArgument(scope, field.value, valueCandidates, nil, side) then
                 return false
             end
         end

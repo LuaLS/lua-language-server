@@ -1,4 +1,6 @@
 local guide = require 'parser.guide'
+---@type VM.AnnotationHelpers
+local annotation = require 'vm.annotation'
 
 ---@alias VM.FieldStatus 'found'|'missing'|'unknown'
 
@@ -201,7 +203,7 @@ local function evaluateClassField(vm, classes, key, queryStatus)
                 local value, complete = ls.vm.evaluateType(vm, source, field)
                 return value, complete, 'found'
             end
-            local base = ls.vm.declarationBody(ast, declaration.node)
+            local base = annotation.declarationBody(ast, declaration.node)
             while base do
                 local kind = ast.kind[base]
                 if kind == 'cat-name' then

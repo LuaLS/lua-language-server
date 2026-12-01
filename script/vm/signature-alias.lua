@@ -1,19 +1,22 @@
----@alias VM.SignatureInferCompound fun(vm: VM, uri: Uri, nodeId: integer, generics: table<string, true|integer>, actual: VM.Value?, tableLiteral: true?, addCandidate: VM.AddCandidate, side: VM.CallbackSlot?): boolean
+---@type VM.AnnotationHelpers
+local annotation = require 'vm.annotation'
+---@class VM.SignatureInference
+local Inference = Class 'VM.SignatureInference'
 
---- 从泛型别名定义体反推调用方的泛型实参。
----@param vm VM
----@param uri Uri
----@param ast LuaParser.AstSnapshot
----@param nameNode integer
----@param generics table<string, true|integer>
+---@param scope VM.SignatureInferenceScope
+---@param nodeId integer
 ---@param actual? VM.Value
 ---@param tableLiteral true?
----@param addCandidate VM.AddCandidate
 ---@param side? VM.CallbackSlot
----@param infer VM.SignatureInferCompound
 ---@return boolean complete
-function ls.vm.inferGenericAliasArgument(vm, uri, ast, nameNode, generics, actual, tableLiteral, addCandidate, side, infer)
-    local aliases = ls.vm.genericAliasDeclarations(vm, uri, ast.data[nameNode])
+function Inference:inferGenericAliasArgument(scope, nodeId, actual, tableLiteral, side)
+    local vm = self.vm
+    local ast = assert(vm.files[scope.uri])
+    local nameNode = ast.first[nodeId]
+    if not nameNode or ast.kind[nameNode] ~= 'cat-name' then
+        return false
+    end
+    local aliases = annotation.genericAliasDeclarations(vm, scope.uri, ast.data[nameNode])
     if not aliases then
         return false
     end
@@ -31,30 +34,27 @@ function ls.vm.inferGenericAliasArgument(vm, uri, ast, nameNode, generics, actua
     for _, alias in ipairs(aliases) do
         local declaration = alias.declaration
         local aliasAst = assert(vm.files[declaration.uri])
-        local _, body = ls.vm.genericAliasBody(aliasAst, declaration.node)
+        local _, body = annotation.genericAliasBody(aliasAst, declaration.node)
         if not body then
             return false
         end
-        local aliasGenerics, parameterNodes = {}, {}
-        for name, value in pairs(generics) do
-            aliasGenerics[name] = value
+        local aliasScope = {
+            uri = declaration.uri,
+            generics = {},
+            parent = scope,
+            forwardings = {},
+        }
+        for name, value in pairs(scope.generics) do
+            aliasScope.generics[name] = value
         end
         for index, parameter in ipairs(alias.parameters) do
-            aliasGenerics[parameter] = true
-            parameterNodes[parameter] = argumentNodes[index]
+            aliasScope.generics[parameter] = true
+            aliasScope.forwardings[parameter] = {
+                scope = scope,
+                node = argumentNodes[index],
+            }
         end
-        ---@param name string
-        ---@param candidate? VM.Value
-        ---@param candidateSide? VM.CallbackSlot
-        ---@return boolean complete
-        local function addAliasCandidate(name, candidate, candidateSide)
-            local parameterNode = parameterNodes[name]
-            if parameterNode then
-                return infer(vm, uri, parameterNode, generics, candidate, nil, addCandidate, candidateSide)
-            end
-            return addCandidate(name, candidate, candidateSide)
-        end
-        if not infer(vm, declaration.uri, body, aliasGenerics, actual, tableLiteral, addAliasCandidate, side) then
+        if not self:inferCompoundArgument(aliasScope, body, actual, tableLiteral, side) then
             return false
         end
     end

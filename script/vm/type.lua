@@ -364,6 +364,14 @@ local function canCast(source, target)
     if from == 'unknown' or to == 'unknown' then
         return from ~= 'nil' and to ~= 'nil'
     end
+    if from == 'function' and to == 'function' then
+        if ls.vm.isFunctionSignature(source) and ls.vm.isFunctionSignature(target) then
+            ---@cast source VM.Signature|VM.OverloadSet
+            ---@cast target VM.Signature|VM.OverloadSet
+            return ls.vm.signatureCanCast(source, target)
+        end
+        return true
+    end
     if not targetType then
         return not sourceType and source == target
     end

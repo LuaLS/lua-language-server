@@ -314,5 +314,13 @@
 - 断言：`---@overload` 集合与 `VM.Union` 分离；调用按实参确定匹配并按最接近元数及参数特异性选择。无确定匹配时保留全部候选，平局或互不支配的候选均参与返回值合并。多返回槽逐槽合并，缺少的槽位按 `nil` 补齐；同一调用的兄弟槽位在分支读点可按原始候选包相关收窄。
 - 证据：`test/vm/snapshot/evaluation.lua`（字面量 `false`、可选/缺省参数、变参、无匹配、`any` 实参、基签名、候选并集及槽位 `nil` 补齐）；`test/vm/snapshot/narrowing.lua`（兄弟槽真假收窄、合流、重赋值、闭包写入、`---@cast` 覆盖及分支读点）。
 - 代码：`script/vm/signature-overload.lua` 解析候选、调用选择及返回槽过滤；`script/vm/ast.lua` 为展开尾调用的首个目标保留返回槽，并维护声明级来源；`script/vm/semantic.lua` 从声明级来源解析分支读点；`script/vm/flow.lua` 只记录同一稳定调用源的兄弟槽事实，并在重赋值、捕获写入或 cast 覆盖时保守跳过。
-- 边界：未实现函数签名结构相容性或其类型检查 hook；重载集合仍作为 `function` 值识别。
+- 边界：调用分派与函数签名结构相容性独立验收；重载集合仍作为 `function` 值识别。
+- 状态：成立；`bin\\lua-language-server.exe --test vm.snapshot` 通过，目标工程语义诊断入口未启用，基线不可测。
+
+## 快照 VM：函数签名集合相容性
+
+- 断言：目标集合的每个签名须被源集合中的至少一个签名覆盖；普通源联合仍须全部成员相容。固定签名形参逆变、返回槽协变；可选槽包含 `nil`，缺失固定槽按 `nil` 比较，多余槽可忽略，变参按尾元素比较。保持 `any`、`unknown`、`never` 和基础 `function` 的既有相容规则。
+- 证据：`test/vm/snapshot/type-compatibility.lua`（基签名和重载覆盖、源和目标函数联合、双向不匹配、参数与返回方向、可选槽、缺槽、变参、嵌套回调、命名别名及未实例化泛型）。
+- 代码：`script/vm/type.lua` 在联合与基础类型规则之后分派结构化函数比较；`script/vm/signature-overload.lua` 比较参数包和返回包，逐个覆盖目标签名，保留未判定状态。
+- 边界：尚未实例化的泛型签名保持未判定，不按 `any` 处理；不新增调用行为或接入语义诊断。
 - 状态：成立；`bin\\lua-language-server.exe --test vm.snapshot` 通过，目标工程语义诊断入口未启用，基线不可测。

@@ -89,6 +89,152 @@ local function entryValue(entry)
     return ls.vm.typeValue(entry.type)
 end
 
+---@alias VM.SignaturePack { n: integer, [integer]: VM.Value?, variadic?: boolean }
+
+---@param signature VM.Signature
+---@param side 'parameters'|'returns'
+---@return VM.SignaturePack?
+local function signaturePack(signature, side)
+    if next(signature.generics) then
+        return nil
+    end
+    local pack = { n = 0 }
+    for _, entry in ipairs(signature[side]) do
+        if entry.expression or entry.generic then
+            return nil
+        end
+        if entry.spread and entry.pack then
+            for index = 1, entry.pack.n do
+                pack.n = pack.n + 1
+                pack[pack.n] = entry.pack[index]
+            end
+        else
+            local value = entryValue(entry)
+            if entry.optional then
+                local members = ls.vm.createUnion()
+                members:add(value)
+                members:add(nil)
+                value = members:result()
+            end
+            pack.n = pack.n + 1
+            pack[pack.n] = value
+            pack.variadic = entry.variadic or entry.spread or nil
+        end
+    end
+    if side == 'parameters' and signature.variadic then
+        pack.n = pack.n + 1
+        pack[pack.n] = ls.vm.typeValue('any')
+        pack.variadic = true
+    end
+    return pack
+end
+
+---@param pack VM.SignaturePack
+---@param index integer
+---@return VM.Value?
+local function packValue(pack, index)
+    if pack.variadic and index >= pack.n then
+        return pack[pack.n]
+    end
+    return pack[index]
+end
+
+---@param source VM.SignaturePack
+---@param target VM.SignaturePack
+---@return boolean?
+local function packCanCast(source, target)
+    local complete = true
+    for index = 1, math.max(source.n, target.n) do
+        if not target.variadic and index > target.n then
+            break
+        end
+        if  index > source.n
+        and not source.variadic
+        and target.variadic
+        and index >= target.n then
+            break
+        end
+        local compatible = ls.vm.canCast(packValue(source, index), packValue(target, index))
+        if compatible == false then
+            return false
+        end
+        if compatible == nil then
+            complete = false
+        end
+    end
+    return complete or nil
+end
+
+---@param source VM.Signature
+---@param target VM.Signature
+---@return boolean?
+local function signatureCanCast(source, target)
+    local sourceParameters = signaturePack(source, 'parameters')
+    local targetParameters = signaturePack(target, 'parameters')
+    local sourceReturns = signaturePack(source, 'returns')
+    local targetReturns = signaturePack(target, 'returns')
+    if not sourceParameters
+    or not targetParameters
+    or not sourceReturns
+    or not targetReturns then
+        return nil
+    end
+    local parameters = packCanCast(targetParameters, sourceParameters)
+    if parameters == false then
+        return false
+    end
+    local returns = packCanCast(sourceReturns, targetReturns)
+    if returns == false then
+        return false
+    end
+    if parameters == true and returns == true then
+        return true
+    end
+    return nil
+end
+
+---@param value VM.Signature|VM.OverloadSet
+---@return VM.Signature[]
+local function signatureList(value)
+    if ls.vm.isOverloadSet(value) then
+        ---@cast value VM.OverloadSet
+        return value.signatures
+    end
+    ---@cast value VM.Signature
+    return { value }
+end
+
+--- 判断源签名集合能否覆盖目标的每个签名，未判定时返回 nil。
+---@param source VM.Signature|VM.OverloadSet
+---@param target VM.Signature|VM.OverloadSet
+---@return boolean?
+function ls.vm.signatureCanCast(source, target)
+    local sources = signatureList(source)
+    local targets = signatureList(target)
+    local complete = true
+    for _, targetSignature in ipairs(targets) do
+        local matched = false
+        local uncertain = false
+        for _, sourceSignature in ipairs(sources) do
+            local compatible = signatureCanCast(sourceSignature, targetSignature)
+            if compatible then
+                matched = true
+                break
+            end
+            if compatible == nil then
+                uncertain = true
+            end
+        end
+        if not matched then
+            if not uncertain then
+                return false
+            end
+            complete = false
+        end
+    end
+    return complete or nil
+end
+
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
 ---@return boolean

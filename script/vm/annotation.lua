@@ -139,6 +139,13 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     if kind == 'cat-paren' or kind == 'cat-described' then
         return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings)
     end
+    if kind == 'cat-array' then
+        local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings)
+        if not complete then
+            return nil, false
+        end
+        return ls.vm.createArray(element), true
+    end
     if kind == 'cat-union' or kind == 'cat-optional' or kind == 'cat-intersection' then
         local child = ast.first[nodeId]
         local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen, bindings)

@@ -48,12 +48,23 @@ function ls.vm.viewValue(value)
     if union then
         local names = {}
         for index, member in union:each() do
-            names[index] = type(member) == 'table' and ls.vm.valueType(member) or tostring(member)
+            names[index] = ls.vm.asType(member)?.array and ls.vm.viewValue(member)
+                        or type(member) == 'table' and ls.vm.valueType(member)
+                        or tostring(member)
         end
         return table.concat(names, ' | ')
     end
     if type(value) == 'table' then
-        return ls.vm.asType(value)?.type or 'table'
+        local abstract = ls.vm.asType(value)
+        local array = abstract?.array
+        if array then
+            local element = ls.vm.viewValue(array[1])
+            if ls.vm.asUnion(array[1]) then
+                return '({})[]' % { element }
+            end
+            return '{}[]' % { element }
+        end
+        return abstract?.type or 'table'
     end
     if type(value) == 'string' then
         return '{%q}' % { value }

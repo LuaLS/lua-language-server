@@ -9,6 +9,7 @@ local declaredTypeKinds = {
     ['cat-described'] = true,
     ['cat-union'] = true,
     ['cat-intersection'] = true,
+    ['cat-array'] = true,
     ['cat-optional'] = true,
 }
 

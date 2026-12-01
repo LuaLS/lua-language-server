@@ -2,6 +2,7 @@
 
 ---@class VM.Type
 ---@field type string
+---@field array? VM.ValuePack
 ---@field classes? VM.TypeDeclaration[]
 ---@field aliases? VM.TypeDeclaration[]
 ---@field owner? VM
@@ -22,6 +23,15 @@ end
 ---@return VM.Type
 function ls.vm.createType(name, classes)
     return New 'VM.Type' (name, classes)
+end
+
+--- 创建按整数下标读取的注解数组。
+---@param element? VM.Value
+---@return VM.Type
+function ls.vm.createArray(element)
+    local array = ls.vm.createType('table')
+    array.array = { element, n = 1 }
+    return array
 end
 
 --- 取得抽象类型对象；普通 Lua 值返回 nil。
@@ -45,6 +55,32 @@ function ls.vm.sameTypeMember(left, right)
     local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
     if not leftType or not rightType or leftType.type ~= rightType.type then
         return false
+    end
+    local leftArray, rightArray = leftType.array, rightType.array
+    if leftArray or rightArray then
+        if not leftArray or not rightArray then
+            return false
+        end
+        local leftUnion, rightUnion = ls.vm.asUnion(leftArray[1]), ls.vm.asUnion(rightArray[1])
+        if leftUnion or rightUnion then
+            if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
+                return false
+            end
+            for _, member in leftUnion:each() do
+                local found = false
+                for _, other in rightUnion:each() do
+                    if ls.vm.sameTypeMember(member, other) then
+                        found = true
+                        break
+                    end
+                end
+                if not found then
+                    return false
+                end
+            end
+            return true
+        end
+        return ls.vm.sameTypeMember(leftArray[1], rightArray[1])
     end
     local leftClasses, rightClasses = leftType.classes or leftType.aliases, rightType.classes or rightType.aliases
     if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation then
@@ -133,7 +169,17 @@ local function canCast(source, target)
         return nil
     end
 
+    local sourceArray, targetArray = sourceType?.array, targetType?.array
+    if sourceArray and targetArray then
+        return ls.vm.canCast(sourceArray[1], targetArray[1])
+    end
     local from, to = basicKind(source, sourceType), basicKind(target, targetType)
+    if targetArray then
+        if from == 'any' or from == 'never' then
+            return true
+        end
+        return nil
+    end
     if not from or not to then
         return nil
     end

@@ -251,6 +251,21 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     end
     local abstract = ls.vm.asType(base)
     if abstract then
+        if abstract.array then
+            if type(key) == 'number' then
+                if key >= 1 and key % 1 == 0 then
+                    return abstract.array[1], true, 'found'
+                end
+                return nil, true, 'missing'
+            end
+            if ls.vm.asType(key)?.type == 'integer' then
+                return abstract.array[1], true, 'found'
+            end
+            if key == nil or type(key) == 'string' or type(key) == 'boolean' then
+                return nil, true, 'missing'
+            end
+            return nil, false, 'unknown'
+        end
         if abstract.classes then
             return evaluateClassField(context.vm, abstract.classes, key, queryStatus)
         end

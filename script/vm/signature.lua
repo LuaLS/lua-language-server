@@ -31,6 +31,7 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-integer'
         or kind == 'cat-string'
         or kind == 'cat-boolean'
+        or kind == 'cat-array'
         or kind == 'cat-optional'
         or kind == 'cat-union'
         or kind == 'cat-intersection'
@@ -46,10 +47,13 @@ local function usesGeneric(ast, nodeId, generics)
     if kind == 'cat-name' then
         return generics[ast.data[nodeId]] ~= nil
     end
-    if kind == 'cat-optional' or kind == 'cat-union' or kind == 'cat-intersection' then
+    if kind == 'cat-array' or kind == 'cat-optional' then
+        return usesGeneric(ast, ast.first[nodeId], generics)
+    end
+    if kind == 'cat-union' or kind == 'cat-intersection' then
         local child = ast.first[nodeId]
         return usesGeneric(ast, child, generics)
-            or kind ~= 'cat-optional' and usesGeneric(ast, ast.next[child], generics)
+            or usesGeneric(ast, ast.next[child], generics)
     end
     return false
 end
@@ -318,6 +322,17 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual)
         if generics[name] then
             return name, actual, true
         end
+    end
+    if kind == 'cat-array' then
+        local expanded, complete = ls.vm.expandAliases(actual)
+        if not complete then
+            return nil, nil, false
+        end
+        local array = ls.vm.asType(expanded)?.array
+        if not array then
+            return nil, nil, true
+        end
+        return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, array[1])
     end
     local branch, constraint
     if kind == 'cat-optional' then

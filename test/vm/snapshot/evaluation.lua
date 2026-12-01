@@ -623,6 +623,75 @@ do
 end
 
 expectReturnType([[
+---@type fun<T>(value: T): T[]
+local function wrap(value) end
+return wrap(42)
+]], '42[]')
+
+expectReturn([[
+---@type fun<T>(value: T): T[]
+local function wrap(value) end
+return wrap(42)[1]
+]], 42)
+
+expectReturn([[
+---@type fun<T>(values: T[]): T
+local function first(values) end
+---@alias Flags false[]
+---@type Flags
+local flags
+return first(flags)
+]], false)
+
+expectReturnType([[
+---@type fun<T>(values: T[][]): T
+local function first(values) end
+---@type string[][]
+local values
+return first(values)
+]], 'string')
+
+expectReturnType([[
+---@type fun<T>(values: T[], value: T): T
+local function choose(values, value) end
+---@type 42[]
+local values
+return choose(values, 21)
+]], '42 | 21')
+
+expectReturnType([[
+---@type string[]
+local values
+---@type integer
+local index
+return values[index]
+]], 'string')
+
+expectReturnType([[
+---@type string?[]
+local values
+return values[1]
+]], 'string | nil')
+
+expectReturn([[
+---@type nil[]
+local values
+return values[1]
+]], nil)
+
+expectReturn([[
+---@type string[]
+local values
+return values[0]
+]], nil)
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function first(values) end
+return first({42})
+]], 'any')
+
+expectReturnType([[
 ---@type fun<T>(value: T, other: T?): T
 local function choose(value, other) end
 return choose(42, 21)

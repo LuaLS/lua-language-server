@@ -1,10 +1,12 @@
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string }
+---@alias VM.RecordField { name: string, value: VM.Value?, optional?: true }
 
 ---@class VM.Type
 ---@field type string
 ---@field array? VM.ValuePack
 ---@field tuple? VM.ValuePack
 ---@field indexer? VM.ValuePack
+---@field fields? VM.RecordField[]
 ---@field classes? VM.TypeDeclaration[]
 ---@field aliases? VM.TypeDeclaration[]
 ---@field owner? VM
@@ -43,6 +45,15 @@ end
 function ls.vm.createIndexTable(key, value)
     local result = ls.vm.createType('table')
     result.indexer = { key, value, n = 2 }
+    return result
+end
+
+--- 创建保留字段声明顺序的具名记录类型。
+---@param fields VM.RecordField[]
+---@return VM.Type
+function ls.vm.createRecord(fields)
+    local result = ls.vm.createType('table')
+    result.fields = fields
     return result
 end
 
@@ -107,6 +118,27 @@ function ls.vm.sameTypeMember(left, right)
     if leftType.indexer or rightType.indexer then
         local a, b = leftType.indexer, rightType.indexer
         return a ~= nil and b ~= nil and sameSlot(a[1], b[1]) and sameSlot(a[2], b[2])
+    end
+    if leftType.fields or rightType.fields then
+        local leftFields, rightFields = leftType.fields, rightType.fields
+        if not leftFields or not rightFields or #leftFields ~= #rightFields then
+            return false
+        end
+        for _, field in ipairs(leftFields) do
+            local matched
+            for _, other in ipairs(rightFields) do
+                if field.name == other.name then
+                    matched = other
+                    break
+                end
+            end
+            if not matched
+            or field.optional ~= matched.optional
+            or not sameSlot(field.value, matched.value) then
+                return false
+            end
+        end
+        return true
     end
     if leftSlots or rightSlots then
         if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n

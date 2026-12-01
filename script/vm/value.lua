@@ -49,7 +49,7 @@ function ls.vm.viewValue(value)
         local names = {}
         for index, member in union:each() do
             local abstract = ls.vm.asType(member)
-            names[index] = (abstract?.array or abstract?.tuple or abstract?.indexer) and ls.vm.viewValue(member)
+            names[index] = (abstract?.array or abstract?.tuple or abstract?.indexer or abstract?.fields) and ls.vm.viewValue(member)
                         or type(member) == 'table' and ls.vm.valueType(member)
                         or tostring(member)
         end
@@ -68,6 +68,18 @@ function ls.vm.viewValue(value)
         local indexer = abstract?.indexer
         if indexer then
             return '{ [{}]: {} }' % { ls.vm.viewValue(indexer[1]), ls.vm.viewValue(indexer[2]) }
+        end
+        local fields = abstract?.fields
+        if fields then
+            local entries = {}
+            for index, field in ipairs(fields) do
+                entries[index] = '{}{}: {}' % {
+                    field.name,
+                    field.optional and '?' or '',
+                    ls.vm.viewValue(field.value),
+                }
+            end
+            return #entries > 0 and '{ ' .. table.concat(entries, ', ') .. ' }' or '{}'
         end
         local tuple = abstract?.tuple
         if tuple then

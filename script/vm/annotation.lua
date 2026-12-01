@@ -129,6 +129,8 @@ function ls.vm.intersectTypes(left, right, seen)
     return members:result(), true
 end
 
+---@alias VM.RecordFieldNode { name: string, type: integer, optional?: true }
+
 --- 取得单索引表的键和值节点。
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId? integer
@@ -146,6 +148,35 @@ function ls.vm.indexTableNodes(ast, nodeId)
             return key, value
         end
     end
+end
+
+--- 取得具名记录注解中的字段节点。
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return VM.RecordFieldNode[]?
+function ls.vm.recordFieldNodes(ast, nodeId)
+    if ast.kind[nodeId] ~= 'cat-table' then
+        return
+    end
+    local fields = {}
+    local field = ast.first[nodeId]
+    while field do
+        if ast.kind[field] ~= 'cat-table-field' then
+            return
+        end
+        local name = ast.first[field]
+        local typeNode = ast.next[name]
+        if ast.kind[name] ~= 'cat-entry-name' or not typeNode then
+            return
+        end
+        fields[#fields+1] = {
+            name = ast.data[name],
+            type = typeNode,
+            optional = ast.data[field] == 'optional' or nil,
+        }
+        field = ast.next[field]
+    end
+    return fields
 end
 
 --- 在声明文件中解析注解类型，按需代入泛型绑定。
@@ -180,6 +211,22 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
             return nil, false
         end
         return ls.vm.createIndexTable(key, value), true
+    end
+    local recordFieldNodes = ls.vm.recordFieldNodes(ast, nodeId or nil)
+    if recordFieldNodes then
+        local fields = {}
+        for index, field in ipairs(recordFieldNodes) do
+            local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings)
+            if not complete then
+                return nil, false
+            end
+            fields[index] = {
+                name = field.name,
+                value = value,
+                optional = field.optional,
+            }
+        end
+        return ls.vm.createRecord(fields), true
     end
     if kind == 'cat-array' then
         local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings)

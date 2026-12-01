@@ -266,6 +266,27 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
             end
             return nil, false, 'unknown'
         end
+        if abstract.fields then
+            if type(key) ~= 'string' then
+                return nil, true, 'missing'
+            end
+            for _, field in ipairs(abstract.fields) do
+                if field.name == key then
+                    if queryStatus then
+                        return nil, false, 'found'
+                    end
+                    local value = field.value
+                    if field.optional then
+                        local members = ls.vm.createUnion()
+                        members:add(value)
+                        members:add(nil)
+                        value = members:result()
+                    end
+                    return value, true, 'found'
+                end
+            end
+            return nil, true, 'missing'
+        end
         if abstract.classes then
             return evaluateClassField(context.vm, abstract.classes, key, queryStatus)
         end

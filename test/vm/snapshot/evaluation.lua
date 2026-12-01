@@ -826,6 +826,55 @@ return infer(values)
 ]], '[number, string]')
 
 expectReturnType([[
+---@alias StringValues { [string]: number }
+---@type fun<K, V>(values: { [K]: V }): [K, V]
+local function infer(values) end
+---@type StringValues
+local values
+return infer(values)
+]], '[string, number]')
+
+expectReturnType([[
+---@type fun<T1, T2>(values: { x: T1, y: T2 }): [T1, T2]
+local function infer(values) end
+return infer({ x = 42, y = 'ready' })
+]], '[42, "ready"]')
+
+expectReturnType([[
+---@type fun<T1, T2>(values: { x: T1, y: T2 }): [T1, T2]
+local function infer(values) end
+---@type { x: number, y: string }
+local values
+return infer(values)
+]], '[number, string]')
+
+expectReturnType([[
+---@type fun<T>(values: { x: T }): { x: T }
+local function infer(values) end
+local values = infer({ x = 42 })
+return values
+]], '{ x: 42 }')
+
+expectReturn([[
+---@type fun<T>(values: { x: T }): { x: T }
+local function infer(values) end
+local values = infer({ x = 42 })
+return values.x
+]], 42)
+
+expectReturnType([[
+---@type { x?: string }
+local values
+return values.x
+]], 'string | nil')
+
+expectReturnType([[
+---@type fun<T>(values: { x?: T }): T
+local function infer(values) end
+return infer({})
+]], 'any')
+
+expectReturnType([[
 ---@type fun<K, V>(values: { [K]: V }): [K, V]
 local function infer(values) end
 ---@type string[]

@@ -34,6 +34,7 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-boolean'
         or kind == 'cat-array'
         or kind == 'cat-tuple'
+        or kind == 'cat-table'
         or ls.vm.indexTableNodes(ast, nodeId) ~= nil
         or kind == 'cat-function'
         or kind == 'cat-optional'
@@ -54,6 +55,15 @@ local function usesGeneric(ast, nodeId, generics)
     local key, value = ls.vm.indexTableNodes(ast, nodeId)
     if key and value then
         return usesGeneric(ast, key, generics) or usesGeneric(ast, value, generics)
+    end
+    local fields = ls.vm.recordFieldNodes(ast, nodeId)
+    if fields then
+        for _, field in ipairs(fields) do
+            if usesGeneric(ast, field.type, generics) then
+                return true
+            end
+        end
+        return false
     end
     if kind == 'cat-array' or kind == 'cat-optional' then
         return usesGeneric(ast, ast.first[nodeId], generics)
@@ -449,6 +459,35 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
         end
         return inferCompoundArgument(vm, uri, keyNode, generics, key, nil, addCandidate, side)
            and inferCompoundArgument(vm, uri, valueNode, generics, value, nil, addCandidate, side)
+    end
+    local recordFields = ls.vm.recordFieldNodes(ast, nodeId)
+    if recordFields then
+        local expanded, complete = ls.vm.expandAliases(actual)
+        if not complete then
+            return false
+        end
+        local abstract = ls.vm.asType(expanded)
+        for _, field in ipairs(recordFields) do
+            local value, found
+            local actualFields = abstract?.fields
+            if actualFields then
+                for _, actualField in ipairs(actualFields) do
+                    if actualField.name == field.name then
+                        value, found = actualField.value, true
+                        break
+                    end
+                end
+            elseif tableLiteral and type(expanded) == 'table' then
+                value = rawget(expanded, field.name)
+                found = value ~= nil
+            else
+                return true
+            end
+            if found and not inferCompoundArgument(vm, uri, field.type, generics, value, nil, addCandidate, side) then
+                return false
+            end
+        end
+        return true
     end
     if kind == 'cat-tuple' or kind == 'cat-array' then
         local expanded, complete = ls.vm.expandAliases(actual)

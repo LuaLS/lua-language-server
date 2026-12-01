@@ -393,9 +393,34 @@ function argumentType(value)
         if value[signatureKind] then
             return 'function'
         end
+        local union = ls.vm.asUnion(value)
+        if union then
+            return ls.vm.viewValue(union)
+        end
         return ls.vm.asType(value)?.type or 'table'
     end
     return kind == 'number' and math.type(value) or kind
+end
+
+--- 展示快照值，保留联合成员的顺序。
+---@param value? VM.Value
+---@return string
+function ls.vm.viewValue(value)
+    local union = ls.vm.asUnion(value)
+    if union then
+        local names = {}
+        for index, member in union:each() do
+            names[index] = type(member) == 'table' and argumentType(member) or tostring(member)
+        end
+        return table.concat(names, ' | ')
+    end
+    if type(value) == 'table' then
+        return ls.vm.asType(value)?.type or 'table'
+    end
+    if type(value) == 'string' then
+        return '{%q}' % { value }
+    end
+    return tostring(value)
 end
 
 ---@param vm VM
@@ -441,66 +466,6 @@ local function typeDeclarations(vm, uri, name)
     return declarations, #classes > 0
 end
 
----@param left? VM.Value
----@param right? VM.Value
----@return boolean
-local function sameType(left, right)
-    if left == right then
-        return true
-    end
-    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
-    if not leftType or not rightType or leftType.type ~= rightType.type then
-        return false
-    end
-    local leftClasses, rightClasses = leftType.classes, rightType.classes
-    if not leftClasses or not rightClasses then
-        return leftClasses == rightClasses
-    end
-    if #leftClasses ~= #rightClasses then
-        return false
-    end
-    for index, declaration in ipairs(leftClasses) do
-        local other = rightClasses[index]
-        if declaration.uri ~= other.uri or declaration.node ~= other.node then
-            return false
-        end
-    end
-    return true
-end
-
----@param members VM.ValuePack
----@param value? VM.Value
-local function addUnionMember(members, value)
-    local nested = ls.vm.asType(value)?.members
-    if nested then
-        for index = 1, nested.n do
-            addUnionMember(members, nested[index])
-        end
-        return
-    end
-    for index = 1, members.n do
-        if sameType(members[index], value) then
-            return
-        end
-    end
-    members.n = members.n + 1
-    members[members.n] = value
-end
-
----@param members VM.ValuePack
----@return VM.Value?
-local function unionValue(members)
-    if members.n == 1 then
-        return members[1]
-    end
-    local names = {}
-    for index = 1, members.n do
-        local member = members[index]
-        names[index] = type(member) == 'table' and argumentType(member) or tostring(member)
-    end
-    return ls.vm.createType(table.concat(names, ' | '), members)
-end
-
 ---@param name string
 ---@return VM.Value?
 function typeValue(name)
@@ -508,7 +473,7 @@ function typeValue(name)
         return anyValue
     end
     if name == 'falsy' then
-        return unionValue { false, n = 2 }
+        return ls.vm.falsyValue()
     end
     if name ~= 'nil' then
         return ls.vm.createType(name)
@@ -528,7 +493,7 @@ local function intersectTypeMember(left, right, never)
     if leftKind == 'never' or rightKind == 'never' then
         return never, true
     end
-    if leftKind == 'any' or sameType(left, right) then
+    if leftKind == 'any' or ls.vm.sameTypeMember(left, right) then
         return right, true
     end
     if rightKind == 'any' then
@@ -562,10 +527,10 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 local function intersectTypes(left, right)
-    local leftMembers = ls.vm.asType(left)?.members or { left, n = 1 }
-    local rightMembers = ls.vm.asType(right)?.members or { right, n = 1 }
+    local leftMembers = ls.vm.asUnion(left) or { left, n = 1 }
+    local rightMembers = ls.vm.asUnion(right) or { right, n = 1 }
     local never = ls.vm.createType('never')
-    local members = { n = 0 }
+    local members = ls.vm.createUnion()
     for i = 1, leftMembers.n do
         for j = 1, rightMembers.n do
             local member, complete = intersectTypeMember(leftMembers[i], rightMembers[j], never)
@@ -573,14 +538,14 @@ local function intersectTypes(left, right)
                 return nil, false
             end
             if member ~= never then
-                addUnionMember(members, member)
+                members:add(member)
             end
         end
     end
     if members.n == 0 then
         return never, true
     end
-    return unionValue(members), true
+    return members:result(), true
 end
 
 ---@param context VM.Evaluation
@@ -592,8 +557,8 @@ end
 ---@return boolean complete
 function evaluateLogical(context, uri, rightNode, operator, left)
     local wantTruthy = operator == 'or'
-    local kept, maySkip = ls.vm.filterTruth(left, wantTruthy, unionValue, addUnionMember)
-    local _, mayContinue = ls.vm.filterTruth(left, not wantTruthy, unionValue, addUnionMember)
+    local kept, maySkip = ls.vm.filterTruth(left, wantTruthy)
+    local _, mayContinue = ls.vm.filterTruth(left, not wantTruthy)
     if not maySkip and not mayContinue then
         return typeValue('never'), true
     end
@@ -613,10 +578,10 @@ function evaluateLogical(context, uri, rightNode, operator, left)
     if argumentType(right) == 'never' then
         return kept, true
     end
-    local members = { n = 0 }
-    addUnionMember(members, kept)
-    addUnionMember(members, right)
-    return unionValue(members), true
+    local members = ls.vm.createUnion()
+    members:add(kept)
+    members:add(right)
+    return members:result(), true
 end
 
 --- 在声明文件中解析注解引用的类型。
@@ -653,10 +618,10 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
         if kind == 'cat-intersection' then
             return intersectTypes(left, right)
         end
-        local members = { n = 0 }
-        addUnionMember(members, left)
-        addUnionMember(members, right)
-        return unionValue(members), true
+        local members = ls.vm.createUnion()
+        members:add(left)
+        members:add(right)
+        return members:result(), true
     end
     if kind ~= 'cat-name' then
         return nil, false
@@ -676,10 +641,10 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
                 return nil, false
             end
         end
-        return ls.vm.createType(name, nil, declarations), true
+        return ls.vm.createType(name, declarations), true
     end
     seen = seen or {}
-    local members = { n = 0 }
+    local members = ls.vm.createUnion()
     for _, declaration in ipairs(declarations) do
         local targetUri, target = declaration.uri, declaration.node
         local targetAst = assert(vm.files[targetUri])
@@ -700,9 +665,9 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
         if not complete then
             return nil, false
         end
-        addUnionMember(members, value)
+        members:add(value)
     end
-    return unionValue(members), true
+    return members:result(), true
 end
 
 ---@param value? VM.Value
@@ -758,16 +723,16 @@ end
 
 ---@param value? VM.Value
 ---@param constraint? VM.Value
----@return VM.ValuePack
+---@return VM.Union
 local function intersectAssertion(value, constraint)
-    local left = ls.vm.asType(value)?.members or { value, n = 1 }
-    local right = ls.vm.asType(constraint)?.members or { constraint, n = 1 }
-    local members = { n = 0 }
+    local left = ls.vm.asUnion(value) or { value, n = 1 }
+    local right = ls.vm.asUnion(constraint) or { constraint, n = 1 }
+    local members = ls.vm.createUnion()
     for i = 1, left.n do
         for j = 1, right.n do
             local member, matches = intersectAssertionMember(left[i], right[j])
             if matches then
-                addUnionMember(members, member)
+                members:add(member)
             end
         end
     end
@@ -792,15 +757,15 @@ local function narrowRead(vm, uri, graph, nodeId, value)
                     narrowed = value
                     break
                 end
-                narrowed = unionValue(members)
+                narrowed = members:result()
             end
         end
     end
-    local result, matches = ls.vm.narrowRead(graph, nodeId, narrowed, unionValue, addUnionMember)
+    local result, matches = ls.vm.narrowRead(graph, nodeId, narrowed)
     if matches or narrowed == value then
         return result
     end
-    return (ls.vm.narrowRead(graph, nodeId, value, unionValue, addUnionMember))
+    return (ls.vm.narrowRead(graph, nodeId, value))
 end
 
 ---@param context VM.Evaluation
@@ -951,7 +916,7 @@ local function evaluateInitializer(context, uri, nodeId)
         if name == '_ENV' then
             return base, complete
         end
-        if not complete or type(base) ~= 'table' then
+        if not complete or type(base) ~= 'table' or ls.vm.asUnion(base) then
             return nil, false
         end
         if base == vm.environment then

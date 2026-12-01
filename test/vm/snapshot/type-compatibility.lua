@@ -41,13 +41,21 @@ directions('abc', "abc", true, true)
 directions('abc', string, true, false)
 directions(number, string, false, false)
 
-local numbers = createType('1 | 2', { 1, 2, n = 2 })
-local numberOrString = createType('number | string', { number, string, n = 2 })
-local numberOrBoolean = createType('number | boolean', { number, boolean, n = 2 })
-local wider = createType('number | boolean | string', { number, boolean, string, n = 3 })
-local optional = createType('number | nil', { number, n = 2 })
-local oneOrNumber = createType('1 | number', { 1, number, n = 2 })
-local twoOrNumber = createType('2 | number', { 2, number, n = 2 })
+local function unionOf(...)
+    local union = ls.vm.createUnion()
+    for index = 1, select('#', ...) do
+        union:add((select(index, ...)))
+    end
+    return union
+end
+
+local numbers = unionOf(1, 2)
+local numberOrString = unionOf(number, string)
+local numberOrBoolean = unionOf(number, boolean)
+local wider = unionOf(number, boolean, string)
+local optional = unionOf(number, nil)
+local oneOrNumber = unionOf(1, number)
+local twoOrNumber = unionOf(2, number)
 
 directions(number, numberOrString, true, false)
 directions(numberOrString, numberOrBoolean, false, false)
@@ -58,7 +66,7 @@ directions(1, twoOrNumber, true, false)
 directions(2, oneOrNumber, true, false)
 directions(nil, optional, true, false)
 directions(optional, unknown, false, true)
-directions(createType('unknown | nil', { unknown, n = 2 }), nil, false, true)
+directions(unionOf(unknown, nil), nil, false, true)
 directions(false, unknown, true, true)
 
 lt.assertEquals(canCast(createType 'Record', number), nil)

@@ -51,13 +51,17 @@ end
 
 expectHover('integer')
 local ast = assert(document.ast)
-for index, text in ipairs { 'model = false', "model = 'loaded'" } do
+for index, case in ipairs {
+    { 'model = false', 'boolean' },
+    { "model = 'loaded'", 'string' },
+    { '---@type string | false | nil\nlocal value\nmodel = value', 'string | false | nil' },
+} do
     harness.invoke('textDocument/didChange', {
         textDocument = { uri = modelUri, version = index + 1 },
-        contentChanges = { { text = text } },
+        contentChanges = { { text = case[1] } },
     }, encoding)
     assert(scope:awaitSnapshot(modelUri))
-    expectHover(index == 1 and 'boolean' or 'string')
+    expectHover(case[2])
     assert(document.ast == ast)
 end
 

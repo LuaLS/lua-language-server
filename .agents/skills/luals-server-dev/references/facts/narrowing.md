@@ -66,6 +66,13 @@
 - 代码：`script/vm/flow.lua` 按短路路径记事实，`script/vm/semantic.lua` 筛选左值并按需取右值。
 - 状态：成立。目标工程语义诊断未启用，基线不可测。
 
+## S10 联合独立存储后保留收窄和字段边界
+
+- 断言：独立的 `VM.Union` 按显式成员数遍历，保留 `nil` 和 `false`；联合既不暴露整数槽和 `n` 为 Lua 字段，也不把联合键造成的可能写入当成确定命中。
+- 证据：`test/vm/snapshot/evaluation.lua` 和 `test/vm/snapshot/narrowing.lua`；快照专项及启用的全量回归通过。
+- 代码：`script/vm/union.lua`、`script/vm/flow.lua`、`script/vm/field.lua`。
+- 状态：成立。目标工程语义诊断入口未恢复，基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

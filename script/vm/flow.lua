@@ -638,10 +638,9 @@ end
 
 ---@param value? VM.Value
 ---@param fact integer
----@param unionValue fun(members: VM.ValuePack): VM.Value?
 ---@return VM.Value? value
 ---@return boolean matches
-local function narrowMember(value, fact, unionValue)
+local function narrowMember(value, fact)
     local name = ls.vm.asType(value)?.type
     local allowed = fact & all
     if name == 'any' or name == 'unknown' then
@@ -652,7 +651,7 @@ local function narrowMember(value, fact, unionValue)
             return ls.vm.createType('truly'), true
         end
         if allowed == falsy then
-            return unionValue { false, n = 2 }, true
+            return ls.vm.falsyValue(), true
         end
         if allowed == falseBit then
             return false, true
@@ -678,22 +677,19 @@ end
 
 ---@param value? VM.Value
 ---@param fact integer
----@param unionValue fun(members: VM.ValuePack): VM.Value?
----@param addUnionMember fun(members: VM.ValuePack, value?: VM.Value)
 ---@return VM.Value? narrowed
 ---@return boolean matches
-local function filterValue(value, fact, unionValue, addUnionMember)
-    local members = ls.vm.asType(value)?.members
+local function filterValue(value, fact)
+    local members = ls.vm.asUnion(value)
     if not members then
-        return narrowMember(value, fact, unionValue)
+        return narrowMember(value, fact)
     end
-    local retained = { n = 0 }
+    local retained = ls.vm.createUnion()
     local changed = false
-    for index = 1, members.n do
-        local member = members[index]
-        local narrowed, matches = narrowMember(member, fact, unionValue)
+    for _, member in members:each() do
+        local narrowed, matches = narrowMember(member, fact)
         if matches then
-            addUnionMember(retained, narrowed)
+            retained:add(narrowed)
         end
         changed = changed or not matches or narrowed ~= member
     end
@@ -703,34 +699,30 @@ local function filterValue(value, fact, unionValue, addUnionMember)
     if not changed then
         return value, true
     end
-    return unionValue(retained), true
+    return retained:result(), true
 end
 
 --- 筛出可作为指定真假结果的操作数成员。
 ---@param value? VM.Value
 ---@param wantTruthy boolean
----@param unionValue fun(members: VM.ValuePack): VM.Value?
----@param addUnionMember fun(members: VM.ValuePack, value?: VM.Value)
 ---@return VM.Value? narrowed
 ---@return boolean matches
-function ls.vm.filterTruth(value, wantTruthy, unionValue, addUnionMember)
-    return filterValue(value, wantTruthy and (truthy | openRead) or falsy, unionValue, addUnionMember)
+function ls.vm.filterTruth(value, wantTruthy)
+    return filterValue(value, wantTruthy and (truthy | openRead) or falsy)
 end
 
 --- 按读点仍有效的流事实收窄类型，冲突时保留原值。
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param value? VM.Value
----@param unionValue fun(members: VM.ValuePack): VM.Value?
----@param addUnionMember fun(members: VM.ValuePack, value?: VM.Value)
 ---@return VM.Value? narrowed
 ---@return boolean matches
-function ls.vm.narrowRead(graph, nodeId, value, unionValue, addUnionMember)
+function ls.vm.narrowRead(graph, nodeId, value)
     local read = graph.flowReads[nodeId]
     if not read or graph.capturedWrites[read.root] then
         return value, true
     end
-    local narrowed, matches = filterValue(value, read.fact, unionValue, addUnionMember)
+    local narrowed, matches = filterValue(value, read.fact)
     if matches then
         return narrowed, true
     end

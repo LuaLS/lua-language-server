@@ -17,7 +17,7 @@ end
 local function expectType(vm, uri, node, expected)
     local value, complete = vm:evaluate(uri, node)
     assert(complete and type(value) == 'table')
-    lt.assertEquals(value.type, expected)
+    lt.assertEquals(ls.vm.viewValue(value), expected)
     return value
 end
 
@@ -161,7 +161,7 @@ do
     local value, complete = vm:evaluate('usage.lua', read)
     lt.assertEquals(complete, true)
     assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer | string')
+    lt.assertEquals(ls.vm.viewValue(value), 'integer | string')
 
     publishCode(vm, 'b.lua', '---@alias Id Id\nreturn nil')
     local partial, finished = vm:evaluate('usage.lua', read)
@@ -171,8 +171,9 @@ do
 
     publishCode(vm, 'b.lua', '---@alias Id nil\nreturn nil')
     local updated = expectType(vm, 'usage.lua', read, 'integer | nil')
-    lt.assertEquals(updated.members.n, 2)
-    lt.assertEquals(updated.members[2], nil)
+    local union = assert(ls.vm.asUnion(updated))
+    lt.assertEquals(union.n, 2)
+    lt.assertEquals(union[2], nil)
 end
 
 do

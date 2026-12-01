@@ -32,7 +32,7 @@ local function expectReturnType(code, expected, options)
     local value, complete = evaluateReturn(code, options)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(type(value), 'table', code)
-    lt.assertEquals(value.type, expected, code)
+    lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
 expectReturnType([[
@@ -110,8 +110,11 @@ return value
 
 local function expectFalsy(value)
     assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'false | nil')
-    lt.assertEquals(value.members, { false, n = 2 })
+    lt.assertEquals(ls.vm.viewValue(value), 'false | nil')
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(union.n, 2)
+    lt.assertEquals(union[1], false)
+    lt.assertEquals(union[2], nil)
 end
 
 for _, name in ipairs { 'any', 'unknown', 'truly', 'never' } do
@@ -148,8 +151,8 @@ do
     return value
     ]]
     assert(complete and type(value) == 'table')
-    lt.assertEquals(value.type, 'number | nil')
-    local members = assert(value.members)
+    lt.assertEquals(ls.vm.viewValue(value), 'number | nil')
+    local members = assert(ls.vm.asUnion(value))
     lt.assertEquals(members.n, 2)
     lt.assertEquals(members[2], nil)
 end
@@ -162,7 +165,8 @@ do
     return value
     ]]
     assert(complete and type(value) == 'table')
-    lt.assertEquals(value.members, { 1, 2, 3, n = 3 })
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(table.pack(table.unpack(union, 1, union.n)), { 1, 2, 3, n = 3 })
 end
 
 do
@@ -174,7 +178,11 @@ do
     return value
     ]]
     assert(complete and type(value) == 'table')
-    lt.assertEquals(value.members, { false, 'on', n = 3 })
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(union.n, 3)
+    lt.assertEquals(union[1], false)
+    lt.assertEquals(union[2], 'on')
+    lt.assertEquals(union[3], nil)
 end
 
 expectIncomplete [[
@@ -223,7 +231,7 @@ do
         local value, complete = vm:evaluate('usage.lua', read)
         if expected then
             assert(complete and type(value) == 'table')
-            lt.assertEquals(value.type, expected)
+            lt.assertEquals(ls.vm.viewValue(value), expected)
         else
             lt.assertEquals(complete, false)
             lt.assertEquals(value, nil)
@@ -299,7 +307,7 @@ do
     local field = returnRead(ast)
     local value, complete = vm:evaluate('usage.lua', field)
     assert(complete and type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
     local _, detached = vm:evaluate('usage.lua', assert(ast.next[field]))
     lt.assertEquals(detached, false)
 end
@@ -345,7 +353,7 @@ do
             local value, complete = vm:evaluate('usage.lua', read)
             lt.assertEquals(complete, true, expected)
             assert(type(value) == 'table')
-            lt.assertEquals(value.type, expected)
+            lt.assertEquals(ls.vm.viewValue(value), expected)
             read = assert(ast.next[read])
         end
         local missing, complete = vm:evaluate('usage.lua', read)
@@ -369,6 +377,20 @@ local function expectFieldStatuses(code, results)
         end
     end
 end
+
+expectFieldStatuses([[
+---@type string | false | nil
+local choice
+return choice[1], choice.n
+]], { { 'unknown', false }, { 'unknown', false } })
+
+expectFieldStatuses([[
+---@type 'a' | 'b'
+local key
+local t = { a = false }
+t[key] = true
+return t.a
+]], { { 'unknown', true, false } })
 
 expectFieldStatuses([[
 local t = { flag = false, uncertain = false }
@@ -475,7 +497,7 @@ do
     value, complete = vm:evaluate('caller.lua', call)
     lt.assertEquals(complete, true)
     assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
 end
 
 expectReturnType([[
@@ -657,7 +679,11 @@ do
     ]]
     lt.assertEquals(complete, true)
     assert(type(value) == 'table')
-    lt.assertEquals(value.members, { false, { type = 'record', members = false }, n = 2 })
+    local union = assert(ls.vm.asUnion(value))
+    lt.assertEquals(union.n, 2)
+    lt.assertEquals(union[1], false)
+    lt.assertEquals(union[2], { type = 'record', members = false })
+    lt.assertEquals(ls.vm.asUnion(union[2]), nil)
 end
 
 expectReturn([[
@@ -796,7 +822,7 @@ do
     lt.assertEquals(graph.definitions[ast.first[innerReturn]], functionName)
     local value = vm:evaluate('test.lua', returnRead(ast))
     assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
 end
 
 local function expectReadBindings(code, name, expected)
@@ -912,7 +938,7 @@ do
     local secondResult = assert(ast.next[returnRead(ast)], 'missing second return expression')
     local value = vm:evaluate('test.lua', secondResult)
     assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
 end
 
 -- 表字段与对象身份
@@ -1058,7 +1084,7 @@ do
     ]])
     local value, found = vm:getMainReturn('module.lua')
     assert(type(value) == 'table')
-    lt.assertEquals(value.type, 'integer')
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
     lt.assertEquals(found, true)
 end
 

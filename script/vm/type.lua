@@ -2,27 +2,23 @@
 
 ---@class VM.Type
 ---@field type string
----@field members? VM.ValuePack
 ---@field classes? VM.TypeDeclaration[]
 local M = Class 'VM.Type'
 
---- 初始化抽象类型及其可选的联合成员或类声明。
+--- 初始化抽象类型及其可选的类声明。
 ---@param name string
----@param members? VM.ValuePack
 ---@param classes? VM.TypeDeclaration[]
-function M:__init(name, members, classes)
+function M:__init(name, classes)
     self.type    = name
-    self.members = members
     self.classes = classes
 end
 
 --- 创建快照抽象类型。
 ---@param name string
----@param members? VM.ValuePack
 ---@param classes? VM.TypeDeclaration[]
 ---@return VM.Type
-function ls.vm.createType(name, members, classes)
-    return New 'VM.Type' (name, members, classes)
+function ls.vm.createType(name, classes)
+    return New 'VM.Type' (name, classes)
 end
 
 --- 取得抽象类型对象；普通 Lua 值返回 nil。
@@ -33,6 +29,34 @@ function ls.vm.asType(value)
         ---@cast value VM.Type
         return value
     end
+end
+
+--- 判断两个非联合成员是否相同。
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean
+function ls.vm.sameTypeMember(left, right)
+    if left == right then
+        return true
+    end
+    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
+    if not leftType or not rightType or leftType.type ~= rightType.type then
+        return false
+    end
+    local leftClasses, rightClasses = leftType.classes, rightType.classes
+    if not leftClasses or not rightClasses then
+        return leftClasses == rightClasses
+    end
+    if #leftClasses ~= #rightClasses then
+        return false
+    end
+    for index, declaration in ipairs(leftClasses) do
+        local other = rightClasses[index]
+        if declaration.uri ~= other.uri or declaration.node ~= other.node then
+            return false
+        end
+    end
+    return true
 end
 
 local basicTypes = {
@@ -68,8 +92,8 @@ end
 function ls.vm.canCast(source, target)
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
-    local sourceMembers = sourceType?.members
-    local targetMembers = targetType?.members
+    local sourceMembers = ls.vm.asUnion(source)
+    local targetMembers = ls.vm.asUnion(target)
     if sourceMembers then
         local complete = true
         for index = 1, sourceMembers.n do

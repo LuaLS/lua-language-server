@@ -58,10 +58,10 @@ local function rawFieldStatus(value)
         return 'missing'
     end
     local abstract = ls.vm.asType(value)
-    local members = abstract?.members
+    local members = ls.vm.asUnion(value)
     if members then
-        for index = 1, members.n do
-            if rawFieldStatus(members[index]) ~= 'found' then
+        for _, member in members:each() do
+            if rawFieldStatus(member) ~= 'found' then
                 return 'unknown'
             end
         end
@@ -84,7 +84,9 @@ end
 local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
     local graph = context.vm:getGraph(uri)
     local writes = graph?.fieldWrites
-    local uncertain = queryStatus and (key == nil or key ~= key or ls.vm.asType(key) ~= nil)
+    local uncertain = queryStatus and (
+        key == nil or key ~= key or ls.vm.asType(key) ~= nil or ls.vm.asUnion(key) ~= nil
+    )
     if writes then
         local offset = guide.getRange(ast, nodeId)
         for index = #writes, 1, -1 do
@@ -93,7 +95,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 local receiver = ast.first[write.target]
                 local writtenKey, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
                 local matches = not keyComplete or rawequal(writtenKey, key)
-                local abstractKey = queryStatus and ls.vm.asType(writtenKey)
+                local abstractKey = queryStatus and (ls.vm.asType(writtenKey) or ls.vm.asUnion(writtenKey))
                 if matches or abstractKey then
                     local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
                     if not baseComplete then
@@ -237,6 +239,9 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
         if abstract.classes then
             return evaluateClassField(context.vm, abstract.classes, key, queryStatus)
         end
+        return nil, false, 'unknown'
+    end
+    if ls.vm.asUnion(base) then
         return nil, false, 'unknown'
     end
     if base == context.vm.environment and type(key) == 'string' then

@@ -573,6 +573,30 @@ return sample()
 ]]
 
 expectReturnType([[
+---@class Record
+---@field id integer
+---@type Record
+local record
+---@type fun<T>(value: T): T
+local function identity(value) end
+local copy = identity(record)
+return copy.id
+]], 'integer')
+
+expectReturnType([[
+---@class Record
+---@field id integer
+---@type Record
+local record
+---@type Record
+local other
+---@type fun<T>(left: T, right: T): T
+local function choose(left, right) end
+local copy = choose(record, other)
+return copy.id
+]], 'integer')
+
+expectReturnType([[
 ---@type fun(value: number): boolean
 local function check(value) end
 return check(1)

@@ -217,31 +217,38 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }, true
 end
 
+---@alias VM.GenericArgument string|VM.Type|VM.Union
+
 ---@param value? VM.Value
----@return string|VM.Union
+---@return VM.GenericArgument
 local function argumentType(value)
+    local abstract = ls.vm.asType(value)
+    if abstract and abstract.classes then
+        return abstract
+    end
     return ls.vm.asUnion(value) or ls.vm.valueType(value)
 end
 
----@param left string|VM.Union
----@param right string|VM.Union
+---@param left VM.GenericArgument
+---@param right VM.GenericArgument
 ---@return boolean
 local function sameArgumentType(left, right)
-    if left == right then
+    if ls.vm.sameTypeMember(left, right) then
         return true
     end
-    if type(left) == 'string' or type(right) == 'string' or left.n ~= right.n then
+    local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
+    if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
         return false
     end
-    for index, member in left:each() do
-        if not ls.vm.sameTypeMember(member, right[index]) then
+    for index, member in leftUnion:each() do
+        if not ls.vm.sameTypeMember(member, rightUnion[index]) then
             return false
         end
     end
     return true
 end
 
----@param binding string|VM.Union
+---@param binding VM.GenericArgument
 ---@return VM.Value?
 local function boundValue(binding)
     if type(binding) == 'string' then
@@ -251,7 +258,7 @@ local function boundValue(binding)
 end
 
 ---@param signature VM.Signature
----@param arguments { n: integer, [integer]: (string|VM.Union)? }
+---@param arguments { n: integer, [integer]: VM.GenericArgument? }
 ---@return VM.ValuePack
 local function applySignature(signature, arguments)
     local bindings = {}

@@ -13,14 +13,6 @@
 ---@field callbackInputs table<string, VM.ValuePack?>
 ---@field callbackOutputs table<string, VM.Union>
 ---@field constraints table<string, VM.ValuePack?>
----@field sameArgumentType fun(self: VM.SignatureInference, left: VM.Value?, right: VM.Value?): boolean
----@field literalFamily fun(self: VM.SignatureInference, value: VM.Value?): string?
----@field usesGeneric fun(self: VM.SignatureInference, scope: VM.SignatureInferenceScope, nodeId: integer): boolean
----@field inferCompoundArgument fun(self: VM.SignatureInference, scope: VM.SignatureInferenceScope, nodeId: integer, actual: VM.Value?, tableLiteral: true?, side: VM.CallbackSlot?): boolean
----@field addCandidate fun(self: VM.SignatureInference, scope: VM.SignatureInferenceScope, name: string, actual: VM.Value?, side: VM.CallbackSlot?): boolean
----@field inferTypeArguments fun(self: VM.SignatureInference, arguments: VM.ValuePack, tableLiterals: table<integer, true?>): table<string, VM.ValuePack?>?, table<string, VM.ValuePack?>?
----@field inferIndexedTableLiteral fun(self: VM.SignatureInference, scope: VM.SignatureInferenceScope, indexFields: VM.IndexFieldNode[], actual: VM.Value?, side: VM.CallbackSlot?): boolean
----@field inferGenericAliasArgument fun(self: VM.SignatureInference, scope: VM.SignatureInferenceScope, nodeId: integer, actual: VM.Value?, tableLiteral: true?, side: VM.CallbackSlot?): boolean
 local Inference = Class 'VM.SignatureInference'
 
 ---@param vm VM

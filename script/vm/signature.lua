@@ -319,21 +319,26 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual)
             return name, actual, true
         end
     end
-    if kind ~= 'cat-union' and kind ~= 'cat-intersection' then
+    local branch, constraint
+    if kind == 'cat-optional' then
+        branch = ast.first[nodeId]
+    elseif kind == 'cat-union' or kind == 'cat-intersection' then
+        local left = ast.first[nodeId]
+        local right = ast.next[left]
+        local leftGeneric = usesGeneric(ast, left, generics)
+        local rightGeneric = usesGeneric(ast, right, generics)
+        if leftGeneric == rightGeneric then
+            return nil, nil, true
+        end
+        branch = leftGeneric and left or right
+        local fixed = leftGeneric and right or left
+        local complete
+        constraint, complete = ls.vm.evaluateType(vm, uri, fixed)
+        if not complete then
+            return nil, nil, false
+        end
+    else
         return nil, nil, true
-    end
-    local left = ast.first[nodeId]
-    local right = ast.next[left]
-    local leftGeneric = usesGeneric(ast, left, generics)
-    local rightGeneric = usesGeneric(ast, right, generics)
-    if leftGeneric == rightGeneric then
-        return nil, nil, true
-    end
-    local branch = leftGeneric and left or right
-    local fixed = leftGeneric and right or left
-    local constraint, complete = ls.vm.evaluateType(vm, uri, fixed)
-    if not complete then
-        return nil, nil, false
     end
     if kind == 'cat-intersection' then
         local compatible = ls.vm.canCast(actual, constraint)
@@ -368,7 +373,7 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual)
             end
         end
     end
-    return inferCompoundArgument(vm, uri, branch, generics, actual)
+    return inferCompoundArgument(vm, uri, assert(branch), generics, actual)
 end
 
 ---@param vm VM

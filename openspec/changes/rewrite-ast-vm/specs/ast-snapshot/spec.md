@@ -43,9 +43,14 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 绑定并返回字面量 `42`
 
 #### Scenario: 泛型绑定代入整个签名
-- **WHEN** 使用 `42` 调用 `fun<T>(value: T, other: T?): (T?, T | false, T & number)`
+- **WHEN** 以 `42` 和 `nil` 调用 `fun<T>(value: T, other: T?): (T?, T | false, T & number)`
 - **THEN** VM SHALL 由 `value` 推断 `T = 42`，将形参实例化为 `42` 和 `42 | nil`，再从实例化后的签名依次读取 `42 | nil`、`42 | false` 和 `42`
-- **AND** VM SHALL NOT 修改原签名、读取函数体或根据 `other` 的组合类型反推 `T`
+- **AND** VM SHALL NOT 修改原签名或读取函数体
+
+#### Scenario: 可选形参按联合规则反推
+- **WHEN** `T?` 接收 `false | nil`，或 `fun<T>(a: T, b: T?): T` 接收 `(42, 21)`
+- **THEN** VM SHALL 分别推断 `T` 为 `false` 和 `42 | 21`
+- **AND** `T?` 收到 `nil` 或省略时 SHALL NOT 提供候选
 
 #### Scenario: 泛型候选宽化只用于验证合并
 - **WHEN** 从求值结果为 `42` 和 `21` 的两个实参推断同一个无约束泛型 `T`

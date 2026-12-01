@@ -600,7 +600,7 @@ do
     local ast = publishCode(vm, uri, [[
     ---@type fun<T>(value: T, other: T?): (T?, T | false, T & number, T)
     local function sample(value, other) end
-    local a, b, c, d = sample(42, 'ignored')
+    local a, b, c, d = sample(42, nil)
     local e, f, g, h = sample(false)
     local i, j, k, l = sample(nil)
     return a, b, c, d, e, f, g, h, i, j, k, l, sample
@@ -621,6 +621,26 @@ do
     lt.assertEquals(signature.parameters[1].type, 'T')
     lt.assertEquals(signature.returns[4].type, 'T')
 end
+
+expectReturnType([[
+---@type fun<T>(value: T, other: T?): T
+local function choose(value, other) end
+return choose(42, 21)
+]], '42 | 21')
+
+expectReturn([[
+---@type fun<T>(value: T?): T
+local function choose(value) end
+---@type false | nil
+local value
+return choose(value)
+]], false)
+
+expectReturnType([[
+---@type fun<T>(value: T?): T
+local function choose(value) end
+return choose(nil)
+]], 'any')
 
 expectIncomplete [[
 ---@type fun<T>(value: T, other: T | Missing): T

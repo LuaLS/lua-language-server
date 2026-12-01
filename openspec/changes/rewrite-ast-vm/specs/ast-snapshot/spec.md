@@ -121,6 +121,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 优先匹配对应的字面量索引，否则匹配宽索引，推断得到 `[number, string]`
 - **AND** 缺少匹配的槽位 SHALL NOT 提供泛型候选，显式 `nil` SHALL 保留为候选
 
+#### Scenario: 数组从单索引声明反推
+- **WHEN** `T[]` 形参接收 `{ [integer]: string }` 或 `{ [number]: string }` 的实参
+- **THEN** VM SHALL 从索引值推断 `T = string`
+- **AND** 显式 `nil` SHALL 保留为候选；多索引表不在本批范围内
+
 #### Scenario: 数值幂折叠保留浮点类型
 - **WHEN** VM 折叠内建数值幂运算 `^`
 - **THEN** 结果 SHALL 是浮点数，即使操作数和结果的数值恰好都是整数；例如 `1 ^ 2` 折叠为 `1.0`，`-1 ^ 2` 折叠为 `-1.0`

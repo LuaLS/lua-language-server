@@ -522,6 +522,17 @@ local function inferCompoundArgument(vm, uri, nodeId, generics, actual, tableLit
         if array then
             return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, array[1], nil, addCandidate, side)
         end
+        local indexer = abstract?.indexer
+        if indexer then
+            local key, keyComplete = ls.vm.expandAliases(indexer[1])
+            if not keyComplete then
+                return false
+            end
+            local keyType = ls.vm.asType(key)?.type
+            if keyType == 'integer' or keyType == 'number' then
+                return inferCompoundArgument(vm, uri, assert(ast.first[nodeId]), generics, indexer[2], nil, addCandidate, side)
+            end
+        end
         if tuple then
             if tuple.n == 0 then
                 return true

@@ -1000,6 +1000,51 @@ local values
 return infer(values)
 ]], 'number | string')
 
+for _, key in ipairs { 'integer', 'number' } do
+    expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type { [{}]: string }
+local values
+return infer(values)
+]] % { key }, 'string')
+end
+
+expectReturnType([[
+---@alias NumericIndex integer
+---@alias Indexed { [NumericIndex]: false | nil }
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type Indexed
+local values
+return infer(values)
+]], 'false | nil')
+
+expectReturn([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type { [integer]: nil }
+local values
+return infer(values)
+]], nil)
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type { [string]: number }
+local values
+return infer(values)
+]], 'any')
+
+expectIncomplete [[
+---@alias Index Missing
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type { [Index]: string }
+local values
+return infer(values)
+]]
+
 expectReturnType([[
 ---@type fun<T>(values: T[]?): T[]
 local function infer(values) end

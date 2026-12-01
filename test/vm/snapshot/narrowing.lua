@@ -144,14 +144,15 @@ if box.value then return end
 return box.value
 ]], 'false | nil')
 
-local function expectReadTypes(code, expected, options)
+local function expectReadTypes(code, expected, options, name)
     local vm = newVM()
     local ast = snapshot.parse(code, options)
     lt.assertEquals(#ast.errors, 0, code)
     vm:publish('test.lua', ast)
+    name = name or 'value'
     local index = 0
     for nodeId, kind in ipairs(ast.kind) do
-        if kind == 'read' and ast.data[nodeId] == 'value' then
+        if kind == 'read' and ast.data[nodeId] == name then
             index = index + 1
             local value, complete = vm:evaluate('test.lua', nodeId)
             lt.assertEquals(complete, true, code)
@@ -645,6 +646,61 @@ if value ~= nil then
     use(value)
 end
 ]], { 'string | nil', 'string | nil', 'string | nil', 'string | nil' })
+
+expectReadTypes([[
+local value = 'text'
+if value then
+    use(value)
+end
+]], { '"text"', '"text"' })
+
+local overloadDeclaration = [[
+---@overload fun(): true
+---@overload fun(): false, string
+local function check() end
+]]
+
+local overloadFlow = overloadDeclaration .. [[
+local ok, err = check()
+if ok then
+    use(ok)
+    use(err)
+else
+    use(ok)
+    use(err)
+end
+return ok, err
+]]
+
+expectReadTypes(overloadFlow, { 'true | false', 'true', 'false', 'true | false' }, nil, 'ok')
+expectReadTypes(overloadFlow, { 'nil', 'string', 'nil | string' }, nil, 'err')
+
+expectReadTypes(overloadDeclaration .. [[
+local ok, err = check()
+ok = true
+if ok then
+    use(err)
+end
+]], { 'nil | string' }, nil, 'err')
+
+expectReadTypes(overloadDeclaration .. [[
+local ok, err = check()
+local function change()
+    ok = false
+end
+if ok then
+    change()
+    use(err)
+end
+]], { 'nil | string' }, nil, 'err')
+
+expectReadTypes(overloadDeclaration .. [[
+local ok, err = check()
+---@cast ok false
+if ok then
+    use(err)
+end
+]], { 'nil | string' }, nil, 'err')
 
 expectReadTypes(maybeString .. [[
 if value == nil then goto done end

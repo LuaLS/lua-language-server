@@ -284,6 +284,9 @@ local function basicKind(value, abstract)
         end
         return nil
     end
+    if ls.vm.isFunctionSignature(value) then
+        return 'function'
+    end
     local kind = type(value)
     if kind == 'number' then
         return math.type(value)

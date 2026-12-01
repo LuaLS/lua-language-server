@@ -309,5 +309,10 @@
   2. 「参数反推写回变量」是否该只作用于该次读取（整段停是净变差，见上）
 - 状态：目标工程侧已收敛（218 → 216）；引擎侧两个候选仍 open
 
+## 快照 VM：LuaCats 重载选择与多返回槽相关收窄
 
-
+- 断言：`---@overload` 集合与 `VM.Union` 分离；调用按实参确定匹配并按最接近元数及参数特异性选择。无确定匹配时保留全部候选，平局或互不支配的候选均参与返回值合并。多返回槽逐槽合并，缺少的槽位按 `nil` 补齐；同一调用的兄弟槽位在分支读点可按原始候选包相关收窄。
+- 证据：`test/vm/snapshot/evaluation.lua`（字面量 `false`、可选/缺省参数、变参、无匹配、`any` 实参、基签名、候选并集及槽位 `nil` 补齐）；`test/vm/snapshot/narrowing.lua`（兄弟槽真假收窄、合流、重赋值、闭包写入、`---@cast` 覆盖及分支读点）。
+- 代码：`script/vm/signature-overload.lua` 解析候选、调用选择及返回槽过滤；`script/vm/ast.lua` 为展开尾调用的首个目标保留返回槽，并维护声明级来源；`script/vm/semantic.lua` 从声明级来源解析分支读点；`script/vm/flow.lua` 只记录同一稳定调用源的兄弟槽事实，并在重赋值、捕获写入或 cast 覆盖时保守跳过。
+- 边界：未实现函数签名结构相容性或其类型检查 hook；重载集合仍作为 `function` 值识别。
+- 状态：成立；`bin\\lua-language-server.exe --test vm.snapshot` 通过，目标工程语义诊断入口未启用，基线不可测。

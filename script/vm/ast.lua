@@ -357,6 +357,12 @@ local function bindAssignment(ast, statement, locals, graph)
         if initializer == nil then
             initializer = not tailCall
         end
+        local slot
+        if value and not ast.next[value] and ast.kind[value] == 'call' then
+            slot = { call = value, index = 1 }
+        elseif not value and tailCall then
+            slot = { call = tailCall, index = tailIndex }
+        end
         if ast.kind[target] == 'read' then
             local declaration = graph.definitions[target]
             if declaration then
@@ -366,7 +372,6 @@ local function bindAssignment(ast, statement, locals, graph)
                 end
                 graph.initializers[declaration] = localInitializer
                 graph.initializers[target] = localInitializer
-                local slot = not value and tailCall and { call = tailCall, index = tailIndex } or nil
                 graph.returnSlots[declaration] = slot
                 graph.returnSlots[target] = slot
                 graph.declaredInitializers[target] = localInitializer
@@ -385,16 +390,16 @@ local function bindAssignment(ast, statement, locals, graph)
         and (receiver or name ~= '_ENV')
         and graph.environments[receiver or target] == true then
             graph.globalWrites[target] = {
-                initializer = not value and tailCall or initializer,
+                initializer = slot and slot.call or initializer,
                 finish = finish,
-                returnIndex = not value and tailIndex or nil,
+                returnIndex = slot?.index,
             }
         elseif graph.fieldWrites and ast.kind[target] == 'field' then
             graph.fieldWrites[#graph.fieldWrites+1] = {
                 target = target,
                 finish = finish,
-                initializer = not value and tailCall or initializer,
-                returnIndex = not value and tailIndex or nil,
+                initializer = slot and slot.call or initializer,
+                returnIndex = slot?.index,
             }
         end
         if value then
@@ -503,6 +508,12 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             while child and ast.kind[child] == 'name' do
                 local name = ast.data[child]
                 local valueNode = value or not tailCall
+                local slot
+                if value and not ast.next[value] and ast.kind[value] == 'call' then
+                    slot = { call = value, index = 1 }
+                elseif not value and tailCall then
+                    slot = { call = tailCall, index = tailIndex }
+                end
                 if kind == 'local' then
                     if valueNode ~= true then
                         graph.initializers[child] = valueNode
@@ -510,16 +521,17 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     graph.declaredInitializers[child] = value
                     locals[name] = child
                     localCount = addLocalBinding(graph, localCounter, child, localCount)
-                    if not value and tailCall then
-                        local slot = { call = tailCall, index = tailIndex }
-                        graph.returnSlots[child] = slot
+                    graph.returnSlots[child] = slot
+                    if slot then
                         graph.declaredReturnSlots[child] = slot
+                    else
+                        graph.declaredReturnSlots[child] = nil
                     end
                 elseif graph.globalWrites and bindEnvironment(locals, graph) == true then
                     graph.globalWrites[child] = {
-                        initializer = not value and tailCall or valueNode,
+                        initializer = slot and slot.call or valueNode,
                         finish = finish,
-                        returnIndex = not value and tailIndex or nil,
+                        returnIndex = slot?.index,
                     }
                 end
                 if kind == 'global' then
@@ -651,7 +663,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             signatureGroup = nil
         end
         if  not signatureGroup
-        and (kind == 'cat-param' or kind == 'cat-return')
+        and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload')
         and not ast.trailingAnnotations[statement] then
             signatureGroup = statement
         end

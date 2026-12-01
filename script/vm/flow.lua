@@ -3,7 +3,7 @@
 ---@alias VM.FlowFields table<integer, table<VM.FlowKey, VM.FlowKeyedSubject>>
 ---@alias VM.FlowTypes table<integer, table<string, VM.FlowKeyedSubject>>
 ---@alias VM.FlowSubject integer|VM.FlowKeyedSubject
----@alias VM.FlowRead { root: integer, fact: integer }
+---@alias VM.FlowRead { root?: integer, fact?: integer, returnFacts?: table<integer, boolean> }
 ---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean }
 ---@alias VM.FlowCastAction { node: integer, key: string, mode: 'replace'|'add'|'remove' }
 ---@alias VM.FlowCastSequence VM.FlowCastAction[]
@@ -598,10 +598,13 @@ end
 ---@param fields VM.FlowFields
 ---@param types VM.FlowTypes
 ---@param reached VM.FlowPoint[]
-local function recordReadFacts(ast, graph, fields, types, reached)
+---@param castOverridden table<integer, true>
+local function recordReadFacts(ast, graph, fields, types, reached, castOverridden)
+    local invalidReturnFacts = {}
     for _, point in ipairs(reached) do
         for _, read in ipairs(point.reads or {}) do
             local subject = subjectOf(ast, graph, fields, read)
+            local flowRead = graph.flowReads[read] or {}
             if type(subject) == 'number' then
                 local known = types[subject]
                 if known then
@@ -616,14 +619,58 @@ local function recordReadFacts(ast, graph, fields, types, reached)
                         graph.typeReads[read] = nodes
                     end
                 end
+                ---@type { call: integer, index: integer }?
+                local slot = graph.returnSlots[subject] or graph.declaredReturnSlots[subject]
+                if graph.reassignedLocals[subject] or graph.capturedWrites[subject] or castOverridden[subject] then
+                    slot = nil
+                end
+                if slot then
+                    for related, relatedFact in pairs(point.facts or {}) do
+                        local relatedSlot = type(related) == 'number'
+                            and (graph.returnSlots[related] or graph.declaredReturnSlots[related])
+                        if relatedSlot?.call == slot.call
+                        and related ~= subject
+                        and not graph.reassignedLocals[related]
+                        and not graph.capturedWrites[related]
+                        and not castOverridden[related] then
+                            local allowed = relatedFact & all
+                            local wantTruthy
+                            if allowed == truthy then
+                                wantTruthy = true
+                            elseif allowed == falsy then
+                                wantTruthy = false
+                            end
+                            if wantTruthy ~= nil then
+                                local invalid = invalidReturnFacts[read] or {}
+                                if not invalid[related] then
+                                    local facts = flowRead.returnFacts or {}
+                                    local previous = facts[related]
+                                    if previous == nil then
+                                        facts[related] = wantTruthy
+                                        flowRead.returnFacts = facts
+                                    elseif previous ~= wantTruthy then
+                                        facts[related] = nil
+                                        invalid[related] = true
+                                        invalidReturnFacts[read] = invalid
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
             end
             local fact = subject and point.facts?[subject]
             if subject and fact then
                 if type(subject) == 'number' then
-                    graph.flowReads[read] = { root = subject, fact = fact }
+                    flowRead.root = subject
+                    flowRead.fact = fact
                 elseif not point.calls or point.calls == 1 and point.outerCall then
-                    graph.flowReads[read] = { root = subject.root, fact = fact }
+                    flowRead.root = subject.root
+                    flowRead.fact = fact
                 end
+            end
+            if next(flowRead) then
+                graph.flowReads[read] = flowRead
             end
         end
     end
@@ -856,7 +903,6 @@ local function analyzeBlock(ast, graph, root)
     end
     resolveJumps(jumps)
     local reached = solveFacts(graph, entry)
-    recordReadFacts(ast, graph, fields, types, reached)
 
     local predecessors = {}
     local castPredecessors = {}
@@ -874,6 +920,14 @@ local function analyzeBlock(ast, graph, root)
     end
     local castInputs = solveCastStates(graph, entry, reached, castPredecessors)
     recordCastReads(ast, graph, fields, reached, castInputs)
+    local castOverridden = {}
+    for read in pairs(graph.castReads) do
+        local declaration = graph.definitions[read]
+        if declaration then
+            castOverridden[declaration] = true
+        end
+    end
+    recordReadFacts(ast, graph, fields, types, reached, castOverridden)
     for _, point in ipairs(reached) do
         for _, read in ipairs(point.reads or {}) do
             local declaration = graph.definitions[read]
@@ -1041,7 +1095,10 @@ end
 ---@return boolean? matches # nil 表示展开未完成
 function ls.vm.narrowRead(graph, nodeId, value)
     local read = graph.flowReads[nodeId]
-    if not read or graph.capturedWrites[read.root] then
+    if not read or read.root and graph.capturedWrites[read.root] then
+        return value, true
+    end
+    if not read.fact then
         return value, true
     end
     local narrowed, matches = filterValue(value, read.fact)

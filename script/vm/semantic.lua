@@ -1,5 +1,5 @@
 ---@alias VM.Value number|boolean|string|table
----@alias VM.ValuePack { n: integer, [integer]: VM.Value? }
+---@alias VM.ValuePack { n: integer, [integer]: VM.Value?, alternatives?: VM.ValuePack[] }
 
 ---@class VM
 ---@field values table<Uri, table<integer, VM.Value?>?>
@@ -204,6 +204,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 local function narrowRead(vm, uri, graph, nodeId, value)
+    value = ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     local types = graph.typeReads[nodeId]
     local narrowed = value
     if types and not graph.capturedWrites[graph.definitions[nodeId]] then
@@ -299,10 +300,16 @@ local function evaluateInitializer(context, uri, nodeId)
         return members:result(), true
     end
     local slot = graph.returnSlots[nodeId]
+    if not slot and declaration then
+        slot = graph.declaredReturnSlots[declaration]
+    end
     if slot then
         return ls.vm.evaluateNode(context, uri, slot.call, slot.index)
     end
     local initializer = graph.initializers[nodeId]
+    if initializer == nil and declaration then
+        initializer = graph.declaredInitializers[declaration]
+    end
     local environment = graph.environments[nodeId]
     if environment == true then
         local name = ast.data[nodeId]

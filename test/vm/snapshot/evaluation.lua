@@ -478,6 +478,123 @@ do
     lt.assertEquals(nextSignature.parameters, { { name = 'first', type = 'any' } })
 end
 
+expectReturn([[
+---@overload fun(value: string): true
+---@overload fun(value: integer): false
+local function choose(value) end
+return choose('text')
+]], true)
+
+expectReturn([[
+---@overload fun(value: string): true
+---@overload fun(value: integer): false
+local function choose(value) end
+return choose(42)
+]], false)
+
+expectReturn([[
+---@overload fun(value: string): 'text'
+---@param value any
+---@return 'fallback'
+local function choose(value) end
+return choose(false)
+]], 'fallback')
+
+expectReturnType([[
+local function choose(value) end
+---@overload fun(value: string): true
+return choose('text')
+]], 'any')
+
+expectReturnType([[
+---@overload fun(): true
+---@overload fun(): false, string
+local function check() end
+local ok, err = check()
+return ok
+]], 'true | false')
+
+expectReturnType([[
+---@overload fun(): true
+---@overload fun(): false, string
+local function check() end
+local ok, err = check()
+return err
+]], 'nil | string')
+
+expectReturnType([[
+---@overload fun(): true
+---@overload fun(): false, string
+local function check() end
+local ok, err
+ok, err = check()
+return err
+]], 'nil | string')
+
+expectReturn([[
+---@overload fun(flag: false): 'off'
+---@overload fun(flag: boolean): 'boolean'
+local function describe(flag) end
+return describe(false)
+]], 'off')
+
+expectReturn([[
+---@overload fun(value?: string): 'optional'
+---@overload fun(): 'none'
+local function describe(value) end
+return describe()
+]], 'none')
+
+expectReturn([[
+---@overload fun(...: string): 'strings'
+---@overload fun(value: number): 'number'
+local function describe(...) end
+return describe('first', 'second')
+]], 'strings')
+
+expectReturnType([[
+---@overload fun(...: string): 'strings'
+---@overload fun(left: string, right: string): 'fixed'
+local function describe(...) end
+return describe('first', 'second')
+]], '"strings" | "fixed"')
+
+expectReturnType([[
+---@overload fun(value: string): 'text'
+---@overload fun(value: integer): 'integer'
+local function describe(value) end
+return describe(false)
+]], '"text" | "integer"')
+
+expectReturnType([[
+---@overload fun(value: string): 'text'
+---@overload fun(value: integer): 'integer'
+local function describe(value) end
+---@type any
+local value
+return describe(value)
+]], '"text" | "integer"')
+
+expectReturnType([[
+---@overload fun(left: string, right: any): 'left'
+---@overload fun(left: any, right: string): 'right'
+local function choose(left, right) end
+return choose('first', 'second')
+]], '"left" | "right"')
+
+do
+    local value, complete = evaluateReturn [[
+    ---@overload fun(value: string): true
+    ---@overload fun(value: integer): false
+    local function choose(value) end
+    return choose
+    ]]
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.isOverloadSet(value), true)
+    lt.assertEquals(ls.vm.asUnion(value), nil)
+    lt.assertEquals(ls.vm.valueType(value), 'function')
+end
+
 for _, annotation in ipairs {
     '---@param item string?\n---@param flag false',
     '---@type fun(item: string?, flag: false)',

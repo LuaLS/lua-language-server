@@ -347,6 +347,18 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }, true
 end
 
+--- 从函数声明注解构造基础签名。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param annotation? integer
+---@return VM.Signature? signature
+---@return boolean complete
+function ls.vm.evaluateDeclaredSignature(vm, uri, ast, nodeId, annotation)
+    return declaredSignature(vm, uri, ast, nodeId, annotation)
+end
+
 ---@alias VM.CallbackSlot 'parameters' | 'returns'
 
 ---@param scope VM.SignatureInferenceScope
@@ -854,47 +866,51 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param callee? integer
 ---@param signature VM.Signature
+---@param arguments? VM.ValuePack
+---@param tableLiterals? table<integer, true?>
 ---@return VM.ValuePack? results
 ---@return boolean complete
-local function evaluateSignature(context, uri, ast, callee, signature)
-    local arguments = { n = 0 }
+local function evaluateSignature(context, uri, ast, callee, signature, arguments, tableLiterals)
     if next(signature.generics) then
-        local tableLiterals = {}
-        if ast.kind[callee] == 'method' then
-            local receiverNode = ast.first[callee]
-            local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
-            if not complete then
-                return nil, false
-            end
-            arguments.n = 1
-            arguments[1] = receiver
-            tableLiterals[1] = isTableLiteral(ast, receiverNode)
-        end
-        local argument = ast.next[callee]
-        while argument do
-            local following = ast.next[argument]
-            local expand = not following and ast.kind[argument] == 'call'
-            local value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
-            if not complete then
-                return nil, false
-            end
-            if expand then
-                if type(value) ~= 'table' then
+        if not arguments then
+            arguments = { n = 0 }
+            tableLiterals = {}
+            if ast.kind[callee] == 'method' then
+                local receiverNode = ast.first[callee]
+                local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
+                if not complete then
                     return nil, false
                 end
-                for index = 1, value.n do
-                    arguments.n = arguments.n + 1
-                    arguments[arguments.n] = value[index]
-                end
-            else
-                arguments.n = arguments.n + 1
-                arguments[arguments.n] = value
-                tableLiterals[arguments.n] = isTableLiteral(ast, argument)
+                arguments.n = 1
+                arguments[1] = receiver
+                tableLiterals[1] = isTableLiteral(ast, receiverNode)
             end
-            argument = following
+            local argument = ast.next[callee]
+            while argument do
+                local following = ast.next[argument]
+                local expand = not following and ast.kind[argument] == 'call'
+                local value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
+                if not complete then
+                    return nil, false
+                end
+                if expand then
+                    if type(value) ~= 'table' then
+                        return nil, false
+                    end
+                    for index = 1, value.n do
+                        arguments.n = arguments.n + 1
+                        arguments[arguments.n] = value[index]
+                    end
+                else
+                    arguments.n = arguments.n + 1
+                    arguments[arguments.n] = value
+                    tableLiterals[arguments.n] = isTableLiteral(ast, argument)
+                end
+                argument = following
+            end
         end
         local inference = New 'VM.SignatureInference' (context.vm, signature)
-        local bindings, packs = inference:inferTypeArguments(arguments, tableLiterals)
+        local bindings, packs = inference:inferTypeArguments(arguments, tableLiterals or {})
         if not bindings or not packs then
             return nil, false
         end
@@ -905,6 +921,20 @@ local function evaluateSignature(context, uri, ast, callee, signature)
         signature = instance
     end
     return getReturnPack(signature), true
+end
+
+--- 根据已匹配的函数签名求取调用返回值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param callee? integer
+---@param signature VM.Signature
+---@param arguments? VM.ValuePack
+---@param tableLiterals? table<integer, true?>
+---@return VM.ValuePack? results
+---@return boolean complete
+function ls.vm.evaluateSignatureCall(context, uri, ast, callee, signature, arguments, tableLiterals)
+    return evaluateSignature(context, uri, ast, callee, signature, arguments, tableLiterals)
 end
 
 --- 判断值是否为函数签名。
@@ -920,10 +950,13 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param nodeId integer
----@return VM.Signature? signature
+---@return (VM.Signature|VM.OverloadSet)? signature
 ---@return boolean complete
 function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     local annotation = graph.signatures[nodeId]
+    if annotation and ls.vm.hasOverloads(ast, annotation) then
+        return ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
+    end
     local signature, complete
     if ast.kind[annotation] == 'cat-function' then
         signature, complete = annotatedSignature(vm, uri, ast, annotation)
@@ -947,6 +980,10 @@ end
 function ls.vm.evaluateCall(context, uri, ast, nodeId)
     local callee = ast.first[nodeId]
     local signature, complete = ls.vm.evaluateNode(context, uri, callee)
+    if complete and ls.vm.isOverloadSet(signature) then
+        ---@cast signature VM.OverloadSet
+        return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, signature)
+    end
     if complete and ls.vm.isSignature(signature) then
         ---@cast signature VM.Signature
         return evaluateSignature(context, uri, ast, callee, signature)

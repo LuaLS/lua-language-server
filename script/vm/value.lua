@@ -28,7 +28,7 @@ end
 function ls.vm.valueType(value)
     local kind = type(value)
     if kind == 'table' then
-        if ls.vm.isSignature(value) then
+        if ls.vm.isFunctionSignature(value) then
             return 'function'
         end
         local union = ls.vm.asUnion(value)

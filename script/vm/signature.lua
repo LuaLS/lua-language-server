@@ -225,7 +225,7 @@ end
 ---@return VM.GenericArgument
 local function argumentType(value)
     local abstract = ls.vm.asType(value)
-    if abstract and abstract.classes then
+    if abstract and (abstract.classes or abstract.aliases) then
         return abstract
     end
     return ls.vm.asUnion(value) or ls.vm.valueType(value)

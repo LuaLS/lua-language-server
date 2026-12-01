@@ -48,12 +48,21 @@ local function evaluateFieldKey(context, uri, ast, receiver)
     if ast.kind[keyNode] == 'field-name' then
         return ast.data[keyNode], true
     end
-    return ls.vm.evaluateNode(context, uri, keyNode)
+    local key, complete = ls.vm.evaluateNode(context, uri, keyNode)
+    if not complete then
+        return nil, false
+    end
+    return ls.vm.expandAliases(key)
 end
 
 ---@param value? VM.Value
 ---@return VM.FieldStatus
 local function rawFieldStatus(value)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return 'unknown'
+    end
+    value = expanded
     if value == nil then
         return 'missing'
     end
@@ -197,6 +206,9 @@ local function evaluateClassField(vm, classes, key, queryStatus)
                 local kind = ast.kind[base]
                 if kind == 'cat-name' then
                     local value, complete = ls.vm.evaluateType(vm, source, base)
+                    if complete then
+                        value, complete = ls.vm.expandAliases(value)
+                    end
                     if not complete then
                         queue[#queue+1] = false
                     else
@@ -227,6 +239,9 @@ end
 function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     local receiver = ast.first[nodeId]
     local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+    if complete then
+        base, complete = ls.vm.expandAliases(base)
+    end
     if not complete or type(base) ~= 'table' then
         return nil, false, 'unknown'
     end

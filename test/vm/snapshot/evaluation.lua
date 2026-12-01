@@ -16,20 +16,28 @@ local function evaluateReturn(code, options)
     return vm:evaluate('test.lua', returnRead(ast))
 end
 
-local function expectReturn(code, expected, options)
+local function evaluateExpandedReturn(code, options)
     local value, complete = evaluateReturn(code, options)
+    if not complete then
+        return nil, false
+    end
+    return ls.vm.expandAliases(value)
+end
+
+local function expectReturn(code, expected, options)
+    local value, complete = evaluateExpandedReturn(code, options)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(value, expected, code)
 end
 
 local function expectIncomplete(code)
-    local value, complete = evaluateReturn(code)
+    local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, false, code)
     lt.assertEquals(value, nil, code)
 end
 
 local function expectReturnType(code, expected, options)
-    local value, complete = evaluateReturn(code, options)
+    local value, complete = evaluateExpandedReturn(code, options)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(type(value), 'table', code)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
@@ -144,7 +152,7 @@ return value
 ]]
 
 do
-    local value, complete = evaluateReturn [[
+    local value, complete = evaluateExpandedReturn [[
     ---@alias Maybe number?
     ---@type Maybe
     local value
@@ -158,7 +166,7 @@ do
 end
 
 do
-    local value, complete = evaluateReturn [[
+    local value, complete = evaluateExpandedReturn [[
     ---@alias Choice 1 | (2 | 3) | 2
     ---@type Choice
     local value
@@ -170,7 +178,7 @@ do
 end
 
 do
-    local value, complete = evaluateReturn [[
+    local value, complete = evaluateExpandedReturn [[
     ---@alias Choice false | 'on' # description
     ---| nil
     ---@type Choice?
@@ -214,7 +222,7 @@ for _, code in ipairs {
     return value
     ]],
 } do
-    local value, complete = evaluateReturn(code)
+    local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, true, code)
     expectFalsy(value)
 end
@@ -229,8 +237,11 @@ do
     local read = returnRead(ast)
     local function expectType(expected)
         local value, complete = vm:evaluate('usage.lua', read)
+        if complete then
+            lt.assertEquals(ls.vm.viewValue(value), 'Project.Id')
+            value, complete = ls.vm.expandAliases(value)
+        end
         if expected then
-            assert(complete and type(value) == 'table')
             lt.assertEquals(ls.vm.viewValue(value), expected)
         else
             lt.assertEquals(complete, false)
@@ -524,13 +535,40 @@ return sample()
 ]] % { case[1] }), case[2])
 end
 
-expectReturn([[
----@alias Status false
----@type fun<T>(value: T): (T, Status)
-local function sample(value) end
-local results = { sample('text') }
-return results[2]
-]], false)
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Status false
+    ---@type fun<T>(value: T): (T, Status)
+    local function sample(value) end
+    local results = { sample('text') }
+    return results[2]
+    ]]
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'Status')
+    lt.assertEquals(ls.vm.canCast(value, false), true)
+    lt.assertEquals(ls.vm.canCast(value, true), false)
+end
+
+do
+    local value, complete = evaluateReturn [[
+    ---@alias Status false | 'ok'
+    ---@type Status
+    local status
+    if not status then
+        return
+    end
+    return status
+    ]]
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 'ok')
+end
+
+expectIncomplete [[
+---@alias Status false | Missing
+---@type Status
+local status
+return not status
+]]
 
 do
     local signature, complete = evaluateReturn [[
@@ -540,7 +578,7 @@ do
     return sample
     ]]
     assert(complete and type(signature) == 'table')
-    lt.assertEquals(signature.parameters[1].value, false)
+    lt.assertEquals(ls.vm.viewValue(signature.parameters[1].value), 'Status')
     lt.assertEquals(signature.parameters[2].type, 'T')
 end
 
@@ -659,7 +697,7 @@ for _, case in ipairs {
     local other
     return {}
     ]] % case
-    local value, complete = evaluateReturn(code)
+    local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, true, code)
     local union = assert(ls.vm.asUnion(value), code)
     lt.assertEquals(union.n, 2, code)
@@ -948,7 +986,7 @@ for _, case in ipairs {
     { 'return -(0 ^ 2)', -math.huge },
 } do
     local code, reciprocal = table.unpack(case)
-    local value, complete = evaluateReturn(code)
+    local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, true, code)
     assert(type(value) == 'number', code)
     lt.assertEquals(math.type(value), 'float', code)
@@ -959,7 +997,7 @@ end
 expectReturn([[return 1 / 0]], math.huge)
 expectReturn([[return 1.0 // 0]], math.huge)
 for _, code in ipairs { 'return 0 / 0', 'return 1.0 % 0' } do
-    local value, complete = evaluateReturn(code)
+    local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, true, code)
     assert(type(value) == 'number', code)
     lt.assertEquals(math.type(value), 'float', code)

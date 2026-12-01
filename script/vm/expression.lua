@@ -29,6 +29,9 @@ local function evaluateLogical(context, uri, rightNode, operator, left)
     local wantTruthy = operator == 'or'
     local kept, maySkip = ls.vm.filterTruth(left, wantTruthy)
     local _, mayContinue = ls.vm.filterTruth(left, not wantTruthy)
+    if maySkip == nil or mayContinue == nil then
+        return nil, false
+    end
     if not maySkip and not mayContinue then
         return ls.vm.typeValue('never'), true
     end
@@ -87,11 +90,15 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     if operator == 'and' or operator == 'or' or operator == 'not' then
         return evaluateLogical(context, uri, ast.next[child], operator, left)
     end
-    local leftType = ls.vm.valueType(left)
     if kind == 'unary' then
         if operator == '#' then
             return ls.vm.typeValue('integer'), true
         end
+        left, complete = ls.vm.expandAliases(left)
+        if not complete then
+            return nil, false
+        end
+        local leftType = ls.vm.valueType(left)
         if leftType ~= 'integer' and leftType ~= 'float' then
             return nil, false
         end
@@ -121,6 +128,12 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     if operator == '..' then
         return ls.vm.typeValue('string'), true
     end
+    left, complete = ls.vm.expandAliases(left)
+    right, rightComplete = ls.vm.expandAliases(right)
+    if not complete or not rightComplete then
+        return nil, false
+    end
+    local leftType = ls.vm.valueType(left)
     local rightType = ls.vm.valueType(right)
     if (leftType ~= 'integer' and leftType ~= 'float') or (rightType ~= 'integer' and rightType ~= 'float') then
         return nil, false

@@ -16,6 +16,10 @@ end
 
 local function expectType(vm, uri, node, expected)
     local value, complete = vm:evaluate(uri, node)
+    lt.assertEquals(complete, true)
+    if ls.vm.asType(value)?.aliases and ls.vm.viewValue(value) ~= expected then
+        value, complete = ls.vm.expandAliases(value)
+    end
     assert(complete and type(value) == 'table')
     lt.assertEquals(ls.vm.viewValue(value), expected)
     return value
@@ -161,17 +165,23 @@ do
     local value, complete = vm:evaluate('usage.lua', read)
     lt.assertEquals(complete, true)
     assert(type(value) == 'table')
-    lt.assertEquals(ls.vm.viewValue(value), 'integer | string')
+    lt.assertEquals(ls.vm.viewValue(value), 'Id')
+    local expanded, expandedComplete = ls.vm.expandAliases(value)
+    lt.assertEquals(expandedComplete, true)
+    lt.assertEquals(ls.vm.viewValue(expanded), 'integer | string')
 
     publishCode(vm, 'b.lua', '---@alias Id Id\nreturn nil')
-    local partial, finished = vm:evaluate('usage.lua', read)
+    lt.assertEquals(select(2, ls.vm.expandAliases(value)), false)
+    local recursive = expectType(vm, 'usage.lua', read, 'Id')
+    local partial, finished = ls.vm.expandAliases(recursive)
     lt.assertEquals(partial, nil)
     lt.assertEquals(finished, false)
-    lt.assertEquals(vm.values['usage.lua']?[read], nil)
 
     publishCode(vm, 'b.lua', '---@alias Id nil\nreturn nil')
-    local updated = expectType(vm, 'usage.lua', read, 'integer | nil')
-    local union = assert(ls.vm.asUnion(updated))
+    local updated = expectType(vm, 'usage.lua', read, 'Id')
+    local result, resolved = ls.vm.expandAliases(updated)
+    lt.assertEquals(resolved, true)
+    local union = assert(ls.vm.asUnion(result))
     lt.assertEquals(union.n, 2)
     lt.assertEquals(union[2], nil)
 end
@@ -234,32 +244,38 @@ do
     local vm = newVM()
     publishCode(vm, 'declaration.lua', [[
     ---@alias(local) Result false
-    ---@type fun(item: Result): Result
+    ---@type fun<T>(item: Result, input: T): (T, Result)
     function exported(item) end
     return exported
     ]])
     local ast, signatureRead = publishCode(vm, 'caller.lua', [[
     ---@alias(local) Result string
-    return exported, exported()
+    local results = { exported(false, 'text') }
+    return exported, results[2]
     ]])
     local call = assert(ast.next[signatureRead])
     local signature, complete = vm:evaluate('caller.lua', signatureRead)
     assert(complete and type(signature) == 'table')
-    lt.assertEquals(signature.parameters[1].value, false)
+    local parameter = signature.parameters[1].value
+    lt.assertEquals(ls.vm.viewValue(parameter), 'Result')
     local value, callComplete = vm:evaluate('caller.lua', call)
     lt.assertEquals(callComplete, true)
-    lt.assertEquals(value, false)
+    lt.assertEquals(ls.vm.viewValue(value), 'Result')
+    lt.assertEquals(ls.vm.sameTypeMember(parameter, value), true)
+    local expanded, resolved = ls.vm.expandAliases(value)
+    lt.assertEquals(resolved, true)
+    lt.assertEquals(expanded, false)
 
     publishCode(vm, 'declaration.lua', [[
     ---@alias(local) Result integer
-    ---@type fun(item: Result): Result
+    ---@type fun<T>(item: Result, input: T): (T, Result)
     function exported(item) end
     return exported
     ]])
     expectType(vm, 'caller.lua', call, 'integer')
 
     publishCode(vm, 'declaration.lua', [[
-    ---@type fun(item: Result): Result
+    ---@type fun<T>(item: Result, input: T): (T, Result)
     function exported(item) end
     return exported
     ]])

@@ -18,9 +18,9 @@
 
 ## 快照 VM：泛型签名解析非泛型命名槽
 
-- 断言：`fun<T>(value: T): (T, Status)` 中，`T` 按实参绑定，`Status` 按声明文件解析。别名为 `false` 时保留原值，未解析的返回名使调用未完成。
-- 证据：`test/vm/snapshot/evaluation.lua`。改前返回抽象类型 `Status`，改后返回 `false`。
-- 代码：`script/vm/signature.lua`。
+- 断言：`fun<T>(value: T): (T, Status)` 中，`T` 按实参绑定，`Status` 按声明文件绑定并保留名字。相容性查询按需展开为 `false`；未绑定的返回名使调用未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/cache.lua`。普通读取保留别名，调用方同名别名不影响展开；换代后旧引用不能展开。`false | 'ok'` 经真值收窄只剩 `'ok'`，不会沿用原别名。
+- 代码：`script/vm/signature.lua`、`script/vm/annotation.lua`。
 - 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
 
 ## F1 无界返回的 List：一个值 = 任意位置都有；多个值 = 只有前 min 个保证有

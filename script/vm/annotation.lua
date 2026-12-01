@@ -153,6 +153,12 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
             end
         end
         if kind == 'cat-intersection' then
+            left, leftComplete = ls.vm.expandAliases(left, seen)
+            local rightComplete
+            right, rightComplete = ls.vm.expandAliases(right, seen)
+            if not leftComplete or not rightComplete then
+                return nil, false
+            end
             return intersectTypes(left, right)
         end
         local members = ls.vm.createUnion()
@@ -180,6 +186,51 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
         end
         return ls.vm.createType(name, declarations), true
     end
+    local alias = ls.vm.createType(name)
+    alias.aliases = declarations
+    alias.owner = vm
+    alias.generation = vm.generation
+    return alias, true
+end
+
+--- 展开当前查询需要的别名，保留完整的 nil 或 false。
+---@param value? VM.Value
+---@param seen? table<Uri, table<integer, true?>>
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.expandAliases(value, seen)
+    local union = ls.vm.asUnion(value)
+    if union then
+        local result
+        for index, member in union:each() do
+            local expanded, complete = ls.vm.expandAliases(member, seen)
+            if not complete then
+                return nil, false
+            end
+            if not result and not rawequal(expanded, member) then
+                result = ls.vm.createUnion()
+                for previous = 1, index - 1 do
+                    result:add(union[previous])
+                end
+            end
+            if result then
+                result:add(expanded)
+            end
+        end
+        if result then
+            return result:result(), true
+        end
+        return value, true
+    end
+    local alias = ls.vm.asType(value)
+    if not alias or not alias.aliases then
+        return value, true
+    end
+    local declarations = assert(alias.aliases)
+    local vm = assert(alias.owner)
+    if alias.generation ~= vm.generation then
+        return nil, false
+    end
     seen = seen or {}
     local members = ls.vm.createUnion()
     for _, declaration in ipairs(declarations) do
@@ -198,6 +249,9 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen)
         seen[targetUri] = visited
         visited[target] = true
         local value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen)
+        if complete then
+            value, complete = ls.vm.expandAliases(value, seen)
+        end
         visited[target] = nil
         if not complete then
             return nil, false

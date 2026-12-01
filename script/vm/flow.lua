@@ -679,7 +679,7 @@ end
 ---@param fact integer
 ---@return VM.Value? narrowed
 ---@return boolean matches
-local function filterValue(value, fact)
+local function filterExpandedValue(value, fact)
     local members = ls.vm.asUnion(value)
     if not members then
         return narrowMember(value, fact)
@@ -702,11 +702,27 @@ local function filterValue(value, fact)
     return retained:result(), true
 end
 
+---@param value? VM.Value
+---@param fact integer
+---@return VM.Value? narrowed
+---@return boolean? matches # nil 表示展开未完成
+local function filterValue(value, fact)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return nil, nil
+    end
+    local narrowed, matches = filterExpandedValue(expanded, fact)
+    if rawequal(narrowed, expanded) then
+        return value, matches
+    end
+    return narrowed, matches
+end
+
 --- 筛出可作为指定真假结果的操作数成员。
 ---@param value? VM.Value
 ---@param wantTruthy boolean
 ---@return VM.Value? narrowed
----@return boolean matches
+---@return boolean? matches
 function ls.vm.filterTruth(value, wantTruthy)
     return filterValue(value, wantTruthy and (truthy | openRead) or falsy)
 end
@@ -716,13 +732,16 @@ end
 ---@param nodeId integer
 ---@param value? VM.Value
 ---@return VM.Value? narrowed
----@return boolean matches
+---@return boolean? matches # nil 表示展开未完成
 function ls.vm.narrowRead(graph, nodeId, value)
     local read = graph.flowReads[nodeId]
     if not read or graph.capturedWrites[read.root] then
         return value, true
     end
     local narrowed, matches = filterValue(value, read.fact)
+    if matches == nil then
+        return nil, nil
+    end
     if matches then
         return narrowed, true
     end

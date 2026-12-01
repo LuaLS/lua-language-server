@@ -9,6 +9,8 @@ local function expectFieldReturnType(code, expected)
     vm:publish('test.lua', ast)
     local value, complete = vm:evaluate('test.lua', returnRead(ast))
     lt.assertEquals(complete, true, code)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true, code)
     assert(type(value) == 'table')
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
@@ -118,6 +120,8 @@ local function expectReadTypes(code, expected, options)
         if kind == 'read' and ast.data[nodeId] == 'value' then
             index = index + 1
             local value, complete = vm:evaluate('test.lua', nodeId)
+            lt.assertEquals(complete, true, code)
+            value, complete = ls.vm.expandAliases(value)
             lt.assertEquals(complete, true, code)
             local actual = ls.vm.viewValue(value)
             lt.assertEquals(actual, expected[index], code)

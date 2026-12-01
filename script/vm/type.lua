@@ -3,6 +3,9 @@
 ---@class VM.Type
 ---@field type string
 ---@field classes? VM.TypeDeclaration[]
+---@field aliases? VM.TypeDeclaration[]
+---@field owner? VM
+---@field generation? integer
 local M = Class 'VM.Type'
 
 --- 初始化抽象类型及其可选的类声明。
@@ -43,7 +46,10 @@ function ls.vm.sameTypeMember(left, right)
     if not leftType or not rightType or leftType.type ~= rightType.type then
         return false
     end
-    local leftClasses, rightClasses = leftType.classes, rightType.classes
+    local leftClasses, rightClasses = leftType.classes or leftType.aliases, rightType.classes or rightType.aliases
+    if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation then
+        return false
+    end
     if not leftClasses or not rightClasses then
         return leftClasses == rightClasses
     end
@@ -89,7 +95,7 @@ end
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@return boolean?
-function ls.vm.canCast(source, target)
+local function canCast(source, target)
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
     local sourceMembers = ls.vm.asUnion(source)
@@ -97,7 +103,7 @@ function ls.vm.canCast(source, target)
     if sourceMembers then
         local complete = true
         for index = 1, sourceMembers.n do
-            local compatible = ls.vm.canCast(sourceMembers[index], target)
+            local compatible = canCast(sourceMembers[index], target)
             if compatible == false then
                 return false
             end
@@ -113,7 +119,7 @@ function ls.vm.canCast(source, target)
     if targetMembers then
         local complete = true
         for index = 1, targetMembers.n do
-            local compatible = ls.vm.canCast(source, targetMembers[index])
+            local compatible = canCast(source, targetMembers[index])
             if compatible then
                 return true
             end
@@ -150,4 +156,18 @@ function ls.vm.canCast(source, target)
         return math.tointeger(source) ~= nil
     end
     return from == to or (to == 'number' and (from == 'integer' or from == 'float'))
+end
+
+--- 判断源类型能否转到目标类型，必要时展开别名。
+---@param source? VM.Value
+---@param target? VM.Value
+---@return boolean?
+function ls.vm.canCast(source, target)
+    local sourceComplete, targetComplete
+    source, sourceComplete = ls.vm.expandAliases(source)
+    target, targetComplete = ls.vm.expandAliases(target)
+    if not sourceComplete or not targetComplete then
+        return nil
+    end
+    return canCast(source, target)
 end

@@ -115,7 +115,8 @@ end
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param value? VM.Value
----@return VM.Value?
+---@return VM.Value? value
+---@return boolean complete
 local function narrowRead(vm, uri, graph, nodeId, value)
     local types = graph.typeReads[nodeId]
     local narrowed = value
@@ -123,20 +124,41 @@ local function narrowRead(vm, uri, graph, nodeId, value)
         for _, typeNode in ipairs(types) do
             local constraint, complete = ls.vm.evaluateType(vm, uri, typeNode)
             if complete then
-                local members = intersectAssertion(narrowed, constraint)
+                constraint, complete = ls.vm.expandAliases(constraint)
+                if not complete then
+                    return nil, false
+                end
+            end
+            if complete then
+                local expanded, resolved = ls.vm.expandAliases(narrowed)
+                if not resolved then
+                    return nil, false
+                end
+                local members = intersectAssertion(expanded, constraint)
                 if members.n == 0 then
                     narrowed = value
                     break
                 end
-                narrowed = members:result()
+                local previous = ls.vm.asUnion(expanded) or { expanded, n = 1 }
+                local unchanged = members.n == previous.n
+                for index, member in members:each() do
+                    unchanged = unchanged and ls.vm.sameTypeMember(member, previous[index])
+                end
+                if not unchanged then
+                    narrowed = members:result()
+                end
             end
         end
     end
     local result, matches = ls.vm.narrowRead(graph, nodeId, narrowed)
-    if matches or narrowed == value then
-        return result
+    if matches == nil then
+        return nil, false
     end
-    return (ls.vm.narrowRead(graph, nodeId, value))
+    if matches or narrowed == value then
+        return result, true
+    end
+    local fallback, fallbackMatches = ls.vm.narrowRead(graph, nodeId, value)
+    return fallback, fallbackMatches ~= nil
 end
 
 ---@param context VM.Evaluation
@@ -234,7 +256,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         local value, complete = ls.vm.evaluateField(context, uri, ast, nodeId)
         local graph = self.graphs[uri]
         if complete and graph then
-            value = narrowRead(self, uri, graph, nodeId, value)
+            value, complete = narrowRead(self, uri, graph, nodeId, value)
         end
         return value, complete
     end
@@ -262,7 +284,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
     end
     if complete and kind == 'read' then
         local graph = assert(self.graphs[uri])
-        value = narrowRead(self, uri, graph, nodeId, value)
+        value, complete = narrowRead(self, uri, graph, nodeId, value)
     end
     if complete and value ~= nil then
         values = self.values[uri] or {}

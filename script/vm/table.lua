@@ -31,6 +31,9 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId)
         else
             local complete
             key, complete = ls.vm.evaluateNode(context, uri, child)
+            if complete then
+                key, complete = ls.vm.expandAliases(key)
+            end
             if not complete or key == nil or key ~= key then
                 return nil, false
             end

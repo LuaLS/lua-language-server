@@ -29,6 +29,40 @@ if box.uri == nil then return end
 return box['uri']
 ]], 'string')
 
+expectFieldReturnType([[
+---@class BranchAssignOriginal
+---@field original boolean
+---@class BranchAssignReplacement
+---@field replacement boolean
+---@type BranchAssignOriginal
+local initial
+---@type BranchAssignReplacement
+local replacement
+---@type boolean
+local condition
+local value = initial
+if condition then
+    value = replacement
+end
+return value
+]], 'BranchAssignOriginal | BranchAssignReplacement')
+
+expectFieldReturnType([[
+---@class BranchAssignGuardOriginal
+---@field a integer?
+---@class BranchAssignGuardReplacement
+---@field b integer
+---@type BranchAssignGuardOriginal | BranchAssignGuardReplacement
+local initial
+local value = initial
+---@type BranchAssignGuardReplacement
+local replacement
+if value.a then
+    value = replacement
+end
+return value
+]], 'BranchAssignGuardOriginal | BranchAssignGuardReplacement')
+
 expectFieldReturnType(maybeField .. [[
 if box.uri == nil then return end
 box = anotherBox

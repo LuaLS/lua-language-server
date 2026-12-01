@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, variadic?: boolean, spread?: boolean }
+---@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean }
 
 ---@class VM.Signature
 ---@field [table] boolean?
@@ -65,6 +65,7 @@ local function signatureEntry(vm, uri, ast, entry, resolveFixed)
         name = name,
         type = typeName,
         value = value,
+        optional = mode == 'optional' or nil,
         variadic = mode == 'variadic' or mode == 'variadic-optional',
         spread = mode == 'spread' or mode == 'spread-optional',
     }
@@ -106,7 +107,8 @@ end
 ---@param typeNode? integer
 ---@return integer?
 local function fixedSignatureNode(ast, entry, typeNode)
-    if not ast.data[entry] and isFixedSignatureType(ast, typeNode) then
+    local mode = ast.data[entry]
+    if (not mode or mode == 'optional') and isFixedSignatureType(ast, typeNode) then
         return typeNode
     end
 end
@@ -140,10 +142,10 @@ end
 ---@return VM.Signature? signature
 ---@return boolean complete
 local function declaredSignature(vm, uri, ast, nodeId, annotation)
-    local parameterTypes = annotation and {} or nil
+    local parameterEntries = annotation and {} or nil
     local returns = {}
     local group = ast.annotationGroups[annotation]
-    while parameterTypes and annotation and ast.annotationGroups[annotation] == group do
+    while parameterEntries and annotation and ast.annotationGroups[annotation] == group do
         local kind = ast.kind[annotation]
         if ast.trailingAnnotations[annotation] then
             annotation = ast.next[annotation]
@@ -156,10 +158,10 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                 local name = ast.data[nameNode]
                 local typeNode = fixedSignatureNode(ast, entry, ast.next[nameNode])
                 if typeNode then
-                    if parameterTypes[name] == nil then
-                        parameterTypes[name] = typeNode
+                    if parameterEntries[name] == nil then
+                        parameterEntries[name] = entry
                     else
-                        parameterTypes[name] = false
+                        parameterEntries[name] = false
                     end
                 end
             end
@@ -192,11 +194,18 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     while parameter do
         if ast.kind[parameter] == 'param' then
             local name = ast.data[parameter]
-            local typeName, value, complete = fixedSignatureType(vm, uri, parameterTypes?[name])
+            local entry = parameterEntries?[name]
+            local typeNode = entry and ast.next[ast.first[entry]] or nil
+            local typeName, value, complete = fixedSignatureType(vm, uri, typeNode)
             if not complete then
                 return nil, false
             end
-            parameters[#parameters+1] = { name = name, type = typeName, value = value }
+            parameters[#parameters+1] = {
+                name = name,
+                type = typeName,
+                value = value,
+                optional = ast.data[entry] == 'optional' or nil,
+            }
         else
             variadic = true
         end

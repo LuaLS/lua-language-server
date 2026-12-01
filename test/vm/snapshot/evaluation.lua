@@ -479,6 +479,23 @@ return sample
     lt.assertEquals(flag.value, false, annotation)
 end
 
+for _, annotation in ipairs {
+    '---@param item? string\n---@param other string?',
+    '---@type fun(item?: string, other: string?)',
+} do
+    local signature, complete = evaluateReturn(([[
+{}
+local function sample(item, other) end
+return sample
+]] % { annotation }))
+    assert(complete and type(signature) == 'table', annotation)
+    local item, other = table.unpack(signature.parameters)
+    lt.assertEquals(item.optional, true, annotation)
+    lt.assertEquals(item.type, 'string', annotation)
+    lt.assertEquals(other.optional, nil, annotation)
+    lt.assertEquals(ls.vm.viewValue(other.value), 'string | nil', annotation)
+end
+
 expectReturnType([[
 local function identity(value)
     return value

@@ -734,6 +734,17 @@ return value[1]
 ]], 'boolean')
 
 expectReturnType([[
+---@class IndexedBase
+---@field [1] boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@field [number] integer
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
 ---@alias AllKeys any
 ---@class IndexedClass
 ---@field [AllKeys] string
@@ -822,6 +833,72 @@ expectReturnType([[
 local value
 return value.name
 ]], 'string')
+
+expectReturnType([[
+---@class IndexedBase
+---@field ['name'] boolean
+---@class IndexedChild: IndexedBase
+---@field [string] integer
+---@type IndexedChild
+local value
+return value.name
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [1] boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [false] boolean
+---@class IndexedChild: IndexedBase
+---@field [boolean] string
+---@type IndexedChild
+local value
+return value[false]
+]], 'boolean')
+
+expectIncomplete [[
+---@class IndexedChild: MissingBase
+---@field [number] string
+---@type IndexedChild
+local value
+return value[1]
+]]
+
+expectReturnType([[
+---@class IndexedChild: MissingBase
+---@field [1] boolean
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [1]? boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@type IndexedChild?
+local value
+return value?[1]
+]], 'boolean | nil', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field [1] boolean
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
 
 expectReturnType([[
 ---@class IndexedClass

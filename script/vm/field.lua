@@ -167,6 +167,7 @@ end
 ---@return integer|false|nil field
 ---@return boolean complete
 ---@return boolean? optional
+---@return boolean? exact 精确匹配为 true，宽匹配无法确定时为 false
 local function declaredIndex(vm, declaration, key)
     local ast = assert(vm.files[declaration.uri])
     local group = ast.annotationGroups[declaration.node]
@@ -199,13 +200,13 @@ local function declaredIndex(vm, declaration, key)
         end
         annotation = ast.next[annotation]
     end
-    local field, complete, found = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
+    local field, complete, found, exact = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
     if not complete then
-        return nil, false
+        return nil, false, nil, exact
     end
     if found then
         assert(type(field) == 'number' or field == false)
-        return field, true, field and optionalFields[field]
+        return field, true, field and optionalFields[field], exact
     end
     return nil, true
 end
@@ -328,27 +329,20 @@ local function evaluateClassField(vm, classes, key, queryStatus)
     enqueue(classes)
     for _, declaration in ipairs(queue) do
         if not declaration then
-            if not queryStatus then
-                return nil, false, 'unknown'
-            end
             unresolvedBase = true
+            pendingIndexes[#pendingIndexes+1] = false
         else
             local source = declaration.uri
             local ast = assert(vm.files[source])
             local field, optional
-            if dynamicKey or type(key) == 'string' then
-                pendingIndexes[#pendingIndexes+1] = declaration
-            end
-            if type(key) == 'number' or type(key) == 'boolean' then
-                local complete
-                field, complete, optional = declaredIndex(vm, declaration, key)
-                if not complete then
-                    return nil, false, 'unknown'
-                end
-            elseif type(key) == 'string' then
+            pendingIndexes[#pendingIndexes+1] = declaration
+            if type(key) == 'string' then
                 field, optional = declaredField(ast, declaration.node, key)
             end
             if field ~= nil then
+                if unresolvedBase and not queryStatus then
+                    return nil, false, 'unknown'
+                end
                 if queryStatus then
                     return nil, false, 'found'
                 end
@@ -377,8 +371,8 @@ local function evaluateClassField(vm, classes, key, queryStatus)
                             enqueue(bases)
                         end
                     end
-                elseif queryStatus and kind ~= 'cat-tail' then
-                    unresolvedBase = true
+                elseif kind ~= 'cat-tail' then
+                    queue[#queue+1] = false
                 end
                 base = ast.next[base]
             end
@@ -387,7 +381,12 @@ local function evaluateClassField(vm, classes, key, queryStatus)
     local dynamicValues = ls.vm.createUnion()
     local dynamicKeys = { n = 0 }
     local dynamicFound = false
+    local broadField
+    local ambiguousBroad = false
     for _, declaration in ipairs(pendingIndexes) do
+        if not declaration then
+            return nil, false, 'unknown'
+        end
         if dynamicKey then
             assert(key ~= nil)
             local value, complete, found, keys = declaredDynamicFields(vm, declaration, key, queryStatus)
@@ -414,31 +413,54 @@ local function evaluateClassField(vm, classes, key, queryStatus)
                 dynamicFound = true
             end
         else
-            assert(type(key) == 'string')
-            local field, complete, optional = declaredIndex(vm, declaration, key)
+            assert(key ~= nil)
+            local field, complete, optional, exact = declaredIndex(vm, declaration, key)
             if not complete then
-                return nil, false, 'unknown'
+                if exact ~= false then
+                    return nil, false, 'unknown'
+                end
+                if not broadField then
+                    ambiguousBroad = true
+                end
             end
             if field ~= nil then
-                if queryStatus then
-                    return nil, false, 'found'
+                if exact then
+                    if queryStatus then
+                        return nil, false, 'found'
+                    end
+                    local value, resolved = ls.vm.evaluateType(vm, declaration.uri, field)
+                    if resolved and optional then
+                        local members = ls.vm.createUnion()
+                        members:add(value)
+                        members:add(nil)
+                        value = members:result()
+                    end
+                    return value, resolved, 'found'
                 end
-                local value, resolved = ls.vm.evaluateType(vm, declaration.uri, field)
-                if resolved and optional then
-                    local members = ls.vm.createUnion()
-                    members:add(value)
-                    members:add(nil)
-                    value = members:result()
+                if not broadField then
+                    broadField = { declaration = declaration, field = field, optional = optional }
                 end
-                return value, resolved, 'found'
             end
         end
     end
     if dynamicFound then
-        if unresolvedBase then
-            return nil, false, 'unknown'
-        end
         return dynamicValues:result(), not queryStatus, 'found'
+    end
+    if ambiguousBroad then
+        return nil, false, 'unknown'
+    end
+    if broadField then
+        if queryStatus then
+            return nil, false, 'found'
+        end
+        local value, complete = ls.vm.evaluateType(vm, broadField.declaration.uri, broadField.field)
+        if complete and broadField.optional then
+            local members = ls.vm.createUnion()
+            members:add(value)
+            members:add(nil)
+            value = members:result()
+        end
+        return value, complete, 'found'
     end
     return nil, false, unresolvedBase and 'unknown' or 'missing'
 end

@@ -99,6 +99,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return boolean found
+---@return boolean? exact 精确匹配为 true，宽匹配无法确定时为 false
 function ls.vm.findIndexField(abstract, key)
     local fields = abstract.indexers
     if abstract.indexer then
@@ -118,19 +119,19 @@ function ls.vm.findIndexField(abstract, key)
         if not ls.vm.asType(fieldKey) and not ls.vm.asUnion(fieldKey)
         and ls.vm.sameTypeMember(key, fieldKey) then
             if exact then
-                return nil, false, false
+                return nil, false, false, true
             end
             exact = field
         end
     end
     if exact then
-        return exact.value, true, true
+        return exact.value, true, true, true
     end
     local matches = {}
     for index, field in ipairs(fields) do
         local compatible = ls.vm.canCast(key, keys[index][1])
         if compatible == nil then
-            return nil, false, false
+            return nil, false, false, false
         end
         if compatible then
             matches[#matches+1] = { field = field, key = keys[index][1] }
@@ -152,7 +153,7 @@ function ls.vm.findIndexField(abstract, key)
         end
     end
     if #matches > 0 then
-        return nil, false, false
+        return nil, false, false, false
     end
     return nil, true, false
 end

@@ -21,7 +21,14 @@
 - 断言：`---@field [number] string` 的普通和安全数字下标读取为 `string`；安全读取的接收者可为 `nil` 时结果为 `string | nil`。可选索引包含 `nil`；字面量键选择最窄匹配，动态键合并匹配结果。未解析的索引或值保持未完成。
 - 证据：`test/vm/snapshot/evaluation.lua`；改前 `box[1]` 求值未完成，历史用例见 `test/coder/optchain.lua`。类数字索引阶段后，多个宽索引同时匹配的读值仍未完成。
 - 代码：`script/vm/field.lua`、`script/vm/type.lua`。
-- 状态：成立；泛型类字段读取与继承冲突另行验收。目标工程语义诊断入口未恢复，基线不可测。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：泛型类约束原型
+
+- 断言：泛型类形参约束按函数原型规则匹配，包括参数从左到右的宽窄比较和动态实参的特殊通道；无原型匹配时保留所有候选，未解析约束保持未完成，继承中的父类同样适用。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前受约束的 `Box<integer>.item` 未完成，改后得到 `integer`。
+- 代码：`script/vm/annotation.lua`、`script/vm/signature-overload.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
 
 ## 快照 VM：类索引跨继承的具体键优先
 
@@ -35,6 +42,13 @@
 - 断言：字面量键匹配父子类宽索引时，较窄的 `integer` 优先于 `number`、`string` 优先于 `any`；无法区分宽窄的父子索引保留子类结果，同一声明内重复索引保持未完成。
 - 证据：`test/vm/snapshot/evaluation.lua`；改前父类 `[integer]` 被子类 `[number]` 遮盖，改后读取父类索引。
 - 代码：`script/vm/field.lua`、`script/vm/type.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：泛型类字段与继承实例
+
+- 断言：泛型类实参代入具名字段、索引字段、嵌套类型和函数签名；泛型子类向父类传参，同一泛型父类以不同实参继承时分别参加索引匹配。泛型类的结构化和别名基类可读取字段，未解析实参保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前 `Box<string>.item` 和 `Map<string, number>` 的字段读取未完成，改后分别得到 `string` 和 `number`；旧行为见 `test/node/generic.lua`。
+- 代码：`script/vm/annotation.lua`、`script/vm/field.lua`、`script/vm/signature.lua`。
 - 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
 
 ## 快照 VM：函数原型的宽窄匹配

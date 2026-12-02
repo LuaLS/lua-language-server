@@ -140,10 +140,17 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param classNode integer
----@param key string
----@return integer|false|nil
----@return boolean? optional
-local function declaredField(ast, classNode, key)
+---@return integer[]
+local function fieldEntries(ast, classNode)
+    local entries = {}
+    if ast.kind[classNode] == 'cat-table' then
+        local entry = ast.first[classNode]
+        while entry do
+            entries[#entries+1] = entry
+            entry = ast.next[entry]
+        end
+        return entries
+    end
     local group = ast.annotationGroups[classNode]
     local annotation = ast.next[classNode]
     while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
@@ -152,17 +159,31 @@ local function declaredField(ast, classNode, key)
             if ast.kind[entry] == 'cat-visibility' then
                 entry = ast.next[entry]
             end
-            local name = ast.first[entry]
-            if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
-                return ast.next[name] or false, ast.data[entry] == 'optional'
-            end
+            entries[#entries+1] = entry
         end
         annotation = ast.next[annotation]
     end
+    return entries
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param classNode integer
+---@param key string
+---@return integer|false|nil
+---@return boolean? optional
+local function declaredField(ast, classNode, key)
+    for _, entry in ipairs(fieldEntries(ast, classNode)) do
+        local name = ast.first[entry]
+        if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
+            return ast.next[name] or false, ast.data[entry] == 'optional'
+        end
+    end
+end
+
+---@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type }
+
 ---@param vm VM
----@param declaration VM.TypeDeclaration
+---@param target VM.ClassFieldTarget
 ---@param key VM.Value
 ---@return integer|false|nil field
 ---@return boolean complete
@@ -170,37 +191,29 @@ end
 ---@return boolean? exact 精确匹配为 true，宽匹配无法确定时为 false
 ---@return VM.IndexField[]? fields
 ---@return table<integer, boolean>? optionalFields
-local function declaredIndex(vm, declaration, key)
+local function declaredIndex(vm, target, key)
+    local declaration = target.declaration
     local ast = assert(vm.files[declaration.uri])
-    local group = ast.annotationGroups[declaration.node]
-    local annotation = ast.next[declaration.node]
     ---@type VM.IndexField[]
     local fields = {}
     local optionalFields = {}
-    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
-        if ast.kind[annotation] == 'cat-field' then
-            local entry = ast.first[annotation]
-            if ast.kind[entry] == 'cat-visibility' then
-                entry = ast.next[entry]
+    for _, entry in ipairs(fieldEntries(ast, declaration.node)) do
+        local mode = ast.data[entry]
+        if mode == 'index' or mode == 'index-optional' then
+            local keyNode = ast.first[entry]
+            if not keyNode then
+                return nil, false
             end
-            local mode = ast.data[entry]
-            if mode == 'index' or mode == 'index-optional' then
-                local keyNode = ast.first[entry]
-                if not keyNode then
-                    return nil, false
-                end
-                local indexKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode)
-                if not complete then
-                    return nil, false
-                end
-                local valueNode = ast.next[keyNode]
-                fields[#fields+1] = { key = indexKey, value = valueNode or false }
-                if valueNode then
-                    optionalFields[valueNode] = mode == 'index-optional'
-                end
+            local indexKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode, nil, target.bindings)
+            if not complete then
+                return nil, false
+            end
+            local valueNode = ast.next[keyNode]
+            fields[#fields+1] = { key = indexKey, value = valueNode or false }
+            if valueNode then
+                optionalFields[valueNode] = mode == 'index-optional'
             end
         end
-        annotation = ast.next[annotation]
     end
     local field, complete, found, exact = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
     if not complete then
@@ -214,26 +227,67 @@ local function declaredIndex(vm, declaration, key)
 end
 
 ---@param vm VM
----@param declaration VM.TypeDeclaration
+---@param target VM.ClassFieldTarget
 ---@param key VM.Value
 ---@param queryStatus? boolean
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return boolean found
 ---@return VM.ValuePack keys
-local function declaredDynamicFields(vm, declaration, key, queryStatus)
+local function declaredDynamicFields(vm, target, key, queryStatus)
+    local declaration = target.declaration
     local ast = assert(vm.files[declaration.uri])
-    local group = ast.annotationGroups[declaration.node]
-    local annotation = ast.next[declaration.node]
     local members = ls.vm.createUnion()
     local found = false
     local keys = { n = 0 }
-    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
-        if ast.kind[annotation] == 'cat-field' then
-            local entry = ast.first[annotation]
-            if ast.kind[entry] == 'cat-visibility' then
-                entry = ast.next[entry]
+    ---@param fieldKey? VM.Value
+    ---@param value? VM.Value
+    ---@param optional? boolean
+    ---@param node? integer|false
+    ---@return boolean
+    local function add(fieldKey, value, optional, node)
+        local forward = ls.vm.canCast(key, fieldKey)
+        local backward = ls.vm.canCast(fieldKey, key)
+        if forward or backward then
+            found = true
+            keys.n = keys.n + 1
+            keys[keys.n] = fieldKey
+            if not queryStatus then
+                if node ~= nil then
+                    local complete
+                    value, complete = ls.vm.evaluateType(vm, declaration.uri, node, nil, target.bindings)
+                    if not complete then
+                        return false
+                    end
+                end
+                members:add(value)
+                if optional then
+                    members:add(nil)
+                end
             end
+        elseif forward == nil or backward == nil then
+            return false
+        end
+        return true
+    end
+    local shape = target.shape
+    if shape then
+        for _, field in ipairs(shape.fields or {}) do
+            if not add(field.name, field.value, field.optional) then
+                return nil, false, false, keys
+            end
+        end
+        local indexer = shape.indexer
+        if indexer and not add(indexer[1], indexer[2]) then
+            return nil, false, false, keys
+        end
+        for _, field in ipairs(shape.indexers or {}) do
+            if not add(field.key, field.value) then
+                return nil, false, false, keys
+            end
+        end
+    else
+        for _, entry in ipairs(fieldEntries(ast, declaration.node)) do
             local keyNode = ast.first[entry]
             if not keyNode then
                 return nil, false, false, keys
@@ -243,32 +297,13 @@ local function declaredDynamicFields(vm, declaration, key, queryStatus)
             if ast.kind[keyNode] == 'cat-entry-name' then
                 fieldKey, complete = ast.data[keyNode], true
             else
-                fieldKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode)
+                fieldKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode, nil, target.bindings)
             end
-            if not complete then
-                return nil, false, false, keys
-            end
-            local forward = ls.vm.canCast(key, fieldKey)
-            local backward = ls.vm.canCast(fieldKey, key)
-            if forward or backward then
-                found = true
-                keys.n = keys.n + 1
-                keys[keys.n] = fieldKey
-                if not queryStatus then
-                    local value, resolved = ls.vm.evaluateType(vm, declaration.uri, ast.next[keyNode] or false)
-                    if not resolved then
-                        return nil, false, false, keys
-                    end
-                    members:add(value)
-                    if mode == 'optional' or mode == 'index-optional' then
-                        members:add(nil)
-                    end
-                end
-            elseif forward == nil or backward == nil then
+            if not complete
+            or not add(fieldKey, nil, mode == 'optional' or mode == 'index-optional', ast.next[keyNode] or false) then
                 return nil, false, false, keys
             end
         end
-        annotation = ast.next[annotation]
     end
     return members:result(), true, found, keys
 end
@@ -277,16 +312,17 @@ end
 ---@param classes VM.TypeDeclaration[]
 ---@param key? VM.Value
 ---@param queryStatus? boolean
+---@param arguments? VM.ValuePack
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-local function evaluateClassField(vm, classes, key, queryStatus)
+local function evaluateClassField(vm, classes, key, queryStatus, arguments)
     local union = ls.vm.asUnion(key)
     if union then
         local members = ls.vm.createUnion()
         local status
         for _, member in union:each() do
-            local value, complete, memberStatus = evaluateClassField(vm, classes, member, queryStatus)
+            local value, complete, memberStatus = evaluateClassField(vm, classes, member, queryStatus, arguments)
             if queryStatus then
                 if memberStatus == 'unknown' or status and status ~= memberStatus then
                     return nil, false, 'unknown'
@@ -313,42 +349,94 @@ local function evaluateClassField(vm, classes, key, queryStatus)
     if not dynamicKey and type(key) ~= 'string' and type(key) ~= 'number' and type(key) ~= 'boolean' then
         return nil, false, 'unknown'
     end
+    ---@type (VM.ClassFieldTarget|false)[]
     local queue = {}
+    ---@type (VM.ClassFieldTarget|false)[]
     local pendingIndexes = {}
     local visited = {}
     local unresolvedBase = false
     ---@param declarations VM.TypeDeclaration[]
-    local function enqueue(declarations)
+    ---@param args? VM.ValuePack
+    ---@param parent? VM.ClassFieldTarget
+    local function enqueue(declarations, args, parent)
         for _, declaration in ipairs(declarations) do
+            local ancestor = parent
+            while ancestor do
+                if ancestor.declaration.uri == declaration.uri
+                and ancestor.declaration.node == declaration.node then
+                    goto continue
+                end
+                ancestor = ancestor.parent
+            end
+            local ast = assert(vm.files[declaration.uri])
+            local bindings
+            if ast.kind[declaration.node] == 'cat-table' then
+                bindings = parent?.bindings
+            elseif args then
+                local parameters = annotation.genericParameters(vm, declaration)
+                if not parameters or #parameters ~= args.n then
+                    queue[#queue+1] = false
+                    goto continue
+                end
+                bindings = {}
+                for index, parameter in ipairs(parameters) do
+                    bindings[parameter] = { args[index], n = 1 }
+                end
+            end
             local nodes = visited[declaration.uri] or {}
             visited[declaration.uri] = nodes
-            if not nodes[declaration.node] then
-                nodes[declaration.node] = true
-                queue[#queue+1] = declaration
+            local instances = nodes[declaration.node] or {}
+            nodes[declaration.node] = instances
+            local instance = ls.vm.createType('class', { declaration })
+            instance.arguments = args
+            for _, other in ipairs(instances) do
+                if ls.vm.sameTypeMember(instance, other) then
+                    goto continue
+                end
             end
+            instances[#instances+1] = instance
+            queue[#queue+1] = { declaration = declaration, arguments = args, bindings = bindings, parent = parent }
+            ::continue::
         end
     end
-    enqueue(classes)
-    for _, declaration in ipairs(queue) do
-        if not declaration then
+    enqueue(classes, arguments)
+    for _, target in ipairs(queue) do
+        if not target then
             unresolvedBase = true
             pendingIndexes[#pendingIndexes+1] = false
         else
+            local declaration = target.declaration
             local source = declaration.uri
             local ast = assert(vm.files[source])
             local field, optional
-            pendingIndexes[#pendingIndexes+1] = declaration
+            local shapeField
+            pendingIndexes[#pendingIndexes+1] = target
             if type(key) == 'string' then
-                field, optional = declaredField(ast, declaration.node, key)
+                if target.shape then
+                    for _, candidate in ipairs(target.shape.fields or {}) do
+                        if candidate.name == key then
+                            shapeField = candidate
+                            break
+                        end
+                    end
+                else
+                    field, optional = declaredField(ast, declaration.node, key)
+                end
             end
-            if field ~= nil then
+            if field ~= nil or shapeField then
                 if unresolvedBase and not queryStatus then
                     return nil, false, 'unknown'
                 end
                 if queryStatus then
                     return nil, false, 'found'
                 end
-                local value, complete = ls.vm.evaluateType(vm, source, field)
+                local value, complete
+                if shapeField then
+                    value, complete = shapeField.value, true
+                    optional = shapeField.optional
+                else
+                    value, complete = ls.vm.evaluateType(vm, source, field, nil, target.bindings)
+                end
                 if complete and optional then
                     local members = ls.vm.createUnion()
                     members:add(value)
@@ -357,23 +445,35 @@ local function evaluateClassField(vm, classes, key, queryStatus)
                 end
                 return value, complete, 'found'
             end
-            local base = annotation.declarationBody(ast, declaration.node)
+            local base = not target.shape and ast.kind[declaration.node] == 'class'
+                and annotation.declarationBody(ast, declaration.node)
             while base do
                 local kind = ast.kind[base]
-                if kind == 'cat-name' then
-                    local value, complete = ls.vm.evaluateType(vm, source, base)
+                if kind == 'cat-name' or kind == 'cat-generic' then
+                    local value, complete = ls.vm.evaluateType(vm, source, base, nil, target.bindings)
                     if complete then
                         value, complete = ls.vm.expandAliases(value)
                     end
                     if not complete then
                         queue[#queue+1] = false
                     else
-                        local bases = ls.vm.asType(value)?.classes
+                        local abstract = ls.vm.asType(value)
+                        local bases = abstract?.classes
                         if bases then
-                            enqueue(bases)
+                            enqueue(bases, abstract?.arguments, target)
+                        elseif abstract and (abstract.fields or abstract.indexer or abstract.indexers) then
+                            queue[#queue+1] = {
+                                declaration = { uri = source, node = base, filename = declaration.filename },
+                                shape = abstract,
+                                parent = target,
+                            }
+                        else
+                            queue[#queue+1] = false
                         end
                     end
-                elseif kind ~= 'cat-tail' then
+                elseif kind == 'cat-table' then
+                    enqueue({ { uri = source, node = base, filename = declaration.filename } }, target.arguments, target)
+                elseif kind ~= 'cat-tail' and kind ~= 'cat-generics' then
                     queue[#queue+1] = false
                 end
                 base = ast.next[base]
@@ -385,15 +485,16 @@ local function evaluateClassField(vm, classes, key, queryStatus)
     local dynamicFound = false
     ---@type VM.IndexField[]
     local indexFields = {}
-    ---@type table<VM.IndexField, { declaration: VM.TypeDeclaration, rank: integer, optional?: boolean }>
+    ---@type table<VM.IndexField, { target: VM.ClassFieldTarget, rank: integer, optional?: boolean }>
     local indexOwners = {}
-    for rank, declaration in ipairs(pendingIndexes) do
-        if not declaration then
+    for rank, target in ipairs(pendingIndexes) do
+        if not target then
             return nil, false, 'unknown'
         end
+        local declaration = target.declaration
         if dynamicKey then
             assert(key ~= nil)
-            local value, complete, found, keys = declaredDynamicFields(vm, declaration, key, queryStatus)
+            local value, complete, found, keys = declaredDynamicFields(vm, target, key, queryStatus)
             if not complete then
                 return nil, false, 'unknown'
             end
@@ -418,15 +519,33 @@ local function evaluateClassField(vm, classes, key, queryStatus)
             end
         else
             assert(key ~= nil)
-            local field, complete, optional, exact, fields, optionalFields = declaredIndex(vm, declaration, key)
+            local field, complete, optional, exact, fields, optionalFields
+            local found
+            if target.shape then
+                fields = target.shape.indexers or {}
+                if target.shape.indexer then
+                    fields = { { key = target.shape.indexer[1], value = target.shape.indexer[2] } }
+                end
+                field, complete, found, exact = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
+                optionalFields = {}
+            else
+                field, complete, optional, exact, fields, optionalFields = declaredIndex(vm, target, key)
+                found = field ~= nil
+            end
             if not complete and exact ~= false then
                 return nil, false, 'unknown'
             end
-            if field ~= nil and exact then
+            if found and exact then
                 if queryStatus then
                     return nil, false, 'found'
                 end
-                local value, resolved = ls.vm.evaluateType(vm, declaration.uri, field)
+                local value, resolved
+                if target.shape then
+                    value, resolved = field, true
+                else
+                    assert(type(field) == 'number' or field == false)
+                    value, resolved = ls.vm.evaluateType(vm, declaration.uri, field, nil, target.bindings)
+                end
                 if resolved and optional then
                     local members = ls.vm.createUnion()
                     members:add(value)
@@ -438,12 +557,14 @@ local function evaluateClassField(vm, classes, key, queryStatus)
             assert(fields and optionalFields)
             for _, indexField in ipairs(fields) do
                 local valueNode = indexField.value
-                assert(type(valueNode) == 'number' or valueNode == false)
+                if not target.shape then
+                    assert(type(valueNode) == 'number' or valueNode == false)
+                end
                 indexFields[#indexFields+1] = indexField
                 indexOwners[indexField] = {
-                    declaration = declaration,
+                    target = target,
                     rank = rank,
-                    optional = valueNode and optionalFields[valueNode],
+                    optional = type(valueNode) == 'number' and optionalFields[valueNode] or nil,
                 }
             end
         end
@@ -469,9 +590,15 @@ local function evaluateClassField(vm, classes, key, queryStatus)
         if queryStatus then
             return nil, false, 'found'
         end
-        assert(selected and (type(field) == 'number' or field == false))
+        assert(selected)
         local owner = indexOwners[selected]
-        local value, resolved = ls.vm.evaluateType(vm, owner.declaration.uri, field)
+        local value, resolved
+        if owner.target.shape then
+            value, resolved = field, true
+        else
+            assert(type(field) == 'number' or field == false)
+            value, resolved = ls.vm.evaluateType(vm, owner.target.declaration.uri, field, nil, owner.target.bindings)
+        end
         if resolved and owner.optional then
             local members = ls.vm.createUnion()
             members:add(value)
@@ -563,10 +690,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
             return nil, true, 'missing'
         end
         if abstract.classes then
-            if abstract.arguments then
-                return nil, false, 'unknown'
-            end
-            return evaluateClassField(context.vm, abstract.classes, key, queryStatus)
+            return evaluateClassField(context.vm, abstract.classes, key, queryStatus, abstract.arguments)
         end
         return nil, false, 'unknown'
     end

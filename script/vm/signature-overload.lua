@@ -433,10 +433,11 @@ local function compareSignatures(left, right, arguments, leftSpecial, rightSpeci
     end
 end
 
+--- 按实参与原型宽窄筛选签名。
 ---@param signatures VM.Signature[]
 ---@param arguments VM.ValuePack
 ---@return VM.Signature[]?
-local function selectSignatures(signatures, arguments)
+function ls.vm.selectOverloadSignatures(signatures, arguments)
     local candidates = {}
     local specialBySignature = {}
     for _, signature in ipairs(signatures) do
@@ -571,7 +572,7 @@ function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
     end
     local packs = {}
     for _, alternative in ipairs(arguments.alternatives or { arguments }) do
-        local signatures = selectSignatures(overloads.signatures, alternative)
+        local signatures = ls.vm.selectOverloadSignatures(overloads.signatures, alternative)
         if not signatures then
             return nil, false
         end

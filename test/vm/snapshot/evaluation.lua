@@ -608,19 +608,19 @@ return t.shared, t.absent
 expectFieldStatuses([[
 ---@class Base<T>
 ---@field item T
----@class Child: Base<string>
+---@class Child: Base<true>
 ---@type Child
 local t
 return t.item
-]], { { 'unknown', false } })
+]], { { 'found', true, true } })
 
 expectFieldStatuses([[
 ---@class Map<K, V>
 ---@field [K] V
----@type Map<string, number>
+---@type Map<string, false>
 local value
 return value.key
-]], { { 'unknown', false } })
+]], { { 'found', true, false } })
 
 expectReturnType([[
 ---@class WithNode
@@ -1803,13 +1803,409 @@ local value
 return infer(value)
 ]]
 
-expectIncomplete [[
+expectReturnType([[
 ---@class Box<T>
 ---@field item T
 ---@type fun(): Box<string>
 local function make() end
 return make()
+]], 'Box<string>')
+
+expectReturnType([[
+---@class Box<T>
+---@field item T
+---@field values T[]
+---@type Box<string>
+local box
+return box.item
+]], 'string')
+
+expectReturnType([[
+---@class Box<T>
+---@field values T[]
+---@type Box<string>
+local box
+return box.values[1]
+]], 'string')
+
+expectReturnType([[
+---@class Box<T>
+---@field first T
+---@class Box<U>
+---@field second U
+---@type Box<string>
+local box
+return box.second
+]], 'string')
+
+expectReturnType([[
+---@class Box<T: number>
+---@field item T
+---@type Box<integer>
+local box
+return box.item
+]], 'integer')
+
+expectReturn([[
+---@class Box<T: number>
+---@field kind 'number'
+---@class Box<T: integer>
+---@field kind 'integer'
+---@type Box<1>
+local box
+return box.kind
+]], 'integer')
+
+expectReturn([[
+---@class Pair<A: number, B: integer>
+---@field kind 'first'
+---@class Pair<A: integer, B: number>
+---@field kind 'second'
+---@type Pair<1, 1>
+local pair
+return pair.kind
+]], 'second')
+
+expectReturn([[
+---@class Box<T: number>
+---@field kind 'number'
+---@class Box<T: integer>
+---@field kind 'integer'
+---@class Derived<T>: Box<T>
+---@type Derived<1>
+local box
+return box.kind
+]], 'integer')
+
+expectReturn([[
+---@class Pair<A, B: A>
+---@field item B
+---@type Pair<number, 1>
+local pair
+return pair.item
+]], 1)
+
+expectReturn([[
+---@class Box<T: 1>
+---@field literal true
+---@class Box<T: number>
+---@field wide true
+---@type Box<number>
+local box
+return box.literal
+]], true)
+
+expectReturn([[
+---@class Box<T: 1>
+---@field literal true
+---@class Box<T: number>
+---@field wide true
+---@type Box<number>
+local box
+return box.wide
+]], true)
+
+expectReturn([[
+---@class Box<T: string>
+---@field text true
+---@class Box<T: integer>
+---@field integer true
+---@type Box<false>
+local box
+return box.integer
+]], true)
+
+expectIncomplete [[
+---@class Box<T: Missing>
+---@field item T
+---@type Box<number>
+local box
+return box.item
 ]]
+
+expectReturnType([[
+---@class Box<T>
+---@field [number] string
+---@class Box<U>
+---@field [integer] U
+---@type Box<boolean>
+local box
+return box[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class Box<T>
+---@field get fun(): T
+---@type Box<string>
+local box
+return box.get()
+]], 'string')
+
+expectReturn([[
+---@class Box<T>
+---@field choose fun<U>(value: U): U
+---@type Box<string>
+local box
+return box.choose(false)
+]], false)
+
+expectReturnType([[
+---@class Box<T>
+---@field get fun<U>(value: U): T
+---@type Box<string>
+local box
+return box.get(false)
+]], 'string')
+
+expectReturn([[
+---@class Box<T>
+---@field choose fun<T>(value: T): T
+---@type Box<string>
+local box
+return box.choose(false)
+]], false)
+
+expectReturnType([[
+---@class Box<T>
+---@field pair fun<U>(value: U): [U, T]
+---@type Box<string>
+local box
+return box.pair(false)
+]], '[false, string]')
+
+expectReturnType([[
+---@class Box<T>
+---@field choose fun<U: T>(value: U): U
+---@type Box<string>
+local box
+return box.choose(1)
+]], 'string')
+
+expectReturn([[
+---@class Box<T>
+---@field choose fun<U>(value: T | U): U
+---@type Box<string>
+local box
+return box.choose(1)
+]], 1)
+
+expectReturn([[
+---@class Box<T>
+---@field key fun<U>(value: { [U]: T }): U
+---@type Box<string>
+local box
+return box.key({ [1] = 'x' })
+]], 1)
+
+expectReturn([[
+---@alias Pair<K, V> { [K]: V }
+---@class Box<T>
+---@field key fun<U>(value: Pair<U, T>): U
+---@type Box<string>
+local box
+return box.key({ [1] = 'x' })
+]], 1)
+
+expectReturnType([[
+---@class Box<T>
+---@field chain fun<U>(value: U): fun<V>(other: V): [T, U, V]
+---@type Box<string>
+local box
+return box.chain(false)(1)
+]], '[string, false, 1]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type Map<string, number>
+local map
+return map.name
+]], 'number')
+
+expectReturn([[
+---@class Map<K, V>
+---@field [K] V
+---@type Map<string, false>
+local map
+return map.name
+]], false)
+
+expectReturn([[
+---@class Box<T>
+---@field item T
+---@type Box<nil>
+local box
+return box.item
+]], nil)
+
+expectIncomplete [[
+---@class Box<T>
+---@field item T
+---@type Box<Missing>
+local box
+return box.item
+]]
+
+expectReturnType([[
+---@class Base<T>
+---@field item T
+---@class Child: Base<string>
+---@type Child
+local value
+return value.item
+]], 'string')
+
+expectReturnType([[
+---@alias Fields<T> { [T]: string }
+---@class Child<T>: Fields<T>
+---@type Child<number>
+local value
+return value[1]
+]], 'string')
+
+expectReturn([[
+---@alias Fields<T> { [T]: nil }
+---@class Child<T>: Fields<T>
+---@type Child<number>
+local value
+return value[1]
+]], nil)
+
+expectReturnType([[
+---@alias Fields<T> { item?: T }
+---@class Child<T>: Fields<T>
+---@type Child<string>
+local value
+return value.item
+]], 'string | nil')
+
+expectReturnType([[
+---@alias Fields<T> { [T]: string }
+---@class Child<T>: Fields<T>
+---@type Child<number>
+local value
+---@type integer
+local key
+return value[key]
+]], 'string')
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@class Box<T>
+    ---@field item T
+    ]])
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@type Box<string>
+    local box
+    return box.item
+    ]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
+    publishCode(vm, 'types.lua', [[
+    ---@class Box<T>
+    ---@field item T[]
+    ]])
+    value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string[]')
+end
+
+expectReturnType([[
+---@class Base<K, V>
+---@field [K] V
+---@class Child<T>: Base<integer, T>
+---@type Child<string>
+local value
+return value[1]
+]], 'string')
+
+expectReturnType([[
+---@class Base<T>
+---@field item T
+---@class Child<U>: Base<U[]>
+---@type Child<string>
+local value
+return value.item[1]
+]], 'string')
+
+expectReturnType([[
+---@class Base<K, V>
+---@field [K] V
+---@class Child: Base<integer, boolean>
+---@field [number] string
+---@type Child
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class Map<K, V>: { [K]: V }
+---@type Map<string, number>
+local value
+return value.name
+]], 'number')
+
+expectReturnType([[
+---@class Box<T>: { item: T }
+---@type Box<string>
+local value
+return value.item
+]], 'string')
+
+expectReturnType([[
+---@class Base<K>
+---@field [K] K
+---@class Left: Base<number>
+---@class Right: Base<integer>
+---@class Child: Left, Right
+---@type Child
+local value
+return value[1]
+]], 'integer')
+
+expectReturnType([[
+---@class Base<T>
+---@field item T
+---@class Left: Base<string>
+---@class Right: Base<number>
+---@class Child: Left, Right
+---@type Child
+local value
+return value.item
+]], 'string')
+
+expectReturnType([[
+---@class Base<K, V>
+---@field [K] V
+---@class Left: Base<integer, string>
+---@class Right: Base<integer, string>
+---@class Child: Left, Right
+---@type Child
+local value
+---@type integer
+local key
+return value[key]
+]], 'string')
+
+expectFieldStatuses([[
+---@class Loop<T>: Loop<T[]>
+---@type Loop<string>
+local value
+return value.absent
+]], { { 'missing', false } })
+
+expectReturnType([[
+---@class Base<T>
+---@field item T
+---@alias Parent<T> Base<T>
+---@class Child: Parent<string>
+---@type Child
+local value
+return value.item
+]], 'string')
 
 do
     local vm = newVM()

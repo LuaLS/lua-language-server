@@ -6,6 +6,7 @@
 ---@field parameters VM.SignatureEntry[]
 ---@field returns VM.SignatureEntry[]
 ---@field generics table<string, true|integer>
+---@field outerBindings? table<string, VM.ValuePack?>
 ---@field variadic? boolean
 ---@field noReturn? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
@@ -105,7 +106,26 @@ local function usesGeneric(ast, nodeId, generics)
     if kind == 'cat-function' then
         local group = ast.first[nodeId]
         if ast.kind[group] == 'cat-generics' then
-            return false
+            local outer = {}
+            for name, value in pairs(generics) do
+                outer[name] = value
+            end
+            local entry = ast.first[group]
+            while entry do
+                local name = ast.first[entry]
+                outer[ast.data[name]] = nil
+                entry = ast.next[entry]
+            end
+            entry = ast.first[group]
+            while entry do
+                local constraint = ast.next[ast.first[entry]]
+                if constraint and usesGeneric(ast, constraint, outer) then
+                    return true
+                end
+                entry = ast.next[entry]
+            end
+            generics = outer
+            group = ast.next[group]
         end
         while group do
             local entry = ast.first[group]
@@ -216,6 +236,14 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings)
             entry = ast.next[entry]
         end
         group = ast.next[group]
+    end
+    if bindings then
+        signature.outerBindings = {}
+        for name, binding in pairs(bindings) do
+            if not signature.generics[name] then
+                signature.outerBindings[name] = binding
+            end
+        end
     end
     return signature, true
 end
@@ -615,7 +643,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         branch = leftGeneric and left or right
         local fixed = leftGeneric and right or left
         local complete
-        constraint, complete = ls.vm.evaluateType(vm, uri, fixed)
+        constraint, complete = ls.vm.evaluateType(vm, uri, fixed, nil, scope.bindings)
         if not complete then
             return false
         end
@@ -724,7 +752,7 @@ function Inference:inferTypeArguments(arguments, tableLiterals)
     local signature = self.signature
     for name, node in pairs(signature.generics) do
         if node ~= true then
-            local value, complete = ls.vm.evaluateType(vm, assert(signature.uri), node)
+            local value, complete = ls.vm.evaluateType(vm, assert(signature.uri), node, nil, signature.outerBindings)
             if not complete then
                 return nil
             end
@@ -783,6 +811,16 @@ end
 ---@return VM.Signature?
 local function instantiateSignature(vm, signature, bindings, packs)
     local uri = assert(signature.uri)
+    if signature.outerBindings then
+        local combined = {}
+        for name, binding in pairs(signature.outerBindings) do
+            combined[name] = binding
+        end
+        for name, binding in pairs(bindings) do
+            combined[name] = binding
+        end
+        bindings = combined
+    end
     local instance = {
         [signatureKind] = true,
         uri = uri,

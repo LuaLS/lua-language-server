@@ -88,14 +88,14 @@ function Inference:inferIndexedTableLiteral(scope, indexFields, actual, side)
         else
             local key, value
             if not keyGeneric then
-                key, complete = ls.vm.evaluateType(vm, uri, field.key)
+                key, complete = ls.vm.evaluateType(vm, uri, field.key, nil, scope.bindings)
                 if not complete then
                     return false
                 end
                 knownKeys[#knownKeys+1] = key
             end
             if not valueGeneric then
-                value, complete = ls.vm.evaluateType(vm, uri, field.value)
+                value, complete = ls.vm.evaluateType(vm, uri, field.value, nil, scope.bindings)
                 if not complete then
                     return false
                 end

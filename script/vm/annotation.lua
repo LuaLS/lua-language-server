@@ -75,8 +75,9 @@ end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param group integer?
+---@param allowConstraints? boolean
 ---@return string[]? parameters
-local function genericParameterNames(ast, group)
+local function genericParameterNames(ast, group, allowConstraints)
     if ast.kind[group] ~= 'cat-generics' then
         return nil
     end
@@ -84,7 +85,7 @@ local function genericParameterNames(ast, group)
     local entry = ast.first[group]
     while entry do
         local nameNode = ast.first[entry]
-        if ast.kind[nameNode] ~= 'cat-entry-name' or ast.next[nameNode] then
+        if ast.kind[nameNode] ~= 'cat-entry-name' or ast.next[nameNode] and not allowConstraints then
             return nil
         end
         parameters[#parameters+1] = ast.data[nameNode]
@@ -99,7 +100,7 @@ end
 local function genericParameters(vm, declaration)
     local ast = assert(vm.files[declaration.uri])
     local group = declarationBody(ast, declaration.node)
-    return genericParameterNames(ast, group)
+    return genericParameterNames(ast, group, true)
 end
 
 ---@param vm VM
@@ -123,7 +124,8 @@ local function genericClassDeclaration(vm, uri, name)
         return nil, nil
     end
     local declaration = declarations[1]
-    return declaration, genericParameters(vm, declaration)
+    local ast = assert(vm.files[declaration.uri])
+    return declaration, genericParameterNames(ast, declarationBody(ast, declaration.node))
 end
 
 ---@alias VM.GenericAliasDeclaration { declaration: VM.TypeDeclaration, parameters: string[] }
@@ -368,17 +370,8 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
             return nil, false
         end
         local name = ast.data[nameNode]
-        local declaration, parameters = genericClassDeclaration(vm, uri, name)
-        if declaration and parameters then
-            local keyName, valueName = genericClassIndexField(vm, declaration)
-            local hasKey, hasValue = false, false
-            for _, parameter in ipairs(parameters) do
-                hasKey = hasKey or parameter == keyName
-                hasValue = hasValue or parameter == valueName
-            end
-            if not hasKey or not hasValue then
-                return nil, false
-            end
+        local declarations, isClass = typeDeclarations(vm, uri, name)
+        if isClass then
             local arguments = { n = 0 }
             local argument = ast.next[nameNode]
             while argument do
@@ -390,10 +383,66 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
                 arguments[arguments.n] = value
                 argument = ast.next[argument]
             end
-            if arguments.n ~= #parameters then
+            local classes = {}
+            local prototypes = {}
+            local prototypeDeclarations = {}
+            for _, declaration in ipairs(declarations) do
+                local parameters = genericParameters(vm, declaration)
+                if parameters and arguments.n == #parameters then
+                    local targetAst = assert(vm.files[declaration.uri])
+                    local generics = declarationBody(targetAst, declaration.node)
+                    local entry = targetAst.first[generics]
+                    local classBindings = {}
+                    for index, parameter in ipairs(parameters) do
+                        classBindings[parameter] = { arguments[index], n = 1 }
+                    end
+                    local signature = { parameters = {}, returns = {}, generics = {} }
+                    seen = seen or {}
+                    local visited = seen[declaration.uri] or {}
+                    if visited[declaration.node] then
+                        return nil, false
+                    end
+                    seen[declaration.uri] = visited
+                    visited[declaration.node] = true
+                    for _ = 1, #parameters do
+                        local name = targetAst.first[entry]
+                        local constraint = targetAst.next[name]
+                        local value = ls.vm.typeValue('any')
+                        if constraint then
+                            local complete
+                            value, complete = ls.vm.evaluateType(vm, declaration.uri, constraint, seen, classBindings)
+                            if not complete then
+                                visited[declaration.node] = nil
+                                return nil, false
+                            end
+                        end
+                        signature.parameters[#signature.parameters+1] = {
+                            type = ls.vm.valueType(value),
+                            value = value,
+                        }
+                        entry = targetAst.next[entry]
+                    end
+                    visited[declaration.node] = nil
+                    prototypes[#prototypes+1] = signature
+                    prototypeDeclarations[signature] = declaration
+                elseif not parameters then
+                    local targetAst = assert(vm.files[declaration.uri])
+                    if targetAst.kind[declarationBody(targetAst, declaration.node)] == 'cat-generics' then
+                        return nil, false
+                    end
+                end
+            end
+            local selected = ls.vm.selectOverloadSignatures(prototypes, arguments)
+            if not selected then
                 return nil, false
             end
-            local result = ls.vm.createType(name, { declaration })
+            for _, prototype in ipairs(selected) do
+                classes[#classes+1] = prototypeDeclarations[prototype]
+            end
+            if #classes == 0 then
+                return nil, false
+            end
+            local result = ls.vm.createType(name, classes)
             result.arguments = arguments
             result.owner = vm
             result.generation = vm.generation
@@ -631,6 +680,7 @@ end
 ---@field declarationBody fun(ast: LuaParser.AstSnapshot, node: integer): integer?
 ---@field genericAliasBody fun(ast: LuaParser.AstSnapshot, node: integer): integer?, integer?
 ---@field genericClassDeclaration fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?
+---@field genericParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
 ---@field genericClassIndexField fun(vm: VM, declaration: VM.TypeDeclaration): string?, string?
 ---@field genericAliasDeclarations fun(vm: VM, uri: Uri, name: string): VM.GenericAliasDeclaration[]?
 ---@field genericAliasParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
@@ -638,6 +688,7 @@ return {
     declarationBody = declarationBody,
     genericAliasBody = genericAliasBody,
     genericClassDeclaration = genericClassDeclaration,
+    genericParameters = genericParameters,
     genericClassIndexField = genericClassIndexField,
     genericAliasDeclarations = genericAliasDeclarations,
     genericAliasParameters = genericAliasParameters,

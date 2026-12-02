@@ -1,6 +1,7 @@
 ---@class VM.SignatureInferenceScope
 ---@field uri Uri
 ---@field generics table<string, true|integer>
+---@field bindings? table<string, VM.ValuePack?>
 ---@field parent? VM.SignatureInferenceScope
 ---@field forwardings? table<string, { scope: VM.SignatureInferenceScope, node: integer }>
 
@@ -23,6 +24,7 @@ function Inference:__init(vm, signature)
     self.scope = {
         uri = assert(signature.uri),
         generics = signature.generics,
+        bindings = signature.outerBindings,
     }
     self.bindings = {}
     self.packs = {}

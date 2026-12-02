@@ -123,11 +123,11 @@
 	- [x] 6.3e 短路 OR 的真假读点：验收取反 OR 链中操作数自身测试前保留宽类型，且成立分支读取均收窄为 `false | nil`。
 	- [x] 6.3f 字段写入按可达路径收集：互斥分支的写入不串值，分支后的合流保留可达写入；带 `goto` 但确定顺序执行的写入仍按确定写入处理，同类写入在表值构造中保持完整。
 	- [x] 6.3g 读点与副作用顺序：同一流点按求值顺序登记读取、调用与写入事件；字段读在副作用之前保留已证明事实，之后失效；可选链跳过的调用不使事实失效。
-- [ ] 6.4 功能与集成：接入旧 feature、项目和文件测试，保留独立的 LSP 协议回归；另核对旧工具与配置测试的覆盖归属。从 feature 层起不强制按依赖顺序注册。
+- [ ] 6.4（不做）功能与集成：接入旧 feature、项目和文件测试，保留独立的 LSP 协议回归；另核对旧工具与配置测试的覆盖归属。从 feature 层起不强制按依赖顺序注册。
 	- [x] 绑定阶段 `LOCAL_LIMIT`：恢复函数中同时活跃局部绑定数的回归；VM.Graph 记录编译期诊断节点，AST 错误仍只表示解析错误。
 	- [x] 诊断归属回归：核对旧标签可见性、跨局部作用域跳转、显式全局和常量写入诊断分别由绑定或诊断层负责；LSP 消费仍待接入。
 	- [x] 6.4a 文件层增量同步：迁移 `test/file` 的增量和重发全文回归，接入独立 `test.file` 套件；只依赖 `ls.file` 的客户端文本与合并逻辑，不经过 LSP 或求值。
 	- [x] 6.4b 配置与 scope 归属：迁移配置模板、作用域继承与回退、客户端配置、`.luarc.json`、编译选项和标准库根目录回归，接入 `test.config`；旧 `vm:indexFile` 的 `isLegalName` 断言改由解析器的版本门控与 `unicodeName` 配置承接，补全关键字归属留待 completion 迁移。
 	- [x] 6.4c LSP 协议回归：新增 `test/lsp/capability` 保留能力注册与服务器入口的独立回归；hover 继续通过进程内协议用例验证，均不依赖 feature 语义。
 	- [x] 工具测试覆盖归属：`test.tools.filewatch` 的 8 个用例本机实测通过（3.35s），因依赖操作系统事件与等待，仍保持默认不注册；归属 `test.tools`，需要稳定环境时再启用。
-	- [ ] 6.4d 旧 feature 测试迁移：`test/feature` 的 91 个文件仍绑定旧 harness（`test.scope.rt`、`test.scope.vm:indexFile`）与旧 `param.vm:getNode` / `getVariable`；需先让 definition、implementation、references、completion、diagnostic 接入新 VM，再按 feature 分批迁移。本轮只盘查依赖并记录入口，不迁移用例。
+	- [ ] 6.4d（不做）旧 feature 测试迁移：`test/feature` 的 91 个文件仍绑定旧 harness（`test.scope.rt`、`test.scope.vm:indexFile`）与旧 `param.vm:getNode` / `getVariable`；需先让 definition、implementation、references、completion、diagnostic 接入新 VM，再按 feature 分批迁移。本轮只盘查依赖并记录入口，不迁移用例。

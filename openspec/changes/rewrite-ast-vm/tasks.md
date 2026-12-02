@@ -172,7 +172,9 @@
 		- 已由既有套件覆盖：`integer?`/`not`/`~=` 的真值与等值分支、`goto`/循环/`break`、多条件短路（`narrowing.lua`）。
 		- 已修：`x == nil` 对非 nil 类型收窄为 `never`；流事实与值冲突时读点直接给 `never`，不再回退原值。`narrowing.lua` 补 `string` 与 `string?` 两例。
 		- 已修：record 与 class 联合的字段字面量比较与字段真值收窄——root 读点登记字段比较与字段真值事实，按成员字段值筛选：`==` 保留字段能容纳该字面量的成员、`~=` 移除字段值确定相等的成员、真值分支排除字段恒假或缺失的成员。record 读 `fields`，class 经 `evaluateTypeField` 查询（该接口补充状态返回值区分缺失与未完成）；无结构化字段的成员保守保留。`narrowing.lua` 补六例。
-		- 缺口（后续阶段）：嵌套全局表 `a.b.c` 的读点；调用结果参与收窄（实参反推、`f(x) == 1`、`f(x)` 真值）；`type()` 标准库收窄与 `local tp = type(x)` 绑定；类型调用 `f(number)`；`_ENV` 重绑的 `$x` 见证（7.2f）。
+		- 已修：类型调用 `f(number)`——别名 body 为函数类型时，按形参纯泛型名绑定类型实参并取第一个返回槽；`type-value.lua` 补单返回与多返回两例。
+		- 按设计不迁移：调用结果参与收窄（`f(x)` 真值、`f(x) == 1`、`type(x) == 'string'`）依赖形参与返回的类型关联，CR-010 定案不建立该关系；`type` 的标准库注解排在 LuaCats 最后（3.2d）。
+		- 缺口（后续阶段）：`_ENV` 重绑的 `$x` 见证（7.2f）；嵌套全局表的数字路径与跨文件合并（见 7.2r）。
 		- 不迁：`rt:globalGet` 形态、`op.add<0, 1>` 等旧中间表示。
 	- [x] 7.2h `goto-narrow.lua`：5 例全部迁入 `narrowing.lua`（`goto`/`break`/循环内 `goto CONTINUE`/字段守护/`a == b` 守护），全部通过。
 	- [x] 7.2i `meta.lua`：`---@narrow` 无类型与带类型两例迁入 `test/vm/snapshot/coder`；`---@class` 赋字段的类值合并用例按新模型归到字段按读点求值，已由既有字段写入用例覆盖。

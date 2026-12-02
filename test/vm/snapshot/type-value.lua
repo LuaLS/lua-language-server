@@ -120,6 +120,22 @@ return value[1]
 ]], 'boolean')
 
 expectReturnView([[
+---@alias ProbeFn fun<T>(a: T): T[]
+---@alias ProbeApplied ProbeFn(number)
+---@type ProbeApplied
+local value
+return value
+]], 'number[]')
+
+expectReturnView([[
+---@alias ProbeMulti fun<T>(a: T): (T, T[])
+---@alias ProbeApplied ProbeMulti(string)
+---@type ProbeApplied
+local value
+return value
+]], 'string')
+
+expectReturnView([[
 ---@alias ProbeMapping table<number, boolean>
 ---@type ProbeMapping
 local value

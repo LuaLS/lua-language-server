@@ -745,6 +745,66 @@ return value[1]
 ]], 'boolean')
 
 expectReturnType([[
+---@class IndexedBase
+---@field [integer] boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field [integer] boolean
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [integer]? boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@field [number] integer
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean | nil')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field [number] boolean
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [string] boolean
+---@class IndexedChild: IndexedBase
+---@field [any] string
+---@type IndexedChild
+local value
+return value.name
+]], 'boolean')
+
+expectIncomplete [[
+---@class IndexedChild
+---@field [number] string
+---@field [number] boolean
+---@type IndexedChild
+local value
+return value[1]
+]]
+
+expectReturnType([[
 ---@alias AllKeys any
 ---@class IndexedClass
 ---@field [AllKeys] string

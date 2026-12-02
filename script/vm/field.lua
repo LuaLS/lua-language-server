@@ -168,6 +168,8 @@ end
 ---@return boolean complete
 ---@return boolean? optional
 ---@return boolean? exact 精确匹配为 true，宽匹配无法确定时为 false
+---@return VM.IndexField[]? fields
+---@return table<integer, boolean>? optionalFields
 local function declaredIndex(vm, declaration, key)
     local ast = assert(vm.files[declaration.uri])
     local group = ast.annotationGroups[declaration.node]
@@ -202,13 +204,13 @@ local function declaredIndex(vm, declaration, key)
     end
     local field, complete, found, exact = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
     if not complete then
-        return nil, false, nil, exact
+        return nil, false, nil, exact, fields, optionalFields
     end
     if found then
         assert(type(field) == 'number' or field == false)
-        return field, true, field and optionalFields[field], exact
+        return field, true, field and optionalFields[field], exact, fields, optionalFields
     end
-    return nil, true
+    return nil, true, nil, nil, fields, optionalFields
 end
 
 ---@param vm VM
@@ -381,9 +383,11 @@ local function evaluateClassField(vm, classes, key, queryStatus)
     local dynamicValues = ls.vm.createUnion()
     local dynamicKeys = { n = 0 }
     local dynamicFound = false
-    local broadField
-    local ambiguousBroad = false
-    for _, declaration in ipairs(pendingIndexes) do
+    ---@type VM.IndexField[]
+    local indexFields = {}
+    ---@type table<VM.IndexField, { declaration: VM.TypeDeclaration, rank: integer, optional?: boolean }>
+    local indexOwners = {}
+    for rank, declaration in ipairs(pendingIndexes) do
         if not declaration then
             return nil, false, 'unknown'
         end
@@ -414,53 +418,67 @@ local function evaluateClassField(vm, classes, key, queryStatus)
             end
         else
             assert(key ~= nil)
-            local field, complete, optional, exact = declaredIndex(vm, declaration, key)
-            if not complete then
-                if exact ~= false then
-                    return nil, false, 'unknown'
-                end
-                if not broadField then
-                    ambiguousBroad = true
-                end
+            local field, complete, optional, exact, fields, optionalFields = declaredIndex(vm, declaration, key)
+            if not complete and exact ~= false then
+                return nil, false, 'unknown'
             end
-            if field ~= nil then
-                if exact then
-                    if queryStatus then
-                        return nil, false, 'found'
-                    end
-                    local value, resolved = ls.vm.evaluateType(vm, declaration.uri, field)
-                    if resolved and optional then
-                        local members = ls.vm.createUnion()
-                        members:add(value)
-                        members:add(nil)
-                        value = members:result()
-                    end
-                    return value, resolved, 'found'
+            if field ~= nil and exact then
+                if queryStatus then
+                    return nil, false, 'found'
                 end
-                if not broadField then
-                    broadField = { declaration = declaration, field = field, optional = optional }
+                local value, resolved = ls.vm.evaluateType(vm, declaration.uri, field)
+                if resolved and optional then
+                    local members = ls.vm.createUnion()
+                    members:add(value)
+                    members:add(nil)
+                    value = members:result()
                 end
+                return value, resolved, 'found'
+            end
+            assert(fields and optionalFields)
+            for _, indexField in ipairs(fields) do
+                local valueNode = indexField.value
+                assert(type(valueNode) == 'number' or valueNode == false)
+                indexFields[#indexFields+1] = indexField
+                indexOwners[indexField] = {
+                    declaration = declaration,
+                    rank = rank,
+                    optional = valueNode and optionalFields[valueNode],
+                }
             end
         end
     end
     if dynamicFound then
         return dynamicValues:result(), not queryStatus, 'found'
     end
-    if ambiguousBroad then
-        return nil, false, 'unknown'
-    end
-    if broadField then
+    if not dynamicKey then
+        assert(key ~= nil)
+        local field, complete, found, _, selected = ls.vm.findIndexField(
+            ls.vm.createMultiIndexTable(indexFields),
+            key,
+            function (left, right)
+                return indexOwners[left].rank < indexOwners[right].rank
+            end
+        )
+        if not complete then
+            return nil, false, 'unknown'
+        end
+        if not found then
+            return nil, false, unresolvedBase and 'unknown' or 'missing'
+        end
         if queryStatus then
             return nil, false, 'found'
         end
-        local value, complete = ls.vm.evaluateType(vm, broadField.declaration.uri, broadField.field)
-        if complete and broadField.optional then
+        assert(selected and (type(field) == 'number' or field == false))
+        local owner = indexOwners[selected]
+        local value, resolved = ls.vm.evaluateType(vm, owner.declaration.uri, field)
+        if resolved and owner.optional then
             local members = ls.vm.createUnion()
             members:add(value)
             members:add(nil)
             value = members:result()
         end
-        return value, complete, 'found'
+        return value, resolved, 'found'
     end
     return nil, false, unresolvedBase and 'unknown' or 'missing'
 end

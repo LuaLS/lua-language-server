@@ -96,11 +96,13 @@ end
 --- 按具体键查找索引声明，精确匹配优先于类型匹配。
 ---@param abstract VM.Type
 ---@param key VM.Value
+---@param prefer? fun(left: VM.IndexField, right: VM.IndexField): boolean 宽窄不明确时的优先关系
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return boolean found
 ---@return boolean? exact 精确匹配为 true，宽匹配无法确定时为 false
-function ls.vm.findIndexField(abstract, key)
+---@return VM.IndexField? field 选中的声明
+function ls.vm.findIndexField(abstract, key, prefer)
     local fields = abstract.indexers
     if abstract.indexer then
         fields = { { key = abstract.indexer[1], value = abstract.indexer[2] } }
@@ -125,7 +127,7 @@ function ls.vm.findIndexField(abstract, key)
         end
     end
     if exact then
-        return exact.value, true, true, true
+        return exact.value, true, true, true, exact
     end
     local matches = {}
     for index, field in ipairs(fields) do
@@ -138,18 +140,22 @@ function ls.vm.findIndexField(abstract, key)
         end
     end
     if #matches == 1 then
-        return matches[1].field.value, true, true
+        return matches[1].field.value, true, true, nil, matches[1].field
     end
     for _, candidate in ipairs(matches) do
         local best = true
         for _, other in ipairs(matches) do
-            if other ~= candidate and ls.vm.isMoreSpecific(candidate.key, other.key) ~= true then
-                best = false
-                break
+            if other ~= candidate then
+                local narrower = ls.vm.isMoreSpecific(candidate.key, other.key)
+                if narrower ~= true
+                and (narrower ~= nil or not prefer or not prefer(candidate.field, other.field)) then
+                    best = false
+                    break
+                end
             end
         end
         if best then
-            return candidate.field.value, true, true
+            return candidate.field.value, true, true, nil, candidate.field
         end
     end
     if #matches > 0 then

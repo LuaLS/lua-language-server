@@ -54,7 +54,14 @@ function Inference:inferGenericAliasArgument(scope, nodeId, actual, tableLiteral
                 node = argumentNodes[index],
             }
         end
-        if not self:inferCompoundArgument(aliasScope, body, actual, tableLiteral, side) then
+        local key = '{}:{}' % { declaration.uri, declaration.node }
+        if self.aliasPath[key] then
+            return false
+        end
+        self.aliasPath[key] = true
+        local complete = self:inferCompoundArgument(aliasScope, body, actual, tableLiteral, side)
+        self.aliasPath[key] = nil
+        if not complete then
             return false
         end
     end

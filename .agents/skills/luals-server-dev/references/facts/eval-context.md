@@ -116,6 +116,41 @@
 - 代码：`script/vm/ast.lua` 的 `bindBlock` 按名字顺序与类型子节点顺序配对。
 - 状态：成立。
 
+## S17 函数体返回推断
+
+- 断言：无 `---@return` 注解时，函数签名按函数体内每个 `return` 的位置求值并取并集（`return 1, 2` → `(1, 2)`；分支两个返回 → `(1 | 3, 2 | 4)`）；已有注解时不推断。推断跳过嵌套函数，递归函数靠 `graph.inferring` 防环；求值不完成时保持默认 `any`。
+- 证据：`test/vm/snapshot/coder.lua`。修复前未注解函数一律返回 `any`。
+- 代码：`script/vm/signature.lua` 的 `inferFunctionReturns`（`declaredSignature` 用 `canInferReturns` 标记默认返回），`script/vm/semantic.lua` 的函数值求值路径。
+- 状态：成立。
+
+## S18 分支内的全局写入对外可见
+
+- 断言：`do` 块与 `if`/`elseif`/`else` 分支内的全局写入，在之后的读取点都按最近写入求值（各分支各自可见）。
+- 证据：`test/vm/snapshot/coder.lua`。修复前分支内的写入被丢弃（只共享了 `environments`，未共享 `globalWrites`）。
+- 代码：`script/vm/ast.lua` 的 `VM.Graph` 子图初始化共享 `globalWrites`。
+- 状态：成立。
+
+## S19 泛型 for 的元素类型
+
+- 断言：`for x, y in next do` 与 `for x, y in pairs() do` 的循环变量取迭代函数返回的对应位置（`1`、`2`）；迭代值不是签名时保持未知。
+- 证据：`test/vm/snapshot/coder.lua`。修复前循环变量读值为 `nil`。
+- 代码：`script/vm/ast.lua` 的 `bindFor` 记录 `loopVariables`（变量→迭代表达式与位置），`script/vm/signature.lua` 的 `evaluateLoopVariable` 求值。
+- 状态：成立。
+
+## S20 `---@type` 作用于全局赋值目标
+
+- 断言：`---@type fun(): (boolean, number)` 后 `F = xxx`，读取 `F` 得到该签名，`R1, R2 = F()` 按位置得 `boolean`、`number`；泛型函数类型按实参实例化（`fun<T>(x: T): T[]` → `1[]`）。多目标赋值时尾调用按显式右值个数偏移取返回位。
+- 证据：`test/vm/snapshot/coder.lua`。修复前全局赋值目标不绑定声明类型，读取与调用均不完成。
+- 代码：`script/vm/ast.lua` 的 `bindBlock`（`declaredTypeKinds` 含 `cat-function`，赋值目标按位置绑定）与 `bindAssignment`（`position - valueCount + 1` 槽位），`script/vm/field.lua` 的 `evaluateEnvironmentField` 优先返回声明类型。
+- 状态：成立。
+
+## S21 `---@generic` 声明式签名
+
+- 断言：`---@generic T` 与 `---@param x T` / `---@return T[]` 组成的函数签名可实例化：`F(1)` 得 `1[]`；纯泛型形参按名字绑定，`T[]` 等复合类型延迟到实例化时按绑定求值。
+- 证据：`test/vm/snapshot/coder.lua`。修复前该形状求值不完成（泛型表为空且签名缺 `uri`）。
+- 代码：`script/vm/signature.lua` 的 `declaredSignature` 收集 `cat-generic`/`cat-generics` 并按 `generic`/`expression` 构造槽位。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

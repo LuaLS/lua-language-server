@@ -40,3 +40,25 @@
 - 改动：调用实参形成收敛到统一入口；视图展示按当前路径判环；字段写入改由流图按可达前驱收集并用必定写入分析标记条件写入；流点的读取、调用与写入合并为按求值顺序登记的事件流，构建期共享状态收敛为 `VM.FlowBuild`。
 - 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过，含事实台账、parser、VM 快照、项目夹具与进程内 hover。新增回归写在 `test/vm/snapshot/evaluation.lua` 与 `test/vm/snapshot/narrowing.lua`。
 - 下一步：以修复轮之后的提交为新的固定目标续审；先复核这四条的实测行为，再按上表续审入口检查未覆盖模块。
+
+## 2026-12-02 修复后续审（阶段结果）
+
+- 旧基线：`7683450186ad354fb77bca30bbc755a3b563be0f`；固定目标：`096931631f75a4a16240a817a5112f8cc14f9783`。开轮工作区干净，已验证祖先关系。基线到目标净变更 56 个文件（含审查工件）；上次目标 `0fc03ebaf106ce246240b72a1550e75186dd3b14` 到本次目标净变更 29 个文件。只审快照差异，未逐提交翻历史。
+- 验证：仓库自带 Windows 宿主可用。`bin\lua-language-server.exe --test --mem-limit=2` 全部已启用套件通过，包含新启用的 parser 语法、VM coder、file、config 与 LSP capability；`--test vm.snapshot.evaluation` 和 `--test vm.snapshot.narrowing` 分别通过。未运行外部项目扫描。
+- 审查意见：`CR-001` 至 `CR-004` 原验收已验证关闭。固定目标另实测 1 项阻塞和 4 项应修（`CR-005` 至 `CR-009`）；函数体返回推断边界待确认（`CR-010`）。触发条件、证据与验收见 [提交者意见与 Tasklist](./code-review-tasks.md)。独立查询使用仓库宿主的 `-e` 入口，未改实现及测试夹具。
+
+| 模块 | 本轮覆盖与证据 | 续审入口 |
+| --- | --- | --- |
+| 签名、别名、显示 | 复核普通／重载取字段及自引用展示；追泛型别名递归与对照、函数体返回推断、调用使用签名的设计口径 | `script/vm/signature-inference.lua`、`script/vm/signature-index.lua`、重载排序与返回包收窄；补泛型联合及回调约束 |
+| 流分析与字段 | 复核同表达式调用顺序、互斥分支和 `goto`；追事件登记、前驱写入求交、逆向收集与字段覆盖，独立复现 `CR-006` 至 `CR-008` | 补循环回边、合流成本、局部读点、cast 状态与 `script/vm/flow-comparison.lua` |
+| 绑定、发布与类型 | 核对字段写入记录和函数签名求值入口；相关已启用套件通过，未完成静态复核 | `script/parser/init.lua` 版本元数据，`script/vm/ast.lua` 绑定路径及错误恢复，`script/vm/annotation.lua`、`script/vm/type.lua`、`script/vm/union.lua`、`script/vm/table.lua` 及缓存、worker 时序断言 |
+| 测试迁移、项目与文档 | 核对最新套件启用清单，抽查语法错误 harness、coder 断言、配置及 capability 用例，定位任务清单的返回推断冲突 | 逐类对照旧 parser、coder 用例与移除断言的覆盖归属，补审项目、hover、文件集成和其余文档、测试契约 |
+
+- 不推进：全套测试通过，但静态覆盖未完成。下轮先比对固定目标是否变化，再从表内入口续审；未覆盖不代表通过。
+
+## 2026-12-02 修复轮（CR-005 至 CR-009，CR-010 定案）
+
+- 口径：用户确认返回值需要推断；原「不读取函数体」的目的是阻止反推形参与返回的类型参数关系（`local function f(x, y) return y, x end` 不得推断为 `fun<A, B>(x: A, y: B): (B, A)`）。已同步 [design.md](../../openspec/changes/rewrite-ast-vm/design.md) 原则 5 与签名段、[tasks.md](../../openspec/changes/rewrite-ast-vm/tasks.md) 3.2b 与 7.2k。
+- 改动：别名展开按路径判环；字段读点按写入结束位置选出末次确定写入，不再依赖收集顺序；动态键写入保留字段写入记录；安全字段在检查成功的路径登记读点；函数体返回推断按 Lua 值包聚合显式 `nil`、末尾调用与可退出路径。
+- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过；本轮改动文件在问题面板中无 error、warning、information。新增回归写在 `test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/narrowing.lua` 与 `test/vm/snapshot/coder.lua`。
+- 下一步：以修复轮之后的提交为新的固定目标续审；先复核这五条实测行为，再按上表续审入口检查未覆盖模块。

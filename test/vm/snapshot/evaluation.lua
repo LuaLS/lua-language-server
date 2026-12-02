@@ -2303,6 +2303,28 @@ local function infer(value) end
 return infer({ 42 })
 ]], '[42]')
 
+expectIncomplete([[
+---@alias Loop<T> Loop<T>
+---@type fun<T>(value: Loop<T>): T
+local function infer(value) end
+return infer(1)
+]])
+
+expectIncomplete([[
+---@alias Left<T> Right<T>
+---@alias Right<T> Left<T>
+---@type fun<T>(value: Left<T>): T
+local function infer(value) end
+return infer(1)
+]])
+
+expectReturnType([[
+---@alias Wrap<T> { value: T }
+---@type fun<T>(value: Wrap<T>): [T]
+local function infer(value) end
+return infer({ value = 1 })
+]], '[1]')
+
 expectReturnType([[
 ---@type fun<A, B>(values: { [A]: 1, [B]: 2 }): [A, B]
 local function infer(values) end

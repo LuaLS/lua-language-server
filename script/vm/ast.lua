@@ -14,6 +14,7 @@ local declaredTypeKinds = {
     ['cat-index'] = true,
     ['cat-tuple'] = true,
     ['cat-optional'] = true,
+    ['cat-function'] = true,
 }
 
 local MAX_ACTIVE_LOCALS = 200
@@ -26,6 +27,8 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field definitions table<integer, integer?>
 ---@field declaredTypes table<integer, integer?>
 ---@field parameters table<integer, { functionNode: integer, index: integer }>
+---@field loopVariables table<integer, { index: integer, iterator?: integer }>
+---@field inferring table<integer, true>
 ---@field declaredInitializers table<integer, integer|false|nil>
 ---@field flowReads table<integer, VM.FlowRead?>
 ---@field valueReads table<integer, integer[]|false?>
@@ -367,18 +370,26 @@ local function bindAssignment(ast, statement, locals, graph)
     end
     local target = first
     local tailCall, tailIndex
+    local position = 0
+    local valueCount = 0
+    local item = value
+    while item do
+        valueCount = valueCount + 1
+        item = ast.next[item]
+    end
     local _, finish = guide.getRange(ast, statement)
     for _ = 1, count do
         if not target then
             break
         end
+        position = position + 1
         local initializer = value
         if initializer == nil then
             initializer = not tailCall
         end
         local slot
         if value and not ast.next[value] and ls.vm.isCall(ast.kind[value]) then
-            slot = { call = value, index = 1 }
+            slot = { call = value, index = position - valueCount + 1 }
         elseif not value and tailCall then
             slot = { call = tailCall, index = tailIndex }
         end
@@ -471,14 +482,22 @@ local function bindFor(ast, kind, child, locals, graph, localCount, localCounter
         hiddenLocals = 4
     end
     localCount = localCount + hiddenLocals
+    local names = {}
     while child and ast.kind[child] == 'name' do
         localCount = addLocalBinding(graph, localCounter, child, localCount)
         loopLocals[ast.data[child]] = child
+        names[#names+1] = child
         child = ast.next[child]
     end
+    local iterator = child
     while child and ast.kind[child] ~= 'block' do
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
+    end
+    if kind == 'for-in' then
+        for index, name in ipairs(names) do
+            graph.loopVariables[name] = { index = index, iterator = iterator }
+        end
     end
     if child then
         bindBlock(ast, child, loopLocals, graph, localCount, localCounter)
@@ -679,6 +698,21 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         elseif ls.vm.isCall(ast.kind[statement]) then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then
+            if declaredType then
+                local target = ast.first[statement]
+                local typeNode = declaredType
+                for _ = 1, ast.data[statement] do
+                    if  not target
+                    or  not typeNode
+                    or  ast.kind[target] ~= 'read'
+                    or  graph.definitions[target] then
+                        break
+                    end
+                    graph.declaredTypes[target] = typeNode
+                    target = ast.next[target]
+                    typeNode = ast.next[typeNode]
+                end
+            end
             bindAssignment(ast, statement, locals, graph)
         end
         local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
@@ -723,11 +757,14 @@ function Graph:__init(ast, parent)
         self.definitions          = parent.definitions
         self.declaredTypes        = parent.declaredTypes
         self.parameters           = parent.parameters
+        self.loopVariables        = parent.loopVariables
+        self.inferring            = parent.inferring
         self.flowReads            = parent.flowReads
         self.capturedWrites       = parent.capturedWrites
         self.reassignedLocals     = parent.reassignedLocals
         self.outerLocals          = parent.outerLocals
         self.environments         = parent.environments
+        self.globalWrites         = parent.globalWrites
         self.signatures           = parent.signatures
         self.noReturnSignatures   = parent.noReturnSignatures
         self.narrowSignatures     = parent.narrowSignatures
@@ -773,6 +810,8 @@ function Graph:__init(ast, parent)
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}
     self.parameters           = {}
+    self.loopVariables        = {}
+    self.inferring            = {}
     self.valueReads           = {}
     self.flowReads            = {}
     self.capturedWrites       = {}

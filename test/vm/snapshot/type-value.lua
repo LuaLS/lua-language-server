@@ -1,0 +1,210 @@
+local snapshot   = require 'parser'
+local newVM      = ls.vm.create
+local returnRead = require 'test.vm.snapshot.return-read'
+
+local function publishCode(vm, code, options)
+    local ast = snapshot.parse(code, options)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    return ast
+end
+
+---@param code string
+---@param options? table
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateReturn(code, options)
+    local vm = newVM()
+    local ast = publishCode(vm, code, options)
+    return vm:evaluate('test.lua', returnRead(ast))
+end
+
+local function expectReturnView(code, expected, options)
+    local value, complete = evaluateReturn(code, options)
+    lt.assertEquals(complete, true, code)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.viewValue(value), expected, code)
+end
+
+local function expectSignature(code, expected)
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.isSignature(value), true, code)
+    ---@cast value VM.Signature
+    lt.assertEquals(#value.parameters, expected.parameters, code)
+    lt.assertEquals(#value.returns, expected.returns, code)
+    if expected.parameters >= 3 then
+        local second = assert(value.parameters[2])
+        local third = assert(value.parameters[3])
+        lt.assertEquals(second.optional, true, code)
+        lt.assertEquals(third.variadic, true, code)
+    end
+    local generics = {}
+    for name in pairs(value.generics) do
+        generics[#generics+1] = name
+    end
+    table.sort(generics)
+    lt.assertEquals(table.concat(generics, ','), expected.generics, code)
+end
+
+expectReturnView([[
+---@alias ProbeLiteral 1
+---@type ProbeLiteral
+local value
+return value
+]], '1')
+
+expectReturnView([[
+---@alias ProbeOptional number?
+---@type ProbeOptional
+local value
+return value
+]], 'number | nil')
+
+expectReturnView([[
+---@alias ProbeUnion 1 | 2 | 3
+---@type ProbeUnion
+local value
+return value
+]], '1 | 2 | 3')
+
+expectReturnView([[
+---@alias ProbeArray number[]
+---@type ProbeArray
+local value
+return value
+]], 'number[]')
+
+expectReturnView([[
+---@alias ProbeTuple [1, 2, 3]
+---@type ProbeTuple
+local value
+return value
+]], '[1, 2, 3]')
+
+expectReturnView([[
+---@alias ProbeSource { x: 1, y: 2 }
+---@alias ProbeIndex ProbeSource['x']
+---@type ProbeIndex
+local value
+return value
+]], '1')
+
+expectReturnView([[
+---@alias ProbePair<X, Y> [X, Y]
+---@alias ProbeSecond<T> ProbePair<T, 2>
+---@alias ProbeConcrete ProbeSecond<number>
+---@type ProbeConcrete
+local value
+return value
+]], '[number, 2]')
+
+expectReturnView([[
+---@class ProbeBase<X, Y>
+---@field data [X, Y]
+
+---@class ProbeChild<T>: ProbeBase<T, 2>
+---@field extra T[]
+
+---@alias ProbeInstance ProbeChild<number>
+---@type ProbeInstance
+local value
+return value.data
+]], '[number, 2]')
+
+expectReturnView([[
+---@class ProbeBase<X, Y>
+---@field data [X, Y]
+
+---@class ProbeChild<T>: ProbeBase<T, 2>
+---@field extra T[]
+
+---@alias ProbeInstance ProbeChild<number>
+---@type ProbeInstance
+local value
+return value.extra
+]], 'number[]')
+
+expectReturnView([[
+---@class ProbeShape
+local shape = {
+    x = 1,
+    y = 1,
+    ['abc'] = 1,
+    [10] = 1,
+    1,
+}
+return shape.x
+]], '1')
+
+expectReturnView([[
+---@class ProbeShape
+local shape = {
+    ['abc'] = 1,
+    [10] = 1,
+}
+return shape['abc']
+]], '1')
+
+expectReturnView([[
+---@class ProbeShape
+local shape = {
+    [10] = 1,
+    1,
+}
+return shape[1]
+]], '1')
+
+expectReturnView([[
+local t = {
+    insert = 1,
+}
+return t.insert
+]], '1')
+
+expectReturnView([[
+local t = {
+    l = {
+        insert = 1,
+    },
+}
+return t.l.insert
+]], '1')
+
+expectReturnView([[
+ProbeNilKey[nil] = 10
+return 1
+]], '1')
+
+expectReturnView([[
+local t = {
+    insert = 1,
+}
+ProbeTableGlobal = t
+return ProbeTableGlobal.insert
+]], '1')
+
+expectReturnView([[
+x, y, z = f1(), f2()
+return 1
+]], '1')
+
+expectReturnView([[
+local x, y, z = f1(), f2()
+return 1
+]], '1')
+
+expectReturnView([[
+local x, y, z = f1()
+return 1
+]], '1')
+
+expectSignature([[
+---@alias ProbeAsync async fun<T1: table, T2>(a: T1, b?: string, ...: T2): (T2[], desc: string?, ...: T1)
+---@type ProbeAsync
+local value
+return value
+]], { parameters = 3, returns = 3, generics = 'T1,T2' })

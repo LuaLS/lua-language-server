@@ -10,6 +10,7 @@
 ---@field variadic? boolean
 ---@field noReturn? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
+---@field canInferReturns? true
 
 local signatureKind = {}
 ---@type VM.AnnotationHelpers
@@ -280,22 +281,74 @@ end
 ---@param vm VM
 ---@param uri Uri
 ---@param typeNode integer|false|nil
+---@param generics? table<string, true|integer>
 ---@return string name
 ---@return VM.Value? value
 ---@return boolean complete
-local function fixedSignatureType(vm, uri, typeNode)
+local function fixedSignatureType(vm, uri, typeNode, generics)
     if not typeNode then
         return 'any', nil, true
     end
     local ast = assert(vm.files[uri])
     if ast.kind[typeNode] == 'cat-name' then
         local name = ast.data[typeNode]
+        if generics?[name] then
+            return name, nil, true
+        end
         if ls.vm.isBasicType(name) then
             return name, nil, true
         end
     end
     local value, complete = ls.vm.evaluateType(vm, uri, typeNode)
     return ls.vm.valueType(value), value, complete
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param typeNode? integer
+---@param generics table<string, true|integer>
+---@return boolean
+local function isGenericTypeNode(ast, typeNode, generics)
+    return ast.kind[typeNode] == 'cat-name' and generics[ast.data[typeNode]] ~= nil
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param typeNode? integer
+---@param generics table<string, true|integer>
+---@return boolean
+local function containsGeneric(ast, typeNode, generics)
+    if not typeNode then
+        return false
+    end
+    if ast.kind[typeNode] == 'cat-name' and generics[ast.data[typeNode]] then
+        return true
+    end
+    local child = ast.first[typeNode]
+    while child do
+        if containsGeneric(ast, child, generics) then
+            return true
+        end
+        child = ast.next[child]
+    end
+    return false
+end
+
+--- 构造声明式签名的类型槽位：纯泛型名按名字绑定，复合泛型延迟到实例化。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param typeNode? integer
+---@param generics table<string, true|integer>
+---@return VM.SignatureEntry entry
+---@return boolean complete
+local function signatureTypeEntry(vm, uri, ast, typeNode, generics)
+    if typeNode and isGenericTypeNode(ast, typeNode, generics) then
+        return { type = ast.data[typeNode], generic = true }, true
+    end
+    if typeNode and containsGeneric(ast, typeNode, generics) then
+        return { type = 'any', expression = typeNode }, true
+    end
+    local name, value, complete = fixedSignatureType(vm, uri, typeNode, generics)
+    return { type = name, value = value }, complete
 end
 
 ---@param vm VM
@@ -309,6 +362,18 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterEntries = annotation and {} or nil
     local returns = {}
     local group = ast.annotationGroups[annotation]
+    local generics = {}
+    for node, kind in ipairs(ast.kind) do
+        if (kind == 'cat-generics' or kind == 'cat-generic')
+        and ast.annotationGroups[node] == group then
+            local entry = ast.first[node]
+            while entry do
+                local nameNode = ast.first[entry]
+                generics[ast.data[nameNode]] = ast.next[nameNode] or true
+                entry = ast.next[entry]
+            end
+        end
+    end
     while parameterEntries and annotation and ast.annotationGroups[annotation] == group do
         local kind = ast.kind[annotation]
         if ast.trailingAnnotations[annotation] then
@@ -320,7 +385,10 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
             local nameNode = ast.first[entry]
             if ast.kind[nameNode] == 'cat-entry-name' then
                 local name = ast.data[nameNode]
-                local typeNode = fixedSignatureNode(ast, entry, ast.next[nameNode])
+                local typeNode = ast.next[nameNode]
+                if not isGenericTypeNode(ast, typeNode, generics) then
+                    typeNode = fixedSignatureNode(ast, entry, typeNode)
+                end
                 if typeNode then
                     if parameterEntries[name] == nil then
                         parameterEntries[name] = entry
@@ -337,14 +405,16 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                     if ast.kind[typeNode] == 'cat-entry-name' then
                         typeNode = ast.next[typeNode]
                     end
-                    if not isFixedSignatureType(ast, typeNode) then
+                    if not typeNode
+                    or not containsGeneric(ast, typeNode, generics)
+                    and not isFixedSignatureType(ast, typeNode) then
                         typeNode = nil
                     end
-                    local name, value, complete = fixedSignatureType(vm, uri, typeNode)
+                    local typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics)
                     if not complete then
                         return nil, false
                     end
-                    returns[#returns+1] = { type = name, value = value }
+                    returns[#returns+1] = typed
                 end
                 entry = ast.next[entry]
             end
@@ -360,14 +430,16 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
             local name = ast.data[parameter]
             local entry = parameterEntries?[name]
             local typeNode = entry and ast.next[ast.first[entry]] or nil
-            local typeName, value, complete = fixedSignatureType(vm, uri, typeNode)
+            local typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics)
             if not complete then
                 return nil, false
             end
             parameters[#parameters+1] = {
                 name = name,
-                type = typeName,
-                value = value,
+                type = typed.type,
+                value = typed.value,
+                generic = typed.generic,
+                expression = typed.expression,
                 optional = ast.data[entry] == 'optional' or nil,
             }
         else
@@ -375,10 +447,20 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         end
         parameter = ast.next[parameter]
     end
+    local canInferReturns
     if #returns == 0 then
         returns[1] = { type = 'any' }
+        canInferReturns = true
     end
-    return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }, true
+    return {
+        [signatureKind] = true,
+        uri = uri,
+        parameters = parameters,
+        variadic = variadic,
+        returns = returns,
+        generics = generics,
+        canInferReturns = canInferReturns,
+    }, true
 end
 
 --- 从函数声明注解构造基础签名。
@@ -1021,6 +1103,168 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
         signature.narrowArguments = graph.narrowSignatures[nodeId]
     end
     return signature, complete
+end
+
+--- 判断语句执行后是否必然离开当前块。
+---@param ast LuaParser.AstSnapshot
+---@param node? integer
+---@return boolean
+local function exitsBlock(ast, node)
+    local kind = ast.kind[node]
+    if kind == 'return' or kind == 'goto' or kind == 'break' then
+        return true
+    end
+    if kind == 'block' or kind == 'do' then
+        local child = ast.first[node]
+        if not child then
+            return false
+        end
+        local following = ast.next[child]
+        while following do
+            child = following
+            following = ast.next[child]
+        end
+        return exitsBlock(ast, child)
+    end
+    if kind == 'if' then
+        local hasElse = false
+        local branch = ast.first[node]
+        while branch do
+            local body
+            if ast.data[branch] == 'else' then
+                hasElse = true
+                body = ast.first[branch]
+            else
+                body = ast.next[ast.first[branch]]
+            end
+            if body and not exitsBlock(ast, body) then
+                return false
+            end
+            branch = ast.next[branch]
+        end
+        return hasElse
+    end
+    return false
+end
+
+--- 按函数体的 `return` 语句推断返回位置类型；已有返回注解时跳过。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param nodeId integer
+---@param signature VM.Signature
+function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
+    local body = ast.next[ast.first[nodeId]]
+    if not body or graph.inferring[nodeId] or not signature.canInferReturns then
+        return
+    end
+    graph.inferring[nodeId] = true
+    local packs = {}
+    local complete = true
+    ---@param node integer
+    local function walk(node)
+        if not complete then
+            return
+        end
+        local kind = ast.kind[node]
+        if kind == 'function' then
+            return
+        end
+        if kind == 'return' then
+            local tail = ast.first[node]
+            while ast.next[tail] do
+                tail = ast.next[tail]
+            end
+            local values = { n = 0 }
+            local child = ast.first[node]
+            while child do
+                local following = ast.next[child]
+                local value, childComplete = ls.vm.evaluateNode(context, uri, child, child == tail and 0 or nil)
+                if not childComplete then
+                    complete = false
+                    return
+                end
+                if child == tail and type(value) == 'table' and value.n then
+                    for index = 1, value.n do
+                        values.n = values.n + 1
+                        values[values.n] = value[index]
+                    end
+                else
+                    values.n = values.n + 1
+                    values[values.n] = value
+                end
+                child = following
+            end
+            packs[#packs+1] = values
+            return
+        end
+        local child = ast.first[node]
+        while child do
+            walk(child)
+            child = ast.next[child]
+        end
+    end
+    walk(body)
+    graph.inferring[nodeId] = nil
+    if not complete then
+        return
+    end
+    if not exitsBlock(ast, body) then
+        packs[#packs+1] = { n = 0 }
+    end
+    local count = 0
+    for _, values in ipairs(packs) do
+        count = math.max(count, values.n)
+    end
+    if count == 0 then
+        return
+    end
+    local returns = {}
+    for index = 1, count do
+        local members = ls.vm.createUnion()
+        for _, values in ipairs(packs) do
+            members:add(values[index])
+        end
+        local value = members:result()
+        returns[index] = { type = ls.vm.valueType(value), value = value }
+    end
+    signature.returns = returns
+end
+
+--- 取得 for-in 循环变量对应位置的元素类型。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
+    local slot = graph.loopVariables[nodeId]
+    if not slot or not slot.iterator then
+        return nil, false
+    end
+    local iterator, complete = ls.vm.evaluateNode(context, uri, slot.iterator, 0)
+    if not complete then
+        return nil, false
+    end
+    if type(iterator) == 'table' and iterator.n then
+        iterator = iterator[1]
+    end
+    if not ls.vm.isSignature(iterator) or ls.vm.isOverloadSet(iterator) then
+        return nil, true
+    end
+    ---@cast iterator VM.Signature
+    local entry = iterator.returns[slot.index]
+    if not entry then
+        return nil, true
+    end
+    local value = entry.value
+    if value == nil then
+        value = ls.vm.typeValue(entry.type)
+    end
+    return value, true
 end
 
 --- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。

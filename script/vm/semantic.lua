@@ -280,8 +280,16 @@ local function evaluateInitializer(context, uri, nodeId)
     if declaration and graph.parameters[declaration] then
         return ls.vm.evaluateParameter(vm, uri, ast, graph, declaration)
     end
+    if declaration and graph.loopVariables[declaration] then
+        return ls.vm.evaluateLoopVariable(context, uri, ast, graph, declaration)
+    end
     if kind == 'function' then
-        return ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
+        local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
+        if complete and signature and not ls.vm.isOverloadSet(signature) then
+            ---@cast signature VM.Signature
+            ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
+        end
+        return signature, complete
     end
     if ls.vm.isCall(kind) then
         return ls.vm.evaluateCall(context, uri, ast, nodeId)

@@ -22,14 +22,16 @@ end
 ---@param point VM.FlowPoint
 ---@param declaration integer
 ---@param captured boolean
+---@param limit? integer 只看该序号之前的事件
 ---@return integer? source 写入来源
 ---@return boolean uncertain 无法排除闭包写入
-local function lastLocalEffect(point, declaration, captured)
+local function lastLocalEffect(point, declaration, captured, limit)
     local events = point.events
     if not events then
         return nil, false
     end
-    for index = #events, 1, -1 do
+    local last = limit and math.min(limit - 1, #events) or #events
+    for index = last, 1, -1 do
         local event = events[index]
         if event.kind == 'write' and event.declaration == declaration then
             return event.source, false
@@ -107,7 +109,7 @@ local function solveDefiniteWrites(reached, predecessors, entry, pointWrites)
     return definite
 end
 
---- 收集读点可达的字段写入，按由近到远排列；无法证明必然执行时标记为条件写入。
+--- 收集读点可达的字段写入；无法证明必然执行时标记为条件写入。
 ---@param point VM.FlowPoint
 ---@param order integer 读事件在流点中的序号
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
@@ -115,14 +117,12 @@ end
 ---@param definite table<VM.FlowPoint, table<VM.FieldWrite, true>?>
 ---@return VM.FlowReadWrite[]
 local function collectFieldWrites(point, order, predecessors, pointWrites, definite)
-    local writes = {}
-    local seen = {}
+    local collected = {}
     local events = point.events or {}
     for index = order - 1, 1, -1 do
         local event = events[index]
-        if event.kind == 'field-write' and event.write and not seen[event.write] then
-            seen[event.write] = true
-            writes[#writes+1] = { write = event.write }
+        if event.kind == 'field-write' and event.write then
+            collected[event.write] = false
         end
     end
     local required = definite[point] or {}
@@ -134,17 +134,20 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
             if not visited[previous] then
                 visited[previous] = true
                 for _, write in ipairs(pointWrites[previous] or {}) do
-                    if not seen[write] then
-                        seen[write] = true
-                        writes[#writes+1] = {
-                            write = write,
-                            conditional = not required[write] or nil,
-                        }
+                    if collected[write] == nil then
+                        collected[write] = not required[write] or write.loop ~= nil
                     end
                 end
                 pending[#pending+1] = previous
             end
         end
+    end
+    local writes = {}
+    for write, conditional in pairs(collected) do
+        writes[#writes+1] = {
+            write = write,
+            conditional = conditional or nil,
+        }
     end
     return writes
 end
@@ -163,6 +166,11 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
                 goto continue
             end
             local captured = graph.capturedWrites[declaration] == true
+            local pointSource, pointUncertain = lastLocalEffect(point, declaration, captured, entryRead.order)
+            if pointSource or pointUncertain then
+                graph.valueReads[read] = pointSource and { pointSource } or false
+                goto continue
+            end
             local uncertain = captured and hasCallBefore(point, entryRead.order)
             local visited, sources, pending = {}, {}, { point }
             while #pending > 0 and not uncertain do

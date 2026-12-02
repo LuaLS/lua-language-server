@@ -35,7 +35,7 @@ local function expectFieldReads(code, expected, options)
     end
     local index = 0
     for nodeId, kind in ipairs(ast.kind) do
-        if kind == 'field' and not targets[nodeId] then
+        if (kind == 'field' or kind == 'safe-field') and not targets[nodeId] then
             index = index + 1
             local value, complete = vm:evaluate('test.lua', nodeId)
             lt.assertEquals(complete, true, code)
@@ -1315,3 +1315,56 @@ local function f(a, b)
     ::SKIP::
 end
 ]], { 'GotoP', 'GotoP' }, nil, 'a')
+
+expectFieldReads([[
+local t = { x = 1 }
+local function f(flag)
+    t.x = 1
+    if flag then
+        t.x = 8
+        local a = 1
+        local b = 1
+        local c = 1
+        local d = 1
+    end
+    local result = t.x
+end
+]], { '8 | 1' })
+
+expectFieldReads([[
+local t = { x = 1 }
+local function f(flag)
+    t.x = 1
+    if flag then
+        t.x = 8
+    end
+    local result = t.x
+end
+]], { '8 | 1' })
+
+expectFieldReads([[
+local k = 'x'
+local t = { x = 0 }
+t[k] = 8
+local result = t.x
+]], { '8' })
+
+expectFieldReads([[
+local k = 'x'
+local t = { x = 0 }
+t.x = 1
+t[k] = 8
+local result = t.x
+]], { '8' })
+
+expectFieldReads([[
+local t = { x = 0 }
+local function f(flag)
+    if flag then
+        t.x = 8
+    else
+        local value = t?.x
+        return
+    end
+end
+]], { '0' }, { nonestandardSymbols = { '?.', '?[', '?(', '?:' } })

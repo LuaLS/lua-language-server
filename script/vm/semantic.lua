@@ -261,7 +261,7 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     if comparable == nil then
         return nil, false
     end
-    local fieldNarrowed, fieldComplete = ls.vm.narrowFieldComparisons(graph, nodeId, compared)
+    local fieldNarrowed, fieldComplete = ls.vm.narrowFieldComparisons(vm, graph, nodeId, compared)
     if not fieldComplete then
         return nil, false
     end

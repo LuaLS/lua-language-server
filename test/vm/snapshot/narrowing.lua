@@ -1455,3 +1455,31 @@ else
     use(value)
 end
 ]], { '{ a: 1 } | { b: 1 }', '{ a: 1 }', '{ b: 1 }' })
+
+expectReadTypes([[
+---@class ProbeFieldLeft
+---@field left integer
+---@class ProbeFieldRight
+---@field right integer
+---@type ProbeFieldLeft | ProbeFieldRight
+local value
+if value.left then
+    use(value)
+else
+    use(value)
+end
+]], { 'ProbeFieldLeft | ProbeFieldRight', 'ProbeFieldLeft', 'ProbeFieldRight' })
+
+expectReadTypes([[
+---@class ProbeFieldLeft
+---@field item 1
+---@class ProbeFieldRight
+---@field item 2
+---@type ProbeFieldLeft | ProbeFieldRight
+local value
+if value.item == 1 then
+    use(value)
+else
+    use(value)
+end
+]], { 'ProbeFieldLeft | ProbeFieldRight', 'ProbeFieldLeft', 'ProbeFieldRight' })

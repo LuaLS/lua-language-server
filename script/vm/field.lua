@@ -1262,36 +1262,38 @@ end
 ---@param key? VM.Value
 ---@return VM.Value? value
 ---@return boolean complete
+---@return VM.FieldStatus status
 function ls.vm.evaluateTypeField(vm, base, key)
     local expanded, complete = ls.vm.expandAliases(base)
     if not complete then
-        return nil, false
+        return nil, false, 'unknown'
     end
     local union = ls.vm.asUnion(expanded)
     if union then
         local values = ls.vm.createUnion()
+        local found = false
         for _, member in union:each() do
             local abstract = ls.vm.asType(member)
             if not abstract then
-                return nil, false
+                return nil, false, 'unknown'
             end
             local value, memberComplete, status = evaluateAbstractField(vm, abstract, key)
             if status == 'missing' then
                 values:add(nil)
             elseif not memberComplete then
-                return nil, false
+                return nil, false, 'unknown'
             else
                 values:add(value)
+                found = true
             end
         end
-        return values:result(), true
+        return values:result(), true, found and 'found' or 'missing'
     end
     local abstract = ls.vm.asType(expanded)
     if not abstract then
-        return nil, false
+        return nil, false, 'unknown'
     end
-    local value, complete = evaluateAbstractField(vm, abstract, key)
-    return value, complete
+    return evaluateAbstractField(vm, abstract, key)
 end
 
 ---@param context VM.Evaluation

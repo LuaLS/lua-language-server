@@ -163,10 +163,13 @@ ls.feature.provider.definition(function (param, action)
         nodeId = param.document:findSnapshotNode(param.offset, 'cat-name')
     end
     if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'cat-see-name')
+    end
+    if not nodeId then
         return
     end
     local kind = param.snapshot.kind[nodeId]
-    if kind == 'cat-name' then
+    if kind == 'cat-name' or kind == 'cat-see-name' then
         for _, location in ipairs(typeDefinitions(param, param.snapshot.data[nodeId], nodeId)) do
             action.push(location)
         end

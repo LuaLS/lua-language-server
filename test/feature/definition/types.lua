@@ -18,3 +18,24 @@ TEST_DEF [[
 ---@param value <?Class?>
 function f(value) end
 ]]
+
+TEST_DEF [[
+---@class <!Generic!><T>
+---@type <?Generic?><string>
+]]
+
+TEST_DEF [[
+---@alias <!List!><T> T[]
+---@type <?List?><string>
+]]
+
+TEST_DEF [[
+---@class <!Value!>
+---@class Box
+---@field value <?Value?>
+]]
+
+TEST_DEF [[
+---@alias <!Text!> string
+---@see <?Text?>
+]]

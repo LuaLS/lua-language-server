@@ -68,7 +68,7 @@ return value
         ls.file.setServerText(modelUri, text)
         publishSnapshot(modelUri)
         local hover = assert(ls.feature.hover(test.fileUri, readOffset))
-        lt.assertEquals(hover.value, '```lua\n{}\n```' % { expected })
+        lt.assertEquals(hover.value, '```lua\nlocal value: {}\n```' % { expected })
         lt.assertEquals({ hover.start, hover.finish }, readRange)
         local value, complete = scope.vm:evaluate(test.fileUri, returnRead(ast))
         lt.assertEquals(complete, true)
@@ -101,4 +101,23 @@ return va]]
     lt.assertEquals(#suggestions, 1)
     lt.assertEquals(suggestions[1].label, 'value')
     lt.assertEquals(suggestions[1].textEdit, { start = prefixStart, finish = #code, newText = 'value' })
+end
+
+-- 字段补全枚举接收者已知的具名字段。
+do
+    local code = [[
+local t = {}
+t.abc = 1
+t.abd = 2
+return t.ab]]
+    ls.file.setServerText(test.fileUri, code)
+    publishSnapshot(test.fileUri)
+
+    local suggestions = ls.feature.completion(test.fileUri, #code)
+    local labels = {}
+    for _, item in ipairs(suggestions) do
+        labels[item.label] = true
+    end
+    lt.assertEquals(labels.abc, true)
+    lt.assertEquals(labels.abd, true)
 end

@@ -11,6 +11,13 @@
 ---   offset=5  -> 光标在最右侧：a.b.c|
 local M = Class 'Feature.TextScanner'
 
+local function isWordChar(ch)
+    return ch == '_'
+        or (ch >= 'a' and ch <= 'z')
+        or (ch >= 'A' and ch <= 'Z')
+        or (ch >= '0' and ch <= '9')
+end
+
 ---@param text string
 ---@param offset integer # 光标边界位置（0..#text）
 function M:__init(text, offset)
@@ -62,7 +69,7 @@ end
 ---   offset=4 -> word=""     （请求 a.b.???? 的补全）
 function M:getWordBack()
     local pos = self.offset
-    while pos >= 1 and ls.guide.isWordChar(self.text:sub(pos, pos)) do
+    while pos >= 1 and isWordChar(self.text:sub(pos, pos)) do
         pos = pos - 1
     end
     local wordStart = pos + 1
@@ -90,7 +97,7 @@ function M:getFieldTriggerBack()
     -- 1. 扫描光标前的标识符前缀（字段名前缀）
     local pos = self.offset
     local wordStart = pos + 1
-    while pos >= 1 and ls.guide.isWordChar(self.text:sub(pos, pos)) do
+    while pos >= 1 and isWordChar(self.text:sub(pos, pos)) do
         pos = pos - 1
     end
     -- pos 现在指向前缀左侧的字符

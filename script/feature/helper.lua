@@ -1,5 +1,51 @@
+local guide = require 'parser.guide'
+
 ---@class Feature.Helper
 ls.feature.helper = {}
+
+--- 取得文档当前版本的解析快照与作用域，版本不一致时返回 nil。
+---@async
+---@param uri Uri
+---@return LuaParser.AstSnapshot? snapshot
+---@return Document? document
+---@return Scope? scope
+function ls.feature.helper.awaitSnapshot(uri)
+    local document, scope = ls.scope.findDocument(uri)
+    if not document or not scope then
+        return nil
+    end
+    local version = document.version
+    local snapshot = scope:awaitSnapshot(uri)
+    if not snapshot or snapshot ~= document.ast or version ~= document.version then
+        return nil
+    end
+    return snapshot, document, scope
+end
+
+--- 收集覆盖指定位置的全部快照节点，内层在前。
+---@param ast LuaParser.AstSnapshot
+---@param offset integer
+---@return integer[]
+function ls.feature.helper.collectSources(ast, offset)
+    local sources = {}
+    for nodeId in ipairs(ast.kind) do
+        local start, finish = guide.getRange(ast, nodeId)
+        if start <= offset and offset <= finish then
+            sources[#sources+1] = nodeId
+        end
+    end
+    table.sort(sources, function (left, right)
+        local leftStart, leftFinish = guide.getRange(ast, left)
+        local rightStart, rightFinish = guide.getRange(ast, right)
+        local leftSize = leftFinish - leftStart
+        local rightSize = rightFinish - rightStart
+        if leftSize == rightSize then
+            return leftStart > rightStart
+        end
+        return leftSize < rightSize
+    end)
+    return sources
+end
 
 ---@param results Location[]
 ---@return Location[]

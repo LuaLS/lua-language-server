@@ -41,7 +41,7 @@ local function expectHover(name)
         position = position,
     }, encoding)
     lt.assertEquals(result, {
-        contents = { kind = 'markdown', value = '```lua\n{}\n```' % { name } },
+        contents = { kind = 'markdown', value = '```lua\nlocal value: {}\n```' % { name } },
         range = {
             start = { line = 1, character = 13 },
             ['end'] = { line = 1, character = 18 },

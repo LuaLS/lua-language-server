@@ -50,6 +50,9 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field fieldWritesByNode table<integer, VM.FieldWrite>
 ---@field fieldReadWrites table<integer, { write: VM.FieldWrite, conditional?: true, rank?: integer }[]>
 ---@field functionFlows table<integer, { returns: integer[], fallsThrough: boolean }?>
+---@field functionNames table<integer, string?>
+---@field varargs table<integer, integer?>
+---@field varargParameters table<integer, integer?>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
 ---@field globalFieldWrites? VM.GlobalFieldWrite[]
@@ -111,6 +114,27 @@ local function environmentName(ast, nodeId)
             return ast.data[field], receiver
         end
     end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@return string?
+local function declarationName(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    if kind == 'read' or kind == 'name' then
+        return ast.data[nodeId]
+    end
+    if kind == 'field' or kind == 'method' or kind == 'safe-field' or kind == 'safe-method' then
+        local receiver = ast.first[nodeId]
+        local nameNode = receiver and ast.next[receiver]
+        local prefix = receiver and declarationName(ast, receiver)
+        if not prefix or not nameNode then
+            return nil
+        end
+        local separator = (kind == 'method' or kind == 'safe-method') and ':' or '.'
+        return prefix .. separator .. tostring(ast.data[nameNode])
+    end
+    return nil
 end
 
 ---@param ast LuaParser.AstSnapshot
@@ -308,6 +332,9 @@ local function bindFunction(ast, nodeId, locals, graph)
     local parameterIndex = 0
     while parameter do
         local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
+        if ast.kind[parameter] == 'vararg-param' then
+            bindings.varargParameters[parameter] = nodeId
+        end
         if name then
             functionLocals[ast.data[name]] = name
             localCount = addLocalBinding(graph, localCounter, name, localCount)
@@ -375,6 +402,10 @@ local function bindExpression(ast, nodeId, locals, graph)
         end
         return
     end
+    if ast.kind[nodeId] == 'varargs' then
+        graph.varargs[nodeId] = graph.fieldWriteScope
+        return
+    end
     if ast.kind[nodeId] == 'field' or ast.kind[nodeId] == 'method'
     or ast.kind[nodeId] == 'safe-field' or ast.kind[nodeId] == 'safe-method' then
         graph.fieldReadScopes[nodeId] = graph.fieldWriteScope
@@ -423,7 +454,8 @@ local function bindAssignment(ast, statement, locals, graph)
             initializer = not tailCall
         end
         local slot
-        if value and not ast.next[value] and ls.vm.isCall(ast.kind[value]) then
+        local valueKind = ast.kind[value]
+        if value and not ast.next[value] and (ls.vm.isCall(valueKind) or valueKind == 'varargs') then
             slot = { call = value, index = position - valueCount + 1 }
         elseif not value and tailCall then
             slot = { call = tailCall, index = tailIndex }
@@ -637,7 +669,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 end
                 if value then
                     local following = ast.next[value]
-                    if not following and ls.vm.isCall(ast.kind[value]) then
+                    local valueKind = ast.kind[value]
+                    if not following and (ls.vm.isCall(valueKind) or valueKind == 'varargs') then
                         tailCall, tailIndex = value, 1
                     end
                     value = following
@@ -656,6 +689,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 graph.declaredInitializers[child] = functionNode
                 if functionNode then
                     graph.signatures[functionNode] = signature or signatureGroup
+                    graph.functionNames[functionNode] = ast.data[child]
                     bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
                     bindExpression(ast, functionNode, locals, graph)
                 end
@@ -674,6 +708,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 end
                 local declaration = graph.definitions[child]
                 local name, receiver = environmentName(ast, child)
+                graph.functionNames[functionNode] = declarationName(ast, child)
                 if declaration then
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
@@ -797,7 +832,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             signatureGroup = nil
         end
         if  not signatureGroup
-        and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload')
+        and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload' or kind == 'cat-vararg')
         and not ast.trailingAnnotations[statement] then
             signatureGroup = statement
         end
@@ -837,6 +872,9 @@ function Graph:__init(ast, parent)
         self.fieldWritesByNode    = parent.fieldWritesByNode
         self.fieldReadWrites      = parent.fieldReadWrites
         self.functionFlows        = parent.functionFlows
+        self.functionNames        = parent.functionNames
+        self.varargs              = parent.varargs
+        self.varargParameters     = parent.varargParameters
         self.fieldReadScopes      = parent.fieldReadScopes
         self.fieldScopeParents    = parent.fieldScopeParents
         self.fieldScopeHasJumps   = parent.fieldScopeHasJumps
@@ -865,6 +903,9 @@ function Graph:__init(ast, parent)
     self.fieldWritesByNode    = {}
     self.fieldReadWrites      = {}
     self.functionFlows        = {}
+    self.functionNames        = {}
+    self.varargs              = {}
+    self.varargParameters     = {}
     self.fieldReadScopes      = {}
     self.fieldScopeParents    = {}
     self.fieldScopeHasJumps   = {}

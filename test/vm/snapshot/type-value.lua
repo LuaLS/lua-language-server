@@ -246,6 +246,16 @@ return ProbeNested.B.C
 ]], '1')
 
 expectReturnView([[
+ProbeIndexed[1].C = 1
+return ProbeIndexed
+]], '{ [1]: { C: 1 } }')
+
+expectReturnView([[
+ProbeIndexed[1].C = 1
+return ProbeIndexed[1].C
+]], '1')
+
+expectReturnView([[
 local t = {
     insert = 1,
 }

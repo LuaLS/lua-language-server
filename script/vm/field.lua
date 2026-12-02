@@ -51,18 +51,38 @@ local function evaluateGlobalFieldTable(context, uri, nodeId, name)
     ---@param node table
     ---@return VM.Value
     local function build(node)
-        local keys = {}
+        local names, indexes = {}, {}
         for key in pairs(node) do
-            keys[#keys+1] = key
+            if type(key) == 'string' then
+                names[#names+1] = key
+            else
+                indexes[#indexes+1] = key
+            end
         end
-        table.sort(keys)
+        table.sort(names)
+        table.sort(indexes)
         local fields = {}
-        for _, key in ipairs(keys) do
+        local indexers = {}
+        for _, key in ipairs(indexes) do
+            local child = node[key]
+            indexers[#indexers+1] = {
+                key = key,
+                value = child.leaf and child.value or build(child),
+            }
+        end
+        for _, key in ipairs(names) do
             local child = node[key]
             fields[#fields+1] = {
                 name = key,
                 value = child.leaf and child.value or build(child),
             }
+        end
+        if #indexers > 0 then
+            local result = ls.vm.createMultiIndexTable(indexers)
+            if #fields > 0 then
+                result.fields = fields
+            end
+            return result
         end
         return ls.vm.createRecord(fields)
     end

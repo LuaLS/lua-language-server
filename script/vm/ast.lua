@@ -118,7 +118,7 @@ end
 local function environmentRoot(ast, nodeId)
     local path = {}
     local node = nodeId
-    while ast.kind[node] == 'field' do
+    while ast.kind[node] == 'field' or ast.kind[node] == 'index' do
         local receiver = ast.first[node]
         local keyNode = receiver and ast.next[receiver]
         local kind = ast.kind[keyNode]

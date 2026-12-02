@@ -35,6 +35,7 @@ local function expectReadViews(code, expected, options)
     end
 end
 
+
 -- 单值右值在多余位置上是 nil
 expectReadViews([[
 local a, b = 1
@@ -91,6 +92,90 @@ local first, second, third = ok, outPaths, err
     lt.assertEquals(complete, false, code)
     lt.assertEquals(value, nil, code)
 end
+
+-- ---@type 按位置绑定多名 local
+expectReadViews([[
+---@type integer, boolean
+local x, y
+local first, second = x, y
+]], {
+    { name = 'x', view = 'integer' },
+    { name = 'y', view = 'boolean' },
+})
+
+-- 单类型只绑定第一个变量
+expectReadViews([[
+---@type integer
+local x, y
+local first, second = x, y
+]], {
+    { name = 'x', view = 'integer' },
+    { name = 'y', view = 'nil' },
+})
+
+-- 注解覆盖右侧推断结果
+expectReadViews([[
+---@type string?, integer
+local x, y = unknownCall()
+local first, second = x, y
+]], {
+    { name = 'x', view = 'string | nil' },
+    { name = 'y', view = 'integer' },
+})
+
+-- 循环体内首句的 ---@type 也绑定到多值 local 的位置
+expectReadViews([[
+for i = 1, 10 do
+    ---@type string?
+    local key, tail = unknownCall()
+    local first, second = key, tail
+end
+]], {
+    { name = 'key', view = 'string | nil' },
+})
+
+-- 比较结果不收窄实参：被比较的调用不反推形参类型
+expectReadViews([[
+---@param u string?
+---@param key string
+---@return any
+local function configGet(u, key) end
+
+---@param u string
+local function f(u)
+    local t = configGet(u, 'k')
+    if t == 'v' then
+        local first = u
+    end
+end
+]], {
+    { name = 'u', view = 'string' },
+})
+
+-- 不反推形参类型：未注解的 args 保持 any（旧 tracer 会从 calc 的注解反推成 string）
+expectReadViews([[
+---@param u string?
+---@param key string
+---@return any
+local function configGet(u, key) end
+
+---@param a? string
+---@param b? string
+---@return any
+local function calc(a, b) end
+
+local function f(args, other)
+    if not args or not other then
+        return
+    end
+    local t = calc(other, args)
+    if t == 'x' then
+        local first = args
+    end
+end
+]], {
+    { name = 'args', view = 'any' },
+})
 
 -- `?` 后缀的数组类型并入 nil
 expectReadViews([[

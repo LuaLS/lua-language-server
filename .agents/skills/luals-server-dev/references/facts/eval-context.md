@@ -102,6 +102,20 @@
 - 代码：`script/vm/annotation.lua` 合并形状，`script/vm/field.lua` 查询数字槽和具名字段，`script/vm/type.lua` 保留两者的类型身份。
 - 状态：成立。
 
+## S15 形参读取取 `---@param` 声明类型
+
+- 断言：函数体内读取带 `---@param` 注解的形参，得到该注解声明的类型；未注解形参读取仍为 `any`（签名条目没有值类型时按 `typeValue` 回退）。
+- 证据：`test/vm/snapshot/coder.lua`。修复前 `---@param u string` 的参数读值 `nil`（`complete=true`）；修复后 `--test vm.snapshot` 通过。
+- 代码：`script/vm/ast.lua` 的 `bindFunction` 记录形参所属函数与序号，`script/vm/signature.lua` 的 `evaluateParameter` 解析函数签名，`script/vm/semantic.lua` 的 `evaluateInitializer` 消费。
+- 状态：成立。
+
+## S16 `---@type` 按位置绑定多名 `local`
+
+- 断言：`---@type A, B` 分别绑定 `local x, y` 的第一个和第二个变量；单类型只绑定第一个；注解覆盖右侧推断结果；循环体内首句注解同样生效。
+- 证据：`test/vm/snapshot/coder.lua`。修复前多值 `local` 完全跳过注解（`x` 读值 `nil` 或右侧推断值）；修复后 `--test vm.snapshot` 通过。
+- 代码：`script/vm/ast.lua` 的 `bindBlock` 按名字顺序与类型子节点顺序配对。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

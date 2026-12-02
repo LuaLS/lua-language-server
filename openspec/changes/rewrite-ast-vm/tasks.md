@@ -148,8 +148,8 @@
 - [ ] 7.2 `test/coder` 迁移到新测试
 	- [x] 7.2a 起步：新增 `test/vm/snapshot/coder`，迁移多返回缺省 `nil`、`---@type` 的 `?` 后缀数组、`any` 值调用的读点不完成断言。
 	- [x] 7.2b 覆盖确认：`inline-cast`（`--[[@as T]]` 与普通注释）与 `optchain`（`?.`/`?[`/`?(`/`?:` 及链式）已由 `evaluation.lua` 覆盖；`lua55` 的 `global` 声明与 `_ENV` 重绑已覆盖。
-	- [ ] 7.2c 待确认：`---@param` 标注的参数在函数体内读取求值为 `nil`（旧 tracer 给声明类型），`narrow-branch` 两例因此无法迁移；影响参数收窄与 hover 展示。
-	- [ ] 7.2d 待确认：`---@type` 不绑定多名 `local` 的第 2 个及后续变量，单类型也不作用于第一名（旧引擎按位置绑定），`type-annotation` 的多值绑定用例因此无法迁移。
+	- [x] 7.2c 已修复：`---@param` 标注的形参在函数体内读取现按声明类型求值。`bindFunction` 记录形参所属函数与序号，`evaluateParameter` 解析函数签名取值，未注解形参仍为 `any`；`narrow-branch` 两例已迁入（其一是「不反推形参类型」，期望改为 `any`）。
+	- [x] 7.2d 已修复：`---@type` 按位置绑定多名 `local`（`A, B` 分别绑定第一、第二个变量，单类型只绑定第一个，覆盖右侧推断，循环体内首句同样生效）；`type-annotation` 的多值绑定用例已迁入。
 	- [ ] 7.2e `test/coder/custom.lua` 依赖自定义类型系统（`--[[@@@]]` DSL），新 VM 未接入，暂不迁移。
 	- [ ] 7.2f `test/coder/lua55.lua` 的 `$x` 见证类型：新旧引擎均未实现，记录缺口。
 	- [ ] 7.2g 待迁移：`block.lua`、`common.lua`、`flow.lua`、`goto-narrow.lua`、`meta.lua`、`metatable.lua`、`multi-return.lua` 剩余用例按文件推进。

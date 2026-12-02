@@ -1023,6 +1023,37 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     return signature, complete
 end
 
+--- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
+    local slot = graph.parameters[nodeId]
+    if not slot then
+        return nil, false
+    end
+    local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, slot.functionNode)
+    if not complete then
+        return nil, false
+    end
+    if not signature or ls.vm.isOverloadSet(signature) then
+        return nil, true
+    end
+    local entry = signature.parameters[slot.index]
+    if not entry then
+        return nil, true
+    end
+    local value = entry.value
+    if value == nil then
+        value = ls.vm.typeValue(entry.type)
+    end
+    return value, true
+end
+
 --- 根据被调函数的签名求取调用返回值。
 ---@param context VM.Evaluation
 ---@param uri Uri

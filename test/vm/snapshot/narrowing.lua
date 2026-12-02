@@ -1257,6 +1257,34 @@ value = nil
 return value
 ]], 'CastBase | CastDerived')
 
+expectReadTypes([[
+---@type string
+local value
+---@cast value +?
+use(value)
+]], { 'string', 'string | nil' })
+
+expectReadTypes([[
+---@type string
+local value
+---@cast value ?
+use(value)
+]], { 'string', 'string | nil' })
+
+expectReadTypes([[
+---@type string?
+local value
+---@cast value -?
+use(value)
+]], { 'string | nil', 'string' })
+
+expectReadTypes([[
+---@type string?
+local value
+---@cast value -?, +number
+use(value)
+]], { 'string | nil', 'string | number' })
+
 expectReadTypes(maybeString .. [[
 local function f()
     if not value then

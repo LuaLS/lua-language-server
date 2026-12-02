@@ -118,6 +118,9 @@ local function removeCastMember(value, name)
     local members = ls.vm.createUnion()
     local removed = false
     local function matches(member)
+        if name == 'nil' then
+            return member == nil
+        end
         return ls.vm.asType(member)?.type == name
     end
     if union then
@@ -148,18 +151,24 @@ end
 ---@return boolean complete
 local function applyCastSequence(vm, uri, ast, value, sequence)
     for _, action in ipairs(sequence) do
+        local optional = ast.kind[action.node] == 'cat-cast-optional'
         local castType
-        local complete = true
-        castType, complete = ls.vm.evaluateType(vm, uri, action.node)
-        if not complete then
-            return nil, false
-        elseif action.mode == 'add' then
+        if not optional then
+            local complete
+            castType, complete = ls.vm.evaluateType(vm, uri, action.node)
+            if not complete then
+                return nil, false
+            end
+        end
+        if action.mode == 'add' then
             local members = ls.vm.createUnion()
             members:add(value)
-            members:add(castType)
+            members:add(optional and nil or castType)
             value = members:result()
         elseif action.mode == 'remove' then
-            if ast.kind[action.node] == 'cat-name' then
+            if optional then
+                value = removeCastMember(value, 'nil')
+            elseif ast.kind[action.node] == 'cat-name' then
                 local name = ls.vm.asType(castType)?.type
                 if name then
                     value = removeCastMember(value, name)

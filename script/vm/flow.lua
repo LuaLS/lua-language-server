@@ -593,17 +593,25 @@ local function buildFlow(build, root, jumps)
                     local item = ast.next[child]
                     while item do
                         local typeNode = ast.first[item]
-                        if typeNode and ast.kind[typeNode] ~= 'cat-cast-optional' then
-                            local kind = ast.kind[typeNode]
-                            local key = kind == 'cat-name' and ('cast:name:' .. ast.data[typeNode])
-                                     or ('cast:node:' .. typeNode)
-                            actions[#actions+1] = {
-                                node = typeNode,
-                                key = key,
-                                mode = ast.data[item] == '+' and 'add'
-                                    or ast.data[item] == '-' and 'remove'
-                                    or 'replace',
-                            }
+                        if typeNode then
+                            if ast.kind[typeNode] == 'cat-cast-optional' then
+                                actions[#actions+1] = {
+                                    node = typeNode,
+                                    key = 'cast:optional',
+                                    mode = ast.data[item] == '-' and 'remove' or 'add',
+                                }
+                            else
+                                local kind = ast.kind[typeNode]
+                                local key = kind == 'cat-name' and ('cast:name:' .. ast.data[typeNode])
+                                         or ('cast:node:' .. typeNode)
+                                actions[#actions+1] = {
+                                    node = typeNode,
+                                    key = key,
+                                    mode = ast.data[item] == '+' and 'add'
+                                        or ast.data[item] == '-' and 'remove'
+                                        or 'replace',
+                                }
+                            end
                         end
                         item = ast.next[item]
                     end

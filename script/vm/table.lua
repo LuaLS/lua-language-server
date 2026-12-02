@@ -1,7 +1,7 @@
 --- 求值表构造式。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return table? value
 ---@return boolean complete

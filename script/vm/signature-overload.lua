@@ -10,7 +10,7 @@
 local overloadSetKind = {}
 
 --- 判断注解组是否含有 LuaCats 重载。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param annotation integer
 ---@return boolean
 function ls.vm.hasOverloads(ast, annotation)
@@ -41,7 +41,7 @@ end
 --- 从 LuaCats 注解组构造独立的重载签名集合。
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param annotation integer
@@ -249,7 +249,7 @@ function ls.vm.signatureCanCast(source, target, strict)
     return complete or nil
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@return true?
 local function isTableLiteral(ast, nodeId)
@@ -289,7 +289,7 @@ end
 --- 形成调用的规范化实参，并登记每个表值的来源节点。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param callee? integer
 ---@return VM.CallArguments? call
 ---@return boolean complete
@@ -553,7 +553,7 @@ end
 --- 根据可选调用目标合并正常返回与短路路径。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param signature? VM.Value
 ---@return VM.ValuePack? results
@@ -598,7 +598,7 @@ end
 
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param overloads VM.OverloadSet
 ---@return VM.ValuePack? results

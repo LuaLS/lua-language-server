@@ -21,7 +21,7 @@ local annotation = require 'vm.annotation'
 ---@class VM.SignatureInference
 local Inference = Class 'VM.SignatureInference'
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@return integer?
 local function unwrapSignatureType(ast, nodeId)
@@ -31,7 +31,7 @@ local function unwrapSignatureType(ast, nodeId)
     return nodeId
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@return boolean
 local function isFixedSignatureType(ast, nodeId)
@@ -53,7 +53,7 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-intersection'
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@param generics table<string, true|integer>
 ---@return boolean
@@ -169,7 +169,7 @@ end
 
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param entry integer
 ---@param generics table<string, true|integer>
 ---@param seen? table<Uri, table<integer, true?>>
@@ -217,7 +217,7 @@ end
 
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param bindings? table<string, VM.ValuePack?>
@@ -270,7 +270,7 @@ function ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings)
     return annotatedSignature(vm, uri, assert(vm.files[uri]), nodeId, seen, bindings)
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param entry? integer
 ---@param typeNode? integer
 ---@return integer?
@@ -307,7 +307,7 @@ local function fixedSignatureType(vm, uri, typeNode, generics)
     return ls.vm.valueType(value), value, complete
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param typeNode? integer
 ---@param generics table<string, true|integer>
 ---@return boolean
@@ -315,7 +315,7 @@ local function isGenericTypeNode(ast, typeNode, generics)
     return ast.kind[typeNode] == 'cat-name' and generics[ast.data[typeNode]] ~= nil
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param typeNode? integer
 ---@param generics table<string, true|integer>
 ---@return boolean
@@ -339,7 +339,7 @@ end
 --- 构造声明式签名的类型槽位：纯泛型名按名字绑定，复合泛型延迟到实例化。
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param typeNode? integer
 ---@param generics table<string, true|integer>
 ---@return VM.SignatureEntry entry
@@ -357,7 +357,7 @@ end
 
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param annotation? integer
 ---@return VM.Signature? signature
@@ -481,7 +481,7 @@ end
 --- 从函数声明注解构造基础签名。
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param annotation? integer
 ---@return VM.Signature? signature
@@ -999,7 +999,7 @@ end
 
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param callee? integer
 ---@param signature VM.Signature
 ---@param call? VM.CallArguments
@@ -1077,7 +1077,7 @@ end
 --- 根据已匹配的函数签名求取调用返回值。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param callee? integer
 ---@param signature VM.Signature
 ---@param call? VM.CallArguments 已形成的实参；省略时仅在需要泛型推断时形成
@@ -1097,7 +1097,7 @@ end
 --- 从函数声明构造签名，不读取函数体。
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@return (VM.Signature|VM.OverloadSet)? signature
@@ -1124,7 +1124,7 @@ end
 --- 求函数 `...` 展开的元素值；无注解时按 any 处理。
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param functionNode integer
 ---@return VM.Value? value
@@ -1155,7 +1155,7 @@ end
 --- 求 `...` 表达式展开的元素值。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return VM.Value? value
 ---@return boolean complete
@@ -1172,7 +1172,7 @@ end
 --- 按函数入口可达的返回位置推断返回类型；已有返回注解时跳过。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param signature VM.Signature
@@ -1243,7 +1243,7 @@ end
 --- 取得 for-in 循环变量对应位置的元素类型。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@return VM.Value? value
@@ -1278,7 +1278,7 @@ end
 --- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@return VM.Value? value
@@ -1308,7 +1308,7 @@ end
 --- 根据被调函数的签名求取调用返回值。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return VM.ValuePack? results
 ---@return boolean complete

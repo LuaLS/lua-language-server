@@ -5,7 +5,7 @@ local guide = require 'parser.guide'
 ---@field offset integer
 ---@field scope Scope
 ---@field vm VM
----@field snapshot LuaParser.AstSnapshot
+---@field snapshot LuaParser.Ast
 ---@field document Document
 ---@field sources integer[] # 覆盖位置的快照节点，内层在前
 

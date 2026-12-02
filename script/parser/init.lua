@@ -18,7 +18,7 @@ local compound = {
 local identifiers = { name = true, read = true, param = true, ['field-name'] = true, ['label-name'] = true }
 local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until'] = true }
 
----@class LuaParser.AstSnapshot
+---@class LuaParser.Ast
 ---@field root integer
 ---@field version string
 ---@field kind string[]
@@ -40,7 +40,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@param text string
 ---@param options? LuaParser.CompileOptions
 ---@param termOnly? boolean # 只解析一个表达式项
----@return LuaParser.AstSnapshot
+---@return LuaParser.Ast
 local function parse(text, options, termOnly)
     local version = options?.version or 'Lua 5.4'
     local minor = tonumber(version:match('^Lua 5%.(%d+)$')) or 4
@@ -56,7 +56,7 @@ local function parse(text, options, termOnly)
         nonstandard[symbol] = true
     end
     local tokens = lexer:parse(text)
-    ---@type LuaParser.AstSnapshot
+    ---@type LuaParser.Ast
     local ast = {
         root = 1,
         version = version,

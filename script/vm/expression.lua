@@ -60,7 +60,7 @@ end
 --- 求值括号及一元、二元表达式。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param kind string
 ---@return VM.Value? value

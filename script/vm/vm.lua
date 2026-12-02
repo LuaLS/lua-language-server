@@ -3,7 +3,7 @@
 ---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>> }
 
 ---@class VM
----@field files table<Uri, LuaParser.AstSnapshot?>
+---@field files table<Uri, LuaParser.Ast?>
 ---@field declarations table<string, VM.Declarations?>
 local M = Class 'VM'
 
@@ -15,7 +15,7 @@ function ls.vm.isCall(kind)
 end
 
 --- 判断连续访问或调用链中是否含有安全操作。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param node? integer
 ---@return boolean
 function ls.vm.hasSafeChain(ast, node)
@@ -99,7 +99,7 @@ end
 
 ---@param self VM
 ---@param uri Uri
----@param ast? LuaParser.AstSnapshot
+---@param ast? LuaParser.Ast
 ---@param request? table
 local function queuePublication(self, uri, ast, request)
     if not self.pending[uri] and self.files[uri] == ast then
@@ -113,7 +113,7 @@ end
 
 --- 发布或移除文件快照，求值期间延后生效。
 ---@param uri Uri
----@param ast? LuaParser.AstSnapshot # nil 表示移除
+---@param ast? LuaParser.Ast # nil 表示移除
 function M:publish(uri, ast)
     self.parseRequests[uri] = nil
     if not ast then
@@ -137,7 +137,7 @@ end
 
 --- 请求解析快照，并将仍对应当前版本的结果排入发布队列。
 ---@async
----@param worker Async.Master|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): LuaParser.AstSnapshot? }
+---@param worker Async.Master|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): LuaParser.Ast? }
 ---@param uri Uri
 ---@param input VM.ParseInput
 ---@return boolean queued # 是否接受解析结果进入发布队列
@@ -171,7 +171,7 @@ end
 
 --- 获取与当前文档版本和解析配置相符的已发布快照。
 ---@param uri Uri
----@return LuaParser.AstSnapshot?
+---@return LuaParser.Ast?
 function M:getCurrentSnapshot(uri)
     local state = self.parseStates[uri]
     if state and self.fileStates[uri] == state then

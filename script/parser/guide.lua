@@ -2,7 +2,7 @@ local guide = {}
 local maxOffset = 0xFFFFFFFF
 
 --- 保存节点的零基字节范围，左闭右开。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param start integer
 ---@param finish integer
@@ -12,7 +12,7 @@ function guide.setRange(ast, nodeId, start, finish)
 end
 
 --- 读取节点的零基字节范围，左闭右开。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return integer start
 ---@return integer finish

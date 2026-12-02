@@ -18,7 +18,7 @@ local rightAssociative = { ['..'] = true, ['^'] = true }
 
 ---@class LuaParser.SnapshotExpressionContext
 ---@field text string
----@field ast LuaParser.AstSnapshot
+---@field ast LuaParser.Ast
 ---@field lexer Lexer
 ---@field tokens Lexer.Result
 ---@field minor integer

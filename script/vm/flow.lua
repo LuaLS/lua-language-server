@@ -19,7 +19,7 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@alias VM.FlowPredecessor { point: VM.FlowPoint, edge: VM.FlowEdge }
 
 ---@class VM.FlowBuild
----@field ast LuaParser.AstSnapshot
+---@field ast LuaParser.Ast
 ---@field graph VM.Graph
 ---@field fields VM.FlowFields
 ---@field comparisons VM.FlowComparisons
@@ -88,7 +88,7 @@ local function addEvent(point, event)
     events[#events+1] = event
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param receiver? integer
 ---@return VM.FlowKey?
 local function fieldKey(ast, receiver)
@@ -134,7 +134,7 @@ local function subjectOf(build, node, create)
     return field
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param node? integer
 ---@return VM.FlowKey? value
 ---@return boolean isLiteral
@@ -279,7 +279,7 @@ local function addTargetWrite(build, point, target)
     end
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param node? integer
 ---@return string?
 local function shortCircuit(ast, node)
@@ -1206,7 +1206,7 @@ local function recordCastReads(build, reached, inputs)
     end
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param root integer
 ---@param functionNode? integer 所属函数节点，提供时登记该函数可达的返回点
@@ -1282,7 +1282,7 @@ local function analyzeBlock(ast, graph, root, functionNode)
 end
 
 --- 按可达控制流为局部和固定字段读点计算收窄事实。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 function ls.vm.analyzeFlow(ast, graph)
     analyzeBlock(ast, graph, ast.root)

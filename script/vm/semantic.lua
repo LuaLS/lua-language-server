@@ -5,7 +5,7 @@
 ---@field values table<Uri, table<integer, VM.Value?>?>
 local M = Class 'VM'
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param parent integer
 ---@return integer?
 local function firstReturn(ast, parent)
@@ -144,7 +144,7 @@ end
 
 ---@param vm VM
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param value? VM.Value
 ---@param sequence VM.FlowCastSequence
 ---@return VM.Value? result

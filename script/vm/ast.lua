@@ -14,6 +14,7 @@ local declaredTypeKinds = {
     ['cat-index'] = true,
     ['cat-tuple'] = true,
     ['cat-optional'] = true,
+    ['cat-function'] = true,
 }
 
 local MAX_ACTIVE_LOCALS = 200
@@ -369,18 +370,26 @@ local function bindAssignment(ast, statement, locals, graph)
     end
     local target = first
     local tailCall, tailIndex
+    local position = 0
+    local valueCount = 0
+    local item = value
+    while item do
+        valueCount = valueCount + 1
+        item = ast.next[item]
+    end
     local _, finish = guide.getRange(ast, statement)
     for _ = 1, count do
         if not target then
             break
         end
+        position = position + 1
         local initializer = value
         if initializer == nil then
             initializer = not tailCall
         end
         local slot
         if value and not ast.next[value] and ls.vm.isCall(ast.kind[value]) then
-            slot = { call = value, index = 1 }
+            slot = { call = value, index = position - valueCount + 1 }
         elseif not value and tailCall then
             slot = { call = tailCall, index = tailIndex }
         end
@@ -689,6 +698,21 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         elseif ls.vm.isCall(ast.kind[statement]) then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then
+            if declaredType then
+                local target = ast.first[statement]
+                local typeNode = declaredType
+                for _ = 1, ast.data[statement] do
+                    if  not target
+                    or  not typeNode
+                    or  ast.kind[target] ~= 'read'
+                    or  graph.definitions[target] then
+                        break
+                    end
+                    graph.declaredTypes[target] = typeNode
+                    target = ast.next[target]
+                    typeNode = ast.next[typeNode]
+                end
+            end
             bindAssignment(ast, statement, locals, graph)
         end
         local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil

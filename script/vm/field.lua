@@ -29,6 +29,10 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
         targetUri, target = source, node
     end
     local graph = vm:getGraph(targetUri)
+    local declared = graph?.declaredTypes?[target]
+    if declared then
+        return ls.vm.evaluateType(vm, targetUri, declared)
+    end
     local write = graph?.globalWrites?[target]
     if not write or write.initializer == false then
         return nil, false

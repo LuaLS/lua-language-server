@@ -152,7 +152,12 @@
 	- [x] 7.2d 已修复：`---@type` 按位置绑定多名 `local`（`A, B` 分别绑定第一、第二个变量，单类型只绑定第一个，覆盖右侧推断，循环体内首句同样生效）；`type-annotation` 的多值绑定用例已迁入。
 	- [ ] 7.2e `test/coder/custom.lua` 依赖自定义类型系统（`--[[@@@]]` DSL），新 VM 未接入，暂不迁移。
 	- [ ] 7.2f `test/coder/lua55.lua` 的 `$x` 见证类型：新旧引擎均未实现，记录缺口。
-	- [ ] 7.2g 待迁移：`common.lua`、`flow.lua`、`metatable.lua` 剩余用例按文件推进。
+	- [x] 7.2g `metatable.lua`：可迁用例已迁——别名泛型（`T[]`、`T['__index']`）、`---@type` 作用于全局赋值的多返回与泛型实例化、`---@return` 注解函数；旧文件其余用例直接构造旧 runtime 对象（`rt.variable`/`rt.func`/`rt.field`），属于旧 VM 内部单元测试，无新引擎对应，不迁。
+	- [x] 7.2n 已修复：`---@type` 作用于全局赋值目标。`bindBlock` 对 `assign` 的全局目标按位置绑定声明类型（含 `cat-function` 类型），`evaluateEnvironmentField` 优先返回该声明类型。
+	- [x] 7.2o 已修复：`---@generic` 声明式签名。`declaredSignature` 收集同注解组的 `cat-generic(s)`，纯泛型名按名字绑定、复合泛型（如 `T[]`）经 `expression` 延迟到实例化；补齐 `signature.uri` 供推断使用。
+	- [x] 7.2p 全局赋值多目标槽位：`a, b, c = f(), g()` 的尾调用按显式右值个数偏移取返回位（`position - valueCount + 1`），避免第二个目标取到 `g()` 的第 2 个返回。
+	- [ ] 7.2q 待确认（解析器缺口）：`fun(): A, B` 的第二个返回被静默丢弃，需写成 `fun(): (A, B)` 才解析为两个 `cat-return`；旧引擎支持无括号写法，迁移用例暂用括号形式。
+	- [ ] 7.2r 待迁移：`common.lua`、`flow.lua` 剩余用例按文件推进。
 	- [x] 7.2h `goto-narrow.lua`：5 例全部迁入 `narrowing.lua`（`goto`/`break`/循环内 `goto CONTINUE`/字段守护/`a == b` 守护），全部通过。
 	- [x] 7.2i `meta.lua`：`---@narrow` 无类型与带类型两例迁入 `test/vm/snapshot/coder`；`---@class` 赋字段的类值合并用例按新模型归到字段按读点求值，已由既有字段写入用例覆盖。
 	- [x] 7.2j `block.lua`：`do` 块内全局写入、`---@return ... # 描述` 签名保持两例迁入 `test/vm/snapshot/coder`。

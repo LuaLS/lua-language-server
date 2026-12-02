@@ -336,3 +336,61 @@ local b = ProbeCallY
     { name = 'ProbeCallX', view = '1' },
     { name = 'ProbeCallY', view = '2' },
 })
+
+-- 别名泛型按实参实例化
+expectReadViews([[
+---@alias ProbeGenericFn<T> T[]
+---@alias ProbeGenericArray ProbeGenericFn<number>
+---@type ProbeGenericArray
+local value
+local first = value
+]], {
+    { name = 'value', view = 'number[]' },
+})
+
+-- 别名泛型的索引返回
+expectReadViews([[
+---@alias ProbeIndexFn<T> T['__index']
+---@alias ProbeIndexValue ProbeIndexFn<{ __index: 1 }>
+---@type ProbeIndexValue
+local value
+local first = value
+]], {
+    { name = 'value', view = '1' },
+})
+
+-- 类型注解作用于全局赋值：多返回按位置
+expectReadViews([[
+---@type fun(): (boolean, number)
+ProbeTypedFn = xxx
+
+ProbeTypedR1, ProbeTypedR2 = ProbeTypedFn()
+local first, second = ProbeTypedR1, ProbeTypedR2
+]], {
+    { name = 'ProbeTypedR1', view = 'boolean' },
+    { name = 'ProbeTypedR2', view = 'number' },
+})
+
+-- 类型注解作用于全局赋值：泛型按实参实例化
+expectReadViews([[
+---@type fun<T>(x: T): T[]
+ProbeGenericFn = xxx
+
+ProbeGenericResult = ProbeGenericFn(1)
+local first = ProbeGenericResult
+]], {
+    { name = 'ProbeGenericResult', view = '1[]' },
+})
+
+-- ---@generic 声明的函数按实参实例化
+expectReadViews([[
+---@generic T
+---@param x T
+---@return T[]
+function ProbeDeclaredGeneric(x) end
+
+ProbeDeclaredResult = ProbeDeclaredGeneric(1)
+local first = ProbeDeclaredResult
+]], {
+    { name = 'ProbeDeclaredResult', view = '1[]' },
+})

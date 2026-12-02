@@ -281,22 +281,74 @@ end
 ---@param vm VM
 ---@param uri Uri
 ---@param typeNode integer|false|nil
+---@param generics? table<string, true|integer>
 ---@return string name
 ---@return VM.Value? value
 ---@return boolean complete
-local function fixedSignatureType(vm, uri, typeNode)
+local function fixedSignatureType(vm, uri, typeNode, generics)
     if not typeNode then
         return 'any', nil, true
     end
     local ast = assert(vm.files[uri])
     if ast.kind[typeNode] == 'cat-name' then
         local name = ast.data[typeNode]
+        if generics?[name] then
+            return name, nil, true
+        end
         if ls.vm.isBasicType(name) then
             return name, nil, true
         end
     end
     local value, complete = ls.vm.evaluateType(vm, uri, typeNode)
     return ls.vm.valueType(value), value, complete
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param typeNode? integer
+---@param generics table<string, true|integer>
+---@return boolean
+local function isGenericTypeNode(ast, typeNode, generics)
+    return ast.kind[typeNode] == 'cat-name' and generics[ast.data[typeNode]] ~= nil
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param typeNode? integer
+---@param generics table<string, true|integer>
+---@return boolean
+local function containsGeneric(ast, typeNode, generics)
+    if not typeNode then
+        return false
+    end
+    if ast.kind[typeNode] == 'cat-name' and generics[ast.data[typeNode]] then
+        return true
+    end
+    local child = ast.first[typeNode]
+    while child do
+        if containsGeneric(ast, child, generics) then
+            return true
+        end
+        child = ast.next[child]
+    end
+    return false
+end
+
+--- 构造声明式签名的类型槽位：纯泛型名按名字绑定，复合泛型延迟到实例化。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param typeNode? integer
+---@param generics table<string, true|integer>
+---@return VM.SignatureEntry entry
+---@return boolean complete
+local function signatureTypeEntry(vm, uri, ast, typeNode, generics)
+    if typeNode and isGenericTypeNode(ast, typeNode, generics) then
+        return { type = ast.data[typeNode], generic = true }, true
+    end
+    if typeNode and containsGeneric(ast, typeNode, generics) then
+        return { type = 'any', expression = typeNode }, true
+    end
+    local name, value, complete = fixedSignatureType(vm, uri, typeNode, generics)
+    return { type = name, value = value }, complete
 end
 
 ---@param vm VM
@@ -310,6 +362,18 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterEntries = annotation and {} or nil
     local returns = {}
     local group = ast.annotationGroups[annotation]
+    local generics = {}
+    for node, kind in ipairs(ast.kind) do
+        if (kind == 'cat-generics' or kind == 'cat-generic')
+        and ast.annotationGroups[node] == group then
+            local entry = ast.first[node]
+            while entry do
+                local nameNode = ast.first[entry]
+                generics[ast.data[nameNode]] = ast.next[nameNode] or true
+                entry = ast.next[entry]
+            end
+        end
+    end
     while parameterEntries and annotation and ast.annotationGroups[annotation] == group do
         local kind = ast.kind[annotation]
         if ast.trailingAnnotations[annotation] then
@@ -321,7 +385,10 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
             local nameNode = ast.first[entry]
             if ast.kind[nameNode] == 'cat-entry-name' then
                 local name = ast.data[nameNode]
-                local typeNode = fixedSignatureNode(ast, entry, ast.next[nameNode])
+                local typeNode = ast.next[nameNode]
+                if not isGenericTypeNode(ast, typeNode, generics) then
+                    typeNode = fixedSignatureNode(ast, entry, typeNode)
+                end
                 if typeNode then
                     if parameterEntries[name] == nil then
                         parameterEntries[name] = entry
@@ -338,14 +405,16 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                     if ast.kind[typeNode] == 'cat-entry-name' then
                         typeNode = ast.next[typeNode]
                     end
-                    if not isFixedSignatureType(ast, typeNode) then
+                    if not typeNode
+                    or not containsGeneric(ast, typeNode, generics)
+                    and not isFixedSignatureType(ast, typeNode) then
                         typeNode = nil
                     end
-                    local name, value, complete = fixedSignatureType(vm, uri, typeNode)
+                    local typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics)
                     if not complete then
                         return nil, false
                     end
-                    returns[#returns+1] = { type = name, value = value }
+                    returns[#returns+1] = typed
                 end
                 entry = ast.next[entry]
             end
@@ -361,14 +430,16 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
             local name = ast.data[parameter]
             local entry = parameterEntries?[name]
             local typeNode = entry and ast.next[ast.first[entry]] or nil
-            local typeName, value, complete = fixedSignatureType(vm, uri, typeNode)
+            local typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics)
             if not complete then
                 return nil, false
             end
             parameters[#parameters+1] = {
                 name = name,
-                type = typeName,
-                value = value,
+                type = typed.type,
+                value = typed.value,
+                generic = typed.generic,
+                expression = typed.expression,
                 optional = ast.data[entry] == 'optional' or nil,
             }
         else
@@ -383,10 +454,11 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     end
     return {
         [signatureKind] = true,
+        uri = uri,
         parameters = parameters,
         variadic = variadic,
         returns = returns,
-        generics = {},
+        generics = generics,
         canInferReturns = canInferReturns,
     }, true
 end

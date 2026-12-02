@@ -91,10 +91,28 @@ local function viewTableValue(value, seen)
         return '{}[]' % { element }
     end
     local indexer = abstract?.indexer
+    local indexers = abstract?.indexers
+    local fields = abstract?.fields
+    if (indexer or indexers) and fields then
+        local entries = {}
+        if indexer then
+            entries[#entries+1] = '[{}]: {}' % { viewValue(indexer[1], seen), viewValue(indexer[2], seen) }
+        end
+        for _, field in ipairs(indexers or {}) do
+            entries[#entries+1] = '[{}]: {}' % { viewValue(field.key, seen), viewValue(field.value, seen) }
+        end
+        for _, field in ipairs(fields) do
+            entries[#entries+1] = '{}{}: {}' % {
+                field.name,
+                field.optional and '?' or '',
+                viewValue(field.value, seen),
+            }
+        end
+        return '{ ' .. table.concat(entries, ', ') .. ' }'
+    end
     if indexer then
         return '{ [{}]: {} }' % { viewValue(indexer[1], seen), viewValue(indexer[2], seen) }
     end
-    local indexers = abstract?.indexers
     if indexers then
         local entries = {}
         for index, field in ipairs(indexers) do
@@ -102,7 +120,6 @@ local function viewTableValue(value, seen)
         end
         return '{ ' .. table.concat(entries, ', ') .. ' }'
     end
-    local fields = abstract?.fields
     local tuple = abstract?.tuple
     if fields then
         local entries = {}

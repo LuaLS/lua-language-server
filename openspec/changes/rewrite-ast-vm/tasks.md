@@ -161,7 +161,8 @@
 	- [x] 7.2q 已修复：`---@alias` 的类型值改用 `expression(1)` 解析，无括号 `fun(): A, B` 吞下逗号得到两个 `cat-return`；`---@type`、`---@param` 等列表位置仍把逗号让给外层，与旧引擎 `parseCatReturnList` 的 `noComma` 一致。`type-value.lua` 断言 alias 签名返回两个槽。
 	- [x] 7.2r 已迁 `common.lua`（389 行）：新建 `test/vm/snapshot/type-value.lua`，迁入别名字面量、可选、联合、数组、tuple、索引、多参数泛型别名、类继承字段读、类声明下的表字面量字段读、嵌套表字段读、局部表赋全局后读字段、多目标多右值不崩溃、async 函数签名的参数/返回/泛型结构、nil 键写入。其余事项：
 		- 缺口：嵌套全局表写入（`A.B.C = 1`、`A[1].C = 1`、动态键）尚未建立全局表结构，全局写入只按读节点登记。
-		- 缺口：类与类交集、record 混合具名字段与 `[number]:` 索引、`table<K, V>` 映射语法求值未完成；record、tuple 与基础类型交集已由 `evaluation.lua` 覆盖。
+		- 已修：record 混合具名字段与 `[number]:` 索引——求值端同时保留具名字段与索引表，读取按具名与索引分别求值后合并，视图合并展示；`table<K, V>` 映射语法按单索引表求值。`type-value.lua` 补视图与两种读取。
+		- 缺口：类与类交集求值未完成；record、tuple 与基础类型交集已由 `evaluation.lua` 覆盖。
 		- 更正：`-->` 不是 LuaCats 语法，旧用例里是行内期望标注（Lua 注释）。`common.lua` 两处用例实际依赖的是类型调用 `f(number)`（旧 `catcall`），新引擎未实现，记为缺口。
 		- 不迁：类实例整体字段合并（表字面量字段、`self.x`、`---@class` 加全局空表）属旧类模型，新模型按读点求值；整表视图不展开全局来源结构的字段（读字段正常）；`$t['x']` 见证类型见 7.2f。
 	- [x] 7.2s `flow.lua`（1227 行）已完整核对：

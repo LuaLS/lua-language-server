@@ -392,15 +392,14 @@ function ls.vm.indexTableFieldNodes(ast, nodeId)
     local fields = {}
     local field = ast.first[nodeId]
     while field do
-        if ast.data[field] ~= 'index' then
-            return
+        if ast.data[field] == 'index' then
+            local key = ast.first[field]
+            local value = key and ast.next[key]
+            if not key or not value then
+                return
+            end
+            fields[#fields+1] = { key = key, value = value }
         end
-        local key = ast.first[field]
-        local value = ast.next[key]
-        if not key or not value then
-            return
-        end
-        fields[#fields+1] = { key = key, value = value }
         field = ast.next[field]
     end
     if #fields > 0 then
@@ -438,22 +437,23 @@ function ls.vm.recordFieldNodes(ast, nodeId)
     local fields = {}
     local field = ast.first[nodeId]
     while field do
-        if ast.kind[field] ~= 'cat-table-field' then
-            return
+        if ast.kind[field] == 'cat-table-field' and ast.data[field] ~= 'index' then
+            local name = ast.first[field]
+            local typeNode = name and ast.next[name]
+            if ast.kind[name] ~= 'cat-entry-name' or not typeNode then
+                return
+            end
+            fields[#fields+1] = {
+                name = ast.data[name],
+                type = typeNode,
+                optional = ast.data[field] == 'optional' or nil,
+            }
         end
-        local name = ast.first[field]
-        local typeNode = ast.next[name]
-        if ast.kind[name] ~= 'cat-entry-name' or not typeNode then
-            return
-        end
-        fields[#fields+1] = {
-            name = ast.data[name],
-            type = typeNode,
-            optional = ast.data[field] == 'optional' or nil,
-        }
         field = ast.next[field]
     end
-    return fields
+    if #fields > 0 then
+        return fields
+    end
 end
 
 ---@param value? VM.Value
@@ -550,6 +550,22 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
             return nil, false
         end
         local name = ast.data[nameNode]
+        if name == 'table' then
+            local keyNode = ast.next[nameNode]
+            local valueNode = keyNode and ast.next[keyNode]
+            if not keyNode or not valueNode or ast.next[valueNode] then
+                return nil, false
+            end
+            local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings)
+            if not keyComplete then
+                return nil, false
+            end
+            local value, valueComplete = ls.vm.evaluateType(vm, uri, valueNode, seen, bindings)
+            if not valueComplete then
+                return nil, false
+            end
+            return ls.vm.createIndexTable(key, value), true
+        end
         local declarations, isClass = typeDeclarations(vm, uri, name)
         if isClass then
             local arguments = { n = 0 }
@@ -695,10 +711,29 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
             end
             fields[index] = { key = key, value = value }
         end
+        local result
         if #fields == 1 then
-            return ls.vm.createIndexTable(fields[1].key, fields[1].value), true
+            result = ls.vm.createIndexTable(fields[1].key, fields[1].value)
+        else
+            result = ls.vm.createMultiIndexTable(fields)
         end
-        return ls.vm.createMultiIndexTable(fields), true
+        local recordFields = ls.vm.recordFieldNodes(ast, nodeId or nil)
+        if recordFields then
+            local entries = {}
+            for index, field in ipairs(recordFields) do
+                local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings)
+                if not complete then
+                    return nil, false
+                end
+                entries[index] = {
+                    name = field.name,
+                    value = value,
+                    optional = field.optional,
+                }
+            end
+            result.fields = entries
+        end
+        return result, true
     end
     local recordFieldNodes = ls.vm.recordFieldNodes(ast, nodeId or nil)
     if recordFieldNodes then

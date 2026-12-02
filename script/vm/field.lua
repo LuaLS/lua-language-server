@@ -1195,6 +1195,35 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments)
     return nil, false, unresolvedBase and 'unknown' or 'missing'
 end
 
+---@param abstract VM.Type
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateIndexRecordField(abstract, key, queryStatus)
+    local recordValue, recordComplete, recordStatus = evaluateRecordField(abstract.fields, key, queryStatus)
+    local indexValue, indexComplete, indexStatus = evaluateIndexTableField(abstract, key, queryStatus)
+    if indexStatus == 'unknown' or recordStatus == 'unknown'
+    or not queryStatus and (not indexComplete or not recordComplete) then
+        return nil, false, 'unknown'
+    end
+    if indexStatus == 'missing' and recordStatus == 'missing' then
+        return nil, not queryStatus, 'missing'
+    end
+    if queryStatus then
+        return nil, false, 'found'
+    end
+    local values = ls.vm.createUnion()
+    if indexStatus == 'found' then
+        values:add(indexValue)
+    end
+    if recordStatus == 'found' then
+        values:add(recordValue)
+    end
+    return values:result(), true, 'found'
+end
+
 ---@param vm VM
 ---@param abstract VM.Type
 ---@param key? VM.Value
@@ -1210,6 +1239,9 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus)
         return evaluateArrayField(abstract.array, key, queryStatus)
     end
     if abstract.indexer or abstract.indexers then
+        if abstract.fields then
+            return evaluateIndexRecordField(abstract, key, queryStatus)
+        end
         return evaluateIndexTableField(abstract, key, queryStatus)
     end
     if abstract.tuple then

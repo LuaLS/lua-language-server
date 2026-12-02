@@ -72,6 +72,31 @@ return value
 ]], '1 | 2 | 3')
 
 expectReturnView([[
+---@type { x: number, [number]: boolean }
+local value
+return value
+]], '{ [number]: boolean, x: number }')
+
+expectReturnView([[
+---@type { x: number, [number]: boolean }
+local value
+return value.x
+]], 'number')
+
+expectReturnView([[
+---@type { x: number, [number]: boolean }
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnView([[
+---@alias ProbeMapping table<number, boolean>
+---@type ProbeMapping
+local value
+return value
+]], '{ [number]: boolean }')
+
+expectReturnView([[
 ---@alias ProbeArray number[]
 ---@type ProbeArray
 local value

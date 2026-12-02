@@ -140,7 +140,8 @@
 	- [x] 7.1a 名称与关键字：`test/parser/guide.lua` 改写为快照版 `test.parser.guide`，按版本、`unicodeName` 和编译选项断言合法名；`LuaJIT` 统一写成 `{ version = 'Lua 5.1', jit = true }`。
 	- [x] 7.1b 语法接受语料：`test/parser/grammar.lua` 改写为 `test.parser.grammar`，迁移注释、字符串、数字、表达式、语句和 chunk 语料；残缺输入仍由 `snapshot-grammar` 断言，不重复。
 	- [x] 7.1c LuaCats 分组：`---@source` 重复组的注释计数、注解归属和范围断言并入 `test/parser/snapshot.lua`；改前该形状只在旧 `cats.lua` 覆盖。
-	- [ ] 7.1d `test/parser/syntax_check.lua` 错误矩阵：按错误码与版本分批迁入 `snapshot-grammar`。
+	- [x] 7.1d `test/parser/syntax_check.lua` 错误矩阵：改为新 harness，用 `test.catch` 去标记后断言 `#errors` 与首个错误码；旧码按新词汇逐例改判（`expected-*`、`invalid-string-escape`、`unfinished-string`、`malformed-number`、`nonstandard-symbol`、`ambiguous-call` 等），不再逐例比对位置（新解析器按词法记号报范围，代表性范围由 `snapshot-grammar` 覆盖）。标签可见性、`goto` 跨局部作用域、重复标签、`SET_CONST`、`LOCAL_LIMIT`、`UNKNOWN_ATTRIBUTE` 已由 `binding-diagnostics` 与 `snapshot-grammar` 覆盖，不重复。
+	- [ ] 7.1d-1 待确认：`s = '\u{1FFFFF}'` 旧引擎接受（Lua 5.4 上限 0x7FFFFFFF），新解析器报 `invalid-string-escape`；先记录，未定是否按 Lua 5.4 放宽。
 	- [ ] 7.1e `test/parser/ast/*` 与 `cats.lua`：旧 AST 节点形状、LuaCats 结构与位置断言按模块迁入 `snapshot.lua`。
 	- [ ] 7.1f `test/parser/performance.lua` 与 `perform/*`：确认保留为性能探针还是迁入项目夹具。
 	- [ ] 7.1g `test/parser/catch.lua`：已被 `test/catch.lua` 取代，核对差异后关闭。

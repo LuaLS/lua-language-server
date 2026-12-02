@@ -101,6 +101,7 @@ ls.await.call(function ()
         test.require 'test.parser.lexical'
         test.require 'test.parser.guide'
         test.require 'test.parser.grammar'
+        test.require 'test.parser.syntax_check'
         test.require 'test.parser.snapshot'
         test.require 'test.parser.snapshot-grammar'
         test.require 'test.vm.snapshot'

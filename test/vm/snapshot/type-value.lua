@@ -292,6 +292,20 @@ local value
 return value
 ]], '1')
 
+do
+    local vm = newVM()
+    local modelAst = snapshot.parse('ProbeShared.B.C = 1', nil)
+    lt.assertEquals(#modelAst.errors, 0)
+    vm:publish('model.lua', modelAst)
+    local usageAst = snapshot.parse('return ProbeShared', nil)
+    lt.assertEquals(#usageAst.errors, 0)
+    vm:publish('usage.lua', usageAst)
+    local value, complete = vm:evaluate('usage.lua', returnRead(usageAst))
+    lt.assertEquals(complete, true)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(ls.vm.viewValue(value), '{ B: { C: 1 } }')
+end
+
 expectReturnView([[
 local t = {
     insert = 1,

@@ -19,7 +19,7 @@ local declaredTypeKinds = {
 
 local MAX_ACTIVE_LOCALS = 200
 
----@alias VM.GlobalFieldWrite { name: string, path: (string|number|boolean)[], finish: integer, initializer: integer|boolean, returnIndex?: integer }
+---@alias VM.GlobalFieldWrite { target: integer, name: string, path: (string|number|boolean)[], finish: integer, initializer: integer|boolean, returnIndex?: integer }
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
 ---@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer }
 
@@ -52,6 +52,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
 ---@field globalFieldWrites? VM.GlobalFieldWrite[]
+---@field globalFieldWritesByNode? table<integer, VM.GlobalFieldWrite>
 ---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
 ---@field collectBindingDiagnostics fun(self: VM.Graph, ast: LuaParser.AstSnapshot)
 local Graph = Class 'VM.Graph'
@@ -168,6 +169,10 @@ function VM:collectDeclarations(ast)
                     break
                 end
                 local name = environmentName(ast, target)
+                if not name then
+                    local root = environmentRoot(ast, target)
+                    name = root and ast.data[root]
+                end
                 if name then
                     add('global:' .. name, target)
                 end
@@ -443,16 +448,19 @@ local function bindAssignment(ast, statement, locals, graph)
                 graph.implicitEnvironment = initializer
             end
         end
-        if graph.globalFieldWrites and ast.kind[target] == 'field' then
+        if graph.globalFieldWrites and (ast.kind[target] == 'field' or ast.kind[target] == 'index') then
             local root, path = environmentRoot(ast, target)
             if root and path and ast.data[root] and graph.environments[root] == true then
-                graph.globalFieldWrites[#graph.globalFieldWrites+1] = {
+                local entry = {
+                    target = target,
                     name = ast.data[root],
                     path = path,
                     finish = finish,
                     initializer = slot and slot.call or initializer,
                     returnIndex = slot and slot.index,
                 }
+                graph.globalFieldWrites[#graph.globalFieldWrites+1] = entry
+                graph.globalFieldWritesByNode[target] = entry
             end
         end
         local name, receiver = environmentName(ast, target)
@@ -814,6 +822,7 @@ function Graph:__init(ast, parent)
         self.environments         = parent.environments
         self.globalWrites         = parent.globalWrites
         self.globalFieldWrites    = parent.globalFieldWrites
+        self.globalFieldWritesByNode = parent.globalFieldWritesByNode
         self.signatures           = parent.signatures
         self.noReturnSignatures   = parent.noReturnSignatures
         self.narrowSignatures     = parent.narrowSignatures
@@ -849,6 +858,7 @@ function Graph:__init(ast, parent)
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.globalFieldWrites    = {}
+    self.globalFieldWritesByNode = {}
     self.fieldWrites          = {}
     self.fieldWritesByNode    = {}
     self.fieldReadWrites      = {}
@@ -912,11 +922,13 @@ function VM:getSharedEnvironmentWrites(uri, nodeId, name)
         local lastFinish = -1
         for _, target in ipairs(nodes) do
             local write = graph?.globalWrites?[target]
-            if  write
-            and write.finish >= lastFinish
-            and (source ~= uri or write.finish <= offset) then
+            local fieldWrite = graph?.globalFieldWritesByNode?[target]
+            local finish = write and write.finish or fieldWrite and fieldWrite.finish
+            if  finish
+            and finish >= lastFinish
+            and (source ~= uri or finish <= offset) then
                 writes[source] = target
-                lastFinish = write.finish
+                lastFinish = finish
             end
         end
     end

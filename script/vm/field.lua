@@ -8,41 +8,41 @@ local annotation = require 'vm.annotation'
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
+---@param sources? Uri[]
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateGlobalFieldTable(context, uri, nodeId, name)
+local function evaluateGlobalFieldTable(context, uri, nodeId, name, sources)
     local vm = context.vm
-    local graph = vm:getGraph(uri)
-    local entries = graph?.globalFieldWrites
-    if not entries or #entries == 0 then
-        return nil, true
-    end
     local ast = assert(vm.files[uri])
     local offset = guide.getRange(ast, nodeId)
     local tree = {}
     local found = false
-    for _, entry in ipairs(entries) do
-        if entry.name == name and entry.finish <= offset then
-            local value
-            local complete = true
-            if entry.initializer == true then
-                value = nil
-            elseif type(entry.initializer) == 'number' then
-                local initializer = entry.initializer
-                ---@cast initializer integer
-                value, complete = ls.vm.evaluateNode(context, uri, initializer, entry.returnIndex)
-                if not complete then
-                    return nil, false
+    for _, source in ipairs(sources or { uri }) do
+        local graph = vm:getGraph(source)
+        local entries = graph?.globalFieldWrites
+        for _, entry in ipairs(entries or {}) do
+            if entry.name == name and (source ~= uri or entry.finish <= offset) then
+                local value
+                local complete = true
+                if entry.initializer == true then
+                    value = nil
+                elseif type(entry.initializer) == 'number' then
+                    local initializer = entry.initializer
+                    ---@cast initializer integer
+                    value, complete = ls.vm.evaluateNode(context, source, initializer, entry.returnIndex)
+                    if not complete then
+                        return nil, false
+                    end
                 end
+                local node = tree
+                for index = 1, #entry.path - 1 do
+                    local key = entry.path[index]
+                    node[key] = node[key] or {}
+                    node = node[key]
+                end
+                node[entry.path[#entry.path]] = { value = value, leaf = true }
+                found = true
             end
-            local node = tree
-            for index = 1, #entry.path - 1 do
-                local key = entry.path[index]
-                node[key] = node[key] or {}
-                node = node[key]
-            end
-            node[entry.path[#entry.path]] = { value = value, leaf = true }
-            found = true
         end
     end
     if not found then
@@ -101,6 +101,19 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name)
     if not writes then
         return evaluateGlobalFieldTable(context, uri, nodeId, name)
+    end
+    local sources = {}
+    local hasFieldWrite = false
+    for source, target in pairs(writes) do
+        sources[#sources+1] = source
+        local sourceGraph = vm:getGraph(source)
+        local fieldWrite = sourceGraph?.globalFieldWritesByNode?[target]
+        if fieldWrite and fieldWrite.name == name then
+            hasFieldWrite = true
+        end
+    end
+    if hasFieldWrite then
+        return evaluateGlobalFieldTable(context, uri, nodeId, name, sources)
     end
     local targetUri, target = uri, writes[uri]
     if not target then

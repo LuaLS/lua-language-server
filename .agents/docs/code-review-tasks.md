@@ -1,18 +1,55 @@
 # 提交者审查意见与 Tasklist
 
-目标：`0fc03ebaf106ce246240b72a1550e75186dd3b14`。阶段审查；全部已启用测试通过。以下标为实测的行为通过独立 VM 查询复核，未改产品代码或测试夹具。未覆盖范围见 [审阅台账](./code-review-log.md)。
+目标：`096931631f75a4a16240a817a5112f8cc14f9783`。阶段审查；全部已启用测试通过。以下标为实测的行为通过独立 VM 查询复核，未改产品代码或测试夹具。未覆盖范围见 [审阅台账](./code-review-log.md)。
 
-2026-12-02 修复轮：`CR-001`、`CR-002`、`CR-003`、`CR-004` 已按各自验收标准实施，`--test --mem-limit=2` 全绿。修复点与回归见每条的「已实施」。静态审查未覆盖范围仍不代表通过。
+`CR-001` 至 `CR-004` 的原验收用例已复核通过。`CR-004` 的字段读点机制仍有新反例，分别追踪为 `CR-006` 至 `CR-008`，不视为同一范围的验收通过。
 
 ## 阻塞
 
-已检查范围内未确认阻塞级缺陷。
+### CR-005 泛型形参展开递归别名时栈溢出
+
+- [ ] 待修：`script/vm/signature-alias.lua:57`，调用入口 `script/vm/signature.lua:506`。
+- 触发：声明 `---@alias Loop<T> Loop<T>` 和 `---@type fun<T>(x: Loop<T>): T`，然后求值 `f(1)`。
+- 预期：不可展开的别名报告求值未完成，不抛异常；普通 `Wrap<T> = { value: T }` 的调用推断不受影响。
+- 实测：源码无解析错误，VM 求值抛出 `stack overflow`；普通 `Wrap<T>` 对照返回 `1`。签名反推不走普通别名展开的判环路径；每次递归重建作用域，未跟踪当前展开路径上的别名声明。
+- 修复方向与验收：按展开路径检测别名循环，让直接环与互相引用的环均返回未完成；保留非递归嵌套别名的推断回归。
 
 ## 应修
 
+### CR-006 流图按前驱距离排序，可能漏掉可达覆盖写入
+
+- [ ] 待修：`script/vm/flow-read.lua:131`，截断发生在 `script/vm/field.lua:499`。
+- 触发：`t.x = 1; if flag then t.x = 8; local a = 1; local b = 1; local c = 1; local d = 1 end; return t.x`，其中 `t` 已初始化为普通表。
+- 预期：`8 | 1`；插入无关语句不改变末次写入。实测：有这些语句时静态结果为 `1`，移除后才得到 `8 | 1`。
+- 影响：较旧的必经写入可能先被广度遍历找到，消费者随即截断，漏掉在另一条路径上最后执行的写入。
+- 修复方向与验收：按路径追踪末次匹配写入，不以跨路径的距离作覆盖顺序；有无无关语句均得到 `8 | 1`，原互斥分支与 `goto` 回归仍通过。
+
+### CR-007 未知语法键的写入事件丢弃字段写入记录
+
+- [ ] 待修：`script/vm/flow.lua:253`，收集端 `script/vm/flow-read.lua:212`。
+- 触发：`local k = 'x'; local t = { x = 0 }; t.x = 1; t[k] = 8; return t.x`。
+- 预期：`8`。实测：`1`；移除 `t.x = 1` 后得到 `8`。
+- 影响：`fieldKey` 不能静态读取变量键时只产生 `clear-fields`，不保留绑定阶段已登记的写入。存在其他已记录写入时，读点改走流图且同作用域不再回退，动态键写入消失。
+- 修复方向与验收：区分清除收窄事实和记录实际写入；只有变量键写入、以及与字面量键写入混合时都得到 `8`，联合键仍保留所有可能值。
+
+### CR-008 安全字段缺少读事件，读取互斥分支的写入
+
+- [ ] 待修：`script/vm/flow.lua:365`，消费端 `script/vm/field.lua:405`。
+- 触发：`local t = { x = 0 }; if flag then t.x = 8 else return t?.x end`（启用 `?.`）。
+- 预期：`0`。实测：`8 | 0`；改成 `t.x` 得到 `0`。
+- 影响：`readFieldWrites` 接受 `safe-field`，但 `evaluateChainFlow` 只给 `field` 登记读事件，安全字段回退到源码位置取写入。
+- 修复方向与验收：在安全检查成功的路径为字段登记事件；非空接收者的安全读与普通读同样只得到 `0`，保留可空接收者的跳过路径。
+
+### CR-009 函数体返回推断丢失值包的槽位和缺值分支
+
+- [ ] 待修：`script/vm/signature.lua:1132`、`script/vm/signature.lua:1170`。
+- 触发与实测：函数返回 `nil, 8, nil, 9`，调用端四槽得到 `8, 9, nil, nil`；`return f()` 转发 `f` 的 `8, 9`，调用端得到 `8, nil`；`if flag then return 8 end` 的未命中分支未计入，结果只有 `8`。
+- 预期：保留显式 `nil` 的槽位、末尾调用的返回值包，以及可正常退出路径的缺值。否则调用方的解包和可空判断会得到错误结果。
+- 修复方向与验收：若确认保留函数体返回推断（见下方待确认），按 Lua 值包和可达退出路径聚合。三个反例分别应得到 `nil, 8, nil, 9`、`8, 9`、`8 | nil`。
+
 ### CR-001 同一调用实参规则由泛型签名和重载各实现一次
 
-- [x] 已实施，待复核：`script/vm/signature.lua`、`script/vm/signature-overload.lua`。
+- [x] 原验收已验证关闭：`script/vm/signature.lua`、`script/vm/signature-overload.lua`。
 - 触发：声明 `fun<T>(arg: T): T['item']`，先执行 `local t = {}; t.item = 8`，再求值 `lookup(t)`；分别用 `---@type` 和 `---@overload` 声明同一签名。
 - 预期：签名分派不改变实参或它在读点上的形状，两者都返回 `8`。
 - 实测：修复前普通泛型返回 `8`，重载返回 `nil`。
@@ -21,7 +58,7 @@
 
 ### CR-003 自引用类型可以求值，但展示时栈溢出
 
-- [x] 已实施，待复核：`script/vm/value.lua`。
+- [x] 原验收已验证关闭：`script/vm/value.lua`。
 - 触发：对 `fun<T>(arg: T): T['item']` 传入 `local t = {}; t.item = t`，求值后调用 `ls.vm.viewValue`。
 - 预期：已有自引用支持不应使展示失败；递归字段应有限展示。
 - 实测：修复前展示报 `stack overflow`。
@@ -30,7 +67,7 @@
 
 ### CR-004 字段写入可跨互斥分支影响读取
 
-- [x] 已实施，待复核：`script/vm/flow.lua`、`script/vm/flow-read.lua`、`script/vm/field.lua`、`script/vm/ast.lua`。
+- [x] 原验收已验证关闭：`script/vm/flow.lua`、`script/vm/flow-read.lua`、`script/vm/field.lua`、`script/vm/ast.lua`。
 - 触发：`t.item` 初始为 `1`，`if flag then t.item = 8 else return t.item end`。
 - 预期：`else` 读点不可能经过写入，结果只有 `1`。
 - 实测：修复前返回 `8 | 1`；另一个精度损失是函数中只要有 `goto`，标签后确定执行的顺序写入也被降级为条件写入。
@@ -41,7 +78,7 @@
 
 ### CR-002 流图构建与读点记录依赖调用方维护两套状态约定
 
-- [x] 已实施，待复核：`script/vm/flow.lua`、`script/vm/flow-read.lua`。
+- [x] 原验收已验证关闭：`script/vm/flow.lua`、`script/vm/flow-read.lua`。
 - 触发：增加一种表达式求值路径，或处理同一表达式中调用前后的固定字段读取。
 - 预期：读点是否可用字段事实由该读点与副作用的相对顺序决定；普通链和安全链共享读点与调用事件的记录规则。
 - 实测：修复前 `box.uri == mutate()` 和 `mutate() == box.uri` 的字段读都得到 `string | nil`。
@@ -50,4 +87,8 @@
 
 ## 待确认
 
-无。
+### CR-010 无返回注解时是否允许函数体推断
+
+- [ ] 待确认：`openspec/changes/rewrite-ast-vm/tasks.md:25` 与 `openspec/changes/rewrite-ast-vm/tasks.md:164` 的验收口径不一致；当前 `script/vm/semantic.lua:286` 在构造无显式返回注解的签名时读取函数体，调用仍从该签名取返回槽。
+- 影响：3.2b 的「不读取函数体」究竟约束调用端，还是也约束无注解签名的构造，不够明确；`CR-009` 的处理依赖这项决定。
+- 验收：确认边界后同步任务与设计；分别覆盖未注解 `identity`、无注解常量返回及显式返回注解优先。

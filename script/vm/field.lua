@@ -364,7 +364,7 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
 ---@param base table
----@return { key: VM.Value, initializer: integer|false, returnIndex?: integer, conditional?: true, unknownBase?: true }[]? writes
+---@return { key: VM.Value, initializer: integer|false, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true }[]? writes
 ---@return boolean complete
 local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local graph = assert(context.vm:getGraph(uri))
@@ -396,6 +396,8 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
                 key = writtenKey,
                 initializer = write.initializer,
                 returnIndex = write.returnIndex,
+                finish = write.finish,
+                loop = write.loop,
                 conditional = conditional or nil,
                 unknownBase = unknownBase or nil,
             }
@@ -474,21 +476,36 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
     ---@return boolean complete
     ---@return boolean uncertain
     local function readCandidate(candidate)
-        local values = ls.vm.createUnion()
-        local uncertain = false
+        local matching = {}
+        local cover
         for _, write in ipairs(writes) do
             local matched = canMatch(candidate, write.key)
             if matched == nil then
                 return nil, false, true
             end
             if matched then
-                if write.unknownBase then
+                if write.unknownBase or write.initializer == false then
                     return nil, false, true
                 end
+                if  not write.conditional
+                and not isDynamicFieldKey(write.key)
+                and not ls.vm.asUnion(write.key)
+                and rawequal(candidate, write.key)
+                then
+                    if not cover or cover.finish < write.finish then
+                        cover = write
+                    end
+                else
+                    matching[#matching+1] = write
+                end
+            end
+        end
+        local values = ls.vm.createUnion()
+        local uncertain = false
+        for _, write in ipairs(matching) do
+            if not cover or write.loop or cover.finish <= write.finish then
                 local value
-                if write.initializer == false then
-                    return nil, false, true
-                elseif type(write.initializer) == 'number' then
+                if type(write.initializer) == 'number' then
                     local complete
                     value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
                     if not complete then
@@ -496,16 +513,22 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                     end
                 end
                 values:add(value)
-                if not write.conditional
-                and not isDynamicFieldKey(write.key)
-                and not ls.vm.asUnion(write.key)
-                and rawequal(candidate, write.key) then
-                    return values:result(), true, uncertain
-                end
                 uncertain = true
             end
         end
-        values:add(rawget(base, candidate))
+        if not cover then
+            values:add(rawget(base, candidate))
+        else
+            local value
+            if type(cover.initializer) == 'number' then
+                local complete
+                value, complete = ls.vm.evaluateNode(context, uri, cover.initializer, cover.returnIndex)
+                if not complete then
+                    return nil, false, true
+                end
+            end
+            values:add(value)
+        end
         return values:result(), true, uncertain
     end
     if not dynamic then

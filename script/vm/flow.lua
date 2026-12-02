@@ -34,9 +34,9 @@ local all      = truthy | falsy
 ---@alias VM.FlowEventKind 'read'|'call'|'write'|'field-write'|'clear-fields'
 ---@class VM.FlowEvent
 ---@field kind VM.FlowEventKind
----@field node? integer 璇诲彇鑺傜偣
+---@field node? integer 读取节点
 ---@field declaration? integer 写入的局部声明
----@field source? integer 鍐欏叆鏉ユ簮鑺傜偣
+---@field source? integer 写入来源节点
 ---@field key? VM.FlowKey 字段键；动态键记为 clear-fields
 ---@field write? VM.FieldWrite 字段写入记录
 
@@ -253,7 +253,9 @@ end
 local function addFieldWrite(point, key, write)
     if key == nil then
         addEvent(point, { kind = 'clear-fields' })
-        return
+        if not write then
+            return
+        end
     end
     addEvent(point, { kind = 'field-write', key = key, write = write })
 end
@@ -362,7 +364,7 @@ local function evaluateChainFlow(build, point, node, skipped)
     if isCall(kind) then
         addEvent(point, { kind = 'call' })
     end
-    if kind == 'field' then
+    if kind == 'field' or kind == 'safe-field' then
         addEvent(point, { kind = 'read', node = node })
     end
     return point

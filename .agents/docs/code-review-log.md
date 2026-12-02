@@ -55,3 +55,10 @@
 | 测试迁移、项目与文档 | 核对最新套件启用清单，抽查语法错误 harness、coder 断言、配置及 capability 用例，定位任务清单的返回推断冲突 | 逐类对照旧 parser、coder 用例与移除断言的覆盖归属，补审项目、hover、文件集成和其余文档、测试契约 |
 
 - 不推进：全套测试通过，但静态覆盖未完成。下轮先比对固定目标是否变化，再从表内入口续审；未覆盖不代表通过。
+
+## 2026-12-02 修复轮（CR-005 至 CR-009，CR-010 定案）
+
+- 口径：用户确认返回值需要推断；原「不读取函数体」的目的是阻止反推形参与返回的类型参数关系（`local function f(x, y) return y, x end` 不得推断为 `fun<A, B>(x: A, y: B): (B, A)`）。已同步 [design.md](../../openspec/changes/rewrite-ast-vm/design.md) 原则 5 与签名段、[tasks.md](../../openspec/changes/rewrite-ast-vm/tasks.md) 3.2b 与 7.2k。
+- 改动：别名展开按路径判环；字段读点按写入结束位置选出末次确定写入，不再依赖收集顺序；动态键写入保留字段写入记录；安全字段在检查成功的路径登记读点；函数体返回推断按 Lua 值包聚合显式 `nil`、末尾调用与可退出路径。
+- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过；本轮改动文件在问题面板中无 error、warning、information。新增回归写在 `test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/narrowing.lua` 与 `test/vm/snapshot/coder.lua`。
+- 下一步：以修复轮之后的提交为新的固定目标续审；先复核这五条实测行为，再按上表续审入口检查未覆盖模块。

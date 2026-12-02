@@ -14,6 +14,7 @@
 ---@field callbackInputs table<string, VM.ValuePack?>
 ---@field callbackOutputs table<string, VM.Union>
 ---@field constraints table<string, VM.ValuePack?>
+---@field aliasPath table<string, true>
 local Inference = Class 'VM.SignatureInference'
 
 ---@param vm VM
@@ -31,6 +32,7 @@ function Inference:__init(vm, signature)
     self.callbackInputs = {}
     self.callbackOutputs = {}
     self.constraints = {}
+    self.aliasPath = {}
 end
 
 ---@param left? VM.Value

@@ -1105,6 +1105,48 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     return signature, complete
 end
 
+--- 判断语句执行后是否必然离开当前块。
+---@param ast LuaParser.AstSnapshot
+---@param node? integer
+---@return boolean
+local function exitsBlock(ast, node)
+    local kind = ast.kind[node]
+    if kind == 'return' or kind == 'goto' or kind == 'break' then
+        return true
+    end
+    if kind == 'block' or kind == 'do' then
+        local child = ast.first[node]
+        if not child then
+            return false
+        end
+        local following = ast.next[child]
+        while following do
+            child = following
+            following = ast.next[child]
+        end
+        return exitsBlock(ast, child)
+    end
+    if kind == 'if' then
+        local hasElse = false
+        local branch = ast.first[node]
+        while branch do
+            local body
+            if ast.data[branch] == 'else' then
+                hasElse = true
+                body = ast.first[branch]
+            else
+                body = ast.next[ast.first[branch]]
+            end
+            if body and not exitsBlock(ast, body) then
+                return false
+            end
+            branch = ast.next[branch]
+        end
+        return hasElse
+    end
+    return false
+end
+
 --- 按函数体的 `return` 语句推断返回位置类型；已有返回注解时跳过。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -1130,16 +1172,29 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
             return
         end
         if kind == 'return' then
-            local values = {}
+            local tail = ast.first[node]
+            while ast.next[tail] do
+                tail = ast.next[tail]
+            end
+            local values = { n = 0 }
             local child = ast.first[node]
             while child do
-                local value, childComplete = ls.vm.evaluateNode(context, uri, child)
+                local following = ast.next[child]
+                local value, childComplete = ls.vm.evaluateNode(context, uri, child, child == tail and 0 or nil)
                 if not childComplete then
                     complete = false
                     return
                 end
-                values[#values+1] = value
-                child = ast.next[child]
+                if child == tail and type(value) == 'table' and value.n then
+                    for index = 1, value.n do
+                        values.n = values.n + 1
+                        values[values.n] = value[index]
+                    end
+                else
+                    values.n = values.n + 1
+                    values[values.n] = value
+                end
+                child = following
             end
             packs[#packs+1] = values
             return
@@ -1155,9 +1210,12 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
     if not complete then
         return
     end
+    if not exitsBlock(ast, body) then
+        packs[#packs+1] = { n = 0 }
+    end
     local count = 0
     for _, values in ipairs(packs) do
-        count = math.max(count, #values)
+        count = math.max(count, values.n)
     end
     if count == 0 then
         return
@@ -1165,20 +1223,11 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
     local returns = {}
     for index = 1, count do
         local members = ls.vm.createUnion()
-        local present = false
         for _, values in ipairs(packs) do
-            local value = values[index]
-            if value ~= nil then
-                members:add(value)
-                present = true
-            end
+            members:add(values[index])
         end
-        if present then
-            local value = members:result()
-            returns[index] = { type = ls.vm.valueType(value), value = value }
-        else
-            returns[index] = { type = 'nil' }
-        end
+        local value = members:result()
+        returns[index] = { type = ls.vm.valueType(value), value = value }
     end
     signature.returns = returns
 end

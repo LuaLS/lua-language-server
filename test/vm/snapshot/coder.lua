@@ -302,6 +302,52 @@ use(second)
     { name = 'second', view = '2 | 4' },
 })
 
+-- 显式 nil 保留槽位
+expectReadViews([[
+local function probeSparse()
+    return nil, 8, nil, 9
+end
+local first, second, third, fourth = probeSparse()
+use(first)
+use(second)
+use(third)
+use(fourth)
+]], {
+    { name = 'first', view = 'nil' },
+    { name = 'second', view = '8' },
+    { name = 'third', view = 'nil' },
+    { name = 'fourth', view = '9' },
+})
+
+-- 末尾调用转发返回值包
+expectReadViews([[
+local function probeSource()
+    return 8, 9
+end
+local function probeForward()
+    return probeSource()
+end
+local first, second = probeForward()
+use(first)
+use(second)
+]], {
+    { name = 'first', view = '8' },
+    { name = 'second', view = '9' },
+})
+
+-- 可正常退出的路径计入缺值
+expectReadViews([[
+local function probeOptional(flag)
+    if flag then
+        return 8
+    end
+end
+local first = probeOptional(true)
+use(first)
+]], {
+    { name = 'first', view = '8 | nil' },
+})
+
 -- 泛型 for 的元素类型来自迭代函数返回
 expectReadViews([[
 local function probeNext()

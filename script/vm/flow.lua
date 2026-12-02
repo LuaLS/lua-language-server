@@ -8,7 +8,9 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@alias VM.FlowComparison { root: integer, subject: VM.FlowValueSubject, value: VM.FlowKey, order: integer }
 ---@alias VM.FlowComparisons table<VM.FlowValueSubject, VM.FlowComparison[]>
 ---@alias VM.FlowSubject VM.FlowValueSubject|VM.FlowComparison
----@alias VM.FlowRead { root?: integer, fact?: integer, comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, returnFacts?: table<integer, boolean> }
+---@alias VM.FlowFieldComparison { key: VM.FlowKey, value: VM.FlowKey, equal: boolean }
+---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean }
+---@alias VM.FlowRead { root?: integer, fact?: integer, comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, boolean> }
 ---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean, comparisonEqual?: boolean }
 ---@alias VM.FlowCastAction { node: integer, key: string, mode: 'replace'|'add'|'remove' }
 ---@alias VM.FlowCastSequence VM.FlowCastAction[]
@@ -42,6 +44,7 @@ local all      = truthy | falsy
 
 ---@class VM.FlowPoint
 ---@field edges VM.FlowEdge[]
+---@field node? integer 语句节点
 ---@field events? VM.FlowEvent[]
 ---@field assertions? table<VM.FlowSubject, integer>
 ---@field casts? table<VM.FlowSubject, VM.FlowCastAction[]>
@@ -485,8 +488,9 @@ end
 ---@param build VM.FlowBuild
 ---@param root integer
 ---@param jumps VM.FlowJump[]
+---@param exit VM.FlowPoint 块正常结束后的汇合点
 ---@return VM.FlowPoint?
-local function buildFlow(build, root, jumps)
+local function buildFlow(build, root, jumps, exit)
     local ast = build.ast
     local graph = build.graph
 
@@ -509,7 +513,7 @@ local function buildFlow(build, root, jumps)
             local statement = statements[index]
             local kind, child = ast.kind[statement], ast.first[statement]
             ---@type VM.FlowPoint
-            local point = { edges = {} }
+            local point = { edges = {}, node = statement }
             if kind == 'do' then
                 connect(point, buildBlock(statement, following, scope, breakTarget, continueTarget))
             elseif kind == 'if' then
@@ -593,17 +597,25 @@ local function buildFlow(build, root, jumps)
                     local item = ast.next[child]
                     while item do
                         local typeNode = ast.first[item]
-                        if typeNode and ast.kind[typeNode] ~= 'cat-cast-optional' then
-                            local kind = ast.kind[typeNode]
-                            local key = kind == 'cat-name' and ('cast:name:' .. ast.data[typeNode])
-                                     or ('cast:node:' .. typeNode)
-                            actions[#actions+1] = {
-                                node = typeNode,
-                                key = key,
-                                mode = ast.data[item] == '+' and 'add'
-                                    or ast.data[item] == '-' and 'remove'
-                                    or 'replace',
-                            }
+                        if typeNode then
+                            if ast.kind[typeNode] == 'cat-cast-optional' then
+                                actions[#actions+1] = {
+                                    node = typeNode,
+                                    key = 'cast:optional',
+                                    mode = ast.data[item] == '-' and 'remove' or 'add',
+                                }
+                            else
+                                local kind = ast.kind[typeNode]
+                                local key = kind == 'cat-name' and ('cast:name:' .. ast.data[typeNode])
+                                         or ('cast:node:' .. typeNode)
+                                actions[#actions+1] = {
+                                    node = typeNode,
+                                    key = key,
+                                    mode = ast.data[item] == '+' and 'add'
+                                        or ast.data[item] == '-' and 'remove'
+                                        or 'replace',
+                                }
+                            end
                         end
                         item = ast.next[item]
                     end
@@ -654,7 +666,7 @@ local function buildFlow(build, root, jumps)
         return following
     end
 
-    return buildBlock(root)
+    return buildBlock(root, exit)
 end
 
 ---@param jumps VM.FlowJump[]
@@ -925,6 +937,45 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
                     flowRead.root = comparison.root
                 end
             end
+            if type(subject) == 'number' then
+                for keyedSubject, keyedFact in pairs(point.facts or {}) do
+                    if  type(keyedSubject) == 'table'
+                    and keyedSubject.root == subject
+                    and keyedSubject.key ~= nil
+                    then
+                        local wantTruthy
+                        local allowed = keyedFact & all
+                        if allowed & truthy ~= 0 and allowed & falsy == 0 then
+                            wantTruthy = true
+                        elseif allowed & falsy ~= 0 and allowed & truthy == 0 then
+                            wantTruthy = false
+                        end
+                        if wantTruthy ~= nil then
+                            local fieldFacts = flowRead.fieldFacts or {}
+                            fieldFacts[#fieldFacts+1] = { key = keyedSubject.key, truthy = wantTruthy }
+                            flowRead.fieldFacts = fieldFacts
+                        end
+                    end
+                end
+                for keyedSubject, list in pairs(comparisons) do
+                    if type(keyedSubject) == 'table' and keyedSubject.root == subject then
+                        local keyedRestriction = comparisonInputs[point]?[keyedSubject]
+                        for _, comparison in ipairs(list) do
+                            local included = keyedRestriction?.included?[comparison.value]
+                            local excluded = keyedRestriction?.excluded[comparison.value]
+                            if included or excluded then
+                                local fieldFacts = flowRead.fieldComparisons or {}
+                                fieldFacts[#fieldFacts+1] = {
+                                    key = keyedSubject.key,
+                                    value = comparison.value,
+                                    equal = included and true or false,
+                                }
+                                flowRead.fieldComparisons = fieldFacts
+                            end
+                        end
+                    end
+                end
+            end
             if subject and fact then
                 if type(subject) == 'number' then
                     flowRead.root = subject
@@ -1158,7 +1209,8 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param root integer
-local function analyzeBlock(ast, graph, root)
+---@param functionNode? integer 所属函数节点，提供时登记该函数可达的返回点
+local function analyzeBlock(ast, graph, root, functionNode)
     local jumps = {}
     ---@type VM.FlowBuild
     local build = {
@@ -1168,12 +1220,30 @@ local function analyzeBlock(ast, graph, root)
         comparisons = {},
         types = {},
     }
-    local entry = buildFlow(build, root, jumps)
+    ---@type VM.FlowPoint
+    local exit = { edges = {} }
+    local entry = buildFlow(build, root, jumps, exit)
     if not entry then
         return
     end
     resolveJumps(jumps)
     local reached = solveFacts(graph, entry)
+    if functionNode then
+        local returns = {}
+        local fallsThrough = false
+        for _, point in ipairs(reached) do
+            if point == exit then
+                fallsThrough = true
+            elseif point.node and ast.kind[point.node] == 'return' then
+                returns[#returns+1] = point.node
+            end
+        end
+        table.sort(returns)
+        graph.functionFlows[functionNode] = {
+            returns = returns,
+            fallsThrough = fallsThrough,
+        }
+    end
 
     local predecessors = {}
     local castPredecessors = {}
@@ -1221,7 +1291,7 @@ function ls.vm.analyzeFlow(ast, graph)
             local parameters = ast.first[node]
             local body = ast.next[parameters]
             if body then
-                analyzeBlock(ast, graph, body)
+                analyzeBlock(ast, graph, body, node)
             end
         end
     end

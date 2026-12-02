@@ -220,7 +220,7 @@ local function filterComparison(value, literal, equal)
         end
     end
     if retained.n == 0 then
-        return value, false
+        return ls.vm.typeValue('never'), true
     end
     local result = retained:result()
     if ls.vm.sameTypeMember(result, expanded) then
@@ -268,6 +268,111 @@ function ls.vm.narrowComparisons(graph, nodeId, value)
         value = narrowed
     end
     return value, true
+end
+
+--- 按读点仍有效的字段比较与字段真值事实筛选联合成员。
+---@param vm VM
+---@param graph VM.Graph
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value? narrowed
+---@return boolean complete
+function ls.vm.narrowFieldComparisons(vm, graph, nodeId, value)
+    local read = graph.flowReads[nodeId]
+    local comparisons = read?.fieldComparisons
+    local facts = read?.fieldFacts
+    if (not comparisons or #comparisons == 0) and (not facts or #facts == 0) then
+        return value, true
+    end
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return nil, false
+    end
+    local members = ls.vm.asUnion(expanded)
+    local list = {}
+    if members then
+        for _, member in members:each() do
+            list[#list+1] = member
+        end
+    else
+        list[1] = expanded
+    end
+    ---@param member VM.Value
+    ---@param key VM.FlowKey
+    ---@return VM.Value? fieldValue
+    ---@return boolean? complete
+    local function fieldValueOf(member, key)
+        local abstract = ls.vm.asType(member)
+        local fields = abstract?.fields
+        if fields then
+            for _, field in ipairs(fields) do
+                if field.name == key then
+                    return field.value, true
+                end
+            end
+            return nil, true
+        end
+        if abstract?.classes then
+            local fieldValue, fieldComplete, fieldStatus = ls.vm.evaluateTypeField(vm, member, key)
+            if fieldStatus == 'missing' then
+                return nil, true
+            end
+            return fieldValue, fieldComplete
+        end
+        return nil, nil
+    end
+    local retained = ls.vm.createUnion()
+    for _, member in ipairs(list) do
+        local keep = true
+        for _, comparison in ipairs(comparisons or {}) do
+            local fieldValue, fieldComplete = fieldValueOf(member, comparison.key)
+            if fieldComplete == nil then
+                break
+            end
+            if not fieldComplete then
+                return nil, false
+            end
+            if comparison.equal then
+                local matched = fieldValue ~= nil and ls.vm.canCast(comparison.value, fieldValue)
+                if matched == nil then
+                    return nil, false
+                end
+                if not matched then
+                    keep = false
+                    break
+                end
+            elseif fieldValue ~= nil and ls.vm.sameTypeMember(fieldValue, comparison.value) then
+                keep = false
+                break
+            end
+        end
+        if keep then
+            for _, fact in ipairs(facts or {}) do
+                local fieldValue, fieldComplete = fieldValueOf(member, fact.key)
+                if fieldComplete == nil then
+                    break
+                end
+                if not fieldComplete then
+                    return nil, false
+                end
+                local _, matches = ls.vm.filterTruth(fieldValue, fact.truthy)
+                if matches == nil then
+                    return nil, false
+                end
+                if not matches then
+                    keep = false
+                    break
+                end
+            end
+        end
+        if keep then
+            retained:add(member)
+        end
+    end
+    if retained.n == 0 then
+        return ls.vm.createType('never'), true
+    end
+    return retained:result(), true
 end
 
 return M

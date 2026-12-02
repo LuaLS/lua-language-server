@@ -1257,6 +1257,55 @@ value = nil
 return value
 ]], 'CastBase | CastDerived')
 
+expectReadTypes([[
+---@type string
+local value
+---@cast value +?
+use(value)
+]], { 'string', 'string | nil' })
+
+expectReadTypes([[
+---@type string
+local value
+---@cast value ?
+use(value)
+]], { 'string', 'string | nil' })
+
+expectReadTypes([[
+---@type string?
+local value
+---@cast value -?
+use(value)
+]], { 'string | nil', 'string' })
+
+expectReadTypes([[
+---@type string?
+local value
+---@cast value -?, +number
+use(value)
+]], { 'string | nil', 'string | number' })
+
+expectReadTypes([[
+---@param value string
+local function probe(value)
+    if value == nil then
+        use(value)
+    else
+        use(value)
+    end
+end
+]], { 'string', 'never', 'string' })
+
+expectReadTypes([[
+---@type string?
+local value
+if value == nil then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | nil', 'nil', 'string' })
+
 expectReadTypes(maybeString .. [[
 local function f()
     if not value then
@@ -1368,3 +1417,119 @@ local function f(flag)
     end
 end
 ]], { '0' }, { nonestandardSymbols = { '?.', '?[', '?(', '?:' } })
+
+expectReadTypes([[
+---@type { a: 1 } | { a: 2 }
+local value
+if value.a == 1 then
+    use(value)
+else
+    use(value)
+end
+]], { '{ a: 1 } | { a: 2 }', '{ a: 1 }', '{ a: 2 }' })
+
+expectReadTypes([[
+---@type { a: 1 } | { a: 2 }
+local value
+if value.a ~= 1 then
+    use(value)
+else
+    use(value)
+end
+]], { '{ a: 1 } | { a: 2 }', '{ a: 2 }', '{ a: 1 }' })
+
+expectReadTypes([[
+---@type { a: 1 } | { a: 2, b: 1 }
+local value
+if value.a == 1 then
+    use(value)
+end
+]], { '{ a: 1 } | { a: 2, b: 1 }', '{ a: 1 }' })
+
+expectReadTypes([[
+---@type { a: 1 } | { b: 1 }
+local value
+if value.a then
+    use(value)
+else
+    use(value)
+end
+]], { '{ a: 1 } | { b: 1 }', '{ a: 1 }', '{ b: 1 }' })
+
+expectReadTypes([[
+---@class ProbeFieldLeft
+---@field left integer
+---@class ProbeFieldRight
+---@field right integer
+---@type ProbeFieldLeft | ProbeFieldRight
+local value
+if value.left then
+    use(value)
+else
+    use(value)
+end
+]], { 'ProbeFieldLeft | ProbeFieldRight', 'ProbeFieldLeft', 'ProbeFieldRight' })
+
+expectReadTypes([[
+---@class ProbeFieldLeft
+---@field item 1
+---@class ProbeFieldRight
+---@field item 2
+---@type ProbeFieldLeft | ProbeFieldRight
+local value
+if value.item == 1 then
+    use(value)
+else
+    use(value)
+end
+]], { 'ProbeFieldLeft | ProbeFieldRight', 'ProbeFieldLeft', 'ProbeFieldRight' })
+
+-- 全局字段保留 false 与 nil 这类合法假值
+expectFieldReads([[
+ProbeGlobal.field = false
+local result = ProbeGlobal.field
+]], { 'false' })
+
+expectFieldReads([[
+ProbeGlobal.field = nil
+local result = ProbeGlobal.field
+]], { 'nil' })
+
+expectFieldReads([[
+ProbeGlobal[1] = false
+local result = ProbeGlobal[1]
+]], { 'false' })
+
+expectFieldReads([[
+ProbeGlobal[2] = nil
+local result = ProbeGlobal[2]
+]], { 'nil' })
+
+-- 全局字段写入不丢弃初始化表已有的字段
+expectFieldReads([[
+ProbeTable = { a = 1 }
+ProbeTable.b = 2
+local first = ProbeTable.a
+local second = ProbeTable.b
+]], { '1', '2' })
+
+expectFieldReads([[
+ProbeTable = { a = 1 }
+ProbeTable.a = 5
+local result = ProbeTable.a
+]], { '5' })
+
+expectFieldReads([[
+ProbeTable = { a = 1 }
+ProbeTable.b = 2
+ProbeTable = { c = 3 }
+local result = ProbeTable.a
+]], { 'nil' })
+
+-- 逆向 goto 后的字段覆盖按执行顺序取舍
+expectFieldReads([[
+local t = { x = 0 }
+goto later
+::earlier:: t.x = 1; do return t.x end
+::later:: t.x = 8; goto earlier
+]], { '1' })

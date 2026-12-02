@@ -4,6 +4,218 @@ local annotation = require 'vm.annotation'
 
 ---@alias VM.FieldStatus 'found'|'missing'|'unknown'
 
+--- 把基础表值已有的字段并入写入树；无法确定字段时报告不完整。
+---@param tree table
+---@param value? VM.Value
+---@return boolean
+local function seedFieldTree(tree, value)
+    if value == nil then
+        return true
+    end
+    if type(value) == 'table' and getmetatable(value) == nil then
+        for key, fieldValue in pairs(value) do
+            if type(key) ~= 'string' and type(key) ~= 'number' then
+                return false
+            end
+            tree[key] = { value = fieldValue, leaf = true }
+        end
+        return true
+    end
+    local abstract = ls.vm.asType(value)
+    if not abstract or abstract.type ~= 'table' or abstract.array or abstract.tuple then
+        return false
+    end
+    if abstract.fields then
+        for _, field in ipairs(abstract.fields) do
+            tree[field.name] = { value = field.value, leaf = true }
+        end
+    end
+    if abstract.indexers then
+        for _, field in ipairs(abstract.indexers) do
+            local key = field.key
+            if type(key) == 'string' or type(key) == 'number' then
+                tree[key] = { value = field.value, leaf = true }
+            else
+                return false
+            end
+        end
+    elseif abstract.indexer then
+        local key = abstract.indexer[1]
+        if type(key) == 'string' or type(key) == 'number' then
+            tree[key] = { value = abstract.indexer[2], leaf = true }
+        else
+            return false
+        end
+    end
+    return true
+end
+
+--- 沿写入路径取下层节点；遇到基础表值的叶节点时展开为子节点。
+---@param node table
+---@param key string|number|boolean
+---@return table?
+local function descendFieldTree(node, key)
+    local child = node[key]
+    if not child then
+        child = {}
+        node[key] = child
+        return child
+    end
+    if not child.leaf then
+        return child
+    end
+    local value = child.value
+    if type(value) ~= 'table' or getmetatable(value) ~= nil then
+        return nil
+    end
+    local expanded = {}
+    for innerKey, innerValue in pairs(value) do
+        if type(innerKey) ~= 'string' and type(innerKey) ~= 'number' then
+            return nil
+        end
+        expanded[innerKey] = { value = innerValue, leaf = true }
+    end
+    node[key] = expanded
+    return expanded
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@param writes? table<Uri, integer?> 各文件在该读取点可见的共享环境写入
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateGlobalFieldTable(context, uri, nodeId, name, writes)
+    local vm = context.vm
+    local ast = assert(vm.files[uri])
+    local offset = guide.getRange(ast, nodeId)
+    local declarations = vm:getDeclarations('global:' .. name) or {}
+    local sources = {}
+    for source in pairs(writes or { [uri] = true }) do
+        sources[#sources+1] = source
+    end
+    table.sort(sources)
+    local tree = {}
+    local found = false
+    for _, source in ipairs(sources) do
+        local graph = vm:getGraph(source)
+        local base, baseNode
+        for _, node in ipairs(declarations[source] or {}) do
+            local write = graph?.globalWrites?[node]
+            if  write
+            and not graph?.globalFieldWritesByNode?[node]
+            and (source ~= uri or write.finish <= offset)
+            and (not base or base.finish <= write.finish)
+            then
+                base, baseNode = write, node
+            end
+        end
+        if base then
+            local value
+            local complete = true
+            local declared = graph?.declaredTypes[baseNode]
+            if declared then
+                value, complete = ls.vm.evaluateType(vm, source, declared)
+            elseif base.initializer == false then
+                complete = false
+            elseif type(base.initializer) == 'number' then
+                local initializer = base.initializer
+                ---@cast initializer integer
+                value, complete = ls.vm.evaluateNode(context, source, initializer, base.returnIndex)
+            end
+            if not complete then
+                return nil, false
+            end
+            if not seedFieldTree(tree, value) then
+                return nil, false
+            end
+            if next(tree) then
+                found = true
+            end
+        end
+        local entries = graph?.globalFieldWrites
+        for _, entry in ipairs(entries or {}) do
+            if  entry.name == name
+            and (source ~= uri or entry.finish <= offset)
+            and (not base or base.finish < entry.finish)
+            then
+                local value
+                local complete = true
+                if entry.initializer == true then
+                    value = nil
+                elseif type(entry.initializer) == 'number' then
+                    local initializer = entry.initializer
+                    ---@cast initializer integer
+                    value, complete = ls.vm.evaluateNode(context, source, initializer, entry.returnIndex)
+                    if not complete then
+                        return nil, false
+                    end
+                end
+                local node = tree
+                for index = 1, #entry.path - 1 do
+                    local child = descendFieldTree(node, entry.path[index])
+                    if not child then
+                        return nil, false
+                    end
+                    node = child
+                end
+                node[entry.path[#entry.path]] = { value = value, leaf = true }
+                found = true
+            end
+        end
+    end
+    if not found then
+        return nil, true
+    end
+    local build
+    ---@param child table
+    ---@return VM.Value
+    local function childValue(child)
+        if child.leaf then
+            return child.value
+        end
+        return build(child)
+    end
+    ---@param node table
+    ---@return VM.Value
+    function build(node)
+        local names, indexes = {}, {}
+        for key in pairs(node) do
+            if type(key) == 'string' then
+                names[#names+1] = key
+            else
+                indexes[#indexes+1] = key
+            end
+        end
+        table.sort(names)
+        table.sort(indexes)
+        local fields = {}
+        local indexers = {}
+        for _, key in ipairs(indexes) do
+            indexers[#indexers+1] = {
+                key = key,
+                value = childValue(node[key]),
+            }
+        end
+        for _, key in ipairs(names) do
+            fields[#fields+1] = {
+                name = key,
+                value = childValue(node[key]),
+            }
+        end
+        if #indexers > 0 then
+            local result = ls.vm.createMultiIndexTable(indexers)
+            if #fields > 0 then
+                result.fields = fields
+            end
+            return result
+        end
+        return ls.vm.createRecord(fields)
+    end
+    return build(tree), true
+end
+
 --- 读取共享环境中在该位置可见的字段值。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -15,7 +227,18 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     local vm = context.vm
     local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name)
     if not writes then
-        return nil, true
+        return evaluateGlobalFieldTable(context, uri, nodeId, name)
+    end
+    local hasFieldWrite = false
+    for source, target in pairs(writes) do
+        local sourceGraph = vm:getGraph(source)
+        local fieldWrite = sourceGraph?.globalFieldWritesByNode?[target]
+        if fieldWrite and fieldWrite.name == name then
+            hasFieldWrite = true
+        end
+    end
+    if hasFieldWrite then
+        return evaluateGlobalFieldTable(context, uri, nodeId, name, writes)
     end
     local targetUri, target = uri, writes[uri]
     if not target then
@@ -364,7 +587,7 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
 ---@param base table
----@return { key: VM.Value, initializer: integer|false, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true }[]? writes
+---@return { key: VM.Value, initializer: integer|false, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true, rank?: integer }[]? writes
 ---@return boolean complete
 local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local graph = assert(context.vm:getGraph(uri))
@@ -379,8 +602,9 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local writes = {}
     ---@param write VM.FieldWrite
     ---@param conditional? boolean
+    ---@param rank? integer 离读点的流点距离，越小表示执行越晚
     ---@return boolean complete
-    local function add(write, conditional)
+    local function add(write, conditional, rank)
         local receiver = ast.first[write.target]
         local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
         local abstract = ls.vm.asType(writtenBase)
@@ -400,6 +624,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
                 loop = write.loop,
                 conditional = conditional or nil,
                 unknownBase = unknownBase or nil,
+                rank = rank,
             }
         end
         return true
@@ -407,7 +632,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local reachable = graph.fieldReadWrites[nodeId]
     if reachable then
         for _, entry in ipairs(reachable) do
-            if not add(entry.write, entry.conditional) then
+            if not add(entry.write, entry.conditional, entry.rank) then
                 return nil, false
             end
         end
@@ -471,6 +696,16 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         end
         return false
     end
+    --- 判断一次写入是否比当前写入执行得更晚；同一流点内按源码位置取舍。
+    ---@param candidate table
+    ---@param current table
+    ---@return boolean
+    local function laterWrite(candidate, current)
+        if candidate.rank and current.rank and candidate.rank ~= current.rank then
+            return candidate.rank < current.rank
+        end
+        return (candidate.finish or 0) > (current.finish or 0)
+    end
     ---@param candidate? VM.Value
     ---@return VM.Value? value
     ---@return boolean complete
@@ -492,7 +727,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 and not ls.vm.asUnion(write.key)
                 and rawequal(candidate, write.key)
                 then
-                    if not cover or cover.finish < write.finish then
+                    if not cover or laterWrite(write, cover) then
                         cover = write
                     end
                 else
@@ -1195,6 +1430,35 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments)
     return nil, false, unresolvedBase and 'unknown' or 'missing'
 end
 
+---@param abstract VM.Type
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateIndexRecordField(abstract, key, queryStatus)
+    local recordValue, recordComplete, recordStatus = evaluateRecordField(abstract.fields, key, queryStatus)
+    local indexValue, indexComplete, indexStatus = evaluateIndexTableField(abstract, key, queryStatus)
+    if indexStatus == 'unknown' or recordStatus == 'unknown'
+    or not queryStatus and (not indexComplete or not recordComplete) then
+        return nil, false, 'unknown'
+    end
+    if indexStatus == 'missing' and recordStatus == 'missing' then
+        return nil, not queryStatus, 'missing'
+    end
+    if queryStatus then
+        return nil, false, 'found'
+    end
+    local values = ls.vm.createUnion()
+    if indexStatus == 'found' then
+        values:add(indexValue)
+    end
+    if recordStatus == 'found' then
+        values:add(recordValue)
+    end
+    return values:result(), true, 'found'
+end
+
 ---@param vm VM
 ---@param abstract VM.Type
 ---@param key? VM.Value
@@ -1210,6 +1474,9 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus)
         return evaluateArrayField(abstract.array, key, queryStatus)
     end
     if abstract.indexer or abstract.indexers then
+        if abstract.fields then
+            return evaluateIndexRecordField(abstract, key, queryStatus)
+        end
         return evaluateIndexTableField(abstract, key, queryStatus)
     end
     if abstract.tuple then
@@ -1230,36 +1497,38 @@ end
 ---@param key? VM.Value
 ---@return VM.Value? value
 ---@return boolean complete
+---@return VM.FieldStatus status
 function ls.vm.evaluateTypeField(vm, base, key)
     local expanded, complete = ls.vm.expandAliases(base)
     if not complete then
-        return nil, false
+        return nil, false, 'unknown'
     end
     local union = ls.vm.asUnion(expanded)
     if union then
         local values = ls.vm.createUnion()
+        local found = false
         for _, member in union:each() do
             local abstract = ls.vm.asType(member)
             if not abstract then
-                return nil, false
+                return nil, false, 'unknown'
             end
             local value, memberComplete, status = evaluateAbstractField(vm, abstract, key)
             if status == 'missing' then
                 values:add(nil)
             elseif not memberComplete then
-                return nil, false
+                return nil, false, 'unknown'
             else
                 values:add(value)
+                found = true
             end
         end
-        return values:result(), true
+        return values:result(), true, found and 'found' or 'missing'
     end
     local abstract = ls.vm.asType(expanded)
     if not abstract then
-        return nil, false
+        return nil, false, 'unknown'
     end
-    local value, complete = evaluateAbstractField(vm, abstract, key)
-    return value, complete
+    return evaluateAbstractField(vm, abstract, key)
 end
 
 ---@param context VM.Evaluation

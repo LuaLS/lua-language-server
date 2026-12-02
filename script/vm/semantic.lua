@@ -118,6 +118,9 @@ local function removeCastMember(value, name)
     local members = ls.vm.createUnion()
     local removed = false
     local function matches(member)
+        if name == 'nil' then
+            return member == nil
+        end
         return ls.vm.asType(member)?.type == name
     end
     if union then
@@ -148,18 +151,24 @@ end
 ---@return boolean complete
 local function applyCastSequence(vm, uri, ast, value, sequence)
     for _, action in ipairs(sequence) do
+        local optional = ast.kind[action.node] == 'cat-cast-optional'
         local castType
-        local complete = true
-        castType, complete = ls.vm.evaluateType(vm, uri, action.node)
-        if not complete then
-            return nil, false
-        elseif action.mode == 'add' then
+        if not optional then
+            local complete
+            castType, complete = ls.vm.evaluateType(vm, uri, action.node)
+            if not complete then
+                return nil, false
+            end
+        end
+        if action.mode == 'add' then
             local members = ls.vm.createUnion()
             members:add(value)
-            members:add(castType)
+            members:add(optional and nil or castType)
             value = members:result()
         elseif action.mode == 'remove' then
-            if ast.kind[action.node] == 'cat-name' then
+            if optional then
+                value = removeCastMember(value, 'nil')
+            elseif ast.kind[action.node] == 'cat-name' then
                 local name = ls.vm.asType(castType)?.type
                 if name then
                     value = removeCastMember(value, name)
@@ -241,12 +250,8 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     if matches == nil then
         return nil, false
     end
-    if not matches and narrowed ~= value then
-        local fallback, fallbackMatches = ls.vm.narrowRead(graph, nodeId, value)
-        if fallbackMatches == nil then
-            return nil, false
-        end
-        result = fallback
+    if not matches then
+        return ls.vm.typeValue('never'), true
     end
     local cast, complete = applyCastReads(vm, uri, graph, nodeId, result)
     if not complete then
@@ -256,7 +261,11 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     if comparable == nil then
         return nil, false
     end
-    return compared, true
+    local fieldNarrowed, fieldComplete = ls.vm.narrowFieldComparisons(vm, graph, nodeId, compared)
+    if not fieldComplete then
+        return nil, false
+    end
+    return fieldNarrowed, true
 end
 
 ---@param context VM.Evaluation
@@ -402,6 +411,12 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
             value, complete = narrowRead(self, uri, graph, nodeId, value)
         end
         return value, complete
+    end
+    if kind == 'imaginary' then
+        local value = ls.vm.createType('imaginary')
+        value.real = 0
+        value.imag = ast.data[nodeId]
+        return value, true
     end
     if kind == 'integer' or kind == 'float' or kind == 'boolean' or kind == 'nil' or kind == 'string' then
         return ast.data[nodeId], true

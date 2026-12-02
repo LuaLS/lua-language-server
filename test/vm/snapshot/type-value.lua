@@ -72,6 +72,77 @@ return value
 ]], '1 | 2 | 3')
 
 expectReturnView([[
+---@class ProbeIntersectLeft
+---@field left string
+---@class ProbeIntersectRight
+---@field right number
+---@type ProbeIntersectLeft & ProbeIntersectRight
+local value
+return value
+]], 'ProbeIntersectLeft & ProbeIntersectRight')
+
+expectReturnView([[
+---@class ProbeIntersectLeft
+---@field left string
+---@class ProbeIntersectRight
+---@field right number
+---@type ProbeIntersectLeft & ProbeIntersectRight
+local value
+return value.left
+]], 'string')
+
+expectReturnView([[
+---@class ProbeIntersectLeft
+---@field left string
+---@class ProbeIntersectRight
+---@field right number
+---@type ProbeIntersectLeft & ProbeIntersectRight
+local value
+return value.right
+]], 'number')
+
+expectReturnView([[
+---@type { x: number, [number]: boolean }
+local value
+return value
+]], '{ [number]: boolean, x: number }')
+
+expectReturnView([[
+---@type { x: number, [number]: boolean }
+local value
+return value.x
+]], 'number')
+
+expectReturnView([[
+---@type { x: number, [number]: boolean }
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnView([[
+---@alias ProbeFn fun<T>(a: T): T[]
+---@alias ProbeApplied ProbeFn(number)
+---@type ProbeApplied
+local value
+return value
+]], 'number[]')
+
+expectReturnView([[
+---@alias ProbeMulti fun<T>(a: T): (T, T[])
+---@alias ProbeApplied ProbeMulti(string)
+---@type ProbeApplied
+local value
+return value
+]], 'string')
+
+expectReturnView([[
+---@alias ProbeMapping table<number, boolean>
+---@type ProbeMapping
+local value
+return value
+]], '{ [number]: boolean }')
+
+expectReturnView([[
 ---@alias ProbeArray number[]
 ---@type ProbeArray
 local value
@@ -159,6 +230,32 @@ return shape[1]
 ]], '1')
 
 expectReturnView([[
+ProbeNested.B.C = 1
+return ProbeNested
+]], '{ B: { C: 1 } }')
+
+expectReturnView([[
+ProbeNested.B.C = 1
+ProbeNested.B.D = 2
+return ProbeNested
+]], '{ B: { C: 1, D: 2 } }')
+
+expectReturnView([[
+ProbeNested.B.C = 1
+return ProbeNested.B.C
+]], '1')
+
+expectReturnView([[
+ProbeIndexed[1].C = 1
+return ProbeIndexed
+]], '{ [1]: { C: 1 } }')
+
+expectReturnView([[
+ProbeIndexed[1].C = 1
+return ProbeIndexed[1].C
+]], '1')
+
+expectReturnView([[
 local t = {
     insert = 1,
 }
@@ -178,6 +275,36 @@ expectReturnView([[
 ProbeNilKey[nil] = 10
 return 1
 ]], '1')
+
+expectReturnView([[
+local t = { x = 1 }
+---@alias WitnessField $t['x']
+---@type WitnessField
+local value
+return value
+]], '1')
+
+expectReturnView([[
+WitnessGlobal = 1
+---@alias WitnessValue $WitnessGlobal
+---@type WitnessValue
+local value
+return value
+]], '1')
+
+do
+    local vm = newVM()
+    local modelAst = snapshot.parse('ProbeShared.B.C = 1', nil)
+    lt.assertEquals(#modelAst.errors, 0)
+    vm:publish('model.lua', modelAst)
+    local usageAst = snapshot.parse('return ProbeShared', nil)
+    lt.assertEquals(#usageAst.errors, 0)
+    vm:publish('usage.lua', usageAst)
+    local value, complete = vm:evaluate('usage.lua', returnRead(usageAst))
+    lt.assertEquals(complete, true)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(ls.vm.viewValue(value), '{ B: { C: 1 } }')
+end
 
 expectReturnView([[
 local t = {
@@ -208,3 +335,49 @@ expectSignature([[
 local value
 return value
 ]], { parameters = 3, returns = 3, generics = 'T1,T2' })
+
+expectSignature([[
+---@alias ProbeMultiReturn fun(): string, number
+---@type ProbeMultiReturn
+local value
+return value
+]], { parameters = 0, returns = 2, generics = '' })
+
+local function expectIncomplete(code, options)
+    local value, complete = evaluateReturn(code, options)
+    lt.assertEquals(complete, false, code)
+    lt.assertEquals(value, nil, code)
+end
+
+expectReturnView([[
+local value = 12.5i
+return value
+]], '0+12.5i', { jit = true })
+
+expectReturnView([[
+local value = 123i
+return value
+]], '0+123i', { jit = true })
+
+expectReturnView([[
+local value = -1i
+return value
+]], '0-1i', { jit = true })
+
+expectReturnView([[
+---@type imaginary
+local value = 1
+return value
+]], 'imaginary', { jit = true })
+
+expectReturnView([[
+---@type boolean
+local flag
+local value = flag and 1i or 2i
+return value
+]], '0+1i | 0+2i', { jit = true })
+
+expectIncomplete([[
+local value = 12.5i + 1
+return value
+]], { jit = true })

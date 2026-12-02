@@ -87,6 +87,13 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
             return nil, false
         end
         local leftType = ls.vm.valueType(left)
+        if leftType == 'imaginary' and operator == '-' then
+            local abstract = ls.vm.asType(left)
+            local value = ls.vm.createType('imaginary')
+            value.real = abstract?.real
+            value.imag = -(abstract?.imag or 0)
+            return value, true
+        end
         if leftType ~= 'integer' and leftType ~= 'float' then
             return nil, false
         end

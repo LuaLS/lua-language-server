@@ -19,6 +19,7 @@ local declaredTypeKinds = {
 
 local MAX_ACTIVE_LOCALS = 200
 
+---@alias VM.GlobalFieldWrite { target: integer, name: string, path: (string|number|boolean)[], finish: integer, initializer: integer|boolean, returnIndex?: integer }
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
 ---@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer }
 
@@ -47,9 +48,12 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? VM.FieldWrite[]
 ---@field fieldWritesByNode table<integer, VM.FieldWrite>
----@field fieldReadWrites table<integer, { write: VM.FieldWrite, conditional?: true }[]>
+---@field fieldReadWrites table<integer, { write: VM.FieldWrite, conditional?: true, rank?: integer }[]>
+---@field functionFlows table<integer, { returns: integer[], fallsThrough: boolean }?>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
+---@field globalFieldWrites? VM.GlobalFieldWrite[]
+---@field globalFieldWritesByNode? table<integer, VM.GlobalFieldWrite>
 ---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
 ---@field collectBindingDiagnostics fun(self: VM.Graph, ast: LuaParser.AstSnapshot)
 local Graph = Class 'VM.Graph'
@@ -109,6 +113,33 @@ local function environmentName(ast, nodeId)
     end
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@return integer? root
+---@return (string|number|boolean)[]? path
+local function environmentRoot(ast, nodeId)
+    local path = {}
+    local node = nodeId
+    while ast.kind[node] == 'field' or ast.kind[node] == 'index' do
+        local receiver = ast.first[node]
+        local keyNode = receiver and ast.next[receiver]
+        local kind = ast.kind[keyNode]
+        local key
+        if kind == 'field-name' or kind == 'string' or kind == 'integer'
+        or kind == 'float' or kind == 'boolean' then
+            key = ast.data[keyNode]
+        end
+        if key == nil then
+            return
+        end
+        table.insert(path, 1, key)
+        node = assert(receiver)
+    end
+    if ast.kind[node] == 'read' then
+        return node, path
+    end
+end
+
 --- 收集快照对跨文件声明索引的贡献。
 ---@param ast LuaParser.AstSnapshot
 ---@return table<string, integer[]>
@@ -139,6 +170,10 @@ function VM:collectDeclarations(ast)
                     break
                 end
                 local name = environmentName(ast, target)
+                if not name then
+                    local root = environmentRoot(ast, target)
+                    name = root and ast.data[root]
+                end
                 if name then
                     add('global:' .. name, target)
                 end
@@ -412,6 +447,21 @@ local function bindAssignment(ast, statement, locals, graph)
                     initializer = false
                 end
                 graph.implicitEnvironment = initializer
+            end
+        end
+        if graph.globalFieldWrites and (ast.kind[target] == 'field' or ast.kind[target] == 'index') then
+            local root, path = environmentRoot(ast, target)
+            if root and path and ast.data[root] and graph.environments[root] == true then
+                local entry = {
+                    target = target,
+                    name = ast.data[root],
+                    path = path,
+                    finish = finish,
+                    initializer = slot and slot.call or initializer,
+                    returnIndex = slot and slot.index,
+                }
+                graph.globalFieldWrites[#graph.globalFieldWrites+1] = entry
+                graph.globalFieldWritesByNode[target] = entry
             end
         end
         local name, receiver = environmentName(ast, target)
@@ -715,6 +765,13 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             end
             bindAssignment(ast, statement, locals, graph)
         end
+        if kind:sub(1, 4) == 'cat-' then
+            local node = ast.first[statement]
+            while node do
+                bindExpression(ast, node, locals, graph)
+                node = ast.next[node]
+            end
+        end
         local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
         declaredType = (
@@ -765,6 +822,8 @@ function Graph:__init(ast, parent)
         self.outerLocals          = parent.outerLocals
         self.environments         = parent.environments
         self.globalWrites         = parent.globalWrites
+        self.globalFieldWrites    = parent.globalFieldWrites
+        self.globalFieldWritesByNode = parent.globalFieldWritesByNode
         self.signatures           = parent.signatures
         self.noReturnSignatures   = parent.noReturnSignatures
         self.narrowSignatures     = parent.narrowSignatures
@@ -777,6 +836,7 @@ function Graph:__init(ast, parent)
         self.fieldWrites          = parent.fieldWrites
         self.fieldWritesByNode    = parent.fieldWritesByNode
         self.fieldReadWrites      = parent.fieldReadWrites
+        self.functionFlows        = parent.functionFlows
         self.fieldReadScopes      = parent.fieldReadScopes
         self.fieldScopeParents    = parent.fieldScopeParents
         self.fieldScopeHasJumps   = parent.fieldScopeHasJumps
@@ -799,9 +859,12 @@ function Graph:__init(ast, parent)
     self.castTargets          = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
+    self.globalFieldWrites    = {}
+    self.globalFieldWritesByNode = {}
     self.fieldWrites          = {}
     self.fieldWritesByNode    = {}
     self.fieldReadWrites      = {}
+    self.functionFlows        = {}
     self.fieldReadScopes      = {}
     self.fieldScopeParents    = {}
     self.fieldScopeHasJumps   = {}
@@ -829,8 +892,8 @@ function Graph:__init(ast, parent)
         end
     end
     bindBlock(ast, ast.root, {}, self, 0, {})
-    self:collectBindingDiagnostics(ast)
     ls.vm.analyzeFlow(ast, self)
+    self:collectBindingDiagnostics(ast)
 end
 
 --- 获取文件快照的绑定图，首次访问时构建。
@@ -862,11 +925,13 @@ function VM:getSharedEnvironmentWrites(uri, nodeId, name)
         local lastFinish = -1
         for _, target in ipairs(nodes) do
             local write = graph?.globalWrites?[target]
-            if  write
-            and write.finish >= lastFinish
-            and (source ~= uri or write.finish <= offset) then
+            local fieldWrite = graph?.globalFieldWritesByNode?[target]
+            local finish = write and write.finish or fieldWrite and fieldWrite.finish
+            if  finish
+            and finish >= lastFinish
+            and (source ~= uri or finish <= offset) then
                 writes[source] = target
-                lastFinish = write.finish
+                lastFinish = finish
             end
         end
     end

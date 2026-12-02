@@ -1,4 +1,4 @@
----@alias VM.FlowReadWrite { write: VM.FieldWrite, conditional?: true }
+---@alias VM.FlowReadWrite { write: VM.FieldWrite, conditional?: true, rank?: integer }
 
 --- 判断流点中指定序号之前是否有调用事件。
 ---@param point VM.FlowPoint
@@ -118,35 +118,44 @@ end
 ---@return VM.FlowReadWrite[]
 local function collectFieldWrites(point, order, predecessors, pointWrites, definite)
     local collected = {}
+    local ranks = {}
     local events = point.events or {}
     for index = order - 1, 1, -1 do
         local event = events[index]
         if event.kind == 'field-write' and event.write then
             collected[event.write] = false
+            ranks[event.write] = 0
         end
     end
     local required = definite[point] or {}
     local visited = { [point] = true }
     local pending = { point }
+    local distance = 0
     while #pending > 0 do
-        local current = table.remove(pending, 1)
-        for _, previous in ipairs(predecessors[current] or {}) do
-            if not visited[previous] then
-                visited[previous] = true
-                for _, write in ipairs(pointWrites[previous] or {}) do
-                    if collected[write] == nil then
-                        collected[write] = not required[write] or write.loop ~= nil
+        distance = distance + 1
+        local following = {}
+        for _, current in ipairs(pending) do
+            for _, previous in ipairs(predecessors[current] or {}) do
+                if not visited[previous] then
+                    visited[previous] = true
+                    for _, write in ipairs(pointWrites[previous] or {}) do
+                        if collected[write] == nil then
+                            collected[write] = not required[write] or write.loop ~= nil
+                            ranks[write] = distance
+                        end
                     end
+                    following[#following+1] = previous
                 end
-                pending[#pending+1] = previous
             end
         end
+        pending = following
     end
     local writes = {}
     for write, conditional in pairs(collected) do
         writes[#writes+1] = {
             write = write,
             conditional = conditional or nil,
+            rank = ranks[write],
         }
     end
     return writes

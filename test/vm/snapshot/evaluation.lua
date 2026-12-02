@@ -572,13 +572,21 @@ local choice
 return choice[1], choice.n
 ]], { { 'unknown', false }, { 'unknown', false } })
 
-expectFieldStatuses([[
----@type 'a' | 'b'
-local key
-local t = { a = false }
-t[key] = true
-return t.a
-]], { { 'unknown', true, false } })
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type 'a' | 'b'
+    local key
+    local t = { a = false }
+    t[key] = true
+    return t.a
+    ]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'true | false')
+    lt.assertEquals(vm:getFieldStatus('test.lua', read), 'unknown')
+end
 
 expectFieldStatuses([[
 local t = { flag = false, uncertain = false }
@@ -3819,6 +3827,212 @@ do
 end
 
 -- 表字段与对象身份
+local function assertMembers(value, expected, code)
+    local members = ls.vm.createUnion()
+    members:add(value)
+    lt.assertEquals(members.n, expected.n, code)
+    for index = 1, expected.n do
+        local found = false
+        for _, member in members:each() do
+            if ls.vm.sameTypeMember(member, expected[index]) then
+                found = true
+                break
+            end
+        end
+        lt.assertEquals(found, true, code)
+    end
+end
+
+local function expectMembers(code, expected)
+    local value, complete = evaluateExpandedReturn(code)
+    lt.assertEquals(complete, true, code)
+    assertMembers(value, expected, code)
+end
+
+expectMembers([[
+---@type boolean
+local flag
+local values = { 100, 200 }
+if flag then
+    values[1] = 300
+end
+return values[1]
+]], table.pack(100, 300))
+
+do
+    local code = [[
+    ---@type boolean
+    local flag
+    local values = { 100 }
+    while flag do
+        local current = values[1]
+        values[1] = 300
+    end
+    ]]
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', code)
+    local readOffset = assert(code:find('values[1]', 1, true)) - 1
+    local read
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' and guide.getRange(ast, node) == readOffset then
+            read = node
+            break
+        end
+    end
+    local value, complete = vm:evaluate('test.lua', assert(read))
+    lt.assertEquals(complete, true)
+    assertMembers(value, table.pack(100, 300), code)
+end
+
+expectMembers([[
+local values = { 100, 200, label = 'name' }
+---@type integer
+local key
+return values[key]
+]], table.pack(100, 200))
+
+expectMembers([[
+---@type boolean
+local flag
+---@type integer
+local key
+local values = { 100, 200 }
+if flag then
+    values[1] = 300
+end
+return values[key]
+]], table.pack(100, 200, 300))
+
+expectMembers([[
+---@type integer
+local key
+local values = { 100, 200 }
+local alias = values
+alias[1] = 300
+return values[key]
+]], table.pack(200, 300))
+
+expectMembers([[
+---@type integer
+local key
+local values = { 100, 200 }
+values[key] = 300
+return values[1]
+]], table.pack(100, 300))
+
+expectIncomplete [[
+---@type any
+local other
+local values = { 100 }
+other[1] = 300
+return values[1]
+]]
+
+expectMembers([[
+---@type boolean
+local flag
+local values = { false }
+if flag then
+    values[1] = nil
+end
+return values[1]
+]], table.pack(false, nil))
+
+expectMembers([[
+---@type boolean
+local flag
+local values = { 100 }
+if flag then goto skip end
+values[1] = 300
+::skip::
+return values[1]
+]], table.pack(100, 300))
+
+do
+    local code = [[
+    local values = { 100 }
+    ::again::
+    local result = values[1]
+    values[1] = 300
+    goto again
+    ]]
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', code)
+    local readOffset = assert(code:find('values[1]', 1, true)) - 1
+    local read
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' and guide.getRange(ast, node) == readOffset then
+            read = node
+            break
+        end
+    end
+    local value, complete = vm:evaluate('test.lua', assert(read))
+    lt.assertEquals(complete, true)
+    assertMembers(value, table.pack(100, 300), code)
+end
+
+expectReturn([[
+---@type integer
+local key
+local values = {}
+return values[key]
+]], nil)
+
+expectMembers([[
+---@type string
+local key
+local values = { first = false, second = 2, [1] = 'number' }
+return values[key]
+]], table.pack(false, 2))
+
+expectMembers([[
+---@type integer
+local key
+---@type boolean
+local flag
+local values = { 100, 200 }
+if flag then
+    values[1] = 300
+end
+values[1] = 400
+return values[key]
+]], table.pack(200, 400))
+
+expectMembers([[
+---@type boolean
+local flag
+local values = { 100 }
+while flag do
+    local result = values[1]
+    values[1] = 300
+    return result
+end
+return values[1]
+]], table.pack(100, 300))
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    local values = { 100 }
+    values[1] = 300
+    local function f()
+        return values[1]
+    end
+    local function g()
+        local own = { 100 }
+        own[1] = 300
+        return own[1]
+    end
+    ]])
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'return' then
+            local value, complete = vm:evaluate('test.lua', ast.first[node])
+            lt.assertEquals(complete, true)
+            lt.assertEquals(value, 300)
+        end
+    end
+end
+
 expectFieldStatuses([[
 local values = { [1] = 100, [2] = 200 }
 return values[1], values[2], values[3]

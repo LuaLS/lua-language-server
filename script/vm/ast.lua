@@ -18,6 +18,7 @@ local declaredTypeKinds = {
 local MAX_ACTIVE_LOCALS = 200
 
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
+---@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer }
 
 ---@class VM.Graph
 ---@field initializers table<integer, integer|false|nil>
@@ -39,7 +40,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field narrowSignatures table<integer, table<integer, VM.NarrowArgument>?>
 ---@field returnSlots table<integer, { call: integer, index: integer }>
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
----@field fieldWrites? { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer }[]
+---@field fieldWrites? VM.FieldWrite[]
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
 ---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
@@ -271,6 +272,10 @@ local function bindFunction(ast, nodeId, locals, graph)
     end
     local bindings = New 'VM.Graph' (ast, graph)
     bindings.outerLocals = locals
+    bindings.fieldScopeParents[nodeId] = graph.fieldWriteScope
+    bindings.fieldWriteScope = nodeId
+    bindings.fieldWriteConditional = nil
+    bindings.fieldWriteLoop = nil
     bindBlock(ast, body, functionLocals, bindings, localCount, localCounter)
 end
 
@@ -322,6 +327,10 @@ local function bindExpression(ast, nodeId, locals, graph)
             graph.environments[nodeId] = bindEnvironment(locals, graph)
         end
         return
+    end
+    if ast.kind[nodeId] == 'field' or ast.kind[nodeId] == 'method'
+    or ast.kind[nodeId] == 'safe-field' or ast.kind[nodeId] == 'safe-method' then
+        graph.fieldReadScopes[nodeId] = graph.fieldWriteScope
     end
     local child = ast.first[nodeId]
     while child do
@@ -401,6 +410,9 @@ local function bindAssignment(ast, statement, locals, graph)
                 finish = finish,
                 initializer = slot and slot.call or initializer,
                 returnIndex = slot?.index,
+                scope = graph.fieldWriteScope,
+                conditional = graph.fieldWriteConditional,
+                loop = graph.fieldWriteLoop,
             }
         end
         if value then
@@ -480,6 +492,9 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
+        if kind == 'goto' then
+            graph.fieldScopeHasJumps[graph.fieldWriteScope] = true
+        end
         if kind == 'local' or kind == 'global' then
             child = firstLocalName(ast, statement)
             if  kind == 'local'
@@ -590,7 +605,11 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     graph.globalWrites[child] = { initializer = functionNode, finish = finish }
                 elseif graph.fieldWrites and (ast.kind[child] == 'field' or ast.kind[child] == 'method') then
                     local _, finish = guide.getRange(ast, statement)
-                    graph.fieldWrites[#graph.fieldWrites+1] = { target = child, finish = finish, initializer = functionNode }
+                    graph.fieldWrites[#graph.fieldWrites+1] = {
+                        target = child, finish = finish, initializer = functionNode,
+                        scope = graph.fieldWriteScope, conditional = graph.fieldWriteConditional,
+                        loop = graph.fieldWriteLoop,
+                    }
                 end
                 graph.signatures[functionNode] = signature or (ast.kind[child] == 'read' and signatureGroup or nil)
                 if kind == 'global-function' and ast.kind[child] == 'read' then
@@ -620,14 +639,17 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             end
         elseif kind == 'while' then
             local loopBindings = New 'VM.Graph' (ast, graph)
+            loopBindings.fieldWriteLoop = loopBindings.fieldWriteLoop or statement
             bindConditionAndBody(ast, child, locals, loopBindings, localCount, localCounter)
         elseif kind == 'repeat' and child then
             local loopLocals = extendLocals(locals)
             local loopBindings = New 'VM.Graph' (ast, graph)
+            loopBindings.fieldWriteLoop = loopBindings.fieldWriteLoop or statement
             bindBlock(ast, child, loopLocals, loopBindings, localCount, localCounter)
             bindExpression(ast, ast.next[child], loopLocals, loopBindings)
         elseif kind == 'for-numeric' or kind == 'for-in' then
             local loopBindings = New 'VM.Graph' (ast, graph)
+            loopBindings.fieldWriteLoop = loopBindings.fieldWriteLoop or statement
             bindFor(ast, kind, child, locals, loopBindings, localCount, localCounter)
         elseif kind == 'cat-cast' then
             local target = child
@@ -699,6 +721,13 @@ function Graph:__init(ast, parent)
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
         self.declaredReturnSlots  = parent.declaredReturnSlots
+        self.fieldWrites          = parent.fieldWrites
+        self.fieldReadScopes      = parent.fieldReadScopes
+        self.fieldScopeParents    = parent.fieldScopeParents
+        self.fieldScopeHasJumps   = parent.fieldScopeHasJumps
+        self.fieldWriteScope      = parent.fieldWriteScope
+        self.fieldWriteConditional = true
+        self.fieldWriteLoop       = parent.fieldWriteLoop
         self.implicitEnvironment  = parent.implicitEnvironment
         self.bindingDiagnostics  = parent.bindingDiagnostics
         return
@@ -716,6 +745,10 @@ function Graph:__init(ast, parent)
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.fieldWrites          = {}
+    self.fieldReadScopes      = {}
+    self.fieldScopeParents    = {}
+    self.fieldScopeHasJumps   = {}
+    self.fieldWriteScope      = ast.root
     self.declaredInitializers = {}
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}

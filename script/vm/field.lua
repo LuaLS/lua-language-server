@@ -272,49 +272,174 @@ end
 ---@return boolean complete
 ---@return VM.FieldStatus status
 local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
-    local graph = context.vm:getGraph(uri)
-    local writes = graph?.fieldWrites
-    local uncertain = queryStatus and (
-        key == nil or key ~= key or ls.vm.asType(key) ~= nil or ls.vm.asUnion(key) ~= nil
-    )
-    if writes then
-        local offset = guide.getRange(ast, nodeId)
-        for index = #writes, 1, -1 do
-            local write = writes[index]
-            if write.finish <= offset then
-                local receiver = ast.first[write.target]
-                local writtenKey, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
-                local matches = not keyComplete or rawequal(writtenKey, key)
-                local abstractKey = queryStatus and (ls.vm.asType(writtenKey) or ls.vm.asUnion(writtenKey))
-                if matches or abstractKey then
-                    local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
-                    if not baseComplete then
-                        uncertain = true
-                    elseif rawequal(writtenBase, base) then
-                        if abstractKey then
-                            uncertain = true
-                        end
-                        if matches then
-                            local initializer = write.initializer
-                            if not keyComplete or initializer == false then
-                                return nil, false, 'unknown'
-                            end
-                            if type(initializer) == 'number' then
-                                local value, complete = ls.vm.evaluateNode(context, uri, initializer, write.returnIndex)
-                                if queryStatus and complete and not uncertain then
-                                    return value, complete, rawFieldStatus(value)
-                                end
-                                return value, complete, 'unknown'
-                            end
-                            return nil, true, queryStatus and not uncertain and 'missing' or 'unknown'
-                        end
-                    end
+    local graph = assert(context.vm:getGraph(uri))
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus)
+        end)
+    end
+    local dynamic = isDynamicFieldKey(key)
+    local offset = guide.getRange(ast, nodeId)
+    local scope = graph.fieldReadScopes[nodeId] or ast.root
+    local scopes = {}
+    while scope do
+        scopes[scope] = true
+        scope = graph.fieldScopeParents[scope]
+    end
+    local writes = {}
+    local fieldWrites = graph.fieldWrites or {}
+    for index = #fieldWrites, 1, -1 do
+        local write = fieldWrites[index]
+        local inLoop = false
+        if write.loop then
+            local start, finish = guide.getRange(ast, write.loop)
+            inLoop = offset >= start and offset < finish
+        end
+        if scopes[write.scope]
+        and (write.finish <= offset or inLoop or graph.fieldScopeHasJumps[write.scope]) then
+            local receiver = ast.first[write.target]
+            local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
+            local abstract = ls.vm.asType(writtenBase)
+            local unknownBase = not baseComplete or ls.vm.asUnion(writtenBase) ~= nil
+                or abstract and (abstract.type == 'any' or abstract.type == 'unknown'
+                    or abstract.type == 'table' or abstract.classes ~= nil)
+            if unknownBase or rawequal(writtenBase, base) then
+                local writtenKey, complete = evaluateFieldKey(context, uri, ast, receiver)
+                if not complete or writtenKey == nil then
+                    return nil, false, 'unknown'
                 end
+                writes[#writes+1] = {
+                    key = writtenKey,
+                    initializer = write.initializer,
+                    returnIndex = write.returnIndex,
+                    conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope],
+                    unknownBase = unknownBase,
+                }
             end
         end
     end
-    local value = rawget(base, key)
-    return value, true, queryStatus and not uncertain and rawFieldStatus(value) or 'unknown'
+    ---@param left? VM.Value
+    ---@param right? VM.Value
+    ---@return boolean?
+    local function canMatch(left, right)
+        if rawequal(left, right) then
+            return true
+        end
+        if isDynamicFieldKey(left) or isDynamicFieldKey(right)
+        or ls.vm.asUnion(left) or ls.vm.asUnion(right) then
+            if left == nil then
+                return false
+            end
+            return matchesDynamicField(left, right)
+        end
+        return false
+    end
+    ---@param candidate? VM.Value
+    ---@return VM.Value? value
+    ---@return boolean complete
+    ---@return boolean uncertain
+    local function readCandidate(candidate)
+        local values = ls.vm.createUnion()
+        local uncertain = false
+        for _, write in ipairs(writes) do
+            local matched = canMatch(candidate, write.key)
+            if matched == nil then
+                return nil, false, true
+            end
+            if matched then
+                if write.unknownBase then
+                    return nil, false, true
+                end
+                local value
+                if write.initializer == false then
+                    return nil, false, true
+                elseif type(write.initializer) == 'number' then
+                    local complete
+                    value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
+                    if not complete then
+                        return nil, false, true
+                    end
+                end
+                values:add(value)
+                if not write.conditional
+                and not isDynamicFieldKey(write.key)
+                and not ls.vm.asUnion(write.key)
+                and rawequal(candidate, write.key) then
+                    return values:result(), true, uncertain
+                end
+                uncertain = true
+            end
+        end
+        values:add(rawget(base, candidate))
+        return values:result(), true, uncertain
+    end
+    if not dynamic then
+        local value, complete, uncertain = readCandidate(key)
+        return value, complete, queryStatus and complete and not uncertain and rawFieldStatus(value) or 'unknown'
+    end
+    local candidates, seen = {}, {}
+    for candidate in pairs(base) do
+        candidates[#candidates+1] = candidate
+        seen[candidate] = true
+    end
+    for _, write in ipairs(writes) do
+        if not isDynamicFieldKey(write.key) and not ls.vm.asUnion(write.key) and not seen[write.key] then
+            candidates[#candidates+1] = write.key
+            seen[write.key] = true
+        end
+    end
+    local keyOrder = { number = 1, string = 2, boolean = 3 }
+    table.sort(candidates, function (left, right)
+        local leftKind, rightKind = type(left), type(right)
+        if leftKind ~= rightKind then
+            return (keyOrder[leftKind] or 4) < (keyOrder[rightKind] or 4)
+        end
+        if leftKind == 'number' or leftKind == 'string' then
+            return left < right
+        end
+        if leftKind == 'boolean' then
+            return left == false and right == true
+        end
+        return ls.vm.viewValue(left) < ls.vm.viewValue(right)
+    end)
+    local values = ls.vm.createUnion()
+    for _, candidate in ipairs(candidates) do
+        local matched = canMatch(key, candidate)
+        if matched == nil then
+            return nil, false, 'unknown'
+        end
+        if matched then
+            local value, complete = readCandidate(candidate)
+            if not complete then
+                return nil, false, 'unknown'
+            end
+            values:add(value)
+        end
+    end
+    for _, write in ipairs(writes) do
+        if isDynamicFieldKey(write.key) or ls.vm.asUnion(write.key) then
+            local matched = canMatch(key, write.key)
+            if matched == nil or matched and (write.initializer == false or write.unknownBase) then
+                return nil, false, 'unknown'
+            end
+            if matched then
+                local value
+                if type(write.initializer) == 'number' then
+                    local complete
+                    value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
+                    if not complete then
+                        return nil, false, 'unknown'
+                    end
+                end
+                values:add(value)
+            end
+        end
+    end
+    if values.n == 0 then
+        return nil, true, 'unknown'
+    end
+    return values:result(), true, 'unknown'
 end
 
 ---@param ast LuaParser.AstSnapshot

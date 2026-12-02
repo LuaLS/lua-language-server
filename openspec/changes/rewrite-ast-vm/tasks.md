@@ -181,4 +181,7 @@
 		- 收窄与流：`narrowing.lua`；`truly`/`falsy` 由流事实的真值位表达，不再有节点级 `truthy`/`falsy` 方法。
 		- 视图展示：`type-value.lua`、`evaluation.lua`；类实例整体字段合并不迁（见 7.2r）。
 		- 自定义类型系统见 7.2e。
-	- [ ] 7.4 待迁移：`test/feature` 依赖的旧 harness（`test.scope.rt`、`test.scope.vm:indexFile`）已随旧引擎移除；需先把 `ls.feature` 的 definition、implementation、references、completion、diagnostic 接到新 VM，再分批迁移用例。LSP 协议只负责把状态转换成协议，不是 feature 迁移的前置（见 6.4d）。
+	- [ ] 7.4 待迁移：`test/feature`。已建 `test/feature/snapshot` 新 harness（`ls.scope.create`、`awaitSnapshot` 与 `ls.feature.*`），并迁入 hover 的 3 条读取点用例。其余待补能力后再迁移：
+		- 旧 harness 依赖的 `test.scope.rt`、`test.scope.vm:indexFile` 已随旧引擎移除；LSP 协议只负责状态转换，不是前置（见 6.4d）。
+		- hover 缺口：声明位置与赋值目标返回 nil；字段读取先命中接收者（`object.value` 得 `table`）；签名展示为 `table`；vararg 形参与 `...` 解构无类型；旧 `items` 多行详情无对应。
+		- definition 只返回词法声明，completion 只提供可见局部；两者需补能力后再迁移对应旧用例。

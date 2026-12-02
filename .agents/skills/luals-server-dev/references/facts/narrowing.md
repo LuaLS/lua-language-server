@@ -122,6 +122,20 @@
 - 代码：`script/vm/flow.lua` 登记比较与读点事实，`script/vm/flow-comparison.lua` 合流比较限制，`script/vm/semantic.lua` 在语句式 cast 之后应用比较收窄。
 - 状态：成立。目标工程语义诊断入口未恢复，基线不可测；旧引擎历史见 F18。
 
+## S17 快照 VM 的字段写入按可达路径收集
+
+- 断言：互斥分支里的字段写入不影响另一分支的读点；分支合流后仅合并可达写入；函数中出现 `goto` 时，标签之后确定顺序执行的写入仍算确定写入，不会退化为条件写入。
+- 证据：`test/vm/snapshot/narrowing.lua` 的互斥分支与 `goto` 用例；改前互斥分支读出 `8 | 1`、标签后顺序写入读出 `8 | 1`，改后分别为 `1` 和 `8`。同一收集改动使循环体内提前 `return` 的写入不再影响循环后的读取（`test/vm/snapshot/evaluation.lua` 动态键用例由 `100 | 300` 收敛为 `100`）。
+- 代码：`script/vm/flow.lua` 在流图上按前驱可达性收集写入，并用「所有路径都已执行」的必定写入分析标记条件写入；`script/vm/field.lua` 对进入流图的读点直接消费该结果，闭包外层写入仍按作用域与源码位置保守取舍。
+- 状态：成立。目标工程语义诊断入口未恢复，基线不可测。
+
+## S18 快照 VM 的读取与副作用顺序
+
+- 断言：同一流点内按求值顺序登记读取、调用与写入事件；字段读位于副作用之前时保留已证明事实，位于其后则失效；可选链跳过的调用不使事实失效。
+- 证据：`test/vm/snapshot/narrowing.lua` 的 `box.uri == mutate()` / `mutate() == box.uri` 用例和 `f?()` 跳过用例；改前两种顺序都读出 `string | nil`，改后前者为 `string`，后者仍为 `string | nil`。
+- 代码：`script/vm/flow.lua` 的 `VM.FlowEvent` 事件流与 `mutatesBefore`；读点事实、比较限制和赋值来源都按事件序号判断，跨边失效仍看整点事件。
+- 状态：成立。目标工程语义诊断入口未恢复，基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例

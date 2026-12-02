@@ -900,140 +900,80 @@ local function getReturnPack(signature)
     return results
 end
 
----@param ast LuaParser.AstSnapshot
----@param nodeId? integer
----@return true?
-local function isTableLiteral(ast, nodeId)
-    while ast.kind[nodeId] == 'paren' do
-        nodeId = ast.first[nodeId]
-    end
-    return ast.kind[nodeId] == 'table' or nil
-end
-
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
 ---@param callee? integer
 ---@param signature VM.Signature
----@param arguments? VM.ValuePack
----@param tableLiterals? table<integer, true?>
----@param tableValueNodes? table<table, integer>
+---@param call? VM.CallArguments
 ---@return VM.ValuePack? results
 ---@return boolean complete
-local function evaluateSignature(context, uri, ast, callee, signature, arguments, tableLiterals, tableValueNodes)
-    if next(signature.generics) then
-        tableValueNodes = tableValueNodes or {}
-        local function recordTableValue(value, node)
-            while ast.kind[node] == 'paren' do
-                node = ast.first[node]
-            end
-            if type(value) == 'table'
-            and getmetatable(value) == nil
-            and not ls.vm.asType(value)
-            and not ls.vm.asUnion(value)
-            and not ls.vm.isSignature(value) then
-                tableValueNodes[value] = node
-            end
-        end
-        if not arguments then
-            arguments = { n = 0 }
-            tableLiterals = {}
-            if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
-                local receiverNode = ast.first[callee]
-                local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
-                if not complete then
-                    return nil, false
-                end
-                if ast.kind[callee] == 'safe-method' or ls.vm.hasSafeChain(ast, receiverNode) then
-                    local hasValue, ignored
-                    receiver, hasValue, ignored, complete = ls.vm.splitNil(receiver)
-                    if not complete or not hasValue then
-                        return nil, false
-                    end
-                end
-                arguments.n = 1
-                arguments[1] = receiver
-                tableLiterals[1] = isTableLiteral(ast, receiverNode)
-                recordTableValue(receiver, receiverNode)
-            end
-            local argument = ast.next[callee]
-            while argument do
-                local following = ast.next[argument]
-                local expand = not following and ls.vm.isCall(ast.kind[argument])
-                local value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
-                if not complete then
-                    return nil, false
-                end
-                if expand then
-                    if type(value) ~= 'table' then
-                        return nil, false
-                    end
-                    for index = 1, value.n do
-                        recordTableValue(value[index], argument)
-                    end
-                    arguments = ls.vm.appendCallTail(arguments, value)
-                else
-                    arguments.n = arguments.n + 1
-                    arguments[arguments.n] = value
-                    tableLiterals[arguments.n] = isTableLiteral(ast, argument)
-                    recordTableValue(value, argument)
-                end
-                argument = following
-            end
-        end
-        if arguments.alternatives then
-            local results = {}
-            for _, alternative in ipairs(arguments.alternatives) do
-                local pack, complete = evaluateSignature(
-                    context, uri, ast, callee, signature, alternative, tableLiterals, tableValueNodes
-                )
-                if not complete or not pack then
-                    return nil, false
-                end
-                results[#results+1] = pack
-            end
-            return ls.vm.mergeReturnPacks(results), true
-        end
-        local inference = New 'VM.SignatureInference' (context.vm, signature)
-        local bindings, packs = inference:inferTypeArguments(arguments, tableLiterals or {})
-        if not bindings or not packs then
+local function evaluateSignature(context, uri, ast, callee, signature, call)
+    if not next(signature.generics) then
+        return getReturnPack(signature), true
+    end
+    if not call then
+        local complete
+        call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+        if not complete or not call then
             return nil, false
         end
-        local hasExpression = false
-        for _, entry in ipairs(signature.parameters) do
+    end
+    local arguments = call.arguments
+    if arguments.alternatives then
+        local results = {}
+        for _, alternative in ipairs(arguments.alternatives) do
+            local pack, complete = evaluateSignature(context, uri, ast, callee, signature, {
+                arguments = alternative,
+                tableLiterals = call.tableLiterals,
+                tableValueNodes = call.tableValueNodes,
+            })
+            if not complete or not pack then
+                return nil, false
+            end
+            results[#results+1] = pack
+        end
+        return ls.vm.mergeReturnPacks(results), true
+    end
+    local inference = New 'VM.SignatureInference' (context.vm, signature)
+    local bindings, packs = inference:inferTypeArguments(arguments, call.tableLiterals or {})
+    if not bindings or not packs then
+        return nil, false
+    end
+    local hasExpression = false
+    for _, entry in ipairs(signature.parameters) do
+        if entry.expression then
+            hasExpression = true
+            break
+        end
+    end
+    if not hasExpression then
+        for _, entry in ipairs(signature.returns) do
             if entry.expression then
                 hasExpression = true
                 break
             end
         end
-        if not hasExpression then
-            for _, entry in ipairs(signature.returns) do
-                if entry.expression then
-                    hasExpression = true
-                    break
-                end
-            end
-        end
-        local typeBindings
-        if hasExpression then
-            typeBindings = {}
-            local seen = {}
-            for name, binding in pairs(bindings) do
-                local value, complete = ls.vm.evaluateTableValue(
-                    context, uri, ast, binding[1], tableValueNodes, seen
-                )
-                if not complete then
-                    return nil, false
-                end
-                typeBindings[name] = { value, n = 1 }
-            end
-        end
-        local instance = instantiateSignature(context.vm, signature, bindings, packs, typeBindings)
-        if not instance then
-            return nil, false
-        end
-        signature = instance
     end
+    local typeBindings
+    if hasExpression then
+        typeBindings = {}
+        local seen = {}
+        for name, binding in pairs(bindings) do
+            local value, complete = ls.vm.evaluateTableValue(
+                context, uri, ast, binding[1], call.tableValueNodes, seen
+            )
+            if not complete then
+                return nil, false
+            end
+            typeBindings[name] = { value, n = 1 }
+        end
+    end
+    local instance = instantiateSignature(context.vm, signature, bindings, packs, typeBindings)
+    if not instance then
+        return nil, false
+    end
+    signature = instance
     return getReturnPack(signature), true
 end
 
@@ -1043,12 +983,11 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param callee? integer
 ---@param signature VM.Signature
----@param arguments? VM.ValuePack
----@param tableLiterals? table<integer, true?>
+---@param call? VM.CallArguments 已形成的实参；省略时仅在需要泛型推断时形成
 ---@return VM.ValuePack? results
 ---@return boolean complete
-function ls.vm.evaluateSignatureCall(context, uri, ast, callee, signature, arguments, tableLiterals)
-    return evaluateSignature(context, uri, ast, callee, signature, arguments, tableLiterals)
+function ls.vm.evaluateSignatureCall(context, uri, ast, callee, signature, call)
+    return evaluateSignature(context, uri, ast, callee, signature, call)
 end
 
 --- 判断值是否为函数签名。

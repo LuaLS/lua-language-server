@@ -365,41 +365,62 @@ end
 local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local graph = assert(context.vm:getGraph(uri))
     local offset = guide.getRange(ast, nodeId)
-    local scope = graph.fieldReadScopes[nodeId] or ast.root
+    local readScope = graph.fieldReadScopes[nodeId] or ast.root
     local scopes = {}
+    local scope = readScope
     while scope do
         scopes[scope] = true
         scope = graph.fieldScopeParents[scope]
     end
     local writes = {}
+    ---@param write VM.FieldWrite
+    ---@param conditional? boolean
+    ---@return boolean complete
+    local function add(write, conditional)
+        local receiver = ast.first[write.target]
+        local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
+        local abstract = ls.vm.asType(writtenBase)
+        local unknownBase = not baseComplete or ls.vm.asUnion(writtenBase) ~= nil
+            or abstract and (abstract.type == 'any' or abstract.type == 'unknown'
+                or abstract.type == 'table' or abstract.classes ~= nil)
+        if unknownBase or rawequal(writtenBase, base) then
+            local writtenKey, complete = evaluateFieldKey(context, uri, ast, receiver)
+            if not complete or writtenKey == nil then
+                return false
+            end
+            writes[#writes+1] = {
+                key = writtenKey,
+                initializer = write.initializer,
+                returnIndex = write.returnIndex,
+                conditional = conditional or nil,
+                unknownBase = unknownBase or nil,
+            }
+        end
+        return true
+    end
+    local reachable = graph.fieldReadWrites[nodeId]
+    if reachable then
+        for _, entry in ipairs(reachable) do
+            if not add(entry.write, entry.conditional) then
+                return nil, false
+            end
+        end
+    end
     local fieldWrites = graph.fieldWrites or {}
     for index = #fieldWrites, 1, -1 do
         local write = fieldWrites[index]
-        local inLoop = false
-        if write.loop then
-            local start, finish = guide.getRange(ast, write.loop)
-            inLoop = offset >= start and offset < finish
-        end
-        if scopes[write.scope]
-        and (write.finish <= offset or inLoop or graph.fieldScopeHasJumps[write.scope]) then
-            local receiver = ast.first[write.target]
-            local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
-            local abstract = ls.vm.asType(writtenBase)
-            local unknownBase = not baseComplete or ls.vm.asUnion(writtenBase) ~= nil
-                or abstract and (abstract.type == 'any' or abstract.type == 'unknown'
-                    or abstract.type == 'table' or abstract.classes ~= nil)
-            if unknownBase or rawequal(writtenBase, base) then
-                local writtenKey, complete = evaluateFieldKey(context, uri, ast, receiver)
-                if not complete or writtenKey == nil then
+        if  scopes[write.scope]
+        and (not reachable or write.scope ~= readScope) then
+            local inLoop = false
+            if write.loop then
+                local start, finish = guide.getRange(ast, write.loop)
+                inLoop = offset >= start and offset < finish
+            end
+            if write.finish <= offset or inLoop or graph.fieldScopeHasJumps[write.scope] then
+                local conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope]
+                if not add(write, conditional) then
                     return nil, false
                 end
-                writes[#writes+1] = {
-                    key = writtenKey,
-                    initializer = write.initializer,
-                    returnIndex = write.returnIndex,
-                    conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope] or nil,
-                    unknownBase = unknownBase or nil,
-                }
             end
         end
     end

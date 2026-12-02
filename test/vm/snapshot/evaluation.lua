@@ -4239,7 +4239,7 @@ while flag do
     return result
 end
 return values[1]
-]], table.pack(100, 300))
+]], table.pack(100))
 
 do
     local vm = newVM()
@@ -4334,6 +4334,30 @@ expectReturnType([[
 function setmetatable() end
 return setmetatable({}, {})
 ]], 'string')
+
+expectReturnType([[
+---@type fun<T>(value: T): T['item']
+local function lookup(value) end
+local node = {}
+node.item = node
+return lookup(node)
+]], '{ item: table }')
+
+expectReturn([[
+---@type fun<T>(value: T): T['item']
+local function lookup(value) end
+local node = {}
+node.item = 8
+return lookup(node)
+]], 8)
+
+expectReturn([[
+---@overload fun<T>(value: T): T['item']
+local function lookup(value) end
+local node = {}
+node.item = 8
+return lookup(node)
+]], 8)
 
 expectReturn([[
 local object = {}

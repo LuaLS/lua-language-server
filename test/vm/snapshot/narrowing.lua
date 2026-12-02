@@ -15,6 +15,39 @@ local function expectFieldReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+local function expectFieldReads(code, expected, options)
+    local vm = newVM()
+    local ast = snapshot.parse(code, options)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local targets = {}
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'assign' then
+            local target = ast.first[nodeId]
+            for _ = 1, ast.data[nodeId] do
+                if not target then
+                    break
+                end
+                targets[target] = true
+                target = ast.next[target]
+            end
+        end
+    end
+    local index = 0
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'field' and not targets[nodeId] then
+            index = index + 1
+            local value, complete = vm:evaluate('test.lua', nodeId)
+            lt.assertEquals(complete, true, code)
+            value, complete = ls.vm.expandAliases(value)
+            lt.assertEquals(complete, true, code)
+            local actual = ls.vm.viewValue(value)
+            lt.assertEquals(actual, expected[index], 'field #{} of {}\n{}' % { index, code })
+        end
+    end
+    lt.assertEquals(index, #expected, code)
+end
+
 local maybeField = [[
 ---@alias MaybeField string
 ---@alias MaybeField nil
@@ -231,6 +264,45 @@ if not box.uri then return end
 mutate()
 return box.uri
 ]], 'string | nil')
+
+expectFieldReads(maybeField .. [[
+if not box.uri then return end
+local first = box.uri == mutate()
+local second = mutate() == box.uri
+return first, second
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectFieldReads(maybeField .. [[
+local f = nil
+if not box.uri then return end
+local first = box.uri == f?()
+local second = f?() == box.uri
+return first, second
+]], { 'string | nil', 'string', 'string' }, { nonestandardSymbols = { '?(' } })
+
+expectFieldReads([[
+local box = { item = 1 }
+---@type boolean
+local flag
+if flag then
+    box.item = 8
+else
+    return box.item
+end
+return box.item
+]], { '1', '8' })
+
+expectFieldReads([[
+local box = { item = 1 }
+---@type boolean
+local flag
+if flag then
+    goto done
+end
+::done::
+box.item = 8
+return box.item
+]], { '8' })
 
 local anyField = [[
 ---@class Box

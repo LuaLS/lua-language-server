@@ -42,6 +42,8 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field returnSlots table<integer, { call: integer, index: integer }>
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? VM.FieldWrite[]
+---@field fieldWritesByNode table<integer, VM.FieldWrite>
+---@field fieldReadWrites table<integer, { write: VM.FieldWrite, conditional?: true }[]>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
 ---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
@@ -406,7 +408,7 @@ local function bindAssignment(ast, statement, locals, graph)
                 returnIndex = slot?.index,
             }
         elseif graph.fieldWrites and ast.kind[target] == 'field' then
-            graph.fieldWrites[#graph.fieldWrites+1] = {
+            local write = {
                 target = target,
                 finish = finish,
                 initializer = slot and slot.call or initializer,
@@ -415,6 +417,8 @@ local function bindAssignment(ast, statement, locals, graph)
                 conditional = graph.fieldWriteConditional,
                 loop = graph.fieldWriteLoop,
             }
+            graph.fieldWrites[#graph.fieldWrites+1] = write
+            graph.fieldWritesByNode[target] = write
         end
         if value then
             local following = ast.next[value]
@@ -606,11 +610,13 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     graph.globalWrites[child] = { initializer = functionNode, finish = finish }
                 elseif graph.fieldWrites and (ast.kind[child] == 'field' or ast.kind[child] == 'method') then
                     local _, finish = guide.getRange(ast, statement)
-                    graph.fieldWrites[#graph.fieldWrites+1] = {
+                    local write = {
                         target = child, finish = finish, initializer = functionNode,
                         scope = graph.fieldWriteScope, conditional = graph.fieldWriteConditional,
                         loop = graph.fieldWriteLoop,
                     }
+                    graph.fieldWrites[#graph.fieldWrites+1] = write
+                    graph.fieldWritesByNode[child] = write
                 end
                 graph.signatures[functionNode] = signature or (ast.kind[child] == 'read' and signatureGroup or nil)
                 if kind == 'global-function' and ast.kind[child] == 'read' then
@@ -723,6 +729,8 @@ function Graph:__init(ast, parent)
         self.declaredInitializers = parent.declaredInitializers
         self.declaredReturnSlots  = parent.declaredReturnSlots
         self.fieldWrites          = parent.fieldWrites
+        self.fieldWritesByNode    = parent.fieldWritesByNode
+        self.fieldReadWrites      = parent.fieldReadWrites
         self.fieldReadScopes      = parent.fieldReadScopes
         self.fieldScopeParents    = parent.fieldScopeParents
         self.fieldScopeHasJumps   = parent.fieldScopeHasJumps
@@ -746,6 +754,8 @@ function Graph:__init(ast, parent)
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.fieldWrites          = {}
+    self.fieldWritesByNode    = {}
+    self.fieldReadWrites      = {}
     self.fieldReadScopes      = {}
     self.fieldScopeParents    = {}
     self.fieldScopeHasJumps   = {}

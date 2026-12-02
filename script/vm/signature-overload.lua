@@ -2,6 +2,11 @@
 ---@field [table] boolean?
 ---@field signatures VM.Signature[]
 
+---@class VM.CallArguments
+---@field arguments VM.ValuePack
+---@field tableLiterals table<integer, true?>
+---@field tableValueNodes table<table, integer>
+
 local overloadSetKind = {}
 
 --- 判断注解组是否含有 LuaCats 重载。
@@ -244,13 +249,13 @@ function ls.vm.signatureCanCast(source, target, strict)
 end
 
 ---@param ast LuaParser.AstSnapshot
----@param nodeId integer
----@return boolean
+---@param nodeId? integer
+---@return true?
 local function isTableLiteral(ast, nodeId)
     while ast.kind[nodeId] == 'paren' do
         nodeId = ast.first[nodeId]
     end
-    return ast.kind[nodeId] == 'table'
+    return ast.kind[nodeId] == 'table' or nil
 end
 
 --- 将末位调用的各条返回路径追加到已有实参。
@@ -280,32 +285,46 @@ function ls.vm.appendCallTail(arguments, tail)
     return ls.vm.mergeReturnPacks(alternatives)
 end
 
+--- 形成调用的规范化实参，并登记每个表值的来源节点。
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
----@param callee integer
----@return VM.ValuePack? arguments
----@return table<integer, true?>? tableLiterals
+---@param callee? integer
+---@return VM.CallArguments? call
 ---@return boolean complete
-local function evaluateArguments(context, uri, ast, callee)
+function ls.vm.evaluateCallArguments(context, uri, ast, callee)
+    local tableValueNodes = {}
+    local function recordTableValue(value, node)
+        while ast.kind[node] == 'paren' do
+            node = ast.first[node]
+        end
+        if  type(value) == 'table'
+        and getmetatable(value) == nil
+        and not ls.vm.asType(value)
+        and not ls.vm.asUnion(value)
+        and not ls.vm.isSignature(value) then
+            tableValueNodes[value] = node
+        end
+    end
     local arguments = { n = 0 }
     local tableLiterals = {}
     if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
         local receiverNode = assert(ast.first[callee])
         local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
         if not complete then
-            return nil, nil, false
+            return nil, false
         end
         if ast.kind[callee] == 'safe-method' or ls.vm.hasSafeChain(ast, receiverNode) then
             local hasValue, ignored
             receiver, hasValue, ignored, complete = ls.vm.splitNil(receiver)
             if not complete or not hasValue then
-                return nil, nil, false
+                return nil, false
             end
         end
         arguments.n = 1
         arguments[1] = receiver
         tableLiterals[1] = isTableLiteral(ast, receiverNode)
+        recordTableValue(receiver, receiverNode)
     end
     local argument = ast.next[callee]
     while argument do
@@ -313,21 +332,29 @@ local function evaluateArguments(context, uri, ast, callee)
         local expand = not following and ls.vm.isCall(ast.kind[argument])
         local value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
         if not complete then
-            return nil, nil, false
+            return nil, false
         end
         if expand then
             if type(value) ~= 'table' then
-                return nil, nil, false
+                return nil, false
+            end
+            for index = 1, value.n do
+                recordTableValue(value[index], argument)
             end
             arguments = ls.vm.appendCallTail(arguments, value)
         else
             arguments.n = arguments.n + 1
             arguments[arguments.n] = value
             tableLiterals[arguments.n] = isTableLiteral(ast, argument)
+            recordTableValue(value, argument)
         end
         argument = following
     end
-    return arguments, tableLiterals, true
+    return {
+        arguments = arguments,
+        tableLiterals = tableLiterals,
+        tableValueNodes = tableValueNodes,
+    }, true
 end
 
 ---@param signature VM.Signature
@@ -577,12 +604,12 @@ end
 ---@return boolean complete
 function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
     local callee = assert(ast.first[nodeId])
-    local arguments, tableLiterals, complete = evaluateArguments(context, uri, ast, callee)
-    if not complete or not arguments then
+    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+    if not complete or not call then
         return nil, false
     end
     local packs = {}
-    for _, alternative in ipairs(arguments.alternatives or { arguments }) do
+    for _, alternative in ipairs(call.arguments.alternatives or { call.arguments }) do
         local signatures = ls.vm.selectOverloadSignatures(overloads.signatures, alternative)
         if not signatures then
             return nil, false
@@ -594,8 +621,11 @@ function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
                 ast,
                 callee,
                 signature,
-                alternative,
-                tableLiterals
+                {
+                    arguments = alternative,
+                    tableLiterals = call.tableLiterals,
+                    tableValueNodes = call.tableValueNodes,
+                }
             )
             if not resolved or not results then
                 return nil, false

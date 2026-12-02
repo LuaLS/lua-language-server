@@ -16,6 +16,13 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@alias VM.FlowCastState table<VM.FlowSubject, VM.FlowCastAlternatives>
 ---@alias VM.FlowPredecessor { point: VM.FlowPoint, edge: VM.FlowEdge }
 
+---@class VM.FlowBuild
+---@field ast LuaParser.AstSnapshot
+---@field graph VM.Graph
+---@field fields VM.FlowFields
+---@field comparisons VM.FlowComparisons
+---@field types VM.FlowTypes
+
 local truthy   = 1 << 0
 local falseBit = 1 << 1
 local nilBit   = 1 << 2
@@ -24,14 +31,18 @@ local nonNil   = truthy | falseBit
 local falsy    = falseBit | nilBit
 local all      = truthy | falsy
 
+---@alias VM.FlowEventKind 'read'|'call'|'write'|'field-write'|'clear-fields'
+---@class VM.FlowEvent
+---@field kind VM.FlowEventKind
+---@field node? integer 璇诲彇鑺傜偣
+---@field declaration? integer 写入的局部声明
+---@field source? integer 鍐欏叆鏉ユ簮鑺傜偣
+---@field key? VM.FlowKey 字段键；动态键记为 clear-fields
+---@field write? VM.FieldWrite 字段写入记录
+
 ---@class VM.FlowPoint
 ---@field edges VM.FlowEdge[]
----@field reads? integer[]
----@field writes? table<integer, integer?>
----@field fieldWrites? table<VM.FlowKey, true?>
----@field clearFields? boolean
----@field calls? integer
----@field outerCall? boolean
+---@field events? VM.FlowEvent[]
 ---@field assertions? table<VM.FlowSubject, integer>
 ---@field casts? table<VM.FlowSubject, VM.FlowCastAction[]>
 ---@field facts? table<VM.FlowSubject, integer?>
@@ -62,6 +73,18 @@ local function connect(from, target, subject, fact, clear, checkFacts, compariso
     end
 end
 
+--- 按求值顺序登记一个事件，读取与副作用的位置由此可比较。
+---@param point VM.FlowPoint
+---@param event VM.FlowEvent
+local function addEvent(point, event)
+    local events = point.events
+    if not events then
+        events = {}
+        point.events = events
+    end
+    events[#events+1] = event
+end
+
 ---@param ast LuaParser.AstSnapshot
 ---@param receiver? integer
 ---@return VM.FlowKey?
@@ -73,13 +96,14 @@ local function fieldKey(ast, receiver)
     end
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
----@param fields VM.FlowFields
+---@param build VM.FlowBuild
 ---@param node? integer
 ---@param create? boolean
 ---@return VM.FlowValueSubject?
-local function subjectOf(ast, graph, fields, node, create)
+local function subjectOf(build, node, create)
+    local ast = build.ast
+    local graph = build.graph
+    local fields = build.fields
     while ast.kind[node] == 'paren' do
         node = ast.first[node]
     end
@@ -157,11 +181,12 @@ local function isCall(kind)
     return kind == 'call' or kind == 'safe-call'
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
+---@param build VM.FlowBuild
 ---@param node? integer
 ---@return integer?
-local function stableFunction(ast, graph, node)
+local function stableFunction(build, node)
+    local ast = build.ast
+    local graph = build.graph
     while node do
         local kind = ast.kind[node]
         if kind == 'function' then
@@ -180,13 +205,14 @@ local function stableFunction(ast, graph, node)
     end
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
+---@param build VM.FlowBuild
 ---@param point VM.FlowPoint
----@param types VM.FlowTypes
 ---@param callee? integer
 ---@param signature table<integer, VM.NarrowArgument>
-local function collectArgumentAssertions(ast, graph, point, types, callee, signature)
+local function collectArgumentAssertions(build, point, callee, signature)
+    local ast = build.ast
+    local graph = build.graph
+    local types = build.types
     local argument = ast.next[callee]
     local index = 1
     while argument do
@@ -217,33 +243,32 @@ end
 ---@param source? integer
 local function addWrite(point, declaration, source)
     if declaration then
-        point.writes = point.writes or {}
-        point.writes[declaration] = source or declaration
+        addEvent(point, { kind = 'write', declaration = declaration, source = source or declaration })
     end
 end
 
 ---@param point VM.FlowPoint
 ---@param key? VM.FlowKey
-local function addFieldWrite(point, key)
+---@param write? VM.FieldWrite
+local function addFieldWrite(point, key, write)
     if key == nil then
-        point.clearFields = true
+        addEvent(point, { kind = 'clear-fields' })
         return
     end
-    local writes = point.fieldWrites or {}
-    writes[key] = true
-    point.fieldWrites = writes
+    addEvent(point, { kind = 'field-write', key = key, write = write })
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
+---@param build VM.FlowBuild
 ---@param point VM.FlowPoint
 ---@param target? integer
-local function addTargetWrite(ast, graph, point, target)
+local function addTargetWrite(build, point, target)
+    local ast = build.ast
+    local graph = build.graph
     local declaration = graph.definitions[target]
     addWrite(point, declaration, target)
     local kind = ast.kind[target]
     if kind == 'field' or kind == 'method' then
-        addFieldWrite(point, fieldKey(ast, ast.first[target]))
+        addFieldWrite(point, fieldKey(ast, ast.first[target]), graph.fieldWritesByNode[target])
     elseif kind == 'read' and not declaration then
         addFieldWrite(point, ast.data[target])
     end
@@ -264,11 +289,12 @@ end
 local branch
 local evaluateFlow
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
+---@param build VM.FlowBuild
 ---@param node? integer
 ---@return boolean?
-local function knownNil(ast, graph, node)
+local function knownNil(build, node)
+    local ast = build.ast
+    local graph = build.graph
     while ast.kind[node] == 'paren' do
         node = ast.first[node]
     end
@@ -290,37 +316,34 @@ local function knownNil(ast, graph, node)
         and not graph.declaredReturnSlots[declaration] then
             local initializer = graph.declaredInitializers[declaration]
             if type(initializer) == 'number' then
-                return knownNil(ast, graph, initializer)
+                return knownNil(build, initializer)
             end
         end
     end
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
----@param fields VM.FlowFields
----@param comparisons VM.FlowComparisons
+---@param build VM.FlowBuild
 ---@param point VM.FlowPoint
 ---@param node integer
 ---@param skipped VM.FlowPoint
----@param outerCall? boolean
 ---@return VM.FlowPoint
-local function evaluateChainFlow(ast, graph, fields, comparisons, point, node, skipped, outerCall)
+local function evaluateChainFlow(build, point, node, skipped)
+    local ast = build.ast
     local kind = ast.kind[node]
     if kind ~= 'field' and kind ~= 'safe-field'
     and kind ~= 'method' and kind ~= 'safe-method'
     and not isCall(kind) then
-        return evaluateFlow(ast, graph, fields, comparisons, point, node)
+        return evaluateFlow(build, point, node)
     end
     local receiver = ast.first[node]
     if receiver then
-        point = evaluateChainFlow(ast, graph, fields, comparisons, point, receiver, skipped)
+        point = evaluateChainFlow(build, point, receiver, skipped)
     end
     if kind == 'safe-field' or kind == 'safe-method' or kind == 'safe-call' then
         ---@type VM.FlowPoint
         local following = { edges = {} }
-        local subject = subjectOf(ast, graph, fields, receiver, true)
-        local isNil = knownNil(ast, graph, receiver)
+        local subject = subjectOf(build, receiver, true)
+        local isNil = knownNil(build, receiver)
         if isNil == true then
             connect(point, skipped)
         elseif isNil == false then
@@ -333,75 +356,63 @@ local function evaluateChainFlow(ast, graph, fields, comparisons, point, node, s
     end
     local child = ast.next[receiver]
     while child do
-        point = evaluateFlow(ast, graph, fields, comparisons, point, child)
+        point = evaluateFlow(build, point, child)
         child = ast.next[child]
     end
     if isCall(kind) then
-        point.calls = (point.calls or 0) + 1
-        point.outerCall = outerCall
+        addEvent(point, { kind = 'call' })
     end
     if kind == 'field' then
-        local reads = point.reads or {}
-        reads[#reads+1] = node
-        point.reads = reads
+        addEvent(point, { kind = 'read', node = node })
     end
     return point
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
----@param fields VM.FlowFields
----@param comparisons VM.FlowComparisons
+---@param build VM.FlowBuild
 ---@param point VM.FlowPoint
 ---@param node? integer
----@param outerCall? boolean
 ---@return VM.FlowPoint
-function evaluateFlow(ast, graph, fields, comparisons, point, node, outerCall)
+function evaluateFlow(build, point, node)
+    local ast = build.ast
     if not node or ast.kind[node] == 'function' then
         return point
     end
     if shortCircuit(ast, node) then
         ---@type VM.FlowPoint
         local joined = { edges = {} }
-        branch(ast, graph, fields, comparisons, point, node, joined, joined)
+        branch(build, point, node, joined, joined)
         return joined
     end
     if ls.vm.hasSafeChain(ast, node) then
         ---@type VM.FlowPoint
         local joined = { edges = {} }
-        local exit = evaluateChainFlow(ast, graph, fields, comparisons, point, node, joined, outerCall)
+        local exit = evaluateChainFlow(build, point, node, joined)
         connect(exit, joined)
         return joined
     end
     local child = ast.first[node]
     while child do
-        point = evaluateFlow(ast, graph, fields, comparisons, point, child)
+        point = evaluateFlow(build, point, child)
         child = ast.next[child]
     end
     local kind = ast.kind[node]
     if isCall(kind) then
-        point.calls = (point.calls or 0) + 1
-        point.outerCall = outerCall
+        addEvent(point, { kind = 'call' })
     end
-    if kind == 'field' or kind == 'read' and graph.definitions[node] then
-        local reads = point.reads or {}
-        reads[#reads+1] = node
-        point.reads = reads
+    if kind == 'field' or kind == 'read' and build.graph.definitions[node] then
+        addEvent(point, { kind = 'read', node = node })
     end
     return point
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
----@param fields VM.FlowFields
----@param comparisons VM.FlowComparisons
+---@param build VM.FlowBuild
 ---@param point VM.FlowPoint
 ---@param condition? integer
 ---@param onTrue? VM.FlowPoint
 ---@param onFalse? VM.FlowPoint
 ---@param checkFacts? boolean
-function branch(ast, graph, fields, comparisons, point, condition, onTrue, onFalse, checkFacts)
-    local outerCall = isCall(ast.kind[condition])
+function branch(build, point, condition, onTrue, onFalse, checkFacts)
+    local ast = build.ast
     while ast.kind[condition] == 'paren' or ast.kind[condition] == 'unary' and ast.data[condition] == 'not' do
         if ast.kind[condition] == 'unary' then
             onTrue, onFalse = onFalse, onTrue
@@ -413,15 +424,15 @@ function branch(ast, graph, fields, comparisons, point, condition, onTrue, onFal
     if logical then
         ---@type VM.FlowPoint
         local right = { edges = {} }
-        branch(ast, graph, fields, comparisons, right, ast.next[left], onTrue, onFalse, true)
+        branch(build, right, ast.next[left], onTrue, onFalse, true)
         if logical == 'and' then
-            branch(ast, graph, fields, comparisons, point, left, right, onFalse, true)
+            branch(build, point, left, right, onFalse, true)
         else
-            branch(ast, graph, fields, comparisons, point, left, onTrue, right, true)
+            branch(build, point, left, onTrue, right, true)
         end
         return
     end
-    point = evaluateFlow(ast, graph, fields, comparisons, point, condition, outerCall)
+    point = evaluateFlow(build, point, condition)
     local kind = ast.kind[condition]
     if kind == 'boolean' or kind == 'nil' then
         if ast.data[condition] == true then
@@ -436,7 +447,7 @@ function branch(ast, graph, fields, comparisons, point, condition, onTrue, onFal
         return
     end
     local operator = ast.data[condition]
-    local subject = subjectOf(ast, graph, fields, condition, true)
+    local subject = subjectOf(build, condition, true)
     if subject then
         connect(point, onTrue, subject, truthy | openRead, nil, checkFacts)
         connect(point, onFalse, subject, falsy, nil, checkFacts)
@@ -446,11 +457,11 @@ function branch(ast, graph, fields, comparisons, point, condition, onTrue, onFal
         local right = ast.next[left]
         local value, isLiteral = literalOf(ast, right)
         local literalNode = right
-        subject = isLiteral and subjectOf(ast, graph, fields, left, true) or nil
+        subject = isLiteral and subjectOf(build, left, true) or nil
         if not subject then
             value, isLiteral = literalOf(ast, left)
             literalNode = left
-            subject = isLiteral and subjectOf(ast, graph, fields, right, true) or nil
+            subject = isLiteral and subjectOf(build, right, true) or nil
         end
         if subject then
             local equal = operator == '=='
@@ -458,7 +469,7 @@ function branch(ast, graph, fields, comparisons, point, condition, onTrue, onFal
                 connect(point, onTrue, subject, equal and nilBit or nonNil, nil, checkFacts)
                 connect(point, onFalse, subject, equal and nonNil or nilBit, nil, checkFacts)
             else
-                local comparison = comparisonOf(comparisons, subject, value, assert(literalNode))
+                local comparison = comparisonOf(build.comparisons, subject, value, assert(literalNode))
                 connect(point, onTrue, comparison, equal and truthy or falseBit, nil, checkFacts, equal)
                 connect(point, onFalse, comparison, equal and falseBit or truthy, nil, checkFacts, not equal)
             end
@@ -469,15 +480,13 @@ function branch(ast, graph, fields, comparisons, point, condition, onTrue, onFal
     connect(point, onFalse)
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
+---@param build VM.FlowBuild
 ---@param root integer
 ---@param jumps VM.FlowJump[]
----@param fields VM.FlowFields
----@param comparisons VM.FlowComparisons
----@param types VM.FlowTypes
 ---@return VM.FlowPoint?
-local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
+local function buildFlow(build, root, jumps)
+    local ast = build.ast
+    local graph = build.graph
 
     ---@param block integer
     ---@param following? VM.FlowPoint
@@ -485,7 +494,7 @@ local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
     ---@param breakTarget? VM.FlowPoint
     ---@param continueTarget? VM.FlowPoint
     ---@return VM.FlowPoint?
-    local function build(block, following, parent, breakTarget, continueTarget)
+    local function buildBlock(block, following, parent, breakTarget, continueTarget)
         ---@type VM.FlowScope
         local scope = { parent = parent, labels = {} }
         local statements = {}
@@ -500,7 +509,7 @@ local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
             ---@type VM.FlowPoint
             local point = { edges = {} }
             if kind == 'do' then
-                connect(point, build(statement, following, scope, breakTarget, continueTarget))
+                connect(point, buildBlock(statement, following, scope, breakTarget, continueTarget))
             elseif kind == 'if' then
                 local branches = {}
                 while child do
@@ -511,21 +520,21 @@ local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
                 for branchIndex = #branches, 1, -1 do
                     local first = ast.first[branches[branchIndex]]
                     if first and ast.kind[first] == 'block' then
-                        local body = build(first, following, scope, breakTarget, continueTarget)
+                        local body = buildBlock(first, following, scope, breakTarget, continueTarget)
                         if ast.data[branches[branchIndex]] == 'else' then
                             alternative = body
                         else
                             ---@type VM.FlowPoint
                             local condition = { edges = {} }
-                            branch(ast, graph, fields, comparisons, condition, nil, body, alternative)
+                            branch(build, condition, nil, body, alternative)
                             alternative = condition
                         end
                     elseif first then
                         ---@type VM.FlowPoint
                         local condition = { edges = {} }
                         local body = ast.next[first]
-                        local entry = body and build(body, following, scope, breakTarget, continueTarget) or following
-                        branch(ast, graph, fields, comparisons, condition, first, entry, alternative)
+                        local entry = body and buildBlock(body, following, scope, breakTarget, continueTarget) or following
+                        branch(build, condition, first, entry, alternative)
                         alternative = condition
                     end
                 end
@@ -533,28 +542,31 @@ local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
             elseif kind == 'while' then
                 local condition = ast.kind[child] ~= 'block' and child or nil
                 local body = condition and ast.next[condition] or child
-                local entry = body and ast.kind[body] == 'block' and build(body, point, scope, following, point) or nil
-                branch(ast, graph, fields, comparisons, point, condition, entry or point, following)
+                local entry = body and ast.kind[body] == 'block' and buildBlock(body, point, scope, following, point) or nil
+                branch(build, point, condition, entry or point, following)
             elseif kind == 'repeat' and child then
                 ---@type VM.FlowPoint
                 local condition = { edges = {} }
-                local entry = build(child, condition, scope, following, condition)
-                branch(ast, graph, fields, comparisons, condition, ast.next[child], following, entry)
+                local entry = buildBlock(child, condition, scope, following, condition)
+                branch(build, condition, ast.next[child], following, entry)
                 connect(point, entry)
             elseif kind == 'for-numeric' or kind == 'for-in' then
                 ---@type VM.FlowPoint
-                local iteration = { edges = {}, clearFields = kind == 'for-in' }
+                local iteration = { edges = {} }
+                if kind == 'for-in' then
+                    addEvent(iteration, { kind = 'clear-fields' })
+                end
                 local exit = point
                 while child and ast.kind[child] ~= 'block' do
                     if ast.kind[child] == 'name' then
                         addWrite(iteration, child)
                     else
-                        exit = evaluateFlow(ast, graph, fields, comparisons, exit, child)
+                        exit = evaluateFlow(build, exit, child)
                     end
                     child = ast.next[child]
                 end
                 connect(exit, iteration)
-                connect(iteration, child and build(child, iteration, scope, following, iteration))
+                connect(iteration, child and buildBlock(child, iteration, scope, following, iteration))
                 connect(iteration, following)
             elseif kind == 'break' then
                 connect(point, breakTarget)
@@ -573,7 +585,7 @@ local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
                 end
                 connect(point, following)
             elseif kind == 'cat-cast' then
-                local subject = subjectOf(ast, graph, fields, child, true)
+                local subject = subjectOf(build, child, true)
                 if subject then
                     local actions = {}
                     local item = ast.next[child]
@@ -601,17 +613,17 @@ local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
                 end
                 connect(point, following)
             else
-                local exit = evaluateFlow(ast, graph, fields, comparisons, point, statement, isCall(kind))
+                local exit = evaluateFlow(build, point, statement)
                 if kind == 'assign' then
                     for _ = 1, ast.data[statement] do
-                        addTargetWrite(ast, graph, exit, child)
+                        addTargetWrite(build, exit, child)
                         child = ast.next[child]
                     end
                 elseif kind == 'function-declaration' then
-                    addTargetWrite(ast, graph, exit, child)
+                    addTargetWrite(build, exit, child)
                 elseif kind == 'global-function' then
                     if not graph.definitions[child] then
-                        addTargetWrite(ast, graph, exit, child)
+                        addTargetWrite(build, exit, child)
                     end
                 elseif kind == 'local' or kind == 'local-function' or kind == 'global' then
                     if ast.kind[child] == 'prefix-attribute' then
@@ -626,11 +638,11 @@ local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
                         child = ast.next[child]
                     end
                 end
-                local target = kind == 'call' and stableFunction(ast, graph, child) or nil
+                local target = kind == 'call' and stableFunction(build, child) or nil
                 if kind ~= 'return' and not graph.noReturnSignatures[target] then
                     local signature = graph.narrowSignatures[target]
                     if signature then
-                        collectArgumentAssertions(ast, graph, exit, types, child, signature)
+                        collectArgumentAssertions(build, exit, child, signature)
                     end
                     connect(exit, following)
                 end
@@ -640,7 +652,7 @@ local function buildFlow(ast, graph, root, jumps, fields, comparisons, types)
         return following
     end
 
-    return build(root)
+    return buildBlock(root)
 end
 
 ---@param jumps VM.FlowJump[]
@@ -663,23 +675,56 @@ local function resolveJumps(jumps)
     end
 end
 
+--- 判断事件是否会改变 subject 已证明的事实。
+---@param event VM.FlowEvent
+---@param subject VM.FlowSubject
+---@return boolean
+local function mutates(event, subject)
+    if type(subject) == 'number' then
+        return event.kind == 'write' and event.declaration == subject
+    end
+    if subject.subject then
+        return mutates(event, subject.subject)
+    end
+    if subject.typeNode then
+        return event.kind == 'write' and event.declaration == subject.root
+    end
+    return event.kind == 'call'
+        or event.kind == 'clear-fields'
+        or event.kind == 'write' and event.declaration == subject.root
+        or event.kind == 'field-write' and event.key == subject.key
+end
+
+--- 判断读点之前（不含 limit 位置）是否有改变 subject 的事件。
+---@param point VM.FlowPoint
+---@param subject VM.FlowSubject
+---@param limit? integer nil 琛ㄧず鏁寸偣
+---@return boolean
+local function mutatesBefore(point, subject, limit)
+    local events = point.events
+    if not events then
+        return false
+    end
+    local last = limit and math.min(limit - 1, #events) or #events
+    for index = 1, last do
+        if mutates(events[index], subject) then
+            return true
+        end
+    end
+    return false
+end
+
 ---@param point VM.FlowPoint
 ---@param subject VM.FlowSubject
 ---@return boolean
 local function invalidates(point, subject)
     if type(subject) == 'number' then
-        return point.writes?[subject] ~= nil
+        return mutatesBefore(point, subject)
     end
-    if subject.subject then
-        return point.casts?[subject.subject] ~= nil or invalidates(point, subject.subject)
+    if subject.subject and point.casts?[subject.subject] then
+        return true
     end
-    if subject.typeNode then
-        return point.writes?[subject.root] ~= nil
-    end
-    return point.clearFields == true
-        or point.calls ~= nil
-        or point.writes?[subject.root] ~= nil
-        or point.fieldWrites?[subject.key] == true
+    return mutatesBefore(point, subject)
 end
 
 ---@param point VM.FlowPoint
@@ -778,19 +823,75 @@ local function solveFacts(graph, entry)
     return reached
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
----@param fields VM.FlowFields
----@param comparisons VM.FlowComparisons
+--- 判断流点中指定序号之前是否有调用事件。
+---@param point VM.FlowPoint
+---@param limit? integer
+---@return boolean
+local function hasCallBefore(point, limit)
+    local events = point.events
+    if not events then
+        return false
+    end
+    local last = limit and math.min(limit - 1, #events) or #events
+    for index = 1, last do
+        if events[index].kind == 'call' then
+            return true
+        end
+    end
+    return false
+end
+
+--- 取得流点对指定局部产生的最后一次效果。
+---@param point VM.FlowPoint
+---@param declaration integer
+---@param captured boolean
+---@return integer? source 鍐欏叆鏉ユ簮
+---@return boolean uncertain 鏃犳硶鎺掗櫎闂寘鍐欏叆
+local function lastLocalEffect(point, declaration, captured)
+    local events = point.events
+    if not events then
+        return nil, false
+    end
+    for index = #events, 1, -1 do
+        local event = events[index]
+        if event.kind == 'write' and event.declaration == declaration then
+            return event.source, false
+        end
+        if captured and event.kind == 'call' then
+            return nil, true
+        end
+    end
+    return nil, false
+end
+
+--- 按登记顺序列出读点事件及其中序号。
+---@param point VM.FlowPoint
+---@return { node: integer, order: integer }[]
+local function pointReads(point)
+    local reads = {}
+    for index, event in ipairs(point.events or {}) do
+        if event.kind == 'read' then
+            reads[#reads+1] = { node = assert(event.node), order = index }
+        end
+    end
+    return reads
+end
+
+---@param build VM.FlowBuild
 ---@param comparisonInputs table<VM.FlowPoint, VM.FlowComparisonState>
----@param types VM.FlowTypes
 ---@param reached VM.FlowPoint[]
 ---@param castOverridden table<integer, true>
-local function recordReadFacts(ast, graph, fields, comparisons, comparisonInputs, types, reached, castOverridden)
+local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
+    local ast = build.ast
+    local graph = build.graph
+    local comparisons = build.comparisons
+    local types = build.types
     local invalidReturnFacts = {}
     for _, point in ipairs(reached) do
-        for _, read in ipairs(point.reads or {}) do
-            local subject = subjectOf(ast, graph, fields, read)
+        for _, entry in ipairs(pointReads(point)) do
+            local read = entry.node
+            local subject = subjectOf(build, read)
+            local ordered = subject == nil or not mutatesBefore(point, subject, entry.order)
             local flowRead = graph.flowReads[read] or {}
             if type(subject) == 'number' then
                 local known = types[subject]
@@ -848,8 +949,8 @@ local function recordReadFacts(ast, graph, fields, comparisons, comparisonInputs
                     end
                 end
             end
-            local fact = subject and point.facts?[subject]
-            local canUseComparison = type(subject) == 'number' or not point.calls or point.calls == 1 and point.outerCall
+            local fact = subject and ordered and point.facts?[subject]
+            local canUseComparison = type(subject) == 'number' or ordered
             local known = subject and canUseComparison and comparisons[subject]
             local restriction = subject and comparisonInputs[point]?[subject]
             for _, comparison in ipairs(known or {}) do
@@ -867,7 +968,7 @@ local function recordReadFacts(ast, graph, fields, comparisons, comparisonInputs
                 if type(subject) == 'number' then
                     flowRead.root = subject
                     flowRead.fact = fact
-                elseif not point.calls or point.calls == 1 and point.outerCall then
+                elseif ordered then
                     flowRead.root = subject.root
                     flowRead.fact = fact
                 end
@@ -1070,16 +1171,16 @@ local function solveCastStates(graph, entry, reached, predecessors)
     return inputs
 end
 
----@param ast LuaParser.AstSnapshot
----@param graph VM.Graph
----@param fields VM.FlowFields
+---@param build VM.FlowBuild
 ---@param reached VM.FlowPoint[]
 ---@param inputs table<VM.FlowPoint, VM.FlowCastState>
-local function recordCastReads(ast, graph, fields, reached, inputs)
+local function recordCastReads(build, reached, inputs)
+    local graph = build.graph
     for _, point in ipairs(reached) do
         local state = inputs[point]
-        for _, read in ipairs(point.reads or {}) do
-            local subject = subjectOf(ast, graph, fields, read)
+        for _, entry in ipairs(pointReads(point)) do
+            local read = entry.node
+            local subject = subjectOf(build, read)
             local alternatives = subject and state?[subject]
             local active = false
             for _, sequence in ipairs(alternatives or {}) do
@@ -1093,15 +1194,217 @@ local function recordCastReads(ast, graph, fields, reached, inputs)
     end
 end
 
+---@param graph VM.Graph
+---@param entry VM.FlowPoint
+---@param reached VM.FlowPoint[]
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+local function recordLocalReads(graph, entry, reached, predecessors)
+    for _, point in ipairs(reached) do
+        for _, entryRead in ipairs(pointReads(point)) do
+            local read = entryRead.node
+            local declaration = graph.definitions[read]
+            if not declaration or not graph.reassignedLocals[declaration] then
+                goto continue
+            end
+            local captured = graph.capturedWrites[declaration] == true
+            local uncertain = captured and hasCallBefore(point, entryRead.order)
+            local visited, sources, pending = {}, {}, { point }
+            while #pending > 0 and not uncertain do
+                local current = table.remove(pending)
+                if not visited[current] then
+                    visited[current] = true
+                    if current == entry then
+                        uncertain = true
+                        break
+                    end
+                    for _, previous in ipairs(predecessors[current] or {}) do
+                        local source, effectUncertain = lastLocalEffect(previous, declaration, captured)
+                        if source then
+                            sources[source] = true
+                        elseif effectUncertain then
+                            uncertain = true
+                            break
+                        else
+                            pending[#pending+1] = previous
+                        end
+                    end
+                end
+            end
+            local ordered = {}
+            for source in pairs(sources) do
+                ordered[#ordered+1] = source
+            end
+            table.sort(ordered)
+            graph.valueReads[read] = not uncertain and ordered or false
+            ::continue::
+        end
+    end
+end
+
+---@param left table<VM.FieldWrite, true>
+---@param right? table<VM.FieldWrite, true>
+---@return boolean
+local function sameWriteSet(left, right)
+    if not right then
+        return false
+    end
+    for write in pairs(left) do
+        if not right[write] then
+            return false
+        end
+    end
+    for write in pairs(right) do
+        if not left[write] then
+            return false
+        end
+    end
+    return true
+end
+
+--- 计算进入各流点前在所有路径上都已执行的字段写入。
+---@param reached VM.FlowPoint[]
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@param entry VM.FlowPoint
+---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
+---@return table<VM.FlowPoint, table<VM.FieldWrite, true>?>
+local function solveDefiniteWrites(reached, predecessors, entry, pointWrites)
+    local definite = { [entry] = {} }
+    local changed = true
+    while changed do
+        changed = false
+        for _, point in ipairs(reached) do
+            if point ~= entry then
+                local result
+                for _, previous in ipairs(predecessors[point] or {}) do
+                    local known = definite[previous]
+                    if known then
+                        local merged = {}
+                        for write in pairs(known) do
+                            merged[write] = true
+                        end
+                        for _, write in ipairs(pointWrites[previous] or {}) do
+                            merged[write] = true
+                        end
+                        if not result then
+                            result = merged
+                        else
+                            for write in pairs(result) do
+                                if not merged[write] then
+                                    result[write] = nil
+                                end
+                            end
+                        end
+                    end
+                end
+                result = result or {}
+                if not sameWriteSet(result, definite[point]) then
+                    definite[point] = result
+                    changed = true
+                end
+            end
+        end
+    end
+    return definite
+end
+
+--- 收集读点可达的字段写入，按由近到远排列；无法证明必然执行时标记为条件写入。
+---@param point VM.FlowPoint
+---@param order integer 读事件在流点中的序号
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
+---@param definite table<VM.FlowPoint, table<VM.FieldWrite, true>?>
+---@return { write: VM.FieldWrite, conditional?: true }[]
+local function collectFieldWrites(point, order, predecessors, pointWrites, definite)
+    local writes = {}
+    local seen = {}
+    local events = point.events or {}
+    for index = order - 1, 1, -1 do
+        local event = events[index]
+        if event.kind == 'field-write' and event.write and not seen[event.write] then
+            seen[event.write] = true
+            writes[#writes+1] = { write = event.write }
+        end
+    end
+    local required = definite[point] or {}
+    local visited = { [point] = true }
+    local pending = { point }
+    while #pending > 0 do
+        local current = table.remove(pending, 1)
+        for _, previous in ipairs(predecessors[current] or {}) do
+            if not visited[previous] then
+                visited[previous] = true
+                for _, write in ipairs(pointWrites[previous] or {}) do
+                    if not seen[write] then
+                        seen[write] = true
+                        writes[#writes+1] = {
+                            write = write,
+                            conditional = not required[write] or nil,
+                        }
+                    end
+                end
+                pending[#pending+1] = previous
+            end
+        end
+    end
+    return writes
+end
+
+--- 记录每个字段读点可达的写入，供字段求值与状态查询复用。
+---@param build VM.FlowBuild
+---@param entry VM.FlowPoint
+---@param reached VM.FlowPoint[]
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+local function recordFieldReadWrites(build, entry, reached, predecessors)
+    local ast = build.ast
+    local graph = build.graph
+    local pointWrites = {}
+    local total = 0
+    for _, point in ipairs(reached) do
+        local writes
+        for _, event in ipairs(point.events or {}) do
+            if event.kind == 'field-write' and event.write then
+                writes = writes or {}
+                writes[#writes+1] = event.write
+            end
+        end
+        if writes then
+            pointWrites[point] = writes
+            total = total + #writes
+        end
+    end
+    if total == 0 then
+        return
+    end
+    local definite = solveDefiniteWrites(reached, predecessors, entry, pointWrites)
+    for _, point in ipairs(reached) do
+        for index, event in ipairs(point.events or {}) do
+            if event.kind == 'read' then
+                local node = assert(event.node)
+                local kind = ast.kind[node]
+                if kind == 'field' or kind == 'safe-field' then
+                    graph.fieldReadWrites[node] = collectFieldWrites(
+                        point, index, predecessors, pointWrites, definite
+                    )
+                end
+            end
+        end
+    end
+end
+
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param root integer
 local function analyzeBlock(ast, graph, root)
     local jumps = {}
-    local fields = {}
-    local comparisons = {}
-    local types = {}
-    local entry = buildFlow(ast, graph, root, jumps, fields, comparisons, types)
+    ---@type VM.FlowBuild
+    local build = {
+        ast = ast,
+        graph = graph,
+        fields = {},
+        comparisons = {},
+        types = {},
+    }
+    local entry = buildFlow(build, root, jumps)
     if not entry then
         return
     end
@@ -1123,15 +1426,15 @@ local function analyzeBlock(ast, graph, root)
         end
     end
     local castInputs = solveCastStates(graph, entry, reached, castPredecessors)
-    for _, known in pairs(comparisons) do
+    for _, known in pairs(build.comparisons) do
         table.sort(known, function (left, right)
             return left.order < right.order
         end)
     end
     local comparisonInputs = comparisonFlow.solve(
-        graph, entry, castPredecessors, comparisons, canFollow, invalidatesComparison
+        graph, entry, castPredecessors, build.comparisons, canFollow, invalidatesComparison
     )
-    recordCastReads(ast, graph, fields, reached, castInputs)
+    recordCastReads(build, reached, castInputs)
     local castOverridden = {}
     for read in pairs(graph.castReads) do
         local declaration = graph.definitions[read]
@@ -1139,46 +1442,9 @@ local function analyzeBlock(ast, graph, root)
             castOverridden[declaration] = true
         end
     end
-    recordReadFacts(ast, graph, fields, comparisons, comparisonInputs, types, reached, castOverridden)
-    for _, point in ipairs(reached) do
-        for _, read in ipairs(point.reads or {}) do
-            local declaration = graph.definitions[read]
-            if not declaration or not graph.reassignedLocals[declaration] then
-                goto continue
-            end
-            local captured = graph.capturedWrites[declaration]
-            local uncertain = captured == true and point.calls ~= nil
-            local visited, sources, pending = {}, {}, { point }
-            while #pending > 0 and not uncertain do
-                local current = table.remove(pending)
-                if not visited[current] then
-                    visited[current] = true
-                    if current == entry then
-                        uncertain = true
-                        break
-                    end
-                    for _, previous in ipairs(predecessors[current] or {}) do
-                        local source = previous.writes?[declaration]
-                        if source then
-                            sources[source] = true
-                        elseif captured and previous.calls then
-                            uncertain = true
-                            break
-                        else
-                            pending[#pending+1] = previous
-                        end
-                    end
-                end
-            end
-            local ordered = {}
-            for source in pairs(sources) do
-                ordered[#ordered+1] = source
-            end
-            table.sort(ordered)
-            graph.valueReads[read] = not uncertain and ordered or false
-            ::continue::
-        end
-    end
+    recordReadFacts(build, comparisonInputs, reached, castOverridden)
+    recordLocalReads(graph, entry, reached, predecessors)
+    recordFieldReadWrites(build, entry, reached, predecessors)
 end
 
 --- 按可达控制流为局部和固定字段读点计算收窄事实。

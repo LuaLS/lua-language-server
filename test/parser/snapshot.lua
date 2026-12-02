@@ -1088,6 +1088,41 @@ do
 end
 
 do
+    local group = [[
+---@source file:///c:/x.cs:
+---@class C: UnityEngine.MonoBehaviour
+--
+--some text
+--
+---@source file:///c:/x.cs:
+---@field f UnityEngine.Vector3
+--
+--more text
+--
+CS.C = {}
+]]
+    local source = '---@source file:///c:/x.cs:'
+    local ast = snapshot.parse(group .. group)
+    assert(#ast.errors == 0 and #ast.comments == 20)
+    local kinds = {}
+    local node = ast.first[ast.root]
+    while node do
+        kinds[#kinds+1] = ast.kind[node]
+        node = ast.next[node]
+    end
+    lt.assertEquals(kinds, {
+        'cat-source', 'class', 'cat-source', 'cat-field', 'assign',
+        'cat-source', 'class', 'cat-source', 'cat-field', 'assign',
+    })
+    local first = ast.first[ast.root]
+    local class = ast.next[first]
+    assert(ast.data[class] == 'C')
+    assert(ast.annotationComments[first] == ast.comments[1])
+    expectRange(ast, ast.comments[1], 0, #source)
+    expectRange(ast, ast.comments[11], #group, #group + #source)
+end
+
+do
     local code = ([[
 local x = 1;
 return x]]):gsub('\n', '\r\n')

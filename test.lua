@@ -99,6 +99,8 @@ ls.await.call(function ()
         print('开始测试（基础工具、快照和进程内 LSP 测试）')
         test.require 'test.tools'
         test.require 'test.parser.lexical'
+        test.require 'test.parser.guide'
+        test.require 'test.parser.grammar'
         test.require 'test.parser.snapshot'
         test.require 'test.parser.snapshot-grammar'
         test.require 'test.vm.snapshot'

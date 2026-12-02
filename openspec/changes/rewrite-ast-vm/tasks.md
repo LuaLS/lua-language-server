@@ -133,3 +133,17 @@
 	- [x] 6.4c LSP 协议回归：新增 `test/lsp/capability` 保留能力注册与服务器入口的独立回归；hover 继续通过进程内协议用例验证，均不依赖 feature 语义。
 	- [x] 工具测试覆盖归属：`test.tools.filewatch` 的 8 个用例本机实测通过（3.35s），因依赖操作系统事件与等待，仍保持默认不注册；归属 `test.tools`，需要稳定环境时再启用。
 	- [ ] 6.4d（不做）旧 feature 测试迁移：`test/feature` 的 91 个文件仍绑定旧 harness（`test.scope.rt`、`test.scope.vm:indexFile`）与旧 `param.vm:getNode` / `getVariable`；需先让 definition、implementation、references、completion、diagnostic 接入新 VM，再按 feature 分批迁移。本轮只盘查依赖并记录入口，不迁移用例。
+
+## 7. 旧测试迁移（当前优先）
+
+- [ ] 7.1 `test/parser` 迁移到新解析快照测试
+	- [x] 7.1a 名称与关键字：`test/parser/guide.lua` 改写为快照版 `test.parser.guide`，按版本、`unicodeName` 和编译选项断言合法名；`LuaJIT` 统一写成 `{ version = 'Lua 5.1', jit = true }`。
+	- [x] 7.1b 语法接受语料：`test/parser/grammar.lua` 改写为 `test.parser.grammar`，迁移注释、字符串、数字、表达式、语句和 chunk 语料；残缺输入仍由 `snapshot-grammar` 断言，不重复。
+	- [x] 7.1c LuaCats 分组：`---@source` 重复组的注释计数、注解归属和范围断言并入 `test/parser/snapshot.lua`；改前该形状只在旧 `cats.lua` 覆盖。
+	- [ ] 7.1d `test/parser/syntax_check.lua` 错误矩阵：按错误码与版本分批迁入 `snapshot-grammar`。
+	- [ ] 7.1e `test/parser/ast/*` 与 `cats.lua`：旧 AST 节点形状、LuaCats 结构与位置断言按模块迁入 `snapshot.lua`。
+	- [ ] 7.1f `test/parser/performance.lua` 与 `perform/*`：确认保留为性能探针还是迁入项目夹具。
+	- [ ] 7.1g `test/parser/catch.lua`：已被 `test/catch.lua` 取代，核对差异后关闭。
+- [ ] 7.2 `test/coder` 迁移到新测试
+- [ ] 7.3 `test/node` 迁移到新测试
+- [ ] 7.4 `test/feature` 迁移到新测试

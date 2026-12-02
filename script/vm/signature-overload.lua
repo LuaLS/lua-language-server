@@ -73,6 +73,7 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
         table.insert(signatures, 1, signature)
     end
     for _, signature in ipairs(signatures) do
+        signature.name = graph.functionNames?[nodeId]
         signature.noReturn = graph.noReturnSignatures[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
     end

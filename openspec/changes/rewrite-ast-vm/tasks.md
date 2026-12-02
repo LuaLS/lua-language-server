@@ -189,8 +189,10 @@
 		- 收窄与流：`narrowing.lua`；`truly`/`falsy` 由流事实的真值位表达，不再有节点级 `truthy`/`falsy` 方法。
 		- 视图展示：`type-value.lua`、`evaluation.lua`；类实例整体字段合并不迁（见 7.2r）。
 		- 自定义类型系统见 7.2e。
-	- [ ] 7.4 待迁移：`test/feature`。已建 `test/feature/snapshot` 新 harness（`ls.scope.create`、`awaitSnapshot` 与 `ls.feature.*`），并迁入 hover 的 3 条读取点用例。其余待补能力后再迁移：
+	- [ ] 7.4 待迁移：`test/feature`。已建 `test/feature/snapshot` 新 harness（`ls.scope.create`、`awaitSnapshot` 与 `ls.feature.*`）。
+		- [x] 7.4a hover 前置能力（用户确认直接替换旧实现）：`script/feature/snapshot.lua` 的 hover 按最内层节点（`read`/`name`/`field-name`/`table-name`/`param`/`vararg-param`/`varargs`/`function`）出口样式条目 `local x: 1`、`global t.x: 1`、`(field)`、`(method)`、`(parameter)`，并返回 `items` 与 markdown `value`。`VM` 补 `evaluateDeclaration`（局部名、形参、全局赋值目标）、`evaluateFieldWrite`（字段写入目标）与 `viewSignature`（参数、`...: T`、显式返回行）；函数声明名记录在 `graph.functionNames`。vararg：`---@param ... T` 与 `---@vararg T` 进入签名 `variadicType`/`variadicValue`，`...` 表达式按其元素类型求值，`{...}` 得元素数组，`local a, b = ...` 走多值槽位，hover `...` 显示 `...: T`。旧 `script/feature/hover/` 目录已删除；旧用例 `test/feature/hover/` 保留作迁移对照。
 		- 旧 harness 依赖的 `test.scope.rt`、`test.scope.vm:indexFile` 已随旧引擎移除；LSP 协议只负责状态转换，不是前置（见 6.4d）。
 		- 实现现状：仅 `script/feature/snapshot.lua` 基于新 VM；definition、implementation、references、completion、diagnostic 仍是旧 `getNode`/`getVariable` 实现。旧用例约 11700 行（definition 1939、completion 3855、diagnostic 3489、hover 2400 以上），需按能力重写后再分批迁移。
+		- hover 剩余缺口：`---@async` 的 `async function` 展示、`(upvalue)` 判定、命名 vararg `...args` 的 `{ n: integer } & any[]` 视图、`---@return ... T` 的展开行、`---@see` 与字面量专项条目。
 		- hover 缺口：声明位置与赋值目标返回 nil；字段读取先命中接收者（`object.value` 得 `table`）；签名展示为 `table`；vararg 形参与 `...` 解构无类型；旧 `items` 多行详情无对应。
 		- definition 只返回词法声明，completion 只提供可见局部；两者需补能力后再迁移对应旧用例。

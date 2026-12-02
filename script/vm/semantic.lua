@@ -393,6 +393,9 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         end
         return results[returnIndex or 1], true
     end
+    if kind == 'varargs' then
+        return ls.vm.evaluateVarargs(context, uri, ast, nodeId)
+    end
     if kind == 'annotated-expression' then
         local expression = ast.first[nodeId]
         local annotation = ast.next[expression]
@@ -459,4 +462,86 @@ end
 ---@return boolean complete
 function M:evaluate(uri, nodeId)
     return self:withEvaluation(ls.vm.evaluateNode, uri, nodeId)
+end
+
+--- 对声明节点（局部名、形参、循环变量）求值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateDeclaration(context, uri, nodeId)
+    local vm = context.vm
+    local ast = assert(vm.files[uri])
+    local graph = assert(vm:getGraph(uri))
+    local declared = graph.declaredTypes[nodeId]
+    if declared then
+        return ls.vm.evaluateType(vm, uri, declared)
+    end
+    if graph.parameters[nodeId] then
+        return ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
+    end
+    if graph.loopVariables[nodeId] then
+        return ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
+    end
+    local variadicFunction = graph.varargParameters?[nodeId]
+    if variadicFunction then
+        return ls.vm.evaluateVariadicValue(vm, uri, ast, graph, variadicFunction)
+    end
+    local write = graph.globalWrites?[nodeId]
+    if write then
+        if write.initializer == true then
+            return nil, true
+        end
+        if type(write.initializer) ~= 'number' then
+            return nil, false
+        end
+        local initializer = write.initializer
+        ---@cast initializer integer
+        return ls.vm.evaluateNode(context, uri, initializer, write.returnIndex)
+    end
+    local slot = graph.declaredReturnSlots[nodeId]
+    if slot then
+        return ls.vm.evaluateNode(context, uri, slot.call, slot.index)
+    end
+    local initializer = graph.initializers[nodeId]
+    if initializer == nil then
+        initializer = graph.declaredInitializers[nodeId]
+    end
+    if initializer == false then
+        return nil, false
+    end
+    if not initializer then
+        return nil, true
+    end
+    return ls.vm.evaluateNode(context, uri, initializer)
+end
+
+--- 对声明节点求值，并区分结果为 nil 与未能完成求值。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function M:evaluateDeclaration(uri, nodeId)
+    return self:withEvaluation(ls.vm.evaluateDeclaration, uri, nodeId)
+end
+
+--- 求字段写入目标写入的值。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function M:evaluateFieldWrite(uri, nodeId)
+    local graph = self:getGraph(uri)
+    local write = graph?.fieldWritesByNode?[nodeId] or graph?.globalFieldWritesByNode?[nodeId]
+    if not write then
+        return nil, false
+    end
+    if write.initializer == true then
+        return nil, true
+    end
+    if type(write.initializer) ~= 'number' then
+        return nil, false
+    end
+    return self:withEvaluation(ls.vm.evaluateNode, uri, write.initializer, write.returnIndex)
 end

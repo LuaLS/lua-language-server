@@ -3,11 +3,14 @@
 ---@class VM.Signature
 ---@field [table] boolean?
 ---@field uri? Uri
+---@field name? string
 ---@field parameters VM.SignatureEntry[]
 ---@field returns VM.SignatureEntry[]
 ---@field generics table<string, true|integer>
 ---@field outerBindings? table<string, VM.ValuePack?>
 ---@field variadic? boolean
+---@field variadicType? string
+---@field variadicValue? VM.Value
 ---@field noReturn? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
 ---@field canInferReturns? true
@@ -273,7 +276,8 @@ end
 ---@return integer?
 local function fixedSignatureNode(ast, entry, typeNode)
     local mode = ast.data[entry]
-    if (not mode or mode == 'optional') and isFixedSignatureType(ast, typeNode) then
+    if (not mode or mode == 'optional' or mode == 'variadic')
+    and isFixedSignatureType(ast, typeNode) then
         return typeNode
     end
 end
@@ -361,6 +365,7 @@ end
 local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterEntries = annotation and {} or nil
     local returns = {}
+    local varargType
     local group = ast.annotationGroups[annotation]
     local generics = {}
     for node, kind in ipairs(ast.kind) do
@@ -397,6 +402,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                     end
                 end
             end
+        elseif kind == 'cat-vararg' then
+            varargType = ast.first[annotation]
         elseif kind == 'cat-return' then
             local entry = ast.first[annotation]
             while ast.kind[entry] == 'cat-return-entry' do
@@ -447,6 +454,12 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         end
         parameter = ast.next[parameter]
     end
+    local variadicEntry = parameterEntries?['...']
+    local variadicType = variadicEntry and ast.next[ast.first[variadicEntry]] or varargType
+    local variadicTyped, variadicComplete = signatureTypeEntry(vm, uri, ast, variadicType, generics)
+    if not variadicComplete then
+        return nil, false
+    end
     local canInferReturns
     if #returns == 0 then
         returns[1] = { type = 'any' }
@@ -457,6 +470,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         uri = uri,
         parameters = parameters,
         variadic = variadic,
+        variadicType = variadicTyped.type,
+        variadicValue = variadicTyped.value,
         returns = returns,
         generics = generics,
         canInferReturns = canInferReturns,
@@ -1099,10 +1114,59 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
         signature, complete = declaredSignature(vm, uri, ast, nodeId, annotation)
     end
     if signature then
+        signature.name = graph.functionNames?[nodeId]
         signature.noReturn = graph.noReturnSignatures[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
     end
     return signature, complete
+end
+
+--- 求函数 `...` 展开的元素值；无注解时按 any 处理。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param functionNode integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode)
+    local signature = ls.vm.evaluateFunction(vm, uri, ast, graph, functionNode)
+    if ls.vm.isOverloadSet(signature) then
+        ---@cast signature VM.OverloadSet
+        local values = ls.vm.createUnion()
+        for _, member in ipairs(signature.signatures) do
+            if member.variadicValue == nil then
+                return nil, false
+            end
+            values:add(member.variadicValue)
+        end
+        return values:result(), true
+    end
+    if not ls.vm.isSignature(signature) then
+        return nil, false
+    end
+    ---@cast signature VM.Signature
+    if signature.variadicValue ~= nil then
+        return signature.variadicValue, true
+    end
+    return ls.vm.typeValue(signature.variadicType or 'any'), true
+end
+
+--- 求 `...` 表达式展开的元素值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateVarargs(context, uri, ast, nodeId)
+    local vm = context.vm
+    local graph = assert(vm:getGraph(uri))
+    local functionNode = graph.varargs?[nodeId]
+    if not functionNode then
+        return ls.vm.typeValue('any'), true
+    end
+    return ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode)
 end
 
 --- 按函数入口可达的返回位置推断返回类型；已有返回注解时跳过。
@@ -1219,8 +1283,7 @@ end
 ---@param nodeId integer
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
-    local slot = graph.parameters[nodeId]
+function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)    local slot = graph.parameters[nodeId]
     if not slot then
         return nil, false
     end
@@ -1268,4 +1331,32 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
         return nil, false
     end
     return ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
+end
+
+--- 展示函数签名，参数按声明顺序排列，显式返回注解另起一行。
+---@param signature VM.Signature
+---@param name? string
+---@return string
+function ls.vm.viewSignature(signature, name)
+    name = signature.name or name
+    local parameters = {}
+    for _, entry in ipairs(signature.parameters) do
+        parameters[#parameters+1] = '{}: {}' % { entry.name or '', entry.type }
+    end
+    if signature.variadic then
+        parameters[#parameters+1] = '...: ' .. (signature.variadicType or 'any')
+    end
+    local lines = {
+        'function {}({})' % { name or '', table.concat(parameters, ', ') },
+    }
+    if signature.canInferReturns then
+        return lines[1]
+    end
+    for index, entry in ipairs(signature.returns) do
+        local prefix = index == 1 and '  -> '
+            or index < 10 and '  {}. ' % { index }
+            or '  {} ' % { index }
+        lines[#lines+1] = prefix .. entry.type
+    end
+    return table.concat(lines, '\n')
 end

@@ -68,7 +68,7 @@ return value
         ls.file.setServerText(modelUri, text)
         publishSnapshot(modelUri)
         local hover = assert(ls.feature.hover(test.fileUri, readOffset))
-        lt.assertEquals(hover.value, '```lua\n{}\n```' % { expected })
+        lt.assertEquals(hover.value, '```lua\nlocal value: {}\n```' % { expected })
         lt.assertEquals({ hover.start, hover.finish }, readRange)
         local value, complete = scope.vm:evaluate(test.fileUri, returnRead(ast))
         lt.assertEquals(complete, true)

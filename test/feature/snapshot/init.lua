@@ -8,7 +8,7 @@ local caseIndex = 0
 
 ---@async
 ---@param script string
----@return string? value
+---@return { items: Feature.Hover.Item[], value: string }?
 local function openHover(script)
     local text, catched = test.catch(script, '!?')
     caseIndex = caseIndex + 1
@@ -19,20 +19,30 @@ local function openHover(script)
     if not mark then
         return nil
     end
-    local hover = ls.feature.hover(uri, mark)
-    return hover and hover.value
+    return ls.feature.hover(uri, mark)
 end
 
 ---@async
 ---@param script string
----@param expects string|fun(value: string?)
+---@param expects string|string[]|fun(hover: { items: Feature.Hover.Item[], value: string }?)
 function TEST_HOVER(script, expects)
-    local value = openHover(script:gsub('\n$', ''))
+    local hover = openHover(script:gsub('\n$', ''))
     if type(expects) == 'function' then
-        expects(value)
+        expects(hover)
         return
     end
-    lt.assertEquals(value, '```lua\n{}\n```' % { expects }, script)
+    local labels = {}
+    for index, item in ipairs(hover?.items or {}) do
+        labels[index] = item.label
+    end
+    if type(expects) == 'string' then
+        lt.assertEquals(labels[1], expects, script)
+        return
+    end
+    lt.assertEquals(#labels, #expects, script)
+    for index, label in ipairs(expects) do
+        lt.assertEquals(labels[index], label, script)
+    end
 end
 
 test.require 'test.feature.snapshot.hover'

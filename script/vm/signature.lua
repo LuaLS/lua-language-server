@@ -10,6 +10,7 @@
 ---@field variadic? boolean
 ---@field noReturn? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
+---@field canInferReturns? true
 
 local signatureKind = {}
 ---@type VM.AnnotationHelpers
@@ -375,10 +376,19 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         end
         parameter = ast.next[parameter]
     end
+    local canInferReturns
     if #returns == 0 then
         returns[1] = { type = 'any' }
+        canInferReturns = true
     end
-    return { [signatureKind] = true, parameters = parameters, variadic = variadic, returns = returns, generics = {} }, true
+    return {
+        [signatureKind] = true,
+        parameters = parameters,
+        variadic = variadic,
+        returns = returns,
+        generics = {},
+        canInferReturns = canInferReturns,
+    }, true
 end
 
 --- 从函数声明注解构造基础签名。
@@ -1021,6 +1031,119 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
         signature.narrowArguments = graph.narrowSignatures[nodeId]
     end
     return signature, complete
+end
+
+--- 按函数体的 `return` 语句推断返回位置类型；已有返回注解时跳过。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param nodeId integer
+---@param signature VM.Signature
+function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
+    local body = ast.next[ast.first[nodeId]]
+    if not body or graph.inferring[nodeId] or not signature.canInferReturns then
+        return
+    end
+    graph.inferring[nodeId] = true
+    local packs = {}
+    local complete = true
+    ---@param node integer
+    local function walk(node)
+        if not complete then
+            return
+        end
+        local kind = ast.kind[node]
+        if kind == 'function' then
+            return
+        end
+        if kind == 'return' then
+            local values = {}
+            local child = ast.first[node]
+            while child do
+                local value, childComplete = ls.vm.evaluateNode(context, uri, child)
+                if not childComplete then
+                    complete = false
+                    return
+                end
+                values[#values+1] = value
+                child = ast.next[child]
+            end
+            packs[#packs+1] = values
+            return
+        end
+        local child = ast.first[node]
+        while child do
+            walk(child)
+            child = ast.next[child]
+        end
+    end
+    walk(body)
+    graph.inferring[nodeId] = nil
+    if not complete then
+        return
+    end
+    local count = 0
+    for _, values in ipairs(packs) do
+        count = math.max(count, #values)
+    end
+    if count == 0 then
+        return
+    end
+    local returns = {}
+    for index = 1, count do
+        local members = ls.vm.createUnion()
+        local present = false
+        for _, values in ipairs(packs) do
+            local value = values[index]
+            if value ~= nil then
+                members:add(value)
+                present = true
+            end
+        end
+        if present then
+            local value = members:result()
+            returns[index] = { type = ls.vm.valueType(value), value = value }
+        else
+            returns[index] = { type = 'nil' }
+        end
+    end
+    signature.returns = returns
+end
+
+--- 取得 for-in 循环变量对应位置的元素类型。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param graph VM.Graph
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
+    local slot = graph.loopVariables[nodeId]
+    if not slot or not slot.iterator then
+        return nil, false
+    end
+    local iterator, complete = ls.vm.evaluateNode(context, uri, slot.iterator, 0)
+    if not complete then
+        return nil, false
+    end
+    if type(iterator) == 'table' and iterator.n then
+        iterator = iterator[1]
+    end
+    if not ls.vm.isSignature(iterator) or ls.vm.isOverloadSet(iterator) then
+        return nil, true
+    end
+    ---@cast iterator VM.Signature
+    local entry = iterator.returns[slot.index]
+    if not entry then
+        return nil, true
+    end
+    local value = entry.value
+    if value == nil then
+        value = ls.vm.typeValue(entry.type)
+    end
+    return value, true
 end
 
 --- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。

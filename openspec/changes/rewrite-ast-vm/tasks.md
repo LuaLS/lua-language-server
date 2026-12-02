@@ -156,8 +156,8 @@
 	- [x] 7.2h `goto-narrow.lua`：5 例全部迁入 `narrowing.lua`（`goto`/`break`/循环内 `goto CONTINUE`/字段守护/`a == b` 守护），全部通过。
 	- [x] 7.2i `meta.lua`：`---@narrow` 无类型与带类型两例迁入 `test/vm/snapshot/coder`；`---@class` 赋字段的类值合并用例按新模型归到字段按读点求值，已由既有字段写入用例覆盖。
 	- [x] 7.2j `block.lua`：`do` 块内全局写入、`---@return ... # 描述` 签名保持两例迁入 `test/vm/snapshot/coder`。
-	- [ ] 7.2k 待确认：函数体返回推断缺失，`function F(a, b) return 1, 2 end` 的签名返回不推断为 `1, 2`（`block.lua` 5 例因此未迁）。
-	- [ ] 7.2l 待确认：`if`/`elseif` 分支内的全局写入在分支之后读取不可见（`do` 块内可见），`block.lua` 1 例因此未迁。
-	- [ ] 7.2m 待确认：泛型 `for`（`for x, y in next do`）的元素类型未推断，`block.lua` 2 例因此未迁。
+	- [x] 7.2k 已修复：函数体返回推断。无 `---@return` 注解时按函数体内每个 `return` 的位置求值并取并集（跳过嵌套函数，递归函数用 `graph.inferring` 防环）；注解优先。`block.lua` 的单返回、多返回与分支多返回已迁入。
+	- [x] 7.2l 已修复：分支图未共享 `globalWrites` 导致 `if`/`elseif` 内的全局写入在分支后不可见；`VM.Graph` 子图改为共享该表，`block.lua` 的三分支写入用例已迁入。
+	- [x] 7.2m 已修复：泛型 `for` 元素类型。绑定期记录循环变量到迭代表达式的映射，求值期取迭代值（调用按值包、直接函数按签名）对应位置的返回类型；`for x, y in next` 与 `for x, y in pairs()` 两例已迁入。
 - [ ] 7.3 `test/node` 迁移到新测试
 - [ ] 7.4 `test/feature` 迁移到新测试

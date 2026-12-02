@@ -1,8 +1,6 @@
 local snapshot = require 'parser'
 local newVM    = ls.vm.create
 
-
-
 ---@param ast LuaParser.AstSnapshot
 ---@param name string
 ---@return integer[]
@@ -50,6 +48,19 @@ local function expectReadViews(code, expected, options)
     end
 end
 
+--- 断言指定名称的读取求值不完成。
+---@param code string
+---@param name string
+local function expectIncompleteRead(code, name)
+    local vm = newVM()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local reads = findReads(ast, name)
+    local value, complete = vm:evaluate('test.lua', assert(reads[1]))
+    lt.assertEquals(complete, false, code)
+    lt.assertEquals(value, nil, code)
+end
 
 -- 单值右值在多余位置上是 nil
 expectReadViews([[
@@ -70,43 +81,23 @@ local first, second, third = a, b, c
     { name = 'c', view = 'nil' },
 })
 
--- 未知函数（any）的返回值个数未知：读点求值不完成，交由消费方按 unknown 处理
-do
-    local code = [[
+-- 未知函数（any）的返回值个数未知：读点求值不完成
+expectIncompleteRead([[
 ---@type any
 local f
 local a, b, c = f()
 local first, second, third = a, b, c
-]]
-    local vm = newVM()
-    local ast = snapshot.parse(code)
-    lt.assertEquals(#ast.errors, 0, code)
-    vm:publish('test.lua', ast)
-    local reads = findReads(ast, 'a')
-    local value, complete = vm:evaluate('test.lua', assert(reads[1]))
-    lt.assertEquals(complete, false, code)
-    lt.assertEquals(value, nil, code)
-end
+]], 'a')
 
 -- 表上的未知字段当函数调用：同样不完成
-do
-    local code = [[
+expectIncompleteRead([[
 ---@return table
 local function injectBuildScript() end
 
 local dirty_export = injectBuildScript()
 local ok, outPaths, err = dirty_export.serializeAndExport({}, 'x')
 local first, second, third = ok, outPaths, err
-]]
-    local vm = newVM()
-    local ast = snapshot.parse(code)
-    lt.assertEquals(#ast.errors, 0, code)
-    vm:publish('test.lua', ast)
-    local reads = findReads(ast, 'ok')
-    local value, complete = vm:evaluate('test.lua', assert(reads[1]))
-    lt.assertEquals(complete, false, code)
-    lt.assertEquals(value, nil, code)
-end
+]], 'ok')
 
 -- ---@type 按位置绑定多名 local
 expectReadViews([[
@@ -149,6 +140,16 @@ end
     { name = 'key', view = 'string | nil' },
 })
 
+-- 形参读取取 ---@param 声明的类型
+expectReadViews([[
+---@param u string
+local function f(u)
+    local first = u
+end
+]], {
+    { name = 'u', view = 'string' },
+})
+
 -- 比较结果不收窄实参：被比较的调用不反推形参类型
 expectReadViews([[
 ---@param u string?
@@ -167,7 +168,7 @@ end
     { name = 'u', view = 'string' },
 })
 
--- 不反推形参类型：未注解的 args 保持 any（旧 tracer 会从 calc 的注解反推成 string）
+-- 不反推形参类型：未注解的 args 保持 any
 expectReadViews([[
 ---@param u string?
 ---@param key string
@@ -239,6 +240,24 @@ local a = ProbeDoValue
     { name = 'ProbeDoValue', view = '1' },
 })
 
+-- `if` 分支内的全局写入在分支之后同样可见
+expectReadViews([[
+if true then
+    ProbeBranchX = 1
+elseif true then
+    ProbeBranchY = 2
+else
+    ProbeBranchZ = 3
+end
+local a = ProbeBranchX
+local b = ProbeBranchY
+local c = ProbeBranchZ
+]], {
+    { name = 'ProbeBranchX', view = '1' },
+    { name = 'ProbeBranchY', view = '2' },
+    { name = 'ProbeBranchZ', view = '3' },
+})
+
 -- `---@return ... # 描述` 不吞换行，签名与调用结果保持
 expectReadViews([[
 ---@return string # path of 'doc.json'
@@ -252,4 +271,68 @@ use(second)
 ]], {
     { name = 'first', view = 'string' },
     { name = 'second', view = 'string' },
+})
+
+-- 函数体返回推断：无注解时按 return 位置合并
+expectReadViews([[
+local function probeValues()
+    return 1, 2
+end
+local first, second = probeValues()
+use(first)
+use(second)
+]], {
+    { name = 'first', view = '1' },
+    { name = 'second', view = '2' },
+})
+
+-- 多个 return 位置按并集合并
+expectReadViews([[
+local function probeValues(flag)
+    if flag then
+        return 1, 2
+    end
+    return 3, 4
+end
+local first, second = probeValues(true)
+use(first)
+use(second)
+]], {
+    { name = 'first', view = '1 | 3' },
+    { name = 'second', view = '2 | 4' },
+})
+
+-- 泛型 for 的元素类型来自迭代函数返回
+expectReadViews([[
+local function probeNext()
+    return 1, 2
+end
+for x, y in probeNext do
+    ProbeLoopX = x
+    ProbeLoopY = y
+end
+local a = ProbeLoopX
+local b = ProbeLoopY
+]], {
+    { name = 'ProbeLoopX', view = '1' },
+    { name = 'ProbeLoopY', view = '2' },
+})
+
+-- 泛型 for 的迭代器来自函数调用返回值
+expectReadViews([[
+local function probeNext()
+    return 1, 2
+end
+local function probePairs()
+    return probeNext
+end
+for x, y in probePairs() do
+    ProbeCallX = x
+    ProbeCallY = y
+end
+local a = ProbeCallX
+local b = ProbeCallY
+]], {
+    { name = 'ProbeCallX', view = '1' },
+    { name = 'ProbeCallY', view = '2' },
 })

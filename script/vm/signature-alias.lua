@@ -16,15 +16,15 @@ function Inference:inferGenericAliasArgument(scope, nodeId, actual, tableLiteral
     if not nameNode or ast.kind[nameNode] ~= 'cat-name' then
         return false
     end
-    local aliases = annotation.genericAliasDeclarations(vm, scope.uri, ast.data[nameNode])
-    if not aliases then
-        return false
-    end
     local argumentNodes = {}
     local argument = ast.next[nameNode]
     while argument do
         argumentNodes[#argumentNodes+1] = argument
         argument = ast.next[argument]
+    end
+    local aliases = annotation.genericAliasDeclarations(vm, scope.uri, ast.data[nameNode], #argumentNodes)
+    if not aliases then
+        return false
     end
     for _, alias in ipairs(aliases) do
         if #alias.parameters ~= #argumentNodes then

@@ -39,6 +39,96 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     return ls.vm.evaluateNode(context, targetUri, write.initializer, write.returnIndex)
 end
 
+---@param key VM.Value
+---@param fieldKey? VM.Value
+---@return boolean?
+local function matchesDynamicField(key, fieldKey)
+    local forward = ls.vm.canCast(key, fieldKey)
+    local backward = ls.vm.canCast(fieldKey, key)
+    if forward or backward then
+        return true
+    end
+    if forward == nil or backward == nil then
+        return nil
+    end
+    return false
+end
+
+---@param key? VM.Value
+---@return boolean
+local function isDynamicFieldKey(key)
+    local keyType = ls.vm.asType(key)?.type
+    return keyType == 'integer' or keyType == 'number' or keyType == 'float'
+        or keyType == 'string' or keyType == 'boolean' or keyType == 'any' or keyType == 'unknown'
+        or keyType == 'table' or keyType == 'function' or keyType == 'thread' or keyType == 'userdata'
+end
+
+---@param abstract VM.Type
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateIndexTableField(abstract, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        local values = ls.vm.createUnion()
+        local status
+        for _, member in union:each() do
+            local value, complete, memberStatus = evaluateIndexTableField(abstract, member, queryStatus)
+            if queryStatus then
+                if memberStatus == 'unknown' or status and status ~= memberStatus then
+                    return nil, false, 'unknown'
+                end
+                status = memberStatus
+            elseif not complete then
+                return nil, false, 'unknown'
+            else
+                values:add(value)
+            end
+        end
+        if queryStatus then
+            return nil, false, status or 'unknown'
+        end
+        return values:result(), true, 'unknown'
+    end
+    if isDynamicFieldKey(key) then
+        assert(key ~= nil)
+        local fields = abstract.indexers or {}
+        if abstract.indexer then
+            fields = { { key = abstract.indexer[1], value = abstract.indexer[2] } }
+        end
+        local values = ls.vm.createUnion()
+        local found = false
+        for _, field in ipairs(fields) do
+            local matched = matchesDynamicField(key, field.key)
+            if matched == nil then
+                return nil, false, 'unknown'
+            end
+            if matched then
+                found = true
+                values:add(field.value)
+            end
+        end
+        if found then
+            return values:result(), not queryStatus, 'found'
+        end
+        return nil, not queryStatus, 'missing'
+    end
+    if type(key) ~= 'string' and type(key) ~= 'number' and type(key) ~= 'boolean' then
+        return nil, false, 'unknown'
+    end
+    assert(key ~= nil)
+    local value, complete, found = ls.vm.findIndexField(abstract, key)
+    if not complete then
+        return nil, false, 'unknown'
+    end
+    if not found then
+        return nil, not queryStatus, 'missing'
+    end
+    return value, not queryStatus, 'found'
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
@@ -246,9 +336,8 @@ local function declaredDynamicFields(vm, target, key, queryStatus)
     ---@param node? integer|false
     ---@return boolean
     local function add(fieldKey, value, optional, node)
-        local forward = ls.vm.canCast(key, fieldKey)
-        local backward = ls.vm.canCast(fieldKey, key)
-        if forward or backward then
+        local matched = matchesDynamicField(key, fieldKey)
+        if matched then
             found = true
             keys.n = keys.n + 1
             keys[keys.n] = fieldKey
@@ -265,7 +354,7 @@ local function declaredDynamicFields(vm, target, key, queryStatus)
                     members:add(nil)
                 end
             end
-        elseif forward == nil or backward == nil then
+        elseif matched == nil then
             return false
         end
         return true
@@ -342,10 +431,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments)
         end
         return members:result(), true, 'unknown'
     end
-    local keyType = ls.vm.asType(key)?.type
-    local dynamicKey = keyType == 'integer' or keyType == 'number' or keyType == 'float'
-                    or keyType == 'string' or keyType == 'boolean' or keyType == 'any' or keyType == 'unknown'
-                    or keyType == 'table' or keyType == 'function' or keyType == 'thread' or keyType == 'userdata'
+    local dynamicKey = isDynamicFieldKey(key)
     if not dynamicKey and type(key) ~= 'string' and type(key) ~= 'number' and type(key) ~= 'boolean' then
         return nil, false, 'unknown'
     end
@@ -667,6 +753,9 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
                 return nil, true, 'missing'
             end
             return nil, false, 'unknown'
+        end
+        if abstract.indexer or abstract.indexers then
+            return evaluateIndexTableField(abstract, key, queryStatus)
         end
         if abstract.fields then
             if type(key) ~= 'string' then

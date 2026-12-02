@@ -30,6 +30,13 @@
 - 代码：`script/vm/annotation.lua`、`script/vm/signature-overload.lua`。
 - 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
 
+## 快照 VM：同名泛型别名与普通索引表
+
+- 断言：同名别名按实参数量选择，普通别名与多个泛型别名可共存；匹配结果支持展开、字段读取、调用反推和跨文件换代。普通索引表的字面量键优先精确及最窄匹配，动态键合并可能命中的值，缺失键为 `nil`；未解析或冲突的匹配保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前 `---@type { [string]: boolean }` 的字段读取未完成，改后 `value.x` 为 `boolean`；旧行为见 `test/node/generic.lua`、`test/node/get.lua`。
+- 代码：`script/vm/annotation.lua`、`script/vm/signature-alias.lua`、`script/vm/field.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
 ## 快照 VM：类索引跨继承的具体键优先
 
 - 断言：父类具体字面量索引优先于子类匹配的宽索引，数字、字符串和布尔键均可读取；父类未解析时，子类宽索引不能确定结果。

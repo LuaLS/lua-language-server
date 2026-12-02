@@ -134,21 +134,35 @@ end
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
+---@param arity integer
 ---@return VM.GenericAliasDeclaration[]? declarations
-local function genericAliasDeclarations(vm, uri, name)
+local function genericAliasDeclarations(vm, uri, name, arity)
     local declarations, isClass = typeDeclarations(vm, uri, name)
     if isClass or #declarations == 0 then
         return nil
     end
     local result = {}
-    local arity
     for _, declaration in ipairs(declarations) do
-        local parameters = genericAliasParameters(vm, declaration)
-        if not parameters or arity and #parameters ~= arity then
-            return nil
+        local ast = assert(vm.files[declaration.uri])
+        local group = genericAliasBody(ast, declaration.node)
+        if group then
+            local count = 0
+            local entry = ast.first[group]
+            while entry do
+                count = count + 1
+                entry = ast.next[entry]
+            end
+            if count == arity then
+                local parameters = genericAliasParameters(vm, declaration)
+                if not parameters then
+                    return nil
+                end
+                result[#result+1] = { declaration = declaration, parameters = parameters }
+            end
         end
-        arity = #parameters
-        result[#result+1] = { declaration = declaration, parameters = parameters }
+    end
+    if #result == 0 then
+        return nil
     end
     return result
 end
@@ -449,15 +463,15 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
             return result, true
         end
 
-        local aliasDeclarations = genericAliasDeclarations(vm, uri, name)
-        if not aliasDeclarations then
-            return nil, false
-        end
         local argumentNodes = {}
         local argument = ast.next[nameNode]
         while argument do
             argumentNodes[#argumentNodes+1] = argument
             argument = ast.next[argument]
+        end
+        local aliasDeclarations = genericAliasDeclarations(vm, uri, name, #argumentNodes)
+        if not aliasDeclarations then
+            return nil, false
         end
         for _, alias in ipairs(aliasDeclarations) do
             if #alias.parameters ~= #argumentNodes then
@@ -585,8 +599,19 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
         end
         return ls.vm.createType(name, declarations), true
     end
+    local aliases = {}
+    for _, declaration in ipairs(declarations) do
+        local targetAst = assert(vm.files[declaration.uri])
+        local generics = genericAliasBody(targetAst, declaration.node)
+        if not generics then
+            aliases[#aliases+1] = declaration
+        end
+    end
+    if #aliases == 0 then
+        return nil, false
+    end
     local alias = ls.vm.createType(name)
-    alias.aliases = declarations
+    alias.aliases = aliases
     alias.owner = vm
     alias.generation = vm.generation
     return alias, true
@@ -682,7 +707,7 @@ end
 ---@field genericClassDeclaration fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?
 ---@field genericParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
 ---@field genericClassIndexField fun(vm: VM, declaration: VM.TypeDeclaration): string?, string?
----@field genericAliasDeclarations fun(vm: VM, uri: Uri, name: string): VM.GenericAliasDeclaration[]?
+---@field genericAliasDeclarations fun(vm: VM, uri: Uri, name: string, arity: integer): VM.GenericAliasDeclaration[]?
 ---@field genericAliasParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
 return {
     declarationBody = declarationBody,

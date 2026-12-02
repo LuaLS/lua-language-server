@@ -1696,6 +1696,168 @@ local box
 return box.value
 ]], 'string')
 
+expectReturnType([[
+---@alias Alias boolean
+---@alias Alias<T> { [T]: boolean }
+---@alias Alias<K, V> { [K]: V }
+---@type Alias
+local value
+return value
+]], 'boolean')
+
+expectReturnType([[
+---@type { [string]: boolean }
+local value
+return value.x
+]], 'boolean')
+
+expectReturn([[
+---@type { [1]: false, [integer]: boolean, [number]: string }
+local value
+return value[1]
+]], false)
+
+expectReturnType([[
+---@type { [1]: false, [integer]: boolean, [number]: string }
+local value
+return value[2]
+]], 'boolean')
+
+expectReturnType([[
+---@type { [integer]: boolean, [number]: string }
+local value
+---@type number
+local key
+return value[key]
+]], 'boolean | string')
+
+expectReturnType([[
+---@type { [string]: boolean }?
+local value
+return value?['x']
+]], 'boolean | nil', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@type { [string]: boolean }
+local value
+---@type 'x' | 1
+local key
+return value[key]
+]], 'boolean | nil')
+
+expectReturn([[
+---@type { [string]: boolean }
+local value
+return value[1]
+]], nil)
+
+expectFieldStatuses([[
+---@type { ['present']: false }
+local value
+return value.present, value.absent
+]], { { 'found', true, false }, { 'missing', true } })
+
+expectIncomplete [[
+---@type { [Missing]: boolean }
+local value
+return value.x
+]]
+
+expectIncomplete [[
+---@type { [string]: boolean, [string]: number }
+local value
+return value.x
+]]
+
+expectReturnType([[
+---@alias Alias { [any]: any }
+---@alias Alias<T> { [T]: boolean }
+---@alias Alias<K, V> { [K]: V }
+---@type Alias<string>
+local value
+return value.x
+]], 'boolean')
+
+expectReturnType([[
+---@alias Alias { [any]: any }
+---@alias Alias<T> { [T]: boolean }
+---@alias Alias<K, V> { [K]: V }
+---@type Alias<string, integer>
+local value
+return value.x
+]], 'integer')
+
+expectReturnType([[
+---@alias Alias<T> T[]
+---@alias Alias<K, V> { [K]: V }
+---@type fun<T>(value: Alias<T>): [T]
+local function infer(value) end
+return infer({ 42 })
+]], '[42]')
+
+expectReturnType([[
+---@alias Alias<T> T[]
+---@alias Alias<K, V> { [K]: V }
+---@type fun<K, V>(value: Alias<K, V>): [K, V]
+local function infer(value) end
+---@type { [number]: string }
+local value
+return infer(value)
+]], '[number, string]')
+
+expectReturnType([[
+---@alias Alias<T> T
+---@alias Alias<U> U | boolean
+---@alias Alias<K, V> V
+---@type Alias<string>
+local value
+return value
+]], 'string | boolean')
+
+expectReturnType([[
+---@alias Alias<T: number> T
+---@alias Alias<K, V> V
+---@type Alias<string, integer>
+local value
+return value
+]], 'integer')
+
+expectIncomplete [[
+---@alias Alias<T: number> T
+---@alias Alias<K, V> V
+---@type Alias<integer>
+local value
+return value
+]]
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@alias Alias<T> { [T]: boolean }
+    ---@alias Alias<K, V> { [K]: V }
+    ]])
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@type Alias<string, integer>
+    local value
+    return value.x
+    ]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
+    publishCode(vm, 'types.lua', [[
+    ---@alias Alias<T> { [T]: boolean }
+    ---@alias Alias<K, V> { [K]: false }
+    ]])
+    value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, false)
+    vm:publish('types.lua', nil)
+    value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, false)
+    lt.assertEquals(value, nil)
+end
+
 expectReturn([[
 ---@alias Maybe<T> T
 ---@type Maybe<nil>

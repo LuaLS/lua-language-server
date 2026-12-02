@@ -9,14 +9,45 @@ local function publishCode(vm, code, options)
     return ast
 end
 
-local function expectReturnView(code, expected, options)
+---@param code string
+---@param options? table
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateReturn(code, options)
     local vm = newVM()
     local ast = publishCode(vm, code, options)
-    local value, complete = vm:evaluate('test.lua', returnRead(ast))
+    return vm:evaluate('test.lua', returnRead(ast))
+end
+
+local function expectReturnView(code, expected, options)
+    local value, complete = evaluateReturn(code, options)
     lt.assertEquals(complete, true, code)
     value, complete = ls.vm.expandAliases(value)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
+end
+
+local function expectSignature(code, expected)
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.isSignature(value), true, code)
+    ---@cast value VM.Signature
+    lt.assertEquals(#value.parameters, expected.parameters, code)
+    lt.assertEquals(#value.returns, expected.returns, code)
+    if expected.parameters >= 3 then
+        local second = assert(value.parameters[2])
+        local third = assert(value.parameters[3])
+        lt.assertEquals(second.optional, true, code)
+        lt.assertEquals(third.variadic, true, code)
+    end
+    local generics = {}
+    for name in pairs(value.generics) do
+        generics[#generics+1] = name
+    end
+    table.sort(generics)
+    lt.assertEquals(table.concat(generics, ','), expected.generics, code)
 end
 
 expectReturnView([[
@@ -147,3 +178,33 @@ expectReturnView([[
 ProbeNilKey[nil] = 10
 return 1
 ]], '1')
+
+expectReturnView([[
+local t = {
+    insert = 1,
+}
+ProbeTableGlobal = t
+return ProbeTableGlobal.insert
+]], '1')
+
+expectReturnView([[
+x, y, z = f1(), f2()
+return 1
+]], '1')
+
+expectReturnView([[
+local x, y, z = f1(), f2()
+return 1
+]], '1')
+
+expectReturnView([[
+local x, y, z = f1()
+return 1
+]], '1')
+
+expectSignature([[
+---@alias ProbeAsync async fun<T1: table, T2>(a: T1, b?: string, ...: T2): (T2[], desc: string?, ...: T1)
+---@type ProbeAsync
+local value
+return value
+]], { parameters = 3, returns = 3, generics = 'T1,T2' })

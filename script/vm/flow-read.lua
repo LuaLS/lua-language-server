@@ -22,14 +22,16 @@ end
 ---@param point VM.FlowPoint
 ---@param declaration integer
 ---@param captured boolean
+---@param limit? integer 只看该序号之前的事件
 ---@return integer? source 写入来源
 ---@return boolean uncertain 无法排除闭包写入
-local function lastLocalEffect(point, declaration, captured)
+local function lastLocalEffect(point, declaration, captured, limit)
     local events = point.events
     if not events then
         return nil, false
     end
-    for index = #events, 1, -1 do
+    local last = limit and math.min(limit - 1, #events) or #events
+    for index = last, 1, -1 do
         local event = events[index]
         if event.kind == 'write' and event.declaration == declaration then
             return event.source, false
@@ -164,6 +166,11 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
                 goto continue
             end
             local captured = graph.capturedWrites[declaration] == true
+            local pointSource, pointUncertain = lastLocalEffect(point, declaration, captured, entryRead.order)
+            if pointSource or pointUncertain then
+                graph.valueReads[read] = pointSource and { pointSource } or false
+                goto continue
+            end
             local uncertain = captured and hasCallBefore(point, entryRead.order)
             local visited, sources, pending = {}, {}, { point }
             while #pending > 0 and not uncertain do

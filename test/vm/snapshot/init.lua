@@ -1,6 +1,7 @@
 test.require 'test.vm.snapshot.evaluation'
 test.require 'test.vm.snapshot.type-compatibility'
 test.require 'test.vm.snapshot.type-value'
+test.require 'test.vm.snapshot.flow'
 test.require 'test.vm.snapshot.narrowing'
 test.require 'test.vm.snapshot.cache'
 test.require 'test.vm.snapshot.worker'

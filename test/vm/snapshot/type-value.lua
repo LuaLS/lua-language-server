@@ -214,6 +214,22 @@ return shape[1]
 ]], '1')
 
 expectReturnView([[
+ProbeNested.B.C = 1
+return ProbeNested
+]], '{ B: { C: 1 } }')
+
+expectReturnView([[
+ProbeNested.B.C = 1
+ProbeNested.B.D = 2
+return ProbeNested
+]], '{ B: { C: 1, D: 2 } }')
+
+expectReturnView([[
+ProbeNested.B.C = 1
+return ProbeNested.B.C
+]], '1')
+
+expectReturnView([[
 local t = {
     insert = 1,
 }

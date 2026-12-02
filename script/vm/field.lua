@@ -4,6 +4,71 @@ local annotation = require 'vm.annotation'
 
 ---@alias VM.FieldStatus 'found'|'missing'|'unknown'
 
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateGlobalFieldTable(context, uri, nodeId, name)
+    local vm = context.vm
+    local graph = vm:getGraph(uri)
+    local entries = graph?.globalFieldWrites
+    if not entries or #entries == 0 then
+        return nil, true
+    end
+    local ast = assert(vm.files[uri])
+    local offset = guide.getRange(ast, nodeId)
+    local tree = {}
+    local found = false
+    for _, entry in ipairs(entries) do
+        if entry.name == name and entry.finish <= offset then
+            local value
+            local complete = true
+            if entry.initializer == true then
+                value = nil
+            elseif type(entry.initializer) == 'number' then
+                local initializer = entry.initializer
+                ---@cast initializer integer
+                value, complete = ls.vm.evaluateNode(context, uri, initializer, entry.returnIndex)
+                if not complete then
+                    return nil, false
+                end
+            end
+            local node = tree
+            for index = 1, #entry.path - 1 do
+                local key = entry.path[index]
+                node[key] = node[key] or {}
+                node = node[key]
+            end
+            node[entry.path[#entry.path]] = { value = value, leaf = true }
+            found = true
+        end
+    end
+    if not found then
+        return nil, true
+    end
+    ---@param node table
+    ---@return VM.Value
+    local function build(node)
+        local keys = {}
+        for key in pairs(node) do
+            keys[#keys+1] = key
+        end
+        table.sort(keys)
+        local fields = {}
+        for _, key in ipairs(keys) do
+            local child = node[key]
+            fields[#fields+1] = {
+                name = key,
+                value = child.leaf and child.value or build(child),
+            }
+        end
+        return ls.vm.createRecord(fields)
+    end
+    return build(tree), true
+end
+
 --- 读取共享环境中在该位置可见的字段值。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -15,7 +80,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     local vm = context.vm
     local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name)
     if not writes then
-        return nil, true
+        return evaluateGlobalFieldTable(context, uri, nodeId, name)
     end
     local targetUri, target = uri, writes[uri]
     if not target then

@@ -19,6 +19,7 @@ local declaredTypeKinds = {
 
 local MAX_ACTIVE_LOCALS = 200
 
+---@alias VM.GlobalFieldWrite { name: string, path: (string|number|boolean)[], finish: integer, initializer: integer|boolean, returnIndex?: integer }
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
 ---@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer }
 
@@ -50,6 +51,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field fieldReadWrites table<integer, { write: VM.FieldWrite, conditional?: true }[]>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
+---@field globalFieldWrites? VM.GlobalFieldWrite[]
 ---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
 ---@field collectBindingDiagnostics fun(self: VM.Graph, ast: LuaParser.AstSnapshot)
 local Graph = Class 'VM.Graph'
@@ -106,6 +108,33 @@ local function environmentName(ast, nodeId)
         and ast.kind[field] == 'field-name' then
             return ast.data[field], receiver
         end
+    end
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@return integer? root
+---@return (string|number|boolean)[]? path
+local function environmentRoot(ast, nodeId)
+    local path = {}
+    local node = nodeId
+    while ast.kind[node] == 'field' do
+        local receiver = ast.first[node]
+        local keyNode = receiver and ast.next[receiver]
+        local kind = ast.kind[keyNode]
+        local key
+        if kind == 'field-name' or kind == 'string' or kind == 'integer'
+        or kind == 'float' or kind == 'boolean' then
+            key = ast.data[keyNode]
+        end
+        if key == nil then
+            return
+        end
+        table.insert(path, 1, key)
+        node = assert(receiver)
+    end
+    if ast.kind[node] == 'read' then
+        return node, path
     end
 end
 
@@ -412,6 +441,18 @@ local function bindAssignment(ast, statement, locals, graph)
                     initializer = false
                 end
                 graph.implicitEnvironment = initializer
+            end
+        end
+        if graph.globalFieldWrites and ast.kind[target] == 'field' then
+            local root, path = environmentRoot(ast, target)
+            if root and path and ast.data[root] and graph.environments[root] == true then
+                graph.globalFieldWrites[#graph.globalFieldWrites+1] = {
+                    name = ast.data[root],
+                    path = path,
+                    finish = finish,
+                    initializer = slot and slot.call or initializer,
+                    returnIndex = slot and slot.index,
+                }
             end
         end
         local name, receiver = environmentName(ast, target)
@@ -765,6 +806,7 @@ function Graph:__init(ast, parent)
         self.outerLocals          = parent.outerLocals
         self.environments         = parent.environments
         self.globalWrites         = parent.globalWrites
+        self.globalFieldWrites    = parent.globalFieldWrites
         self.signatures           = parent.signatures
         self.noReturnSignatures   = parent.noReturnSignatures
         self.narrowSignatures     = parent.narrowSignatures
@@ -799,6 +841,7 @@ function Graph:__init(ast, parent)
     self.castTargets          = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
+    self.globalFieldWrites    = {}
     self.fieldWrites          = {}
     self.fieldWritesByNode    = {}
     self.fieldReadWrites      = {}

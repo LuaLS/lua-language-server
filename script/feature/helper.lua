@@ -1,6 +1,25 @@
 ---@class Feature.Helper
 ls.feature.helper = {}
 
+--- 取得文档当前版本的解析快照与作用域，版本不一致时返回 nil。
+---@async
+---@param uri Uri
+---@return LuaParser.AstSnapshot? snapshot
+---@return Document? document
+---@return Scope? scope
+function ls.feature.helper.awaitSnapshot(uri)
+    local document, scope = ls.scope.findDocument(uri)
+    if not document or not scope then
+        return nil
+    end
+    local version = document.version
+    local snapshot = scope:awaitSnapshot(uri)
+    if not snapshot or snapshot ~= document.ast or version ~= document.version then
+        return nil
+    end
+    return snapshot, document, scope
+end
+
 ---@param results Location[]
 ---@return Location[]
 function ls.feature.helper.organizeResultsByRange(results)

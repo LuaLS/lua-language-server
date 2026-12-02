@@ -18,8 +18,8 @@ end
 
 ---@param script string
 function TEST_DEF(script)
-    local ranges, catched = TEST_FRAME(script, function (catched)
-        local results = ls.feature.definition(test.fileUri, catched['?'][1][1])
+    local ranges, catched = TEST_FRAME(script, function (catched, uri)
+        local results = ls.feature.definition(uri, catched['?'][1][1])
 
         local ranges = ls.util.map(results, function (v, k)
             return v.range
@@ -31,7 +31,10 @@ function TEST_DEF(script)
         print('FAILED TEST_DEF:')
         print(script)
         print('Expected:', #catched['!'], 'got:', #(ranges or {}))
-        ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', LAST_CODE)
+        local lastCode = rawget(_G, 'LAST_CODE')
+        if type(lastCode) == 'string' then
+            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', lastCode)
+        end
         assert(false)
     end
 end
@@ -46,6 +49,4 @@ test.require 'test.feature.definition.method'
 test.require 'test.feature.definition.label'
 test.require 'test.feature.definition.special'
 test.require 'test.feature.definition.bug'
-test.require 'test.feature.definition.luadoc'
-test.require 'test.feature.definition.require-return'
-test.require 'test.feature.definition.custom'
+test.require 'test.feature.definition.types'

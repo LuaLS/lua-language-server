@@ -12,6 +12,98 @@ local guide = require 'parser.guide'
 ---@type Feature.Provider<Feature.Definition.Param>
 local providers = ls.feature.helper.providers()
 
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return integer start
+---@return integer finish
+local function definitionRange(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    if kind == 'field' or kind == 'safe-field'
+    or kind == 'method' or kind == 'safe-method' then
+        local receiver = ast.first[nodeId]
+        local name = receiver and ast.next[receiver]
+        if name then
+            return guide.getRange(ast, name)
+        end
+    end
+    local start, finish = guide.getRange(ast, nodeId)
+    if kind == 'table-name' then
+        finish = start + #ast.data[nodeId]
+    end
+    return start, finish
+end
+
+---@param param Feature.Definition.Param
+---@param name string
+---@param source integer
+---@return Location[]
+local function typeDefinitions(param, name, source)
+    local graph = param.vm:getGraph(param.uri)
+    ---@type VM.TypeDeclaration[]
+    local classes = {}
+    ---@type VM.TypeDeclaration[]
+    local aliases = {}
+    ---@type table<string, true>
+    local seen = {}
+    ---@param uri Uri
+    ---@param declarations integer[]
+    local function collect(uri, declarations)
+        local ast = param.vm.files[uri]
+        if not ast then
+            return
+        end
+        for _, declaration in ipairs(declarations) do
+            local key = '{}:{}' % { uri, declaration }
+            if not seen[key] then
+                seen[key] = true
+                local kind = ast.kind[declaration]
+                local target = kind == 'class' and classes or kind == 'cat-alias' and aliases
+                if target then
+                    target[#target+1] = {
+                        uri = uri,
+                        node = declaration,
+                        filename = uri:match('[^/\\]+$') or uri,
+                    }
+                end
+            end
+        end
+    end
+    collect(param.uri, graph?.localTypes?[name] or {})
+    for uri, declarations in pairs(param.vm:getClassDeclarations(name) or {}) do
+        collect(uri, declarations)
+    end
+    if #classes == 0 then
+        for uri, declarations in pairs(param.vm:getAliasDeclarations(name) or {}) do
+            collect(uri, declarations)
+        end
+        classes = aliases
+    end
+
+    local results = {}
+    for _, declaration in ipairs(classes) do
+        local ast = assert(param.vm.files[declaration.uri])
+        local kind = ast.kind[declaration.node]
+        local nameNode = kind == 'class' and declaration.node or ast.first[declaration.node]
+        if kind ~= 'class' and ast.kind[nameNode] == 'cat-attributes' then
+            nameNode = ast.next[nameNode]
+        end
+        if nameNode then
+            local start, finish = guide.getRange(ast, nameNode)
+            if kind == 'class' then
+                finish = start + #ast.data[nameNode]
+            end
+            local originStart, originFinish = guide.getRange(param.snapshot, source)
+            results[#results+1] = {
+                uri = declaration.uri,
+                range = { start, finish },
+                originUri = param.uri,
+                originRange = { originStart, originFinish },
+            }
+        end
+    end
+    return results
+end
+
 ---查询定义位置。
 ---@async
 ---@param uri Uri
@@ -50,18 +142,69 @@ end
 ls.feature.provider.definition(function (param, action)
     local nodeId = param.document:findSnapshotNode(param.offset, 'read')
     if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'name')
+    end
+    if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'field')
+    end
+    if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'safe-field')
+    end
+    if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'method')
+    end
+    if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'safe-method')
+    end
+    if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'label-name')
+    end
+    if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'cat-name')
+    end
+    if not nodeId then
         return
     end
+    local kind = param.snapshot.kind[nodeId]
+    if kind == 'cat-name' then
+        for _, location in ipairs(typeDefinitions(param, param.snapshot.data[nodeId], nodeId)) do
+            action.push(location)
+        end
+        return
+    end
+    if kind == 'name' then
+        local start, finish = guide.getRange(param.snapshot, nodeId)
+        action.push {
+            uri = param.uri,
+            range = { start, finish },
+            originRange = { start, finish },
+        }
+        return
+    end
+    local declarations = param.vm:getDefinitions(param.uri, nodeId)
     local graph = param.vm:getGraph(param.uri)
     local target = graph?.definitions?[nodeId]
-    if not target then
+    local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
+    if declarations then
+        for uri, locations in pairs(declarations) do
+            local targetSnapshot = assert(param.vm.files[uri], 'definition target snapshot missing')
+            for _, location in ipairs(locations) do
+                local targetStart, targetFinish = definitionRange(targetSnapshot, location)
+                action.push {
+                    uri = uri,
+                    range = { targetStart, targetFinish },
+                    originRange = { originStart, originFinish },
+                }
+            end
+        end
         return
     end
-    local targetStart, targetFinish = guide.getRange(param.snapshot, target)
-    local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
-    action.push {
-        uri = param.uri,
-        range = { targetStart, targetFinish },
-        originRange = { originStart, originFinish },
-    }
+    if target then
+        local targetStart, targetFinish = guide.getRange(param.snapshot, target)
+        action.push {
+            uri = param.uri,
+            range = { targetStart, targetFinish },
+            originRange = { originStart, originFinish },
+        }
+    end
 end)

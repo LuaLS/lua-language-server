@@ -17,9 +17,14 @@ local function openHover(script)
     assert(scope:awaitSnapshot(uri), '解析失败')
     local mark = catched['?']?[1]?[1]
     if not mark then
+        scope.vm:publish(uri, nil)
+        scope.vm:flushPublications()
         return nil
     end
-    return ls.feature.hover(uri, mark)
+    local hover = ls.feature.hover(uri, mark)
+    scope.vm:publish(uri, nil)
+    scope.vm:flushPublications()
+    return hover
 end
 
 ---@async
@@ -45,5 +50,23 @@ function TEST_HOVER(script, expects)
     end
 end
 
+---@async
+---@param script string
+---@param callback fun(catched: table, uri: Uri): any
+---@return any
+---@return table
+function TEST_FRAME(script, callback)
+    local text, catched = test.catch(script, '!?')
+    caseIndex = caseIndex + 1
+    local uri = root / ('case{}.lua' % { caseIndex })
+    local file <close> = ls.file.setServerText(uri, text)
+    assert(scope:awaitSnapshot(uri), '解析失败')
+    local result = callback(catched, uri)
+    scope.vm:publish(uri, nil)
+    scope.vm:flushPublications()
+    return result, catched
+end
+
 -- 旧引擎用例保留在 test/feature/*-legacy，供迁移对照，不在此加载。
 test.require 'test.feature.hover'
+test.require 'test.feature.definition'

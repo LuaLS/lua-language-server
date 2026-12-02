@@ -264,7 +264,7 @@ local function expectReadTypes(code, expected, options, name)
             value, complete = ls.vm.expandAliases(value)
             lt.assertEquals(complete, true, code)
             local actual = ls.vm.viewValue(value)
-            lt.assertEquals(actual, expected[index], code)
+            lt.assertEquals(actual, expected[index], 'read #{} of {}\n{}' % { index, name, code })
         end
     end
     lt.assertEquals(index, #expected, code)
@@ -566,6 +566,22 @@ else
     use(value)
 end
 ]], { 'any', 'false | nil', 'truly' })
+
+local negatedOr = [[
+---@type any
+local first
+---@type any
+local second
+---@type any
+local third
+if not (first or second or third) then
+    return first, second, third
+end
+]]
+
+expectReadTypes(negatedOr, { 'any', 'false | nil' }, nil, 'first')
+expectReadTypes(negatedOr, { 'any', 'false | nil' }, nil, 'second')
+expectReadTypes(negatedOr, { 'any', 'false | nil' }, nil, 'third')
 
 expectReadTypes([[
 ---@alias Maybe string

@@ -34,6 +34,10 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **WHEN** `x` 初始化为 `42`，且仅一条可达分支将它改为 `7`
 - **THEN** 合流后的读点 SHALL 得到 `42 | 7`
 
+#### Scenario: 短路 OR 按各自读点收窄
+- **WHEN** `first`、`second`、`third` 均为 `any`，条件为 `not (first or second or third)`
+- **THEN** 每个操作数在自身真假值被测试前 SHALL 保持 `any`；该条件成立分支中的三个值 SHALL 分别收窄为 `false | nil`
+
 #### Scenario: 数值常量折叠使用读点值
 - **WHEN** 在 `local x = 1; x = 2; return x + 1` 中查询返回表达式
 - **THEN** VM SHALL 折叠为 `3`，不得使用旧的初始化值

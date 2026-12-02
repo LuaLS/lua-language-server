@@ -257,6 +257,12 @@
     在「追踪 `or` 为假」的合取方向同样会漏键，形状是 `if not (A or B or C)`
     （`(A or B) or C` 的嵌套左侧）——需要先构造目标工程实例再决定动不动
 
+## 快照 VM：取反 OR 的短路读点收窄
+- 断言：在 `if not (first or second or third)` 中，每个操作数在自身真假值被测试前保留原类型；
+  条件成立分支中的各操作数读取均收窄为 `false | nil`。
+- 证据：`test/vm/snapshot/narrowing.lua`（`negatedOr`）
+- 状态：成立（快照 VM 回归；不改变上方旧 tracer 遗留项的状态）
+
 ## F6 `type(x) == 'string'` 一族的收窄依赖 F2 的反推，不能一刀切
 - 断言：实参自己**没有**类型（`any`/`unknown`）时，反推是该族收窄的唯一来源，必须保留
 - 证据：test/coder/flow.lua（`--!include type` 的两组用例：未注解 `local x`、`string|number|boolean`）

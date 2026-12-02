@@ -756,6 +756,13 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             end
             bindAssignment(ast, statement, locals, graph)
         end
+        if kind:sub(1, 4) == 'cat-' then
+            local node = ast.first[statement]
+            while node do
+                bindExpression(ast, node, locals, graph)
+                node = ast.next[node]
+            end
+        end
         local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
         declaredType = (

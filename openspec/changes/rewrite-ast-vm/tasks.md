@@ -153,7 +153,7 @@
 	- [x] 7.2c 已修复：`---@param` 标注的形参在函数体内读取现按声明类型求值。`bindFunction` 记录形参所属函数与序号，`evaluateParameter` 解析函数签名取值，未注解形参仍为 `any`；`narrow-branch` 两例已迁入（其一是「不反推形参类型」，期望改为 `any`）。
 	- [x] 7.2d 已修复：`---@type` 按位置绑定多名 `local`（`A, B` 分别绑定第一、第二个变量，单类型只绑定第一个，覆盖右侧推断，循环体内首句同样生效）；`type-annotation` 的多值绑定用例已迁入。
 	- [ ] 7.2e `test/coder/custom.lua` 依赖自定义类型系统（`--[[@@@]]` DSL），新 VM 未接入，暂不迁移。
-	- [ ] 7.2f `test/coder/lua55.lua` 的 `$x` 见证类型：新旧引擎均未实现，记录缺口。
+	- [x] 7.2f 已实现 `$x` 见证类型：`$name` 求值该名字的读取值并转为类型，`$t['x']` 走类型字段查询；注解子树在 `bindBlock` 中补做绑定，使 `castTarget` 生成的读取节点能解析到局部或全局。`type-value.lua` 补局部字段与全局两例。
 	- [x] 7.2g `metatable.lua`：可迁用例已迁——别名泛型（`T[]`、`T['__index']`）、`---@type` 作用于全局赋值的多返回与泛型实例化、`---@return` 注解函数；旧文件其余用例直接构造旧 runtime 对象（`rt.variable`/`rt.func`/`rt.field`），属于旧 VM 内部单元测试，无新引擎对应，不迁。
 	- [x] 7.2n 已修复：`---@type` 作用于全局赋值目标。`bindBlock` 对 `assign` 的全局目标按位置绑定声明类型（含 `cat-function` 类型），`evaluateEnvironmentField` 优先返回该声明类型。
 	- [x] 7.2o 已修复：`---@generic` 声明式签名。`declaredSignature` 收集同注解组的 `cat-generic(s)`，纯泛型名按名字绑定、复合泛型（如 `T[]`）经 `expression` 延迟到实例化；补齐 `signature.uri` 供推断使用。

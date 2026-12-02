@@ -614,6 +614,22 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     if kind == 'cat-paren' or kind == 'cat-described' then
         return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings)
     end
+    if kind == 'cat-reference' then
+        local referenceNode = ast.first[nodeId]
+        if not referenceNode then
+            return nil, false
+        end
+        local context = {
+            vm = vm,
+            thread = coroutine.running(),
+            active = {},
+        }
+        local value, complete = ls.vm.evaluateNode(context, uri, referenceNode)
+        if not complete then
+            return nil, false
+        end
+        return abstractTypeValue(value, nil)
+    end
     if nodeId and kind == 'cat-function' then
         return ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings)
     end

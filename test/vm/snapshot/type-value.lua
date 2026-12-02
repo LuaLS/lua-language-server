@@ -277,6 +277,22 @@ return 1
 ]], '1')
 
 expectReturnView([[
+local t = { x = 1 }
+---@alias WitnessField $t['x']
+---@type WitnessField
+local value
+return value
+]], '1')
+
+expectReturnView([[
+WitnessGlobal = 1
+---@alias WitnessValue $WitnessGlobal
+---@type WitnessValue
+local value
+return value
+]], '1')
+
+expectReturnView([[
 local t = {
     insert = 1,
 }

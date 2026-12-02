@@ -93,6 +93,9 @@ local function typeDefinitions(param, name, source)
                 finish = start + #ast.data[nameNode]
             end
             local originStart, originFinish = guide.getRange(param.snapshot, source)
+            if param.snapshot.kind[source] == 'class' then
+                originFinish = originStart + #param.snapshot.data[source]
+            end
             results[#results+1] = {
                 uri = declaration.uri,
                 range = { start, finish },
@@ -166,11 +169,38 @@ ls.feature.provider.definition(function (param, action)
         nodeId = param.document:findSnapshotNode(param.offset, 'cat-see-name')
     end
     if not nodeId then
+        local classNode = param.document:findSnapshotNode(param.offset, 'class')
+        if classNode then
+            local start = guide.getRange(param.snapshot, classNode)
+            local finish = start + #param.snapshot.data[classNode]
+            if start <= param.offset and param.offset <= finish then
+                nodeId = classNode
+            end
+        end
+    end
+    if not nodeId then
+        local aliasNode = param.document:findSnapshotNode(param.offset, 'cat-alias')
+        if aliasNode then
+            local nameNode = param.snapshot.first[aliasNode]
+            if param.snapshot.kind[nameNode] == 'cat-attributes' then
+                nameNode = param.snapshot.next[nameNode]
+            end
+            if nameNode and param.snapshot.kind[nameNode] == 'cat-entry-name' then
+                local start, finish = guide.getRange(param.snapshot, nameNode)
+                if start <= param.offset and param.offset <= finish then
+                    nodeId = nameNode
+                end
+            end
+        end
+    end
+    if not nodeId then
         return
     end
     local kind = param.snapshot.kind[nodeId]
-    if kind == 'cat-name' or kind == 'cat-see-name' then
-        for _, location in ipairs(typeDefinitions(param, param.snapshot.data[nodeId], nodeId)) do
+    if kind == 'cat-name' or kind == 'cat-see-name'
+    or kind == 'class' or kind == 'cat-entry-name' then
+        local name = param.snapshot.data[nodeId]
+        for _, location in ipairs(typeDefinitions(param, name, nodeId)) do
             action.push(location)
         end
         return

@@ -39,3 +39,23 @@ TEST_DEF [[
 ---@alias <!Text!> string
 ---@see <?Text?>
 ]]
+
+TEST_DEF [[
+---@class <!A!>
+---@class <!<?A?>!>
+]]
+
+TEST_DEF [[
+---@alias <!A!> number
+---@alias <!<?A?>!> number
+]]
+
+TEST_DEF [[
+---@class A<T>
+---@type A<?T?>
+]]
+
+TEST_DEF [[
+---@alias List<T> T[]
+---@type List<?T?>
+]]

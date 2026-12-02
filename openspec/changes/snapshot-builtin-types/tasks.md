@@ -2,8 +2,8 @@
 
 ## 1. 内置类型求值
 
-- [x] 1.1 统一新增预设与 `any` 的解析；在 `vm.snapshot.evaluation` 中分别断言注解与别名结果、`never` 与 `nil` 和未完成的区别，以及 `falsy` 的两个实际成员。
-- [x] 1.2 验证普通签名复用预设求值，覆盖固定参数和调用的 `falsy`、显式 `nil`、`never` 槽位；运行 `bin\lua-language-server.exe --test vm.snapshot`，不加入新的流分析断言。
+- [x] 1.1 统一新增预设与 `any` 的解析；在 `vm.evaluation` 中分别断言注解与别名结果、`never` 与 `nil` 和未完成的区别，以及 `falsy` 的两个实际成员。
+- [x] 1.2 验证普通签名复用预设求值，覆盖固定参数和调用的 `falsy`、显式 `nil`、`never` 槽位；运行 `bin\lua-language-server.exe --test vm`，不加入新的流分析断言。
 
 ## 2. 回归与事实记录
 

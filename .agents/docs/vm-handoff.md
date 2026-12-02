@@ -1,4 +1,4 @@
-# 快照 VM 开发交接（2026-11-29）
+# VM 开发交接（2026-11-29）
 
 ## 当前进度
 
@@ -20,5 +20,5 @@
 
 1. 收到开工指示后，先独立落地 `VM.Union`，迁移 `type.lua`、`semantic.lua`、`flow.lua`、`field.lua` 和 feature 展示的识别路径。特别防止新 Union 被当成普通 Lua 表。保持已有相容、收窄、字段状态和显示结果。
 2. 表示拆分验证完后，再按职责拆 `semantic.lua` 的表达式、注解、函数签名和表求值。保留统一求值入口的缓存与递归保护；本轮没有定下 `VM.Table` 或残余交集的对象契约。
-3. 先跑 `bin\lua-language-server.exe --test vm.snapshot`，再跑 `bin\lua-language-server.exe --test --mem-limit=2`、`openspec validate rewrite-ast-vm --strict` 和 `git diff --check`。不运行构建任务，不用旧引擎输出代替新语义诊断。
+3. 先跑 `bin\lua-language-server.exe --test vm`，再跑 `bin\lua-language-server.exe --test --mem-limit=2`、`openspec validate rewrite-ast-vm --strict` 和 `git diff --check`。不运行构建任务，不用旧引擎输出代替新语义诊断。
 4. 开始前先看 `git status --short`。交接提交纳入当时所有已跟踪改动；`test/parser/cats.lua` 与 `openspec/changes/vm-local-flow-join/` 仍未跟踪。已提交的 `test/parser/snapshot.lua` 引用了 `test/parser/cats.lua`，干净检出中需要先补齐这个文件才能运行对应套件。

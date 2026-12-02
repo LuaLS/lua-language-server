@@ -13,16 +13,16 @@
 
 | 模块 | 已看 | 续审入口 |
 | --- | --- | --- |
-| 调用与签名 | 比较普通泛型、重载、可选调用的实参形成和分派，确认两份实现 | `script/vm/signature.lua` 的签名实例化与类型参数绑定；再审 `signature-inference`、`signature-index`、`signature-alias`、重载排序和返回包收窄，对照 `test/vm/snapshot/evaluation.lua` |
+| 调用与签名 | 比较普通泛型、重载、可选调用的实参形成和分派，确认两份实现 | `script/vm/signature.lua` 的签名实例化与类型参数绑定；再审 `signature-inference`、`signature-index`、`signature-alias`、重载排序和返回包收窄，对照 `test/vm/evaluation.lua` |
 | 流分析 | 追普通与安全链的读点、调用记录与字段事实读取；对照短路任务及已有 narrowing 用例 | `script/vm/flow.lua` 的合流与失效、cast 和条件断言；`script/vm/flow-comparison.lua` 解算、分支回归 |
-| 绑定与发布 | 静态核对 `script/vm/vm.lua` 发布批次同时失效图和值、声明索引按文件替换；阅读 VM 绑定诊断遍历、部分主绑定路径和绑定诊断夹具 | `script/parser/init.lua` 的版本元数据、绑定两条路径的一致性、错误恢复；`test/vm/snapshot/cache.lua`、`worker.lua` 与集成测试的时序验证 |
+| 绑定与发布 | 静态核对 `script/vm/vm.lua` 发布批次同时失效图和值、声明索引按文件替换；阅读 VM 绑定诊断遍历、部分主绑定路径和绑定诊断夹具 | `script/parser/init.lua` 的版本元数据、绑定两条路径的一致性、错误恢复；`test/vm/cache.lua`、`worker.lua` 与集成测试的时序验证 |
 | 表达式、注解、字段与类型 | 阅读 `script/vm/expression.lua`，抽查 `semantic` 求值入口、`annotation` 声明查找、`field` 成员求值和 `type`、`value` 中的数据形状 | 完成这些模块及 `table`、`union` 的对照审查，重点看状态分支、类型兼容与对外契约 |
 | 项目集成、测试与文档 | 确认测试入口和绑定诊断、短路契约；识别其余变更 | 补审项目快照、hover 夹具、VM 模块注册、剩余测试与文档；核对 LSP 尚未启用的明确边界 |
 
 ### 验证与决定
 
-- 首次尝试 `bin\lua-language-server.exe --test vm.snapshot` 因宿主缺失未启动。使用 `3rd\luamake\luamake.exe -lto off all` 恢复宿主后，`vm.snapshot` 单独运行通过。
-- 确认 `HEAD` 仍是固定目标且无受控源码改动后，运行 `bin\lua-language-server.exe --test --mem-limit=2`：全部已启用套件通过，含 `tools.facts`、parser 快照、`vm.snapshot`、`project.snapshot` 和 `lsp.hover`。项目夹具 2 个 Lua 文件，求值完成 3/3。未运行外部项目扫描。
+- 首次尝试 `bin\lua-language-server.exe --test vm` 因宿主缺失未启动。使用 `3rd\luamake\luamake.exe -lto off all` 恢复宿主后，`vm` 单独运行通过。
+- 确认 `HEAD` 仍是固定目标且无受控源码改动后，运行 `bin\lua-language-server.exe --test --mem-limit=2`：全部已启用套件通过，含 `tools.facts`、parser 快照、`vm`、`project.snapshot` 和 `lsp.hover`。项目夹具 2 个 Lua 文件，求值完成 3/3。未运行外部项目扫描。
 - 不推进：验证阻塞已解除，但静态审查仍为阶段结果。下一次优先续审同一目标 SHA；目标变化时，检查两次目标之间的净差异是否使既有证据失效。
 - 回填 Skill：开轮先查测试宿主，区分启动受阻与测试失败；大批量改动记录分组覆盖和可续审入口。
 
@@ -38,13 +38,13 @@
 
 - 范围：只实施既有审查意见，不推进基线与固定目标。逐条依据、修复点和验收见 [提交者意见与 Tasklist](./code-review-tasks.md)。
 - 改动：调用实参形成收敛到统一入口；视图展示按当前路径判环；字段写入改由流图按可达前驱收集并用必定写入分析标记条件写入；流点的读取、调用与写入合并为按求值顺序登记的事件流，构建期共享状态收敛为 `VM.FlowBuild`。
-- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过，含事实台账、parser、VM 快照、项目夹具与进程内 hover。新增回归写在 `test/vm/snapshot/evaluation.lua` 与 `test/vm/snapshot/narrowing.lua`。
+- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过，含事实台账、parser、VM 快照、项目夹具与进程内 hover。新增回归写在 `test/vm/evaluation.lua` 与 `test/vm/narrowing.lua`。
 - 下一步：以修复轮之后的提交为新的固定目标续审；先复核这四条的实测行为，再按上表续审入口检查未覆盖模块。
 
 ## 2026-12-02 修复后续审（阶段结果）
 
 - 旧基线：`7683450186ad354fb77bca30bbc755a3b563be0f`；固定目标：`096931631f75a4a16240a817a5112f8cc14f9783`。开轮工作区干净，已验证祖先关系。基线到目标净变更 56 个文件（含审查工件）；上次目标 `0fc03ebaf106ce246240b72a1550e75186dd3b14` 到本次目标净变更 29 个文件。只审快照差异，未逐提交翻历史。
-- 验证：仓库自带 Windows 宿主可用。`bin\lua-language-server.exe --test --mem-limit=2` 全部已启用套件通过，包含新启用的 parser 语法、VM coder、file、config 与 LSP capability；`--test vm.snapshot.evaluation` 和 `--test vm.snapshot.narrowing` 分别通过。未运行外部项目扫描。
+- 验证：仓库自带 Windows 宿主可用。`bin\lua-language-server.exe --test --mem-limit=2` 全部已启用套件通过，包含新启用的 parser 语法、VM coder、file、config 与 LSP capability；`--test vm.evaluation` 和 `--test vm.narrowing` 分别通过。未运行外部项目扫描。
 - 审查意见：`CR-001` 至 `CR-004` 原验收已验证关闭。固定目标另实测 1 项阻塞和 4 项应修（`CR-005` 至 `CR-009`）；函数体返回推断边界待确认（`CR-010`）。触发条件、证据与验收见 [提交者意见与 Tasklist](./code-review-tasks.md)。独立查询使用仓库宿主的 `-e` 入口，未改实现及测试夹具。
 
 | 模块 | 本轮覆盖与证据 | 续审入口 |
@@ -60,7 +60,7 @@
 
 - 口径：用户确认返回值需要推断；原「不读取函数体」的目的是阻止反推形参与返回的类型参数关系（`local function f(x, y) return y, x end` 不得推断为 `fun<A, B>(x: A, y: B): (B, A)`）。已同步 [design.md](../../openspec/changes/rewrite-ast-vm/design.md) 原则 5 与签名段、[tasks.md](../../openspec/changes/rewrite-ast-vm/tasks.md) 3.2b 与 7.2k。
 - 改动：别名展开按路径判环；字段读点按写入结束位置选出末次确定写入，不再依赖收集顺序；动态键写入保留字段写入记录；安全字段在检查成功的路径登记读点；函数体返回推断按 Lua 值包聚合显式 `nil`、末尾调用与可退出路径。
-- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过；本轮改动文件在问题面板中无 error、warning、information。新增回归写在 `test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/narrowing.lua` 与 `test/vm/snapshot/coder.lua`。
+- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过；本轮改动文件在问题面板中无 error、warning、information。新增回归写在 `test/vm/evaluation.lua`、`test/vm/narrowing.lua` 与 `test/vm/coder.lua`。
 - 下一步：以修复轮之后的提交为新的固定目标续审；先复核这五条实测行为，再按上表续审入口检查未覆盖模块。
 
 ## 2026-12-02 最新目标续审（阶段结果）
@@ -80,5 +80,5 @@
 
 - 范围：只实施既有审查意见，不推进基线与固定目标。逐条依据、修复点和验收见 [提交者意见与 Tasklist](./code-review-tasks.md)。
 - 改动：全局字段写入树显式区分叶与内部节点并保留假值，先并入读取点可见的绑定初值再应用后续写入；读点写入记录补充到读点的流点距离，确定写入按执行顺序选出末次；块构建补正常退出汇合点，按函数入口可达的返回点与退出边推断返回值，删除 `exitsBlock`。
-- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过；本轮改动文件在问题面板中无 error、warning、information。新增回归写在 `test/vm/snapshot/narrowing.lua` 与 `test/vm/snapshot/coder.lua`，四条反例的宿主独立查询与 Lua 实际执行一致。
+- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过；本轮改动文件在问题面板中无 error、warning、information。新增回归写在 `test/vm/narrowing.lua` 与 `test/vm/coder.lua`，四条反例的宿主独立查询与 Lua 实际执行一致。
 - 下一步：以修复轮之后的提交为新的固定目标续审；先复核这四条的实测行为，再按上表续审入口检查未覆盖模块。

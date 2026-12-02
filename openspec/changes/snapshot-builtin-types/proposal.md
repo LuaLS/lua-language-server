@@ -2,7 +2,7 @@
 
 ## Why
 
-快照 VM 已有 `any` 和联合值，但尚不能解析 `unknown`、`truly`、`falsy` 和 `never`。先建立这些类型的表示，使后续收窄可以区分它们，而不必枚举具体类型。
+VM 已有 `any` 和联合值，但尚不能解析 `unknown`、`truly`、`falsy` 和 `never`。先建立这些类型的表示，使后续收窄可以区分它们，而不必枚举具体类型。
 
 ## What Changes
 
@@ -14,7 +14,7 @@
 
 ### New Capabilities
 
-- `snapshot-builtin-types`：快照 VM 的内置类型表示和解析。
+- `snapshot-builtin-types`：VM 的内置类型表示和解析。
 
 ## Impact
 

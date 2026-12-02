@@ -1285,6 +1285,27 @@ local value
 use(value)
 ]], { 'string | nil', 'string | number' })
 
+expectReadTypes([[
+---@param value string
+local function probe(value)
+    if value == nil then
+        use(value)
+    else
+        use(value)
+    end
+end
+]], { 'string', 'never', 'string' })
+
+expectReadTypes([[
+---@type string?
+local value
+if value == nil then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | nil', 'nil', 'string' })
+
 expectReadTypes(maybeString .. [[
 local function f()
     if not value then

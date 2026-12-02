@@ -594,7 +594,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget)
             addChild(identifier('cat-entry-name'))
         end
         generics()
-        if tag == 'alias' or consume(':') then
+        if tag == 'alias' then
+            finish = list(annotation, previous, finish, function () return expression(1) end)
+        elseif consume(':') then
             finish = list(annotation, previous, finish)
         end
     elseif tag == 'param' or tag == 'field' then

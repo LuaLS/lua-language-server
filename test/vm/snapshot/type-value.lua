@@ -209,6 +209,13 @@ local value
 return value
 ]], { parameters = 3, returns = 3, generics = 'T1,T2' })
 
+expectSignature([[
+---@alias ProbeMultiReturn fun(): string, number
+---@type ProbeMultiReturn
+local value
+return value
+]], { parameters = 0, returns = 2, generics = '' })
+
 local function expectIncomplete(code, options)
     local value, complete = evaluateReturn(code, options)
     lt.assertEquals(complete, false, code)

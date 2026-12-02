@@ -220,7 +220,7 @@ local function filterComparison(value, literal, equal)
         end
     end
     if retained.n == 0 then
-        return value, false
+        return ls.vm.typeValue('never'), true
     end
     local result = retained:result()
     if ls.vm.sameTypeMember(result, expanded) then

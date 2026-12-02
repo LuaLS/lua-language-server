@@ -203,12 +203,63 @@ local function genericClassIndexField(vm, declaration)
     return keyName, valueName
 end
 
+local intersectTypes
+
+---@param field VM.RecordField
+---@return VM.Value?
+local function optionalFieldValue(field)
+    if not field.optional then
+        return field.value
+    end
+    local values = ls.vm.createUnion()
+    values:add(field.value)
+    values:add(nil)
+    return values:result()
+end
+
+---@param left VM.RecordField[]
+---@param right VM.RecordField[]
+---@param seen? table<Uri, table<integer, true?>>
+---@param active { left: VM.Value?, right: VM.Value? }[]
+---@return VM.Type? value
+---@return boolean complete
+local function intersectRecords(left, right, seen, active)
+    local fields = {}
+    local indexes = {}
+    for _, field in ipairs(left) do
+        fields[#fields+1] = field
+        indexes[field.name] = #fields
+    end
+    for _, field in ipairs(right) do
+        local index = indexes[field.name]
+        if not index then
+            fields[#fields+1] = field
+        else
+            local previous = fields[index]
+            local value, complete = intersectTypes(
+                optionalFieldValue(previous), optionalFieldValue(field), seen, active
+            )
+            if not complete then
+                return nil, false
+            end
+            fields[index] = {
+                name = field.name,
+                value = value,
+                optional = previous.optional and field.optional,
+            }
+        end
+    end
+    return ls.vm.createRecord(fields), true
+end
+
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param never VM.Type
+---@param seen? table<Uri, table<integer, true?>>
+---@param active { left: VM.Value?, right: VM.Value? }[]
 ---@return VM.Value? value
 ---@return boolean complete
-local function intersectTypeMember(left, right, never)
+local function intersectTypeMember(left, right, never, seen, active)
     if ls.vm.asType(left)?.classes or ls.vm.asType(right)?.classes then
         return nil, false
     end
@@ -221,6 +272,11 @@ local function intersectTypeMember(left, right, never)
     end
     if rightKind == 'any' then
         return left, true
+    end
+    local leftFields = ls.vm.asType(left)?.fields
+    local rightFields = ls.vm.asType(right)?.fields
+    if leftFields and rightFields then
+        return intersectRecords(leftFields, rightFields, seen, active)
     end
     if leftKind == 'unknown' or rightKind == 'unknown' then
         if leftKind == 'nil' or rightKind == 'nil' then
@@ -245,13 +301,13 @@ local function intersectTypeMember(left, right, never)
     return never, true
 end
 
---- 求两个注解类型的交集；无法判定时保持未完成。
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
+---@param active { left: VM.Value?, right: VM.Value? }[]
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.intersectTypes(left, right, seen)
+local function intersectTypeValues(left, right, seen, active)
     local leftComplete, rightComplete
     left, leftComplete = ls.vm.expandAliases(left, seen)
     right, rightComplete = ls.vm.expandAliases(right, seen)
@@ -264,7 +320,7 @@ function ls.vm.intersectTypes(left, right, seen)
     local members = ls.vm.createUnion()
     for i = 1, leftMembers.n do
         for j = 1, rightMembers.n do
-            local member, complete = intersectTypeMember(leftMembers[i], rightMembers[j], never)
+            local member, complete = intersectTypeMember(leftMembers[i], rightMembers[j], never, seen, active)
             if not complete then
                 return nil, false
             end
@@ -277,6 +333,34 @@ function ls.vm.intersectTypes(left, right, seen)
         return never, true
     end
     return members:result(), true
+end
+
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen? table<Uri, table<integer, true?>>
+---@param active { left: VM.Value?, right: VM.Value? }[]
+---@return VM.Value? value
+---@return boolean complete
+intersectTypes = function (left, right, seen, active)
+    for _, pair in ipairs(active) do
+        if ls.vm.sameTypeMember(left, pair.left) and ls.vm.sameTypeMember(right, pair.right) then
+            return nil, false
+        end
+    end
+    active[#active+1] = { left = left, right = right }
+    local value, complete = intersectTypeValues(left, right, seen, active)
+    active[#active] = nil
+    return value, complete
+end
+
+--- 求两个注解类型的交集；无法判定时保持未完成。
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen? table<Uri, table<integer, true?>>
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.intersectTypes(left, right, seen)
+    return intersectTypes(left, right, seen, {})
 end
 
 ---@alias VM.RecordFieldNode { name: string, type: integer, optional?: true }

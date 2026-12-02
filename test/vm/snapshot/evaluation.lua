@@ -293,6 +293,74 @@ local value = 0
 return value
 ]]
 
+expectReturn([[
+---@type { x: 'x' } & { y: 'y' }
+local value
+return value.y
+]], 'y')
+
+expectReturn([[
+---@type { x: number } & { x: 1 }
+local value
+return value.x
+]], 1)
+
+expectReturnType([[
+---@type { x: number } & { x: string }
+local value
+return value.x
+]], 'never')
+
+expectReturn([[
+---@type { x?: number } & { x?: string }
+local value
+return value.x
+]], nil)
+
+expectReturnType([[
+---@type { x?: number } & { x?: integer }
+local value
+return value.x
+]], 'integer | nil')
+
+for _, types in ipairs { '{ x?: number } & { x: integer }', '{ x: integer } & { x?: number }' } do
+    expectReturnType([[
+    ---@type {}
+    local value
+    return value.x
+    ]] % { types }, 'integer')
+end
+
+expectReturn([[
+---@type { nested: { x: 'x' } } & { nested: { y: 'y' } }
+local value
+return value.nested.y
+]], 'y')
+
+expectReturnType([[
+---@alias Choice { x: 'x' } | { z: 'z' }
+---@alias Combined Choice & { y: 'y' }
+---@type Combined
+local value
+return value.x
+]], '"x" | nil')
+
+expectReturn([[
+---@alias Choice { x: 'x' } | { z: 'z' }
+---@alias Combined Choice & { y: 'y' }
+---@type Combined
+local value
+return value.y
+]], 'y')
+
+expectIncomplete [[
+---@alias Left { x: Left }
+---@alias Right { x: Right }
+---@type Left & Right
+local value
+return value.x
+]]
+
 local function expectFalsy(value)
     assert(type(value) == 'table')
     lt.assertEquals(ls.vm.viewValue(value), 'false | nil')

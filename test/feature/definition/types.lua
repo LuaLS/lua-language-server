@@ -41,6 +41,17 @@ TEST_DEF [[
 ]]
 
 TEST_DEF [[
+---@class <!Widget!>
+---@see <?Widget?>
+]]
+
+TEST_DEF [[
+---@class Base
+---@alias <!Child!> Base
+---@type <?Child?>
+]]
+
+TEST_DEF [[
 ---@class <!A!>
 ---@class <!<?A?>!>
 ]]

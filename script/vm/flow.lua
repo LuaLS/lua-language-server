@@ -8,7 +8,8 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@alias VM.FlowComparison { root: integer, subject: VM.FlowValueSubject, value: VM.FlowKey, order: integer }
 ---@alias VM.FlowComparisons table<VM.FlowValueSubject, VM.FlowComparison[]>
 ---@alias VM.FlowSubject VM.FlowValueSubject|VM.FlowComparison
----@alias VM.FlowRead { root?: integer, fact?: integer, comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, returnFacts?: table<integer, boolean> }
+---@alias VM.FlowFieldComparison { key: VM.FlowKey, value: VM.FlowKey, equal: boolean }
+---@alias VM.FlowRead { root?: integer, fact?: integer, comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], returnFacts?: table<integer, boolean> }
 ---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean, comparisonEqual?: boolean }
 ---@alias VM.FlowCastAction { node: integer, key: string, mode: 'replace'|'add'|'remove' }
 ---@alias VM.FlowCastSequence VM.FlowCastAction[]
@@ -931,6 +932,26 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
                     values[#values+1] = comparison.value
                     flowRead.comparisons = facts
                     flowRead.root = comparison.root
+                end
+            end
+            if type(subject) == 'number' then
+                for keyedSubject, list in pairs(comparisons) do
+                    if type(keyedSubject) == 'table' and keyedSubject.root == subject then
+                        local keyedRestriction = comparisonInputs[point]?[keyedSubject]
+                        for _, comparison in ipairs(list) do
+                            local included = keyedRestriction?.included?[comparison.value]
+                            local excluded = keyedRestriction?.excluded[comparison.value]
+                            if included or excluded then
+                                local fieldFacts = flowRead.fieldComparisons or {}
+                                fieldFacts[#fieldFacts+1] = {
+                                    key = keyedSubject.key,
+                                    value = comparison.value,
+                                    equal = included and true or false,
+                                }
+                                flowRead.fieldComparisons = fieldFacts
+                            end
+                        end
+                    end
                 end
             end
             if subject and fact then

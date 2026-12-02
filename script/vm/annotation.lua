@@ -260,8 +260,22 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 local function intersectTypeMember(left, right, never, seen, active)
-    if ls.vm.asType(left)?.classes or ls.vm.asType(right)?.classes then
-        return nil, false
+    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
+    local leftClasses, rightClasses = leftType?.classes, rightType?.classes
+    if leftClasses or rightClasses then
+        if not leftClasses or not rightClasses then
+            return nil, false
+        end
+        local classes = {}
+        for _, declaration in ipairs(leftClasses) do
+            classes[#classes+1] = declaration
+        end
+        for _, declaration in ipairs(rightClasses) do
+            classes[#classes+1] = declaration
+        end
+        local leftName = assert(leftType).type
+        local rightName = assert(rightType).type
+        return ls.vm.createType(leftName .. ' & ' .. rightName, classes), true
     end
     local leftKind, rightKind = ls.vm.valueType(left), ls.vm.valueType(right)
     if leftKind == 'never' or rightKind == 'never' then
@@ -273,7 +287,6 @@ local function intersectTypeMember(left, right, never, seen, active)
     if rightKind == 'any' then
         return left, true
     end
-    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
     local leftFields, rightFields = leftType?.fields, rightType?.fields
     local leftTuple, rightTuple = leftType?.tuple, rightType?.tuple
     if leftFields and rightFields or leftFields and rightTuple or rightFields and leftTuple then

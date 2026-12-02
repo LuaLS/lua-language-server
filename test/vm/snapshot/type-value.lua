@@ -72,6 +72,36 @@ return value
 ]], '1 | 2 | 3')
 
 expectReturnView([[
+---@class ProbeIntersectLeft
+---@field left string
+---@class ProbeIntersectRight
+---@field right number
+---@type ProbeIntersectLeft & ProbeIntersectRight
+local value
+return value
+]], 'ProbeIntersectLeft & ProbeIntersectRight')
+
+expectReturnView([[
+---@class ProbeIntersectLeft
+---@field left string
+---@class ProbeIntersectRight
+---@field right number
+---@type ProbeIntersectLeft & ProbeIntersectRight
+local value
+return value.left
+]], 'string')
+
+expectReturnView([[
+---@class ProbeIntersectLeft
+---@field left string
+---@class ProbeIntersectRight
+---@field right number
+---@type ProbeIntersectLeft & ProbeIntersectRight
+local value
+return value.right
+]], 'number')
+
+expectReturnView([[
 ---@type { x: number, [number]: boolean }
 local value
 return value

@@ -270,4 +270,69 @@ function ls.vm.narrowComparisons(graph, nodeId, value)
     return value, true
 end
 
+--- 按读点仍有效的字段比较事实筛选联合成员。
+---@param graph VM.Graph
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value? narrowed
+---@return boolean complete
+function ls.vm.narrowFieldComparisons(graph, nodeId, value)
+    local read = graph.flowReads[nodeId]
+    local facts = read?.fieldComparisons
+    if not facts or #facts == 0 then
+        return value, true
+    end
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return nil, false
+    end
+    local members = ls.vm.asUnion(expanded)
+    local list = {}
+    if members then
+        for _, member in members:each() do
+            list[#list+1] = member
+        end
+    else
+        list[1] = expanded
+    end
+    local retained = ls.vm.createUnion()
+    for _, member in ipairs(list) do
+        local fields = ls.vm.asType(member)?.fields
+        if not fields then
+            retained:add(member)
+        else
+            local keep = true
+            for _, fact in ipairs(facts) do
+                local fieldValue
+                for _, field in ipairs(fields) do
+                    if field.name == fact.key then
+                        fieldValue = field.value
+                        break
+                    end
+                end
+                if fact.equal then
+                    local matched = fieldValue ~= nil and ls.vm.canCast(fieldValue, fact.value)
+                    if matched == nil then
+                        return nil, false
+                    end
+                    if not matched then
+                        keep = false
+                        break
+                    end
+                elseif fieldValue ~= nil and ls.vm.sameTypeMember(fieldValue, fact.value) then
+                    keep = false
+                    break
+                end
+            end
+            if keep then
+                retained:add(member)
+            end
+        end
+    end
+    if retained.n == 0 then
+        return ls.vm.createType('never'), true
+    end
+    return retained:result(), true
+end
+
 return M

@@ -1417,3 +1417,31 @@ local function f(flag)
     end
 end
 ]], { '0' }, { nonestandardSymbols = { '?.', '?[', '?(', '?:' } })
+
+expectReadTypes([[
+---@type { a: 1 } | { a: 2 }
+local value
+if value.a == 1 then
+    use(value)
+else
+    use(value)
+end
+]], { '{ a: 1 } | { a: 2 }', '{ a: 1 }', '{ a: 2 }' })
+
+expectReadTypes([[
+---@type { a: 1 } | { a: 2 }
+local value
+if value.a ~= 1 then
+    use(value)
+else
+    use(value)
+end
+]], { '{ a: 1 } | { a: 2 }', '{ a: 2 }', '{ a: 1 }' })
+
+expectReadTypes([[
+---@type { a: 1 } | { a: 2, b: 1 }
+local value
+if value.a == 1 then
+    use(value)
+end
+]], { '{ a: 1 } | { a: 2, b: 1 }', '{ a: 1 }' })

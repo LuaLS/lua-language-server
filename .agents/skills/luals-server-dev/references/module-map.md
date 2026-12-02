@@ -19,7 +19,7 @@
 - 优先使用公开 Node API，如 `findValue`、`each`、variable child accessors。
 - runtime 已有类型信息时，不要在 feature 层重复扫描原始 LuaDoc 文本。
 
-## 快照 VM
+## VM
 
 - `script/vm/init.lua`：声明 `ls.vm` 并统一加载 VM 的实现。
 - `script/vm/vm.lua`：声明主类 `VM`，通过 `ls.vm.create()` 创建实例；管理 AST 快照发布、声明索引和缓存生命周期。

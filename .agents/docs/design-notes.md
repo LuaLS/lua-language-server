@@ -172,7 +172,7 @@
 - **全局定义位置不只靠文件内偏移区分**：旧目录用例在第三个文件查询 `foo` 的定义，先索引 A，只返回 A；再索引 B，返回 A 和 B。即使 A、B 中两个定义位于相同偏移，或者改走异步索引，也要保留两个 URI。这里验证的是定义位置更新，不是断言 `foo` 的类型如何合并。历史证据：`test/project/global-cache.lua`、`test/project/global-cache2.lua`。
 - **文件顶层返回值是单独的查询入口**：根块编入 `@main` 函数记录顶层 `return`，虚拟文件通过 `getMainReturn` 取结果；旧模块用例通过 scope 查询命中文件的顶层返回，而不是从全局声明表找模块值。源码：`script/vm/coder/block.lua`、`script/vm/virtual_file.lua`；历史证据：`test/project/require.lua`。
 - **节点依赖用于定向失效**：读其他节点时可通过 `addRef` 登记弱引用依赖，`flushCache` 将节点交给 runtime 收集；实际清理也会清转换缓存。旧测试验证增删表字段、改类以及改函数后，已查询过的派生结果可以更新。源码：`script/node/ref_module.lua`、`script/node/runtime.lua`；历史证据：`test/node/flush.lua`。
-- **求值期间缓存身份稳定**：旧 runtime 每个协程维持求值上下文栈，嵌套求值压入独立上下文，退出后恢复外层。缓存锁归零才应用待处理的失效，异常也会清理上下文。历史证据：`test/node/eval-context.lua`，包括求值内读到旧缓存、退出后读到新值。与新快照 VM 的嵌套复用、整代失效不是同一种机制。
+- **求值期间缓存身份稳定**：旧 runtime 每个协程维持求值上下文栈，嵌套求值压入独立上下文，退出后恢复外层。缓存锁归零才应用待处理的失效，异常也会清理上下文。历史证据：`test/node/eval-context.lua`，包括求值内读到旧缓存、退出后读到新值。与新VM 的嵌套复用、整代失效不是同一种机制。
 - **模块路径搜索与模块结果分开**：默认 `scope:searchFiles('a.b')` 可同时列出 `a/b.lua` 与 `a/b/init.lua`，分别标记 `?.lua` 和 `?/init.lua`；`pathStrict` 会限制根下子目录的后缀匹配。模块结果另经泛型签名及 `Module<T>` 自定义 alias 求值，历史用例可以让同一套调用机制从模块名字面量取得结果。历史证据：`test/project/require-path.lua`、`test/project/require.lua`。
 - **模块缓存对候选集合的变化敏感**：旧用例先在工作区未加载完整时通过 `?/init.lua` 得到 `log/init.lua`；根目录的 `log.lua` 加入后，应重新解析到优先的 `?.lua` 结果，不继续用旧命中。历史证据：`test/project/require-cache.lua`。
 
@@ -189,7 +189,7 @@
 ### 类型展示与编译边界
 
 - **展示文本不决定语义**：节点可按值、键、变量、参数或列表来显示；显示器可省略表或函数细节，或者按外部/子类视角筛掉部分字段。这不等于字段不参与类型读取。深度或循环护栏可把显示截成 `...`；列表也会省略中间项。例如历史测试里的长列表显示 `1, 2, 3, 4, ...(+3)..., 8, 9, 10`，但末值仍能读到 `10`。字符串引号可保留原样，转换比较则按字面量内容。源码：`script/node/view.lua`、`script/node/table.lua`；历史证据：`test/node/view.lua`、`test/node/vararg.lua`。
-- **旧异步编译只跨线程传中间结果**：worker 用文本、URI 和编译选项生成中间代码与错误；调用侧加载代码，再由文件所属 scope 运行 coder，构建并登记语义节点。不跨线程传旧 AST 或 Node 对象，也不把这条历史流程当成新快照 VM 的设计要求。源码：`script/vm/coder/coder-worker.lua`、`script/vm/coder/coder.lua`、`script/vm/virtual_file.lua`。
+- **旧异步编译只跨线程传中间结果**：worker 用文本、URI 和编译选项生成中间代码与错误；调用侧加载代码，再由文件所属 scope 运行 coder，构建并登记语义节点。不跨线程传旧 AST 或 Node 对象，也不把这条历史流程当成新VM 的设计要求。源码：`script/vm/coder/coder-worker.lua`、`script/vm/coder/coder.lua`、`script/vm/virtual_file.lua`。
 
 ### 历史备忘范围
 

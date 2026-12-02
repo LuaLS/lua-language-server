@@ -10,7 +10,7 @@
 - 触发：`X = {}; X.b = false; return X.b`，或将 `false` 改成 `nil`；整数键也受影响。
 - 预期：分别求得 `false` 和 `nil`。实测（修复前）：抛出 `attempt to index a boolean value (local 'child')`。`child.leaf and child.value or build(child)` 在叶值为 `false` 或 `nil` 时递归进入叶描述，将其中的 `leaf = true` 当成子节点，导致整次查询失败。
 - 已实施：`build` 改为按 `childValue` 显式判断 `leaf`，假值按原样保留，不再参与子节点递归。
-- 验收：`test/vm/snapshot/narrowing.lua` 新增字符串键与整数键的 `false`、`nil` 四例，均求值完成并返回对应假值。
+- 验收：`test/vm/narrowing.lua` 新增字符串键与整数键的 `false`、`nil` 四例，均求值完成并返回对应假值。
 
 ## 本轮应修
 
@@ -28,7 +28,7 @@
 - 触发：`local t = { x = 0 }; goto later; ::earlier:: t.x = 1; do return t.x end; ::later:: t.x = 8; goto earlier`。
 - 预期 `1`，仓库宿主执行该 Lua 代码也得到 `1`；实测（修复前）VM 返回 `8`。
 - 已实施：读点写入按到读点的流点距离排序，确定写入选出距离最近的一次，不再用源码偏移替代执行顺序；条件写入与闭包写入仍按源码位置保守取舍。
-- 验收：`test/vm/snapshot/narrowing.lua` 新增逆向 `goto` 用例得到 `1`；原分支合并、无关语句与顺序覆盖回归保持通过。
+- 验收：`test/vm/narrowing.lua` 新增逆向 `goto` 用例得到 `1`；原分支合并、无关语句与顺序覆盖回归保持通过。
 
 ### CR-014 返回推断把不可达语句当作可执行，并误判函数可正常结束
 
@@ -36,7 +36,7 @@
 - 触发一：`local function f() do return 8 end; ::done:: end; return f()`。预期 `8`，实测（修复前）`8 | nil`。
 - 触发二：`local function f() goto done; do return 8 end; ::done:: return 9 end; return f()`。预期 `9`，实测（修复前）`8 | 9`。
 - 已实施：块构建补正常退出的汇合点，`analyzeBlock` 按可达流点记录返回语句；删除 `exitsBlock` 的末语句判断；`noReturn` 调用后的语句同样按不可达处理。
-- 验收：`test/vm/snapshot/coder.lua` 三个用例分别为 `8`、`8`、`9`；原有可正常退出的 `8 | nil` 用例保持通过。
+- 验收：`test/vm/coder.lua` 三个用例分别为 `8`、`8`、`9`；原有可正常退出的 `8 | nil` 用例保持通过。
 
 ## 历史意见
 
@@ -50,7 +50,7 @@
 - 触发：声明 `---@alias Loop<T> Loop<T>` 和 `---@type fun<T>(x: Loop<T>): T`，然后求值 `f(1)`。
 - 预期：不可展开的别名报告求值未完成，不抛异常；普通 `Wrap<T> = { value: T }` 的调用推断不受影响。
 - 实测：源码无解析错误，VM 求值抛出 `stack overflow`；普通 `Wrap<T>` 对照返回 `1`。签名反推不走普通别名展开的判环路径；每次递归重建作用域，未跟踪当前展开路径上的别名声明。
-- 已实施：展开别名前检查路径是否已包含该声明，重入直接返回未完成；退出展开时清理。验收：`test/vm/snapshot/evaluation.lua` 新增直接环 `Loop<T> = Loop<T>` 与互相引用环两个未完成用例，`Wrap<T> = { value: T }` 返回 `[1]` 的嵌套对照保持通过。
+- 已实施：展开别名前检查路径是否已包含该声明，重入直接返回未完成；退出展开时清理。验收：`test/vm/evaluation.lua` 新增直接环 `Loop<T> = Loop<T>` 与互相引用环两个未完成用例，`Wrap<T> = { value: T }` 返回 `[1]` 的嵌套对照保持通过。
 
 ## 应修
 
@@ -60,7 +60,7 @@
 - 触发：`t.x = 1; if flag then t.x = 8; local a = 1; local b = 1; local c = 1; local d = 1 end; return t.x`，其中 `t` 已初始化为普通表。
 - 预期：`8 | 1`；插入无关语句不改变末次写入。实测：有这些语句时静态结果为 `1`，移除后才得到 `8 | 1`。
 - 影响：较旧的必经写入可能先被广度遍历找到，消费者随即截断，漏掉在另一条路径上最后执行的写入。
-- 已实施：读点遍历全部可达写入，用写入 `finish` 选出唯一的末次确定写入；更早的确定写入被覆盖，条件写入仅在其更晚时保留，没有确定写入时才并入表初值。验收：`test/vm/snapshot/narrowing.lua` 的有无无关语句两例均为 `8 | 1`，互斥分支与 `goto` 回归保持通过。
+- 已实施：读点遍历全部可达写入，用写入 `finish` 选出唯一的末次确定写入；更早的确定写入被覆盖，条件写入仅在其更晚时保留，没有确定写入时才并入表初值。验收：`test/vm/narrowing.lua` 的有无无关语句两例均为 `8 | 1`，互斥分支与 `goto` 回归保持通过。
 
 ### CR-007 未知语法键的写入事件丢弃字段写入记录
 
@@ -68,7 +68,7 @@
 - 触发：`local k = 'x'; local t = { x = 0 }; t.x = 1; t[k] = 8; return t.x`。
 - 预期：`8`。实测：`1`；移除 `t.x = 1` 后得到 `8`。
 - 影响：`fieldKey` 不能静态读取变量键时只产生 `clear-fields`，不保留绑定阶段已登记的写入。存在其他已记录写入时，读点改走流图且同作用域不再回退，动态键写入消失。
-- 已实施：键未知时先保留 `clear-fields` 清空收窄事实，再保留 `field-write` 事件；字段求值按写入目标重新求键。验收：`test/vm/snapshot/narrowing.lua` 的变量键单独写入与混合字面量键写入两例均为 `8`。
+- 已实施：键未知时先保留 `clear-fields` 清空收窄事实，再保留 `field-write` 事件；字段求值按写入目标重新求键。验收：`test/vm/narrowing.lua` 的变量键单独写入与混合字面量键写入两例均为 `8`。
 
 ### CR-008 安全字段缺少读事件，读取互斥分支的写入
 
@@ -76,14 +76,14 @@
 - 触发：`local t = { x = 0 }; if flag then t.x = 8 else return t?.x end`（启用 `?.`）。
 - 预期：`0`。实测：`8 | 0`；改成 `t.x` 得到 `0`。
 - 影响：`readFieldWrites` 接受 `safe-field`，但 `evaluateChainFlow` 只给 `field` 登记读事件，安全字段回退到源码位置取写入。
-- 已实施：可空接收者仍分流到跳过出口，非空路径与普通字段一样登记读事件。验收：`test/vm/snapshot/narrowing.lua` 新增互斥分支中的安全读用例得到 `0`；可空接收者的跳过路径由既有用例覆盖。
+- 已实施：可空接收者仍分流到跳过出口，非空路径与普通字段一样登记读事件。验收：`test/vm/narrowing.lua` 新增互斥分支中的安全读用例得到 `0`；可空接收者的跳过路径由既有用例覆盖。
 
 ### CR-009 函数体返回推断丢失值包的槽位和缺值分支
 
 - [x] 已修复：`script/vm/signature.lua` 的 `inferFunctionReturns` 按 Lua 值包聚合返回位置。
 - 触发与实测：函数返回 `nil, 8, nil, 9`，调用端四槽得到 `8, 9, nil, nil`；`return f()` 转发 `f` 的 `8, 9`，调用端得到 `8, nil`；`if flag then return 8 end` 的未命中分支未计入，结果只有 `8`。
 - 预期：保留显式 `nil` 的槽位、末尾调用的返回值包，以及可正常退出路径的缺值。否则调用方的解包和可空判断会得到错误结果。
-- 已实施：显式 `nil` 按位置保留槽位；末尾调用展开返回值包；函数体可能正常结束时追加空值包，让每个返回槽并入 `nil`；各槽按并集给出值与类型。验收：`test/vm/snapshot/coder.lua` 三个新用例分别为 `nil, 8, nil, 9`、`8, 9`、`8 | nil`。
+- 已实施：显式 `nil` 按位置保留槽位；末尾调用展开返回值包；函数体可能正常结束时追加空值包，让每个返回槽并入 `nil`；各槽按并集给出值与类型。验收：`test/vm/coder.lua` 三个新用例分别为 `nil, 8, nil, 9`、`8, 9`、`8 | nil`。
 
 ### CR-001 同一调用实参规则由泛型签名和重载各实现一次
 
@@ -92,7 +92,7 @@
 - 预期：签名分派不改变实参或它在读点上的形状，两者都返回 `8`。
 - 实测：修复前普通泛型返回 `8`，重载返回 `nil`。
 - 已实施：实参形成收敛为 `ls.vm.evaluateCallArguments`，返回 `VM.CallArguments`（实参、表字面量标记、表值来源节点）；`signature.lua` 的泛型路径与 `signature-overload.lua` 的重载路径都消费同一结果，`evaluateSignatureCall` 改为接收该结构，删除重复的实参构造与 `recordTableValue`。无泛型且未提供实参时仍不构造实参，保留惰性路径。
-- 验收：`test/vm/snapshot/evaluation.lua` 中 `T['item']` 的 `---@type`、`---@overload` 两个用例均返回 `8`；`box?:identity()` 等可选调用保持原值。
+- 验收：`test/vm/evaluation.lua` 中 `T['item']` 的 `---@type`、`---@overload` 两个用例均返回 `8`；`box?:identity()` 等可选调用保持原值。
 
 ### CR-003 自引用类型可以求值，但展示时栈溢出
 
@@ -101,7 +101,7 @@
 - 预期：已有自引用支持不应使展示失败；递归字段应有限展示。
 - 实测：修复前展示报 `stack overflow`。
 - 已实施：展示改为内部递归函数，按当前路径记录已展示的表，重入时展示该值的类型名；同一子值在无环结构中重复出现仍正常展开。
-- 验收：`test/vm/snapshot/evaluation.lua` 新增自引用用例，展示为 `{ item: table }`，非循环字段展示不变。
+- 验收：`test/vm/evaluation.lua` 新增自引用用例，展示为 `{ item: table }`，非循环字段展示不变。
 
 ### CR-004 字段写入可跨互斥分支影响读取
 
@@ -110,7 +110,7 @@
 - 预期：`else` 读点不可能经过写入，结果只有 `1`。
 - 实测：修复前返回 `8 | 1`；另一个精度损失是函数中只要有 `goto`，标签后确定执行的顺序写入也被降级为条件写入。
 - 已实施：字段写入记录按目标节点索引后挂到流点事件上；`analyzeBlock` 按前驱可达性收集每个字段读点的可见写入，并用「所有路径都已执行」的必定写入分析区分确定写入与条件写入；`field.lua` 对进入流图的读点使用该结果，闭包外层写入仍按作用域与源码位置保守取舍。
-- 验收：`test/vm/snapshot/narrowing.lua` 新增互斥分支与 `goto` 用例，分别得到 `1` 和 `8`；`test/vm/snapshot/evaluation.lua` 中循环体提前返回的写入不再影响循环后的读取（`100 | 300` → `100`），该期望同步更新。
+- 验收：`test/vm/narrowing.lua` 新增互斥分支与 `goto` 用例，分别得到 `1` 和 `8`；`test/vm/evaluation.lua` 中循环体提前返回的写入不再影响循环后的读取（`100 | 300` → `100`），该期望同步更新。
 
 ## 建议
 
@@ -121,7 +121,7 @@
 - 预期：读点是否可用字段事实由该读点与副作用的相对顺序决定；普通链和安全链共享读点与调用事件的记录规则。
 - 实测：修复前 `box.uri == mutate()` 和 `mutate() == box.uri` 的字段读都得到 `string | nil`。
 - 已实施：流点只保留按求值顺序登记的事件流（读取、调用、局部写入、字段写入、清空字段），删除 `reads`、`calls`、`outerCall` 三套并列状态；读点事实、比较限制和赋值来源统一按事件序号判断，跨边失效看整点事件。构建期共享状态（AST、图、字段与比较表、类型表）收敛为 `VM.FlowBuild`，递归函数不再逐个转发，安全链只保留当前流点与跳过出口。
-- 验收：`test/vm/snapshot/narrowing.lua` 新增读写顺序用例（前者 `string`、后者 `string | nil`）与 `f?()` 跳过调用用例（两者均为 `string`）。
+- 验收：`test/vm/narrowing.lua` 新增读写顺序用例（前者 `string`、后者 `string | nil`）与 `f?()` 跳过调用用例（两者均为 `string`）。
 
 ## 已定案
 

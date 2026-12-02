@@ -15,7 +15,7 @@
 
 ### New Capabilities
 
-- `luacats-basic-semantics`：快照 VM 对显式局部类型、命名类型和直接声明字段的基础查询。
+- `luacats-basic-semantics`：VM 对显式局部类型、命名类型和直接声明字段的基础查询。
 
 ### Modified Capabilities
 
@@ -23,7 +23,7 @@
 
 ## Impact
 
-- 涉及快照 VM、已有 LuaCats AST 附着信息及快照测试；不改变 worker 数据契约或 LSP 接口。
+- 涉及VM、已有 LuaCats AST 附着信息及快照测试；不改变 worker 数据契约或 LSP 接口。
 - 语义依据：本仓库的 LuaCats 语法快照、VM 签名回归与 `rewrite-ast-vm` 的隐式声明和整代失效契约；不以上游语言服务器输出作判据。
 - 独立目录夹具基线：2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。改后在实施时复测。
 - 目标工程诊断基线：改前和改后均不可测，移除与新增均不适用。新语义诊断尚未接入，按重构设计在流分析完成后再进行基线比对。

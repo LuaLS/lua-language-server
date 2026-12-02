@@ -2,47 +2,47 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
-## S1 新快照 VM 可独立加载目录并测量求值
+## S1 新VM 可独立加载目录并测量求值
 
 - 断言：目录测试不启动 LSP，递归发布 Lua 文件后，再在同一求值上下文内查询快照。默认夹具显式断言跨文件求值结果；外部目录的完成数表示查询覆盖情况，不表示语义正确率。
 - 证据：`test/project/snapshot.lua`。`--test project.snapshot --mem-limit=2`：2 个文件、0 条语法错误、3/3 个查询完成，跨文件表达式的返回类型为 `integer`，不再断言具体值 `42`。
 
-- 实测：`--test project.snapshot --test-project=test/vm/snapshot --mem-limit=2`：6 个文件、30,032 字节，默认解析配置下报告 1 条语法错误，724/1,922 个查询完成；加载/求值 CPU 时间为 0.009/0.003 秒；GC 后 Lua 堆为加载前 0.74、加载后 0.98、求值后 1.06 MiB。Lua 堆不等于进程驻留或峰值内存。
+- 实测：`--test project.snapshot --test-project=test/vm --mem-limit=2`：6 个文件、30,032 字节，默认解析配置下报告 1 条语法错误，724/1,922 个查询完成；加载/求值 CPU 时间为 0.009/0.003 秒；GC 后 Lua 堆为加载前 0.74、加载后 0.98、求值后 1.06 MiB。Lua 堆不等于进程驻留或峰值内存。
 - 代码：`test/project/snapshot.lua`，通过 `script/vm/vm.lua` 发布并查询。
 - 状态：成立（2026-11-29；目录测试入口与内置夹具已运行）。
 
 ## S2 局部读取提供声明类型，不向算术传播常量
 
 - 断言：`local x = 1; return x` 得到 `integer`。对 `x` 后续赋值不改变初始化给出的声明类型。`1 + 1` 折叠为 `2`，`x + 1` 和 `(object.count) + 1` 只得到 `integer`。
-- 证据：`test/vm/snapshot/evaluation.lua`。新增读取回归在修正前得到数字 `1` 而失败；修正后 `--test vm.snapshot` 和当前启用的全量测试通过。
+- 证据：`test/vm/evaluation.lua`。新增读取回归在修正前得到数字 `1` 而失败；修正后 `--test vm` 和当前启用的全量测试通过。
 - 代码：`script/vm/ast.lua` 的局部声明绑定、`script/vm/semantic.lua` 的 `evaluateInitializer` 和 `evaluateOperation`。
 - 状态：成立。
 
 ## S3 显式类型随发布换代，未完成结果不入缓存
 
 - 断言：单局部的显式 `string` 与 `any` 优先于隐式初始化类型。跨文件别名发布、替换、移除后，读取依次得到新类型或未完成；循环和不可见别名不产生完成态缓存。同名声明结果见 S5。类的直接声明字段不需要初始化表里存在同名字段。
-- 证据：`test/vm/snapshot/evaluation.lua`。显式 `string` 回归在接入前实际为 `integer`；修正后 `--test vm.snapshot` 和当前启用的全量测试通过。目录夹具仍为 2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。
+- 证据：`test/vm/evaluation.lua`。显式 `string` 回归在接入前实际为 `integer`；修正后 `--test vm` 和当前启用的全量测试通过。目录夹具仍为 2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。
 - 代码：`script/vm/ast.lua` 的声明绑定、`script/vm/semantic.lua` 的命名类型求值与类字段查询。
 - 状态：成立。
 
 ## S4 普通函数注解进入共享调用签名
 
 - 断言：固定形参按名称补充基本类型，逆序注解不改变形参顺序；未标注项及默认返回仍为 `any`。多条返回注解保留 `integer, nil, string` 三个位置，不采用函数体或实参的值。跨文件全局函数的返回类型随发布从 `integer` 换为 `string`，删除声明后求值未完成且不缓存。
-- 证据：`test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/cache.lua`。参数和返回用例在接入前分别失败于默认 `any`；接入后 `--test vm.snapshot` 和当前启用的全量测试通过。目录夹具维持 2 个文件、0 条语法错误、3/3 个查询完成及 `integer` 返回类型。
+- 证据：`test/vm/evaluation.lua`、`test/vm/cache.lua`。参数和返回用例在接入前分别失败于默认 `any`；接入后 `--test vm` 和当前启用的全量测试通过。目录夹具维持 2 个文件、0 条语法错误、3/3 个查询完成及 `integer` 返回类型。
 - 代码：`script/vm/ast.lua` 的普通函数声明绑定、`script/vm/semantic.lua` 的 `declaredSignature` 与 `applySignature`。
 - 状态：成立。
 
 ## S5 命名类型合并与普通签名共享求值
 
 - 断言：可见的同名别名求值取联合，若同名类可见则只取类。类的直接字段优先于继承字段，跨文件普通同键按文件名和 URI 顺序取第一项，反转发布次序不改变结果。类贡献换代立即更新后续查询；别名有循环时不缓存部分联合。普通签名按声明文件解析类型，并保留固定返回中的 `nil` 空槽。
-- 证据：`test/vm/snapshot/evaluation.lua`、`test/vm/snapshot/cache.lua`。新用例分别在接入前失败于同名别名未完成、后续声明字段未完成、签名参数退回 `any`；接入后 `--test vm.snapshot` 和当前启用的全量测试通过。内置目录仍为 2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。目标工程语义诊断改前、改后、移除和新增均不可测。
+- 证据：`test/vm/evaluation.lua`、`test/vm/cache.lua`。新用例分别在接入前失败于同名别名未完成、后续声明字段未完成、签名参数退回 `any`；接入后 `--test vm` 和当前启用的全量测试通过。内置目录仍为 2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。目标工程语义诊断改前、改后、移除和新增均不可测。
 - 代码：`script/vm/ast.lua` 的命名类型声明收集、`script/vm/semantic.lua` 的 `evaluateType`、`evaluateClassField` 与 `declaredSignature`。
 - 状态：成立。
 
 ## S6 内置类型经注解、别名和普通签名共享求值
 
 - 断言：`any`、`unknown`、`truly` 和 `never` 经直接注解或别名读取均返回各自的抽象类型；`never` 与已完成的 `nil` 和未完成查询不同。`falsy` 是成员为字面量 `false` 和 `nil` 的联合，同名别名合并不重复其成员。普通签名保留预设名，调用结果保留 `falsy, nil, never` 三个位置，不采用函数体返回值。
-- 证据：`test/vm/snapshot/evaluation.lua`。接入前 `unknown` 求值未完成；接入后 `--test vm.snapshot` 和当前启用的全量测试通过。独立目录夹具仍为 2 个文件、83 字节、0 条语法错误、3/3 个查询完成，跨文件返回 `integer`。
+- 证据：`test/vm/evaluation.lua`。接入前 `unknown` 求值未完成；接入后 `--test vm` 和当前启用的全量测试通过。独立目录夹具仍为 2 个文件、83 字节、0 条语法错误、3/3 个查询完成，跨文件返回 `integer`。
 - 代码：`script/vm/semantic.lua` 的 `basicTypes`、`typeValue`、`evaluateType` 和 `applySignature`。
 - 状态：成立。
 
@@ -63,7 +63,7 @@
 ## S9 已知键命中状态独立于求值完成状态
 
 - 断言：普通表的 `false` 值命中，写入 `nil` 后未命中，未完成的写入使存在性无法判定。类字段有声明即命中，即使其类型未解析；没有声明时，未解析的基类使查询返回无法判定。原求值结果不变。
-- 证据：`test/vm/snapshot/evaluation.lua`。新增断言在接口接入前失败，接入后 `--test vm.snapshot` 和当前启用的全量测试通过；项目夹具仍为 3/3 个查询完成。
+- 证据：`test/vm/evaluation.lua`。新增断言在接口接入前失败，接入后 `--test vm` 和当前启用的全量测试通过；项目夹具仍为 3/3 个查询完成。
 - 代码：`script/vm/field.lua` 的 `VM:getFieldStatus`、普通表写入查找和类字段查找。
 - 状态：成立。
 
@@ -77,77 +77,77 @@
 ## S11 普通表动态键与字段写入
 
 - 断言：普通表按动态整数或字符串键读取已知字段的可能值；顺序写入覆盖同一具体键的旧值，分支、循环和跳转中的不确定写入保留可能值。显式写入的 `nil` 保留，无法确定的别名写入使求值未完成；跨函数调用的写入副作用不在本阶段范围内。
-- 证据：`test/vm/snapshot/evaluation.lua`，覆盖动态键、别名、覆盖、`nil`、循环和 `goto`；`--test vm.snapshot` 通过。
+- 证据：`test/vm/evaluation.lua`，覆盖动态键、别名、覆盖、`nil`、循环和 `goto`；`--test vm` 通过。
 - 代码：`script/vm/ast.lua` 收集字段写入和读点作用域，`script/vm/field.lua` 合并普通表字段可能值。
 - 状态：成立。
 
 ## S12 注解记录动态键读取
 
 - 断言：注解记录及其别名以动态字符串、`any` 和 `unknown` 键读取时合并具名字段；可选字段保留 `nil`，无匹配返回 `nil`，联合键分别读取并合并结果。
-- 证据：`test/vm/snapshot/evaluation.lua`。动态字符串键用例在修正前返回 `nil`；修正后 `--test vm.snapshot` 通过。
+- 证据：`test/vm/evaluation.lua`。动态字符串键用例在修正前返回 `nil`；修正后 `--test vm` 通过。
 - 代码：`script/vm/field.lua` 的记录字段读取，动态匹配复用 `matchesDynamicField`。
 - 状态：成立。
 
 ## S13 注解记录交集
 
 - 断言：注解记录的交集合并不同名字段，同名字段取类型交集；可选字段参与交集时保留符合两侧约束的 `nil`。别名、联合和嵌套记录沿相同规则处理，无法完成的递归交集返回未完成。
-- 证据：`test/vm/snapshot/evaluation.lua`。修改前 `{ x: 'x' } & { y: 'y' }` 的 `y` 返回 `nil`；修改后 `--test vm.snapshot` 通过。
+- 证据：`test/vm/evaluation.lua`。修改前 `{ x: 'x' } & { y: 'y' }` 的 `y` 返回 `nil`；修改后 `--test vm` 通过。
 - 代码：`script/vm/annotation.lua` 的记录交集合并与递归保护。
 - 状态：成立。
 
 ## S14 固定元组与注解记录交集
 
 - 断言：固定元组与注解记录的交集同时保留数字槽与具名字段，两侧顺序不影响读取；动态键合并可能命中的值，两种形状均可参与现有泛型反推。涉及组合结果的交集若两侧元组槽不同则保持未完成。
-- 证据：`test/vm/snapshot/evaluation.lua`。修改前 `[1, 'second'] & { n: false }` 的 `n` 返回 `nil`；修改后 `--test vm.snapshot` 通过。
+- 证据：`test/vm/evaluation.lua`。修改前 `[1, 'second'] & { n: false }` 的 `n` 返回 `nil`；修改后 `--test vm` 通过。
 - 代码：`script/vm/annotation.lua` 合并形状，`script/vm/field.lua` 查询数字槽和具名字段，`script/vm/type.lua` 保留两者的类型身份。
 - 状态：成立。
 
 ## S15 形参读取取 `---@param` 声明类型
 
 - 断言：函数体内读取带 `---@param` 注解的形参，得到该注解声明的类型；未注解形参读取仍为 `any`（签名条目没有值类型时按 `typeValue` 回退）。
-- 证据：`test/vm/snapshot/coder.lua`。修复前 `---@param u string` 的参数读值 `nil`（`complete=true`）；修复后 `--test vm.snapshot` 通过。
+- 证据：`test/vm/coder.lua`。修复前 `---@param u string` 的参数读值 `nil`（`complete=true`）；修复后 `--test vm` 通过。
 - 代码：`script/vm/ast.lua` 的 `bindFunction` 记录形参所属函数与序号，`script/vm/signature.lua` 的 `evaluateParameter` 解析函数签名，`script/vm/semantic.lua` 的 `evaluateInitializer` 消费。
 - 状态：成立。
 
 ## S16 `---@type` 按位置绑定多名 `local`
 
 - 断言：`---@type A, B` 分别绑定 `local x, y` 的第一个和第二个变量；单类型只绑定第一个；注解覆盖右侧推断结果；循环体内首句注解同样生效。
-- 证据：`test/vm/snapshot/coder.lua`。修复前多值 `local` 完全跳过注解（`x` 读值 `nil` 或右侧推断值）；修复后 `--test vm.snapshot` 通过。
+- 证据：`test/vm/coder.lua`。修复前多值 `local` 完全跳过注解（`x` 读值 `nil` 或右侧推断值）；修复后 `--test vm` 通过。
 - 代码：`script/vm/ast.lua` 的 `bindBlock` 按名字顺序与类型子节点顺序配对。
 - 状态：成立。
 
 ## S17 函数体返回推断
 
 - 断言：无 `---@return` 注解时，函数签名按函数体内每个 `return` 的位置求值并取并集（`return 1, 2` → `(1, 2)`；分支两个返回 → `(1 | 3, 2 | 4)`）；已有注解时不推断。推断跳过嵌套函数，递归函数靠 `graph.inferring` 防环；求值不完成时保持默认 `any`。
-- 证据：`test/vm/snapshot/coder.lua`。修复前未注解函数一律返回 `any`。
+- 证据：`test/vm/coder.lua`。修复前未注解函数一律返回 `any`。
 - 代码：`script/vm/signature.lua` 的 `inferFunctionReturns`（`declaredSignature` 用 `canInferReturns` 标记默认返回），`script/vm/semantic.lua` 的函数值求值路径。
 - 状态：成立。
 
 ## S18 分支内的全局写入对外可见
 
 - 断言：`do` 块与 `if`/`elseif`/`else` 分支内的全局写入，在之后的读取点都按最近写入求值（各分支各自可见）。
-- 证据：`test/vm/snapshot/coder.lua`。修复前分支内的写入被丢弃（只共享了 `environments`，未共享 `globalWrites`）。
+- 证据：`test/vm/coder.lua`。修复前分支内的写入被丢弃（只共享了 `environments`，未共享 `globalWrites`）。
 - 代码：`script/vm/ast.lua` 的 `VM.Graph` 子图初始化共享 `globalWrites`。
 - 状态：成立。
 
 ## S19 泛型 for 的元素类型
 
 - 断言：`for x, y in next do` 与 `for x, y in pairs() do` 的循环变量取迭代函数返回的对应位置（`1`、`2`）；迭代值不是签名时保持未知。
-- 证据：`test/vm/snapshot/coder.lua`。修复前循环变量读值为 `nil`。
+- 证据：`test/vm/coder.lua`。修复前循环变量读值为 `nil`。
 - 代码：`script/vm/ast.lua` 的 `bindFor` 记录 `loopVariables`（变量→迭代表达式与位置），`script/vm/signature.lua` 的 `evaluateLoopVariable` 求值。
 - 状态：成立。
 
 ## S20 `---@type` 作用于全局赋值目标
 
 - 断言：`---@type fun(): (boolean, number)` 后 `F = xxx`，读取 `F` 得到该签名，`R1, R2 = F()` 按位置得 `boolean`、`number`；泛型函数类型按实参实例化（`fun<T>(x: T): T[]` → `1[]`）。多目标赋值时尾调用按显式右值个数偏移取返回位。
-- 证据：`test/vm/snapshot/coder.lua`。修复前全局赋值目标不绑定声明类型，读取与调用均不完成。
+- 证据：`test/vm/coder.lua`。修复前全局赋值目标不绑定声明类型，读取与调用均不完成。
 - 代码：`script/vm/ast.lua` 的 `bindBlock`（`declaredTypeKinds` 含 `cat-function`，赋值目标按位置绑定）与 `bindAssignment`（`position - valueCount + 1` 槽位），`script/vm/field.lua` 的 `evaluateEnvironmentField` 优先返回声明类型。
 - 状态：成立。
 
 ## S21 `---@generic` 声明式签名
 
 - 断言：`---@generic T` 与 `---@param x T` / `---@return T[]` 组成的函数签名可实例化：`F(1)` 得 `1[]`；纯泛型形参按名字绑定，`T[]` 等复合类型延迟到实例化时按绑定求值。
-- 证据：`test/vm/snapshot/coder.lua`。修复前该形状求值不完成（泛型表为空且签名缺 `uri`）。
+- 证据：`test/vm/coder.lua`。修复前该形状求值不完成（泛型表为空且签名缺 `uri`）。
 - 代码：`script/vm/signature.lua` 的 `declaredSignature` 收集 `cat-generic`/`cat-generics` 并按 `generic`/`expression` 构造槽位。
 - 状态：成立。
 

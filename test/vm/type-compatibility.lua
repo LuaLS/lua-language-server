@@ -88,7 +88,7 @@ directions(false, unknown, true, true)
 lt.assertEquals(canCast(createType 'Record', number), nil)
 
 local snapshot = require 'parser'
-local returnRead = require 'test.vm.snapshot.return-read'
+local returnRead = require 'test.vm.return-read'
 
 local function functionValue(code)
     local vm = ls.vm.create()

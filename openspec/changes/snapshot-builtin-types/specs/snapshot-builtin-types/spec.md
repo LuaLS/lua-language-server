@@ -1,14 +1,14 @@
-# 快照 VM 内置类型
+# VM 内置类型
 
 ## Purpose
 
-为快照 VM 的基础语义提供统一的内置类型表示，使类型注解、别名和普通函数签名可共享这些类型，并为后续收窄保留其值域区别。
+为VM 的基础语义提供统一的内置类型表示，使类型注解、别名和普通函数签名可共享这些类型，并为后续收窄保留其值域区别。
 
 ## ADDED Requirements
 
 ### Requirement: 内置类型保留各自的值域
 
-快照 VM 的共享类型解析 SHALL 识别 `any`、`unknown`、`truly`、`falsy` 和 `never`。`any` 表示任意值类型，`unknown` 排除 `nil`，`truly` 排除 `nil` 和 `false`；这三者 SHALL 保持独立的开放类型，不展开成具体类型列表。`falsy` SHALL 表示 `false | nil`；`never` SHALL 表示空类型，而非 `nil` 或未完成。
+VM 的共享类型解析 SHALL 识别 `any`、`unknown`、`truly`、`falsy` 和 `never`。`any` 表示任意值类型，`unknown` 排除 `nil`，`truly` 排除 `nil` 和 `false`；这三者 SHALL 保持独立的开放类型，不展开成具体类型列表。`falsy` SHALL 表示 `false | nil`；`never` SHALL 表示空类型，而非 `nil` 或未完成。
 
 #### Scenario: 从类型注解与别名识别预设
 - **WHEN** 单局部的 `---@type` 直接使用预设名称或通过普通别名引用该名称

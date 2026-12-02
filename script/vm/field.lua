@@ -1656,3 +1656,94 @@ local M = Class 'VM'
 function M:getFieldStatus(uri, nodeId)
     return self:withEvaluation(getFieldStatus, uri, nodeId)
 end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param receiverId integer
+---@return table<string, true>
+local function getFieldCompletionNames(context, uri, receiverId)
+    local vm = context.vm
+    local ast = vm.files[uri]
+    local names = {}
+    if not ast then
+        return names
+    end
+
+    local value, complete = ls.vm.evaluateNode(context, uri, receiverId)
+    if complete then
+        local stack = { value }
+        while #stack > 0 do
+            local member = table.remove(stack)
+            if not member then
+                goto NEXT_FIELD_MEMBER
+            end
+            local union = ls.vm.asUnion(member)
+            if union then
+                for _, item in union:each() do
+                    stack[#stack+1] = item
+                end
+            else
+                if type(member) == 'table' and getmetatable(member) == nil then
+                    for key in pairs(member) do
+                        if type(key) == 'string' then
+                            names[key] = true
+                        end
+                    end
+                end
+                local abstract = ls.vm.asType(member)
+                local fields = abstract?.fields
+                if fields then
+                    for _, field in ipairs(fields) do
+                        if field then
+                            local fieldName = field.name
+                            if fieldName then
+                                names[fieldName] = true
+                            end
+                        end
+                    end
+                end
+            end
+            ::NEXT_FIELD_MEMBER::
+        end
+    end
+
+    local graph = vm:getGraph(uri)
+    for _, write in ipairs(graph?.fieldWrites or {}) do
+        local target = write.target
+        local targetReceiver = ast.first[target]
+        if not targetReceiver then
+            goto NEXT_FIELD_WRITE
+        end
+        local declaration = ast.kind[receiverId] == 'read' and graph?.definitions?[receiverId]
+        local targetDeclaration = ast.kind[targetReceiver] == 'read' and graph?.definitions?[targetReceiver]
+        local sameDeclaration = targetDeclaration and declaration and targetDeclaration == declaration
+        local receiverData = ast.kind[receiverId] == 'read' and ast.data[receiverId]
+        local targetData = ast.kind[targetReceiver] == 'read' and ast.data[targetReceiver]
+        local sameGlobal = not declaration
+            and ast.kind[receiverId] == 'read'
+            and ast.kind[targetReceiver] == 'read'
+            and receiverData ~= nil
+            and targetData ~= nil
+            and receiverData == targetData
+        if (ast.kind[target] == 'field' or ast.kind[target] == 'method')
+        and (targetReceiver == receiverId or sameDeclaration or sameGlobal) then
+            local nameNode = ast.next[targetReceiver]
+            if nameNode then
+                local name = ast.data[nameNode]
+                if type(name) == 'string' then
+                    names[name] = true
+                end
+            end
+        end
+        ::NEXT_FIELD_WRITE::
+    end
+    return names
+end
+
+--- 查询接收者已知的字段名，供补全使用。
+---@param uri Uri
+---@param receiverId integer
+---@return table<string, true>
+function M:getFieldCompletionNames(uri, receiverId)
+    return self:withEvaluation(getFieldCompletionNames, uri, receiverId)
+end

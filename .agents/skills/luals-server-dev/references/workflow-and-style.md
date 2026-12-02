@@ -110,6 +110,13 @@ end
 ```
 
 - 短条件写在同一行；较长的条件按顶层 `and` / `or` 分行，续行放在原条件的缩进层级，保留原来的短路顺序和分组。
+- 非 `if` 条件的赋值右侧若以 `and` / `or` 链接，续行表达式应与上一行右侧表达式起始列对齐，不沿赋值左侧或多余缩进错位。
+
+```lua
+local receiverId = param.document:findSnapshotNode(offset, 'read')
+               or param.document:findSnapshotNode(offset, 'field')
+               or param.document:findSnapshotNode(offset, 'method')
+```
 - 延续 `script/class.lua` 中已有的 class 写法，包括 `Class` 和 `New` 的使用方式。
 - 不在业务逻辑中直接调用 `setmetatable` 实现继承。简单的父表查找用命名清楚的薄封装；有独立状态或初始化语义的对象优先用 `Class`，在 `__init` 中初始化。
 - `M` 只用于承载类方法：一个文件只声明一个类时可以用 `local M = Class '类名'`；涉及多个类时用能区分类的名字。不要把普通模块的导出表命名为 `M`，需要返回导出表时用 `API`。

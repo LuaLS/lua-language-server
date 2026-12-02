@@ -121,6 +121,27 @@ end
 
 --- 内置可见局部补全。
 ls.feature.provider.completion(function (param, action)
+    local trigger, objEnd, word = param.scanner:getFieldTriggerBack()
+    if trigger then
+        local receiverOffset = objEnd - 1
+        local receiverId = param.document:findSnapshotNode(receiverOffset, 'read')
+                        or param.document:findSnapshotNode(receiverOffset, 'field')
+                        or param.document:findSnapshotNode(receiverOffset, 'method')
+                        or param.document:findSnapshotNode(receiverOffset, 'safe-field')
+                        or param.document:findSnapshotNode(receiverOffset, 'safe-method')
+        if receiverId then
+            for name in pairs(param.vm:getFieldCompletionNames(param.uri, receiverId)) do
+                if name:sub(1, #word) == word then
+                    action.push {
+                        label = name,
+                        kind = 5,
+                    }
+                end
+            end
+        end
+        return
+    end
+
     local nodeId = param.document:findSnapshotNode(param.offset, 'read')
     local start, finish = param.offset, param.offset
     if nodeId then

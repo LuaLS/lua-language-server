@@ -102,3 +102,22 @@ return va]]
     lt.assertEquals(suggestions[1].label, 'value')
     lt.assertEquals(suggestions[1].textEdit, { start = prefixStart, finish = #code, newText = 'value' })
 end
+
+-- 字段补全枚举接收者已知的具名字段。
+do
+    local code = [[
+local t = {}
+t.abc = 1
+t.abd = 2
+return t.ab]]
+    ls.file.setServerText(test.fileUri, code)
+    publishSnapshot(test.fileUri)
+
+    local suggestions = ls.feature.completion(test.fileUri, #code)
+    local labels = {}
+    for _, item in ipairs(suggestions) do
+        labels[item.label] = true
+    end
+    lt.assertEquals(labels.abc, true)
+    lt.assertEquals(labels.abd, true)
+end

@@ -47,7 +47,13 @@
 ## 代码约定
 
 - **单个源码文件尽量不超过 1000 行**。按职责拆分，不为凑行数机械切割；快照引擎的 AST 分析、基础语义和流分析分别放在独立模块。同一个 Class 可以在多个文件中声明，由 class 库合并各文件的方法和字段。
-- 多条件 `if` 续行的 `and`、`or` 按项目惯例对齐。
+- 多条件 `if` 续行的 `and`、`or` 按项目惯例对齐；赋值右侧用 `or`/`and` 链接时，续行的表达式从上一行的右侧表达式起始列对齐。例如：
+
+```lua
+local receiverId = param.document:findSnapshotNode(offset, 'read')
+               or param.document:findSnapshotNode(offset, 'field')
+               or param.document:findSnapshotNode(offset, 'method')
+```
 - **判空链用可选链**：支持 `?.` `?:` `?(` `?[`，可任意链式——写 `a?.b?.c`、`p?.childs?[i]`、`f?.g()`、`o?:m()`，
   不要写 `a and a.b and a.b.c`。仅 `script/tools/` 例外（该目录不允许可选链）。
   链上需要判空的每一级都带 `?`，不要写成依赖收窄的 `a?.b and a.b.c`。宿主的 `?:` 安全方法调用保留多返回值；宿主能执行扩展语法不代表新 VM 已支持相应推断。

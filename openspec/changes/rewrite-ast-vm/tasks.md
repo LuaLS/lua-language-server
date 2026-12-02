@@ -146,5 +146,12 @@
 	- [x] 7.1f `test/parser/performance.lua` 与 `perform/*`：判定为手动性能探针，不属于测试迁移范围，不迁入默认套件；两者仍调用旧 `parser.compile` 与 `ls.fsu`，如需继续使用应另开任务改写为快照 API。
 	- [x] 7.1g `test/parser/catch.lua`：`test/catch.lua` 已提供同一 API（`(script, seps)` 返回去标记文本与位置）并增加 `__eq`，旧文件确认为被取代；按仓库约定不删除文件，待统一清理。
 - [ ] 7.2 `test/coder` 迁移到新测试
+	- [x] 7.2a 起步：新增 `test/vm/snapshot/coder`，迁移多返回缺省 `nil`、`---@type` 的 `?` 后缀数组、`any` 值调用的读点不完成断言。
+	- [x] 7.2b 覆盖确认：`inline-cast`（`--[[@as T]]` 与普通注释）与 `optchain`（`?.`/`?[`/`?(`/`?:` 及链式）已由 `evaluation.lua` 覆盖；`lua55` 的 `global` 声明与 `_ENV` 重绑已覆盖。
+	- [ ] 7.2c 待确认：`---@param` 标注的参数在函数体内读取求值为 `nil`（旧 tracer 给声明类型），`narrow-branch` 两例因此无法迁移；影响参数收窄与 hover 展示。
+	- [ ] 7.2d 待确认：`---@type` 不绑定多名 `local` 的第 2 个及后续变量，单类型也不作用于第一名（旧引擎按位置绑定），`type-annotation` 的多值绑定用例因此无法迁移。
+	- [ ] 7.2e `test/coder/custom.lua` 依赖自定义类型系统（`--[[@@@]]` DSL），新 VM 未接入，暂不迁移。
+	- [ ] 7.2f `test/coder/lua55.lua` 的 `$x` 见证类型：新旧引擎均未实现，记录缺口。
+	- [ ] 7.2g 待迁移：`block.lua`、`common.lua`、`flow.lua`、`goto-narrow.lua`、`meta.lua`、`metatable.lua`、`multi-return.lua` 剩余用例按文件推进。
 - [ ] 7.3 `test/node` 迁移到新测试
 - [ ] 7.4 `test/feature` 迁移到新测试

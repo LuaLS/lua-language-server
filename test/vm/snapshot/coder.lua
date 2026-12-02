@@ -1,0 +1,102 @@
+local snapshot = require 'parser'
+local newVM    = ls.vm.create
+
+---@param ast LuaParser.AstSnapshot
+---@param name string
+---@return integer[]
+local function findReads(ast, name)
+    local reads = {}
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'read' and ast.data[nodeId] == name then
+            reads[#reads+1] = nodeId
+        end
+    end
+    return reads
+end
+
+--- 逐条求值源码中指定名称的读取，同名按出现顺序递增。
+---@param code string
+---@param expected { name: string, view: string }[]
+---@param options? LuaParser.CompileOptions
+local function expectReadViews(code, expected, options)
+    local vm = newVM()
+    local ast = snapshot.parse(code, options)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local counters = {}
+    for _, case in ipairs(expected) do
+        counters[case.name] = (counters[case.name] or 0) + 1
+        local reads = findReads(ast, case.name)
+        local read = assert(reads[counters[case.name]], case.name)
+        local value, complete = vm:evaluate('test.lua', read)
+        lt.assertEquals(complete, true, code)
+        value = ls.vm.expandAliases(value)
+        lt.assertEquals(ls.vm.viewValue(value), case.view, code)
+    end
+end
+
+-- 单值右值在多余位置上是 nil
+expectReadViews([[
+local a, b = 1
+local first, second = a, b
+]], {
+    { name = 'a', view = '1' },
+    { name = 'b', view = 'nil' },
+})
+
+-- 多个右值按位置对应，多余变量为 nil
+expectReadViews([[
+local a, b, c = 1, 'x'
+local first, second, third = a, b, c
+]], {
+    { name = 'a', view = '1' },
+    { name = 'b', view = '"x"' },
+    { name = 'c', view = 'nil' },
+})
+
+-- 未知函数（any）的返回值个数未知：读点求值不完成，交由消费方按 unknown 处理
+do
+    local code = [[
+---@type any
+local f
+local a, b, c = f()
+local first, second, third = a, b, c
+]]
+    local vm = newVM()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local reads = findReads(ast, 'a')
+    local value, complete = vm:evaluate('test.lua', assert(reads[1]))
+    lt.assertEquals(complete, false, code)
+    lt.assertEquals(value, nil, code)
+end
+
+-- 表上的未知字段当函数调用：同样不完成
+do
+    local code = [[
+---@return table
+local function injectBuildScript() end
+
+local dirty_export = injectBuildScript()
+local ok, outPaths, err = dirty_export.serializeAndExport({}, 'x')
+local first, second, third = ok, outPaths, err
+]]
+    local vm = newVM()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local reads = findReads(ast, 'ok')
+    local value, complete = vm:evaluate('test.lua', assert(reads[1]))
+    lt.assertEquals(complete, false, code)
+    lt.assertEquals(value, nil, code)
+end
+
+-- `?` 后缀的数组类型并入 nil
+expectReadViews([[
+---@type integer[]?
+local a = unknownCall()
+local first = a
+]], {
+    { name = 'a', view = 'integer[] | nil' },
+})

@@ -1,0 +1,255 @@
+local snapshot = require 'parser'
+local newVM    = ls.vm.create
+
+
+
+---@param ast LuaParser.AstSnapshot
+---@param name string
+---@return integer[]
+local function findReads(ast, name)
+    local targets = {}
+    for statement, kind in ipairs(ast.kind) do
+        if kind == 'assign' then
+            local target = ast.first[statement]
+            for _ = 1, ast.data[statement] do
+                if not target then
+                    break
+                end
+                targets[target] = true
+                target = ast.next[target]
+            end
+        end
+    end
+    local reads = {}
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'read' and ast.data[nodeId] == name and not targets[nodeId] then
+            reads[#reads+1] = nodeId
+        end
+    end
+    return reads
+end
+
+--- 逐条求值源码中指定名称的读取，同名按出现顺序递增。
+---@param code string
+---@param expected { name: string, view: string }[]
+---@param options? LuaParser.CompileOptions
+local function expectReadViews(code, expected, options)
+    local vm = newVM()
+    local ast = snapshot.parse(code, options)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local counters = {}
+    for _, case in ipairs(expected) do
+        counters[case.name] = (counters[case.name] or 0) + 1
+        local reads = findReads(ast, case.name)
+        local read = assert(reads[counters[case.name]], case.name)
+        local value, complete = vm:evaluate('test.lua', read)
+        lt.assertEquals(complete, true, code)
+        value = ls.vm.expandAliases(value)
+        lt.assertEquals(ls.vm.viewValue(value), case.view, code)
+    end
+end
+
+
+-- 单值右值在多余位置上是 nil
+expectReadViews([[
+local a, b = 1
+local first, second = a, b
+]], {
+    { name = 'a', view = '1' },
+    { name = 'b', view = 'nil' },
+})
+
+-- 多个右值按位置对应，多余变量为 nil
+expectReadViews([[
+local a, b, c = 1, 'x'
+local first, second, third = a, b, c
+]], {
+    { name = 'a', view = '1' },
+    { name = 'b', view = '"x"' },
+    { name = 'c', view = 'nil' },
+})
+
+-- 未知函数（any）的返回值个数未知：读点求值不完成，交由消费方按 unknown 处理
+do
+    local code = [[
+---@type any
+local f
+local a, b, c = f()
+local first, second, third = a, b, c
+]]
+    local vm = newVM()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local reads = findReads(ast, 'a')
+    local value, complete = vm:evaluate('test.lua', assert(reads[1]))
+    lt.assertEquals(complete, false, code)
+    lt.assertEquals(value, nil, code)
+end
+
+-- 表上的未知字段当函数调用：同样不完成
+do
+    local code = [[
+---@return table
+local function injectBuildScript() end
+
+local dirty_export = injectBuildScript()
+local ok, outPaths, err = dirty_export.serializeAndExport({}, 'x')
+local first, second, third = ok, outPaths, err
+]]
+    local vm = newVM()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local reads = findReads(ast, 'ok')
+    local value, complete = vm:evaluate('test.lua', assert(reads[1]))
+    lt.assertEquals(complete, false, code)
+    lt.assertEquals(value, nil, code)
+end
+
+-- ---@type 按位置绑定多名 local
+expectReadViews([[
+---@type integer, boolean
+local x, y
+local first, second = x, y
+]], {
+    { name = 'x', view = 'integer' },
+    { name = 'y', view = 'boolean' },
+})
+
+-- 单类型只绑定第一个变量
+expectReadViews([[
+---@type integer
+local x, y
+local first, second = x, y
+]], {
+    { name = 'x', view = 'integer' },
+    { name = 'y', view = 'nil' },
+})
+
+-- 注解覆盖右侧推断结果
+expectReadViews([[
+---@type string?, integer
+local x, y = unknownCall()
+local first, second = x, y
+]], {
+    { name = 'x', view = 'string | nil' },
+    { name = 'y', view = 'integer' },
+})
+
+-- 循环体内首句的 ---@type 也绑定到多值 local 的位置
+expectReadViews([[
+for i = 1, 10 do
+    ---@type string?
+    local key, tail = unknownCall()
+    local first, second = key, tail
+end
+]], {
+    { name = 'key', view = 'string | nil' },
+})
+
+-- 比较结果不收窄实参：被比较的调用不反推形参类型
+expectReadViews([[
+---@param u string?
+---@param key string
+---@return any
+local function configGet(u, key) end
+
+---@param u string
+local function f(u)
+    local t = configGet(u, 'k')
+    if t == 'v' then
+        local first = u
+    end
+end
+]], {
+    { name = 'u', view = 'string' },
+})
+
+-- 不反推形参类型：未注解的 args 保持 any（旧 tracer 会从 calc 的注解反推成 string）
+expectReadViews([[
+---@param u string?
+---@param key string
+---@return any
+local function configGet(u, key) end
+
+---@param a? string
+---@param b? string
+---@return any
+local function calc(a, b) end
+
+local function f(args, other)
+    if not args or not other then
+        return
+    end
+    local t = calc(other, args)
+    if t == 'x' then
+        local first = args
+    end
+end
+]], {
+    { name = 'args', view = 'any' },
+})
+
+-- `?` 后缀的数组类型并入 nil
+expectReadViews([[
+---@type integer[]?
+local a = unknownCall()
+local first = a
+]], {
+    { name = 'a', view = 'integer[] | nil' },
+})
+
+-- `---@narrow` 无类型：调用后视参数为真值
+expectReadViews([[
+---@type string?
+local value
+---@param v any
+---@narrow v
+local function check(v) end
+check(value)
+use(value)
+]], {
+    { name = 'value', view = 'string | nil' },
+    { name = 'value', view = 'string' },
+})
+
+-- `---@narrow` 带类型：调用后按声明类型收窄
+expectReadViews([[
+---@type string | integer
+local value
+---@param v any
+---@narrow v string
+local function toText(v) end
+toText(value)
+use(value)
+]], {
+    { name = 'value', view = 'string | integer' },
+    { name = 'value', view = 'string' },
+})
+
+-- `do` 块内的全局写入对块外读取可见
+expectReadViews([[
+do
+    ProbeDoValue = 1
+end
+local a = ProbeDoValue
+]], {
+    { name = 'ProbeDoValue', view = '1' },
+})
+
+-- `---@return ... # 描述` 不吞换行，签名与调用结果保持
+expectReadViews([[
+---@return string # path of 'doc.json'
+---@return string # path to be documented
+function getPathDocUpdate()
+    return './', '.'
+end
+local first, second = getPathDocUpdate()
+use(first)
+use(second)
+]], {
+    { name = 'first', view = 'string' },
+    { name = 'second', view = 'string' },
+})

@@ -99,10 +99,16 @@ ls.await.call(function ()
         print('开始测试（基础工具、快照和进程内 LSP 测试）')
         test.require 'test.tools'
         test.require 'test.parser.lexical'
+        test.require 'test.parser.guide'
+        test.require 'test.parser.grammar'
+        test.require 'test.parser.syntax_check'
         test.require 'test.parser.snapshot'
         test.require 'test.parser.snapshot-grammar'
         test.require 'test.vm.snapshot'
         test.require 'test.project.snapshot'
+        test.require 'test.file'
+        test.require 'test.config'
+        test.require 'test.lsp.capability'
         test.require 'test.lsp.hover'
         if test.filter and not test.loadedAnyFile then
             error('过滤器 "' .. test.filter .. '" 没有匹配到任何测试文件，请检查路径是否正确')

@@ -25,6 +25,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
 ---@field declaredTypes table<integer, integer?>
+---@field parameters table<integer, { functionNode: integer, index: integer }>
 ---@field declaredInitializers table<integer, integer|false|nil>
 ---@field flowReads table<integer, VM.FlowRead?>
 ---@field valueReads table<integer, integer[]|false?>
@@ -264,16 +265,21 @@ local function bindFunction(ast, nodeId, locals, graph)
     local functionLocals = extendLocals(locals)
     local localCounter = {}
     local localCount = 0
+    local bindings = New 'VM.Graph' (ast, graph)
     local parameter = ast.first[parameters]
+    local parameterIndex = 0
     while parameter do
         local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
         if name then
             functionLocals[ast.data[name]] = name
             localCount = addLocalBinding(graph, localCounter, name, localCount)
+            if ast.kind[parameter] == 'param' then
+                parameterIndex = parameterIndex + 1
+                bindings.parameters[name] = { functionNode = nodeId, index = parameterIndex }
+            end
         end
         parameter = ast.next[parameter]
     end
-    local bindings = New 'VM.Graph' (ast, graph)
     bindings.outerLocals = locals
     bindings.fieldScopeParents[nodeId] = graph.fieldWriteScope
     bindings.fieldWriteScope = nodeId
@@ -502,12 +508,14 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         end
         if kind == 'local' or kind == 'global' then
             child = firstLocalName(ast, statement)
-            if  kind == 'local'
-            and declaredType
-            and child
-            and ast.kind[child] == 'name'
-            and ast.kind[ast.next[child]] ~= 'name' then
-                graph.declaredTypes[child] = declaredType
+            if kind == 'local' and declaredType and child then
+                local name = child
+                local typeNode = declaredType
+                while name and ast.kind[name] == 'name' and typeNode do
+                    graph.declaredTypes[name] = typeNode
+                    name = ast.next[name]
+                    typeNode = ast.next[typeNode]
+                end
             end
             local value = child
             while ast.kind[value] == 'name' do
@@ -714,6 +722,7 @@ function Graph:__init(ast, parent)
     if parent then
         self.definitions          = parent.definitions
         self.declaredTypes        = parent.declaredTypes
+        self.parameters           = parent.parameters
         self.flowReads            = parent.flowReads
         self.capturedWrites       = parent.capturedWrites
         self.reassignedLocals     = parent.reassignedLocals
@@ -763,6 +772,7 @@ function Graph:__init(ast, parent)
     self.declaredInitializers = {}
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}
+    self.parameters           = {}
     self.valueReads           = {}
     self.flowReads            = {}
     self.capturedWrites       = {}

@@ -1,5 +1,7 @@
 # Tasks
 
+> 当前优先事项（2026-12-02 用户确认）：把 `test/parser`、`test/coder`、`test/node`、`test/feature` 里的旧测试按此顺序依次迁移到新测试。这四个目录迁移完成之前，不做其他开发或迁移工作，也不推进本清单的其他任务。
+
 ## 1. 独立 AST 里程碑
 
 - [x] 1.1 从 Git 基线 `688e8c889` 记录目标工程诊断报告和可重复的性能基线，保存扫描条件与实际结果；对无法测得的指标注明原因。
@@ -123,6 +125,39 @@
 	- [x] 6.3e 短路 OR 的真假读点：验收取反 OR 链中操作数自身测试前保留宽类型，且成立分支读取均收窄为 `false | nil`。
 	- [x] 6.3f 字段写入按可达路径收集：互斥分支的写入不串值，分支后的合流保留可达写入；带 `goto` 但确定顺序执行的写入仍按确定写入处理，同类写入在表值构造中保持完整。
 	- [x] 6.3g 读点与副作用顺序：同一流点按求值顺序登记读取、调用与写入事件；字段读在副作用之前保留已证明事实，之后失效；可选链跳过的调用不使事实失效。
-- [ ] 6.4 功能与集成：接入旧 feature、项目和文件测试，保留独立的 LSP 协议回归；另核对旧工具与配置测试的覆盖归属。从 feature 层起不强制按依赖顺序注册。
+- [ ] 6.4（不做）功能与集成：接入旧 feature、项目和文件测试，保留独立的 LSP 协议回归；另核对旧工具与配置测试的覆盖归属。从 feature 层起不强制按依赖顺序注册。
 	- [x] 绑定阶段 `LOCAL_LIMIT`：恢复函数中同时活跃局部绑定数的回归；VM.Graph 记录编译期诊断节点，AST 错误仍只表示解析错误。
 	- [x] 诊断归属回归：核对旧标签可见性、跨局部作用域跳转、显式全局和常量写入诊断分别由绑定或诊断层负责；LSP 消费仍待接入。
+	- [x] 6.4a 文件层增量同步：迁移 `test/file` 的增量和重发全文回归，接入独立 `test.file` 套件；只依赖 `ls.file` 的客户端文本与合并逻辑，不经过 LSP 或求值。
+	- [x] 6.4b 配置与 scope 归属：迁移配置模板、作用域继承与回退、客户端配置、`.luarc.json`、编译选项和标准库根目录回归，接入 `test.config`；旧 `vm:indexFile` 的 `isLegalName` 断言改由解析器的版本门控与 `unicodeName` 配置承接，补全关键字归属留待 completion 迁移。
+	- [x] 6.4c LSP 协议回归：新增 `test/lsp/capability` 保留能力注册与服务器入口的独立回归；hover 继续通过进程内协议用例验证，均不依赖 feature 语义。
+	- [x] 工具测试覆盖归属：`test.tools.filewatch` 的 8 个用例本机实测通过（3.35s），因依赖操作系统事件与等待，仍保持默认不注册；归属 `test.tools`，需要稳定环境时再启用。
+	- [ ] 6.4d（不做）旧 feature 测试迁移：`test/feature` 的 91 个文件仍绑定旧 harness（`test.scope.rt`、`test.scope.vm:indexFile`）与旧 `param.vm:getNode` / `getVariable`；需先让 definition、implementation、references、completion、diagnostic 接入新 VM，再按 feature 分批迁移。本轮只盘查依赖并记录入口，不迁移用例。
+
+## 7. 旧测试迁移（当前优先）
+
+- [x] 7.1 `test/parser` 迁移到新解析快照测试
+	- [x] 7.1a 名称与关键字：`test/parser/guide.lua` 改写为快照版 `test.parser.guide`，按版本、`unicodeName` 和编译选项断言合法名；`LuaJIT` 统一写成 `{ version = 'Lua 5.1', jit = true }`。
+	- [x] 7.1b 语法接受语料：`test/parser/grammar.lua` 改写为 `test.parser.grammar`，迁移注释、字符串、数字、表达式、语句和 chunk 语料；残缺输入仍由 `snapshot-grammar` 断言，不重复。
+	- [x] 7.1c LuaCats 分组：`---@source` 重复组的注释计数、注解归属和范围断言并入 `test/parser/snapshot.lua`；改前该形状只在旧 `cats.lua` 覆盖。
+	- [x] 7.1d `test/parser/syntax_check.lua` 错误矩阵：改为新 harness，用 `test.catch` 去标记后断言 `#errors` 与首个错误码；旧码按新词汇逐例改判（`expected-*`、`invalid-string-escape`、`unfinished-string`、`malformed-number`、`nonstandard-symbol`、`ambiguous-call` 等），不再逐例比对位置（新解析器按词法记号报范围，代表性范围由 `snapshot-grammar` 覆盖）。标签可见性、`goto` 跨局部作用域、重复标签、`SET_CONST`、`LOCAL_LIMIT`、`UNKNOWN_ATTRIBUTE` 已由 `binding-diagnostics` 与 `snapshot-grammar` 覆盖，不重复。
+	- [x] 7.1d-1 `\u{XXX}` 边界实测（各版本与 Lua 语义一致）：5.1、5.2、LuaJIT 不支持，报 `unsupported-version-symbol`；5.3 上限 `0x10FFFF`，超出报 `unsupported-version-symbol`（表示需要 5.4）；5.4、5.5 上限 `0x7FFFFFFF`，超出报 `invalid-string-escape`。旧用例 `\u{1FFFFF}` 期望无错成立，不是差异；已补各版本边界回归。
+	- [x] 7.1e `test/parser/ast/*` 与 `cats.lua`：旧节点类在新引擎分别对应 `cat-*`、`local(-function)`、`branch`、值包、`vararg-param`、`for-*`、`chunk` 快照节点，节点种类比对无遗漏；旧用例的实质差异按 Lua 语义处理——`a.in` 旧引擎宽容，新解析器报 `keyword-field-name`；`float[*,*]` 已断言数组回退加 `expected-cat-index-type`。本轮补齐旧 `state.lua` 的 `else` 后注释、旧 `cat.lua` 的嵌套泛型 `>>` 两个缺口；`--[[@as]]`、`---@cast`、`?` 项和安全链此前已覆盖。
+	- [x] 7.1f `test/parser/performance.lua` 与 `perform/*`：判定为手动性能探针，不属于测试迁移范围，不迁入默认套件；两者仍调用旧 `parser.compile` 与 `ls.fsu`，如需继续使用应另开任务改写为快照 API。
+	- [x] 7.1g `test/parser/catch.lua`：`test/catch.lua` 已提供同一 API（`(script, seps)` 返回去标记文本与位置）并增加 `__eq`，旧文件确认为被取代；按仓库约定不删除文件，待统一清理。
+- [ ] 7.2 `test/coder` 迁移到新测试
+	- [x] 7.2a 起步：新增 `test/vm/snapshot/coder`，迁移多返回缺省 `nil`、`---@type` 的 `?` 后缀数组、`any` 值调用的读点不完成断言。
+	- [x] 7.2b 覆盖确认：`inline-cast`（`--[[@as T]]` 与普通注释）与 `optchain`（`?.`/`?[`/`?(`/`?:` 及链式）已由 `evaluation.lua` 覆盖；`lua55` 的 `global` 声明与 `_ENV` 重绑已覆盖。
+	- [x] 7.2c 已修复：`---@param` 标注的形参在函数体内读取现按声明类型求值。`bindFunction` 记录形参所属函数与序号，`evaluateParameter` 解析函数签名取值，未注解形参仍为 `any`；`narrow-branch` 两例已迁入（其一是「不反推形参类型」，期望改为 `any`）。
+	- [x] 7.2d 已修复：`---@type` 按位置绑定多名 `local`（`A, B` 分别绑定第一、第二个变量，单类型只绑定第一个，覆盖右侧推断，循环体内首句同样生效）；`type-annotation` 的多值绑定用例已迁入。
+	- [ ] 7.2e `test/coder/custom.lua` 依赖自定义类型系统（`--[[@@@]]` DSL），新 VM 未接入，暂不迁移。
+	- [ ] 7.2f `test/coder/lua55.lua` 的 `$x` 见证类型：新旧引擎均未实现，记录缺口。
+	- [ ] 7.2g 待迁移：`common.lua`、`flow.lua`、`metatable.lua` 剩余用例按文件推进。
+	- [x] 7.2h `goto-narrow.lua`：5 例全部迁入 `narrowing.lua`（`goto`/`break`/循环内 `goto CONTINUE`/字段守护/`a == b` 守护），全部通过。
+	- [x] 7.2i `meta.lua`：`---@narrow` 无类型与带类型两例迁入 `test/vm/snapshot/coder`；`---@class` 赋字段的类值合并用例按新模型归到字段按读点求值，已由既有字段写入用例覆盖。
+	- [x] 7.2j `block.lua`：`do` 块内全局写入、`---@return ... # 描述` 签名保持两例迁入 `test/vm/snapshot/coder`。
+	- [ ] 7.2k 待确认：函数体返回推断缺失，`function F(a, b) return 1, 2 end` 的签名返回不推断为 `1, 2`（`block.lua` 5 例因此未迁）。
+	- [ ] 7.2l 待确认：`if`/`elseif` 分支内的全局写入在分支之后读取不可见（`do` 块内可见），`block.lua` 1 例因此未迁。
+	- [ ] 7.2m 待确认：泛型 `for`（`for x, y in next do`）的元素类型未推断，`block.lua` 2 例因此未迁。
+- [ ] 7.3 `test/node` 迁移到新测试
+- [ ] 7.4 `test/feature` 迁移到新测试

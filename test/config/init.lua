@@ -1,7 +1,11 @@
-local template = require 'config.template'
+require 'config'
+require 'scope'
 
+local template = require 'config.template'
+local snapshot = require 'parser'
 
 do
+    -- 配置模板：默认值、校验器与加载器
     assert(template['Lua.runtime.version'].default == 'Lua 5.4')
     assert(template['Lua.runtime.version']:checker 'Lua 5.1')
     assert(not template['Lua.runtime.version']:checker 'Lua 4.0')
@@ -38,6 +42,7 @@ end
 local config = ls.config.create(test.rootUri)
 
 do
+    -- 作用域配置的继承、校验与回退
     assert(config:get(test.fileUri, 'Lua.runtime.version') == 'Lua 5.4')
     assert(config:get(test.fileUri, 'Lua.completion.showWord') == 'Fallback')
     assert(config:get(test.fileUri, 'Lua.workspace.ignoreDir')[1] == '.vscode')
@@ -80,30 +85,7 @@ do
 end
 
 do
-    assert(test.scope:makeCompileOptions(test.fileUri) == nil)
-
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', 'LuaJIT')
-    local options = test.scope:makeCompileOptions(test.fileUri)
-    assert(options and options.version == 'Lua 5.1' and options.jit == true)
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
-
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.3')
-    options = test.scope:makeCompileOptions(test.fileUri)
-    assert(options and options.version == 'Lua 5.3' and options.jit == nil)
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
-
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.5')
-    options = test.scope:makeCompileOptions(test.fileUri)
-    assert(options and options.version == 'Lua 5.5' and options.jit == nil)
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
-
-    test.scope.config:set(test.rootUri, 'Lua.runtime.unicodeName', true)
-    options = test.scope:makeCompileOptions(test.fileUri)
-    assert(options and options.unicodeName == true and options.version == nil)
-    test.scope.config:set(test.rootUri, 'Lua.runtime.unicodeName', nil)
-end
-
-do
+    -- 客户端配置与 .luarc.json 的优先级
     config:applyClientConfig {
         runtime = {
             version = 'Lua 5.1',
@@ -175,60 +157,84 @@ do
     assert(config:removeRC(rcUri) == false)
 end
 
+local scope <close> = ls.scope.create('config-test', test.rootUri)
+
 do
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.3')
-    test.scope:buildRoots({})
+    -- 编译选项来自运行时版本、JIT 与非标准符号配置
+    assert(scope:makeCompileOptions(test.fileUri) == nil)
+
+    scope.config:set(test.rootUri, 'Lua.runtime.version', 'LuaJIT')
+    local options = scope:makeCompileOptions(test.fileUri)
+    assert(options and options.version == 'Lua 5.1' and options.jit == true)
+    scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
+
+    scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.3')
+    options = scope:makeCompileOptions(test.fileUri)
+    assert(options and options.version == 'Lua 5.3' and options.jit == nil)
+    scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
+
+    scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.5')
+    options = scope:makeCompileOptions(test.fileUri)
+    assert(options and options.version == 'Lua 5.5' and options.jit == nil)
+    scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
+
+    scope.config:set(test.rootUri, 'Lua.runtime.unicodeName', true)
+    options = scope:makeCompileOptions(test.fileUri)
+    assert(options and options.unicodeName == true and options.version == nil)
+    scope.config:set(test.rootUri, 'Lua.runtime.unicodeName', nil)
+end
+
+do
+    -- 运行时版本决定自动补全使用的标准库目录
+    scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.3')
+    scope:buildRoots({})
     local metaRoot
-    for _, root in ipairs(test.scope.roots) do
+    for _, root in ipairs(scope.roots) do
         if root.kind == 'meta' then
             metaRoot = root
         end
     end
     local metaPath = metaRoot and tostring(ls.uri.decode(metaRoot.uri)) or 'no meta root'
     assert(metaRoot and ls.util.stringEndWith(metaPath, 'Lua 5.3 auto utf-8'), metaPath)
-    test.scope.roots = {}
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
+    scope.roots = {}
+    scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
 
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.5')
-    test.scope:buildRoots({})
+    scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.5')
+    scope:buildRoots({})
     local lua55Root
-    for _, root in ipairs(test.scope.roots) do
+    for _, root in ipairs(scope.roots) do
         if root.kind == 'meta' then
             lua55Root = root
         end
     end
     local lua55Path = lua55Root and tostring(ls.uri.decode(lua55Root.uri)) or 'no meta root'
     assert(lua55Root and ls.util.stringEndWith(lua55Path, 'Lua 5.5 auto utf-8'), lua55Path)
-    test.scope.roots = {}
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
+    scope.roots = {}
+    scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
 end
 
 do
-    local vfile = test.scope.vm:indexFile(test.fileUri)
-    assert(vfile:isLegalName 'abc')
-    assert(not vfile:isLegalName 'goto')
-    assert(not vfile:isLegalName '中文字段')
-    assert(vfile:isLegalName('中文字段', true))
-    assert(vfile:isLegalName 'global')
-    assert(vfile:isLegalName 'continue')
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.1')
-    assert(vfile:isLegalName 'goto')
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', 'LuaJIT')
-    assert(vfile:isLegalName 'goto')
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.5')
-    assert(vfile:isLegalName 'global')
-    assert(vfile:isLegalName 'continue')
-    test.scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
-    test.scope.config:set(test.rootUri, 'Lua.runtime.unicodeName', true)
-    assert(vfile:isLegalName '中文字段')
-    test.scope.config:set(test.rootUri, 'Lua.runtime.unicodeName', nil)
-end
+    -- 名称合法性：旧 `isLegalName` 断言迁到解析器的版本门控与 Unicode 名称配置
+    ---@param code string
+    ---@param options? LuaParser.CompileOptions
+    ---@return string[]
+    local function errorCodes(code, options)
+        local codes = {}
+        for index, problem in ipairs(snapshot.parse(code, options).errors) do
+            codes[index] = problem.code
+        end
+        return codes
+    end
 
-do
-    require 'language-server.capability'
-    require 'language-server.capability.workspace.did-change-configuration'
-    assert(ls.capability.registered['workspace/didChangeConfiguration'] ~= nil)
+    lt.assertEquals(#errorCodes('local abc = 1'), 0)
+    lt.assertEquals(#errorCodes('local goto = 1'), 1)
+    lt.assertEquals(#errorCodes('local goto = 1', { version = 'Lua 5.1' }), 0)
+    lt.assertEquals(#errorCodes('local goto = 1', { version = 'Lua 5.1', jit = true }), 0)
+    lt.assertEquals(#errorCodes('local global = 1'), 0)
+    lt.assertEquals(#errorCodes('local continue = 1'), 0)
 
-    local languageServer = require 'language-server'
-    assert(type(languageServer.create) == 'function')
+    local unicode = errorCodes('local 中文字段 = 1')
+    lt.assertEquals(#unicode, 1)
+    lt.assertEquals(unicode[1], 'unicode-name')
+    lt.assertEquals(#errorCodes('local 中文字段 = 1', { unicodeName = true }), 0)
 end

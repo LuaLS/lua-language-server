@@ -277,6 +277,9 @@ local function evaluateInitializer(context, uri, nodeId)
     if annotation then
         return ls.vm.evaluateType(vm, uri, annotation)
     end
+    if declaration and graph.parameters[declaration] then
+        return ls.vm.evaluateParameter(vm, uri, ast, graph, declaration)
+    end
     if kind == 'function' then
         return ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     end

@@ -1256,3 +1256,62 @@ expectFieldReturnType(castTypes .. [[
 value = nil
 return value
 ]], 'CastBase | CastDerived')
+
+expectReadTypes(maybeString .. [[
+local function f()
+    if not value then
+        goto SKIP
+    end
+    use(value)
+    ::SKIP::
+end
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+local function f()
+    for _ = 1, 3 do
+        if not value then
+            break
+        end
+        use(value)
+    end
+end
+]], { 'string | nil', 'string' })
+
+expectReadTypes(maybeString .. [[
+local function f()
+    for _ = 1, 3 do
+        if not value then
+            goto CONTINUE
+        end
+        use(value)
+        ::CONTINUE::
+    end
+end
+]], { 'string | nil', 'string' })
+
+expectFieldReads([[
+---@class GotoBox
+---@field uri? string
+---@type GotoBox
+local box
+if not box.uri then
+    goto SKIP
+end
+local first = box.uri
+::SKIP::
+]], { 'string | nil', 'string' })
+
+expectReadTypes([[
+---@class GotoP
+---@field t? string
+---@param a GotoP
+---@param b GotoP
+local function f(a, b)
+    if a == b then
+        goto SKIP
+    end
+    use(a)
+    ::SKIP::
+end
+]], { 'GotoP', 'GotoP' }, nil, 'a')

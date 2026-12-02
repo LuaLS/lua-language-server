@@ -37,6 +37,13 @@
 - 代码：`script/vm/annotation.lua`、`script/vm/signature-alias.lua`、`script/vm/field.lua`。
 - 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
 
+## 快照 VM：固定元组下标读取
+
+- 断言：固定元组按 Lua 数字键读取槽位，`1.0` 与 `1` 等价，零、负数及越界键返回 `nil`；动态数字键合并各槽，不额外补 `nil`，显式 `nil`、别名及可选链正常参与求值。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前 `[string, boolean]` 的 `value[1.0]` 未完成，改后为 `string`。
+- 代码：`script/vm/field.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
 ## 快照 VM：类索引跨继承的具体键优先
 
 - 断言：父类具体字面量索引优先于子类匹配的宽索引，数字、字符串和布尔键均可读取；父类未解析时，子类宽索引不能确定结果。

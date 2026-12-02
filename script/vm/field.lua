@@ -63,6 +63,34 @@ local function isDynamicFieldKey(key)
         or keyType == 'table' or keyType == 'function' or keyType == 'thread' or keyType == 'userdata'
 end
 
+---@param union VM.Union
+---@param queryStatus? boolean
+---@param evaluate fun(key?: VM.Value): VM.Value?, boolean, VM.FieldStatus
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateFieldKeyUnion(union, queryStatus, evaluate)
+    local values = ls.vm.createUnion()
+    local status
+    for _, member in union:each() do
+        local value, complete, memberStatus = evaluate(member)
+        if queryStatus then
+            if memberStatus == 'unknown' or status and status ~= memberStatus then
+                return nil, false, 'unknown'
+            end
+            status = memberStatus
+        elseif not complete then
+            return nil, false, 'unknown'
+        else
+            values:add(value)
+        end
+    end
+    if queryStatus then
+        return nil, false, status or 'unknown'
+    end
+    return values:result(), true, 'unknown'
+end
+
 ---@param abstract VM.Type
 ---@param key? VM.Value
 ---@param queryStatus? boolean
@@ -72,25 +100,9 @@ end
 local function evaluateIndexTableField(abstract, key, queryStatus)
     local union = ls.vm.asUnion(key)
     if union then
-        local values = ls.vm.createUnion()
-        local status
-        for _, member in union:each() do
-            local value, complete, memberStatus = evaluateIndexTableField(abstract, member, queryStatus)
-            if queryStatus then
-                if memberStatus == 'unknown' or status and status ~= memberStatus then
-                    return nil, false, 'unknown'
-                end
-                status = memberStatus
-            elseif not complete then
-                return nil, false, 'unknown'
-            else
-                values:add(value)
-            end
-        end
-        if queryStatus then
-            return nil, false, status or 'unknown'
-        end
-        return values:result(), true, 'unknown'
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateIndexTableField(abstract, member, queryStatus)
+        end)
     end
     if isDynamicFieldKey(key) then
         assert(key ~= nil)
@@ -127,6 +139,48 @@ local function evaluateIndexTableField(abstract, key, queryStatus)
         return nil, not queryStatus, 'missing'
     end
     return value, not queryStatus, 'found'
+end
+
+---@param slots VM.ValuePack
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateTupleField(slots, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateTupleField(slots, member, queryStatus)
+        end)
+    end
+    if type(key) == 'number' then
+        local index = math.tointeger(key)
+        if index and index >= 1 and index <= slots.n then
+            return slots[index], not queryStatus, 'found'
+        end
+        return nil, not queryStatus, 'missing'
+    end
+    local keyType = ls.vm.asType(key)?.type
+    if  keyType == 'integer'
+    or  keyType == 'number'
+    or  keyType == 'float'
+    or  keyType == 'any'
+    or  keyType == 'unknown'
+    or  keyType == 'truly' then
+        if slots.n == 0 then
+            return nil, not queryStatus, 'missing'
+        end
+        local values = ls.vm.createUnion()
+        for index = 1, slots.n do
+            values:add(slots[index])
+        end
+        return values:result(), not queryStatus, 'found'
+    end
+    if key == nil or keyType == 'never' then
+        return nil, false, 'unknown'
+    end
+    return nil, not queryStatus, 'missing'
 end
 
 ---@param context VM.Evaluation
@@ -756,6 +810,9 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
         end
         if abstract.indexer or abstract.indexers then
             return evaluateIndexTableField(abstract, key, queryStatus)
+        end
+        if abstract.tuple then
+            return evaluateTupleField(abstract.tuple, key, queryStatus)
         end
         if abstract.fields then
             if type(key) ~= 'string' then

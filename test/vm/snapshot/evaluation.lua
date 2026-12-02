@@ -1711,6 +1711,93 @@ local value
 return value.x
 ]], 'boolean')
 
+expectReturnType([[
+---@type [string, boolean]
+local value
+return value[1.0]
+]], 'string')
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value[0]
+]], nil)
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value[-1]
+]], nil)
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value[1.5]
+]], nil)
+
+expectReturn([[
+---@type [string, false]
+local value
+return value[2]
+]], false)
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value[3]
+]], nil)
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value.name
+]], nil)
+
+expectReturnType([[
+---@type [string, boolean]
+local value
+---@type integer
+local key
+return value[key]
+]], 'string | boolean')
+
+expectReturnType([[
+---@alias Pair [string, nil, false]
+---@type Pair
+local value
+---@type number
+local key
+return value[key]
+]], 'string | nil | false')
+
+expectReturnType([[
+---@type [string, boolean]
+local value
+---@type float
+local key
+return value[key]
+]], 'string | boolean')
+
+expectReturnType([[
+---@type [string, boolean]
+local value
+---@type 1 | 3
+local key
+return value[key]
+]], 'string | nil')
+
+expectReturnType([[
+---@type [string, boolean]?
+local value
+return value?[1]
+]], 'string | nil', { nonestandardSymbols = { '?[' } })
+
+expectFieldStatuses([[
+---@type [nil, false]
+local value
+return value[1], value[2], value[3]
+]], { { 'found', true }, { 'found', true, false }, { 'missing', true } })
+
 expectReturn([[
 ---@type { [1]: false, [integer]: boolean, [number]: string }
 local value

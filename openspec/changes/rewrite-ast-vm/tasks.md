@@ -152,6 +152,12 @@
 	- [x] 7.2d 已修复：`---@type` 按位置绑定多名 `local`（`A, B` 分别绑定第一、第二个变量，单类型只绑定第一个，覆盖右侧推断，循环体内首句同样生效）；`type-annotation` 的多值绑定用例已迁入。
 	- [ ] 7.2e `test/coder/custom.lua` 依赖自定义类型系统（`--[[@@@]]` DSL），新 VM 未接入，暂不迁移。
 	- [ ] 7.2f `test/coder/lua55.lua` 的 `$x` 见证类型：新旧引擎均未实现，记录缺口。
-	- [ ] 7.2g 待迁移：`block.lua`、`common.lua`、`flow.lua`、`goto-narrow.lua`、`meta.lua`、`metatable.lua`、`multi-return.lua` 剩余用例按文件推进。
+	- [ ] 7.2g 待迁移：`common.lua`、`flow.lua`、`metatable.lua` 剩余用例按文件推进。
+	- [x] 7.2h `goto-narrow.lua`：5 例全部迁入 `narrowing.lua`（`goto`/`break`/循环内 `goto CONTINUE`/字段守护/`a == b` 守护），全部通过。
+	- [x] 7.2i `meta.lua`：`---@narrow` 无类型与带类型两例迁入 `test/vm/snapshot/coder`；`---@class` 赋字段的类值合并用例按新模型归到字段按读点求值，已由既有字段写入用例覆盖。
+	- [x] 7.2j `block.lua`：`do` 块内全局写入、`---@return ... # 描述` 签名保持两例迁入 `test/vm/snapshot/coder`。
+	- [ ] 7.2k 待确认：函数体返回推断缺失，`function F(a, b) return 1, 2 end` 的签名返回不推断为 `1, 2`（`block.lua` 5 例因此未迁）。
+	- [ ] 7.2l 待确认：`if`/`elseif` 分支内的全局写入在分支之后读取不可见（`do` 块内可见），`block.lua` 1 例因此未迁。
+	- [ ] 7.2m 待确认：泛型 `for`（`for x, y in next do`）的元素类型未推断，`block.lua` 2 例因此未迁。
 - [ ] 7.3 `test/node` 迁移到新测试
 - [ ] 7.4 `test/feature` 迁移到新测试

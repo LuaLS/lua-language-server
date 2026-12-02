@@ -1,13 +1,28 @@
 local snapshot = require 'parser'
 local newVM    = ls.vm.create
 
+
+
 ---@param ast LuaParser.AstSnapshot
 ---@param name string
 ---@return integer[]
 local function findReads(ast, name)
+    local targets = {}
+    for statement, kind in ipairs(ast.kind) do
+        if kind == 'assign' then
+            local target = ast.first[statement]
+            for _ = 1, ast.data[statement] do
+                if not target then
+                    break
+                end
+                targets[target] = true
+                target = ast.next[target]
+            end
+        end
+    end
     local reads = {}
     for nodeId, kind in ipairs(ast.kind) do
-        if kind == 'read' and ast.data[nodeId] == name then
+        if kind == 'read' and ast.data[nodeId] == name and not targets[nodeId] then
             reads[#reads+1] = nodeId
         end
     end
@@ -184,4 +199,57 @@ local a = unknownCall()
 local first = a
 ]], {
     { name = 'a', view = 'integer[] | nil' },
+})
+
+-- `---@narrow` 无类型：调用后视参数为真值
+expectReadViews([[
+---@type string?
+local value
+---@param v any
+---@narrow v
+local function check(v) end
+check(value)
+use(value)
+]], {
+    { name = 'value', view = 'string | nil' },
+    { name = 'value', view = 'string' },
+})
+
+-- `---@narrow` 带类型：调用后按声明类型收窄
+expectReadViews([[
+---@type string | integer
+local value
+---@param v any
+---@narrow v string
+local function toText(v) end
+toText(value)
+use(value)
+]], {
+    { name = 'value', view = 'string | integer' },
+    { name = 'value', view = 'string' },
+})
+
+-- `do` 块内的全局写入对块外读取可见
+expectReadViews([[
+do
+    ProbeDoValue = 1
+end
+local a = ProbeDoValue
+]], {
+    { name = 'ProbeDoValue', view = '1' },
+})
+
+-- `---@return ... # 描述` 不吞换行，签名与调用结果保持
+expectReadViews([[
+---@return string # path of 'doc.json'
+---@return string # path to be documented
+function getPathDocUpdate()
+    return './', '.'
+end
+local first, second = getPathDocUpdate()
+use(first)
+use(second)
+]], {
+    { name = 'first', view = 'string' },
+    { name = 'second', view = 'string' },
 })

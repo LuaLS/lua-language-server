@@ -108,6 +108,12 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **AND** 可选字段 SHALL 将 `nil` 纳入交集，仅两侧都可选时结果字段仍为可选；联合 SHALL 逐成员分配，无法完成的递归 SHALL 保持未完成
 - **AND** 本阶段 SHALL NOT 要求处理类、数组等其他形状的交集
 
+#### Scenario: 固定元组与注解记录的交集
+- **WHEN** 对固定元组 `[number, string]` 与记录 `{ n: integer }` 求交集，不论两侧顺序
+- **THEN** VM SHALL 保留两个数字槽和具名字段，分别读取为 `number`、`string` 和 `integer`
+- **AND** 动态键 SHALL 合并可能命中的槽和字段；组合结果 SHALL 可沿用既有元组及记录泛型反推
+- **AND** 组合结果可继续与记录求交；涉及组合结果的交集若两侧元组槽不同 SHALL 保持未完成
+
 #### Scenario: 普通表字面量按已知数组范围反推
 - **WHEN** 直接将 `{42, [4] = false, tag = 'x'}` 或 `{42, 21}` 传给 `T[]` 形参
 - **THEN** VM SHALL 分别将 `T` 推断为 `42 | false | nil` 或 `42 | 21`，对应的实例化形参为 `(42 | false | nil)[]` 或 `(42 | 21)[]`

@@ -273,10 +273,25 @@ local function intersectTypeMember(left, right, never, seen, active)
     if rightKind == 'any' then
         return left, true
     end
-    local leftFields = ls.vm.asType(left)?.fields
-    local rightFields = ls.vm.asType(right)?.fields
-    if leftFields and rightFields then
-        return intersectRecords(leftFields, rightFields, seen, active)
+    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
+    local leftFields, rightFields = leftType?.fields, rightType?.fields
+    local leftTuple, rightTuple = leftType?.tuple, rightType?.tuple
+    if leftFields and rightFields or leftFields and rightTuple or rightFields and leftTuple then
+        if leftTuple and rightTuple
+        and not ls.vm.sameTypeMember(ls.vm.createTuple(leftTuple), ls.vm.createTuple(rightTuple)) then
+            return nil, false
+        end
+        local result, complete
+        if leftFields and rightFields then
+            result, complete = intersectRecords(leftFields, rightFields, seen, active)
+        else
+            result, complete = ls.vm.createRecord(assert(leftFields or rightFields)), true
+        end
+        if not complete or not result then
+            return nil, false
+        end
+        result.tuple = leftTuple or rightTuple
+        return result, true
     end
     if leftKind == 'unknown' or rightKind == 'unknown' then
         if leftKind == 'nil' or rightKind == 'nil' then

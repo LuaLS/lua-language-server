@@ -88,6 +88,7 @@ function ls.vm.viewValue(value)
             return '{ ' .. table.concat(entries, ', ') .. ' }'
         end
         local fields = abstract?.fields
+        local tuple = abstract?.tuple
         if fields then
             local entries = {}
             for index, field in ipairs(fields) do
@@ -97,9 +98,16 @@ function ls.vm.viewValue(value)
                     ls.vm.viewValue(field.value),
                 }
             end
-            return #entries > 0 and '{ ' .. table.concat(entries, ', ') .. ' }' or '{}'
+            local record = #entries > 0 and '{ ' .. table.concat(entries, ', ') .. ' }' or '{}'
+            if tuple then
+                local slots = {}
+                for index = 1, tuple.n do
+                    slots[index] = ls.vm.viewValue(tuple[index])
+                end
+                return '[{}] & {}' % { table.concat(slots, ', '), record }
+            end
+            return record
         end
-        local tuple = abstract?.tuple
         if tuple then
             local slots = {}
             for index = 1, tuple.n do

@@ -95,6 +95,13 @@
 - 代码：`script/vm/annotation.lua` 的记录交集合并与递归保护。
 - 状态：成立。
 
+## S14 固定元组与注解记录交集
+
+- 断言：固定元组与注解记录的交集同时保留数字槽与具名字段，两侧顺序不影响读取；动态键合并可能命中的值，两种形状均可参与现有泛型反推。涉及组合结果的交集若两侧元组槽不同则保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`。修改前 `[1, 'second'] & { n: false }` 的 `n` 返回 `nil`；修改后 `--test vm.snapshot` 通过。
+- 代码：`script/vm/annotation.lua` 合并形状，`script/vm/field.lua` 查询数字槽和具名字段，`script/vm/type.lua` 保留两者的类型身份。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

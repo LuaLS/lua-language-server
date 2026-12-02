@@ -275,7 +275,9 @@ function ls.vm.sameTypeMember(left, right)
                 return false
             end
         end
-        return true
+        if not leftSlots and not rightSlots then
+            return true
+        end
     end
     if leftSlots or rightSlots then
         if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n

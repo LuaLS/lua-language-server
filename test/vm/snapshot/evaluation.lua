@@ -361,6 +361,90 @@ local value
 return value.x
 ]]
 
+for _, types in ipairs { "[1, 'second'] & { n: false }", "{ n: false } & [1, 'second']" } do
+    local code = [[
+    ---@type {}
+    local value
+    return value.n
+    ]] % { types }
+    expectReturn(code, false)
+    expectReturn([[
+    ---@type {}
+    local value
+    return value[1]
+    ]] % { types }, 1)
+end
+
+expectReturnType([[
+---@alias Tuple [number, string]
+---@alias Combined Tuple & { n: false }
+---@type Combined
+local value
+---@type any
+local key
+return value[key]
+]], 'number | string | false')
+
+expectReturn([[
+---@type ([1] & { x: false }) & { y: 'y' }
+local value
+return value[1]
+]], 1)
+
+expectReturn([[
+---@type ([1] & { x: false }) & { y: 'y' }
+local value
+return value.y
+]], 'y')
+
+expectReturnType([[
+---@type [nil, false] & { n?: string }
+local value
+---@type any
+local key
+return value[key]
+]], 'nil | false | string')
+
+expectReturnType([[
+---@type [1, 'second'] & { n: false }
+local value
+return value
+]], "[1, \"second\"] & { n: false }")
+
+expectReturnType([[
+---@type ([1] & { x: false }) | ([2] & { x: false })
+local value
+return value[1]
+]], '1 | 2')
+
+expectReturnType([[
+---@type ([1] & { x: 'x' }) | ([1] & { y: 'y' })
+local value
+return value.x
+]], '"x" | nil')
+
+expectReturn([[
+---@type fun<T>(value: [T, string]): T
+local function infer(value) end
+---@type [1, string] & { n: false }
+local value
+return infer(value)
+]], 1)
+
+expectReturn([[
+---@type fun<T>(value: { n: T }): T
+local function infer(value) end
+---@type [1, string] & { n: false }
+local value
+return infer(value)
+]], false)
+
+expectIncomplete [[
+---@type ([1] & { x: false }) & ([2] & { x: false })
+local value
+return value[1]
+]]
+
 local function expectFalsy(value)
     assert(type(value) == 'table')
     lt.assertEquals(ls.vm.viewValue(value), 'false | nil')
@@ -2066,6 +2150,12 @@ local value
 local key
 return value[key]
 ]], { { 'found', true, false } })
+
+expectFieldStatuses([[
+---@type [false] & { n: true }
+local value
+return value[1], value.n, value.missing, value[2]
+]], { { 'found', true, false }, { 'found', true, true }, { 'missing', true }, { 'missing', true } })
 
 do
     local vm = newVM()

@@ -218,6 +218,100 @@ local function evaluateArrayField(array, key, queryStatus)
     return nil, false, 'unknown'
 end
 
+---@param fields VM.RecordField[]
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateRecordField(fields, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateRecordField(fields, member, queryStatus)
+        end)
+    end
+    if isDynamicFieldKey(key) then
+        assert(key ~= nil)
+        local values = ls.vm.createUnion()
+        local found = false
+        for _, field in ipairs(fields) do
+            local matched = matchesDynamicField(key, field.name)
+            if matched == nil then
+                return nil, false, 'unknown'
+            end
+            if matched then
+                found = true
+                if not queryStatus then
+                    values:add(field.value)
+                    if field.optional then
+                        values:add(nil)
+                    end
+                end
+            end
+        end
+        if found then
+            return values:result(), not queryStatus, 'found'
+        end
+        return nil, not queryStatus, 'missing'
+    end
+    if type(key) ~= 'string' then
+        return nil, true, 'missing'
+    end
+    for _, field in ipairs(fields) do
+        if field.name == key then
+            if queryStatus then
+                return nil, false, 'found'
+            end
+            local value = field.value
+            if field.optional then
+                local members = ls.vm.createUnion()
+                members:add(value)
+                members:add(nil)
+                value = members:result()
+            end
+            return value, true, 'found'
+        end
+    end
+    return nil, true, 'missing'
+end
+
+---@param tuple VM.ValuePack
+---@param fields VM.RecordField[]
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateTupleRecordField(tuple, fields, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateTupleRecordField(tuple, fields, member, queryStatus)
+        end)
+    end
+    local tupleValue, tupleComplete, tupleStatus = evaluateTupleField(tuple, key, queryStatus)
+    local recordValue, recordComplete, recordStatus = evaluateRecordField(fields, key, queryStatus)
+    if tupleStatus == 'unknown' or recordStatus == 'unknown'
+    or not queryStatus and (not tupleComplete or not recordComplete) then
+        return nil, false, 'unknown'
+    end
+    if tupleStatus == 'missing' and recordStatus == 'missing' then
+        return nil, not queryStatus, 'missing'
+    end
+    if queryStatus then
+        return nil, false, 'found'
+    end
+    local values = ls.vm.createUnion()
+    if tupleStatus == 'found' then
+        values:add(tupleValue)
+    end
+    if recordStatus == 'found' then
+        values:add(recordValue)
+    end
+    return values:result(), true, 'found'
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
@@ -953,6 +1047,9 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
     end
     local abstract = ls.vm.asType(base)
     if abstract then
+        if abstract.tuple and abstract.fields then
+            return evaluateTupleRecordField(abstract.tuple, abstract.fields, key, queryStatus)
+        end
         if abstract.array then
             return evaluateArrayField(abstract.array, key, queryStatus)
         end
@@ -963,55 +1060,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
             return evaluateTupleField(abstract.tuple, key, queryStatus)
         end
         if abstract.fields then
-            local keyUnion = ls.vm.asUnion(key)
-            if keyUnion then
-                return evaluateFieldKeyUnion(keyUnion, queryStatus, function (member)
-                    return evaluateFieldMember(context, uri, ast, nodeId, base, member, queryStatus)
-                end)
-            end
-            if isDynamicFieldKey(key) then
-                assert(key ~= nil)
-                local values = ls.vm.createUnion()
-                local found = false
-                for _, field in ipairs(abstract.fields) do
-                    local matched = matchesDynamicField(key, field.name)
-                    if matched == nil then
-                        return nil, false, 'unknown'
-                    end
-                    if matched then
-                        found = true
-                        if not queryStatus then
-                            values:add(field.value)
-                            if field.optional then
-                                values:add(nil)
-                            end
-                        end
-                    end
-                end
-                if found then
-                    return values:result(), not queryStatus, 'found'
-                end
-                return nil, not queryStatus, 'missing'
-            end
-            if type(key) ~= 'string' then
-                return nil, true, 'missing'
-            end
-            for _, field in ipairs(abstract.fields) do
-                if field.name == key then
-                    if queryStatus then
-                        return nil, false, 'found'
-                    end
-                    local value = field.value
-                    if field.optional then
-                        local members = ls.vm.createUnion()
-                        members:add(value)
-                        members:add(nil)
-                        value = members:result()
-                    end
-                    return value, true, 'found'
-                end
-            end
-            return nil, true, 'missing'
+            return evaluateRecordField(abstract.fields, key, queryStatus)
         end
         if abstract.classes then
             return evaluateClassField(context.vm, abstract.classes, key, queryStatus, abstract.arguments)

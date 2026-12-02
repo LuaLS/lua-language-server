@@ -4,6 +4,19 @@ local guide = require 'parser.guide'
 ---@field label string
 ---@field description? string
 
+---@class Feature.Hover.Param
+---@field uri Uri
+---@field offset integer
+---@field scope Scope
+---@field vm VM
+---@field snapshot LuaParser.AstSnapshot
+---@field document Document
+---@field sources integer[] # 覆盖位置的快照节点，内层在前
+---@field source? integer
+
+---@type Feature.Provider<Feature.Hover.Param>
+local providers = ls.feature.helper.providers()
+
 ---@type table<string, true>
 local hoverKinds = {
     ['read']         = true,
@@ -285,13 +298,25 @@ function ls.feature.hover(uri, offset)
     if not snapshot or not document or not scope then
         return nil
     end
-    local nodeId, start, finish = findHoverNode(snapshot, offset)
-    if not nodeId or not start or not finish then
-        return nil
-    end
-    local items = hoverItems(scope, uri, snapshot, document, nodeId)
+    local sources = ls.feature.helper.collectSources(snapshot, offset)
+    ---@type Feature.Hover.Param
+    local param = {
+        uri = uri,
+        offset = offset,
+        scope = scope,
+        vm = scope.vm,
+        snapshot = snapshot,
+        document = document,
+        sources = sources,
+        source = sources[1],
+    }
+    local items = providers.runner(param)
     if #items == 0 then
         return nil
+    end
+    local _, start, finish = findHoverNode(snapshot, offset)
+    if not start or not finish then
+        start, finish = offset, offset
     end
     local markdown = ls.tools.markdown.create()
     for index, item in ipairs(items) do
@@ -302,3 +327,25 @@ function ls.feature.hover(uri, offset)
     end
     return { items = items, value = markdown:string(), start = start, finish = finish }
 end
+
+---@param callback fun(param: Feature.Hover.Param, action: Feature.ProviderActions<Feature.Hover.Item>)
+---@param priority integer?
+---@return fun() disposable
+function ls.feature.provider.hover(callback, priority)
+    providers.queue:insert(callback, priority)
+    return function ()
+        providers.queue:remove(callback)
+    end
+end
+
+--- 内置 VM 值悬浮。
+ls.feature.provider.hover(function (param, action)
+    local nodeId = findHoverNode(param.snapshot, param.offset)
+    if not nodeId then
+        return
+    end
+    local items = hoverItems(param.scope, param.uri, param.snapshot, param.document, nodeId)
+    for _, item in ipairs(items) do
+        action.push(item)
+    end
+end)

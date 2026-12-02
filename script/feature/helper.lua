@@ -1,3 +1,5 @@
+local guide = require 'parser.guide'
+
 ---@class Feature.Helper
 ls.feature.helper = {}
 
@@ -18,6 +20,31 @@ function ls.feature.helper.awaitSnapshot(uri)
         return nil
     end
     return snapshot, document, scope
+end
+
+--- 收集覆盖指定位置的全部快照节点，内层在前。
+---@param ast LuaParser.AstSnapshot
+---@param offset integer
+---@return integer[]
+function ls.feature.helper.collectSources(ast, offset)
+    local sources = {}
+    for nodeId in ipairs(ast.kind) do
+        local start, finish = guide.getRange(ast, nodeId)
+        if start <= offset and offset <= finish then
+            sources[#sources+1] = nodeId
+        end
+    end
+    table.sort(sources, function (left, right)
+        local leftStart, leftFinish = guide.getRange(ast, left)
+        local rightStart, rightFinish = guide.getRange(ast, right)
+        local leftSize = leftFinish - leftStart
+        local rightSize = rightFinish - rightStart
+        if leftSize == rightSize then
+            return leftStart > rightStart
+        end
+        return leftSize < rightSize
+    end)
+    return sources
 end
 
 ---@param results Location[]

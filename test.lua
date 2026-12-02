@@ -103,6 +103,9 @@ ls.await.call(function ()
         test.require 'test.parser.snapshot-grammar'
         test.require 'test.vm.snapshot'
         test.require 'test.project.snapshot'
+        test.require 'test.file'
+        test.require 'test.config'
+        test.require 'test.lsp.capability'
         test.require 'test.lsp.hover'
         if test.filter and not test.loadedAnyFile then
             error('过滤器 "' .. test.filter .. '" 没有匹配到任何测试文件，请检查路径是否正确')

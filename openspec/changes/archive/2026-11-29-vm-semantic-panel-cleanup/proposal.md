@@ -7,4 +7,4 @@ VS Code 问题面板仍在求值器报告 41 条警告。部分类型约束只�
 ## What Changes
 
 - 明确求值器的内部快照和绑定图不变量、可选节点及类型对象守卫，不改有效 AST 的求值规则。
-- 核对快照命名：源码未发现 `VM.Snapshot` 遗留；保留此前确认的 `LuaParser.AstSnapshot`。
+- 核对快照命名：源码未发现 `VM.Snapshot` 遗留；保留此前确认的 `LuaParser.Ast`。

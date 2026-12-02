@@ -541,7 +541,7 @@ end
 
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param receiver? integer
 ---@return VM.Value? key
 ---@return boolean complete
@@ -584,7 +584,7 @@ end
 
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param base table
 ---@return { key: VM.Value, initializer: integer|false, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true, rank?: integer }[]? writes
@@ -660,7 +660,7 @@ end
 
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param base table
 ---@param key? VM.Value
@@ -837,7 +837,7 @@ end
 --- 将当前读点的普通表值及可确定字段写入抽象为记录或固定元组。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param value? VM.Value
 ---@param nodes? table<table, integer>
 ---@param seen? table<table, VM.Type>
@@ -962,7 +962,7 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen)
     return abstract, true
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param classNode integer
 ---@return integer[]
 local function fieldEntries(ast, classNode)
@@ -990,7 +990,7 @@ local function fieldEntries(ast, classNode)
     return entries
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param classNode integer
 ---@param key string
 ---@return integer|false|nil
@@ -1533,7 +1533,7 @@ end
 
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param base? VM.Value
 ---@param key? VM.Value
@@ -1589,7 +1589,7 @@ end
 --- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param queryStatus? boolean
 ---@return VM.Value? value

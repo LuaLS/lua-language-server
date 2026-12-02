@@ -1,5 +1,5 @@
 --- 取得跳过属性后的类型声明内容。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param node integer
 ---@return integer?
 local function declarationBody(ast, node)
@@ -11,7 +11,7 @@ local function declarationBody(ast, node)
 end
 
 --- 取得别名声明的形参组和定义体。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param node integer
 ---@return integer? generics
 ---@return integer? body
@@ -73,7 +73,7 @@ local function typeDeclarations(vm, uri, name)
     return declarations, #classes > 0
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param group integer?
 ---@param allowConstraints? boolean
 ---@return string[]? parameters
@@ -395,7 +395,7 @@ end
 ---@alias VM.IndexFieldNode { key: integer, value: integer }
 
 --- 取得仅包含索引声明的表注解节点。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@return VM.IndexFieldNode[]?
 function ls.vm.indexTableFieldNodes(ast, nodeId)
@@ -421,7 +421,7 @@ function ls.vm.indexTableFieldNodes(ast, nodeId)
 end
 
 --- 取得单索引表的键和值节点。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@return integer? key
 ---@return integer? value
@@ -440,7 +440,7 @@ function ls.vm.indexTableNodes(ast, nodeId)
 end
 
 --- 取得具名记录注解中的字段节点。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@return VM.RecordFieldNode[]?
 function ls.vm.recordFieldNodes(ast, nodeId)
@@ -537,7 +537,7 @@ local function abstractTypeValue(value, seen)
 end
 
 ---@param vm VM
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param uri Uri
 ---@param nodeId integer
 ---@param arguments VM.ValuePack
@@ -1042,8 +1042,8 @@ function ls.vm.expandAliases(value, seen)
 end
 
 ---@class VM.AnnotationHelpers
----@field declarationBody fun(ast: LuaParser.AstSnapshot, node: integer): integer?
----@field genericAliasBody fun(ast: LuaParser.AstSnapshot, node: integer): integer?, integer?
+---@field declarationBody fun(ast: LuaParser.Ast, node: integer): integer?
+---@field genericAliasBody fun(ast: LuaParser.Ast, node: integer): integer?, integer?
 ---@field genericClassDeclaration fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?
 ---@field genericParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
 ---@field genericClassIndexField fun(vm: VM, declaration: VM.TypeDeclaration): string?, string?

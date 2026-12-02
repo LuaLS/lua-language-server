@@ -58,14 +58,14 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field globalFieldWrites? VM.GlobalFieldWrite[]
 ---@field globalFieldWritesByNode? table<integer, VM.GlobalFieldWrite>
 ---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
----@field collectBindingDiagnostics fun(self: VM.Graph, ast: LuaParser.AstSnapshot)
+---@field collectBindingDiagnostics fun(self: VM.Graph, ast: LuaParser.Ast)
 local Graph = Class 'VM.Graph'
 
 ---@class VM
 ---@field graphs table<Uri, VM.Graph?>
 local VM = Class 'VM'
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param statement integer
 ---@return integer?
 local function firstLocalName(ast, statement)
@@ -73,7 +73,7 @@ local function firstLocalName(ast, statement)
     return ast.kind[first] == 'prefix-attribute' and ast.next[first] or first
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param nameNode? integer
 ---@return string? name
@@ -96,7 +96,7 @@ local function annotationName(ast, nodeId, nameNode)
     return ast.data[nameNode or attributes], fileLocal
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return string? name
 ---@return integer? receiver
@@ -116,7 +116,7 @@ local function environmentName(ast, nodeId)
     end
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return string?
 local function declarationName(ast, nodeId)
@@ -137,7 +137,7 @@ local function declarationName(ast, nodeId)
     return nil
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return integer? root
 ---@return (string|number|boolean)[]? path
@@ -165,7 +165,7 @@ local function environmentRoot(ast, nodeId)
 end
 
 --- 收集快照对跨文件声明索引的贡献。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@return table<string, integer[]>
 function VM:collectDeclarations(ast)
     local declarations = {}
@@ -236,7 +236,7 @@ end
 
 local bindBlock
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param node integer
 ---@param noReturn? true
@@ -266,7 +266,7 @@ local function bindSignatureBehavior(ast, graph, node, noReturn, narrowNames)
     end
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param names table<string, VM.NarrowArgument>
 ---@param annotation integer
 local function bindNarrowAnnotation(ast, names, annotation)
@@ -313,7 +313,7 @@ local function addLocalBinding(graph, localCounter, nodeId, localCount)
     return localCount
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
@@ -367,7 +367,7 @@ local function bindEnvironment(locals, graph)
     return true
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
@@ -417,7 +417,7 @@ local function bindExpression(ast, nodeId, locals, graph)
     end
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param statement integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
@@ -533,7 +533,7 @@ local function bindAssignment(ast, statement, locals, graph)
     end
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param child? integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
@@ -549,7 +549,7 @@ local function bindConditionAndBody(ast, child, locals, graph, localCount, local
     end
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param kind string
 ---@param child? integer
 ---@param locals table<string, integer|false>
@@ -586,7 +586,7 @@ local function bindFor(ast, kind, child, locals, graph, localCount, localCounter
     end
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param parent integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
@@ -841,7 +841,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
 end
 
 --- 构建文件绑定图，或从父图初始化隔离的绑定状态。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param parent? VM.Graph
 function Graph:__init(ast, parent)
     self.initializers = {}
@@ -1008,7 +1008,7 @@ function VM:getDefinitions(uri, nodeId)
     return locations
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param parent integer
 ---@param offset integer
 ---@param visible table<string, integer>

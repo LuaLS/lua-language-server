@@ -9,7 +9,7 @@ require 'feature.text-scanner'
 ---@field textOffset integer
 ---@field scope Scope
 ---@field vm VM
----@field snapshot LuaParser.AstSnapshot
+---@field snapshot LuaParser.Ast
 ---@field document Document
 ---@field sources integer[] # 覆盖位置的快照节点，内层在前
 ---@field scanner Feature.TextScanner
@@ -51,7 +51,7 @@ local function snapToSymbol(text, offset)
 end
 
 --- 判断位置是否落在注释内。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param offset integer
 ---@return boolean
 local function inComment(ast, offset)

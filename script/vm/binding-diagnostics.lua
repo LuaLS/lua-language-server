@@ -60,7 +60,7 @@ local function extendBindings(parent)
     return setmetatable({}, { __index = parent })
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param statement integer
 ---@return integer?
 local function firstName(ast, statement)
@@ -68,7 +68,7 @@ local function firstName(ast, statement)
     return ast.kind[first] == 'prefix-attribute' and ast.next[first] or first
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param name integer
 ---@return boolean
 local function hasConstAttribute(ast, name)
@@ -77,7 +77,7 @@ local function hasConstAttribute(ast, name)
        and (ast.data[attribute] == 'const' or ast.data[attribute] == 'close')
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param name integer
 ---@return integer?
 local function afterName(ast, name)
@@ -106,7 +106,7 @@ local function addDiagnostic(graph, code, node, relatedNode)
     }
 end
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param functionNode? integer
 ---@param parentConstants table<integer, true>
@@ -450,7 +450,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
 end
 
 --- 收集绑定阶段的标签、常量与显式全局诊断。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 function Graph:collectBindingDiagnostics(ast)
     local globals = {
         names = {},

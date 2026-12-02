@@ -9,7 +9,7 @@ local guide = require 'parser.guide'
 ---@field offset integer
 ---@field scope Scope
 ---@field vm VM
----@field snapshot LuaParser.AstSnapshot
+---@field snapshot LuaParser.Ast
 ---@field document Document
 ---@field sources integer[] # 覆盖位置的快照节点，内层在前
 ---@field source? integer
@@ -45,7 +45,7 @@ local declarationKinds = {
 }
 
 --- 查找覆盖指定位置的最内层可悬浮节点。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param offset integer
 ---@return integer? nodeId
 ---@return integer? start
@@ -86,7 +86,7 @@ local function findHoverNode(ast, offset)
 end
 
 --- 查找包住指定节点的最内层指定类别节点。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param kinds table<string, true>
 ---@return integer?
@@ -138,7 +138,7 @@ end
 
 --- 取得字段接收者的前缀；接收者来自共享环境时记为全局。
 ---@param graph VM.Graph
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param fieldNode integer
 ---@return string
 local function fieldPrefix(graph, ast, fieldNode)
@@ -158,7 +158,7 @@ local function fieldPrefix(graph, ast, fieldNode)
 end
 
 --- 取得字段节点的展示名称，含接收者路径。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param document Document
 ---@param nodeId integer
 ---@param fieldNode integer
@@ -173,7 +173,7 @@ local function fieldName(ast, document, nodeId, fieldNode, colon)
 end
 
 --- 取得函数声明目标的展示名称。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param document Document
 ---@param target integer
 ---@return string
@@ -192,7 +192,7 @@ end
 --- 构造指定节点的悬浮条目。
 ---@param scope Scope
 ---@param uri Uri
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param document Document
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]

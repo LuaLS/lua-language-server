@@ -1,7 +1,7 @@
 local snapshot = require 'parser'
 local newVM    = ls.vm.create
 
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param name string
 ---@return integer[]
 local function findReads(ast, name)

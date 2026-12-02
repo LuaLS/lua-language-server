@@ -6,7 +6,7 @@ ls.feature.helper = {}
 --- 取得文档当前版本的解析快照与作用域，版本不一致时返回 nil。
 ---@async
 ---@param uri Uri
----@return LuaParser.AstSnapshot? snapshot
+---@return LuaParser.Ast? snapshot
 ---@return Document? document
 ---@return Scope? scope
 function ls.feature.helper.awaitSnapshot(uri)
@@ -23,7 +23,7 @@ function ls.feature.helper.awaitSnapshot(uri)
 end
 
 --- 收集覆盖指定位置的全部快照节点，内层在前。
----@param ast LuaParser.AstSnapshot
+---@param ast LuaParser.Ast
 ---@param offset integer
 ---@return integer[]
 function ls.feature.helper.collectSources(ast, offset)

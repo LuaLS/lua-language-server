@@ -30,7 +30,7 @@
 
 ### CR-004 字段写入可跨互斥分支影响读取
 
-- [x] 已实施，待复核：`script/vm/flow.lua`、`script/vm/field.lua`、`script/vm/ast.lua`。
+- [x] 已实施，待复核：`script/vm/flow.lua`、`script/vm/flow-read.lua`、`script/vm/field.lua`、`script/vm/ast.lua`。
 - 触发：`t.item` 初始为 `1`，`if flag then t.item = 8 else return t.item end`。
 - 预期：`else` 读点不可能经过写入，结果只有 `1`。
 - 实测：修复前返回 `8 | 1`；另一个精度损失是函数中只要有 `goto`，标签后确定执行的顺序写入也被降级为条件写入。
@@ -41,7 +41,7 @@
 
 ### CR-002 流图构建与读点记录依赖调用方维护两套状态约定
 
-- [x] 已实施，待复核：`script/vm/flow.lua`。
+- [x] 已实施，待复核：`script/vm/flow.lua`、`script/vm/flow-read.lua`。
 - 触发：增加一种表达式求值路径，或处理同一表达式中调用前后的固定字段读取。
 - 预期：读点是否可用字段事实由该读点与副作用的相对顺序决定；普通链和安全链共享读点与调用事件的记录规则。
 - 实测：修复前 `box.uri == mutate()` 和 `mutate() == box.uri` 的字段读都得到 `string | nil`。

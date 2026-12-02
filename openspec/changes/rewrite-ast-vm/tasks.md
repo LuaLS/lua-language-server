@@ -136,15 +136,15 @@
 
 ## 7. 旧测试迁移（当前优先）
 
-- [ ] 7.1 `test/parser` 迁移到新解析快照测试
+- [x] 7.1 `test/parser` 迁移到新解析快照测试
 	- [x] 7.1a 名称与关键字：`test/parser/guide.lua` 改写为快照版 `test.parser.guide`，按版本、`unicodeName` 和编译选项断言合法名；`LuaJIT` 统一写成 `{ version = 'Lua 5.1', jit = true }`。
 	- [x] 7.1b 语法接受语料：`test/parser/grammar.lua` 改写为 `test.parser.grammar`，迁移注释、字符串、数字、表达式、语句和 chunk 语料；残缺输入仍由 `snapshot-grammar` 断言，不重复。
 	- [x] 7.1c LuaCats 分组：`---@source` 重复组的注释计数、注解归属和范围断言并入 `test/parser/snapshot.lua`；改前该形状只在旧 `cats.lua` 覆盖。
 	- [x] 7.1d `test/parser/syntax_check.lua` 错误矩阵：改为新 harness，用 `test.catch` 去标记后断言 `#errors` 与首个错误码；旧码按新词汇逐例改判（`expected-*`、`invalid-string-escape`、`unfinished-string`、`malformed-number`、`nonstandard-symbol`、`ambiguous-call` 等），不再逐例比对位置（新解析器按词法记号报范围，代表性范围由 `snapshot-grammar` 覆盖）。标签可见性、`goto` 跨局部作用域、重复标签、`SET_CONST`、`LOCAL_LIMIT`、`UNKNOWN_ATTRIBUTE` 已由 `binding-diagnostics` 与 `snapshot-grammar` 覆盖，不重复。
 	- [x] 7.1d-1 `\u{XXX}` 边界实测（各版本与 Lua 语义一致）：5.1、5.2、LuaJIT 不支持，报 `unsupported-version-symbol`；5.3 上限 `0x10FFFF`，超出报 `unsupported-version-symbol`（表示需要 5.4）；5.4、5.5 上限 `0x7FFFFFFF`，超出报 `invalid-string-escape`。旧用例 `\u{1FFFFF}` 期望无错成立，不是差异；已补各版本边界回归。
-	- [ ] 7.1e `test/parser/ast/*` 与 `cats.lua`：旧 AST 节点形状、LuaCats 结构与位置断言按模块迁入 `snapshot.lua`。
-	- [ ] 7.1f `test/parser/performance.lua` 与 `perform/*`：确认保留为性能探针还是迁入项目夹具。
-	- [ ] 7.1g `test/parser/catch.lua`：已被 `test/catch.lua` 取代，核对差异后关闭。
+	- [x] 7.1e `test/parser/ast/*` 与 `cats.lua`：旧节点类在新引擎分别对应 `cat-*`、`local(-function)`、`branch`、值包、`vararg-param`、`for-*`、`chunk` 快照节点，节点种类比对无遗漏；旧用例的实质差异按 Lua 语义处理——`a.in` 旧引擎宽容，新解析器报 `keyword-field-name`；`float[*,*]` 已断言数组回退加 `expected-cat-index-type`。本轮补齐旧 `state.lua` 的 `else` 后注释、旧 `cat.lua` 的嵌套泛型 `>>` 两个缺口；`--[[@as]]`、`---@cast`、`?` 项和安全链此前已覆盖。
+	- [x] 7.1f `test/parser/performance.lua` 与 `perform/*`：判定为手动性能探针，不属于测试迁移范围，不迁入默认套件；两者仍调用旧 `parser.compile` 与 `ls.fsu`，如需继续使用应另开任务改写为快照 API。
+	- [x] 7.1g `test/parser/catch.lua`：`test/catch.lua` 已提供同一 API（`(script, seps)` 返回去标记文本与位置）并增加 `__eq`，旧文件确认为被取代；按仓库约定不删除文件，待统一清理。
 - [ ] 7.2 `test/coder` 迁移到新测试
 - [ ] 7.3 `test/node` 迁移到新测试
 - [ ] 7.4 `test/feature` 迁移到新测试

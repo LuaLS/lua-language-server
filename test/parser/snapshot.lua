@@ -1122,6 +1122,32 @@ CS.C = {}
     expectRange(ast, ast.comments[11], #group, #group + #source)
 end
 
+TEST [[---@type table<string, table<string, integer>>]] {
+    tree = { kind = 'chunk', { kind = 'cat-type', { kind = 'cat-generic',
+        { kind = 'cat-name', data = 'table' },
+        { kind = 'cat-name', data = 'string' },
+        { kind = 'cat-generic',
+            { kind = 'cat-name', data = 'table' },
+            { kind = 'cat-name', data = 'string' },
+            { kind = 'cat-name', data = 'integer' },
+        },
+    } } },
+}
+
+TEST [[if x then
+else -- note
+end]] {
+    tree = { kind = 'chunk', { kind = 'if',
+        { kind = 'branch', data = 'if', { kind = 'read', data = 'x' }, { kind = 'block' } },
+        { kind = 'branch', data = 'else', { kind = 'block' } },
+    } },
+}
+
+do
+    local ast = snapshot.parse('if x then\nelse -- note\nend')
+    assert(#ast.errors == 0 and #ast.comments == 1)
+end
+
 do
     local code = ([[
 local x = 1;

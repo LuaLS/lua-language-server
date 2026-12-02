@@ -81,6 +81,13 @@
 - 代码：`script/vm/ast.lua` 收集字段写入和读点作用域，`script/vm/field.lua` 合并普通表字段可能值。
 - 状态：成立。
 
+## S12 注解记录动态键读取
+
+- 断言：注解记录及其别名以动态字符串、`any` 和 `unknown` 键读取时合并具名字段；可选字段保留 `nil`，无匹配返回 `nil`，联合键分别读取并合并结果。
+- 证据：`test/vm/snapshot/evaluation.lua`。动态字符串键用例在修正前返回 `nil`；修正后 `--test vm.snapshot` 通过。
+- 代码：`script/vm/field.lua` 的记录字段读取，动态匹配复用 `matchesDynamicField`。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

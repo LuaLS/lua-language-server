@@ -1942,6 +1942,79 @@ local value
 return value.present, value.absent
 ]], { { 'found', true, false }, { 'missing', true } })
 
+expectReturnType([[
+---@alias Record { x: 'x', y?: false }
+---@type Record
+local value
+---@type string
+local key
+return value[key]
+]], '"x" | false | nil')
+
+expectReturnType([[
+---@type { x: 'x', y: false }
+local value
+---@type any
+local key
+return value[key]
+]], '"x" | false')
+
+expectReturnType([[
+---@type { x: 'x', y: false }
+local value
+---@type unknown
+local key
+return value[key]
+]], '"x" | false')
+
+expectReturnType([[
+---@type { x: 'x', y: false }
+local value
+---@type 'x' | 1
+local key
+return value[key]
+]], '"x" | nil')
+
+expectReturn([[
+---@type { x: 'x', y: false }
+local value
+---@type integer
+local key
+return value[key]
+]], nil)
+
+expectFieldStatuses([[
+---@type { x: false, y?: string }
+local value
+---@type integer
+local key
+return value.x, value.absent, value[key]
+]], { { 'found', true, false }, { 'missing', true }, { 'missing', true } })
+
+expectFieldStatuses([[
+---@type { x: false }
+local value
+---@type string
+local key
+return value[key]
+]], { { 'found', true, false } })
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+---@type { x: false }
+local value
+---@type 'x' | 1
+local choice
+return value[choice]
+]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'false | nil')
+    lt.assertEquals(vm:getFieldStatus('test.lua', read), 'unknown')
+end
+
 expectIncomplete [[
 ---@type { [Missing]: boolean }
 local value

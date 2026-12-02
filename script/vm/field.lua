@@ -963,6 +963,36 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
             return evaluateTupleField(abstract.tuple, key, queryStatus)
         end
         if abstract.fields then
+            local keyUnion = ls.vm.asUnion(key)
+            if keyUnion then
+                return evaluateFieldKeyUnion(keyUnion, queryStatus, function (member)
+                    return evaluateFieldMember(context, uri, ast, nodeId, base, member, queryStatus)
+                end)
+            end
+            if isDynamicFieldKey(key) then
+                assert(key ~= nil)
+                local values = ls.vm.createUnion()
+                local found = false
+                for _, field in ipairs(abstract.fields) do
+                    local matched = matchesDynamicField(key, field.name)
+                    if matched == nil then
+                        return nil, false, 'unknown'
+                    end
+                    if matched then
+                        found = true
+                        if not queryStatus then
+                            values:add(field.value)
+                            if field.optional then
+                                values:add(nil)
+                            end
+                        end
+                    end
+                end
+                if found then
+                    return values:result(), not queryStatus, 'found'
+                end
+                return nil, not queryStatus, 'missing'
+            end
             if type(key) ~= 'string' then
                 return nil, true, 'missing'
             end

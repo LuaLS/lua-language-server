@@ -360,20 +360,10 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
 ---@param base table
----@param key? VM.Value
----@param queryStatus? boolean
----@return VM.Value? value
+---@return { key: VM.Value, initializer: integer|false, returnIndex?: integer, conditional?: true, unknownBase?: true }[]? writes
 ---@return boolean complete
----@return VM.FieldStatus status
-local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local graph = assert(context.vm:getGraph(uri))
-    local union = ls.vm.asUnion(key)
-    if union then
-        return evaluateFieldKeyUnion(union, queryStatus, function (member)
-            return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus)
-        end)
-    end
-    local dynamic = isDynamicFieldKey(key)
     local offset = guide.getRange(ast, nodeId)
     local scope = graph.fieldReadScopes[nodeId] or ast.root
     local scopes = {}
@@ -401,17 +391,42 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             if unknownBase or rawequal(writtenBase, base) then
                 local writtenKey, complete = evaluateFieldKey(context, uri, ast, receiver)
                 if not complete or writtenKey == nil then
-                    return nil, false, 'unknown'
+                    return nil, false
                 end
                 writes[#writes+1] = {
                     key = writtenKey,
                     initializer = write.initializer,
                     returnIndex = write.returnIndex,
-                    conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope],
-                    unknownBase = unknownBase,
+                    conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope] or nil,
+                    unknownBase = unknownBase or nil,
                 }
             end
         end
+    end
+    return writes, true
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param base table
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus)
+        end)
+    end
+    local dynamic = isDynamicFieldKey(key)
+    local writes, writesComplete = relevantFieldWrites(context, uri, ast, nodeId, base)
+    if not writesComplete or not writes then
+        return nil, false, 'unknown'
     end
     ---@param left? VM.Value
     ---@param right? VM.Value
@@ -534,6 +549,134 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         return nil, true, 'unknown'
     end
     return values:result(), true, 'unknown'
+end
+
+--- 将当前读点的普通表值及可确定字段写入抽象为记录或固定元组。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param value? VM.Value
+---@param nodes? table<table, integer>
+---@param seen? table<table, VM.Type>
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen)
+    local union = ls.vm.asUnion(value)
+    if union then
+        local members = ls.vm.createUnion()
+        for _, member in union:each() do
+            local abstract, complete = ls.vm.evaluateTableValue(context, uri, ast, member, nodes, seen)
+            if not complete then
+                return nil, false
+            end
+            members:add(abstract)
+        end
+        return members:result(), true
+    end
+    if type(value) ~= 'table' or getmetatable(value) ~= nil
+    or ls.vm.asType(value) or ls.vm.isSignature(value) then
+        return value, true
+    end
+    seen = seen or {}
+    if seen[value] then
+        return seen[value], true
+    end
+    local nodeId = nodes?[value]
+    local abstract = ls.vm.createType('table')
+    seen[value] = abstract
+
+    local keys = {}
+    for key in pairs(value) do
+        if type(key) == 'string'
+        or type(key) == 'number' and key >= 1 and math.tointeger(key) then
+            keys[key] = true
+        else
+            return nil, false
+        end
+    end
+    if nodeId then
+        local writes, complete = relevantFieldWrites(context, uri, ast, nodeId, value)
+        if not complete or not writes then
+            return nil, false
+        end
+        for _, write in ipairs(writes) do
+            if write.unknownBase or write.conditional then
+                return nil, false
+            end
+            local unionKey = ls.vm.asUnion(write.key)
+            if unionKey or isDynamicFieldKey(write.key) then
+                return nil, false
+            end
+            if type(write.key) == 'string'
+            or type(write.key) == 'number' and write.key >= 1 and math.tointeger(write.key) then
+                keys[write.key] = true
+            else
+                return nil, false
+            end
+        end
+    end
+
+    local fieldKeys = {}
+    local numericKeys = {}
+    for key in pairs(keys) do
+        if type(key) == 'string' then
+            fieldKeys[#fieldKeys+1] = key
+        else
+            numericKeys[#numericKeys+1] = key
+        end
+    end
+    table.sort(fieldKeys)
+    table.sort(numericKeys)
+    if numericKeys[#numericKeys] and numericKeys[#numericKeys] > #numericKeys then
+        return nil, false
+    end
+    local function readValue(key)
+        if not nodeId then
+            return rawget(value, key), true, rawget(value, key) ~= nil
+        end
+        local fieldValue, complete = evaluateRawField(context, uri, ast, nodeId, value, key)
+        if not complete then
+            return nil, false, false
+        end
+        local _, _, status = evaluateRawField(context, uri, ast, nodeId, value, key, true)
+        if status == 'unknown' then
+            return nil, false, false
+        end
+        return fieldValue, true, status == 'found'
+    end
+    local fields = {}
+    for _, key in ipairs(fieldKeys) do
+        local member, complete, found = readValue(key)
+        if not complete then
+            return nil, false
+        end
+        if found then
+            member, complete = ls.vm.evaluateTableValue(context, uri, ast, member, nodes, seen)
+            if not complete then
+                return nil, false
+            end
+            fields[#fields+1] = { name = key, value = member }
+        end
+    end
+    if #numericKeys > 0 then
+        local tuple = { n = #numericKeys }
+        for index = 1, tuple.n do
+            local member, complete, found = readValue(index)
+            if not complete then
+                return nil, false
+            end
+            if found then
+                member, complete = ls.vm.evaluateTableValue(context, uri, ast, member, nodes, seen)
+                if not complete then
+                    return nil, false
+                end
+            end
+            tuple[index] = member
+        end
+        abstract.tuple = tuple
+    end
+    abstract.fields = fields
+    return abstract, true
 end
 
 ---@param ast LuaParser.AstSnapshot
@@ -1004,6 +1147,73 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments)
     return nil, false, unresolvedBase and 'unknown' or 'missing'
 end
 
+---@param vm VM
+---@param abstract VM.Type
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateAbstractField(vm, abstract, key, queryStatus)
+    if abstract.tuple and abstract.fields then
+        return evaluateTupleRecordField(abstract.tuple, abstract.fields, key, queryStatus)
+    end
+    if abstract.array then
+        return evaluateArrayField(abstract.array, key, queryStatus)
+    end
+    if abstract.indexer or abstract.indexers then
+        return evaluateIndexTableField(abstract, key, queryStatus)
+    end
+    if abstract.tuple then
+        return evaluateTupleField(abstract.tuple, key, queryStatus)
+    end
+    if abstract.fields then
+        return evaluateRecordField(abstract.fields, key, queryStatus)
+    end
+    if abstract.classes then
+        return evaluateClassField(vm, abstract.classes, key, queryStatus, abstract.arguments)
+    end
+    return nil, false, 'unknown'
+end
+
+--- 查询类型值中的静态字段类型。
+---@param vm VM
+---@param base? VM.Value
+---@param key? VM.Value
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateTypeField(vm, base, key)
+    local expanded, complete = ls.vm.expandAliases(base)
+    if not complete then
+        return nil, false
+    end
+    local union = ls.vm.asUnion(expanded)
+    if union then
+        local values = ls.vm.createUnion()
+        for _, member in union:each() do
+            local abstract = ls.vm.asType(member)
+            if not abstract then
+                return nil, false
+            end
+            local value, memberComplete, status = evaluateAbstractField(vm, abstract, key)
+            if status == 'missing' then
+                values:add(nil)
+            elseif not memberComplete then
+                return nil, false
+            else
+                values:add(value)
+            end
+        end
+        return values:result(), true
+    end
+    local abstract = ls.vm.asType(expanded)
+    if not abstract then
+        return nil, false
+    end
+    local value, complete = evaluateAbstractField(vm, abstract, key)
+    return value, complete
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
@@ -1047,25 +1257,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
     end
     local abstract = ls.vm.asType(base)
     if abstract then
-        if abstract.tuple and abstract.fields then
-            return evaluateTupleRecordField(abstract.tuple, abstract.fields, key, queryStatus)
-        end
-        if abstract.array then
-            return evaluateArrayField(abstract.array, key, queryStatus)
-        end
-        if abstract.indexer or abstract.indexers then
-            return evaluateIndexTableField(abstract, key, queryStatus)
-        end
-        if abstract.tuple then
-            return evaluateTupleField(abstract.tuple, key, queryStatus)
-        end
-        if abstract.fields then
-            return evaluateRecordField(abstract.fields, key, queryStatus)
-        end
-        if abstract.classes then
-            return evaluateClassField(context.vm, abstract.classes, key, queryStatus, abstract.arguments)
-        end
-        return nil, false, 'unknown'
+        return evaluateAbstractField(context.vm, abstract, key, queryStatus)
     end
     if base == context.vm.environment and type(key) == 'string' then
         if queryStatus then

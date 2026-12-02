@@ -4285,6 +4285,39 @@ return record.value
 expectIncomplete [[return setmetatable({}, {})]]
 
 expectReturn([[
+---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
+local function setmetatable(object, metatable) end
+local object = { own = true }
+local result = setmetatable(object, { __index = { inherited = 8 } })
+return result.own
+]], true)
+
+expectReturn([[
+---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
+local function setmetatable(object, metatable) end
+local object = { own = true }
+local result = setmetatable(object, { __index = { inherited = 8 } })
+return result.inherited
+]], 8)
+
+expectReturn([[
+---@type fun<MT>(metatable: MT): MT['__index']
+local function getIndex(metatable) end
+local result = getIndex({ __index = { inherited = 8 } })
+return result.inherited
+]], 8)
+
+expectReturn([[
+---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
+local function setmetatable(object, metatable) end
+local metatable = {}
+metatable.__index = metatable
+metatable.inherited = 8
+local object = setmetatable({}, metatable)
+return object.inherited
+]], 8)
+
+expectReturn([[
 local object = { flag = false }
 setmetatable(object, { __index = { flag = true, count = 8 } })
 return object.flag

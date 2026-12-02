@@ -11,6 +11,7 @@ local declaredTypeKinds = {
     ['cat-union'] = true,
     ['cat-intersection'] = true,
     ['cat-array'] = true,
+    ['cat-index'] = true,
     ['cat-tuple'] = true,
     ['cat-optional'] = true,
 }

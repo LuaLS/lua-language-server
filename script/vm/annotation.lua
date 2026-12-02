@@ -456,6 +456,73 @@ function ls.vm.recordFieldNodes(ast, nodeId)
     return fields
 end
 
+---@param value? VM.Value
+---@param seen? table<table, VM.Type>
+---@return VM.Value? value
+---@return boolean complete
+local function abstractTypeValue(value, seen)
+    local union = ls.vm.asUnion(value)
+    if union then
+        local members = ls.vm.createUnion()
+        for _, member in union:each() do
+            local abstract, complete = abstractTypeValue(member, seen)
+            if not complete then
+                return nil, false
+            end
+            members:add(abstract)
+        end
+        return members:result(), true
+    end
+    if type(value) ~= 'table' or getmetatable(value) ~= nil
+    or ls.vm.asType(value) or ls.vm.isSignature(value) then
+        return value, true
+    end
+    seen = seen or {}
+    if seen[value] then
+        return seen[value], true
+    end
+    local abstract = ls.vm.createType('table')
+    seen[value] = abstract
+    local fields = {}
+    local numericKeys = {}
+    for key in pairs(value) do
+        if type(key) == 'string' then
+            fields[#fields+1] = { name = key }
+        elseif type(key) == 'number' and key >= 1 and math.tointeger(key) then
+            numericKeys[#numericKeys+1] = key
+        else
+            return nil, false
+        end
+    end
+    table.sort(fields, function (left, right)
+        return left.name < right.name
+    end)
+    table.sort(numericKeys)
+    if numericKeys[#numericKeys] and numericKeys[#numericKeys] > #numericKeys then
+        return nil, false
+    end
+    for index, field in ipairs(fields) do
+        local member, complete = abstractTypeValue(rawget(value, field.name), seen)
+        if not complete then
+            return nil, false
+        end
+        fields[index] = { name = field.name, value = member }
+    end
+    if #numericKeys > 0 then
+        local tuple = { n = #numericKeys }
+        for index = 1, tuple.n do
+            local member, complete = abstractTypeValue(rawget(value, index), seen)
+            if not complete then
+                return nil, false
+            end
+            tuple[index] = member
+        end
+        abstract.tuple = tuple
+    end
+    abstract.fields = fields
+    return abstract, true
+end
+
 --- 在声明文件中解析注解类型，按需代入泛型绑定。
 ---@param vm VM
 ---@param uri Uri
@@ -596,6 +663,24 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
         result.generation = vm.generation
         return result, true
     end
+
+    if kind == 'cat-index' then
+        local baseNode = ast.first[nodeId]
+        local keyNode = ast.next[baseNode]
+        if not keyNode then
+            return nil, false
+        end
+        local base, baseComplete = ls.vm.evaluateType(vm, uri, baseNode, seen, bindings)
+        if not baseComplete then
+            return nil, false
+        end
+        local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings)
+        if not keyComplete then
+            return nil, false
+        end
+        return ls.vm.evaluateTypeField(vm, base, key)
+    end
+
     local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId or nil)
     if indexFields then
         local fields = {}
@@ -680,7 +765,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     local name = ast.data[nodeId]
     local binding = bindings?[name]
     if binding then
-        return binding[1], true
+        return abstractTypeValue(binding[1])
     end
     if ls.vm.isBasicType(name) then
         return ls.vm.typeValue(name), true

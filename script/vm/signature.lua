@@ -38,6 +38,7 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-string'
         or kind == 'cat-boolean'
         or kind == 'cat-array'
+        or kind == 'cat-index'
         or kind == 'cat-tuple'
         or kind == 'cat-table'
         or kind == 'cat-generic'
@@ -67,6 +68,11 @@ local function usesGeneric(ast, nodeId, generics)
             argument = ast.next[argument]
         end
         return false
+    end
+    if kind == 'cat-index' then
+        local base = ast.first[nodeId]
+        return usesGeneric(ast, base, generics)
+            or usesGeneric(ast, ast.next[base], generics)
     end
 
     local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId)
@@ -808,8 +814,9 @@ end
 ---@param signature VM.Signature
 ---@param bindings table<string, VM.ValuePack?>
 ---@param packs table<string, VM.ValuePack?>
+---@param typeBindings? table<string, VM.ValuePack?>
 ---@return VM.Signature?
-local function instantiateSignature(vm, signature, bindings, packs)
+local function instantiateSignature(vm, signature, bindings, packs, typeBindings)
     local uri = assert(signature.uri)
     if signature.outerBindings then
         local combined = {}
@@ -820,6 +827,10 @@ local function instantiateSignature(vm, signature, bindings, packs)
             combined[name] = binding
         end
         bindings = combined
+    end
+    local expressionBindings = {}
+    for name, binding in pairs(bindings) do
+        expressionBindings[name] = typeBindings?[name] or binding
     end
     local instance = {
         [signatureKind] = true,
@@ -838,7 +849,7 @@ local function instantiateSignature(vm, signature, bindings, packs)
                 local value, pack
                 if entry.expression then
                     local complete
-                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, bindings)
+                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, expressionBindings)
                     if not complete then
                         return nil
                     end
@@ -906,10 +917,24 @@ end
 ---@param signature VM.Signature
 ---@param arguments? VM.ValuePack
 ---@param tableLiterals? table<integer, true?>
+---@param tableValueNodes? table<table, integer>
 ---@return VM.ValuePack? results
 ---@return boolean complete
-local function evaluateSignature(context, uri, ast, callee, signature, arguments, tableLiterals)
+local function evaluateSignature(context, uri, ast, callee, signature, arguments, tableLiterals, tableValueNodes)
     if next(signature.generics) then
+        tableValueNodes = tableValueNodes or {}
+        local function recordTableValue(value, node)
+            while ast.kind[node] == 'paren' do
+                node = ast.first[node]
+            end
+            if type(value) == 'table'
+            and getmetatable(value) == nil
+            and not ls.vm.asType(value)
+            and not ls.vm.asUnion(value)
+            and not ls.vm.isSignature(value) then
+                tableValueNodes[value] = node
+            end
+        end
         if not arguments then
             arguments = { n = 0 }
             tableLiterals = {}
@@ -929,6 +954,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, arguments
                 arguments.n = 1
                 arguments[1] = receiver
                 tableLiterals[1] = isTableLiteral(ast, receiverNode)
+                recordTableValue(receiver, receiverNode)
             end
             local argument = ast.next[callee]
             while argument do
@@ -942,11 +968,15 @@ local function evaluateSignature(context, uri, ast, callee, signature, arguments
                     if type(value) ~= 'table' then
                         return nil, false
                     end
+                    for index = 1, value.n do
+                        recordTableValue(value[index], argument)
+                    end
                     arguments = ls.vm.appendCallTail(arguments, value)
                 else
                     arguments.n = arguments.n + 1
                     arguments[arguments.n] = value
                     tableLiterals[arguments.n] = isTableLiteral(ast, argument)
+                    recordTableValue(value, argument)
                 end
                 argument = following
             end
@@ -955,7 +985,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, arguments
             local results = {}
             for _, alternative in ipairs(arguments.alternatives) do
                 local pack, complete = evaluateSignature(
-                    context, uri, ast, callee, signature, alternative, tableLiterals
+                    context, uri, ast, callee, signature, alternative, tableLiterals, tableValueNodes
                 )
                 if not complete or not pack then
                     return nil, false
@@ -969,7 +999,36 @@ local function evaluateSignature(context, uri, ast, callee, signature, arguments
         if not bindings or not packs then
             return nil, false
         end
-        local instance = instantiateSignature(context.vm, signature, bindings, packs)
+        local hasExpression = false
+        for _, entry in ipairs(signature.parameters) do
+            if entry.expression then
+                hasExpression = true
+                break
+            end
+        end
+        if not hasExpression then
+            for _, entry in ipairs(signature.returns) do
+                if entry.expression then
+                    hasExpression = true
+                    break
+                end
+            end
+        end
+        local typeBindings
+        if hasExpression then
+            typeBindings = {}
+            local seen = {}
+            for name, binding in pairs(bindings) do
+                local value, complete = ls.vm.evaluateTableValue(
+                    context, uri, ast, binding[1], tableValueNodes, seen
+                )
+                if not complete then
+                    return nil, false
+                end
+                typeBindings[name] = { value, n = 1 }
+            end
+        end
+        local instance = instantiateSignature(context.vm, signature, bindings, packs, typeBindings)
         if not instance then
             return nil, false
         end

@@ -118,6 +118,16 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **AND** 动态键 SHALL 合并可能命中的槽和字段；组合结果 SHALL 可沿用既有元组及记录泛型反推
 - **AND** 组合结果可继续与记录求交；涉及组合结果的交集若两侧元组槽不同 SHALL 保持未完成
 
+#### Scenario: 泛型签名通过类型索引组合返回类型
+- **WHEN** 泛型函数声明返回类型 `T & MT['__index']`，并以 `{ own = true }` 和 `{ __index = { inherited = 8 } }` 作为实参调用
+- **THEN** VM SHALL 按实参绑定 `T`、`MT`，并使调用结果同时可读取 `own` 和 `inherited`，其值分别为 `true` 和 `8`
+- **AND** VM SHALL 通用地求值类型索引，不按函数名特判，也 SHALL NOT 将返回类型写回第一个实参或其别名
+
+#### Scenario: 泛型签名支持调用前建立的自引用元表
+- **WHEN** `metatable` 初始为空，随后执行 `metatable.__index = metatable` 和 `metatable.inherited = 8`，再以 `T & MT['__index']` 签名调用泛型函数
+- **THEN** VM SHALL 保留传入元表在调用前写入的自引用字段，并使调用结果的 `inherited` 字段可读为 `8`
+- **AND** VM SHALL NOT 将返回类型写回原对象或其别名
+
 #### Scenario: 普通表字面量按已知数组范围反推
 - **WHEN** 直接将 `{42, [4] = false, tag = 'x'}` 或 `{42, 21}` 传给 `T[]` 形参
 - **THEN** VM SHALL 分别将 `T` 推断为 `42 | false | nil` 或 `42 | 21`，对应的实例化形参为 `(42 | false | nil)[]` 或 `(42 | 21)[]`

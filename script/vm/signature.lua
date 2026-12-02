@@ -1105,49 +1105,7 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     return signature, complete
 end
 
---- 判断语句执行后是否必然离开当前块。
----@param ast LuaParser.AstSnapshot
----@param node? integer
----@return boolean
-local function exitsBlock(ast, node)
-    local kind = ast.kind[node]
-    if kind == 'return' or kind == 'goto' or kind == 'break' then
-        return true
-    end
-    if kind == 'block' or kind == 'do' then
-        local child = ast.first[node]
-        if not child then
-            return false
-        end
-        local following = ast.next[child]
-        while following do
-            child = following
-            following = ast.next[child]
-        end
-        return exitsBlock(ast, child)
-    end
-    if kind == 'if' then
-        local hasElse = false
-        local branch = ast.first[node]
-        while branch do
-            local body
-            if ast.data[branch] == 'else' then
-                hasElse = true
-                body = ast.first[branch]
-            else
-                body = ast.next[ast.first[branch]]
-            end
-            if body and not exitsBlock(ast, body) then
-                return false
-            end
-            branch = ast.next[branch]
-        end
-        return hasElse
-    end
-    return false
-end
-
---- 按函数体的 `return` 语句推断返回位置类型；已有返回注解时跳过。
+--- 按函数入口可达的返回位置推断返回类型；已有返回注解时跳过。
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
@@ -1155,62 +1113,48 @@ end
 ---@param nodeId integer
 ---@param signature VM.Signature
 function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
-    local body = ast.next[ast.first[nodeId]]
-    if not body or graph.inferring[nodeId] or not signature.canInferReturns then
+    local flow = graph.functionFlows[nodeId]
+    if not flow or graph.inferring[nodeId] or not signature.canInferReturns then
         return
     end
     graph.inferring[nodeId] = true
     local packs = {}
     local complete = true
-    ---@param node integer
-    local function walk(node)
-        if not complete then
-            return
+    for _, statement in ipairs(flow.returns) do
+        local tail = ast.first[statement]
+        while ast.next[tail] do
+            tail = ast.next[tail]
         end
-        local kind = ast.kind[node]
-        if kind == 'function' then
-            return
-        end
-        if kind == 'return' then
-            local tail = ast.first[node]
-            while ast.next[tail] do
-                tail = ast.next[tail]
-            end
-            local values = { n = 0 }
-            local child = ast.first[node]
-            while child do
-                local following = ast.next[child]
-                local value, childComplete = ls.vm.evaluateNode(context, uri, child, child == tail and 0 or nil)
-                if not childComplete then
-                    complete = false
-                    return
-                end
-                if child == tail and type(value) == 'table' and value.n then
-                    for index = 1, value.n do
-                        values.n = values.n + 1
-                        values[values.n] = value[index]
-                    end
-                else
-                    values.n = values.n + 1
-                    values[values.n] = value
-                end
-                child = following
-            end
-            packs[#packs+1] = values
-            return
-        end
-        local child = ast.first[node]
+        local values = { n = 0 }
+        local child = ast.first[statement]
         while child do
-            walk(child)
-            child = ast.next[child]
+            local following = ast.next[child]
+            local value, childComplete = ls.vm.evaluateNode(context, uri, child, child == tail and 0 or nil)
+            if not childComplete then
+                complete = false
+                break
+            end
+            if child == tail and type(value) == 'table' and value.n then
+                for index = 1, value.n do
+                    values.n = values.n + 1
+                    values[values.n] = value[index]
+                end
+            else
+                values.n = values.n + 1
+                values[values.n] = value
+            end
+            child = following
         end
+        if not complete then
+            break
+        end
+        packs[#packs+1] = values
     end
-    walk(body)
     graph.inferring[nodeId] = nil
     if not complete then
         return
     end
-    if not exitsBlock(ast, body) then
+    if flow.fallsThrough then
         packs[#packs+1] = { n = 0 }
     end
     local count = 0

@@ -48,7 +48,8 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? VM.FieldWrite[]
 ---@field fieldWritesByNode table<integer, VM.FieldWrite>
----@field fieldReadWrites table<integer, { write: VM.FieldWrite, conditional?: true }[]>
+---@field fieldReadWrites table<integer, { write: VM.FieldWrite, conditional?: true, rank?: integer }[]>
+---@field functionFlows table<integer, { returns: integer[], fallsThrough: boolean }?>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
 ---@field globalFieldWrites? VM.GlobalFieldWrite[]
@@ -835,6 +836,7 @@ function Graph:__init(ast, parent)
         self.fieldWrites          = parent.fieldWrites
         self.fieldWritesByNode    = parent.fieldWritesByNode
         self.fieldReadWrites      = parent.fieldReadWrites
+        self.functionFlows        = parent.functionFlows
         self.fieldReadScopes      = parent.fieldReadScopes
         self.fieldScopeParents    = parent.fieldScopeParents
         self.fieldScopeHasJumps   = parent.fieldScopeHasJumps
@@ -862,6 +864,7 @@ function Graph:__init(ast, parent)
     self.fieldWrites          = {}
     self.fieldWritesByNode    = {}
     self.fieldReadWrites      = {}
+    self.functionFlows        = {}
     self.fieldReadScopes      = {}
     self.fieldScopeParents    = {}
     self.fieldScopeHasJumps   = {}
@@ -889,8 +892,8 @@ function Graph:__init(ast, parent)
         end
     end
     bindBlock(ast, ast.root, {}, self, 0, {})
-    self:collectBindingDiagnostics(ast)
     ls.vm.analyzeFlow(ast, self)
+    self:collectBindingDiagnostics(ast)
 end
 
 --- 获取文件快照的绑定图，首次访问时构建。

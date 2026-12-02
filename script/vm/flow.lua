@@ -44,6 +44,7 @@ local all      = truthy | falsy
 
 ---@class VM.FlowPoint
 ---@field edges VM.FlowEdge[]
+---@field node? integer 语句节点
 ---@field events? VM.FlowEvent[]
 ---@field assertions? table<VM.FlowSubject, integer>
 ---@field casts? table<VM.FlowSubject, VM.FlowCastAction[]>
@@ -487,8 +488,9 @@ end
 ---@param build VM.FlowBuild
 ---@param root integer
 ---@param jumps VM.FlowJump[]
+---@param exit VM.FlowPoint 块正常结束后的汇合点
 ---@return VM.FlowPoint?
-local function buildFlow(build, root, jumps)
+local function buildFlow(build, root, jumps, exit)
     local ast = build.ast
     local graph = build.graph
 
@@ -511,7 +513,7 @@ local function buildFlow(build, root, jumps)
             local statement = statements[index]
             local kind, child = ast.kind[statement], ast.first[statement]
             ---@type VM.FlowPoint
-            local point = { edges = {} }
+            local point = { edges = {}, node = statement }
             if kind == 'do' then
                 connect(point, buildBlock(statement, following, scope, breakTarget, continueTarget))
             elseif kind == 'if' then
@@ -664,7 +666,7 @@ local function buildFlow(build, root, jumps)
         return following
     end
 
-    return buildBlock(root)
+    return buildBlock(root, exit)
 end
 
 ---@param jumps VM.FlowJump[]
@@ -1207,7 +1209,8 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param graph VM.Graph
 ---@param root integer
-local function analyzeBlock(ast, graph, root)
+---@param functionNode? integer 所属函数节点，提供时登记该函数可达的返回点
+local function analyzeBlock(ast, graph, root, functionNode)
     local jumps = {}
     ---@type VM.FlowBuild
     local build = {
@@ -1217,12 +1220,30 @@ local function analyzeBlock(ast, graph, root)
         comparisons = {},
         types = {},
     }
-    local entry = buildFlow(build, root, jumps)
+    ---@type VM.FlowPoint
+    local exit = { edges = {} }
+    local entry = buildFlow(build, root, jumps, exit)
     if not entry then
         return
     end
     resolveJumps(jumps)
     local reached = solveFacts(graph, entry)
+    if functionNode then
+        local returns = {}
+        local fallsThrough = false
+        for _, point in ipairs(reached) do
+            if point == exit then
+                fallsThrough = true
+            elseif point.node and ast.kind[point.node] == 'return' then
+                returns[#returns+1] = point.node
+            end
+        end
+        table.sort(returns)
+        graph.functionFlows[functionNode] = {
+            returns = returns,
+            fallsThrough = fallsThrough,
+        }
+    end
 
     local predecessors = {}
     local castPredecessors = {}
@@ -1270,7 +1291,7 @@ function ls.vm.analyzeFlow(ast, graph)
             local parameters = ast.first[node]
             local body = ast.next[parameters]
             if body then
-                analyzeBlock(ast, graph, body)
+                analyzeBlock(ast, graph, body, node)
             end
         end
     end

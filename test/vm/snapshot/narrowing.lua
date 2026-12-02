@@ -1483,3 +1483,53 @@ else
     use(value)
 end
 ]], { 'ProbeFieldLeft | ProbeFieldRight', 'ProbeFieldLeft', 'ProbeFieldRight' })
+
+-- 全局字段保留 false 与 nil 这类合法假值
+expectFieldReads([[
+ProbeGlobal.field = false
+local result = ProbeGlobal.field
+]], { 'false' })
+
+expectFieldReads([[
+ProbeGlobal.field = nil
+local result = ProbeGlobal.field
+]], { 'nil' })
+
+expectFieldReads([[
+ProbeGlobal[1] = false
+local result = ProbeGlobal[1]
+]], { 'false' })
+
+expectFieldReads([[
+ProbeGlobal[2] = nil
+local result = ProbeGlobal[2]
+]], { 'nil' })
+
+-- 全局字段写入不丢弃初始化表已有的字段
+expectFieldReads([[
+ProbeTable = { a = 1 }
+ProbeTable.b = 2
+local first = ProbeTable.a
+local second = ProbeTable.b
+]], { '1', '2' })
+
+expectFieldReads([[
+ProbeTable = { a = 1 }
+ProbeTable.a = 5
+local result = ProbeTable.a
+]], { '5' })
+
+expectFieldReads([[
+ProbeTable = { a = 1 }
+ProbeTable.b = 2
+ProbeTable = { c = 3 }
+local result = ProbeTable.a
+]], { 'nil' })
+
+-- 逆向 goto 后的字段覆盖按执行顺序取舍
+expectFieldReads([[
+local t = { x = 0 }
+goto later
+::earlier:: t.x = 1; do return t.x end
+::later:: t.x = 8; goto earlier
+]], { '1' })

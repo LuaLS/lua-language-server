@@ -348,6 +348,42 @@ use(first)
     { name = 'first', view = '8 | nil' },
 })
 
+-- 不可达语句不贡献返回路径
+expectReadViews([[
+local function probeTail()
+    do return 8 end
+    ::done::
+end
+local first = probeTail()
+use(first)
+]], {
+    { name = 'first', view = '8' },
+})
+
+expectReadViews([[
+local function probeTail()
+    do return 8 end
+    local unused = 0
+end
+local first = probeTail()
+use(first)
+]], {
+    { name = 'first', view = '8' },
+})
+
+expectReadViews([[
+local function probeJump()
+    goto done
+    do return 8 end
+    ::done::
+    return 9
+end
+local first = probeJump()
+use(first)
+]], {
+    { name = 'first', view = '9' },
+})
+
 -- 泛型 for 的元素类型来自迭代函数返回
 expectReadViews([[
 local function probeNext()

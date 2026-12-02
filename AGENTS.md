@@ -4,7 +4,9 @@
 
 本仓库在 4.0.0 重构分支，按 [rewrite-ast-vm](openspec/changes/rewrite-ast-vm/design.md) 建设新语义引擎。子线程生成可序列化的 AST 快照，主线程通过 `ls.vm` 按需绑定和求值。快照变化时同时失效绑定图和求值缓存；声明索引只更新变更文件的贡献。
 
-[main.lua](main.lua) 暂停常规 LSP 启动，补全、悬浮、跳转和诊断尚未接入新引擎。[test.lua](test.lua) 只加载 `tools`、`parser.snapshot`、`vm.snapshot` 和 `project.snapshot`，其余回归与项目探针留待迁移。旧 AST、Coder、Node、tracer 和 VM 的实现说明只用于历史对照，不是当前开发入口。
+[main.lua](main.lua) 暂停常规 LSP 启动，补全、悬浮、跳转和诊断尚未接入新引擎。[test.lua](test.lua) 已加载 `tools`、`parser.snapshot`、`vm.snapshot`、`project.snapshot`、`file`、`config` 与 `lsp`（capability、hover）。旧 AST、Coder、Node、tracer 和 VM 的实现说明只用于历史对照，不是当前开发入口。
+
+- **当前优先事项（2026-12-02 用户确认）**：把 `test/parser`、`test/coder`、`test/node`、`test/feature` 里的旧测试依次迁移到新测试。这四个目录迁移完成之前，不做其他开发或迁移工作，也不推进其他 OpenSpec 任务。
 
 ## 项目实践
 

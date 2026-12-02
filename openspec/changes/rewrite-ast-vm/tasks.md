@@ -162,12 +162,24 @@
 		- 缺口：类与类交集、record 混合具名字段与 `[number]:` 索引、`table<K, V>` 映射语法求值未完成；record、tuple 与基础类型交集已由 `evaluation.lua` 覆盖。
 		- 缺口：`-->` 调用返回注解语法解析器不支持。
 		- 不迁：类实例整体字段合并（表字面量字段、`self.x`、`---@class` 加全局空表）属于旧类模型，新模型按读点求值；`$t['x']` 见证类型见 7.2f。
-	- [ ] 7.2s 待迁移：`flow.lua` 剩余用例按文件推进。
+	- [x] 7.2s 已核对 `flow.lua`：局部读点赋值、`?` 真值与 `not`、字面量 union 等值分支、record 字段判空、`goto`/循环、`and`/`or` 结果值已由 `narrowing.lua` 与 `evaluation.lua` 覆盖。以下为后续阶段缺口：
+		- 嵌套全局表 `a.b.c` 的读点（同 7.2r 缺口）。
+		- record 与 class union 的字段比较、字段真值收窄（`x.a == 1`、`if x.a then`）。
+		- 调用结果参与收窄：实参反推、`f(x) == 1`、重载多返回槽的 `ok, err` 联合收窄。
+		- `type(x) == 'string'` 等 `type` 标准库收窄，含 `local tp = type(x)` 绑定。
+		- `x == nil` 把 `any` 收窄为 `nil` 与 `unknown`。
+		- `_ENV` 重绑下的 `$x` 见证类型（见 7.2f）。
+		- 不迁：`rt:globalGet` 形态与 `op.add<0, 1>` 等旧中间表示。
 	- [x] 7.2h `goto-narrow.lua`：5 例全部迁入 `narrowing.lua`（`goto`/`break`/循环内 `goto CONTINUE`/字段守护/`a == b` 守护），全部通过。
 	- [x] 7.2i `meta.lua`：`---@narrow` 无类型与带类型两例迁入 `test/vm/snapshot/coder`；`---@class` 赋字段的类值合并用例按新模型归到字段按读点求值，已由既有字段写入用例覆盖。
 	- [x] 7.2j `block.lua`：`do` 块内全局写入、`---@return ... # 描述` 签名保持两例迁入 `test/vm/snapshot/coder`。
 	- [x] 7.2k 已修复：函数体返回推断。无 `---@return` 注解时按函数体内每个 `return` 的位置求值并取并集（跳过嵌套函数，递归函数用 `graph.inferring` 防环）；注解优先。只推断返回位置的值与类型，不建立形参到返回的类型参数关系（`CR-010` 定案）；`block.lua` 的单返回、多返回与分支多返回已迁入。
 	- [x] 7.2l 已修复：分支图未共享 `globalWrites` 导致 `if`/`elseif` 内的全局写入在分支后不可见；`VM.Graph` 子图改为共享该表，`block.lua` 的三分支写入用例已迁入。
 	- [x] 7.2m 已修复：泛型 `for` 元素类型。绑定期记录循环变量到迭代表达式的映射，求值期取迭代值（调用按值包、直接函数按签名）对应位置的返回类型；`for x, y in next` 与 `for x, y in pairs()` 两例已迁入。
-- [ ] 7.3 `test/node` 迁移到新测试
-- [ ] 7.4 `test/feature` 迁移到新测试
+	- [x] 7.3 已核对 `test/node`：全部用例直接构造旧 `rt` 对象（`rt.type`、`rt.alias`、`rt.table():addField`、`rt.TRUE` 等），属于已移除的旧 Node 内部单元测试，无新引擎对应，不迁。语义归属：
+		- 类型相容性与函数逆变：`test/vm/snapshot/type-compatibility.lua`。
+		- 泛型推断、重载、多返回值包与调用：`evaluation.lua`、`coder.lua`。
+		- 收窄与流：`narrowing.lua`；`truly`/`falsy` 由流事实的真值位表达，不再有节点级 `truthy`/`falsy` 方法。
+		- 视图展示：`type-value.lua`、`evaluation.lua`；类实例整体字段合并不迁（见 7.2r）。
+		- 自定义类型系统见 7.2e。
+	- [ ] 7.4 待迁移：`test/feature` 需要 LSP 接入（3.3）后才能迁移补全、跳转等回归；当前语义查询可先按 VM 单测覆盖。

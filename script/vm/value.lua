@@ -28,7 +28,7 @@ end
 function ls.vm.valueType(value)
     local kind = type(value)
     if kind == 'table' then
-        if ls.vm.isSignature(value) then
+        if ls.vm.isFunctionSignature(value) then
             return 'function'
         end
         local union = ls.vm.asUnion(value)
@@ -40,44 +40,100 @@ function ls.vm.valueType(value)
     return kind == 'number' and math.type(value) or kind
 end
 
---- 展示快照值，保留联合成员的顺序。
----@param value? VM.Value
+local viewValue
+
+--- 展示联合或结构化表值，递归时传递当前路径上的已展示表。
+---@param value table
+---@param seen table<table, true>
 ---@return string
-function ls.vm.viewValue(value)
+local function viewTableValue(value, seen)
     local union = ls.vm.asUnion(value)
     if union then
         local names = {}
         for index, member in union:each() do
             local abstract = ls.vm.asType(member)
-            names[index] = (abstract?.array or abstract?.tuple or abstract?.indexer) and ls.vm.viewValue(member)
+            local structured = abstract?.array or abstract?.tuple or abstract?.indexer
+                            or abstract?.indexers or abstract?.fields or abstract?.arguments
+            names[index] = structured and viewValue(member, seen)
                         or type(member) == 'table' and ls.vm.valueType(member)
-                        or tostring(member)
+                        or viewValue(member, seen)
         end
         return table.concat(names, ' | ')
     end
-    if type(value) == 'table' then
-        local abstract = ls.vm.asType(value)
-        local array = abstract?.array
-        if array then
-            local element = ls.vm.viewValue(array[1])
-            if ls.vm.asUnion(array[1]) then
-                return '({})[]' % { element }
-            end
-            return '{}[]' % { element }
+    local abstract = ls.vm.asType(value)
+    local arguments = abstract?.arguments
+    if arguments then
+        local entries = {}
+        for index = 1, arguments.n do
+            entries[index] = viewValue(arguments[index], seen)
         end
-        local indexer = abstract?.indexer
-        if indexer then
-            return '{ [{}]: {} }' % { ls.vm.viewValue(indexer[1]), ls.vm.viewValue(indexer[2]) }
+        return '{}<{}>' % { assert(abstract).type, table.concat(entries, ', ') }
+    end
+    local array = abstract?.array
+    if array then
+        local element = viewValue(array[1], seen)
+        if ls.vm.asUnion(array[1]) then
+            return '({})[]' % { element }
         end
-        local tuple = abstract?.tuple
+        return '{}[]' % { element }
+    end
+    local indexer = abstract?.indexer
+    if indexer then
+        return '{ [{}]: {} }' % { viewValue(indexer[1], seen), viewValue(indexer[2], seen) }
+    end
+    local indexers = abstract?.indexers
+    if indexers then
+        local entries = {}
+        for index, field in ipairs(indexers) do
+            entries[index] = '[{}]: {}' % { viewValue(field.key, seen), viewValue(field.value, seen) }
+        end
+        return '{ ' .. table.concat(entries, ', ') .. ' }'
+    end
+    local fields = abstract?.fields
+    local tuple = abstract?.tuple
+    if fields then
+        local entries = {}
+        for index, field in ipairs(fields) do
+            entries[index] = '{}{}: {}' % {
+                field.name,
+                field.optional and '?' or '',
+                viewValue(field.value, seen),
+            }
+        end
+        local record = #entries > 0 and '{ ' .. table.concat(entries, ', ') .. ' }' or '{}'
         if tuple then
             local slots = {}
             for index = 1, tuple.n do
-                slots[index] = ls.vm.viewValue(tuple[index])
+                slots[index] = viewValue(tuple[index], seen)
             end
-            return '[{}]' % { table.concat(slots, ', ') }
+            return '[{}] & {}' % { table.concat(slots, ', '), record }
         end
-        return abstract?.type or 'table'
+        return record
+    end
+    if tuple then
+        local slots = {}
+        for index = 1, tuple.n do
+            slots[index] = viewValue(tuple[index], seen)
+        end
+        return '[{}]' % { table.concat(slots, ', ') }
+    end
+    return abstract?.type or 'table'
+end
+
+--- 展示快照值，保留联合成员的顺序；自引用位置展示为类型名。
+---@param value? VM.Value
+---@param seen? table<table, true>
+---@return string
+function viewValue(value, seen)
+    if type(value) == 'table' then
+        if seen?[value] then
+            return ls.vm.asType(value)?.type or 'table'
+        end
+        seen = seen or {}
+        seen[value] = true
+        local text = viewTableValue(value, seen)
+        seen[value] = nil
+        return text
     end
     if type(value) == 'string' then
         return '{%q}' % { value }
@@ -90,6 +146,13 @@ function ls.vm.viewValue(value)
         return text
     end
     return tostring(value)
+end
+
+--- 展示快照值，保留联合成员的顺序。
+---@param value? VM.Value
+---@return string
+function ls.vm.viewValue(value)
+    return viewValue(value, nil)
 end
 
 --- 判断名称是否为 VM 内置注解类型。

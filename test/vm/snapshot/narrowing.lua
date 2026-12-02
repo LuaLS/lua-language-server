@@ -2,9 +2,9 @@ local snapshot   = require 'parser'
 local returnRead = require 'test.vm.snapshot.return-read'
 local newVM      = ls.vm.create
 
-local function expectFieldReturnType(code, expected)
+local function expectFieldReturnType(code, expected, options)
     local vm = newVM()
-    local ast = snapshot.parse(code)
+    local ast = snapshot.parse(code, options)
     lt.assertEquals(#ast.errors, 0, code)
     vm:publish('test.lua', ast)
     local value, complete = vm:evaluate('test.lua', returnRead(ast))
@@ -13,6 +13,39 @@ local function expectFieldReturnType(code, expected)
     lt.assertEquals(complete, true, code)
     assert(type(value) == 'table')
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
+end
+
+local function expectFieldReads(code, expected, options)
+    local vm = newVM()
+    local ast = snapshot.parse(code, options)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local targets = {}
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'assign' then
+            local target = ast.first[nodeId]
+            for _ = 1, ast.data[nodeId] do
+                if not target then
+                    break
+                end
+                targets[target] = true
+                target = ast.next[target]
+            end
+        end
+    end
+    local index = 0
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'field' and not targets[nodeId] then
+            index = index + 1
+            local value, complete = vm:evaluate('test.lua', nodeId)
+            lt.assertEquals(complete, true, code)
+            value, complete = ls.vm.expandAliases(value)
+            lt.assertEquals(complete, true, code)
+            local actual = ls.vm.viewValue(value)
+            lt.assertEquals(actual, expected[index], 'field #{} of {}\n{}' % { index, code })
+        end
+    end
+    lt.assertEquals(index, #expected, code)
 end
 
 local maybeField = [[
@@ -25,15 +58,154 @@ local box
 ]]
 
 expectFieldReturnType(maybeField .. [[
+---@type (fun(value: any))?
+local f
+if f ~= nil then return end
+if not box.uri then return end
+f?(mutate())
+return box.uri
+]], 'string', { nonestandardSymbols = { '?(' } })
+
+expectFieldReturnType(maybeField .. [[
+local f = nil
+if not box.uri then return end
+f?(mutate())
+return box.uri
+]], 'string', { nonestandardSymbols = { '?(' } })
+
+expectFieldReturnType(maybeField .. [[
+local f = nil
+if not box.uri then return end
+local result = f?[mutate()]
+return box.uri
+]], 'string', { nonestandardSymbols = { '?[' } })
+
+expectFieldReturnType(maybeField .. [[
+local function f(value) end
+if not box.uri then return end
+f?(mutate())
+return box.uri
+]], 'string | nil', { nonestandardSymbols = { '?(' } })
+
+expectFieldReturnType(maybeField .. [[
+local f = nil
+---@cast f fun(value: any)
+if not box.uri then return end
+f?(mutate())
+return box.uri
+]], 'string | nil', { nonestandardSymbols = { '?(' } })
+
+do
+    local vm = newVM()
+    local ast = snapshot.parse(maybeField .. [[
+    local function run(f)
+        if not box.uri then return end
+        f?(mutate())
+        return box.uri
+    end
+    ]], { nonestandardSymbols = { '?(' } })
+    lt.assertEquals(#ast.errors, 0)
+    vm:publish('test.lua', ast)
+    local field
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' then
+            field = node
+        end
+    end
+    local value, complete = vm:evaluate('test.lua', assert(field))
+    lt.assertEquals(complete, true)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string | nil')
+end
+
+expectFieldReturnType([[
+---@type (fun(): (true, string))?
+local f
+local first, second = f?()
+if not first then return end
+return second
+]], 'string', { nonestandardSymbols = { '?(' } })
+
+expectFieldReturnType(maybeField .. [[
 if box.uri == nil then return end
 return box['uri']
 ]], 'string')
+
+expectFieldReturnType([[
+---@class BranchAssignOriginal
+---@field original boolean
+---@class BranchAssignReplacement
+---@field replacement boolean
+---@type BranchAssignOriginal
+local initial
+---@type BranchAssignReplacement
+local replacement
+---@type boolean
+local condition
+local value = initial
+if condition then
+    value = replacement
+end
+return value
+]], 'BranchAssignOriginal | BranchAssignReplacement')
+
+expectFieldReturnType([[
+---@class BranchAssignGuardOriginal
+---@field a integer?
+---@class BranchAssignGuardReplacement
+---@field b integer
+---@type BranchAssignGuardOriginal | BranchAssignGuardReplacement
+local initial
+local value = initial
+---@type BranchAssignGuardReplacement
+local replacement
+if value.a then
+    value = replacement
+end
+return value
+]], 'BranchAssignGuardOriginal | BranchAssignGuardReplacement')
 
 expectFieldReturnType(maybeField .. [[
 if box.uri == nil then return end
 box = anotherBox
 return box.uri
 ]], 'string | nil')
+
+expectFieldReturnType([[
+---@class State
+---@field lines integer[]
+---@return State?
+local function getState() end
+local state = getState()
+---@type integer
+local index
+if not state then return end
+local lines = state.lines
+return lines[index]
+]], 'integer')
+
+expectFieldReturnType([[
+---@class State
+---@field lines integer[]
+---@type State?
+local state
+---@type integer
+local index
+if not state then return end
+return state.lines[index]
+]], 'integer')
+
+expectFieldReturnType([[
+---@class State
+---@field lines integer?[]
+---@type State?
+local state
+---@type integer
+local index
+if not state then return end
+return state.lines[index]
+]], 'integer | nil')
 
 expectFieldReturnType(maybeField .. [[
 local alias = box
@@ -93,6 +265,45 @@ mutate()
 return box.uri
 ]], 'string | nil')
 
+expectFieldReads(maybeField .. [[
+if not box.uri then return end
+local first = box.uri == mutate()
+local second = mutate() == box.uri
+return first, second
+]], { 'string | nil', 'string', 'string | nil' })
+
+expectFieldReads(maybeField .. [[
+local f = nil
+if not box.uri then return end
+local first = box.uri == f?()
+local second = f?() == box.uri
+return first, second
+]], { 'string | nil', 'string', 'string' }, { nonestandardSymbols = { '?(' } })
+
+expectFieldReads([[
+local box = { item = 1 }
+---@type boolean
+local flag
+if flag then
+    box.item = 8
+else
+    return box.item
+end
+return box.item
+]], { '1', '8' })
+
+expectFieldReads([[
+local box = { item = 1 }
+---@type boolean
+local flag
+if flag then
+    goto done
+end
+::done::
+box.item = 8
+return box.item
+]], { '8' })
+
 local anyField = [[
 ---@class Box
 ---@field value any
@@ -110,30 +321,306 @@ if box.value then return end
 return box.value
 ]], 'false | nil')
 
-local function expectReadTypes(code, expected, options)
+local function expectReadTypes(code, expected, options, name)
     local vm = newVM()
     local ast = snapshot.parse(code, options)
     lt.assertEquals(#ast.errors, 0, code)
     vm:publish('test.lua', ast)
+    name = name or 'value'
     local index = 0
     for nodeId, kind in ipairs(ast.kind) do
-        if kind == 'read' and ast.data[nodeId] == 'value' then
+        if kind == 'read' and ast.data[nodeId] == name then
             index = index + 1
             local value, complete = vm:evaluate('test.lua', nodeId)
             lt.assertEquals(complete, true, code)
             value, complete = ls.vm.expandAliases(value)
             lt.assertEquals(complete, true, code)
             local actual = ls.vm.viewValue(value)
-            lt.assertEquals(actual, expected[index], code)
+            lt.assertEquals(actual, expected[index], 'read #{} of {}\n{}' % { index, name, code })
         end
     end
     lt.assertEquals(index, #expected, code)
 end
 
+local branchAssignment = [[
+---@type any
+local input
+---@type string
+local replacement
+]]
+
+expectReadTypes(branchAssignment .. [[
+local value = input
+if value then
+    return
+else
+    value = replacement
+end
+use(value)
+]], { 'any', 'false | nil', 'string' })
+
+expectReadTypes(branchAssignment .. [[
+local value = input
+if value then
+    goto done
+else
+    value = replacement
+end
+use(value)
+::done::
+]], { 'any', 'false | nil', 'string' })
+
+expectReadTypes(branchAssignment .. [[
+while condition do
+    local value = input
+    if value then
+        break
+    else
+        value = replacement
+    end
+    use(value)
+end
+]], { 'any', 'false | nil', 'string' })
+
+expectReadTypes(branchAssignment .. [[
+while condition do
+    local value = input
+    if value then
+        continue
+    else
+        value = replacement
+    end
+    use(value)
+end
+]], { 'any', 'false | nil', 'string' }, { nonestandardSymbols = { 'continue' } })
+
+local loopAssignments = [[
+---@class LoopOriginal
+---@class LoopReplacement
+---@class LoopDead
+---@type LoopOriginal
+local original
+---@type LoopReplacement
+local replacement
+---@type LoopDead
+local dead
+local value = original
+]]
+
+expectFieldReturnType(loopAssignments .. [[
+while condition do
+    value = replacement
+    continue
+    value = dead
+end
+return value
+]], 'LoopOriginal | LoopReplacement', { nonestandardSymbols = { 'continue' } })
+
+expectFieldReturnType(loopAssignments .. [[
+repeat
+    value = replacement
+    continue
+    value = dead
+until condition
+return value
+]], 'LoopReplacement', { nonestandardSymbols = { 'continue' } })
+
+expectFieldReturnType(loopAssignments .. [[
+for _ = 1, 3 do
+    value = replacement
+    continue
+    value = dead
+end
+return value
+]], 'LoopOriginal | LoopReplacement', { nonestandardSymbols = { 'continue' } })
+
+expectFieldReturnType(loopAssignments .. [[
+for _ in iterator do
+    value = replacement
+    continue
+    value = dead
+end
+return value
+]], 'LoopOriginal | LoopReplacement', { nonestandardSymbols = { 'continue' } })
+
+expectFieldReturnType(loopAssignments .. [[
+while condition do
+    while condition do
+        continue
+    end
+    value = replacement
+    break
+end
+return value
+]], 'LoopOriginal | LoopReplacement', { nonestandardSymbols = { 'continue' } })
+
 local anyLocal = [[
 ---@type any
 local value
 ]]
+
+expectReadTypes([[
+---@type string
+local value
+if value == 'ready' then
+    use(value)
+else
+    use(value)
+end
+use(value)
+]], { 'string', '"ready"', 'string', 'string' })
+
+expectReadTypes([[
+---@type any
+local value
+---@cast value string
+if value == 'ready' then
+    use(value)
+end
+]], { 'any', 'string', '"ready"' })
+
+expectReadTypes([[
+---@type any
+local value
+if value == 'ready' then
+    ---@cast value number
+    if value == 4 then
+        use(value)
+    end
+end
+]], { 'any', 'any', 'number', '4' })
+
+expectReadTypes([[
+---@type 'red' | 'blue'
+local value
+if 'red' ~= value then
+    use(value)
+else
+    use(value)
+end
+]], { '"red" | "blue"', '"blue"', '"red"' })
+
+expectReadTypes([[
+---@type boolean
+local value
+if value == false then
+    use(value)
+else
+    use(value)
+end
+]], { 'boolean', 'false', 'true' })
+
+expectReadTypes([[
+---@type string
+local value
+if value == 'red' or value == 'blue' then
+    use(value)
+end
+]], { 'string', 'string', '"red" | "blue"' })
+
+expectReadTypes([[
+---@type 'red' | 'blue' | 'green'
+local value
+if value ~= 'red' and value ~= 'blue' then
+    use(value)
+end
+]], { '"red" | "blue" | "green"', '"blue" | "green"', '"green"' })
+
+expectReadTypes([[
+---@type 'red' | 'blue'
+local value
+while value ~= 'red' do
+    use(value)
+    value = 'red'
+end
+use(value)
+]], { '"red" | "blue"', '"blue"', '"blue"', '"red"' })
+
+expectReadTypes([[
+---@type string
+local value
+---@type string
+local other
+if value == 'red' or other then
+    use(value)
+end
+]], { 'string', 'string' })
+
+expectReadTypes([[
+---@type string
+local value
+---@type string
+local other
+if value == other then
+    use(value)
+end
+]], { 'string', 'string' })
+
+expectReadTypes([[
+---@type integer
+local value
+if (-2) == (value) then
+    use(value)
+else
+    use(value)
+end
+]], { 'integer', '-2', 'integer' })
+
+expectReadTypes([[
+---@type string?
+local value
+if nil == value then
+    use(value)
+else
+    use(value)
+end
+]], { 'string | nil', 'nil', 'string' })
+
+expectReadTypes([[
+---@type string
+local value
+if value ~= 'ready' then return end
+value = 'other'
+use(value)
+]], { 'string', '"ready"', 'string' })
+
+do
+    local vm = newVM()
+    local code = [[
+    ---@class Box
+    ---@field value string
+    ---@type Box
+    local box
+    if box.value ~= 'ready' then return end
+    return box.value
+    ]]
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local value, complete = vm:evaluate('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 'ready')
+end
+
+expectFieldReturnType([[
+---@class Box
+---@field value string
+---@type Box
+local box
+if box.value ~= 'ready' then return end
+box.value = 'other'
+return box.value
+]], 'string')
+
+expectFieldReturnType([[
+---@class Box
+---@field value string
+---@type Box
+local box
+if box.value ~= 'ready' then return end
+mutate()
+return box.value
+]], 'string')
 
 expectReadTypes(anyLocal .. [[
 if value then
@@ -151,6 +638,22 @@ else
     use(value)
 end
 ]], { 'any', 'false | nil', 'truly' })
+
+local negatedOr = [[
+---@type any
+local first
+---@type any
+local second
+---@type any
+local third
+if not (first or second or third) then
+    return first, second, third
+end
+]]
+
+expectReadTypes(negatedOr, { 'any', 'false | nil' }, nil, 'first')
+expectReadTypes(negatedOr, { 'any', 'false | nil' }, nil, 'second')
+expectReadTypes(negatedOr, { 'any', 'false | nil' }, nil, 'third')
 
 expectReadTypes([[
 ---@alias Maybe string
@@ -202,7 +705,7 @@ else
     use(value)
 end
 return value
-]], { 'string | nil', 'string | nil', 'string', 'string | nil', 'string | nil' })
+]], { 'string | nil', 'string | nil', 'string', 'nil', 'string | nil' })
 
 expectReadTypes([[
 ---@alias Maybe boolean
@@ -612,6 +1115,61 @@ if value ~= nil then
 end
 ]], { 'string | nil', 'string | nil', 'string | nil', 'string | nil' })
 
+expectReadTypes([[
+local value = 'text'
+if value then
+    use(value)
+end
+]], { '"text"', '"text"' })
+
+local overloadDeclaration = [[
+---@overload fun(): true
+---@overload fun(): false, string
+local function check() end
+]]
+
+local overloadFlow = overloadDeclaration .. [[
+local ok, err = check()
+if ok then
+    use(ok)
+    use(err)
+else
+    use(ok)
+    use(err)
+end
+return ok, err
+]]
+
+expectReadTypes(overloadFlow, { 'true | false', 'true', 'false', 'true | false' }, nil, 'ok')
+expectReadTypes(overloadFlow, { 'nil', 'string', 'nil | string' }, nil, 'err')
+
+expectReadTypes(overloadDeclaration .. [[
+local ok, err = check()
+ok = true
+if ok then
+    use(err)
+end
+]], { 'nil | string' }, nil, 'err')
+
+expectReadTypes(overloadDeclaration .. [[
+local ok, err = check()
+local function change()
+    ok = false
+end
+if ok then
+    change()
+    use(err)
+end
+]], { 'nil | string' }, nil, 'err')
+
+expectReadTypes(overloadDeclaration .. [[
+local ok, err = check()
+---@cast ok false
+if ok then
+    use(err)
+end
+]], { 'nil | string' }, nil, 'err')
+
 expectReadTypes(maybeString .. [[
 if value == nil then goto done end
 use(value)
@@ -628,7 +1186,7 @@ end
 if value == nil then return end
 ::done::
 use(value)
-]], { 'string | nil', 'string | nil', 'string' })
+]], { 'string | nil', 'nil', 'string' })
 
 expectReadTypes(maybeString .. [[
 if value == nil then return end
@@ -652,3 +1210,49 @@ if value ~= nil then
     goto again
 end
 ]], { 'string | nil', 'string | nil', 'string | nil' })
+
+local castTypes = [[
+---@class CastBase
+---@field id integer
+---@class CastDerived: CastBase
+---@field name string
+---@class CastOther
+---@field flag boolean
+---@type CastBase | CastDerived
+local value
+]]
+
+expectFieldReturnType(castTypes .. [[
+---@cast value CastDerived
+return value
+]], 'CastDerived')
+
+expectFieldReturnType(castTypes .. [[
+---@cast value CastDerived
+return value.name
+]], 'string')
+
+expectFieldReturnType(castTypes .. [[
+---@cast value -CastBase
+return value
+]], 'CastDerived')
+
+expectFieldReturnType(castTypes .. [[
+---@type CastBase
+local value
+---@cast value +CastOther
+return value
+]], 'CastBase | CastOther')
+
+expectFieldReturnType(castTypes .. [[
+if condition then
+    ---@cast value CastOther
+end
+return value
+]], 'CastBase | CastDerived | CastOther')
+
+expectFieldReturnType(castTypes .. [[
+---@cast value CastOther
+value = nil
+return value
+]], 'CastBase | CastDerived')

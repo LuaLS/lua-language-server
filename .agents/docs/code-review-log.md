@@ -1,0 +1,42 @@
+# 基线审阅台账
+
+当前基线：`7683450186ad354fb77bca30bbc755a3b563be0f`
+
+## 2026-12-02 首轮试跑（阶段结果）
+
+- 旧基线：`7683450186ad354fb77bca30bbc755a3b563be0f`
+- 固定目标：`df972fae4e0c8df50a98b8a009cba313bfa31700`
+- 范围：确认旧基线是目标祖先，初始工作区干净。`git diff --name-status -M` 与 `git diff --stat` 圈定 40 个文件，新增 10,293 行、删除 1,093 行。未逐提交读取历史，审核文件不算入目标。
+- 提交者记录：[审查意见与 Tasklist](./code-review-tasks.md)，`CR-001`、`CR-002` 待修；未覆盖范围不代表通过。
+
+### 覆盖与续审
+
+| 模块 | 已看 | 续审入口 |
+| --- | --- | --- |
+| 调用与签名 | 比较普通泛型、重载、可选调用的实参形成和分派，确认两份实现 | `script/vm/signature.lua` 的签名实例化与类型参数绑定；再审 `signature-inference`、`signature-index`、`signature-alias`、重载排序和返回包收窄，对照 `test/vm/snapshot/evaluation.lua` |
+| 流分析 | 追普通与安全链的读点、调用记录与字段事实读取；对照短路任务及已有 narrowing 用例 | `script/vm/flow.lua` 的合流与失效、cast 和条件断言；`script/vm/flow-comparison.lua` 解算、分支回归 |
+| 绑定与发布 | 静态核对 `script/vm/vm.lua` 发布批次同时失效图和值、声明索引按文件替换；阅读 VM 绑定诊断遍历、部分主绑定路径和绑定诊断夹具 | `script/parser/init.lua` 的版本元数据、绑定两条路径的一致性、错误恢复；`test/vm/snapshot/cache.lua`、`worker.lua` 与集成测试的时序验证 |
+| 表达式、注解、字段与类型 | 阅读 `script/vm/expression.lua`，抽查 `semantic` 求值入口、`annotation` 声明查找、`field` 成员求值和 `type`、`value` 中的数据形状 | 完成这些模块及 `table`、`union` 的对照审查，重点看状态分支、类型兼容与对外契约 |
+| 项目集成、测试与文档 | 确认测试入口和绑定诊断、短路契约；识别其余变更 | 补审项目快照、hover 夹具、VM 模块注册、剩余测试与文档；核对 LSP 尚未启用的明确边界 |
+
+### 验证与决定
+
+- 首次尝试 `bin\lua-language-server.exe --test vm.snapshot` 因宿主缺失未启动。使用 `3rd\luamake\luamake.exe -lto off all` 恢复宿主后，`vm.snapshot` 单独运行通过。
+- 确认 `HEAD` 仍是固定目标且无受控源码改动后，运行 `bin\lua-language-server.exe --test --mem-limit=2`：全部已启用套件通过，含 `tools.facts`、parser 快照、`vm.snapshot`、`project.snapshot` 和 `lsp.hover`。项目夹具 2 个 Lua 文件，求值完成 3/3。未运行外部项目扫描。
+- 不推进：验证阻塞已解除，但静态审查仍为阶段结果。下一次优先续审同一目标 SHA；目标变化时，检查两次目标之间的净差异是否使既有证据失效。
+- 回填 Skill：开轮先查测试宿主，区分启动受阻与测试失败；大批量改动记录分组覆盖和可续审入口。
+
+## 2026-12-02 续审最新目标（阶段结果）
+
+- 基线：`7683450186ad354fb77bca30bbc755a3b563be0f`。最新固定目标：`0fc03ebaf106ce246240b72a1550e75186dd3b14`，基线是其祖先，开轮无受控文件改动。两次目标之间净变化为 17 个文件；从基线到最新有 42 个变更文件。未逐提交翻历史。
+- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0；所有已启用的套件通过，含事实台账、parser、VM 快照、项目夹具和进程内 hover。没有运行外部项目扫描。
+- 本轮覆盖：对照最新实现核查类型索引、实参形成与实例化、普通表写入与读点、自引用从值构造到展示、阵列及签名相容性的模式分派、OR 链新增用例；抽查签名推断辅助模块、比较流、表构造、联合及快照发布。旧证据中 `CR-001` 已按最新实现重验，`CR-002` 的相关实现未改且已实测。
+- 独立 VM 实测：普通签名得到 `8`，同签名走重载得到 `nil`（`CR-001`）；调用前后字段读均为 `string | nil`（`CR-002`）；自引用类型求值完成但展示栈溢出（`CR-003`）；互斥分支与确定跳转后的字段读取错误合并旧值（`CR-004`）。反例不改仓库测试文件。
+- 不推进：最新目标的测试通过，但 42 个文件的静态审查仍未全覆盖。续审优先检查泛型别名递归与联合、流图合流及 cast、绑定错误恢复和所有新增契约与用例。已有接口和结论见 [提交者意见与 Tasklist](./code-review-tasks.md)。
+
+## 2026-12-02 修复轮（CR-001 至 CR-004）
+
+- 范围：只实施既有审查意见，不推进基线与固定目标。逐条依据、修复点和验收见 [提交者意见与 Tasklist](./code-review-tasks.md)。
+- 改动：调用实参形成收敛到统一入口；视图展示按当前路径判环；字段写入改由流图按可达前驱收集并用必定写入分析标记条件写入；流点的读取、调用与写入合并为按求值顺序登记的事件流，构建期共享状态收敛为 `VM.FlowBuild`。
+- 验证：`bin\lua-language-server.exe --test --mem-limit=2` 退出状态 0，全部已启用套件通过，含事实台账、parser、VM 快照、项目夹具与进程内 hover。新增回归写在 `test/vm/snapshot/evaluation.lua` 与 `test/vm/snapshot/narrowing.lua`。
+- 下一步：以修复轮之后的提交为新的固定目标续审；先复核这四条的实测行为，再按上表续审入口检查未覆盖模块。

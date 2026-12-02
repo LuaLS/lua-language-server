@@ -7,6 +7,31 @@
 ---@field declarations table<string, VM.Declarations?>
 local M = Class 'VM'
 
+--- 判断节点种类是否为调用。
+---@param kind? string
+---@return boolean
+function ls.vm.isCall(kind)
+    return kind == 'call' or kind == 'safe-call'
+end
+
+--- 判断连续访问或调用链中是否含有安全操作。
+---@param ast LuaParser.AstSnapshot
+---@param node? integer
+---@return boolean
+function ls.vm.hasSafeChain(ast, node)
+    while node do
+        local kind = ast.kind[node]
+        if kind == 'safe-field' or kind == 'safe-method' or kind == 'safe-call' then
+            return true
+        end
+        if kind ~= 'field' and kind ~= 'method' and kind ~= 'call' then
+            return false
+        end
+        node = ast.first[node]
+    end
+    return false
+end
+
 --- 创建独立的 VM。
 ---@return VM
 function ls.vm.create()

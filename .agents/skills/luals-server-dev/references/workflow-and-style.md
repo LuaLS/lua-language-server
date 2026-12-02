@@ -93,12 +93,18 @@ while (-not $p.HasExited) {
 - 行宽尽量接近仓库限制 120。
 - 先看同层实现，不拿第三方库或待迁移代码当风格模板。参考 `script/async/worker.lua` 的连续导入、`script/scope/require-path.lua` 的数组追加与方法链，以及 `script/feature/completion/luacats.lua` 的条件布局。
 - 连续且职责相同的导入、赋值和表字段就近对齐 `=`，不跨空行对齐；状态表字段较多时逐项换行，短小的记录可写在一行。数组追加沿用 `items[#items+1] = value`。
-- 项目中多条件 `if` 的对齐格式是有意设计的，例如：
+- 项目中多条件 `if` 的对齐格式是有意设计的：续行运算符与 `if` 同级，条件表达式起始列对齐。例如：
 
 ```lua
 if  condA
 and condB
 and condC then
+    ...
+end
+
+if condA
+or condB
+or condC then
     ...
 end
 ```

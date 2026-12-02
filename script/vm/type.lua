@@ -1,11 +1,16 @@
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string }
+---@alias VM.RecordField { name: string, value: VM.Value?, optional?: true }
+---@alias VM.IndexField { key: VM.Value?, value: VM.Value? }
 
 ---@class VM.Type
 ---@field type string
 ---@field array? VM.ValuePack
 ---@field tuple? VM.ValuePack
 ---@field indexer? VM.ValuePack
+---@field indexers? VM.IndexField[]
+---@field fields? VM.RecordField[]
 ---@field classes? VM.TypeDeclaration[]
+---@field arguments? VM.ValuePack
 ---@field aliases? VM.TypeDeclaration[]
 ---@field owner? VM
 ---@field generation? integer
@@ -43,6 +48,128 @@ end
 function ls.vm.createIndexTable(key, value)
     local result = ls.vm.createType('table')
     result.indexer = { key, value, n = 2 }
+    return result
+end
+
+--- 创建保留多条索引声明的表类型。
+---@param fields VM.IndexField[]
+---@return VM.Type
+function ls.vm.createMultiIndexTable(fields)
+    local result = ls.vm.createType('table')
+    result.indexers = fields
+    return result
+end
+
+--- 比较两个类型的宽窄；没有明确优先关系时返回 nil。
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean?
+function ls.vm.isMoreSpecific(left, right)
+    local leftComplete, rightComplete
+    left, leftComplete = ls.vm.expandAliases(left)
+    right, rightComplete = ls.vm.expandAliases(right)
+    if not leftComplete or not rightComplete then
+        return nil
+    end
+    if ls.vm.sameTypeMember(left, right) then
+        return nil
+    end
+    local leftKind = ls.vm.valueType(left)
+    local rightKind = ls.vm.valueType(right)
+    if leftKind == 'any' then
+        return false
+    end
+    if rightKind == 'any' then
+        return true
+    end
+    local forward = ls.vm.isSubtype(left, right)
+    local backward = ls.vm.isSubtype(right, left)
+    if forward == true and backward == false then
+        return true
+    end
+    if forward == false and backward == true then
+        return false
+    end
+    return nil
+end
+
+--- 按具体键查找索引声明，精确匹配优先于类型匹配。
+---@param abstract VM.Type
+---@param key VM.Value
+---@param prefer? fun(left: VM.IndexField, right: VM.IndexField): boolean 宽窄不明确时的优先关系
+---@return VM.Value? value
+---@return boolean complete
+---@return boolean found
+---@return boolean? exact 精确匹配为 true，宽匹配无法确定时为 false
+---@return VM.IndexField? field 选中的声明
+function ls.vm.findIndexField(abstract, key, prefer)
+    local fields = abstract.indexers
+    if abstract.indexer then
+        fields = { { key = abstract.indexer[1], value = abstract.indexer[2] } }
+    end
+    if not fields then
+        return nil, true, false
+    end
+    local keys = {}
+    local exact
+    for index, field in ipairs(fields) do
+        local fieldKey, complete = ls.vm.expandAliases(field.key)
+        if not complete then
+            return nil, false, false
+        end
+        keys[index] = { fieldKey }
+        if not ls.vm.asType(fieldKey) and not ls.vm.asUnion(fieldKey)
+        and ls.vm.sameTypeMember(key, fieldKey) then
+            if exact then
+                return nil, false, false, true
+            end
+            exact = field
+        end
+    end
+    if exact then
+        return exact.value, true, true, true, exact
+    end
+    local matches = {}
+    for index, field in ipairs(fields) do
+        local compatible = ls.vm.canCast(key, keys[index][1])
+        if compatible == nil then
+            return nil, false, false, false
+        end
+        if compatible then
+            matches[#matches+1] = { field = field, key = keys[index][1] }
+        end
+    end
+    if #matches == 1 then
+        return matches[1].field.value, true, true, nil, matches[1].field
+    end
+    for _, candidate in ipairs(matches) do
+        local best = true
+        for _, other in ipairs(matches) do
+            if other ~= candidate then
+                local narrower = ls.vm.isMoreSpecific(candidate.key, other.key)
+                if narrower ~= true
+                and (narrower ~= nil or not prefer or not prefer(candidate.field, other.field)) then
+                    best = false
+                    break
+                end
+            end
+        end
+        if best then
+            return candidate.field.value, true, true, nil, candidate.field
+        end
+    end
+    if #matches > 0 then
+        return nil, false, false, false
+    end
+    return nil, true, false
+end
+
+--- 创建保留字段声明顺序的具名记录类型。
+---@param fields VM.RecordField[]
+---@return VM.Type
+function ls.vm.createRecord(fields)
+    local result = ls.vm.createType('table')
+    result.fields = fields
     return result
 end
 
@@ -108,6 +235,50 @@ function ls.vm.sameTypeMember(left, right)
         local a, b = leftType.indexer, rightType.indexer
         return a ~= nil and b ~= nil and sameSlot(a[1], b[1]) and sameSlot(a[2], b[2])
     end
+    if leftType.indexers or rightType.indexers then
+        local leftFields, rightFields = leftType.indexers, rightType.indexers
+        if not leftFields or not rightFields or #leftFields ~= #rightFields then
+            return false
+        end
+        local used = {}
+        for _, field in ipairs(leftFields) do
+            local matched
+            for index, other in ipairs(rightFields) do
+                if not used[index] and sameSlot(field.key, other.key) and sameSlot(field.value, other.value) then
+                    used[index] = true
+                    matched = true
+                    break
+                end
+            end
+            if not matched then
+                return false
+            end
+        end
+        return true
+    end
+    if leftType.fields or rightType.fields then
+        local leftFields, rightFields = leftType.fields, rightType.fields
+        if not leftFields or not rightFields or #leftFields ~= #rightFields then
+            return false
+        end
+        for _, field in ipairs(leftFields) do
+            local matched
+            for _, other in ipairs(rightFields) do
+                if field.name == other.name then
+                    matched = other
+                    break
+                end
+            end
+            if not matched
+            or field.optional ~= matched.optional
+            or not sameSlot(field.value, matched.value) then
+                return false
+            end
+        end
+        if not leftSlots and not rightSlots then
+            return true
+        end
+    end
     if leftSlots or rightSlots then
         if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n
         or (leftType.array ~= nil) ~= (rightType.array ~= nil) then
@@ -121,6 +292,17 @@ function ls.vm.sameTypeMember(left, right)
         return true
     end
     local leftClasses, rightClasses = leftType.classes or leftType.aliases, rightType.classes or rightType.aliases
+    local leftArguments, rightArguments = leftType.arguments, rightType.arguments
+    if leftArguments or rightArguments then
+        if not leftArguments or not rightArguments or leftArguments.n ~= rightArguments.n then
+            return false
+        end
+        for index = 1, leftArguments.n do
+            if not sameSlot(leftArguments[index], rightArguments[index]) then
+                return false
+            end
+        end
+    end
     if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation then
         return false
     end
@@ -156,6 +338,9 @@ local function basicKind(value, abstract)
         end
         return nil
     end
+    if ls.vm.isFunctionSignature(value) then
+        return 'function'
+    end
     local kind = type(value)
     if kind == 'number' then
         return math.type(value)
@@ -168,8 +353,9 @@ end
 --- 判断源基础类型能否转到目标类型；尚未支持或规则未定时返回 nil。
 ---@param source? VM.Value
 ---@param target? VM.Value
+---@param strict boolean
 ---@return boolean?
-local function canCast(source, target)
+local function canCast(source, target, strict)
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
     local sourceMembers = ls.vm.asUnion(source)
@@ -177,7 +363,7 @@ local function canCast(source, target)
     if sourceMembers then
         local complete = true
         for index = 1, sourceMembers.n do
-            local compatible = canCast(sourceMembers[index], target)
+            local compatible = canCast(sourceMembers[index], target, strict)
             if compatible == false then
                 return false
             end
@@ -193,7 +379,7 @@ local function canCast(source, target)
     if targetMembers then
         local complete = true
         for index = 1, targetMembers.n do
-            local compatible = canCast(source, targetMembers[index])
+            local compatible = canCast(source, targetMembers[index], strict)
             if compatible then
                 return true
             end
@@ -209,6 +395,9 @@ local function canCast(source, target)
 
     local sourceArray, targetArray = sourceType?.array, targetType?.array
     if sourceArray and targetArray then
+        if strict then
+            return ls.vm.isSubtype(sourceArray[1], targetArray[1])
+        end
         return ls.vm.canCast(sourceArray[1], targetArray[1])
     end
     local from, to = basicKind(source, sourceType), basicKind(target, targetType)
@@ -233,13 +422,38 @@ local function canCast(source, target)
     if from == 'unknown' or to == 'unknown' then
         return from ~= 'nil' and to ~= 'nil'
     end
+    if from == 'function' and to == 'function' then
+        if ls.vm.isFunctionSignature(source) and ls.vm.isFunctionSignature(target) then
+            ---@cast source VM.Signature|VM.OverloadSet
+            ---@cast target VM.Signature|VM.OverloadSet
+            return ls.vm.signatureCanCast(source, target, strict)
+        end
+        return true
+    end
     if not targetType then
         return not sourceType and source == target
     end
     if to == 'integer' and type(source) == 'number' then
         return math.tointeger(source) ~= nil
     end
+    if not strict and to == 'integer' and (from == 'number' or from == 'float') then
+        return true
+    end
     return from == to or (to == 'number' and (from == 'integer' or from == 'float'))
+end
+
+---@param source? VM.Value
+---@param target? VM.Value
+---@param strict boolean
+---@return boolean?
+local function compareTypes(source, target, strict)
+    local sourceComplete, targetComplete
+    source, sourceComplete = ls.vm.expandAliases(source)
+    target, targetComplete = ls.vm.expandAliases(target)
+    if not sourceComplete or not targetComplete then
+        return nil
+    end
+    return canCast(source, target, strict)
 end
 
 --- 判断源类型能否转到目标类型，必要时展开别名。
@@ -247,11 +461,13 @@ end
 ---@param target? VM.Value
 ---@return boolean?
 function ls.vm.canCast(source, target)
-    local sourceComplete, targetComplete
-    source, sourceComplete = ls.vm.expandAliases(source)
-    target, targetComplete = ls.vm.expandAliases(target)
-    if not sourceComplete or not targetComplete then
-        return nil
-    end
-    return canCast(source, target)
+    return compareTypes(source, target, false)
+end
+
+--- 按类型包含关系判断源类型，必要时展开别名。
+---@param source? VM.Value
+---@param target? VM.Value
+---@return boolean?
+function ls.vm.isSubtype(source, target)
+    return compareTypes(source, target, true)
 end

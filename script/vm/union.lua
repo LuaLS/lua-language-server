@@ -81,3 +81,31 @@ function M:result()
     end
     return self
 end
+
+--- 分离可能的 nil 与非 nil 成员。
+---@param value? VM.Value
+---@return VM.Value? nonNil
+---@return boolean hasValue
+---@return boolean hasNil
+---@return boolean complete
+function ls.vm.splitNil(value)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return nil, false, false, false
+    end
+    local union = ls.vm.asUnion(expanded) or { expanded, n = 1 }
+    local result = ls.vm.createUnion()
+    local hasNil = false
+    for index = 1, union.n do
+        local member = union[index]
+        if member == nil then
+            hasNil = true
+        else
+            if ls.vm.asType(member)?.type == 'any' then
+                hasNil = true
+            end
+            result:add(member)
+        end
+    end
+    return result:result(), result.n > 0, hasNil, true
+end

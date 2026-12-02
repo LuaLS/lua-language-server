@@ -16,7 +16,7 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId)
         if kind == 'table-item' then
             index = index + 1
             key = index
-            if not ast.next[field] and ast.kind[child] == 'call' then
+            if not ast.next[field] and ls.vm.isCall(ast.kind[child]) then
                 local results, complete = ls.vm.evaluateNode(context, uri, child, 0)
                 if not complete or type(results) ~= 'table' then
                     return nil, false

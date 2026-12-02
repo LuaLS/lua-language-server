@@ -1,5 +1,5 @@
 ---@alias VM.Value number|boolean|string|table
----@alias VM.ValuePack { n: integer, [integer]: VM.Value? }
+---@alias VM.ValuePack { n: integer, [integer]: VM.Value?, alternatives?: VM.ValuePack[] }
 
 ---@class VM
 ---@field values table<Uri, table<integer, VM.Value?>?>
@@ -110,6 +110,92 @@ local function intersectAssertion(value, constraint)
     return members
 end
 
+---@param value? VM.Value
+---@param name string
+---@return VM.Value? result
+local function removeCastMember(value, name)
+    local union = ls.vm.asUnion(value)
+    local members = ls.vm.createUnion()
+    local removed = false
+    local function matches(member)
+        return ls.vm.asType(member)?.type == name
+    end
+    if union then
+        for _, member in union:each() do
+            if matches(member) then
+                removed = true
+            else
+                members:add(member)
+            end
+        end
+    elseif matches(value) then
+        removed = true
+    else
+        return value
+    end
+    if not removed then
+        return value
+    end
+    return members.n == 0 and ls.vm.typeValue('never') or members:result()
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param value? VM.Value
+---@param sequence VM.FlowCastSequence
+---@return VM.Value? result
+---@return boolean complete
+local function applyCastSequence(vm, uri, ast, value, sequence)
+    for _, action in ipairs(sequence) do
+        local castType
+        local complete = true
+        castType, complete = ls.vm.evaluateType(vm, uri, action.node)
+        if not complete then
+            return nil, false
+        elseif action.mode == 'add' then
+            local members = ls.vm.createUnion()
+            members:add(value)
+            members:add(castType)
+            value = members:result()
+        elseif action.mode == 'remove' then
+            if ast.kind[action.node] == 'cat-name' then
+                local name = ls.vm.asType(castType)?.type
+                if name then
+                    value = removeCastMember(value, name)
+                end
+            end
+        else
+            value = castType
+        end
+    end
+    return value, true
+end
+
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value? result
+---@return boolean complete
+local function applyCastReads(vm, uri, graph, nodeId, value)
+    local alternatives = graph.castReads[nodeId]
+    if not alternatives then
+        return value, true
+    end
+    local ast = assert(vm.files[uri])
+    local members = ls.vm.createUnion()
+    for _, sequence in ipairs(alternatives) do
+        local result, complete = applyCastSequence(vm, uri, ast, value, sequence)
+        if not complete then
+            return nil, false
+        end
+        members:add(result)
+    end
+    return members:result(), true
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -118,6 +204,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 local function narrowRead(vm, uri, graph, nodeId, value)
+    value = ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     local types = graph.typeReads[nodeId]
     local narrowed = value
     if types and not graph.capturedWrites[graph.definitions[nodeId]] then
@@ -154,11 +241,22 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     if matches == nil then
         return nil, false
     end
-    if matches or narrowed == value then
-        return result, true
+    if not matches and narrowed ~= value then
+        local fallback, fallbackMatches = ls.vm.narrowRead(graph, nodeId, value)
+        if fallbackMatches == nil then
+            return nil, false
+        end
+        result = fallback
     end
-    local fallback, fallbackMatches = ls.vm.narrowRead(graph, nodeId, value)
-    return fallback, fallbackMatches ~= nil
+    local cast, complete = applyCastReads(vm, uri, graph, nodeId, result)
+    if not complete then
+        return nil, false
+    end
+    local compared, comparable = ls.vm.narrowComparisons(graph, nodeId, cast)
+    if comparable == nil then
+        return nil, false
+    end
+    return compared, true
 end
 
 ---@param context VM.Evaluation
@@ -182,7 +280,7 @@ local function evaluateInitializer(context, uri, nodeId)
     if kind == 'function' then
         return ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     end
-    if kind == 'call' then
+    if ls.vm.isCall(kind) then
         return ls.vm.evaluateCall(context, uri, ast, nodeId)
     end
     local sources = graph.valueReads[nodeId]
@@ -210,10 +308,16 @@ local function evaluateInitializer(context, uri, nodeId)
         return members:result(), true
     end
     local slot = graph.returnSlots[nodeId]
+    if not slot and declaration then
+        slot = graph.declaredReturnSlots[declaration]
+    end
     if slot then
         return ls.vm.evaluateNode(context, uri, slot.call, slot.index)
     end
     local initializer = graph.initializers[nodeId]
+    if initializer == nil and declaration then
+        initializer = graph.declaredInitializers[declaration]
+    end
     local environment = graph.environments[nodeId]
     if environment == true then
         local name = ast.data[nodeId]
@@ -262,17 +366,25 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         return nil, false
     end
     local kind = ast.kind[nodeId]
-    if kind == 'call' and returnIndex ~= 0 then
+    if ls.vm.isCall(kind) and returnIndex ~= 0 then
         local results, complete = ls.vm.evaluateNode(context, uri, nodeId, 0)
         if not complete or type(results) ~= 'table' then
             return nil, false
         end
         return results[returnIndex or 1], true
     end
+    if kind == 'annotated-expression' then
+        local expression = ast.first[nodeId]
+        local annotation = ast.next[expression]
+        if ast.kind[annotation] ~= 'cat-as' then
+            return nil, false
+        end
+        return ls.vm.evaluateType(self, uri, ast.first[annotation])
+    end
     if kind == 'paren' or kind == 'unary' or kind == 'binary' then
         return ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     end
-    if kind == 'field' or kind == 'method' then
+    if kind == 'field' or kind == 'method' or kind == 'safe-field' or kind == 'safe-method' then
         local value, complete = ls.vm.evaluateField(context, uri, ast, nodeId)
         local graph = self.graphs[uri]
         if complete and graph then
@@ -283,7 +395,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
     if kind == 'integer' or kind == 'float' or kind == 'boolean' or kind == 'nil' or kind == 'string' then
         return ast.data[nodeId], true
     end
-    if kind ~= 'read' and kind ~= 'call' and kind ~= 'table' and kind ~= 'function' then
+    if kind ~= 'read' and not ls.vm.isCall(kind) and kind ~= 'table' and kind ~= 'function' then
         return nil, false
     end
     local values = self.values[uri]

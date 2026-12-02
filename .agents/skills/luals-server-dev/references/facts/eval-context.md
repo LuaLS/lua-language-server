@@ -74,6 +74,34 @@
 - 代码：`script/feature/snapshot.lua` 的抽象类型展示。
 - 状态：成立。
 
+## S11 普通表动态键与字段写入
+
+- 断言：普通表按动态整数或字符串键读取已知字段的可能值；顺序写入覆盖同一具体键的旧值，分支、循环和跳转中的不确定写入保留可能值。显式写入的 `nil` 保留，无法确定的别名写入使求值未完成；跨函数调用的写入副作用不在本阶段范围内。
+- 证据：`test/vm/snapshot/evaluation.lua`，覆盖动态键、别名、覆盖、`nil`、循环和 `goto`；`--test vm.snapshot` 通过。
+- 代码：`script/vm/ast.lua` 收集字段写入和读点作用域，`script/vm/field.lua` 合并普通表字段可能值。
+- 状态：成立。
+
+## S12 注解记录动态键读取
+
+- 断言：注解记录及其别名以动态字符串、`any` 和 `unknown` 键读取时合并具名字段；可选字段保留 `nil`，无匹配返回 `nil`，联合键分别读取并合并结果。
+- 证据：`test/vm/snapshot/evaluation.lua`。动态字符串键用例在修正前返回 `nil`；修正后 `--test vm.snapshot` 通过。
+- 代码：`script/vm/field.lua` 的记录字段读取，动态匹配复用 `matchesDynamicField`。
+- 状态：成立。
+
+## S13 注解记录交集
+
+- 断言：注解记录的交集合并不同名字段，同名字段取类型交集；可选字段参与交集时保留符合两侧约束的 `nil`。别名、联合和嵌套记录沿相同规则处理，无法完成的递归交集返回未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`。修改前 `{ x: 'x' } & { y: 'y' }` 的 `y` 返回 `nil`；修改后 `--test vm.snapshot` 通过。
+- 代码：`script/vm/annotation.lua` 的记录交集合并与递归保护。
+- 状态：成立。
+
+## S14 固定元组与注解记录交集
+
+- 断言：固定元组与注解记录的交集同时保留数字槽与具名字段，两侧顺序不影响读取；动态键合并可能命中的值，两种形状均可参与现有泛型反推。涉及组合结果的交集若两侧元组槽不同则保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`。修改前 `[1, 'second'] & { n: false }` 的 `n` 返回 `nil`；修改后 `--test vm.snapshot` 通过。
+- 代码：`script/vm/annotation.lua` 合并形状，`script/vm/field.lua` 查询数字槽和具名字段，`script/vm/type.lua` 保留两者的类型身份。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

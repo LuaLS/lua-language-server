@@ -70,3 +70,23 @@
   - 调大 `intersection` 的 `DEPTH_LIMIT`：护栏不在那条链上（`bailDepth=0`），无效。
 - 状态：成立（2026-09-30）
 
+## F4 语句式 `---@cast` 在后续读取点转换值
+
+- 断言：无运算符时以指定类型替换当前值；`+T` 并入 `T`；`-T` 按同名成员移除，不移除子类。控制流分支合流保留各路径的转换结果，写入使先前 cast 失效。
+- 证据：`test/vm/snapshot/narrowing.lua`（替换、追加、移除、分支合流、写入失效及派生类保留）。
+- 代码：`script/vm/ast.lua` 绑定 cast 目标；`script/vm/flow.lua` 传播可达路径上的 cast 状态；`script/vm/semantic.lua` 在读取点应用转换。
+- 状态：成立。`?` 形式暂不解释为 nil 的增删，等待语义确认。
+
+## F5 快照 VM 的内联 cast 尚未接入
+
+- 断言：`---@type string?` 的局部变量经 `value --[[@as string]]` 读取时，快照 VM 返回未完成，而不是 `string`。
+- 证据：`test/parser/snapshot.lua` 覆盖内联注解的快照结构；临时用快照 VM 求上述返回表达式，`complete` 实测为 `false`。旧引擎的对照行为见 F1。
+- 代码：`script/parser/expression.lua` 生成 `annotated-expression`，`script/vm/semantic.lua` 尚未求值该节点。
+- 状态：历史缺口；修复后的快照 VM 行为见 F6。
+
+## F6 快照 VM 的内联 cast 只覆盖当前表达式
+
+- 断言：变量或字段的内联 `@as` 以注解类型覆盖当前表达式，后续读取及普通注释仍使用原类型；泛型调用实参消费覆盖后的类型。显式 `nil` 和 `false` 保留，无法解析的类型保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua` 的变量、字段、泛型调用、真假值及未解析类型回归；接入前第一个注解表达式求值未完成。
+- 代码：`script/vm/semantic.lua` 对 `annotated-expression` 解析 `cat-as` 类型，不改写流状态。
+- 状态：成立。目标工程语义诊断入口未恢复，基线不可测。

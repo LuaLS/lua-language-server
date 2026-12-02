@@ -6,6 +6,7 @@ local never = createType 'never'
 local unknown = createType 'unknown'
 local integer = createType 'integer'
 local number = createType 'number'
+local float = createType 'float'
 local boolean = createType 'boolean'
 local string = createType 'string'
 
@@ -33,13 +34,20 @@ directions(1, integer, true, false)
 directions(1.0, integer, true, false)
 directions(1.1, integer, false, false)
 directions(1.1, number, true, false)
-directions(integer, number, true, false)
+directions(integer, number, true, true)
+directions(float, integer, true, false)
 directions(true, false, false, false)
 directions(true, boolean, true, false)
 directions(false, boolean, true, false)
 directions('abc', "abc", true, true)
 directions('abc', string, true, false)
 directions(number, string, false, false)
+
+lt.assertEquals(ls.vm.isMoreSpecific(integer, number), true)
+lt.assertEquals(ls.vm.isMoreSpecific(number, integer), false)
+lt.assertEquals(ls.vm.isMoreSpecific(ls.vm.createArray(integer), ls.vm.createArray(number)), true)
+lt.assertEquals(ls.vm.isSubtype(number, integer), false)
+lt.assertEquals(ls.vm.isSubtype(float, integer), false)
 
 local function unionOf(...)
     local union = ls.vm.createUnion()
@@ -70,3 +78,86 @@ directions(unionOf(unknown, nil), nil, false, true)
 directions(false, unknown, true, true)
 
 lt.assertEquals(canCast(createType 'Record', number), nil)
+
+local snapshot = require 'parser'
+local returnRead = require 'test.vm.snapshot.return-read'
+
+local function functionValue(code)
+    local vm = ls.vm.create()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local value, complete = vm:evaluate('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true, code)
+    return value
+end
+
+local function signature(typeName)
+    return functionValue([[
+---@type {}
+local function value() end
+return value
+]] % { typeName })
+end
+
+local overloaded = functionValue [[
+---@param value integer
+---@return string
+---@overload fun(value: string): number
+local function choose(value) end
+return choose
+]]
+local integerToString = signature 'fun(value: integer): string'
+local stringToNumber = signature 'fun(value: string): number'
+local booleanToNumber = signature 'fun(value: boolean): number'
+
+directions(overloaded, integerToString, true, false)
+directions(overloaded, stringToNumber, true, false)
+directions(overloaded, booleanToNumber, false, false)
+directions(integerToString, signature 'fun(other: integer): string', true, true)
+directions(unionOf(integerToString, stringToNumber), integerToString, false, true)
+directions(unionOf(integerToString, signature 'fun(other: integer): string'), integerToString, true, true)
+
+local overloadOnly = functionValue [[
+---@param value boolean
+---@overload fun(value: integer): string
+local function choose(value) end
+return choose
+]]
+lt.assertEquals(canCast(overloadOnly, integerToString), true)
+
+directions(signature 'fun(value: number): integer', signature 'fun(value: integer): number', true, true)
+lt.assertEquals(ls.vm.isMoreSpecific(
+    signature 'fun(value: number): integer',
+    signature 'fun(value: integer): number'
+), true)
+directions(signature 'fun(value?: string)', signature 'fun(value: string)', true, false)
+directions(signature 'fun()', signature 'fun(value: string)', true, false)
+directions(signature 'fun(): (false, string)', signature 'fun(): false', true, false)
+directions(signature 'fun()', signature 'fun(): nil', true, true)
+directions(signature 'fun(...: string)', signature 'fun(value: string)', true, true)
+directions(signature 'fun(...: number)', signature 'fun(value: string)', false, false)
+directions(signature 'fun(): ...string', signature 'fun(): (string, string)', true, true)
+directions(integerToString, createType 'function', true, true)
+directions(overloaded, any, true, true)
+directions(overloaded, unknown, true, true)
+directions(overloaded, never, false, true)
+directions(overloaded, string, false, false)
+lt.assertEquals(canCast(overloaded, unionOf(stringToNumber, booleanToNumber)), true)
+lt.assertEquals(canCast(integerToString, unionOf(stringToNumber, overloaded)), false)
+lt.assertEquals(canCast(signature 'fun<T>(value: T): T', integerToString), nil)
+
+directions(
+    signature 'fun(callback: fun(value: integer): number)',
+    signature 'fun(callback: fun(value: number): integer)',
+    true,
+    true
+)
+
+local aliasSignature = functionValue [[
+---@alias Count integer
+---@type fun(value: Count): string
+local function value() end
+return value
+]]
+directions(aliasSignature, integerToString, true, true)

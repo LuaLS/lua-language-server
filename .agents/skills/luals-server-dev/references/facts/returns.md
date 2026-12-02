@@ -9,6 +9,77 @@
 - 代码：`script/vm/signature.lua`。
 - 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
 
+## 快照 VM：可选链精确推导与返回路径
+
+- 断言：接收者确定非 `nil` 时安全字段不额外加 `nil`；可能为 `nil` 时加缺值分支。可选调用的各返回槽、泛型与重载调用的末位开放实参保留正常路径和短路路径。
+- 证据：`test/vm/snapshot/evaluation.lua`。改前 `value?.name` 求值未完成；旧行为见 `test/coder/optchain.lua` 和 `test/node/fcall.lua`。
+- 代码：`script/vm/field.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua` 和 `script/vm/semantic.lua`。
+- 状态：成立；类索引字段读取见下。目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：类的数字索引字段读取
+
+- 断言：`---@field [number] string` 的普通和安全数字下标读取为 `string`；安全读取的接收者可为 `nil` 时结果为 `string | nil`。可选索引包含 `nil`；字面量键选择最窄匹配，动态键合并匹配结果。未解析的索引或值保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前 `box[1]` 求值未完成，历史用例见 `test/coder/optchain.lua`。类数字索引阶段后，多个宽索引同时匹配的读值仍未完成。
+- 代码：`script/vm/field.lua`、`script/vm/type.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：泛型类约束原型
+
+- 断言：泛型类形参约束按函数原型规则匹配，包括参数从左到右的宽窄比较和动态实参的特殊通道；无原型匹配时保留所有候选，未解析约束保持未完成，继承中的父类同样适用。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前受约束的 `Box<integer>.item` 未完成，改后得到 `integer`。
+- 代码：`script/vm/annotation.lua`、`script/vm/signature-overload.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：同名泛型别名与普通索引表
+
+- 断言：同名别名按实参数量选择，普通别名与多个泛型别名可共存；匹配结果支持展开、字段读取、调用反推和跨文件换代。普通索引表的字面量键优先精确及最窄匹配，动态键合并可能命中的值，缺失键为 `nil`；未解析或冲突的匹配保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前 `---@type { [string]: boolean }` 的字段读取未完成，改后 `value.x` 为 `boolean`；旧行为见 `test/node/generic.lua`、`test/node/get.lua`。
+- 代码：`script/vm/annotation.lua`、`script/vm/signature-alias.lua`、`script/vm/field.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：固定元组下标读取
+
+- 断言：固定元组按 Lua 数字键读取槽位，`1.0` 与 `1` 等价，零、负数及越界键返回 `nil`；动态数字键合并各槽，不额外补 `nil`，显式 `nil`、别名及可选链正常参与求值。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前 `[string, boolean]` 的 `value[1.0]` 未完成，改后为 `string`。
+- 代码：`script/vm/field.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：类索引跨继承的具体键优先
+
+- 断言：父类具体字面量索引优先于子类匹配的宽索引，数字、字符串和布尔键均可读取；父类未解析时，子类宽索引不能确定结果。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前父类 `['name']` 被子类 `[string]` 遮盖，改后读取父类具体键。
+- 代码：`script/vm/field.lua`、`script/vm/type.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：类索引跨继承的宽窄匹配
+
+- 断言：字面量键匹配父子类宽索引时，较窄的 `integer` 优先于 `number`、`string` 优先于 `any`；无法区分宽窄的父子索引保留子类结果，同一声明内重复索引保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前父类 `[integer]` 被子类 `[number]` 遮盖，改后读取父类索引。
+- 代码：`script/vm/field.lua`、`script/vm/type.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：泛型类字段与继承实例
+
+- 断言：泛型类实参代入具名字段、索引字段、嵌套类型和函数签名；泛型子类向父类传参，同一泛型父类以不同实参继承时分别参加索引匹配。泛型类的结构化和别名基类可读取字段，未解析实参保持未完成。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前 `Box<string>.item` 和 `Map<string, number>` 的字段读取未完成，改后分别得到 `string` 和 `number`；旧行为见 `test/node/generic.lua`。
+- 代码：`script/vm/annotation.lua`、`script/vm/field.lua`、`script/vm/signature.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 快照 VM：函数原型的宽窄匹配
+
+- 断言：先按参数个数筛选，再从左到右比较字面量实参对应的形参宽窄；动态实参合并匹配结果，需要逆向相容才能匹配的原型保留为特殊通道。
+- 证据：`test/vm/snapshot/evaluation.lua`；改前 `(number, integer)` 与 `(integer, number)` 接收 `(1, 1)` 时返回两条路径，改后选择第二条。
+- 代码：`script/vm/signature-overload.lua`、`script/vm/type.lua`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
+## 宿主：可选链按整链短路并保留开放返回值
+
+- 断言：仅 `nil` 触发短路；短路覆盖同一连续链，括号结束该链，跳过的下标和实参不求值。`?:` 只检查接收者。链末调用正常返回全部值，短路时开放返回恰好一个 `nil`，固定槽赋值按 Lua 补足 `nil`。
+- 证据：宿主子模块中的可选链测试，包括 `test_short_circuit_boundary`、`test_false_not_short_circuit`、`test_method_nil_errors`、`test_multi_value_return_count` 和实参、索引短路用例。
+- 测试位置：`3rd/bee.lua/test/test_optional_chain.lua`。
+- 代码：`3rd/bee.lua/3rd/lua-patch/optchain/README.md`。
+- 状态：宿主测试已有断言；快照 VM 的可选链已接入。
+
 ## 快照 VM：泛型返回保留联合结构
 
 - 断言：显式泛型调用直接返回绑定的联合，保留 `nil` 成员；成员相同的联合绑定到同一泛型时不受成员顺序影响，成员不同仍回退为 `any`。变参展开也不丢失联合结构。
@@ -309,5 +380,18 @@
   2. 「参数反推写回变量」是否该只作用于该次读取（整段停是净变差，见上）
 - 状态：目标工程侧已收敛（218 → 216）；引擎侧两个候选仍 open
 
+## 快照 VM：LuaCats 重载选择与多返回槽相关收窄
 
+- 断言：`---@overload` 集合与 `VM.Union` 分离；调用按实参确定匹配并按最接近元数及参数特异性选择。无确定匹配时保留全部候选，平局或互不支配的候选均参与返回值合并。多返回槽逐槽合并，缺少的槽位按 `nil` 补齐；同一调用的兄弟槽位在分支读点可按原始候选包相关收窄。
+- 证据：`test/vm/snapshot/evaluation.lua`（字面量 `false`、可选/缺省参数、变参、无匹配、`any` 实参、基签名、候选并集及槽位 `nil` 补齐）；`test/vm/snapshot/narrowing.lua`（兄弟槽真假收窄、合流、重赋值、闭包写入、`---@cast` 覆盖及分支读点）。
+- 代码：`script/vm/signature-overload.lua` 解析候选、调用选择及返回槽过滤；`script/vm/ast.lua` 为展开尾调用的首个目标保留返回槽，并维护声明级来源；`script/vm/semantic.lua` 从声明级来源解析分支读点；`script/vm/flow.lua` 只记录同一稳定调用源的兄弟槽事实，并在重赋值、捕获写入或 cast 覆盖时保守跳过。
+- 边界：调用分派与函数签名结构相容性独立验收；重载集合仍作为 `function` 值识别。
+- 状态：成立；`bin\\lua-language-server.exe --test vm.snapshot` 通过，目标工程语义诊断入口未启用，基线不可测。
 
+## 快照 VM：函数签名集合相容性
+
+- 断言：目标集合的每个签名须被源集合中的至少一个签名覆盖；普通源联合仍须全部成员相容。固定签名形参逆变、返回槽协变；可选槽包含 `nil`，缺失固定槽按 `nil` 比较，多余槽可忽略，变参按尾元素比较。保持 `any`、`unknown`、`never` 和基础 `function` 的既有相容规则。
+- 证据：`test/vm/snapshot/type-compatibility.lua`（基签名和重载覆盖、源和目标函数联合、双向不匹配、参数与返回方向、可选槽、缺槽、变参、嵌套回调、命名别名及未实例化泛型）。
+- 代码：`script/vm/type.lua` 在联合与基础类型规则之后分派结构化函数比较；`script/vm/signature-overload.lua` 比较参数包和返回包，逐个覆盖目标签名，保留未判定状态。
+- 边界：尚未实例化的泛型签名保持未判定，不按 `any` 处理；不新增调用行为或接入语义诊断。
+- 状态：成立；`bin\\lua-language-server.exe --test vm.snapshot` 通过，目标工程语义诊断入口未启用，基线不可测。

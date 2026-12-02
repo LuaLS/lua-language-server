@@ -49,6 +49,175 @@ local value = 1
 return value
 ]], 'string')
 
+do
+    local options = { nonestandardSymbols = { '?.', '?[', '?(', '?:' } }
+    expectReturnType([[
+    ---@class OptionalBox
+    ---@field value string
+    ---@type OptionalBox
+    local box
+    return box?.value
+    ]], 'string', options)
+    expectReturnType([[
+    ---@class OptionalBox
+    ---@field value string
+    ---@type OptionalBox?
+    local box
+    return box?.value
+    ]], 'string | nil', options)
+    expectReturnType([[
+    ---@class GuardedOptionalBox
+    ---@field value string
+    ---@type GuardedOptionalBox?
+    local box
+    if box == nil then return end
+    return box?.value
+    ]], 'string', options)
+    expectReturnType([[
+    ---@type string[]?
+    local values
+    return values?[1]
+    ]], 'string | nil', options)
+    expectReturn([[
+    local values = nil
+    return values?[missing()]
+    ]], nil, options)
+    expectReturnType([[
+    ---@class OptionalOuter
+    ---@field child { value: string }
+    ---@type OptionalOuter?
+    local box
+    return box?.child.value
+    ]], 'string | nil', options)
+    expectReturnType([[
+    ---@type (fun(): string)?
+    local f
+    return f?()
+    ]], 'string | nil', options)
+    expectReturnType([[
+    ---@type (fun(): string)?
+    local f
+    if f == nil then return end
+    return f?()
+    ]], 'string', options)
+    expectReturn([[
+    local f = nil
+    return f?(missing())
+    ]], nil, options)
+    expectReturnType([[
+    ---@class OptionalMethod
+    ---@field get fun(self: OptionalMethod): string
+    ---@type OptionalMethod?
+    local box
+    return box?:get()
+    ]], 'string | nil', options)
+    expectReturnType([[
+    ---@class OptionalGenericMethod
+    ---@field identity fun<T>(self: T): T
+    ---@type OptionalGenericMethod?
+    local box
+    return box?:identity()
+    ]], 'OptionalGenericMethod | nil', options)
+    expectReturnType([[
+    ---@type (fun(): (string, integer))?
+    local f
+    local first, second = f?()
+    return second
+    ]], 'integer | nil', options)
+    expectReturnType([[
+    ---@type fun(): (string, integer)
+    local function f() end
+    local first, second = f?()
+    return second
+    ]], 'integer', options)
+    expectReturnType([[
+    ---@type (fun(): (string, integer))?
+    local f
+    ---@overload fun(value: nil): 'nil'
+    ---@overload fun(first: string, second: integer): 'pair'
+    ---@overload fun(first: any, second: any): 'fallback'
+    local function choose(...) end
+    return choose(f?())
+    ]], '"pair" | "fallback" | "nil"', options)
+    expectReturnType([[
+    ---@type (fun(): (string, integer))?
+    local f
+    ---@type fun<T>(first: T, second: T): T
+    local function choose(first, second) end
+    return choose(f?())
+    ]], 'any | nil', options)
+    expectReturnType([[
+    ---@type (fun(): (string, integer))?
+    local f
+    local result = { f?() }
+    return result[2]
+    ]], 'integer | nil', options)
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [==[
+    ---@type string?
+    local value
+    return value --[[@as string]], value --[[普通注释]]
+    ]==])
+    local first = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', first)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
+    value, complete = vm:evaluate('test.lua', assert(ast.next[first]))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string | nil')
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [==[
+    ---@class Box
+    ---@field value string?
+    ---@type Box
+    local box
+    return box.value --[[@as string]], box.value
+    ]==])
+    local first = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', first)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
+    value, complete = vm:evaluate('test.lua', assert(ast.next[first]))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string | nil')
+end
+
+expectReturnType([==[
+---@type fun<T>(value: T): T
+local function identity(value) end
+---@type string?
+local value
+return identity(value --[[@as string]])
+]==], 'string')
+
+expectReturn([==[
+local value = 1
+return value --[[@as nil]]
+]==], nil)
+
+expectReturn([==[
+local value = 1
+return value --[[@as false]]
+]==], false)
+
+expectReturnType([==[
+---@type string?
+local value
+if value then return end
+return value --[[@as string]]
+]==], 'string')
+
+expectIncomplete [==[
+local value = 1
+return value --[[@as MissingType]]
+]==]
+
 expectReturnType([[
 ---@type any
 local value = 1
@@ -86,6 +255,14 @@ local value = 0
 return value
 ]], 1)
 
+for _, types in ipairs { 'number & integer', 'integer & number' } do
+    expectReturnType([[
+    ---@type {}
+    local value
+    return value
+    ]] % { types }, 'integer')
+end
+
 expectReturn([[
 ---@type (number | nil) & nil
 local value = 1
@@ -114,6 +291,158 @@ expectIncomplete [[
 ---@type Missing & 1
 local value = 0
 return value
+]]
+
+expectReturn([[
+---@type { x: 'x' } & { y: 'y' }
+local value
+return value.y
+]], 'y')
+
+expectReturn([[
+---@type { x: number } & { x: 1 }
+local value
+return value.x
+]], 1)
+
+expectReturnType([[
+---@type { x: number } & { x: string }
+local value
+return value.x
+]], 'never')
+
+expectReturn([[
+---@type { x?: number } & { x?: string }
+local value
+return value.x
+]], nil)
+
+expectReturnType([[
+---@type { x?: number } & { x?: integer }
+local value
+return value.x
+]], 'integer | nil')
+
+for _, types in ipairs { '{ x?: number } & { x: integer }', '{ x: integer } & { x?: number }' } do
+    expectReturnType([[
+    ---@type {}
+    local value
+    return value.x
+    ]] % { types }, 'integer')
+end
+
+expectReturn([[
+---@type { nested: { x: 'x' } } & { nested: { y: 'y' } }
+local value
+return value.nested.y
+]], 'y')
+
+expectReturnType([[
+---@alias Choice { x: 'x' } | { z: 'z' }
+---@alias Combined Choice & { y: 'y' }
+---@type Combined
+local value
+return value.x
+]], '"x" | nil')
+
+expectReturn([[
+---@alias Choice { x: 'x' } | { z: 'z' }
+---@alias Combined Choice & { y: 'y' }
+---@type Combined
+local value
+return value.y
+]], 'y')
+
+expectIncomplete [[
+---@alias Left { x: Left }
+---@alias Right { x: Right }
+---@type Left & Right
+local value
+return value.x
+]]
+
+for _, types in ipairs { "[1, 'second'] & { n: false }", "{ n: false } & [1, 'second']" } do
+    local code = [[
+    ---@type {}
+    local value
+    return value.n
+    ]] % { types }
+    expectReturn(code, false)
+    expectReturn([[
+    ---@type {}
+    local value
+    return value[1]
+    ]] % { types }, 1)
+end
+
+expectReturnType([[
+---@alias Tuple [number, string]
+---@alias Combined Tuple & { n: false }
+---@type Combined
+local value
+---@type any
+local key
+return value[key]
+]], 'number | string | false')
+
+expectReturn([[
+---@type ([1] & { x: false }) & { y: 'y' }
+local value
+return value[1]
+]], 1)
+
+expectReturn([[
+---@type ([1] & { x: false }) & { y: 'y' }
+local value
+return value.y
+]], 'y')
+
+expectReturnType([[
+---@type [nil, false] & { n?: string }
+local value
+---@type any
+local key
+return value[key]
+]], 'nil | false | string')
+
+expectReturnType([[
+---@type [1, 'second'] & { n: false }
+local value
+return value
+]], "[1, \"second\"] & { n: false }")
+
+expectReturnType([[
+---@type ([1] & { x: false }) | ([2] & { x: false })
+local value
+return value[1]
+]], '1 | 2')
+
+expectReturnType([[
+---@type ([1] & { x: 'x' }) | ([1] & { y: 'y' })
+local value
+return value.x
+]], '"x" | nil')
+
+expectReturn([[
+---@type fun<T>(value: [T, string]): T
+local function infer(value) end
+---@type [1, string] & { n: false }
+local value
+return infer(value)
+]], 1)
+
+expectReturn([[
+---@type fun<T>(value: { n: T }): T
+local function infer(value) end
+---@type [1, string] & { n: false }
+local value
+return infer(value)
+]], false)
+
+expectIncomplete [[
+---@type ([1] & { x: false }) & ([2] & { x: false })
+local value
+return value[1]
 ]]
 
 local function expectFalsy(value)
@@ -395,13 +724,21 @@ local choice
 return choice[1], choice.n
 ]], { { 'unknown', false }, { 'unknown', false } })
 
-expectFieldStatuses([[
----@type 'a' | 'b'
-local key
-local t = { a = false }
-t[key] = true
-return t.a
-]], { { 'unknown', true, false } })
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type 'a' | 'b'
+    local key
+    local t = { a = false }
+    t[key] = true
+    return t.a
+    ]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'true | false')
+    lt.assertEquals(vm:getFieldStatus('test.lua', read), 'unknown')
+end
 
 expectFieldStatuses([[
 local t = { flag = false, uncertain = false }
@@ -439,11 +776,506 @@ return t.shared, t.absent
 expectFieldStatuses([[
 ---@class Base<T>
 ---@field item T
----@class Child: Base<string>
+---@class Child: Base<true>
 ---@type Child
 local t
 return t.item
-]], { { 'unknown', false } })
+]], { { 'found', true, true } })
+
+expectFieldStatuses([[
+---@class Map<K, V>
+---@field [K] V
+---@type Map<string, false>
+local value
+return value.key
+]], { { 'found', true, false } })
+
+expectReturnType([[
+---@class WithNode
+---@field node integer
+---@class WithoutNode
+---@alias Choice WithNode | WithoutNode
+---@type Choice
+local value
+return value.node
+]], 'integer | nil')
+
+expectReturnType([[
+---@type { node: integer } | { other: string }
+local value
+return value.node
+]], 'integer | nil')
+
+expectReturnType([[
+---@type { node?: integer } | { node: string }
+local value
+return value.node
+]], 'integer | nil | string')
+
+expectReturnType([[
+---@class OptionalNode
+---@field node? integer
+---@class StringNode
+---@field node string
+---@type OptionalNode | StringNode
+local value
+return value.node
+]], 'integer | nil | string')
+
+expectReturnType([[
+---@class OptionalNode
+---@field node? integer
+---@type OptionalNode
+local value
+return value.node
+]], 'integer | nil')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@type IndexedClass
+local value
+return value[1]
+]], 'string')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@type IndexedClass
+local value
+---@type integer
+local index
+return value[index]
+]], 'string')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@type IndexedClass
+local value
+return value?[1]
+]], 'string', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@type IndexedClass?
+local value
+return value?[1]
+]], 'string | nil', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@type IndexedChild
+local value
+return value[1]
+]], 'string')
+
+expectReturnType([[
+---@alias IndexKey number
+---@class IndexedClass
+---@field [IndexKey] string
+---@type IndexedClass
+local value
+return value[1]
+]], 'string')
+
+expectReturnType([[
+---@class StringIndexed
+---@field [string] string
+---@class NumberIndexed
+---@field [number] boolean
+---@type StringIndexed | NumberIndexed
+local value
+return value[1]
+]], 'nil | boolean')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@field [1] boolean
+---@type IndexedClass
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [1] boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@field [number] integer
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [integer] boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field [integer] boolean
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [integer]? boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@field [number] integer
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean | nil')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field [number] boolean
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [string] boolean
+---@class IndexedChild: IndexedBase
+---@field [any] string
+---@type IndexedChild
+local value
+return value.name
+]], 'boolean')
+
+expectIncomplete [[
+---@class IndexedChild
+---@field [number] string
+---@field [number] boolean
+---@type IndexedChild
+local value
+return value[1]
+]]
+
+expectReturnType([[
+---@alias AllKeys any
+---@class IndexedClass
+---@field [AllKeys] string
+---@field [number] boolean
+---@type IndexedClass
+local value
+return value[1]
+]], 'boolean')
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@class IndexedClass
+    ---@field [number] string
+    ]])
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@type IndexedClass
+    local value
+    return value[1]
+    ]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('usage.lua', read)
+    assert(complete)
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
+    publishCode(vm, 'types.lua', [[
+    ---@class IndexedClass
+    ---@field [number] boolean
+    ]])
+    value, complete = vm:evaluate('usage.lua', read)
+    assert(complete)
+    lt.assertEquals(ls.vm.viewValue(value), 'boolean')
+end
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@field [integer] boolean
+---@type IndexedClass
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [string] integer
+---@type IndexedClass
+local value
+return value.name
+]], 'integer')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [table] integer
+---@type IndexedClass
+local value
+---@type table
+local index
+return value[index]
+]], 'integer')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [boolean] string
+---@type IndexedClass
+local value
+return value[false]
+]], 'string')
+
+expectReturnType([[
+---@class IndexedClass
+---@field name? boolean
+---@field [string] string
+---@type IndexedClass
+local value
+---@type string
+local index
+return value[index]
+]], 'boolean | nil | string')
+
+expectReturnType([[
+---@class IndexedBase
+---@field name string
+---@class IndexedChild: IndexedBase
+---@field [string] integer
+---@type IndexedChild
+local value
+return value.name
+]], 'string')
+
+expectReturnType([[
+---@class IndexedBase
+---@field ['name'] boolean
+---@class IndexedChild: IndexedBase
+---@field [string] integer
+---@type IndexedChild
+local value
+return value.name
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [1] boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [false] boolean
+---@class IndexedChild: IndexedBase
+---@field [boolean] string
+---@type IndexedChild
+local value
+return value[false]
+]], 'boolean')
+
+expectIncomplete [[
+---@class IndexedChild: MissingBase
+---@field [number] string
+---@type IndexedChild
+local value
+return value[1]
+]]
+
+expectReturnType([[
+---@class IndexedChild: MissingBase
+---@field [1] boolean
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [1]? boolean
+---@class IndexedChild: IndexedBase
+---@field [number] string
+---@type IndexedChild?
+local value
+return value?[1]
+]], 'boolean | nil', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field [1] boolean
+---@type IndexedChild
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number]? string
+---@type IndexedClass
+local value
+return value[1]
+]], 'string | nil')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number]? false
+---@type IndexedClass
+local value
+return value[1]
+]], 'false | nil')
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number]? string
+---@type IndexedClass?
+local value
+return value?[1]
+]], 'string | nil', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@class IndexedClass
+---@field [integer] boolean
+---@field [number] string
+---@type IndexedClass
+local value
+---@type number
+local index
+return value[index]
+]], 'boolean | string')
+
+expectReturnType([[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field name boolean
+---@type IndexedChild
+local value
+---@type any
+local index
+return value[index]
+]], 'boolean | string')
+
+expectIncomplete [[
+---@class IndexedBase
+---@field [number] string
+---@class IndexedChild: IndexedBase
+---@field [integer] boolean
+---@type IndexedChild
+local value
+---@type number
+local index
+return value[index]
+]]
+
+expectReturnType([[
+---@class IndexedClass
+---@field [number] string
+---@field [integer] boolean
+---@field [any] number
+---@type IndexedClass
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class IntegerIndex
+---@field [integer] string
+---@class NumberIndex
+---@field [number] boolean
+---@type IntegerIndex | NumberIndex
+local value
+---@type number
+local index
+return value[index]
+]], 'string | boolean')
+
+expectIncomplete [[
+---@class IndexedClass
+---@field [MissingKey] string
+---@type IndexedClass
+local value
+return value[1]
+]]
+
+expectIncomplete [[
+---@class IndexedClass
+---@field [number] MissingValue
+---@type IndexedClass
+local value
+return value[1]
+]]
+
+expectReturnType([[
+---@type { node: false } | { other: string }
+local value
+return value.node
+]], 'false | nil')
+
+expectIncomplete [[
+---@class Known
+---@field node integer
+---@class Unknown: MissingBase
+---@type Known | Unknown
+local value
+return value.node
+]]
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type { node: integer } | { other: string }
+    local value
+    return value.node, value.absent
+    ]])
+    local read = returnRead(ast)
+    lt.assertEquals(vm:getFieldStatus('test.lua', read), 'unknown')
+    lt.assertEquals(vm:getFieldStatus('test.lua', assert(ast.next[read])), 'missing')
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@class Known
+    ---@field node integer
+    ---@class Derived: Later
+    ---@type Known | Derived
+    local value
+    return value.node
+    ]])
+    local read = returnRead(ast)
+    local _, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, false)
+    lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'unknown')
+    publishCode(vm, 'types.lua', [[
+    ---@class Later
+    ---@field node string
+    ]])
+    local value
+    value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'integer | string')
+    lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'found')
+end
 
 -- 函数签名与调用返回
 do
@@ -468,6 +1300,190 @@ do
     local nextSignature, nextComplete = vm:evaluate('test.lua', assert(ast.next[read]))
     assert(nextComplete and type(nextSignature) == 'table')
     lt.assertEquals(nextSignature.parameters, { { name = 'first', type = 'any' } })
+end
+
+expectReturn([[
+---@overload fun(value: string): true
+---@overload fun(value: integer): false
+local function choose(value) end
+return choose('text')
+]], true)
+
+expectReturn([[
+---@overload fun(value: string): true
+---@overload fun(value: integer): false
+local function choose(value) end
+return choose(42)
+]], false)
+
+expectReturn([[
+---@overload fun(value: string): 'text'
+---@param value any
+---@return 'fallback'
+local function choose(value) end
+return choose(false)
+]], 'fallback')
+
+expectReturnType([[
+local function choose(value) end
+---@overload fun(value: string): true
+return choose('text')
+]], 'any')
+
+expectReturnType([[
+---@overload fun(): true
+---@overload fun(): false, string
+local function check() end
+local ok, err = check()
+return ok
+]], 'true | false')
+
+expectReturnType([[
+---@overload fun(): true
+---@overload fun(): false, string
+local function check() end
+local ok, err = check()
+return err
+]], 'nil | string')
+
+expectReturnType([[
+---@overload fun(): true
+---@overload fun(): false, string
+local function check() end
+local ok, err
+ok, err = check()
+return err
+]], 'nil | string')
+
+expectReturn([[
+---@overload fun(flag: false): 'off'
+---@overload fun(flag: boolean): 'boolean'
+local function describe(flag) end
+return describe(false)
+]], 'off')
+
+expectReturn([[
+---@overload fun(value?: string): 'optional'
+---@overload fun(): 'none'
+local function describe(value) end
+return describe()
+]], 'none')
+
+expectReturn([[
+---@overload fun(...: string): 'strings'
+---@overload fun(value: number): 'number'
+local function describe(...) end
+return describe('first', 'second')
+]], 'strings')
+
+expectReturnType([[
+---@overload fun(...: string): 'strings'
+---@overload fun(left: string, right: string): 'fixed'
+local function describe(...) end
+return describe('first', 'second')
+]], '"strings" | "fixed"')
+
+expectReturnType([[
+---@overload fun(value: string): 'text'
+---@overload fun(value: integer): 'integer'
+local function describe(value) end
+return describe(false)
+]], '"text" | "integer"')
+
+expectReturnType([[
+---@overload fun(value: string): 'text'
+---@overload fun(value: integer): 'integer'
+local function describe(value) end
+---@type any
+local value
+return describe(value)
+]], '"text" | "integer"')
+
+expectReturn([[
+---@overload fun(left: string, right: any): 'left'
+---@overload fun(left: any, right: string): 'right'
+local function choose(left, right) end
+return choose('first', 'second')
+]], 'left')
+
+expectReturn([[
+---@overload fun(left: number, right: integer): 'first'
+---@overload fun(left: integer, right: number): 'second'
+local function choose(left, right) end
+return choose(1, 1)
+]], 'second')
+
+expectReturn([[
+---@alias Anything any
+---@overload fun(value: Anything): 'broad'
+---@overload fun(value: number): 'narrow'
+local function choose(value) end
+return choose(1)
+]], 'narrow')
+
+expectReturn([[
+---@overload fun(value: number): 'short'
+---@overload fun(value: integer, other?: string): 'narrow'
+local function choose(value, other) end
+return choose(1)
+]], 'short')
+
+expectReturnType([[
+---@overload fun(value: 1, other: string): 'special'
+---@overload fun(value: number, other: any): 'normal'
+local function choose(value, other) end
+---@type number
+local value
+return choose(value, 'text')
+]], '"special" | "normal"')
+
+expectReturnType([[
+---@overload fun(value: integer): 'integer'
+---@overload fun(value: number): 'number'
+local function choose(value) end
+---@type integer
+local value
+return choose(value)
+]], '"integer" | "number"')
+
+expectReturnType([[
+---@overload fun(value: integer): 'integer'
+---@overload fun(value: number): 'number'
+local function choose(value) end
+---@type number
+local value
+return choose(value)
+]], '"integer" | "number"')
+
+expectReturnType([[
+---@overload fun(value: integer, other: integer): 'integer'
+---@overload fun(value: number, other: number): 'number'
+local function choose(value, other) end
+---@type number
+local value
+return choose(value, 1)
+]], '"integer" | "number"')
+
+expectReturnType([[
+---@overload fun(value: false): 'false'
+---@overload fun(value: nil): 'nil'
+local function choose(value) end
+---@type false | nil
+local value
+return choose(value)
+]], '"false" | "nil"')
+
+do
+    local value, complete = evaluateReturn [[
+    ---@overload fun(value: string): true
+    ---@overload fun(value: integer): false
+    local function choose(value) end
+    return choose
+    ]]
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.isOverloadSet(value), true)
+    lt.assertEquals(ls.vm.asUnion(value), nil)
+    lt.assertEquals(ls.vm.valueType(value), 'function')
 end
 
 for _, annotation in ipairs {
@@ -689,6 +1705,45 @@ local index
 return values[index]
 ]], 'string')
 
+for _, key in ipairs { 'number', 'float', 'any', 'unknown' } do
+    expectReturnType([[
+    ---@type string[]
+    local values
+    ---@type {}
+    local index
+    return values[index]
+    ]] % { key }, 'string')
+end
+
+expectReturnType([[
+---@alias Index float
+---@type string?[]
+local values
+---@type Index | 'missing'
+local index
+return values[index]
+]], 'string | nil')
+
+expectReturnType([[
+---@type string[]
+local values
+return values[1.0]
+]], 'string')
+
+expectReturn([[
+---@type string[]
+local values
+return values[1.5]
+]], nil)
+
+expectFieldStatuses([[
+---@type false[]
+local values
+---@type number
+local index
+return values[index], values[1.5]
+]], { { 'found', true, false }, { 'missing', true } })
+
 expectReturnType([[
 ---@type string?[]
 local values
@@ -826,6 +1881,1047 @@ return infer(values)
 ]], '[number, string]')
 
 expectReturnType([[
+---@alias StringValues { [string]: number }
+---@type fun<K, V>(values: { [K]: V }): [K, V]
+local function infer(values) end
+---@type StringValues
+local values
+return infer(values)
+]], '[string, number]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<A, B>): [A, B]
+local function infer(value) end
+---@type { [number]: string }
+local value
+return infer(value)
+]], '[number, string]')
+
+expectReturnType([[
+---@type fun<T>(values: { [T]: 2 }): [T]
+local function infer(values) end
+return infer({ x = 1, y = 2 })
+]], '["y"]')
+
+expectReturnType([[
+---@alias Box<T> { value: T }
+---@type Box<string>
+local box
+return box.value
+]], 'string')
+
+expectReturnType([[
+---@alias Alias boolean
+---@alias Alias<T> { [T]: boolean }
+---@alias Alias<K, V> { [K]: V }
+---@type Alias
+local value
+return value
+]], 'boolean')
+
+expectReturnType([[
+---@type { [string]: boolean }
+local value
+return value.x
+]], 'boolean')
+
+expectReturnType([[
+---@type [string, boolean]
+local value
+return value[1.0]
+]], 'string')
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value[0]
+]], nil)
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value[-1]
+]], nil)
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value[1.5]
+]], nil)
+
+expectReturn([[
+---@type [string, false]
+local value
+return value[2]
+]], false)
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value[3]
+]], nil)
+
+expectReturn([[
+---@type [string, boolean]
+local value
+return value.name
+]], nil)
+
+expectReturnType([[
+---@type [string, boolean]
+local value
+---@type integer
+local key
+return value[key]
+]], 'string | boolean')
+
+expectReturnType([[
+---@alias Pair [string, nil, false]
+---@type Pair
+local value
+---@type number
+local key
+return value[key]
+]], 'string | nil | false')
+
+expectReturnType([[
+---@type [string, boolean]
+local value
+---@type float
+local key
+return value[key]
+]], 'string | boolean')
+
+expectReturnType([[
+---@type [string, boolean]
+local value
+---@type 1 | 3
+local key
+return value[key]
+]], 'string | nil')
+
+expectReturnType([[
+---@type [string, boolean]?
+local value
+return value?[1]
+]], 'string | nil', { nonestandardSymbols = { '?[' } })
+
+expectFieldStatuses([[
+---@type [nil, false]
+local value
+return value[1], value[2], value[3]
+]], { { 'found', true }, { 'found', true, false }, { 'missing', true } })
+
+expectReturn([[
+---@type { [1]: false, [integer]: boolean, [number]: string }
+local value
+return value[1]
+]], false)
+
+expectReturnType([[
+---@type { [1]: false, [integer]: boolean, [number]: string }
+local value
+return value[2]
+]], 'boolean')
+
+expectReturnType([[
+---@type { [integer]: boolean, [number]: string }
+local value
+---@type number
+local key
+return value[key]
+]], 'boolean | string')
+
+for _, key in ipairs { 'number', 'float', 'any', 'unknown' } do
+    local keyAlias = '---@alias Key {}\n' % { key }
+    expectReturnType(keyAlias .. [[
+    ---@type { [integer]: string }
+    local value
+    ---@type Key
+    local key
+    return value[key]
+    ]], 'string')
+    expectReturnType(keyAlias .. [[
+    ---@class IntegerIndexed
+    ---@field [integer] string
+    ---@type IntegerIndexed
+    local value
+    ---@type Key
+    local key
+    return value[key]
+    ]], 'string')
+end
+
+expectReturn([[
+---@type { [integer]: string }
+local value
+return value[1.5]
+]], nil)
+
+expectIncomplete [[
+---@class IntegerIndexed
+---@field [integer] string
+---@type IntegerIndexed
+local value
+return value[1.5]
+]]
+
+expectReturnType([[
+---@type { [string]: boolean }?
+local value
+return value?['x']
+]], 'boolean | nil', { nonestandardSymbols = { '?[' } })
+
+expectReturnType([[
+---@type { [string]: boolean }
+local value
+---@type 'x' | 1
+local key
+return value[key]
+]], 'boolean | nil')
+
+expectReturn([[
+---@type { [string]: boolean }
+local value
+return value[1]
+]], nil)
+
+expectFieldStatuses([[
+---@type { ['present']: false }
+local value
+return value.present, value.absent
+]], { { 'found', true, false }, { 'missing', true } })
+
+expectReturnType([[
+---@alias Record { x: 'x', y?: false }
+---@type Record
+local value
+---@type string
+local key
+return value[key]
+]], '"x" | false | nil')
+
+expectReturnType([[
+---@type { x: 'x', y: false }
+local value
+---@type any
+local key
+return value[key]
+]], '"x" | false')
+
+expectReturnType([[
+---@type { x: 'x', y: false }
+local value
+---@type unknown
+local key
+return value[key]
+]], '"x" | false')
+
+expectReturnType([[
+---@type { x: 'x', y: false }
+local value
+---@type 'x' | 1
+local key
+return value[key]
+]], '"x" | nil')
+
+expectReturn([[
+---@type { x: 'x', y: false }
+local value
+---@type integer
+local key
+return value[key]
+]], nil)
+
+expectFieldStatuses([[
+---@type { x: false, y?: string }
+local value
+---@type integer
+local key
+return value.x, value.absent, value[key]
+]], { { 'found', true, false }, { 'missing', true }, { 'missing', true } })
+
+expectFieldStatuses([[
+---@type { x: false }
+local value
+---@type string
+local key
+return value[key]
+]], { { 'found', true, false } })
+
+expectFieldStatuses([[
+---@type [false] & { n: true }
+local value
+return value[1], value.n, value.missing, value[2]
+]], { { 'found', true, false }, { 'found', true, true }, { 'missing', true }, { 'missing', true } })
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+---@type { x: false }
+local value
+---@type 'x' | 1
+local choice
+return value[choice]
+]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'false | nil')
+    lt.assertEquals(vm:getFieldStatus('test.lua', read), 'unknown')
+end
+
+expectIncomplete [[
+---@type { [Missing]: boolean }
+local value
+return value.x
+]]
+
+expectIncomplete [[
+---@type { [string]: boolean, [string]: number }
+local value
+return value.x
+]]
+
+expectReturnType([[
+---@alias Alias { [any]: any }
+---@alias Alias<T> { [T]: boolean }
+---@alias Alias<K, V> { [K]: V }
+---@type Alias<string>
+local value
+return value.x
+]], 'boolean')
+
+expectReturnType([[
+---@alias Alias { [any]: any }
+---@alias Alias<T> { [T]: boolean }
+---@alias Alias<K, V> { [K]: V }
+---@type Alias<string, integer>
+local value
+return value.x
+]], 'integer')
+
+expectReturnType([[
+---@alias Alias<T> T[]
+---@alias Alias<K, V> { [K]: V }
+---@type fun<T>(value: Alias<T>): [T]
+local function infer(value) end
+return infer({ 42 })
+]], '[42]')
+
+expectReturnType([[
+---@alias Alias<T> T[]
+---@alias Alias<K, V> { [K]: V }
+---@type fun<K, V>(value: Alias<K, V>): [K, V]
+local function infer(value) end
+---@type { [number]: string }
+local value
+return infer(value)
+]], '[number, string]')
+
+expectReturnType([[
+---@alias Alias<T> T
+---@alias Alias<U> U | boolean
+---@alias Alias<K, V> V
+---@type Alias<string>
+local value
+return value
+]], 'string | boolean')
+
+expectReturnType([[
+---@alias Alias<T: number> T
+---@alias Alias<K, V> V
+---@type Alias<string, integer>
+local value
+return value
+]], 'integer')
+
+expectIncomplete [[
+---@alias Alias<T: number> T
+---@alias Alias<K, V> V
+---@type Alias<integer>
+local value
+return value
+]]
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@alias Alias<T> { [T]: boolean }
+    ---@alias Alias<K, V> { [K]: V }
+    ]])
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@type Alias<string, integer>
+    local value
+    return value.x
+    ]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
+    publishCode(vm, 'types.lua', [[
+    ---@alias Alias<T> { [T]: boolean }
+    ---@alias Alias<K, V> { [K]: false }
+    ]])
+    value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, false)
+    vm:publish('types.lua', nil)
+    value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, false)
+    lt.assertEquals(value, nil)
+end
+
+expectReturn([[
+---@alias Maybe<T> T
+---@type Maybe<nil>
+local value
+return value
+]], nil)
+
+expectIncomplete([[
+---@alias Box<T> T
+---@type Box<string, number>
+local value
+return value
+]])
+
+expectReturnType([[
+---@alias ABC<K> K
+---@type fun<T>(value: ABC<T>): [T]
+local function infer(value) end
+return infer(1)
+]], '[1]')
+
+expectReturnType([[
+---@alias Inner<U> U[]
+---@alias Outer<T> Inner<T>
+---@type fun<T>(value: Outer<T>): [T]
+local function infer(value) end
+return infer({ 42 })
+]], '[42]')
+
+expectReturnType([[
+---@type fun<A, B>(values: { [A]: 1, [B]: 2 }): [A, B]
+local function infer(values) end
+return infer({ x = 2, y = 1 })
+]], '["y", "x"]')
+
+expectReturnType([[
+---@type fun<A, B>(values: { [1]: A, [2]: B }): [A, B]
+local function infer(values) end
+return infer({ [1] = 'x', [2] = 'y' })
+]], '["x", "y"]')
+
+expectReturnType([[
+---@type fun<A, B>(values: { [1]: A, [B]: 'y' }): [A, B]
+local function infer(values) end
+return infer({ [1] = 'x', [2] = 'y' })
+]], '["x", 2]')
+
+expectReturnType([[
+---@type fun<K, V>(values: { [K]: V }): [K, V]
+local function infer(values) end
+return infer({ [2] = 'b', [1] = 'a' })
+]], '[1 | 2, "a" | "b"]')
+
+expectReturnType([[
+---@type fun<A, B, C, D>(values: { [1]: 'a', [A]: 'b', [3]: B, [C]: D }): [A, B, C, D]
+local function infer(values) end
+return infer({ [1] = 'a', [2] = 'b', [3] = 'c', [4] = 'd', [5] = 'e' })
+]], '[2, "c", 4 | 5, "d" | "e"]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<B, A>): [A, B]
+local function infer(value) end
+---@type { [number]: false | nil }
+local value
+return infer(value)
+]], '[false | nil, number]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<A, B>): [A, B]
+local function infer(value) end
+---@type { [number]: nil }
+local value
+return infer(value)
+]], '[number, nil]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<A, B>): Map<A, B>
+local function infer(value) end
+---@type Map<number, string>
+local value
+return infer(value)
+]], 'Map<number, string>')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type Map<number, string> | Map<number, boolean>
+local value
+return value
+]], 'Map<number, string> | Map<number, boolean>')
+
+expectIncomplete [[
+---@class Map<K, V>
+---@field [K] V
+---@type fun<A, B>(value: Map<A, B>): [A, B]
+local function infer(value) end
+---@type { [number]: Missing }
+local value
+return infer(value)
+]]
+
+expectReturnType([[
+---@class Box<T>
+---@field item T
+---@type fun(): Box<string>
+local function make() end
+return make()
+]], 'Box<string>')
+
+expectReturnType([[
+---@class Box<T>
+---@field item T
+---@field values T[]
+---@type Box<string>
+local box
+return box.item
+]], 'string')
+
+expectReturnType([[
+---@class Box<T>
+---@field values T[]
+---@type Box<string>
+local box
+return box.values[1]
+]], 'string')
+
+expectReturnType([[
+---@class Box<T>
+---@field first T
+---@class Box<U>
+---@field second U
+---@type Box<string>
+local box
+return box.second
+]], 'string')
+
+expectReturnType([[
+---@class Box<T: number>
+---@field item T
+---@type Box<integer>
+local box
+return box.item
+]], 'integer')
+
+expectReturn([[
+---@class Box<T: number>
+---@field kind 'number'
+---@class Box<T: integer>
+---@field kind 'integer'
+---@type Box<1>
+local box
+return box.kind
+]], 'integer')
+
+expectReturn([[
+---@class Pair<A: number, B: integer>
+---@field kind 'first'
+---@class Pair<A: integer, B: number>
+---@field kind 'second'
+---@type Pair<1, 1>
+local pair
+return pair.kind
+]], 'second')
+
+expectReturn([[
+---@class Box<T: number>
+---@field kind 'number'
+---@class Box<T: integer>
+---@field kind 'integer'
+---@class Derived<T>: Box<T>
+---@type Derived<1>
+local box
+return box.kind
+]], 'integer')
+
+expectReturn([[
+---@class Pair<A, B: A>
+---@field item B
+---@type Pair<number, 1>
+local pair
+return pair.item
+]], 1)
+
+expectReturn([[
+---@class Box<T: 1>
+---@field literal true
+---@class Box<T: number>
+---@field wide true
+---@type Box<number>
+local box
+return box.literal
+]], true)
+
+expectReturn([[
+---@class Box<T: 1>
+---@field literal true
+---@class Box<T: number>
+---@field wide true
+---@type Box<number>
+local box
+return box.wide
+]], true)
+
+expectReturn([[
+---@class Box<T: string>
+---@field text true
+---@class Box<T: integer>
+---@field integer true
+---@type Box<false>
+local box
+return box.integer
+]], true)
+
+expectIncomplete [[
+---@class Box<T: Missing>
+---@field item T
+---@type Box<number>
+local box
+return box.item
+]]
+
+expectReturnType([[
+---@class Box<T>
+---@field [number] string
+---@class Box<U>
+---@field [integer] U
+---@type Box<boolean>
+local box
+return box[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class Box<T>
+---@field get fun(): T
+---@type Box<string>
+local box
+return box.get()
+]], 'string')
+
+expectReturn([[
+---@class Box<T>
+---@field choose fun<U>(value: U): U
+---@type Box<string>
+local box
+return box.choose(false)
+]], false)
+
+expectReturnType([[
+---@class Box<T>
+---@field get fun<U>(value: U): T
+---@type Box<string>
+local box
+return box.get(false)
+]], 'string')
+
+expectReturn([[
+---@class Box<T>
+---@field choose fun<T>(value: T): T
+---@type Box<string>
+local box
+return box.choose(false)
+]], false)
+
+expectReturnType([[
+---@class Box<T>
+---@field pair fun<U>(value: U): [U, T]
+---@type Box<string>
+local box
+return box.pair(false)
+]], '[false, string]')
+
+expectReturnType([[
+---@class Box<T>
+---@field choose fun<U: T>(value: U): U
+---@type Box<string>
+local box
+return box.choose(1)
+]], 'string')
+
+expectReturn([[
+---@class Box<T>
+---@field choose fun<U>(value: T | U): U
+---@type Box<string>
+local box
+return box.choose(1)
+]], 1)
+
+expectReturn([[
+---@class Box<T>
+---@field key fun<U>(value: { [U]: T }): U
+---@type Box<string>
+local box
+return box.key({ [1] = 'x' })
+]], 1)
+
+expectReturn([[
+---@alias Pair<K, V> { [K]: V }
+---@class Box<T>
+---@field key fun<U>(value: Pair<U, T>): U
+---@type Box<string>
+local box
+return box.key({ [1] = 'x' })
+]], 1)
+
+expectReturnType([[
+---@class Box<T>
+---@field chain fun<U>(value: U): fun<V>(other: V): [T, U, V]
+---@type Box<string>
+local box
+return box.chain(false)(1)
+]], '[string, false, 1]')
+
+expectReturnType([[
+---@class Map<K, V>
+---@field [K] V
+---@type Map<string, number>
+local map
+return map.name
+]], 'number')
+
+expectReturn([[
+---@class Map<K, V>
+---@field [K] V
+---@type Map<string, false>
+local map
+return map.name
+]], false)
+
+expectReturn([[
+---@class Box<T>
+---@field item T
+---@type Box<nil>
+local box
+return box.item
+]], nil)
+
+expectIncomplete [[
+---@class Box<T>
+---@field item T
+---@type Box<Missing>
+local box
+return box.item
+]]
+
+expectReturnType([[
+---@class Base<T>
+---@field item T
+---@class Child: Base<string>
+---@type Child
+local value
+return value.item
+]], 'string')
+
+expectReturnType([[
+---@alias Fields<T> { [T]: string }
+---@class Child<T>: Fields<T>
+---@type Child<number>
+local value
+return value[1]
+]], 'string')
+
+expectReturn([[
+---@alias Fields<T> { [T]: nil }
+---@class Child<T>: Fields<T>
+---@type Child<number>
+local value
+return value[1]
+]], nil)
+
+expectReturnType([[
+---@alias Fields<T> { item?: T }
+---@class Child<T>: Fields<T>
+---@type Child<string>
+local value
+return value.item
+]], 'string | nil')
+
+expectReturnType([[
+---@alias Fields<T> { [T]: string }
+---@class Child<T>: Fields<T>
+---@type Child<number>
+local value
+---@type integer
+local key
+return value[key]
+]], 'string')
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@class Box<T>
+    ---@field item T
+    ]])
+    local ast = publishCode(vm, 'usage.lua', [[
+    ---@type Box<string>
+    local box
+    return box.item
+    ]])
+    local read = returnRead(ast)
+    local value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
+    publishCode(vm, 'types.lua', [[
+    ---@class Box<T>
+    ---@field item T[]
+    ]])
+    value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'string[]')
+end
+
+expectReturnType([[
+---@class Base<K, V>
+---@field [K] V
+---@class Child<T>: Base<integer, T>
+---@type Child<string>
+local value
+return value[1]
+]], 'string')
+
+expectReturnType([[
+---@class Base<T>
+---@field item T
+---@class Child<U>: Base<U[]>
+---@type Child<string>
+local value
+return value.item[1]
+]], 'string')
+
+expectReturnType([[
+---@class Base<K, V>
+---@field [K] V
+---@class Child: Base<integer, boolean>
+---@field [number] string
+---@type Child
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnType([[
+---@class Map<K, V>: { [K]: V }
+---@type Map<string, number>
+local value
+return value.name
+]], 'number')
+
+expectReturnType([[
+---@class Box<T>: { item: T }
+---@type Box<string>
+local value
+return value.item
+]], 'string')
+
+expectReturnType([[
+---@class Base<K>
+---@field [K] K
+---@class Left: Base<number>
+---@class Right: Base<integer>
+---@class Child: Left, Right
+---@type Child
+local value
+return value[1]
+]], 'integer')
+
+expectReturnType([[
+---@class Base<T>
+---@field item T
+---@class Left: Base<string>
+---@class Right: Base<number>
+---@class Child: Left, Right
+---@type Child
+local value
+return value.item
+]], 'string')
+
+expectReturnType([[
+---@class Base<K, V>
+---@field [K] V
+---@class Left: Base<integer, string>
+---@class Right: Base<integer, string>
+---@class Child: Left, Right
+---@type Child
+local value
+---@type integer
+local key
+return value[key]
+]], 'string')
+
+expectFieldStatuses([[
+---@class Loop<T>: Loop<T[]>
+---@type Loop<string>
+local value
+return value.absent
+]], { { 'missing', false } })
+
+expectReturnType([[
+---@class Base<T>
+---@field item T
+---@alias Parent<T> Base<T>
+---@class Child: Parent<string>
+---@type Child
+local value
+return value.item
+]], 'string')
+
+do
+    local vm = newVM()
+    publishCode(vm, 'types.lua', [[
+    ---@class Map<K, V>
+    ---@field [K] V
+    ---@type fun<A, B>(value: Map<A, B>): [A, B]
+    function infer(value) end
+    ]])
+    local ast = publishCode(vm, 'caller.lua', [[
+    ---@type { [integer]: string }
+    local value
+    return infer(value)
+    ]])
+    local value, complete = vm:evaluate('caller.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), '[integer, string]')
+end
+
+expectReturnType([[
+---@type fun<T1, T2>(values: { x: T1, y: T2 }): [T1, T2]
+local function infer(values) end
+return infer({ x = 42, y = 'ready' })
+]], '[42, "ready"]')
+
+expectReturnType([[
+---@type fun<T1, T2>(values: { x: T1, y: T2 }): [T1, T2]
+local function infer(values) end
+---@type { x: number, y: string }
+local values
+return infer(values)
+]], '[number, string]')
+
+expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type { [number]: string, [1]: number }
+local values
+return infer(values)
+]], '[number, string]')
+
+expectReturnType([[
+---@alias Indexed { [integer]: string, [2]: false }
+---@type fun<A, B, C>(values: [A, B, C]): [A, B, C]
+local function infer(values) end
+---@type Indexed
+local values
+return infer(values)
+]], '[string, false, string]')
+
+expectReturnType([[
+---@alias First 1
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type { [number]: string, [First]: number }
+local values
+return infer(values)
+]], '[number, string]')
+
+expectReturnType([[
+---@type fun<A, B, C>(values: [A, B, C]): [A, B, C]
+local function infer(values) end
+---@type { [1]: number, [2]: boolean }
+local values
+return infer(values)
+]], '[number, boolean, any]')
+
+expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type { [number]: string }
+local values
+return infer(values)
+]], '[string, string]')
+
+expectReturnType([[
+---@type fun<A, B>(values: [A, B]): [A, B]
+local function infer(values) end
+---@type { [2]: nil }
+local values
+return infer(values)
+]], '[any, nil]')
+
+expectReturnType([[
+---@type { [1]: number, [number]: string }
+local values
+return values
+]], '{ [1]: number, [number]: string }')
+
+expectReturnType([[
+---@type { [1]: number, [number]: string } | { [number]: string, [1]: number }
+local values
+return values
+]], '{ [1]: number, [number]: string }')
+
+expectReturnType([[
+---@type fun<A>(values: [A]): A
+local function infer(values) end
+---@type { [integer]: number, [number]: string }
+local values
+return infer(values)
+]], 'number')
+
+expectIncomplete [[
+---@type fun<A>(values: [A]): A
+local function infer(values) end
+---@type { [1]: Missing, [number]: string }
+local values
+return infer(values)
+]]
+
+expectReturnType([[
+---@type fun<T>(values: { x: T }): { x: T }
+local function infer(values) end
+local values = infer({ x = 42 })
+return values
+]], '{ x: 42 }')
+
+expectReturn([[
+---@type fun<T>(values: { x: T }): { x: T }
+local function infer(values) end
+local values = infer({ x = 42 })
+return values.x
+]], 42)
+
+expectReturnType([[
+---@type { x?: string }
+local values
+return values.x
+]], 'string | nil')
+
+expectReturnType([[
+---@type fun<T>(values: { x?: T }): T
+local function infer(values) end
+return infer({})
+]], 'any')
+
+expectReturnType([[
 ---@type fun<K, V>(values: { [K]: V }): [K, V]
 local function infer(values) end
 ---@type string[]
@@ -872,6 +2968,51 @@ local function infer(values) end
 local values
 return infer(values)
 ]], 'number | string')
+
+for _, key in ipairs { 'integer', 'number' } do
+    expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type { [{}]: string }
+local values
+return infer(values)
+]] % { key }, 'string')
+end
+
+expectReturnType([[
+---@alias NumericIndex integer
+---@alias Indexed { [NumericIndex]: false | nil }
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type Indexed
+local values
+return infer(values)
+]], 'false | nil')
+
+expectReturn([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type { [integer]: nil }
+local values
+return infer(values)
+]], nil)
+
+expectReturnType([[
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type { [string]: number }
+local values
+return infer(values)
+]], 'any')
+
+expectIncomplete [[
+---@alias Index Missing
+---@type fun<T>(values: T[]): T
+local function infer(values) end
+---@type { [Index]: string }
+local values
+return infer(values)
+]]
 
 expectReturnType([[
 ---@type fun<T>(values: T[]?): T[]
@@ -1171,6 +3312,14 @@ expectReturnType([[
 local function choose(a) end
 return choose(42)
 ]], 'any')
+
+expectReturnType([[
+---@type fun<T>(a: T | integer): T
+local function choose(a) end
+---@type number
+local input
+return choose(input)
+]], 'number')
 
 expectReturn([[
 ---@type fun<T>(a: nil | T): T
@@ -1909,6 +4058,212 @@ do
 end
 
 -- 表字段与对象身份
+local function assertMembers(value, expected, code)
+    local members = ls.vm.createUnion()
+    members:add(value)
+    lt.assertEquals(members.n, expected.n, code)
+    for index = 1, expected.n do
+        local found = false
+        for _, member in members:each() do
+            if ls.vm.sameTypeMember(member, expected[index]) then
+                found = true
+                break
+            end
+        end
+        lt.assertEquals(found, true, code)
+    end
+end
+
+local function expectMembers(code, expected)
+    local value, complete = evaluateExpandedReturn(code)
+    lt.assertEquals(complete, true, code)
+    assertMembers(value, expected, code)
+end
+
+expectMembers([[
+---@type boolean
+local flag
+local values = { 100, 200 }
+if flag then
+    values[1] = 300
+end
+return values[1]
+]], table.pack(100, 300))
+
+do
+    local code = [[
+    ---@type boolean
+    local flag
+    local values = { 100 }
+    while flag do
+        local current = values[1]
+        values[1] = 300
+    end
+    ]]
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', code)
+    local readOffset = assert(code:find('values[1]', 1, true)) - 1
+    local read
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' and guide.getRange(ast, node) == readOffset then
+            read = node
+            break
+        end
+    end
+    local value, complete = vm:evaluate('test.lua', assert(read))
+    lt.assertEquals(complete, true)
+    assertMembers(value, table.pack(100, 300), code)
+end
+
+expectMembers([[
+local values = { 100, 200, label = 'name' }
+---@type integer
+local key
+return values[key]
+]], table.pack(100, 200))
+
+expectMembers([[
+---@type boolean
+local flag
+---@type integer
+local key
+local values = { 100, 200 }
+if flag then
+    values[1] = 300
+end
+return values[key]
+]], table.pack(100, 200, 300))
+
+expectMembers([[
+---@type integer
+local key
+local values = { 100, 200 }
+local alias = values
+alias[1] = 300
+return values[key]
+]], table.pack(200, 300))
+
+expectMembers([[
+---@type integer
+local key
+local values = { 100, 200 }
+values[key] = 300
+return values[1]
+]], table.pack(100, 300))
+
+expectIncomplete [[
+---@type any
+local other
+local values = { 100 }
+other[1] = 300
+return values[1]
+]]
+
+expectMembers([[
+---@type boolean
+local flag
+local values = { false }
+if flag then
+    values[1] = nil
+end
+return values[1]
+]], table.pack(false, nil))
+
+expectMembers([[
+---@type boolean
+local flag
+local values = { 100 }
+if flag then goto skip end
+values[1] = 300
+::skip::
+return values[1]
+]], table.pack(100, 300))
+
+do
+    local code = [[
+    local values = { 100 }
+    ::again::
+    local result = values[1]
+    values[1] = 300
+    goto again
+    ]]
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', code)
+    local readOffset = assert(code:find('values[1]', 1, true)) - 1
+    local read
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' and guide.getRange(ast, node) == readOffset then
+            read = node
+            break
+        end
+    end
+    local value, complete = vm:evaluate('test.lua', assert(read))
+    lt.assertEquals(complete, true)
+    assertMembers(value, table.pack(100, 300), code)
+end
+
+expectReturn([[
+---@type integer
+local key
+local values = {}
+return values[key]
+]], nil)
+
+expectMembers([[
+---@type string
+local key
+local values = { first = false, second = 2, [1] = 'number' }
+return values[key]
+]], table.pack(false, 2))
+
+expectMembers([[
+---@type integer
+local key
+---@type boolean
+local flag
+local values = { 100, 200 }
+if flag then
+    values[1] = 300
+end
+values[1] = 400
+return values[key]
+]], table.pack(200, 400))
+
+expectMembers([[
+---@type boolean
+local flag
+local values = { 100 }
+while flag do
+    local result = values[1]
+    values[1] = 300
+    return result
+end
+return values[1]
+]], table.pack(100))
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    local values = { 100 }
+    values[1] = 300
+    local function f()
+        return values[1]
+    end
+    local function g()
+        local own = { 100 }
+        own[1] = 300
+        return own[1]
+    end
+    ]])
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'return' then
+            local value, complete = vm:evaluate('test.lua', ast.first[node])
+            lt.assertEquals(complete, true)
+            lt.assertEquals(value, 300)
+        end
+    end
+end
+
 expectFieldStatuses([[
 local values = { [1] = 100, [2] = 200 }
 return values[1], values[2], values[3]
@@ -1930,6 +4285,39 @@ return record.value
 expectIncomplete [[return setmetatable({}, {})]]
 
 expectReturn([[
+---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
+local function setmetatable(object, metatable) end
+local object = { own = true }
+local result = setmetatable(object, { __index = { inherited = 8 } })
+return result.own
+]], true)
+
+expectReturn([[
+---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
+local function setmetatable(object, metatable) end
+local object = { own = true }
+local result = setmetatable(object, { __index = { inherited = 8 } })
+return result.inherited
+]], 8)
+
+expectReturn([[
+---@type fun<MT>(metatable: MT): MT['__index']
+local function getIndex(metatable) end
+local result = getIndex({ __index = { inherited = 8 } })
+return result.inherited
+]], 8)
+
+expectReturn([[
+---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
+local function setmetatable(object, metatable) end
+local metatable = {}
+metatable.__index = metatable
+metatable.inherited = 8
+local object = setmetatable({}, metatable)
+return object.inherited
+]], 8)
+
+expectReturn([[
 local object = { flag = false }
 setmetatable(object, { __index = { flag = true, count = 8 } })
 return object.flag
@@ -1946,6 +4334,30 @@ expectReturnType([[
 function setmetatable() end
 return setmetatable({}, {})
 ]], 'string')
+
+expectReturnType([[
+---@type fun<T>(value: T): T['item']
+local function lookup(value) end
+local node = {}
+node.item = node
+return lookup(node)
+]], '{ item: table }')
+
+expectReturn([[
+---@type fun<T>(value: T): T['item']
+local function lookup(value) end
+local node = {}
+node.item = 8
+return lookup(node)
+]], 8)
+
+expectReturn([[
+---@overload fun<T>(value: T): T['item']
+local function lookup(value) end
+local node = {}
+node.item = 8
+return lookup(node)
+]], 8)
 
 expectReturn([[
 local object = {}

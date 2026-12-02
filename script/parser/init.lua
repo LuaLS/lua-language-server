@@ -20,6 +20,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 
 ---@class LuaParser.AstSnapshot
 ---@field root integer
+---@field version string
 ---@field kind string[]
 ---@field first table<integer, integer?>
 ---@field next table<integer, integer?>
@@ -58,6 +59,7 @@ local function parse(text, options, termOnly)
     ---@type LuaParser.AstSnapshot
     local ast = {
         root = 1,
+        version = version,
         kind = { 'chunk' },
         first = {},
         next = {},

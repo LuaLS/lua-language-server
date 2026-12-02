@@ -1,4 +1,6 @@
 local guide = require 'parser.guide'
+---@type VM.AnnotationHelpers
+local annotation = require 'vm.annotation'
 
 ---@alias VM.FieldStatus 'found'|'missing'|'unknown'
 
@@ -35,6 +37,279 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
         return nil, true
     end
     return ls.vm.evaluateNode(context, targetUri, write.initializer, write.returnIndex)
+end
+
+---@param key VM.Value
+---@param fieldKey? VM.Value
+---@return boolean?
+local function matchesDynamicField(key, fieldKey)
+    local forward = ls.vm.canCast(key, fieldKey)
+    local backward = ls.vm.canCast(fieldKey, key)
+    if forward or backward then
+        return true
+    end
+    if forward == nil or backward == nil then
+        return nil
+    end
+    return false
+end
+
+---@param key? VM.Value
+---@return boolean
+local function isDynamicFieldKey(key)
+    local keyType = ls.vm.asType(key)?.type
+    return keyType == 'integer' or keyType == 'number' or keyType == 'float'
+        or keyType == 'string' or keyType == 'boolean' or keyType == 'any' or keyType == 'unknown'
+        or keyType == 'table' or keyType == 'function' or keyType == 'thread' or keyType == 'userdata'
+end
+
+---@param union VM.Union
+---@param queryStatus? boolean
+---@param evaluate fun(key?: VM.Value): VM.Value?, boolean, VM.FieldStatus
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateFieldKeyUnion(union, queryStatus, evaluate)
+    local values = ls.vm.createUnion()
+    local status
+    for _, member in union:each() do
+        local value, complete, memberStatus = evaluate(member)
+        if queryStatus then
+            if memberStatus == 'unknown' or status and status ~= memberStatus then
+                return nil, false, 'unknown'
+            end
+            status = memberStatus
+        elseif not complete then
+            return nil, false, 'unknown'
+        else
+            values:add(value)
+        end
+    end
+    if queryStatus then
+        return nil, false, status or 'unknown'
+    end
+    return values:result(), true, 'unknown'
+end
+
+---@param abstract VM.Type
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateIndexTableField(abstract, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateIndexTableField(abstract, member, queryStatus)
+        end)
+    end
+    if isDynamicFieldKey(key) then
+        assert(key ~= nil)
+        local fields = abstract.indexers or {}
+        if abstract.indexer then
+            fields = { { key = abstract.indexer[1], value = abstract.indexer[2] } }
+        end
+        local values = ls.vm.createUnion()
+        local found = false
+        for _, field in ipairs(fields) do
+            local matched = matchesDynamicField(key, field.key)
+            if matched == nil then
+                return nil, false, 'unknown'
+            end
+            if matched then
+                found = true
+                values:add(field.value)
+            end
+        end
+        if found then
+            return values:result(), not queryStatus, 'found'
+        end
+        return nil, not queryStatus, 'missing'
+    end
+    if type(key) ~= 'string' and type(key) ~= 'number' and type(key) ~= 'boolean' then
+        return nil, false, 'unknown'
+    end
+    assert(key ~= nil)
+    local value, complete, found = ls.vm.findIndexField(abstract, key)
+    if not complete then
+        return nil, false, 'unknown'
+    end
+    if not found then
+        return nil, not queryStatus, 'missing'
+    end
+    return value, not queryStatus, 'found'
+end
+
+---@param slots VM.ValuePack
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateTupleField(slots, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateTupleField(slots, member, queryStatus)
+        end)
+    end
+    if type(key) == 'number' then
+        local index = math.tointeger(key)
+        if index and index >= 1 and index <= slots.n then
+            return slots[index], not queryStatus, 'found'
+        end
+        return nil, not queryStatus, 'missing'
+    end
+    local keyType = ls.vm.asType(key)?.type
+    if  keyType == 'integer'
+    or  keyType == 'number'
+    or  keyType == 'float'
+    or  keyType == 'any'
+    or  keyType == 'unknown'
+    or  keyType == 'truly' then
+        if slots.n == 0 then
+            return nil, not queryStatus, 'missing'
+        end
+        local values = ls.vm.createUnion()
+        for index = 1, slots.n do
+            values:add(slots[index])
+        end
+        return values:result(), not queryStatus, 'found'
+    end
+    if key == nil or keyType == 'never' then
+        return nil, false, 'unknown'
+    end
+    return nil, not queryStatus, 'missing'
+end
+
+---@param array VM.ValuePack
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateArrayField(array, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateArrayField(array, member, queryStatus)
+        end)
+    end
+    if type(key) == 'number' then
+        if key >= 1 and math.tointeger(key) then
+            return array[1], not queryStatus, 'found'
+        end
+        return nil, not queryStatus, 'missing'
+    end
+    if isDynamicFieldKey(key) then
+        assert(key ~= nil)
+        local matched = matchesDynamicField(key, ls.vm.typeValue('integer'))
+        if matched == true then
+            return array[1], not queryStatus, 'found'
+        end
+        if matched == false then
+            return nil, not queryStatus, 'missing'
+        end
+    end
+    if key == nil or type(key) == 'string' or type(key) == 'boolean' then
+        return nil, not queryStatus, 'missing'
+    end
+    return nil, false, 'unknown'
+end
+
+---@param fields VM.RecordField[]
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateRecordField(fields, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateRecordField(fields, member, queryStatus)
+        end)
+    end
+    if isDynamicFieldKey(key) then
+        assert(key ~= nil)
+        local values = ls.vm.createUnion()
+        local found = false
+        for _, field in ipairs(fields) do
+            local matched = matchesDynamicField(key, field.name)
+            if matched == nil then
+                return nil, false, 'unknown'
+            end
+            if matched then
+                found = true
+                if not queryStatus then
+                    values:add(field.value)
+                    if field.optional then
+                        values:add(nil)
+                    end
+                end
+            end
+        end
+        if found then
+            return values:result(), not queryStatus, 'found'
+        end
+        return nil, not queryStatus, 'missing'
+    end
+    if type(key) ~= 'string' then
+        return nil, true, 'missing'
+    end
+    for _, field in ipairs(fields) do
+        if field.name == key then
+            if queryStatus then
+                return nil, false, 'found'
+            end
+            local value = field.value
+            if field.optional then
+                local members = ls.vm.createUnion()
+                members:add(value)
+                members:add(nil)
+                value = members:result()
+            end
+            return value, true, 'found'
+        end
+    end
+    return nil, true, 'missing'
+end
+
+---@param tuple VM.ValuePack
+---@param fields VM.RecordField[]
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateTupleRecordField(tuple, fields, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateTupleRecordField(tuple, fields, member, queryStatus)
+        end)
+    end
+    local tupleValue, tupleComplete, tupleStatus = evaluateTupleField(tuple, key, queryStatus)
+    local recordValue, recordComplete, recordStatus = evaluateRecordField(fields, key, queryStatus)
+    if tupleStatus == 'unknown' or recordStatus == 'unknown'
+    or not queryStatus and (not tupleComplete or not recordComplete) then
+        return nil, false, 'unknown'
+    end
+    if tupleStatus == 'missing' and recordStatus == 'missing' then
+        return nil, not queryStatus, 'missing'
+    end
+    if queryStatus then
+        return nil, false, 'found'
+    end
+    local values = ls.vm.createUnion()
+    if tupleStatus == 'found' then
+        values:add(tupleValue)
+    end
+    if recordStatus == 'found' then
+        values:add(recordValue)
+    end
+    return values:result(), true, 'found'
 end
 
 ---@param context VM.Evaluation
@@ -85,62 +360,359 @@ end
 ---@param ast LuaParser.AstSnapshot
 ---@param nodeId integer
 ---@param base table
+---@return { key: VM.Value, initializer: integer|false, returnIndex?: integer, conditional?: true, unknownBase?: true }[]? writes
+---@return boolean complete
+local function relevantFieldWrites(context, uri, ast, nodeId, base)
+    local graph = assert(context.vm:getGraph(uri))
+    local offset = guide.getRange(ast, nodeId)
+    local readScope = graph.fieldReadScopes[nodeId] or ast.root
+    local scopes = {}
+    local scope = readScope
+    while scope do
+        scopes[scope] = true
+        scope = graph.fieldScopeParents[scope]
+    end
+    local writes = {}
+    ---@param write VM.FieldWrite
+    ---@param conditional? boolean
+    ---@return boolean complete
+    local function add(write, conditional)
+        local receiver = ast.first[write.target]
+        local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
+        local abstract = ls.vm.asType(writtenBase)
+        local unknownBase = not baseComplete or ls.vm.asUnion(writtenBase) ~= nil
+            or abstract and (abstract.type == 'any' or abstract.type == 'unknown'
+                or abstract.type == 'table' or abstract.classes ~= nil)
+        if unknownBase or rawequal(writtenBase, base) then
+            local writtenKey, complete = evaluateFieldKey(context, uri, ast, receiver)
+            if not complete or writtenKey == nil then
+                return false
+            end
+            writes[#writes+1] = {
+                key = writtenKey,
+                initializer = write.initializer,
+                returnIndex = write.returnIndex,
+                conditional = conditional or nil,
+                unknownBase = unknownBase or nil,
+            }
+        end
+        return true
+    end
+    local reachable = graph.fieldReadWrites[nodeId]
+    if reachable then
+        for _, entry in ipairs(reachable) do
+            if not add(entry.write, entry.conditional) then
+                return nil, false
+            end
+        end
+    end
+    local fieldWrites = graph.fieldWrites or {}
+    for index = #fieldWrites, 1, -1 do
+        local write = fieldWrites[index]
+        if  scopes[write.scope]
+        and (not reachable or write.scope ~= readScope) then
+            local inLoop = false
+            if write.loop then
+                local start, finish = guide.getRange(ast, write.loop)
+                inLoop = offset >= start and offset < finish
+            end
+            if write.finish <= offset or inLoop or graph.fieldScopeHasJumps[write.scope] then
+                local conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope]
+                if not add(write, conditional) then
+                    return nil, false
+                end
+            end
+        end
+    end
+    return writes, true
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param base table
 ---@param key? VM.Value
 ---@param queryStatus? boolean
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
 local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
-    local graph = context.vm:getGraph(uri)
-    local writes = graph?.fieldWrites
-    local uncertain = queryStatus and (
-        key == nil or key ~= key or ls.vm.asType(key) ~= nil or ls.vm.asUnion(key) ~= nil
-    )
-    if writes then
-        local offset = guide.getRange(ast, nodeId)
-        for index = #writes, 1, -1 do
-            local write = writes[index]
-            if write.finish <= offset then
-                local receiver = ast.first[write.target]
-                local writtenKey, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
-                local matches = not keyComplete or rawequal(writtenKey, key)
-                local abstractKey = queryStatus and (ls.vm.asType(writtenKey) or ls.vm.asUnion(writtenKey))
-                if matches or abstractKey then
-                    local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
-                    if not baseComplete then
-                        uncertain = true
-                    elseif rawequal(writtenBase, base) then
-                        if abstractKey then
-                            uncertain = true
-                        end
-                        if matches then
-                            local initializer = write.initializer
-                            if not keyComplete or initializer == false then
-                                return nil, false, 'unknown'
-                            end
-                            if type(initializer) == 'number' then
-                                local value, complete = ls.vm.evaluateNode(context, uri, initializer, write.returnIndex)
-                                if queryStatus and complete and not uncertain then
-                                    return value, complete, rawFieldStatus(value)
-                                end
-                                return value, complete, 'unknown'
-                            end
-                            return nil, true, queryStatus and not uncertain and 'missing' or 'unknown'
-                        end
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus)
+        end)
+    end
+    local dynamic = isDynamicFieldKey(key)
+    local writes, writesComplete = relevantFieldWrites(context, uri, ast, nodeId, base)
+    if not writesComplete or not writes then
+        return nil, false, 'unknown'
+    end
+    ---@param left? VM.Value
+    ---@param right? VM.Value
+    ---@return boolean?
+    local function canMatch(left, right)
+        if rawequal(left, right) then
+            return true
+        end
+        if isDynamicFieldKey(left) or isDynamicFieldKey(right)
+        or ls.vm.asUnion(left) or ls.vm.asUnion(right) then
+            if left == nil then
+                return false
+            end
+            return matchesDynamicField(left, right)
+        end
+        return false
+    end
+    ---@param candidate? VM.Value
+    ---@return VM.Value? value
+    ---@return boolean complete
+    ---@return boolean uncertain
+    local function readCandidate(candidate)
+        local values = ls.vm.createUnion()
+        local uncertain = false
+        for _, write in ipairs(writes) do
+            local matched = canMatch(candidate, write.key)
+            if matched == nil then
+                return nil, false, true
+            end
+            if matched then
+                if write.unknownBase then
+                    return nil, false, true
+                end
+                local value
+                if write.initializer == false then
+                    return nil, false, true
+                elseif type(write.initializer) == 'number' then
+                    local complete
+                    value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
+                    if not complete then
+                        return nil, false, true
                     end
                 end
+                values:add(value)
+                if not write.conditional
+                and not isDynamicFieldKey(write.key)
+                and not ls.vm.asUnion(write.key)
+                and rawequal(candidate, write.key) then
+                    return values:result(), true, uncertain
+                end
+                uncertain = true
+            end
+        end
+        values:add(rawget(base, candidate))
+        return values:result(), true, uncertain
+    end
+    if not dynamic then
+        local value, complete, uncertain = readCandidate(key)
+        return value, complete, queryStatus and complete and not uncertain and rawFieldStatus(value) or 'unknown'
+    end
+    local candidates, seen = {}, {}
+    for candidate in pairs(base) do
+        candidates[#candidates+1] = candidate
+        seen[candidate] = true
+    end
+    for _, write in ipairs(writes) do
+        if not isDynamicFieldKey(write.key) and not ls.vm.asUnion(write.key) and not seen[write.key] then
+            candidates[#candidates+1] = write.key
+            seen[write.key] = true
+        end
+    end
+    local keyOrder = { number = 1, string = 2, boolean = 3 }
+    table.sort(candidates, function (left, right)
+        local leftKind, rightKind = type(left), type(right)
+        if leftKind ~= rightKind then
+            return (keyOrder[leftKind] or 4) < (keyOrder[rightKind] or 4)
+        end
+        if leftKind == 'number' or leftKind == 'string' then
+            return left < right
+        end
+        if leftKind == 'boolean' then
+            return left == false and right == true
+        end
+        return ls.vm.viewValue(left) < ls.vm.viewValue(right)
+    end)
+    local values = ls.vm.createUnion()
+    for _, candidate in ipairs(candidates) do
+        local matched = canMatch(key, candidate)
+        if matched == nil then
+            return nil, false, 'unknown'
+        end
+        if matched then
+            local value, complete = readCandidate(candidate)
+            if not complete then
+                return nil, false, 'unknown'
+            end
+            values:add(value)
+        end
+    end
+    for _, write in ipairs(writes) do
+        if isDynamicFieldKey(write.key) or ls.vm.asUnion(write.key) then
+            local matched = canMatch(key, write.key)
+            if matched == nil or matched and (write.initializer == false or write.unknownBase) then
+                return nil, false, 'unknown'
+            end
+            if matched then
+                local value
+                if type(write.initializer) == 'number' then
+                    local complete
+                    value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
+                    if not complete then
+                        return nil, false, 'unknown'
+                    end
+                end
+                values:add(value)
             end
         end
     end
-    local value = rawget(base, key)
-    return value, true, queryStatus and not uncertain and rawFieldStatus(value) or 'unknown'
+    if values.n == 0 then
+        return nil, true, 'unknown'
+    end
+    return values:result(), true, 'unknown'
+end
+
+--- 将当前读点的普通表值及可确定字段写入抽象为记录或固定元组。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param value? VM.Value
+---@param nodes? table<table, integer>
+---@param seen? table<table, VM.Type>
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen)
+    local union = ls.vm.asUnion(value)
+    if union then
+        local members = ls.vm.createUnion()
+        for _, member in union:each() do
+            local abstract, complete = ls.vm.evaluateTableValue(context, uri, ast, member, nodes, seen)
+            if not complete then
+                return nil, false
+            end
+            members:add(abstract)
+        end
+        return members:result(), true
+    end
+    if type(value) ~= 'table' or getmetatable(value) ~= nil
+    or ls.vm.asType(value) or ls.vm.isSignature(value) then
+        return value, true
+    end
+    seen = seen or {}
+    if seen[value] then
+        return seen[value], true
+    end
+    local nodeId = nodes?[value]
+    local abstract = ls.vm.createType('table')
+    seen[value] = abstract
+
+    local keys = {}
+    for key in pairs(value) do
+        if type(key) == 'string'
+        or type(key) == 'number' and key >= 1 and math.tointeger(key) then
+            keys[key] = true
+        else
+            return nil, false
+        end
+    end
+    if nodeId then
+        local writes, complete = relevantFieldWrites(context, uri, ast, nodeId, value)
+        if not complete or not writes then
+            return nil, false
+        end
+        for _, write in ipairs(writes) do
+            if write.unknownBase or write.conditional then
+                return nil, false
+            end
+            local unionKey = ls.vm.asUnion(write.key)
+            if unionKey or isDynamicFieldKey(write.key) then
+                return nil, false
+            end
+            if type(write.key) == 'string'
+            or type(write.key) == 'number' and write.key >= 1 and math.tointeger(write.key) then
+                keys[write.key] = true
+            else
+                return nil, false
+            end
+        end
+    end
+
+    local fieldKeys = {}
+    local numericKeys = {}
+    for key in pairs(keys) do
+        if type(key) == 'string' then
+            fieldKeys[#fieldKeys+1] = key
+        else
+            numericKeys[#numericKeys+1] = key
+        end
+    end
+    table.sort(fieldKeys)
+    table.sort(numericKeys)
+    if numericKeys[#numericKeys] and numericKeys[#numericKeys] > #numericKeys then
+        return nil, false
+    end
+    local function readValue(key)
+        if not nodeId then
+            return rawget(value, key), true, rawget(value, key) ~= nil
+        end
+        local fieldValue, complete = evaluateRawField(context, uri, ast, nodeId, value, key)
+        if not complete then
+            return nil, false, false
+        end
+        local _, _, status = evaluateRawField(context, uri, ast, nodeId, value, key, true)
+        if status == 'unknown' then
+            return nil, false, false
+        end
+        return fieldValue, true, status == 'found'
+    end
+    local fields = {}
+    for _, key in ipairs(fieldKeys) do
+        local member, complete, found = readValue(key)
+        if not complete then
+            return nil, false
+        end
+        if found then
+            member, complete = ls.vm.evaluateTableValue(context, uri, ast, member, nodes, seen)
+            if not complete then
+                return nil, false
+            end
+            fields[#fields+1] = { name = key, value = member }
+        end
+    end
+    if #numericKeys > 0 then
+        local tuple = { n = #numericKeys }
+        for index = 1, tuple.n do
+            local member, complete, found = readValue(index)
+            if not complete then
+                return nil, false
+            end
+            if found then
+                member, complete = ls.vm.evaluateTableValue(context, uri, ast, member, nodes, seen)
+                if not complete then
+                    return nil, false
+                end
+            end
+            tuple[index] = member
+        end
+        abstract.tuple = tuple
+    end
+    abstract.fields = fields
+    return abstract, true
 end
 
 ---@param ast LuaParser.AstSnapshot
 ---@param classNode integer
----@param key string
----@return integer|false|nil
-local function declaredField(ast, classNode, key)
+---@return integer[]
+local function fieldEntries(ast, classNode)
+    local entries = {}
+    if ast.kind[classNode] == 'cat-table' then
+        local entry = ast.first[classNode]
+        while entry do
+            entries[#entries+1] = entry
+            entry = ast.next[entry]
+        end
+        return entries
+    end
     local group = ast.annotationGroups[classNode]
     local annotation = ast.next[classNode]
     while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
@@ -149,82 +721,573 @@ local function declaredField(ast, classNode, key)
             if ast.kind[entry] == 'cat-visibility' then
                 entry = ast.next[entry]
             end
-            local name = ast.first[entry]
-            if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
-                return ast.next[name] or false
-            end
+            entries[#entries+1] = entry
         end
         annotation = ast.next[annotation]
     end
+    return entries
+end
+
+---@param ast LuaParser.AstSnapshot
+---@param classNode integer
+---@param key string
+---@return integer|false|nil
+---@return boolean? optional
+local function declaredField(ast, classNode, key)
+    for _, entry in ipairs(fieldEntries(ast, classNode)) do
+        local name = ast.first[entry]
+        if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
+            return ast.next[name] or false, ast.data[entry] == 'optional'
+        end
+    end
+end
+
+---@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type }
+
+---@param vm VM
+---@param target VM.ClassFieldTarget
+---@param key VM.Value
+---@return integer|false|nil field
+---@return boolean complete
+---@return boolean? optional
+---@return boolean? exact 精确匹配为 true，宽匹配无法确定时为 false
+---@return VM.IndexField[]? fields
+---@return table<integer, boolean>? optionalFields
+local function declaredIndex(vm, target, key)
+    local declaration = target.declaration
+    local ast = assert(vm.files[declaration.uri])
+    ---@type VM.IndexField[]
+    local fields = {}
+    local optionalFields = {}
+    for _, entry in ipairs(fieldEntries(ast, declaration.node)) do
+        local mode = ast.data[entry]
+        if mode == 'index' or mode == 'index-optional' then
+            local keyNode = ast.first[entry]
+            if not keyNode then
+                return nil, false
+            end
+            local indexKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode, nil, target.bindings)
+            if not complete then
+                return nil, false
+            end
+            local valueNode = ast.next[keyNode]
+            fields[#fields+1] = { key = indexKey, value = valueNode or false }
+            if valueNode then
+                optionalFields[valueNode] = mode == 'index-optional'
+            end
+        end
+    end
+    local field, complete, found, exact = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
+    if not complete then
+        return nil, false, nil, exact, fields, optionalFields
+    end
+    if found then
+        assert(type(field) == 'number' or field == false)
+        return field, true, field and optionalFields[field], exact, fields, optionalFields
+    end
+    return nil, true, nil, nil, fields, optionalFields
+end
+
+---@param vm VM
+---@param target VM.ClassFieldTarget
+---@param key VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return boolean found
+---@return VM.ValuePack keys
+local function declaredDynamicFields(vm, target, key, queryStatus)
+    local declaration = target.declaration
+    local ast = assert(vm.files[declaration.uri])
+    local members = ls.vm.createUnion()
+    local found = false
+    local keys = { n = 0 }
+    ---@param fieldKey? VM.Value
+    ---@param value? VM.Value
+    ---@param optional? boolean
+    ---@param node? integer|false
+    ---@return boolean
+    local function add(fieldKey, value, optional, node)
+        local matched = matchesDynamicField(key, fieldKey)
+        if matched then
+            found = true
+            keys.n = keys.n + 1
+            keys[keys.n] = fieldKey
+            if not queryStatus then
+                if node ~= nil then
+                    local complete
+                    value, complete = ls.vm.evaluateType(vm, declaration.uri, node, nil, target.bindings)
+                    if not complete then
+                        return false
+                    end
+                end
+                members:add(value)
+                if optional then
+                    members:add(nil)
+                end
+            end
+        elseif matched == nil then
+            return false
+        end
+        return true
+    end
+    local shape = target.shape
+    if shape then
+        for _, field in ipairs(shape.fields or {}) do
+            if not add(field.name, field.value, field.optional) then
+                return nil, false, false, keys
+            end
+        end
+        local indexer = shape.indexer
+        if indexer and not add(indexer[1], indexer[2]) then
+            return nil, false, false, keys
+        end
+        for _, field in ipairs(shape.indexers or {}) do
+            if not add(field.key, field.value) then
+                return nil, false, false, keys
+            end
+        end
+    else
+        for _, entry in ipairs(fieldEntries(ast, declaration.node)) do
+            local keyNode = ast.first[entry]
+            if not keyNode then
+                return nil, false, false, keys
+            end
+            local mode = ast.data[entry]
+            local fieldKey, complete
+            if ast.kind[keyNode] == 'cat-entry-name' then
+                fieldKey, complete = ast.data[keyNode], true
+            else
+                fieldKey, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode, nil, target.bindings)
+            end
+            if not complete
+            or not add(fieldKey, nil, mode == 'optional' or mode == 'index-optional', ast.next[keyNode] or false) then
+                return nil, false, false, keys
+            end
+        end
+    end
+    return members:result(), true, found, keys
 end
 
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param key? VM.Value
 ---@param queryStatus? boolean
+---@param arguments? VM.ValuePack
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-local function evaluateClassField(vm, classes, key, queryStatus)
-    if type(key) ~= 'string' then
+local function evaluateClassField(vm, classes, key, queryStatus, arguments)
+    local union = ls.vm.asUnion(key)
+    if union then
+        local members = ls.vm.createUnion()
+        local status
+        for _, member in union:each() do
+            local value, complete, memberStatus = evaluateClassField(vm, classes, member, queryStatus, arguments)
+            if queryStatus then
+                if memberStatus == 'unknown' or status and status ~= memberStatus then
+                    return nil, false, 'unknown'
+                end
+                status = memberStatus
+            else
+                if memberStatus == 'missing' then
+                    value = nil
+                elseif not complete then
+                    return nil, false, 'unknown'
+                end
+                members:add(value)
+            end
+        end
+        if queryStatus then
+            return nil, false, status or 'unknown'
+        end
+        return members:result(), true, 'unknown'
+    end
+    local dynamicKey = isDynamicFieldKey(key)
+    if not dynamicKey and type(key) ~= 'string' and type(key) ~= 'number' and type(key) ~= 'boolean' then
         return nil, false, 'unknown'
     end
+    ---@type (VM.ClassFieldTarget|false)[]
     local queue = {}
+    ---@type (VM.ClassFieldTarget|false)[]
+    local pendingIndexes = {}
     local visited = {}
     local unresolvedBase = false
     ---@param declarations VM.TypeDeclaration[]
-    local function enqueue(declarations)
+    ---@param args? VM.ValuePack
+    ---@param parent? VM.ClassFieldTarget
+    local function enqueue(declarations, args, parent)
         for _, declaration in ipairs(declarations) do
+            local ancestor = parent
+            while ancestor do
+                if ancestor.declaration.uri == declaration.uri
+                and ancestor.declaration.node == declaration.node then
+                    goto continue
+                end
+                ancestor = ancestor.parent
+            end
+            local ast = assert(vm.files[declaration.uri])
+            local bindings
+            if ast.kind[declaration.node] == 'cat-table' then
+                bindings = parent?.bindings
+            elseif args then
+                local parameters = annotation.genericParameters(vm, declaration)
+                if not parameters or #parameters ~= args.n then
+                    queue[#queue+1] = false
+                    goto continue
+                end
+                bindings = {}
+                for index, parameter in ipairs(parameters) do
+                    bindings[parameter] = { args[index], n = 1 }
+                end
+            end
             local nodes = visited[declaration.uri] or {}
             visited[declaration.uri] = nodes
-            if not nodes[declaration.node] then
-                nodes[declaration.node] = true
-                queue[#queue+1] = declaration
+            local instances = nodes[declaration.node] or {}
+            nodes[declaration.node] = instances
+            local instance = ls.vm.createType('class', { declaration })
+            instance.arguments = args
+            for _, other in ipairs(instances) do
+                if ls.vm.sameTypeMember(instance, other) then
+                    goto continue
+                end
             end
+            instances[#instances+1] = instance
+            queue[#queue+1] = { declaration = declaration, arguments = args, bindings = bindings, parent = parent }
+            ::continue::
         end
     end
-    enqueue(classes)
-    for _, declaration in ipairs(queue) do
-        if not declaration then
-            if not queryStatus then
-                return nil, false, 'unknown'
-            end
+    enqueue(classes, arguments)
+    for _, target in ipairs(queue) do
+        if not target then
             unresolvedBase = true
+            pendingIndexes[#pendingIndexes+1] = false
         else
+            local declaration = target.declaration
             local source = declaration.uri
             local ast = assert(vm.files[source])
-            local field = declaredField(ast, declaration.node, key)
-            if field ~= nil then
+            local field, optional
+            local shapeField
+            pendingIndexes[#pendingIndexes+1] = target
+            if type(key) == 'string' then
+                if target.shape then
+                    for _, candidate in ipairs(target.shape.fields or {}) do
+                        if candidate.name == key then
+                            shapeField = candidate
+                            break
+                        end
+                    end
+                else
+                    field, optional = declaredField(ast, declaration.node, key)
+                end
+            end
+            if field ~= nil or shapeField then
+                if unresolvedBase and not queryStatus then
+                    return nil, false, 'unknown'
+                end
                 if queryStatus then
                     return nil, false, 'found'
                 end
-                local value, complete = ls.vm.evaluateType(vm, source, field)
+                local value, complete
+                if shapeField then
+                    value, complete = shapeField.value, true
+                    optional = shapeField.optional
+                else
+                    value, complete = ls.vm.evaluateType(vm, source, field, nil, target.bindings)
+                end
+                if complete and optional then
+                    local members = ls.vm.createUnion()
+                    members:add(value)
+                    members:add(nil)
+                    value = members:result()
+                end
                 return value, complete, 'found'
             end
-            local base = ls.vm.declarationBody(ast, declaration.node)
+            local base = not target.shape and ast.kind[declaration.node] == 'class'
+                and annotation.declarationBody(ast, declaration.node)
             while base do
                 local kind = ast.kind[base]
-                if kind == 'cat-name' then
-                    local value, complete = ls.vm.evaluateType(vm, source, base)
+                if kind == 'cat-name' or kind == 'cat-generic' then
+                    local value, complete = ls.vm.evaluateType(vm, source, base, nil, target.bindings)
                     if complete then
                         value, complete = ls.vm.expandAliases(value)
                     end
                     if not complete then
                         queue[#queue+1] = false
                     else
-                        local bases = ls.vm.asType(value)?.classes
+                        local abstract = ls.vm.asType(value)
+                        local bases = abstract?.classes
                         if bases then
-                            enqueue(bases)
+                            enqueue(bases, abstract?.arguments, target)
+                        elseif abstract and (abstract.fields or abstract.indexer or abstract.indexers) then
+                            queue[#queue+1] = {
+                                declaration = { uri = source, node = base, filename = declaration.filename },
+                                shape = abstract,
+                                parent = target,
+                            }
+                        else
+                            queue[#queue+1] = false
                         end
                     end
-                elseif queryStatus and kind ~= 'cat-tail' then
-                    unresolvedBase = true
+                elseif kind == 'cat-table' then
+                    enqueue({ { uri = source, node = base, filename = declaration.filename } }, target.arguments, target)
+                elseif kind ~= 'cat-tail' and kind ~= 'cat-generics' then
+                    queue[#queue+1] = false
                 end
                 base = ast.next[base]
             end
         end
     end
+    local dynamicValues = ls.vm.createUnion()
+    local dynamicKeys = { n = 0 }
+    local dynamicFound = false
+    ---@type VM.IndexField[]
+    local indexFields = {}
+    ---@type table<VM.IndexField, { target: VM.ClassFieldTarget, rank: integer, optional?: boolean }>
+    local indexOwners = {}
+    for rank, target in ipairs(pendingIndexes) do
+        if not target then
+            return nil, false, 'unknown'
+        end
+        local declaration = target.declaration
+        if dynamicKey then
+            assert(key ~= nil)
+            local value, complete, found, keys = declaredDynamicFields(vm, target, key, queryStatus)
+            if not complete then
+                return nil, false, 'unknown'
+            end
+            if found then
+                for index = 1, keys.n do
+                    for other = 1, dynamicKeys.n do
+                        local forward = ls.vm.canCast(keys[index], dynamicKeys[other])
+                        local backward = ls.vm.canCast(dynamicKeys[other], keys[index])
+                        if forward ~= false or backward ~= false then
+                            return nil, false, 'unknown'
+                        end
+                    end
+                end
+                for index = 1, keys.n do
+                    dynamicKeys.n = dynamicKeys.n + 1
+                    dynamicKeys[dynamicKeys.n] = keys[index]
+                end
+                if not queryStatus then
+                    dynamicValues:add(value)
+                end
+                dynamicFound = true
+            end
+        else
+            assert(key ~= nil)
+            local field, complete, optional, exact, fields, optionalFields
+            local found
+            if target.shape then
+                fields = target.shape.indexers or {}
+                if target.shape.indexer then
+                    fields = { { key = target.shape.indexer[1], value = target.shape.indexer[2] } }
+                end
+                field, complete, found, exact = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
+                optionalFields = {}
+            else
+                field, complete, optional, exact, fields, optionalFields = declaredIndex(vm, target, key)
+                found = field ~= nil
+            end
+            if not complete and exact ~= false then
+                return nil, false, 'unknown'
+            end
+            if found and exact then
+                if queryStatus then
+                    return nil, false, 'found'
+                end
+                local value, resolved
+                if target.shape then
+                    value, resolved = field, true
+                else
+                    assert(type(field) == 'number' or field == false)
+                    value, resolved = ls.vm.evaluateType(vm, declaration.uri, field, nil, target.bindings)
+                end
+                if resolved and optional then
+                    local members = ls.vm.createUnion()
+                    members:add(value)
+                    members:add(nil)
+                    value = members:result()
+                end
+                return value, resolved, 'found'
+            end
+            assert(fields and optionalFields)
+            for _, indexField in ipairs(fields) do
+                local valueNode = indexField.value
+                if not target.shape then
+                    assert(type(valueNode) == 'number' or valueNode == false)
+                end
+                indexFields[#indexFields+1] = indexField
+                indexOwners[indexField] = {
+                    target = target,
+                    rank = rank,
+                    optional = type(valueNode) == 'number' and optionalFields[valueNode] or nil,
+                }
+            end
+        end
+    end
+    if dynamicFound then
+        return dynamicValues:result(), not queryStatus, 'found'
+    end
+    if not dynamicKey then
+        assert(key ~= nil)
+        local field, complete, found, _, selected = ls.vm.findIndexField(
+            ls.vm.createMultiIndexTable(indexFields),
+            key,
+            function (left, right)
+                return indexOwners[left].rank < indexOwners[right].rank
+            end
+        )
+        if not complete then
+            return nil, false, 'unknown'
+        end
+        if not found then
+            return nil, false, unresolvedBase and 'unknown' or 'missing'
+        end
+        if queryStatus then
+            return nil, false, 'found'
+        end
+        assert(selected)
+        local owner = indexOwners[selected]
+        local value, resolved
+        if owner.target.shape then
+            value, resolved = field, true
+        else
+            assert(type(field) == 'number' or field == false)
+            value, resolved = ls.vm.evaluateType(vm, owner.target.declaration.uri, field, nil, owner.target.bindings)
+        end
+        if resolved and owner.optional then
+            local members = ls.vm.createUnion()
+            members:add(value)
+            members:add(nil)
+            value = members:result()
+        end
+        return value, resolved, 'found'
+    end
     return nil, false, unresolvedBase and 'unknown' or 'missing'
+end
+
+---@param vm VM
+---@param abstract VM.Type
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateAbstractField(vm, abstract, key, queryStatus)
+    if abstract.tuple and abstract.fields then
+        return evaluateTupleRecordField(abstract.tuple, abstract.fields, key, queryStatus)
+    end
+    if abstract.array then
+        return evaluateArrayField(abstract.array, key, queryStatus)
+    end
+    if abstract.indexer or abstract.indexers then
+        return evaluateIndexTableField(abstract, key, queryStatus)
+    end
+    if abstract.tuple then
+        return evaluateTupleField(abstract.tuple, key, queryStatus)
+    end
+    if abstract.fields then
+        return evaluateRecordField(abstract.fields, key, queryStatus)
+    end
+    if abstract.classes then
+        return evaluateClassField(vm, abstract.classes, key, queryStatus, abstract.arguments)
+    end
+    return nil, false, 'unknown'
+end
+
+--- 查询类型值中的静态字段类型。
+---@param vm VM
+---@param base? VM.Value
+---@param key? VM.Value
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateTypeField(vm, base, key)
+    local expanded, complete = ls.vm.expandAliases(base)
+    if not complete then
+        return nil, false
+    end
+    local union = ls.vm.asUnion(expanded)
+    if union then
+        local values = ls.vm.createUnion()
+        for _, member in union:each() do
+            local abstract = ls.vm.asType(member)
+            if not abstract then
+                return nil, false
+            end
+            local value, memberComplete, status = evaluateAbstractField(vm, abstract, key)
+            if status == 'missing' then
+                values:add(nil)
+            elseif not memberComplete then
+                return nil, false
+            else
+                values:add(value)
+            end
+        end
+        return values:result(), true
+    end
+    local abstract = ls.vm.asType(expanded)
+    if not abstract then
+        return nil, false
+    end
+    local value, complete = evaluateAbstractField(vm, abstract, key)
+    return value, complete
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.AstSnapshot
+---@param nodeId integer
+---@param base? VM.Value
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+    if type(base) ~= 'table' then
+        return nil, false, 'unknown'
+    end
+    local union = ls.vm.asUnion(base)
+    if union then
+        local members = ls.vm.createUnion()
+        local status
+        for _, member in union:each() do
+            local value, complete, memberStatus = evaluateFieldMember(
+                context, uri, ast, nodeId, member, key, queryStatus
+            )
+            if queryStatus then
+                if memberStatus == 'unknown' or status and status ~= memberStatus then
+                    return nil, false, 'unknown'
+                end
+                status = memberStatus
+            else
+                if memberStatus == 'missing' then
+                    value = nil
+                elseif not complete then
+                    return nil, false, 'unknown'
+                end
+                members:add(value)
+            end
+        end
+        if queryStatus then
+            return nil, false, status or 'unknown'
+        end
+        return members:result(), true, 'unknown'
+    end
+    local abstract = ls.vm.asType(base)
+    if abstract then
+        return evaluateAbstractField(context.vm, abstract, key, queryStatus)
+    end
+    if base == context.vm.environment and type(key) == 'string' then
+        if queryStatus then
+            return nil, false, 'unknown'
+        end
+        local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, key)
+        return value, complete, 'unknown'
+    end
+    return evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
 end
 
 --- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
@@ -239,8 +1302,19 @@ end
 function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     local receiver = ast.first[nodeId]
     local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+    local kind = ast.kind[nodeId]
+    local safe = kind == 'safe-field' or kind == 'safe-method' or ls.vm.hasSafeChain(ast, receiver)
+    local hasNil = false
     if complete then
-        base, complete = ls.vm.expandAliases(base)
+        if safe then
+            local hasValue
+            base, hasValue, hasNil, complete = ls.vm.splitNil(base)
+            if complete and not hasValue then
+                return nil, true, 'unknown'
+            end
+        else
+            base, complete = ls.vm.expandAliases(base)
+        end
     end
     if not complete or type(base) ~= 'table' then
         return nil, false, 'unknown'
@@ -249,39 +1323,14 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     if not keyComplete then
         return nil, false, 'unknown'
     end
-    local abstract = ls.vm.asType(base)
-    if abstract then
-        if abstract.array then
-            if type(key) == 'number' then
-                if key >= 1 and key % 1 == 0 then
-                    return abstract.array[1], true, 'found'
-                end
-                return nil, true, 'missing'
-            end
-            if ls.vm.asType(key)?.type == 'integer' then
-                return abstract.array[1], true, 'found'
-            end
-            if key == nil or type(key) == 'string' or type(key) == 'boolean' then
-                return nil, true, 'missing'
-            end
-            return nil, false, 'unknown'
-        end
-        if abstract.classes then
-            return evaluateClassField(context.vm, abstract.classes, key, queryStatus)
-        end
-        return nil, false, 'unknown'
+    local value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+    if resolved and hasNil and not queryStatus then
+        local members = ls.vm.createUnion()
+        members:add(value)
+        members:add(nil)
+        value = members:result()
     end
-    if ls.vm.asUnion(base) then
-        return nil, false, 'unknown'
-    end
-    if base == context.vm.environment and type(key) == 'string' then
-        if queryStatus then
-            return nil, false, 'unknown'
-        end
-        local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, key)
-        return value, complete, 'unknown'
-    end
-    return evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+    return value, resolved, status
 end
 
 ---@param context VM.Evaluation

@@ -2,12 +2,32 @@
 ---@param ast LuaParser.AstSnapshot
 ---@param node integer
 ---@return integer?
-function ls.vm.declarationBody(ast, node)
+local function declarationBody(ast, node)
     local child = ast.first[node]
     if ast.kind[child] == 'cat-attributes' then
         return ast.next[child]
     end
     return child
+end
+
+--- 取得别名声明的形参组和定义体。
+---@param ast LuaParser.AstSnapshot
+---@param node integer
+---@return integer? generics
+---@return integer? body
+local function genericAliasBody(ast, node)
+    local name = ast.first[node]
+    if ast.kind[name] == 'cat-attributes' then
+        name = ast.next[name]
+    end
+    if ast.kind[name] ~= 'cat-entry-name' then
+        return nil, nil
+    end
+    local generics = ast.next[name]
+    if ast.kind[generics] == 'cat-generics' then
+        return generics, ast.next[generics]
+    end
+    return nil, generics
 end
 
 ---@param vm VM
@@ -53,12 +73,193 @@ local function typeDeclarations(vm, uri, name)
     return declarations, #classes > 0
 end
 
+---@param ast LuaParser.AstSnapshot
+---@param group integer?
+---@param allowConstraints? boolean
+---@return string[]? parameters
+local function genericParameterNames(ast, group, allowConstraints)
+    if ast.kind[group] ~= 'cat-generics' then
+        return nil
+    end
+    local parameters = {}
+    local entry = ast.first[group]
+    while entry do
+        local nameNode = ast.first[entry]
+        if ast.kind[nameNode] ~= 'cat-entry-name' or ast.next[nameNode] and not allowConstraints then
+            return nil
+        end
+        parameters[#parameters+1] = ast.data[nameNode]
+        entry = ast.next[entry]
+    end
+    return parameters
+end
+
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@return string[]? parameters
+local function genericParameters(vm, declaration)
+    local ast = assert(vm.files[declaration.uri])
+    local group = declarationBody(ast, declaration.node)
+    return genericParameterNames(ast, group, true)
+end
+
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@return string[]? parameters
+local function genericAliasParameters(vm, declaration)
+    local ast = assert(vm.files[declaration.uri])
+    local group = genericAliasBody(ast, declaration.node)
+    return genericParameterNames(ast, group)
+end
+
+--- 解析泛型类声明及其形参名称。
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@return VM.TypeDeclaration? declaration
+---@return string[]? parameters
+local function genericClassDeclaration(vm, uri, name)
+    local declarations, isClass = typeDeclarations(vm, uri, name)
+    if not isClass or #declarations ~= 1 then
+        return nil, nil
+    end
+    local declaration = declarations[1]
+    local ast = assert(vm.files[declaration.uri])
+    return declaration, genericParameterNames(ast, declarationBody(ast, declaration.node))
+end
+
+---@alias VM.GenericAliasDeclaration { declaration: VM.TypeDeclaration, parameters: string[] }
+
+--- 解析泛型别名声明及其形参名称。
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@param arity integer
+---@return VM.GenericAliasDeclaration[]? declarations
+local function genericAliasDeclarations(vm, uri, name, arity)
+    local declarations, isClass = typeDeclarations(vm, uri, name)
+    if isClass or #declarations == 0 then
+        return nil
+    end
+    local result = {}
+    for _, declaration in ipairs(declarations) do
+        local ast = assert(vm.files[declaration.uri])
+        local group = genericAliasBody(ast, declaration.node)
+        if group then
+            local count = 0
+            local entry = ast.first[group]
+            while entry do
+                count = count + 1
+                entry = ast.next[entry]
+            end
+            if count == arity then
+                local parameters = genericAliasParameters(vm, declaration)
+                if not parameters then
+                    return nil
+                end
+                result[#result+1] = { declaration = declaration, parameters = parameters }
+            end
+        end
+    end
+    if #result == 0 then
+        return nil
+    end
+    return result
+end
+
+--- 取得泛型类唯一索引字段中的键和值形参名。
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@return string? key
+---@return string? value
+local function genericClassIndexField(vm, declaration)
+    local ast = assert(vm.files[declaration.uri])
+    local generics = declarationBody(ast, declaration.node)
+    local base = ast.next[generics]
+    if base and ast.kind[base] ~= 'cat-tail' then
+        return nil, nil
+    end
+    local group = ast.annotationGroups[declaration.node]
+    local annotation = ast.next[declaration.node]
+    local keyName, valueName
+    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
+        if ast.kind[annotation] == 'cat-field' then
+            if keyName then
+                return nil, nil
+            end
+            local entry = ast.first[annotation]
+            if ast.kind[entry] == 'cat-visibility' then
+                entry = ast.next[entry]
+            end
+            local key = ast.first[entry]
+            local value = ast.next[key]
+            if ast.data[entry] ~= 'index' or ast.kind[key] ~= 'cat-name' or ast.kind[value] ~= 'cat-name' then
+                return nil, nil
+            end
+            keyName, valueName = ast.data[key], ast.data[value]
+        end
+        annotation = ast.next[annotation]
+    end
+    return keyName, valueName
+end
+
+local intersectTypes
+
+---@param field VM.RecordField
+---@return VM.Value?
+local function optionalFieldValue(field)
+    if not field.optional then
+        return field.value
+    end
+    local values = ls.vm.createUnion()
+    values:add(field.value)
+    values:add(nil)
+    return values:result()
+end
+
+---@param left VM.RecordField[]
+---@param right VM.RecordField[]
+---@param seen? table<Uri, table<integer, true?>>
+---@param active { left: VM.Value?, right: VM.Value? }[]
+---@return VM.Type? value
+---@return boolean complete
+local function intersectRecords(left, right, seen, active)
+    local fields = {}
+    local indexes = {}
+    for _, field in ipairs(left) do
+        fields[#fields+1] = field
+        indexes[field.name] = #fields
+    end
+    for _, field in ipairs(right) do
+        local index = indexes[field.name]
+        if not index then
+            fields[#fields+1] = field
+        else
+            local previous = fields[index]
+            local value, complete = intersectTypes(
+                optionalFieldValue(previous), optionalFieldValue(field), seen, active
+            )
+            if not complete then
+                return nil, false
+            end
+            fields[index] = {
+                name = field.name,
+                value = value,
+                optional = previous.optional and field.optional,
+            }
+        end
+    end
+    return ls.vm.createRecord(fields), true
+end
+
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param never VM.Type
+---@param seen? table<Uri, table<integer, true?>>
+---@param active { left: VM.Value?, right: VM.Value? }[]
 ---@return VM.Value? value
 ---@return boolean complete
-local function intersectTypeMember(left, right, never)
+local function intersectTypeMember(left, right, never, seen, active)
     if ls.vm.asType(left)?.classes or ls.vm.asType(right)?.classes then
         return nil, false
     end
@@ -72,6 +273,26 @@ local function intersectTypeMember(left, right, never)
     if rightKind == 'any' then
         return left, true
     end
+    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
+    local leftFields, rightFields = leftType?.fields, rightType?.fields
+    local leftTuple, rightTuple = leftType?.tuple, rightType?.tuple
+    if leftFields and rightFields or leftFields and rightTuple or rightFields and leftTuple then
+        if leftTuple and rightTuple
+        and not ls.vm.sameTypeMember(ls.vm.createTuple(leftTuple), ls.vm.createTuple(rightTuple)) then
+            return nil, false
+        end
+        local result, complete
+        if leftFields and rightFields then
+            result, complete = intersectRecords(leftFields, rightFields, seen, active)
+        else
+            result, complete = ls.vm.createRecord(assert(leftFields or rightFields)), true
+        end
+        if not complete or not result then
+            return nil, false
+        end
+        result.tuple = leftTuple or rightTuple
+        return result, true
+    end
     if leftKind == 'unknown' or rightKind == 'unknown' then
         if leftKind == 'nil' or rightKind == 'nil' then
             return never, true
@@ -81,8 +302,8 @@ local function intersectTypeMember(left, right, never)
         end
         return left, true
     end
-    local forward = ls.vm.canCast(left, right)
-    local backward = ls.vm.canCast(right, left)
+    local forward = ls.vm.isSubtype(left, right)
+    local backward = ls.vm.isSubtype(right, left)
     if forward then
         return left, true
     end
@@ -95,13 +316,13 @@ local function intersectTypeMember(left, right, never)
     return never, true
 end
 
---- 求两个注解类型的交集；无法判定时保持未完成。
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
+---@param active { left: VM.Value?, right: VM.Value? }[]
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.intersectTypes(left, right, seen)
+local function intersectTypeValues(left, right, seen, active)
     local leftComplete, rightComplete
     left, leftComplete = ls.vm.expandAliases(left, seen)
     right, rightComplete = ls.vm.expandAliases(right, seen)
@@ -114,7 +335,7 @@ function ls.vm.intersectTypes(left, right, seen)
     local members = ls.vm.createUnion()
     for i = 1, leftMembers.n do
         for j = 1, rightMembers.n do
-            local member, complete = intersectTypeMember(leftMembers[i], rightMembers[j], never)
+            local member, complete = intersectTypeMember(leftMembers[i], rightMembers[j], never, seen, active)
             if not complete then
                 return nil, false
             end
@@ -127,6 +348,64 @@ function ls.vm.intersectTypes(left, right, seen)
         return never, true
     end
     return members:result(), true
+end
+
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen? table<Uri, table<integer, true?>>
+---@param active { left: VM.Value?, right: VM.Value? }[]
+---@return VM.Value? value
+---@return boolean complete
+intersectTypes = function (left, right, seen, active)
+    for _, pair in ipairs(active) do
+        if ls.vm.sameTypeMember(left, pair.left) and ls.vm.sameTypeMember(right, pair.right) then
+            return nil, false
+        end
+    end
+    active[#active+1] = { left = left, right = right }
+    local value, complete = intersectTypeValues(left, right, seen, active)
+    active[#active] = nil
+    return value, complete
+end
+
+--- 求两个注解类型的交集；无法判定时保持未完成。
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen? table<Uri, table<integer, true?>>
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.intersectTypes(left, right, seen)
+    return intersectTypes(left, right, seen, {})
+end
+
+---@alias VM.RecordFieldNode { name: string, type: integer, optional?: true }
+---@alias VM.IndexFieldNode { key: integer, value: integer }
+
+--- 取得仅包含索引声明的表注解节点。
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return VM.IndexFieldNode[]?
+function ls.vm.indexTableFieldNodes(ast, nodeId)
+    if ast.kind[nodeId] ~= 'cat-table' then
+        return
+    end
+    local fields = {}
+    local field = ast.first[nodeId]
+    while field do
+        if ast.data[field] ~= 'index' then
+            return
+        end
+        local key = ast.first[field]
+        local value = ast.next[key]
+        if not key or not value then
+            return
+        end
+        fields[#fields+1] = { key = key, value = value }
+        field = ast.next[field]
+    end
+    if #fields > 0 then
+        return fields
+    end
 end
 
 --- 取得单索引表的键和值节点。
@@ -146,6 +425,102 @@ function ls.vm.indexTableNodes(ast, nodeId)
             return key, value
         end
     end
+end
+
+--- 取得具名记录注解中的字段节点。
+---@param ast LuaParser.AstSnapshot
+---@param nodeId? integer
+---@return VM.RecordFieldNode[]?
+function ls.vm.recordFieldNodes(ast, nodeId)
+    if ast.kind[nodeId] ~= 'cat-table' then
+        return
+    end
+    local fields = {}
+    local field = ast.first[nodeId]
+    while field do
+        if ast.kind[field] ~= 'cat-table-field' then
+            return
+        end
+        local name = ast.first[field]
+        local typeNode = ast.next[name]
+        if ast.kind[name] ~= 'cat-entry-name' or not typeNode then
+            return
+        end
+        fields[#fields+1] = {
+            name = ast.data[name],
+            type = typeNode,
+            optional = ast.data[field] == 'optional' or nil,
+        }
+        field = ast.next[field]
+    end
+    return fields
+end
+
+---@param value? VM.Value
+---@param seen? table<table, VM.Type>
+---@return VM.Value? value
+---@return boolean complete
+local function abstractTypeValue(value, seen)
+    local union = ls.vm.asUnion(value)
+    if union then
+        local members = ls.vm.createUnion()
+        for _, member in union:each() do
+            local abstract, complete = abstractTypeValue(member, seen)
+            if not complete then
+                return nil, false
+            end
+            members:add(abstract)
+        end
+        return members:result(), true
+    end
+    if type(value) ~= 'table' or getmetatable(value) ~= nil
+    or ls.vm.asType(value) or ls.vm.isSignature(value) then
+        return value, true
+    end
+    seen = seen or {}
+    if seen[value] then
+        return seen[value], true
+    end
+    local abstract = ls.vm.createType('table')
+    seen[value] = abstract
+    local fields = {}
+    local numericKeys = {}
+    for key in pairs(value) do
+        if type(key) == 'string' then
+            fields[#fields+1] = { name = key }
+        elseif type(key) == 'number' and key >= 1 and math.tointeger(key) then
+            numericKeys[#numericKeys+1] = key
+        else
+            return nil, false
+        end
+    end
+    table.sort(fields, function (left, right)
+        return left.name < right.name
+    end)
+    table.sort(numericKeys)
+    if numericKeys[#numericKeys] and numericKeys[#numericKeys] > #numericKeys then
+        return nil, false
+    end
+    for index, field in ipairs(fields) do
+        local member, complete = abstractTypeValue(rawget(value, field.name), seen)
+        if not complete then
+            return nil, false
+        end
+        fields[index] = { name = field.name, value = member }
+    end
+    if #numericKeys > 0 then
+        local tuple = { n = #numericKeys }
+        for index = 1, tuple.n do
+            local member, complete = abstractTypeValue(rawget(value, index), seen)
+            if not complete then
+                return nil, false
+            end
+            tuple[index] = member
+        end
+        abstract.tuple = tuple
+    end
+    abstract.fields = fields
+    return abstract, true
 end
 
 --- 在声明文件中解析注解类型，按需代入泛型绑定。
@@ -169,17 +544,177 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     if nodeId and kind == 'cat-function' then
         return ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings)
     end
-    local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId or nil)
-    if keyNode and valueNode then
+    if kind == 'cat-generic' then
+        local nameNode = ast.first[nodeId]
+        if ast.kind[nameNode] ~= 'cat-name' then
+            return nil, false
+        end
+        local name = ast.data[nameNode]
+        local declarations, isClass = typeDeclarations(vm, uri, name)
+        if isClass then
+            local arguments = { n = 0 }
+            local argument = ast.next[nameNode]
+            while argument do
+                local value, complete = ls.vm.evaluateType(vm, uri, argument, seen, bindings)
+                if not complete then
+                    return nil, false
+                end
+                arguments.n = arguments.n + 1
+                arguments[arguments.n] = value
+                argument = ast.next[argument]
+            end
+            local classes = {}
+            local prototypes = {}
+            local prototypeDeclarations = {}
+            for _, declaration in ipairs(declarations) do
+                local parameters = genericParameters(vm, declaration)
+                if parameters and arguments.n == #parameters then
+                    local targetAst = assert(vm.files[declaration.uri])
+                    local generics = declarationBody(targetAst, declaration.node)
+                    local entry = targetAst.first[generics]
+                    local classBindings = {}
+                    for index, parameter in ipairs(parameters) do
+                        classBindings[parameter] = { arguments[index], n = 1 }
+                    end
+                    local signature = { parameters = {}, returns = {}, generics = {} }
+                    seen = seen or {}
+                    local visited = seen[declaration.uri] or {}
+                    if visited[declaration.node] then
+                        return nil, false
+                    end
+                    seen[declaration.uri] = visited
+                    visited[declaration.node] = true
+                    for _ = 1, #parameters do
+                        local name = targetAst.first[entry]
+                        local constraint = targetAst.next[name]
+                        local value = ls.vm.typeValue('any')
+                        if constraint then
+                            local complete
+                            value, complete = ls.vm.evaluateType(vm, declaration.uri, constraint, seen, classBindings)
+                            if not complete then
+                                visited[declaration.node] = nil
+                                return nil, false
+                            end
+                        end
+                        signature.parameters[#signature.parameters+1] = {
+                            type = ls.vm.valueType(value),
+                            value = value,
+                        }
+                        entry = targetAst.next[entry]
+                    end
+                    visited[declaration.node] = nil
+                    prototypes[#prototypes+1] = signature
+                    prototypeDeclarations[signature] = declaration
+                elseif not parameters then
+                    local targetAst = assert(vm.files[declaration.uri])
+                    if targetAst.kind[declarationBody(targetAst, declaration.node)] == 'cat-generics' then
+                        return nil, false
+                    end
+                end
+            end
+            local selected = ls.vm.selectOverloadSignatures(prototypes, arguments)
+            if not selected then
+                return nil, false
+            end
+            for _, prototype in ipairs(selected) do
+                classes[#classes+1] = prototypeDeclarations[prototype]
+            end
+            if #classes == 0 then
+                return nil, false
+            end
+            local result = ls.vm.createType(name, classes)
+            result.arguments = arguments
+            result.owner = vm
+            result.generation = vm.generation
+            return result, true
+        end
+
+        local argumentNodes = {}
+        local argument = ast.next[nameNode]
+        while argument do
+            argumentNodes[#argumentNodes+1] = argument
+            argument = ast.next[argument]
+        end
+        local aliasDeclarations = genericAliasDeclarations(vm, uri, name, #argumentNodes)
+        if not aliasDeclarations then
+            return nil, false
+        end
+        for _, alias in ipairs(aliasDeclarations) do
+            if #alias.parameters ~= #argumentNodes then
+                return nil, false
+            end
+        end
+        local arguments = { n = #argumentNodes }
+        for index, argumentNode in ipairs(argumentNodes) do
+            local value, complete = ls.vm.evaluateType(vm, uri, argumentNode, seen, bindings)
+            if not complete then
+                return nil, false
+            end
+            arguments[index] = value
+        end
+        local declarations = {}
+        for index, alias in ipairs(aliasDeclarations) do
+            declarations[index] = alias.declaration
+        end
+        local result = ls.vm.createType(name)
+        result.aliases = declarations
+        result.arguments = arguments
+        result.owner = vm
+        result.generation = vm.generation
+        return result, true
+    end
+
+    if kind == 'cat-index' then
+        local baseNode = ast.first[nodeId]
+        local keyNode = ast.next[baseNode]
+        if not keyNode then
+            return nil, false
+        end
+        local base, baseComplete = ls.vm.evaluateType(vm, uri, baseNode, seen, bindings)
+        if not baseComplete then
+            return nil, false
+        end
         local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings)
         if not keyComplete then
             return nil, false
         end
-        local value, complete = ls.vm.evaluateType(vm, uri, valueNode, seen, bindings)
-        if not complete then
-            return nil, false
+        return ls.vm.evaluateTypeField(vm, base, key)
+    end
+
+    local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId or nil)
+    if indexFields then
+        local fields = {}
+        for index, field in ipairs(indexFields) do
+            local key, keyComplete = ls.vm.evaluateType(vm, uri, field.key, seen, bindings)
+            if not keyComplete then
+                return nil, false
+            end
+            local value, complete = ls.vm.evaluateType(vm, uri, field.value, seen, bindings)
+            if not complete then
+                return nil, false
+            end
+            fields[index] = { key = key, value = value }
         end
-        return ls.vm.createIndexTable(key, value), true
+        if #fields == 1 then
+            return ls.vm.createIndexTable(fields[1].key, fields[1].value), true
+        end
+        return ls.vm.createMultiIndexTable(fields), true
+    end
+    local recordFieldNodes = ls.vm.recordFieldNodes(ast, nodeId or nil)
+    if recordFieldNodes then
+        local fields = {}
+        for index, field in ipairs(recordFieldNodes) do
+            local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings)
+            if not complete then
+                return nil, false
+            end
+            fields[index] = {
+                name = field.name,
+                value = value,
+                optional = field.optional,
+            }
+        end
+        return ls.vm.createRecord(fields), true
     end
     if kind == 'cat-array' then
         local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings)
@@ -230,7 +765,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     local name = ast.data[nodeId]
     local binding = bindings?[name]
     if binding then
-        return binding[1], true
+        return abstractTypeValue(binding[1])
     end
     if ls.vm.isBasicType(name) then
         return ls.vm.typeValue(name), true
@@ -242,14 +777,25 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     if isClass then
         for _, declaration in ipairs(declarations) do
             local targetAst = assert(vm.files[declaration.uri])
-            if targetAst.kind[ls.vm.declarationBody(targetAst, declaration.node)] == 'cat-generics' then
+            if targetAst.kind[declarationBody(targetAst, declaration.node)] == 'cat-generics' then
                 return nil, false
             end
         end
         return ls.vm.createType(name, declarations), true
     end
+    local aliases = {}
+    for _, declaration in ipairs(declarations) do
+        local targetAst = assert(vm.files[declaration.uri])
+        local generics = genericAliasBody(targetAst, declaration.node)
+        if not generics then
+            aliases[#aliases+1] = declaration
+        end
+    end
+    if #aliases == 0 then
+        return nil, false
+    end
     local alias = ls.vm.createType(name)
-    alias.aliases = declarations
+    alias.aliases = aliases
     alias.owner = vm
     alias.generation = vm.generation
     return alias, true
@@ -298,10 +844,26 @@ function ls.vm.expandAliases(value, seen)
     for _, declaration in ipairs(declarations) do
         local targetUri, target = declaration.uri, declaration.node
         local targetAst = assert(vm.files[targetUri])
-        local child = ls.vm.declarationBody(targetAst, target)
-        local aliasedType = targetAst.next[child]
+        local generics, aliasedType = genericAliasBody(targetAst, target)
+        if not aliasedType then
+            return nil, false
+        end
         local following = targetAst.next[aliasedType]
-        if targetAst.kind[child] == 'cat-generics' or (following and targetAst.kind[following] ~= 'cat-tail') then
+        if following and targetAst.kind[following] ~= 'cat-tail' then
+            return nil, false
+        end
+        local bindings
+        if generics then
+            local parameters = genericAliasParameters(vm, declaration)
+            local arguments = alias.arguments
+            if not parameters or not arguments or arguments.n ~= #parameters then
+                return nil, false
+            end
+            bindings = {}
+            for index, parameter in ipairs(parameters) do
+                bindings[parameter] = { arguments[index], n = 1 }
+            end
+        elseif alias.arguments then
             return nil, false
         end
         local visited = seen[targetUri] or {}
@@ -310,7 +872,7 @@ function ls.vm.expandAliases(value, seen)
         end
         seen[targetUri] = visited
         visited[target] = true
-        local value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen)
+        local value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings)
         if complete then
             value, complete = ls.vm.expandAliases(value, seen)
         end
@@ -322,3 +884,21 @@ function ls.vm.expandAliases(value, seen)
     end
     return members:result(), true
 end
+
+---@class VM.AnnotationHelpers
+---@field declarationBody fun(ast: LuaParser.AstSnapshot, node: integer): integer?
+---@field genericAliasBody fun(ast: LuaParser.AstSnapshot, node: integer): integer?, integer?
+---@field genericClassDeclaration fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?
+---@field genericParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
+---@field genericClassIndexField fun(vm: VM, declaration: VM.TypeDeclaration): string?, string?
+---@field genericAliasDeclarations fun(vm: VM, uri: Uri, name: string, arity: integer): VM.GenericAliasDeclaration[]?
+---@field genericAliasParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
+return {
+    declarationBody = declarationBody,
+    genericAliasBody = genericAliasBody,
+    genericClassDeclaration = genericClassDeclaration,
+    genericParameters = genericParameters,
+    genericClassIndexField = genericClassIndexField,
+    genericAliasDeclarations = genericAliasDeclarations,
+    genericAliasParameters = genericAliasParameters,
+}

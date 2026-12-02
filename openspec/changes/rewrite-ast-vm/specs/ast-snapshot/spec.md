@@ -34,6 +34,10 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **WHEN** `x` 初始化为 `42`，且仅一条可达分支将它改为 `7`
 - **THEN** 合流后的读点 SHALL 得到 `42 | 7`
 
+#### Scenario: 短路 OR 按各自读点收窄
+- **WHEN** `first`、`second`、`third` 均为 `any`，条件为 `not (first or second or third)`
+- **THEN** 每个操作数在自身真假值被测试前 SHALL 保持 `any`；该条件成立分支中的三个值 SHALL 分别收窄为 `false | nil`
+
 #### Scenario: 数值常量折叠使用读点值
 - **WHEN** 在 `local x = 1; x = 2; return x + 1` 中查询返回表达式
 - **THEN** VM SHALL 折叠为 `3`，不得使用旧的初始化值
@@ -46,6 +50,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **WHEN** 以 `42` 和 `nil` 调用 `fun<T>(value: T, other: T?): (T?, T | false, T & number)`
 - **THEN** VM SHALL 由 `value` 推断 `T = 42`，将形参实例化为 `42` 和 `42 | nil`，再从实例化后的签名依次读取 `42 | nil`、`42 | false` 和 `42`
 - **AND** VM SHALL NOT 修改原签名或读取函数体
+
+#### Scenario: 泛型别名替换并参与调用反推
+- **WHEN** `Box<T>` 定义为 `{ value: T }`，`Outer<T>` 定义为 `Inner<T>`，且 `ABC<K>` 定义为 `K`
+- **THEN** 查询 `Box<string>.value` SHALL 得到 `string`；经嵌套别名接收的数组 SHALL 能反推出调用方泛型；`ABC<T>` 接收 `1` SHALL 推断 `T = 1`
+- **AND** 泛型别名 SHALL 按声明位置绑定实参，并在查询需要时递归展开，不改变调用方的别名解析环境
 
 #### Scenario: 可选形参按联合规则反推
 - **WHEN** `T?` 接收 `false | nil`，或 `fun<T>(a: T, b: T?): T` 接收 `(42, 21)`
@@ -76,6 +85,49 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 将前者实例化为 `42[]`，整数下标读取为 `42`；后者 SHALL 从数组元素反推 `T = string`
 - **AND** 读取注解数组 SHALL NOT 隐式添加 `nil`
 
+#### Scenario: 数字转换与整数索引读取
+- **WHEN** 将 `number`、`float`、`1.0` 或 `1.5` 转到 `integer`
+- **THEN** VM SHALL 允许前三者并拒绝 `1.5`；类型包含关系 SHALL 继续区分 `number` 和 `integer`
+- **AND** 动态数字键读取数组、普通索引表或类的整数索引 SHALL 返回可能命中的值，不因可能越界加入 `nil`
+- **AND** 索引和重载的宽窄、类型交集 SHALL 保留原有规则
+
+#### Scenario: 普通表动态键读取及写入
+- **WHEN** 动态键读取普通表，或同一函数作用域的代码在读取前对表字段写入
+- **THEN** VM SHALL 合并动态键可能命中的字段值，不因可能越界额外添加 `nil`，并保留显式写入的 `nil`
+- **AND** 确定的顺序写入 SHALL 覆盖同一对象的同一具体键的旧值；分支、循环或跳转中的不确定写入 SHALL 保守合并可能值
+- **AND** 无法确定写入对象或键是否影响读取时 SHALL 保持未完成；本阶段 SHALL NOT 要求追踪跨函数调用的表写入副作用
+
+#### Scenario: 表构造式具体字段优先于动态键
+- **WHEN** 表构造式包含具体字段 `foo` 和动态键，读取该表的 `foo`
+- **THEN** VM SHALL 优先读取具体字段，不合并动态键的值；构造后的动态写入规则不变
+
+#### Scenario: 注解记录动态键读取
+- **WHEN** 动态键读取 `{ x: 'x', y?: false }` 或其别名
+- **THEN** VM SHALL 合并可能命中的字段值，保留可选字段的 `nil`，不因可能缺键额外添加 `nil`
+- **AND** 联合键 SHALL 分别读取各成员并合并结果；具体键未命中时 SHALL 贡献 `nil`
+
+#### Scenario: 注解记录交集
+- **WHEN** 对两个注解记录或其别名求交集
+- **THEN** VM SHALL 合并两侧的不同名字段，同名字段的值 SHALL 按类型交集求值；不相容的字段类型为 `never`
+- **AND** 可选字段 SHALL 将 `nil` 纳入交集，仅两侧都可选时结果字段仍为可选；联合 SHALL 逐成员分配，无法完成的递归 SHALL 保持未完成
+- **AND** 本阶段 SHALL NOT 要求处理类、数组等其他形状的交集
+
+#### Scenario: 固定元组与注解记录的交集
+- **WHEN** 对固定元组 `[number, string]` 与记录 `{ n: integer }` 求交集，不论两侧顺序
+- **THEN** VM SHALL 保留两个数字槽和具名字段，分别读取为 `number`、`string` 和 `integer`
+- **AND** 动态键 SHALL 合并可能命中的槽和字段；组合结果 SHALL 可沿用既有元组及记录泛型反推
+- **AND** 组合结果可继续与记录求交；涉及组合结果的交集若两侧元组槽不同 SHALL 保持未完成
+
+#### Scenario: 泛型签名通过类型索引组合返回类型
+- **WHEN** 泛型函数声明返回类型 `T & MT['__index']`，并以 `{ own = true }` 和 `{ __index = { inherited = 8 } }` 作为实参调用
+- **THEN** VM SHALL 按实参绑定 `T`、`MT`，并使调用结果同时可读取 `own` 和 `inherited`，其值分别为 `true` 和 `8`
+- **AND** VM SHALL 通用地求值类型索引，不按函数名特判，也 SHALL NOT 将返回类型写回第一个实参或其别名
+
+#### Scenario: 泛型签名支持调用前建立的自引用元表
+- **WHEN** `metatable` 初始为空，随后执行 `metatable.__index = metatable` 和 `metatable.inherited = 8`，再以 `T & MT['__index']` 签名调用泛型函数
+- **THEN** VM SHALL 保留传入元表在调用前写入的自引用字段，并使调用结果的 `inherited` 字段可读为 `8`
+- **AND** VM SHALL NOT 将返回类型写回原对象或其别名
+
 #### Scenario: 普通表字面量按已知数组范围反推
 - **WHEN** 直接将 `{42, [4] = false, tag = 'x'}` 或 `{42, 21}` 传给 `T[]` 形参
 - **THEN** VM SHALL 分别将 `T` 推断为 `42 | false | nil` 或 `42 | 21`，对应的实例化形参为 `(42 | false | nil)[]` 或 `(42 | 21)[]`
@@ -105,9 +157,41 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **AND** `fun(): (T, T)` 接收 `fun(): (number, string)` 时，VM SHALL 推断 `T = number | string`
 
 #### Scenario: 单索引签名从注解表、数组和固定元组反推
-- **WHEN** `{ [K]: V }` 形参分别接收 `{ [number]: string }`、`string[]` 和 `[string, boolean]`
-- **THEN** VM SHALL 分别推断 `(K = number, V = string)`、`(K = integer, V = string)` 和 `(K = 1 | 2, V = string | boolean)`，并将绑定代入签名中的索引键和值
+- **WHEN** `{ [K]: V }` 形参分别接收 `{ [number]: string }`、`{ x = 1, y = false }`、`string[]` 和 `[string, boolean]`
+- **THEN** VM SHALL 分别从注解表提取 `(K = number, V = string)`，从直接表字面量提取键和值联合，从数组推断 `(K = integer, V = string)`，从元组推断 `(K = 1 | 2, V = string | boolean)`，并将绑定代入签名中的索引键和值
 - **AND** 固定元组 SHALL 按槽序合成键和值各自的候选，保留显式 `nil` 和 `false` 槽值，不因可能越界补 `nil`；空元组 SHALL NOT 提供候选
+
+#### Scenario: 固定索引值从表字面量反推键
+- **WHEN** `{ [T]: 2 }` 接收 `{ x = 1, y = 2 }`
+- **THEN** VM SHALL 根据值 `2` 匹配字段并推断 `T = "y"`
+
+#### Scenario: 多索引签名按已知键和值匹配表字面量
+- **WHEN** `{ [A]: 1, [B]: 2 }` 接收 `{ x = 2, y = 1 }`，或 `{ [1]: A, [2]: B }` 接收 `{ [1] = 'x', [2] = 'y' }`
+- **THEN** VM SHALL 分别推断 `[A, B] = ["y", "x"]` 和 `[A, B] = ["x", "y"]`
+- **AND** 同一签名中的两侧泛型字段 SHALL 从排除固定键和值后的剩余集合推断；无固定键和值时 SHALL 使用全部键和值
+- **AND** 仅直接传入的表构造式参与匹配，VM SHALL NOT 推断构造后字段写入
+
+#### Scenario: 具名记录字段参与泛型反推
+- **WHEN** `{ x: T1, y: T2 }` 形参接收 `{ x = 42, y = 'ready' }` 或注解为 `{ x: number, y: string }` 的记录
+- **THEN** VM SHALL 分别推断 `[42, "ready"]` 和 `[number, string]`
+- **AND** 实例化后的记录 SHALL 保留字段名和值，字段读取 SHALL 返回对应值
+- **AND** 读取可选字段 SHALL 将 `nil` 纳入结果
+- **AND** 缺失的实参字段 SHALL NOT 提供泛型候选；本批不要求推断泛型类字段或混合索引签名的记录
+
+#### Scenario: 元组从索引声明反推
+- **WHEN** `[T1, T2]` 形参接收 `{ [1]: number, [number]: string }` 的实参
+- **THEN** VM SHALL 优先匹配对应的字面量索引，否则匹配宽索引，推断得到 `[number, string]`
+- **AND** 缺少匹配的槽位 SHALL NOT 提供泛型候选，显式 `nil` SHALL 保留为候选
+
+#### Scenario: 数组从单索引声明反推
+- **WHEN** `T[]` 形参接收 `{ [integer]: string }` 或 `{ [number]: string }` 的实参
+- **THEN** VM SHALL 从索引值推断 `T = string`
+- **AND** 显式 `nil` SHALL 保留为候选；多索引表不在本批范围内
+
+#### Scenario: 泛型类索引字段参与反推
+- **WHEN** `Map<K, V>` 声明单个索引字段 `[K] V`，`Map<A, B>` 形参接收 `{ [number]: string }`
+- **THEN** VM SHALL 沿类字段分别推断 `A = number`、`B = string`
+- **AND** 类类型实参 SHALL 保留声明身份和槽位顺序，显式 `nil` SHALL 保留为候选
 
 #### Scenario: 数值幂折叠保留浮点类型
 - **WHEN** VM 折叠内建数值幂运算 `^`

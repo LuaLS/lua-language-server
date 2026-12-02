@@ -14,11 +14,13 @@
 用户确认的设计决策也必须主动记录，不等用户另行提醒。已有 OpenSpec 变更时，优先更新对应设计文档；影响验收时同步任务清单。只记录已确认的决定，不把讨论中的备选方案当作定案，也不把记录决策视为获准改代码。
 
 - 语言核心语义与标准库行为分开处理：保留 Lua 对 `_ENV` 的词法环境规则，用户可以重绑环境值，但不能重定义全局名如何经 `_ENV` 解析。语义引擎禁止写死普通函数或符号的实现，包括可替换的标准库函数。符号按声明解析；调用行为通过注解表达在函数签名上，由通用求值逻辑消费，自定义函数也可声明相同行为。签名表达不够时先讨论通用机制，不添加按名称或固定符号身份分派的特判。
+- 编译期错误由编译器当场求出；运行时错误不由 VM 负责处理。
 - 按用户指定的方案和范围执行，不自行换方案、加探针或捎带清理。指定方案不可行，或遇到语义、设计冲突时，先说明并请用户决定。讨论中的设计意见不等于授权改代码，等用户明确开工再实施。
 - 只操作当前工作区；未获授权，不查看或修改其他仓库，也不做本机全局配置。未经讨论不删除代码，尤其是用户新增或改过的代码；若需要删除，先说明理由和影响并确认。这个删除限制不适用于 OpenSpec 工件，工件仍按仓库流程维护。
+- 与用户对话时，称呼用户为“主人”，句尾加“喵”；技术结论保持直接、准确。
 - 完成一个阶段性功能并通过相关验证后，自行提交本阶段的改动，不必等用户再次要求；不纳入无关改动，用户明确要求暂不提交时除外。AI 提交标题使用 `【AI】<type>(<scope>): <中文说明>`。汇报提交给出提交号，不催促推送。修改 PR 描述、回复评论或解决线程前，先给用户审阅。
 - 按当前已确认范围一次完成实施与验证，再停下来汇报；不做一点就停下来等下一句「继续」。遇到实质抉择、语义冲突或阻塞时及时沟通，不擅自定案。
-- 每完成一块改动，汇报时尽可能用一段简短的 Lua 代码示例，标明改前和改后的行为，便于用户及时发现偏差。不适合用 Lua 演示时，再用简短文字说明。
+- 展示代码示例时使用代码块，便于阅读。每完成一块改动，汇报时尽可能用一段简短的 Lua 代码示例，标明改前和改后的行为，便于用户及时发现偏差。不适合用 Lua 演示时，再用简短文字说明。
 - 持续采样或挂监控前先告知用户；会自行到期的看护脚本让它正常退出。
 
 ## 开发流程
@@ -31,7 +33,7 @@
 ## 当前模块与测试入口
 
 - 解析：[init.lua](script/parser/init.lua) 是 Lua 解析入口；[expression.lua](script/parser/expression.lua) 负责表达式，[lexer.lua](script/parser/lexer.lua) 负责分词、注释和字面量扫描，[cats.lua](script/parser/cats.lua) 负责 LuaCats。[guide.lua](script/parser/guide.lua) 负责快照位置访问，[worker.lua](script/parser/worker.lua) 负责子线程解析。线程通道只传字符串、数字、布尔值及由这些值构成的普通表，不传函数、userdata、协程或带元行为的对象。
-- VM：[init.lua](script/vm/init.lua) 声明 `ls.vm` 并统一加载模块；[vm.lua](script/vm/vm.lua) 管理发布、声明索引及缓存，[ast.lua](script/vm/ast.lua) 负责绑定，[semantic.lua](script/vm/semantic.lua) 负责基础求值，[field.lua](script/vm/field.lua) 负责字段查找，[flow.lua](script/vm/flow.lua) 负责当前的局部判空收窄，[type.lua](script/vm/type.lua) 负责抽象类型。
+- VM：[init.lua](script/vm/init.lua) 声明 `ls.vm` 并统一加载模块；[vm.lua](script/vm/vm.lua) 管理发布、声明索引及缓存，[ast.lua](script/vm/ast.lua) 负责绑定，[semantic.lua](script/vm/semantic.lua) 负责基础求值，[field.lua](script/vm/field.lua) 负责字段查找，[flow.lua](script/vm/flow.lua) 负责当前的局部判空收窄，[flow-read.lua](script/vm/flow-read.lua) 负责读点可达的局部与字段写入，[type.lua](script/vm/type.lua) 负责抽象类型。
 - LSP 迁移以[重构任务清单](openspec/changes/rewrite-ast-vm/tasks.md)为准。迁移旧回归时可参考历史预期；若与新设计冲突，先讨论，不照搬旧行为。语义功能应复用 VM 查询，不自行扫描文本推断语义。
 - 新机器执行 [make.bat](make.bat) 所示步骤构建仓库自带的宿主。宿主支持本分支的 Lua 扩展，不用上游发布版替代；只改 Lua 脚本不用重编译，不运行 `PreCompile` 或 `Compile` 任务。
 - 在 `server` 根目录运行 `bin\lua-language-server.exe --test <suite>`；不带筛选器会运行当前启用的全部套件。AST、基础语义、流分析分别验收；事实台账引用用 `--test tools.facts` 校验。
@@ -50,6 +52,7 @@
 - 代码必须便于人阅读：让命名、结构和控制流清楚表达意图。普通代码注释默认不写，确有必要须先征得同意；必要的简短测试说明可直接添加。
 - 导出供其他调用方使用的接口（包括对外方法）用一句简短中文说明职责，并为所有参数及返回值写类型注解；表达接口契约所需的 LuaDoc（如 `---@async`）可直接添加。
 - 有明确结构的数据用 LuaDoc 表达类型：简单且只用一次的结构就地写成 `{ x: integer, y: integer }`；需要复用的简单结构用 `---@alias` 命名；复杂或大型结构用 `---@class` 和 `---@field` 逐项声明。
+- 类成员可从赋值、方法定义及其参数/返回注解中推断时，不重复写 `---@field`；尤其不为已有方法实现另写 `---@field method fun(...)`。仅对实现中无法推断的字段补充 `---@field`。
 - LuaDoc 的可选标记放在字段或参数名后（如 `---@field key? T`、`---@param key? T`），无名称的 `---@return` 则写在类型后。`__getter` 显式标注 `---@param self 类名`；类注解块和类声明之间不留空行。
 - 项目文档与字段名尽量用中文。Lua 方法链同一行写 `obj:method()`，续行写 `: method()`。
 - 模块加载顺序由外层入口统一安排；已由入口加载的子系统，不在单个 LSP 贡献里重复 `require`。迁移 LSP 贡献时，协议和坐标转换留在贡献层，语义查询经 `ls.feature`。
@@ -62,3 +65,4 @@
 - 类型不明时先用编辑器悬浮辅助核对，并区分扩展提供的结果与当前源码的 VM 行为。问题面板有诊断时先核对代码，仅在怀疑缓存时重启扩展的 LuaLS，再复查。
 - 启动新的调试会话前先断开已有会话，用完也要断开。断点设在函数内的可执行语句上，或使用函数断点。
 - 旧引擎的行为、内存测量及未决事项见[设计备忘](.agents/docs/design-notes.md)、[历史内存记录](.agents/docs/ast-coder-vm-memory.md)和[诊断实践纪要](.agents/docs/diagnostic-history.md)。[tree-sitter 预研](.agents/skills/luals-server-dev/references/tree-sitter-pre-research.md)暂停。
+- review 意见以本仓库本地记录为准：审阅台账在[基线审阅台账](.agents/docs/code-review-log.md)，审查意见与 Tasklist 在[提交者意见与 Tasklist](.agents/docs/code-review-tasks.md)。用户要求读 review 时直接读这两份，不去查 GitHub PR。

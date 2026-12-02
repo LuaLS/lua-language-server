@@ -43,6 +43,14 @@ directions('abc', "abc", true, true)
 directions('abc', string, true, false)
 directions(number, string, false, false)
 
+local imaginary = createType 'imaginary'
+imaginary.real = 0
+imaginary.imag = 1
+directions(imaginary, number, false, true)
+directions(1, imaginary, true, false)
+directions(imaginary, imaginary, true, true)
+directions('a', imaginary, false, false)
+
 lt.assertEquals(ls.vm.isMoreSpecific(integer, number), true)
 lt.assertEquals(ls.vm.isMoreSpecific(number, integer), false)
 lt.assertEquals(ls.vm.isMoreSpecific(ls.vm.createArray(integer), ls.vm.createArray(number)), true)

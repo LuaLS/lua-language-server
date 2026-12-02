@@ -1,8 +1,8 @@
 local basicTypes = {
     ['any'] = true, ['unknown'] = true, ['truly'] = true, ['falsy'] = true, ['never'] = true,
     ['nil'] = true, ['boolean'] = true, ['string'] = true,
-    ['integer'] = true, ['float'] = true, ['number'] = true, ['table'] = true,
-    ['function'] = true, ['thread'] = true, ['userdata'] = true,
+    ['integer'] = true, ['float'] = true, ['number'] = true, ['imaginary'] = true,
+    ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true,
 }
 
 local anyValue = ls.vm.createType('any')
@@ -54,6 +54,7 @@ local function viewTableValue(value, seen)
             local abstract = ls.vm.asType(member)
             local structured = abstract?.array or abstract?.tuple or abstract?.indexer
                             or abstract?.indexers or abstract?.fields or abstract?.arguments
+                            or abstract?.type == 'imaginary'
             names[index] = structured and viewValue(member, seen)
                         or type(member) == 'table' and ls.vm.valueType(member)
                         or viewValue(member, seen)
@@ -61,6 +62,18 @@ local function viewTableValue(value, seen)
         return table.concat(names, ' | ')
     end
     local abstract = ls.vm.asType(value)
+    if abstract and abstract.type == 'imaginary' then
+        local imag = abstract.imag
+        if imag == nil then
+            return 'imaginary'
+        end
+        ---@cast imag number
+        local text = viewValue(imag, seen)
+        if imag >= 0 then
+            return '0+' .. text .. 'i'
+        end
+        return '0' .. text .. 'i'
+    end
     local arguments = abstract?.arguments
     if arguments then
         local entries = {}

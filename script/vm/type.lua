@@ -14,6 +14,8 @@
 ---@field aliases? VM.TypeDeclaration[]
 ---@field owner? VM
 ---@field generation? integer
+---@field real? number
+---@field imag? number
 local M = Class 'VM.Type'
 
 --- 初始化抽象类型及其可选的类声明。
@@ -230,6 +232,9 @@ function ls.vm.sameTypeMember(left, right)
     if not leftType or not rightType or leftType.type ~= rightType.type then
         return false
     end
+    if leftType.type == 'imaginary' then
+        return leftType.real == rightType.real and leftType.imag == rightType.imag
+    end
     local leftSlots, rightSlots = leftType.array or leftType.tuple, rightType.array or rightType.tuple
     if leftType.indexer or rightType.indexer then
         local a, b = leftType.indexer, rightType.indexer
@@ -323,7 +328,7 @@ end
 
 local basicTypes = {
     ['any'] = true, ['unknown'] = true, ['never'] = true, ['nil'] = true,
-    ['integer'] = true, ['float'] = true, ['number'] = true,
+    ['integer'] = true, ['float'] = true, ['number'] = true, ['imaginary'] = true,
     ['boolean'] = true, ['string'] = true,
     ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true,
 }
@@ -437,6 +442,9 @@ local function canCast(source, target, strict)
         return math.tointeger(source) ~= nil
     end
     if not strict and to == 'integer' and (from == 'number' or from == 'float') then
+        return true
+    end
+    if to == 'imaginary' and (from == 'integer' or from == 'float' or from == 'number') then
         return true
     end
     return from == to or (to == 'number' and (from == 'integer' or from == 'float'))

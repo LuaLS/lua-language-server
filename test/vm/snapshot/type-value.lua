@@ -208,3 +208,42 @@ expectSignature([[
 local value
 return value
 ]], { parameters = 3, returns = 3, generics = 'T1,T2' })
+
+local function expectIncomplete(code, options)
+    local value, complete = evaluateReturn(code, options)
+    lt.assertEquals(complete, false, code)
+    lt.assertEquals(value, nil, code)
+end
+
+expectReturnView([[
+local value = 12.5i
+return value
+]], '0+12.5i', { jit = true })
+
+expectReturnView([[
+local value = 123i
+return value
+]], '0+123i', { jit = true })
+
+expectReturnView([[
+local value = -1i
+return value
+]], '0-1i', { jit = true })
+
+expectReturnView([[
+---@type imaginary
+local value = 1
+return value
+]], 'imaginary', { jit = true })
+
+expectReturnView([[
+---@type boolean
+local flag
+local value = flag and 1i or 2i
+return value
+]], '0+1i | 0+2i', { jit = true })
+
+expectIncomplete([[
+local value = 12.5i + 1
+return value
+]], { jit = true })

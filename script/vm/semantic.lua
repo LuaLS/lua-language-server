@@ -412,6 +412,12 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         end
         return value, complete
     end
+    if kind == 'imaginary' then
+        local value = ls.vm.createType('imaginary')
+        value.real = 0
+        value.imag = ast.data[nodeId]
+        return value, true
+    end
     if kind == 'integer' or kind == 'float' or kind == 'boolean' or kind == 'nil' or kind == 'string' then
         return ast.data[nodeId], true
     end

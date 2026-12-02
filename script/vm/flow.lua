@@ -9,7 +9,8 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@alias VM.FlowComparisons table<VM.FlowValueSubject, VM.FlowComparison[]>
 ---@alias VM.FlowSubject VM.FlowValueSubject|VM.FlowComparison
 ---@alias VM.FlowFieldComparison { key: VM.FlowKey, value: VM.FlowKey, equal: boolean }
----@alias VM.FlowRead { root?: integer, fact?: integer, comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], returnFacts?: table<integer, boolean> }
+---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean }
+---@alias VM.FlowRead { root?: integer, fact?: integer, comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, boolean> }
 ---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean, comparisonEqual?: boolean }
 ---@alias VM.FlowCastAction { node: integer, key: string, mode: 'replace'|'add'|'remove' }
 ---@alias VM.FlowCastSequence VM.FlowCastAction[]
@@ -935,6 +936,25 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
                 end
             end
             if type(subject) == 'number' then
+                for keyedSubject, keyedFact in pairs(point.facts or {}) do
+                    if  type(keyedSubject) == 'table'
+                    and keyedSubject.root == subject
+                    and keyedSubject.key ~= nil
+                    then
+                        local wantTruthy
+                        local allowed = keyedFact & all
+                        if allowed & truthy ~= 0 and allowed & falsy == 0 then
+                            wantTruthy = true
+                        elseif allowed & falsy ~= 0 and allowed & truthy == 0 then
+                            wantTruthy = false
+                        end
+                        if wantTruthy ~= nil then
+                            local fieldFacts = flowRead.fieldFacts or {}
+                            fieldFacts[#fieldFacts+1] = { key = keyedSubject.key, truthy = wantTruthy }
+                            flowRead.fieldFacts = fieldFacts
+                        end
+                    end
+                end
                 for keyedSubject, list in pairs(comparisons) do
                     if type(keyedSubject) == 'table' and keyedSubject.root == subject then
                         local keyedRestriction = comparisonInputs[point]?[keyedSubject]

@@ -278,8 +278,9 @@ end
 ---@return boolean complete
 function ls.vm.narrowFieldComparisons(graph, nodeId, value)
     local read = graph.flowReads[nodeId]
-    local facts = read?.fieldComparisons
-    if not facts or #facts == 0 then
+    local comparisons = read?.fieldComparisons
+    local facts = read?.fieldFacts
+    if (not comparisons or #comparisons == 0) and (not facts or #facts == 0) then
         return value, true
     end
     local expanded, complete = ls.vm.expandAliases(value)
@@ -302,16 +303,16 @@ function ls.vm.narrowFieldComparisons(graph, nodeId, value)
             retained:add(member)
         else
             local keep = true
-            for _, fact in ipairs(facts) do
+            for _, comparison in ipairs(comparisons or {}) do
                 local fieldValue
                 for _, field in ipairs(fields) do
-                    if field.name == fact.key then
+                    if field.name == comparison.key then
                         fieldValue = field.value
                         break
                     end
                 end
-                if fact.equal then
-                    local matched = fieldValue ~= nil and ls.vm.canCast(fieldValue, fact.value)
+                if comparison.equal then
+                    local matched = fieldValue ~= nil and ls.vm.canCast(fieldValue, comparison.value)
                     if matched == nil then
                         return nil, false
                     end
@@ -319,9 +320,28 @@ function ls.vm.narrowFieldComparisons(graph, nodeId, value)
                         keep = false
                         break
                     end
-                elseif fieldValue ~= nil and ls.vm.sameTypeMember(fieldValue, fact.value) then
+                elseif fieldValue ~= nil and ls.vm.sameTypeMember(fieldValue, comparison.value) then
                     keep = false
                     break
+                end
+            end
+            if keep then
+                for _, fact in ipairs(facts or {}) do
+                    local fieldValue
+                    for _, field in ipairs(fields) do
+                        if field.name == fact.key then
+                            fieldValue = field.value
+                            break
+                        end
+                    end
+                    local _, matches = ls.vm.filterTruth(fieldValue, fact.truthy)
+                    if matches == nil then
+                        return nil, false
+                    end
+                    if not matches then
+                        keep = false
+                        break
+                    end
                 end
             end
             if keep then

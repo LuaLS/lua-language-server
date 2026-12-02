@@ -157,7 +157,12 @@
 	- [x] 7.2o 已修复：`---@generic` 声明式签名。`declaredSignature` 收集同注解组的 `cat-generic(s)`，纯泛型名按名字绑定、复合泛型（如 `T[]`）经 `expression` 延迟到实例化；补齐 `signature.uri` 供推断使用。
 	- [x] 7.2p 全局赋值多目标槽位：`a, b, c = f(), g()` 的尾调用按显式右值个数偏移取返回位（`position - valueCount + 1`），避免第二个目标取到 `g()` 的第 2 个返回。
 	- [ ] 7.2q 待确认（解析器缺口）：`fun(): A, B` 的第二个返回被静默丢弃，需写成 `fun(): (A, B)` 才解析为两个 `cat-return`；旧引擎支持无括号写法，迁移用例暂用括号形式。
-	- [ ] 7.2r 待迁移：`common.lua`、`flow.lua` 剩余用例按文件推进。
+	- [x] 7.2r 已迁 `common.lua`：新建 `test/vm/snapshot/type-value.lua`，迁入别名字面量、可选、联合、数组、tuple、索引、多参数泛型别名、类继承字段读、类声明下的表字面量字段读、嵌套表字段读与 nil 键写入。其余事项：
+		- 缺口：嵌套全局表写入（`A.B.C = 1`、`A[1].C = 1`、动态键）尚未建立全局表结构，全局写入只按读节点登记。
+		- 缺口：类与类交集、record 混合具名字段与 `[number]:` 索引、`table<K, V>` 映射语法求值未完成；record、tuple 与基础类型交集已由 `evaluation.lua` 覆盖。
+		- 缺口：`-->` 调用返回注解语法解析器不支持。
+		- 不迁：类实例整体字段合并（表字面量字段、`self.x`、`---@class` 加全局空表）属于旧类模型，新模型按读点求值；`$t['x']` 见证类型见 7.2f。
+	- [ ] 7.2s 待迁移：`flow.lua` 剩余用例按文件推进。
 	- [x] 7.2h `goto-narrow.lua`：5 例全部迁入 `narrowing.lua`（`goto`/`break`/循环内 `goto CONTINUE`/字段守护/`a == b` 守护），全部通过。
 	- [x] 7.2i `meta.lua`：`---@narrow` 无类型与带类型两例迁入 `test/vm/snapshot/coder`；`---@class` 赋字段的类值合并用例按新模型归到字段按读点求值，已由既有字段写入用例覆盖。
 	- [x] 7.2j `block.lua`：`do` 块内全局写入、`---@return ... # 描述` 签名保持两例迁入 `test/vm/snapshot/coder`。

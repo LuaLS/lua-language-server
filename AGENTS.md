@@ -65,3 +65,4 @@
 - 类型不明时先用编辑器悬浮辅助核对，并区分扩展提供的结果与当前源码的 VM 行为。问题面板有诊断时先核对代码，仅在怀疑缓存时重启扩展的 LuaLS，再复查。
 - 启动新的调试会话前先断开已有会话，用完也要断开。断点设在函数内的可执行语句上，或使用函数断点。
 - 旧引擎的行为、内存测量及未决事项见[设计备忘](.agents/docs/design-notes.md)、[历史内存记录](.agents/docs/ast-coder-vm-memory.md)和[诊断实践纪要](.agents/docs/diagnostic-history.md)。[tree-sitter 预研](.agents/skills/luals-server-dev/references/tree-sitter-pre-research.md)暂停。
+- review 意见以本仓库本地记录为准：审阅台账在[基线审阅台账](.agents/docs/code-review-log.md)，审查意见与 Tasklist 在[提交者意见与 Tasklist](.agents/docs/code-review-tasks.md)。用户要求读 review 时直接读这两份，不去查 GitHub PR。

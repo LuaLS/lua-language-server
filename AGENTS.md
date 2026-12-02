@@ -33,7 +33,7 @@
 ## 当前模块与测试入口
 
 - 解析：[init.lua](script/parser/init.lua) 是 Lua 解析入口；[expression.lua](script/parser/expression.lua) 负责表达式，[lexer.lua](script/parser/lexer.lua) 负责分词、注释和字面量扫描，[cats.lua](script/parser/cats.lua) 负责 LuaCats。[guide.lua](script/parser/guide.lua) 负责快照位置访问，[worker.lua](script/parser/worker.lua) 负责子线程解析。线程通道只传字符串、数字、布尔值及由这些值构成的普通表，不传函数、userdata、协程或带元行为的对象。
-- VM：[init.lua](script/vm/init.lua) 声明 `ls.vm` 并统一加载模块；[vm.lua](script/vm/vm.lua) 管理发布、声明索引及缓存，[ast.lua](script/vm/ast.lua) 负责绑定，[semantic.lua](script/vm/semantic.lua) 负责基础求值，[field.lua](script/vm/field.lua) 负责字段查找，[flow.lua](script/vm/flow.lua) 负责当前的局部判空收窄，[type.lua](script/vm/type.lua) 负责抽象类型。
+- VM：[init.lua](script/vm/init.lua) 声明 `ls.vm` 并统一加载模块；[vm.lua](script/vm/vm.lua) 管理发布、声明索引及缓存，[ast.lua](script/vm/ast.lua) 负责绑定，[semantic.lua](script/vm/semantic.lua) 负责基础求值，[field.lua](script/vm/field.lua) 负责字段查找，[flow.lua](script/vm/flow.lua) 负责当前的局部判空收窄，[flow-read.lua](script/vm/flow-read.lua) 负责读点可达的局部与字段写入，[type.lua](script/vm/type.lua) 负责抽象类型。
 - LSP 迁移以[重构任务清单](openspec/changes/rewrite-ast-vm/tasks.md)为准。迁移旧回归时可参考历史预期；若与新设计冲突，先讨论，不照搬旧行为。语义功能应复用 VM 查询，不自行扫描文本推断语义。
 - 新机器执行 [make.bat](make.bat) 所示步骤构建仓库自带的宿主。宿主支持本分支的 Lua 扩展，不用上游发布版替代；只改 Lua 脚本不用重编译，不运行 `PreCompile` 或 `Compile` 任务。
 - 在 `server` 根目录运行 `bin\lua-language-server.exe --test <suite>`；不带筛选器会运行当前启用的全部套件。AST、基础语义、流分析分别验收；事实台账引用用 `--test tools.facts` 校验。

@@ -823,51 +823,10 @@ local function solveFacts(graph, entry)
     return reached
 end
 
---- 判断流点中指定序号之前是否有调用事件。
----@param point VM.FlowPoint
----@param limit? integer
----@return boolean
-local function hasCallBefore(point, limit)
-    local events = point.events
-    if not events then
-        return false
-    end
-    local last = limit and math.min(limit - 1, #events) or #events
-    for index = 1, last do
-        if events[index].kind == 'call' then
-            return true
-        end
-    end
-    return false
-end
-
---- 取得流点对指定局部产生的最后一次效果。
----@param point VM.FlowPoint
----@param declaration integer
----@param captured boolean
----@return integer? source 鍐欏叆鏉ユ簮
----@return boolean uncertain 鏃犳硶鎺掗櫎闂寘鍐欏叆
-local function lastLocalEffect(point, declaration, captured)
-    local events = point.events
-    if not events then
-        return nil, false
-    end
-    for index = #events, 1, -1 do
-        local event = events[index]
-        if event.kind == 'write' and event.declaration == declaration then
-            return event.source, false
-        end
-        if captured and event.kind == 'call' then
-            return nil, true
-        end
-    end
-    return nil, false
-end
-
 --- 按登记顺序列出读点事件及其中序号。
 ---@param point VM.FlowPoint
 ---@return { node: integer, order: integer }[]
-local function pointReads(point)
+function ls.vm.flowPointReads(point)
     local reads = {}
     for index, event in ipairs(point.events or {}) do
         if event.kind == 'read' then
@@ -888,7 +847,7 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
     local types = build.types
     local invalidReturnFacts = {}
     for _, point in ipairs(reached) do
-        for _, entry in ipairs(pointReads(point)) do
+        for _, entry in ipairs(ls.vm.flowPointReads(point)) do
             local read = entry.node
             local subject = subjectOf(build, read)
             local ordered = subject == nil or not mutatesBefore(point, subject, entry.order)
@@ -1178,7 +1137,7 @@ local function recordCastReads(build, reached, inputs)
     local graph = build.graph
     for _, point in ipairs(reached) do
         local state = inputs[point]
-        for _, entry in ipairs(pointReads(point)) do
+        for _, entry in ipairs(ls.vm.flowPointReads(point)) do
             local read = entry.node
             local subject = subjectOf(build, read)
             local alternatives = subject and state?[subject]
@@ -1189,203 +1148,6 @@ local function recordCastReads(build, reached, inputs)
             local declaration = type(subject) == 'number' and subject or subject?.root
             if active and declaration and not graph.capturedWrites[declaration] then
                 graph.castReads[read] = alternatives
-            end
-        end
-    end
-end
-
----@param graph VM.Graph
----@param entry VM.FlowPoint
----@param reached VM.FlowPoint[]
----@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
-local function recordLocalReads(graph, entry, reached, predecessors)
-    for _, point in ipairs(reached) do
-        for _, entryRead in ipairs(pointReads(point)) do
-            local read = entryRead.node
-            local declaration = graph.definitions[read]
-            if not declaration or not graph.reassignedLocals[declaration] then
-                goto continue
-            end
-            local captured = graph.capturedWrites[declaration] == true
-            local uncertain = captured and hasCallBefore(point, entryRead.order)
-            local visited, sources, pending = {}, {}, { point }
-            while #pending > 0 and not uncertain do
-                local current = table.remove(pending)
-                if not visited[current] then
-                    visited[current] = true
-                    if current == entry then
-                        uncertain = true
-                        break
-                    end
-                    for _, previous in ipairs(predecessors[current] or {}) do
-                        local source, effectUncertain = lastLocalEffect(previous, declaration, captured)
-                        if source then
-                            sources[source] = true
-                        elseif effectUncertain then
-                            uncertain = true
-                            break
-                        else
-                            pending[#pending+1] = previous
-                        end
-                    end
-                end
-            end
-            local ordered = {}
-            for source in pairs(sources) do
-                ordered[#ordered+1] = source
-            end
-            table.sort(ordered)
-            graph.valueReads[read] = not uncertain and ordered or false
-            ::continue::
-        end
-    end
-end
-
----@param left table<VM.FieldWrite, true>
----@param right? table<VM.FieldWrite, true>
----@return boolean
-local function sameWriteSet(left, right)
-    if not right then
-        return false
-    end
-    for write in pairs(left) do
-        if not right[write] then
-            return false
-        end
-    end
-    for write in pairs(right) do
-        if not left[write] then
-            return false
-        end
-    end
-    return true
-end
-
---- 计算进入各流点前在所有路径上都已执行的字段写入。
----@param reached VM.FlowPoint[]
----@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
----@param entry VM.FlowPoint
----@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
----@return table<VM.FlowPoint, table<VM.FieldWrite, true>?>
-local function solveDefiniteWrites(reached, predecessors, entry, pointWrites)
-    local definite = { [entry] = {} }
-    local changed = true
-    while changed do
-        changed = false
-        for _, point in ipairs(reached) do
-            if point ~= entry then
-                local result
-                for _, previous in ipairs(predecessors[point] or {}) do
-                    local known = definite[previous]
-                    if known then
-                        local merged = {}
-                        for write in pairs(known) do
-                            merged[write] = true
-                        end
-                        for _, write in ipairs(pointWrites[previous] or {}) do
-                            merged[write] = true
-                        end
-                        if not result then
-                            result = merged
-                        else
-                            for write in pairs(result) do
-                                if not merged[write] then
-                                    result[write] = nil
-                                end
-                            end
-                        end
-                    end
-                end
-                result = result or {}
-                if not sameWriteSet(result, definite[point]) then
-                    definite[point] = result
-                    changed = true
-                end
-            end
-        end
-    end
-    return definite
-end
-
---- 收集读点可达的字段写入，按由近到远排列；无法证明必然执行时标记为条件写入。
----@param point VM.FlowPoint
----@param order integer 读事件在流点中的序号
----@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
----@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
----@param definite table<VM.FlowPoint, table<VM.FieldWrite, true>?>
----@return { write: VM.FieldWrite, conditional?: true }[]
-local function collectFieldWrites(point, order, predecessors, pointWrites, definite)
-    local writes = {}
-    local seen = {}
-    local events = point.events or {}
-    for index = order - 1, 1, -1 do
-        local event = events[index]
-        if event.kind == 'field-write' and event.write and not seen[event.write] then
-            seen[event.write] = true
-            writes[#writes+1] = { write = event.write }
-        end
-    end
-    local required = definite[point] or {}
-    local visited = { [point] = true }
-    local pending = { point }
-    while #pending > 0 do
-        local current = table.remove(pending, 1)
-        for _, previous in ipairs(predecessors[current] or {}) do
-            if not visited[previous] then
-                visited[previous] = true
-                for _, write in ipairs(pointWrites[previous] or {}) do
-                    if not seen[write] then
-                        seen[write] = true
-                        writes[#writes+1] = {
-                            write = write,
-                            conditional = not required[write] or nil,
-                        }
-                    end
-                end
-                pending[#pending+1] = previous
-            end
-        end
-    end
-    return writes
-end
-
---- 记录每个字段读点可达的写入，供字段求值与状态查询复用。
----@param build VM.FlowBuild
----@param entry VM.FlowPoint
----@param reached VM.FlowPoint[]
----@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
-local function recordFieldReadWrites(build, entry, reached, predecessors)
-    local ast = build.ast
-    local graph = build.graph
-    local pointWrites = {}
-    local total = 0
-    for _, point in ipairs(reached) do
-        local writes
-        for _, event in ipairs(point.events or {}) do
-            if event.kind == 'field-write' and event.write then
-                writes = writes or {}
-                writes[#writes+1] = event.write
-            end
-        end
-        if writes then
-            pointWrites[point] = writes
-            total = total + #writes
-        end
-    end
-    if total == 0 then
-        return
-    end
-    local definite = solveDefiniteWrites(reached, predecessors, entry, pointWrites)
-    for _, point in ipairs(reached) do
-        for index, event in ipairs(point.events or {}) do
-            if event.kind == 'read' then
-                local node = assert(event.node)
-                local kind = ast.kind[node]
-                if kind == 'field' or kind == 'safe-field' then
-                    graph.fieldReadWrites[node] = collectFieldWrites(
-                        point, index, predecessors, pointWrites, definite
-                    )
-                end
             end
         end
     end
@@ -1443,8 +1205,8 @@ local function analyzeBlock(ast, graph, root)
         end
     end
     recordReadFacts(build, comparisonInputs, reached, castOverridden)
-    recordLocalReads(graph, entry, reached, predecessors)
-    recordFieldReadWrites(build, entry, reached, predecessors)
+    ls.vm.readLocalWrites(graph, entry, reached, predecessors)
+    ls.vm.readFieldWrites(build, entry, reached, predecessors)
 end
 
 --- 按可达控制流为局部和固定字段读点计算收窄事实。

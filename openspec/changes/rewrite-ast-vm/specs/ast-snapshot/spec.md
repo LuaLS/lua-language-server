@@ -81,6 +81,12 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 将前者实例化为 `42[]`，整数下标读取为 `42`；后者 SHALL 从数组元素反推 `T = string`
 - **AND** 读取注解数组 SHALL NOT 隐式添加 `nil`
 
+#### Scenario: 数字转换与整数索引读取
+- **WHEN** 将 `number`、`float`、`1.0` 或 `1.5` 转到 `integer`
+- **THEN** VM SHALL 允许前三者并拒绝 `1.5`；类型包含关系 SHALL 继续区分 `number` 和 `integer`
+- **AND** 动态数字键读取数组、普通索引表或类的整数索引 SHALL 返回可能命中的值，不因可能越界加入 `nil`
+- **AND** 索引和重载的宽窄、类型交集 SHALL 保留原有规则
+
 #### Scenario: 普通表字面量按已知数组范围反推
 - **WHEN** 直接将 `{42, [4] = false, tag = 'x'}` 或 `{42, 21}` 传给 `T[]` 形参
 - **THEN** VM SHALL 分别将 `T` 推断为 `42 | false | nil` 或 `42 | 21`，对应的实例化形参为 `(42 | false | nil)[]` 或 `(42 | 21)[]`

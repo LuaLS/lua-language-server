@@ -141,8 +141,9 @@ end
 
 ---@param source VM.SignaturePack
 ---@param target VM.SignaturePack
+---@param strict boolean
 ---@return boolean?
-local function packCanCast(source, target)
+local function packCanCast(source, target, strict)
     local complete = true
     for index = 1, math.max(source.n, target.n) do
         if not target.variadic and index > target.n then
@@ -154,7 +155,12 @@ local function packCanCast(source, target)
         and index >= target.n then
             break
         end
-        local compatible = ls.vm.canCast(packValue(source, index), packValue(target, index))
+        local compatible
+        if strict then
+            compatible = ls.vm.isSubtype(packValue(source, index), packValue(target, index))
+        else
+            compatible = ls.vm.canCast(packValue(source, index), packValue(target, index))
+        end
         if compatible == false then
             return false
         end
@@ -167,8 +173,9 @@ end
 
 ---@param source VM.Signature
 ---@param target VM.Signature
+---@param strict boolean
 ---@return boolean?
-local function signatureCanCast(source, target)
+local function signatureCanCast(source, target, strict)
     local sourceParameters = signaturePack(source, 'parameters')
     local targetParameters = signaturePack(target, 'parameters')
     local sourceReturns = signaturePack(source, 'returns')
@@ -179,11 +186,11 @@ local function signatureCanCast(source, target)
     or not targetReturns then
         return nil
     end
-    local parameters = packCanCast(targetParameters, sourceParameters)
+    local parameters = packCanCast(targetParameters, sourceParameters, strict)
     if parameters == false then
         return false
     end
-    local returns = packCanCast(sourceReturns, targetReturns)
+    local returns = packCanCast(sourceReturns, targetReturns, strict)
     if returns == false then
         return false
     end
@@ -204,11 +211,12 @@ local function signatureList(value)
     return { value }
 end
 
---- 判断源签名集合能否覆盖目标的每个签名，未判定时返回 nil。
+--- 判断源签名集合能否覆盖目标的每个签名，可选择按类型包含关系判断。
 ---@param source VM.Signature|VM.OverloadSet
 ---@param target VM.Signature|VM.OverloadSet
+---@param strict? boolean
 ---@return boolean?
-function ls.vm.signatureCanCast(source, target)
+function ls.vm.signatureCanCast(source, target, strict)
     local sources = signatureList(source)
     local targets = signatureList(target)
     local complete = true
@@ -216,7 +224,7 @@ function ls.vm.signatureCanCast(source, target)
         local matched = false
         local uncertain = false
         for _, sourceSignature in ipairs(sources) do
-            local compatible = signatureCanCast(sourceSignature, targetSignature)
+            local compatible = signatureCanCast(sourceSignature, targetSignature, strict == true)
             if compatible then
                 matched = true
                 break
@@ -351,6 +359,9 @@ local function matchesArguments(signature, arguments)
             local forward = ls.vm.canCast(member, expected)
             if forward == true then
                 matched = true
+                if type(member) == 'table' and ls.vm.isSubtype(member, expected) == false then
+                    special[index] = true
+                end
             elseif type(member) == 'table' and ls.vm.canCast(expected, member) == true then
                 matched = true
                 special[index] = true

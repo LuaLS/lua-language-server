@@ -255,6 +255,14 @@ local value = 0
 return value
 ]], 1)
 
+for _, types in ipairs { 'number & integer', 'integer & number' } do
+    expectReturnType([[
+    ---@type {}
+    local value
+    return value
+    ]] % { types }, 'integer')
+end
+
 expectReturn([[
 ---@type (number | nil) & nil
 local value = 1
@@ -1288,6 +1296,15 @@ return choose(value)
 ]], '"integer" | "number"')
 
 expectReturnType([[
+---@overload fun(value: integer, other: integer): 'integer'
+---@overload fun(value: number, other: number): 'number'
+local function choose(value, other) end
+---@type number
+local value
+return choose(value, 1)
+]], '"integer" | "number"')
+
+expectReturnType([[
 ---@overload fun(value: false): 'false'
 ---@overload fun(value: nil): 'nil'
 local function choose(value) end
@@ -1527,6 +1544,45 @@ local values
 local index
 return values[index]
 ]], 'string')
+
+for _, key in ipairs { 'number', 'float', 'any', 'unknown' } do
+    expectReturnType([[
+    ---@type string[]
+    local values
+    ---@type {}
+    local index
+    return values[index]
+    ]] % { key }, 'string')
+end
+
+expectReturnType([[
+---@alias Index float
+---@type string?[]
+local values
+---@type Index | 'missing'
+local index
+return values[index]
+]], 'string | nil')
+
+expectReturnType([[
+---@type string[]
+local values
+return values[1.0]
+]], 'string')
+
+expectReturn([[
+---@type string[]
+local values
+return values[1.5]
+]], nil)
+
+expectFieldStatuses([[
+---@type false[]
+local values
+---@type number
+local index
+return values[index], values[1.5]
+]], { { 'found', true, false }, { 'missing', true } })
 
 expectReturnType([[
 ---@type string?[]
@@ -1817,6 +1873,40 @@ local value
 local key
 return value[key]
 ]], 'boolean | string')
+
+for _, key in ipairs { 'number', 'float', 'any', 'unknown' } do
+    local keyAlias = '---@alias Key {}\n' % { key }
+    expectReturnType(keyAlias .. [[
+    ---@type { [integer]: string }
+    local value
+    ---@type Key
+    local key
+    return value[key]
+    ]], 'string')
+    expectReturnType(keyAlias .. [[
+    ---@class IntegerIndexed
+    ---@field [integer] string
+    ---@type IntegerIndexed
+    local value
+    ---@type Key
+    local key
+    return value[key]
+    ]], 'string')
+end
+
+expectReturn([[
+---@type { [integer]: string }
+local value
+return value[1.5]
+]], nil)
+
+expectIncomplete [[
+---@class IntegerIndexed
+---@field [integer] string
+---@type IntegerIndexed
+local value
+return value[1.5]
+]]
 
 expectReturnType([[
 ---@type { [string]: boolean }?
@@ -2983,6 +3073,14 @@ expectReturnType([[
 local function choose(a) end
 return choose(42)
 ]], 'any')
+
+expectReturnType([[
+---@type fun<T>(a: T | integer): T
+local function choose(a) end
+---@type number
+local input
+return choose(input)
+]], 'number')
 
 expectReturn([[
 ---@type fun<T>(a: nil | T): T

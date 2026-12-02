@@ -82,8 +82,8 @@ function ls.vm.isMoreSpecific(left, right)
     if rightKind == 'any' then
         return true
     end
-    local forward = ls.vm.canCast(left, right)
-    local backward = ls.vm.canCast(right, left)
+    local forward = ls.vm.isSubtype(left, right)
+    local backward = ls.vm.isSubtype(right, left)
     if forward == true and backward == false then
         return true
     end
@@ -351,8 +351,9 @@ end
 --- 判断源基础类型能否转到目标类型；尚未支持或规则未定时返回 nil。
 ---@param source? VM.Value
 ---@param target? VM.Value
+---@param strict boolean
 ---@return boolean?
-local function canCast(source, target)
+local function canCast(source, target, strict)
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
     local sourceMembers = ls.vm.asUnion(source)
@@ -360,7 +361,7 @@ local function canCast(source, target)
     if sourceMembers then
         local complete = true
         for index = 1, sourceMembers.n do
-            local compatible = canCast(sourceMembers[index], target)
+            local compatible = canCast(sourceMembers[index], target, strict)
             if compatible == false then
                 return false
             end
@@ -376,7 +377,7 @@ local function canCast(source, target)
     if targetMembers then
         local complete = true
         for index = 1, targetMembers.n do
-            local compatible = canCast(source, targetMembers[index])
+            local compatible = canCast(source, targetMembers[index], strict)
             if compatible then
                 return true
             end
@@ -392,6 +393,9 @@ local function canCast(source, target)
 
     local sourceArray, targetArray = sourceType?.array, targetType?.array
     if sourceArray and targetArray then
+        if strict then
+            return ls.vm.isSubtype(sourceArray[1], targetArray[1])
+        end
         return ls.vm.canCast(sourceArray[1], targetArray[1])
     end
     local from, to = basicKind(source, sourceType), basicKind(target, targetType)
@@ -420,7 +424,7 @@ local function canCast(source, target)
         if ls.vm.isFunctionSignature(source) and ls.vm.isFunctionSignature(target) then
             ---@cast source VM.Signature|VM.OverloadSet
             ---@cast target VM.Signature|VM.OverloadSet
-            return ls.vm.signatureCanCast(source, target)
+            return ls.vm.signatureCanCast(source, target, strict)
         end
         return true
     end
@@ -430,7 +434,24 @@ local function canCast(source, target)
     if to == 'integer' and type(source) == 'number' then
         return math.tointeger(source) ~= nil
     end
+    if not strict and to == 'integer' and (from == 'number' or from == 'float') then
+        return true
+    end
     return from == to or (to == 'number' and (from == 'integer' or from == 'float'))
+end
+
+---@param source? VM.Value
+---@param target? VM.Value
+---@param strict boolean
+---@return boolean?
+local function compareTypes(source, target, strict)
+    local sourceComplete, targetComplete
+    source, sourceComplete = ls.vm.expandAliases(source)
+    target, targetComplete = ls.vm.expandAliases(target)
+    if not sourceComplete or not targetComplete then
+        return nil
+    end
+    return canCast(source, target, strict)
 end
 
 --- 判断源类型能否转到目标类型，必要时展开别名。
@@ -438,11 +459,13 @@ end
 ---@param target? VM.Value
 ---@return boolean?
 function ls.vm.canCast(source, target)
-    local sourceComplete, targetComplete
-    source, sourceComplete = ls.vm.expandAliases(source)
-    target, targetComplete = ls.vm.expandAliases(target)
-    if not sourceComplete or not targetComplete then
-        return nil
-    end
-    return canCast(source, target)
+    return compareTypes(source, target, false)
+end
+
+--- 按类型包含关系判断源类型，必要时展开别名。
+---@param source? VM.Value
+---@param target? VM.Value
+---@return boolean?
+function ls.vm.isSubtype(source, target)
+    return compareTypes(source, target, true)
 end

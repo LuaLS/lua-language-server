@@ -6,6 +6,7 @@ local never = createType 'never'
 local unknown = createType 'unknown'
 local integer = createType 'integer'
 local number = createType 'number'
+local float = createType 'float'
 local boolean = createType 'boolean'
 local string = createType 'string'
 
@@ -33,13 +34,20 @@ directions(1, integer, true, false)
 directions(1.0, integer, true, false)
 directions(1.1, integer, false, false)
 directions(1.1, number, true, false)
-directions(integer, number, true, false)
+directions(integer, number, true, true)
+directions(float, integer, true, false)
 directions(true, false, false, false)
 directions(true, boolean, true, false)
 directions(false, boolean, true, false)
 directions('abc', "abc", true, true)
 directions('abc', string, true, false)
 directions(number, string, false, false)
+
+lt.assertEquals(ls.vm.isMoreSpecific(integer, number), true)
+lt.assertEquals(ls.vm.isMoreSpecific(number, integer), false)
+lt.assertEquals(ls.vm.isMoreSpecific(ls.vm.createArray(integer), ls.vm.createArray(number)), true)
+lt.assertEquals(ls.vm.isSubtype(number, integer), false)
+lt.assertEquals(ls.vm.isSubtype(float, integer), false)
 
 local function unionOf(...)
     local union = ls.vm.createUnion()
@@ -118,7 +126,11 @@ return choose
 ]]
 lt.assertEquals(canCast(overloadOnly, integerToString), true)
 
-directions(signature 'fun(value: number): integer', signature 'fun(value: integer): number', true, false)
+directions(signature 'fun(value: number): integer', signature 'fun(value: integer): number', true, true)
+lt.assertEquals(ls.vm.isMoreSpecific(
+    signature 'fun(value: number): integer',
+    signature 'fun(value: integer): number'
+), true)
 directions(signature 'fun(value?: string)', signature 'fun(value: string)', true, false)
 directions(signature 'fun()', signature 'fun(value: string)', true, false)
 directions(signature 'fun(): (false, string)', signature 'fun(): false', true, false)
@@ -139,7 +151,7 @@ directions(
     signature 'fun(callback: fun(value: integer): number)',
     signature 'fun(callback: fun(value: number): integer)',
     true,
-    false
+    true
 )
 
 local aliasSignature = functionValue [[

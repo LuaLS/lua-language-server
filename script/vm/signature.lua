@@ -651,7 +651,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         return true
     end
     if kind == 'cat-intersection' then
-        local compatible = ls.vm.canCast(actual, constraint)
+        local compatible = ls.vm.isSubtype(actual, constraint)
         if not compatible then
             return compatible == false
         end
@@ -664,7 +664,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         if union then
             local remaining = ls.vm.createUnion()
             for _, member in union:each() do
-                local covered = ls.vm.canCast(member, constraint)
+                local covered = ls.vm.isSubtype(member, constraint)
                 if covered == nil then
                     return false
                 end
@@ -677,7 +677,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
             end
             actual = remaining:result()
         elseif not (tableLiteral and constraint == nil) then
-            local covered = ls.vm.canCast(expanded, constraint)
+            local covered = ls.vm.isSubtype(expanded, constraint)
             if covered ~= false then
                 return covered == true
             end

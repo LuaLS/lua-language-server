@@ -231,8 +231,8 @@ local function intersectTypeMember(left, right, never)
         end
         return left, true
     end
-    local forward = ls.vm.canCast(left, right)
-    local backward = ls.vm.canCast(right, left)
+    local forward = ls.vm.isSubtype(left, right)
+    local backward = ls.vm.isSubtype(right, left)
     if forward then
         return left, true
     end

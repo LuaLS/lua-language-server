@@ -183,6 +183,41 @@ local function evaluateTupleField(slots, key, queryStatus)
     return nil, not queryStatus, 'missing'
 end
 
+---@param array VM.ValuePack
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateArrayField(array, key, queryStatus)
+    local union = ls.vm.asUnion(key)
+    if union then
+        return evaluateFieldKeyUnion(union, queryStatus, function (member)
+            return evaluateArrayField(array, member, queryStatus)
+        end)
+    end
+    if type(key) == 'number' then
+        if key >= 1 and math.tointeger(key) then
+            return array[1], not queryStatus, 'found'
+        end
+        return nil, not queryStatus, 'missing'
+    end
+    if isDynamicFieldKey(key) then
+        assert(key ~= nil)
+        local matched = matchesDynamicField(key, ls.vm.typeValue('integer'))
+        if matched == true then
+            return array[1], not queryStatus, 'found'
+        end
+        if matched == false then
+            return nil, not queryStatus, 'missing'
+        end
+    end
+    if key == nil or type(key) == 'string' or type(key) == 'boolean' then
+        return nil, not queryStatus, 'missing'
+    end
+    return nil, false, 'unknown'
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.AstSnapshot
@@ -794,19 +829,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
     local abstract = ls.vm.asType(base)
     if abstract then
         if abstract.array then
-            if type(key) == 'number' then
-                if key >= 1 and key % 1 == 0 then
-                    return abstract.array[1], true, 'found'
-                end
-                return nil, true, 'missing'
-            end
-            if ls.vm.asType(key)?.type == 'integer' then
-                return abstract.array[1], true, 'found'
-            end
-            if key == nil or type(key) == 'string' or type(key) == 'boolean' then
-                return nil, true, 'missing'
-            end
-            return nil, false, 'unknown'
+            return evaluateArrayField(abstract.array, key, queryStatus)
         end
         if abstract.indexer or abstract.indexers then
             return evaluateIndexTableField(abstract, key, queryStatus)

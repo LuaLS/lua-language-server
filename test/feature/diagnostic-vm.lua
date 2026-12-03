@@ -236,3 +236,94 @@ expectDiagnostics([[
 ---@field [A] A
 ---@field [A] true
 ]], { 'duplicate-doc-field', 'duplicate-doc-field' })
+
+expectDiagnostics([[
+local function <?f?>()
+    local _ = 1
+end
+]], { 'unused-function' })
+
+expectDiagnostics([[
+local function f()
+    local _ = 1
+end
+print(f)
+]], {})
+
+expectDiagnostics([[
+local function _()
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+do
+    ::<?continue?>::
+end
+]], { 'unused-label' })
+
+expectDiagnostics([[
+do
+    goto continue
+    ::continue::
+end
+]], {})
+
+expectDiagnostics([[
+local function f(...)
+    local _ = 1
+end
+print(f)
+]], { 'unused-vararg' })
+
+expectDiagnostics([[
+local function f(...)
+    print(...)
+end
+print(f)
+]], {})
+
+expectDiagnostics([[
+local x = 1
+print(x)
+local <?x?> = 2
+print(x)
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+local function f(a, <?a?>)
+    return a
+end
+f(1, 2)
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+local function f(a)
+    local <?a?> = 1
+    return a
+end
+f(1)
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+local t = {}
+function t:m(<?self?>)
+    return self
+end
+t:m()
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+for k, <?k?> in pairs({}) do
+    print(k)
+end
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+do
+    local x = 1
+    print(x)
+end
+local x = 2
+print(x)
+]], {})

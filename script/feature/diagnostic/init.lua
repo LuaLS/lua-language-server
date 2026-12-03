@@ -173,8 +173,11 @@ require 'feature.diagnostic.providers.duplicate-doc-param'
 require 'feature.diagnostic.providers.duplicate-doc-alias'
 require 'feature.diagnostic.providers.duplicate-doc-field'
 require 'feature.diagnostic.providers.unused-local'
+require 'feature.diagnostic.providers.unused-function'
+require 'feature.diagnostic.providers.unused-label'
+require 'feature.diagnostic.providers.unused-vararg'
+require 'feature.diagnostic.providers.redefined-local'
 -- [SKIPPED][diagnostic-vm] 其余 provider 仍依赖旧 AST / scope.rt，迁移完成前不加载：
--- unused-function、unused-label、unused-vararg、redefined-local、
 -- duplicate-index、unknown-cast-variable、
 -- undefined-doc-name、undefined-doc-class、doc-field-no-class、circle-doc-class、
 -- incomplete-signature-doc、missing-global-doc、

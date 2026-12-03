@@ -71,13 +71,37 @@ while true do
     ---@type number
     local x = 1
 end
-]], {})
+]], { 'unused-local' })
 
-expectDiagnostics('local x = 1 \n', { 'trailing-space' })
+expectDiagnostics('local x = 1 \n', { 'trailing-space', 'unused-local' })
 
-expectDiagnostics('local x = 1\n', {})
+expectDiagnostics('local x = 1\n', { 'unused-local' })
 
 expectDiagnostics('-- comment \n', {})
+
+expectDiagnostics([[
+local x = 1
+x = x
+]], {})
+
+expectDiagnostics([[
+local x = 1
+x = 2
+]], { 'unused-local' })
+
+expectDiagnostics([[
+local _ = 1
+]], {})
+
+expectDiagnostics([[
+local x = 1
+local y = x
+]], { 'unused-local' })
+
+expectDiagnostics([[
+local t = {}
+t.x = 1
+]], {})
 
 expectDiagnostics([[
 local function _()
@@ -165,3 +189,50 @@ end
 f(1)
 g(1)
 ]], {})
+
+expectDiagnostics([[
+---@alias A integer
+---@alias A integer
+]], { 'duplicate-doc-alias', 'duplicate-doc-alias' })
+
+expectDiagnostics([[
+---@class A
+---@class B
+---@alias A B
+]], { 'duplicate-doc-alias' })
+
+expectDiagnostics([[
+---@alias A integer
+---@alias(partial) A integer
+]], {})
+
+expectDiagnostics([[
+---@alias A integer
+---@alias B string
+]], {})
+
+expectDiagnostics([[
+---@class A
+---@field x Class
+---@field x Class
+]], { 'duplicate-doc-field', 'duplicate-doc-field' })
+
+expectDiagnostics([[
+---@class Emit
+---@field on fun(eventName: string, cb: function)
+---@field on fun(eventName: '"died"', cb: fun(i: integer))
+]], {})
+
+expectDiagnostics([[
+---@class A
+---@class B
+---@field [integer] A
+---@field [A] true
+]], {})
+
+expectDiagnostics([[
+---@class A
+---@class B
+---@field [A] A
+---@field [A] true
+]], { 'duplicate-doc-field', 'duplicate-doc-field' })

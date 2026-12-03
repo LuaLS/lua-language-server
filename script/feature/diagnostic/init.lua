@@ -170,11 +170,14 @@ require 'feature.diagnostic.providers.redundant-return'
 require 'feature.diagnostic.providers.code-after-break'
 require 'feature.diagnostic.providers.unknown-diag-code'
 require 'feature.diagnostic.providers.duplicate-doc-param'
+require 'feature.diagnostic.providers.duplicate-doc-alias'
+require 'feature.diagnostic.providers.duplicate-doc-field'
+require 'feature.diagnostic.providers.unused-local'
 -- [SKIPPED][diagnostic-vm] 其余 provider 仍依赖旧 AST / scope.rt，迁移完成前不加载：
--- unused-local、unused-function、unused-label、unused-vararg、redefined-local、
--- duplicate-index、duplicate-doc-alias、unknown-cast-variable、
+-- unused-function、unused-label、unused-vararg、redefined-local、
+-- duplicate-index、unknown-cast-variable、
 -- undefined-doc-name、undefined-doc-class、doc-field-no-class、circle-doc-class、
--- duplicate-doc-field、incomplete-signature-doc、missing-global-doc、
+-- incomplete-signature-doc、missing-global-doc、
 -- unbalanced-assignments、lowercase-global、global-element、redundant-value、
 -- count-down-loop、undefined-doc-param、close-non-object、newline-call、newfield-call、
 -- undefined-field、undefined-global、deprecated、discard-returns、need-check-nil、

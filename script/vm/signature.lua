@@ -18,6 +18,7 @@
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
 ---@field canInferReturns? true
 ---@field returnsInferred? true
+---@field variadicReturns? true
 
 local signatureKind = {}
 ---@type VM.AnnotationHelpers
@@ -377,6 +378,7 @@ end
 local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterEntries = annotation and {} or nil
     local returns = {}
+    local variadicReturns = false
     local varargType
     local group = ast.annotationGroups[annotation]
     local generics = {}
@@ -443,6 +445,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                         }
                     end
                     returns[#returns+1] = typed
+                elseif ast.data[entry] == 'spread' or ast.data[entry] == 'spread-optional' then
+                    variadicReturns = true
                 end
                 entry = ast.next[entry]
             end
@@ -484,7 +488,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local canInferReturns
     if #returns == 0 then
         returns[1] = { type = 'any' }
-        canInferReturns = true
+        canInferReturns = not variadicReturns or nil
     end
     local async, nodiscard
     if group then
@@ -509,6 +513,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         returns = returns,
         generics = generics,
         canInferReturns = canInferReturns,
+        variadicReturns = variadicReturns or nil,
         async = async,
         nodiscard = nodiscard,
     }, true
@@ -974,6 +979,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         generics = {},
         variadic = signature.variadic,
         noReturn = signature.noReturn,
+        variadicReturns = signature.variadicReturns,
         async = signature.async,
         nodiscard = signature.nodiscard,
         narrowArguments = signature.narrowArguments,
@@ -1017,6 +1023,9 @@ end
 ---@return VM.ValuePack
 local function getReturnPack(signature)
     local results = { n = 0 }
+    if signature.variadicReturns then
+        results.variadic = true
+    end
     for _, result in ipairs(signature.returns) do
         local pack = result.pack
         if result.spread and pack then
@@ -1239,6 +1248,10 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
                 break
             end
             if child == tail and type(value) == 'table' and value.n then
+                if value.variadic then
+                    complete = false
+                    break
+                end
                 for index = 1, value.n do
                     values.n = values.n + 1
                     values[values.n] = value[index]

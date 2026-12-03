@@ -413,7 +413,15 @@
 
 ## 诊断：签名槽位计数与 nil 兼容性
 
-- 断言：最少实参数量取从右往左第一个不可 `nil` 的形参下标；形参未注解按 `any`、基础非空类型名（`boolean`/`string`/`integer`/`float`/`number`/`table`/`function`/`thread`/`userdata`）不可 `nil`，其余按可能 `nil`。最多实参数量为形参数量，变参签名视为无限。返回必要数量统计非可选且不可 `nil` 的注解返回槽；返回槽上限为注解返回数量；含可选、展开或 `...` 返回或仅可推断返回时不判定。末位实参为调用且返回值数量可确定时参与实参数量展开，推断返回与重载集合保守不展开。方法调用按隐式 `self` 平移最少/最多数量。
+- 断言：最少实参数量取从右往左第一个不可 `nil` 的形参下标；形参未注解按 `any`、基础非空类型名（`boolean`/`string`/`integer`/`float`/`number`/`table`/`function`/`thread`/`userdata`）不可 `nil`，其余按可能 `nil`。最多实参数量为形参数量，变参签名视为无限。返回必要数量统计非可选且不可 `nil` 的注解返回槽；返回槽上限为注解返回数量；含可选、展开或 `...` 返回时不判定。末位实参为调用且返回值数量可确定时参与实参数量展开，数量无法确定时不报告缺少参数。方法调用按隐式 `self` 平移最少/最多数量。
 - 证据：`test/feature/diagnostic-vm.lua`（`missing-parameter` 的 `any`/`boolean` 组合与 `pair()` 展开、`redundant-parameter` 的变参/重载/方法、`missing-return-value` 的可选返回与调用展开、`redundant-return-value` 的返回槽上限）。
 - 代码：`script/feature/diagnostic/signature-info.lua`；`script/feature/diagnostic/providers/missing-parameter.lua`、`redundant-parameter.lua`、`missing-return-value.lua`、`redundant-return-value.lua`。
+- 状态：成立（2026-12-03）。
+
+## 诊断：实参与返回按 VM 求值槽位比较，变参返回计数未知
+
+- 断言：参数类型与返回值类型诊断按 VM 实参槽 / 返回槽逐槽比较：末位调用用 `VM:evaluateReturns` 展开全部返回槽，非末位与括号只取一项，各返回路径长度不一致的槽位不比较，求值未完成的槽位跳过。函数体返回推断完成（`returnsInferred`）后 `returnsCount` 采用推断槽数；`---@return ...` 这类变参返回在签名上标记 `variadicReturns`，返回包标记 `variadic`，函数体返回推断遇到该标记即放弃，缺少参数与返回数量检查保持未知。`mergeReturnPacks` 保留变参标记。
+- 证据：`test/feature/diagnostic-vm.lua`（CR-018 推断/注解双返回与括号限制、CR-020 第二实参槽不匹配、CR-019 直接返回调用与非末位调用；原 `spread`/`wait` 链保持无诊断）。
+- 代码：`script/vm/semantic.lua` 的 `VM:evaluateReturns`；`script/vm/signature.lua` 的 `declaredSignature`、`instantiateSignature`、`getReturnPack`、`inferFunctionReturns`；`script/vm/signature-overload.lua` 的 `mergeReturnPacks`；`script/feature/diagnostic/signature-info.lua` 的 `returnsCount`、`returnPack`、`packSlot`。
+- 边界：变参返回的调用按一个 `any` 槽参与类型检查；展开数量未知的实参不参与缺少参数判断。
 - 状态：成立（2026-12-03）。

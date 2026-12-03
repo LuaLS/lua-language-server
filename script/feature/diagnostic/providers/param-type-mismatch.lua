@@ -44,6 +44,33 @@ local function accepts(signature, index, actual)
     return true
 end
 
+--- 收集实参求值后的槽位；末位调用按返回值展开。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param arguments integer[]
+---@return { node: integer, value: VM.Value?, complete: boolean }[]
+local function argumentSlots(vm, uri, ast, arguments)
+    local slots = {}
+    for index, argument in ipairs(arguments) do
+        if index == #arguments and ls.vm.isCall(ast.kind[argument]) then
+            local pack = info.returnPack(vm, uri, argument)
+            if pack then
+                for slotIndex = 1, pack.n do
+                    local value, exists = info.packSlot(pack, slotIndex)
+                    slots[#slots+1] = { node = argument, value = value, complete = exists }
+                end
+            else
+                slots[#slots+1] = { node = argument, complete = false }
+            end
+        else
+            local value, complete = vm:evaluate(uri, argument)
+            slots[#slots+1] = { node = argument, value = value, complete = complete }
+        end
+    end
+    return slots
+end
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
@@ -61,13 +88,13 @@ local function paramTypeMismatchProvider(param, callback)
                     signatures[#signatures+1] = signature
                 end)
                 if #signatures > 0 then
-                    for index, argument in ipairs(arguments) do
-                        local actual, complete = vm:evaluate(uri, argument)
-                        if complete then
+                    local slots = argumentSlots(vm, uri, ast, arguments)
+                    for index, slot in ipairs(slots) do
+                        if slot.complete then
                             local rejected = true
                             local expectedView
                             for _, signature in ipairs(signatures) do
-                                local accepted, view = accepts(signature, index, actual)
+                                local accepted, view = accepts(signature, index, slot.value)
                                 if accepted then
                                     rejected = false
                                     break
@@ -75,14 +102,14 @@ local function paramTypeMismatchProvider(param, callback)
                                 expectedView = expectedView or view
                             end
                             if rejected and expectedView then
-                                local start, finish = guide.getRange(ast, argument)
+                                local start, finish = guide.getRange(ast, slot.node)
                                 callback {
                                     code    = 'param-type-mismatch',
                                     level   = 0,
                                     start   = start,
                                     finish  = finish,
                                     message = 'Cannot assign `{}` to parameter `{}`.' % {
-                                        ls.vm.viewValue(actual),
+                                        ls.vm.viewValue(slot.value),
                                         expectedView,
                                     },
                                 }

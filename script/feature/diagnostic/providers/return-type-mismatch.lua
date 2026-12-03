@@ -25,6 +25,37 @@ local function accepts(signature, index, actual)
     return true
 end
 
+--- 收集 `return` 语句贡献的槽位；末位调用按返回值展开。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param statement integer
+---@return { node: integer, value: VM.Value?, complete: boolean }[]
+local function returnSlots(vm, uri, ast, statement)
+    local values = info.returnValues(ast, statement)
+    local slots = {}
+    for index, expression in ipairs(values) do
+        local kind = ast.kind[expression]
+        if index == #values and ls.vm.isCall(kind) then
+            local pack = info.returnPack(vm, uri, expression)
+            if pack then
+                for slotIndex = 1, pack.n do
+                    local value, exists = info.packSlot(pack, slotIndex)
+                    slots[#slots+1] = { node = expression, value = value, complete = exists }
+                end
+            else
+                slots[#slots+1] = { node = expression, complete = false }
+            end
+        elseif kind == 'varargs' then
+            slots[#slots+1] = { node = expression, complete = false }
+        else
+            local value, complete = vm:evaluate(uri, expression)
+            slots[#slots+1] = { node = expression, value = value, complete = complete }
+        end
+    end
+    return slots
+end
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
@@ -44,20 +75,13 @@ local function returnTypeMismatchProvider(param, callback)
                 local statement = body and ast.first[body]
                 while statement do
                     if ast.kind[statement] == 'return' then
-                        local values = info.returnValues(ast, statement)
-                        for index, expression in ipairs(values) do
-                            local expressionKind = ast.kind[expression]
-                            local actual, complete
-                            if  expressionKind ~= 'call'
-                            and expressionKind ~= 'safe-call'
-                            and expressionKind ~= 'varargs' then
-                                actual, complete = vm:evaluate(uri, expression)
-                            end
-                            if complete then
+                        local slots = returnSlots(vm, uri, ast, statement)
+                        for index, slot in ipairs(slots) do
+                            if slot.complete then
                                 local rejected = true
                                 local expectedView
                                 for _, signature in ipairs(signatures) do
-                                    local accepted, view = accepts(signature, index, actual)
+                                    local accepted, view = accepts(signature, index, slot.value)
                                     if accepted then
                                         rejected = false
                                         break
@@ -65,14 +89,14 @@ local function returnTypeMismatchProvider(param, callback)
                                     expectedView = expectedView or view
                                 end
                                 if rejected and expectedView then
-                                    local start, finish = guide.getRange(ast, expression)
+                                    local start, finish = guide.getRange(ast, slot.node)
                                     callback {
                                         code    = 'return-type-mismatch',
                                         level   = 0,
                                         start   = start,
                                         finish  = finish,
                                         message = 'Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.'
-                                            % { index, expectedView, ls.vm.viewValue(actual) },
+                                            % { index, expectedView, ls.vm.viewValue(slot.value) },
                                     }
                                 end
                             end

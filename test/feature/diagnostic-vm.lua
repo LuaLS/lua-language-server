@@ -1584,6 +1584,110 @@ f(pair())
 ]], {})
 
 expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+local function g()
+    return 'a', 2
+end
+f(g())
+]], {})
+
+expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+local function g()
+    return 'a'
+end
+f(g())
+]], { 'missing-parameter' })
+
+expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+---@return string, number
+local function g()
+    return 'a', 2
+end
+f((g()))
+]], { 'missing-parameter' })
+
+expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+---@return string, string
+local function g()
+    return 'a', 'b'
+end
+f(g())
+]], { 'param-type-mismatch' })
+
+expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+---@return string, number
+local function g()
+    return 'a', 2
+end
+f(g())
+]], {})
+
+expectDiagnostics([[
+local function g()
+    return 's'
+end
+---@return number
+local function f()
+    return g()
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+local function g()
+    return 's'
+end
+---@return number, number
+local function f()
+    return g(), 1
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@return string, string
+local function g()
+    return 'a', 'b'
+end
+---@return string, number
+local function f()
+    return g()
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@return string, number
+local function g()
+    return 'a', 2
+end
+---@return string, number
+local function f()
+    return g()
+end
+f()
+]], {})
+
+expectDiagnostics([[
 ---@return number
 local function f()
     return

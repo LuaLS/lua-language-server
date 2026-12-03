@@ -29,13 +29,18 @@ local function missingParameterProvider(param, callback)
                     callArgs = callArgs + 1
                 end
                 local last = arguments[#arguments]
+                local known = true
                 if last then
                     local expanded = info.expandedReturns(vm, uri, ast, last)
-                    if expanded and expanded > 1 then
-                        callArgs = callArgs + expanded - 1
+                    if expanded then
+                        if expanded > 1 then
+                            callArgs = callArgs + expanded - 1
+                        end
+                    else
+                        known = false
                     end
                 end
-                if callArgs < minParameters then
+                if known and callArgs < minParameters then
                     local start, finish = guide.getRange(ast, node)
                     callback {
                         code    = 'missing-parameter',

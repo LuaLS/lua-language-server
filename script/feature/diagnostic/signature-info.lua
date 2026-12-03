@@ -81,7 +81,10 @@ end
 ---@param signature VM.Signature
 ---@return integer?
 function M.returnsCount(signature)
-    if signature.canInferReturns then
+    if signature.canInferReturns and not signature.returnsInferred then
+        return nil
+    end
+    if signature.variadicReturns then
         return nil
     end
     local count = 0
@@ -101,7 +104,7 @@ end
 ---@param signature VM.Signature
 ---@return integer?
 function M.returnSlots(signature)
-    if signature.canInferReturns then
+    if signature.canInferReturns or signature.variadicReturns then
         return nil
     end
     if #signature.returns == 0 then
@@ -119,7 +122,7 @@ end
 ---@param signature VM.Signature
 ---@return integer?
 function M.requiredReturns(signature)
-    if signature.canInferReturns then
+    if signature.canInferReturns or signature.variadicReturns then
         return nil
     end
     if #signature.returns == 0 then
@@ -191,6 +194,42 @@ function M.expandedReturns(vm, uri, ast, argument)
         return nil
     end
     return count
+end
+
+--- 求调用展开后的返回值包；无法确定时为 `nil`。
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return VM.ValuePack?
+function M.returnPack(vm, uri, node)
+    local pack, complete = vm:evaluateReturns(uri, node)
+    if not complete or type(pack) ~= 'table' or not pack.n then
+        return nil
+    end
+    return pack
+end
+
+--- 取得值包在指定槽位的值；该槽并非所有返回路径都有时为 `nil, false`。
+---@param pack VM.ValuePack
+---@param index integer
+---@return VM.Value? value
+---@return boolean exists
+function M.packSlot(pack, index)
+    local alternatives = pack.alternatives
+    if not alternatives then
+        if index > pack.n then
+            return nil, false
+        end
+        return pack[index], true
+    end
+    local members = ls.vm.createUnion()
+    for _, alternative in ipairs(alternatives) do
+        if index > alternative.n then
+            return nil, false
+        end
+        members:add(alternative[index])
+    end
+    return members:result(), true
 end
 
 --- 收集 `return` 语句的值节点。

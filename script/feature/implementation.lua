@@ -1,4 +1,6 @@
 local guide = require 'parser.guide'
+---@type VM.AnnotationHelpers
+local annotation = require 'vm.annotation'
 
 ---@class Feature.Implementation.Param
 ---@field uri Uri
@@ -58,7 +60,10 @@ local fieldKinds = {
     ['safe-method'] = true,
 }
 
-local symbolKinds = { 'read', 'name', 'param', 'vararg-param', 'field', 'safe-field', 'method', 'safe-method', 'table-name' }
+local symbolKinds = {
+    'read', 'name', 'param', 'vararg-param', 'field', 'safe-field', 'method', 'safe-method',
+    'table-name', 'cat-entry-name', 'cat-name',
+}
 
 --- 查找光标处最内层的符号节点。
 ---@param param Feature.Implementation.Param
@@ -143,6 +148,65 @@ local function tableOwner(ast, tableNode)
     end
 end
 
+--- 取得类的基类型名列表。
+---@param ast LuaParser.Ast
+---@param classNode integer
+---@return table<string, true>
+local function classBases(ast, classNode)
+    local bases = {}
+    local base = annotation.declarationBody(ast, classNode)
+    while base do
+        if ast.kind[base] == 'cat-name' then
+            bases[ast.data[base]] = true
+        end
+        base = ast.next[base]
+    end
+    return bases
+end
+
+--- 查找声明指定字段名的类。
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return integer?
+local function classFieldOwner(ast, nodeId)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'class' then
+            local group = ast.annotationGroups[node]
+            local current = ast.next[node]
+            while group and current and ast.annotationGroups[current] == group and ast.kind[current] ~= 'class' do
+                if ast.kind[current] == 'cat-field' then
+                    local entry = ast.first[current]
+                    if ast.kind[entry] == 'cat-visibility' then
+                        entry = ast.next[entry]
+                    end
+                    if ast.first[entry] == nodeId then
+                        return node
+                    end
+                end
+                current = ast.next[current]
+            end
+        end
+    end
+end
+
+--- 查找包含指定基类型名的类声明。
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return integer?
+local function enclosingClass(ast, nodeId)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'class' then
+            local base = annotation.declarationBody(ast, node)
+            while base do
+                if base == nodeId then
+                    return node
+                end
+                base = ast.next[base]
+            end
+        end
+    end
+end
+
 --- 内置实现位置：变量的声明与写入、同接收者字段/方法的写入。
 ls.feature.provider.implementation(function (param, action)
     local nodeId = findSymbolNode(param)
@@ -169,7 +233,8 @@ ls.feature.provider.implementation(function (param, action)
     ---@param key VM.Value
     ---@param receiverDeclaration? integer
     ---@param receiverName? string
-    local function collectFields(key, receiverDeclaration, receiverName)
+    ---@param withValue? boolean 表项同时报告函数初值
+    local function collectFields(key, receiverDeclaration, receiverName, withValue)
         for node, nodeKind in ipairs(ast.kind) do
             if fieldKinds[nodeKind] then
                 local otherReceiver = ast.first[node]
@@ -202,7 +267,7 @@ ls.feature.provider.implementation(function (param, action)
                         local start = guide.getRange(ast, node)
                         push(start, start + #key)
                         local value = ast.first[node]
-                        if value and ast.kind[value] == 'function' then
+                        if withValue and value and ast.kind[value] == 'function' then
                             push(guide.getRange(ast, value))
                         end
                     end
@@ -211,12 +276,95 @@ ls.feature.provider.implementation(function (param, action)
         end
     end
 
+    local annotationSymbol
+    if kind == 'cat-entry-name' then
+        annotationSymbol = classFieldOwner(ast, nodeId)
+    elseif kind == 'cat-name' then
+        annotationSymbol = enclosingClass(ast, nodeId)
+    end
+    if annotationSymbol then
+        local classesByName = {}
+        for node, nodeKind in ipairs(ast.kind) do
+            if nodeKind == 'class' then
+                local name = ast.data[node]
+                if name then
+                    local list = classesByName[name]
+                    if not list then
+                        list = {}
+                        classesByName[name] = list
+                    end
+                    list[#list+1] = node
+                end
+            end
+        end
+        ---@param classNode integer
+        ---@param result table<string, true>
+        ---@param visited table<string, true>
+        local function collectAncestors(classNode, result, visited)
+            for base in pairs(classBases(ast, classNode)) do
+                result[base] = true
+                if not visited[base] then
+                    visited[base] = true
+                    for _, parent in ipairs(classesByName[base] or {}) do
+                        collectAncestors(parent, result, visited)
+                    end
+                end
+            end
+        end
+        local targetName = kind == 'cat-name' and ast.data[nodeId] or ast.data[annotationSymbol]
+        if kind == 'cat-name' then
+            for name, nodes in pairs(classesByName) do
+                if name ~= targetName then
+                    for _, node in ipairs(nodes) do
+                        local ancestors = {}
+                        collectAncestors(node, ancestors, {})
+                        if ancestors[targetName] then
+                            local start = guide.getRange(ast, node)
+                            push(start, start + #name)
+                        end
+                    end
+                end
+            end
+            return
+        end
+        local classValues = {}
+        if graph then
+            for declaration, classNode in pairs(graph.classTypes or {}) do
+                classValues[classNode] = declaration
+            end
+            for declaration, classNode in pairs(graph.declaredTypes or {}) do
+                if ast.kind[classNode] == 'class' then
+                    classValues[classNode] = declaration
+                end
+            end
+        end
+        local key = ast.data[nodeId]
+        if type(key) ~= 'string' then
+            return
+        end
+        for name, nodes in pairs(classesByName) do
+            if name ~= targetName then
+                for _, node in ipairs(nodes) do
+                    local ancestors = {}
+                    collectAncestors(node, ancestors, {})
+                    if ancestors[targetName] then
+                        local declaration = classValues[node]
+                        if declaration then
+                            collectFields(key, declaration, ast.data[declaration], false)
+                        end
+                    end
+                end
+            end
+        end
+        return
+    end
+
     if kind == 'table-name' then
         local key = ast.data[nodeId]
         local tableNode = enclosingTable(ast, originStart)
         local owner = tableNode and tableOwner(ast, tableNode)
         if key ~= nil and owner then
-            collectFields(key, owner, nil)
+            collectFields(key, owner, nil, true)
         end
         return
     end
@@ -233,7 +381,7 @@ ls.feature.provider.implementation(function (param, action)
         end
         local receiverDeclaration = graph?.definitions?[receiver]
         local receiverName = receiver and ast.kind[receiver] == 'read' and ast.data[receiver] or nil
-        collectFields(key, receiverDeclaration, receiverName)
+        collectFields(key, receiverDeclaration, receiverName, true)
         return
     end
 

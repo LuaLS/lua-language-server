@@ -199,4 +199,6 @@
 		- 实现现状：hover、completion、definition 已基于新 VM；implementation、references、diagnostic 仍是旧 `getNode`/`getVariable` 实现。其余旧用例约 9300 行（definition 1939、completion 3855、diagnostic 3489），需按能力重写后再分批迁移。
 		- hover 剩余缺口：`---@async` 的 `async function` 展示、`(upvalue)` 判定、命名 vararg `...args` 的 `{ n: integer } & any[]` 视图、`---@return ... T` 的展开行、`---@see` 与字面量专项条目。
 		- hover 缺口：声明位置与赋值目标返回 nil；字段读取先命中接收者（`object.value` 得 `table`）；签名展示为 `table`；vararg 形参与 `...` 解构无类型；旧 `items` 多行详情无对应。
+		- hover 回归迁移：旧 `hover-legacy/basic.lua` 中负数字面量、位移常量、未注解 vararg 签名、nil 返回值、数组类型/索引、显式 `@return`、参数签名、泛型调用返回及函数类型调用返回共 10 条，迁至 `hover.lua` 并由 feature harness 加载。
+		- hover 新旧表现待确认：旧实现将空/结构表展开（空表 `{}`、结构/数组字段），新 VM 对同类初始化值显示 `table`；未初始化局部旧为 `any`、新为 `nil`；字符串字面量引号由 `'a'` 变为 `"a"`；从函数体推导的返回行旧有 `nil`/`any`，新签名未显示；显式 `table<K,V>` 显示为映射结构；旧 `---@generic` 函数签名显示 `<T>`，新签名省略。尚未重写这些旧预期，待确认是否兼容旧显示或记录为差异。
 		- completion 只提供可见局部。definition 已拆分词法/语法来源与语义值来源 provider；签名值携带 URI 和 AST 来源节点，泛型实例化保留来源，语义 provider 覆盖内联泛型函数类型、嵌套函数返回、返回的内联泛型签名及直接与嵌套泛型调用返回的函数值来源和返回槽回归后，删除对应旧语法追踪路径。函数类型泛型使用 `fun<T>` 内联写法，不迁移独立 `---@generic` 与 `---@type fun()` 组合。class 匿名表基类型来源及 7.4d 中其他已确认暂缓项仍待后续通用语义能力。

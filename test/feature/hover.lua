@@ -161,3 +161,70 @@ end
     'local f: function',
     'function f(...: boolean)',
 })
+
+TEST_HOVER([[
+local <?t?> = - 1000
+]], 'local t: -1000')
+
+TEST_HOVER([[
+local <?x?> = 1 << 2
+]], 'local x: 4')
+
+TEST_HOVER([[
+local function x(a, ...)
+end
+<?x?>(1, 2, 3)
+]], {
+    'local x: function',
+    'function x(a: any, ...: any)',
+})
+
+TEST_HOVER([[
+local function f()
+    return nil
+end
+local <?x?> = f()
+]], 'local x: nil')
+
+TEST_HOVER([[
+---@type string[]
+local <?x?>
+]], 'local x: string[]')
+
+TEST_HOVER([[
+---@type string[]
+local t
+local <?x?> = t[1]
+]], 'local x: string')
+
+TEST_HOVER([[
+---@return number
+local function f()
+end
+local <?r?> = f()
+]], 'local r: number')
+
+TEST_HOVER([[
+---@param x number
+---@param y boolean
+local function <?f?>(x, y)
+end
+]], {
+    'local f: function',
+    'function f(x: number, y: boolean)',
+})
+
+TEST_HOVER([[
+---@generic T
+---@param x T
+---@return T
+local function f(x)
+end
+local <?r?> = f(1)
+]], 'local r: 1')
+
+TEST_HOVER([[
+---@type fun():boolean
+local f
+local <?r?> = f()
+]], 'local r: boolean')

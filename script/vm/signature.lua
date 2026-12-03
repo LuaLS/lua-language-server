@@ -13,6 +13,8 @@
 ---@field variadicType? string
 ---@field variadicValue? VM.Value
 ---@field noReturn? true
+---@field async? true
+---@field nodiscard? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
 ---@field canInferReturns? true
 ---@field returnsInferred? true
@@ -234,6 +236,7 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings)
         parameters      = {},
         returns         = {},
         generics        = {},
+        async           = ast.data[nodeId] and true or nil,
     }
     local group = ast.first[nodeId]
     while group do
@@ -483,6 +486,18 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         returns[1] = { type = 'any' }
         canInferReturns = true
     end
+    local async, nodiscard
+    if group then
+        for node, kind in ipairs(ast.kind) do
+            if ast.annotationGroups[node] == group then
+                if kind == 'cat-async' then
+                    async = true
+                elseif kind == 'cat-nodiscard' then
+                    nodiscard = true
+                end
+            end
+        end
+    end
     return {
         [signatureKind] = true,
         uri = uri,
@@ -494,6 +509,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         returns = returns,
         generics = generics,
         canInferReturns = canInferReturns,
+        async = async,
+        nodiscard = nodiscard,
     }, true
 end
 
@@ -957,6 +974,8 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         generics = {},
         variadic = signature.variadic,
         noReturn = signature.noReturn,
+        async = signature.async,
+        nodiscard = signature.nodiscard,
         narrowArguments = signature.narrowArguments,
     }
     for _, key in ipairs { 'parameters', 'returns' } do
@@ -1342,7 +1361,12 @@ function ls.vm.viewSignature(signature)
     table.sort(genericNames)
     local generics = #genericNames > 0 and '<' .. table.concat(genericNames, ', ') .. '>' or ''
     local lines = {
-        'function {}{}({})' % { signature.name or '', generics, table.concat(parameters, ', ') },
+        '{}function {}{}({})' % {
+            signature.async and 'async ' or '',
+            signature.name or '',
+            generics,
+            table.concat(parameters, ', '),
+        },
     }
     if signature.canInferReturns and not signature.returnsInferred then
         return lines[1]

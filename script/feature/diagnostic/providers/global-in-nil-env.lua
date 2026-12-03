@@ -1,45 +1,37 @@
+local guide = require 'parser.guide'
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function globalInNilEnvProvider(param, callback)
-    local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
+    local ast, uri = param.ast, param.uri
+    local graph = param.scope.vm:getGraph(uri)
+    if not graph then
         return
     end
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, var in ipairs(ast.nodesMap['var']) do
-        delayer:delay()
-        ---@cast var LuaParser.Node.Var
-        if var.loc or not var.env then
-            goto continue
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'read' and not graph.definitions[node] then
+            local environment = graph.environments[node]
+            if type(environment) == 'number' and ast.kind[environment] == 'nil' then
+                local start, finish = guide.getRange(ast, node)
+                local environmentStart, environmentFinish = guide.getRange(ast, environment)
+                callback {
+                    code    = 'global-in-nil-env',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = 'Invalid global (`_ENV` is `nil`).',
+                    related = {
+                        {
+                            uri     = uri,
+                            start   = environmentStart,
+                            finish  = environmentFinish,
+                            message = 'The `_ENV` is set to `nil` here.',
+                        },
+                    },
+                }
+            end
         end
-        if var.id == var.env.id then
-            goto continue
-        end
-        local envNode = vfile:getNode(var.env)
-        if not envNode then
-            goto continue
-        end
-        if not (envNode.kind == 'type' and envNode.typeName == 'nil') then
-            goto continue
-        end
-        callback {
-            code    = 'global-in-nil-env',
-            level   = 0,
-            start   = var.start,
-            finish  = var.finish,
-            message = 'Invalid global (`_ENV` is `nil`).',
-            related = {
-                {
-                    uri     = param.uri,
-                    start   = var.env.start,
-                    finish  = var.env.finish,
-                    message = 'The `_ENV` is set to `nil` here.',
-                },
-            },
-        }
-        ::continue::
     end
 end
 

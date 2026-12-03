@@ -50,6 +50,7 @@ local function unusedLocalProvider(param, callback)
             local name = ast.first[node]
             while name and ast.kind[name] == 'name' do
                 if  ast.data[name] ~= '_'
+                and ast.data[name] ~= '_ENV'
                 and not used[name]
                 and not hasCloseAttribute(ast, name)
                 then

@@ -402,3 +402,11 @@
 - 代码：`script/vm/type.lua` 在联合与基础类型规则之后分派结构化函数比较；`script/vm/signature-overload.lua` 比较参数包和返回包，逐个覆盖目标签名，保留未判定状态。
 - 边界：尚未实例化的泛型签名保持未判定，不按 `any` 处理；不新增调用行为或接入语义诊断。
 - 状态：成立；`bin\\lua-language-server.exe --test vm` 通过，目标工程语义诊断入口未启用，基线不可测。
+
+## VM：`async` / `nodiscard` 签名标记
+
+- 断言：函数签名携带 `async` 与 `nodiscard` 标记。`---@async`、`---@nodiscard` 出现在函数签名注解分组内（含没有 `@param`/`@return` 的纯标记分组）时生效；`async fun(...)` 类型自身的标记透传到签名。标记随泛型实例化复制，`viewSignature` 在 `async` 时输出 `async function`。函数声明、`local function` 与 `local f = function()` 均按分组挂接签名注解；`do`/`if`/`repeat` 等非注解语句会断开分组挂接。
+- 证据：`test/feature/diagnostic-vm.lua`（`discard-returns` 的 `@nodiscard` 分组、`await-in-sync` 的 `---@async` 与 `async fun()`、异步形参上下文）。
+- 代码：`script/vm/signature.lua` 收集分组标记并复制到实例签名；`script/vm/ast.lua` 扩展签名分组触发条件并把分组挂到函数值。
+- 边界：行尾 `---@async`（trailing）、表构造内的函数注解与赋值语句上的函数字面量尚未挂接；相关旧用例暂不迁移。
+- 状态：成立（2026-12-03）；受限于上述边界。

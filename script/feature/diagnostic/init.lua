@@ -194,8 +194,10 @@ require 'feature.diagnostic.providers.lowercase-global'
 require 'feature.diagnostic.providers.global-element'
 require 'feature.diagnostic.providers.count-down-loop'
 require 'feature.diagnostic.providers.close-non-object'
+require 'feature.diagnostic.providers.discard-returns'
+require 'feature.diagnostic.providers.await-in-sync'
+require 'feature.diagnostic.providers.global-in-nil-env'
 -- [SKIPPED][diagnostic-vm] 其余 provider 仍依赖旧 AST / scope.rt，迁移完成前不加载：
--- undefined-field、undefined-global、deprecated、discard-returns、need-check-nil、
+-- undefined-field、undefined-global、deprecated、need-check-nil、
 -- redundant-parameter、missing-parameter、assign-type-mismatch、param-type-mismatch、
--- return-type-mismatch、missing-return-value、redundant-return-value、
--- global-in-nil-env、await-in-sync
+-- return-type-mismatch、missing-return-value、redundant-return-value

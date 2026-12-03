@@ -858,3 +858,311 @@ local function F()
 end
 F()
 ]], {}, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+f()
+]], { 'discard-returns' })
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+X = f()
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+local x = f()
+print(x)
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+return f()
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+do
+    f()
+end
+]], { 'discard-returns' })
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+if 1 == 1 then
+    f()
+end
+]], { 'discard-returns' })
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+if f() then
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+while f() do
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+repeat
+    local _ = 1
+until f()
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+for i = 1, f() do
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+local function g(cb)
+    cb()
+end
+
+g(function ()
+    f()
+end)
+]], { 'discard-returns' })
+
+expectDiagnostics([[
+local function f()
+    return 1
+end
+
+f()
+]], {})
+
+local anyStatusAwait = { ['Lua.diagnostics.neededFileStatus'] = { ['await-in-sync'] = 'Any' } }
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+
+local function syncFunction()
+    asyncFunction()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+
+---@async
+local function syncFunction()
+    asyncFunction()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+function globalAsync()
+    local _ = 1
+end
+
+local function syncFunction()
+    globalAsync()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+asyncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@type async fun()
+local f
+
+local function syncFunction()
+    f()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@type async fun()
+local f
+
+---@async
+local function syncFunction()
+    f()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local t = {}
+
+---@async
+function t.method()
+end
+
+local function syncFunction()
+    t.method()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local t = {}
+
+---@async
+function t:method()
+end
+
+local function syncFunction()
+    t:method()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local function f()
+    local _ = 1
+end
+
+local function syncFunction()
+    f()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+
+local function syncFunction()
+    local x = asyncFunction()
+    print(x)
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    asyncFunction()
+end
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+
+local function outer()
+    local function inner()
+        asyncFunction()
+    end
+    inner()
+end
+outer()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@type async fun(ev: string)
+local callback
+
+---@param f async fun()
+local function call(f)
+end
+
+local function trigger()
+    call(function ()
+        callback('x')
+    end)
+end
+trigger()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@type async fun(ev: string)
+local callback
+
+---@param f fun()
+local function call(f)
+end
+
+local function trigger()
+    call(function ()
+        callback('x')
+    end)
+end
+trigger()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local _ENV = nil
+print(1)
+]], { 'global-in-nil-env' })
+
+expectDiagnostics([[
+local x = 1
+print(x)
+]], {})

@@ -48,3 +48,14 @@ expectCompletion([[
 local zabcde
 za<??>
 ]], { 'zabcde' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local fa = 1
+local function myfunc(x) end
+myfunc(fa<??>)
+]], { 'fa' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local abc
+ab<??>c
+]], { 'abc' }, ls.spec.CompletionItemKind.Variable)

@@ -107,6 +107,54 @@ local function findEnclosing(ast, nodeId, kinds)
     return found
 end
 
+--- 按字段结构展示普通表值；非普通表返回 nil。
+---@param value? VM.Value
+---@param indent string
+---@return string?
+local function viewTableStructure(value, indent)
+    if type(value) ~= 'table' or getmetatable(value) ~= nil then
+        return nil
+    end
+    local keys = {}
+    for key in pairs(value) do
+        keys[#keys+1] = key
+    end
+    table.sort(keys, function (left, right)
+        local leftKind, rightKind = type(left), type(right)
+        if leftKind ~= rightKind then
+            return leftKind == 'number'
+        end
+        if leftKind == 'number' or leftKind == 'string' then
+            return left < right
+        end
+        return false
+    end)
+    local labels = {}
+    for index, key in ipairs(keys) do
+        if type(key) == 'string' and key:match('^[%a_][%w_]*$') then
+            labels[index] = key
+        else
+            labels[index] = '[' .. ls.vm.viewValue(key) .. ']'
+        end
+    end
+    local entries = {}
+    for index, key in ipairs(keys) do
+        entries[index] = '{}: {}' % { labels[index], ls.vm.viewValue(value[key]) }
+    end
+    if #entries == 0 then
+        return '{}'
+    end
+    if #entries == 1 then
+        return '{ {} }' % { entries[1] }
+    end
+    local lines = { '{' }
+    for _, entry in ipairs(entries) do
+        lines[#lines+1] = indent .. '    ' .. entry .. ','
+    end
+    lines[#lines+1] = indent .. '}'
+    return table.concat(lines, '\n')
+end
+
 --- 展示值；函数签名显示为 function，未能求值显示为 any。
 ---@param value? VM.Value
 ---@param complete boolean
@@ -117,6 +165,10 @@ local function viewType(value, complete)
     end
     if ls.vm.isFunctionSignature(value) then
         return 'function'
+    end
+    local structured = viewTableStructure(value, '')
+    if structured then
+        return structured
     end
     return ls.vm.viewValue(value)
 end

@@ -435,3 +435,33 @@ local <?x?>
     'local x: Child',
     '(class) Child {\n    name: string,\n    id: integer,\n}',
 })
+
+TEST_HOVER([[
+local <?obj?> = {}
+]], 'local obj: {}')
+
+TEST_HOVER([[
+local <?t?> = {
+    b = 1,
+    c = 2,
+    d = 3,
+}
+local e = t.b
+]], 'local t: {\n    b: 1,\n    c: 2,\n    d: 3,\n}')
+
+TEST_HOVER([[
+local <?t?> = {
+    a = true,
+}
+local t2 = {
+    [t.a] = 1,
+}
+]], 'local t: { a: true }')
+
+TEST_HOVER([[
+local <?t?> = {
+    3,
+    2,
+    1,
+}
+]], 'local t: {\n    [1]: 3,\n    [2]: 2,\n    [3]: 1,\n}')

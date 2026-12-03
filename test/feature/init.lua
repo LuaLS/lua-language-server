@@ -53,15 +53,26 @@ end
 ---@async
 ---@param script string
 ---@param callback fun(catched: table, uri: Uri, scope: Scope): any
+---@param config? table<string, any>
 ---@return any
 ---@return table
-function TEST_FRAME(script, callback)
+function TEST_FRAME(script, callback, config)
     local text, catched = test.catch(script, '!?')
     caseIndex = caseIndex + 1
     local uri = root / ('case{}.lua' % { caseIndex })
     local file <close> = ls.file.setServerText(uri, text)
+    if config then
+        for option, value in pairs(config) do
+            scope.config:set(scope.uri, option, value)
+        end
+    end
     assert(scope:awaitSnapshot(uri), '解析失败')
     local result = callback(catched, uri, scope)
+    if config then
+        for option in pairs(config) do
+            scope.config:set(scope.uri, option, nil)
+        end
+    end
     scope.vm:publish(uri, nil)
     scope.vm:flushPublications()
     return result, catched

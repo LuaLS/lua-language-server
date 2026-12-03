@@ -17,7 +17,7 @@
 ## F3 快照块结构与显式全局声明按词法块链解析
 
 - 断言：直接持有语句的容器只有快照根（`chunk`）、`block` 与 `do` 节点；`if`/循环/函数体各自带独立 `block`。函数体块与根是标签解析的边界，`goto` 只能解析到同一词法函数内、自身块链上的同名标签，内层块同名标签优先。块链跨越函数边界继续向外，因此外层 `global`/`global function` 声明对闭包内引用可见；声明仅在其后可见，通配 `global *` 不把具体名字视为已声明。
-- 证据：`test/feature/diagnostic-vm.lua`（`unused-label` 未用标签/被引用标签、`redefined-local` 的 do 块与嵌套块、`unknown-cast-variable` 的未定义与已声明对照）。
+- 证据：`test/feature/diagnostic-vm.lua`（`unused-label` 未用标签/被引用标签、`redefined-local` 的 do 块与嵌套块、`unknown-cast-variable` 的未定义与已声明对照，以及 Lua 5.5 `global x` 声明后的 cast）。
 - 代码：`script/feature/diagnostic/block-scope.lua` 提供块列表、外层块与边界；`unused-label`、`unknown-cast-variable` 消费。
 - 状态：成立（2026-12-03）。
 

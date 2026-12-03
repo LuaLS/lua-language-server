@@ -948,6 +948,38 @@ read()
 ]], {})
 
 expectDiagnostics([[
+---@param marks table
+---@param key string
+local function clear(marks, key)
+    marks[key] = nil
+    return marks[key]
+end
+clear({}, 'test')
+]], {})
+
+expectDiagnostics([[
+---@param ready boolean
+---@return { value: integer }?, boolean?
+local function query(ready)
+    if ready then
+        return { value = 1 }, true
+    end
+    return nil, nil
+end
+local item, flag = query(true)
+if flag then
+    local _ = <?item?>.value
+end
+if not item then
+    return
+end
+if flag then
+    return item.value
+end
+return item.value
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
 ---@type number?
 local x
 print(x.y)

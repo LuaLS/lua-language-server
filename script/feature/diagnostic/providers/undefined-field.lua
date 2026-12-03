@@ -25,15 +25,16 @@ local function collectTargets(ast)
     return targets
 end
 
---- 判断接收者是否为封闭结构（类或注解记录）；普通表按开放结构处理。
+--- 判断接收者能否按已知字段检查：类或注解记录，以及普通表值的具名字段读取。
 ---@param value? VM.Value
+---@param kind string
 ---@return boolean
-local function isClosed(value)
+local function isCheckable(value, kind)
     local abstract = ls.vm.asType(value)
-    if not abstract then
-        return false
+    if abstract then
+        return abstract.classes ~= nil or abstract.fields ~= nil
     end
-    return abstract.classes ~= nil or abstract.fields ~= nil
+    return kind == 'field' and type(value) == 'table' and getmetatable(value) == nil
 end
 
 ---@async
@@ -54,7 +55,7 @@ local function undefinedFieldProvider(param, callback)
                 if receiver then
                     base, complete = vm:evaluate(uri, receiver)
                 end
-                if complete and isClosed(base) then
+                if complete and isCheckable(base, kind) then
                     local status = vm:getFieldStatus(uri, node)
                     if status == 'missing' then
                         local start, finish = guide.getRange(ast, key)

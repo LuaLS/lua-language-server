@@ -112,8 +112,8 @@
 
 ## T6 新 VM 诊断只对封闭结构与可判定比较报告类型问题
 
-- 断言：`undefined-field` 仅对封闭结构报告：接收者求值为类（`abstract.classes`）或注解记录（`abstract.fields`）时，`getFieldStatus` 为 `missing` 才报；普通表字面量、`---@param t table`、动态键写入与非表基值按开放结构跳过。`need-check-nil` 只在读点值显式包含 `nil` 成员时报告，`any` 不算；无类型且无初始化的局部按无信息跳过。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
-- 证据：`test/feature/diagnostic-vm.lua`（类字段命中/缺失、开放表与动态键跳过、显式 nil 与 `any` 对照、赋值与参数/返回的不匹配与兼容）。
-- 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。
-- 边界：类/记录与基础类型之间的部分比较在 VM 中返回未判定，旧引擎会报告的用例（`{}` 对 `string`、类字段对 `string`、`table<K,V>` 对数组）暂不迁移；`undefined-global` 因 feature harness 未加载 meta/库根暂不迁移。
-- 状态：成立（2026-12-03）。
+- 断言：`undefined-field` 对类（`abstract.classes`）、注解记录（`abstract.fields`）以及普通表值的具名字段读取都检查，三者均以 `getFieldStatus` 为 `missing` 才报；`---@param t table`、`table<string, integer>` 一类注解表、动态键写入、非表基值、普通表上的方法读取与方括号键读取仍按不可判定跳过。`need-check-nil` 只在读点值显式包含 `nil` 成员时报告，`any` 不算；无类型且无初始化的局部按无信息跳过。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
+- 证据：`test/feature/diagnostic-vm.lua`（普通表：字面量命中 `t.foo` 不报、缺失 `t.bar`／空字面量／`timeout` 拼错 `timout`／函数返回表／数组字面量／经别名读取／写 `bar` 后读 `baz`／全局表／嵌套 `t.a.c` 与 `t.zz.a`／读点早于写入均报且带 `<?...?>` 范围标记；`t.bar = 1` 后读取、条件写入、`---@param t table`、`t[k] = 1`、`t:m()`、`t['bar']`、`table<string, integer>` 均不报；`t.a, t.b = 1` 时 `t.b` 报；类字段命中/缺失、显式 nil 与 `any` 对照、赋值与参数/返回的不匹配与兼容）。
+- 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。`undefined-field` 的写入目标排除按 `assign` 目标序列与函数声明目标收集，`isCheckable` 按 `kind == 'field'` 区分字段与方法，普通表分支只接受无元表的裸表值。
+- 边界：类/记录与基础类型之间的部分比较在 VM 中返回未判定，旧引擎会报告的用例（`{}` 对 `string`、类字段对 `string`、`table<K,V>` 对数组）暂不迁移。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
+- 状态：成立（2026-12-03，本轮补普通表字面量检查；跨函数写入限制见边界）。

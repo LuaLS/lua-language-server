@@ -5,7 +5,7 @@
 ---@param config? table<string, any>
 local function expectDiagnostics(script, expected, config)
     script = script:gsub('\n$', '')
-    local results = TEST_FRAME(script, function (catched, uri, scope)
+    local results, catched = TEST_FRAME(script, function (catched, uri, scope)
         if config then
             for option, value in pairs(config) do
                 scope.config:set(scope.uri, option, value)
@@ -31,6 +31,16 @@ local function expectDiagnostics(script, expected, config)
     lt.assertEquals(#results, #expected, script .. '\n' .. table.concat(details, '\n'))
     for index, code in ipairs(expected) do
         lt.assertEquals(results[index].code, code, script)
+    end
+    for _, mark in ipairs(catched?['?'] or {}) do
+        local found = false
+        for _, diag in ipairs(results) do
+            if diag.start <= mark[1] and diag.finish >= mark[2] then
+                found = true
+                break
+            end
+        end
+        assert(found, 'no diagnostic covering [{%d}, {%d}]\n{}' % { mark[1], mark[2], script })
     end
 end
 
@@ -697,8 +707,8 @@ print(t.foo)
 
 expectDiagnostics([[
 local t = { foo = 1 }
-print(t.bar)
-]], {})
+print(t.<?bar?>)
+]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = {}
@@ -707,15 +717,49 @@ print(t.bar)
 ]], {})
 
 expectDiagnostics([[
+local t = { foo = 1 }
+t.bar = 2
+]], {})
+
+expectDiagnostics([[
 local t = {}
-print(t.bar)
+print(t.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+---@param t table
+local function f(t)
+    print(t.bar)
+end
+f({})
+]], {})
+
+expectDiagnostics([[
+local function f(k)
+    local t = {}
+    t[k] = 1
+    print(t.foo)
+end
+f('a')
+]], {})
+
+expectDiagnostics([[
+local t = {}
+print(t:m())
+]], {})
+
+expectDiagnostics([[
+local t = {}
+function t:m()
+end
+print(t:m())
 ]], {})
 
 expectDiagnostics([[
 local t = {}
 t.a, t.b = 1
 print(t.a, t.b)
-]], { 'unbalanced-assignments' })
+]], { 'unbalanced-assignments', 'undefined-field' })
 
 expectDiagnostics([[
 ---@class C
@@ -1825,4 +1869,78 @@ local function f()
     return 1
 end
 f()
+]], {})
+
+expectDiagnostics([[
+local opt = { timeout = 1 }
+print(opt.<?timout?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local function f() return {} end
+local t = f()
+print(t.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { 1, 2 }
+print(t.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { foo = 1 }
+local u = t
+print(u.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { foo = 1 }
+t.bar = 2
+print(t.<?baz?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+A = { foo = 1 }
+print(A.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { a = { b = 1 } }
+print(t.a.<?c?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { a = { b = 1 } }
+print(t.<?zz?>.a)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = {}
+print(t.<?n?>)
+t.n = 1
+print(t.n)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = {}
+if cond then
+    t.bar = 1
+end
+print(t.bar)
+]], {})
+
+expectDiagnostics([[
+local t = { foo = 1 }
+print(t:bar())
+]], {})
+
+expectDiagnostics([[
+local t = { foo = 1 }
+print(t['bar'])
+]], {})
+
+expectDiagnostics([[
+---@type table<string, integer>
+local t = {}
+print(t.foo)
 ]], {})

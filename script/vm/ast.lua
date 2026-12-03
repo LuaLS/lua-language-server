@@ -601,6 +601,22 @@ end
 
 ---@param ast LuaParser.Ast
 ---@param nodeId? integer
+---@return integer?
+local function functionLiteral(ast, nodeId)
+    while nodeId do
+        local kind = ast.kind[nodeId]
+        if kind == 'function' then
+            return nodeId
+        end
+        if kind ~= 'paren' then
+            return nil
+        end
+        nodeId = ast.first[nodeId]
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param nodeId? integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
 ---@param implicitSelf integer?
@@ -894,12 +910,13 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 end
             end
             local initializer = value
-            if value and ast.kind[value] == 'function' then
+            local functionNode = functionLiteral(ast, value)
+            if functionNode then
                 local attached = signature or signatureGroup
                 if kind == 'local' and attached then
-                    graph.signatures[value] = attached
+                    graph.signatures[functionNode] = attached
                 end
-                bindSignatureBehavior(ast, graph, value, noReturn, narrowNames)
+                bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
             end
             while initializer do
                 bindExpression(ast, initializer, locals, graph)
@@ -1096,10 +1113,12 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             for _ = 1, ast.data[statement] do
                 value = ast.next[value]
             end
-            if  value
-            and ast.kind[value] == 'function'
-            and (signature or signatureGroup) then
-                graph.signatures[value] = signature or signatureGroup
+            local functionNode = functionLiteral(ast, value)
+            if functionNode then
+                local attached = signature or signatureGroup
+                if attached then
+                    graph.signatures[functionNode] = attached
+                end
             end
             bindAssignment(ast, statement, locals, graph)
         end

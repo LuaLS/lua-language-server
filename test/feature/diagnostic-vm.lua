@@ -1718,6 +1718,65 @@ outer()
 ]], { 'await-in-sync' }, anyStatusAwait)
 
 expectDiagnostics([[
+---@async
+local function asyncFunction()
+end
+
+local function syncFunction()
+    while true do
+        ---@async
+        local callback = (function ()
+            asyncFunction()
+        end)
+    end
+end
+syncFunction()
+]], {}, anyStatusAwait, 'await-in-sync')
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+end
+
+local parser = (function ()
+    while true do
+        ---@async
+        local callback = (function (len)
+            asyncFunction()
+        end)
+    end
+end)
+]], {}, anyStatusAwait, 'await-in-sync')
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+end
+
+local function syncFunction()
+    do
+        ---@async
+        local f = (function ()
+            asyncFunction()
+        end)
+    end
+    if true then
+        ---@async
+        local g = (function ()
+            asyncFunction()
+        end)
+    end
+    repeat
+        ---@async
+        local h = (function ()
+            asyncFunction()
+        end)
+    until true
+end
+syncFunction()
+]], {}, anyStatusAwait, 'await-in-sync')
+
+expectDiagnostics([[
 ---@type async fun(ev: string)
 local callback
 

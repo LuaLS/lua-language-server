@@ -121,6 +121,9 @@ end
 
 --- 内置可见局部补全。
 ls.feature.provider.completion(function (param, action)
+    if param.inComment then
+        return
+    end
     local trigger, objEnd, word = param.scanner:getFieldTriggerBack()
     if trigger then
         local receiverOffset = objEnd - 1

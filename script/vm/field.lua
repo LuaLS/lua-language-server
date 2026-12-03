@@ -587,7 +587,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param base table
----@return { key: VM.Value, initializer: integer|false, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true, rank?: integer }[]? writes
+---@return { key: VM.Value, write: VM.FieldWrite, initializer: integer|false, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true, rank?: integer, coveredBy?: table<VM.FieldWrite, true> }[]? writes
 ---@return boolean complete
 local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local graph = assert(context.vm:getGraph(uri))
@@ -603,8 +603,9 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
     ---@param write VM.FieldWrite
     ---@param conditional? boolean
     ---@param rank? integer 离读点的流点距离，越小表示执行越晚
+    ---@param coveredBy? table<VM.FieldWrite, true> 该读点路径上必然覆盖这次写入的确定写入
     ---@return boolean complete
-    local function add(write, conditional, rank)
+    local function add(write, conditional, rank, coveredBy)
         local receiver = ast.first[write.target]
         local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
         local abstract = ls.vm.asType(writtenBase)
@@ -618,6 +619,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
             end
             writes[#writes+1] = {
                 key = writtenKey,
+                write = write,
                 initializer = write.initializer,
                 returnIndex = write.returnIndex,
                 finish = write.finish,
@@ -625,6 +627,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
                 conditional = conditional or nil,
                 unknownBase = unknownBase or nil,
                 rank = rank,
+                coveredBy = coveredBy,
             }
         end
         return true
@@ -632,7 +635,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local reachable = graph.fieldReadWrites[nodeId]
     if reachable then
         for _, entry in ipairs(reachable) do
-            if not add(entry.write, entry.conditional, entry.rank) then
+            if not add(entry.write, entry.conditional, entry.rank, entry.coveredBy) then
                 return nil, false
             end
         end
@@ -738,7 +741,15 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         local values = ls.vm.createUnion()
         local uncertain = false
         for _, write in ipairs(matching) do
-            if not cover or write.loop or cover.finish <= write.finish then
+            local overwritten
+            if cover and not write.loop then
+                if write.coveredBy then
+                    overwritten = write.coveredBy[cover.write] == true
+                elseif not write.rank then
+                    overwritten = cover.finish > write.finish
+                end
+            end
+            if not overwritten then
                 local value
                 if type(write.initializer) == 'number' then
                     local complete
@@ -1708,23 +1719,36 @@ local function getFieldCompletionNames(context, uri, receiverId)
     end
 
     local graph = vm:getGraph(uri)
+    local receiverKind = ast.kind[receiverId]
+    local receiverData = receiverKind == 'read' and ast.data[receiverId]
+    local receiverDeclaration = receiverKind == 'read' and graph?.definitions?[receiverId]
+    local receiverEnvironment = receiverKind == 'read' and graph?.environments?[receiverId]
+    if  receiverKind == 'read'
+    and not receiverDeclaration
+    and receiverEnvironment == nil
+    and receiverData ~= nil
+    then
+        local offset = guide.getRange(ast, receiverId)
+        receiverDeclaration = vm:getVisibleLocals(uri, offset)[receiverData]
+        if not receiverDeclaration then
+            receiverEnvironment = true
+        end
+    end
     for _, write in ipairs(graph?.fieldWrites or {}) do
         local target = write.target
         local targetReceiver = ast.first[target]
         if not targetReceiver then
             goto NEXT_FIELD_WRITE
         end
-        local declaration = ast.kind[receiverId] == 'read' and graph?.definitions?[receiverId]
         local targetDeclaration = ast.kind[targetReceiver] == 'read' and graph?.definitions?[targetReceiver]
-        local sameDeclaration = targetDeclaration and declaration and targetDeclaration == declaration
-        local receiverData = ast.kind[receiverId] == 'read' and ast.data[receiverId]
+        local sameDeclaration = targetDeclaration and receiverDeclaration and targetDeclaration == receiverDeclaration
         local targetData = ast.kind[targetReceiver] == 'read' and ast.data[targetReceiver]
-        local sameGlobal = not declaration
-            and ast.kind[receiverId] == 'read'
-            and ast.kind[targetReceiver] == 'read'
+        local targetEnvironment = ast.kind[targetReceiver] == 'read' and graph?.environments?[targetReceiver]
+        local sameGlobal = not receiverDeclaration
             and receiverData ~= nil
-            and targetData ~= nil
-            and receiverData == targetData
+            and targetData == receiverData
+            and not targetDeclaration
+            and receiverEnvironment == targetEnvironment
         if (ast.kind[target] == 'field' or ast.kind[target] == 'method')
         and (targetReceiver == receiverId or sameDeclaration or sameGlobal) then
             local nameNode = ast.next[targetReceiver]

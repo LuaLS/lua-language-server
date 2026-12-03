@@ -51,6 +51,24 @@ debug.<??>
 ]], { 'x' }, ls.spec.CompletionItemKind.Field)
 
 expectCompletion([[
+t = {}
+do
+    local t = {}
+    t.hidden = 1
+end
+t.<??>
+]], {}, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local other = {}
+do
+    local _ENV = other
+    hidden = 1
+end
+hidden.<??>
+]], {}, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
 do
     local inner = 1
     in<??>
@@ -103,6 +121,15 @@ local localName = 1
 
 <??>
 ]], { 'localName' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local visible = 1; -- comment<??>
+]], {}, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local tbl = {}
+-- tbl.<??>
+]], {}, ls.spec.CompletionItemKind.Field)
 
 expectCompletion([[
 local zabcdefg

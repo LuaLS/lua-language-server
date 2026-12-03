@@ -49,7 +49,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
 ---@field fieldWrites? VM.FieldWrite[]
 ---@field fieldWritesByNode table<integer, VM.FieldWrite>
----@field fieldReadWrites table<integer, { write: VM.FieldWrite, conditional?: true, rank?: integer }[]>
+---@field fieldReadWrites table<integer, VM.FlowReadWrite[]>
 ---@field functionFlows table<integer, { returns: integer[], fallsThrough: boolean }?>
 ---@field functionNames table<integer, string?>
 ---@field functionDeclarations table<integer, integer[]>

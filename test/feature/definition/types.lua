@@ -143,3 +143,10 @@ function <!f!>(x, y, z) end
 
 print(<?f?>)
 ]]
+
+TEST_DEF [[
+AAA = {}
+AAA.<!BBB!> = 1
+
+---@see <?AAA.BBB?>
+]]

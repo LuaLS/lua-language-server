@@ -33,6 +33,36 @@ local function definitionRange(ast, nodeId)
     return start, finish
 end
 
+---@param name string
+---@return string? root
+---@return string[]? path
+local function seeFieldPath(name)
+    local separator = name:find('.', 1, true)
+    if not separator then
+        return nil
+    end
+    local root = name:sub(1, separator - 1)
+    local remaining = name:sub(separator + 1)
+    if root == '' or remaining == '' then
+        return nil
+    end
+    local path = {}
+    local start = 1
+    while true do
+        local dot = remaining:find('.', start, true)
+        local part = remaining:sub(start, dot and dot - 1)
+        if part == '' then
+            return nil
+        end
+        path[#path+1] = part
+        if not dot then
+            break
+        end
+        start = dot + 1
+    end
+    return root, path
+end
+
 ---@param param Feature.Definition.Param
 ---@param name string
 ---@param source integer
@@ -454,8 +484,26 @@ ls.feature.provider.definition(function (param, action)
     if kind == 'cat-name' or kind == 'cat-see-name'
     or kind == 'class' or kind == 'cat-entry-name' then
         local name = param.snapshot.data[nodeId]
-        for _, location in ipairs(typeDefinitions(param, name, nodeId)) do
+        local definitions = typeDefinitions(param, name, nodeId)
+        for _, location in ipairs(definitions) do
             action.push(location)
+        end
+        if kind == 'cat-see-name' and #definitions == 0 then
+            local root, path = seeFieldPath(name)
+            if root and path then
+                local fields = param.vm:getSharedEnvironmentFieldDefinitions(param.uri, nodeId, root, path)
+                for uri, locations in pairs(fields or {}) do
+                    local ast = assert(param.vm.files[uri], 'definition target snapshot missing')
+                    for _, location in ipairs(locations) do
+                        local start, finish = definitionRange(ast, location)
+                        action.push {
+                            uri = uri,
+                            range = { start, finish },
+                            originRange = { guide.getRange(param.snapshot, nodeId) },
+                        }
+                    end
+                end
+            end
         end
         return
     end

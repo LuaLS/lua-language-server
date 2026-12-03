@@ -1280,6 +1280,39 @@ function VM:getSharedEnvironmentWrites(uri, nodeId, name)
     return writes
 end
 
+---查询读取点可见的共享环境字段写入位置。
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@param path (string|number|boolean)[]
+---@return table<Uri, integer[]>?
+function VM:getSharedEnvironmentFieldDefinitions(uri, nodeId, name, path)
+    local candidates = collectSharedEnvironmentWrites(self, uri, nodeId, name)
+    if not candidates then
+        return nil
+    end
+    local definitions = {}
+    for source, targets in pairs(candidates) do
+        local ast = self.files[source]
+        local graph = self:getGraph(source)
+        local seen = {}
+        for _, target in ipairs(targets) do
+            local write = graph?.globalFieldWritesByNode?[target]
+            if  ast
+            and write
+            and fieldPathsEqual(write.path, path)
+            and not seen[target] then
+                seen[target] = true
+                definitions[source] = definitions[source] or {}
+                definitions[source][#definitions[source]+1] = fieldNameNode(ast, write.target)
+            end
+        end
+    end
+    if next(definitions) then
+        return definitions
+    end
+end
+
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return integer? functionNode

@@ -635,7 +635,7 @@ function f()
     return 0, 1
 end
 f()
-]], { 'incomplete-signature-doc' }, anyStatus)
+]], { 'incomplete-signature-doc', 'redundant-return-value' }, anyStatus)
 
 expectDiagnostics([[
 ---@return integer
@@ -1165,4 +1165,290 @@ print(1)
 expectDiagnostics([[
 local x = 1
 print(x)
+]], {})
+
+expectDiagnostics([[
+---@deprecated use bar instead
+local function foo()
+    local _ = 1
+end
+
+local function f()
+    foo()
+end
+f()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+---@deprecated
+local function foo()
+    local _ = 1
+end
+
+foo()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+local function foo()
+    local _ = 1
+end
+
+foo()
+]], {})
+
+expectDiagnostics([[
+---@deprecated
+local x = 1
+local function f()
+    print(x)
+end
+f()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+---@deprecated
+X = 1
+local function f()
+    print(X)
+end
+f()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+local function f(x)
+end
+f(1, 2)
+]], { 'redundant-parameter' })
+
+expectDiagnostics([[
+local function f(x)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+local function f(...)
+end
+f(1, 2, 3)
+]], { 'unused-vararg' })
+
+expectDiagnostics([[
+local t = {}
+function t:m(x)
+end
+t:m(1, 2)
+]], { 'redundant-parameter' })
+
+expectDiagnostics([[
+---@overload fun(x: number, y: number)
+local function f(x)
+end
+f(1, 2)
+]], {})
+
+expectDiagnostics([[
+---@overload fun(f: fun(): string, x: integer)
+local function g(f, x)
+end
+g(function () return '' end, 1)
+]], {})
+
+expectDiagnostics([[
+local function f(x, y)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@param x number
+---@param y? number
+local function f(x, y)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@param a any
+---@param b boolean
+---@param c any
+local function f(a, b, c)
+end
+f(1)
+]], { 'missing-parameter' })
+
+expectDiagnostics([[
+---@param a any
+---@param b boolean
+---@param c any
+local function f(a, b, c)
+end
+f(1, true)
+]], {})
+
+expectDiagnostics([[
+local t = {}
+function t:m(x, y)
+end
+t:m(1)
+]], {})
+
+expectDiagnostics([[
+---@param errs integer[]?
+local function f(a, b, errs)
+end
+f(1, 2)
+]], {})
+
+expectDiagnostics([[
+---@return integer, integer
+local function pair()
+    return 1, 2
+end
+
+---@param a integer
+---@param b integer
+local function f(a, b)
+end
+
+f(pair())
+]], {})
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return
+end
+f()
+]], { 'redundant-return', 'missing-return-value' })
+
+expectDiagnostics([[
+---@return number, number
+local function f()
+    return 1
+end
+f()
+]], { 'missing-return-value' })
+
+expectDiagnostics([[
+---@return number?
+local function f()
+    return
+end
+f()
+]], { 'redundant-return' })
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return ...
+local function f()
+    return
+end
+f()
+]], { 'redundant-return' })
+
+expectDiagnostics([[
+---@return boolean ok, string[] outputPaths, (string|nil)[]? errs
+local function f()
+    return true, {}
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return boolean ok, string[] outputPaths, string[]? errs
+local function f()
+    return true, {}
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return boolean ok, string[]? outputPaths, string[] errs
+local function f()
+    return true
+end
+f()
+]], { 'missing-return-value' })
+
+expectDiagnostics([[
+---@return number
+local function one()
+    return 1
+end
+
+---@return number, number
+local function f()
+    return one()
+end
+f()
+]], { 'missing-return-value' })
+
+expectDiagnostics([[
+---@return number, number
+local function two()
+    return 1, 2
+end
+
+---@return number, number
+local function f()
+    return two()
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return ... any
+local function spread()
+    return 1
+end
+
+local function wait(cb)
+    return spread()
+end
+
+---@return string action
+---@return integer index
+local function f()
+    return wait(function () end)
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 1, true
+end
+f()
+]], { 'redundant-return-value' })
+
+expectDiagnostics([[
+---@return number, number?
+local function f()
+    return 1, 1, 1
+end
+f()
+]], { 'redundant-return-value' })
+
+expectDiagnostics([[
+---@return number, number?
+local function f()
+    return 1, 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 1
+end
+f()
 ]], {})

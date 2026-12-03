@@ -410,3 +410,10 @@
 - 代码：`script/vm/signature.lua` 收集分组标记并复制到实例签名；`script/vm/ast.lua` 扩展签名分组触发条件并把分组挂到函数值。
 - 边界：行尾 `---@async`（trailing）、表构造内的函数注解与赋值语句上的函数字面量尚未挂接；相关旧用例暂不迁移。
 - 状态：成立（2026-12-03）；受限于上述边界。
+
+## 诊断：签名槽位计数与 nil 兼容性
+
+- 断言：最少实参数量取从右往左第一个不可 `nil` 的形参下标；形参未注解按 `any`、基础非空类型名（`boolean`/`string`/`integer`/`float`/`number`/`table`/`function`/`thread`/`userdata`）不可 `nil`，其余按可能 `nil`。最多实参数量为形参数量，变参签名视为无限。返回必要数量统计非可选且不可 `nil` 的注解返回槽；返回槽上限为注解返回数量；含可选、展开或 `...` 返回或仅可推断返回时不判定。末位实参为调用且返回值数量可确定时参与实参数量展开，推断返回与重载集合保守不展开。方法调用按隐式 `self` 平移最少/最多数量。
+- 证据：`test/feature/diagnostic-vm.lua`（`missing-parameter` 的 `any`/`boolean` 组合与 `pair()` 展开、`redundant-parameter` 的变参/重载/方法、`missing-return-value` 的可选返回与调用展开、`redundant-return-value` 的返回槽上限）。
+- 代码：`script/feature/diagnostic/signature-info.lua`；`script/feature/diagnostic/providers/missing-parameter.lua`、`redundant-parameter.lua`、`missing-return-value.lua`、`redundant-return-value.lua`。
+- 状态：成立（2026-12-03）。

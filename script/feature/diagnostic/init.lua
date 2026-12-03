@@ -197,7 +197,11 @@ require 'feature.diagnostic.providers.close-non-object'
 require 'feature.diagnostic.providers.discard-returns'
 require 'feature.diagnostic.providers.await-in-sync'
 require 'feature.diagnostic.providers.global-in-nil-env'
+require 'feature.diagnostic.providers.deprecated'
+require 'feature.diagnostic.providers.missing-parameter'
+require 'feature.diagnostic.providers.redundant-parameter'
+require 'feature.diagnostic.providers.missing-return-value'
+require 'feature.diagnostic.providers.redundant-return-value'
 -- [SKIPPED][diagnostic-vm] 其余 provider 仍依赖旧 AST / scope.rt，迁移完成前不加载：
--- undefined-field、undefined-global、deprecated、need-check-nil、
--- redundant-parameter、missing-parameter、assign-type-mismatch、param-type-mismatch、
--- return-type-mismatch、missing-return-value、redundant-return-value
+-- undefined-field、undefined-global、need-check-nil、
+-- assign-type-mismatch、param-type-mismatch、return-type-mismatch

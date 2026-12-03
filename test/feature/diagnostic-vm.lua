@@ -1253,6 +1253,14 @@ f()
 ]], { 'return-type-mismatch' })
 
 expectDiagnostics([[
+---@return string
+local function f()
+    return {}
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
 ---@return number
 local function f()
     return 1

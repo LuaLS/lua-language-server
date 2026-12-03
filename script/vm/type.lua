@@ -350,7 +350,10 @@ local function basicKind(value, abstract)
     if kind == 'number' then
         return math.type(value)
     end
-    if kind ~= 'table' and basicTypes[kind] then
+    if kind == 'table' then
+        return 'table'
+    end
+    if basicTypes[kind] then
         return kind
     end
 end

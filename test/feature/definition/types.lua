@@ -97,3 +97,18 @@ TEST_DEF [[
 ---@type A
 local <?<!x!>?>
 ]]
+
+TEST_DEF [[
+---@return <!fun()!>
+local function f() end
+
+local <?<!result!>?> = f()
+]]
+
+TEST_DEF [[
+---@return string
+---@return <!fun()!>
+local function f() end
+
+local first, <?<!result!>?> = f()
+]]

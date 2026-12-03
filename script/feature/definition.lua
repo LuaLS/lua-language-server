@@ -169,6 +169,60 @@ local function functionTypeDefinitions(param, typeNode, source)
     return results
 end
 
+---@param param Feature.Definition.Param
+---@param source integer
+---@return integer?
+local function callReturnType(param, source)
+    local graph = param.vm:getGraph(param.uri)
+    local slot = graph?.returnSlots[source] or graph?.declaredReturnSlots[source]
+    if not slot then
+        return nil
+    end
+    local ast = param.snapshot
+    local call = slot.call
+    if not ls.vm.isCall(ast.kind[call]) then
+        return nil
+    end
+    local callee = ast.first[call]
+    while ast.kind[callee] == 'paren' do
+        callee = ast.first[callee]
+    end
+    local functionNode
+    if ast.kind[callee] == 'function' then
+        functionNode = callee
+    elseif ast.kind[callee] == 'read' then
+        local declaration = graph.definitions[callee]
+        functionNode = graph.initializers[callee]
+        if not functionNode and declaration then
+            functionNode = graph.initializers[declaration] or graph.declaredInitializers[declaration]
+        end
+    end
+    local signature = functionNode and graph.signatures[functionNode]
+    local group = signature and ast.annotationGroups[signature]
+    local annotation = signature
+    local returnIndex = 0
+    while group and annotation
+    and ast.annotationGroups[annotation] == group do
+        if ast.kind[annotation] == 'cat-return' then
+            local entry = ast.first[annotation]
+            while ast.kind[entry] == 'cat-return-entry' do
+                if not ast.data[entry] then
+                    returnIndex = returnIndex + 1
+                    if returnIndex == slot.index then
+                        local typeNode = ast.first[entry]
+                        if ast.kind[typeNode] == 'cat-entry-name' then
+                            typeNode = ast.next[typeNode]
+                        end
+                        return typeNode
+                    end
+                end
+                entry = ast.next[entry]
+            end
+        end
+        annotation = ast.next[annotation]
+    end
+end
+
 ---查询定义位置。
 ---@async
 ---@param uri Uri
@@ -290,8 +344,8 @@ ls.feature.provider.definition(function (param, action)
             originRange = { start, finish },
         }
         local graph = param.vm:getGraph(param.uri)
-        local declaredType = graph?.declaredTypes[nodeId]
-            or graph?.parameters[nodeId]?.typeNode
+        local declaredType = graph?.declaredTypes[nodeId] or graph?.parameters[nodeId]?.typeNode
+                             or callReturnType(param, nodeId)
         for _, location in ipairs(functionTypeDefinitions(param, declaredType, nodeId)) do
             action.push(location)
         end

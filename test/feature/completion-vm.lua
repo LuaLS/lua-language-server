@@ -39,6 +39,72 @@ t.   <??>
 ]], { 'a', 'b' }, ls.spec.CompletionItemKind.Field)
 
 expectCompletion([[
+do
+    unknown.<??>
+end
+]], {}, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+debug = {}
+debug.x = 1
+debug.<??>
+]], { 'x' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+do
+    local inner = 1
+    in<??>
+end
+]], { 'inner' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local outer = 1
+do
+    local inner = 1
+    ou<??>
+end
+]], { 'outer' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local outer = 1
+do
+    local inner = 1
+end
+ou<??>
+]], { 'outer' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local value = 1
+do
+    local value = 2
+    val<??>
+end
+]], { 'value' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local xxxx
+xxxx<??>
+]], { 'xxxx' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local index = 1
+local tbl = {}
+tbl[inde<??>]
+]], { 'index' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local arg = 1
+local function f(x) end
+f(<??>)
+]], { 'arg' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local localName = 1
+
+<??>
+]], { 'localName' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
 local zabcdefg
 local zabcde
 zabcde<??>

@@ -47,6 +47,7 @@ local all      = truthy | falsy
 ---@field node? integer 语句节点
 ---@field events? VM.FlowEvent[]
 ---@field assertions? table<VM.FlowSubject, integer>
+---@field writeFacts? table<integer, integer?>
 ---@field casts? table<VM.FlowSubject, VM.FlowCastAction[]>
 ---@field facts? table<VM.FlowSubject, integer?>
 
@@ -271,6 +272,21 @@ local function addTargetWrite(build, point, target)
     local graph = build.graph
     local declaration = graph.definitions[target]
     addWrite(point, declaration, target)
+    if declaration then
+        local initializer = graph.declaredInitializers[target]
+        local node = type(initializer) == 'number' and initializer or nil
+        while ast.kind[node] == 'paren' do
+            node = ast.first[node]
+        end
+        local value, isLiteral = literalOf(ast, node)
+        local kind = ast.kind[node]
+        if kind == 'table' or kind == 'function' or isLiteral and value ~= nil then
+            point.writeFacts = point.writeFacts or {}
+            point.writeFacts[declaration] = nonNil
+        elseif point.writeFacts then
+            point.writeFacts[declaration] = nil
+        end
+    end
     local kind = ast.kind[target]
     if kind == 'field' or kind == 'method' then
         addFieldWrite(point, fieldKey(ast, ast.first[target]), graph.fieldWritesByNode[target])
@@ -755,8 +771,10 @@ end
 ---@return integer?
 local function factOnEdge(point, edge, subject, fact)
     local constraint = point.assertions?[subject] or (subject == edge.subject and edge.fact or nil)
-    if edge.clear or invalidates(point, subject) then
+    if edge.clear then
         fact = nil
+    elseif invalidates(point, subject) then
+        fact = type(subject) == 'number' and point.writeFacts?[subject] or nil
     end
     if fact and constraint then
         local intersected = fact & constraint & all
@@ -822,9 +840,14 @@ local function solveFacts(graph, entry)
                 if edge.subject and not facts[edge.subject] then
                     incoming[edge.subject] = edge.fact
                 end
-                for subject, fact in pairs(point.assertions or {}) do
+                for subject in pairs(point.assertions or {}) do
                     if not facts[subject] then
-                        incoming[subject] = fact
+                        incoming[subject] = factOnEdge(point, edge, subject)
+                    end
+                end
+                for subject in pairs(point.writeFacts or {}) do
+                    if not facts[subject] then
+                        incoming[subject] = factOnEdge(point, edge, subject)
                     end
                 end
                 target.facts = incoming

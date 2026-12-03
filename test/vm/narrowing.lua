@@ -1030,6 +1030,29 @@ end
 use(value)
 ]], { 'string | nil', 'string', 'string' })
 
+expectReadTypes([[
+---@param value boolean?
+local function read(value)
+    use(value)
+    if value == nil then
+        value = false
+    end
+    return value
+end
+]], { 'boolean | nil', 'boolean | nil', 'nil', 'boolean' })
+
+expectReadTypes([[
+---@param value boolean?
+---@param fallback boolean?
+local function read(value, fallback)
+    if value == nil then
+        value = false
+        value = fallback
+    end
+    return value
+end
+]], { 'boolean | nil', 'nil', 'boolean', 'boolean | nil' })
+
 expectReadTypes(maybeString .. [[
 if value == nil then
     local function inner()

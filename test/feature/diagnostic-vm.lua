@@ -860,6 +860,29 @@ read(nil)
 ]], {})
 
 expectDiagnostics([[
+---@param items integer[]?
+local function read(items)
+    if items == nil then
+        items = { 1 }
+    end
+    return items[1]
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@param items integer[]?
+---@param default integer[]?
+local function read(items, default)
+    if items == nil then
+        items = default
+    end
+    return <?items?>[1]
+end
+read(nil, nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
 ---@param item { value: integer }?
 local function read(item)
     return item and item.value

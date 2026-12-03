@@ -24,7 +24,7 @@
 
 ### Requirement: 局部写入使先前的判空事实失效
 
-若同一绑定的写入可能发生在该判空检查与读取之间，VM SHALL NOT 使用先前的事实；本阶段 SHALL 继续用原有类型求值，不用赋值右侧更新读值。
+若同一绑定的写入可能发生在该判空检查与读取之间，VM SHALL NOT 使用先前的事实。对可直接从语法证明非 `nil` 的普通局部赋值，VM SHALL 为该路径建立新的非空事实，不改写声明类型；右侧是否为 `nil` 无法确定时，写入 SHALL NOT 建立非空事实。`false` SHALL 视为非 `nil`，但不视为真值。
 
 #### Scenario: 写入前后各读一次
 - **WHEN** 类型为 `string | nil` 的局部变量在真分支内先被读取，再被重新赋值，随后再次读取
@@ -45,6 +45,10 @@
 #### Scenario: 判空分支未终止
 - **WHEN** `x` 为 `string | nil`，且 `if x == nil then end` 后读取 `x`
 - **THEN** 该读取 SHALL 仍得到 `string | nil`
+
+#### Scenario: 判空路径赋非空默认值
+- **WHEN** 可空形参在 `nil` 路径被赋予表字面量，另一条路径已经排除 `nil`
+- **THEN** 合流读点 SHALL 排除 `nil`，形参声明 SHALL 保持可空；若右侧仍可能为 `nil`，合流读点 SHALL 保留 `nil`
 
 #### Scenario: 仅终止路径写入
 - **WHEN** 已判空的 `x` 在一个分支中被写入且该分支随后明确返回，其他可到达路径没有写入

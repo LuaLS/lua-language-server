@@ -1,63 +1,12 @@
 local guide = require 'parser.guide'
-
----@class Feature.Diagnostic.Block
----@field node integer
----@field start integer
----@field finish integer
+local blockScope = require 'feature.diagnostic.block-scope'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unusedLabelProvider(param, callback)
     local ast = param.ast
-    local infos = {}
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'block' or kind == 'do' then
-            local start, finish = guide.getRange(ast, node)
-            infos[#infos+1] = {
-                node   = node,
-                start  = start,
-                finish = finish,
-            }
-        end
-    end
-    local rootStart, rootFinish = guide.getRange(ast, ast.root)
-    infos[#infos+1] = {
-        node   = ast.root,
-        start  = rootStart,
-        finish = rootFinish,
-    }
-    table.sort(infos, function (a, b)
-        if a.start == b.start then
-            return a.finish > b.finish
-        end
-        return a.start < b.start
-    end)
-
-    local parents = {}
-    local stack = {}
-    for _, info in ipairs(infos) do
-        while #stack > 0 do
-            local top = stack[#stack]
-            if top.start <= info.start and info.finish <= top.finish then
-                break
-            end
-            stack[#stack] = nil
-        end
-        parents[info.node] = stack[#stack] and stack[#stack].node
-        stack[#stack+1] = info
-    end
-
-    local boundary = { [ast.root] = true }
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'function' then
-            local parameters = ast.first[node]
-            local body = parameters and ast.next[parameters]
-            if body then
-                boundary[body] = true
-            end
-        end
-    end
+    local blocks = blockScope.build(ast)
 
     local labelMap = {}
     local labelStatements = {}
@@ -93,7 +42,7 @@ local function unusedLabelProvider(param, callback)
         end
     end
 
-    for _, info in ipairs(infos) do
+    for _, info in ipairs(blocks.list) do
         scanBlock(info.node)
     end
 
@@ -107,10 +56,10 @@ local function unusedLabelProvider(param, callback)
                 used[label] = true
                 break
             end
-            if boundary[block] then
+            if blocks.boundary[block] then
                 break
             end
-            block = parents[block]
+            block = blocks.parent[block]
         end
     end
 

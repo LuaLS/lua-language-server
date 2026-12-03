@@ -327,3 +327,103 @@ end
 local x = 2
 print(x)
 ]], {})
+
+expectDiagnostics([[
+local _ = {
+    a = 1,
+    a = 2,
+}
+]], { 'duplicate-index', 'duplicate-index' })
+
+expectDiagnostics([[
+local _ = {
+    a = 1,
+    b = 2,
+}
+]], {})
+
+expectDiagnostics([[
+local _ = {
+    [1] = 'a',
+    [1] = 'b',
+}
+]], { 'duplicate-index', 'duplicate-index' })
+
+expectDiagnostics([[
+local _ = {
+    [1] = 'a',
+    'b',
+}
+]], { 'duplicate-index', 'duplicate-index' })
+
+expectDiagnostics([[
+local _ = {
+    'a',
+    'b',
+}
+]], {})
+
+expectDiagnostics([[
+---@cast x integer
+]], { 'unknown-cast-variable' })
+
+expectDiagnostics([[
+local x, y
+print(x, y)
+---@cast y number
+]], {})
+
+expectDiagnostics([[
+local x = 1
+print(x)
+---@cast x integer
+]], {})
+
+expectDiagnostics([[
+local function f(x)
+    return { y = 1 }
+end
+local _ = f
+({ y = 1 }).y
+]], { 'newline-call' })
+
+expectDiagnostics([[
+local function f(x)
+    return { y = 1 }
+end
+local _ = f({ y = 1 }).y
+]], {})
+
+expectDiagnostics([[
+local function f(x)
+    return { y = 1 }
+end
+local _ = f
+({ y = 1 })
+]], {})
+
+expectDiagnostics([[
+local Foo = 1
+local Bar = 1
+local _ = {
+    Foo
+    (Bar)
+}
+]], { 'newfield-call' })
+
+expectDiagnostics([[
+local Foo = 1
+local Bar = 1
+local _ = {
+    Foo(Bar)
+}
+]], {})
+
+expectDiagnostics([[
+local Foo = 1
+local Bar = 1
+local _ = {
+    Foo,
+    (Bar)
+}
+]], {})

@@ -26,8 +26,9 @@ local MAX_ACTIVE_LOCALS = 200
 ---@class VM.Graph
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
+---@field receiverAliases table<integer, integer>
 ---@field declaredTypes table<integer, integer?>
----@field parameters table<integer, { functionNode: integer, index: integer }>
+---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer }>
 ---@field loopVariables table<integer, { index: integer, iterator?: integer }>
 ---@field inferring table<integer, true>
 ---@field declaredInitializers table<integer, integer|false|nil>
@@ -51,8 +52,10 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field fieldReadWrites table<integer, { write: VM.FieldWrite, conditional?: true, rank?: integer }[]>
 ---@field functionFlows table<integer, { returns: integer[], fallsThrough: boolean }?>
 ---@field functionNames table<integer, string?>
+---@field functionDeclarations table<integer, integer[]>
 ---@field varargs table<integer, integer?>
 ---@field varargParameters table<integer, integer?>
+---@field varargTypeSources table<integer, integer?>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
 ---@field globalFieldWrites? VM.GlobalFieldWrite[]
@@ -144,7 +147,9 @@ end
 local function environmentRoot(ast, nodeId)
     local path = {}
     local node = nodeId
-    while ast.kind[node] == 'field' or ast.kind[node] == 'index' do
+    while ast.kind[node] == 'field' or ast.kind[node] == 'safe-field'
+    or ast.kind[node] == 'method' or ast.kind[node] == 'safe-method'
+    or ast.kind[node] == 'index' do
         local receiver = ast.first[node]
         local keyNode = receiver and ast.next[receiver]
         local kind = ast.kind[keyNode]
@@ -161,6 +166,187 @@ local function environmentRoot(ast, nodeId)
     end
     if ast.kind[node] == 'read' then
         return node, path
+    end
+end
+
+---@param left (string|number|boolean)[]
+---@param right (string|number|boolean)[]
+---@return boolean
+local function fieldPathsEqual(left, right)
+    if #left ~= #right then
+        return false
+    end
+    for index = 1, #left do
+        if left[index] ~= right[index] then
+            return false
+        end
+    end
+    return true
+end
+
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return integer
+local function fieldNameNode(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    if kind == 'field' or kind == 'safe-field'
+    or kind == 'method' or kind == 'safe-method' then
+        local receiver = ast.first[nodeId]
+        local name = receiver and ast.next[receiver]
+        if name then
+            return name
+        end
+    end
+    return nodeId
+end
+
+---@param ast LuaParser.Ast
+---@param tableNode integer
+---@param path (string|number|boolean)[]
+---@return integer? nodeId
+local function findTableField(ast, tableNode, path)
+    local target
+    for pathIndex, key in ipairs(path) do
+        local field = ast.first[tableNode]
+        local itemIndex = 0
+        local value
+        while field do
+            local kind = ast.kind[field]
+            local fieldKey
+            local fieldValue
+            if kind == 'table-name' then
+                fieldKey = ast.data[field]
+                fieldValue = ast.first[field]
+            elseif kind == 'table-index' then
+                local keyNode = ast.first[field]
+                local keyKind = ast.kind[keyNode]
+                if keyKind == 'string' or keyKind == 'integer'
+                or keyKind == 'float' or keyKind == 'boolean' then
+                    fieldKey = ast.data[keyNode]
+                    target = keyNode
+                end
+                fieldValue = keyNode and ast.next[keyNode]
+            elseif kind == 'table-item' then
+                itemIndex = itemIndex + 1
+                fieldKey = itemIndex
+                fieldValue = ast.first[field]
+            end
+            if fieldKey == key then
+                target = kind == 'table-name' and field or target
+                value = fieldValue
+                break
+            end
+            field = ast.next[field]
+        end
+        if not value then
+            if pathIndex == #path then
+                return nil
+            end
+            return nil
+        end
+        if pathIndex < #path then
+            if ast.kind[value] ~= 'table' then
+                return nil
+            end
+            tableNode = value
+        end
+    end
+    return target
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param nodeId integer?
+---@param slotIndex integer?
+---@param seen table<integer, true>
+---@param results integer[]
+---@param fieldRoots integer[]
+local function collectTableInitializers(ast, graph, nodeId, slotIndex, seen, results, fieldRoots)
+    if not nodeId or seen[nodeId] then
+        return
+    end
+    seen[nodeId] = true
+    local kind = ast.kind[nodeId]
+    if kind == 'table' then
+        results[#results+1] = nodeId
+        return
+    end
+    if kind == 'paren' then
+        collectTableInitializers(ast, graph, ast.first[nodeId], slotIndex, seen, results, fieldRoots)
+        return
+    end
+    if kind == 'read' then
+        fieldRoots[#fieldRoots+1] = nodeId
+        local declaration = graph.definitions[nodeId]
+        local slot = graph.returnSlots[nodeId]
+            or graph.declaredReturnSlots[nodeId]
+            or declaration and graph.declaredReturnSlots[declaration]
+        if slot then
+            collectTableInitializers(ast, graph, slot.call, slot.index, seen, results, fieldRoots)
+            return
+        end
+        local sources = graph.valueReads[nodeId]
+        if sources == false then
+            return
+        end
+        if sources then
+            for _, source in ipairs(sources) do
+                local sourceSlot = graph.returnSlots[source] or graph.declaredReturnSlots[source]
+                local initializer = graph.declaredInitializers[source]
+                    or graph.initializers[source]
+                if sourceSlot then
+                    collectTableInitializers(ast, graph, sourceSlot.call, sourceSlot.index, seen, results, fieldRoots)
+                elseif type(initializer) == 'number' then
+                    collectTableInitializers(ast, graph, initializer, nil, seen, results, fieldRoots)
+                end
+            end
+            return
+        end
+        local initializer = graph.initializers[nodeId]
+            or declaration and (graph.initializers[declaration] or graph.declaredInitializers[declaration])
+        if type(initializer) == 'number' then
+            collectTableInitializers(ast, graph, initializer, nil, seen, results, fieldRoots)
+        end
+        return
+    end
+    if not ls.vm.isCall(kind) then
+        return
+    end
+    local callee = ast.first[nodeId]
+    while ast.kind[callee] == 'paren' do
+        callee = ast.first[callee]
+    end
+    local functionNode
+    if ast.kind[callee] == 'function' then
+        functionNode = callee
+    elseif ast.kind[callee] == 'read' then
+        local declaration = graph.definitions[callee]
+        functionNode = graph.initializers[callee]
+            or declaration and (graph.initializers[declaration] or graph.declaredInitializers[declaration])
+    end
+    local flow = functionNode and graph.functionFlows[functionNode]
+    if not flow then
+        return
+    end
+    for _, statement in ipairs(flow.returns) do
+        local child = ast.first[statement]
+        local index = 1
+        while child do
+            local following = ast.next[child]
+            if child == following then
+                break
+            end
+            if following == nil and (ls.vm.isCall(ast.kind[child]) or ast.kind[child] == 'varargs') then
+                collectTableInitializers(ast, graph, child, math.max(1, (slotIndex or 1) - index + 1), seen, results, fieldRoots)
+                break
+            end
+            if index == (slotIndex or 1) then
+                collectTableInitializers(ast, graph, child, nil, seen, results, fieldRoots)
+                break
+            end
+            index = index + 1
+            child = following
+        end
     end
 end
 
@@ -317,7 +503,8 @@ end
 ---@param nodeId integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
-local function bindFunction(ast, nodeId, locals, graph)
+---@param implicitSelf integer?
+local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
     local parameters = ast.first[nodeId]
     local body = parameters and ast.next[parameters]
     if not body then
@@ -328,6 +515,39 @@ local function bindFunction(ast, nodeId, locals, graph)
     local localCounter = {}
     local localCount = 0
     local bindings = New 'VM.Graph' (ast, graph)
+    if implicitSelf then
+        functionLocals.self = implicitSelf
+    end
+    local parameterTypes = {}
+    local varargType
+    local signature = graph.signatures[nodeId]
+    local signatureGroup = signature and ast.annotationGroups[signature]
+    local annotation = signature
+    while signatureGroup and annotation
+    and ast.annotationGroups[annotation] == signatureGroup do
+        if ast.kind[annotation] == 'cat-param' then
+            local entry = ast.first[annotation]
+            while entry do
+                local nameNode = ast.first[entry]
+                local typeNode = nameNode and ast.next[nameNode]
+                if  nameNode
+                and ast.kind[nameNode] == 'cat-entry-name'
+                and typeNode then
+                    local name = ast.data[nameNode]
+                    if name == '...' then
+                        varargType = typeNode
+                    else
+                        parameterTypes[name] = typeNode
+                    end
+                end
+                entry = ast.next[entry]
+            end
+        elseif ast.kind[annotation] == 'cat-vararg' then
+            varargType = ast.first[annotation]
+        end
+        annotation = ast.next[annotation]
+    end
+    bindings.varargTypeSources[nodeId] = varargType
     local parameter = ast.first[parameters]
     local parameterIndex = 0
     while parameter do
@@ -339,8 +559,15 @@ local function bindFunction(ast, nodeId, locals, graph)
             functionLocals[ast.data[name]] = name
             localCount = addLocalBinding(graph, localCounter, name, localCount)
             if ast.kind[parameter] == 'param' then
+                if implicitSelf and parameterIndex == 0 and ast.data[name] == 'self' then
+                    bindings.receiverAliases[name] = implicitSelf
+                end
                 parameterIndex = parameterIndex + 1
-                bindings.parameters[name] = { functionNode = nodeId, index = parameterIndex }
+                bindings.parameters[name] = {
+                    functionNode = nodeId,
+                    index = parameterIndex,
+                    typeNode = parameterTypes[ast.data[name]],
+                }
             end
         end
         parameter = ast.next[parameter]
@@ -371,7 +598,8 @@ end
 ---@param nodeId? integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
-local function bindExpression(ast, nodeId, locals, graph)
+---@param implicitSelf integer?
+local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
     while ast.kind[nodeId] == 'paren' or ast.kind[nodeId] == 'unary' do
         nodeId = ast.first[nodeId]
     end
@@ -379,7 +607,7 @@ local function bindExpression(ast, nodeId, locals, graph)
         return
     end
     if ast.kind[nodeId] == 'function' then
-        bindFunction(ast, nodeId, locals, graph)
+        bindFunction(ast, nodeId, locals, graph, implicitSelf)
         return
     end
     if ast.kind[nodeId] == 'read' then
@@ -424,17 +652,36 @@ end
 local function bindAssignment(ast, statement, locals, graph)
     local first = ast.first[statement]
     local count = ast.data[statement]
-    local value = first
+    local target = first
     for _ = 1, count do
-        bindExpression(ast, value, locals, graph)
-        value = ast.next[value]
+        bindExpression(ast, target, locals, graph)
+        target = ast.next[target]
     end
+    local value = target
     local current = value
+    target = first
+    for _ = 1, count do
+        local implicitSelf
+        if  current
+        and ast.kind[current] == 'function'
+        and ast.kind[target] == 'field' then
+            local parameters = ast.first[current]
+            local firstParameter = parameters and ast.first[parameters]
+            if  firstParameter
+            and ast.kind[firstParameter] == 'param'
+            and ast.data[firstParameter] == 'self' then
+                implicitSelf = ast.first[target]
+            end
+        end
+        bindExpression(ast, current, locals, graph, implicitSelf)
+        current = current and ast.next[current]
+        target = ast.next[target]
+    end
     while current do
         bindExpression(ast, current, locals, graph)
         current = ast.next[current]
     end
-    local target = first
+    target = first
     local tailCall, tailIndex
     local position = 0
     local valueCount = 0
@@ -691,7 +938,12 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     graph.signatures[functionNode] = signature or signatureGroup
                     graph.functionNames[functionNode] = ast.data[child]
                     bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
-                    bindExpression(ast, functionNode, locals, graph)
+                    local implicitSelf
+                    if ast.kind[child] == 'method' then
+                        local receiver = ast.first[child]
+                        implicitSelf = graph.definitions[receiver]
+                    end
+                    bindExpression(ast, functionNode, locals, graph, implicitSelf)
                 end
             else
                 bindExpression(ast, child, locals, graph)
@@ -713,6 +965,12 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
                     graph.declaredInitializers[child] = functionNode
+                    local declarations = graph.functionDeclarations[declaration]
+                    if declarations then
+                        declarations[#declarations+1] = statement
+                    else
+                        graph.functionDeclarations[declaration] = { statement }
+                    end
                     ls.vm.recordLocalWrite(graph, declaration, ast.data[child])
                 elseif graph.globalWrites
                 and    name
@@ -735,7 +993,13 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     locals[ast.data[child]] = false
                 end
                 bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
-                bindExpression(ast, functionNode, locals, graph)
+                local implicitSelf
+                if ast.kind[child] == 'method' then
+                    local receiver = ast.first[child]
+                    implicitSelf = graph.definitions[receiver]
+                        or receiver
+                end
+                bindExpression(ast, functionNode, locals, graph, implicitSelf)
             end
         elseif ast.kind[statement] == 'return' then
             while child do
@@ -780,6 +1044,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             if declaration then
                 graph.castTargets[declaration] = true
             end
+        elseif kind == 'field' or kind == 'safe-field' or kind == 'index' then
+            bindExpression(ast, statement, locals, graph)
         elseif ls.vm.isCall(ast.kind[statement]) then
             bindExpression(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then
@@ -847,6 +1113,7 @@ function Graph:__init(ast, parent)
     self.initializers = {}
     if parent then
         self.definitions          = parent.definitions
+        self.receiverAliases      = parent.receiverAliases
         self.declaredTypes        = parent.declaredTypes
         self.parameters           = parent.parameters
         self.loopVariables        = parent.loopVariables
@@ -873,8 +1140,10 @@ function Graph:__init(ast, parent)
         self.fieldReadWrites      = parent.fieldReadWrites
         self.functionFlows        = parent.functionFlows
         self.functionNames        = parent.functionNames
+        self.functionDeclarations = parent.functionDeclarations
         self.varargs              = parent.varargs
         self.varargParameters     = parent.varargParameters
+        self.varargTypeSources   = parent.varargTypeSources
         self.fieldReadScopes      = parent.fieldReadScopes
         self.fieldScopeParents    = parent.fieldScopeParents
         self.fieldScopeHasJumps   = parent.fieldScopeHasJumps
@@ -888,6 +1157,7 @@ function Graph:__init(ast, parent)
 
     local localTypes = {}
     self.definitions          = {}
+    self.receiverAliases      = {}
     self.environments         = {}
     self.signatures           = {}
     self.noReturnSignatures   = {}
@@ -904,8 +1174,10 @@ function Graph:__init(ast, parent)
     self.fieldReadWrites      = {}
     self.functionFlows        = {}
     self.functionNames        = {}
+    self.functionDeclarations = {}
     self.varargs              = {}
     self.varargParameters     = {}
+    self.varargTypeSources   = {}
     self.fieldReadScopes      = {}
     self.fieldScopeParents    = {}
     self.fieldScopeHasJumps   = {}
@@ -949,34 +1221,118 @@ function VM:getGraph(uri)
     return graph
 end
 
+---@param vm VM
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@return table<Uri, integer[]>?
+local function collectSharedEnvironmentWrites(vm, uri, nodeId, name)
+    local candidates = vm:getDeclarations('global:' .. name)
+    if not candidates then
+        return nil
+    end
+    local ast = vm.files[uri]
+    if not ast then
+        return nil
+    end
+    local offset = guide.getRange(ast, nodeId)
+    local writes = {}
+    for source, nodes in pairs(candidates) do
+        local graph = vm:getGraph(source)
+        for _, target in ipairs(nodes) do
+            local write = graph?.globalWrites?[target]
+            local fieldWrite = graph?.globalFieldWritesByNode?[target]
+            local finish = write and write.finish or fieldWrite and fieldWrite.finish
+            if  finish
+            and (source ~= uri or finish <= offset) then
+                writes[source] = writes[source] or {}
+                writes[source][#writes[source]+1] = target
+            end
+        end
+    end
+    return writes
+end
+
 --- 查询各文件在读取点可见的最近共享环境写入。
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
 ---@return table<Uri, integer?>?
 function VM:getSharedEnvironmentWrites(uri, nodeId, name)
-    local candidates = self:getDeclarations('global:' .. name)
+    local candidates = collectSharedEnvironmentWrites(self, uri, nodeId, name)
     if not candidates then
         return nil
     end
-    local offset = guide.getRange(self.files[uri], nodeId)
     local writes = {}
-    for source, nodes in pairs(candidates) do
+    for source, targets in pairs(candidates) do
         local graph = self:getGraph(source)
         local lastFinish = -1
-        for _, target in ipairs(nodes) do
+        for _, target in ipairs(targets) do
             local write = graph?.globalWrites?[target]
             local fieldWrite = graph?.globalFieldWritesByNode?[target]
             local finish = write and write.finish or fieldWrite and fieldWrite.finish
-            if  finish
-            and finish >= lastFinish
-            and (source ~= uri or finish <= offset) then
+            if finish and finish >= lastFinish then
                 writes[source] = target
                 lastFinish = finish
             end
         end
     end
     return writes
+end
+
+---查询读取点可见的共享环境字段写入位置。
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@param path (string|number|boolean)[]
+---@return table<Uri, integer[]>?
+function VM:getSharedEnvironmentFieldDefinitions(uri, nodeId, name, path)
+    local candidates = collectSharedEnvironmentWrites(self, uri, nodeId, name)
+    if not candidates then
+        return nil
+    end
+    local definitions = {}
+    for source, targets in pairs(candidates) do
+        local ast = self.files[source]
+        local graph = self:getGraph(source)
+        local seen = {}
+        for _, target in ipairs(targets) do
+            local write = graph?.globalFieldWritesByNode?[target]
+            if  ast
+            and write
+            and fieldPathsEqual(write.path, path)
+            and not seen[target] then
+                seen[target] = true
+                definitions[source] = definitions[source] or {}
+                definitions[source][#definitions[source]+1] = fieldNameNode(ast, write.target)
+            end
+        end
+    end
+    if next(definitions) then
+        return definitions
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return integer? functionNode
+local function enclosingFunction(ast, nodeId)
+    local start, finish = guide.getRange(ast, nodeId)
+    local selected
+    local selectedWidth
+    for candidate, kind in ipairs(ast.kind) do
+        if kind == 'function' then
+            local functionStart, functionFinish = guide.getRange(ast, candidate)
+            local width = functionFinish - functionStart
+            if  functionStart <= start
+            and finish <= functionFinish
+            and (not selectedWidth or width < selectedWidth) then
+                selected = candidate
+                selectedWidth = width
+            end
+        end
+    end
+    return selected
 end
 
 --- 查询读取节点的词法声明或共享环境写入位置。
@@ -989,21 +1345,296 @@ function VM:getDefinitions(uri, nodeId)
     if not ast or not graph then
         return nil
     end
+    local kind = ast.kind[nodeId]
+    if kind == 'label-name' then
+        local offset = guide.getRange(ast, nodeId)
+        local name = ast.data[nodeId]
+        local functionScope = enclosingFunction(ast, nodeId)
+        local following
+        local previous
+        local followingStart
+        local previousStart
+        for statement, statementKind in ipairs(ast.kind) do
+            if statementKind == 'label' then
+                local label = ast.first[statement]
+                if  label
+                and ast.data[label] == name
+                and enclosingFunction(ast, label) == functionScope then
+                    local labelStart = guide.getRange(ast, label)
+                    if labelStart >= offset
+                    and (not followingStart or labelStart < followingStart) then
+                        following = label
+                        followingStart = labelStart
+                    elseif labelStart < offset
+                    and (not previousStart or labelStart > previousStart) then
+                        previous = label
+                        previousStart = labelStart
+                    end
+                end
+            end
+        end
+        local target = following or previous
+        if target then
+            return { [uri] = { target } }
+        end
+        return nil
+    end
+    if kind == 'field' or kind == 'safe-field'
+    or kind == 'method' or kind == 'safe-method'
+    or kind == 'index' then
+        local root, path = environmentRoot(ast, nodeId)
+        if root and path then
+            local offset = guide.getRange(ast, nodeId)
+            local locations = {}
+            local rootName = ast.data[root]
+            local rootDeclaration = graph.definitions[root]
+            local rootIsEnvironment = graph.environments[root] == true
+            local fieldRoots = {}
+            local receiver = rootDeclaration and graph.receiverAliases[rootDeclaration]
+            local receiverRoot, receiverPath
+            if receiver then
+                receiverRoot, receiverPath = environmentRoot(ast, receiver)
+            end
+            if receiverRoot and receiverPath then
+                rootName = ast.data[receiverRoot]
+                root = receiverRoot
+                rootDeclaration = graph.definitions[receiverRoot]
+                rootIsEnvironment = graph.environments[receiverRoot] == true
+                local combinedPath = {}
+                for _, key in ipairs(receiverPath) do
+                    combinedPath[#combinedPath+1] = key
+                end
+                for _, key in ipairs(path) do
+                    combinedPath[#combinedPath+1] = key
+                end
+                path = combinedPath
+            end
+            if rootDeclaration and ast.kind[rootDeclaration] ~= 'name' then
+                local aliasRoot, aliasPath = environmentRoot(ast, rootDeclaration)
+                local aliasDeclaration = aliasRoot and graph.definitions[aliasRoot]
+                if  aliasRoot and aliasPath
+                and (aliasDeclaration or graph.environments[aliasRoot] == true) then
+                    rootName = ast.data[aliasRoot]
+                    root = aliasRoot
+                    rootDeclaration = aliasDeclaration
+                    local combinedPath = {}
+                    for _, key in ipairs(aliasPath) do
+                        combinedPath[#combinedPath+1] = key
+                    end
+                    for _, key in ipairs(path) do
+                        combinedPath[#combinedPath+1] = key
+                    end
+                    path = combinedPath
+                    rootIsEnvironment = not aliasDeclaration and graph.environments[aliasRoot] == true
+                end
+            end
+            if not rootDeclaration then
+                rootDeclaration = self:getVisibleLocals(uri, offset)[rootName]
+                rootIsEnvironment = not rootDeclaration
+            end
+            if rootDeclaration or rootIsEnvironment then
+                local initializer = graph.initializers[root]
+                    or graph.initializers[rootDeclaration]
+                    or graph.declaredInitializers[rootDeclaration]
+                if type(initializer) == 'number' then
+                    local initialKind = ast.kind[initializer]
+                    if initialKind == 'read' then
+                        rootName = ast.data[initializer]
+                        root = initializer
+                        rootDeclaration = nil
+                        rootIsEnvironment = graph.environments[root] == true
+                    end
+                end
+                local tableInitializers = {}
+                local seenTableInitializers = {}
+                collectTableInitializers(ast, graph, initializer or root, nil, seenTableInitializers, tableInitializers, fieldRoots)
+                if rootIsEnvironment and rootName then
+                    for target, write in pairs(graph.globalWrites or {}) do
+                        local writeInitializer = write.initializer
+                        local returnIndex = write.returnIndex
+                        if  environmentName(ast, target) == rootName
+                        and write.finish <= offset
+                        and type(writeInitializer) == 'number' then
+                            if type(returnIndex) == 'number' then
+                                collectTableInitializers(ast, graph, writeInitializer, returnIndex, seenTableInitializers, tableInitializers, fieldRoots)
+                            else
+                                collectTableInitializers(ast, graph, writeInitializer, nil, seenTableInitializers, tableInitializers, fieldRoots)
+                            end
+                        end
+                    end
+                end
+                for _, tableNode in ipairs(tableInitializers) do
+                    local target = findTableField(ast, tableNode, path)
+                    if target then
+                        locations[uri] = locations[uri] or {}
+                        locations[uri][#locations[uri]+1] = target
+                    end
+                end
+                if type(initializer) == 'number' then
+                    local initialKind = ast.kind[initializer]
+                    if initialKind == 'field' or initialKind == 'safe-field' or initialKind == 'index' then
+                        local initialRoot, initialPath = environmentRoot(ast, initializer)
+                        if initialRoot and initialPath then
+                            rootName = ast.data[initialRoot]
+                            root = initialRoot
+                            rootDeclaration = graph.definitions[initialRoot]
+                            rootIsEnvironment = graph.environments[initialRoot] == true
+                            local suffix = path
+                            path = {}
+                            for _, key in ipairs(initialPath) do
+                                path[#path+1] = key
+                            end
+                            for _, key in ipairs(suffix) do
+                                path[#path+1] = key
+                            end
+                        end
+                    end
+                end
+            end
+            for _, write in ipairs(graph.fieldWrites or {}) do
+                local writeRoot, writePath = environmentRoot(ast, write.target)
+                local target
+                local writeDeclaration = writeRoot and graph.definitions[writeRoot]
+                local writeName = writeRoot and ast.data[writeRoot]
+                local writeEnvironment = writeRoot and graph.environments[writeRoot] == true
+                if writeDeclaration and ast.kind[writeDeclaration] ~= 'name' then
+                    local aliasRoot, aliasPath = environmentRoot(ast, writeDeclaration)
+                    local aliasDeclaration = aliasRoot and graph.definitions[aliasRoot]
+                    if  aliasRoot and aliasPath
+                    and (aliasDeclaration or graph.environments[aliasRoot] == true) then
+                        writeName = ast.data[aliasRoot]
+                        writeDeclaration = aliasDeclaration
+                        writeEnvironment = not aliasDeclaration and graph.environments[aliasRoot] == true
+                        local combinedPath = {}
+                        for _, key in ipairs(aliasPath) do
+                            combinedPath[#combinedPath+1] = key
+                        end
+                        for _, key in ipairs(writePath or {}) do
+                            combinedPath[#combinedPath+1] = key
+                        end
+                        writePath = combinedPath
+                        writeDeclaration = nil
+                    end
+                end
+                local sameRoot = rootDeclaration and writeDeclaration == rootDeclaration
+                if  not rootDeclaration
+                and not writeDeclaration
+                and rootName
+                and writeRoot
+                and writeName == rootName
+                and rootIsEnvironment
+                and writeEnvironment then
+                    sameRoot = true
+                end
+                if not sameRoot then
+                    for _, fieldRoot in ipairs(fieldRoots) do
+                        local fieldRootDeclaration = graph.definitions[fieldRoot]
+                        if fieldRootDeclaration and fieldRootDeclaration == writeDeclaration then
+                            sameRoot = true
+                            break
+                        end
+                        if  not fieldRootDeclaration
+                        and ast.data[fieldRoot] == writeName
+                        and graph.environments[fieldRoot] == true
+                        and writeEnvironment then
+                            sameRoot = true
+                            break
+                        end
+                    end
+                end
+                if  writeRoot and writePath
+                and sameRoot then
+                    if fieldPathsEqual(path, writePath) then
+                        target = fieldNameNode(ast, write.target)
+                    elseif #writePath < #path then
+                        local isPrefix = true
+                        for index = 1, #writePath do
+                            if writePath[index] ~= path[index] then
+                                isPrefix = false
+                                break
+                            end
+                        end
+                        local initializer = write.initializer
+                        if isPrefix and type(initializer) == 'number'
+                        and ast.kind[initializer] == 'table' then
+                            local suffix = {}
+                            for index = #writePath + 1, #path do
+                                suffix[#suffix+1] = path[index]
+                            end
+                            target = findTableField(ast, initializer, suffix)
+                        end
+                    end
+                end
+                if target and (write.finish <= offset or ast.kind[write.target] == 'method') then
+                    locations[uri] = locations[uri] or {}
+                    locations[uri][#locations[uri]+1] = target
+                end
+            end
+            if rootName and rootIsEnvironment then
+                for _, entry in ipairs(graph.globalFieldWrites or {}) do
+                    if entry.name == rootName
+                    and fieldPathsEqual(path, entry.path)
+                    and entry.finish <= offset then
+                        locations[uri] = locations[uri] or {}
+                        locations[uri][#locations[uri]+1] = fieldNameNode(ast, entry.target)
+                    end
+                end
+            end
+            if next(locations) then
+                return locations
+            end
+        end
+    end
     local declaration = graph.definitions[nodeId]
     if declaration then
-        return { [uri] = { declaration } }
+        local locations = { [uri] = { declaration } }
+        local seen = { [declaration] = true }
+        for _, target in ipairs(graph.functionDeclarations[declaration] or {}) do
+            if not seen[target] then
+                seen[target] = true
+                locations[uri][#locations[uri]+1] = target
+            end
+        end
+        local initializer = graph.initializers[nodeId]
+            or graph.initializers[declaration]
+            or graph.declaredInitializers[declaration]
+        if type(initializer) == 'number'
+        and ast.kind[initializer] == 'function'
+        and not graph.functionNames[initializer]
+        and not seen[initializer] then
+            locations[uri][#locations[uri]+1] = initializer
+        end
+        return locations
     end
     local name, receiver = environmentName(ast, nodeId)
     if not name or graph.environments[receiver or nodeId] ~= true then
         return nil
     end
-    local writes = self:getSharedEnvironmentWrites(uri, nodeId, name)
+    local writes = collectSharedEnvironmentWrites(self, uri, nodeId, name)
     if not writes or next(writes) == nil then
         return nil
     end
     local locations = {}
-    for source, target in pairs(writes) do
-        locations[source] = { target }
+    for source, targets in pairs(writes) do
+        locations[source] = {}
+        local seen = {}
+        table.sort(targets, function (left, right)
+            local leftGraph = self:getGraph(source)
+            local rightGraph = self:getGraph(source)
+            local leftWrite = leftGraph?.globalWrites?[left]
+            local leftField = leftGraph?.globalFieldWritesByNode?[left]
+            local rightWrite = rightGraph?.globalWrites?[right]
+            local rightField = rightGraph?.globalFieldWritesByNode?[right]
+            local leftFinish = leftWrite and leftWrite.finish or leftField and leftField.finish or -1
+            local rightFinish = rightWrite and rightWrite.finish or rightField and rightField.finish or -1
+            return leftFinish < rightFinish
+        end)
+        for _, target in ipairs(targets) do
+            if not seen[target] then
+                seen[target] = true
+                locations[source][#locations[source]+1] = target
+            end
+        end
     end
     return locations
 end

@@ -8,14 +8,14 @@ require 'test.parser.ast'
 ---@param script string
 ---@return fun(expects: table[]|table|nil|fun(results: any[]?))
 function TEST_COMPLETION(script)
-    local results = TEST_FRAME(script, function (catched)
+    local results = TEST_FRAME(script, function (catched, uri)
         local cursor = catched['?'][1][1]
-        local items = ls.feature.completion(test.fileUri, cursor)
+        local items = ls.feature.completion(uri, cursor)
 
         -- 将 provider 产出的 textEdit {start, finish} 字节偏移规范化为 LSP range
         -- （capability 层在真实 LSP 服务器中做此事；测试直接调用此处，需自行规范化）
-        local scope = ls.scope.find(test.fileUri)
-        local document = scope and scope:getDocument(test.fileUri)
+        local scope = ls.scope.find(uri)
+        local document = scope and scope:getDocument(uri)
         local converter = document and document:makeLSPConverter()
         if converter and items then
             ---@type LSP.CompletionItem[]

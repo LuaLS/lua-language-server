@@ -1,0 +1,195 @@
+TEST_DEF [[
+---@class <!A!>
+---@class B : <?A?>
+]]
+
+TEST_DEF [[
+---@class <!A!>
+---@type <?A?>
+]]
+
+TEST_DEF [[
+---@alias <!B!> string
+---@type <?B?>
+]]
+
+TEST_DEF [[
+---@class <!Class!>
+---@param value <?Class?>
+function f(value) end
+]]
+
+TEST_DEF [[
+---@class <!Generic!><T>
+---@type <?Generic?><string>
+]]
+
+TEST_DEF [[
+---@alias <!List!><T> T[]
+---@type <?List?><string>
+]]
+
+TEST_DEF [[
+---@class <!Value!>
+---@class Box
+---@field value <?Value?>
+]]
+
+TEST_DEF [[
+---@alias <!Text!> string
+---@see <?Text?>
+]]
+
+TEST_DEF [[
+---@class <!Widget!>
+---@see <?Widget?>
+]]
+
+TEST_DEF [[
+---@class Base
+---@alias <!Child!> Base
+---@type <?Child?>
+]]
+
+TEST_DEF [[
+---@class <!A!>
+---@class <!<?A?>!>
+]]
+
+TEST_DEF [[
+---@alias <!A!> number
+---@alias <!<?A?>!> number
+]]
+
+TEST_DEF [[
+---@class A<T>
+---@type A<?T?>
+]]
+
+TEST_DEF [[
+---@alias List<T> T[]
+---@type List<?T?>
+]]
+
+TEST_DEF [[
+---@type <!fun()!>
+local <?<!callback!>?>
+]]
+
+TEST_DEF [[
+---@param callback <!fun()!>
+function f(<?<!callback!>?>) end
+]]
+
+TEST_DEF [[
+---@vararg <!fun()!>
+function f(<?...?>) end
+]]
+
+TEST_DEF [[
+---@param ... <!fun()!>
+function f(<?...?>) end
+]]
+
+TEST_DEF [[
+---@alias A <!fun()!>
+
+---@type A
+local <?<!x!>?>
+]]
+
+TEST_DEF [[
+---@return <!fun()!>
+local function f() end
+
+local <?<!result!>?> = f()
+]]
+
+TEST_DEF [[
+---@return string
+---@return <!fun()!>
+local function f() end
+
+local first, <?<!result!>?> = f()
+]]
+
+TEST_DEF [[
+---@type fun():<!fun()!>
+local f
+
+local <?<!result!>?> = f()
+]]
+
+TEST_DEF [[
+---@type fun(): (string, <!fun()!>)
+local f
+
+local first, <?<!result!>?> = f()
+]]
+
+TEST_DEF [[
+---@generic T
+---@param p T
+---@return T
+local function f(p) end
+
+local k = <!function () end!>
+local <?<!result!>?> = f(k)
+]]
+
+TEST_DEF [[
+---@type fun<T>(x: T): T
+local f
+
+local <?<!result!>?> = f(<!function () end!>)
+]]
+
+TEST_DEF [[
+---@generic T
+---@param x T
+---@return fun():T
+local function f(x) end
+
+local v1 = f(<!function () end!>)
+local <?<!result!>?> = v1()
+]]
+
+TEST_DEF [[
+---@type fun<T>(x: T): fun(): T
+local f
+
+local v1 = f(<!function () end!>)
+local <?<!result!>?> = v1()
+]]
+
+TEST_DEF [[
+---@return fun<V>(x: V): V
+local function f() end
+
+local v1 = f()
+local <?<!result!>?> = v1(<!function () end!>)
+]]
+
+TEST_DEF [[
+---@class A: <!{}!>
+
+---@type A
+local <?<!x!>?>
+]]
+
+TEST_DEF [[
+---@overload <!fun(y: boolean)!>
+---@param x number
+---@param y boolean
+---@param z string
+function <!f!>(x, y, z) end
+
+print(<?f?>)
+]]
+
+TEST_DEF [[
+AAA = {}
+AAA.<!BBB!> = 1
+
+---@see <?AAA.BBB?>
+]]

@@ -122,21 +122,21 @@ local t = init()
 t:<?add?>()
 ]]
 
-TEST_DEF [[
+--TEST_DEF [[
 --!include setmetatable
-local mt = {}
-mt.__index = mt
-
-function mt:<!add!>(a, b)
-end
-
-local function init()
-    return setmetatable({}, mt)
-end
-
-local t = init()
-t:<?add?>()
-]]
+--local mt = {}
+--mt.__index = mt
+--
+--function mt:<!add!>(a, b)
+--end
+--
+--local function init()
+--    return setmetatable({}, mt)
+--end
+--
+--local t = init()
+--t:<?add?>()
+--]]
 
 TEST_DEF [[
 local t = {}

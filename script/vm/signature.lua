@@ -3,6 +3,7 @@
 ---@class VM.Signature
 ---@field [table] boolean?
 ---@field uri? Uri
+---@field node? integer # 创建该函数值的函数字面量或函数类型注解
 ---@field name? string
 ---@field parameters VM.SignatureEntry[]
 ---@field returns VM.SignatureEntry[]
@@ -225,7 +226,14 @@ end
 ---@return boolean complete
 local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings)
     ---@type VM.Signature
-    local signature = { [signatureKind] = true, uri = uri, parameters = {}, returns = {}, generics = {} }
+    local signature = {
+        [signatureKind] = true,
+        uri             = uri,
+        node            = nodeId,
+        parameters      = {},
+        returns         = {},
+        generics        = {},
+    }
     local group = ast.first[nodeId]
     while group do
         local kind = ast.kind[group]
@@ -468,6 +476,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     return {
         [signatureKind] = true,
         uri = uri,
+        node = nodeId,
         parameters = parameters,
         variadic = variadic,
         variadicType = variadicTyped.type,
@@ -932,6 +941,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
     local instance = {
         [signatureKind] = true,
         uri = uri,
+        node = signature.node,
         parameters = {},
         returns = {},
         generics = {},
@@ -1114,6 +1124,7 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
         signature, complete = declaredSignature(vm, uri, ast, nodeId, annotation)
     end
     if signature then
+        signature.node = nodeId
         signature.name = graph.functionNames?[nodeId]
         signature.noReturn = graph.noReturnSignatures[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]

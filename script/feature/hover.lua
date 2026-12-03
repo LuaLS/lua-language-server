@@ -123,15 +123,14 @@ end
 --- 追加函数签名的展示行。
 ---@param items Feature.Hover.Item[]
 ---@param value? VM.Value
----@param name string
-local function pushSignatures(items, value, name)
+local function pushSignatures(items, value)
     if ls.vm.isSignature(value) then
         ---@cast value VM.Signature
-        items[#items+1] = { label = ls.vm.viewSignature(value, name) }
+        items[#items+1] = { label = ls.vm.viewSignature(value) }
     elseif ls.vm.isOverloadSet(value) then
         ---@cast value VM.OverloadSet
         for _, signature in ipairs(value.signatures) do
-            items[#items+1] = { label = ls.vm.viewSignature(signature, name) }
+            items[#items+1] = { label = ls.vm.viewSignature(signature) }
         end
     end
 end
@@ -162,31 +161,11 @@ end
 ---@param document Document
 ---@param nodeId integer
 ---@param fieldNode integer
----@param colon? boolean 方法签名使用 `:`，变量名使用 `.`
 ---@return string
-local function fieldName(ast, document, nodeId, fieldNode, colon)
+local function fieldName(ast, document, nodeId, fieldNode)
     local receiver = assert(ast.first[fieldNode])
     local start, finish = guide.getRange(ast, receiver)
-    local kind = ast.kind[fieldNode]
-    local separator = colon and (kind == 'method' or kind == 'safe-method') and ':' or '.'
-    return document.text:sub(start + 1, finish) .. separator .. tostring(ast.data[nodeId])
-end
-
---- 取得函数声明目标的展示名称。
----@param ast LuaParser.Ast
----@param document Document
----@param target integer
----@return string
-local function targetName(ast, document, target)
-    local kind = ast.kind[target]
-    if kind == 'read' or kind == 'name' then
-        return tostring(ast.data[target])
-    end
-    if fieldKinds[kind] then
-        local nameNode = assert(ast.next[ast.first[target]])
-        return fieldName(ast, document, nameNode, target, true)
-    end
-    return ''
+    return document.text:sub(start + 1, finish) .. '.' .. tostring(ast.data[nodeId])
 end
 
 --- 构造指定节点的悬浮条目。
@@ -206,13 +185,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
         if not complete then
             return items
         end
-        local statement = findEnclosing(ast, nodeId, declarationKinds)
-        local target = statement and ast.first[statement]
-        local name = ''
-        if target and ast.kind[target] ~= 'function' then
-            name = targetName(ast, document, target)
-        end
-        pushSignatures(items, value, name)
+        pushSignatures(items, value)
         return items
     end
     if kind == 'field-name' then
@@ -224,12 +197,12 @@ local function hoverItems(scope, uri, ast, document, nodeId)
         if not value and not complete then
             value, complete = vm:evaluate(uri, fieldNode)
         end
-        local name = fieldName(ast, document, nodeId, fieldNode, false)
+        local name = fieldName(ast, document, nodeId, fieldNode)
         items[1] = {
             label = '{} {}: {}' % { fieldPrefix(graph, ast, fieldNode), name, viewType(value, complete) },
         }
         if complete then
-            pushSignatures(items, value, fieldName(ast, document, nodeId, fieldNode, true))
+            pushSignatures(items, value)
         end
         return items
     end
@@ -283,7 +256,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
     end
     items[1] = { label = label }
     if complete then
-        pushSignatures(items, value, name)
+        pushSignatures(items, value)
     end
     return items
 end

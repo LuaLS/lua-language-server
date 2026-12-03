@@ -3213,6 +3213,20 @@ local function sample() end
 return sample()
 ]], 'string | nil')
 
+expectReturnType([[
+---@return table first, string? second
+local function sample() end
+local a, b = sample()
+return a
+]], 'table')
+
+expectReturnType([[
+---@return table first, string? second
+local function sample() end
+local a, b = sample()
+return b
+]], 'string | nil')
+
 expectReturn([[
 ---@return false
 local function sample() end

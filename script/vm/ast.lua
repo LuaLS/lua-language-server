@@ -30,7 +30,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field declaredTypes table<integer, integer?>
 ---@field classTypes table<integer, integer>
 ---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer }>
----@field loopVariables table<integer, { index: integer, iterator?: integer }>
+---@field loopVariables table<integer, { index: integer, iterator?: integer, numericControls?: integer }>
 ---@field inferring table<integer, true>
 ---@field declaredInitializers table<integer, integer|false|nil>
 ---@field flowReads table<integer, VM.FlowRead?>
@@ -832,6 +832,10 @@ local function bindFor(ast, kind, child, locals, graph, localCount, localCounter
     if kind == 'for-in' then
         for index, name in ipairs(names) do
             graph.loopVariables[name] = { index = index, iterator = iterator }
+        end
+    else
+        for index, name in ipairs(names) do
+            graph.loopVariables[name] = { index = index, numericControls = iterator }
         end
     end
     if child then

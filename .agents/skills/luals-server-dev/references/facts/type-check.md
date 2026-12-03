@@ -159,3 +159,10 @@
 - 代码：`script/vm/semantic.lua` 的循环变量求值消费 `VM.Graph.loopVariables` 与迭代器返回槽；`script/feature/diagnostic/providers/need-check-nil.lua` 仅在读点值显式包含 `nil` 时报告。
 - 边界：旧文件中 `if false then` 下的行尾探针不属于当前启用回归；闭包写入与闭包内判空是不同能力，本事实不证明闭包赋值传播。
 - 状态：成立（2026-12-03）；仅迁移两条测试，诊断套件和全量测试通过，未跑外部基线。
+
+## T13 数值循环变量与整数索引求值
+
+- 断言：数值 `for` 的控制表达式均为整数时，循环变量求值为 `integer`；因此 `for i = 1, #list` 中读取注解数组 `T[]` 的 `list[i]` 得到 `T`，不应因循环变量缺少 VM 值而误报 `need-check-nil`。整数键读取固定元组时合并全部槽位并保留显式 `nil`：`[T, nil, T]` 与 `[T, T, nil]` 得到 `T | nil`，`[T, T]` 得到 `T`。
+- 证据：`test/vm/evaluation.lua` 的数组循环变量与三种元组读取回归；`test/feature/diagnostic-vm.lua` 的 `N[]` 数字索引循环回归。
+- 代码：`script/vm/ast.lua` 记录数值循环控制表达式；`script/vm/signature-overload.lua` 按控制值类型求循环变量；`script/vm/field.lua` 按数组元素或元组槽位响应整数索引。
+- 状态：成立（2026-12-03）；`vm.evaluation` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。

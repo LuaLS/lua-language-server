@@ -91,6 +91,15 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **AND** 动态数字键读取数组、普通索引表或类的整数索引 SHALL 返回可能命中的值，不因可能越界加入 `nil`
 - **AND** 索引和重载的宽窄、类型交集 SHALL 保留原有规则
 
+#### Scenario: 整数数值循环变量读取注解数组
+- **WHEN** `for i = 1, #values do` 中 `values` 的类型为 `T[]`，循环控制表达式均为整数
+- **THEN** 循环变量 `i` SHALL 求值为 `integer`，`values[i]` SHALL 读取为 `T`，不因循环变量缺少 VM 值而得到 `nil`
+
+#### Scenario: 整数键读取固定元组保留显式 nil 槽
+- **WHEN** 使用动态 `integer` 键读取 `[T, nil, T]`、`[T, T]` 或 `[T, T, nil]`
+- **THEN** VM SHALL 分别返回 `T | nil`、`T` 和 `T | nil`
+- **AND** 元组读取 SHALL 保留显式 `nil` 槽，不因越界额外添加 `nil`
+
 #### Scenario: 普通表动态键读取及写入
 - **WHEN** 动态键读取普通表，或同一函数作用域的代码在读取前对表字段写入
 - **THEN** VM SHALL 合并动态键可能命中的字段值，不因可能越界额外添加 `nil`，并保留显式写入的 `nil`

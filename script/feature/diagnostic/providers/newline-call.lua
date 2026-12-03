@@ -1,39 +1,53 @@
+local guide = require 'parser.guide'
+local textUtil = require 'feature.diagnostic.text'
+
+--- 判断节点种类是否为字段访问。
+---@param kind? string
+---@return boolean
+local function isAccess(kind)
+    return kind == 'field' or kind == 'method'
+        or kind == 'safe-field' or kind == 'safe-method'
+end
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function newlineCallProvider(param, callback)
-    local ast = param.ast
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, call in ipairs(ast.nodesMap['call']) do
-        delayer:delay()
-        ---@cast call LuaParser.Node.Call
-        if not call.next then
-            goto continue
+    local ast, text = param.ast, param.text
+    local accessBases = {}
+    for node, kind in ipairs(ast.kind) do
+        if isAccess(kind) then
+            local base = ast.first[node]
+            if base then
+                accessBases[base] = true
+            end
         end
-        local node = call.node
-        if not node then
-            goto continue
+    end
+    for node, kind in ipairs(ast.kind) do
+        if (kind == 'call' or kind == 'safe-call') and accessBases[node] then
+            local callee = ast.first[node]
+            local argument = callee and ast.next[callee]
+            if callee and argument and not ast.next[argument] then
+                local calleeStart, calleeFinish = guide.getRange(ast, callee)
+                local position = textUtil.nextCode(text, calleeFinish)
+                if  position
+                and text:sub(position + 1, position + 1) == '('
+                and textUtil.rowOf(text, calleeFinish) ~= textUtil.rowOf(text, position) then
+                    local _, callFinish = guide.getRange(ast, node)
+                    callback {
+                        code    = 'newline-call',
+                        level   = 0,
+                        start   = calleeStart,
+                        finish  = callFinish,
+                        message = 'Will be interpreted as `{}{}`. It may be necessary to add a `,`.'
+                            % {
+                                text:sub(calleeStart + 1, calleeFinish),
+                                text:sub(position + 1, callFinish),
+                            },
+                    }
+                end
+            end
         end
-        local args = call.args
-        if not args or #args ~= 1 then
-            goto continue
-        end
-        if ast.code:sub(call.argPos + 1, call.argPos + 1) ~= '(' then
-            goto continue
-        end
-        if node.finishRow == ast.lexer:rowcol(call.argPos) then
-            goto continue
-        end
-        local nodeText = ast.code:sub(node.start + 1, node.finish)
-        local argsText = ast.code:sub(call.argPos + 1, call.finish)
-        callback {
-            code    = 'newline-call',
-            level   = 0,
-            start   = node.start,
-            finish  = call.finish,
-            message = ('Will be interpreted as `%s%s`. It may be necessary to add a `,`.'):format(nodeText, argsText),
-        }
-        ::continue::
     end
 end
 

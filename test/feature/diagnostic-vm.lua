@@ -1,0 +1,2414 @@
+---@diagnostic disable: await-in-sync
+
+---@param script string
+---@param expected string[]
+---@param config? table<string, any>
+local function expectDiagnostics(script, expected, config)
+    script = script:gsub('\n$', '')
+    local results, catched = TEST_FRAME(script, function (catched, uri, scope)
+        if config then
+            for option, value in pairs(config) do
+                scope.config:set(scope.uri, option, value)
+            end
+        end
+        local globalsUri = scope.uri / 'diagnostic-globals.lua'
+        local globalsFile <close> = ls.file.setServerText(globalsUri, [[
+function Consume(...) end
+]])
+        assert(scope:awaitSnapshot(globalsUri), '解析失败')
+        local file = ls.file.get(uri)
+        if file then
+            ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        end
+        local diagnostics = ls.feature.diagnostic(uri)
+        scope.vm:publish(globalsUri, nil)
+        scope.vm:flushPublications()
+        if config then
+            for option in pairs(config) do
+                scope.config:set(scope.uri, option, nil)
+            end
+        end
+        return diagnostics
+    end)
+    results = results or {}
+    local details = {}
+    for index, diag in ipairs(results) do
+        details[index] = '{}: {}' % { diag.code, diag.message }
+    end
+    lt.assertEquals(#results, #expected, script .. '\n' .. table.concat(details, '\n'))
+    for index, code in ipairs(expected) do
+        lt.assertEquals(results[index].code, code, script)
+    end
+    for _, mark in ipairs(catched?['?'] or {}) do
+        local found = false
+        for _, diag in ipairs(results) do
+            if diag.start <= mark[1] and diag.finish >= mark[2] then
+                found = true
+                break
+            end
+        end
+        assert(found, 'no diagnostic covering [{%d}, {%d}]\n{}' % { mark[1], mark[2], script })
+    end
+end
+
+expectDiagnostics([[
+break
+]], { 'break-outside' })
+
+expectDiagnostics([[
+local _ =
+]], { 'miss-exp' })
+
+expectDiagnostics([[
+local _ = "a\qb"
+]], { 'err-esc' })
+
+expectDiagnostics([[
+if true then
+    X = 1
+]], { 'miss-end' })
+
+expectDiagnostics([[
+while true do
+end
+]], { 'empty-block' })
+
+expectDiagnostics([[
+repeat
+until true
+]], { 'empty-block' })
+
+expectDiagnostics([[
+for i = 1, 2 do
+end
+]], { 'empty-block' })
+
+expectDiagnostics([[
+if true then
+else
+end
+]], { 'empty-block' })
+
+expectDiagnostics([[
+while true do
+    ---@type number
+end
+]], { 'empty-block' })
+
+expectDiagnostics([[
+while true do
+    ---@type number
+    local x = 1
+end
+]], { 'unused-local' })
+
+expectDiagnostics('local x = 1 \n', { 'trailing-space', 'unused-local' })
+
+expectDiagnostics('local x = 1\n', { 'unused-local' })
+
+expectDiagnostics('-- comment \n', {})
+
+expectDiagnostics([[
+local x = 1
+x = x
+]], {})
+
+expectDiagnostics([[
+local x = 1
+x = 2
+]], { 'unused-local' })
+
+expectDiagnostics([[
+local _ = 1
+]], {})
+
+expectDiagnostics([[
+local x = 1
+local y = x
+]], { 'unused-local' })
+
+expectDiagnostics([[
+local t = {}
+t.x = 1
+]], {})
+
+expectDiagnostics([[
+local function _()
+    return
+end
+]], { 'redundant-return' })
+
+expectDiagnostics([[
+local function _()
+    return 1
+end
+]], {})
+
+expectDiagnostics([[
+local function _()
+    if true then
+        return
+    end
+end
+]], {})
+
+expectDiagnostics([[
+while true do
+    break
+    Consume('x')
+end
+]], { 'code-after-break' })
+
+expectDiagnostics([[
+while true do
+    break
+end
+]], {})
+
+expectDiagnostics([[
+while true do
+    if true then
+        break
+        Consume('x')
+    end
+end
+]], { 'code-after-break' })
+
+expectDiagnostics([[
+---@diagnostic disable: unknown-rule-xyz
+local x = 1
+Consume(x)
+]], { 'unknown-diag-code' })
+
+expectDiagnostics([[
+---@diagnostic disable: unused-local
+local x = 1
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable-next-line: missing-fields
+local x = 1
+Consume(x)
+]], {})
+
+expectDiagnostics([[
+---@param x number
+---@param x string
+local function _(x)
+end
+]], { 'duplicate-doc-param' })
+
+expectDiagnostics([[
+---@param x number
+---@return number
+---@param x string
+local function _(x)
+end
+]], { 'duplicate-doc-param' })
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+
+---@param x number
+local function g(x)
+end
+
+f(1)
+g(1)
+]], {})
+
+expectDiagnostics([[
+---@alias A integer
+---@alias A integer
+]], { 'duplicate-doc-alias', 'duplicate-doc-alias' })
+
+expectDiagnostics([[
+---@class A
+---@class B
+---@alias A B
+]], { 'duplicate-doc-alias' })
+
+expectDiagnostics([[
+---@alias A integer
+---@alias(partial) A integer
+]], {})
+
+expectDiagnostics([[
+---@alias A integer
+---@alias B string
+]], {})
+
+expectDiagnostics([[
+---@class A
+---@field x Class
+---@field x Class
+]], { 'duplicate-doc-field', 'duplicate-doc-field' })
+
+expectDiagnostics([[
+---@class Emit
+---@field on fun(eventName: string, cb: function)
+---@field on fun(eventName: '"died"', cb: fun(i: integer))
+]], {})
+
+expectDiagnostics([[
+---@class A
+---@class B
+---@field [integer] A
+---@field [A] true
+]], {})
+
+expectDiagnostics([[
+---@class A
+---@class B
+---@field [A] A
+---@field [A] true
+]], { 'duplicate-doc-field', 'duplicate-doc-field' })
+
+expectDiagnostics([[
+local function <?f?>()
+    local _ = 1
+end
+]], { 'unused-function' })
+
+expectDiagnostics([[
+local function f()
+    local _ = 1
+end
+Consume(f)
+]], {})
+
+expectDiagnostics([[
+local function _()
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+do
+    ::<?continue?>::
+end
+]], { 'unused-label' })
+
+expectDiagnostics([[
+do
+    goto continue
+    ::continue::
+end
+]], {})
+
+expectDiagnostics([[
+local function f(...)
+    local _ = 1
+end
+Consume(f)
+]], { 'unused-vararg' })
+
+expectDiagnostics([[
+local function f(...)
+    Consume(...)
+end
+Consume(f)
+]], {})
+
+expectDiagnostics([[
+local x = 1
+Consume(x)
+local <?x?> = 2
+Consume(x)
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+local function f(a, <?a?>)
+    return a
+end
+f(1, 2)
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+local function f(a)
+    local <?a?> = 1
+    return a
+end
+f(1)
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+local t = {}
+function t:m(<?self?>)
+    return self
+end
+t:m()
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+local function iterate() end
+for k, <?k?> in iterate() do
+    Consume(k)
+end
+]], { 'redefined-local' })
+
+expectDiagnostics([[
+do
+    local x = 1
+    Consume(x)
+end
+local x = 2
+Consume(x)
+]], {})
+
+expectDiagnostics([[
+local _ = {
+    a = 1,
+    a = 2,
+}
+]], { 'duplicate-index', 'duplicate-index' })
+
+expectDiagnostics([[
+local _ = {
+    a = 1,
+    b = 2,
+}
+]], {})
+
+expectDiagnostics([[
+local _ = {
+    [1] = 'a',
+    [1] = 'b',
+}
+]], { 'duplicate-index', 'duplicate-index' })
+
+expectDiagnostics([[
+local _ = {
+    [1] = 'a',
+    'b',
+}
+]], { 'duplicate-index', 'duplicate-index' })
+
+expectDiagnostics([[
+local _ = {
+    'a',
+    'b',
+}
+]], {})
+
+expectDiagnostics([[
+---@cast x integer
+]], { 'unknown-cast-variable' })
+
+expectDiagnostics([[
+local x, y
+Consume(x, y)
+---@cast y number
+]], {})
+
+expectDiagnostics([[
+local x = 1
+Consume(x)
+---@cast x integer
+]], {})
+
+expectDiagnostics([[
+local function f(x)
+    return { y = 1 }
+end
+local _ = f
+({ y = 1 }).y
+]], { 'newline-call' })
+
+expectDiagnostics([[
+local function f(x)
+    return { y = 1 }
+end
+local _ = f({ y = 1 }).y
+]], {})
+
+expectDiagnostics([[
+local function f(x)
+    return { y = 1 }
+end
+local _ = f
+({ y = 1 })
+]], {})
+
+expectDiagnostics([[
+local Foo = 1
+local Bar = 1
+local _ = {
+    Foo
+    (Bar)
+}
+]], { 'newfield-call' })
+
+expectDiagnostics([[
+local Foo = 1
+local Bar = 1
+local _ = {
+    Foo(Bar)
+}
+]], {})
+
+expectDiagnostics([[
+local Foo = 1
+local Bar = 1
+local _ = {
+    Foo,
+    (Bar)
+}
+]], {})
+
+expectDiagnostics([[
+---@type A
+]], { 'undefined-doc-name' })
+
+expectDiagnostics([[
+---@class A
+---@type A|B|C
+]], { 'undefined-doc-name', 'undefined-doc-name' })
+
+expectDiagnostics([[
+---@class AAA
+---@alias B AAA
+---@type B
+]], {})
+
+expectDiagnostics([[
+---@alias B AAA
+]], { 'undefined-doc-name' })
+
+expectDiagnostics([[
+---@type number
+]], {})
+
+expectDiagnostics([[
+---@class Container<T>
+local Container = {}
+
+---@return T[]
+function Container:getAll()
+    return {}
+end
+]], {})
+
+expectDiagnostics([[
+---@class Map<K, V>
+local Map = {}
+
+---@param key K
+---@return V
+function Map:get(key)
+end
+]], {})
+
+expectDiagnostics([[
+---@class Container<T>
+local Container = {}
+
+---@return UndefinedType
+function Container:getBad()
+    return {}
+end
+]], { 'undefined-doc-name' })
+
+expectDiagnostics([[
+---@param x falsy
+local function f(x)
+end
+f(1)
+]], { 'param-type-mismatch' })
+
+expectDiagnostics([[
+---@param events integer # Event flags (SELECT_READ | SELECT_WRITE)
+local function f(events)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@param options? integer | `fs.copy_options.overwrite_existing`
+local function f(options)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@class A : B
+]], { 'undefined-doc-class' })
+
+expectDiagnostics([[
+---@class A
+---@class B : A
+]], {})
+
+expectDiagnostics([[
+---@class Container<T>
+---@class A : Container<T>
+]], {})
+
+expectDiagnostics([[
+---@type number
+---@class A : number
+]], {})
+
+expectDiagnostics([[
+---@param y number
+local function f(x)
+    return x
+end
+f(1)
+]], { 'undefined-doc-param' })
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+    return x
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@param x number
+local function f()
+end
+f()
+]], { 'undefined-doc-param' })
+
+expectDiagnostics([[
+---@param self table
+---@param x number
+T = {}
+function T.m(self, x)
+end
+T.m({}, 1)
+]], {})
+
+expectDiagnostics([[
+---@field x Class
+]], { 'doc-field-no-class' })
+
+expectDiagnostics([[
+---@class Class
+
+---@field x Class
+]], { 'doc-field-no-class' })
+
+expectDiagnostics([[
+---@class Class
+---@field x Class
+]], {})
+
+expectDiagnostics([[
+---@class Class
+---@field x Class
+---@field y Class
+]], {})
+
+expectDiagnostics([[
+---@class Class
+---doc
+---doc
+---@field x Class
+]], {})
+
+expectDiagnostics([[
+---@class A : B
+---@class B : C
+---@class C : D
+---@class D : A
+]], { 'circle-doc-class', 'circle-doc-class', 'circle-doc-class', 'circle-doc-class' })
+
+expectDiagnostics([[
+---@class A : B
+---@class B : C
+---@class C : D
+---@class D
+]], {})
+
+expectDiagnostics([[
+---@class A : B
+---@class B
+]], {})
+
+local anyStatus = { ['Lua.diagnostics.neededFileStatus'] = { ['incomplete-signature-doc'] = 'Any' } }
+
+expectDiagnostics([[
+---@param p0 any
+function f(p0, p1)
+end
+f(1, 2)
+]], { 'incomplete-signature-doc' }, anyStatus)
+
+expectDiagnostics([[
+---@param p0 any
+---@param p1 any
+function f(p0, p1)
+end
+f(1, 2)
+]], {}, anyStatus)
+
+expectDiagnostics([[
+---@return integer
+function f()
+    return 0, 1
+end
+f()
+]], { 'incomplete-signature-doc', 'redundant-return-value' }, anyStatus)
+
+expectDiagnostics([[
+---@return integer
+---@return integer
+function f()
+    return 0, 1
+end
+f()
+]], {}, anyStatus)
+
+expectDiagnostics([[
+---@param p any
+function f(p)
+    return p
+end
+f(1)
+]], { 'incomplete-signature-doc' }, anyStatus)
+
+expectDiagnostics([[
+function f(p)
+    return p
+end
+f(1)
+]], {}, anyStatus)
+
+expectDiagnostics([[
+local x, y = 1
+Consume(x, y)
+]], { 'unbalanced-assignments' })
+
+expectDiagnostics([[
+local x, y = 1, 2
+Consume(x, y)
+]], {})
+
+expectDiagnostics([[
+local function f()
+    local _ = 1
+end
+local x, y = f()
+Consume(x, y)
+]], {})
+
+expectDiagnostics([[
+local x, y, z = 1
+Consume(x, y, z)
+]], { 'unbalanced-assignments', 'unbalanced-assignments' })
+
+expectDiagnostics([[
+local a, b
+a, b = 1
+Consume(a, b)
+]], { 'unbalanced-assignments' })
+
+expectDiagnostics([[
+local t = { foo = 1 }
+Consume(t.foo)
+]], {})
+
+expectDiagnostics([[
+local t = { foo = 1 }
+Consume(t.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = {}
+t.bar = 1
+Consume(t.bar)
+]], {})
+
+expectDiagnostics([[
+local t = { foo = 1 }
+t.bar = 2
+]], {})
+
+expectDiagnostics([[
+local t = {}
+Consume(t.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+---@param t table
+local function f(t)
+    Consume(t.bar)
+end
+f({})
+]], {})
+
+expectDiagnostics([[
+local function f(k)
+    local t = {}
+    t[k] = 1
+    Consume(t.foo)
+end
+f('a')
+]], {})
+
+expectDiagnostics([[
+local t = {}
+Consume(t:m())
+]], {})
+
+expectDiagnostics([[
+local t = {}
+function t:m()
+end
+Consume(t:m())
+]], {})
+
+expectDiagnostics([[
+local t = {}
+t.a, t.b = 1
+Consume(t.a, t.b)
+]], { 'unbalanced-assignments', 'undefined-field' })
+
+expectDiagnostics([[
+---@class C
+---@field foo number
+local C = {}
+
+---@param c C
+local function f(c)
+    Consume(c.foo)
+end
+f(C)
+]], {})
+
+expectDiagnostics([[
+---@class C
+---@field foo number
+local C = {}
+
+---@param c C
+local function f(c)
+    Consume(c.bar)
+end
+f(C)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+---@class C
+---@field name string
+
+---@type C
+local c
+Consume(c.age)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = nil
+Consume(t.bar)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@type fun(...): table & { n: integer }
+local pack
+
+local t = pack(1, 2)
+Consume(t.n)
+]], {})
+
+expectDiagnostics([[
+---@param key string?
+local function check(key)
+    local target = {}
+    target[key:upper()] = true
+end
+check('a')
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@class shortCircuitValue
+---@field finish integer
+
+---@param x shortCircuitValue?
+local function check(x)
+    return x.finish
+end
+check(nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@param x { value: integer }?
+local function read(x)
+    if not x then
+        return
+    end
+    local _ = x.value
+    x = nil
+    return <?x?>.value
+end
+read(nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@param items integer[]?
+local function read(items)
+    return <?items?>[1]
+end
+read(nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@param items integer[]?
+local function read(items)
+    if not items then
+        return
+    end
+    return items[1]
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@param items integer[]?
+local function read(items)
+    if items == nil then
+        items = { 1 }
+    end
+    return items[1]
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@param items integer[]?
+---@param default integer[]?
+local function read(items, default)
+    if items == nil then
+        items = default
+    end
+    return <?items?>[1]
+end
+read(nil, nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@param item { value: integer }?
+local function read(item)
+    return item and item.value
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@param item { value: integer }?
+local function read(item)
+    if item == nil or item.value ~= 1 then
+        return
+    end
+    return item.value
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@class GuardedRecord
+---@field tag integer
+---@field value integer
+---@param item GuardedRecord?
+local function read(item)
+    if not item then
+        return
+    end
+    if item.tag == 1 then
+        ---@cast item GuardedRecord
+        return item.value
+    end
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@param item { a?: boolean, b?: boolean, value: integer }?
+local function read(item)
+    if not item then
+        return
+    end
+    if item.a then
+        return
+    end
+    if item.b then
+        return
+    end
+    return item.value
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@type { value: integer }?
+local item
+local function read()
+    if not item then
+        return
+    end
+    return item.value
+end
+read()
+]], {})
+
+expectDiagnostics([[
+---@param marks table
+---@param key string
+local function clear(marks, key)
+    marks[key] = nil
+    return marks[key]
+end
+clear({}, 'test')
+]], {})
+
+expectDiagnostics([[
+---@param ready boolean
+---@return { value: integer }?, boolean?
+local function query(ready)
+    if ready then
+        return { value = 1 }, true
+    end
+    return nil, nil
+end
+local item, flag = query(true)
+if flag then
+    local _ = <?item?>.value
+end
+if not item then
+    return
+end
+if flag then
+    return item.value
+end
+return item.value
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@type number?
+local x
+Consume(x.y)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+local x = nil
+Consume(x.y)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+local x = 1
+Consume(x.y)
+]], {})
+
+expectDiagnostics([[
+---@type any
+local x
+Consume(x.y)
+]], {})
+
+expectDiagnostics([[
+---@class A
+---@field type string
+
+---@param a A?
+local function f(a)
+    Consume(a.type)
+end
+f(nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+local param
+
+local function f()
+    if param then
+        Consume(param.anything)
+        param:anyMethod()
+    end
+end
+f()
+]], {})
+
+expectDiagnostics([[
+local function f(name)
+    while true do
+        local parent, nextPos = name:match '^([^%.]+)()'
+        if not parent then
+            break
+        end
+        if nextPos > #name then
+            break
+        else
+            name = name:sub(nextPos + 1)
+        end
+    end
+end
+f('a.b')
+]], {})
+
+expectDiagnostics([[
+---@generic V
+---@param items V[]
+---@return fun(state: V[], control?: integer): integer, V
+---@return V[]
+---@return integer
+local function iterate(items) end
+
+---@param json_data { DOC: string }[]
+local function f(json_data)
+    for _, section in iterate(json_data) do
+        return section.DOC
+    end
+end
+f({})
+]], {})
+
+expectDiagnostics([[
+---@type number
+local x = 'str'
+Consume(x)
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@type number
+local x = 1
+Consume(x)
+]], {})
+
+expectDiagnostics([[
+---@type number?
+local x = nil
+Consume(x)
+]], {})
+
+expectDiagnostics([[
+---@type string
+X = 1
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@type integer
+local x = 1.5
+Consume(x)
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@type number
+local x
+x = 'str'
+Consume(x)
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@type { a: integer }
+local t = 1
+Consume(t)
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@class Dup
+local d1 = { a = 1 }
+
+---@class Dup
+local d2 = { b = 2 }
+
+Consume(d1.a, d2.b)
+]], {})
+
+expectDiagnostics([[
+---@param x table<integer, any>
+local function f(x)
+end
+---@param x any[]
+local function check(x)
+    f(x)
+end
+check({})
+]], {})
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+f('str')
+]], { 'param-type-mismatch' })
+
+expectDiagnostics([[
+---@param x string
+local function f(x)
+end
+---@param x string?
+local function check(x)
+    local result = x and f(x)
+    f(x)
+    return result
+end
+check('a')
+]], { 'param-type-mismatch' })
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 'str'
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number
+---@return string
+local function f()
+    return 1, 2
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@return number ~ nil
+local function f()
+    return 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number
+local function f()
+    ---@type string
+    local s
+    return s
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@class AnyMemberNode
+---@field n AnyMemberNode | any
+
+---@param o AnyMemberNode
+---@return string
+local function f(o)
+    return o.n
+end
+f({})
+]], {})
+
+expectDiagnostics([[
+local x = 1, 2
+Consume(x)
+]], { 'redundant-value' })
+
+expectDiagnostics([[
+local function f()
+    local _ = 1
+end
+local x = f()
+Consume(x)
+]], {})
+
+expectDiagnostics([[
+local x, y = 1, 2
+Consume(x, y)
+]], {})
+
+expectDiagnostics([[
+foo = 1
+]], { 'lowercase-global' })
+
+expectDiagnostics([[
+local foo = 1
+Consume(foo)
+]], {})
+
+expectDiagnostics([[
+Foo = 1
+]], {})
+
+expectDiagnostics([[
+foo = 1
+Consume(foo)
+]], { 'lowercase-global' })
+
+expectDiagnostics([[
+foo = 1
+Consume(foo)
+]], {}, { ['Lua.diagnostics.globals'] = { 'foo' } })
+
+expectDiagnostics([[
+foo = 1
+Consume(foo)
+]], {}, { ['Lua.diagnostics.globalsRegex'] = { '^foo$' } })
+
+local anyStatusGlobalElement = { ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' } }
+
+expectDiagnostics([[
+Y = 1
+]], { 'global-element' }, anyStatusGlobalElement)
+
+expectDiagnostics([[
+local x = 123
+Consume(x)
+]], {}, anyStatusGlobalElement)
+
+expectDiagnostics([[
+GLOBAL1 = 1
+GLOBAL2 = 1
+]], {}, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' },
+    ['Lua.diagnostics.globals']           = { 'GLOBAL1', 'GLOBAL2' },
+})
+
+expectDiagnostics([[
+FOO_bar = 1
+bar = 2
+]], { 'lowercase-global', 'global-element' }, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' },
+    ['Lua.diagnostics.globalsRegex']     = { '^FOO_' },
+})
+
+expectDiagnostics([[
+for i = 10, 1 do
+    Consume(i)
+end
+]], { 'count-down-loop' })
+
+expectDiagnostics([[
+for i = 1, 10 do
+    Consume(i)
+end
+]], {})
+
+expectDiagnostics([[
+for i = 10, 1, 1 do
+    Consume(i)
+end
+]], { 'count-down-loop' })
+
+expectDiagnostics([[
+for i = 10, 1, -1 do
+    Consume(i)
+end
+]], {})
+
+expectDiagnostics([[
+for i = 1, 10, 2 do
+    Consume(i)
+end
+]], {})
+
+expectDiagnostics([[
+local x <close>
+]], { 'close-non-object' })
+
+expectDiagnostics([[
+local x <close> = 1
+]], {})
+
+local anyStatusGlobalDoc = { ['Lua.diagnostics.neededFileStatus'] = { ['missing-global-doc'] = 'Any' } }
+
+expectDiagnostics([[
+function F()
+end
+]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@comment
+function F()
+end
+]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+function F(p)
+end
+]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@param p any
+function F(p)
+end
+]], {}, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+function F()
+    return 0
+end
+]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@return integer
+function F()
+    return 0
+end
+]], {}, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@param p any
+---@return integer
+function F(p)
+    return p
+end
+]], {}, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+local function F()
+    local _ = 1
+end
+F()
+]], {}, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+f()
+]], { 'discard-returns' })
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+X = f()
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+local x = f()
+Consume(x)
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+return f()
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+do
+    f()
+end
+]], { 'discard-returns' })
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+if 1 == 1 then
+    f()
+end
+]], { 'discard-returns' })
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+if f() then
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+while f() do
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+repeat
+    local _ = 1
+until f()
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+for i = 1, f() do
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+local function g(cb)
+    cb()
+end
+
+g(function ()
+    f()
+end)
+]], { 'discard-returns' })
+
+expectDiagnostics([[
+local function f()
+    return 1
+end
+
+f()
+]], {})
+
+local anyStatusAwait = { ['Lua.diagnostics.neededFileStatus'] = { ['await-in-sync'] = 'Any' } }
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+
+local function syncFunction()
+    asyncFunction()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+
+---@async
+local function syncFunction()
+    asyncFunction()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+function globalAsync()
+    local _ = 1
+end
+
+local function syncFunction()
+    globalAsync()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+asyncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@type async fun()
+local f
+
+local function syncFunction()
+    f()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@type async fun()
+local f
+
+---@async
+local function syncFunction()
+    f()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local t = {}
+
+---@async
+function t.method()
+end
+
+local function syncFunction()
+    t.method()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local t = {}
+
+---@async
+function t:method()
+end
+
+local function syncFunction()
+    t:method()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local function f()
+    local _ = 1
+end
+
+local function syncFunction()
+    f()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+
+local function syncFunction()
+    local x = asyncFunction()
+    Consume(x)
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    asyncFunction()
+end
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+    local _ = 1
+end
+
+local function outer()
+    local function inner()
+        asyncFunction()
+    end
+    inner()
+end
+outer()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@type async fun(ev: string)
+local callback
+
+---@param f async fun()
+local function call(f)
+end
+
+local function trigger()
+    call(function ()
+        callback('x')
+    end)
+end
+trigger()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+---@type async fun(ev: string)
+local callback
+
+---@param f fun()
+local function call(f)
+end
+
+local function trigger()
+    call(function ()
+        callback('x')
+    end)
+end
+trigger()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local f = function () ---@async
+end
+
+local function syncFunction()
+    <?f?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local f = function() end ---@async
+
+local function syncFunction()
+    <?f?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local function asyncFunction() ---@async
+    asyncFunction()
+end
+asyncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local m = {}
+
+function m.register(name, def)
+    Consume(name, def)
+end
+
+m.register('initialized') {
+    function (params) ---@async
+        local _ = params
+    end
+}
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local a = function () ---@async
+end
+local b = function () end
+local c = function () end
+
+local function syncFunction()
+    a()
+    b()
+    c()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local value = 1 ---@async
+
+local function syncFunction()
+    Consume(value)
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local holder = { run = function () end } ---@async
+
+local function syncFunction()
+    holder.run()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local holder = {
+    run = function () ---@async
+    end,
+}
+
+local function syncFunction()
+    <?holder.run?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local outer = function ()
+    return function () end end ---@async
+
+local function syncFunction()
+    outer()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+do
+    local _ = 1
+end ---@async
+
+local function syncFunction()
+    Consume(1)
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local function asyncLike()
+    local _ = 1
+end ---@async
+
+local function syncFunction()
+    <?asyncLike?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local first, second = function () end, function () ---@async
+    local _ = 1
+end
+
+local function syncFunction()
+    first()
+    <?second?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local a, b = function () end, function () end ---@async
+
+local function syncFunction()
+    a()
+    <?b?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local function call(f)
+    return f()
+end
+
+local f = call(function () end) ---@async
+
+local function syncFunction()
+    f()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local function outer() ---@async
+    local function inner()
+    end
+    inner()
+end
+
+local function syncFunction()
+    <?outer?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@overload fun(): nil
+local function base() ---@async
+    return nil
+end
+
+local function syncFunction()
+    <?base?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local _ENV = nil
+Consume(1)
+]], { 'global-in-nil-env' })
+
+expectDiagnostics([[
+local x = 1
+Consume(x)
+]], {})
+
+expectDiagnostics([[
+---@deprecated use bar instead
+local function foo()
+    local _ = 1
+end
+
+local function f()
+    foo()
+end
+f()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+---@deprecated
+local function foo()
+    local _ = 1
+end
+
+foo()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+local function foo()
+    local _ = 1
+end
+
+foo()
+]], {})
+
+expectDiagnostics([[
+---@deprecated
+local x = 1
+local function f()
+    Consume(x)
+end
+f()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+---@deprecated
+X = 1
+local function f()
+    Consume(X)
+end
+f()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+local function f(x)
+end
+f(1, 2)
+]], { 'redundant-parameter' })
+
+expectDiagnostics([[
+local function f(x)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+local function f(...)
+end
+f(1, 2, 3)
+]], { 'unused-vararg' })
+
+expectDiagnostics([[
+local t = {}
+function t:m(x)
+end
+t:m(1, 2)
+]], { 'redundant-parameter' })
+
+expectDiagnostics([[
+---@overload fun(x: number, y: number)
+local function f(x)
+end
+f(1, 2)
+]], {})
+
+expectDiagnostics([[
+---@overload fun(f: fun(): string, x: integer)
+local function g(f, x)
+end
+g(function () return '' end, 1)
+]], {})
+
+expectDiagnostics([[
+local function f(x, y)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@param x number
+---@param y? number
+local function f(x, y)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@param a any
+---@param b boolean
+---@param c any
+local function f(a, b, c)
+end
+f(1)
+]], { 'missing-parameter' })
+
+expectDiagnostics([[
+---@param a any
+---@param b boolean
+---@param c any
+local function f(a, b, c)
+end
+f(1, true)
+]], {})
+
+expectDiagnostics([[
+local t = {}
+function t:m(x, y)
+end
+t:m(1)
+]], {})
+
+expectDiagnostics([[
+---@param errs integer[]?
+local function f(a, b, errs)
+end
+f(1, 2)
+]], {})
+
+expectDiagnostics([[
+---@return integer, integer
+local function pair()
+    return 1, 2
+end
+
+---@param a integer
+---@param b integer
+local function f(a, b)
+end
+
+f(pair())
+]], {})
+
+expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+local function g()
+    return 'a', 2
+end
+f(g())
+]], {})
+
+expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+local function g()
+    return 'a'
+end
+f(g())
+]], { 'missing-parameter' })
+
+expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+---@return string, number
+local function g()
+    return 'a', 2
+end
+f((g()))
+]], { 'missing-parameter' })
+
+expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+---@return string, string
+local function g()
+    return 'a', 'b'
+end
+f(g())
+]], { 'param-type-mismatch' })
+
+expectDiagnostics([[
+---@param a string
+---@param b number
+local function f(a, b)
+end
+---@return string, number
+local function g()
+    return 'a', 2
+end
+f(g())
+]], {})
+
+expectDiagnostics([[
+local function g()
+    return 's'
+end
+---@return number
+local function f()
+    return g()
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+local function g()
+    return 's'
+end
+---@return number, number
+local function f()
+    return g(), 1
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@return string, string
+local function g()
+    return 'a', 'b'
+end
+---@return string, number
+local function f()
+    return g()
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@return string, number
+local function g()
+    return 'a', 2
+end
+---@return string, number
+local function f()
+    return g()
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return
+end
+f()
+]], { 'redundant-return', 'missing-return-value' })
+
+expectDiagnostics([[
+---@return number, number
+local function f()
+    return 1
+end
+f()
+]], { 'missing-return-value' })
+
+expectDiagnostics([[
+---@return number?
+local function f()
+    return
+end
+f()
+]], { 'redundant-return' })
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return ...
+local function f()
+    return
+end
+f()
+]], { 'redundant-return' })
+
+expectDiagnostics([[
+---@return boolean ok, string[] outputPaths, (string|nil)[]? errs
+local function f()
+    return true, {}
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return boolean ok, string[] outputPaths, string[]? errs
+local function f()
+    return true, {}
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return boolean ok, string[]? outputPaths, string[] errs
+local function f()
+    return true
+end
+f()
+]], { 'missing-return-value' })
+
+expectDiagnostics([[
+---@return number
+local function one()
+    return 1
+end
+
+---@return number, number
+local function f()
+    return one()
+end
+f()
+]], { 'missing-return-value' })
+
+expectDiagnostics([[
+---@return number, number
+local function two()
+    return 1, 2
+end
+
+---@return number, number
+local function f()
+    return two()
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return ... any
+local function spread()
+    return 1
+end
+
+local function wait(cb)
+    return spread()
+end
+
+---@return string action
+---@return integer index
+local function f()
+    return wait(function () end)
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 1, true
+end
+f()
+]], { 'redundant-return-value' })
+
+expectDiagnostics([[
+---@return number, number?
+local function f()
+    return 1, 1, 1
+end
+f()
+]], { 'redundant-return-value' })
+
+expectDiagnostics([[
+---@return number, number?
+local function f()
+    return 1, 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+local opt = { timeout = 1 }
+Consume(opt.<?timout?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local function f() return {} end
+local t = f()
+Consume(t.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { 1, 2 }
+Consume(t.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { foo = 1 }
+local u = t
+Consume(u.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { foo = 1 }
+t.bar = 2
+Consume(t.<?baz?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+A = { foo = 1 }
+Consume(A.<?bar?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { a = { b = 1 } }
+Consume(t.a.<?c?>)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = { a = { b = 1 } }
+Consume(t.<?zz?>.a)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = {}
+Consume(t.<?n?>)
+t.n = 1
+Consume(t.n)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = {}
+local cond = ...
+if cond then
+    t.bar = 1
+end
+Consume(t.bar)
+]], {})
+
+expectDiagnostics([[
+local t = { foo = 1 }
+Consume(t:bar())
+]], {})
+
+expectDiagnostics([[
+local t = { foo = 1 }
+Consume(t['bar'])
+]], {})
+
+expectDiagnostics([[
+---@type table<string, integer>
+local t = {}
+Consume(t.foo)
+]], {})
+
+expectDiagnostics([[
+local function f()
+    return <?MissingGlobal?>
+end
+f()
+]], { 'undefined-global' })
+
+expectDiagnostics([[
+---@type number
+DefinedGlobal = 1
+local function f()
+    return DefinedGlobal
+end
+f()
+]], {})
+
+expectDiagnostics([[
+DefinedGlobal = 1
+local function f()
+    return DefinedGlobal
+end
+f()
+]], {})
+
+expectDiagnostics([[
+function DefinedFunction(value)
+    return value
+end
+local function f()
+    return DefinedFunction(1)
+end
+f()
+]], {})
+
+expectDiagnostics([[
+local function f()
+    return <?MissingGlobal?>
+end
+f()
+]], { 'undefined-global' }, { ['Lua.diagnostics.disable'] = { 'undefined-field' } })
+
+expectDiagnostics([[
+local function f()
+    local MissingGlobal = 1
+    MissingGlobal = 2
+    return MissingGlobal
+end
+f()
+local _ = <?MissingGlobal?>
+]], { 'undefined-global' })
+
+expectDiagnostics([[
+local function f()
+    local _ENV = {}
+    HiddenGlobal = 1
+end
+f()
+local _ = <?HiddenGlobal?>
+]], { 'undefined-global' })
+
+expectDiagnostics([[
+local _ = AllowedGlobal
+]], {}, { ['Lua.diagnostics.globals'] = { 'AllowedGlobal' } })
+
+expectDiagnostics([[
+local _ = ALLOWED_VALUE
+]], {}, { ['Lua.diagnostics.globalsRegex'] = { '^ALLOWED_' } })
+
+expectDiagnostics([[
+local _ = _ENV
+]], {})
+
+expectDiagnostics([[
+DefinedGlobal = nil
+local _ = DefinedGlobal
+]], {})
+
+expectDiagnostics([[
+local _ = <?DefinedGlobal?>
+]], { 'undefined-global' })
+
+expectDiagnostics([[
+local _ = MissingGlobal
+]], {}, { ['Lua.diagnostics.disable'] = { 'undefined-global' } })
+
+expectDiagnostics([[
+---@diagnostic disable-next-line: undefined-global
+local _ = MissingGlobal
+]], {})
+
+expectDiagnostics([[
+function Recursive()
+    return Recursive
+end
+local _ = Recursive
+]], {})

@@ -1,0 +1,22 @@
+# 事实台账：注解诊断
+
+## F1 注解按连续注释行分组，`@class` 节点范围只覆盖类名
+
+- 断言：顶层注解通过 `ast.annotationGroups[注解节点]` 关联到注释分组，连续注释行（含无标签的 `---` 文档行）保持同组，空行或代码行断开分组；分组只挂在注解根节点上，其内部子节点没有分组。`---@class` 注解的节点为 `class` 类型，`ast.data` 为类名，范围只有类名的 token；属性、泛型与基础类型是它的子节点（`cat-attributes`、`cat-generics`、基础类型表达式）。`---@alias` 为 `cat-alias`，首子节点是 `cat-entry-name` 名称。注解类型名统一为 `cat-name`，含反引号的模板名保存在 `ast.data` 里。
+- 证据：`test/feature/diagnostic-vm.lua`（`doc-field-no-class` 的空行断开与 `---doc` 续行、`undefined-doc-name` 的文件类型与泛型、`undefined-doc-class` 的基础名、`circle-doc-class` 的继承环）。
+- 代码：`script/feature/diagnostic/annotation-scope.lua` 按分组收集注解与末行；`script/feature/diagnostic/doc-type.lua` 提供文件类型表、基础类型收集与定义判定。
+- 状态：成立（2026-12-03）。泛型可见性按块从声明处向后可见，未按具体类型表达式收窄；泛型实参中的类型名会被检查，旧实现跳过。
+
+## F2 函数签名注解的归属按紧贴函数语句上方的分组判定
+
+- 断言：函数的 `@param`/`@return` 注解只有在分组最后一个注解的结束行等于函数起始行减一时才视为该函数的签名注解；分组内有 `---` 文档行仍保持同组，但分组末行与函数之间存在空行或其它注释时不归属。`@param` 的单个注解只有一个 `cat-param-entry`，名称是首子节点 `cat-entry-name`；`@return` 的多个类型是多个 `cat-return-entry`，各对应一个返回值。方法语法声明的函数没有隐式 `self` 形参节点，判定文档参数时需要显式补充。
+- 证据：`test/feature/diagnostic-vm.lua`（`undefined-doc-param` 的未定义与已定义对照、方法 `self`、`incomplete-signature-doc` 的缺参数与多返回值）。
+- 代码：`script/feature/diagnostic/providers/undefined-doc-param.lua`、`script/feature/diagnostic/providers/incomplete-signature-doc.lua`；行号比较使用 `script/feature/diagnostic/text.lua` 的 `rowOf`。
+- 状态：成立（2026-12-03）。
+
+## F3 行尾 `@async` 按函数边界绑定
+
+- 断言：函数参数列表的 `)` 或匹配的 `end` 后，同一行能唯一确定归属的 `---@async` 写入快照；VM 将标记合并到函数签名和重载签名。非函数块的 `end`、包住函数值的调用或表构造尾部不视为函数边界。
+- 证据：`test/parser/snapshot.lua`、`test/feature/diagnostic-vm.lua`（两种行尾写法、同行不同函数、非函数块、重载、同步调用点）。
+- 代码：`script/parser/init.lua`、`script/parser/expression.lua`、`script/vm/signature.lua`。
+- 状态：成立（2026-12-03）。目标工程的现有扫描入口仅报告语法错误，`await-in-sync` 基线不可测。

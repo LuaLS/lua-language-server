@@ -402,3 +402,26 @@
 - 代码：`script/vm/type.lua` 在联合与基础类型规则之后分派结构化函数比较；`script/vm/signature-overload.lua` 比较参数包和返回包，逐个覆盖目标签名，保留未判定状态。
 - 边界：尚未实例化的泛型签名保持未判定，不按 `any` 处理；不新增调用行为或接入语义诊断。
 - 状态：成立；`bin\\lua-language-server.exe --test vm` 通过，目标工程语义诊断入口未启用，基线不可测。
+
+## VM：`async` / `nodiscard` 签名标记
+
+- 断言：函数签名携带 `async` 与 `nodiscard` 标记。`---@async`、`---@nodiscard` 出现在函数签名注解分组内（含没有 `@param`/`@return` 的纯标记分组）时生效；`async fun(...)` 类型自身的标记透传到签名。标记随泛型实例化复制，`viewSignature` 在 `async` 时输出 `async function`。函数声明、`local function` 与 `local f = function()` 均按分组挂接签名注解；`do`/`if`/`repeat` 等非注解语句会断开分组挂接。
+- 证据：`test/feature/diagnostic-vm.lua`（`discard-returns` 的 `@nodiscard` 分组、`await-in-sync` 的 `---@async` 与 `async fun()`、异步形参上下文）。
+- 代码：`script/vm/signature.lua` 收集分组标记并复制到实例签名；`script/vm/ast.lua` 扩展签名分组触发条件并把分组挂到函数值。
+- 边界：行尾 `---@async`（trailing）、表构造内的函数注解与赋值语句上的函数字面量尚未挂接；相关旧用例暂不迁移。
+- 状态：成立（2026-12-03）；受限于上述边界。
+
+## 诊断：签名槽位计数与 nil 兼容性
+
+- 断言：最少实参数量取从右往左第一个不可 `nil` 的形参下标；形参未注解按 `any`、基础非空类型名（`boolean`/`string`/`integer`/`float`/`number`/`table`/`function`/`thread`/`userdata`）不可 `nil`，其余按可能 `nil`。最多实参数量为形参数量，变参签名视为无限。返回必要数量统计非可选且不可 `nil` 的注解返回槽；返回槽上限为注解返回数量；含可选、展开或 `...` 返回时不判定。末位实参为调用且返回值数量可确定时参与实参数量展开，数量无法确定时不报告缺少参数。方法调用按隐式 `self` 平移最少/最多数量。
+- 证据：`test/feature/diagnostic-vm.lua`（`missing-parameter` 的 `any`/`boolean` 组合与 `pair()` 展开、`redundant-parameter` 的变参/重载/方法、`missing-return-value` 的可选返回与调用展开、`redundant-return-value` 的返回槽上限）。
+- 代码：`script/feature/diagnostic/signature-info.lua`；`script/feature/diagnostic/providers/missing-parameter.lua`、`redundant-parameter.lua`、`missing-return-value.lua`、`redundant-return-value.lua`。
+- 状态：成立（2026-12-03）。
+
+## 诊断：实参与返回按 VM 求值槽位比较，变参返回计数未知
+
+- 断言：参数类型与返回值类型诊断按 VM 实参槽 / 返回槽逐槽比较：末位调用用 `VM:evaluateReturns` 展开全部返回槽，非末位与括号只取一项，各返回路径长度不一致的槽位不比较，求值未完成的槽位跳过。函数体返回推断完成（`returnsInferred`）后 `returnsCount` 采用推断槽数；`---@return ...` 这类变参返回在签名上标记 `variadicReturns`，返回包标记 `variadic`，函数体返回推断遇到该标记即放弃，缺少参数与返回数量检查保持未知。`mergeReturnPacks` 保留变参标记。
+- 证据：`test/feature/diagnostic-vm.lua`（CR-018 推断/注解双返回与括号限制、CR-020 第二实参槽不匹配、CR-019 直接返回调用与非末位调用；原 `spread`/`wait` 链保持无诊断）。
+- 代码：`script/vm/semantic.lua` 的 `VM:evaluateReturns`；`script/vm/signature.lua` 的 `declaredSignature`、`instantiateSignature`、`getReturnPack`、`inferFunctionReturns`；`script/vm/signature-overload.lua` 的 `mergeReturnPacks`；`script/feature/diagnostic/signature-info.lua` 的 `returnsCount`、`returnPack`、`packSlot`。
+- 边界：变参返回的调用按一个 `any` 槽参与类型检查；展开数量未知的实参不参与缺少参数判断。
+- 状态：成立（2026-12-03）。

@@ -1,28 +1,35 @@
+local guide = require 'parser.guide'
+local annotationScope = require 'feature.diagnostic.annotation-scope'
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function docFieldNoClassProvider(param, callback)
     local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
-        return
-    end
-    local delayer = ls.task.newThrottledDelayer(500)
-
-    for _, field in ipairs(ast.nodesMap['catstatefield']) do
-        delayer:delay()
-        ---@cast field LuaParser.Node.CatStateField
-        if vfile:getNode(field) then
-            goto continue
+    local annotations = annotationScope.build(ast, param.text)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'cat-field' then
+            local group = ast.annotationGroups[node]
+            local hasClass = false
+            if group then
+                for _, annotation in ipairs(annotations.groups[group] or {}) do
+                    if ast.kind[annotation] == 'class' then
+                        hasClass = true
+                        break
+                    end
+                end
+            end
+            if not hasClass then
+                local start, finish = guide.getRange(ast, node)
+                callback {
+                    code    = 'doc-field-no-class',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = 'Doc field must belong to a class.',
+                }
+            end
         end
-        callback {
-            code    = 'doc-field-no-class',
-            level   = 0,
-            start   = field.start,
-            finish  = field.finish,
-            message = 'Doc field must belong to a class.',
-        }
-        ::continue::
     end
 end
 

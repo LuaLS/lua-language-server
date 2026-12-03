@@ -109,3 +109,53 @@
 - 数字：98 → 97（移除 utility.lua:713 一条 / 新增 0）；全量 --test 绿、求值溢出 0。
 - 试过未采用：无失败实现方案；不改 Array 或 Table 转换、不在 provider 特判、不修改目标注解。
 - 状态：成立（2026-10-10，change array-index-table-cast）
+
+## T6 新 VM 诊断只对封闭结构与可判定比较报告类型问题
+
+- 断言：`undefined-field` 对类（`abstract.classes`）、注解记录（`abstract.fields`）以及普通表值的具名字段读取都检查，三者均以 `getFieldStatus` 为 `missing` 才报；`---@param t table`、`table<string, integer>` 一类注解表、动态键写入、非表基值、普通表上的方法读取与方括号键读取仍按不可判定跳过。`need-check-nil` 只在读点值显式包含 `nil` 成员时报告，`any` 不算；无类型且无初始化的局部按无信息跳过。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
+- 证据：`test/feature/diagnostic-vm.lua`（普通表：字面量命中 `t.foo` 不报、缺失 `t.bar`／空字面量／`timeout` 拼错 `timout`／函数返回表／数组字面量／经别名读取／写 `bar` 后读 `baz`／全局表／嵌套 `t.a.c` 与 `t.zz.a`／读点早于写入均报且带 `<?...?>` 范围标记；`t.bar = 1` 后读取、条件写入、`---@param t table`、`t[k] = 1`、`t:m()`、`t['bar']`、`table<string, integer>` 均不报；`t.a, t.b = 1` 时 `t.b` 报；类字段命中/缺失、显式 nil 与 `any` 对照、赋值与参数/返回的不匹配与兼容）。
+- 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。`undefined-field` 的写入目标排除按 `assign` 目标序列与函数声明目标收集，`isCheckable` 按 `kind == 'field'` 区分字段与方法，普通表分支只接受无元表的裸表值。
+- 边界：类/记录与基础类型之间的部分比较在 VM 中返回未判定，旧引擎会报告的用例（`{}` 对 `string`、类字段对 `string`、`table<K,V>` 对数组）暂不迁移。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
+- 状态：成立（2026-12-03，本轮补普通表字面量检查；跨函数写入限制见边界）。
+
+## T7 `need-check-nil` 按局部变量的读取位置判断
+
+- 断言：可空形参通过提前返回的判空守卫后，第一次点号读取不报；显式重新赋 `nil` 后，第二次点号读取报告一次，范围覆盖接收者。
+- 证据：`test/feature/diagnostic-vm.lua` 的可空记录形参对照用例。
+- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 消费 `VM:evaluate` 的读点值；`script/vm/semantic.lua` 在读点应用流分析结果。
+- 状态：点号对照成立（2026-12-03）；仅迁测试，无生产逻辑变更，未跑外部基线。
+
+## T8 普通下标与短路守卫的判空诊断
+
+- 断言：普通下标与点号共享 `field` 节点；可空数组形参直接取下标时报，提前返回守卫后不报。简单 `and` 与判空 `or` 的右侧点号访问不报。
+- 证据：`test/feature/diagnostic-vm.lua` 的四条回归。另实测把提前返回换成分支内给可空数组形参赋非空默认值，合流读取仍误报一条；该失败用例未纳入默认套件。
+- 代码：`script/parser/expression.lua` 的 `fieldAccess` 为普通下标生成 `field`；`script/vm/semantic.lua` 的 `evaluateInitializer` 优先读取形参类型，早于 `graph.valueReads` 的合流路径。
+- 状态：四条回归通过（2026-12-03）；默认值合流误报随后修复，见 T9。
+
+## T9 判空分支写入非空默认值
+
+- 断言：可空数组形参用表字面量补默认值后，合流下标读取不报；可空右值仍报。布尔形参赋 `false` 也能排除 `nil`，但之后用可空值覆盖会撤销该事实。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/vm/narrowing.lua`。修改前表字面量默认值用例误报一条。
+- 代码：`script/vm/flow.lua` 为普通赋值中语法可证非空的右值建立新事实，沿可达边合流；诊断 provider 不变。
+- 状态：成立（2026-12-03）；未跑外部基线。
+
+## T10 判空守卫后的分支与闭包读取
+
+- 断言：提前返回守卫后的同类型 `@cast`、连续条件提前返回后的字段读取，以及闭包内对可空外层局部进行判空后的字段读取，均不报 `need-check-nil`。
+- 证据：`test/feature/diagnostic-vm.lua` 的三条回归。
+- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 读取 VM 已收窄的接收者类型。
+- 状态：成立（2026-12-03）；仅迁测试，未跑外部基线。
+
+## T11 动态键删除与多返回值判空
+
+- 断言：给非空表的动态键写 `nil`，随后读取该键不报接收者可空；仅判定同一次调用的另一个返回值，不会消除对可空接收者的告警。对接收者本身判空后，再判断另一返回值不会让告警重新出现。
+- 证据：`test/feature/diagnostic-vm.lua` 的动态键删除与多返回值正反用例。
+- 状态：成立（2026-12-03）；仅迁测试，未跑外部基线。
+
+## T12 比较分支与泛型迭代器的判空诊断
+
+- 断言：字符串解析循环在 `>` 比较分支与循环退出后不产生伪 `need-check-nil`；泛型 `for-in` 迭代器从 `V[]` 形参返回元素 `V` 时，具名字段读取不应因循环变量误含 `nil` 而报告判空。
+- 证据：`test/feature/diagnostic-vm.lua` 的比较条件循环与泛型迭代器两条例子；对照旧 `test/feature/diagnostic/need-check-nil.lua` 中启用的同形用例。
+- 代码：`script/vm/semantic.lua` 的循环变量求值消费 `VM.Graph.loopVariables` 与迭代器返回槽；`script/feature/diagnostic/providers/need-check-nil.lua` 仅在读点值显式包含 `nil` 时报告。
+- 边界：旧文件中 `if false then` 下的行尾探针不属于当前启用回归；闭包写入与闭包内判空是不同能力，本事实不证明闭包赋值传播。
+- 状态：成立（2026-12-03）；仅迁移两条测试，诊断套件和全量测试通过，未跑外部基线。

@@ -1,43 +1,50 @@
+local guide = require 'parser.guide'
+local info = require 'feature.diagnostic.signature-info'
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function redundantReturnValueProvider(param, callback)
-    local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
-        return
-    end
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, ret in ipairs(ast.nodesMap['return']) do
-        delayer:delay()
-        ---@cast ret LuaParser.Node.Return
-        if #ret.exps == 0 then
-            goto continue
+    local ast, uri = param.ast, param.uri
+    local vm = param.scope.vm
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function' then
+            local slots
+            local unbounded = false
+            info.each(vm:evaluate(uri, node), function (signature)
+                local count = info.returnSlots(signature)
+                if not count then
+                    unbounded = true
+                elseif not slots or count > slots then
+                    slots = count
+                end
+            end)
+            if slots and not unbounded then
+                local parameters = ast.first[node]
+                local body = parameters and ast.next[parameters]
+                local statement = body and ast.first[body]
+                while statement do
+                    if ast.kind[statement] == 'return' then
+                        local values = info.returnValues(ast, statement)
+                        if #values > slots then
+                            local message = 'This function can only return up to {} value(s) but instead it is returning {}.'
+                                % { slots, #values }
+                            for index = slots + 1, #values do
+                                local start, finish = guide.getRange(ast, values[index])
+                                callback {
+                                    code    = 'redundant-return-value',
+                                    level   = 0,
+                                    start   = start,
+                                    finish  = finish,
+                                    message = message,
+                                }
+                            end
+                        end
+                    end
+                    statement = ast.next[statement]
+                end
+            end
         end
-        local parent = ret.parent
-        if not parent or parent.kind ~= 'function' then
-            goto continue
-        end
-        local funcNode = vfile:getNode(parent)
-        if not funcNode or funcNode.kind ~= 'function' then
-            goto continue
-        end
-        ---@cast funcNode Node.Function
-        local max = funcNode:getReturnCount()
-        if not max or #ret.exps <= max then
-            goto continue
-        end
-        for i = max + 1, #ret.exps do
-            local exp = ret.exps[i]
-            callback {
-                code    = 'redundant-return-value',
-                level   = 0,
-                start   = exp.start,
-                finish  = exp.finish,
-                message = ('This function can only return up to %d value(s) but instead it is returning %d.'):format(max, #ret.exps),
-            }
-        end
-        ::continue::
     end
 end
 

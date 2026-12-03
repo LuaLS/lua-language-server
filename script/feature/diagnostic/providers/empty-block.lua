@@ -1,33 +1,81 @@
-local pd = require 'feature.diagnostic.parser-diagnostics'
+local guide = require 'parser.guide'
+
+---@class Feature.Diagnostic.EmptyBlock
+local M = {}
+
+--- 取得语句子节点中的块。
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return integer?
+function M.blockOf(ast, nodeId)
+    local child = ast.first[nodeId]
+    while child do
+        if ast.kind[child] == 'block' then
+            return child
+        end
+        child = ast.next[child]
+    end
+end
+
+--- 判断块内是否有实际语句（注解不算）。
+---@param ast LuaParser.Ast
+---@param block integer
+---@return boolean
+function M.hasStatements(ast, block)
+    local child = ast.first[block]
+    while child do
+        local kind = ast.kind[child]
+        if kind ~= 'class' and kind:sub(1, 3) ~= 'cat' then
+            return true
+        end
+        child = ast.next[child]
+    end
+    return false
+end
+
+---@param callback fun(diag: Feature.Diagnostic)
+---@param ast LuaParser.Ast
+---@param nodeId integer
+local function push(callback, ast, nodeId)
+    local start, finish = guide.getRange(ast, nodeId)
+    callback {
+        code    = 'empty-block',
+        level   = 0,
+        start   = start,
+        finish  = finish,
+        message = 'Empty block.',
+        tags    = { ls.spec.DiagnosticTag.Unnecessary },
+    }
+end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function emptyBlockProvider(param, callback)
     local ast = param.ast
-    local delayer = ls.task.newThrottledDelayer(500)
-    local kinds = { 'while', 'for', 'repeat' }
-    for _, kind in ipairs(kinds) do
-        for _, node in ipairs(ast.nodesMap[kind]) do
-            delayer:delay()
-            ---@cast node LuaParser.Node.Block
-            if not pd.hasStatements(node) then
-                pd.push(callback, 'empty-block', node.start, node.finish, 'Empty block.')
+    local loopKinds = { ['while'] = true, ['repeat'] = true, ['for-numeric'] = true, ['for-in'] = true }
+    for node, kind in ipairs(ast.kind) do
+        if loopKinds[kind] then
+            local block = M.blockOf(ast, node)
+            if block and not M.hasStatements(ast, block) then
+                push(callback, ast, node)
             end
-        end
-    end
-    for _, node in ipairs(ast.nodesMap['if']) do
-        delayer:delay()
-        ---@cast node LuaParser.Node.If
-        local allEmpty = true
-        for _, child in ipairs(node.childs) do
-            if pd.hasStatements(child) then
-                allEmpty = false
-                break
+        elseif kind == 'if' then
+            local allEmpty = true
+            local branch = ast.first[node]
+            while branch do
+                if ast.kind[branch] == 'branch' then
+                    local block = M.blockOf(ast, branch)
+                    if block and M.hasStatements(ast, block) then
+                        allEmpty = false
+                        break
+                    end
+                end
+                branch = ast.next[branch]
             end
-        end
-        if allEmpty then
-            pd.push(callback, 'empty-block', node.start, node.finish, 'Empty block.')
+            if allEmpty then
+                push(callback, ast, node)
+            end
         end
     end
 end

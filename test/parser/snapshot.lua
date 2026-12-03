@@ -1076,6 +1076,38 @@ do
 end
 
 do
+    local ast = snapshot.parse('local header = function () ---@async\nend')
+    assert(#ast.errors == 0)
+    assert(ast.asyncFunctions[ast.next[ast.first[ast.first[ast.root]]]])
+end
+
+do
+    local ast = snapshot.parse('local close = function ()\nend ---@async')
+    assert(#ast.errors == 0)
+    assert(ast.asyncFunctions[ast.next[ast.first[ast.first[ast.root]]]])
+end
+
+do
+    local ast = snapshot.parse('local a = function () end\nlocal b = function () end ---@async')
+    local first = ast.next[ast.first[ast.first[ast.root]]]
+    local second = ast.next[ast.first[ast.next[ast.first[ast.root]]]]
+    assert(#ast.errors == 0 and not ast.asyncFunctions[first] and ast.asyncFunctions[second])
+end
+
+do
+    local ast = snapshot.parse('local value = 1 ---@async')
+    local declaration = ast.first[ast.root]
+    local annotation = ast.next[declaration]
+    assert(#ast.errors == 0 and ast.kind[annotation] == 'cat-async')
+    assert(next(ast.asyncFunctions) == nil)
+end
+
+do
+    local ast = snapshot.parse('do\nend ---@async\nlocal value = 1')
+    assert(#ast.errors == 0 and next(ast.asyncFunctions) == nil)
+end
+
+do
     local code = 'local \230\149\176 = 1'
     assert(snapshot.parse(code).errors[1].code == 'unicode-name')
     assert(#snapshot.parse(code, { unicodeName = true }).errors == 0)

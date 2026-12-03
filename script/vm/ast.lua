@@ -887,8 +887,9 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             end
             local initializer = value
             if value and ast.kind[value] == 'function' then
-                if kind == 'local' and signature then
-                    graph.signatures[value] = signature
+                local attached = signature or signatureGroup
+                if kind == 'local' and attached then
+                    graph.signatures[value] = attached
                 end
                 bindSignatureBehavior(ast, graph, value, noReturn, narrowNames)
             end
@@ -1004,7 +1005,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     graph.fieldWrites[#graph.fieldWrites+1] = write
                     graph.fieldWritesByNode[child] = write
                 end
-                graph.signatures[functionNode] = signature or (ast.kind[child] == 'read' and signatureGroup or nil)
+                graph.signatures[functionNode] = signature or signatureGroup
                 if kind == 'global-function' and ast.kind[child] == 'read' then
                     locals[ast.data[child]] = false
                 end
@@ -1138,7 +1139,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             signatureGroup = nil
         end
         if  not signatureGroup
-        and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload' or kind == 'cat-vararg')
+        and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload'
+          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard')
         and not ast.trailingAnnotations[statement] then
             signatureGroup = statement
         end

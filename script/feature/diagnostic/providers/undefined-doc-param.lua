@@ -1,49 +1,79 @@
+local guide = require 'parser.guide'
+local textUtil = require 'feature.diagnostic.text'
+local annotationScope = require 'feature.diagnostic.annotation-scope'
+
+--- 收集方法声明对应的函数节点。
+---@param ast LuaParser.Ast
+---@return table<integer, true>
+local function collectMethodFunctions(ast)
+    local methods = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function-declaration' then
+            local target = ast.first[node]
+            local value = target and ast.next[target]
+            if  target
+            and value
+            and ast.kind[target] == 'method'
+            and ast.kind[value] == 'function' then
+                methods[value] = true
+            end
+        end
+    end
+    return methods
+end
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function undefinedDocParamProvider(param, callback)
-    local ast = param.ast
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, func in ipairs(ast.nodesMap['function']) do
-        delayer:delay()
-        ---@cast func LuaParser.Node.Function
-        local paramSet = {}
-        if func.params then
-            for _, p in ipairs(func.params) do
-                paramSet[p.id] = true
+    local ast, text = param.ast, param.text
+    local annotations = annotationScope.build(ast, text)
+    local methods = collectMethodFunctions(ast)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function' then
+            local parameters = ast.first[node]
+            local start = guide.getRange(ast, node)
+            local row = textUtil.rowOf(text, start)
+            local group = annotationScope.groupAbove(annotations, row)
+            if parameters and group then
+                local paramSet = {}
+                if methods[node] then
+                    paramSet.self = true
+                end
+                local parameter = ast.first[parameters]
+                while parameter do
+                    local name
+                    if ast.kind[parameter] == 'vararg-param' then
+                        paramSet['...'] = true
+                    else
+                        name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
+                    end
+                    if name then
+                        paramSet[ast.data[name]] = true
+                    end
+                    parameter = ast.next[parameter]
+                end
+                for _, annotation in ipairs(annotations.groups[group]) do
+                    if ast.kind[annotation] == 'cat-param' then
+                        local entry = ast.first[annotation]
+                        local keyNode = entry and ast.first[entry]
+                        if keyNode and ast.kind[keyNode] == 'cat-entry-name' then
+                            local name = ast.data[keyNode]
+                            if not paramSet[name] then
+                                local start, finish = guide.getRange(ast, keyNode)
+                                callback {
+                                    code    = 'undefined-doc-param',
+                                    level   = 0,
+                                    start   = start,
+                                    finish  = finish,
+                                    message = 'Undefined param `{}`.' % { name },
+                                }
+                            end
+                        end
+                    end
+                end
             end
         end
-        local parent = func.parent
-        if not parent or not parent.cats then
-            goto continue
-        end
-        local cats = parent.cats
-        local expectRow = func.startRow - 1
-        for i = #cats, 1, -1 do
-            local cat = cats[i]
-            ---@cast cat LuaParser.Node.Cat
-            if cat.finishRow ~= expectRow then
-                break
-            end
-            expectRow = cat.startRow - 1
-            local value = cat.value
-            if not value or value.kind ~= 'catstateparam' then
-                goto nextCat
-            end
-            ---@cast value LuaParser.Node.CatStateParam
-            local name = value.key.id
-            if not paramSet[name] then
-                callback {
-                    code    = 'undefined-doc-param',
-                    level   = 0,
-                    start   = value.key.start,
-                    finish  = value.key.finish,
-                    message = ('Undefined param `%s`.'):format(name),
-                }
-            end
-            ::nextCat::
-        end
-        ::continue::
     end
 end
 

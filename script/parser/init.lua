@@ -33,6 +33,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field annotationGroups table<integer, integer?>
 ---@field trailingAnnotations table<integer, integer?>
 ---@field tableAnnotations table<integer, integer[]?>
+---@field asyncFunctions table<integer, true?>
 
 ---@alias LuaParser.CompileOptions { version?: string, jit?: boolean, unicodeName?: boolean, nonestandardSymbols?: string[] }
 
@@ -72,6 +73,7 @@ local function parse(text, options, termOnly)
         annotationGroups = {},
         trailingAnnotations = {},
         tableAnnotations = {},
+        asyncFunctions = {},
     }
     guide.setRange(ast, ast.root, 0, #text)
 
@@ -419,15 +421,19 @@ local function parse(text, options, termOnly)
     ---@param start integer
     ---@param finish integer
     ---@param expected string
+    ---@return integer finish
+    ---@return boolean closed
     local function closeBlock(nodeId, start, finish, expected)
         local closing, _, closeStart = peek()
-        if closing == expected then
+        local closed = closing == expected
+        if closed then
             tokens:next()
             finish = closeStart + #closing
         else
             report('expected-' .. expected, closing, closeStart)
         end
         guide.setRange(ast, nodeId, start, finish)
+        return finish, closed
     end
 
     local function branchStatement(start)
@@ -682,6 +688,44 @@ local function parse(text, options, termOnly)
         return list, finish, closed, hasVarargs
     end
 
+    ---@type table<integer, { node: integer, finish: integer }[]>
+    local boundaryEntries = {}
+
+    ---@param node integer
+    ---@param finish integer
+    local function recordBoundary(node, finish)
+        local row = tokens:rowcol(finish)
+        local entries = boundaryEntries[row]
+        if not entries then
+            entries = {}
+            boundaryEntries[row] = entries
+        end
+        entries[#entries+1] = { node = node, finish = finish }
+    end
+
+    --- 行尾 `---@async` 只绑定到同一行内唯一确定的函数边界之后。
+    ---@param annotation integer
+    ---@param start integer
+    local function attachTrailingAsync(annotation, start)
+        if ast.kind[annotation] ~= 'cat-async' then
+            return
+        end
+        local selected
+        for _, entry in ipairs(boundaryEntries[tokens:rowcol(start)] or {}) do
+            if  entry.finish <= start
+            and text:sub(entry.finish + 1, start):match('^[ \t\v\f;]*$') then
+                if selected and selected ~= entry.node then
+                    return
+                end
+                selected = entry.node
+            end
+        end
+        if selected then
+            ast.asyncFunctions[selected] = true
+            ast.trailingAnnotations[annotation] = ast.trailingAnnotations[annotation] or selected
+        end
+    end
+
     ---@param start integer
     ---@param finish integer
     ---@return integer
@@ -695,6 +739,7 @@ local function parse(text, options, termOnly)
             ast.first[nodeId] = params
             finish = paramsFinish
             if closed then
+                recordBoundary(nodeId, finish)
                 local outerLoop, outerVarargs = inLoop, allowsVarargs
                 inLoop, allowsVarargs = false, hasVarargs
                 local body
@@ -705,7 +750,10 @@ local function parse(text, options, termOnly)
         else
             report('expected-open-paren', opening, position)
         end
-        closeBlock(nodeId, start, finish, 'end')
+        local endFinish, ended = closeBlock(nodeId, start, finish, 'end')
+        if ended then
+            recordBoundary(nodeId, endFinish)
+        end
         return nodeId
     end
 
@@ -838,6 +886,7 @@ local function parse(text, options, termOnly)
                         ast.trailingAnnotations[statement] = previousStatement
                     end
                 end
+                attachTrailingAsync(statement, start)
             elseif token == 'local' or startsGlobalDeclaration(token) then
                 statement = declaration(token, start)
                 if not statement then
@@ -927,6 +976,7 @@ local function parse(text, options, termOnly)
         requireVersion        = requireVersion,
         isReserved            = isReserved,
         parseComment          = parseComment,
+        attachTrailingAsync   = attachTrailingAsync,
         parseInlineAnnotation = parseInlineAnnotation,
         assignmentOperator    = assignmentOperator,
         functionBody          = functionBody,

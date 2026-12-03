@@ -1,6 +1,59 @@
 # 提交者审查意见与 Tasklist
 
-目标：`181d39580839186ebe610a4fba3a04ac4eeae960`。阶段审查；全部已启用测试通过，以下新增反例均由仓库宿主独立复现。`CR-011` 至 `CR-014` 的原反例已在本目标复核通过；`CR-015` 至 `CR-017` 已在修复轮关闭。历史证据保留在下方。未覆盖范围见 [审阅台账](./code-review-log.md)。
+目标：`6a00e0da1983f07a71f9a28534cfb4df057fa26f`。本轮仅回归 `CR-018` 至 `CR-020`，原反例和独立对照均通过，三项已验证关闭；全部已启用测试通过。更早的结果见历史记录，未覆盖范围见 [审阅台账](./code-review-log.md)。
+
+## 本轮已验证关闭
+
+### CR-018 末位调用明明返回两个值，仍误报缺少参数
+
+- [x] 已修复：`script/feature/diagnostic/signature-info.lua` 的 `returnsCount` 在函数体返回推断完成后使用推断结果；`missing-parameter.lua` 在数量无法确定时不再报告。
+- 触发：
+
+  ```lua
+  ---@param a string
+  ---@param b number
+  local function f(a, b) end
+  local function g() return 'a', 2 end
+  f(g())
+  ```
+
+- 预期：末位调用展开后恰好传入两个参数，不报 `missing-parameter`。宿主诊断实测：`This function requires 2 argument(s) but instead it is receiving 1.` VM 对同样形状的调用能求出两个返回槽。基线会从末位调用的返回列表读取 `min`；新 helper 遇到 `canInferReturns` 一律返回未知，调用方又把未知当成一项，产生确定性误报。
+- 已实施：签名带 `returnsInferred` 时 `returnsCount` 改用推断出的返回槽；`---@return ...` 这类变参返回在签名上标记 `variadicReturns`，返回包标记 `variadic`，函数体返回推断遇到该标记即放弃，数量保持未知。`missing-parameter` 拿到未知数量时跳过该调用。
+- 验收：`test/feature/diagnostic-vm.lua` 新增推断双返回与注解双返回均不报、真实单返回报、括号限制为单值仍报四例；原 `spread`/`wait` 链保持无诊断。
+
+### CR-019 直接转发调用时跳过已知不匹配的返回值
+
+- [x] 已修复：`script/feature/diagnostic/providers/return-type-mismatch.lua` 按求值槽位检查返回表达式。
+- 触发：
+
+  ```lua
+  local function g() return 's' end
+  ---@return number
+  local function f() return g() end
+  f()
+  ```
+
+- 预期：返回值为已知字符串，应报 `return-type-mismatch`。实测：没有诊断；改成 `return (g())` 或直接返回字符串即报告。非末位调用也被跳过。基线遍历返回表达式并比较实际类型，没有这一 AST 节点种类过滤。
+- 已实施：新增 `VM:evaluateReturns` 读取调用展开后的返回包；末位调用按包逐槽检查，非末位与括号仍只取一个值，变参表达式与求值未完成的槽跳过。
+- 验收：新增直接返回、非末位单值、末位多值第二槽不匹配、相容类型不误报四例；原括号与直接返回字符串用例保持报告。
+
+### CR-020 末位实参展开后不检查第二个及后续参数类型
+
+- [x] 已修复：`script/feature/diagnostic/providers/param-type-mismatch.lua` 改为按 VM 实参槽逐槽比较。
+- 触发：
+
+  ```lua
+  ---@param a string
+  ---@param b number
+  local function f(a, b) end
+  ---@return string,string
+  local function g() return 'a', 'b' end
+  f(g())
+  ```
+
+- 预期：第二个实参是字符串，应报 `param-type-mismatch`。实测：没有诊断；显式传递两个字符串时会报第二个实参。数量诊断在有明确返回注解时已经认出两个值，但类型诊断仍每个 AST 实参节点只比较一个值。
+- 已实施：实参按槽位展开，末位调用取 `VM:evaluateReturns` 的返回包，非末位与括号只取一项；各返回路径长度不一致的槽位不比较，诊断定位到产生该槽的表达式。
+- 验收：新增第二槽错误被报告、第二槽匹配无诊断两例；原单实参与方法调用用例保持通过。
 
 ## 上轮阻塞
 

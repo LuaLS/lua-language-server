@@ -544,6 +544,9 @@ function ls.vm.mergeReturnPacks(packs)
     local merged = { n = 0, alternatives = alternatives }
     for _, pack in ipairs(alternatives) do
         merged.n = math.max(merged.n, pack.n)
+        if pack.variadic then
+            merged.variadic = true
+        end
     end
     for index = 1, merged.n do
         local members = ls.vm.createUnion()

@@ -1,0 +1,268 @@
+local M = {}
+
+--- 遍历值中的全部函数签名。
+---@param value? VM.Value
+---@param callback fun(signature: VM.Signature)
+---@return boolean found
+function M.each(value, callback)
+    if ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        callback(value)
+        return true
+    end
+    if ls.vm.isOverloadSet(value) then
+        ---@cast value VM.OverloadSet
+        for _, signature in ipairs(value.signatures) do
+            callback(signature)
+        end
+        return #value.signatures > 0
+    end
+    return false
+end
+
+local nonNilableTypes = {
+    ['boolean']  = true,
+    ['string']   = true,
+    ['integer']  = true,
+    ['float']    = true,
+    ['number']   = true,
+    ['table']    = true,
+    ['function'] = true,
+    ['thread']   = true,
+    ['userdata'] = true,
+}
+
+--- 判断形参类型是否可能为 `nil`；未注解时按 `any` 处理。
+---@param entry VM.SignatureEntry
+---@return boolean
+function M.nilable(entry)
+    local value = entry.value
+    if value then
+        local _, _, hasNil, complete = ls.vm.splitNil(value)
+        if not complete then
+            return true
+        end
+        return hasNil
+    end
+    return not nonNilableTypes[entry.type]
+end
+
+--- 返回签名要求的最少实参数量。
+---@param signature VM.Signature
+---@return integer
+function M.minParameters(signature)
+    local parameters = signature.parameters
+    for index = #parameters, 1, -1 do
+        local entry = parameters[index]
+        if not entry.variadic and not entry.spread
+        and not entry.optional and not M.nilable(entry) then
+            return index
+        end
+    end
+    return 0
+end
+
+--- 返回签名允许的最多实参数量，变参返回 `nil`。
+---@param signature VM.Signature
+---@return integer?
+function M.maxParameters(signature)
+    if signature.variadic then
+        return nil
+    end
+    for _, entry in ipairs(signature.parameters) do
+        if entry.variadic or entry.spread then
+            return nil
+        end
+    end
+    return #signature.parameters
+end
+
+--- 返回调用结果最少保证的数量，无法确定时返回 `nil`。
+---@param signature VM.Signature
+---@return integer?
+function M.returnsCount(signature)
+    if signature.canInferReturns and not signature.returnsInferred then
+        return nil
+    end
+    if signature.variadicReturns then
+        return nil
+    end
+    local count = 0
+    for _, entry in ipairs(signature.returns) do
+        if entry.variadic or entry.spread then
+            return nil
+        end
+        if entry.optional then
+            break
+        end
+        count = count + 1
+    end
+    return count
+end
+
+--- 返回注解声明的返回槽数量，无法确定时为 `nil`。
+---@param signature VM.Signature
+---@return integer?
+function M.returnSlots(signature)
+    if signature.canInferReturns or signature.variadicReturns then
+        return nil
+    end
+    if #signature.returns == 0 then
+        return nil
+    end
+    for _, entry in ipairs(signature.returns) do
+        if entry.variadic or entry.spread then
+            return nil
+        end
+    end
+    return #signature.returns
+end
+
+--- 返回函数必须返回的数量，无法确定时为 `nil`。
+---@param signature VM.Signature
+---@return integer?
+function M.requiredReturns(signature)
+    if signature.canInferReturns or signature.variadicReturns then
+        return nil
+    end
+    if #signature.returns == 0 then
+        return nil
+    end
+    local count = 0
+    for _, entry in ipairs(signature.returns) do
+        if entry.variadic or entry.spread then
+            return nil
+        end
+        if not entry.optional and not M.nilable(entry) then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+--- 收集调用的实参节点。
+---@param ast LuaParser.Ast
+---@param call integer
+---@return integer[]
+function M.arguments(ast, call)
+    local arguments = {}
+    local callee = ast.first[call]
+    local argument = callee and ast.next[callee]
+    while argument do
+        arguments[#arguments+1] = argument
+        argument = ast.next[argument]
+    end
+    return arguments
+end
+
+--- 判断调用是否为方法语法。
+---@param ast LuaParser.Ast
+---@param call integer
+---@return boolean
+function M.isMethodCall(ast, call)
+    local callee = ast.first[call]
+    local kind = ast.kind[callee]
+    return kind == 'method' or kind == 'safe-method'
+end
+
+--- 计算实参可展开的数量，无法确定时返回 `nil`。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param argument integer
+---@return integer?
+function M.expandedReturns(vm, uri, ast, argument)
+    local kind = ast.kind[argument]
+    if not ls.vm.isCall(kind) then
+        return 1
+    end
+    local callee = ast.first[argument]
+    local value = callee and vm:evaluate(uri, callee)
+    local count
+    local uncertain = false
+    local found = M.each(value, function (signature)
+        local returns = M.returnsCount(signature)
+        if returns == nil then
+            uncertain = true
+            return
+        end
+        if not count or returns < count then
+            count = returns
+        end
+    end)
+    if not found or uncertain then
+        return nil
+    end
+    return count
+end
+
+--- 求调用展开后的返回值包；无法确定时为 `nil`。
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return VM.ValuePack?
+function M.returnPack(vm, uri, node)
+    local pack, complete = vm:evaluateReturns(uri, node)
+    if not complete or type(pack) ~= 'table' or not pack.n then
+        return nil
+    end
+    return pack
+end
+
+--- 取得值包在指定槽位的值；该槽并非所有返回路径都有时为 `nil, false`。
+---@param pack VM.ValuePack
+---@param index integer
+---@return VM.Value? value
+---@return boolean exists
+function M.packSlot(pack, index)
+    local alternatives = pack.alternatives
+    if not alternatives then
+        if index > pack.n then
+            return nil, false
+        end
+        return pack[index], true
+    end
+    local members = ls.vm.createUnion()
+    for _, alternative in ipairs(alternatives) do
+        if index > alternative.n then
+            return nil, false
+        end
+        members:add(alternative[index])
+    end
+    return members:result(), true
+end
+
+--- 收集 `return` 语句的值节点。
+---@param ast LuaParser.Ast
+---@param statement integer
+---@return integer[]
+function M.returnValues(ast, statement)
+    local values = {}
+    local value = ast.first[statement]
+    while value do
+        values[#values+1] = value
+        value = ast.next[value]
+    end
+    return values
+end
+
+--- 取得签名槽位的期望类型；`any`/`unknown` 返回 `nil`。
+---@param entry VM.SignatureEntry
+---@return VM.Value? value
+---@return string? view
+function M.expectedOf(entry)
+    if entry.value then
+        return entry.value, ls.vm.viewValue(entry.value)
+    end
+    local name = entry.type
+    if name == 'any' or name == 'unknown' then
+        return nil
+    end
+    local value = ls.vm.typeValue(name)
+    if not value then
+        return nil
+    end
+    return value, name
+end
+
+return M

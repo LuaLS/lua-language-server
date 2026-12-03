@@ -31,6 +31,7 @@ local rightAssociative = { ['..'] = true, ['^'] = true }
 ---@field requireVersion fun(minimum: integer, token: string, start: integer)
 ---@field isReserved fun(token?: string): boolean?
 ---@field parseComment fun(start: integer, token: string): integer?
+---@field attachTrailingAsync fun(annotation: integer, start: integer)
 ---@field parseInlineAnnotation fun(payload: string, offset: integer, start: integer, finish: integer): integer?
 ---@field assignmentOperator fun(token?: string, position?: integer): (string?, integer?)
 ---@field functionBody fun(start: integer, finish: integer): integer
@@ -114,6 +115,7 @@ local function create(context)
             if token == '--' or token == '/*' or (token == '//' and nonstandard['//']) then
                 local annotation = context.parseComment(position, token)
                 if annotation then
+                    context.attachTrailingAsync(annotation, position)
                     annotations = annotations or {}
                     annotations[#annotations+1] = annotation
                 end

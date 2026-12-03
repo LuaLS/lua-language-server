@@ -43,5 +43,4 @@ end
 test.require 'test.feature.implementation.local'
 test.require 'test.feature.implementation.field'
 test.require 'test.feature.implementation.method'
--- [SKIPPED][interface] 类继承的实现分析尚未迁移到新 VM。
--- test.require 'test.feature.implementation.interface'
+test.require 'test.feature.implementation.interface'

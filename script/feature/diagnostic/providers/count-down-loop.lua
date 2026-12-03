@@ -1,12 +1,13 @@
----@param exp LuaParser.Node.Exp
+local guide = require 'parser.guide'
+
+--- 读取字面量数字值。
+---@param ast LuaParser.Ast
+---@param node? integer
 ---@return number?
-local function getNumber(exp)
-    if exp.kind == 'integer' then
-        ---@cast exp LuaParser.Node.Integer
-        return exp.value
-    elseif exp.kind == 'float' then
-        ---@cast exp LuaParser.Node.Float
-        return exp.value
+local function literalNumber(ast, node)
+    local kind = ast.kind[node]
+    if kind == 'integer' or kind == 'float' then
+        return ast.data[node]
     end
 end
 
@@ -14,55 +15,52 @@ end
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function countDownLoopProvider(param, callback)
-    local ast = param.ast
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, node in ipairs(ast.nodesMap['for']) do
-        delayer:delay()
-        ---@cast node LuaParser.Node.For
-        if node.subtype ~= 'loop' then
-            goto continue
-        end
-        local exps = node.exps
-        if #exps < 2 then
-            goto continue
-        end
-        local initExp = exps[1]
-        local maxExp = exps[2]
-        local maxNumber = getNumber(maxExp)
-        if not maxNumber then
-            goto continue
-        end
-        local initNumber = getNumber(initExp)
-        if initNumber and initNumber <= maxNumber then
-            goto continue
-        end
-        if not initNumber and maxNumber ~= 1 then
-            goto continue
-        end
-        local text = ast.code:sub(initExp.start + 1, maxExp.finish)
-        local stepExp = exps[3]
-        if not stepExp then
-            callback {
-                code    = 'count-down-loop',
-                level   = 0,
-                start   = initExp.start,
-                finish  = maxExp.finish,
-                message = ('Do you mean `%s, -1` ?'):format(text),
-            }
-        else
-            local stepNumber = getNumber(stepExp)
-            if stepNumber and stepNumber > 0 then
-                local stepText = ast.code:sub(stepExp.start + 1, stepExp.finish)
-                callback {
-                    code    = 'count-down-loop',
-                    level   = 0,
-                    start   = initExp.start,
-                    finish  = stepExp.finish,
-                    message = ('Do you mean `%s, -%s` ?'):format(text, stepText),
-                }
+    local ast, text = param.ast, param.text
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'for-numeric' then
+            local name = ast.first[node]
+            local init = name and ast.next[name]
+            local max = init and ast.next[init]
+            if init and max then
+                local maxNumber = literalNumber(ast, max)
+                if maxNumber then
+                    local initNumber = literalNumber(ast, init)
+                    local countingDown = initNumber and initNumber > maxNumber
+                                   or not initNumber and maxNumber == 1
+                    if countingDown then
+                        local initStart = guide.getRange(ast, init)
+                        local _, maxFinish = guide.getRange(ast, max)
+                        local step = ast.next[max]
+                        if step and ast.kind[step] ~= 'block' then
+                            local stepNumber = literalNumber(ast, step)
+                            if stepNumber and stepNumber > 0 then
+                                local stepStart, stepFinish = guide.getRange(ast, step)
+                                callback {
+                                    code    = 'count-down-loop',
+                                    level   = 0,
+                                    start   = initStart,
+                                    finish  = stepFinish,
+                                    message = 'Do you mean `{}, -{}` ?' % {
+                                        text:sub(initStart + 1, maxFinish),
+                                        text:sub(stepStart + 1, stepFinish),
+                                    },
+                                }
+                            end
+                        else
+                            callback {
+                                code    = 'count-down-loop',
+                                level   = 0,
+                                start   = initStart,
+                                finish  = maxFinish,
+                                message = 'Do you mean `{}, -1` ?' % {
+                                    text:sub(initStart + 1, maxFinish),
+                                },
+                            }
+                        end
+                    end
+                end
             end
         end
-        ::continue::
     end
 end
 

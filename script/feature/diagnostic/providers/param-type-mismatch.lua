@@ -1,121 +1,124 @@
-local define = require 'feature.diagnostic.define'
+local guide = require 'parser.guide'
+local info = require 'feature.diagnostic.signature-info'
+
+--- 取得实参对应的签名槽位。
+---@param signature VM.Signature
+---@param index integer
+---@return VM.SignatureEntry?
+local function parameterEntry(signature, index)
+    local parameters = signature.parameters
+    local entry = parameters[index]
+    if entry then
+        return entry
+    end
+    local last = parameters[#parameters]
+    if last and (last.variadic or last.spread) then
+        return last
+    end
+    if signature.variadic then
+        return {
+            type  = signature.variadicType or 'any',
+            value = signature.variadicValue,
+        }
+    end
+end
+
+--- 判断签名是否接受该实参。
+---@param signature VM.Signature
+---@param index integer
+---@param actual VM.Value?
+---@return boolean accepted
+---@return string? expectedView
+local function accepts(signature, index, actual)
+    local entry = parameterEntry(signature, index)
+    if not entry then
+        return true
+    end
+    local expect, view = info.expectedOf(entry)
+    if not expect then
+        return true
+    end
+    if ls.vm.canCast(actual, expect) == false then
+        return false, view
+    end
+    return true
+end
+
+--- 收集实参求值后的槽位；末位调用按返回值展开。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param arguments integer[]
+---@return { node: integer, value: VM.Value?, complete: boolean }[]
+local function argumentSlots(vm, uri, ast, arguments)
+    local slots = {}
+    for index, argument in ipairs(arguments) do
+        if index == #arguments and ls.vm.isCall(ast.kind[argument]) then
+            local pack = info.returnPack(vm, uri, argument)
+            if pack then
+                for slotIndex = 1, pack.n do
+                    local value, exists = info.packSlot(pack, slotIndex)
+                    slots[#slots+1] = { node = argument, value = value, complete = exists }
+                end
+            else
+                slots[#slots+1] = { node = argument, complete = false }
+            end
+        else
+            local value, complete = vm:evaluate(uri, argument)
+            slots[#slots+1] = { node = argument, value = value, complete = complete }
+        end
+    end
+    return slots
+end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function paramTypeMismatchProvider(param, callback)
-    local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
-        return
-    end
-    local delayer = ls.task.newThrottledDelayer(500)
-
-    -- union 参数需被候选 overload 集合整体覆盖：每个成员都至少被一个 matched func 接受；
-    -- matched 只含最佳匹配（union 实参时可能漏掉可覆盖个别成员的其它重载），失败时再回退检查全部重载
-    ---@param actual Node
-    ---@param matched Node.Function[]
-    ---@param allFuncs Node.Function[]
-    ---@param paramIndex integer
-    ---@return boolean
-    local function canAssign(actual, matched, allFuncs, paramIndex)
-        -- 取实参的真实类型（调用会解析到返回值），再对其 union 逐成员判断
-        local t = actual:simplify()
-        if define.hasAnyMember(actual) or define.hasAnyMember(t) then
-            return true
-        end
-        local values
-        if t.kind == 'union' then
-            ---@cast t Node.Union
-            values = t.values
-        else
-            values = { t }
-        end
-        for _, v in ipairs(values) do
-            local ok = false
-            for _, f in ipairs(matched) do
-                local expect = f:getParam(paramIndex)
-                if not expect then
-                    ok = true
-                    break
-                end
-                if expect.kind == 'type' and (expect.typeName == 'any' or expect.typeName == 'unknown') then
-                    ok = true
-                    break
-                end
-                if v >> expect then
-                    ok = true
-                    break
-                end
-            end
-            if not ok then
-                for _, f in ipairs(allFuncs) do
-                    local expect = f:getParam(paramIndex)
-                    if expect and (v >> expect) then
-                        ok = true
-                        break
+    local ast, uri = param.ast, param.uri
+    local vm = param.scope.vm
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'call' or kind == 'safe-call' then
+            local arguments = info.arguments(ast, node)
+            if arguments[1] then
+                local callee = ast.first[node]
+                local value = callee and vm:evaluate(uri, callee)
+                local signatures = {}
+                info.each(value, function (signature)
+                    signatures[#signatures+1] = signature
+                end)
+                if #signatures > 0 then
+                    local slots = argumentSlots(vm, uri, ast, arguments)
+                    for index, slot in ipairs(slots) do
+                        if slot.complete then
+                            local rejected = true
+                            local expectedView
+                            for _, signature in ipairs(signatures) do
+                                local accepted, view = accepts(signature, index, slot.value)
+                                if accepted then
+                                    rejected = false
+                                    break
+                                end
+                                expectedView = expectedView or view
+                            end
+                            if rejected and expectedView then
+                                local start, finish = guide.getRange(ast, slot.node)
+                                callback {
+                                    code    = 'param-type-mismatch',
+                                    level   = 0,
+                                    start   = start,
+                                    finish  = finish,
+                                    message = 'Cannot assign `{}` to parameter `{}`.' % {
+                                        ls.vm.viewValue(slot.value),
+                                        expectedView,
+                                    },
+                                }
+                            end
+                        end
                     end
                 end
             end
-            if not ok then
-                return false
-            end
         end
-        return true
-    end
-
-    for _, call in ipairs(ast.nodesMap['call']) do
-        delayer:delay()
-        ---@cast call LuaParser.Node.Call
-        local args = call.args
-        if not args or #args == 0 then
-            goto continue
-        end
-        local fcall = vfile:getNode(call)
-        if not fcall or fcall.kind ~= 'fcall' then
-            goto continue
-        end
-        ---@cast fcall Node.FCall
-        local matched = fcall.matchedFuncs
-        if #matched == 0 then
-            goto continue
-        end
-        -- 全部重载（原始定义）：union 成员可能由未入选 matched 的重载覆盖
-        local allFuncs = {}
-        fcall.head:each('function', function (f)
-            ---@cast f Node.Function
-            if not f:isDummy() then
-                allFuncs[#allFuncs+1] = f
-            end
-        end)
-        local isMethod = call.node and call.node.kind == 'field' and call.node.subtype == 'method'
-        for i, arg in ipairs(args) do
-            local actual = vfile:getNode(arg)
-            if not actual then
-                goto continueArg
-            end
-            local paramIndex = isMethod and (i + 1) or i
-            if canAssign(actual, matched, allFuncs, paramIndex) then
-                goto continueArg
-            end
-            local defView = ''
-            for _, f in ipairs(matched) do
-                local expect = f:getParam(paramIndex)
-                if expect then
-                    defView = expect:view()
-                    break
-                end
-            end
-            callback {
-                code    = 'param-type-mismatch',
-                level   = 0,
-                start   = arg.start,
-                finish  = arg.finish,
-                message = ('Cannot assign `%s` to parameter `%s`.'):format(actual:view(), defView),
-            }
-            ::continueArg::
-        end
-        ::continue::
     end
 end
 

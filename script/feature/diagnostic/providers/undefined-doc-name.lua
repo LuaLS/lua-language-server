@@ -1,16 +1,70 @@
----@param rt Node.Runtime
+local guide = require 'parser.guide'
+local blockScope = require 'feature.diagnostic.block-scope'
+local docType = require 'feature.diagnostic.doc-type'
+
+--- 收集块内声明的泛型名。
+---@param ast LuaParser.Ast
+---@param blocks Feature.Diagnostic.BlockScope
+---@return table<integer, { name: string, start: integer }[]>
+local function collectGenerics(ast, blocks)
+    local generics = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'cat-generics' or kind == 'cat-generic' then
+            local entry = ast.first[node]
+            while entry do
+                if ast.kind[entry] == 'cat-type-parameter' then
+                    local nameNode = ast.first[entry]
+                    if nameNode and ast.kind[nameNode] == 'cat-entry-name' then
+                        local start, finish = guide.getRange(ast, nameNode)
+                        local block = blockScope.ownerOf(blocks, start, finish)
+                        if block then
+                            local list = generics[block]
+                            if not list then
+                                list = {}
+                                generics[block] = list
+                            end
+                            list[#list+1] = {
+                                name  = ast.data[nameNode],
+                                start = start,
+                            }
+                        end
+                    end
+                end
+                entry = ast.next[entry]
+            end
+        end
+    end
+    return generics
+end
+
+--- 判断泛型名在指定位置是否可见。
+---@param blocks Feature.Diagnostic.BlockScope
+---@param generics table<integer, { name: string, start: integer }[]>
+---@param block? integer
 ---@param name string
+---@param offset integer
 ---@return boolean
-local function isDefined(rt, name)
-    local t = rt.type(name)
-    if t.kind ~= 'type' then
-        return true
+local function isGenericVisible(blocks, generics, block, name, offset)
+    while block do
+        for _, declaration in ipairs(generics[block] or {}) do
+            if declaration.name == name and declaration.start < offset then
+                return true
+            end
+        end
+        block = blocks.parent[block]
     end
-    if t.isBasicType then
-        return true
-    end
-    if t:isClassLike() or t:isAliasLike() then
-        return true
+    return false
+end
+
+---@param ranges { [1]: integer, [2]: integer }[]
+---@param start integer
+---@param finish integer
+---@return boolean
+local function insideRanges(ranges, start, finish)
+    for _, range in ipairs(ranges) do
+        if range[1] <= start and finish <= range[2] then
+            return true
+        end
     end
     return false
 end
@@ -20,54 +74,46 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function undefinedDocNameProvider(param, callback)
     local ast = param.ast
-    local rt = param.scope.rt
-    local delayer = ls.task.newThrottledDelayer(500)
+    local vm, uri = param.scope.vm, param.uri
+    local types = docType.fileTypes(ast)
+    local blocks = blockScope.build(ast)
+    local generics = collectGenerics(ast, blocks)
 
-    local defined = {}
-    for _, cls in ipairs(ast.nodesMap['catstateclass']) do
-        ---@cast cls LuaParser.Node.CatStateClass
-        defined[cls.classID] = true
-    end
-    for _, al in ipairs(ast.nodesMap['catstatealias']) do
-        ---@cast al LuaParser.Node.CatStateAlias
-        defined[al.aliasID] = true
-    end
-
-    for _, id in ipairs(ast.nodesMap['catid']) do
-        delayer:delay()
-        ---@cast id LuaParser.Node.CatID
-        local pkind = id.parent and id.parent.kind
-        if pkind == 'catgeneric' or pkind == 'catstateclass' then
-            goto continue
-        end
-        local ancestor = id.parent
-        while ancestor do
-            if ancestor.kind == 'catstatefield' then
-                goto continue
+    local skipRanges = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'class' then
+            for _, base in ipairs(docType.classBases(ast, node)) do
+                local start, finish = guide.getRange(ast, base)
+                skipRanges[#skipRanges+1] = { start, finish }
             end
-            ancestor = ancestor.parent
+        elseif kind == 'cat-field' then
+            local start, finish = guide.getRange(ast, node)
+            skipRanges[#skipRanges+1] = { start, finish }
         end
-        if defined[id] then
-            goto continue
+    end
+
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'cat-name' then
+            local name = ast.data[node]
+            if  name ~= '...'
+            and name ~= '_'
+            and name ~= 'self'
+            and not name:find('`', 1, true)
+            and not docType.isDefined(vm, uri, types, name) then
+                local start, finish = guide.getRange(ast, node)
+                if  not insideRanges(skipRanges, start, finish)
+                and not isGenericVisible(blocks, generics,
+                        blockScope.ownerOf(blocks, start, finish), name, start) then
+                    callback {
+                        code    = 'undefined-doc-name',
+                        level   = 0,
+                        start   = start,
+                        finish  = finish,
+                        message = 'Undefined type or alias `{}`.' % { name },
+                    }
+                end
+            end
         end
-        if id.var or id.generic or id.genericTemplate or id.asCode then
-            goto continue
-        end
-        local name = id.id
-        if name == '...' or name == '_' or name == 'self' then
-            goto continue
-        end
-        if isDefined(rt, name) then
-            goto continue
-        end
-        callback {
-            code    = 'undefined-doc-name',
-            level   = 0,
-            start   = id.start,
-            finish  = id.finish,
-            message = ('Undefined type or alias `%s`.'):format(name),
-        }
-        ::continue::
     end
 end
 

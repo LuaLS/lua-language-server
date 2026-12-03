@@ -1,5 +1,5 @@
 ---@alias VM.Value number|boolean|string|table
----@alias VM.ValuePack { n: integer, [integer]: VM.Value?, alternatives?: VM.ValuePack[] }
+---@alias VM.ValuePack { n: integer, variadic?: true, [integer]: VM.Value?, alternatives?: VM.ValuePack[] }
 
 ---@class VM
 ---@field values table<Uri, table<integer, VM.Value?>?>
@@ -462,6 +462,17 @@ end
 ---@return boolean complete
 function M:evaluate(uri, nodeId)
     return self:withEvaluation(ls.vm.evaluateNode, uri, nodeId)
+end
+
+--- 对调用节点的全部返回值求值。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.ValuePack? pack
+---@return boolean complete
+function M:evaluateReturns(uri, nodeId)
+    return self:withEvaluation(function (context)
+        return ls.vm.evaluateNode(context, uri, nodeId, 0)
+    end)
 end
 
 --- 对声明节点（局部名、形参、循环变量）求值。

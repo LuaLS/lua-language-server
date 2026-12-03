@@ -1,37 +1,137 @@
+local guide = require 'parser.guide'
+local blockScope = require 'feature.diagnostic.block-scope'
+
 local TAG_DEPRECATED = ls.spec.DiagnosticTag.Deprecated
+
+--- 判断语句是否为注解。
+---@param kind string
+---@return boolean
+local function isAnnotation(kind)
+    return kind == 'class' or kind:sub(1, 3) == 'cat'
+end
+
+--- 收集标记了 `deprecated` 的声明名。
+---@param ast LuaParser.Ast
+---@param blocks Feature.Diagnostic.BlockScope
+---@return table<integer, true> locals
+---@return table<string, true> globals
+local function collectDeprecated(ast, blocks)
+    local locals = {}
+    local globals = {}
+
+    ---@param statement integer
+    local function mark(statement)
+        local kind = ast.kind[statement]
+        if kind == 'local' or kind == 'global' then
+            local name = ast.first[statement]
+            if ast.kind[name] == 'prefix-attribute' then
+                name = ast.next[name]
+            end
+            while name and ast.kind[name] == 'name' do
+                if kind == 'local' then
+                    locals[name] = true
+                else
+                    globals[ast.data[name]] = true
+                end
+                name = ast.next[name]
+            end
+        elseif kind == 'local-function' then
+            locals[ast.first[statement]] = true
+        elseif kind == 'function-declaration' or kind == 'global-function' then
+            local target = ast.first[statement]
+            if ast.kind[target] == 'read' then
+                globals[ast.data[target]] = true
+            end
+        elseif kind == 'assign' then
+            local target = ast.first[statement]
+            for _ = 1, ast.data[statement] do
+                if not target then
+                    break
+                end
+                if ast.kind[target] == 'read' then
+                    globals[ast.data[target]] = true
+                end
+                target = ast.next[target]
+            end
+        end
+    end
+
+    for _, info in ipairs(blocks.list) do
+        local statement = ast.first[info.node]
+        local group, deprecated
+        while statement do
+            local kind = ast.kind[statement]
+            local statementGroup = ast.annotationGroups[statement]
+            if isAnnotation(kind) then
+                if statementGroup ~= group then
+                    group = statementGroup
+                    deprecated = nil
+                end
+                if kind == 'cat-deprecated' then
+                    deprecated = true
+                end
+            else
+                if deprecated and group then
+                    mark(statement)
+                end
+                group, deprecated = nil, nil
+            end
+            statement = ast.next[statement]
+        end
+    end
+    return locals, globals
+end
+
+--- 收集赋值目标，写点不算引用。
+---@param ast LuaParser.Ast
+---@return table<integer, true>
+local function writeTargets(ast)
+    local targets = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'assign' then
+            local target = ast.first[node]
+            for _ = 1, ast.data[node] do
+                if not target then
+                    break
+                end
+                targets[target] = true
+                target = ast.next[target]
+            end
+        end
+    end
+    return targets
+end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function deprecatedProvider(param, callback)
     local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
-        return
-    end
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, var in ipairs(ast.nodesMap['var']) do
-        delayer:delay()
-        ---@cast var LuaParser.Node.Var
-        if var.value then
-            goto continueVar
+    local graph = param.scope.vm:getGraph(param.uri)
+    local blocks = blockScope.build(ast)
+    local locals, globals = collectDeprecated(ast, blocks)
+    local targets = writeTargets(ast)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'read' and not targets[node] then
+            local declaration = graph?.definitions?[node]
+            local deprecated
+            if declaration then
+                deprecated = locals[declaration]
+            else
+                deprecated = globals[ast.data[node]]
+            end
+            if deprecated then
+                local start, finish = guide.getRange(ast, node)
+                callback {
+                    code    = 'deprecated',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = 'Deprecated.',
+                    tags    = { TAG_DEPRECATED },
+                }
+            end
         end
-        local variable = vfile:getVariable(var)
-        if not variable then
-            goto continueVar
-        end
-        if not variable:hasAnnotation('deprecated') then
-            goto continueVar
-        end
-        callback {
-            code    = 'deprecated',
-            level   = 0,
-            start   = var.start,
-            finish  = var.finish,
-            message = 'Deprecated.',
-            tags    = { TAG_DEPRECATED },
-        }
-        ::continueVar::
     end
 end
 

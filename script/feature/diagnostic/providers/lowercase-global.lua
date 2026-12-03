@@ -1,16 +1,17 @@
+local guide = require 'parser.guide'
+local globalScope = require 'feature.diagnostic.global-scope'
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function lowercaseGlobalProvider(param, callback)
-    local ast = param.ast
+    local ast, uri = param.ast, param.uri
     local scope = param.scope
-    local uri = param.uri
-    local delayer = ls.task.newThrottledDelayer(500)
+    local vm = scope.vm
 
-    local globals = scope.config:get(uri, 'Lua.diagnostics.globals') or {}
     local globalsSet = {}
-    for _, g in ipairs(globals) do
-        globalsSet[g] = true
+    for _, name in ipairs(scope.config:get(uri, 'Lua.diagnostics.globals') or {}) do
+        globalsSet[name] = true
     end
     local globalsRegex = scope.config:get(uri, 'Lua.diagnostics.globalsRegex') or {}
 
@@ -20,75 +21,62 @@ local function lowercaseGlobalProvider(param, callback)
             metaUris[root.uri] = true
         end
     end
-    local function isMetaUri(u)
-        for metaUri in pairs(metaUris) do
-            if u:sub(1, #metaUri) == metaUri then
-                return true
-            end
-        end
-        return false
-    end
 
-    local rt = scope.rt
-
+    ---@param name string
+    ---@return boolean
     local function isDefinedInMeta(name)
-        local globalVar = rt.VAR_G
-            and rt.VAR_G.childs
-            and rt.VAR_G.childs[rt.luaKey(name)]
-        if not globalVar then
+        local declarations = vm:getDeclarations('global:' .. name)
+        if not declarations then
             return false
         end
-        for assign in globalVar:eachAssign() do
-            ---@type Node.Field
-            local field = assign
-            local loc = field.location
-            if loc and loc.uri and isMetaUri(loc.uri) then
-                return true
+        for source in pairs(declarations) do
+            for metaUri in pairs(metaUris) do
+                if source:sub(1, #metaUri) == metaUri then
+                    return true
+                end
             end
         end
         return false
     end
 
-    for _, node in ipairs(ast.nodesMap['assign']) do
-        delayer:delay()
-        ---@cast node LuaParser.Node.Assign
-        for _, exp in ipairs(node.exps) do
-            if exp.kind ~= 'var' then
-                goto continueExp
-            end
-            ---@cast exp LuaParser.Node.Var
-            if exp.loc or exp.global then
-                goto continueExp
-            end
-            local name = exp.id
-            if globalsSet[name] then
-                goto continueExp
-            end
-            if isDefinedInMeta(name) then
-                goto continueExp
-            end
-            local first = name:match '%w'
-            if not first or not first:match '%l' then
-                goto continueExp
-            end
-            local matched = false
-            for _, pattern in ipairs(globalsRegex) do
-                if name:match(pattern) then
-                    matched = true
+    local graph = vm:getGraph(uri)
+    local globals = globalScope.build(ast)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'assign' then
+            local target = ast.first[node]
+            for _ = 1, ast.data[node] do
+                if not target then
                     break
                 end
+                if ast.kind[target] == 'read' then
+                    local name = ast.data[target]
+                    if  globalScope.isNewGlobal(ast, globals, graph?.definitions, target, name)
+                    and not globalsSet[name]
+                    and not isDefinedInMeta(name) then
+                        local first = name:match('%w')
+                        if first and first:match('%l') then
+                            local matched = false
+                            for _, pattern in ipairs(globalsRegex) do
+                                if name:match(pattern) then
+                                    matched = true
+                                    break
+                                end
+                            end
+                            if not matched then
+                                local start, finish = guide.getRange(ast, target)
+                                callback {
+                                    code    = 'lowercase-global',
+                                    level   = 0,
+                                    start   = start,
+                                    finish  = finish,
+                                    message = 'Global variable in lowercase initial, Did you miss `local` or misspell it?',
+                                }
+                            end
+                        end
+                    end
+                end
+                target = ast.next[target]
             end
-            if matched then
-                goto continueExp
-            end
-            callback {
-                code    = 'lowercase-global',
-                level   = 0,
-                start   = exp.start,
-                finish  = exp.finish,
-                message = 'Global variable in lowercase initial, Did you miss `local` or misspell it?',
-            }
-            ::continueExp::
         end
     end
 end

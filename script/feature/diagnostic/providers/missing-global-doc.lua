@@ -1,131 +1,122 @@
----@param func LuaParser.Node.Function
----@return boolean
-local function isGlobalFunction(func)
-    local name = func.name
-    if not name or name.kind ~= 'var' then
-        return false
-    end
-    ---@cast name LuaParser.Node.Var
-    return name.loc == nil
-end
-
----@param cats LuaParser.Node.Cat[]
----@param func LuaParser.Node.Function
----@return table<string, boolean> paramDocs
----@return integer returnCount
----@return boolean hasDoc
-local function collectDoc(cats, func)
-    local paramDocs = {}
-    local returnCount = 0
-    local hasDoc = false
-    if not cats then
-        return paramDocs, returnCount, hasDoc
-    end
-    local expectRow = func.startRow - 1
-    for i = #cats, 1, -1 do
-        local cat = cats[i]
-        ---@cast cat LuaParser.Node.Cat
-        if cat.finishRow ~= expectRow then
-            break
-        end
-        expectRow = cat.startRow - 1
-        local value = cat.value
-        if not value then
-            goto nextCat
-        end
-        if value.kind == 'catstateparam' then
-            ---@cast value LuaParser.Node.CatStateParam
-            paramDocs[value.key.id] = true
-            hasDoc = true
-        elseif value.kind == 'catstatereturn' then
-            ---@cast value LuaParser.Node.CatStateReturn
-            if value.returns then
-                returnCount = returnCount + #value.returns
-            elseif value.value then
-                returnCount = returnCount + 1
-            end
-            hasDoc = true
-        end
-        ::nextCat::
-    end
-    return paramDocs, returnCount, hasDoc
-end
+local guide = require 'parser.guide'
+local textUtil = require 'feature.diagnostic.text'
+local annotationScope = require 'feature.diagnostic.annotation-scope'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function missingGlobalDocProvider(param, callback)
-    local ast = param.ast
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, func in ipairs(ast.nodesMap['function']) do
-        delayer:delay()
-        ---@cast func LuaParser.Node.Function
-        if not isGlobalFunction(func) then
-            goto continue
-        end
-        local parent = func.parent
-        if not parent then
-            goto continue
-        end
-        local paramDocs, returnCount, hasDoc = collectDoc(parent.cats, func)
+    local ast, text = param.ast, param.text
+    local graph = param.scope.vm:getGraph(param.uri)
+    local annotations = annotationScope.build(ast, text)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function-declaration' or kind == 'global-function' then
+            local target = ast.first[node]
+            local value = target and ast.next[target]
+            if  value
+            and ast.kind[value] == 'function'
+            and ast.kind[target] == 'read'
+            and not (graph and graph.definitions[target]) then
+                local parameters = ast.first[value]
+                local start = guide.getRange(ast, value)
+                local row = textUtil.rowOf(text, start)
+                local group = parameters and annotationScope.groupAbove(annotations, row)
+                local paramDocs = {}
+                local returnCount = 0
+                local hasDoc = false
+                if group then
+                    for _, annotation in ipairs(annotations.groups[group]) do
+                        local annotationKind = ast.kind[annotation]
+                        if annotationKind == 'cat-param' then
+                            local entry = ast.first[annotation]
+                            local keyNode = entry and ast.first[entry]
+                            if keyNode and ast.kind[keyNode] == 'cat-entry-name' then
+                                paramDocs[ast.data[keyNode]] = true
+                            end
+                            hasDoc = true
+                        elseif annotationKind == 'cat-return' then
+                            local entry = ast.first[annotation]
+                            while entry do
+                                if ast.kind[entry] == 'cat-return-entry' then
+                                    returnCount = returnCount + 1
+                                end
+                                entry = ast.next[entry]
+                            end
+                            hasDoc = true
+                        end
+                    end
+                end
 
-        local hasParam = func.params and #func.params > 0 or false
-        local hasReturn = false
-        for _, child in ipairs(func.childs) do
-            if child.kind == 'return' and #child.exps > 0 then
-                hasReturn = true
-                break
-            end
-        end
+                local hasParam = ast.first[parameters] ~= nil
+                local hasReturn = false
+                local body = ast.next[parameters]
+                local statement = body and ast.first[body]
+                while statement do
+                    if ast.kind[statement] == 'return' and ast.first[statement] then
+                        hasReturn = true
+                        break
+                    end
+                    statement = ast.next[statement]
+                end
 
-        if not hasDoc then
-            if not hasParam and not hasReturn then
-                callback {
-                    code    = 'missing-global-doc',
-                    level   = 0,
-                    start   = func.start,
-                    finish  = func.finish,
-                    message = 'Missing documentation for global function.',
-                }
-                goto continue
-            end
-        end
-
-        if hasParam then
-            for _, p in ipairs(func.params) do
-                if p.id ~= 'self' and p.id ~= '_' and not paramDocs[p.id] then
+                if not hasDoc and not hasParam and not hasReturn then
+                    local valueStart, valueFinish = guide.getRange(ast, value)
                     callback {
                         code    = 'missing-global-doc',
                         level   = 0,
-                        start   = p.start,
-                        finish  = p.finish,
-                        message = ('Missing documentation for parameter `%s`.'):format(p.id),
+                        start   = valueStart,
+                        finish  = valueFinish,
+                        message = 'Missing documentation for global function.',
                     }
-                end
-            end
-        end
-
-        if hasReturn then
-            for _, ret in ipairs(func.childs) do
-                ---@cast ret LuaParser.Node.Return
-                if ret.kind ~= 'return' then
-                    goto continueRet
-                end
-                for i, exp in ipairs(ret.exps) do
-                    if i > returnCount then
-                        callback {
-                            code    = 'missing-global-doc',
-                            level   = 0,
-                            start   = exp.start,
-                            finish  = exp.finish,
-                            message = ('Missing documentation for return value #%d.'):format(i),
-                        }
+                else
+                    if hasParam then
+                        local parameter = ast.first[parameters]
+                        while parameter do
+                            local nameNode = ast.kind[parameter] == 'param' and parameter
+                                          or ast.first[parameter]
+                            if nameNode then
+                                local name = ast.data[nameNode]
+                                if name ~= 'self' and name ~= '_' and not paramDocs[name] then
+                                    local parameterStart, parameterFinish = guide.getRange(ast, nameNode)
+                                    callback {
+                                        code    = 'missing-global-doc',
+                                        level   = 0,
+                                        start   = parameterStart,
+                                        finish  = parameterFinish,
+                                        message = 'Missing documentation for parameter `{}`.' % { name },
+                                    }
+                                end
+                            end
+                            parameter = ast.next[parameter]
+                        end
+                    end
+                    if hasReturn then
+                        local value2 = body and ast.first[body]
+                        while value2 do
+                            if ast.kind[value2] == 'return' then
+                                local expression = ast.first[value2]
+                                local index = 0
+                                while expression do
+                                    index = index + 1
+                                    if index > returnCount then
+                                        local expressionStart, expressionFinish = guide.getRange(ast, expression)
+                                        callback {
+                                            code    = 'missing-global-doc',
+                                            level   = 0,
+                                            start   = expressionStart,
+                                            finish  = expressionFinish,
+                                            message = 'Missing documentation for return value #{}.' % { index },
+                                        }
+                                    end
+                                    expression = ast.next[expression]
+                                end
+                            end
+                            value2 = ast.next[value2]
+                        end
                     end
                 end
-                ::continueRet::
             end
         end
-        ::continue::
     end
 end
 

@@ -13,9 +13,12 @@
 ---@field variadicType? string
 ---@field variadicValue? VM.Value
 ---@field noReturn? true
+---@field async? true
+---@field nodiscard? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
 ---@field canInferReturns? true
 ---@field returnsInferred? true
+---@field variadicReturns? true
 
 local signatureKind = {}
 ---@type VM.AnnotationHelpers
@@ -234,6 +237,7 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings)
         parameters      = {},
         returns         = {},
         generics        = {},
+        async           = ast.data[nodeId] and true or nil,
     }
     local group = ast.first[nodeId]
     while group do
@@ -374,6 +378,7 @@ end
 local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterEntries = annotation and {} or nil
     local returns = {}
+    local variadicReturns = false
     local varargType
     local group = ast.annotationGroups[annotation]
     local generics = {}
@@ -440,6 +445,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                         }
                     end
                     returns[#returns+1] = typed
+                elseif ast.data[entry] == 'spread' or ast.data[entry] == 'spread-optional' then
+                    variadicReturns = true
                 end
                 entry = ast.next[entry]
             end
@@ -481,7 +488,19 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local canInferReturns
     if #returns == 0 then
         returns[1] = { type = 'any' }
-        canInferReturns = true
+        canInferReturns = not variadicReturns or nil
+    end
+    local async, nodiscard
+    if group then
+        for node, kind in ipairs(ast.kind) do
+            if ast.annotationGroups[node] == group then
+                if kind == 'cat-async' then
+                    async = true
+                elseif kind == 'cat-nodiscard' then
+                    nodiscard = true
+                end
+            end
+        end
     end
     return {
         [signatureKind] = true,
@@ -494,6 +513,9 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         returns = returns,
         generics = generics,
         canInferReturns = canInferReturns,
+        variadicReturns = variadicReturns or nil,
+        async = async,
+        nodiscard = nodiscard,
     }, true
 end
 
@@ -957,6 +979,9 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         generics = {},
         variadic = signature.variadic,
         noReturn = signature.noReturn,
+        variadicReturns = signature.variadicReturns,
+        async = signature.async,
+        nodiscard = signature.nodiscard,
         narrowArguments = signature.narrowArguments,
     }
     for _, key in ipairs { 'parameters', 'returns' } do
@@ -998,6 +1023,9 @@ end
 ---@return VM.ValuePack
 local function getReturnPack(signature)
     local results = { n = 0 }
+    if signature.variadicReturns then
+        results.variadic = true
+    end
     for _, result in ipairs(signature.returns) do
         local pack = result.pack
         if result.spread and pack then
@@ -1125,7 +1153,13 @@ end
 function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     local annotation = graph.signatures[nodeId]
     if annotation and ls.vm.hasOverloads(ast, annotation) then
-        return ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
+        local signatures, complete = ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
+        if signatures and ast.asyncFunctions?[nodeId] then
+            for _, member in ipairs(signatures.signatures) do
+                member.async = true
+            end
+        end
+        return signatures, complete
     end
     local signature, complete
     if ast.kind[annotation] == 'cat-function' then
@@ -1138,6 +1172,9 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
         signature.name = graph.functionNames?[nodeId]
         signature.noReturn = graph.noReturnSignatures[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
+        if ast.asyncFunctions?[nodeId] then
+            signature.async = true
+        end
     end
     return signature, complete
 end
@@ -1220,6 +1257,10 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
                 break
             end
             if child == tail and type(value) == 'table' and value.n then
+                if value.variadic then
+                    complete = false
+                    break
+                end
                 for index = 1, value.n do
                     values.n = values.n + 1
                     values[values.n] = value[index]
@@ -1342,7 +1383,12 @@ function ls.vm.viewSignature(signature)
     table.sort(genericNames)
     local generics = #genericNames > 0 and '<' .. table.concat(genericNames, ', ') .. '>' or ''
     local lines = {
-        'function {}{}({})' % { signature.name or '', generics, table.concat(parameters, ', ') },
+        '{}function {}{}({})' % {
+            signature.async and 'async ' or '',
+            signature.name or '',
+            generics,
+            table.concat(parameters, ', '),
+        },
     }
     if signature.canInferReturns and not signature.returnsInferred then
         return lines[1]

@@ -13,3 +13,25 @@
 - 证据：`test/vm/binding-diagnostics.lua`（标签可见性、局部后续读写及闭包引用、常量写入、全局遮蔽/通配/词法作用域、Lua 5.5 编译器对照）；用例同时断言 AST `errors` 与 VM.Graph 诊断。
 - 代码：`script/vm/binding-diagnostics.lua` 收集绑定诊断及局部引用；`script/vm/ast.lua` 在绑定图构建完成后挂接诊断；`script/vm/init.lua` 加载收集模块。
 - 状态：成立（本轮验证）。LSP 诊断消费者尚未接入，VM.Graph 节点范围之外的端到端诊断行为未验收。
+
+## F3 快照块结构与显式全局声明按词法块链解析
+
+- 断言：直接持有语句的容器只有快照根（`chunk`）、`block` 与 `do` 节点；`if`/循环/函数体各自带独立 `block`。函数体块与根是标签解析的边界，`goto` 只能解析到同一词法函数内、自身块链上的同名标签，内层块同名标签优先。块链跨越函数边界继续向外，因此外层 `global`/`global function` 声明对闭包内引用可见；声明仅在其后可见，通配 `global *` 不把具体名字视为已声明。
+- 证据：`test/feature/diagnostic-vm.lua`（`unused-label` 未用标签/被引用标签、`redefined-local` 的 do 块与嵌套块、`unknown-cast-variable` 的未定义与已声明对照）。
+- 代码：`script/feature/diagnostic/block-scope.lua` 提供块列表、外层块与边界；`unused-label`、`unknown-cast-variable` 消费。
+- 状态：成立（2026-12-03）。
+
+## F4 声明与赋值的值序列按目标数比较，`<close>` 属性挂在名字节点首位
+
+- 断言：`local`/`global`/`assign` 的目标节点从首个子节点起按数量链式排列，值节点随后继续链式排列；值序列末尾是调用或 `...` 时可展开，目标多于值时不报告缺值。`local x <close>` 的属性节点是名字节点的第一个子节点，kind 为 `attribute`，`data` 为属性名（`close`/`const`），因此判断 `<close>` 不能看名字的 `next`。
+- 证据：`test/feature/diagnostic-vm.lua`（`unbalanced-assignments` 的调用展开与多目标、`redundant-value`、`close-non-object` 与 `unused-local` 的 `<close>` 跳过）。
+- 代码：`script/feature/diagnostic/assignment.lua` 拆分目标与值并判断可展开；`close-non-object`、`unused-local` 读取 `attribute` 子节点。
+- 状态：成立（2026-12-03）。
+
+## F5 未定义全局读取使用快照绑定和共享环境写入
+
+- 断言：默认共享环境中，未定义全局名的读取报告 `undefined-global`；有无类型注解的全局赋值、全局函数与跨文件声明的自定义全局函数均不报告，赋值为 `nil` 仍算已定义。局部同名赋值和局部 `_ENV` 中的写入即使进入同名索引候选，也不能替默认环境定义该名字。前一用例的声明撤销后，不再抑制下一用例的告警。
+- 证据：`test/feature/diagnostic-vm.lua`（新增 15 条回归，含旧 `undefined-global` 五条用例的自定义全局等价对照；所有原 `print` 调用改用单独夹具文件声明的 `Consume`）。
+- 代码：`script/feature/diagnostic/providers/undefined-global.lua` 复用 `global-scope.lua`，用绑定图的 `globalWrites` / `globalFieldWritesByNode` 验证索引候选；跳过写点、局部绑定、`_ENV` 以及由 `unknown-cast-variable` 负责的注解目标。支持 `globals` / `globalsRegex` 白名单与通用诊断禁用。
+- 边界：本轮只检查 `graph.environments[node] == true` 的默认共享环境读取；重绑环境值中的缺名不在本轮验收内。标准库/meta 声明识别与真实 LSP 调度仍待独立集成验证，不要求裸 feature harness 加载标准库。
+- 状态：成立（2026-12-03）。新增首条回归在注册前失败，迁移后诊断套件与全量测试通过；外部语义诊断入口未恢复，基线不可测。

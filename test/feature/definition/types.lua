@@ -90,3 +90,10 @@ TEST_DEF [[
 ---@param ... <!fun():void!>
 function f(<?...?>) end
 ]]
+
+TEST_DEF [[
+---@alias A <!fun()!>
+
+---@type A
+local <?<!x!>?>
+]]

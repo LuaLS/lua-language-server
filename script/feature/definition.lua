@@ -107,6 +107,68 @@ local function typeDefinitions(param, name, source)
     return results
 end
 
+---@param param Feature.Definition.Param
+---@param typeNode? integer
+---@param source integer
+---@return Location[]
+local function functionTypeDefinitions(param, typeNode, source)
+    if not typeNode then
+        return {}
+    end
+    local snapshot = param.snapshot
+    local results = {}
+    local sourceStart, sourceFinish = guide.getRange(snapshot, source)
+    ---@param uri Uri
+    ---@param ast LuaParser.Ast
+    ---@param node integer
+    local function add(uri, ast, node)
+        local start, finish = guide.getRange(ast, node)
+        results[#results+1] = {
+            uri = uri,
+            range = { start, finish },
+            originUri = param.uri,
+            originRange = { sourceStart, sourceFinish },
+        }
+    end
+    if snapshot.kind[typeNode] == 'cat-function' then
+        add(param.uri, snapshot, typeNode)
+    elseif snapshot.kind[typeNode] == 'cat-name' then
+        local name = snapshot.data[typeNode]
+        local graph = param.vm:getGraph(param.uri)
+        local seen = {}
+        ---@param uri Uri
+        ---@param declarations integer[]
+        local function collect(uri, declarations)
+            local ast = param.vm.files[uri]
+            if not ast then
+                return
+            end
+            for _, declaration in ipairs(declarations) do
+                local key = '{}:{}' % { uri, declaration }
+                if not seen[key] and ast.kind[declaration] == 'cat-alias' then
+                    seen[key] = true
+                    local nameNode = ast.first[declaration]
+                    if ast.kind[nameNode] == 'cat-attributes' then
+                        nameNode = ast.next[nameNode]
+                    end
+                    local aliasType = ast.next[nameNode]
+                    if ast.kind[aliasType] == 'cat-generics' then
+                        aliasType = ast.next[aliasType]
+                    end
+                    if aliasType and ast.kind[aliasType] == 'cat-function' then
+                        add(uri, ast, aliasType)
+                    end
+                end
+            end
+        end
+        collect(param.uri, graph?.localTypes?[name] or {})
+        for uri, declarations in pairs(param.vm:getAliasDeclarations(name) or {}) do
+            collect(uri, declarations)
+        end
+    end
+    return results
+end
+
 ---查询定义位置。
 ---@async
 ---@param uri Uri
@@ -207,14 +269,8 @@ ls.feature.provider.definition(function (param, action)
         local graph = param.vm:getGraph(param.uri)
         local functionNode = graph?.varargParameters[nodeId]
         local typeNode = functionNode and graph?.varargTypeSources[functionNode]
-        if typeNode and param.snapshot.kind[typeNode] == 'cat-function' then
-            local typeStart, typeFinish = guide.getRange(param.snapshot, typeNode)
-            local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
-            action.push {
-                uri = param.uri,
-                range = { typeStart, typeFinish },
-                originRange = { originStart, originFinish },
-            }
+        for _, location in ipairs(functionTypeDefinitions(param, typeNode, nodeId)) do
+            action.push(location)
         end
         return
     end
@@ -236,13 +292,8 @@ ls.feature.provider.definition(function (param, action)
         local graph = param.vm:getGraph(param.uri)
         local declaredType = graph?.declaredTypes[nodeId]
             or graph?.parameters[nodeId]?.typeNode
-        if declaredType and param.snapshot.kind[declaredType] == 'cat-function' then
-            local typeStart, typeFinish = guide.getRange(param.snapshot, declaredType)
-            action.push {
-                uri = param.uri,
-                range = { typeStart, typeFinish },
-                originRange = { start, finish },
-            }
+        for _, location in ipairs(functionTypeDefinitions(param, declaredType, nodeId)) do
+            action.push(location)
         end
         return
     end

@@ -1,0 +1,113 @@
+# 迁移阻碍报告（2026-12-03）
+
+目标：`test/feature` 旧用例迁移到新快照 AST + `ls.vm` 引擎（tasks.md 7.4）。本文件汇总当前全部阻碍、影响范围与解除条件，供后续排期与讨论。
+
+## 一、阻塞项（无法在本轮迁移中解除）
+
+### B1 `undefined-global` 无法在 feature harness 中判定
+
+- 现状：最后一个未迁移的 diagnostic provider。新 harness 的测试 scope 不加载 meta/库根（`Scope:buildRoots` 只在 `:load` 流程执行），`print`、`table` 等标准库全局在 VM 里没有声明。
+- 影响：一旦注册，既有用例会大量误报；旧用例 `print(1)` 期望无诊断也无法成立。
+- 解除条件：诊断接线到真实 LSP 扫描（meta/库文件进入 VM 声明索引），或 feature harness 支持加载标准库根。
+- 备注：provider 逻辑本身可复用 `global-scope.lua` 与 `vm:getDeclarations('global:' .. name)`，接线后即可实现。
+
+### B2 `file.lua` / `scope.lua` 诊断调度仍绑定旧 vfile
+
+- 现状：`feature.diagnostic.file` 与 `feature.diagnostic.scope` 依赖 `param.vfile` 与 `scope.rt`；新入口只提供快照与 `ls.vm`。
+- 影响：诊断只能通过 `ls.feature.diagnostic(uri)` 直接调用，LSP 侧按文件/工作区推送与增量调度尚未接通。
+- 解除条件：LSP 诊断接线时改为按 `awaitSnapshot` + 快照版本调度。
+
+## 二、诊断能力差异（provider 已迁，行为保守或简化）
+
+### D1 类型比较族对"未判定"保守跳过
+
+- 现状：`assign-type-mismatch`、`param-type-mismatch`、`return-type-mismatch` 基于 `ls.vm.canCast`，返回 `nil`（未判定）时不报告。
+- 实测无法复现的旧用例：
+  - `{}` 对 `string` 返回槽不匹配；
+  - 类字段值（`NoAnyMemberNode`）对 `string` 不匹配；
+  - `table<integer, string>` 实参对 `number[]` 形参不匹配；
+  - `---@return number ~ nil`（交集）返回 `'str'` 不匹配；
+  - `---@class` 绑定非表值（`local d = 1`）对类不匹配。
+- 真因：这些比较在 VM 中返回未判定而非 `false`；需要补类型相容规则或来源信息，不是 provider 特判能解决。
+- 解除条件：VM 类型相容对结构性表/类与基础类型给出确定结论后逐条迁入。
+
+### D2 `undefined-field` 把普通表按开放结构处理
+
+- 现状：仅接收者为类（`abstract.classes`）或注解记录（`abstract.fields`）时报告缺失字段；表字面量、`---@param t table`、动态键写入一律跳过。
+- 影响：`local t = { foo = 1 }; t.bar`、`t.a.b = 1` 后的读取等旧用例保持"不报告"；与 VM `getFieldStatus` 的 `missing` 语义不完全一致（VM 认为字面量表是封闭记录）。
+- 待决：是否改用 VM 的封闭判定（会新增报告，需用户确认是否接受）。
+
+### D3 `need-check-nil` 保守跳过
+
+- 现状：只在读点值显式包含 `nil` 成员时报告；`any` 不算；无类型且无初始化的局部（可能被误判为 `nil`）跳过。
+- 影响：依赖收窄（`if not x then return end`）的旧用例多未迁入；`x = nil` 后的二次读取依赖 VM 声明级初始化更新，部分场景可能漏报。
+- 解除条件：流分析的判空收窄接入读点求值后逐条迁移。
+
+### D4 `await-in-sync` 覆盖不全
+
+- 未覆盖：行尾 `---@async`（trailing annotation）、表构造内的函数注解（`ast.tableAnnotations`）、赋值语句上的函数字面量（`F = function()` 与 `t.m = function()` 未挂签名分组）。
+- 影响：旧测试约 8 例暂不迁移（行尾异步、表内 `---@async`、`pub.awaitTask = function` 等）。
+- 解除条件：VM 绑定阶段为 assign 分支与表构造注解挂接签名组，或补 trailing 注解挂接机制。
+
+### D5 `deprecated` 范围有限
+
+- 现状：只标记本地名、全局名与直接函数声明；字段/方法声明与库（meta）声明的 `@deprecated` 不参与。
+- 解除条件：字段解析暴露声明注解；库声明依赖 B1。
+
+### D6 Lua 5.5 专属用例无法在 feature harness 复现
+
+- 现状：feature harness 固定 Lua 5.4；`global x` 的 `unknown-cast-variable` 用例、Lua 5.5 命名不定长 `...args` 的部分 assign 用例未迁。
+- 解除条件：harness 支持按用例设置 `Lua.runtime.version`（`TEST_FRAME` 已传 `scope`，但共享 scope 的版本切换需统一入口）。
+
+### D7 已记录的实现近似
+
+- `undefined-doc-name`：泛型名按块从声明处向后可见，未按具体类型表达式收窄；`Map<Undefined>` 一类泛型实参会检查（旧版跳过）。
+- `circle-doc-class`：报告范围为类名而非整条注解（快照 `class` 节点范围只含类名）。
+- `global-element`：按每次赋值报告（旧版去重逻辑实际未生效）。
+- `duplicate-doc-field`：同签名 `fun` 重载一律跳过，不做签名比较。
+- `missing-parameter` / `missing-return-value`：无法确定的推断返回、重载集合与 `...` 展开保守跳过。
+
+## 三、definition 暂缓项（7.4d，均为用户确认）
+
+- `_G.x` 用例：旧基线依赖 runtime `VAR_G` 与 sandbox 环境共享字段树；新 VM 没有通用环境对象别名，不按 `_G` 名称特判。
+- `__index` 来源跳转：旧 `getEquivalentLocations()` 沿变量等价关系追来源；新 VM 字段求值不暴露来源位置，需要通用来源查询。
+- class 成员字段/方法的源码位置：新 VM 没有 class 类型到实现接收者字段的来源查询。
+- `require-return.lua`、`custom.lua`：依赖 `ls.custom.playground` 与 custom alias 回调，新入口无对应扩展机制。
+
+## 四、references / implementation 暂缓项（7.4e / 7.4f）
+
+- 跨文件引用：现实现只扫描当前文件；旧实现依赖已移除的 `Node.Variable` 等价链。
+- 表构造键在非局部所有者上的归属按 `nil` 处理。
+- 旧 `if false then` 守卫用例（接口继承等）需先确认语义再迁。
+
+## 五、completion 暂缓项（7.4c）
+
+- 函数内局部表、嵌套接收者、光标后有 token 三种形态实测无候选。
+- 表构造直接初始化的局部/全局接收者字段补全实测无候选。
+- 嵌套 `do` 用例预期一个候选、实测返回两个。
+- `t .    <??> b`（光标后有 token）仍无候选。
+
+## 六、hover 展示差异（待确认是否兼容）
+
+- 字符串字面量引号由 `'a'` 变为 `"a"`（表内同理）。
+- 未初始化局部旧为 `any`、新为 `nil`；`x = 1; x = 1.0` 读值新显示 `1.0`（旧为 `1`）。
+- 显式 `table<K,V>` 显示为映射结构；未定义类型名时元组与类名 hover 退化为 `any`/nil（旧保留名字）。
+- `---@class Class` 后 `local x = class()` 读出 `any`（旧为 `Class`）。
+- overload 配 `local x, y, z = ...` 展开未支持（读出 `any`）。
+- 类条目不含绑定值上的方法/函数写入字段；`---@see` 引用悬浮未实现。
+- 别名展开按声明顺序且沿用 `"..."` 引号（旧为 `'...'` 且字面量成员在前）。
+- 方法内 `self:test()` 的标签用源码接收者，旧实现用声明路径。
+
+## 七、基础设施阻碍
+
+- 旧用例规模：`test/feature` 其余旧用例约 9300 行（definition 1939、completion 3855、diagnostic 3489），需按能力重写后再分批迁移。
+- `test/parser/catch.lua` 与 `test/catch.lua` 重复：旧文件已确认被取代，但因仓库约定未删除，待统一清理。
+- `test.tools.filewatch` 依赖操作系统事件，默认不注册。
+
+## 八、解除顺序建议
+
+1. B1 + B2：LSP 诊断接线（同时解除 `undefined-global`、`deprecated` 库声明与调度）。
+2. D4 + D2 决策：assign/表构造注解挂接、封闭结构判定是否采用 VM 语义。
+3. D1：补 VM 类型相容规则（类/记录与基础类型、索引表与数组），再回收类型族旧用例。
+4. D3：流分析收窄接入读点求值。
+5. definition/references 的通用来源查询与环境别名机制（需单独设计讨论）。

@@ -300,6 +300,52 @@ local function callReturnType(param, source)
     end
 end
 
+---@param param Feature.Definition.Param
+---@param uri Uri
+---@param target integer
+---@param source integer
+---@return Location[]
+local function overloadTypeDefinitions(param, uri, target, source)
+    local ast = param.vm.files[uri]
+    local graph = param.vm:getGraph(uri)
+    if not ast or not graph then
+        return {}
+    end
+    local functionNode = graph.initializers[target]
+        or graph.declaredInitializers[target]
+    if not functionNode then
+        local write = graph.globalWrites?[target]
+        if write and type(write.initializer) == 'number' then
+            functionNode = write.initializer
+        end
+    end
+    if not functionNode or ast.kind[functionNode] ~= 'function' then
+        return {}
+    end
+    local signature = graph.signatures[functionNode]
+    local group = signature and ast.annotationGroups[signature]
+    local annotation = signature
+    local results = {}
+    local originStart, originFinish = guide.getRange(param.snapshot, source)
+    while group and annotation
+    and ast.annotationGroups[annotation] == group do
+        if ast.kind[annotation] == 'cat-overload' then
+            local typeNode = ast.first[annotation]
+            if typeNode and ast.kind[typeNode] == 'cat-function' then
+                local start, finish = guide.getRange(ast, typeNode)
+                results[#results+1] = {
+                    uri = uri,
+                    range = { start, finish },
+                    originUri = param.uri,
+                    originRange = { originStart, originFinish },
+                }
+            end
+        end
+        annotation = ast.next[annotation]
+    end
+    return results
+end
+
 ---查询定义位置。
 ---@async
 ---@param uri Uri
@@ -445,6 +491,9 @@ ls.feature.provider.definition(function (param, action)
                     range = { targetStart, targetFinish },
                     originRange = { originStart, originFinish },
                 }
+                for _, overload in ipairs(overloadTypeDefinitions(param, uri, location, nodeId)) do
+                    action.push(overload)
+                end
             end
         end
         return
@@ -456,5 +505,8 @@ ls.feature.provider.definition(function (param, action)
             range = { targetStart, targetFinish },
             originRange = { originStart, originFinish },
         }
+        for _, overload in ipairs(overloadTypeDefinitions(param, param.uri, target, nodeId)) do
+            action.push(overload)
+        end
     end
 end)

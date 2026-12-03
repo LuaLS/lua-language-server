@@ -133,3 +133,13 @@ TEST_DEF [[
 ---@type A
 local <?<!x!>?>
 ]]
+
+TEST_DEF [[
+---@overload <!fun(y: boolean)!>
+---@param x number
+---@param y boolean
+---@param z string
+function <!f!>(x, y, z) end
+
+print(<?f?>)
+]]

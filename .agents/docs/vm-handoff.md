@@ -1,24 +1,40 @@
-# VM 开发交接（2026-11-29）
+# 测试迁移交接（2026-12-03）
 
-## 当前进度
+## 当前优先事项
 
-- 分支：`explore/coder-flow-graph`；活跃变更：`rewrite-ast-vm`。正在迁移 6.2 类型系统与基础求值，整个阶段尚未完成，不归档该 OpenSpec 变更。
-- `8eaccce59`：新增独立基础相容查询 `ls.vm.canCast`，尚未接入调用筛选或收窄。
-- `7a3df8044`：`unknown = any ~ nil`，源联合不跳过 `unknown`，`false` 仍与 `unknown` 双向相容。
-- `b4edaa1f7`：基础注解交集；`nil & 1` 得 `never`，`nil & nil` 仍是已完成的 `nil`。交集对联合分配，只丢弃 `never` 分支，不把未完成当空交集。
-- 基础交集提交前，专项、全量回归、OpenSpec 严格校验和改动范围内的问题面板检查均已通过。目标工程的新 VM 语义诊断入口仍未恢复。
+- 用户于 2026-12-02 确认：按 `test/parser`、`test/coder`、`test/node`、`test/feature` 顺序迁移旧测试；四个目录完成前，不做其他开发或迁移，也不推进其他 OpenSpec 任务。
+- Parser 与 coder 阶段已完成；coder 的旧 `custom.lua` 因依赖旧 `--[[@@@]]` DSL 而按确认范围排除。Node 旧测试已审计，依赖旧 Node runtime 且新引擎没有相应内部 API，因此不迁移。
+- 当前继续 `test/feature`。新 feature 测试通过 `bin\lua-language-server.exe --test feature` 验证；本次交接前工作区干净，分支 `explore/coder-flow-graph` 比 `origin` 超前 9 个提交。
 
-## 已定设计
+## 最近进度
 
-- 将 `VM.Type.members` 拆成独立的 `VM.Union`。成员直接按整数索引存储，保留显式 `n`；`nil` 和 `false` 都是有效成员。联合对象负责展平、去重和遍历。
+- `3c0e54fa6`：completion 新 VM 回归新增 10 条，覆盖未定义接收者无候选、全局字段写入、`do` 块局部可见/遮蔽/不泄漏、自身补全、方括号索引、空实参和空行局部候选。
+- `a8bb71a4c`：hover 新 VM 回归新增 10 条，覆盖负数字面量、位移常量、未注解 vararg 签名、nil 返回值、数组类型与索引、显式 `@return`、参数签名、泛型调用返回和函数类型调用返回。
+- 两批均由 feature harness 实际加载；最近一次 `bin\lua-language-server.exe --test feature` 全套通过。
+- Completion 暂缓项与 hover 新旧表现记录在 [tasks.md](../../openspec/changes/rewrite-ast-vm/tasks.md)。
+
+## 待确认的新旧 hover 差异
+
+- 旧实现展开空表、结构表和数组字段；新 VM 对同类直接初始化值显示 `table`。
+- 未初始化局部旧显示 `any`，新显示 `nil`。
+- 字符串字面量的 hover 引号样式不同。
+- 旧签名展示函数体推导的 `nil`/`any` 返回行，新签名未显示这些返回行。
+- 旧 `table<K,V>` 展示为泛型形式，新 VM 展示为映射结构。
+- 旧 `---@generic` 函数签名包含 `<T>`，新签名省略。
+- 尚未改实现或把旧预期改成新输出。后续遇到这些差异时先保留证据，不按名称或旧输出擅自添加特判；需要主人确认是否兼容旧显示，或将其作为新旧差异继续记录。
+
+## 继续工作
+
+1. 先检查 `git status --short` 与最新提交；按当前优先事项继续迁移 `test/feature` 中可由新实现支持的旧用例。
+2. 简单用例可成批迁移；不要为凑数量重复断言，也不要保留实测失败的迁移用例。
+3. 迁移后运行 `bin\lua-language-server.exe --test feature`、`git diff --check`，核对改动文件的问题面板 error、warning、information，再复查。
+4. 新旧语义或设计冲突先列出旧行为、新实现和影响，与主人讨论后再定案；不因此擅自改 VM 行为。
+5. 四个目录的旧测试迁移完成之前，不推进其他开发或 OpenSpec 任务。
+
+## 后续 VM 设计参考
+
+- `VM.Type.members` 拆为独立 `VM.Union`；成员按整数索引存储并保留显式 `n`，`nil` 和 `false` 都是有效成员。联合对象负责展平、去重和遍历。
 - 暂不引入公共基类，不为了多态给数字、字符串、布尔值或 `nil` 装箱，以免增加常驻内存。
 - `canCast` 由统一入口决定分派和未判定结果，不恢复旧双向回调。联合对联合时，每个源成员分别找可匹配的目标成员，不要求目标成员相同。
 - `view`、`resolveGeneric` 等操作由各自入口管理递归深度和已访问集合；内部钩子不是可独立调用的公开接口。
-- 上述定案也已写入 `openspec/changes/rewrite-ast-vm/design.md` 的 Decisions 第 9 条。
-
-## 恢复时从这里开始
-
-1. 收到开工指示后，先独立落地 `VM.Union`，迁移 `type.lua`、`semantic.lua`、`flow.lua`、`field.lua` 和 feature 展示的识别路径。特别防止新 Union 被当成普通 Lua 表。保持已有相容、收窄、字段状态和显示结果。
-2. 表示拆分验证完后，再按职责拆 `semantic.lua` 的表达式、注解、函数签名和表求值。保留统一求值入口的缓存与递归保护；本轮没有定下 `VM.Table` 或残余交集的对象契约。
-3. 先跑 `bin\lua-language-server.exe --test vm`，再跑 `bin\lua-language-server.exe --test --mem-limit=2`、`openspec validate rewrite-ast-vm --strict` 和 `git diff --check`。不运行构建任务，不用旧引擎输出代替新语义诊断。
-4. 开始前先看 `git status --short`。交接提交纳入当时所有已跟踪改动；`test/parser/cats.lua` 与 `openspec/changes/vm-local-flow-join/` 仍未跟踪。已提交的 `test/parser/snapshot.lua` 引用了 `test/parser/cats.lua`，干净检出中需要先补齐这个文件才能运行对应套件。
+- 以上已定设计也记录在 [design.md](../../openspec/changes/rewrite-ast-vm/design.md) 的 Decisions 第 9 条；当前优先事项完成前不继续推进这些 VM 工作。

@@ -1809,6 +1809,22 @@ trigger()
 ]], { 'await-in-sync' }, anyStatusAwait)
 
 expectDiagnostics([[
+---@type async fun(ev: string)
+local callback
+
+---@param f async fun()
+local function call(f)
+end
+
+local function trigger()
+    call(function () ---@async
+        callback('x')
+    end)
+end
+trigger()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
 local f = function () ---@async
 end
 
@@ -1828,6 +1844,20 @@ syncFunction()
 ]], { 'await-in-sync' }, anyStatusAwait)
 
 expectDiagnostics([[
+---@type async fun()
+local callback
+
+local f = function () ---@async
+    callback()
+end
+
+local function syncFunction()
+    Consume(f)
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
 local function asyncFunction() ---@async
     asyncFunction()
 end
@@ -1835,6 +1865,9 @@ asyncFunction()
 ]], {}, anyStatusAwait)
 
 expectDiagnostics([[
+---@type async fun()
+local callback
+
 local m = {}
 
 function m.register(name, def)
@@ -1843,7 +1876,7 @@ end
 
 m.register('initialized') {
     function (params) ---@async
-        local _ = params
+        callback()
     end
 }
 ]], {}, anyStatusAwait)

@@ -404,3 +404,109 @@ end
     '(method) self.test: function',
     'function mt:test(a: any, b: any)',
 })
+
+TEST_HOVER([[
+---@class A
+
+---@type <?A?>
+]], '(class) A')
+
+TEST_HOVER([[
+---@alias A string | 'enum1' | 'enum2'
+
+---@type <?A?>
+]], '(alias) A 展开为 string | "enum1" | "enum2"')
+
+TEST_HOVER([[
+---@alias A string | 'enum1' | 'enum2'
+
+---@type A
+local <?t?>
+]], 'local t: A')
+
+TEST_HOVER([[
+---@class Class
+---@field x number
+---@field y number
+---@field z string
+local <?t?>
+]], {
+    'local t: Class',
+    '(class) Class {\n    x: number,\n    y: number,\n    z: string,\n}',
+})
+
+TEST_HOVER([[
+---@class Class
+local <?x?> = {
+    b = 1
+}
+]], {
+    'local x: Class',
+    '(class) Class {\n    b: 1,\n}',
+})
+
+TEST_HOVER([[
+---@class Class
+---@field a number
+local <?x?> = {
+    b = 1
+}
+]], {
+    'local x: Class',
+    '(class) Class {\n    a: number,\n    b: 1,\n}',
+})
+
+TEST_HOVER([[
+---@class C
+---@field field any
+
+---@type C
+local <?c?>
+]], {
+    'local c: C',
+    '(class) C {\n    field: any,\n}',
+})
+
+TEST_HOVER([[
+---@class Base
+---@field id integer
+
+---@class Child: Base
+---@field name string
+
+---@type Child
+local <?x?>
+]], {
+    'local x: Child',
+    '(class) Child {\n    name: string,\n    id: integer,\n}',
+})
+
+TEST_HOVER([[
+local <?obj?> = {}
+]], 'local obj: {}')
+
+TEST_HOVER([[
+local <?t?> = {
+    b = 1,
+    c = 2,
+    d = 3,
+}
+local e = t.b
+]], 'local t: {\n    b: 1,\n    c: 2,\n    d: 3,\n}')
+
+TEST_HOVER([[
+local <?t?> = {
+    a = true,
+}
+local t2 = {
+    [t.a] = 1,
+}
+]], 'local t: { a: true }')
+
+TEST_HOVER([[
+local <?t?> = {
+    3,
+    2,
+    1,
+}
+]], 'local t: {\n    [1]: 3,\n    [2]: 2,\n    [3]: 1,\n}')

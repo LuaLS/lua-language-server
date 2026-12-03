@@ -2,6 +2,27 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## VM 类字段枚举（悬浮用）
+
+- 断言：`VM:getClassFieldViews` 按类声明顺序列出具名字段，合并 `---@field`、`---@class X: { ... }` 基表与继承链，泛型实参按声明绑定；任一声明无法枚举时返回 nil，调用方不再展示类条目。注解类型名与类值悬浮据此追加 `(class) Name { field: type, }` 条目。
+- 证据：`test/feature/hover.lua` 的 `(class) A`、`(class) C { field: any }` 与 `(class) Child { name, id }` 用例。
+- 代码：`script/vm/field.lua` 的 `classFieldNames`、`getClassFieldViews` 与 `VM:getClassFieldViews`；`script/feature/hover.lua` 的 `pushClassView` 与 `cat-name` 悬浮入口。
+- 状态：成立；类值悬浮合并初始化表字段见下条，`(alias)` 条目由注解类型名悬浮提供。
+
+## VM 无初值局部的 `---@class` 声明类型
+
+- 断言：`---@class C` 注解组紧跟的、没有初值的 `local x` 声明按类类型求值（`local x: C` 加 `(class)` 条目）；有初值的局部仍按初始化值求值，不走类声明。
+- 证据：`test/feature/hover.lua` 的 `---@class Class` + `---@field` + `local t` 用例；`test/vm/type-value.lua` 的类加字面量表用例保持通过。
+- 代码：`script/vm/ast.lua` 的 `bindBlock` 在注解组内记录 `class` 注解并写入 `graph.declaredTypes`；`script/vm/annotation.lua` 的 `evaluateType` 接受 `class` 节点。
+- 状态：成立（2026-12-03）。
+
+## VM 带初值局部的 `---@class` 悬浮合并
+
+- 断言：`---@class C` 组内的带初值 `local x` 悬浮时类型显示为 `C`，`(class)` 条目先列类声明字段，再合并初始化表里的字面量字段（同名以类声明为准）；求值本身仍按初始化表，不受影响。
+- 证据：`test/feature/hover.lua` 的 `local x = { b = 1 }` 与 `@field a number` 合并用例；`test/vm/type-value.lua` 类加字面量表用例保持通过。
+- 代码：`script/vm/ast.lua` 的 `graph.classTypes` 记录声明到类注解；`script/feature/hover.lua` 的 `pushDeclaredClassView`。
+- 状态：成立（2026-12-03）。
+
 ## F1 `---@class` 绑定值推断出的字段：读取可见，但不是赋值要求
 
 - 断言：

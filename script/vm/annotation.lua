@@ -915,7 +915,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
         members:add(right)
         return members:result(), true
     end
-    if kind ~= 'cat-name' then
+    if kind ~= 'cat-name' and kind ~= 'class' then
         return nil, false
     end
     local name = ast.data[nodeId]

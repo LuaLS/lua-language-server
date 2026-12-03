@@ -28,6 +28,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field definitions table<integer, integer?>
 ---@field receiverAliases table<integer, integer>
 ---@field declaredTypes table<integer, integer?>
+---@field classTypes table<integer, integer>
 ---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer }>
 ---@field loopVariables table<integer, { index: integer, iterator?: integer }>
 ---@field inferring table<integer, true>
@@ -856,6 +857,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
     ---@type table<string, integer>?
     local pendingParams
     local pendingParamsGroup
+    local classDeclared
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
@@ -864,18 +866,24 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         end
         if kind == 'local' or kind == 'global' then
             child = firstLocalName(ast, statement)
-            if kind == 'local' and declaredType and child then
-                local name = child
-                local typeNode = declaredType
-                while name and ast.kind[name] == 'name' and typeNode do
-                    graph.declaredTypes[name] = typeNode
-                    name = ast.next[name]
-                    typeNode = ast.next[typeNode]
-                end
-            end
             local value = child
             while ast.kind[value] == 'name' do
                 value = ast.next[value]
+            end
+            if kind == 'local' and child then
+                if declaredType then
+                    local name = child
+                    local typeNode = declaredType
+                    while name and ast.kind[name] == 'name' and typeNode do
+                        graph.declaredTypes[name] = typeNode
+                        name = ast.next[name]
+                        typeNode = ast.next[typeNode]
+                    end
+                elseif classDeclared and not value then
+                    graph.declaredTypes[child] = classDeclared
+                elseif classDeclared then
+                    graph.classTypes[child] = classDeclared
+                end
             end
             local initializer = value
             if value and ast.kind[value] == 'function' then
@@ -1096,9 +1104,12 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             behaviorGroup = group
             noReturn = nil
             narrowNames = nil
+            classDeclared = nil
         end
         if group and not ast.trailingAnnotations[statement] then
-            if kind == 'cat-noreturn' then
+            if kind == 'class' then
+                classDeclared = statement
+            elseif kind == 'cat-noreturn' then
                 noReturn = true
             elseif kind == 'cat-narrow' then
                 narrowNames = narrowNames or {}
@@ -1144,6 +1155,7 @@ function Graph:__init(ast, parent)
         self.definitions          = parent.definitions
         self.receiverAliases      = parent.receiverAliases
         self.declaredTypes        = parent.declaredTypes
+        self.classTypes           = parent.classTypes
         self.parameters           = parent.parameters
         self.loopVariables        = parent.loopVariables
         self.inferring            = parent.inferring
@@ -1214,6 +1226,7 @@ function Graph:__init(ast, parent)
     self.declaredInitializers = {}
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}
+    self.classTypes           = {}
     self.parameters           = {}
     self.loopVariables        = {}
     self.inferring            = {}

@@ -3,7 +3,8 @@
 ---@async
 ---@param script string
 ---@param expected string[]
-local function expectCompletion(script, expected)
+---@param kind integer
+local function expectCompletion(script, expected, kind)
     local results = TEST_FRAME(script, function (catched, uri)
         local cursor = catched['?'][1][1]
         return ls.feature.completion(uri, cursor)
@@ -12,7 +13,7 @@ local function expectCompletion(script, expected)
     lt.assertEquals(#results, #expected, script)
     for index, label in ipairs(expected) do
         lt.assertEquals(results[index].label, label, script)
-        lt.assertEquals(results[index].kind, ls.spec.CompletionItemKind.Field, script)
+        lt.assertEquals(results[index].kind, kind, script)
     end
 end
 
@@ -21,18 +22,29 @@ local t = {}
 t.abc = 1
 t.abd = 2
 t.<??>
-]], { 'abc', 'abd' })
+]], { 'abc', 'abd' }, ls.spec.CompletionItemKind.Field)
 
 expectCompletion([[
 local t = {}
 t.abc = 1
 t.abd = 2
 t.ab<??>
-]], { 'abc', 'abd' })
+]], { 'abc', 'abd' }, ls.spec.CompletionItemKind.Field)
 
 expectCompletion([[
 local t = {}
 t.a = {}
 t.b = {}
 t.   <??>
-]], { 'a', 'b' })
+]], { 'a', 'b' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local zabcdefg
+local zabcde
+zabcde<??>
+]], { 'zabcde', 'zabcdefg' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local zabcde
+za<??>
+]], { 'zabcde' }, ls.spec.CompletionItemKind.Variable)

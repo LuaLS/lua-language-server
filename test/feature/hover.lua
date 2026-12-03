@@ -377,3 +377,19 @@ TEST_HOVER([[
 ---@type [ClassA, ClassB]
 local <?x?>
 ]], 'local x: [ClassA, ClassB]')
+
+TEST_HOVER([[
+---@class Class
+
+---@param k Class
+for <?k?> in pairs(t) do
+end
+]], 'local k: Class')
+
+TEST_HOVER([[
+---@class Class
+
+---@param v Class
+for k, <?v?> in pairs(t) do
+end
+]], 'local v: Class')

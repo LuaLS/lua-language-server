@@ -803,7 +803,8 @@ end
 ---@param graph VM.Graph
 ---@param localCount integer
 ---@param localCounter { reported?: true }
-local function bindFor(ast, kind, child, locals, graph, localCount, localCounter)
+---@param params? table<string, integer>
+local function bindFor(ast, kind, child, locals, graph, localCount, localCounter, params)
     local loopLocals = extendLocals(locals)
     local versionMinor = tonumber(ast.version:match('^Lua 5%.(%d+)$')) or 4
     local hiddenLocals = 3
@@ -815,6 +816,10 @@ local function bindFor(ast, kind, child, locals, graph, localCount, localCounter
     while child and ast.kind[child] == 'name' do
         localCount = addLocalBinding(graph, localCounter, child, localCount)
         loopLocals[ast.data[child]] = child
+        local typeNode = params?[ast.data[child]]
+        if typeNode then
+            graph.declaredTypes[child] = typeNode
+        end
         names[#names+1] = child
         child = ast.next[child]
     end
@@ -848,6 +853,9 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
     local noReturn
     ---@type table<string, VM.NarrowArgument>?
     local narrowNames
+    ---@type table<string, integer>?
+    local pendingParams
+    local pendingParamsGroup
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
@@ -1033,7 +1041,10 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         elseif kind == 'for-numeric' or kind == 'for-in' then
             local loopBindings = New 'VM.Graph' (ast, graph)
             loopBindings.fieldWriteLoop = loopBindings.fieldWriteLoop or statement
-            bindFor(ast, kind, child, locals, loopBindings, localCount, localCounter)
+            bindFor(
+                ast, kind, child, locals, loopBindings,
+                localCount, localCounter, pendingParams
+            )
         elseif kind == 'cat-cast' then
             local target = child
             while child do
@@ -1092,7 +1103,25 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             elseif kind == 'cat-narrow' then
                 narrowNames = narrowNames or {}
                 bindNarrowAnnotation(ast, narrowNames, statement)
+            elseif kind == 'cat-param' then
+                local nameNode = ast.first[ast.first[statement]]
+                if nameNode and ast.kind[nameNode] == 'cat-entry-name' then
+                    local name = ast.data[nameNode]
+                    local typeNode = ast.next[nameNode]
+                    if name ~= '...' and typeNode then
+                        if pendingParamsGroup ~= group then
+                            pendingParams = nil
+                            pendingParamsGroup = group
+                        end
+                        pendingParams = pendingParams or {}
+                        pendingParams[name] = typeNode
+                    end
+                end
             end
+        end
+        if not group then
+            pendingParams = nil
+            pendingParamsGroup = nil
         end
         if not group or group ~= ast.annotationGroups[signatureGroup] then
             signatureGroup = nil

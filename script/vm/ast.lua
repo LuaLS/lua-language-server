@@ -56,6 +56,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field functionDeclarations table<integer, integer[]>
 ---@field varargs table<integer, integer?>
 ---@field varargParameters table<integer, integer?>
+---@field namedVarargParameters table<integer, integer?>
 ---@field varargTypeSources table<integer, integer?>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
@@ -555,6 +556,9 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
         local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
         if ast.kind[parameter] == 'vararg-param' then
             bindings.varargParameters[parameter] = nodeId
+            if name then
+                bindings.namedVarargParameters[name] = nodeId
+            end
         end
         if name then
             functionLocals[ast.data[name]] = name
@@ -1190,6 +1194,7 @@ function Graph:__init(ast, parent)
         self.functionDeclarations = parent.functionDeclarations
         self.varargs              = parent.varargs
         self.varargParameters     = parent.varargParameters
+        self.namedVarargParameters = parent.namedVarargParameters
         self.varargTypeSources   = parent.varargTypeSources
         self.fieldReadScopes      = parent.fieldReadScopes
         self.fieldScopeParents    = parent.fieldScopeParents
@@ -1224,6 +1229,7 @@ function Graph:__init(ast, parent)
     self.functionDeclarations = {}
     self.varargs              = {}
     self.varargParameters     = {}
+    self.namedVarargParameters = {}
     self.varargTypeSources   = {}
     self.fieldReadScopes      = {}
     self.fieldScopeParents    = {}

@@ -3,7 +3,8 @@
 ---@param script string
 ---@param expected string[]
 ---@param config? table<string, any>
-local function expectDiagnostics(script, expected, config)
+---@param focusCode? string
+local function expectDiagnostics(script, expected, config, focusCode)
     script = script:gsub('\n$', '')
     local results, catched = TEST_FRAME(script, function (catched, uri, scope)
         local globalsUri = scope.uri / 'diagnostic-globals.lua'
@@ -21,6 +22,15 @@ function Consume(...) end
         return diagnostics
     end, config)
     results = results or {}
+    if focusCode then
+        local focused = {}
+        for _, result in ipairs(results) do
+            if result.code == focusCode then
+                focused[#focused+1] = result
+            end
+        end
+        results = focused
+    end
     local details = {}
     for index, diag in ipairs(results) do
         details[index] = '{}: {}' % { diag.code, diag.message }
@@ -1120,6 +1130,54 @@ expectDiagnostics([[
 local x = 1.5
 Consume(x)
 ]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@param ... string
+local function f(...args)
+    ---@type integer
+    local value = args[1]
+    Consume(value)
+end
+f('text')
+]], { 'assign-type-mismatch' }, {
+    ['Lua.runtime.version'] = 'Lua 5.5',
+}, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@param ... string
+local function f(...args)
+    ---@type string
+    local value = args[1]
+    Consume(value)
+end
+f('text')
+]], {}, {
+    ['Lua.runtime.version'] = 'Lua 5.5',
+}, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@param ... string
+local function f(...args)
+    ---@type string
+    local value = args.n
+    Consume(value)
+end
+f('text')
+]], { 'assign-type-mismatch' }, {
+    ['Lua.runtime.version'] = 'Lua 5.5',
+}, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@vararg integer
+local function f(...args)
+    ---@type string
+    local value = args[1]
+    Consume(value)
+end
+f(1)
+]], { 'assign-type-mismatch' }, {
+    ['Lua.runtime.version'] = 'Lua 5.5',
+}, 'assign-type-mismatch')
 
 expectDiagnostics([[
 ---@type number

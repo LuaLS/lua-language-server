@@ -100,6 +100,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 分别返回 `T | nil`、`T` 和 `T | nil`
 - **AND** 元组读取 SHALL 保留显式 `nil` 槽，不因越界额外添加 `nil`
 
+#### Scenario: Lua 5.5 命名变参包按注解求值
+- **WHEN** Lua 5.5 函数声明命名变参 `...args`，并用 `---@param ... T` 或 `---@vararg T` 声明元素类型
+- **THEN** `args[integer]` SHALL 求值为 `T`，`args.n` SHALL 求值为 `integer`
+- **AND** 普通 `...` 展开 SHALL 继续求值为变参元素类型
+
 #### Scenario: 普通表动态键读取及写入
 - **WHEN** 动态键读取普通表，或同一函数作用域的代码在读取前对表字段写入
 - **THEN** VM SHALL 合并动态键可能命中的字段值，不因可能越界额外添加 `nil`，并保留显式写入的 `nil`

@@ -163,6 +163,14 @@ local <?<!result!>?> = v1()
 ]]
 
 TEST_DEF [[
+---@return fun<V>(x: V): V
+local function f() end
+
+local v1 = f()
+local <?<!result!>?> = v1(<!function () end!>)
+]]
+
+TEST_DEF [[
 ---@class A: <!{}!>
 
 ---@type A

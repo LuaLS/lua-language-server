@@ -280,3 +280,34 @@ end
     'local f: function',
     'function f()\n  -> A | B\n  2. C',
 })
+
+TEST_HOVER([[
+---@type string[]|boolean
+local <?x?>
+]], 'local x: string[] | boolean')
+
+TEST_HOVER([[
+---@type fun(x: number, y: number):boolean
+local <?f?>
+]], 'local f: function')
+
+TEST_HOVER([[
+local function f()
+    return ...
+end
+local <?n?> = f()
+]], 'local n: any')
+
+TEST_HOVER([[
+---@overload fun(y: boolean)
+---@param x number
+---@param y boolean
+---@param z string
+function f(x, y, z) end
+
+print(<?f?>)
+]], {
+    'global f: function',
+    'function f(x: number, y: boolean, z: string)',
+    'function f(y: boolean)',
+})

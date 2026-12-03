@@ -1152,6 +1152,123 @@ local function declaredDynamicFields(vm, target, key, queryStatus)
     return members:result(), true, found, keys
 end
 
+local evaluateClassField
+
+--- 列出类声明链上的具名记录字段，按声明顺序去重。
+---@param vm VM
+---@param classes VM.TypeDeclaration[]
+---@param arguments? VM.ValuePack
+---@return string[]?
+local function classFieldNames(vm, classes, arguments)
+    local names, seen, visited = {}, {}, {}
+    ---@param declarations VM.TypeDeclaration[]
+    ---@param args? VM.ValuePack
+    ---@return boolean
+    local function enqueue(declarations, args)
+        for _, declaration in ipairs(declarations) do
+            local visitKey = '{}:{}' % { declaration.uri, declaration.node }
+            if not visited[visitKey] then
+                visited[visitKey] = true
+                local ast = assert(vm.files[declaration.uri])
+                if ast.kind[declaration.node] == 'cat-table' then
+                    for _, field in ipairs(ls.vm.recordFieldNodes(ast, declaration.node) or {}) do
+                        if field.name and not seen[field.name] then
+                            seen[field.name] = true
+                            names[#names+1] = field.name
+                        end
+                    end
+                else
+                    for _, entry in ipairs(fieldEntries(ast, declaration.node)) do
+                        local mode = ast.data[entry]
+                        if mode ~= 'index' and mode ~= 'index-optional' then
+                            local keyNode = ast.first[entry]
+                            if ast.kind[keyNode] == 'cat-visibility' then
+                                keyNode = ast.next[keyNode]
+                            end
+                            if ast.kind[keyNode] == 'cat-entry-name' then
+                                local name = ast.data[keyNode]
+                                if name and not seen[name] then
+                                    seen[name] = true
+                                    names[#names+1] = name
+                                end
+                            end
+                        end
+                    end
+                end
+                if ast.kind[declaration.node] ~= 'cat-table' then
+                    local base = annotation.declarationBody(ast, declaration.node)
+                    while base do
+                        local kind = ast.kind[base]
+                        if kind == 'cat-name' or kind == 'cat-generic' then
+                            local value, complete = ls.vm.evaluateType(vm, declaration.uri, base, nil, nil)
+                            if complete then
+                                value, complete = ls.vm.expandAliases(value)
+                            end
+                            local abstract = complete and ls.vm.asType(value)
+                            local baseClasses = abstract?.classes
+                            local baseFields = abstract?.fields
+                            if baseClasses then
+                                if not enqueue(baseClasses, abstract?.arguments) then
+                                    return false
+                                end
+                            elseif baseFields then
+                                for _, field in ipairs(baseFields) do
+                                    if field.name and not seen[field.name] then
+                                        seen[field.name] = true
+                                        names[#names+1] = field.name
+                                    end
+                                end
+                            else
+                                return false
+                            end
+                        elseif kind == 'cat-table' then
+                            for _, field in ipairs(ls.vm.recordFieldNodes(ast, base) or {}) do
+                                if field.name and not seen[field.name] then
+                                    seen[field.name] = true
+                                    names[#names+1] = field.name
+                                end
+                            end
+                        elseif kind ~= 'cat-tail' and kind ~= 'cat-generics' then
+                            return false
+                        end
+                        base = ast.next[base]
+                    end
+                end
+            end
+        end
+        return true
+    end
+    if not enqueue(classes, arguments) then
+        return nil
+    end
+    return names
+end
+
+---@param context VM.Evaluation
+---@param classes VM.TypeDeclaration[]
+---@param arguments? VM.ValuePack
+---@return { name: string, view: string }[]?
+local function getClassFieldViews(context, classes, arguments)
+    local vm = context.vm
+    local names = classFieldNames(vm, classes, arguments)
+    if not names then
+        return nil
+    end
+    local views = {}
+    for _, name in ipairs(names) do
+        local value, complete = evaluateClassField(vm, classes, name, false, arguments)
+        if not complete then
+            return nil
+        end
+        local expanded, expandedComplete = ls.vm.expandAliases(value)
+        if not expandedComplete then
+            return nil
+        end
+        views[#views+1] = { name = name, view = ls.vm.viewValue(expanded) }
+    end
+    return views
+end
+
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param key? VM.Value
@@ -1160,7 +1277,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-local function evaluateClassField(vm, classes, key, queryStatus, arguments)
+function evaluateClassField(vm, classes, key, queryStatus, arguments)
     local union = ls.vm.asUnion(key)
     if union then
         local members = ls.vm.createUnion()
@@ -1676,6 +1793,14 @@ local M = Class 'VM'
 ---@return VM.FieldStatus
 function M:getFieldStatus(uri, nodeId)
     return self:withEvaluation(getFieldStatus, uri, nodeId)
+end
+
+--- 查询类实例的具名字段与展示，供悬浮使用；无法完整枚举时返回 nil。
+---@param classes VM.TypeDeclaration[]
+---@param arguments? VM.ValuePack
+---@return { name: string, view: string }[]?
+function M:getClassFieldViews(classes, arguments)
+    return self:withEvaluation(getClassFieldViews, classes, arguments)
 end
 
 ---@param context VM.Evaluation

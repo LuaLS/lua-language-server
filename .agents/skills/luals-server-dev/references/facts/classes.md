@@ -2,6 +2,13 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## VM 类字段枚举（悬浮用）
+
+- 断言：`VM:getClassFieldViews` 按类声明顺序列出具名字段，合并 `---@field`、`---@class X: { ... }` 基表与继承链，泛型实参按声明绑定；任一声明无法枚举时返回 nil，调用方不再展示类条目。注解类型名与类值悬浮据此追加 `(class) Name { field: type, }` 条目。
+- 证据：`test/feature/hover.lua` 的 `(class) A`、`(class) C { field: any }` 与 `(class) Child { name, id }` 用例。
+- 代码：`script/vm/field.lua` 的 `classFieldNames`、`getClassFieldViews` 与 `VM:getClassFieldViews`；`script/feature/hover.lua` 的 `pushClassView` 与 `cat-name` 悬浮入口。
+- 状态：成立；类值与字面量初值的字段合并、`(alias)` 条目尚未实现。
+
 ## F1 `---@class` 绑定值推断出的字段：读取可见，但不是赋值要求
 
 - 断言：

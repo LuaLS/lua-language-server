@@ -6,7 +6,7 @@
 
 [main.lua](main.lua) 暂停常规 LSP 启动，补全、悬浮、跳转和诊断尚未接入新引擎。[test.lua](test.lua) 已加载 `tools`、`parser.snapshot`、`vm`、`project.snapshot`、`file`、`config` 与 `lsp`（capability、hover）。旧 AST、Coder、Node、tracer 和 VM 的实现说明只用于历史对照，不是当前开发入口。
 
-- **当前优先事项（2026-12-02 用户确认）**：把 `test/parser`、`test/coder`、`test/node`、`test/feature` 里的旧测试依次迁移到新测试。这四个目录迁移完成之前，不做其他开发或迁移工作，也不推进其他 OpenSpec 任务。
+- **当前优先事项（2026-12-02 用户确认）**：把 `test/parser`、`test/coder`、`test/node`、`test/feature` 里的旧测试依次迁移到新测试。这四个目录迁移完成之前，不做其他开发或迁移工作，也不推进其他 OpenSpec 任务。迁移阶段允许自行迭代（2026-12-03 用户确认）：遇到设计问题或高难度取舍时询问用户，其余情况持续自行推进并汇报。
 
 ## 项目实践
 

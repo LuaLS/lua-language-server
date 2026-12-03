@@ -27,6 +27,7 @@ local hoverKinds = {
     ['vararg-param'] = true,
     ['varargs']      = true,
     ['function']     = true,
+    ['cat-name']     = true,
 }
 
 ---@type table<string, true>
@@ -168,6 +169,30 @@ local function fieldName(ast, document, nodeId, fieldNode)
     return document.text:sub(start + 1, finish) .. '.' .. tostring(ast.data[nodeId])
 end
 
+--- 追加类或别名的结构展示行。
+---@param items Feature.Hover.Item[]
+---@param vm VM
+---@param value? VM.Value
+local function pushClassView(items, vm, value)
+    local abstract = ls.vm.asType(value)
+    local classes = abstract?.classes
+    if not classes then
+        return
+    end
+    local name = abstract?.type
+    local views = vm:getClassFieldViews(classes, abstract?.arguments)
+    if not views or #views == 0 then
+        items[#items+1] = { label = '(class) ' .. (name or '?') }
+        return
+    end
+    local lines = { '(class) ' .. (name or '?') .. ' {' }
+    for _, field in ipairs(views) do
+        lines[#lines+1] = '    {}: {},' % { field.name, field.view }
+    end
+    lines[#lines+1] = '}'
+    items[#items+1] = { label = table.concat(lines, '\n') }
+end
+
 --- 构造指定节点的悬浮条目。
 ---@param scope Scope
 ---@param uri Uri
@@ -180,6 +205,14 @@ local function hoverItems(scope, uri, ast, document, nodeId)
     local graph = assert(vm:getGraph(uri))
     local kind = ast.kind[nodeId]
     local items = {}
+    if kind == 'cat-name' then
+        local value, complete = ls.vm.evaluateType(vm, uri, nodeId)
+        if not complete then
+            return items
+        end
+        pushClassView(items, vm, value)
+        return items
+    end
     if kind == 'function' then
         local value, complete = vm:evaluate(uri, nodeId)
         if not complete then
@@ -204,6 +237,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
         if complete then
             pushSignatures(items, value)
         end
+        pushClassView(items, vm, value)
         return items
     end
     local value, complete, name
@@ -258,6 +292,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
     if complete then
         pushSignatures(items, value)
     end
+    pushClassView(items, vm, value)
     return items
 end
 

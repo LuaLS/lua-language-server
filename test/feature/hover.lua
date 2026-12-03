@@ -404,3 +404,34 @@ end
     '(method) self.test: function',
     'function mt:test(a: any, b: any)',
 })
+
+TEST_HOVER([[
+---@class A
+
+---@type <?A?>
+]], '(class) A')
+
+TEST_HOVER([[
+---@class C
+---@field field any
+
+---@type C
+local <?c?>
+]], {
+    'local c: C',
+    '(class) C {\n    field: any,\n}',
+})
+
+TEST_HOVER([[
+---@class Base
+---@field id integer
+
+---@class Child: Base
+---@field name string
+
+---@type Child
+local <?x?>
+]], {
+    'local x: Child',
+    '(class) Child {\n    name: string,\n    id: integer,\n}',
+})

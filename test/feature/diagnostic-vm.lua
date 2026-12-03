@@ -828,6 +828,19 @@ check(nil)
 ]], { 'need-check-nil' })
 
 expectDiagnostics([[
+---@param x { value: integer }?
+local function read(x)
+    if not x then
+        return
+    end
+    local _ = x.value
+    x = nil
+    return <?x?>.value
+end
+read(nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
 ---@type number?
 local x
 print(x.y)

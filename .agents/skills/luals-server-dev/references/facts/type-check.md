@@ -117,3 +117,10 @@
 - 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。`undefined-field` 的写入目标排除按 `assign` 目标序列与函数声明目标收集，`isCheckable` 按 `kind == 'field'` 区分字段与方法，普通表分支只接受无元表的裸表值。
 - 边界：类/记录与基础类型之间的部分比较在 VM 中返回未判定，旧引擎会报告的用例（`{}` 对 `string`、类字段对 `string`、`table<K,V>` 对数组）暂不迁移。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
 - 状态：成立（2026-12-03，本轮补普通表字面量检查；跨函数写入限制见边界）。
+
+## T7 `need-check-nil` 按局部变量的读取位置判断
+
+- 断言：可空形参通过提前返回的判空守卫后，第一次点号读取不报；显式重新赋 `nil` 后，第二次点号读取报告一次，范围覆盖接收者。
+- 证据：`test/feature/diagnostic-vm.lua` 的可空记录形参对照用例。
+- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 消费 `VM:evaluate` 的读点值；`script/vm/semantic.lua` 在读点应用流分析结果。当前 provider 未检查方括号下标接收者。
+- 状态：点号对照成立（2026-12-03）；本轮仅迁测试，无生产逻辑变更，未跑外部基线。

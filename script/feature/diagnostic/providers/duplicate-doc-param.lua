@@ -1,42 +1,37 @@
+local guide = require 'parser.guide'
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function duplicateDocParamProvider(param, callback)
     local ast = param.ast
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, block in ipairs(ast.blockList) do
-        delayer:delay()
-        local cats = block.cats
-        if not cats then
-            goto continueBlock
+    local seen = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'cat-param' then
+            local group = ast.annotationGroups[node]
+            local entry = ast.first[node]
+            local keyNode = entry and ast.first[entry]
+            if group and keyNode and ast.kind[keyNode] == 'cat-entry-name' then
+                local name = ast.data[keyNode]
+                local groupSeen = seen[group]
+                if not groupSeen then
+                    groupSeen = {}
+                    seen[group] = groupSeen
+                end
+                if groupSeen[name] then
+                    local start, finish = guide.getRange(ast, keyNode)
+                    callback {
+                        code    = 'duplicate-doc-param',
+                        level   = 0,
+                        start   = start,
+                        finish  = finish,
+                        message = 'Duplicate params `{}`.' % { name },
+                    }
+                else
+                    groupSeen[name] = true
+                end
+            end
         end
-        local seen = {}
-        local lastRow
-        for _, cat in ipairs(cats) do
-            if lastRow and lastRow + 1 ~= cat.startRow then
-                seen = {}
-            end
-            lastRow = cat.finishRow
-            local value = cat.value
-            if not value or value.kind ~= 'catstateparam' then
-                goto continueCat
-            end
-            ---@cast value LuaParser.Node.CatStateParam
-            local name = value.key.id
-            if seen[name] then
-                callback {
-                    code    = 'duplicate-doc-param',
-                    level   = 0,
-                    start   = value.key.start,
-                    finish  = value.key.finish,
-                    message = ('Duplicate params `%s`.'):format(name),
-                }
-            else
-                seen[name] = true
-            end
-            ::continueCat::
-        end
-        ::continueBlock::
     end
 end
 

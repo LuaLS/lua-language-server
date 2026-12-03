@@ -30,6 +30,16 @@ local messages = {
     ['branch-after-else']         = 'Unexpected block after `else`.',
 }
 
+--- 已知的语法诊断码集合，供 `---@diagnostic` 校验。
+---@type table<string, true>
+M.validCodes = {}
+for code in pairs(messages) do
+    M.validCodes[code] = true
+end
+for _, code in pairs(codeMap) do
+    M.validCodes[code] = true
+end
+
 --- 把快照错误码映射为对外诊断码与消息。
 ---@param code string
 ---@return string public

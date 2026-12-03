@@ -78,3 +78,90 @@ expectDiagnostics('local x = 1 \n', { 'trailing-space' })
 expectDiagnostics('local x = 1\n', {})
 
 expectDiagnostics('-- comment \n', {})
+
+expectDiagnostics([[
+local function _()
+    return
+end
+]], { 'redundant-return' })
+
+expectDiagnostics([[
+local function _()
+    return 1
+end
+]], {})
+
+expectDiagnostics([[
+local function _()
+    if true then
+        return
+    end
+end
+]], {})
+
+expectDiagnostics([[
+while true do
+    break
+    print('x')
+end
+]], { 'code-after-break' })
+
+expectDiagnostics([[
+while true do
+    break
+end
+]], {})
+
+expectDiagnostics([[
+while true do
+    if true then
+        break
+        print('x')
+    end
+end
+]], { 'code-after-break' })
+
+expectDiagnostics([[
+---@diagnostic disable: unknown-rule-xyz
+local x = 1
+print(x)
+]], { 'unknown-diag-code' })
+
+expectDiagnostics([[
+---@diagnostic disable: unused-local
+local x = 1
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable-next-line: missing-fields
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+---@param x number
+---@param x string
+local function _(x)
+end
+]], { 'duplicate-doc-param' })
+
+expectDiagnostics([[
+---@param x number
+---@return number
+---@param x string
+local function _(x)
+end
+]], { 'duplicate-doc-param' })
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+
+---@param x number
+local function g(x)
+end
+
+f(1)
+g(1)
+]], {})

@@ -166,14 +166,18 @@ require 'feature.diagnostic.scope'
 require 'feature.diagnostic.providers.syntax'
 require 'feature.diagnostic.providers.empty-block'
 require 'feature.diagnostic.providers.trailing-space'
+require 'feature.diagnostic.providers.redundant-return'
+require 'feature.diagnostic.providers.code-after-break'
+require 'feature.diagnostic.providers.unknown-diag-code'
+require 'feature.diagnostic.providers.duplicate-doc-param'
 -- [SKIPPED][diagnostic-vm] 其余 provider 仍依赖旧 AST / scope.rt，迁移完成前不加载：
 -- unused-local、unused-function、unused-label、unused-vararg、redefined-local、
--- redundant-return、code-after-break、duplicate-index、duplicate-doc-param、
--- duplicate-doc-alias、unknown-cast-variable、undefined-doc-name、undefined-doc-class、
--- doc-field-no-class、circle-doc-class、duplicate-doc-field、incomplete-signature-doc、
--- missing-global-doc、unbalanced-assignments、unknown-diag-code、lowercase-global、
--- global-element、redundant-value、count-down-loop、undefined-doc-param、close-non-object、
--- newline-call、newfield-call、undefined-field、undefined-global、deprecated、discard-returns、
--- need-check-nil、redundant-parameter、missing-parameter、assign-type-mismatch、
--- param-type-mismatch、return-type-mismatch、missing-return-value、redundant-return-value、
+-- duplicate-index、duplicate-doc-alias、unknown-cast-variable、
+-- undefined-doc-name、undefined-doc-class、doc-field-no-class、circle-doc-class、
+-- duplicate-doc-field、incomplete-signature-doc、missing-global-doc、
+-- unbalanced-assignments、lowercase-global、global-element、redundant-value、
+-- count-down-loop、undefined-doc-param、close-non-object、newline-call、newfield-call、
+-- undefined-field、undefined-global、deprecated、discard-returns、need-check-nil、
+-- redundant-parameter、missing-parameter、assign-type-mismatch、param-type-mismatch、
+-- return-type-mismatch、missing-return-value、redundant-return-value、
 -- global-in-nil-env、await-in-sync

@@ -1705,6 +1705,48 @@ local index
 return values[index]
 ]], 'string')
 
+expectReturnType([[
+---@type string[]
+local values
+local result = ''
+for index = 1, #values do
+    result = values[index]
+end
+return result
+]], '"" | string')
+
+expectReturnType([[
+local result = 0
+for index = 1.5, 2 do
+    result = index
+end
+return result
+]], '0 | number')
+
+expectReturnType([[
+---@type [string, nil, string]
+local values
+---@type integer
+local index
+return values[index]
+]], 'string | nil')
+
+expectReturnType([[
+---@type [string, string]
+local values
+---@type integer
+local index
+return values[index]
+]], 'string')
+
+expectReturnType([[
+---@type [string, string, nil]
+local values
+---@type integer
+local index
+return values[index]
+]], 'string | nil')
+
 for _, key in ipairs { 'number', 'float', 'any', 'unknown' } do
     expectReturnType([[
     ---@type string[]

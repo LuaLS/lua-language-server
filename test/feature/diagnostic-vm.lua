@@ -868,6 +868,22 @@ read(nil)
 ]], {})
 
 expectDiagnostics([[
+---@class N
+---@field type string
+
+---@param list N[]
+local function check(list)
+    for i = 1, #list do
+        local item = list[i]
+        Consume(item.type)
+    end
+end
+---@type N[]
+local list = {}
+check(list)
+]], {})
+
+expectDiagnostics([[
 ---@param items integer[]?
 local function read(items)
     if items == nil then

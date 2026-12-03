@@ -675,7 +675,46 @@ function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
     return evaluateCallableValue(context, uri, ast, callee, overloads, call)
 end
 
---- 通过迭代器签名求 for-in 循环变量值，不执行函数体。
+---@param value? VM.Value
+---@return boolean
+local function isIntegerLoopControl(value)
+    local union = ls.vm.asUnion(value)
+    if union then
+        if union.n == 0 then
+            return false
+        end
+        for _, member in union:each() do
+            if not isIntegerLoopControl(member) then
+                return false
+            end
+        end
+        return true
+    end
+    local abstract = ls.vm.asType(value)
+    if abstract then
+        return abstract.type == 'integer'
+    end
+    return type(value) == 'number' and math.type(value) == 'integer'
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param controls integer
+---@return VM.Value
+local function evaluateNumericLoopVariable(context, uri, ast, controls)
+    local control = controls
+    while control and ast.kind[control] ~= 'block' do
+        local value, complete = ls.vm.evaluateNode(context, uri, control)
+        if not complete or not isIntegerLoopControl(value) then
+            return assert(ls.vm.typeValue('number'))
+        end
+        control = ast.next[control]
+    end
+    return assert(ls.vm.typeValue('integer'))
+end
+
+--- 按循环控制表达式或迭代器签名求循环变量值，不执行函数体。
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -685,7 +724,13 @@ end
 ---@return boolean complete
 function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
     local slot = graph.loopVariables[nodeId]
-    if not slot or not slot.iterator then
+    if not slot then
+        return nil, false
+    end
+    if slot.numericControls then
+        return evaluateNumericLoopVariable(context, uri, ast, slot.numericControls), true
+    end
+    if not slot.iterator then
         return nil, false
     end
     local values = { n = 0 }

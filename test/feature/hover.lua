@@ -412,6 +412,19 @@ TEST_HOVER([[
 ]], '(class) A')
 
 TEST_HOVER([[
+---@alias A string | 'enum1' | 'enum2'
+
+---@type <?A?>
+]], '(alias) A 展开为 string | "enum1" | "enum2"')
+
+TEST_HOVER([[
+---@alias A string | 'enum1' | 'enum2'
+
+---@type A
+local <?t?>
+]], 'local t: A')
+
+TEST_HOVER([[
 ---@class Class
 ---@field x number
 ---@field y number

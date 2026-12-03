@@ -245,6 +245,22 @@ local function pushClassView(items, vm, value)
     items[#items+1] = { label = table.concat(lines, '\n') }
 end
 
+--- 追加别名的展开展示行。
+---@param items Feature.Hover.Item[]
+---@param value? VM.Value
+local function pushAliasView(items, value)
+    local abstract = ls.vm.asType(value)
+    local aliases = abstract?.aliases
+    if not aliases then
+        return
+    end
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return
+    end
+    items[#items+1] = { label = '(alias) {} 展开为 {}' % { abstract?.type or '?', ls.vm.viewValue(expanded) } }
+end
+
 --- 构造指定节点的悬浮条目。
 ---@param scope Scope
 ---@param uri Uri
@@ -263,6 +279,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
             return items
         end
         pushClassView(items, vm, value)
+        pushAliasView(items, value)
         return items
     end
     if kind == 'function' then

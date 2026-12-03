@@ -15,6 +15,7 @@
 ---@field noReturn? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
 ---@field canInferReturns? true
+---@field returnsInferred? true
 
 local signatureKind = {}
 ---@type VM.AnnotationHelpers
@@ -428,6 +429,15 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                     local typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics)
                     if not complete then
                         return nil, false
+                    end
+                    local nameNode = ast.first[entry]
+                    if ast.kind[nameNode] == 'cat-entry-name' then
+                        typed = {
+                            name = ast.data[nameNode],
+                            type = typed.type,
+                            value = typed.value,
+                            generic = typed.generic,
+                        }
                     end
                     returns[#returns+1] = typed
                 end
@@ -1249,6 +1259,7 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
         returns[index] = { type = ls.vm.valueType(value), value = value }
     end
     signature.returns = returns
+    signature.returnsInferred = true
 end
 
 --- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。
@@ -1309,30 +1320,39 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
     return ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
 end
 
---- 展示函数签名，参数按声明顺序排列，显式返回注解另起一行。
+--- 展示函数签名，参数按声明顺序排列，返回注解另起一行。
 ---@param signature VM.Signature
----@param name? string
 ---@return string
-function ls.vm.viewSignature(signature, name)
-    name = signature.name or name
+function ls.vm.viewSignature(signature)
     local parameters = {}
     for _, entry in ipairs(signature.parameters) do
-        parameters[#parameters+1] = '{}: {}' % { entry.name or '', entry.type }
+        local name = entry.name or ''
+        if entry.optional then
+            name = name .. '?'
+        end
+        parameters[#parameters+1] = '{}: {}' % { name, entry.type }
     end
     if signature.variadic then
         parameters[#parameters+1] = '...: ' .. (signature.variadicType or 'any')
     end
+    local genericNames = {}
+    for name in pairs(signature.generics) do
+        genericNames[#genericNames+1] = name
+    end
+    table.sort(genericNames)
+    local generics = #genericNames > 0 and '<' .. table.concat(genericNames, ', ') .. '>' or ''
     local lines = {
-        'function {}({})' % { name or '', table.concat(parameters, ', ') },
+        'function {}{}({})' % { signature.name or '', generics, table.concat(parameters, ', ') },
     }
-    if signature.canInferReturns then
+    if signature.canInferReturns and not signature.returnsInferred then
         return lines[1]
     end
     for index, entry in ipairs(signature.returns) do
         local prefix = index == 1 and '  -> '
             or index < 10 and '  {}. ' % { index }
             or '  {} ' % { index }
-        lines[#lines+1] = prefix .. entry.type
+        local label = entry.name and '{}: {}' % { entry.name, entry.type } or entry.type
+        lines[#lines+1] = prefix .. label
     end
     return table.concat(lines, '\n')
 end

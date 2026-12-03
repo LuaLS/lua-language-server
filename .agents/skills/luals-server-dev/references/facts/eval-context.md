@@ -11,6 +11,13 @@
 - 代码：`test/project/snapshot.lua`，通过 `script/vm/vm.lua` 发布并查询。
 - 状态：成立（2026-11-29；目录测试入口与内置夹具已运行）。
 
+## 语句注解：循环变量的 `---@param`
+
+- 断言：紧贴 `for` 语句的注解组中的 `---@param <name> <type>` 按变量名作用于该 for 的循环变量，读取该变量得到注解类型，优先于迭代器推导。
+- 证据：`test/feature/hover.lua`（`for k in` 与 `for k, v in` 两例）。
+- 代码：`script/vm/ast.lua` 的 `bindBlock` 收集 `cat-param` 组内条目，`bindFor` 写入 `graph.declaredTypes`。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
 ## S2 局部读取提供声明类型，不向算术传播常量
 
 - 断言：`local x = 1; return x` 得到 `integer`。对 `x` 后续赋值不改变初始化给出的声明类型。`1 + 1` 折叠为 `2`，`x + 1` 和 `(object.count) + 1` 只得到 `integer`。

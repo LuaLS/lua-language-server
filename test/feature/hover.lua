@@ -311,3 +311,96 @@ print(<?f?>)
     'function f(x: number, y: boolean, z: string)',
     'function f(y: boolean)',
 })
+
+TEST_HOVER([[
+---@return table first, string? second
+local function <?f?>(x, y)
+end
+]], {
+    'local f: function',
+    'function f(x: any, y: any)\n  -> first: table\n  2. second: string | nil',
+})
+
+TEST_HOVER([[
+---@param x? number
+local function <?f?>(x)
+end
+]], {
+    'local f: function',
+    'function f(x?: number)',
+})
+
+TEST_HOVER([[
+---@generic T
+---@param x T
+---@return T
+local function <?f?>(x)
+end
+]], {
+    'local f: function',
+    'function f<T>(x: T)\n  -> T',
+})
+
+TEST_HOVER([[
+---@class void
+
+---@param f fun():void
+function t(<?f?>) end
+]], {
+    '(parameter) f: function',
+    'function ()\n  -> void',
+})
+
+TEST_HOVER([[
+---@type fun(a:any, b:any)
+local f
+local t = {f = f}
+t:<?f?>()
+]], {
+    '(method) t.f: function',
+    'function (a: any, b: any)',
+})
+
+TEST_HOVER([[
+local function <?f?>()
+    return nil, nil
+end
+]], {
+    'local f: function',
+    'function f()\n  -> nil\n  2. nil',
+})
+
+TEST_HOVER([[
+---@class ClassA
+---@class ClassB
+
+---@type [ClassA, ClassB]
+local <?x?>
+]], 'local x: [ClassA, ClassB]')
+
+TEST_HOVER([[
+---@class Class
+
+---@param k Class
+for <?k?> in pairs(t) do
+end
+]], 'local k: Class')
+
+TEST_HOVER([[
+---@class Class
+
+---@param v Class
+for k, <?v?> in pairs(t) do
+end
+]], 'local v: Class')
+
+TEST_HOVER([[
+local mt = {}
+
+function mt:test(a, b)
+    self:<?test?>()
+end
+]], {
+    '(method) self.test: function',
+    'function mt:test(a: any, b: any)',
+})

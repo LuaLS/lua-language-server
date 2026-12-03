@@ -115,6 +115,13 @@
 - 代码：`script/vm/signature.lua`。
 - 状态：成立；目标工程语义诊断入口尚未恢复，基线不可测。
 
+## VM：LuaCats 命名返回与签名视图
+
+- 断言：`---@return <type> <name>` 的返回名按条目保留，调用从对应槽位取得注解类型；签名视图输出参数可选标记、泛型 `<T>` 列表、命名返回与函数体推断的返回行，匿名函数签名不注入调用方变量名。
+- 证据：`test/parser/cats.lua`（返回名解析结构）、`test/vm/evaluation.lua`（命名返回两个槽位的值）、`test/feature/hover.lua`（可选标记、`<T>`、命名与推断返回行、匿名签名展示）。
+- 代码：`script/parser/cats.lua` 解析返回名并挂到 `cat-entry-name`；`script/vm/signature.lua` 的 `declaredSignature` 保留名字、`inferFunctionReturns` 标记推断结果、`viewSignature` 输出各项；`script/feature/hover.lua` 只使用签名自身的名称。
+- 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
+
 ## F1 无界返回的 List：一个值 = 任意位置都有；多个值 = 只有前 min 个保证有
 - 断言（单值无界）：`Node.List` 只有**一个值**且无上界（`max = false`，如 `rt.list({T}, 0, false)`）时，
   `select(i)` 对任意 i 都返回 `T`，**不加 `| NIL`**——即 `Node.List:select` 里的

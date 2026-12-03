@@ -1545,3 +1545,11 @@ do return t.x end
 t.x = 8
 goto earlier
 ]], { '1 | 8' })
+
+-- 函数字面量作为字段初值时，字面量体内的读点已能看到该写入
+expectFieldReads([[
+local t = {}
+t.f = function ()
+    local result = t.f
+end
+]], { 'function' })

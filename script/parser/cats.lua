@@ -219,6 +219,16 @@ local function parse(text, offset, ast, add, report, minor, castTarget)
                 return nil
             end
         end
+        if kind == 'cat-return-entry' and value then
+            local _, tokenKind = peek()
+            if tokenKind == 'Word' then
+                key = identifier('cat-entry-name')
+                if key then
+                    local _, keyFinish = guide.getRange(ast, key)
+                    finish = keyFinish
+                end
+            end
+        end
         local nodeId = add(kind, start, finish, mode)
         ast.first[nodeId] = key or value
         if key then

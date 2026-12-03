@@ -87,6 +87,12 @@ return function (TEST, expectRange)
 		node('cat-intersection', nil, name('T'), node('cat-table', nil,
 			node('cat-table-field', nil, key('n'), name('integer')))))))
 
+	check('---@return string name', node('cat-return', nil,
+		node('cat-return-entry', nil, key('name'), name('string'))))
+	check('---@return table first, string? second', node('cat-return', nil,
+		node('cat-return-entry', nil, key('first'), name('table')),
+		node('cat-return-entry', nil, key('second'), node('cat-optional', nil, name('string')))))
+
 	local function overload(code, signature)
 		check('---@overload ' .. code, node('cat-overload', nil, signature))
 	end

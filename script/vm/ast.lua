@@ -1092,6 +1092,15 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     typeNode = ast.next[typeNode]
                 end
             end
+            local value = ast.first[statement]
+            for _ = 1, ast.data[statement] do
+                value = ast.next[value]
+            end
+            if  value
+            and ast.kind[value] == 'function'
+            and (signature or signatureGroup) then
+                graph.signatures[value] = signature or signatureGroup
+            end
             bindAssignment(ast, statement, locals, graph)
         end
         if kind:sub(1, 4) == 'cat-' then

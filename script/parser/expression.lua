@@ -90,6 +90,8 @@ local function create(context)
         local finish = start + 1
         local first, previous
         local annotations
+        local pendingAsync
+        local pendingGroup
         local separated = true
         while true do
             local token, kind, position = peek()
@@ -118,6 +120,22 @@ local function create(context)
                     context.attachTrailingAsync(annotation, position)
                     annotations = annotations or {}
                     annotations[#annotations+1] = annotation
+                    local trailing = ast.trailingAnnotations[annotation] ~= nil
+                    if previous then
+                        local _, previousFinish = guide.getRange(ast, previous)
+                        trailing = trailing
+                               or tokens:rowcol(previousFinish) == tokens:rowcol(position)
+                    end
+                    if not trailing then
+                        local group = ast.annotationGroups[annotation]
+                        if group ~= pendingGroup then
+                            pendingGroup = group
+                            pendingAsync = nil
+                        end
+                        if ast.kind[annotation] == 'cat-async' then
+                            pendingAsync = true
+                        end
+                    end
                 end
                 goto continue
             end
@@ -163,6 +181,19 @@ local function create(context)
             if value then
                 local _, valueFinish = guide.getRange(ast, value)
                 finish = valueFinish
+                if pendingAsync then
+                    local functionNode = value
+                    while functionNode do
+                        local functionKind = ast.kind[functionNode]
+                        if functionKind ~= 'paren' then
+                            if functionKind == 'function' then
+                                ast.asyncFunctions[functionNode] = true
+                            end
+                            break
+                        end
+                        functionNode = ast.first[functionNode]
+                    end
+                end
             elseif key and keyFinish and peek() == '}' then
                 finish = keyFinish
             else
@@ -185,6 +216,8 @@ local function create(context)
                 first = field
             end
             previous, separated = field, false
+            pendingAsync = nil
+            pendingGroup = nil
             ::continue::
         end
         local constructor = add('table', start, finish)

@@ -1790,6 +1790,43 @@ m.register('initialized') {
 ]], {}, anyStatusAwait)
 
 expectDiagnostics([[
+---@async
+local function asyncFunction()
+end
+
+local function register(options)
+    Consume(options)
+end
+
+register {
+    ---@async
+    function ()
+        asyncFunction()
+    end,
+    function ()
+        <?asyncFunction?>()
+    end
+}
+]], { 'await-in-sync' }, anyStatusAwait, 'await-in-sync')
+
+expectDiagnostics([[
+---@async
+local function asyncFunction()
+end
+
+local target = {}
+---@async
+target.callback = function ()
+    asyncFunction()
+end
+
+local function syncFunction()
+    <?target.callback?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait, 'await-in-sync')
+
+expectDiagnostics([[
 local a = function () ---@async
 end
 local b = function () end

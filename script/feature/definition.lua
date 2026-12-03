@@ -188,14 +188,44 @@ local function callReturnType(param, source)
         callee = ast.first[callee]
     end
     local functionNode
+    local declaration
     if ast.kind[callee] == 'function' then
         functionNode = callee
     elseif ast.kind[callee] == 'read' then
-        local declaration = graph.definitions[callee]
+        declaration = graph.definitions[callee]
         functionNode = graph.initializers[callee]
         if not functionNode and declaration then
             functionNode = graph.initializers[declaration] or graph.declaredInitializers[declaration]
         end
+    end
+    local functionType = declaration and graph.declaredTypes[declaration]
+    if functionType and ast.kind[functionType] == 'cat-function' then
+        local returns = ast.first[functionType]
+        while returns and ast.kind[returns] ~= 'cat-returns' do
+            returns = ast.next[returns]
+        end
+        local returnNode = returns and ast.first[returns]
+        local returnIndex = 0
+        while ast.kind[returnNode] == 'cat-return' do
+            local returnTypes = ast.first[returnNode]
+            if ast.kind[returnTypes] == 'cat-tuple' then
+                local typeNode = ast.first[returnTypes]
+                while typeNode do
+                    returnIndex = returnIndex + 1
+                    if returnIndex == slot.index then
+                        return typeNode
+                    end
+                    typeNode = ast.next[typeNode]
+                end
+            else
+                returnIndex = returnIndex + 1
+                if returnIndex == slot.index then
+                    return returnTypes
+                end
+            end
+            returnNode = ast.next[returnNode]
+        end
+        return nil
     end
     local signature = functionNode and graph.signatures[functionNode]
     local group = signature and ast.annotationGroups[signature]

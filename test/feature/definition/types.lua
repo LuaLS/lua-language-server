@@ -112,3 +112,17 @@ local function f() end
 
 local first, <?<!result!>?> = f()
 ]]
+
+TEST_DEF [[
+---@type fun():<!fun()!>
+local f
+
+local <?<!result!>?> = f()
+]]
+
+TEST_DEF [[
+---@type fun(): (string, <!fun()!>)
+local f
+
+local first, <?<!result!>?> = f()
+]]

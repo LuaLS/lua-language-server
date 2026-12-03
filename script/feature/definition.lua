@@ -141,68 +141,6 @@ end
 ---@param typeNode? integer
 ---@param source integer
 ---@return Location[]
-local function functionTypeDefinitions(param, typeNode, source)
-    if not typeNode then
-        return {}
-    end
-    local snapshot = param.snapshot
-    local results = {}
-    local sourceStart, sourceFinish = guide.getRange(snapshot, source)
-    ---@param uri Uri
-    ---@param ast LuaParser.Ast
-    ---@param node integer
-    local function add(uri, ast, node)
-        local start, finish = guide.getRange(ast, node)
-        results[#results+1] = {
-            uri = uri,
-            range = { start, finish },
-            originUri = param.uri,
-            originRange = { sourceStart, sourceFinish },
-        }
-    end
-    if snapshot.kind[typeNode] == 'cat-function' then
-        add(param.uri, snapshot, typeNode)
-    elseif snapshot.kind[typeNode] == 'cat-name' then
-        local name = snapshot.data[typeNode]
-        local graph = param.vm:getGraph(param.uri)
-        local seen = {}
-        ---@param uri Uri
-        ---@param declarations integer[]
-        local function collect(uri, declarations)
-            local ast = param.vm.files[uri]
-            if not ast then
-                return
-            end
-            for _, declaration in ipairs(declarations) do
-                local key = '{}:{}' % { uri, declaration }
-                if not seen[key] and ast.kind[declaration] == 'cat-alias' then
-                    seen[key] = true
-                    local nameNode = ast.first[declaration]
-                    if ast.kind[nameNode] == 'cat-attributes' then
-                        nameNode = ast.next[nameNode]
-                    end
-                    local aliasType = ast.next[nameNode]
-                    if ast.kind[aliasType] == 'cat-generics' then
-                        aliasType = ast.next[aliasType]
-                    end
-                    if aliasType and ast.kind[aliasType] == 'cat-function' then
-                        add(uri, ast, aliasType)
-                    end
-                end
-            end
-        end
-        collect(param.uri, graph?.localTypes?[name] or {})
-        for uri, declarations in pairs(param.vm:getAliasDeclarations(name) or {}) do
-            collect(uri, declarations)
-        end
-    end
-    return results
-end
-
----@param param Feature.Definition.Param
----@param typeNode? integer
----@param source integer
----@return Location[]
 local function classBaseTypeDefinitions(param, typeNode, source)
     if not typeNode or param.snapshot.kind[typeNode] ~= 'cat-name' then
         return {}
@@ -244,90 +182,6 @@ local function classBaseTypeDefinitions(param, typeNode, source)
         collect(uri, declarations)
     end
     return results
-end
-
----@param param Feature.Definition.Param
----@param source integer
----@return integer?
-local function callReturnType(param, source)
-    local graph = param.vm:getGraph(param.uri)
-    local slot = graph?.returnSlots[source] or graph?.declaredReturnSlots[source]
-    if not slot then
-        return nil
-    end
-    local ast = param.snapshot
-    local call = slot.call
-    if not ls.vm.isCall(ast.kind[call]) then
-        return nil
-    end
-    local callee = ast.first[call]
-    while ast.kind[callee] == 'paren' do
-        callee = ast.first[callee]
-    end
-    local functionNode
-    local declaration
-    if ast.kind[callee] == 'function' then
-        functionNode = callee
-    elseif ast.kind[callee] == 'read' then
-        declaration = graph.definitions[callee]
-        functionNode = graph.initializers[callee]
-        if not functionNode and declaration then
-            functionNode = graph.initializers[declaration] or graph.declaredInitializers[declaration]
-        end
-    end
-    local functionType = declaration and graph.declaredTypes[declaration]
-    if functionType and ast.kind[functionType] == 'cat-function' then
-        local returns = ast.first[functionType]
-        while returns and ast.kind[returns] ~= 'cat-returns' do
-            returns = ast.next[returns]
-        end
-        local returnNode = returns and ast.first[returns]
-        local returnIndex = 0
-        while ast.kind[returnNode] == 'cat-return' do
-            local returnTypes = ast.first[returnNode]
-            if ast.kind[returnTypes] == 'cat-tuple' then
-                local typeNode = ast.first[returnTypes]
-                while typeNode do
-                    returnIndex = returnIndex + 1
-                    if returnIndex == slot.index then
-                        return typeNode
-                    end
-                    typeNode = ast.next[typeNode]
-                end
-            else
-                returnIndex = returnIndex + 1
-                if returnIndex == slot.index then
-                    return returnTypes
-                end
-            end
-            returnNode = ast.next[returnNode]
-        end
-        return nil
-    end
-    local signature = functionNode and graph.signatures[functionNode]
-    local group = signature and ast.annotationGroups[signature]
-    local annotation = signature
-    local returnIndex = 0
-    while group and annotation
-    and ast.annotationGroups[annotation] == group do
-        if ast.kind[annotation] == 'cat-return' then
-            local entry = ast.first[annotation]
-            while ast.kind[entry] == 'cat-return-entry' do
-                if not ast.data[entry] then
-                    returnIndex = returnIndex + 1
-                    if returnIndex == slot.index then
-                        local typeNode = ast.first[entry]
-                        if ast.kind[typeNode] == 'cat-entry-name' then
-                            typeNode = ast.next[typeNode]
-                        end
-                        return typeNode
-                    end
-                end
-                entry = ast.next[entry]
-            end
-        end
-        annotation = ast.next[annotation]
-    end
 end
 
 ---@param param Feature.Definition.Param
@@ -473,12 +327,6 @@ ls.feature.provider.definition(function (param, action)
     end
     local kind = param.snapshot.kind[nodeId]
     if kind == 'vararg-param' then
-        local graph = param.vm:getGraph(param.uri)
-        local functionNode = graph?.varargParameters[nodeId]
-        local typeNode = functionNode and graph?.varargTypeSources[functionNode]
-        for _, location in ipairs(functionTypeDefinitions(param, typeNode, nodeId)) do
-            action.push(location)
-        end
         return
     end
     if kind == 'cat-name' or kind == 'cat-see-name'
@@ -492,6 +340,7 @@ ls.feature.provider.definition(function (param, action)
             local root, path = seeFieldPath(name)
             if root and path then
                 local fields = param.vm:getSharedEnvironmentFieldDefinitions(param.uri, nodeId, root, path)
+                local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
                 for uri, locations in pairs(fields or {}) do
                     local ast = assert(param.vm.files[uri], 'definition target snapshot missing')
                     for _, location in ipairs(locations) do
@@ -499,7 +348,7 @@ ls.feature.provider.definition(function (param, action)
                         action.push {
                             uri = uri,
                             range = { start, finish },
-                            originRange = { guide.getRange(param.snapshot, nodeId) },
+                            originRange = { originStart, originFinish },
                         }
                     end
                 end
@@ -516,10 +365,6 @@ ls.feature.provider.definition(function (param, action)
         }
         local graph = param.vm:getGraph(param.uri)
         local declaredType = graph?.declaredTypes[nodeId] or graph?.parameters[nodeId]?.typeNode
-                             or callReturnType(param, nodeId)
-        for _, location in ipairs(functionTypeDefinitions(param, declaredType, nodeId)) do
-            action.push(location)
-        end
         for _, location in ipairs(classBaseTypeDefinitions(param, declaredType, nodeId)) do
             action.push(location)
         end
@@ -557,4 +402,71 @@ ls.feature.provider.definition(function (param, action)
             action.push(overload)
         end
     end
+end)
+
+---@param value? VM.Value
+---@param callback fun(signature: VM.Signature)
+local function eachSignature(value, callback)
+    local expanded = ls.vm.expandAliases(value)
+    local union = ls.vm.asUnion(expanded)
+    if union then
+        for _, member in union:each() do
+            eachSignature(member, callback)
+        end
+    elseif ls.vm.isSignature(expanded) then
+        ---@cast expanded VM.Signature
+        callback(expanded)
+    elseif ls.vm.isOverloadSet(expanded) then
+        ---@cast expanded VM.OverloadSet
+        for _, signature in ipairs(expanded.signatures) do
+            callback(signature)
+        end
+    end
+end
+
+local declarationKinds = {
+    ['name']         = true,
+    ['param']        = true,
+    ['vararg-param'] = true,
+}
+
+local expressionKinds = { 'read', 'name', 'field', 'safe-field', 'method', 'safe-method', 'param', 'vararg-param' }
+
+--- 内置语义定义跳转：取光标处的值，定位创建该值的源码节点。
+ls.feature.provider.definition(function (param, action)
+    local nodeId
+    for _, kind in ipairs(expressionKinds) do
+        nodeId = param.document:findSnapshotNode(param.offset, kind)
+        if nodeId then
+            break
+        end
+    end
+    if not nodeId then
+        return
+    end
+    local graph = param.vm:getGraph(param.uri)
+    local value
+    if declarationKinds[param.snapshot.kind[nodeId]] or graph?.globalWrites?[nodeId] then
+        value = param.vm:evaluateDeclaration(param.uri, nodeId)
+    else
+        value = param.vm:evaluate(param.uri, nodeId)
+    end
+    local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
+    local originRange = { originStart, originFinish }
+    eachSignature(value, function (signature)
+        local uri, source = signature.uri, signature.node
+        if not uri or not source then
+            return
+        end
+        local ast = param.vm.files[uri]
+        if not ast then
+            return
+        end
+        local start, finish = guide.getRange(ast, source)
+        action.push {
+            uri = uri,
+            range = { start, finish },
+            originRange = originRange,
+        }
+    end)
 end)

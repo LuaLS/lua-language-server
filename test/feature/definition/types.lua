@@ -72,22 +72,22 @@ TEST_DEF [[
 ]]
 
 TEST_DEF [[
----@type <!fun():void!>
+---@type <!fun()!>
 local <?<!callback!>?>
 ]]
 
 TEST_DEF [[
----@param callback <!fun():void!>
+---@param callback <!fun()!>
 function f(<?<!callback!>?>) end
 ]]
 
 TEST_DEF [[
----@vararg <!fun():void!>
+---@vararg <!fun()!>
 function f(<?...?>) end
 ]]
 
 TEST_DEF [[
----@param ... <!fun():void!>
+---@param ... <!fun()!>
 function f(<?...?>) end
 ]]
 
@@ -125,6 +125,16 @@ TEST_DEF [[
 local f
 
 local first, <?<!result!>?> = f()
+]]
+
+TEST_DEF [[
+---@generic T
+---@param p T
+---@return T
+local function f(p) end
+
+local k = <!function () end!>
+local <?<!result!>?> = f(k)
 ]]
 
 TEST_DEF [[

@@ -29,3 +29,10 @@ t.abc = 1
 t.abd = 2
 t.ab<??>
 ]], { 'abc', 'abd' })
+
+expectCompletion([[
+local t = {}
+t.a = {}
+t.b = {}
+t.   <??>
+]], { 'a', 'b' })

@@ -4,12 +4,11 @@
 
 ## 一、阻塞项（无法在本轮迁移中解除）
 
-### B1 `undefined-global` 无法在 feature harness 中判定
+### B1 `undefined-global`（已解除）
 
-- 现状：最后一个未迁移的 diagnostic provider。新 harness 的测试 scope 不加载 meta/库根（`Scope:buildRoots` 只在 `:load` 流程执行），`print`、`table` 等标准库全局在 VM 里没有声明。
-- 影响：一旦注册，既有用例会大量误报；旧用例 `print(1)` 期望无诊断也无法成立。
-- 解除条件：诊断接线到真实 LSP 扫描（meta/库文件进入 VM 声明索引），或 feature harness 支持加载标准库根。
-- 备注：provider 逻辑本身可复用 `global-scope.lua` 与 `vm:getDeclarations('global:' .. name)`，接线后即可实现。
+- 现状：已迁移并注册快照版 provider，诊断 provider 共 45 个。以自定义全局验证已定义/未定义读取，不依赖标准库或 LSP；诊断套件共 297 例。
+- 实现：复用 `global-scope.lua` 和共享环境写入验证索引候选；旧用例借用的 `print` 改为独立夹具文件声明的 `Consume`，迭代器和条件由用例自己准备。
+- 边界：当前只检查默认共享环境读取；重绑环境中的缺名、真实工作区的标准库/meta 声明识别与 LSP 调度另行验收，不再作为 B1 的前置条件。
 
 ### B2 `file.lua` / `scope.lua` 诊断调度仍绑定旧 vfile
 
@@ -106,7 +105,7 @@
 
 ## 八、解除顺序建议
 
-1. B1 + B2：LSP 诊断接线（同时解除 `undefined-global`、`deprecated` 库声明与调度）。
+1. B1 已解除；B2 的 LSP 诊断接线与标准库/meta 集成独立处理，不阻塞旧 feature 用例迁移。
 2. D4 + D2 决策：assign/表构造注解挂接、封闭结构判定是否采用 VM 语义。
 3. D1：补 VM 类型相容规则（类/记录与基础类型、索引表与数组），再回收类型族旧用例。
 4. D3：流分析收窄接入读点求值。

@@ -27,3 +27,11 @@
 - 证据：`test/feature/diagnostic-vm.lua`（`unbalanced-assignments` 的调用展开与多目标、`redundant-value`、`close-non-object` 与 `unused-local` 的 `<close>` 跳过）。
 - 代码：`script/feature/diagnostic/assignment.lua` 拆分目标与值并判断可展开；`close-non-object`、`unused-local` 读取 `attribute` 子节点。
 - 状态：成立（2026-12-03）。
+
+## F5 未定义全局读取使用快照绑定和共享环境写入
+
+- 断言：默认共享环境中，未定义全局名的读取报告 `undefined-global`；有无类型注解的全局赋值、全局函数与跨文件声明的自定义全局函数均不报告，赋值为 `nil` 仍算已定义。局部同名赋值和局部 `_ENV` 中的写入即使进入同名索引候选，也不能替默认环境定义该名字。前一用例的声明撤销后，不再抑制下一用例的告警。
+- 证据：`test/feature/diagnostic-vm.lua`（新增 15 条回归，含旧 `undefined-global` 五条用例的自定义全局等价对照；所有原 `print` 调用改用单独夹具文件声明的 `Consume`）。
+- 代码：`script/feature/diagnostic/providers/undefined-global.lua` 复用 `global-scope.lua`，用绑定图的 `globalWrites` / `globalFieldWritesByNode` 验证索引候选；跳过写点、局部绑定、`_ENV` 以及由 `unknown-cast-variable` 负责的注解目标。支持 `globals` / `globalsRegex` 白名单与通用诊断禁用。
+- 边界：本轮只检查 `graph.environments[node] == true` 的默认共享环境读取；重绑环境值中的缺名不在本轮验收内。标准库/meta 声明识别与真实 LSP 调度仍待独立集成验证，不要求裸 feature harness 加载标准库。
+- 状态：成立（2026-12-03）。新增首条回归在注册前失败，迁移后诊断套件与全量测试通过；外部语义诊断入口未恢复，基线不可测。

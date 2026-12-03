@@ -11,11 +11,18 @@ local function expectDiagnostics(script, expected, config)
                 scope.config:set(scope.uri, option, value)
             end
         end
+        local globalsUri = scope.uri / 'diagnostic-globals.lua'
+        local globalsFile <close> = ls.file.setServerText(globalsUri, [[
+function Consume(...) end
+]])
+        assert(scope:awaitSnapshot(globalsUri), '解析失败')
         local file = ls.file.get(uri)
         if file then
             ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
         end
         local diagnostics = ls.feature.diagnostic(uri)
+        scope.vm:publish(globalsUri, nil)
+        scope.vm:flushPublications()
         if config then
             for option in pairs(config) do
                 scope.config:set(scope.uri, option, nil)
@@ -148,7 +155,7 @@ end
 expectDiagnostics([[
 while true do
     break
-    print('x')
+    Consume('x')
 end
 ]], { 'code-after-break' })
 
@@ -162,7 +169,7 @@ expectDiagnostics([[
 while true do
     if true then
         break
-        print('x')
+        Consume('x')
     end
 end
 ]], { 'code-after-break' })
@@ -170,7 +177,7 @@ end
 expectDiagnostics([[
 ---@diagnostic disable: unknown-rule-xyz
 local x = 1
-print(x)
+Consume(x)
 ]], { 'unknown-diag-code' })
 
 expectDiagnostics([[
@@ -181,7 +188,7 @@ local x = 1
 expectDiagnostics([[
 ---@diagnostic disable-next-line: missing-fields
 local x = 1
-print(x)
+Consume(x)
 ]], {})
 
 expectDiagnostics([[
@@ -269,7 +276,7 @@ expectDiagnostics([[
 local function f()
     local _ = 1
 end
-print(f)
+Consume(f)
 ]], {})
 
 expectDiagnostics([[
@@ -295,21 +302,21 @@ expectDiagnostics([[
 local function f(...)
     local _ = 1
 end
-print(f)
+Consume(f)
 ]], { 'unused-vararg' })
 
 expectDiagnostics([[
 local function f(...)
-    print(...)
+    Consume(...)
 end
-print(f)
+Consume(f)
 ]], {})
 
 expectDiagnostics([[
 local x = 1
-print(x)
+Consume(x)
 local <?x?> = 2
-print(x)
+Consume(x)
 ]], { 'redefined-local' })
 
 expectDiagnostics([[
@@ -336,18 +343,19 @@ t:m()
 ]], { 'redefined-local' })
 
 expectDiagnostics([[
-for k, <?k?> in pairs({}) do
-    print(k)
+local function iterate() end
+for k, <?k?> in iterate() do
+    Consume(k)
 end
 ]], { 'redefined-local' })
 
 expectDiagnostics([[
 do
     local x = 1
-    print(x)
+    Consume(x)
 end
 local x = 2
-print(x)
+Consume(x)
 ]], {})
 
 expectDiagnostics([[
@@ -391,13 +399,13 @@ expectDiagnostics([[
 
 expectDiagnostics([[
 local x, y
-print(x, y)
+Consume(x, y)
 ---@cast y number
 ]], {})
 
 expectDiagnostics([[
 local x = 1
-print(x)
+Consume(x)
 ---@cast x integer
 ]], {})
 
@@ -673,12 +681,12 @@ f(1)
 
 expectDiagnostics([[
 local x, y = 1
-print(x, y)
+Consume(x, y)
 ]], { 'unbalanced-assignments' })
 
 expectDiagnostics([[
 local x, y = 1, 2
-print(x, y)
+Consume(x, y)
 ]], {})
 
 expectDiagnostics([[
@@ -686,34 +694,34 @@ local function f()
     local _ = 1
 end
 local x, y = f()
-print(x, y)
+Consume(x, y)
 ]], {})
 
 expectDiagnostics([[
 local x, y, z = 1
-print(x, y, z)
+Consume(x, y, z)
 ]], { 'unbalanced-assignments', 'unbalanced-assignments' })
 
 expectDiagnostics([[
 local a, b
 a, b = 1
-print(a, b)
+Consume(a, b)
 ]], { 'unbalanced-assignments' })
 
 expectDiagnostics([[
 local t = { foo = 1 }
-print(t.foo)
+Consume(t.foo)
 ]], {})
 
 expectDiagnostics([[
 local t = { foo = 1 }
-print(t.<?bar?>)
+Consume(t.<?bar?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = {}
 t.bar = 1
-print(t.bar)
+Consume(t.bar)
 ]], {})
 
 expectDiagnostics([[
@@ -723,13 +731,13 @@ t.bar = 2
 
 expectDiagnostics([[
 local t = {}
-print(t.<?bar?>)
+Consume(t.<?bar?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 ---@param t table
 local function f(t)
-    print(t.bar)
+    Consume(t.bar)
 end
 f({})
 ]], {})
@@ -738,27 +746,27 @@ expectDiagnostics([[
 local function f(k)
     local t = {}
     t[k] = 1
-    print(t.foo)
+    Consume(t.foo)
 end
 f('a')
 ]], {})
 
 expectDiagnostics([[
 local t = {}
-print(t:m())
+Consume(t:m())
 ]], {})
 
 expectDiagnostics([[
 local t = {}
 function t:m()
 end
-print(t:m())
+Consume(t:m())
 ]], {})
 
 expectDiagnostics([[
 local t = {}
 t.a, t.b = 1
-print(t.a, t.b)
+Consume(t.a, t.b)
 ]], { 'unbalanced-assignments', 'undefined-field' })
 
 expectDiagnostics([[
@@ -768,7 +776,7 @@ local C = {}
 
 ---@param c C
 local function f(c)
-    print(c.foo)
+    Consume(c.foo)
 end
 f(C)
 ]], {})
@@ -780,7 +788,7 @@ local C = {}
 
 ---@param c C
 local function f(c)
-    print(c.bar)
+    Consume(c.bar)
 end
 f(C)
 ]], { 'undefined-field' })
@@ -791,12 +799,12 @@ expectDiagnostics([[
 
 ---@type C
 local c
-print(c.age)
+Consume(c.age)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = nil
-print(t.bar)
+Consume(t.bar)
 ]], { 'need-check-nil' })
 
 expectDiagnostics([[
@@ -804,7 +812,7 @@ expectDiagnostics([[
 local pack
 
 local t = pack(1, 2)
-print(t.n)
+Consume(t.n)
 ]], {})
 
 expectDiagnostics([[
@@ -982,23 +990,23 @@ return item.value
 expectDiagnostics([[
 ---@type number?
 local x
-print(x.y)
+Consume(x.y)
 ]], { 'need-check-nil' })
 
 expectDiagnostics([[
 local x = nil
-print(x.y)
+Consume(x.y)
 ]], { 'need-check-nil' })
 
 expectDiagnostics([[
 local x = 1
-print(x.y)
+Consume(x.y)
 ]], {})
 
 expectDiagnostics([[
 ---@type any
 local x
-print(x.y)
+Consume(x.y)
 ]], {})
 
 expectDiagnostics([[
@@ -1007,7 +1015,7 @@ expectDiagnostics([[
 
 ---@param a A?
 local function f(a)
-    print(a.type)
+    Consume(a.type)
 end
 f(nil)
 ]], { 'need-check-nil' })
@@ -1017,7 +1025,7 @@ local param
 
 local function f()
     if param then
-        print(param.anything)
+        Consume(param.anything)
         param:anyMethod()
     end
 end
@@ -1027,19 +1035,19 @@ f()
 expectDiagnostics([[
 ---@type number
 local x = 'str'
-print(x)
+Consume(x)
 ]], { 'assign-type-mismatch' })
 
 expectDiagnostics([[
 ---@type number
 local x = 1
-print(x)
+Consume(x)
 ]], {})
 
 expectDiagnostics([[
 ---@type number?
 local x = nil
-print(x)
+Consume(x)
 ]], {})
 
 expectDiagnostics([[
@@ -1050,20 +1058,20 @@ X = 1
 expectDiagnostics([[
 ---@type integer
 local x = 1.5
-print(x)
+Consume(x)
 ]], { 'assign-type-mismatch' })
 
 expectDiagnostics([[
 ---@type number
 local x
 x = 'str'
-print(x)
+Consume(x)
 ]], { 'assign-type-mismatch' })
 
 expectDiagnostics([[
 ---@type { a: integer }
 local t = 1
-print(t)
+Consume(t)
 ]], { 'assign-type-mismatch' })
 
 expectDiagnostics([[
@@ -1073,7 +1081,7 @@ local d1 = { a = 1 }
 ---@class Dup
 local d2 = { b = 2 }
 
-print(d1.a, d2.b)
+Consume(d1.a, d2.b)
 ]], {})
 
 expectDiagnostics([[
@@ -1164,7 +1172,7 @@ f({})
 
 expectDiagnostics([[
 local x = 1, 2
-print(x)
+Consume(x)
 ]], { 'redundant-value' })
 
 expectDiagnostics([[
@@ -1172,12 +1180,12 @@ local function f()
     local _ = 1
 end
 local x = f()
-print(x)
+Consume(x)
 ]], {})
 
 expectDiagnostics([[
 local x, y = 1, 2
-print(x, y)
+Consume(x, y)
 ]], {})
 
 expectDiagnostics([[
@@ -1186,7 +1194,7 @@ foo = 1
 
 expectDiagnostics([[
 local foo = 1
-print(foo)
+Consume(foo)
 ]], {})
 
 expectDiagnostics([[
@@ -1195,17 +1203,17 @@ Foo = 1
 
 expectDiagnostics([[
 foo = 1
-print(foo)
+Consume(foo)
 ]], { 'lowercase-global' })
 
 expectDiagnostics([[
 foo = 1
-print(foo)
+Consume(foo)
 ]], {}, { ['Lua.diagnostics.globals'] = { 'foo' } })
 
 expectDiagnostics([[
 foo = 1
-print(foo)
+Consume(foo)
 ]], {}, { ['Lua.diagnostics.globalsRegex'] = { '^foo$' } })
 
 local anyStatusGlobalElement = { ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' } }
@@ -1216,7 +1224,7 @@ Y = 1
 
 expectDiagnostics([[
 local x = 123
-print(x)
+Consume(x)
 ]], {}, anyStatusGlobalElement)
 
 expectDiagnostics([[
@@ -1237,31 +1245,31 @@ bar = 2
 
 expectDiagnostics([[
 for i = 10, 1 do
-    print(i)
+    Consume(i)
 end
 ]], { 'count-down-loop' })
 
 expectDiagnostics([[
 for i = 1, 10 do
-    print(i)
+    Consume(i)
 end
 ]], {})
 
 expectDiagnostics([[
 for i = 10, 1, 1 do
-    print(i)
+    Consume(i)
 end
 ]], { 'count-down-loop' })
 
 expectDiagnostics([[
 for i = 10, 1, -1 do
-    print(i)
+    Consume(i)
 end
 ]], {})
 
 expectDiagnostics([[
 for i = 1, 10, 2 do
-    print(i)
+    Consume(i)
 end
 ]], {})
 
@@ -1350,7 +1358,7 @@ local function f()
 end
 
 local x = f()
-print(x)
+Consume(x)
 ]], {})
 
 expectDiagnostics([[
@@ -1564,7 +1572,7 @@ end
 
 local function syncFunction()
     local x = asyncFunction()
-    print(x)
+    Consume(x)
 end
 syncFunction()
 ]], { 'await-in-sync' }, anyStatusAwait)
@@ -1653,7 +1661,7 @@ expectDiagnostics([[
 local m = {}
 
 function m.register(name, def)
-    print(name, def)
+    Consume(name, def)
 end
 
 m.register('initialized') {
@@ -1681,7 +1689,7 @@ expectDiagnostics([[
 local value = 1 ---@async
 
 local function syncFunction()
-    print(value)
+    Consume(value)
 end
 syncFunction()
 ]], {}, anyStatusAwait)
@@ -1723,7 +1731,7 @@ do
 end ---@async
 
 local function syncFunction()
-    print(1)
+    Consume(1)
 end
 syncFunction()
 ]], {}, anyStatusAwait)
@@ -1801,12 +1809,12 @@ syncFunction()
 
 expectDiagnostics([[
 local _ENV = nil
-print(1)
+Consume(1)
 ]], { 'global-in-nil-env' })
 
 expectDiagnostics([[
 local x = 1
-print(x)
+Consume(x)
 ]], {})
 
 expectDiagnostics([[
@@ -1842,7 +1850,7 @@ expectDiagnostics([[
 ---@deprecated
 local x = 1
 local function f()
-    print(x)
+    Consume(x)
 end
 f()
 ]], { 'deprecated' })
@@ -1851,7 +1859,7 @@ expectDiagnostics([[
 ---@deprecated
 X = 1
 local function f()
-    print(X)
+    Consume(X)
 end
 f()
 ]], { 'deprecated' })
@@ -2201,74 +2209,172 @@ f()
 
 expectDiagnostics([[
 local opt = { timeout = 1 }
-print(opt.<?timout?>)
+Consume(opt.<?timout?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local function f() return {} end
 local t = f()
-print(t.<?bar?>)
+Consume(t.<?bar?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = { 1, 2 }
-print(t.<?bar?>)
+Consume(t.<?bar?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = { foo = 1 }
 local u = t
-print(u.<?bar?>)
+Consume(u.<?bar?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = { foo = 1 }
 t.bar = 2
-print(t.<?baz?>)
+Consume(t.<?baz?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 A = { foo = 1 }
-print(A.<?bar?>)
+Consume(A.<?bar?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = { a = { b = 1 } }
-print(t.a.<?c?>)
+Consume(t.a.<?c?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = { a = { b = 1 } }
-print(t.<?zz?>.a)
+Consume(t.<?zz?>.a)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = {}
-print(t.<?n?>)
+Consume(t.<?n?>)
 t.n = 1
-print(t.n)
+Consume(t.n)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
 local t = {}
+local cond = ...
 if cond then
     t.bar = 1
 end
-print(t.bar)
+Consume(t.bar)
 ]], {})
 
 expectDiagnostics([[
 local t = { foo = 1 }
-print(t:bar())
+Consume(t:bar())
 ]], {})
 
 expectDiagnostics([[
 local t = { foo = 1 }
-print(t['bar'])
+Consume(t['bar'])
 ]], {})
 
 expectDiagnostics([[
 ---@type table<string, integer>
 local t = {}
-print(t.foo)
+Consume(t.foo)
+]], {})
+
+expectDiagnostics([[
+local function f()
+    return <?MissingGlobal?>
+end
+f()
+]], { 'undefined-global' })
+
+expectDiagnostics([[
+---@type number
+DefinedGlobal = 1
+local function f()
+    return DefinedGlobal
+end
+f()
+]], {})
+
+expectDiagnostics([[
+DefinedGlobal = 1
+local function f()
+    return DefinedGlobal
+end
+f()
+]], {})
+
+expectDiagnostics([[
+function DefinedFunction(value)
+    return value
+end
+local function f()
+    return DefinedFunction(1)
+end
+f()
+]], {})
+
+expectDiagnostics([[
+local function f()
+    return <?MissingGlobal?>
+end
+f()
+]], { 'undefined-global' }, { ['Lua.diagnostics.disable'] = { 'undefined-field' } })
+
+expectDiagnostics([[
+local function f()
+    local MissingGlobal = 1
+    MissingGlobal = 2
+    return MissingGlobal
+end
+f()
+local _ = <?MissingGlobal?>
+]], { 'undefined-global' })
+
+expectDiagnostics([[
+local function f()
+    local _ENV = {}
+    HiddenGlobal = 1
+end
+f()
+local _ = <?HiddenGlobal?>
+]], { 'undefined-global' })
+
+expectDiagnostics([[
+local _ = AllowedGlobal
+]], {}, { ['Lua.diagnostics.globals'] = { 'AllowedGlobal' } })
+
+expectDiagnostics([[
+local _ = ALLOWED_VALUE
+]], {}, { ['Lua.diagnostics.globalsRegex'] = { '^ALLOWED_' } })
+
+expectDiagnostics([[
+local _ = _ENV
+]], {})
+
+expectDiagnostics([[
+DefinedGlobal = nil
+local _ = DefinedGlobal
+]], {})
+
+expectDiagnostics([[
+local _ = <?DefinedGlobal?>
+]], { 'undefined-global' })
+
+expectDiagnostics([[
+local _ = MissingGlobal
+]], {}, { ['Lua.diagnostics.disable'] = { 'undefined-global' } })
+
+expectDiagnostics([[
+---@diagnostic disable-next-line: undefined-global
+local _ = MissingGlobal
+]], {})
+
+expectDiagnostics([[
+function Recursive()
+    return Recursive
+end
+local _ = Recursive
 ]], {})

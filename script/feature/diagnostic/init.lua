@@ -207,5 +207,4 @@ require 'feature.diagnostic.providers.need-check-nil'
 require 'feature.diagnostic.providers.assign-type-mismatch'
 require 'feature.diagnostic.providers.param-type-mismatch'
 require 'feature.diagnostic.providers.return-type-mismatch'
--- [SKIPPED][diagnostic-vm] 其余 provider 仍依赖旧 AST / scope.rt，迁移完成前不加载：
--- undefined-global（feature harness 未加载 meta/库根，标准库全局不可判定）
+require 'feature.diagnostic.providers.undefined-global'

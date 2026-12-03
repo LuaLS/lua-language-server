@@ -16,22 +16,24 @@
 | `aeeff5c0d`、`d06646cde` | D3：迁入提前返回、重赋 `nil`、普通下标及 `and` / `or` 短路对照。普通下标与点号共用字段节点，provider 已覆盖。 |
 | `96c32beec` | D3：普通赋值的右值可从语法证明非 `nil`，且其余可达路径也证明非 `nil` 时，合流读取不再误报；可空右值仍报，声明类型不变。 |
 | `bf084e565`、`b96a2bece` | D3：迁入同类型 `@cast`、连续提前返回、闭包内守卫、动态键删除与多返回值正反对照。 |
+| 本轮 | B1：迁移并注册 `undefined-global`，自定义全局验证已定义/未定义读取；新增 15 条回归，诊断套件共 297 例。裸环境旧用例用夹具声明的 `Consume` 代替 `print`，不加载标准库。 |
 
 [审阅台账](code-review-log.md)与[审阅任务](code-review-tasks.md)另记 `CR-018` 至 `CR-020` 定向回归通过，并未推进审阅基线或扩大审阅覆盖。
 
 ## 7.4g 剩余工作
 
-已迁 44 个诊断 provider；唯一未注册的是 `undefined-global`。旧用例还没有逐条对账，剩余数量未知，不能把旧文件行数当作待迁用例数。
+已迁并注册 45 个诊断 provider，B1 已完成。旧用例还没有逐条对账，剩余数量未知，不能把旧文件行数当作待迁用例数。
 
 | 项目 | 接手建议 |
 | --- | --- |
-| B1 `undefined-global` | 已定：用自定义全局验证已定义和未定义的读取，不等标准库或 LSP。注册会影响裸环境中借用全局名的既有测试，需一并妥善处理。先核对 `script/feature/diagnostic/init.lua` 与 `global-scope.lua`。 |
 | D3 `need-check-nil` | 对照 `test/feature/diagnostic/need-check-nil.lua` 与新套件；已通过、未被等价对照覆盖的可直接迁。闭包写入跟踪单独复核，不把已有的闭包内守卫覆盖误算成闭包写入能力。 |
 | D6 Lua 5.5 | 先验证解析快照前设置版本，分别核对 `global` 的 `unknown-cast-variable` 和命名变参；不要在 `TEST_FRAME` 回调里才切版本并假定首次解析已使用新配置。 |
 | D4 `await-in-sync` | 剩余独立前置注解：表构造字段和赋值函数字面量的绑定，不重做行尾归属。 |
 | D1 / D5 | 高难：类型比较需 VM 相容性规则；字段/方法 `deprecated` 需可靠的声明来源，不能靠 B1 自动解决。 |
 
 B2 是旧 `vfile` 的 LSP 诊断调度，独立处理，不阻塞 feature 迁移验收。D7 是已记录差异，不默认全是必修。不要因此勾选整个 `7.4g`。OpenSpec 变更严格校验曾报已有重复任务号 `6.3c`，本阶段未顺手修复。
+
+B1 的边界：只检查默认共享环境的自由名读取，重绑环境中的缺名与标准库/meta 的真实集成仍待独立验收；局部同名候选不会冒充共享全局，声明撤销与诊断白名单/禁用已有回归。相关实测见[绑定事实台账 F5](../skills/luals-server-dev/references/facts/binding-diagnostics.md)。
 
 ## 新机器验证
 
@@ -43,4 +45,4 @@ bin\lua-language-server.exe main.lua --test tools.facts
 bin\lua-language-server.exe main.lua --test
 ```
 
-`test/feature/init.lua` 的 `TEST_FRAME` 等快照后调用 feature，无需真实 LSP；默认不加载标准库。换机前最后一次代码变动的全量测试通过，相关 VS Code 问题面板为 0。未跑外部诊断基线；若后续需要对比，先核对实际外部入口及诊断组，勿用旧引擎结果替代。
+`test/feature/init.lua` 的 `TEST_FRAME` 等快照后调用 feature，无需真实 LSP；默认不加载标准库。本轮诊断与全量测试通过，相关源码和测试的 VS Code 问题面板为 0；全仓面板有 439 项存量，未纳入清理。未跑外部诊断基线；若后续需要对比，先核对实际外部入口及诊断组，勿用旧引擎结果替代。

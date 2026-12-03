@@ -425,6 +425,38 @@ local <?t?>
 ]], 'local t: A')
 
 TEST_HOVER([[
+---@type string | 'enum1' | 'enum2'
+local <?t?>
+]], 'local t: string | "enum1" | "enum2"')
+
+TEST_HOVER([[
+local <?t?> = {
+    'aaa',
+    'bbb',
+}
+]], 'local t: {\n    [1]: "aaa",\n    [2]: "bbb",\n}')
+
+TEST_HOVER([[
+---@type { [string]: string }[]
+local t
+
+print(<?t?>.foo)
+]], 'local t: { [string]: string }[]')
+
+TEST_HOVER([[
+---@class A
+---@field x fun(): string
+
+---@type table<string, A>
+local obj
+
+local x = obj[''].<?x?>()
+]], {
+    "(field) obj[''].x: function",
+    'function ()\n  -> string',
+})
+
+TEST_HOVER([[
 ---@class Class
 ---@field x number
 ---@field y number

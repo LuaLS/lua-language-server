@@ -161,3 +161,153 @@ end
     'local f: function',
     'function f(...: boolean)',
 })
+
+TEST_HOVER([[
+local <?t?> = - 1000
+]], 'local t: -1000')
+
+TEST_HOVER([[
+local <?x?> = 1 << 2
+]], 'local x: 4')
+
+TEST_HOVER([[
+local function x(a, ...)
+end
+<?x?>(1, 2, 3)
+]], {
+    'local x: function',
+    'function x(a: any, ...: any)',
+})
+
+TEST_HOVER([[
+local function f()
+    return nil
+end
+local <?x?> = f()
+]], 'local x: nil')
+
+TEST_HOVER([[
+---@type string[]
+local <?x?>
+]], 'local x: string[]')
+
+TEST_HOVER([[
+---@type string[]
+local t
+local <?x?> = t[1]
+]], 'local x: string')
+
+TEST_HOVER([[
+---@return number
+local function f()
+end
+local <?r?> = f()
+]], 'local r: number')
+
+TEST_HOVER([[
+---@param x number
+---@param y boolean
+local function <?f?>(x, y)
+end
+]], {
+    'local f: function',
+    'function f(x: number, y: boolean)',
+})
+
+TEST_HOVER([[
+---@generic T
+---@param x T
+---@return T
+local function f(x)
+end
+local <?r?> = f(1)
+]], 'local r: 1')
+
+TEST_HOVER([[
+---@type fun():boolean
+local f
+local <?r?> = f()
+]], 'local r: boolean')
+
+TEST_HOVER([[
+obj.<?xxx?>()
+]], 'global obj.xxx: any')
+
+TEST_HOVER([[
+---@class Class
+local mt = {}
+
+---@param t Class
+function f(<?t?>)
+end
+]], '(parameter) t: Class')
+
+TEST_HOVER([[
+---@class Class
+local mt = {}
+
+---@param t Class
+function f(t)
+    print(<?t?>)
+end
+]], '(parameter) t: Class')
+
+TEST_HOVER([[
+---@param names string[]
+local function f(<?names?>)
+end
+]], '(parameter) names: string[]')
+
+TEST_HOVER([[
+local <?x?> <close> = 1
+]], 'local x: 1')
+
+TEST_HOVER([[
+local x <close> = 1
+print(<?x?>)
+]], 'local x: 1')
+
+TEST_HOVER([[
+---@class A
+---@class B
+---@class C
+
+---@return A|B
+---@return C
+local function <?f?>()
+end
+]], {
+    'local f: function',
+    'function f()\n  -> A | B\n  2. C',
+})
+
+TEST_HOVER([[
+---@type string[]|boolean
+local <?x?>
+]], 'local x: string[] | boolean')
+
+TEST_HOVER([[
+---@type fun(x: number, y: number):boolean
+local <?f?>
+]], 'local f: function')
+
+TEST_HOVER([[
+local function f()
+    return ...
+end
+local <?n?> = f()
+]], 'local n: any')
+
+TEST_HOVER([[
+---@overload fun(y: boolean)
+---@param x number
+---@param y boolean
+---@param z string
+function f(x, y, z) end
+
+print(<?f?>)
+]], {
+    'global f: function',
+    'function f(x: number, y: boolean, z: string)',
+    'function f(y: boolean)',
+})

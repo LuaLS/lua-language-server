@@ -1,4 +1,9 @@
----@alias VM.FlowReadWrite { write: VM.FieldWrite, conditional?: true, rank?: integer }
+---@alias VM.FlowReadWrite {
+---    write: VM.FieldWrite,
+---    conditional?: true,
+---    rank?: integer,
+---    coveredBy?: table<VM.FieldWrite, true>,
+--- }
 
 --- 判断流点中指定序号之前是否有调用事件。
 ---@param point VM.FlowPoint
@@ -43,24 +48,79 @@ local function lastLocalEffect(point, declaration, captured, limit)
     return nil, false
 end
 
----@param left table<VM.FieldWrite, true>
----@param right? table<VM.FieldWrite, true>
+---@param left table<any, true>
+---@param right? table<any, true>
 ---@return boolean
-local function sameWriteSet(left, right)
+local function sameSet(left, right)
     if not right then
         return false
     end
-    for write in pairs(left) do
-        if not right[write] then
+    for item in pairs(left) do
+        if not right[item] then
             return false
         end
     end
-    for write in pairs(right) do
-        if not left[write] then
+    for item in pairs(right) do
+        if not left[item] then
             return false
         end
     end
     return true
+end
+
+--- 计算各流点到读点的后必经点，即沿该点到读点的所有路径都会执行的点。
+---@param point VM.FlowPoint 读点
+---@param visited table<VM.FlowPoint, true> 能到达读点的流点
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@return table<VM.FlowPoint, table<VM.FlowPoint, true>>
+local function solvePostDominators(point, visited, predecessors)
+    local successors = {}
+    for current in pairs(visited) do
+        for _, previous in ipairs(predecessors[current] or {}) do
+            if visited[previous] then
+                local list = successors[previous]
+                if not list then
+                    list = {}
+                    successors[previous] = list
+                end
+                list[#list+1] = current
+            end
+        end
+    end
+    local pdom = { [point] = { [point] = true } }
+    local changed = true
+    while changed do
+        changed = false
+        for current in pairs(visited) do
+            if current ~= point then
+                local result
+                for _, following in ipairs(successors[current] or {}) do
+                    local known = pdom[following]
+                    if known then
+                        if not result then
+                            result = {}
+                            for item in pairs(known) do
+                                result[item] = true
+                            end
+                        else
+                            for item in pairs(result) do
+                                if not known[item] then
+                                    result[item] = nil
+                                end
+                            end
+                        end
+                    end
+                end
+                result = result or {}
+                result[current] = true
+                if not sameSet(result, pdom[current]) then
+                    pdom[current] = result
+                    changed = true
+                end
+            end
+        end
+    end
+    return pdom
 end
 
 --- 计算进入各流点前在所有路径上都已执行的字段写入。
@@ -99,7 +159,7 @@ local function solveDefiniteWrites(reached, predecessors, entry, pointWrites)
                     end
                 end
                 result = result or {}
-                if not sameWriteSet(result, definite[point]) then
+                if not sameSet(result, definite[point]) then
                     definite[point] = result
                     changed = true
                 end
@@ -119,12 +179,16 @@ end
 local function collectFieldWrites(point, order, predecessors, pointWrites, definite)
     local collected = {}
     local ranks = {}
+    local writePoints = {}
+    local writeOrders = {}
     local events = point.events or {}
     for index = order - 1, 1, -1 do
         local event = events[index]
         if event.kind == 'field-write' and event.write then
             collected[event.write] = false
             ranks[event.write] = 0
+            writePoints[event.write] = point
+            writeOrders[event.write] = index
         end
     end
     local required = definite[point] or {}
@@ -138,10 +202,12 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
             for _, previous in ipairs(predecessors[current] or {}) do
                 if not visited[previous] then
                     visited[previous] = true
-                    for _, write in ipairs(pointWrites[previous] or {}) do
+                    for offset, write in ipairs(pointWrites[previous] or {}) do
                         if collected[write] == nil then
                             collected[write] = not required[write] or write.loop ~= nil
                             ranks[write] = distance
+                            writePoints[write] = previous
+                            writeOrders[write] = offset
                         end
                     end
                     following[#following+1] = previous
@@ -150,12 +216,38 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
         end
         pending = following
     end
+    local pdom = solvePostDominators(point, visited, predecessors)
+    local covers = {}
+    for write, conditional in pairs(collected) do
+        if not conditional then
+            covers[#covers+1] = write
+        end
+    end
     local writes = {}
     for write, conditional in pairs(collected) do
+        local coveredBy
+        local writePoint = writePoints[write]
+        local writeOrder = writeOrders[write]
+        for _, cover in ipairs(covers) do
+            if cover ~= write then
+                local coverPoint = writePoints[cover]
+                local covered
+                if coverPoint == writePoint then
+                    covered = writeOrders[cover] > writeOrder
+                else
+                    covered = pdom[writePoint][coverPoint] == true
+                end
+                if covered then
+                    coveredBy = coveredBy or {}
+                    coveredBy[cover] = true
+                end
+            end
+        end
         writes[#writes+1] = {
             write = write,
             conditional = conditional or nil,
             rank = ranks[write],
+            coveredBy = coveredBy,
         }
     end
     return writes

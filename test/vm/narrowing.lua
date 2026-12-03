@@ -1533,3 +1533,15 @@ goto later
 ::earlier:: t.x = 1; do return t.x end
 ::later:: t.x = 8; goto earlier
 ]], { '1' })
+
+-- 逆向 goto 后最后执行的条件写入仍可达读点
+expectFieldReads([[
+local t = { x = 0 }
+goto later
+::earlier::
+if flag then t.x = 1 end
+do return t.x end
+::later::
+t.x = 8
+goto earlier
+]], { '1 | 8' })

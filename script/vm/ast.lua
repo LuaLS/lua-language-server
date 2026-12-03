@@ -56,6 +56,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field functionDeclarations table<integer, integer[]>
 ---@field varargs table<integer, integer?>
 ---@field varargParameters table<integer, integer?>
+---@field namedVarargParameters table<integer, integer?>
 ---@field varargTypeSources table<integer, integer?>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
@@ -555,6 +556,9 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
         local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
         if ast.kind[parameter] == 'vararg-param' then
             bindings.varargParameters[parameter] = nodeId
+            if name then
+                bindings.namedVarargParameters[name] = nodeId
+            end
         end
         if name then
             functionLocals[ast.data[name]] = name
@@ -593,6 +597,22 @@ local function bindEnvironment(locals, graph)
         return graph.implicitEnvironment
     end
     return true
+end
+
+---@param ast LuaParser.Ast
+---@param nodeId? integer
+---@return integer?
+local function functionLiteral(ast, nodeId)
+    while nodeId do
+        local kind = ast.kind[nodeId]
+        if kind == 'function' then
+            return nodeId
+        end
+        if kind ~= 'paren' then
+            return nil
+        end
+        nodeId = ast.first[nodeId]
+    end
 end
 
 ---@param ast LuaParser.Ast
@@ -890,12 +910,13 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 end
             end
             local initializer = value
-            if value and ast.kind[value] == 'function' then
+            local functionNode = functionLiteral(ast, value)
+            if functionNode then
                 local attached = signature or signatureGroup
                 if kind == 'local' and attached then
-                    graph.signatures[value] = attached
+                    graph.signatures[functionNode] = attached
                 end
-                bindSignatureBehavior(ast, graph, value, noReturn, narrowNames)
+                bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
             end
             while initializer do
                 bindExpression(ast, initializer, locals, graph)
@@ -1088,6 +1109,17 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     typeNode = ast.next[typeNode]
                 end
             end
+            local value = ast.first[statement]
+            for _ = 1, ast.data[statement] do
+                value = ast.next[value]
+            end
+            local functionNode = functionLiteral(ast, value)
+            if functionNode then
+                local attached = signature or signatureGroup
+                if attached then
+                    graph.signatures[functionNode] = attached
+                end
+            end
             bindAssignment(ast, statement, locals, graph)
         end
         if kind:sub(1, 4) == 'cat-' then
@@ -1190,6 +1222,7 @@ function Graph:__init(ast, parent)
         self.functionDeclarations = parent.functionDeclarations
         self.varargs              = parent.varargs
         self.varargParameters     = parent.varargParameters
+        self.namedVarargParameters = parent.namedVarargParameters
         self.varargTypeSources   = parent.varargTypeSources
         self.fieldReadScopes      = parent.fieldReadScopes
         self.fieldScopeParents    = parent.fieldScopeParents
@@ -1224,6 +1257,7 @@ function Graph:__init(ast, parent)
     self.functionDeclarations = {}
     self.varargs              = {}
     self.varargParameters     = {}
+    self.namedVarargParameters = {}
     self.varargTypeSources   = {}
     self.fieldReadScopes      = {}
     self.fieldScopeParents    = {}

@@ -1048,6 +1048,14 @@ do
 end
 
 do
+    local ast = snapshot.parse('return {\n---@async\nfunction () end\n}')
+    assert(#ast.errors == 0)
+    local constructor = ast.first[ast.first[ast.root]]
+    local functionNode = ast.first[ast.first[constructor]]
+    assert(ast.asyncFunctions[functionNode])
+end
+
+do
     local ast = snapshot.parse('---@param item string @ details  \r\nlocal item')
     local annotation = ast.first[ast.root]
     local tail = ast.next[ast.first[annotation]]

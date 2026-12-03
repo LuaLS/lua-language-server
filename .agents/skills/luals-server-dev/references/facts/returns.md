@@ -405,10 +405,10 @@
 
 ## VM：`async` / `nodiscard` 签名标记
 
-- 断言：函数签名携带 `async` 与 `nodiscard` 标记。`---@async`、`---@nodiscard` 出现在函数签名注解分组内（含没有 `@param`/`@return` 的纯标记分组）时生效；`async fun(...)` 类型自身的标记透传到签名。标记随泛型实例化复制，`viewSignature` 在 `async` 时输出 `async function`。函数声明、`local function` 与 `local f = function()` 均按分组挂接签名注解；`do`/`if`/`repeat` 等非注解语句会断开分组挂接。
-- 证据：`test/feature/diagnostic-vm.lua`（`discard-returns` 的 `@nodiscard` 分组、`await-in-sync` 的 `---@async` 与 `async fun()`、异步形参上下文）。
-- 代码：`script/vm/signature.lua` 收集分组标记并复制到实例签名；`script/vm/ast.lua` 扩展签名分组触发条件并把分组挂到函数值。
-- 边界：行尾 `---@async`（trailing）、表构造内的函数注解与赋值语句上的函数字面量尚未挂接；相关旧用例暂不迁移。
+- 断言：函数签名携带 `async` 与 `nodiscard` 标记。`---@async`、`---@nodiscard` 出现在函数签名注解分组内（含没有 `@param`/`@return` 的纯标记分组）时生效；`async fun(...)` 类型自身的标记透传到签名。标记随泛型实例化复制，`viewSignature` 在 `async` 时输出 `async function`。函数声明、`local function`、`local f = function()`、括号包裹的局部函数字面量与带前置注解分组的赋值函数字面量均按分组挂接签名注解；表构造字段的前置 `---@async` 绑定到该字段的函数字面量。`do`/`if`/`repeat` 等非注解语句会断开分组挂接。
+- 证据：`test/parser/snapshot.lua`（表构造函数字段前置 `---@async` 记录）；`test/feature/diagnostic-vm.lua`（`discard-returns` 的 `@nodiscard` 分组、`await-in-sync` 的 `---@async`、`async fun()`、异步形参上下文、表构造字段、赋值函数字面量，以及循环、嵌套 IIFE 和 `do`/`if`/`repeat` 中括号函数字面量前置注解）。
+- 代码：`script/parser/expression.lua` 为表构造字段函数字面量记录前置异步标记；`script/vm/ast.lua` 解包括号函数字面量，并将局部初始化/赋值语句的签名注解分组挂到内部函数节点；`script/vm/signature.lua` 收集分组标记并复制到实例签名。
+- 边界：行尾 `---@async` 仍只绑定到解析器能唯一确定的函数边界；表构造字段前置注解只标记函数字面量，不将该标记泄漏到后续字段。
 - 状态：成立（2026-12-03）；受限于上述边界。
 
 ## 诊断：签名槽位计数与 nil 兼容性

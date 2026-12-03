@@ -166,3 +166,10 @@
 - 证据：`test/vm/evaluation.lua` 的数组循环变量与三种元组读取回归；`test/feature/diagnostic-vm.lua` 的 `N[]` 数字索引循环回归。
 - 代码：`script/vm/ast.lua` 记录数值循环控制表达式；`script/vm/signature-overload.lua` 按控制值类型求循环变量；`script/vm/field.lua` 按数组元素或元组槽位响应整数索引。
 - 状态：成立（2026-12-03）；`vm.evaluation` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+
+## T14 Lua 5.5 命名变参包的元素与长度类型
+
+- 断言：Lua 5.5 的命名变参 `...args` 在 `---@param ... T` 或 `---@vararg T` 下，整数索引读取为 `T`，`args.n` 读取为 `integer`。
+- 证据：`test/feature/diagnostic-vm.lua` 的命名变参错配、兼容、长度字段与 `---@vararg` 用例；测试在首次快照前切换到 Lua 5.5，并只断言关注的诊断码。
+- 代码：`script/vm/ast.lua` 将命名变参名关联到所属函数；`script/vm/semantic.lua` 构造整数索引表并添加 `n: integer` 字段；`script/vm/signature.lua` 求变参元素类型；`script/vm/field.lua` 求字段值。
+- 状态：成立（2026-12-03）；`feature.diagnostic-vm` 与全量测试通过，未跑外部基线。

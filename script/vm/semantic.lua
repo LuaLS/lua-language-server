@@ -270,6 +270,28 @@ end
 
 ---@param context VM.Evaluation
 ---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param functionNode integer
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateNamedVariadicValue(context, uri, ast, graph, functionNode)
+    local element, complete = ls.vm.evaluateVariadicValue(
+        context.vm, uri, ast, graph, functionNode
+    )
+    if not complete then
+        return nil, false
+    end
+    local integer = assert(ls.vm.typeValue('integer'))
+    local pack = ls.vm.createIndexTable(integer, element)
+    pack.fields = {
+        { name = 'n', value = integer },
+    }
+    return pack, true
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
 ---@param nodeId integer
 ---@return VM.Value? value
 ---@return boolean complete
@@ -291,6 +313,10 @@ local function evaluateInitializer(context, uri, nodeId)
     end
     if declaration and graph.loopVariables[declaration] then
         return ls.vm.evaluateLoopVariable(context, uri, ast, graph, declaration)
+    end
+    local variadicFunction = declaration and graph.namedVarargParameters[declaration]
+    if variadicFunction then
+        return evaluateNamedVariadicValue(context, uri, ast, graph, variadicFunction)
     end
     if kind == 'function' then
         local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)

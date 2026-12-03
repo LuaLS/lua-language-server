@@ -956,6 +956,19 @@ read()
 ]], {})
 
 expectDiagnostics([[
+---@type { restart: fun() }?
+local delayTimer
+
+local function restartTimer()
+    if not delayTimer then
+        return
+    end
+    delayTimer:restart()
+end
+restartTimer()
+]], {})
+
+expectDiagnostics([[
 ---@param marks table
 ---@param key string
 local function clear(marks, key)

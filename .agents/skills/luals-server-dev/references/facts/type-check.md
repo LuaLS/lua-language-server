@@ -141,8 +141,8 @@
 
 ## T10 判空守卫后的分支与闭包读取
 
-- 断言：提前返回守卫后的同类型 `@cast`、连续条件提前返回后的字段读取，以及闭包内对可空外层局部进行判空后的字段读取，均不报 `need-check-nil`。
-- 证据：`test/feature/diagnostic-vm.lua` 的三条回归。
+- 断言：提前返回守卫后的同类型 `@cast`、连续条件提前返回后的字段读取，以及闭包内对可空外层局部进行判空后的字段读取或方法调用，均不报 `need-check-nil`。
+- 证据：`test/feature/diagnostic-vm.lua` 的四条回归。
 - 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 读取 VM 已收窄的接收者类型。
 - 状态：成立（2026-12-03）；仅迁测试，未跑外部基线。
 

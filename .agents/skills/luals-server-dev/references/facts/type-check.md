@@ -138,3 +138,10 @@
 - 证据：`test/feature/diagnostic-vm.lua`、`test/vm/narrowing.lua`。修改前表字面量默认值用例误报一条。
 - 代码：`script/vm/flow.lua` 为普通赋值中语法可证非空的右值建立新事实，沿可达边合流；诊断 provider 不变。
 - 状态：成立（2026-12-03）；未跑外部基线。
+
+## T10 判空守卫后的分支与闭包读取
+
+- 断言：提前返回守卫后的同类型 `@cast`、连续条件提前返回后的字段读取，以及闭包内对可空外层局部进行判空后的字段读取，均不报 `need-check-nil`。
+- 证据：`test/feature/diagnostic-vm.lua` 的三条回归。
+- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 读取 VM 已收窄的接收者类型。
+- 状态：成立（2026-12-03）；仅迁测试，未跑外部基线。

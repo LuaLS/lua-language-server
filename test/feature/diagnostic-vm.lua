@@ -902,6 +902,52 @@ read(nil)
 ]], {})
 
 expectDiagnostics([[
+---@class GuardedRecord
+---@field tag integer
+---@field value integer
+---@param item GuardedRecord?
+local function read(item)
+    if not item then
+        return
+    end
+    if item.tag == 1 then
+        ---@cast item GuardedRecord
+        return item.value
+    end
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@param item { a?: boolean, b?: boolean, value: integer }?
+local function read(item)
+    if not item then
+        return
+    end
+    if item.a then
+        return
+    end
+    if item.b then
+        return
+    end
+    return item.value
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@type { value: integer }?
+local item
+local function read()
+    if not item then
+        return
+    end
+    return item.value
+end
+read()
+]], {})
+
+expectDiagnostics([[
 ---@type number?
 local x
 print(x.y)

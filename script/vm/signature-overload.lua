@@ -259,6 +259,23 @@ local function isTableLiteral(ast, nodeId)
     return ast.kind[nodeId] == 'table' or nil
 end
 
+---@param ast LuaParser.Ast
+---@param tableValueNodes table<table, integer>
+---@param value? VM.Value
+---@param node integer
+local function recordTableValue(ast, tableValueNodes, value, node)
+    while ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
+    if  type(value) == 'table'
+    and getmetatable(value) == nil
+    and not ls.vm.asType(value)
+    and not ls.vm.asUnion(value)
+    and not ls.vm.isSignature(value) then
+        tableValueNodes[value] = node
+    end
+end
+
 --- 将末位调用的各条返回路径追加到已有实参。
 ---@param arguments VM.ValuePack
 ---@param tail VM.ValuePack
@@ -295,18 +312,6 @@ end
 ---@return boolean complete
 function ls.vm.evaluateCallArguments(context, uri, ast, callee)
     local tableValueNodes = {}
-    local function recordTableValue(value, node)
-        while ast.kind[node] == 'paren' do
-            node = ast.first[node]
-        end
-        if  type(value) == 'table'
-        and getmetatable(value) == nil
-        and not ls.vm.asType(value)
-        and not ls.vm.asUnion(value)
-        and not ls.vm.isSignature(value) then
-            tableValueNodes[value] = node
-        end
-    end
     local arguments = { n = 0 }
     local tableLiterals = {}
     if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
@@ -325,7 +330,7 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee)
         arguments.n = 1
         arguments[1] = receiver
         tableLiterals[1] = isTableLiteral(ast, receiverNode)
-        recordTableValue(receiver, receiverNode)
+        recordTableValue(ast, tableValueNodes, receiver, receiverNode)
     end
     local argument = ast.next[callee]
     while argument do
@@ -340,14 +345,14 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee)
                 return nil, false
             end
             for index = 1, value.n do
-                recordTableValue(value[index], argument)
+                recordTableValue(ast, tableValueNodes, value[index], argument)
             end
             arguments = ls.vm.appendCallTail(arguments, value)
         else
             arguments.n = arguments.n + 1
             arguments[arguments.n] = value
             tableLiterals[arguments.n] = isTableLiteral(ast, argument)
-            recordTableValue(value, argument)
+            recordTableValue(ast, tableValueNodes, value, argument)
         end
         argument = following
     end
@@ -599,21 +604,32 @@ end
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
----@param nodeId integer
----@param overloads VM.OverloadSet
+---@param callee? integer
+---@param callable? VM.Value
+---@param call VM.CallArguments
 ---@return VM.ValuePack? results
 ---@return boolean complete
-function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
-    local callee = assert(ast.first[nodeId])
-    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
-    if not complete or not call then
+local function evaluateCallableValue(context, uri, ast, callee, callable, call)
+    local overloads
+    if ls.vm.isOverloadSet(callable) then
+        ---@cast callable VM.OverloadSet
+        overloads = callable.signatures
+    elseif not ls.vm.isSignature(callable) then
         return nil, false
     end
     local packs = {}
     for _, alternative in ipairs(call.arguments.alternatives or { call.arguments }) do
-        local signatures = ls.vm.selectOverloadSignatures(overloads.signatures, alternative)
-        if not signatures then
-            return nil, false
+        ---@type VM.Signature[]
+        local signatures
+        if overloads then
+            local selected = ls.vm.selectOverloadSignatures(overloads, alternative)
+            if not selected then
+                return nil, false
+            end
+            signatures = selected
+        else
+            ---@cast callable VM.Signature
+            signatures = { callable }
         end
         for _, signature in ipairs(signatures) do
             local results, resolved = ls.vm.evaluateSignatureCall(
@@ -638,6 +654,95 @@ function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
         return packs[1], true
     end
     return ls.vm.mergeReturnPacks(packs), true
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param overloads VM.OverloadSet
+---@return VM.ValuePack? results
+---@return boolean complete
+function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
+    local callee = assert(ast.first[nodeId])
+    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+    if not complete or not call then
+        return nil, false
+    end
+    return evaluateCallableValue(context, uri, ast, callee, overloads, call)
+end
+
+--- 通过迭代器签名求 for-in 循环变量值，不执行函数体。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
+    local slot = graph.loopVariables[nodeId]
+    if not slot or not slot.iterator then
+        return nil, false
+    end
+    local values = { n = 0 }
+    local tableLiterals = {}
+    local tableValueNodes = {}
+    local expression = slot.iterator
+    while expression and ast.kind[expression] ~= 'block' do
+        local following = ast.next[expression]
+        local expand = (not following or ast.kind[following] == 'block')
+            and ls.vm.isCall(ast.kind[expression])
+        local value, complete = ls.vm.evaluateNode(context, uri, expression, expand and 0 or nil)
+        if not complete then
+            return nil, false
+        end
+        if expand then
+            if type(value) ~= 'table' then
+                return nil, false
+            end
+            for index = 1, value.n do
+                recordTableValue(ast, tableValueNodes, value[index], expression)
+            end
+            values = ls.vm.appendCallTail(values, value)
+        else
+            values.n = values.n + 1
+            values[values.n] = value
+            tableLiterals[values.n] = isTableLiteral(ast, expression)
+            recordTableValue(ast, tableValueNodes, value, expression)
+        end
+        expression = following
+    end
+
+    local packs = {}
+    for _, alternative in ipairs(values.alternatives or { values }) do
+        local iterator = alternative[1]
+        if not ls.vm.isFunctionSignature(iterator) then
+            return nil, true
+        end
+        local call = {
+            arguments = {
+                n = 2,
+                [1] = alternative[2],
+                [2] = alternative[3],
+            },
+            tableLiterals = {
+                [1] = tableLiterals[2],
+                [2] = tableLiterals[3],
+            },
+            tableValueNodes = tableValueNodes,
+        }
+        local results, complete = evaluateCallableValue(context, uri, ast, nil, iterator, call)
+        if not complete or not results then
+            return nil, false
+        end
+        packs[#packs+1] = results
+    end
+    if #packs == 0 then
+        return nil, false
+    end
+    local results = #packs == 1 and packs[1] or ls.vm.mergeReturnPacks(packs)
+    return results[slot.index], true
 end
 
 --- 按同一重载调用的兄弟返回槽收窄当前读值。

@@ -171,6 +171,48 @@ local <?<!result!>?> = v1(<!function () end!>)
 ]]
 
 TEST_DEF [[
+---@generic T
+---@param t T
+---@return fun<V>(t: V): V
+---@return T
+local function iterator(t) end
+
+for <!value!> in iterator(<!function () end!>) do
+    print(<?value?>)
+end
+]]
+
+TEST_DEF [[
+---@alias C <!fun()!>
+
+---@type C[]
+local v1
+
+---@generic T
+---@param t T
+---@return fun<V>(t: V[]): V
+---@return T
+local function iterator(t) end
+
+for <!value!> in iterator(v1) do
+    print(<?value?>)
+end
+]]
+
+TEST_DEF [[
+---@generic T
+---@param state any
+---@param control T
+---@return T
+local function iterator(state, control) end
+
+local control = <!function () end!>
+for <!value!> in iterator, {}, control do
+    print(<?value?>)
+end
+]]
+
+TEST_DEF [[
 ---@class A: <!{}!>
 
 ---@type A

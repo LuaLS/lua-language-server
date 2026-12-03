@@ -52,7 +52,7 @@ end
 
 ---@async
 ---@param script string
----@param callback fun(catched: table, uri: Uri): any
+---@param callback fun(catched: table, uri: Uri, scope: Scope): any
 ---@return any
 ---@return table
 function TEST_FRAME(script, callback)
@@ -61,7 +61,7 @@ function TEST_FRAME(script, callback)
     local uri = root / ('case{}.lua' % { caseIndex })
     local file <close> = ls.file.setServerText(uri, text)
     assert(scope:awaitSnapshot(uri), '解析失败')
-    local result = callback(catched, uri)
+    local result = callback(catched, uri, scope)
     scope.vm:publish(uri, nil)
     scope.vm:flushPublications()
     return result, catched

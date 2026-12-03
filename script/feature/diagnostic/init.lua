@@ -181,11 +181,16 @@ require 'feature.diagnostic.providers.duplicate-index'
 require 'feature.diagnostic.providers.unknown-cast-variable'
 require 'feature.diagnostic.providers.newline-call'
 require 'feature.diagnostic.providers.newfield-call'
+require 'feature.diagnostic.providers.undefined-doc-name'
+require 'feature.diagnostic.providers.undefined-doc-class'
+require 'feature.diagnostic.providers.undefined-doc-param'
+require 'feature.diagnostic.providers.doc-field-no-class'
+require 'feature.diagnostic.providers.circle-doc-class'
+require 'feature.diagnostic.providers.incomplete-signature-doc'
 -- [SKIPPED][diagnostic-vm] 其余 provider 仍依赖旧 AST / scope.rt，迁移完成前不加载：
--- undefined-doc-name、undefined-doc-class、doc-field-no-class、circle-doc-class、
--- incomplete-signature-doc、missing-global-doc、
+-- missing-global-doc、
 -- unbalanced-assignments、lowercase-global、global-element、redundant-value、
--- count-down-loop、undefined-doc-param、close-non-object、
+-- count-down-loop、close-non-object、
 -- undefined-field、undefined-global、deprecated、discard-returns、need-check-nil、
 -- redundant-parameter、missing-parameter、assign-type-mismatch、param-type-mismatch、
 -- return-type-mismatch、missing-return-value、redundant-return-value、

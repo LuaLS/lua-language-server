@@ -2,14 +2,26 @@
 
 ---@param script string
 ---@param expected string[]
-local function expectDiagnostics(script, expected)
+---@param config? table<string, any>
+local function expectDiagnostics(script, expected, config)
     script = script:gsub('\n$', '')
-    local results = TEST_FRAME(script, function (catched, uri)
+    local results = TEST_FRAME(script, function (catched, uri, scope)
+        if config then
+            for option, value in pairs(config) do
+                scope.config:set(scope.uri, option, value)
+            end
+        end
         local file = ls.file.get(uri)
         if file then
             ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
         end
-        return ls.feature.diagnostic(uri)
+        local diagnostics = ls.feature.diagnostic(uri)
+        if config then
+            for option in pairs(config) do
+                scope.config:set(scope.uri, option, nil)
+            end
+        end
+        return diagnostics
     end)
     results = results or {}
     local details = {}
@@ -427,3 +439,224 @@ local _ = {
     (Bar)
 }
 ]], {})
+
+expectDiagnostics([[
+---@type A
+]], { 'undefined-doc-name' })
+
+expectDiagnostics([[
+---@class A
+---@type A|B|C
+]], { 'undefined-doc-name', 'undefined-doc-name' })
+
+expectDiagnostics([[
+---@class AAA
+---@alias B AAA
+---@type B
+]], {})
+
+expectDiagnostics([[
+---@alias B AAA
+]], { 'undefined-doc-name' })
+
+expectDiagnostics([[
+---@type number
+]], {})
+
+expectDiagnostics([[
+---@class Container<T>
+local Container = {}
+
+---@return T[]
+function Container:getAll()
+    return {}
+end
+]], {})
+
+expectDiagnostics([[
+---@class Map<K, V>
+local Map = {}
+
+---@param key K
+---@return V
+function Map:get(key)
+end
+]], {})
+
+expectDiagnostics([[
+---@class Container<T>
+local Container = {}
+
+---@return UndefinedType
+function Container:getBad()
+    return {}
+end
+]], { 'undefined-doc-name' })
+
+expectDiagnostics([[
+---@param x falsy
+local function f(x)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@param events integer # Event flags (SELECT_READ | SELECT_WRITE)
+local function f(events)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@param options? integer | `fs.copy_options.overwrite_existing`
+local function f(options)
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@class A : B
+]], { 'undefined-doc-class' })
+
+expectDiagnostics([[
+---@class A
+---@class B : A
+]], {})
+
+expectDiagnostics([[
+---@class Container<T>
+---@class A : Container<T>
+]], {})
+
+expectDiagnostics([[
+---@type number
+---@class A : number
+]], {})
+
+expectDiagnostics([[
+---@param y number
+local function f(x)
+    return x
+end
+f(1)
+]], { 'undefined-doc-param' })
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+    return x
+end
+f(1)
+]], {})
+
+expectDiagnostics([[
+---@param x number
+local function f()
+end
+f()
+]], { 'undefined-doc-param' })
+
+expectDiagnostics([[
+---@param self table
+---@param x number
+T = {}
+function T.m(self, x)
+end
+T.m({}, 1)
+]], {})
+
+expectDiagnostics([[
+---@field x Class
+]], { 'doc-field-no-class' })
+
+expectDiagnostics([[
+---@class Class
+
+---@field x Class
+]], { 'doc-field-no-class' })
+
+expectDiagnostics([[
+---@class Class
+---@field x Class
+]], {})
+
+expectDiagnostics([[
+---@class Class
+---@field x Class
+---@field y Class
+]], {})
+
+expectDiagnostics([[
+---@class Class
+---doc
+---doc
+---@field x Class
+]], {})
+
+expectDiagnostics([[
+---@class A : B
+---@class B : C
+---@class C : D
+---@class D : A
+]], { 'circle-doc-class', 'circle-doc-class', 'circle-doc-class', 'circle-doc-class' })
+
+expectDiagnostics([[
+---@class A : B
+---@class B : C
+---@class C : D
+---@class D
+]], {})
+
+expectDiagnostics([[
+---@class A : B
+---@class B
+]], {})
+
+local anyStatus = { ['Lua.diagnostics.neededFileStatus'] = { ['incomplete-signature-doc'] = 'Any' } }
+
+expectDiagnostics([[
+---@param p0 any
+function f(p0, p1)
+end
+f(1, 2)
+]], { 'incomplete-signature-doc' }, anyStatus)
+
+expectDiagnostics([[
+---@param p0 any
+---@param p1 any
+function f(p0, p1)
+end
+f(1, 2)
+]], {}, anyStatus)
+
+expectDiagnostics([[
+---@return integer
+function f()
+    return 0, 1
+end
+f()
+]], { 'incomplete-signature-doc' }, anyStatus)
+
+expectDiagnostics([[
+---@return integer
+---@return integer
+function f()
+    return 0, 1
+end
+f()
+]], {}, anyStatus)
+
+expectDiagnostics([[
+---@param p any
+function f(p)
+    return p
+end
+f(1)
+]], { 'incomplete-signature-doc' }, anyStatus)
+
+expectDiagnostics([[
+function f(p)
+    return p
+end
+f(1)
+]], {}, anyStatus)

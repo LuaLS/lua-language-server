@@ -147,12 +147,12 @@
 	- [x] 7.1e `test/parser/ast/*` 与 `cats.lua`：旧节点类在新引擎分别对应 `cat-*`、`local(-function)`、`branch`、值包、`vararg-param`、`for-*`、`chunk` 快照节点，节点种类比对无遗漏；旧用例的实质差异按 Lua 语义处理——`a.in` 旧引擎宽容，新解析器报 `keyword-field-name`；`float[*,*]` 已断言数组回退加 `expected-cat-index-type`。本轮补齐旧 `state.lua` 的 `else` 后注释、旧 `cat.lua` 的嵌套泛型 `>>` 两个缺口；`--[[@as]]`、`---@cast`、`?` 项和安全链此前已覆盖。
 	- [x] 7.1f `test/parser/performance.lua` 与 `perform/*`：判定为手动性能探针，不属于测试迁移范围，不迁入默认套件；两者仍调用旧 `parser.compile` 与 `ls.fsu`，如需继续使用应另开任务改写为快照 API。
 	- [x] 7.1g `test/parser/catch.lua`：`test/catch.lua` 已提供同一 API（`(script, seps)` 返回去标记文本与位置）并增加 `__eq`，旧文件确认为被取代；按仓库约定不删除文件，待统一清理。
-- [ ] 7.2 `test/coder` 迁移到新测试
+- [x] 7.2 `test/coder` 迁移到新测试；旧自定义类型扩展 DSL 无新 VM 等价入口的用例按确认范围不迁。
 	- [x] 7.2a 起步：新增 `test/vm/coder`，迁移多返回缺省 `nil`、`---@type` 的 `?` 后缀数组、`any` 值调用的读点不完成断言。
 	- [x] 7.2b 覆盖确认：`inline-cast`（`--[[@as T]]` 与普通注释）与 `optchain`（`?.`/`?[`/`?(`/`?:` 及链式）已由 `evaluation.lua` 覆盖；`lua55` 的 `global` 声明与 `_ENV` 重绑已覆盖。
 	- [x] 7.2c 已修复：`---@param` 标注的形参在函数体内读取现按声明类型求值。`bindFunction` 记录形参所属函数与序号，`evaluateParameter` 解析函数签名取值，未注解形参仍为 `any`；`narrow-branch` 两例已迁入（其一是「不反推形参类型」，期望改为 `any`）。
 	- [x] 7.2d 已修复：`---@type` 按位置绑定多名 `local`（`A, B` 分别绑定第一、第二个变量，单类型只绑定第一个，覆盖右侧推断，循环体内首句同样生效）；`type-annotation` 的多值绑定用例已迁入。
-	- [ ] 7.2e `test/coder/custom.lua` 依赖自定义类型系统（`--[[@@@]]` DSL），新 VM 未接入，暂不迁移。
+	- [x] 7.2e `test/coder/custom.lua` 依赖旧自定义类型系统（`--[[@@@]]` DSL），新 VM 无等价扩展入口；按用户确认不迁，作为旧引擎专属测试排除。
 	- [x] 7.2f 已实现 `$x` 见证类型：`$name` 求值该名字的读取值并转为类型，`$t['x']` 走类型字段查询；注解子树在 `bindBlock` 中补做绑定，使 `castTarget` 生成的读取节点能解析到局部或全局。`type-value.lua` 补局部字段与全局两例。
 	- [x] 7.2g `metatable.lua`：可迁用例已迁——别名泛型（`T[]`、`T['__index']`）、`---@type` 作用于全局赋值的多返回与泛型实例化、`---@return` 注解函数；旧文件其余用例直接构造旧 runtime 对象（`rt.variable`/`rt.func`/`rt.field`），属于旧 VM 内部单元测试，无新引擎对应，不迁。
 	- [x] 7.2n 已修复：`---@type` 作用于全局赋值目标。`bindBlock` 对 `assign` 的全局目标按位置绑定声明类型（含 `cat-function` 类型），`evaluateEnvironmentField` 优先返回该声明类型。
@@ -193,7 +193,7 @@
 		- [x] 7.4a hover 前置能力（用户确认直接替换旧实现，并去掉 `snapshot` 并行命名）：新实现按能力落到 `script/feature/hover.lua`、`completion.lua`、`definition.lua`，共用 `ls.feature.helper.awaitSnapshot`；旧 `script/feature/hover/`、`script/feature/completion/` 与 `script/feature/definition.lua` 的 provider 实现已删除。hover 按最内层节点（`read`/`name`/`field-name`/`table-name`/`param`/`vararg-param`/`varargs`/`function`）输出 `local x: 1`、`global t.x: 1`、`(field)`、`(method)`、`(parameter)` 条目，并返回 `items` 与 markdown `value`。`VM` 补 `evaluateDeclaration`（局部名、形参、全局赋值目标）、`evaluateFieldWrite`（字段写入目标）与 `viewSignature`（参数、`...: T`、显式返回行）；函数声明名记录在 `graph.functionNames`。vararg：`---@param ... T` 与 `---@vararg T` 进入签名 `variadicType`/`variadicValue`，`...` 表达式按其元素类型求值，`{...}` 得元素数组，`local a, b = ...` 走多值槽位，hover `...` 显示 `...: T`。旧用例改为 `test/feature/hover-legacy/` 保留作对照，新用例在 `test/feature/hover.lua`。
 		- 旧 harness 依赖的 `test.scope.rt`、`test.scope.vm:indexFile` 已随旧引擎移除；LSP 协议只负责状态转换，不是前置（见 6.4d）。
 		- [x] 7.4b provider 扩展点保留（用户确认）：`ls.feature.provider.hover/completion/definition` 的 `(callback, priority)` 注册与 `Feature.ProviderActions` 恢复；内置 VM 实现作为默认优先级 provider 注册。Param 保留旧字段名，`sources` 由 `LuaParser.Node.Base[]` 改为快照节点 id 数组（内层在前），并新增 `snapshot`/`document`；hover 仍提供 `source`，completion 保留 `scanner`/`inComment`/`inLuaDoc`/`inString` 等字段。`ls.feature.completionUtil` 依赖旧 Node API，暂未恢复，需要时另行讨论。
-		- [x] 7.4c completion 字段补全：字段触发时枚举接收者已求出的具名字段与相同词法声明的字段写入，按光标前缀筛选，并阻止可见局部继续混入字段候选；补全集成用例覆盖局部表的多个字段写入。
+		- [x] 7.4c completion 字段补全：字段触发时枚举接收者已求出的具名字段与相同词法声明的字段写入，按光标前缀筛选，并阻止可见局部继续混入字段候选；补全集成用例覆盖局部表的多个字段写入。旧字段补全的无前缀与前缀场景迁至新 VM 测试 [completion-vm.lua](../../../test/feature/completion-vm.lua)，由 feature harness 实际加载。
 		- [ ] 7.4d definition 用例迁移（进行中）：覆盖词法声明、多目标函数定义、字段/方法写入、表构造与返回槽、标签、共享环境字段及 LuaDoc 类型名/别名名的声明与引用（含泛型、重复声明、裸 `@see` 引用，以及局部变量、普通形参与 vararg 形参的匿名函数类型来源、直接指向匿名函数类型的 alias 来源、函数调用结果按返回槽定位 `---@return fun()` 与 `---@type fun():fun()` 来源、泛型 `for-in` 从状态/控制值推断的循环变量来源、class 匿名表基类型来源、函数 overload 签名位置、`@see` 共享环境字段路径）。暂缓旧 `_G.x` 用例：基线依赖 runtime `VAR_G` 与 sandbox 环境共享字段树；新 VM 尚无通用环境对象别名，不按 `_G` 名称特判，待通用机制另行讨论。暂缓 `__index` 来源跳转用例：旧版 `getEquivalentLocations()` 沿变量等价关系及实际值中的变量/字段追来源；新 VM 的字段求值目前不暴露来源位置，需通用来源查询而非 `setmetatable` 名称特判。旧 `luadoc.lua` 的 class 成员字段/方法源码位置用例暂不加载：新 VM 还没有 class 类型到实现接收者字段的来源查询；保留原文件，仅迁入独立类型名与别名名回归至 `types.lua`。旧 `require-return.lua` 与 `custom.lua` 依赖 `ls.custom.playground` 及 custom alias 回调，当前新入口没有对应扩展机制；按用户确认保留原文件并暂不加载，待设计通用扩展点。以上暂缓均为用户确认。
 		- [x] 泛型 `for-in` 循环变量值：按表达式列表取得迭代器、状态和控制值，调用签名并从返回包选择循环变量槽；泛型绑定复用通用签名调用，不执行函数体或按名称特判。
 		- 实现现状：hover、completion、definition 已基于新 VM；implementation、references、diagnostic 仍是旧 `getNode`/`getVariable` 实现。其余旧用例约 9300 行（definition 1939、completion 3855、diagnostic 3489），需按能力重写后再分批迁移。

@@ -1261,6 +1261,22 @@ f()
 ]], { 'return-type-mismatch' })
 
 expectDiagnostics([[
+---@return number ~ nil
+local function f()
+    return 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number ~ nil
+local function f()
+    return 'str'
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
 ---@return number
 local function f()
     return 1

@@ -56,6 +56,7 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-optional'
         or kind == 'cat-union'
         or kind == 'cat-intersection'
+        or kind == 'cat-subtract'
 end
 
 ---@param ast LuaParser.Ast

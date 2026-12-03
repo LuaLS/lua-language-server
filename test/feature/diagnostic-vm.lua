@@ -933,6 +933,17 @@ read(nil)
 ]], {})
 
 expectDiagnostics([[
+---@param near { type: string }?
+local function read(near)
+    if not near or near.type ~= 'string' then
+        return
+    end
+    return near.type
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
 ---@class GuardedRecord
 ---@field tag integer
 ---@field value integer

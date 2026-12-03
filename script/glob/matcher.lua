@@ -5,6 +5,8 @@ local Symbol = m.S',{}[]*?/\\'
 local Char   = 1 - Symbol
 local Path   = (1 - m.S[[\/*?"<>|]])^1 * Slash
 local NoWord = #(m.P(-1) + Symbol)
+local EntryChar = 1 - m.S('/\\')
+local EntryPath = EntryChar ^ 1 * Slash
 local function whatHappened()
     return m.Cmt(m.P(1)^1, function (...)
         print(...)
@@ -15,85 +17,89 @@ local mt = {}
 mt.__index = mt
 mt.__name = 'matcher'
 
-function mt:exp(state, index)
+function mt:exp(state, index, ending)
     local exp = state[index]
     if not exp then
         return
     end
     if exp.type == 'word' then
-        return self:word(exp, state, index + 1)
+        return self:word(exp, state, index + 1, ending)
     elseif exp.type == 'char' then
-        return self:char(exp, state, index + 1)
+        return self:char(exp, state, index + 1, ending)
     elseif exp.type == '**' then
-        return self:anyPath(exp, state, index + 1)
+        return self:anyPath(exp, state, index + 1, ending)
     elseif exp.type == '*' then
-        return self:anyChar(exp, state, index + 1)
+        return self:anyChar(exp, state, index + 1, ending)
     elseif exp.type == '?' then
-        return self:oneChar(exp, state, index + 1)
+        return self:oneChar(exp, state, index + 1, ending)
     elseif exp.type == '[]' then
-        return self:range(exp, state, index + 1)
+        return self:range(exp, state, index + 1, ending)
     elseif exp.type == '/' then
-        return self:slash(exp, state, index + 1)
+        return self:slash(exp, state, index + 1, ending)
     end
 end
 
-function mt:word(exp, state, index)
-    local current = self:exp(exp.value, 1)
-    local after = self:exp(state, index)
+function mt:word(exp, state, index, ending)
+    local after = self:exp(state, index, ending)
     if after then
+        local current = self:exp(exp.value, 1, ending and #Slash)
         return current * Slash * after
     else
-        return current
+        return self:exp(exp.value, 1, ending)
     end
 end
 
-function mt:char(exp, state, index)
+function mt:char(exp, state, index, ending)
     local current = m.P(exp.value)
-    local after = self:exp(state, index)
+    local after = self:exp(state, index, ending)
     if after then
         return current * after * NoWord
     else
-        return current * NoWord
+        return current * (ending or NoWord)
     end
 end
 
-function mt:anyPath(_, state, index)
-    local after = self:exp(state, index)
+function mt:anyPath(_, state, index, ending)
+    local after = self:exp(state, index, ending)
     if after then
         return m.P {
             'Main',
             Main    = after
-                    + Path * m.V'Main'
+                    + (ending and EntryPath or Path) * m.V'Main'
         }
+    elseif ending then
+        return m.P(1) ^ 0 * ending
     else
         return Path^0
     end
 end
 
-function mt:anyChar(_, state, index)
-    local after = self:exp(state, index)
+function mt:anyChar(_, state, index, ending)
+    local after = self:exp(state, index, ending)
+    local char = ending and EntryChar or Char
     if after then
         return m.P {
             'Main',
             Main    = after
-                    + Char * m.V'Main'
+                    + char * m.V'Main'
         }
     else
-        return Char^0
+        return char ^ 0 * (ending or m.P(true))
     end
 end
 
-function mt:oneChar(_, state, index)
-    local after = self:exp(state, index)
+function mt:oneChar(_, state, index, ending)
+    local after = self:exp(state, index, ending)
+    local char = ending and EntryChar or Char
     if after then
-        return Char * after
+        return char * after
     else
-        return Char
+        return char * (ending or m.P(true))
     end
 end
 
-function mt:range(exp, state, index)
-    local after = self:exp(state, index)
+function mt:range(exp, state, index, ending)
+    local after = self:exp(state, index, ending)
     local ranges = {}
     local selects = {}
     for _, range in ipairs(exp.value) do
@@ -107,12 +113,12 @@ function mt:range(exp, state, index)
     if after then
         return current * after
     else
-        return current
+        return current * (ending or m.P(true))
     end
 end
 
-function mt:slash(_, state, index)
-    local after = self:exp(state, index)
+function mt:slash(_, state, index, ending)
+    local after = self:exp(state, index, ending)
     if after then
         return after
     else
@@ -125,15 +131,19 @@ function mt:pattern(state)
     if not state[1] then
         return nil
     end
+    -- gitignore checks each entry independently before descending into it.
+    -- Keep the end assertion inside wildcard alternatives so they can try
+    -- a later occurrence of a pattern rather than committing to a prefix.
+    local ending = self.options and self.options.fullMatch and m.P(-1) or nil
     if state.root then
-        local after = self:exp(state, 1)
+        local after = self:exp(state, 1, ending)
         if after then
             return m.C(after)
         else
             return nil
         end
     else
-        return m.C(self:anyPath(nil, state, 1))
+        return m.C(self:anyPath(nil, state, 1, ending))
     end
 end
 

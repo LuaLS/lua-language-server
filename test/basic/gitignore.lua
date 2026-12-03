@@ -100,3 +100,16 @@ assert(not ignored({ '/sub/**' }, 'sub'))
 local prefixed = glob.gitignore({ '/file.lua' }, { root = '/workspace/project' })
 assert(prefixed('/workspace/project/file.lua'))
 assert(not prefixed('/workspace/project-other/file.lua'))
+
+-- Commas and braces outside an explicit pattern group are filename characters.
+assert(ignored({ 'foo{a,b}' }, 'foo{a,b}'))
+assert(not ignored({ 'foo{a,b}' }, 'foo'))
+assert(ignored({ 'foo,bar' }, 'foo,bar'))
+assert(not ignored({ 'foo,bar' }, 'foo'))
+assert(ignored({ '/sub/foo{a,b}' }, 'sub/foo{a,b}'))
+assert(not ignored({ '/sub/foo{a,b}' }, 'elsewhere/sub/foo{a,b}'))
+-- Keep the existing grouped-pattern syntax for workspace configuration.
+assert(ignored({ '{foo,bar}' }, 'foo'))
+assert(ignored({ '{foo,bar}' }, 'bar'))
+assert(not ignored({ '{foo,bar}' }, 'foo,bar'))
+assert(ignored({ '{foo\\,bar,baz}' }, 'foo,bar'))

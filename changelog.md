@@ -2,7 +2,7 @@
 
 ## Unreleased
 <!-- Add all new changes here. They will be moved under a version at release -->
-* `FIX` Respect `.gitignore` exceptions when scanning workspace files, including match-all patterns and directory exceptions. [#3503](https://github.com/LuaLS/lua-language-server/issues/3503)
+* `FIX` Respect `.gitignore` exceptions when scanning workspace files, including match-all patterns and directory exceptions, and match literal commas and braces in standalone patterns. [#3503](https://github.com/LuaLS/lua-language-server/issues/3503)
 
 ## 3.19.2
 `2026-10-13`

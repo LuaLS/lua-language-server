@@ -16,7 +16,7 @@ local function expect(p, err)
     return p + m.T(err)
 end
 
-local parser = m.P {
+local grammar = {
     'Main',
     ['Sp']          = m.S(' \t')^0,
     ['Slash']       = m.S('/')^1,
@@ -43,6 +43,13 @@ local parser = m.P {
     ['RangeUnit']   = m.Ct(- m.P']' * m.C(m.P(1)) * (m.P'-' * - m.P']' * m.C(m.P(1)))^-1),
 }
 
+local groupedParser = m.P(grammar)
+-- A standalone pattern can contain literal commas and braces. Only the
+-- explicit brace-group syntax uses them as delimiters between patterns.
+grammar.Main = m.Ct(m.V'Pattern') + m.T'Main Failed'
+grammar.SimpleChar = m.P(1) - m.S'[]*?/'
+local parser = m.P(grammar)
+
 ---@class gitignore
 ---@field pattern string[]
 ---@field options table
@@ -62,7 +69,8 @@ function mt:addPattern(pat)
     if self.options.ignoreCase then
         pat = pat:lower()
     end
-    local states, err = parser:match(pat)
+    local selectedParser = pat:match('^[ \t]*{') and groupedParser or parser
+    local states, err = selectedParser:match(pat)
     if not states then
         self.errors[#self.errors+1] = {
             pattern = pat,

@@ -75,3 +75,18 @@ TEST_DEF [[
 ---@type <!fun():void!>
 local <?<!callback!>?>
 ]]
+
+TEST_DEF [[
+---@param callback <!fun():void!>
+function f(<?<!callback!>?>) end
+]]
+
+TEST_DEF [[
+---@vararg <!fun():void!>
+function f(<?...?>) end
+]]
+
+TEST_DEF [[
+---@param ... <!fun():void!>
+function f(<?...?>) end
+]]

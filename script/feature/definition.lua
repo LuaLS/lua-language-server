@@ -169,6 +169,12 @@ ls.feature.provider.definition(function (param, action)
         nodeId = param.document:findSnapshotNode(param.offset, 'cat-see-name')
     end
     if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'param')
+    end
+    if not nodeId then
+        nodeId = param.document:findSnapshotNode(param.offset, 'vararg-param')
+    end
+    if not nodeId then
         local classNode = param.document:findSnapshotNode(param.offset, 'class')
         if classNode then
             local start = guide.getRange(param.snapshot, classNode)
@@ -197,6 +203,21 @@ ls.feature.provider.definition(function (param, action)
         return
     end
     local kind = param.snapshot.kind[nodeId]
+    if kind == 'vararg-param' then
+        local graph = param.vm:getGraph(param.uri)
+        local functionNode = graph?.varargParameters[nodeId]
+        local typeNode = functionNode and graph?.varargTypeSources[functionNode]
+        if typeNode and param.snapshot.kind[typeNode] == 'cat-function' then
+            local typeStart, typeFinish = guide.getRange(param.snapshot, typeNode)
+            local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
+            action.push {
+                uri = param.uri,
+                range = { typeStart, typeFinish },
+                originRange = { originStart, originFinish },
+            }
+        end
+        return
+    end
     if kind == 'cat-name' or kind == 'cat-see-name'
     or kind == 'class' or kind == 'cat-entry-name' then
         local name = param.snapshot.data[nodeId]
@@ -205,14 +226,16 @@ ls.feature.provider.definition(function (param, action)
         end
         return
     end
-    if kind == 'name' then
+    if kind == 'name' or kind == 'param' then
         local start, finish = guide.getRange(param.snapshot, nodeId)
         action.push {
             uri = param.uri,
             range = { start, finish },
             originRange = { start, finish },
         }
-        local declaredType = param.vm:getGraph(param.uri)?.declaredTypes[nodeId]
+        local graph = param.vm:getGraph(param.uri)
+        local declaredType = graph?.declaredTypes[nodeId]
+            or graph?.parameters[nodeId]?.typeNode
         if declaredType and param.snapshot.kind[declaredType] == 'cat-function' then
             local typeStart, typeFinish = guide.getRange(param.snapshot, declaredType)
             action.push {

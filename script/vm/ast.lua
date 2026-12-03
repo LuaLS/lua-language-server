@@ -28,7 +28,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field definitions table<integer, integer?>
 ---@field receiverAliases table<integer, integer>
 ---@field declaredTypes table<integer, integer?>
----@field parameters table<integer, { functionNode: integer, index: integer }>
+---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer }>
 ---@field loopVariables table<integer, { index: integer, iterator?: integer }>
 ---@field inferring table<integer, true>
 ---@field declaredInitializers table<integer, integer|false|nil>
@@ -55,6 +55,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field functionDeclarations table<integer, integer[]>
 ---@field varargs table<integer, integer?>
 ---@field varargParameters table<integer, integer?>
+---@field varargTypeSources table<integer, integer?>
 ---@field implicitEnvironment? integer|false
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer }>
 ---@field globalFieldWrites? VM.GlobalFieldWrite[]
@@ -517,6 +518,36 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
     if implicitSelf then
         functionLocals.self = implicitSelf
     end
+    local parameterTypes = {}
+    local varargType
+    local signature = graph.signatures[nodeId]
+    local signatureGroup = signature and ast.annotationGroups[signature]
+    local annotation = signature
+    while signatureGroup and annotation
+    and ast.annotationGroups[annotation] == signatureGroup do
+        if ast.kind[annotation] == 'cat-param' then
+            local entry = ast.first[annotation]
+            while entry do
+                local nameNode = ast.first[entry]
+                local typeNode = nameNode and ast.next[nameNode]
+                if  nameNode
+                and ast.kind[nameNode] == 'cat-entry-name'
+                and typeNode then
+                    local name = ast.data[nameNode]
+                    if name == '...' then
+                        varargType = typeNode
+                    else
+                        parameterTypes[name] = typeNode
+                    end
+                end
+                entry = ast.next[entry]
+            end
+        elseif ast.kind[annotation] == 'cat-vararg' then
+            varargType = ast.first[annotation]
+        end
+        annotation = ast.next[annotation]
+    end
+    bindings.varargTypeSources[nodeId] = varargType
     local parameter = ast.first[parameters]
     local parameterIndex = 0
     while parameter do
@@ -532,7 +563,11 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
                     bindings.receiverAliases[name] = implicitSelf
                 end
                 parameterIndex = parameterIndex + 1
-                bindings.parameters[name] = { functionNode = nodeId, index = parameterIndex }
+                bindings.parameters[name] = {
+                    functionNode = nodeId,
+                    index = parameterIndex,
+                    typeNode = parameterTypes[ast.data[name]],
+                }
             end
         end
         parameter = ast.next[parameter]
@@ -1108,6 +1143,7 @@ function Graph:__init(ast, parent)
         self.functionDeclarations = parent.functionDeclarations
         self.varargs              = parent.varargs
         self.varargParameters     = parent.varargParameters
+        self.varargTypeSources   = parent.varargTypeSources
         self.fieldReadScopes      = parent.fieldReadScopes
         self.fieldScopeParents    = parent.fieldScopeParents
         self.fieldScopeHasJumps   = parent.fieldScopeHasJumps
@@ -1141,6 +1177,7 @@ function Graph:__init(ast, parent)
     self.functionDeclarations = {}
     self.varargs              = {}
     self.varargParameters     = {}
+    self.varargTypeSources   = {}
     self.fieldReadScopes      = {}
     self.fieldScopeParents    = {}
     self.fieldScopeHasJumps   = {}

@@ -212,6 +212,15 @@ ls.feature.provider.definition(function (param, action)
             range = { start, finish },
             originRange = { start, finish },
         }
+        local declaredType = param.vm:getGraph(param.uri)?.declaredTypes[nodeId]
+        if declaredType and param.snapshot.kind[declaredType] == 'cat-function' then
+            local typeStart, typeFinish = guide.getRange(param.snapshot, declaredType)
+            action.push {
+                uri = param.uri,
+                range = { typeStart, typeFinish },
+                originRange = { start, finish },
+            }
+        end
         return
     end
     local declarations = param.vm:getDefinitions(param.uri, nodeId)

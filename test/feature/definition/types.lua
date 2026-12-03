@@ -70,3 +70,8 @@ TEST_DEF [[
 ---@alias List<T> T[]
 ---@type List<?T?>
 ]]
+
+TEST_DEF [[
+---@type <!fun():void!>
+local <?<!callback!>?>
+]]

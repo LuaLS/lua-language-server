@@ -1,0 +1,46 @@
+# LuaLS 4.0 迁移交接（2026-12-03）
+
+## 恢复工作
+
+- 分支：`explore/coder-flow-graph`。交接时所有工作区改动纳入本地提交；本次只提交，不推送。换机前需让新机器能取得这些提交，仅拉取尚未同步的远端分支不会包含本次工作。
+- 当前优先级：完成 `test/parser`、`test/coder`、`test/node`、`test/feature` 的旧测试迁移，不推进其他开发。活跃 OpenSpec 变更见 [rewrite-ast-vm](../../openspec/changes/rewrite-ast-vm/tasks.md)，最近核对为 142/151，`7.4g` 仍未完成。
+- 先读 [协作指南](../../AGENTS.md)、[诊断工作流程](diagnostic-workflow.md)与[诊断事实台账](../skills/luals-server-dev/references/facts/type-check.md)。[旧阻塞报告](migration-blockers.md)部分段落已过时，以本页、最新源码与 OpenSpec 中已确认的决策为准；任务清单的历史描述也不是当前注册状态。
+- 子代理按难度分工：高难语义由主代理负责；确需委派，先给方案、范围、反例和验收命令。低难且可独立验收的工作可委派，必要时给操作步骤。单次不超过 20 步，按交接点续跑。
+
+## 本阶段已落地
+
+| 提交 | 内容 |
+| --- | --- |
+| `449767945` | D2：普通表具名点号读取仅在 VM 确认字段缺失时报告；未扩大到普通表的方法或动态键，不改 VM。 |
+| `a5ead79e5` | D4：保留紧跟函数参数列表和匹配 `end` 的两种行尾 `---@async`；归属不唯一不绑定。独立前置注解不在本轮范围内。 |
+| `aeeff5c0d`、`d06646cde` | D3：迁入提前返回、重赋 `nil`、普通下标及 `and` / `or` 短路对照。普通下标与点号共用字段节点，provider 已覆盖。 |
+| `96c32beec` | D3：普通赋值的右值可从语法证明非 `nil`，且其余可达路径也证明非 `nil` 时，合流读取不再误报；可空右值仍报，声明类型不变。 |
+| `bf084e565`、`b96a2bece` | D3：迁入同类型 `@cast`、连续提前返回、闭包内守卫、动态键删除与多返回值正反对照。 |
+
+[审阅台账](code-review-log.md)与[审阅任务](code-review-tasks.md)另记 `CR-018` 至 `CR-020` 定向回归通过，并未推进审阅基线或扩大审阅覆盖。
+
+## 7.4g 剩余工作
+
+已迁 44 个诊断 provider；唯一未注册的是 `undefined-global`。旧用例还没有逐条对账，剩余数量未知，不能把旧文件行数当作待迁用例数。
+
+| 项目 | 接手建议 |
+| --- | --- |
+| B1 `undefined-global` | 已定：用自定义全局验证已定义和未定义的读取，不等标准库或 LSP。注册会影响裸环境中借用全局名的既有测试，需一并妥善处理。先核对 `script/feature/diagnostic/init.lua` 与 `global-scope.lua`。 |
+| D3 `need-check-nil` | 对照 `test/feature/diagnostic/need-check-nil.lua` 与新套件；已通过、未被等价对照覆盖的可直接迁。闭包写入跟踪单独复核，不把已有的闭包内守卫覆盖误算成闭包写入能力。 |
+| D6 Lua 5.5 | 先验证解析快照前设置版本，分别核对 `global` 的 `unknown-cast-variable` 和命名变参；不要在 `TEST_FRAME` 回调里才切版本并假定首次解析已使用新配置。 |
+| D4 `await-in-sync` | 剩余独立前置注解：表构造字段和赋值函数字面量的绑定，不重做行尾归属。 |
+| D1 / D5 | 高难：类型比较需 VM 相容性规则；字段/方法 `deprecated` 需可靠的声明来源，不能靠 B1 自动解决。 |
+
+B2 是旧 `vfile` 的 LSP 诊断调度，独立处理，不阻塞 feature 迁移验收。D7 是已记录差异，不默认全是必修。不要因此勾选整个 `7.4g`。OpenSpec 变更严格校验曾报已有重复任务号 `6.3c`，本阶段未顺手修复。
+
+## 新机器验证
+
+按 [make.bat](../../make.bat) 构建本仓库宿主，不用上游发行版替代。之后从 `server` 根目录运行：
+
+```cmd
+bin\lua-language-server.exe main.lua --test feature.diagnostic-vm
+bin\lua-language-server.exe main.lua --test tools.facts
+bin\lua-language-server.exe main.lua --test
+```
+
+`test/feature/init.lua` 的 `TEST_FRAME` 等快照后调用 feature，无需真实 LSP；默认不加载标准库。换机前最后一次代码变动的全量测试通过，相关 VS Code 问题面板为 0。未跑外部诊断基线；若后续需要对比，先核对实际外部入口及诊断组，勿用旧引擎结果替代。

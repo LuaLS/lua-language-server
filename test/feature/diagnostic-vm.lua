@@ -1472,6 +1472,182 @@ trigger()
 ]], { 'await-in-sync' }, anyStatusAwait)
 
 expectDiagnostics([[
+local f = function () ---@async
+end
+
+local function syncFunction()
+    <?f?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local f = function() end ---@async
+
+local function syncFunction()
+    <?f?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local function asyncFunction() ---@async
+    asyncFunction()
+end
+asyncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local m = {}
+
+function m.register(name, def)
+    print(name, def)
+end
+
+m.register('initialized') {
+    function (params) ---@async
+        local _ = params
+    end
+}
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local a = function () ---@async
+end
+local b = function () end
+local c = function () end
+
+local function syncFunction()
+    a()
+    b()
+    c()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local value = 1 ---@async
+
+local function syncFunction()
+    print(value)
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local holder = { run = function () end } ---@async
+
+local function syncFunction()
+    holder.run()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local holder = {
+    run = function () ---@async
+    end,
+}
+
+local function syncFunction()
+    <?holder.run?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local outer = function ()
+    return function () end end ---@async
+
+local function syncFunction()
+    outer()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+do
+    local _ = 1
+end ---@async
+
+local function syncFunction()
+    print(1)
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local function asyncLike()
+    local _ = 1
+end ---@async
+
+local function syncFunction()
+    <?asyncLike?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local first, second = function () end, function () ---@async
+    local _ = 1
+end
+
+local function syncFunction()
+    first()
+    <?second?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local a, b = function () end, function () end ---@async
+
+local function syncFunction()
+    a()
+    <?b?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local function call(f)
+    return f()
+end
+
+local f = call(function () end) ---@async
+
+local function syncFunction()
+    f()
+end
+syncFunction()
+]], {}, anyStatusAwait)
+
+expectDiagnostics([[
+local function outer() ---@async
+    local function inner()
+    end
+    inner()
+end
+
+local function syncFunction()
+    <?outer?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+---@overload fun(): nil
+local function base() ---@async
+    return nil
+end
+
+local function syncFunction()
+    <?base?>()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
 local _ENV = nil
 print(1)
 ]], { 'global-in-nil-env' })

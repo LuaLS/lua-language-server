@@ -1153,7 +1153,13 @@ end
 function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     local annotation = graph.signatures[nodeId]
     if annotation and ls.vm.hasOverloads(ast, annotation) then
-        return ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
+        local signatures, complete = ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
+        if signatures and ast.asyncFunctions?[nodeId] then
+            for _, member in ipairs(signatures.signatures) do
+                member.async = true
+            end
+        end
+        return signatures, complete
     end
     local signature, complete
     if ast.kind[annotation] == 'cat-function' then
@@ -1166,6 +1172,9 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
         signature.name = graph.functionNames?[nodeId]
         signature.noReturn = graph.noReturnSignatures[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
+        if ast.asyncFunctions?[nodeId] then
+            signature.async = true
+        end
     end
     return signature, complete
 end

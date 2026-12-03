@@ -13,3 +13,10 @@
 - 证据：`test/feature/diagnostic-vm.lua`（`undefined-doc-param` 的未定义与已定义对照、方法 `self`、`incomplete-signature-doc` 的缺参数与多返回值）。
 - 代码：`script/feature/diagnostic/providers/undefined-doc-param.lua`、`script/feature/diagnostic/providers/incomplete-signature-doc.lua`；行号比较使用 `script/feature/diagnostic/text.lua` 的 `rowOf`。
 - 状态：成立（2026-12-03）。
+
+## F3 行尾 `@async` 按函数边界绑定
+
+- 断言：函数参数列表的 `)` 或匹配的 `end` 后，同一行能唯一确定归属的 `---@async` 写入快照；VM 将标记合并到函数签名和重载签名。非函数块的 `end`、包住函数值的调用或表构造尾部不视为函数边界。
+- 证据：`test/parser/snapshot.lua`、`test/feature/diagnostic-vm.lua`（两种行尾写法、同行不同函数、非函数块、重载、同步调用点）。
+- 代码：`script/parser/init.lua`、`script/parser/expression.lua`、`script/vm/signature.lua`。
+- 状态：成立（2026-12-03）。目标工程的现有扫描入口仅报告语法错误，`await-in-sync` 基线不可测。

@@ -122,5 +122,12 @@
 
 - 断言：可空形参通过提前返回的判空守卫后，第一次点号读取不报；显式重新赋 `nil` 后，第二次点号读取报告一次，范围覆盖接收者。
 - 证据：`test/feature/diagnostic-vm.lua` 的可空记录形参对照用例。
-- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 消费 `VM:evaluate` 的读点值；`script/vm/semantic.lua` 在读点应用流分析结果。当前 provider 未检查方括号下标接收者。
-- 状态：点号对照成立（2026-12-03）；本轮仅迁测试，无生产逻辑变更，未跑外部基线。
+- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 消费 `VM:evaluate` 的读点值；`script/vm/semantic.lua` 在读点应用流分析结果。
+- 状态：点号对照成立（2026-12-03）；仅迁测试，无生产逻辑变更，未跑外部基线。
+
+## T8 普通下标与短路守卫的判空诊断
+
+- 断言：普通下标与点号共享 `field` 节点；可空数组形参直接取下标时报，提前返回守卫后不报。简单 `and` 与判空 `or` 的右侧点号访问不报。
+- 证据：`test/feature/diagnostic-vm.lua` 的四条回归。另实测把提前返回换成分支内给可空数组形参赋非空默认值，合流读取仍误报一条；该失败用例未纳入默认套件。
+- 代码：`script/parser/expression.lua` 的 `fieldAccess` 为普通下标生成 `field`；`script/vm/semantic.lua` 的 `evaluateInitializer` 优先读取形参类型，早于 `graph.valueReads` 的合流路径。
+- 状态：四条回归通过；分支赋默认值后合流仍未满足（2026-12-03）。未改生产逻辑，未跑外部基线。

@@ -841,6 +841,44 @@ read(nil)
 ]], { 'need-check-nil' })
 
 expectDiagnostics([[
+---@param items integer[]?
+local function read(items)
+    return <?items?>[1]
+end
+read(nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@param items integer[]?
+local function read(items)
+    if not items then
+        return
+    end
+    return items[1]
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@param item { value: integer }?
+local function read(item)
+    return item and item.value
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
+---@param item { value: integer }?
+local function read(item)
+    if item == nil or item.value ~= 1 then
+        return
+    end
+    return item.value
+end
+read(nil)
+]], {})
+
+expectDiagnostics([[
 ---@type number?
 local x
 print(x.y)

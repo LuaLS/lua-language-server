@@ -1,15 +1,13 @@
-local pd = require 'feature.diagnostic.parser-diagnostics'
+local syntax = require 'feature.diagnostic.providers.syntax'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function trailingSpaceProvider(param, callback)
     local ast = param.ast
-    local text = ast.code
-    local delayer = ls.task.newThrottledDelayer(5000)
+    local text = param.text
     local pos = 1
     while pos <= #text do
-        delayer:delay()
         local lineEnd = text:find('[\r\n]', pos)
         local lineText
         if lineEnd then
@@ -28,12 +26,15 @@ local function trailingSpaceProvider(param, callback)
             end
             local start  = pos + first - 2
             local finish = pos + #lineText - 1
-            if not pd.isInStringOrComment(ast, start, finish) then
-                if first == 1 then
-                    pd.push(callback, 'trailing-space', start, finish, 'Line contains only whitespace.')
-                else
-                    pd.push(callback, 'trailing-space', start, finish, 'Trailing whitespace.')
-                end
+            if not syntax.isInStringOrComment(ast, start, finish) then
+                callback {
+                    code    = 'trailing-space',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = first == 1 and 'Line contains only whitespace.' or 'Trailing whitespace.',
+                    tags    = { ls.spec.DiagnosticTag.Unnecessary },
+                }
             end
         end
         if not lineEnd then

@@ -6,11 +6,6 @@
 local function expectDiagnostics(script, expected, config)
     script = script:gsub('\n$', '')
     local results, catched = TEST_FRAME(script, function (catched, uri, scope)
-        if config then
-            for option, value in pairs(config) do
-                scope.config:set(scope.uri, option, value)
-            end
-        end
         local globalsUri = scope.uri / 'diagnostic-globals.lua'
         local globalsFile <close> = ls.file.setServerText(globalsUri, [[
 function Consume(...) end
@@ -23,13 +18,8 @@ function Consume(...) end
         local diagnostics = ls.feature.diagnostic(uri)
         scope.vm:publish(globalsUri, nil)
         scope.vm:flushPublications()
-        if config then
-            for option in pairs(config) do
-                scope.config:set(scope.uri, option, nil)
-            end
-        end
         return diagnostics
-    end)
+    end, config)
     results = results or {}
     local details = {}
     for index, diag in ipairs(results) do
@@ -408,6 +398,13 @@ local x = 1
 Consume(x)
 ---@cast x integer
 ]], {})
+
+expectDiagnostics([[
+global x
+---@cast x integer
+]], {}, {
+    ['Lua.runtime.version'] = 'Lua 5.5',
+})
 
 expectDiagnostics([[
 local function f(x)

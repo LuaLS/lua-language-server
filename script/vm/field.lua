@@ -650,7 +650,17 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
                 local start, finish = guide.getRange(ast, write.loop)
                 inLoop = offset >= start and offset < finish
             end
-            if write.finish <= offset or inLoop or graph.fieldScopeHasJumps[write.scope] then
+            local inInitializer = false
+            local initializer = write.initializer
+            if type(initializer) == 'number' and ast.kind[initializer] == 'function' then
+                local start, finish = guide.getRange(ast, initializer)
+                inInitializer = offset >= start and offset < finish
+            end
+            if  write.finish <= offset
+            or  inLoop
+            or  inInitializer
+            or  graph.fieldScopeHasJumps[write.scope]
+            then
                 local conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope]
                 if not add(write, conditional) then
                     return nil, false

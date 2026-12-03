@@ -47,6 +47,9 @@ local viewValue
 ---@param seen table<table, true>
 ---@return string
 local function viewTableValue(value, seen)
+    if ls.vm.isFunctionSignature(value) then
+        return 'function'
+    end
     local union = ls.vm.asUnion(value)
     if union then
         local names = {}

@@ -393,3 +393,14 @@ TEST_HOVER([[
 for k, <?v?> in pairs(t) do
 end
 ]], 'local v: Class')
+
+TEST_HOVER([[
+local mt = {}
+
+function mt:test(a, b)
+    self:<?test?>()
+end
+]], {
+    '(method) self.test: function',
+    'function mt:test(a: any, b: any)',
+})

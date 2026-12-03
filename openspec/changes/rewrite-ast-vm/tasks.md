@@ -198,4 +198,4 @@
 		- 实现现状：hover、completion、definition 已基于新 VM；implementation、references、diagnostic 仍是旧 `getNode`/`getVariable` 实现。其余旧用例约 9300 行（definition 1939、completion 3855、diagnostic 3489），需按能力重写后再分批迁移。
 		- hover 剩余缺口：`---@async` 的 `async function` 展示、`(upvalue)` 判定、命名 vararg `...args` 的 `{ n: integer } & any[]` 视图、`---@return ... T` 的展开行、`---@see` 与字面量专项条目。
 		- hover 缺口：声明位置与赋值目标返回 nil；字段读取先命中接收者（`object.value` 得 `table`）；签名展示为 `table`；vararg 形参与 `...` 解构无类型；旧 `items` 多行详情无对应。
-		- completion 只提供可见局部。definition 已拆分词法/语法来源与语义值来源 provider；签名值携带 URI 和 AST 来源节点，泛型实例化保留来源，语义 provider 覆盖函数类型注解、直接与嵌套泛型调用返回的函数值来源及返回槽回归后，删除对应旧语法追踪路径。class 匿名表基类型来源及 7.4d 中其他已确认暂缓项仍待后续通用语义能力。
+		- completion 只提供可见局部。definition 已拆分词法/语法来源与语义值来源 provider；签名值携带 URI 和 AST 来源节点，泛型实例化保留来源，语义 provider 覆盖函数类型注解、直接与嵌套泛型调用返回的函数值来源及返回槽回归后，删除对应旧语法追踪路径。函数类型泛型使用 `fun<T>` 内联写法，不迁移独立 `---@generic` 与 `---@type fun()` 组合。class 匿名表基类型来源及 7.4d 中其他已确认暂缓项仍待后续通用语义能力。

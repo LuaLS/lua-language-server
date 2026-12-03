@@ -138,6 +138,13 @@ local <?<!result!>?> = f(k)
 ]]
 
 TEST_DEF [[
+---@type fun<T>(x: T): T
+local f
+
+local <?<!result!>?> = f(<!function () end!>)
+]]
+
+TEST_DEF [[
 ---@generic T
 ---@param x T
 ---@return fun():T

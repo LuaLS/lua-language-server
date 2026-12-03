@@ -1,72 +1,72 @@
----@param node Node
+local guide = require 'parser.guide'
+
+--- 判断值是否显式包含 `nil` 成员。
+---@param value? VM.Value
 ---@return boolean
-local function mayBeNil(node)
-    if node.kind == 'type' then
-        ---@cast node Node.Type
-        return node.typeName == 'nil'
+local function explicitlyNilable(value)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return false
     end
-    if node.kind == 'union' then
-        ---@cast node Node.Union
-        for _, v in ipairs(node.values) do
-            if v.kind == 'type' and v.typeName == 'nil' then
+    local union = ls.vm.asUnion(expanded)
+    if union then
+        for index = 1, union.n do
+            if union[index] == nil then
                 return true
             end
         end
+        return false
     end
-    return false
+    return expanded == nil
 end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function needCheckNilProvider(param, callback)
-    local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
-        return
+    local ast, uri = param.ast, param.uri
+    local vm = param.scope.vm
+    local graph = vm:getGraph(uri)
+
+    ---@param read integer
+    local function check(read)
+        if ast.kind[read] ~= 'read' or not (graph and graph.definitions[read]) then
+            return
+        end
+        local declaration = graph.definitions[read]
+        local value, valueComplete = vm:evaluate(uri, read)
+        if not valueComplete then
+            return
+        end
+        if value == nil and graph.initializers[declaration] == nil
+        and graph.declaredInitializers[declaration] == nil then
+            return
+        end
+        if explicitlyNilable(value) then
+            local start, finish = guide.getRange(ast, read)
+            callback {
+                code    = 'need-check-nil',
+                level   = 0,
+                start   = start,
+                finish  = finish,
+                message = 'Need check nil.',
+            }
+        end
     end
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, var in ipairs(ast.nodesMap['var']) do
-        delayer:delay()
-        ---@cast var LuaParser.Node.Var
-        if not var.loc or var.value then
-            goto continueVar
-        end
-        local checkNil = false
-        local parent = var.parent
-        if not parent then
-            goto continueVar
-        end
-        if parent.kind == 'call' then
-            ---@cast parent LuaParser.Node.Call
-            if parent.node == var then
-                checkNil = true
+
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'call' or kind == 'safe-call' then
+            local callee = ast.first[node]
+            if callee then
+                check(callee)
+            end
+        elseif kind == 'field' or kind == 'method'
+        or kind == 'safe-field' or kind == 'safe-method' then
+            local receiver = ast.first[node]
+            if receiver then
+                check(receiver)
             end
         end
-        if parent.kind == 'field' then
-            ---@cast parent LuaParser.Node.Field
-            if parent.last == var then
-                checkNil = true
-            end
-        end
-        if not checkNil then
-            goto continueVar
-        end
-        local node = vfile:getNode(var)
-        if not node then
-            goto continueVar
-        end
-        if not mayBeNil(node) then
-            goto continueVar
-        end
-        callback {
-            code    = 'need-check-nil',
-            level   = 0,
-            start   = var.start,
-            finish  = var.finish,
-            message = 'Need check nil.',
-        }
-        ::continueVar::
     end
 end
 

@@ -54,7 +54,8 @@ function M.minParameters(signature)
     local parameters = signature.parameters
     for index = #parameters, 1, -1 do
         local entry = parameters[index]
-        if not entry.optional and not M.nilable(entry) then
+        if not entry.variadic and not entry.spread
+        and not entry.optional and not M.nilable(entry) then
             return index
         end
     end
@@ -67,6 +68,11 @@ end
 function M.maxParameters(signature)
     if signature.variadic then
         return nil
+    end
+    for _, entry in ipairs(signature.parameters) do
+        if entry.variadic or entry.spread then
+            return nil
+        end
     end
     return #signature.parameters
 end
@@ -199,6 +205,25 @@ function M.returnValues(ast, statement)
         value = ast.next[value]
     end
     return values
+end
+
+--- 取得签名槽位的期望类型；`any`/`unknown` 返回 `nil`。
+---@param entry VM.SignatureEntry
+---@return VM.Value? value
+---@return string? view
+function M.expectedOf(entry)
+    if entry.value then
+        return entry.value, ls.vm.viewValue(entry.value)
+    end
+    local name = entry.type
+    if name == 'any' or name == 'unknown' then
+        return nil
+    end
+    local value = ls.vm.typeValue(name)
+    if not value then
+        return nil
+    end
+    return value, name
 end
 
 return M

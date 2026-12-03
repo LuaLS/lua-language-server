@@ -498,7 +498,7 @@ expectDiagnostics([[
 local function f(x)
 end
 f(1)
-]], {})
+]], { 'param-type-mismatch' })
 
 expectDiagnostics([[
 ---@param events integer # Event flags (SELECT_READ | SELECT_WRITE)
@@ -691,10 +691,280 @@ print(a, b)
 ]], { 'unbalanced-assignments' })
 
 expectDiagnostics([[
+local t = { foo = 1 }
+print(t.foo)
+]], {})
+
+expectDiagnostics([[
+local t = { foo = 1 }
+print(t.bar)
+]], {})
+
+expectDiagnostics([[
+local t = {}
+t.bar = 1
+print(t.bar)
+]], {})
+
+expectDiagnostics([[
+local t = {}
+print(t.bar)
+]], {})
+
+expectDiagnostics([[
 local t = {}
 t.a, t.b = 1
 print(t.a, t.b)
 ]], { 'unbalanced-assignments' })
+
+expectDiagnostics([[
+---@class C
+---@field foo number
+local C = {}
+
+---@param c C
+local function f(c)
+    print(c.foo)
+end
+f(C)
+]], {})
+
+expectDiagnostics([[
+---@class C
+---@field foo number
+local C = {}
+
+---@param c C
+local function f(c)
+    print(c.bar)
+end
+f(C)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+---@class C
+---@field name string
+
+---@type C
+local c
+print(c.age)
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local t = nil
+print(t.bar)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@type fun(...): table & { n: integer }
+local pack
+
+local t = pack(1, 2)
+print(t.n)
+]], {})
+
+expectDiagnostics([[
+---@param key string?
+local function check(key)
+    local target = {}
+    target[key:upper()] = true
+end
+check('a')
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@class shortCircuitValue
+---@field finish integer
+
+---@param x shortCircuitValue?
+local function check(x)
+    return x.finish
+end
+check(nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+---@type number?
+local x
+print(x.y)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+local x = nil
+print(x.y)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+local x = 1
+print(x.y)
+]], {})
+
+expectDiagnostics([[
+---@type any
+local x
+print(x.y)
+]], {})
+
+expectDiagnostics([[
+---@class A
+---@field type string
+
+---@param a A?
+local function f(a)
+    print(a.type)
+end
+f(nil)
+]], { 'need-check-nil' })
+
+expectDiagnostics([[
+local param
+
+local function f()
+    if param then
+        print(param.anything)
+        param:anyMethod()
+    end
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@type number
+local x = 'str'
+print(x)
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@type number
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+---@type number?
+local x = nil
+print(x)
+]], {})
+
+expectDiagnostics([[
+---@type string
+X = 1
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@type integer
+local x = 1.5
+print(x)
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@type number
+local x
+x = 'str'
+print(x)
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@type { a: integer }
+local t = 1
+print(t)
+]], { 'assign-type-mismatch' })
+
+expectDiagnostics([[
+---@class Dup
+local d1 = { a = 1 }
+
+---@class Dup
+local d2 = { b = 2 }
+
+print(d1.a, d2.b)
+]], {})
+
+expectDiagnostics([[
+---@param x table<integer, any>
+local function f(x)
+end
+---@param x any[]
+local function check(x)
+    f(x)
+end
+check({})
+]], {})
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+f('str')
+]], { 'param-type-mismatch' })
+
+expectDiagnostics([[
+---@param x string
+local function f(x)
+end
+---@param x string?
+local function check(x)
+    local result = x and f(x)
+    f(x)
+    return result
+end
+check('a')
+]], { 'param-type-mismatch' })
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 'str'
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@return number
+local function f()
+    return 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number
+---@return string
+local function f()
+    return 1, 2
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@return number ~ nil
+local function f()
+    return 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number
+local function f()
+    ---@type string
+    local s
+    return s
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@class AnyMemberNode
+---@field n AnyMemberNode | any
+
+---@param o AnyMemberNode
+---@return string
+local function f(o)
+    return o.n
+end
+f({})
+]], {})
 
 expectDiagnostics([[
 local x = 1, 2

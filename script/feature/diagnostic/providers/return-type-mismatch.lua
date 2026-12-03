@@ -1,66 +1,87 @@
-local define = require 'feature.diagnostic.define'
+local guide = require 'parser.guide'
+local info = require 'feature.diagnostic.signature-info'
+
+--- 判断签名是否接受该返回槽的值。
+---@param signature VM.Signature
+---@param index integer
+---@param actual VM.Value?
+---@return boolean accepted
+---@return string? expectedView
+local function accepts(signature, index, actual)
+    if signature.canInferReturns then
+        return true
+    end
+    local entry = signature.returns[index]
+    if not entry then
+        return true
+    end
+    local expect, view = info.expectedOf(entry)
+    if not expect then
+        return true
+    end
+    if ls.vm.canCast(actual, expect) == false then
+        return false, view
+    end
+    return true
+end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function returnTypeMismatchProvider(param, callback)
-    local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
-        return
-    end
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, ret in ipairs(ast.nodesMap['return']) do
-        delayer:delay()
-        ---@cast ret LuaParser.Node.Return
-        if #ret.exps == 0 then
-            goto continue
+    local ast, uri = param.ast, param.uri
+    local vm = param.scope.vm
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function' then
+            local value = vm:evaluate(uri, node)
+            local signatures = {}
+            info.each(value, function (signature)
+                signatures[#signatures+1] = signature
+            end)
+            if #signatures > 0 then
+                local parameters = ast.first[node]
+                local body = parameters and ast.next[parameters]
+                local statement = body and ast.first[body]
+                while statement do
+                    if ast.kind[statement] == 'return' then
+                        local values = info.returnValues(ast, statement)
+                        for index, expression in ipairs(values) do
+                            local expressionKind = ast.kind[expression]
+                            local actual, complete
+                            if  expressionKind ~= 'call'
+                            and expressionKind ~= 'safe-call'
+                            and expressionKind ~= 'varargs' then
+                                actual, complete = vm:evaluate(uri, expression)
+                            end
+                            if complete then
+                                local rejected = true
+                                local expectedView
+                                for _, signature in ipairs(signatures) do
+                                    local accepted, view = accepts(signature, index, actual)
+                                    if accepted then
+                                        rejected = false
+                                        break
+                                    end
+                                    expectedView = expectedView or view
+                                end
+                                if rejected and expectedView then
+                                    local start, finish = guide.getRange(ast, expression)
+                                    callback {
+                                        code    = 'return-type-mismatch',
+                                        level   = 0,
+                                        start   = start,
+                                        finish  = finish,
+                                        message = 'Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.'
+                                            % { index, expectedView, ls.vm.viewValue(actual) },
+                                    }
+                                end
+                            end
+                        end
+                    end
+                    statement = ast.next[statement]
+                end
+            end
         end
-        local parent = ret.parent
-        if not parent or parent.kind ~= 'function' then
-            goto continue
-        end
-        local funcNode = vfile:getNode(parent)
-        if not funcNode or funcNode.kind ~= 'function' then
-            goto continue
-        end
-        ---@cast funcNode Node.Function
-        if #funcNode.returnsDef == 0 then
-            goto continue
-        end
-        for i, exp in ipairs(ret.exps) do
-            local actual = vfile:getNode(exp)
-            if not actual then
-                goto continueExp
-            end
-            if actual.kind == 'select' then
-                ---@cast actual Node.Select
-                actual = actual.value
-            end
-            local expect = funcNode:getReturn(i)
-            if not expect then
-                goto continueExp
-            end
-            if expect.kind == 'type' and (expect.typeName == 'any' or expect.typeName == 'unknown') then
-                goto continueExp
-            end
-            if define.hasAnyMember(actual) or define.hasAnyMember(actual:simplify()) then
-                goto continueExp
-            end
-            local castResult = actual >> expect
-            if castResult then
-                goto continueExp
-            end
-            callback {
-                code    = 'return-type-mismatch',
-                level   = 0,
-                start   = exp.start,
-                finish  = exp.finish,
-                message = ('Annotations specify that return value #%d has a type of `%s`, returning value of type `%s` here instead.'):format(i, expect:view(), actual:view()),
-            }
-            ::continueExp::
-        end
-        ::continue::
     end
 end
 

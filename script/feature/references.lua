@@ -1,13 +1,17 @@
----@type Feature.Provider<Feature.References.Param>
-local providers = ls.feature.helper.providers()
+local guide = require 'parser.guide'
 
 ---@class Feature.References.Param
 ---@field uri Uri
 ---@field offset integer
 ---@field scope Scope
 ---@field vm VM
----@field sources LuaParser.Node.Base[]
+---@field snapshot LuaParser.Ast
+---@field document Document
+---@field sources integer[] # 覆盖位置的快照节点，内层在前
 ---@field includeDeclaration boolean
+
+---@type Feature.Provider<Feature.References.Param>
+local providers = ls.feature.helper.providers()
 
 ---@async
 ---@param uri Uri
@@ -15,28 +19,27 @@ local providers = ls.feature.helper.providers()
 ---@param includeDeclaration boolean?
 ---@return Location[]
 function ls.feature.references(uri, offset, includeDeclaration)
-    ls.scope.waitReady(uri)
-    local sources, scope = ls.scope.findSources(uri, offset)
-    if not sources or #sources == 0 or not scope then
+    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    if not snapshot or not document or not scope then
         return {}
     end
-
+    ---@type Feature.References.Param
     local param = {
-        uri                = uri,
-        offset             = offset,
-        scope              = scope,
-        vm                 = scope.vm,
-        sources            = sources,
+        uri = uri,
+        offset = offset,
+        scope = scope,
+        vm = scope.vm,
+        snapshot = snapshot,
+        document = document,
+        sources = ls.feature.helper.collectSources(snapshot, offset),
         includeDeclaration = includeDeclaration ~= false,
     }
-
     local results = providers.runner(param)
-
     return ls.feature.helper.organizeResultsByRange(results)
 end
 
----@param callback async fun(param: Feature.References.Param, action: Feature.ProviderActions<Location>)
----@param priority integer? # 优先级
+---@param callback fun(param: Feature.References.Param, action: Feature.ProviderActions<Location>)
+---@param priority integer?
 ---@return fun() disposable
 function ls.feature.provider.references(callback, priority)
     providers.queue:insert(callback, priority)
@@ -45,163 +48,308 @@ function ls.feature.provider.references(callback, priority)
     end
 end
 
----@param key Node.Key
----@return string | number | boolean?
-local function keyLiteral(key)
-    if type(key) ~= 'table' then
-        ---@cast key string | number | boolean
-        return key
-    end
-    ---@cast key Node.Value
-    return key.literal
-end
+local declarationKinds = {
+    ['name']         = true,
+    ['param']        = true,
+    ['vararg-param'] = true,
+}
 
----@param action Feature.ProviderActions<Location>
----@param param Feature.References.Param
----@param variable Node.Variable
-local function collectRefs(action, param, variable)
-    local effective = variable.masterVariable or variable
-    local key = keyLiteral(effective.key)
-    for _, eq in ipairs(effective.allEquivalents) do
-        if eq.kind == 'variable' then
-            ---@cast eq Node.Variable
-            if keyLiteral(eq.key) == key then
-                if param.includeDeclaration then
-                    local location = eq:getLocation()
-                    if location then
-                        action.push(ls.feature.helper.convertLocation(location))
-                    end
-                    for assign in eq:eachAssign() do
-                        if assign.location then
-                            action.push(ls.feature.helper.convertLocation(assign.location))
-                        end
-                    end
-                end
-                for usage in eq:eachUsage() do
-                    action.push(ls.feature.helper.convertLocation(usage))
+local fieldKinds = {
+    ['field']       = true,
+    ['safe-field']  = true,
+    ['method']      = true,
+    ['safe-method'] = true,
+}
+
+local symbolKinds = { 'read', 'name', 'param', 'vararg-param', 'field', 'safe-field', 'method', 'safe-method', 'table-name' }
+
+--- 查找包含指定位置的最内层表构造。
+---@param ast LuaParser.Ast
+---@param offset integer
+---@return integer?
+local function enclosingTable(ast, offset)
+    local found, foundSize
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'table' then
+            local start, finish = guide.getRange(ast, node)
+            if start <= offset and offset <= finish then
+                local size = finish - start
+                if not foundSize or size < foundSize then
+                    found, foundSize = node, size
                 end
             end
-        else
-            ---@cast eq Node.Field
-            if param.includeDeclaration and eq.location then
-                action.push(ls.feature.helper.convertLocation(eq.location))
+        end
+    end
+    return found
+end
+
+--- 查找以指定表构造为初值的局部声明。
+---@param ast LuaParser.Ast
+---@param tableNode integer
+---@return integer?
+local function tableOwner(ast, tableNode)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'local' then
+            local name = ast.first[node]
+            if ast.kind[name] == 'cat-attributes' then
+                name = ast.next[name]
+            end
+            local first = name
+            local value = name
+            while ast.kind[value] == 'name' do
+                value = ast.next[value]
+            end
+            while value do
+                if value == tableNode then
+                    return first
+                end
+                value = ast.next[value]
             end
         end
     end
 end
 
--- 变量与参数的引用
+--- 查找光标处最内层的符号节点。
+---@param param Feature.References.Param
+---@return integer?
+local function findSymbolNode(param)
+    for _, kind in ipairs(symbolKinds) do
+        local nodeId = param.document:findSnapshotNode(param.offset, kind)
+        if nodeId then
+            return nodeId
+        end
+    end
+end
+
+--- 收集赋值目标与函数声明名节点，用于区分声明性出现。
+---@param ast LuaParser.Ast
+---@return table<integer, true>
+local function writeTargets(ast)
+    local targets = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'assign' then
+            local target = ast.first[node]
+            for _ = 1, ast.data[node] do
+                if not target then
+                    break
+                end
+                targets[target] = true
+                target = ast.next[target]
+            end
+        elseif kind == 'function-declaration' or kind == 'global-function' or kind == 'local-function' then
+            local target = ast.first[node]
+            if target and not fieldKinds[ast.kind[target]] then
+                targets[target] = true
+            end
+        end
+    end
+    return targets
+end
+
+--- 内置词法引用：局部、形参、全局与同接收者的字段/方法。
 ls.feature.provider.references(function (param, action)
-    local first = param.sources[1]
-    if  first.kind ~= 'local'
-    and first.kind ~= 'param'
-    and first.kind ~= 'var' then
+    local nodeId = findSymbolNode(param)
+    local ast = param.snapshot
+    if not nodeId then
+        if param.document.text:sub(param.offset + 1, param.offset + 8) == 'function' then
+            for node, nodeKind in ipairs(ast.kind) do
+                if  (nodeKind == 'function-declaration' or nodeKind == 'global-function'
+                    or nodeKind == 'local-function')
+                then
+                    local start = guide.getRange(ast, node)
+                    if start <= param.offset and param.offset <= start + 15 then
+                        local target = ast.first[node]
+                        if target and ast.kind[target] ~= 'function' then
+                            nodeId = target
+                        end
+                        break
+                    end
+                end
+            end
+            if not nodeId then
+                for node, nodeKind in ipairs(ast.kind) do
+                    if nodeKind == 'function' then
+                        local start = guide.getRange(ast, node)
+                        if start >= param.offset and start - param.offset <= 10 then
+                            nodeId = node
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not nodeId then
         return
     end
-    local variable = param.vm:getVariable(first)
-    if not variable then
+    local kind = ast.kind[nodeId]
+    local graph = param.vm:getGraph(param.uri)
+    local originStart, originFinish = guide.getRange(ast, nodeId)
+    local originRange = { originStart, originFinish }
+    local targets = writeTargets(ast)
+
+    ---@param start integer
+    ---@param finish integer
+    local function push(start, finish)
+        action.push {
+            uri = param.uri,
+            range = { start, finish },
+            originRange = originRange,
+        }
+    end
+
+    ---@param key VM.Value
+    ---@param receiverDeclaration? integer
+    ---@param receiverName? string
+    local function collectFields(key, receiverDeclaration, receiverName)
+        for node, nodeKind in ipairs(ast.kind) do
+            if fieldKinds[nodeKind] then
+                local otherReceiver = ast.first[node]
+                local otherName = otherReceiver and ast.next[otherReceiver]
+                if otherName and ast.data[otherName] == key then
+                    local sameReceiver
+                    if receiverDeclaration then
+                        sameReceiver = graph?.definitions?[otherReceiver] == receiverDeclaration
+                        if  not sameReceiver
+                        and ast.kind[otherReceiver] == 'read'
+                        and not graph?.definitions?[otherReceiver]
+                        then
+                            local tableNode = enclosingTable(ast, guide.getRange(ast, node))
+                            sameReceiver = tableNode ~= nil and tableOwner(ast, tableNode) == receiverDeclaration
+                        end
+                    elseif otherReceiver and ast.kind[otherReceiver] == 'read' then
+                        sameReceiver = not graph?.definitions?[otherReceiver]
+                            and ast.data[otherReceiver] == receiverName
+                    else
+                        sameReceiver = false
+                    end
+                    if sameReceiver and (param.includeDeclaration or not targets[node]) then
+                        push(guide.getRange(ast, otherName))
+                    end
+                end
+            elseif nodeKind == 'table-name' and ast.data[node] == key then
+                if receiverDeclaration
+                and type(key) == 'string'
+                and (param.includeDeclaration or not targets[node])
+                then
+                    local tableNode = enclosingTable(ast, guide.getRange(ast, node))
+                    if tableNode and tableOwner(ast, tableNode) == receiverDeclaration then
+                        local start = guide.getRange(ast, node)
+                        push(start, start + #key)
+                    end
+                end
+            end
+        end
+    end
+
+    if kind == 'table-name' then
+        local key = ast.data[nodeId]
+        local tableNode = enclosingTable(ast, originStart)
+        local owner = tableNode and tableOwner(ast, tableNode)
+        if key ~= nil and owner then
+            collectFields(key, owner, nil)
+        end
         return
     end
-    if first.kind == 'param' and variable:isSelfLike() then
-        local master = variable.masterVariable
-        if not master then
+
+    if fieldKinds[kind] then
+        local receiver = ast.first[nodeId]
+        local nameNode = receiver and ast.next[receiver]
+        if not nameNode then
             return
         end
-        variable = master
-    elseif first.kind == 'var' then
-        ---@cast first LuaParser.Node.Var
-        local p = first.loc
-        if p and p.kind == 'param' then
-            local paramVariable = param.vm:getVariable(p)
-            if paramVariable and paramVariable:isSelfLike() then
-                local master = paramVariable.masterVariable
-                if not master then
-                    return
-                end
-                variable = master
-            end
+        local key = ast.data[nameNode]
+        if key == nil then
+            return
         end
+        local receiverDeclaration = graph?.definitions?[receiver]
+        local receiverName = receiver and ast.kind[receiver] == 'read' and ast.data[receiver] or nil
+        collectFields(key, receiverDeclaration, receiverName)
+        return
     end
-    collectRefs(action, param, variable)
-end)
 
----@param uri Uri
----@return boolean
-local function isMetaUri(uri)
-    return uri:sub(1, #ls.env.META_URI) == ls.env.META_URI
-end
-
----@async
-local function delay()
-    ls.task.getCurrentTask()?:delay()
-end
-
----@async
----@param action Feature.ProviderActions<Location>
----@param param Feature.References.Param
----@param func Node.Function
-local function collectCallRefs(action, param, func)
-    local vfiles = {}
-    for _, vfile in pairs(param.vm.vfiles) do
-        vfiles[#vfiles+1] = vfile
-    end
-    for _, vfile in ipairs(vfiles) do
-        delay()
-        local map = vfile.coder and vfile.coder.map
-        if map and not isMetaUri(vfile.uri) then
-            for _, node in pairs(map) do
-                if node.kind == 'fcall' and node.location then
-                    local suc, funcs = pcall(function ()
-                        return node.matchedFuncs
-                    end)
-                    if suc then
-                        for _, f in ipairs(funcs) do
-                            if f == func then
-                                action.push(ls.feature.helper.convertLocation(node.location))
-                                break
-                            end
-                        end
+    if kind == 'function' then
+        ---@param value? VM.Value
+        ---@return boolean
+        local function matches(value)
+            local expanded = ls.vm.expandAliases(value)
+            local union = ls.vm.asUnion(expanded)
+            if union then
+                for _, member in union:each() do
+                    if matches(member) then
+                        return true
+                    end
+                end
+                return false
+            end
+            if ls.vm.isSignature(expanded) then
+                ---@cast expanded VM.Signature
+                return expanded.node == nodeId
+            end
+            if ls.vm.isOverloadSet(expanded) then
+                ---@cast expanded VM.OverloadSet
+                for _, signature in ipairs(expanded.signatures) do
+                    if signature.node == nodeId then
+                        return true
+                    end
+                end
+            end
+            return false
+        end
+        for node, nodeKind in ipairs(ast.kind) do
+            if ls.vm.isCall(nodeKind) then
+                local callee = ast.first[node]
+                if callee then
+                    local value = param.vm:evaluate(param.uri, callee)
+                    if matches(value) then
+                        push(guide.getRange(ast, node))
                     end
                 end
             end
         end
+        return
     end
-end
 
----@async
----@param param Feature.References.Param
----@param action Feature.ProviderActions<Location>
-local function fieldRefs(param, action)
-    local first = param.sources[1]
-    if first.kind == 'function' then
-        ---@cast first LuaParser.Node.Function
-        local func = param.vm:getNode(first)
-        if func and func.kind == 'function' then
-            ---@cast func Node.Function
-            collectCallRefs(action, param, func)
-            if first.name then
-                local variable = param.vm:getVariable(first.name)
-                if variable then
-                    collectRefs(action, param, variable)
+    local declaration = declarationKinds[kind] and nodeId or graph?.definitions?[nodeId]
+    if declaration then
+        local selfDeclaration = declaration
+        local alias = graph?.receiverAliases?[declaration]
+        if alias then
+            declaration = alias
+        end
+        if param.includeDeclaration then
+            push(guide.getRange(ast, declaration))
+            for _, statement in ipairs(graph?.functionDeclarations?[declaration] or {}) do
+                local target = ast.first[statement]
+                if target and target ~= declaration then
+                    push(guide.getRange(ast, target))
+                end
+            end
+        end
+        for node, nodeKind in ipairs(ast.kind) do
+            if nodeKind == 'read' then
+                local target = graph?.definitions?[node]
+                if target == declaration or target == selfDeclaration then
+                    push(guide.getRange(ast, node))
                 end
             end
         end
         return
     end
-    local field = param.sources[2]
-    if not field or field.kind ~= 'field' then
-        return
-    end
-    ---@cast field LuaParser.Node.Field
-    if field.key ~= first then
-        return
-    end
-    local variable = param.vm:getVariable(field)
-    if not variable then
-        return
-    end
-    collectRefs(action, param, variable)
-end
 
--- 字段、方法与函数的引用
-ls.feature.provider.references(fieldRefs)
+    local name = ast.data[nodeId]
+    if type(name) ~= 'string' then
+        return
+    end
+    local environment = graph?.environments?[nodeId]
+    for node, nodeKind in ipairs(ast.kind) do
+        if nodeKind == 'read'
+        and ast.data[node] == name
+        and not graph?.definitions?[node]
+        and graph?.environments?[node] == environment
+        and (param.includeDeclaration or not targets[node])
+        then
+            push(guide.getRange(ast, node))
+        end
+    end
+end)

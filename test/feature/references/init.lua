@@ -20,8 +20,8 @@ end
 ---@param script string
 ---@param includeDeclaration boolean?
 function TEST_REF(script, includeDeclaration)
-    local ranges, catched = TEST_FRAME(script, function (catched)
-        local results = ls.feature.references(test.fileUri, catched['?'][1][1], includeDeclaration)
+    local ranges, catched = TEST_FRAME(script, function (catched, uri)
+        local results = ls.feature.references(uri, catched['?'][1][1], includeDeclaration)
 
         local ranges = ls.util.map(results, function (v)
             return v.range
@@ -32,9 +32,11 @@ function TEST_REF(script, includeDeclaration)
     if not founded(catched['!'], ranges) then
         print('FAILED TEST_REF:')
         print(script)
-        print('Expected:', ls.util.dump(catched['!'] or {}))
-        print('Got:', ls.util.dump(ranges))
-        ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', LAST_CODE)
+        print('Expected:', #catched['!'], 'got:', #(ranges or {}))
+        local lastCode = rawget(_G, 'LAST_CODE')
+        if type(lastCode) == 'string' then
+            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', lastCode)
+        end
         assert(false)
     end
 end

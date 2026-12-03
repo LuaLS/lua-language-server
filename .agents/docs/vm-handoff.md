@@ -8,6 +8,8 @@
 
 ## 最近进度
 
+- 本轮（2026-12-03）：test/feature 继续迁移。completion 迁入 6 条（`t.<??>` 后紧跟语句、关键字字段名 `log.in`、嵌套接收者 `x.y.<??>`、`m.f` 方法字段、全局 `io` 字段、形参定义位置只出现外层局部）；hover 迁入 7 条（全局未知字段取 `any`、`@param Class` 形参声明与读取、`@param names string[]`、`<close>` 声明与读取、多返回显式返回行）。`bin\lua-language-server.exe --test feature` 通过，`git diff --check` 干净。
+- 本轮未迁入：completion 的 `t .    <??> b`（光标后有 token）实测无候选；hover 的元组注解、可选标记、命名返回、class 名 hover、overload vararg 展开等与旧预期不一致，已记入下方差异与 tasks.md。
 - `3c0e54fa6`：completion 新 VM 回归新增 10 条，覆盖未定义接收者无候选、全局字段写入、`do` 块局部可见/遮蔽/不泄漏、自身补全、方括号索引、空实参和空行局部候选。
 - `a8bb71a4c`：hover 新 VM 回归新增 10 条，覆盖负数字面量、位移常量、未注解 vararg 签名、nil 返回值、数组类型与索引、显式 `@return`、参数签名、泛型调用返回和函数类型调用返回。
 - 两批均由 feature harness 实际加载；最近一次 `bin\lua-language-server.exe --test feature` 全套通过。
@@ -21,6 +23,7 @@
 - 旧签名展示函数体推导的 `nil`/`any` 返回行，新签名未显示这些返回行。
 - 旧 `table<K,V>` 展示为泛型形式，新 VM 展示为映射结构。
 - 旧 `---@generic` 函数签名包含 `<T>`，新签名省略。
+- 本轮新增差异：`fun(x?: boolean)` 显示为 `x: boolean`（可选标记丢失）；`[ClassA, ClassB]` 元组注解显示 `any`；`---@type A` 中类名 hover 返回 nil；命名返回 `---@return table first, string? second` 不显示返回行；表字段匿名函数类型的方法签名显示 `function t:f(...)`；`@param f fun():void` 的签名带形参名 `function f()`；`x = 1; x = 1.0` 读值显示 `1.0`（旧为 `1`）；overload 配 `local x, y, z = ...` 展开读出 `any`。
 - 尚未改实现或把旧预期改成新输出。后续遇到这些差异时先保留证据，不按名称或旧输出擅自添加特判；需要主人确认是否兼容旧显示，或将其作为新旧差异继续记录。
 
 ## 继续工作

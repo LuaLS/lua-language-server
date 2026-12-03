@@ -228,3 +228,55 @@ TEST_HOVER([[
 local f
 local <?r?> = f()
 ]], 'local r: boolean')
+
+TEST_HOVER([[
+obj.<?xxx?>()
+]], 'global obj.xxx: any')
+
+TEST_HOVER([[
+---@class Class
+local mt = {}
+
+---@param t Class
+function f(<?t?>)
+end
+]], '(parameter) t: Class')
+
+TEST_HOVER([[
+---@class Class
+local mt = {}
+
+---@param t Class
+function f(t)
+    print(<?t?>)
+end
+]], '(parameter) t: Class')
+
+TEST_HOVER([[
+---@param names string[]
+local function f(<?names?>)
+end
+]], '(parameter) names: string[]')
+
+TEST_HOVER([[
+local <?x?> <close> = 1
+]], 'local x: 1')
+
+TEST_HOVER([[
+local x <close> = 1
+print(<?x?>)
+]], 'local x: 1')
+
+TEST_HOVER([[
+---@class A
+---@class B
+---@class C
+
+---@return A|B
+---@return C
+local function <?f?>()
+end
+]], {
+    'local f: function',
+    'function f()\n  -> A | B\n  2. C',
+})

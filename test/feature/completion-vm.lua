@@ -165,3 +165,43 @@ local t = {
     x<??>
 }
 ]], { 'xxxx' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local t = {
+    a = {},
+}
+t.<??>
+xxxx()
+]], { 'a' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+inxx = 1
+local log
+log.in<??>
+]], {}, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local x
+x.y.z = xxx
+x.y.<??>
+]], { 'z' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local m = {}
+function m.f() end
+m.f()
+m.<??>
+]], { 'f' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+io = {}
+io.stdout = {}
+io.stderr = {}
+print(io.<??>)
+]], { 'stderr', 'stdout' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local fff
+local function f(ff<??>)
+end
+]], { 'fff' }, ls.spec.CompletionItemKind.Variable)

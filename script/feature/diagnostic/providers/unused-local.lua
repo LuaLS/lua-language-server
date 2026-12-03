@@ -25,18 +25,8 @@ end
 ---@param name integer
 ---@return boolean
 local function hasCloseAttribute(ast, name)
-    local attributes = ast.next[name]
-    if not attributes or ast.kind[attributes] ~= 'cat-attributes' then
-        return false
-    end
-    local attribute = ast.first[attributes]
-    while attribute do
-        if ast.data[attribute] == 'close' then
-            return true
-        end
-        attribute = ast.next[attribute]
-    end
-    return false
+    local attribute = ast.first[name]
+    return ast.kind[attribute] == 'attribute' and ast.data[attribute] == 'close'
 end
 
 ---@async

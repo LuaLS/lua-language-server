@@ -48,7 +48,7 @@ local _ = "a\qb"
 
 expectDiagnostics([[
 if true then
-    x = 1
+    X = 1
 ]], { 'miss-end' })
 
 expectDiagnostics([[
@@ -660,3 +660,201 @@ function f(p)
 end
 f(1)
 ]], {}, anyStatus)
+
+expectDiagnostics([[
+local x, y = 1
+print(x, y)
+]], { 'unbalanced-assignments' })
+
+expectDiagnostics([[
+local x, y = 1, 2
+print(x, y)
+]], {})
+
+expectDiagnostics([[
+local function f()
+    local _ = 1
+end
+local x, y = f()
+print(x, y)
+]], {})
+
+expectDiagnostics([[
+local x, y, z = 1
+print(x, y, z)
+]], { 'unbalanced-assignments', 'unbalanced-assignments' })
+
+expectDiagnostics([[
+local a, b
+a, b = 1
+print(a, b)
+]], { 'unbalanced-assignments' })
+
+expectDiagnostics([[
+local t = {}
+t.a, t.b = 1
+print(t.a, t.b)
+]], { 'unbalanced-assignments' })
+
+expectDiagnostics([[
+local x = 1, 2
+print(x)
+]], { 'redundant-value' })
+
+expectDiagnostics([[
+local function f()
+    local _ = 1
+end
+local x = f()
+print(x)
+]], {})
+
+expectDiagnostics([[
+local x, y = 1, 2
+print(x, y)
+]], {})
+
+expectDiagnostics([[
+foo = 1
+]], { 'lowercase-global' })
+
+expectDiagnostics([[
+local foo = 1
+print(foo)
+]], {})
+
+expectDiagnostics([[
+Foo = 1
+]], {})
+
+expectDiagnostics([[
+foo = 1
+print(foo)
+]], { 'lowercase-global' })
+
+expectDiagnostics([[
+foo = 1
+print(foo)
+]], {}, { ['Lua.diagnostics.globals'] = { 'foo' } })
+
+expectDiagnostics([[
+foo = 1
+print(foo)
+]], {}, { ['Lua.diagnostics.globalsRegex'] = { '^foo$' } })
+
+local anyStatusGlobalElement = { ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' } }
+
+expectDiagnostics([[
+Y = 1
+]], { 'global-element' }, anyStatusGlobalElement)
+
+expectDiagnostics([[
+local x = 123
+print(x)
+]], {}, anyStatusGlobalElement)
+
+expectDiagnostics([[
+GLOBAL1 = 1
+GLOBAL2 = 1
+]], {}, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' },
+    ['Lua.diagnostics.globals']           = { 'GLOBAL1', 'GLOBAL2' },
+})
+
+expectDiagnostics([[
+FOO_bar = 1
+bar = 2
+]], { 'lowercase-global', 'global-element' }, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' },
+    ['Lua.diagnostics.globalsRegex']     = { '^FOO_' },
+})
+
+expectDiagnostics([[
+for i = 10, 1 do
+    print(i)
+end
+]], { 'count-down-loop' })
+
+expectDiagnostics([[
+for i = 1, 10 do
+    print(i)
+end
+]], {})
+
+expectDiagnostics([[
+for i = 10, 1, 1 do
+    print(i)
+end
+]], { 'count-down-loop' })
+
+expectDiagnostics([[
+for i = 10, 1, -1 do
+    print(i)
+end
+]], {})
+
+expectDiagnostics([[
+for i = 1, 10, 2 do
+    print(i)
+end
+]], {})
+
+expectDiagnostics([[
+local x <close>
+]], { 'close-non-object' })
+
+expectDiagnostics([[
+local x <close> = 1
+]], {})
+
+local anyStatusGlobalDoc = { ['Lua.diagnostics.neededFileStatus'] = { ['missing-global-doc'] = 'Any' } }
+
+expectDiagnostics([[
+function F()
+end
+]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@comment
+function F()
+end
+]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+function F(p)
+end
+]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@param p any
+function F(p)
+end
+]], {}, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+function F()
+    return 0
+end
+]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@return integer
+function F()
+    return 0
+end
+]], {}, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+---@param p any
+---@return integer
+function F(p)
+    return p
+end
+]], {}, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+local function F()
+    local _ = 1
+end
+F()
+]], {}, anyStatusGlobalDoc)

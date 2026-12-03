@@ -20,3 +20,10 @@
 - 证据：`test/feature/diagnostic-vm.lua`（`unused-label` 未用标签/被引用标签、`redefined-local` 的 do 块与嵌套块、`unknown-cast-variable` 的未定义与已声明对照）。
 - 代码：`script/feature/diagnostic/block-scope.lua` 提供块列表、外层块与边界；`unused-label`、`unknown-cast-variable` 消费。
 - 状态：成立（2026-12-03）。
+
+## F4 声明与赋值的值序列按目标数比较，`<close>` 属性挂在名字节点首位
+
+- 断言：`local`/`global`/`assign` 的目标节点从首个子节点起按数量链式排列，值节点随后继续链式排列；值序列末尾是调用或 `...` 时可展开，目标多于值时不报告缺值。`local x <close>` 的属性节点是名字节点的第一个子节点，kind 为 `attribute`，`data` 为属性名（`close`/`const`），因此判断 `<close>` 不能看名字的 `next`。
+- 证据：`test/feature/diagnostic-vm.lua`（`unbalanced-assignments` 的调用展开与多目标、`redundant-value`、`close-non-object` 与 `unused-local` 的 `<close>` 跳过）。
+- 代码：`script/feature/diagnostic/assignment.lua` 拆分目标与值并判断可展开；`close-non-object`、`unused-local` 读取 `attribute` 子节点。
+- 状态：成立（2026-12-03）。

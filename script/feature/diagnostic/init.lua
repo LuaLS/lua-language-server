@@ -187,10 +187,14 @@ require 'feature.diagnostic.providers.undefined-doc-param'
 require 'feature.diagnostic.providers.doc-field-no-class'
 require 'feature.diagnostic.providers.circle-doc-class'
 require 'feature.diagnostic.providers.incomplete-signature-doc'
+require 'feature.diagnostic.providers.missing-global-doc'
+require 'feature.diagnostic.providers.unbalanced-assignments'
+require 'feature.diagnostic.providers.redundant-value'
+require 'feature.diagnostic.providers.lowercase-global'
+require 'feature.diagnostic.providers.global-element'
+require 'feature.diagnostic.providers.count-down-loop'
+require 'feature.diagnostic.providers.close-non-object'
 -- [SKIPPED][diagnostic-vm] 其余 provider 仍依赖旧 AST / scope.rt，迁移完成前不加载：
--- missing-global-doc、
--- unbalanced-assignments、lowercase-global、global-element、redundant-value、
--- count-down-loop、close-non-object、
 -- undefined-field、undefined-global、deprecated、discard-returns、need-check-nil、
 -- redundant-parameter、missing-parameter、assign-type-mismatch、param-type-mismatch、
 -- return-type-mismatch、missing-return-value、redundant-return-value、

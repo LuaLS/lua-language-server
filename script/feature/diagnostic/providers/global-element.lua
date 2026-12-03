@@ -1,57 +1,54 @@
+local guide = require 'parser.guide'
+local globalScope = require 'feature.diagnostic.global-scope'
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function globalElementProvider(param, callback)
-    local ast = param.ast
+    local ast, uri = param.ast, param.uri
     local scope = param.scope
-    local uri = param.uri
-    local delayer = ls.task.newThrottledDelayer(500)
+    local vm = scope.vm
 
-    local globals = scope.config:get(uri, 'Lua.diagnostics.globals') or {}
     local globalsSet = {}
-    for _, g in ipairs(globals) do
-        globalsSet[g] = true
+    for _, name in ipairs(scope.config:get(uri, 'Lua.diagnostics.globals') or {}) do
+        globalsSet[name] = true
     end
     local globalsRegex = scope.config:get(uri, 'Lua.diagnostics.globalsRegex') or {}
 
-    local reported = {}
-    for _, node in ipairs(ast.nodesMap['assign']) do
-        delayer:delay()
-        ---@cast node LuaParser.Node.Assign
-        for _, exp in ipairs(node.exps) do
-            if exp.kind ~= 'var' then
-                goto continueExp
-            end
-            ---@cast exp LuaParser.Node.Var
-            if exp.loc or exp.global then
-                goto continueExp
-            end
-            local name = exp.id
-            if globalsSet[name] then
-                goto continueExp
-            end
-            local matched = false
-            for _, pattern in ipairs(globalsRegex) do
-                if name:match(pattern) then
-                    matched = true
+    local graph = vm:getGraph(uri)
+    local globals = globalScope.build(ast)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'assign' then
+            local target = ast.first[node]
+            for _ = 1, ast.data[node] do
+                if not target then
                     break
                 end
+                if ast.kind[target] == 'read' then
+                    local name = ast.data[target]
+                    if  globalScope.isNewGlobal(ast, globals, graph?.definitions, target, name)
+                    and not globalsSet[name] then
+                        local matched = false
+                        for _, pattern in ipairs(globalsRegex) do
+                            if name:match(pattern) then
+                                matched = true
+                                break
+                            end
+                        end
+                        if not matched then
+                            local start, finish = guide.getRange(ast, target)
+                            callback {
+                                code    = 'global-element',
+                                level   = 0,
+                                start   = start,
+                                finish  = finish,
+                                message = 'Create a new global variable.',
+                            }
+                        end
+                    end
+                end
+                target = ast.next[target]
             end
-            if matched then
-                goto continueExp
-            end
-            if reported[name] == true then
-                goto continueExp
-            end
-            reported[name] = false
-            callback {
-                code    = 'global-element',
-                level   = 0,
-                start   = exp.start,
-                finish  = exp.finish,
-                message = 'Create a new global variable.',
-            }
-            ::continueExp::
         end
     end
 end

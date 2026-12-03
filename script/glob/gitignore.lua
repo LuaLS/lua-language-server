@@ -71,7 +71,7 @@ function mt:addPattern(pat)
         return
     end
     for _, state in ipairs(states) do
-        self.matcher[#self.matcher+1] = matcher(state)
+        self.matcher[#self.matcher+1] = matcher(state, { fullMatch = true })
     end
 end
 
@@ -100,28 +100,27 @@ function mt:hasInterface(name)
     return self.interface[name] ~= nil
 end
 
-function mt:checkDirectory(catch, path, matcher0)
+function mt:checkDirectory(path, matcher0)
     if not self:hasInterface 'type' then
         return true
     end
     if not matcher0:isNeedDirectory() then
         return true
     end
-    if #catch < #path then
-        -- if path is 'a/b/c' and catch is 'a/b'
-        -- then the catch must be a directory
-        return true
-    else
-        return self:callInterface('type', path) == 'directory'
-    end
+    return self:callInterface('type', path) == 'directory'
 end
 
-function mt:simpleMatch(path)
-    path = self:getRelativePath(path)
+function mt:matchPath(relative, path)
+    -- Patterns describe entries within the root, not the root itself.
+    if relative == '' then
+        return nil
+    end
+    if self.options.ignoreCase then
+        relative = relative:lower()
+    end
     for i = #self.matcher, 1, -1 do
         local matcher0 = self.matcher[i]
-        local catch = matcher0(path)
-        if catch and self:checkDirectory(catch, path, matcher0) then
+        if matcher0(relative) and self:checkDirectory(path, matcher0) then
             if matcher0:isNegative() then
                 return false
             else
@@ -132,6 +131,10 @@ function mt:simpleMatch(path)
     return nil
 end
 
+function mt:simpleMatch(path)
+    return self:matchPath(self:getRelativePath(path), path)
+end
+
 function mt:finishMatch(path)
     local paths = {}
     for filename in path:gmatch '[^/\\]+' do
@@ -139,11 +142,11 @@ function mt:finishMatch(path)
     end
     for i = 1, #paths do
         local newPath = table.concat(paths, '/', 1, i)
-        local passed = self:simpleMatch(newPath)
+        local root = self.options.root
+        local fullPath = root and root:gsub('[/\\]+$', '') .. '/' .. newPath or newPath
+        local passed = self:matchPath(newPath, fullPath)
         if passed == true then
             return true
-        elseif passed == false then
-            return false
         end
     end
     return false
@@ -151,15 +154,18 @@ end
 
 function mt:getRelativePath(path)
     local root = self.options.root or ''
+    path = path:gsub('^[/\\]+', ''):gsub('[/\\]+', '/'):gsub('/$', '')
+    root = root:gsub('^[/\\]+', ''):gsub('[/\\]+', '/'):gsub('/$', '')
+    local comparedPath, comparedRoot = path, root
     if self.options.ignoreCase then
-        path = path:lower()
-        root = root:lower()
+        comparedPath = path:lower()
+        comparedRoot = root:lower()
     end
-    path = path:gsub('^[/\\]+', ''):gsub('[/\\]+', '/')
-    root = root:gsub('^[/\\]+', ''):gsub('[/\\]+', '/')
-    if path:sub(1, #root) == root then
-        path = path:sub(#root + 1)
-        path = path:gsub('^[/\\]+', '')
+    if comparedPath == comparedRoot then
+        return ''
+    end
+    if comparedPath:sub(1, #root + 1) == comparedRoot .. '/' then
+        return path:sub(#root + 2)
     end
     return path
 end
@@ -193,7 +199,7 @@ function mt:scan(path, callback, hook)
             end
         end
     end
-    if not self:simpleMatch(path) then
+    if not self(path) then
         check(path)
     end
     while #list > 0 do

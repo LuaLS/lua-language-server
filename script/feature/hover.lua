@@ -221,6 +221,22 @@ local function fieldName(ast, document, nodeId, fieldNode)
     return document.text:sub(start + 1, finish) .. '.' .. tostring(ast.data[nodeId])
 end
 
+--- 渲染类结构展示行。
+---@param name string
+---@param views? { name: string, view: string }[]
+---@return string
+local function formatClassView(name, views)
+    if not views or #views == 0 then
+        return '(class) ' .. name
+    end
+    local lines = { '(class) ' .. name .. ' {' }
+    for _, field in ipairs(views) do
+        lines[#lines+1] = '    {}: {},' % { field.name, field.view }
+    end
+    lines[#lines+1] = '}'
+    return table.concat(lines, '\n')
+end
+
 --- 追加类或别名的结构展示行。
 ---@param items Feature.Hover.Item[]
 ---@param vm VM
@@ -231,18 +247,48 @@ local function pushClassView(items, vm, value)
     if not classes then
         return
     end
-    local name = abstract?.type
-    local views = vm:getClassFieldViews(classes, abstract?.arguments)
-    if not views or #views == 0 then
-        items[#items+1] = { label = '(class) ' .. (name or '?') }
+    local name = abstract?.type or '?'
+    items[#items+1] = { label = formatClassView(name, vm:getClassFieldViews(classes, abstract?.arguments)) }
+end
+
+--- 追加注解在局部声明上的类结构，合并初始化表的字面量字段。
+---@param items Feature.Hover.Item[]
+---@param vm VM
+---@param ast LuaParser.Ast
+---@param classNode integer
+---@param value? VM.Value
+local function pushDeclaredClassView(items, vm, ast, classNode, value)
+    local className = ast.data[classNode]
+    if not className then
         return
     end
-    local lines = { '(class) ' .. (name or '?') .. ' {' }
-    for _, field in ipairs(views) do
-        lines[#lines+1] = '    {}: {},' % { field.name, field.view }
+    local declarations = {}
+    for source, nodes in pairs(vm:getClassDeclarations(className) or {}) do
+        for _, node in ipairs(nodes) do
+            declarations[#declarations+1] = { uri = source, node = node, filename = '' }
+        end
     end
-    lines[#lines+1] = '}'
-    items[#items+1] = { label = table.concat(lines, '\n') }
+    if #declarations == 0 then
+        return
+    end
+    local views = vm:getClassFieldViews(declarations) or {}
+    if type(value) == 'table' and getmetatable(value) == nil then
+        local existing = {}
+        for _, field in ipairs(views) do
+            existing[field.name] = true
+        end
+        local keys = {}
+        for key in pairs(value) do
+            if type(key) == 'string' and not existing[key] then
+                keys[#keys+1] = key
+            end
+        end
+        table.sort(keys)
+        for _, key in ipairs(keys) do
+            views[#views+1] = { name = key, view = ls.vm.viewValue(value[key]) }
+        end
+    end
+    items[#items+1] = { label = formatClassView(className, views) }
 end
 
 --- 追加别名的展开展示行。
@@ -310,6 +356,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
         return items
     end
     local value, complete, name
+    local declaration
     if kind == 'read' then
         if graph.globalWrites?[nodeId] then
             value, complete = vm:evaluateDeclaration(uri, nodeId)
@@ -317,6 +364,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
             value, complete = vm:evaluate(uri, nodeId)
         end
         name = tostring(ast.data[nodeId])
+        declaration = graph.definitions[nodeId]
     elseif kind == 'vararg-param' then
         value, complete = vm:evaluateDeclaration(uri, nodeId)
         name = '...'
@@ -326,6 +374,9 @@ local function hoverItems(scope, uri, ast, document, nodeId)
     elseif kind == 'name' or kind == 'param' then
         value, complete = vm:evaluateDeclaration(uri, nodeId)
         name = tostring(ast.data[nodeId])
+        if kind == 'name' then
+            declaration = nodeId
+        end
     elseif kind == 'table-name' then
         value, complete = vm:evaluate(uri, ast.first[nodeId])
         name = tostring(ast.data[nodeId])
@@ -351,17 +402,26 @@ local function hoverItems(scope, uri, ast, document, nodeId)
             prefix = 'local'
         end
     end
+    local classNode = declaration and graph.classTypes?[declaration]
+    local typeText = viewType(value, complete)
+    if classNode and ast.data[classNode] then
+        typeText = ast.data[classNode]
+    end
     local label
     if prefix == '' then
-        label = '{}: {}' % { name, viewType(value, complete) }
+        label = '{}: {}' % { name, typeText }
     else
-        label = '{} {}: {}' % { prefix, name, viewType(value, complete) }
+        label = '{} {}: {}' % { prefix, name, typeText }
     end
     items[1] = { label = label }
     if complete then
         pushSignatures(items, value)
     end
-    pushClassView(items, vm, value)
+    if classNode then
+        pushDeclaredClassView(items, vm, ast, classNode, value)
+    else
+        pushClassView(items, vm, value)
+    end
     return items
 end
 

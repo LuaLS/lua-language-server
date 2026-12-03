@@ -28,6 +28,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field definitions table<integer, integer?>
 ---@field receiverAliases table<integer, integer>
 ---@field declaredTypes table<integer, integer?>
+---@field classTypes table<integer, integer>
 ---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer }>
 ---@field loopVariables table<integer, { index: integer, iterator?: integer }>
 ---@field inferring table<integer, true>
@@ -880,6 +881,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     end
                 elseif classDeclared and not value then
                     graph.declaredTypes[child] = classDeclared
+                elseif classDeclared then
+                    graph.classTypes[child] = classDeclared
                 end
             end
             local initializer = value
@@ -1152,6 +1155,7 @@ function Graph:__init(ast, parent)
         self.definitions          = parent.definitions
         self.receiverAliases      = parent.receiverAliases
         self.declaredTypes        = parent.declaredTypes
+        self.classTypes           = parent.classTypes
         self.parameters           = parent.parameters
         self.loopVariables        = parent.loopVariables
         self.inferring            = parent.inferring
@@ -1222,6 +1226,7 @@ function Graph:__init(ast, parent)
     self.declaredInitializers = {}
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}
+    self.classTypes           = {}
     self.parameters           = {}
     self.loopVariables        = {}
     self.inferring            = {}

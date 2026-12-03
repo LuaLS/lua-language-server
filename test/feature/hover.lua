@@ -436,6 +436,27 @@ local <?t?>
 })
 
 TEST_HOVER([[
+---@class Class
+local <?x?> = {
+    b = 1
+}
+]], {
+    'local x: Class',
+    '(class) Class {\n    b: 1,\n}',
+})
+
+TEST_HOVER([[
+---@class Class
+---@field a number
+local <?x?> = {
+    b = 1
+}
+]], {
+    'local x: Class',
+    '(class) Class {\n    a: number,\n    b: 1,\n}',
+})
+
+TEST_HOVER([[
 ---@class C
 ---@field field any
 

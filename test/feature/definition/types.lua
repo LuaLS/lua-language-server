@@ -126,3 +126,10 @@ local f
 
 local first, <?<!result!>?> = f()
 ]]
+
+TEST_DEF [[
+---@class A: <!{}!>
+
+---@type A
+local <?<!x!>?>
+]]

@@ -170,6 +170,53 @@ local function functionTypeDefinitions(param, typeNode, source)
 end
 
 ---@param param Feature.Definition.Param
+---@param typeNode? integer
+---@param source integer
+---@return Location[]
+local function classBaseTypeDefinitions(param, typeNode, source)
+    if not typeNode or param.snapshot.kind[typeNode] ~= 'cat-name' then
+        return {}
+    end
+    local graph = param.vm:getGraph(param.uri)
+    local name = param.snapshot.data[typeNode]
+    local seen = {}
+    local results = {}
+    local originStart, originFinish = guide.getRange(param.snapshot, source)
+    ---@param uri Uri
+    ---@param declarations integer[]
+    local function collect(uri, declarations)
+        local ast = param.vm.files[uri]
+        if not ast then
+            return
+        end
+        for _, declaration in ipairs(declarations) do
+            local key = '{}:{}' % { uri, declaration }
+            if not seen[key] and ast.kind[declaration] == 'class' then
+                seen[key] = true
+                local base = ast.first[declaration]
+                while base do
+                    if ast.kind[base] == 'cat-table' then
+                        local start, finish = guide.getRange(ast, base)
+                        results[#results+1] = {
+                            uri = uri,
+                            range = { start, finish },
+                            originUri = param.uri,
+                            originRange = { originStart, originFinish },
+                        }
+                    end
+                    base = ast.next[base]
+                end
+            end
+        end
+    end
+    collect(param.uri, graph?.localTypes?[name] or {})
+    for uri, declarations in pairs(param.vm:getClassDeclarations(name) or {}) do
+        collect(uri, declarations)
+    end
+    return results
+end
+
+---@param param Feature.Definition.Param
 ---@param source integer
 ---@return integer?
 local function callReturnType(param, source)
@@ -377,6 +424,9 @@ ls.feature.provider.definition(function (param, action)
         local declaredType = graph?.declaredTypes[nodeId] or graph?.parameters[nodeId]?.typeNode
                              or callReturnType(param, nodeId)
         for _, location in ipairs(functionTypeDefinitions(param, declaredType, nodeId)) do
+            action.push(location)
+        end
+        for _, location in ipairs(classBaseTypeDefinitions(param, declaredType, nodeId)) do
             action.push(location)
         end
         return

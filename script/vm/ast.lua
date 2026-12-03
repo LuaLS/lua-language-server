@@ -856,6 +856,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
     ---@type table<string, integer>?
     local pendingParams
     local pendingParamsGroup
+    local classDeclared
     while statement do
         local child = ast.first[statement]
         local kind = ast.kind[statement]
@@ -864,18 +865,22 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         end
         if kind == 'local' or kind == 'global' then
             child = firstLocalName(ast, statement)
-            if kind == 'local' and declaredType and child then
-                local name = child
-                local typeNode = declaredType
-                while name and ast.kind[name] == 'name' and typeNode do
-                    graph.declaredTypes[name] = typeNode
-                    name = ast.next[name]
-                    typeNode = ast.next[typeNode]
-                end
-            end
             local value = child
             while ast.kind[value] == 'name' do
                 value = ast.next[value]
+            end
+            if kind == 'local' and child then
+                if declaredType then
+                    local name = child
+                    local typeNode = declaredType
+                    while name and ast.kind[name] == 'name' and typeNode do
+                        graph.declaredTypes[name] = typeNode
+                        name = ast.next[name]
+                        typeNode = ast.next[typeNode]
+                    end
+                elseif classDeclared and not value then
+                    graph.declaredTypes[child] = classDeclared
+                end
             end
             local initializer = value
             if value and ast.kind[value] == 'function' then
@@ -1096,9 +1101,12 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             behaviorGroup = group
             noReturn = nil
             narrowNames = nil
+            classDeclared = nil
         end
         if group and not ast.trailingAnnotations[statement] then
-            if kind == 'cat-noreturn' then
+            if kind == 'class' then
+                classDeclared = statement
+            elseif kind == 'cat-noreturn' then
                 noReturn = true
             elseif kind == 'cat-narrow' then
                 narrowNames = narrowNames or {}

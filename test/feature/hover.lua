@@ -412,6 +412,17 @@ TEST_HOVER([[
 ]], '(class) A')
 
 TEST_HOVER([[
+---@class Class
+---@field x number
+---@field y number
+---@field z string
+local <?t?>
+]], {
+    'local t: Class',
+    '(class) Class {\n    x: number,\n    y: number,\n    z: string,\n}',
+})
+
+TEST_HOVER([[
 ---@class C
 ---@field field any
 

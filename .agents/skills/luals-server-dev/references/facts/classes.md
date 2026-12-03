@@ -9,6 +9,13 @@
 - 代码：`script/vm/field.lua` 的 `classFieldNames`、`getClassFieldViews` 与 `VM:getClassFieldViews`；`script/feature/hover.lua` 的 `pushClassView` 与 `cat-name` 悬浮入口。
 - 状态：成立；类值与字面量初值的字段合并、`(alias)` 条目尚未实现。
 
+## VM 无初值局部的 `---@class` 声明类型
+
+- 断言：`---@class C` 注解组紧跟的、没有初值的 `local x` 声明按类类型求值（`local x: C` 加 `(class)` 条目）；有初值的局部仍按初始化值求值，不走类声明。
+- 证据：`test/feature/hover.lua` 的 `---@class Class` + `---@field` + `local t` 用例；`test/vm/type-value.lua` 的类加字面量表用例保持通过。
+- 代码：`script/vm/ast.lua` 的 `bindBlock` 在注解组内记录 `class` 注解并写入 `graph.declaredTypes`；`script/vm/annotation.lua` 的 `evaluateType` 接受 `class` 节点。
+- 状态：成立（2026-12-03）。
+
 ## F1 `---@class` 绑定值推断出的字段：读取可见，但不是赋值要求
 
 - 断言：

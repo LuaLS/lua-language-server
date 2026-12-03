@@ -151,3 +151,11 @@
 - 断言：给非空表的动态键写 `nil`，随后读取该键不报接收者可空；仅判定同一次调用的另一个返回值，不会消除对可空接收者的告警。对接收者本身判空后，再判断另一返回值不会让告警重新出现。
 - 证据：`test/feature/diagnostic-vm.lua` 的动态键删除与多返回值正反用例。
 - 状态：成立（2026-12-03）；仅迁测试，未跑外部基线。
+
+## T12 比较分支与泛型迭代器的判空诊断
+
+- 断言：字符串解析循环在 `>` 比较分支与循环退出后不产生伪 `need-check-nil`；泛型 `for-in` 迭代器从 `V[]` 形参返回元素 `V` 时，具名字段读取不应因循环变量误含 `nil` 而报告判空。
+- 证据：`test/feature/diagnostic-vm.lua` 的比较条件循环与泛型迭代器两条例子；对照旧 `test/feature/diagnostic/need-check-nil.lua` 中启用的同形用例。
+- 代码：`script/vm/semantic.lua` 的循环变量求值消费 `VM.Graph.loopVariables` 与迭代器返回槽；`script/feature/diagnostic/providers/need-check-nil.lua` 仅在读点值显式包含 `nil` 时报告。
+- 边界：旧文件中 `if false then` 下的行尾探针不属于当前启用回归；闭包写入与闭包内判空是不同能力，本事实不证明闭包赋值传播。
+- 状态：成立（2026-12-03）；仅迁移两条测试，诊断套件和全量测试通过，未跑外部基线。

@@ -1033,6 +1033,40 @@ f()
 ]], {})
 
 expectDiagnostics([[
+local function f(name)
+    while true do
+        local parent, nextPos = name:match '^([^%.]+)()'
+        if not parent then
+            break
+        end
+        if nextPos > #name then
+            break
+        else
+            name = name:sub(nextPos + 1)
+        end
+    end
+end
+f('a.b')
+]], {})
+
+expectDiagnostics([[
+---@generic V
+---@param items V[]
+---@return fun(state: V[], control?: integer): integer, V
+---@return V[]
+---@return integer
+local function iterate(items) end
+
+---@param json_data { DOC: string }[]
+local function f(json_data)
+    for _, section in iterate(json_data) do
+        return section.DOC
+    end
+end
+f({})
+]], {})
+
+expectDiagnostics([[
 ---@type number
 local x = 'str'
 Consume(x)

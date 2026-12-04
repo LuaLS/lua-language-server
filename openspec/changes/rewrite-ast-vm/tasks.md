@@ -183,6 +183,7 @@
 	- [x] 7.2l 已修复：分支图未共享 `globalWrites` 导致 `if`/`elseif` 内的全局写入在分支后不可见；`VM.Graph` 子图改为共享该表，`block.lua` 的三分支写入用例已迁入。
 	- [x] 7.2m 已修复：泛型 `for` 元素类型。绑定期记录循环变量到迭代表达式的映射，求值期取迭代值（调用按值包、直接函数按签名）对应位置的返回类型；`for x, y in next` 与 `for x, y in pairs()` 两例已迁入。
 	- [x] 7.2t `multi-return.lua` 已核对：四条用例分别由 `coder.lua` 的「单值右值在多余位置上是 nil」「多个右值按位置对应」「未知函数返回值个数未知」「表上的未知字段当函数调用」覆盖，不重复迁移。
+	- 清理单个已迁用例：`block.lua` 的返回注解、块内全局写入、空函数、多返回及泛型循环共 7 例，`multi-return.lua` 的缺项补 `nil` 两例，以及 `type-annotation.lua` 的多值绑定和可空数组 5 例；保留旧探针和需要进一步核对的差异。
 	- [x] 7.3 已核对 `test/node`：全部用例直接构造旧 `rt` 对象（`rt.type`、`rt.alias`、`rt.table():addField`、`rt.TRUE` 等），属于已移除的旧 Node 内部单元测试，无新引擎对应，不迁。语义归属：
 		- 类型相容性与函数逆变：`test/vm/type-compatibility.lua`。
 		- 泛型推断、重载、多返回值包与调用：`evaluation.lua`、`coder.lua`。

@@ -382,7 +382,7 @@
   **`local x`（完全没有初始值）保持旧行为**：给它赋 nil 会牵动「nil 变量上的字段写」推断
   （`local mt; mt.__index = mt; function mt:m() end` 的 method 解析会挂，`test/feature/definition/special.lua`
   与 `test/coder/flow.lua` 都依赖旧行为），属另一处待修语义。
-- **验证**：`test/coder/multi-return.lua` 新增两个用例（`local a, b = 1` → `1` / `nil`；
+- **验证**：`test/coder/multi-return.lua` 新增两个用例（见 Git 提交 `3450753ff`，现迁至 `test/vm/coder.lua`；`local a, b = 1` → `1` / `nil`；
   `local a, b, c = 1, 'x'` → `1` / `'x'` / `nil`）；`--test coder/feature/node/parser/tools` 全绿；
   目标工程扫描仍 396 处 / 67 文件（分项一致，无副作用）。
 

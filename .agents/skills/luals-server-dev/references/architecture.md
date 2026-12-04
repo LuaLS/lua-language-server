@@ -43,11 +43,11 @@
 - **未知调用的多返回值每个位置都是 `any`**：`local a, b, c = f()` 里 `f` 是 `any`（或 `---@return table`
   模块上的未知字段）时，`matchedFuncs` 为空，`Node.FCall:select` 必须在任意位置都返回 `returns`（`any`），
   不能走 `Node:select` 基类（那里非 list 值只有位置 1 存在，其余给 `never`）。
-  回归：`test/coder/multi-return.lua`。
+  回归：`test/coder/multi-return.lua`；新 VM 对未知调用的读点按未完成处理，见 `test/vm/coder.lua`。
 - **右值不够时，多余的变量是 `nil`**：`local a, b = 1` 里 `b` 为 `nil`（coder 侧给 `rt.NIL` 赋值，
   见 `script/vm/coder/state.lua` 的 `localdef`）。注意 `local x`（完全没有初始值）仍走旧路径（不赋任何值），
   读它会把后续赋值并入（`local x; X0 = x; x = 10; x = 5` → `5 | 10`），这是另一处待修语义。
-  回归：`test/coder/multi-return.lua`。
+  回归：`test/vm/coder.lua`；旧用例见 Git 提交 `3450753ff` 的 `test/coder/multi-return.lua`。
 - **按返回值相等反推实参类型时，不得比实参自己的类型更宽**：`if get(uri, key) == 'x'` 这类比较会用
   被调函数的形参类型反推实参（`traceCallEqual` + `Node.Narrow:asCall`）。反推值只是「形参要求什么」，
   不能成为实参的读值：形参注解可选（`uri?`）时会把实参染成 `uri | nil`，实参已确定不是 nil 时同理

@@ -60,8 +60,11 @@ function M:getModuleReturn(uri)
         end
         active[uri] = true
         local guard <close> = setmetatable({ active = active, uri = uri }, moduleReturnGuard)
-        local statement = firstReturn(ast, ast.root)
-        local result = statement and ast.first[statement]
+        local flow = self:getGraph(uri)?.returnFlows[ast.root]
+        if not flow or flow.fallsThrough or #flow.returns ~= 1 then
+            return nil, false
+        end
+        local result = ast.first[flow.returns[1]]
         if not result then
             return nil, false
         end

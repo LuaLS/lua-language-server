@@ -51,7 +51,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field fieldWrites? VM.FieldWrite[]
 ---@field fieldWritesByNode table<integer, VM.FieldWrite>
 ---@field fieldReadWrites table<integer, VM.FlowReadWrite[]>
----@field functionFlows table<integer, { returns: integer[], fallsThrough: boolean }?>
+---@field returnFlows table<integer, { returns: integer[], fallsThrough: boolean }?>
 ---@field functionNames table<integer, string?>
 ---@field functionDeclarations table<integer, integer[]>
 ---@field varargs table<integer, integer?>
@@ -326,7 +326,7 @@ local function collectTableInitializers(ast, graph, nodeId, slotIndex, seen, res
         functionNode = graph.initializers[callee]
             or declaration and (graph.initializers[declaration] or graph.declaredInitializers[declaration])
     end
-    local flow = functionNode and graph.functionFlows[functionNode]
+    local flow = functionNode and graph.returnFlows[functionNode]
     if not flow then
         return
     end
@@ -1247,7 +1247,7 @@ function Graph:__init(ast, parent)
         self.fieldWrites          = parent.fieldWrites
         self.fieldWritesByNode    = parent.fieldWritesByNode
         self.fieldReadWrites      = parent.fieldReadWrites
-        self.functionFlows        = parent.functionFlows
+        self.returnFlows        = parent.returnFlows
         self.functionNames        = parent.functionNames
         self.functionDeclarations = parent.functionDeclarations
         self.varargs              = parent.varargs
@@ -1282,7 +1282,7 @@ function Graph:__init(ast, parent)
     self.fieldWrites          = {}
     self.fieldWritesByNode    = {}
     self.fieldReadWrites      = {}
-    self.functionFlows        = {}
+    self.returnFlows        = {}
     self.functionNames        = {}
     self.functionDeclarations = {}
     self.varargs              = {}

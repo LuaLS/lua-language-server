@@ -237,12 +237,12 @@ do
     vm:publish('a.lua', nil)
     vm:publish('b.lua', nil)
     local unresolved = expectType(vm, 'caller.lua', id, 'Id')
-    lt.assertEquals(select(2, ls.vm.expandAliases(unresolved)), false)
-    lt.assertEquals(select(2, vm:evaluate('caller.lua', field)), false)
+    lt.assertEquals(select(2, ls.vm.expandAliases(unresolved)), true)
+    expectType(vm, 'caller.lua', field, 'Id')
 
     publishCode(vm, 'a.lua', '---@alias Id string\nreturn nil')
     expectType(vm, 'caller.lua', id, 'string')
-    lt.assertEquals(select(2, ls.vm.expandAliases(unresolved)), false)
+    lt.assertEquals(select(2, ls.vm.expandAliases(unresolved)), true)
 end
 
 do
@@ -285,7 +285,7 @@ do
     return exported
     ]])
     local unresolved = expectType(vm, 'caller.lua', call, 'Result')
-    lt.assertEquals(select(2, ls.vm.expandAliases(unresolved)), false)
+    lt.assertEquals(select(2, ls.vm.expandAliases(unresolved)), true)
 end
 
 -- 关闭暂停中的求值协程也会应用待处理的删除。

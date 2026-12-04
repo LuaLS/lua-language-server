@@ -15,7 +15,6 @@
 ---@field owner? VM
 ---@field generation? integer
 ---@field callUri? Uri
----@field undeclaredUri? Uri # 未声明类型名的引用文件
 ---@field real? number
 ---@field imag? number
 local M = Class 'VM.Type'
@@ -418,7 +417,7 @@ local function sameAbstractType(leftType, rightType, seen)
         end
     end
     if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation
-    or leftType.callUri ~= rightType.callUri or leftType.undeclaredUri ~= rightType.undeclaredUri then
+    or leftType.callUri ~= rightType.callUri then
         return false
     end
     if not leftClasses or not rightClasses then
@@ -477,6 +476,12 @@ local integerType = ls.vm.createType 'integer'
 local function basicKind(value, abstract)
     if abstract then
         if not abstract.classes and basicTypes[abstract.type] then
+            return abstract.type
+        end
+        if not abstract.classes and not abstract.aliases
+        and not abstract.array and not abstract.tuple
+        and not abstract.indexer and not abstract.indexers
+        and not abstract.fields and not abstract.arguments then
             return abstract.type
         end
         return nil

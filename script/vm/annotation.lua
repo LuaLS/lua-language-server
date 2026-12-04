@@ -652,10 +652,9 @@ end
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param bindings? table<string, VM.ValuePack?>
 ---@param callUri? Uri
----@param keepUndeclared? boolean 保留签名槽位中尚无声明的类型名
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndeclared)
+function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
     local ast = assert(vm.files[uri])
     local kind = ast.kind[nodeId]
     if kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
@@ -663,7 +662,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
         return value, value ~= nil
     end
     if kind == 'cat-paren' or kind == 'cat-described' then
-        return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri, keepUndeclared)
+        return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri)
     end
     if kind == 'cat-reference' then
         local referenceNode = ast.first[nodeId]
@@ -726,11 +725,11 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
             if not keyNode or not valueNode then
                 return nil, false
             end
-            local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings, callUri, keepUndeclared)
+            local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings, callUri)
             if not keyComplete then
                 return nil, false
             end
-            local value, valueComplete = ls.vm.evaluateType(vm, uri, valueNode, seen, bindings, callUri, keepUndeclared)
+            local value, valueComplete = ls.vm.evaluateType(vm, uri, valueNode, seen, bindings, callUri)
             if not valueComplete then
                 return nil, false
             end
@@ -832,7 +831,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
         end
         local arguments = { n = #argumentNodes }
         for index, argumentNode in ipairs(argumentNodes) do
-            local value, complete = ls.vm.evaluateType(vm, uri, argumentNode, seen, bindings, callUri, keepUndeclared)
+            local value, complete = ls.vm.evaluateType(vm, uri, argumentNode, seen, bindings, callUri)
             if not complete then
                 return nil, false
             end
@@ -873,11 +872,11 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
     if indexFields then
         local fields = {}
         for index, field in ipairs(indexFields) do
-            local key, keyComplete = ls.vm.evaluateType(vm, uri, field.key, seen, bindings, callUri, keepUndeclared)
+            local key, keyComplete = ls.vm.evaluateType(vm, uri, field.key, seen, bindings, callUri)
             if not keyComplete then
                 return nil, false
             end
-            local value, complete = ls.vm.evaluateType(vm, uri, field.value, seen, bindings, callUri, keepUndeclared)
+            local value, complete = ls.vm.evaluateType(vm, uri, field.value, seen, bindings, callUri)
             if not complete then
                 return nil, false
             end
@@ -893,7 +892,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
         if recordFields then
             local entries = {}
             for index, field in ipairs(recordFields) do
-                local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings, callUri, keepUndeclared)
+                local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings, callUri)
                 if not complete then
                     return nil, false
                 end
@@ -911,7 +910,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
     if recordFieldNodes then
         local fields = {}
         for index, field in ipairs(recordFieldNodes) do
-            local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings, callUri, keepUndeclared)
+            local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings, callUri)
             if not complete then
                 return nil, false
             end
@@ -925,7 +924,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
         return ls.vm.createRecord(fields), true
     end
     if kind == 'cat-array' then
-        local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri, keepUndeclared)
+        local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri)
         if not complete then
             return nil, false
         end
@@ -935,7 +934,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
         local slots = { n = 0 }
         local child = ast.first[nodeId]
         while child do
-            local value, complete = ls.vm.evaluateType(vm, uri, child, seen, bindings, callUri, keepUndeclared)
+            local value, complete = ls.vm.evaluateType(vm, uri, child, seen, bindings, callUri)
             if not complete then
                 return nil, false
             end
@@ -948,15 +947,14 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
     if kind == 'cat-union' or kind == 'cat-optional'
     or kind == 'cat-intersection' or kind == 'cat-subtract' then
         local child = ast.first[nodeId]
-        local keepMembers = keepUndeclared and (kind == 'cat-union' or kind == 'cat-optional')
-        local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen, bindings, callUri, keepMembers)
+        local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen, bindings, callUri)
         if not leftComplete then
             return nil, false
         end
         local right
         if kind ~= 'cat-optional' then
             local rightComplete
-            right, rightComplete = ls.vm.evaluateType(vm, uri, ast.next[child], seen, bindings, callUri, keepMembers)
+            right, rightComplete = ls.vm.evaluateType(vm, uri, ast.next[child], seen, bindings, callUri)
             if not rightComplete then
                 return nil, false
             end
@@ -980,7 +978,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, keepUndecl
     if binding then
         return abstractTypeValue(binding[1])
     end
-    return ls.vm.evaluateNamedType(vm, uri, name, callUri, keepUndeclared and kind == 'cat-name' and not ast.first[nodeId])
+    return ls.vm.evaluateNamedType(vm, uri, name, callUri)
 end
 
 --- 按文件可见性解析非参数化的注解类型名。
@@ -988,23 +986,15 @@ end
 ---@param uri Uri
 ---@param name string
 ---@param callUri? Uri
----@param keepUndeclared? boolean
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateNamedType(vm, uri, name, callUri, keepUndeclared)
+function ls.vm.evaluateNamedType(vm, uri, name, callUri)
     if ls.vm.isBasicType(name) then
         return ls.vm.typeValue(name), true
     end
     local declarations, isClass = typeDeclarations(vm, uri, name)
     if #declarations == 0 then
-        if keepUndeclared then
-            local reference = ls.vm.createType(name)
-            reference.undeclaredUri = uri
-            reference.owner = vm
-            reference.generation = vm.generation
-            return reference, true
-        end
-        return nil, false
+        return ls.vm.createType(name), true
     end
     if isClass then
         for _, declaration in ipairs(declarations) do
@@ -1101,6 +1091,9 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
             if type(name) ~= 'string' then
                 return nil
             end
+            if not ls.vm.isBasicType(name) and #typeDeclarations(vm, declarationUri, name) == 0 then
+                return nil
+            end
             local value, complete = ls.vm.evaluateNamedType(vm, declarationUri, name, callUri)
             return complete and wrap(value) or nil
         end,
@@ -1173,9 +1166,6 @@ function ls.vm.expandAliases(value, seen)
         return value, true
     end
     local alias = ls.vm.asType(value)
-    if alias?.undeclaredUri then
-        return nil, false
-    end
     if not alias or not alias.aliases then
         return value, true
     end

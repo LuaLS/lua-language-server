@@ -70,7 +70,7 @@ expectReturnType([[
 ---@return T
 local function resolve(name) end
 return resolve('MissingType')
-]], 'any')
+]], 'MissingType')
 
 expectReturnType([[
 ---@class Foo
@@ -92,12 +92,12 @@ local function identity(name) end
 return identity('Foo')
 ]], 'Foo')
 
-expectReturn([[
+expectReturnType([[
 ---@alias Name.Foo.End 42
 ---@type fun<T>(names: Name.`T`.End[]): T
 local resolve
 return resolve({ 'Missing', 'Foo' })
-]], 42)
+]], 'any')
 
 expectReturnType([[
 ---@alias Name.Foo.End 42
@@ -339,10 +339,10 @@ if value then return end
 return value --[[@as string]]
 ]==], 'string')
 
-expectIncomplete [==[
+expectReturnType([==[
 local value = 1
 return value --[[@as MissingType]]
-]==]
+]==], 'MissingType')
 
 expectReturnType([[
 ---@type any
@@ -413,11 +413,11 @@ local value = 0
 return value
 ]], 'false | 1')
 
-expectIncomplete [[
+expectReturnType([[
 ---@type Missing & 1
 local value = 0
 return value
-]]
+]], 'never')
 
 expectReturn([[
 ---@type { x: 'x' } & { y: 'y' }
@@ -600,11 +600,11 @@ local value
 return value
 ]], nil)
 
-expectIncomplete [[
+expectReturnType([[
 ---@type MissingPreset
 local value
 return value
-]]
+]], 'MissingPreset')
 
 do
     local value, complete = evaluateExpandedReturn [[
@@ -705,7 +705,7 @@ do
         end
     end
 
-    expectType(nil)
+    expectType('Project.Id')
     publishCode(vm, 'types.lua', '---@alias Project.Id integer')
     expectType('integer')
     publishCode(vm, 'types.lua', '---@alias Project.Id string')
@@ -715,9 +715,9 @@ do
     vm:publish('duplicate.lua', nil)
     expectType('string')
     vm:publish('types.lua', nil)
-    expectType(nil)
+    expectType('Project.Id')
     publishCode(vm, 'types.lua', '---@alias(local) Project.Id integer')
-    expectType(nil)
+    expectType('Project.Id')
 end
 
 expectReturnType([[
@@ -837,7 +837,11 @@ local function expectFieldStatuses(code, results)
         local value, complete = vm:evaluate(uri, read)
         lt.assertEquals(vm:getFieldStatus(uri, read), expected[1], index)
         lt.assertEquals(complete, expected[2], index)
-        lt.assertEquals(value, expected[3], index)
+        if expected[4] == 'view' then
+            lt.assertEquals(ls.vm.viewValue(value), expected[3], index)
+        else
+            lt.assertEquals(value, expected[3], index)
+        end
         if index < #results then
             read = assert(ast.next[read])
         end
@@ -888,7 +892,7 @@ expectFieldStatuses([[
 ---@type Child
 local t
 return t.declared, t.empty, t.absent
-]], { { 'found', false }, { 'found', true }, { 'missing', false } })
+]], { { 'found', true, 'UnresolvedType', 'view' }, { 'found', true }, { 'missing', false } })
 
 expectFieldStatuses([[
 ---@class Base
@@ -1343,13 +1347,13 @@ local value
 return value[1]
 ]]
 
-expectIncomplete [[
+expectReturnType([[
 ---@class IndexedClass
 ---@field [number] MissingValue
 ---@type IndexedClass
 local value
 return value[1]
-]]
+]], 'MissingValue')
 
 expectReturnType([[
 ---@type { node: false } | { other: string }
@@ -1788,12 +1792,12 @@ do
     lt.assertEquals(value, 'ok')
 end
 
-expectIncomplete [[
+expectReturnType([[
 ---@alias Status false | Missing
 ---@type Status
 local status
 return not status
-]]
+]], 'boolean')
 
 do
     local signature, complete = evaluateReturn [[
@@ -1815,7 +1819,8 @@ do
     ]]
     lt.assertEquals(complete, true)
     lt.assertEquals(ls.vm.viewValue(value), 'MissingResult')
-    lt.assertEquals(ls.vm.canCast(value, ls.vm.typeValue('string')), nil)
+    lt.assertEquals(ls.vm.canCast(value, ls.vm.createType('MissingResult')), true)
+    lt.assertEquals(ls.vm.canCast(value, ls.vm.typeValue('userdata')), false)
 end
 
 do
@@ -2423,11 +2428,11 @@ return value[choice]
     lt.assertEquals(vm:getFieldStatus('test.lua', read), 'unknown')
 end
 
-expectIncomplete [[
+expectReturn([[
 ---@type { [Missing]: boolean }
 local value
 return value.x
-]]
+]], nil)
 
 expectIncomplete [[
 ---@type { [string]: boolean, [string]: number }
@@ -2643,7 +2648,7 @@ local value
 return value
 ]], 'Map<number, string> | Map<number, boolean>')
 
-expectIncomplete [[
+expectReturnType([[
 ---@class Map<K, V>
 ---@field [K] V
 ---@type fun<A, B>(value: Map<A, B>): [A, B]
@@ -2651,7 +2656,7 @@ local function infer(value) end
 ---@type { [number]: Missing }
 local value
 return infer(value)
-]]
+]], '[number, Missing]')
 
 expectReturnType([[
 ---@class Box<T>
@@ -2765,13 +2770,13 @@ local box
 return box.integer
 ]], true)
 
-expectIncomplete [[
+expectReturnType([[
 ---@class Box<T: Missing>
 ---@field item T
 ---@type Box<number>
 local box
 return box.item
-]]
+]], 'number')
 
 expectReturnType([[
 ---@class Box<T>
@@ -2888,13 +2893,13 @@ local box
 return box.item
 ]], nil)
 
-expectIncomplete [[
+expectReturnType([[
 ---@class Box<T>
 ---@field item T
 ---@type Box<Missing>
 local box
 return box.item
-]]
+]], 'Missing')
 
 expectReturnType([[
 ---@class Base<T>
@@ -3159,13 +3164,13 @@ local values
 return infer(values)
 ]], 'number')
 
-expectIncomplete [[
+expectReturnType([[
 ---@type fun<A>(values: [A]): A
 local function infer(values) end
 ---@type { [1]: Missing, [number]: string }
 local values
 return infer(values)
-]]
+]], 'Missing')
 
 expectReturnType([[
 ---@type fun<T>(values: { x: T }): { x: T }
@@ -3277,14 +3282,14 @@ local values
 return infer(values)
 ]], 'any')
 
-expectIncomplete [[
+expectReturnType([[
 ---@alias Index Missing
 ---@type fun<T>(values: T[]): T
 local function infer(values) end
 ---@type { [Index]: string }
 local values
 return infer(values)
-]]
+]], 'any')
 
 expectReturnType([[
 ---@type fun<T>(values: T[]?): T[]
@@ -3391,11 +3396,11 @@ local function choose(value) end
 return choose(nil)
 ]], 'any')
 
-expectIncomplete [[
+expectReturnType([[
 ---@type fun<T>(value: T, other: T | Missing): T
 local function sample(value, other) end
 return sample(42)
-]]
+]], 'any')
 
 do
     local value, complete = evaluateReturn [[
@@ -3405,7 +3410,8 @@ do
     ]]
     lt.assertEquals(complete, true)
     lt.assertEquals(ls.vm.viewValue(value), '42 | Missing')
-    lt.assertEquals(select(2, ls.vm.expandAliases(value)), false)
+    lt.assertEquals(select(2, ls.vm.expandAliases(value)), true)
+    lt.assertEquals(ls.vm.canCast(value, ls.vm.typeValue('string')), false)
 end
 
 do
@@ -3438,11 +3444,11 @@ return sample(42)
 ]] % { annotation }), 'string | nil')
 end
 
-expectIncomplete [[
+expectReturnType([[
 ---@type fun<T>(value: T): (string | UnresolvedResult)
 local function sample(value) end
 return sample(42)
-]]
+]], 'string | UnresolvedResult')
 
 expectReturnType([[
 ---@type fun(): (false | nil)
@@ -3456,11 +3462,11 @@ local function sample() end
 return sample()
 ]], nil)
 
-expectIncomplete [[
+expectReturnType([[
 ---@type fun(): (string | UnresolvedResult)
 local function sample() end
 return sample()
-]]
+]], 'string | UnresolvedResult')
 
 expectReturnType([[
 ---@return string?
@@ -3494,11 +3500,11 @@ local function sample() end
 return sample()
 ]], nil)
 
-expectIncomplete [[
+expectReturnType([[
 ---@return string | UnresolvedResult
 local function sample() end
 return sample()
-]]
+]], 'string | UnresolvedResult')
 
 expectReturnType([[
 ---@class Record
@@ -3708,11 +3714,11 @@ local first, second = values(21, 42)
 return first
 ]], 42)
 
-expectIncomplete [[
+expectReturnType([[
 ---@type fun<T: Missing>(a: T): T
 local function choose(a) end
 return choose(42)
-]]
+]], 'Missing')
 
 expectReturn([[
 ---@type fun<T>(...: T): (...T)

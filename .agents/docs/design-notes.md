@@ -91,8 +91,8 @@
 ### 函数调用与多值
 
 - **重载、函数联合、函数可赋值是三个入口**：调用候选用实参匹配，旧调用节点会对选中的原型建立泛型映射，再处理其返回。重载转换可选择相容签名，函数联合不能套这一规则。函数类型相互转换时参数逆变，即源函数必须能接收调用者按目标签名传来的参数。源码：`script/node/fcall.lua`、`script/node/function.lua`；历史证据：`test/node/overload.lua`、`test/node/function-variance.lua`。
-- **选第几个返回值是单独的操作**：旧 coder 用 `rt.select` 表达槽位选择。已知定长返回缺槽时，测试结果是 `nil`；它不是第一个返回值的重复，也不等同于未知函数调用的回退。历史证据：`test/coder/multi-return.lua` 有单值与双值调用的缺项断言，也有结果为 `any` 的调用对照。
-- **表达式断言不自动改写原变量类型**：旧内联 cast 用例中，带断言的表达式结果是 `string`，另一次读原值仍为 `string | nil`；这与作用于后续控制流的变量收窄是不同测试入口。历史证据：`test/coder/inline-cast.lua`。
+- **选第几个返回值是单独的操作**：旧 coder 用 `rt.select` 表达槽位选择。已知定长返回缺槽时，测试结果是 `nil`；它不是第一个返回值的重复，也不等同于未知函数调用的回退。历史证据见 Git 提交 `3450753ff` 的 `test/coder/multi-return.lua`；新用例见 `test/vm/coder.lua`。
+- **表达式断言不自动改写原变量类型**：旧内联 cast 用例中，带断言的表达式结果是 `string`，另一次读原值仍为 `string | nil`；这与作用于后续控制流的变量收窄是不同测试入口。历史证据见 Git 提交 `84529a120` 的 `test/coder/inline-cast.lua`；新回归见 `test/vm/evaluation.lua`。
 - **泛型结果可以再取字段**：旧用例用 `---@alias f<T> T['__index']` 对泛型实参取字段，`f<{ __index: 1 }>` 解析为 `1`。这是普通类型索引能力的例子，不代表所有 `setmetatable` 实参都能推断出 `__index`；失败的例子见下方未决记录。历史证据：`test/coder/metatable.lua`。
 
 ### 表构造与字段登记
@@ -112,7 +112,7 @@
 
 - **赋值列表先在 AST 层分配槽位**：普通赋值和局部声明共用 `convertValuesToSelect`。直接出现的调用或 `...` 都先包装成取第 1 槽的节点；只有最后一个右值符合这个条件且左侧仍缺槽时，才从同一个表达式取第 2 槽及以后。括号表达式本身不是 `call` 或 `varargs`，不会触发这条展开规则；不能由此推断其他语境的括号处理。源码：`script/parser/ast/state/state.lua`、`script/parser/ast/state/local.lua`。
 - **多个槽位指向同一右值，不为每个槽复制一次调用**：取槽节点引用原表达式，旧 coder 在第 1 槽编译它，后续槽位引用同一个键，再各自生成 `rt.select`。普通赋值先编译目标表达式和全部右值，再逐槽发出赋值登记；这个顺序是旧生成逻辑，不是交换赋值精度的测试证据。源码：`script/vm/coder/exp.lua`、`script/vm/coder/state.lua`。
-- **补位与取槽失败是不同入口**：普通赋值缺右值时写 `rt.NIL`；局部声明已有至少一个初始化表达式但缺位时也补 `rt.NIL`，完全没有初始化式则不提供右值给 `compileAssign`。尾项未知调用仍会生成取槽节点，历史用例中 `any` 函数和未知表字段调用的各槽均得到 `any`，不会当作语法列表缺位一律补 `nil`。源码：`script/vm/coder/state.lua`；历史证据：`test/coder/multi-return.lua`。
+- **补位与取槽失败是不同入口**：普通赋值缺右值时写 `rt.NIL`；局部声明已有至少一个初始化表达式但缺位时也补 `rt.NIL`，完全没有初始化式则不提供右值给 `compileAssign`。尾项未知调用仍会生成取槽节点，历史用例中 `any` 函数和未知表字段调用的各槽均得到 `any`，不会当作语法列表缺位一律补 `nil`。源码：`script/vm/coder/state.lua`；历史证据见 Git 提交 `3450753ff` 的 `test/coder/multi-return.lua`。
 
 ### 方法接收者与参数期望类型
 

@@ -146,10 +146,10 @@
 	- [x] 7.1d-1 `\u{XXX}` 边界实测（各版本与 Lua 语义一致）：5.1、5.2、LuaJIT 不支持，报 `unsupported-version-symbol`；5.3 上限 `0x10FFFF`，超出报 `unsupported-version-symbol`（表示需要 5.4）；5.4、5.5 上限 `0x7FFFFFFF`，超出报 `invalid-string-escape`。旧用例 `\u{1FFFFF}` 期望无错成立，不是差异；已补各版本边界回归。
 	- [x] 7.1e `test/parser/ast/*` 与 `cats.lua`：旧节点类在新引擎分别对应 `cat-*`、`local(-function)`、`branch`、值包、`vararg-param`、`for-*`、`chunk` 快照节点，节点种类比对无遗漏；旧用例的实质差异按 Lua 语义处理——`a.in` 旧引擎宽容，新解析器报 `keyword-field-name`；`float[*,*]` 已断言数组回退加 `expected-cat-index-type`。本轮补齐旧 `state.lua` 的 `else` 后注释、旧 `cat.lua` 的嵌套泛型 `>>` 两个缺口；`--[[@as]]`、`---@cast`、`?` 项和安全链此前已覆盖。
 	- [x] 7.1f `test/parser/performance.lua` 与 `perform/*`：判定为手动性能探针，不属于测试迁移范围，不迁入默认套件；两者仍调用旧 `parser.compile` 与 `ls.fsu`，如需继续使用应另开任务改写为快照 API。
-	- [x] 7.1g `test/parser/catch.lua`：`test/catch.lua` 已提供同一 API（`(script, seps)` 返回去标记文本与位置）并增加 `__eq`，旧文件确认为被取代；按仓库约定不删除文件，待统一清理。
+	- [x] 7.1g `test/parser/catch.lua`：已确认旧辅助模块无调用方并被 `test/catch.lua` 取代，清理旧文件；新模块使用字节偏移并支持 `__eq`。
 - [x] 7.2 `test/coder` 迁移到新测试；旧自定义类型扩展 DSL 无新 VM 等价入口的用例按确认范围不迁。
 	- [x] 7.2a 起步：新增 `test/vm/coder`，迁移多返回缺省 `nil`、`---@type` 的 `?` 后缀数组、`any` 值调用的读点不完成断言。
-	- [x] 7.2b 覆盖确认：`inline-cast`（`--[[@as T]]` 与普通注释）与 `optchain`（`?.`/`?[`/`?(`/`?:` 及链式）已由 `evaluation.lua` 覆盖；`lua55` 的 `global` 声明与 `_ENV` 重绑已覆盖。
+	- [x] 7.2b 覆盖确认：`inline-cast`（`--[[@as T]]` 与普通注释）与 `optchain`（`?.`/`?[`/`?(`/`?:` 及链式）已由 `evaluation.lua` 覆盖；`inline-cast.lua` 全部旧用例已核对并清理，其余旧文件继续保留。`lua55` 的 `global` 声明与 `_ENV` 重绑已覆盖。
 	- [x] 7.2c 已修复：`---@param` 标注的形参在函数体内读取现按声明类型求值。`bindFunction` 记录形参所属函数与序号，`evaluateParameter` 解析函数签名取值，未注解形参仍为 `any`；`narrow-branch` 两例已迁入（其一是「不反推形参类型」，期望改为 `any`）。
 	- [x] 7.2d 已修复：`---@type` 按位置绑定多名 `local`（`A, B` 分别绑定第一、第二个变量，单类型只绑定第一个，覆盖右侧推断，循环体内首句同样生效）；`type-annotation` 的多值绑定用例已迁入。
 	- [x] 7.2e `test/coder/custom.lua` 依赖旧自定义类型系统（`--[[@@@]]` DSL），新 VM 无等价扩展入口；按用户确认不迁，作为旧引擎专属测试排除。
@@ -183,6 +183,7 @@
 	- [x] 7.2l 已修复：分支图未共享 `globalWrites` 导致 `if`/`elseif` 内的全局写入在分支后不可见；`VM.Graph` 子图改为共享该表，`block.lua` 的三分支写入用例已迁入。
 	- [x] 7.2m 已修复：泛型 `for` 元素类型。绑定期记录循环变量到迭代表达式的映射，求值期取迭代值（调用按值包、直接函数按签名）对应位置的返回类型；`for x, y in next` 与 `for x, y in pairs()` 两例已迁入。
 	- [x] 7.2t `multi-return.lua` 已核对：四条用例分别由 `coder.lua` 的「单值右值在多余位置上是 nil」「多个右值按位置对应」「未知函数返回值个数未知」「表上的未知字段当函数调用」覆盖，不重复迁移。
+	- 清理单个已迁用例：`block.lua` 的返回注解、块内全局写入、空函数、多返回及泛型循环共 7 例，`multi-return.lua` 的缺项补 `nil` 两例，以及 `type-annotation.lua` 的多值绑定和可空数组 5 例；保留旧探针和需要进一步核对的差异。
 	- [x] 7.3 已核对 `test/node`：全部用例直接构造旧 `rt` 对象（`rt.type`、`rt.alias`、`rt.table():addField`、`rt.TRUE` 等），属于已移除的旧 Node 内部单元测试，无新引擎对应，不迁。语义归属：
 		- 类型相容性与函数逆变：`test/vm/type-compatibility.lua`。
 		- 泛型推断、重载、多返回值包与调用：`evaluation.lua`、`coder.lua`。

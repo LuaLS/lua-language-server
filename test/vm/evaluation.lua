@@ -4625,6 +4625,74 @@ end
 
 do
     local vm = newVM()
+    publishCode(vm, 'basic.lua', [[
+    ---@class _G
+    _G = _ENV
+    ]])
+    local source = publishCode(vm, 'source.lua', [[
+    local first = _G
+    local second = first
+    second.answer = 42
+    ]])
+    local reader = publishCode(vm, 'reader.lua', [[return answer, _G.answer]])
+    local bare = returnRead(reader)
+    local field = assert(reader.next[bare])
+    local first = assert(source.first[source.root])
+    local second = assert(source.next[first])
+    local write = assert(source.first[assert(source.next[second])])
+    local key = assert(source.next[assert(source.first[write])])
+
+    lt.assertEquals(vm:evaluate('reader.lua', bare), 42)
+    lt.assertEquals(vm:evaluate('reader.lua', field), 42)
+    lt.assertEquals(vm:getDefinitions('reader.lua', bare), { ['source.lua'] = { key } })
+    lt.assertEquals(vm:getDefinitions('reader.lua', field), { ['source.lua'] = { key } })
+
+    vm:publish('basic.lua', nil)
+    lt.assertEquals(vm:evaluate('reader.lua', bare), nil)
+    lt.assertEquals(vm:getDefinitions('reader.lua', bare), nil)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'prototype.lua', [[
+    ---@class Contributor
+    local prototype = {}
+    prototype.answer = 42
+    ]])
+    local reader = publishCode(vm, 'reader.lua', [[
+    ---@type Contributor
+    local instance = {}
+    instance.private = 1
+    ---@type Contributor
+    local other = {}
+    return other.answer, other.private
+    ]])
+    local public = returnRead(reader)
+    local private = assert(reader.next[public])
+
+    lt.assertEquals(vm:evaluate('reader.lua', public), 42)
+    lt.assertEquals(vm:getFieldStatus('reader.lua', public), 'found')
+    lt.assertEquals(vm:getFieldStatus('reader.lua', private), 'missing')
+end
+
+do
+    local vm = newVM()
+    local snapshot = publishCode(vm, 'cycle.lua', [[
+    ---@class Contributor
+    local prototype = {}
+    ---@type Contributor
+    local instance = {}
+    prototype.answer = instance.answer
+    return instance.answer
+    ]])
+    local value, complete = vm:evaluate('cycle.lua', returnRead(snapshot))
+
+    lt.assertEquals(value, nil)
+    lt.assertEquals(complete, false)
+end
+
+do
+    local vm = newVM()
     local source = publishCode(vm, 'source.lua', [[global answer = 42]], { version = 'Lua 5.5' })
     local reader = publishCode(vm, 'reader.lua', [[return answer]])
     local declaration = source.first[source.first[source.root]]

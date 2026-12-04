@@ -256,7 +256,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     if declared then
         return ls.vm.evaluateType(vm, targetUri, declared)
     end
-    local write = graph?.globalWrites?[target]
+    local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target]
     if not write or write.initializer == false then
         return nil, false
     end
@@ -1543,6 +1543,31 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments)
             return nil, false, 'unknown'
         end
         if not found then
+            if not unresolvedBase and type(key) == 'string' then
+                local inferred = ls.vm.createUnion()
+                local hasWrites = false
+                for _, target in ipairs(pendingIndexes) do
+                    local declaration = target and target.declaration
+                    if declaration and vm.files[declaration.uri]?.kind[declaration.node] == 'class' then
+                        for source, writes in pairs(vm:getClassFieldWrites(declaration, key) or {}) do
+                            if queryStatus then
+                                return nil, false, 'found'
+                            end
+                            for _, write in ipairs(writes) do
+                                local value, resolved = vm:evaluateFieldWrite(source, write)
+                                if not resolved then
+                                    return nil, false, 'found'
+                                end
+                                inferred:add(value)
+                                hasWrites = true
+                            end
+                        end
+                    end
+                end
+                if hasWrites then
+                    return inferred:result(), true, 'found'
+                end
+            end
             return nil, false, unresolvedBase and 'unknown' or 'missing'
         end
         if queryStatus then

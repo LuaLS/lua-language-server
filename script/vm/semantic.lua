@@ -580,5 +580,18 @@ function M:evaluateFieldWrite(uri, nodeId)
     if type(write.initializer) ~= 'number' then
         return nil, false
     end
-    return self:withEvaluation(ls.vm.evaluateNode, uri, write.initializer, write.returnIndex)
+    return self:withEvaluation(function (context)
+        local active = context.active[uri] or {}
+        if active[nodeId] then
+            return nil, false
+        end
+        context.active[uri] = active
+        active[nodeId] = true
+        local ok, value, complete = pcall(ls.vm.evaluateNode, context, uri, write.initializer, write.returnIndex)
+        active[nodeId] = nil
+        if not ok then
+            error(value, 0)
+        end
+        return value, complete
+    end)
 end

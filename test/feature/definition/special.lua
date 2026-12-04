@@ -3,10 +3,97 @@ _ENV.<!x!> = 1
 print(<?x?>)
 ]]
 
---TEST_DEF [[
---_G.<!x!> = 1
---print(<?x?>)
---]]
+TEST_DEF [[
+---@class _G
+_G = _ENV
+_G.<!x!> = 1
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+<!x!> = 1
+print(_G.<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+local first = _G
+local second = first
+second.<!x!> = 1
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+local env = _G
+env = {}
+env.x = 1
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+do
+    local _G = {}
+    _G.x = 1
+end
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+do
+    local _ENV = { _G = {} }
+    _G.x = 1
+end
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+local env = _G
+if condition then
+    env = {}
+end
+env.x = 1
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class DefinitionContributor
+local prototype = {}
+prototype.<!x!> = 1
+---@type DefinitionContributor
+local instance = {}
+print(instance.<?x?>)
+]]
+
+TEST_DEF [[
+---@class DefinitionContributor
+local prototype = {}
+---@type DefinitionContributor
+local instance = {}
+instance.x = 1
+---@type DefinitionContributor
+local other = {}
+print(other.<?x?>)
+]]
+
+TEST_DEF [[
+---@class DefinitionContributor
+local prototype = {}
+function prototype:<!run!>() end
+---@type DefinitionContributor
+local instance = {}
+instance:<?run?>()
+]]
 
 -- TEST [[
 -- <!rawset(_G, 'x', 1)!>

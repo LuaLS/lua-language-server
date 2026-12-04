@@ -56,7 +56,7 @@ function error(message, level) end
 
 ---#DES '_G'
 ---@class _G
-_G = {}
+_G = _ENV
 
 ---@version 5.1
 ---#DES 'getfenv'

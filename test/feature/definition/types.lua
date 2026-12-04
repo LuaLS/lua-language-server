@@ -749,3 +749,39 @@ f {
     <?x?> = 1,
 }
 ]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param value T
+---@return T
+local function identity(value) end
+
+return identity(Foo).<?bar?>
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:bar() end
+
+---@generic T
+---@param value `T`
+---@return T
+local function resolve(value) end
+
+return resolve(Foo).<?bar?>
+]]
+
+TEST_DEF [[
+---@type table<string, integer>
+local value = {
+    <!a!> = 1,
+    b = 2,
+}
+
+return value.<?a?>
+]]

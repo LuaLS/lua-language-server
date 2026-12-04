@@ -182,20 +182,6 @@ AAAA.a.<?SSDF?>
 TEST_DEF [[
 ---@class Foo
 local Foo = {}
-function Foo:<!bar1!>() end
-
----@generic T
----@param arg1 T
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic(Foo)
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class Foo
-local Foo = {}
 function Foo:bar1() end
 
 ---@generic T
@@ -204,20 +190,6 @@ function Foo:bar1() end
 function Generic(arg1) print(arg1) end
 
 local v1 = Generic("Foo")
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class Foo
-local Foo = {}
-function Foo:bar1() end
-
----@generic T
----@param arg1 `T`
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic(Foo)
 print(v1.<?bar1?>)
 ]]
 
@@ -986,17 +958,6 @@ function myClass.has.nested.<!fn!>() end
 local class
 
 class.has.nested.<?fn?>()
-]]
-
-TEST_DEF [[
----@type table<string, integer>
-local x = {
-    <!a!> = 1,
-    b = 2,
-    c = 3
-}
-
-print(x.<?a?>)
 ]]
 
 config:set(test.fileUri, 'Lua.type.castNumberToInteger', true)

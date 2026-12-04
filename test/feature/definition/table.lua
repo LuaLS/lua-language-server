@@ -130,6 +130,12 @@ t.<?insert?>()
 --]]
 
 TEST_DEF[[
+local t = { insert = 1 }
+local y = {}
+local _ = y.<?insert?>
+]]
+
+TEST_DEF[[
 local t = {
     <!insert!> = 1,
 }
@@ -180,6 +186,11 @@ t.<?x?>
 --
 --print(t[<?1?>])
 --]]
+
+TEST_DEF [[
+local t = { <!a!> }
+local _ = t[<?1?>]
+]]
 
 TEST_DEF [[
 local t = {

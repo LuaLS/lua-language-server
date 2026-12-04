@@ -1023,6 +1023,7 @@ local function customLiteral(literal)
 end
 
 ---@param vm VM
+---@param declarationUri Uri
 ---@param callUri? Uri
 ---@param body string
 ---@param arguments? VM.ValuePack
@@ -1030,7 +1031,7 @@ end
 ---@param seen table<Uri, table<integer, true?>>
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateCustomAlias(vm, callUri, body, arguments, parameters, seen)
+local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments, parameters, seen)
     local chunk = load('local args, value, moduleReturn = (...).args, (...).value, (...).moduleReturn\n' .. body,
                        '=custom alias', 't', {})
     if not chunk then
@@ -1069,6 +1070,20 @@ local function evaluateCustomAlias(vm, callUri, body, arguments, parameters, see
         args = args,
         value = customLiteral,
         moduleReturn = moduleReturn,
+        type = function (name)
+            if ls.vm.isCustomNode(name) then
+                local complete
+                name, complete = ls.vm.unwrapCustomNode(name)
+                if not complete then
+                    return nil
+                end
+            end
+            if type(name) ~= 'string' then
+                return nil
+            end
+            local value, complete = ls.vm.evaluateNamedType(vm, declarationUri, name, callUri)
+            return complete and wrap(value) or nil
+        end,
         array = ls.vm.customArray,
         fields = function (node)
             local value, complete = ls.vm.unwrapCustomNode(node)
@@ -1190,7 +1205,7 @@ function ls.vm.expandAliases(value, seen)
         visited[target] = true
         local value, complete
         if type(body) == 'string' then
-            value, complete = evaluateCustomAlias(vm, alias.callUri, body, alias.arguments, parameters, seen)
+            value, complete = evaluateCustomAlias(vm, targetUri, alias.callUri, body, alias.arguments, parameters, seen)
         else
             value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings, alias.callUri)
         end

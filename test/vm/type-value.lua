@@ -165,6 +165,66 @@ local value
 return value
 ]=], '1 | false | "ordinary"', nil, true)
 
+local dynamicTypeAlias = [=[
+--[[@@@ alias Lookup<T>
+local c = ...
+return c.type(c.args.T)
+]]
+]=]
+
+do
+    local vm = newVM(true)
+    vm:publish('lookup.lua', snapshot.parse(dynamicTypeAlias .. [[
+---@alias(local) OwnerOnly false
+]]))
+    local function lookup(name, expected, complete)
+        local ast = publishCode(vm, [[
+---@alias(local) CallerOnly true
+---@type Lookup<{}>
+local value
+return value
+]] % { name })
+        local alias, bound = vm:evaluate('test.lua', returnRead(ast))
+        lt.assertEquals(bound, true)
+        lt.assertEquals(ls.vm.asType(alias).type, 'Lookup')
+        local value, resolved = ls.vm.expandAliases(alias)
+        lt.assertEquals(resolved, complete, name)
+        lt.assertEquals(value, expected, name)
+    end
+    lookup('"OwnerOnly"', false, true)
+    lookup('"CallerOnly"', nil, false)
+    lookup('"nil"', nil, true)
+    lookup('false', nil, false)
+    lookup('"Loop"', nil, false)
+    vm:publish('types.lua', snapshot.parse [=[
+--[[@@@ alias Loop
+local c = ...
+return c.type('Loop')
+]]
+]=])
+    lookup('"Loop"', nil, false)
+    local ast = publishCode(vm, [[
+---@type Lookup<'Live'>
+local value
+return value
+]])
+    local read = returnRead(ast)
+    local function expectLive(expected, complete)
+        local alias, bound = vm:evaluate('test.lua', read)
+        lt.assertEquals(bound, true)
+        local value, resolved = ls.vm.expandAliases(alias)
+        lt.assertEquals(resolved, complete)
+        lt.assertEquals(value, expected)
+    end
+    expectLive(nil, false)
+    vm:publish('types.lua', snapshot.parse '---@alias Live 10')
+    expectLive(10, true)
+    vm:publish('types.lua', snapshot.parse '---@alias Live 20')
+    expectLive(20, true)
+    vm:publish('types.lua', nil)
+    expectLive(nil, false)
+end
+
 local partialAlias = [=[
 --[[@@@ alias Partial<T>
 local c = ...

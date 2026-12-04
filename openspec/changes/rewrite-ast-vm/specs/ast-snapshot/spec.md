@@ -22,6 +22,12 @@
 - **WHEN** 较新的文件快照已发布后，较早的 worker 结果才返回
 - **THEN** 迟到结果 SHALL NOT 覆盖当前快照或其声明索引，也 SHALL NOT 触发换代
 
+#### Scenario: 裸全局引用随文件快照更新
+- **WHEN** 从默认共享环境的裸全局声明或读取处查找引用
+- **THEN** 同一 VM 中的当前文件快照 SHALL 提供同一共享环境的裸名读写位置，包括只读取该名称的文件
+- **AND** 同名局部、非默认环境和表成员 SHALL NOT 混入；不包含声明时 SHALL 排除声明性写入
+- **AND** 文件快照替换或撤销后 SHALL NOT 返回旧位置
+
 ### Requirement: AST 可独立驱动 VM 求值测试
 
 VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或 worker 调度。

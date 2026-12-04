@@ -186,6 +186,24 @@ ls.feature.provider.references(function (param, action)
     local graph = param.vm:getGraph(param.uri)
     local originStart, originFinish = guide.getRange(ast, nodeId)
     local originRange = { originStart, originFinish }
+    local globalName = graph and ls.vm.sharedGlobalName(graph, ast, nodeId)
+    if globalName then
+        for uri, nodes in pairs(param.vm:getSharedGlobalReferences(globalName, param.includeDeclaration)) do
+            local snapshot = param.vm:getCurrentSnapshot(uri)
+            if snapshot then
+                for _, node in ipairs(nodes) do
+                    local start, finish = guide.getRange(snapshot, node)
+                    action.push {
+                        uri = uri,
+                        range = { start, finish },
+                        originRange = originRange,
+                    }
+                end
+            end
+        end
+        return
+    end
+
     local targets = writeTargets(ast)
 
     ---@param start integer

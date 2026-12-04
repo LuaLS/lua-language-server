@@ -398,10 +398,16 @@ function VM:collectDeclarations(ast)
                 end
                 target = ast.next[target]
             end
+        elseif kind == 'read' then
+            local name = ast.data[nodeId]
+            if type(name) == 'string' then
+                add('name-use:' .. name, nodeId)
+            end
         elseif kind == 'global' then
             local name = firstLocalName(ast, nodeId)
             while name and ast.kind[name] == 'name' do
                 add('global:' .. ast.data[name], name)
+                add('name-use:' .. ast.data[name], name)
                 name = ast.next[name]
             end
         elseif kind == 'function-declaration' or kind == 'global-function' then
@@ -1325,6 +1331,43 @@ function VM:getGraph(uri)
         self.graphs[uri] = graph
     end
     return graph
+end
+
+--- 识别绑定到默认共享环境的裸名称。
+---@param graph VM.Graph
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return string?
+function ls.vm.sharedGlobalName(graph, ast, nodeId)
+    local kind = ast.kind[nodeId]
+    if  (kind == 'read' and graph.environments[nodeId] == true
+    or   kind == 'name' and graph.globalWrites?[nodeId]) then
+        local name = ast.data[nodeId]
+        if type(name) == 'string' and name ~= '_ENV' then
+            return name
+        end
+    end
+end
+
+--- 查询已发布快照中绑定到共享环境的裸名称位置。
+---@param name string
+---@param includeDeclaration boolean
+---@return VM.Declarations
+function VM:getSharedGlobalReferences(name, includeDeclaration)
+    local results = {}
+    for uri, candidates in pairs(self:getDeclarations('name-use:' .. name) or {}) do
+        local ast = assert(self.files[uri])
+        local graph = assert(self:getGraph(uri))
+        for _, nodeId in ipairs(candidates) do
+            if  ls.vm.sharedGlobalName(graph, ast, nodeId) == name
+            and (includeDeclaration or not graph.globalWrites?[nodeId]) then
+                local nodes = results[uri] or {}
+                nodes[#nodes+1] = nodeId
+                results[uri] = nodes
+            end
+        end
+    end
+    return results
 end
 
 ---@param vm VM

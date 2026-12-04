@@ -158,6 +158,13 @@
 - 代码：`script/vm/signature.lua` 的 `declaredSignature` 收集 `cat-generic`/`cat-generics` 并按 `generic`/`expression` 构造槽位。
 - 状态：成立。
 
+## S22 裸全局引用随跨文件快照更新
+
+- 断言：从默认共享环境的裸名写入或读取处查询，可找到同一 VM 的跨文件读写，包括只读文件；同名局部与独立 `_ENV` 不混入。`includeDeclaration=false` 排除写入。依赖文件发布新快照或撤销后，不再返回旧范围。
+- 证据：`test/feature/references/init.lua`。实现前跨文件回归预期 3 处、实际 2 处；实现后引用套件通过。
+- 代码：`script/vm/ast.lua` 收集裸名候选并用绑定图核验，`script/feature/references.lua` 从当前快照转换位置。
+- 状态：成立；目标工程语义诊断基线不可测。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

@@ -75,8 +75,34 @@ function ls.feature.completion(uri, offset)
         return {}
     end
     local text = document.text
+    local sourcesAtCursor = ls.feature.helper.collectSources(snapshot, offset)
+    local node = ls.feature.helper.moduleNameArgument(scope, uri, snapshot, sourcesAtCursor, offset)
+    if node then
+        local start, finish, prefix, quote = ls.feature.helper.moduleNamePrefix(snapshot, node, text, offset)
+        if start and finish and prefix then
+            local items = {}
+            for _, item in ipairs(scope:searchFilesByPartial(prefix, uri)) do
+                local replacement = item.name
+                if quote then
+                    replacement = replacement:gsub('\\', '\\\\'):gsub(quote, '\\' .. quote)
+                end
+                items[#items+1] = {
+                    label = item.name,
+                    kind = ls.spec.CompletionItemKind.Module,
+                    detail = scope:getRelativePath(item.uri) or item.uri,
+                    documentation = {
+                        kind = 'markdown',
+                        value = ls.feature.helper.moduleNameDescription(scope, item.uri, item.searcher),
+                    },
+                    textEdit = { start = start, finish = finish, newText = replacement },
+                }
+            end
+            return items
+        end
+    end
     local sourceTextOffset = snapToSymbol(text, offset)
-    local sources = ls.feature.helper.collectSources(snapshot, sourceTextOffset)
+    local sources = sourceTextOffset == offset and sourcesAtCursor
+                 or ls.feature.helper.collectSources(snapshot, sourceTextOffset)
     local lineLeft = text:sub(1, offset):match('[^\r\n]*$') or ''
     local inString = false
     for _, nodeId in ipairs(sources) do

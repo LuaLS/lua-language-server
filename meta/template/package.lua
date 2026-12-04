@@ -72,6 +72,7 @@ alias 'ModName'
 ---#if VERSION >=5.4 then
 ---#DES 'require>5.4'
 ---@generic T: string
+---@paramhint modname module
 ---@param modname T
 ---@return Module<T>
 ---@return unknown loaderdata
@@ -79,6 +80,7 @@ function require(modname) end
 ---#else
 ---#DES 'require<5.3'
 ---@generic T: string
+---@paramhint modname module
 ---@param modname T
 ---@return Module<T>
 function require(modname) end

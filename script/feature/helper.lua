@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local lexer = require 'parser.lexer'.new()
 
 ---@class Feature.Helper
 ls.feature.helper = {}
@@ -45,6 +46,121 @@ function ls.feature.helper.collectSources(ast, offset)
         return leftSize < rightSize
     end)
     return sources
+end
+
+--- 获取光标处被声明为模块名的字符串实参。
+---@param scope Scope
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param sources integer[]
+---@param offset integer
+---@return integer? node
+function ls.feature.helper.moduleNameArgument(scope, uri, ast, sources, offset)
+    local node
+    for _, source in ipairs(sources) do
+        if ast.kind[source] == 'string' then
+            local start, finish = guide.getRange(ast, source)
+            if start < offset and offset <= finish then
+                node = source
+                break
+            end
+        end
+    end
+    if not node then
+        return nil
+    end
+    for _, call in ipairs(sources) do
+        if ls.vm.isCall(ast.kind[call]) then
+            local callee = ast.first[call]
+            local kind = ast.kind[callee]
+            local index = (kind == 'method' or kind == 'safe-method') and 2 or 1
+            local argument = ast.next[callee]
+            while argument do
+                local expression = argument
+                while ast.kind[expression] == 'paren' do
+                    expression = ast.first[expression]
+                end
+                if expression == node then
+                    return scope.vm:withEvaluation(function (context)
+                        local value, complete = ls.vm.evaluateNode(context, uri, callee)
+                        if not complete then
+                            return nil
+                        end
+                        if ls.vm.isSignature(value) then
+                            ---@cast value VM.Signature
+                            local name = value.parameters[index]?.name
+                            return name and value.parameterHints?[name] == 'module' and node or nil
+                        end
+                        if ls.vm.isOverloadSet(value) then
+                            ---@cast value VM.OverloadSet
+                            local args = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+                            local signatures = args and ls.vm.selectOverloadSignatures(value.signatures, args.arguments)
+                                                            or value.signatures
+                            for _, signature in ipairs(signatures) do
+                                local name = signature.parameters[index]?.name
+                                if name and signature.parameterHints?[name] == 'module' then
+                                    return node
+                                end
+                            end
+                        end
+                        return nil
+                    end)
+                end
+                index = index + 1
+                argument = ast.next[argument]
+            end
+        end
+    end
+end
+
+--- 构造模块匹配路径及搜索模板的 Markdown。
+---@param scope Scope
+---@param uri Uri
+---@param searcher string
+---@return string
+function ls.feature.helper.moduleNameDescription(scope, uri, searcher)
+    local path = scope:getRelativePath(uri) or uri
+    return '* [{}]({}) （搜索路径：`{}`）' % { path, uri, searcher:gsub('^[/\\]+', '') }
+end
+
+--- 取得字符串内容边界及光标前解码后的模块名前缀。
+---@param ast LuaParser.Ast
+---@param node integer
+---@param text string
+---@param offset integer
+---@return integer? start
+---@return integer? finish
+---@return string? prefix
+---@return string? quote
+function ls.feature.helper.moduleNamePrefix(ast, node, text, offset)
+    local start, finish = guide.getRange(ast, node)
+    local quote = text:sub(start + 1, start + 1)
+    if quote == '"' or quote == "'" then
+        local minor = tonumber(ast.version:match('^Lua 5%.(%d+)$')) or 4
+        local closed = true
+        lexer:scanShortString(text, start, quote, minor, function (code)
+            if code == 'unfinished-string' then
+                closed = false
+            end
+        end)
+        finish = closed and finish - 1 or finish
+        if offset < start + 1 or offset > finish then
+            return nil
+        end
+        local prefix = lexer:scanShortString(text:sub(1, offset), start, quote, minor, function () end)
+        return start + 1, finish, prefix, quote
+    end
+    local equals = text:sub(start + 1, finish):match('^%[(=*)%[')
+    if equals then
+        local closing = ']' .. equals .. ']'
+        start = start + #closing
+        if text:sub(finish - #closing + 1, finish) == closing and finish - #closing >= start then
+            finish = finish - #closing
+        end
+        if offset >= start and offset <= finish then
+            return start, finish, (text:sub(start + 1, offset):gsub('^\r?\n', ''))
+        end
+    end
 end
 
 ---@param results Location[]

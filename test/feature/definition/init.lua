@@ -161,6 +161,11 @@ return m.x
     local value, complete = scope.vm:getMainReturn(caller)
     lt.assertEquals(complete, true)
     lt.assertEquals(value, 42)
+    local moduleOffset = assert(callerCode:find("'sample'", 1, true)) + 2
+    results = ls.feature.definition(caller, moduleOffset)
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, target)
+    lt.assertEquals(results[1].range, { 0, 0 })
 
     local leaf = workspace.uri / 'leaf.lua'
     local leafFile <close> = ls.file.setServerText(leaf, 'return { x = false }')
@@ -220,4 +225,59 @@ return x + 1
         scope.vm:publish(uri, nil)
     end
     scope.roots = {}
+end)
+
+TEST_FRAME([[
+---@generic T: string
+---@param path T
+---@paramhint path module
+local function include(path) end
+include 'sample'
+include('samZZ')
+include 'case'
+do
+    local function include(path) end
+    include 'sample'
+end
+]], function (_, caller, scope)
+    local root = New 'Scope.Root' (scope, 'workspace', scope.uri, scope.fs, scope.config)
+    scope.roots[#scope.roots+1] = root
+    local target = scope.uri / 'sample' / 'init.lua'
+    local targetFile <close> = ls.file.setServerText(target, 'return {}')
+    root.uriSet[target] = true
+    root.uriSet[caller] = true
+    scope.config:set(scope.uri, 'Lua.runtime.path', { '?.lua' })
+    local text = assert(scope:getDocument(caller)).text
+    local start = assert(text:find("'sample'", 1, true))
+    lt.assertEquals(#ls.feature.definition(caller, start + 2), 0)
+    scope.config:set(caller, 'Lua.runtime.path', { '?/init.lua', '?.lua' })
+    local results = ls.feature.definition(caller, start + 2)
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, target)
+    lt.assertEquals(results[1].range, { 0, 0 })
+    lt.assertEquals(results[1].originRange, { start - 1, start + 7 })
+    local hover = assert(ls.feature.hover(caller, start + 2))
+    assert(hover.value:find(target, 1, true))
+    assert(hover.value:find('`?/init.lua`', 1, true))
+
+    local partial = assert(text:find("'samZZ'", 1, true))
+    local items = ls.feature.completion(caller, partial + 3)
+    lt.assertEquals(#items, 2)
+    lt.assertEquals(items[1].label, 'sample')
+    lt.assertEquals(items[2].label, 'sample.init')
+    lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Module)
+    lt.assertEquals(items[1].detail, 'sample/init.lua')
+    lt.assertEquals(items[1].textEdit, { start = partial, finish = partial + 5, newText = 'sample' })
+    local shadowed = assert(text:find("'sample'", start + 8, true)) + 2
+    lt.assertEquals(#ls.feature.definition(caller, shadowed), 0)
+    lt.assertEquals(ls.feature.hover(caller, shadowed), nil)
+
+    local selfName = assert(caller:match('/([^/]+)%.lua$'))
+    local selfPrefix = assert(text:find("'case'", 1, true)) + 4
+    for _, item in ipairs(ls.feature.completion(caller, selfPrefix)) do
+        assert(item.label ~= selfName)
+    end
+    scope.config:set(caller, 'Lua.runtime.path', nil)
+    scope.config:set(scope.uri, 'Lua.runtime.path', nil)
+    table.remove(scope.roots)
 end)

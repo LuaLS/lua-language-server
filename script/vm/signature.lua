@@ -436,14 +436,16 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local varargType
     local group = ast.annotationGroups[annotation]
     local generics = {}
-    for node, kind in ipairs(ast.kind) do
-        if (kind == 'cat-generics' or kind == 'cat-generic')
-        and ast.annotationGroups[node] == group then
-            local entry = ast.first[node]
-            while entry do
-                local nameNode = ast.first[entry]
-                generics[ast.data[nameNode]] = ast.next[nameNode] or true
-                entry = ast.next[entry]
+    if group then
+        for node, kind in ipairs(ast.kind) do
+            if (kind == 'cat-generics' or kind == 'cat-generic')
+            and ast.annotationGroups[node] == group then
+                local entry = ast.first[node]
+                while entry do
+                    local nameNode = ast.first[entry]
+                    generics[ast.data[nameNode]] = ast.next[nameNode] or true
+                    entry = ast.next[entry]
+                end
             end
         end
     end
@@ -637,7 +639,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
             return self:addCandidate(scope, name, actual, side)
         end
     end
-    if kind == 'cat-generic' then
+    if kind == 'cat-generic' and ast.data[ast.first[nodeId]] ~= 'table' then
         local nameNode = ast.first[nodeId]
         if not nameNode or ast.kind[nameNode] ~= 'cat-name' then
             return false
@@ -740,6 +742,9 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
     end
     local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId)
     if keyNode and valueNode then
+        if tableLiteral and kind == 'cat-generic' then
+            return self:inferIndexedTableLiteral(scope, { { key = keyNode, value = valueNode } }, actual, side)
+        end
         local expanded, complete = ls.vm.expandAliases(actual)
         if not complete then
             return false
@@ -763,6 +768,9 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         end
         return self:inferCompoundArgument(scope, keyNode, key, nil, side)
            and self:inferCompoundArgument(scope, valueNode, value, nil, side)
+    end
+    if kind == 'cat-generic' then
+        return false
     end
     local recordFields = ls.vm.recordFieldNodes(ast, nodeId)
     if recordFields then

@@ -14,6 +14,10 @@ local function openHover(script)
     caseIndex = caseIndex + 1
     local uri = root / ('case{}.lua' % { caseIndex })
     local file <close> = ls.file.setServerText(uri, text)
+    local include <close> = test.checkInclude(text, scope)
+    if include then
+        assert(scope:awaitSnapshot(include.uri), '解析 include 失败')
+    end
     assert(scope:awaitSnapshot(uri), '解析失败')
     local mark = catched['?']?[1]?[1]
     if not mark then
@@ -61,10 +65,14 @@ function TEST_FRAME(script, callback, config)
     caseIndex = caseIndex + 1
     local uri = root / ('case{}.lua' % { caseIndex })
     local file <close> = ls.file.setServerText(uri, text)
+    local include <close> = test.checkInclude(text, scope)
     if config then
         for option, value in pairs(config) do
             scope.config:set(scope.uri, option, value)
         end
+    end
+    if include then
+        assert(scope:awaitSnapshot(include.uri), '解析 include 失败')
     end
     assert(scope:awaitSnapshot(uri), '解析失败')
     local result = callback(catched, uri, scope)

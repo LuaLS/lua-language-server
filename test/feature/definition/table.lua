@@ -47,6 +47,18 @@ t.<?x?>()
 
 TEST_DEF [[
 local t
+t[<!1!>] = 1
+t[<?1?>]()
+]]
+
+TEST_DEF [[
+local t
+t[<!true!>] = 1
+t[<?true?>]()
+]]
+
+TEST_DEF [[
+local t
 t[<!"method"!>] = 1
 t[<?"method"?>]()
 ]]
@@ -118,6 +130,12 @@ t.<?insert?>()
 --]]
 
 TEST_DEF[[
+local t = { insert = 1 }
+local y = {}
+local _ = y.<?insert?>
+]]
+
+TEST_DEF[[
 local t = {
     <!insert!> = 1,
 }
@@ -168,6 +186,11 @@ t.<?x?>
 --
 --print(t[<?1?>])
 --]]
+
+TEST_DEF [[
+local t = { <!a!> }
+local _ = t[<?1?>]
+]]
 
 TEST_DEF [[
 local t = {

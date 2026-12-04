@@ -234,10 +234,22 @@ test.includeCodes['print'] = [[
 function print(...) end
 ]]
 
---- 使用 `--!include setmetatable` 在测试中包含预定义代码片段。
+local includeMethods = {}
+includeMethods.__index = includeMethods
+
+function includeMethods:close()
+    self.scope.vm:publish(self.uri, nil)
+    self.scope.vm:flushPublications()
+    self.file:remove()
+end
+
+includeMethods.__close = includeMethods.close
+
+--- 根据测试标记创建独立的预定义代码片段文件。
 ---@param script string
----@return function?
-function test.checkInclude(script)
+---@param scope Scope
+---@return { uri: Uri, file: File, scope: Scope, close: fun(self: table) }?
+function test.checkInclude(script, scope)
     local buf = {}
     for include in script:gmatch('%-%-!include%s+([%w_]+)') do
         local code = test.includeCodes[include]
@@ -249,12 +261,8 @@ function test.checkInclude(script)
         return nil
     end
 
-    local text = table.concat(buf, '\n')
-    local file = ls.file.setServerText(test.includeUri, text)
-    local vfile = test.scope.vm:indexFile(test.includeUri)
-
-    return function ()
-        file:remove()
-        vfile:remove()
-    end
+    local uri = scope.uri / '__test_include.lua'
+    assert(not ls.file.get(uri), 'Include file already exists: ' .. uri)
+    local file = ls.file.setServerText(uri, table.concat(buf, '\n'))
+    return setmetatable({ uri = uri, file = file, scope = scope }, includeMethods)
 end

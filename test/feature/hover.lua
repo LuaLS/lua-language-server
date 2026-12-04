@@ -1,3 +1,52 @@
+TEST_FRAME([[
+--!include print
+--!include setmetatable
+print('value')
+]], function (_, _, scope)
+    local declarations = scope.vm:getDeclarations('global:print')
+    assert(declarations)
+    local locations = declarations[scope.uri / '__test_include.lua']
+    lt.assertEquals(#locations, 1)
+    local otherDeclarations = assert(scope.vm:getDeclarations('global:setmetatable'))
+    lt.assertEquals(#otherDeclarations[scope.uri / '__test_include.lua'], 1)
+end)
+
+TEST_FRAME('', function (_, _, scope)
+    lt.assertEquals(scope.vm:getDeclarations('global:print'), nil)
+    lt.assertEquals(scope.vm:getDeclarations('global:setmetatable'), nil)
+end)
+
+do
+    local ok, message = pcall(TEST_FRAME, '--!include missing_include', function () end)
+    lt.assertEquals(ok, false)
+    assert(message:find('Include file not found: missing_include', 1, true))
+end
+
+do
+    local ok, message = pcall(TEST_FRAME, '--!include print', function ()
+        error('include cleanup test')
+    end)
+    lt.assertEquals(ok, false)
+    assert(message:find('include cleanup test', 1, true))
+end
+
+TEST_FRAME('', function (_, _, scope)
+    lt.assertEquals(scope.vm:getDeclarations('global:print'), nil)
+    lt.assertEquals(ls.file.get(scope.uri / '__test_include.lua'), nil)
+end)
+
+TEST_HOVER([[
+--!include print
+<?print?>('value')
+]], {
+    'global print: function',
+    'function print(...: any)',
+})
+
+TEST_FRAME('', function (_, _, scope)
+    lt.assertEquals(scope.vm:getDeclarations('global:print'), nil)
+end)
+
 TEST_HOVER([[
 global answer
 answer = 42

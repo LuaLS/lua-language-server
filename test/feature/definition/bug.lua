@@ -139,6 +139,25 @@ t:<?add?>()
 --]]
 
 TEST_DEF [[
+---@generic T, M
+---@param value T
+---@param metatable M
+---@return T & M['__index']
+local function setmetatable(value, metatable) end
+
+local mt = {}
+mt.__index = mt
+function mt:<!add!>() end
+
+local function init()
+    return setmetatable({}, mt)
+end
+
+local t = init()
+t:<?add?>()
+]]
+
+TEST_DEF [[
 local t = {}
 t.f1 = 1
 t.<!f2!> = t.f1

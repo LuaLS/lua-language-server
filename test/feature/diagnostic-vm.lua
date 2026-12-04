@@ -84,6 +84,14 @@ end
 ]], { 'empty-block' })
 
 expectDiagnostics([[
+local function pairs(t)
+    return function () end, t
+end
+<?for k, v in pairs({}) do
+end?>
+]], { 'empty-block' })
+
+expectDiagnostics([[
 if true then
 else
 end
@@ -175,6 +183,21 @@ end
 ]], { 'code-after-break' })
 
 expectDiagnostics([[
+while true do
+    if true then
+        break
+    end
+end
+]], {})
+
+expectDiagnostics([[
+for i = 1, 10 do
+    break
+    <?i = i + 1?>
+end
+]], { 'code-after-break' })
+
+expectDiagnostics([[
 ---@diagnostic disable: unknown-rule-xyz
 local x = 1
 Consume(x)
@@ -189,6 +212,28 @@ expectDiagnostics([[
 ---@diagnostic disable-next-line: missing-fields
 local x = 1
 Consume(x)
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable-next-line: break-outside
+break
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable-next-line: miss-exp
+<?break?>
+]], { 'break-outside' })
+
+expectDiagnostics([[
+---@diagnostic disable: break-outside
+break
+break
+---@diagnostic enable: break-outside
+<?break?>
+]], { 'break-outside' })
+
+expectDiagnostics([[
+break ---@diagnostic disable-line: break-outside
 ]], {})
 
 expectDiagnostics([[

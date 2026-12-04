@@ -142,6 +142,7 @@ local function declarationName(ast, nodeId)
     return nil
 end
 
+--- 拆出静态字段路径的裸名根与字面量键。
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return integer? root
@@ -171,6 +172,7 @@ local function environmentRoot(ast, nodeId)
     end
 end
 
+--- 判断两条静态字段路径的键是否逐项相同。
 ---@param left (string|number|boolean)[]
 ---@param right (string|number|boolean)[]
 ---@return boolean
@@ -185,6 +187,9 @@ local function fieldPathsEqual(left, right)
     end
     return true
 end
+
+ls.vm.fieldPathRoot = environmentRoot
+ls.vm.fieldPathsEqual = fieldPathsEqual
 
 ---@param ast LuaParser.Ast
 ---@param nodeId integer

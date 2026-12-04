@@ -538,7 +538,7 @@ end
 ---@param argumentIndex integer
 ---@return VM.ValuePack? values
 ---@return boolean complete
-function ls.vm.evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex)
+local function evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex)
     local callee = ast.first[callNode]
     if not callee then
         return nil, false
@@ -921,3 +921,9 @@ function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     end
     return value
 end
+
+---@class VM.SignatureOverloadAPI
+---@field evaluateCallParameterValues fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, callNode: integer, argumentIndex: integer): VM.ValuePack?, boolean
+return {
+    evaluateCallParameterValues = evaluateCallParameterValues,
+}

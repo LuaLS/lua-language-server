@@ -1,6 +1,8 @@
 local guide = require 'parser.guide'
 ---@type VM.AnnotationHelpers
 local annotation = require 'vm.annotation'
+---@type VM.SignatureOverloadAPI
+local signatureOverload = require 'vm.signature-overload'
 
 ---@alias VM.FieldStatus 'found'|'missing'|'unknown'
 
@@ -2063,7 +2065,7 @@ function M:getTableArgumentFieldDefinitions(uri, nodeId)
         if not callNode or not argumentIndex then
             return
         end
-        local values, complete = ls.vm.evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex)
+        local values, complete = signatureOverload.evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex)
         if not complete or not values then
             return
         end

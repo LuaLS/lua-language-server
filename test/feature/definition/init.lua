@@ -171,6 +171,19 @@ return m.x
     lt.assertEquals(#results, 2)
     lt.assertEquals(results[1].uri, target)
     lt.assertEquals(results[2].uri, alternate)
+    local hover = assert(ls.feature.hover(caller, moduleOffset))
+    lt.assertEquals(hover.items[1].label, '模块')
+    local line = '* [{}]({}) （搜索路径：`?/init.lua`）'
+    lt.assertEquals(hover.value, (line % { 'sample/init.lua', target }) .. '\n'
+                              .. (line % { 'other/sample/init.lua', alternate }))
+    local items = ls.feature.completion(caller, moduleOffset)
+    lt.assertEquals(items[1].label, 'sample')
+    lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Module)
+    lt.assertEquals(items[1].detail, 'other/sample/init.lua')
+    lt.assertEquals(items[1].documentation, {
+        kind = 'markdown',
+        value = '* [other/sample/init.lua]({}) （搜索路径：`other/?/init.lua`）' % { alternate },
+    })
     for _, result in ipairs(results) do
         lt.assertEquals(result.range, { 0, 0 })
         lt.assertEquals(result.originUri, caller)
@@ -212,6 +225,10 @@ return m.x
     assert(scope:awaitSnapshot(packageUri))
     lt.assertEquals(#ls.feature.definition(caller, offset), 0)
     lt.assertEquals(#ls.feature.definition(caller, moduleOffset), 0)
+    lt.assertEquals(ls.feature.hover(caller, moduleOffset)?.items[1]?.label == '模块', false)
+    for _, item in ipairs(ls.feature.completion(caller, moduleOffset)) do
+        assert(item.kind ~= ls.spec.CompletionItemKind.Module)
+    end
     value, complete = scope.vm:getMainReturn(caller)
     lt.assertEquals(complete, false)
     packageFile:setServerText(packageText)
@@ -345,7 +362,7 @@ TEST_FRAME('', function (_, caller, scope)
     root.uriSet[target] = true
     assert(scope:awaitSnapshot(caller))
     assert(scope:awaitSnapshot(target))
-    local offset = assert(code:find('target', 1, true))
+    local offset = assert(code:find('target', 1, true)) - 1
     local function publish(body)
         libraryFile:setServerText([=[
 --[[@@@ alias(local) Destination string
@@ -359,9 +376,23 @@ function open(path) end
         assert(scope:awaitSnapshot(library))
         return assert(scope.vm:getCurrentSnapshot(library))
     end
-    local ast = publish('return c.findModules(c.text):map(c.definition)')
+    local ast = publish([[
+return c.findModules(c.text):map(c.definition)
+@hover
+return { label = 'Destination', description = c.text }
+@completion
+return { { label = c.prefix .. 'selected', kind = c.kind.Keyword } }
+]])
     lt.assertEquals(#ls.feature.definition(caller, offset), 0)
+    assert(ls.feature.hover(caller, offset)?.items[1]?.label ~= 'Destination')
     scope.vm.trustedCustomSnapshots[ast] = true
+    local hover = assert(ls.feature.hover(caller, offset))
+    lt.assertEquals(hover.items[1], { label = 'Destination', description = 'target' })
+    local items = ls.feature.completion(caller, offset)
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].label, 'selected')
+    lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Keyword)
+    lt.assertEquals(items[1].textEdit.newText, 'selected')
     local results = ls.feature.definition(caller, offset)
     lt.assertEquals(#results, 1)
     lt.assertEquals(results[1].uri, target)
@@ -375,6 +406,18 @@ function open(path) end
         lt.assertEquals(#ls.feature.definition(caller, offset), 0)
         scope.vm.trustedCustomSnapshots[ast] = true
         lt.assertEquals(#ls.feature.definition(caller, offset), 0)
+    end
+    ast = publish([[
+return {}
+@hover
+return { label = 'Invalid', description = false }
+@completion
+return { { label = 'partial' }, { label = false } }
+]])
+    scope.vm.trustedCustomSnapshots[ast] = true
+    assert(ls.feature.hover(caller, offset)?.items[1]?.label ~= 'Invalid')
+    for _, item in ipairs(ls.feature.completion(caller, offset)) do
+        assert(item.label ~= 'partial')
     end
     scope.vm:publish(library, nil)
     lt.assertEquals(#ls.feature.definition(caller, offset), 0)

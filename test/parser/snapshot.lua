@@ -745,6 +745,10 @@ return {}
 --[[@@@ alias Static string
 @definition
 return {}
+@hover
+return { label = 'Title', description = 'Body' }
+@completion
+return { { label = 'item' } }
 ]]
 ]==]
     local ast = snapshot.parse(code)
@@ -753,11 +757,15 @@ return {}
     local static = assert(ast.next[both])
     lt.assertEquals(ast.kind[both], 'cat-alias')
     lt.assertEquals(ast.data[both], 'local text = [[\n@definition\n]]\n--[[\n@definition\n]]\nreturn c.value(text)\n')
-    lt.assertEquals(assert(ast.customDefinitions)[both], 'return {}\n')
+    lt.assertEquals(ast.customSections[both]?.definition, 'return {}\n')
     lt.assertEquals(ast.kind[static], 'cat-alias')
     lt.assertEquals(ast.data[static], nil)
     lt.assertEquals(ast.data[assert(ast.next[assert(ast.first[static])])], 'string')
-    lt.assertEquals(ast.customDefinitions[static], 'return {}\n')
+    lt.assertEquals(ast.customSections[static], {
+        definition = 'return {}\n',
+        hover = "return { label = 'Title', description = 'Body' }\n",
+        completion = "return { { label = 'item' } }\n",
+    })
 end
 
 for _, block in ipairs {

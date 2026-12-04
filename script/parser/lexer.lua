@@ -265,12 +265,12 @@ end
 
 --- 分离 Custom 别名中的独立入口，跳过 Lua 字符串和注释。
 ---@param body string
----@return string? value
----@return string? definition
+---@return table<string, string>? sections
 ---@return integer? invalid # 无效段标记的零基偏移
 function Lexer:splitCustomAlias(body)
     local tokens = self:parse(body)
     local sections = {}
+    local allowed = { value = true, definition = true, hover = true, completion = true }
     local section, contentStart
     local function ignoreError() end
     while true do
@@ -296,10 +296,10 @@ function Lexer:splitCustomAlias(body)
                         if section then
                             sections[section] = body:sub(contentStart, lineStart - 1)
                         elseif body:sub(1, lineStart - 1):find('%S') then
-                            return nil, nil, start
+                            return nil, start
                         end
-                        if (name ~= 'value' and name ~= 'definition') or sections[name] then
-                            return nil, nil, start
+                        if not allowed[name] or sections[name] then
+                            return nil, start
                         end
                         section = name
                         contentStart = body:match('^\r\n()', nextLine) or body:match('^[\r\n]()', nextLine) or nextLine
@@ -309,11 +309,12 @@ function Lexer:splitCustomAlias(body)
             tokens:next()
         end
     end
-    if not section then
-        return body:find('%S') and body or nil
+    if section then
+        sections[section] = body:sub(contentStart)
+    elseif body:find('%S') then
+        sections.value = body
     end
-    sections[section] = body:sub(contentStart)
-    return sections.value, sections.definition
+    return sections
 end
 
 Lexer.Sp = l.S' \t\v\f'

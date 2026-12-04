@@ -616,14 +616,17 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             local staticType = tokens:peek() ~= nil
             finish = list(annotation, previous, finish, function () return expression(1) end)
             if customBody then
-                local value, definition, invalid = lexer:splitCustomAlias(customBody)
-                if invalid then
-                    report('invalid-custom-alias-section', nil, offset + #text + invalid)
-                elseif staticType and value then
+                local sections, invalid = lexer:splitCustomAlias(customBody)
+                if not sections then
+                    report('invalid-custom-alias-section', nil, offset + #text + assert(invalid))
+                elseif staticType and sections.value then
                     report('invalid-custom-alias-section', nil, offset + #text)
                 else
-                    ast.data[annotation] = value
-                    ast.customDefinitions[annotation] = definition
+                    ast.data[annotation] = sections.value
+                    sections.value = nil
+                    if next(sections) then
+                        ast.customSections[annotation] = sections
+                    end
                 end
             end
         elseif consume(':') then

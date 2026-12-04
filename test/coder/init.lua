@@ -4,11 +4,15 @@ TEST_CODER = nil
 ---@type VM.Vfile?
 TEST_VFILE = nil
 
+---@async
 ---@param code string
 ---@return function
 function TEST_INDEX(code)
     test.scope.rt:reset()
-    local dispose = test.checkInclude(code)
+    local include = test.checkInclude(code, test.scope)
+    if include then
+        assert(test.scope:awaitSnapshot(include.uri), '解析 include 失败')
+    end
     local vm = ls.vm.create(test.scope)
     local vfile = vm:createFile('test.lua')
     ls.file.setServerText('test.lua', code)
@@ -18,8 +22,8 @@ function TEST_INDEX(code)
     TEST_VFILE = vfile
 
     return function ()
-        if dispose then
-            dispose()
+        if include then
+            include:close()
         end
         vfile:remove()
     end

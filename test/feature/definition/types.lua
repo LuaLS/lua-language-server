@@ -145,6 +145,22 @@ return instance.<?value?>
 ]]
 
 TEST_DEF [[
+---@type { <!x!>: number, y: number }
+local t
+print(t.<?x?>)
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@type { [number]: Foo }
+local values
+print(values[1].<?bar?>)
+]]
+
+TEST_DEF [[
 ---@class Parent
 ---@field <!value!> number
 ---@class Child: Parent
@@ -181,6 +197,48 @@ return instance.<?value?>
 TEST_DEF [[
 ---@class <!A!>
 ---@class B : <?A?>
+]]
+
+TEST_DEF [[
+---@class Class
+local <?<!t!>?>
+---@type Class
+local x
+]]
+
+TEST_DEF [[
+---@class Class
+local t
+---@type Class
+local <?<!x!>?>
+]]
+
+TEST_DEF [[
+---@class A
+local prototype = {}
+function prototype:<!run!>() end
+
+---@type A
+local instance
+instance:<?run?>()
+]]
+
+TEST_DEF [[
+local function f()
+    local x
+    return x
+end
+
+---@class Class
+local prototype
+
+---@type Class
+local <?<!x!>?> = f()
+]]
+
+TEST_DEF [[
+---@class <!Generic!><K, V>: {}
+---@type <?Generic?><>
 ]]
 
 TEST_DEF [[
@@ -223,6 +281,19 @@ TEST_DEF [[
 ---@class <!Class!>
 ---@param value <?Class?>
 function f(value) end
+]]
+
+TEST_DEF [[
+---@class <!Class!>
+---@param value <?Class?>
+]]
+
+TEST_DEF [[
+---@class <!A!>
+local prototype
+function prototype:run() end
+
+---@see <?A?>
 ]]
 
 TEST_DEF [[
@@ -508,6 +579,164 @@ return items[1].<?run?>
 ]]
 
 TEST_DEF [[
+---@type A
+local instance
+instance:<?run?>()
+
+---@class A
+local prototype
+function prototype:<!run!>() end
+]]
+
+TEST_DEF [[
+---@type A
+local instance
+instance:<?run?>()
+
+---@class A
+local prototype = {}
+function prototype:<!run!>() end
+]]
+
+TEST_DEF [[
+---@class n.Foo
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param name n.`T`
+---@return T
+function resolve(name) end
+
+return resolve('Foo').<?run?>
+]]
+
+TEST_DEF [[
+---@class n.Foo
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param name n.`T`
+---@return T
+function resolve(name) end
+
+return resolve(Foo).<?run?>
+]]
+
+TEST_DEF [[
+---@class Foo*
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param name `T`*?
+---@return T
+function resolve(name) end
+
+local value = resolve('Foo')
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class Foo*
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param name `T`*?
+---@return T
+function resolve(name) end
+
+local value = resolve(Foo)
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param value T
+---@return T
+function identity(value) end
+
+local value = identity('Foo')
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param name `T`
+---@return T
+function resolve(name) end
+
+local value = resolve('Foo')
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class n-Foo-2
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param names n-`T`-2[]
+---@return T
+function resolve(names) end
+
+local value = resolve({ 'Foo' })
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class n-Foo-2
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param names n-`T`-2[]
+---@return T
+function resolve(names) end
+
+local value = resolve({ Foo })
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class n.Foo.2
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param name n.`T`.2
+---@return T
+function resolve(name) end
+
+local value = resolve('Foo')
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class n.Foo.2
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param name n.`T`.2
+---@return T
+function resolve(name) end
+
+local value = resolve(Foo)
+return value.<?run?>
+]]
+
+TEST_DEF [[
 ---@generic T
 ---@param items { [number]: T }
 ---@return T
@@ -748,4 +977,76 @@ local function f(a) end
 f {
     <?x?> = 1,
 }
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param value T
+---@return T
+local function identity(value) end
+
+return identity(Foo).<?bar?>
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:bar() end
+
+---@generic T
+---@param value `T`
+---@return T
+local function resolve(value) end
+
+return resolve(Foo).<?bar?>
+]]
+
+TEST_DEF [[
+---@type table<string, integer>
+local value = {
+    <!a!> = 1,
+    b = 2,
+}
+
+return value.<?a?>
+]]
+
+TEST_DEF [[
+---@class A
+local prototype
+prototype.<!x!> = 1
+
+---@type A[]
+local items
+local item = items[1]
+return item.<?x?>
+]]
+
+TEST_DEF [[
+---@class A
+local prototype
+prototype.<!x!> = 1
+
+---@type { [number]: A }
+local items
+local item = items[1]
+return item.<?x?>
+]]
+
+TEST_DEF [[
+---@class First
+local first = {}
+function first:<!run!>() end
+
+---@class Second
+local second = {}
+function second:run() end
+
+---@type { [number]: First }
+local items
+return items[1].<?run?>
 ]]

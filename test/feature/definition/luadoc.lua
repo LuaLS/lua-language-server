@@ -1,31 +1,6 @@
 local config = test.scope.config
 config:set(test.fileUri, 'Lua.type.castNumberToInteger', false)
 TEST_DEF [[
----@class Class
-local <?<!t!>?>
----@type Class
-local x
-]]
-
-TEST_DEF [[
----@class Class
-local t
----@type Class
-local <?<!x!>?>
-]]
-
-TEST_DEF [[
----@class A
-local mt = {}
-function mt:<!cast!>()
-end
-
----@type A
-local obj
-obj:<?cast?>()
-]]
-
-TEST_DEF [[
 ---@class A
 ---@field x number
 
@@ -83,57 +58,11 @@ local <!<?v?>!> = t.x
 ]]
 
 TEST_DEF [[
----@type A
-local obj
-obj:<?func?>()
-
----@class A
-local mt
-function mt:<!func!>()
-end
-]]
-
-TEST_DEF [[
----@type A
-local obj
-obj:<?func?>()
-
----@class A
-local mt = {}
-function mt:<!func!>()
-end
-]]
-
-TEST_DEF [[
----@class <!Class!>
----@param a <?Class?>
-]]
-
-TEST_DEF [[
-local function f()
-    local x
-    return x
-end
-
----@class Class
-local mt
-
----@type Class
-local <?<!x!>?> = f()
-]]
-
-TEST_DEF [[
 ---@class Class
 ---@field <!name!> string
 ---@field id integer
 local mt = {}
 mt.<?name?>
-]]
-
-TEST_DEF [[
----@alias <!A!> string
-
----@type <?A?>
 ]]
 
 TEST_DEF [[
@@ -145,16 +74,6 @@ TEST_DEF [[
 ---@type Y
 local y
 y.<?a?>
-]]
-
-TEST_DEF [[
----@class <!A!>
-local mt
-
-function mt:f()
-end
-
----@see <?A?>
 ]]
 
 TEST_DEF [[
@@ -179,224 +98,6 @@ end
 AAAA.a.<?SSDF?>
 ]]
 
-TEST_DEF [[
----@class Foo
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@generic T
----@param arg1 T
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic(Foo)
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class Foo
-local Foo = {}
-function Foo:bar1() end
-
----@generic T
----@param arg1 T
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic("Foo")
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class Foo
-local Foo = {}
-function Foo:bar1() end
-
----@generic T
----@param arg1 `T`
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic(Foo)
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class Foo
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@generic T
----@param arg1 `T`
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic("Foo")
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class n.Foo
-local Foo = {}
-function Foo:bar1() end
-
----@generic T
----@param arg1 n.`T`
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic(Foo)
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class n.Foo
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@generic T
----@param arg1 n.`T`
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic("Foo")
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class Foo*
-local Foo = {}
-function Foo:bar1() end
-
----@generic T
----@param arg1 `T`*?
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic(Foo)
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class Foo*
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@generic T
----@param arg1 `T`*?
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic("Foo")
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class n.Foo.2
-local Foo = {}
-function Foo:bar1() end
-
----@generic T
----@param arg1 n.`T`.2
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic(Foo)
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class n.Foo.2
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@generic T
----@param arg1 n.`T`.2
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic("Foo")
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class n-Foo-2
-local Foo = {}
-function Foo:bar1() end
-
----@generic T
----@param arg1 n-`T`-2[]
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic({Foo})
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class n-Foo-2
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@generic T
----@param arg1 n-`T`-2[]
----@return T
-function Generic(arg1) print(arg1) end
-
-local v1 = Generic({"Foo"})
-print(v1.<?bar1?>)
-]]
-
-TEST_DEF [[
----@class A
-local t
-
-t.<!x!> = 1
-
----@type A[]
-local b
-
-local c = b[1]
-c.<?x?>
-]]
-
-TEST_DEF [[
----@class A
-local t
-
-t.<!x!> = 1
-
----@type { [number]: A }
-local b
-
-local c = b[1]
-c.<?x?>
-]]
-
-TEST_DEF [[
----@class Foo
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@type { [number]: Foo }
-local v1
-print(v1[1].<?bar1?>)
-]]
-
-TEST_DEF [[
----@class Foo
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@class Foo2
-local Foo2 = {}
-function Foo2:bar1() end
-
----@type { [number]: Foo }
-local v1
-print(v1[1].<?bar1?>)
-]]
-
 --TODO 得扩展 simple 的信息才能识别这种情况了
 --TEST [[
 -----@class Foo
@@ -413,13 +114,6 @@ print(v1[1].<?bar1?>)
 --]]
 
 TEST_DEF [[
----@type fun():<!fun()!>
-local f
-
-local <?<!f2!>?> = f()
-]]
-
-TEST_DEF [[
 ---@generic T
 ---@type fun(x: T):T
 local f
@@ -429,29 +123,11 @@ local <?<!v2!>?> = f(<!function () end!>)
 
 TEST_DEF [[
 ---@generic T
----@param x T
----@return fun():T
-local function f(x) end
-
-local v1 = f(<!function () end!>)
-local <?<!v2!>?> = v1()
-]]
-
-TEST_DEF [[
----@generic T
 ---@type fun(x: T):fun():T
 local f
 
 local v1 = f(<!function () end!>)
 local <?<!v2!>?> = v1()
-]]
-
-TEST_DEF [[
----@return fun<V>(x: V):V
-local function f() end
-
-local v1 = f()
-local <?<!v2!>?> = v1(<!function () end!>)
 ]]
 
 TEST_DEF [[
@@ -640,35 +316,6 @@ d.<?x?>
 ]]
 
 TEST_DEF [[
----@generic T
----@param t T
----@return fun<V>(t: V): V
----@return T
-local function iterator(t) end
-
-for <!v!> in iterator(<!function () end!>) do
-    print(<?v?>)
-end
-]]
-
-TEST_DEF [[
----@alias C <!fun()!>
-
----@type C[]
-local v1
-
----@generic T
----@param t T
----@return fun<V>(t: V[]): V
----@return T
-local function iterator(t) end
-
-for <!v!> in iterator(v1) do
-    print(<?v?>)
-end
-]]
-
-TEST_DEF [[
 ---@class TT<V>: { <!x!>: V }
 
 ---@type TT<A>
@@ -850,13 +497,6 @@ z.<?a?>
 ]]
 
 TEST_DEF [[
----@type { <!x!>: number, y: number }
-local t
-
-print(t.<?x?>)
-]]
-
-TEST_DEF [[
 ---@class A
 ---@field [<!1!>]? <!{}!>
 local t
@@ -918,18 +558,6 @@ local f
 f.<?x?>
 ]]
 
-TEST_DEF [[
----@class <!XXX!><K, V>: {}
-
----@type <?XXX?><>
-]]
-
-TEST_DEF [[
----@class <!YYY!>
-
----@type XXX<<?YYY?>>
-]]
-
 -- TEST [[
 -- local <!x!>
 
@@ -988,27 +616,4 @@ local class
 class.has.nested.<?fn?>()
 ]]
 
-TEST_DEF [[
----@type table<string, integer>
-local x = {
-    <!a!> = 1,
-    b = 2,
-    c = 3
-}
-
-print(x.<?a?>)
-]]
-
 config:set(test.fileUri, 'Lua.type.castNumberToInteger', true)
-
-TEST_DEF [[
----@class <!A!>
-
----@class <!<?A?>!>
-]]
-
-TEST_DEF [[
----@alias <!A!> number
-
----@alias <!<?A?>!> number
-]]

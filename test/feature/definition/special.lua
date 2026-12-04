@@ -219,6 +219,14 @@ local setmetatableSignature = [[
 local function setmetatable(value, metatable) end
 ]]
 
+TEST_DEF [[
+--!include setmetatable
+local mt = {}
+function mt:<!method1!>() end
+local obj = setmetatable({}, { __index = mt })
+obj:<?method1?>()
+]]
+
 TEST_DEF(setmetatableSignature .. [[
 local mt = {}
 mt.__index = mt

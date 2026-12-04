@@ -49,13 +49,14 @@ end
 ---@return boolean complete
 function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
     local group = ast.annotationGroups[annotation]
+    local generics = ls.vm.collectSignatureGenerics(ast, annotation)
     local signatures = {}
     local hasBaseSignature = false
     local current = annotation
     while current and ast.annotationGroups[current] == group do
         local kind = ast.kind[current]
         if kind == 'cat-overload' then
-            local signature, complete = ls.vm.evaluateFunctionType(vm, uri, ast.first[current])
+            local signature, complete = ls.vm.evaluateFunctionType(vm, uri, ast.first[current], nil, nil, generics)
             if not complete or not signature then
                 return nil, false
             end

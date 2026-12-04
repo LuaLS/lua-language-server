@@ -110,6 +110,7 @@ local function usesGeneric(ast, nodeId, generics)
     local kind = ast.kind[nodeId]
     if kind == 'cat-name' then
         return generics[ast.data[nodeId]] ~= nil
+            or typeNameGeneric(ast, nodeId, generics) ~= nil
     end
     if kind == 'cat-generic' then
         local argument = ast.next[ast.first[nodeId]]
@@ -200,7 +201,7 @@ local function usesGeneric(ast, nodeId, generics)
             group = ast.next[group]
         end
     end
-    if kind == 'cat-union' or kind == 'cat-intersection' then
+    if kind == 'cat-union' or kind == 'cat-intersection' or kind == 'cat-subtract' then
         local child = ast.first[nodeId]
         return usesGeneric(ast, child, generics)
             or usesGeneric(ast, ast.next[child], generics)
@@ -280,9 +281,10 @@ end
 ---@param nodeId integer
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param bindings? table<string, VM.ValuePack?>
+---@param outerGenerics? table<string, true|integer>
 ---@return VM.Signature? signature
 ---@return boolean complete
-local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings)
+local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGenerics)
     ---@type VM.Signature
     local signature = {
         [signatureKind] = true,
@@ -293,6 +295,11 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings)
         generics        = {},
         async           = ast.data[nodeId] and true or nil,
     }
+    for name, constraint in pairs(outerGenerics or {}) do
+        if usesGeneric(ast, nodeId, { [name] = constraint }) then
+            signature.generics[name] = constraint
+        end
+    end
     local group = ast.first[nodeId]
     while group do
         local kind = ast.kind[group]
@@ -331,10 +338,11 @@ end
 ---@param nodeId integer
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param bindings? table<string, VM.ValuePack?>
+---@param outerGenerics? table<string, true|integer>
 ---@return VM.Signature? signature
 ---@return boolean complete
-function ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings)
-    return annotatedSignature(vm, uri, assert(vm.files[uri]), nodeId, seen, bindings)
+function ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings, outerGenerics)
+    return annotatedSignature(vm, uri, assert(vm.files[uri]), nodeId, seen, bindings, outerGenerics)
 end
 
 ---@param ast LuaParser.Ast
@@ -347,6 +355,29 @@ local function fixedSignatureNode(ast, entry, typeNode)
     and isFixedSignatureType(ast, typeNode) then
         return typeNode
     end
+end
+
+--- 收集注解组声明的泛型及其约束。
+---@param ast LuaParser.Ast
+---@param annotation? integer
+---@return table<string, true|integer>
+function ls.vm.collectSignatureGenerics(ast, annotation)
+    local group = ast.annotationGroups[annotation]
+    local generics = {}
+    if group then
+        for node, kind in ipairs(ast.kind) do
+            if (kind == 'cat-generics' or kind == 'cat-generic')
+            and ast.annotationGroups[node] == group then
+                local entry = ast.first[node]
+                while entry do
+                    local nameNode = ast.first[entry]
+                    generics[ast.data[nameNode]] = ast.next[nameNode] or true
+                    entry = ast.next[entry]
+                end
+            end
+        end
+    end
+    return generics
 end
 
 ---@param vm VM
@@ -435,20 +466,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local variadicReturns = false
     local varargType
     local group = ast.annotationGroups[annotation]
-    local generics = {}
-    if group then
-        for node, kind in ipairs(ast.kind) do
-            if (kind == 'cat-generics' or kind == 'cat-generic')
-            and ast.annotationGroups[node] == group then
-                local entry = ast.first[node]
-                while entry do
-                    local nameNode = ast.first[entry]
-                    generics[ast.data[nameNode]] = ast.next[nameNode] or true
-                    entry = ast.next[entry]
-                end
-            end
-        end
-    end
+    local generics = ls.vm.collectSignatureGenerics(ast, annotation)
     while parameterEntries and annotation and ast.annotationGroups[annotation] == group do
         local kind = ast.kind[annotation]
         if ast.trailingAnnotations[annotation] then

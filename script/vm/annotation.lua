@@ -395,6 +395,38 @@ function ls.vm.intersectTypes(left, right, seen)
     return intersectTypes(left, right, seen, {})
 end
 
+--- 求两个注解类型的差集，保留无法确认应移除的成员。
+---@param left VM.Value?
+---@param right VM.Value?
+---@return VM.Value?
+function ls.vm.subtractTypes(left, right)
+    local leftType = ls.vm.asType(left)
+    local rightType = ls.vm.asType(right)
+    if leftType?.type == 'never' then
+        return left
+    end
+    if ls.vm.sameTypeMember(left, right) then
+        return ls.vm.createType('never')
+    end
+    if rightType?.type == 'never' or rightType?.type == 'any' then
+        return left
+    end
+    local sourceMembers = ls.vm.asUnion(left) or { left, n = 1 }
+    local remaining = ls.vm.createUnion()
+    for index = 1, sourceMembers.n do
+        local member = sourceMembers[index]
+        local memberType = ls.vm.asType(member)
+        if memberType?.type == 'any' or memberType?.type == 'unknown'
+        or ls.vm.isSubtype(member, right) ~= true then
+            remaining:add(member)
+        end
+    end
+    if remaining.n == 0 then
+        return ls.vm.createType('never')
+    end
+    return remaining:result()
+end
+
 ---@alias VM.RecordFieldNode { name: string, type: integer, optional?: true }
 ---@alias VM.IndexFieldNode { key: integer, value: integer }
 
@@ -913,31 +945,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
             end
         end
         if kind == 'cat-subtract' then
-            local leftType = ls.vm.asType(left)
-            local rightType = ls.vm.asType(right)
-            if leftType?.type == 'never' then
-                return left, true
-            end
-            if ls.vm.sameTypeMember(left, right) then
-                return ls.vm.createType('never'), true
-            end
-            if rightType?.type == 'never' or rightType?.type == 'any' then
-                return left, true
-            end
-            local sourceMembers = ls.vm.asUnion(left) or { left, n = 1 }
-            local remaining = ls.vm.createUnion()
-            for index = 1, sourceMembers.n do
-                local member = sourceMembers[index]
-                local memberType = ls.vm.asType(member)
-                if memberType?.type == 'any' or memberType?.type == 'unknown'
-                or ls.vm.isSubtype(member, right) ~= true then
-                    remaining:add(member)
-                end
-            end
-            if remaining.n == 0 then
-                return ls.vm.createType('never'), true
-            end
-            return remaining:result(), true
+            return ls.vm.subtractTypes(left, right), true
         end
         if kind == 'cat-intersection' then
             return ls.vm.intersectTypes(left, right, seen)

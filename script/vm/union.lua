@@ -114,6 +114,8 @@ end
 ---@class Custom.Node
 local CustomNode = Class 'Custom.Node'
 
+local incomplete = {}
+
 ---@type table<Custom.Node, VM.Value?>
 local customValues = setmetatable({}, { __mode = 'k' })
 
@@ -129,20 +131,58 @@ function ls.vm.wrapCustomNode(value)
     return New 'Custom.Node' (value)
 end
 
---- 将扩展节点还原为原 VM 值。
+--- 将扩展节点还原为 VM 值，并区分未完成和显式 nil。
 ---@param node Custom.Node
----@return VM.Value?
+---@return VM.Value? value
+---@return boolean complete
 function ls.vm.unwrapCustomNode(node)
     assert(getmetatable(node) == CustomNode)
-    return customValues[node]
+    local value = customValues[node]
+    if value == incomplete then
+        return nil, false
+    end
+    return value, true
 end
 
 --- 合并两个扩展节点，保留 VM 的联合语义。
 ---@param other Custom.Node
 ---@return Custom.Node
 function CustomNode:__bor(other)
+    local left, leftComplete = ls.vm.unwrapCustomNode(self)
+    local right, rightComplete = ls.vm.unwrapCustomNode(other)
+    if not leftComplete or not rightComplete then
+        return ls.vm.wrapCustomNode(incomplete)
+    end
     local members = ls.vm.createUnion()
-    members:add(ls.vm.unwrapCustomNode(self))
-    members:add(ls.vm.unwrapCustomNode(other))
+    members:add(left)
+    members:add(right)
     return ls.vm.wrapCustomNode(members:result())
+end
+
+--- 按 VM 注解规则求交集。
+---@param other Custom.Node
+---@return Custom.Node
+function CustomNode:__band(other)
+    local left, leftComplete = ls.vm.unwrapCustomNode(self)
+    local right, rightComplete = ls.vm.unwrapCustomNode(other)
+    if not leftComplete or not rightComplete then
+        return ls.vm.wrapCustomNode(incomplete)
+    end
+    local value, complete = ls.vm.intersectTypes(left, right)
+    if not complete then
+        return ls.vm.wrapCustomNode(incomplete)
+    end
+    return ls.vm.wrapCustomNode(value)
+end
+
+--- 按 VM 注解规则求差集。
+---@param other Custom.Node
+---@return Custom.Node
+function CustomNode:__sub(other)
+    local left, leftComplete = ls.vm.unwrapCustomNode(self)
+    local right, rightComplete = ls.vm.unwrapCustomNode(other)
+    if not leftComplete or not rightComplete then
+        return ls.vm.wrapCustomNode(incomplete)
+    end
+    return ls.vm.wrapCustomNode(ls.vm.subtractTypes(left, right))
 end

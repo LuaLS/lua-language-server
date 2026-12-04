@@ -35,6 +35,19 @@ do
     lt.assertEquals(assert(right.fields)[1].sources, rightSources)
 end
 
+do
+    local absent = wrapCustomNode(nil)
+    local falsy = wrapCustomNode(false)
+    local one = wrapCustomNode(1)
+    local members = absent | falsy | one
+    local value, complete = unwrapCustomNode(members & absent)
+    lt.assertEquals(value, nil)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(unwrapCustomNode(members & falsy), false)
+    lt.assertEquals(unwrapCustomNode(members - (absent | one)), false)
+    lt.assertEquals(ls.vm.viewValue((unwrapCustomNode(falsy - falsy))), 'never')
+end
+
 local function publishCode(vm, code, options)
     local ast = snapshot.parse(code, options)
     lt.assertEquals(#ast.errors, 0, code)
@@ -50,6 +63,23 @@ local function evaluateReturn(code, options)
     local vm = newVM()
     local ast = publishCode(vm, code, options)
     return vm:evaluate('test.lua', returnRead(ast))
+end
+
+do
+    local value, complete = evaluateReturn [[
+---@alias RecursiveOperand RecursiveOperand
+---@type RecursiveOperand
+local value
+return value
+]]
+    lt.assertEquals(complete, true)
+    local absent = wrapCustomNode(nil)
+    local unresolved = wrapCustomNode(value) & absent
+    for _, node in ipairs { unresolved, unresolved | absent, absent - unresolved } do
+        local result, done = unwrapCustomNode(node)
+        lt.assertEquals(result, nil)
+        lt.assertEquals(done, false)
+    end
 end
 
 local function expectReturnView(code, expected, options)

@@ -2042,6 +2042,17 @@ syncFunction()
 ]], { 'await-in-sync' }, anyStatusAwait)
 
 expectDiagnostics([[
+local function syncFunction()
+    local ignored, first, second
+    ---@async
+    ignored, first, second = nil, (function () end), function () end
+    <?first?>()
+    second()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait, 'await-in-sync')
+
+expectDiagnostics([[
 local a, b = function () end, function () end ---@async
 
 local function syncFunction()

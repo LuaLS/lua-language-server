@@ -1,8 +1,39 @@
 # 提交者审查意见与 Tasklist
 
-目标：`6a00e0da1983f07a71f9a28534cfb4df057fa26f`。本轮仅回归 `CR-018` 至 `CR-020`，原反例和独立对照均通过，三项已验证关闭；全部已启用测试通过。更早的结果见历史记录，未覆盖范围见 [审阅台账](./code-review-log.md)。
+目标：`f15f6585dcaec675ea2effa26cad677ae409dfdb`。本轮确认的两项已修复，新增回归与全部已启用测试均通过。`CR-018` 至 `CR-020` 在上一轮目标已验证关闭。未覆盖范围见 [审阅台账](./code-review-log.md)。
 
-## 本轮已验证关闭
+## 本轮已修复
+
+### CR-021 类型差集把可转换的成员当作完全包含
+
+- [x] 已修复：`script/vm/annotation.lua:929` 改用 `isSubtype` 判断是否删除整个成员；`test/vm/type-compatibility.lua` 验证浮点类型保留、可删除的联合成员仍被移除。
+- 触发：
+
+  ```lua
+  ---@return float - integer
+  local function f() return 1.5 end
+  return f()
+  ```
+
+- 实测：调用结果已完成，类型却是 `never`。`canCast(float, integer)` 为真，但 `isSubtype(float, integer)` 为假；`1.5` 不属于 `integer`，不能被减掉。类型差集也会把 `number` 整体减空，影响调用返回类型和下游诊断。
+- 修复方向：仅在能证明整个左侧成员属于右侧时删除；不可精确表示的剩余集合应保守保留或标为未判定。验收：浮点反例不能得到 `never`，且显式联合中完全被覆盖的成员仍会被删除。
+
+### CR-022 多值赋值只看首个右值，漏掉首个函数字面量
+
+- [x] 已修复：`script/vm/ast.lua:1112` 按序查找首个函数字面量；`test/feature/diagnostic-vm.lua` 验证括号中的首个函数带异步标记，后续函数保持同步。
+- 触发：
+
+  ```lua
+  local a, b
+  ---@async
+  a, b = nil, function () end
+  return b
+  ```
+
+- 实测：解析无错误，`b` 的签名求值完成，但没有 `async` 标记；把函数放到首个右值时标记存在。调用端和函数体内的 `await-in-sync` 因此可能误判。
+- 修复方向：按顺序检查赋值右值，找到首个可解包的函数字面量后停止。验收：普通值后的第一个函数字面量正确标记，后续函数不被标记；补括号和后续同步调用的对照。
+
+## 上轮已验证关闭
 
 ### CR-018 末位调用明明返回两个值，仍误报缺少参数
 

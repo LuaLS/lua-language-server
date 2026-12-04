@@ -1109,15 +1109,19 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     typeNode = ast.next[typeNode]
                 end
             end
-            local value = ast.first[statement]
-            for _ = 1, ast.data[statement] do
-                value = ast.next[value]
-            end
-            local functionNode = functionLiteral(ast, value)
-            if functionNode then
-                local attached = signature or signatureGroup
-                if attached then
-                    graph.signatures[functionNode] = attached
+            local attached = signature or signatureGroup
+            if attached then
+                local value = ast.first[statement]
+                for _ = 1, ast.data[statement] do
+                    value = ast.next[value]
+                end
+                while value do
+                    local functionNode = functionLiteral(ast, value)
+                    if functionNode then
+                        graph.signatures[functionNode] = attached
+                        break
+                    end
+                    value = ast.next[value]
                 end
             end
             bindAssignment(ast, statement, locals, graph)

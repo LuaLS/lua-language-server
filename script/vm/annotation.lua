@@ -926,7 +926,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
                 local member = sourceMembers[index]
                 local memberType = ls.vm.asType(member)
                 if memberType?.type == 'any' or memberType?.type == 'unknown'
-                or ls.vm.canCast(member, right) ~= true then
+                or ls.vm.isSubtype(member, right) ~= true then
                     remaining:add(member)
                 end
             end

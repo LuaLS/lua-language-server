@@ -9,6 +9,13 @@
 - 代码：`script/vm/type.lua` 分别判断转换与类型包含；`script/vm/annotation.lua`、`script/vm/signature.lua` 和 `script/vm/signature-overload.lua` 使用包含关系；`script/vm/field.lua` 处理数组与索引字段读取。
 - 状态：成立。目标工程语义诊断入口未恢复，基线不可测。
 
+## 类型差集按包含关系移除成员
+
+- 断言：`float - integer` 保守保留 `float`；`(number | string) - number` 保留 `string`。
+- 证据：`test/vm/type-compatibility.lua`。改用严格包含关系前，浮点反例得到 `never`。
+- 代码：`script/vm/annotation.lua` 的 `cat-subtract` 分支调用 `ls.vm.isSubtype`。
+- 状态：成立。
+
 ## T1 `X | any` 等价于 any（三条类型检查必须同规则）
 
 - 断言：实参 / 返回值 / 被赋值表达式的类型里**含 `any` 成员**（或本身是 `any`）时，

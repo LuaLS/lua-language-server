@@ -119,6 +119,13 @@ lt.assertEquals(ls.vm.valueType(nonNilNumber.returns[1].value), 'number')
 lt.assertEquals(canCast('str', nonNilNumber.returns[1].value), false)
 lt.assertEquals(canCast(1, nonNilNumber.returns[1].value), true)
 
+local floatMinusInteger = functionValue [[
+---@return float - integer
+local function value() return 1.5 end
+return value
+]]
+lt.assertEquals(ls.vm.valueType(floatMinusInteger.returns[1].value), 'float')
+
 local unionRemainder = functionValue [[
 ---@return (number | string) - number
 local function value() end

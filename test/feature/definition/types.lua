@@ -145,6 +145,22 @@ return instance.<?value?>
 ]]
 
 TEST_DEF [[
+---@type { <!x!>: number, y: number }
+local t
+print(t.<?x?>)
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@type { [number]: Foo }
+local values
+print(values[1].<?bar?>)
+]]
+
+TEST_DEF [[
 ---@class Parent
 ---@field <!value!> number
 ---@class Child: Parent
@@ -181,6 +197,48 @@ return instance.<?value?>
 TEST_DEF [[
 ---@class <!A!>
 ---@class B : <?A?>
+]]
+
+TEST_DEF [[
+---@class Class
+local <?<!t!>?>
+---@type Class
+local x
+]]
+
+TEST_DEF [[
+---@class Class
+local t
+---@type Class
+local <?<!x!>?>
+]]
+
+TEST_DEF [[
+---@class A
+local prototype = {}
+function prototype:<!run!>() end
+
+---@type A
+local instance
+instance:<?run?>()
+]]
+
+TEST_DEF [[
+local function f()
+    local x
+    return x
+end
+
+---@class Class
+local prototype
+
+---@type Class
+local <?<!x!>?> = f()
+]]
+
+TEST_DEF [[
+---@class <!Generic!><K, V>: {}
+---@type <?Generic?><>
 ]]
 
 TEST_DEF [[

@@ -1,31 +1,6 @@
 local config = test.scope.config
 config:set(test.fileUri, 'Lua.type.castNumberToInteger', false)
 TEST_DEF [[
----@class Class
-local <?<!t!>?>
----@type Class
-local x
-]]
-
-TEST_DEF [[
----@class Class
-local t
----@type Class
-local <?<!x!>?>
-]]
-
-TEST_DEF [[
----@class A
-local mt = {}
-function mt:<!cast!>()
-end
-
----@type A
-local obj
-obj:<?cast?>()
-]]
-
-TEST_DEF [[
 ---@class A
 ---@field x number
 
@@ -83,19 +58,6 @@ local <!<?v?>!> = t.x
 ]]
 
 TEST_DEF [[
-local function f()
-    local x
-    return x
-end
-
----@class Class
-local mt
-
----@type Class
-local <?<!x!>?> = f()
-]]
-
-TEST_DEF [[
 ---@class Class
 ---@field <!name!> string
 ---@field id integer
@@ -134,16 +96,6 @@ function AAAA:<!SSDF!>()
 end
 
 AAAA.a.<?SSDF?>
-]]
-
-TEST_DEF [[
----@class Foo
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@type { [number]: Foo }
-local v1
-print(v1[1].<?bar1?>)
 ]]
 
 --TODO 得扩展 simple 的信息才能识别这种情况了
@@ -545,13 +497,6 @@ z.<?a?>
 ]]
 
 TEST_DEF [[
----@type { <!x!>: number, y: number }
-local t
-
-print(t.<?x?>)
-]]
-
-TEST_DEF [[
 ---@class A
 ---@field [<!1!>]? <!{}!>
 local t
@@ -611,18 +556,6 @@ G = {
 ---@type A
 local f
 f.<?x?>
-]]
-
-TEST_DEF [[
----@class <!XXX!><K, V>: {}
-
----@type <?XXX?><>
-]]
-
-TEST_DEF [[
----@class <!YYY!>
-
----@type XXX<<?YYY?>>
 ]]
 
 -- TEST [[

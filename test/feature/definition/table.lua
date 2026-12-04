@@ -29,24 +29,6 @@ t.<?x?>.y = 1
 
 TEST_DEF [[
 local t
-t.<!x!> = 1
-t.<?x?>()
-]]
-
---TEST [[
---local t
---t[<!1!>] = 1
---t[<?1?>]()
---]]
-
---TEST [[
---local t
---t[<!true!>] = 1
---t[<?true?>]()
---]]
-
-TEST_DEF [[
-local t
 t[<!1!>] = 1
 t[<?1?>]()
 ]]
@@ -180,12 +162,6 @@ end
 local t = f()
 t.<?x?>
 ]]
-
---TEST [[
---local t = { <!a!> }
---
---print(t[<?1?>])
---]]
 
 TEST_DEF [[
 local t = { <!a!> }

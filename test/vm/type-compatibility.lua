@@ -59,6 +59,23 @@ lt.assertEquals(ls.vm.isMoreSpecific(ls.vm.createArray(integer), ls.vm.createArr
 lt.assertEquals(ls.vm.isSubtype(number, integer), false)
 lt.assertEquals(ls.vm.isSubtype(float, integer), false)
 
+lt.assertEquals(canCast(
+    ls.vm.createArray(number),
+    ls.vm.createIndexTable(integer, string)
+), false)
+lt.assertEquals(canCast(
+    ls.vm.createArray(string),
+    ls.vm.createIndexTable(integer, string)
+), true)
+lt.assertEquals(canCast(
+    ls.vm.createArray(string),
+    ls.vm.createIndexTable(string, string)
+), false)
+lt.assertEquals(canCast(
+    ls.vm.createArray(ls.vm.createType 'Record'),
+    ls.vm.createIndexTable(integer, string)
+), nil)
+
 local function unionOf(...)
     local union = ls.vm.createUnion()
     for index = 1, select('#', ...) do

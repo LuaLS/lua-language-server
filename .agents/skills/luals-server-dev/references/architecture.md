@@ -83,7 +83,7 @@
   `{'cast', id, nil, typeKey, nil, alias}` → walker `W:traceCast` 带 alias 时只写回该读取点、**不写回收窄栈**。
   `---@cast x T` 语句式则相反：没有 alias，按变量收窄在 flow 里生效。
   细节与踩坑（`moveTo` 的偏移、测试要用 `[==[`、严格 `coder.map`）见 `facts/casts.md`。
-  回归：`test/coder/inline-cast.lua`、`test/parser/ast/exp.lua`、`test/feature/diagnostic/param-type-mismatch.lua`（末尾 4 例）。
+  回归：`test/vm/evaluation.lua`、`test/parser/ast/exp.lua`、`test/feature/diagnostic/param-type-mismatch.lua`（末尾 4 例）；旧 coder 用例见 Git 提交 `84529a120`。
 
 ## 核心入口文件
 - `main.lua`

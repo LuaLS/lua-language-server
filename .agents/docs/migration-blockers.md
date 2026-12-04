@@ -101,7 +101,7 @@
 ## 七、基础设施阻碍
 
 - 旧用例规模：`test/feature` 其余旧用例约 9300 行（definition 1939、completion 3855、diagnostic 3489），需按能力重写后再分批迁移。
-- `test/parser/catch.lua` 与 `test/catch.lua` 重复：旧文件已确认被取代，但因仓库约定未删除，待统一清理。
+- 旧 `test/parser/catch.lua` 已确认无调用方，由 `test/catch.lua` 取代并清理。
 - `test.tools.filewatch` 依赖操作系统事件，默认不注册。
 
 ## 八、解除顺序建议

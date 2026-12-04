@@ -5,7 +5,7 @@
 ## F1 内联 `--[[@as T]]` cast（作用于当次读取）
 - 断言：`f(x--[[@as T]])` 的这次读取值是 `T`（覆盖推断），**且只作用于这一次读取**
   （后续读同一个变量仍是原值——语义是「表达式类型覆盖」，不是变量收窄）
-- 证据：test/coder/inline-cast.lua（读值 = cast 类型 / 后续读取保持原类型 / 普通长注释不参与）；
+- 证据：test/vm/evaluation.lua（读值 = cast 类型 / 后续读取保持原类型 / 普通长注释不参与）；
   test/feature/diagnostic/param-type-mismatch.lua 末 4 例（cast 生效 + 对照组不带 cast 必报）；
   test/parser/ast/exp.lua（`a --[[@as integer]]`、`t[1] --[[@as string]]` 挂在该表达式上）
 - 代码：

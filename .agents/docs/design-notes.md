@@ -92,7 +92,7 @@
 
 - **重载、函数联合、函数可赋值是三个入口**：调用候选用实参匹配，旧调用节点会对选中的原型建立泛型映射，再处理其返回。重载转换可选择相容签名，函数联合不能套这一规则。函数类型相互转换时参数逆变，即源函数必须能接收调用者按目标签名传来的参数。源码：`script/node/fcall.lua`、`script/node/function.lua`；历史证据：`test/node/overload.lua`、`test/node/function-variance.lua`。
 - **选第几个返回值是单独的操作**：旧 coder 用 `rt.select` 表达槽位选择。已知定长返回缺槽时，测试结果是 `nil`；它不是第一个返回值的重复，也不等同于未知函数调用的回退。历史证据：`test/coder/multi-return.lua` 有单值与双值调用的缺项断言，也有结果为 `any` 的调用对照。
-- **表达式断言不自动改写原变量类型**：旧内联 cast 用例中，带断言的表达式结果是 `string`，另一次读原值仍为 `string | nil`；这与作用于后续控制流的变量收窄是不同测试入口。历史证据：`test/coder/inline-cast.lua`。
+- **表达式断言不自动改写原变量类型**：旧内联 cast 用例中，带断言的表达式结果是 `string`，另一次读原值仍为 `string | nil`；这与作用于后续控制流的变量收窄是不同测试入口。历史证据见 Git 提交 `84529a120` 的 `test/coder/inline-cast.lua`；新回归见 `test/vm/evaluation.lua`。
 - **泛型结果可以再取字段**：旧用例用 `---@alias f<T> T['__index']` 对泛型实参取字段，`f<{ __index: 1 }>` 解析为 `1`。这是普通类型索引能力的例子，不代表所有 `setmetatable` 实参都能推断出 `__index`；失败的例子见下方未决记录。历史证据：`test/coder/metatable.lua`。
 
 ### 表构造与字段登记

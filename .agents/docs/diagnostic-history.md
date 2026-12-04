@@ -527,7 +527,7 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
   `[==[ ... ]==]`（否则 `]]` 提前结束字符串，两个测试文件都踩过）。
 - **验证**：目标工程 377 → **375**（移除 2 / 新增 0，语法错误 0）：
   `file-uri.lua:13`（tonumber 重载）、`tools/lua51.lua:378`（本轮）；`--test` 全量绿；
-  新增回归 `test/coder/inline-cast.lua`、`test/parser/ast/exp.lua`（2 个 TEST + 2 个 do 块）、
+  新增回归 `test/coder/inline-cast.lua`（见 Git 提交 `84529a120`；现迁至 `test/vm/evaluation.lua`）、`test/parser/ast/exp.lua`（2 个 TEST + 2 个 do 块）、
   `test/feature/diagnostic/param-type-mismatch.lua` 末尾 4 例（2 组 cast/对照，都验过 A/B：
   还原修复后对照组报错、cast 组报 unexpected）。
 - **未覆盖**：`---@as T` 短注释内联式；`a + b --[[@as T]]` 会挂在 `b` 上（挂点按「注释前紧邻的项」）。

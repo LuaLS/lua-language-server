@@ -226,6 +226,19 @@ function f(value) end
 ]]
 
 TEST_DEF [[
+---@class <!Class!>
+---@param value <?Class?>
+]]
+
+TEST_DEF [[
+---@class <!A!>
+local prototype
+function prototype:run() end
+
+---@see <?A?>
+]]
+
+TEST_DEF [[
 ---@class <!Generic!><T>
 ---@type <?Generic?><string>
 ]]

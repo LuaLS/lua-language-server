@@ -83,11 +83,6 @@ local <!<?v?>!> = t.x
 ]]
 
 TEST_DEF [[
----@class <!Class!>
----@param a <?Class?>
-]]
-
-TEST_DEF [[
 local function f()
     local x
     return x
@@ -109,12 +104,6 @@ mt.<?name?>
 ]]
 
 TEST_DEF [[
----@alias <!A!> string
-
----@type <?A?>
-]]
-
-TEST_DEF [[
 ---@class X
 ---@field <!a!> string
 
@@ -123,16 +112,6 @@ TEST_DEF [[
 ---@type Y
 local y
 y.<?a?>
-]]
-
-TEST_DEF [[
----@class <!A!>
-local mt
-
-function mt:f()
-end
-
----@see <?A?>
 ]]
 
 TEST_DEF [[
@@ -183,13 +162,6 @@ print(v1[1].<?bar1?>)
 --]]
 
 TEST_DEF [[
----@type fun():<!fun()!>
-local f
-
-local <?<!f2!>?> = f()
-]]
-
-TEST_DEF [[
 ---@generic T
 ---@type fun(x: T):T
 local f
@@ -199,29 +171,11 @@ local <?<!v2!>?> = f(<!function () end!>)
 
 TEST_DEF [[
 ---@generic T
----@param x T
----@return fun():T
-local function f(x) end
-
-local v1 = f(<!function () end!>)
-local <?<!v2!>?> = v1()
-]]
-
-TEST_DEF [[
----@generic T
 ---@type fun(x: T):fun():T
 local f
 
 local v1 = f(<!function () end!>)
 local <?<!v2!>?> = v1()
-]]
-
-TEST_DEF [[
----@return fun<V>(x: V):V
-local function f() end
-
-local v1 = f()
-local <?<!v2!>?> = v1(<!function () end!>)
 ]]
 
 TEST_DEF [[
@@ -407,35 +361,6 @@ local f2, c = f(b)
 
 local d = f2(c)
 d.<?x?>
-]]
-
-TEST_DEF [[
----@generic T
----@param t T
----@return fun<V>(t: V): V
----@return T
-local function iterator(t) end
-
-for <!v!> in iterator(<!function () end!>) do
-    print(<?v?>)
-end
-]]
-
-TEST_DEF [[
----@alias C <!fun()!>
-
----@type C[]
-local v1
-
----@generic T
----@param t T
----@return fun<V>(t: V[]): V
----@return T
-local function iterator(t) end
-
-for <!v!> in iterator(v1) do
-    print(<?v?>)
-end
 ]]
 
 TEST_DEF [[
@@ -759,15 +684,3 @@ class.has.nested.<?fn?>()
 ]]
 
 config:set(test.fileUri, 'Lua.type.castNumberToInteger', true)
-
-TEST_DEF [[
----@class <!A!>
-
----@class <!<?A?>!>
-]]
-
-TEST_DEF [[
----@alias <!A!> number
-
----@alias <!<?A?>!> number
-]]

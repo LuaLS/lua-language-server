@@ -1,8 +1,8 @@
 local lexer = require 'parser.lexer'.new()
 local guide = require 'parser.guide'
 
-local precedence = { ['|'] = 1, ['&'] = 2, ['~'] = 3 }
-local operators  = { ['|'] = 'cat-union', ['&'] = 'cat-intersection', ['~'] = 'cat-subtract' }
+local precedence = { ['|'] = 1, ['&'] = 2, ['-'] = 3 }
+local operators  = { ['|'] = 'cat-union', ['&'] = 'cat-intersection', ['-'] = 'cat-subtract' }
 local builtinTypes = {
     any          = true,
     boolean      = true,

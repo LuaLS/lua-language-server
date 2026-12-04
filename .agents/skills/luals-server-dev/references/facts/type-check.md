@@ -174,9 +174,9 @@
 - 代码：`script/vm/ast.lua` 将命名变参名关联到所属函数；`script/vm/semantic.lua` 构造整数索引表并添加 `n: integer` 字段；`script/vm/signature.lua` 求变参元素类型；`script/vm/field.lua` 求字段值。
 - 状态：成立（2026-12-03）；`feature.diagnostic-vm` 与全量测试通过，未跑外部基线。
 
-## T15 LuaCats 类型差集参与签名相容性
+## T15 LuaCats `-` 类型差集参与签名相容性
 
-- 断言：类型注解 `A ~ B` 从 A 的联合成员中排除可确认能转为 B 的成员；`any`、`unknown` 与未判定成员保留。`number ~ nil` 等价于 `number`，可用于返回签名的类型比较。
-- 证据：`test/vm/type-compatibility.lua` 覆盖 `number ~ nil`、联合成员差集、`any` 保留及函数类型签名；`test/feature/diagnostic-vm.lua` 覆盖 `number ~ nil` 返回 `1` 不报、返回 `'str'` 报错。
+- 断言：类型注解 `A - B` 从 A 的联合成员中排除可确认能转为 B 的成员；`any`、`unknown` 与未判定成员保留。`number - nil` 等价于 `number`，可用于返回签名的类型比较。
+- 证据：`test/vm/type-compatibility.lua` 覆盖 `number - nil`、联合成员差集、`any` 保留及函数类型签名；`test/parser/snapshot.lua` 覆盖差集语法；`test/feature/diagnostic-vm.lua` 覆盖 `number - nil` 返回 `1` 不报、返回 `'str'` 报错。
 - 代码：`script/vm/annotation.lua` 求值 `cat-subtract`；`script/vm/signature.lua` 将差集节点作为可求值的固定签名类型。
-- 状态：成立（2026-12-03）；VM 类型相容性与诊断定向测试通过，未跑外部基线。
+- 状态：成立（2026-12-04）；原 `~` 拼写已统一改为 `-`，VM 类型相容性、解析与诊断定向测试通过，未跑外部基线。

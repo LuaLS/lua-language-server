@@ -111,7 +111,7 @@ return value
 end
 
 local nonNilNumber = functionValue [[
----@return number ~ nil
+---@return number - nil
 local function value() end
 return value
 ]]
@@ -120,21 +120,21 @@ lt.assertEquals(canCast('str', nonNilNumber.returns[1].value), false)
 lt.assertEquals(canCast(1, nonNilNumber.returns[1].value), true)
 
 local unionRemainder = functionValue [[
----@return (number | string) ~ number
+---@return (number | string) - number
 local function value() end
 return value
 ]]
 lt.assertEquals(ls.vm.valueType(unionRemainder.returns[1].value), 'string')
 
 local anyMinusString = functionValue [[
----@return any ~ string
+---@return any - string
 local function value() end
 return value
 ]]
 lt.assertEquals(ls.vm.valueType(anyMinusString.returns[1].value), 'any')
 
 local nonNilNumberFunctionType = functionValue [[
----@type fun(): number ~ nil
+---@type fun(): number - nil
 local value
 return value
 ]]

@@ -1004,6 +1004,17 @@ TEST [[
 }
 
 TEST [[
+---@type (number | string) - number
+]] {
+    tree = { kind = 'chunk', { kind = 'cat-type', { kind = 'cat-subtract',
+        { kind = 'cat-paren', { kind = 'cat-union',
+            { kind = 'cat-name', data = 'number' }, { kind = 'cat-name', data = 'string' },
+        } },
+        { kind = 'cat-name', data = 'number' },
+    } } },
+}
+
+TEST [[
 ---@cast object.value[key + 1] +string, -number, +?, boolean
 ---@narrow item string | nil
 ]] {

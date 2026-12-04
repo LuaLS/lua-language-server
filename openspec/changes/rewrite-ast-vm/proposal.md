@@ -22,6 +22,7 @@
 
 - `eval-context`: 以 VM 代数整体失效替代细粒度失效，并保持单次求值视图稳定。
 - `return-invalidation`: 保留过早求值不得污染后续调用的语义，移除反向依赖登记要求。
+- `luacats-function-signatures`: 签名槽位保留未声明类型名，使定义来源与可直接读取的返回类型引用不丢失。
 
 ## Impact
 

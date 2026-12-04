@@ -213,6 +213,7 @@ do
     ]])
     local ast, signatureRead = publishCode(vm, 'caller.lua', [[
     ---@alias(local) Record boolean
+    ---@alias(local) Id false
     local record, empty, id = exported()
     return exported, record.id, empty, id
     ]])
@@ -235,9 +236,13 @@ do
     expectType(vm, 'caller.lua', id, 'integer | boolean')
     vm:publish('a.lua', nil)
     vm:publish('b.lua', nil)
-    local value, found = vm:evaluate('caller.lua', id)
-    lt.assertEquals(value, nil)
-    lt.assertEquals(found, false)
+    local unresolved = expectType(vm, 'caller.lua', id, 'Id')
+    lt.assertEquals(select(2, ls.vm.expandAliases(unresolved)), false)
+    lt.assertEquals(select(2, vm:evaluate('caller.lua', field)), false)
+
+    publishCode(vm, 'a.lua', '---@alias Id string\nreturn nil')
+    expectType(vm, 'caller.lua', id, 'string')
+    lt.assertEquals(select(2, ls.vm.expandAliases(unresolved)), false)
 end
 
 do
@@ -279,9 +284,8 @@ do
     function exported(item) end
     return exported
     ]])
-    value, callComplete = vm:evaluate('caller.lua', call)
-    lt.assertEquals(callComplete, false)
-    lt.assertEquals(value, nil)
+    local unresolved = expectType(vm, 'caller.lua', call, 'Result')
+    lt.assertEquals(select(2, ls.vm.expandAliases(unresolved)), false)
 end
 
 -- 关闭暂停中的求值协程也会应用待处理的删除。

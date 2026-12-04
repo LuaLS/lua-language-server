@@ -15,6 +15,7 @@
 ---@field owner? VM
 ---@field generation? integer
 ---@field callUri? Uri
+---@field undeclaredUri? Uri # 未声明类型名的引用文件
 ---@field real? number
 ---@field imag? number
 local M = Class 'VM.Type'
@@ -417,7 +418,7 @@ local function sameAbstractType(leftType, rightType, seen)
         end
     end
     if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation
-    or leftType.callUri ~= rightType.callUri then
+    or leftType.callUri ~= rightType.callUri or leftType.undeclaredUri ~= rightType.undeclaredUri then
         return false
     end
     if not leftClasses or not rightClasses then

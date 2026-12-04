@@ -1807,11 +1807,16 @@ do
     lt.assertEquals(signature.parameters[2].type, 'T')
 end
 
-expectIncomplete [[
----@type fun<T>(value: T): MissingResult
-local function sample(value) end
-return sample('text')
-]]
+do
+    local value, complete = evaluateReturn [[
+    ---@type fun<T>(value: T): MissingResult
+    local function sample(value) end
+    return sample('text')
+    ]]
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'MissingResult')
+    lt.assertEquals(ls.vm.canCast(value, ls.vm.typeValue('string')), nil)
+end
 
 do
     local vm = newVM()
@@ -3392,11 +3397,16 @@ local function sample(value, other) end
 return sample(42)
 ]]
 
-expectIncomplete [[
----@type fun<T>(value: T): (T | Missing)
-local function sample(value) end
-return sample(42)
-]]
+do
+    local value, complete = evaluateReturn [[
+    ---@type fun<T>(value: T): (T | Missing)
+    local function sample(value) end
+    return sample(42)
+    ]]
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), '42 | Missing')
+    lt.assertEquals(select(2, ls.vm.expandAliases(value)), false)
+end
 
 do
     local vm = newVM()

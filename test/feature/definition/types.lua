@@ -298,6 +298,31 @@ function f(<?...?>) end
 ]]
 
 TEST_DEF [[
+---@type <!fun():void!>
+local <?<!f!>?>
+]]
+
+TEST_DEF [[
+---@param f <!fun():void!>
+function t(<?<!f!>?>) end
+]]
+
+TEST_DEF [[
+---@param f <!fun(x: MissingInput)!>
+function t(<?<!f!>?>) end
+]]
+
+TEST_DEF [[
+---@vararg <!fun():void!>
+function f(<?...?>) end
+]]
+
+TEST_DEF [[
+---@param ... <!fun():void!>
+function f(<?...?>) end
+]]
+
+TEST_DEF [[
 ---@alias A <!fun()!>
 
 ---@type A

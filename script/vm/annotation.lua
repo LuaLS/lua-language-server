@@ -462,6 +462,17 @@ end
 ---@return integer? key
 ---@return integer? value
 function ls.vm.indexTableNodes(ast, nodeId)
+    if ast.kind[nodeId] == 'cat-generic' then
+        local name = ast.first[nodeId]
+        if ast.kind[name] == 'cat-name' and ast.data[name] == 'table' then
+            local key = ast.next[name]
+            local value = ast.next[key]
+            if key and value and not ast.next[value] then
+                return key, value
+            end
+        end
+        return
+    end
     if ast.kind[nodeId] ~= 'cat-table' then
         return
     end
@@ -703,16 +714,15 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
         end
         return nil, false
     end
-    if kind == 'cat-generic' then
+    if nodeId and kind == 'cat-generic' then
         local nameNode = ast.first[nodeId]
         if ast.kind[nameNode] ~= 'cat-name' then
             return nil, false
         end
         local name = ast.data[nameNode]
         if name == 'table' then
-            local keyNode = ast.next[nameNode]
-            local valueNode = keyNode and ast.next[keyNode]
-            if not keyNode or not valueNode or ast.next[valueNode] then
+            local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId)
+            if not keyNode or not valueNode then
                 return nil, false
             end
             local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings, callUri)

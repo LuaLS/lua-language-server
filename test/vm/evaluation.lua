@@ -4201,6 +4201,37 @@ until value
 return value
 ]], 'value', { 1, 2, 1, 3, 1, 4, 5, 5, 1 })
 
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+---@type table<string, integer>
+local entries
+---@generic T: table
+---@param state T
+---@return fun<K, V>(state: table<K, V>, control: K?): (K, V)
+---@return T
+---@return nil
+local function iterate(state) end
+for key, value in iterate(entries) do end
+]])
+    local graph = assert(vm:getGraph('test.lua'))
+    local expected = { 'string', 'integer' }
+    for nodeId, slot in pairs(graph.loopVariables) do
+        local value, complete = vm:evaluateDeclaration('test.lua', nodeId)
+        lt.assertEquals(complete, true, ast.data[nodeId])
+        lt.assertEquals(ls.vm.viewValue(value), expected[slot.index], ast.data[nodeId])
+    end
+end
+
+expectReturn([[
+---@class Foo
+local Foo = {}
+function Foo:run() return 42 end
+---@type table<number, table<number, Foo>>
+local v1
+return v1[1][1]:run()
+]], 42)
+
 -- 多值声明、赋值与返回
 expectReturn([[
 local x = 1

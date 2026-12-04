@@ -469,3 +469,114 @@ prototype.<!name!> = 'item'
 local items
 return firstKey(items).<?name?>
 ]]
+
+TEST_DEF [[
+---@class Item
+local Item = {}
+function Item:<!run!>() end
+
+---@type table<number, table<number, Item>>
+local items
+local result = items[1][1].<?run?>
+]]
+
+TEST_DEF [[
+---@class Item
+local Item = {}
+function Item:<!run!>() end
+
+---@type table<number, Item>
+local items
+
+---@generic T: table
+---@param t T
+---@return fun<V>(table: { [number]: V }, i?: integer): (integer, V)
+---@return T
+---@return integer i
+local function ipairs(t) end
+
+for i, v in ipairs(items) do
+    local result = v.<?run?>
+end
+]]
+
+TEST_DEF [[
+---@class Item
+local Item = {}
+function Item:<!run!>() end
+
+---@type { [number]: Item }
+local items
+
+---@generic T: table
+---@param t T
+---@return fun<V>(table: { [number]: V }, i?: integer): (integer, V)
+---@return T
+---@return integer i
+local function ipairs(t) end
+
+for i, v in ipairs(items) do
+    local result = v.<?run?>
+end
+]]
+
+TEST_DEF [[
+---@class Item
+local Item = {}
+function Item:<!run!>() end
+
+---@type table<Item, Item>
+local items
+
+---@generic T: table
+---@param t T
+---@return fun<K, V>(table: table<K, V>, index: K?): (K, V)
+---@return T
+---@return nil
+local function pairs(t) end
+
+for k, v in pairs(items) do
+    local result = v.<?run?>
+end
+]]
+
+TEST_DEF [[
+---@class Item
+local Item = {}
+function Item:<!run!>() end
+
+---@type table<Item, Item>
+local items
+
+---@generic T: table
+---@param t T
+---@return fun<K, V>(table: table<K, V>, index: K?): (K, V)
+---@return T
+---@return nil
+local function pairs(t) end
+
+for k, v in pairs(items) do
+    local result = k.<?run?>
+end
+]]
+
+TEST_DEF [[
+---@class Item
+local Item = {}
+function Item:<!run!>() end
+
+---@type table<number, table<number, Item>>
+local items
+
+---@generic T: table
+---@param t T
+---@return fun<V>(table: table<number, V>, i?: integer): (integer, V)
+---@return T
+---@return integer i
+local function ipairs(t) end
+
+for i, v in ipairs(items) do
+    local v2 = v[1]
+    local result = v2.<?run?>
+end
+]]

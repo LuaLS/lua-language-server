@@ -9,6 +9,13 @@
 - 代码：`script/vm/type.lua` 分别判断转换与类型包含；`script/vm/annotation.lua`、`script/vm/signature.lua` 和 `script/vm/signature-overload.lua` 使用包含关系；`script/vm/field.lua` 处理数组与索引字段读取。
 - 状态：成立。目标工程语义诊断入口未恢复，基线不可测。
 
+## 类型差集按包含关系移除成员
+
+- 断言：`float - integer` 保守保留 `float`；`(number | string) - number` 保留 `string`。
+- 证据：`test/vm/type-compatibility.lua`。改用严格包含关系前，浮点反例得到 `never`。
+- 代码：`script/vm/annotation.lua` 的 `cat-subtract` 分支调用 `ls.vm.isSubtype`。
+- 状态：成立。
+
 ## T1 `X | any` 等价于 any（三条类型检查必须同规则）
 
 - 断言：实参 / 返回值 / 被赋值表达式的类型里**含 `any` 成员**（或本身是 `any`）时，
@@ -115,8 +122,8 @@
 - 断言：`undefined-field` 对类（`abstract.classes`）、注解记录（`abstract.fields`）以及普通表值的具名字段读取都检查，三者均以 `getFieldStatus` 为 `missing` 才报；`---@param t table`、`table<string, integer>` 一类注解表、动态键写入、非表基值、普通表上的方法读取与方括号键读取仍按不可判定跳过。`need-check-nil` 只在读点值显式包含 `nil` 成员时报告，`any` 不算；无类型且无初始化的局部按无信息跳过。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
 - 证据：`test/feature/diagnostic-vm.lua`（普通表：字面量命中 `t.foo` 不报、缺失 `t.bar`／空字面量／`timeout` 拼错 `timout`／函数返回表／数组字面量／经别名读取／写 `bar` 后读 `baz`／全局表／嵌套 `t.a.c` 与 `t.zz.a`／读点早于写入均报且带 `<?...?>` 范围标记；`t.bar = 1` 后读取、条件写入、`---@param t table`、`t[k] = 1`、`t:m()`、`t['bar']`、`table<string, integer>` 均不报；`t.a, t.b = 1` 时 `t.b` 报；类字段命中/缺失、显式 nil 与 `any` 对照、赋值与参数/返回的不匹配与兼容）。
 - 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。`undefined-field` 的写入目标排除按 `assign` 目标序列与函数声明目标收集，`isCheckable` 按 `kind == 'field'` 区分字段与方法，普通表分支只接受无元表的裸表值。
-- 边界：类/记录与基础类型之间的部分比较在 VM 中返回未判定，旧引擎会报告的用例（`{}` 对 `string`、类字段对 `string`、`table<K,V>` 对数组）暂不迁移。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
-- 状态：成立（2026-12-03，本轮补普通表字面量检查；跨函数写入限制见边界）。
+- 边界：普通表值对基础类型可判定不相容；类/记录和泛型表对基础类型或数组的部分比较仍可能返回未判定。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
+- 状态：成立（2026-12-03；普通表与基础类型比较由 `test/vm/type-compatibility.lua` 和 `test/feature/diagnostic-vm.lua` 验证；跨函数写入限制见边界）。
 
 ## T7 `need-check-nil` 按局部变量的读取位置判断
 
@@ -173,3 +180,10 @@
 - 证据：`test/feature/diagnostic-vm.lua` 的命名变参错配、兼容、长度字段与 `---@vararg` 用例；测试在首次快照前切换到 Lua 5.5，并只断言关注的诊断码。
 - 代码：`script/vm/ast.lua` 将命名变参名关联到所属函数；`script/vm/semantic.lua` 构造整数索引表并添加 `n: integer` 字段；`script/vm/signature.lua` 求变参元素类型；`script/vm/field.lua` 求字段值。
 - 状态：成立（2026-12-03）；`feature.diagnostic-vm` 与全量测试通过，未跑外部基线。
+
+## T15 LuaCats `-` 类型差集参与签名相容性
+
+- 断言：类型注解 `A - B` 从 A 的联合成员中排除可确认能转为 B 的成员；`any`、`unknown` 与未判定成员保留。`number - nil` 等价于 `number`，可用于返回签名的类型比较。
+- 证据：`test/vm/type-compatibility.lua` 覆盖 `number - nil`、联合成员差集、`any` 保留及函数类型签名；`test/parser/snapshot.lua` 覆盖差集语法；`test/feature/diagnostic-vm.lua` 覆盖 `number - nil` 返回 `1` 不报、返回 `'str'` 报错。
+- 代码：`script/vm/annotation.lua` 求值 `cat-subtract`；`script/vm/signature.lua` 将差集节点作为可求值的固定签名类型。
+- 状态：成立（2026-12-04）；原 `~` 拼写已统一改为 `-`，VM 类型相容性、解析与诊断定向测试通过，未跑外部基线。

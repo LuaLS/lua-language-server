@@ -20,3 +20,24 @@
 - 证据：`test/parser/snapshot.lua`、`test/feature/diagnostic-vm.lua`（两种行尾写法、同行不同函数、非函数块、重载、同步调用点）。
 - 代码：`script/parser/init.lua`、`script/parser/expression.lua`、`script/vm/signature.lua`。
 - 状态：成立（2026-12-03）。目标工程的现有扫描入口仅报告语法错误，`await-in-sync` 基线不可测。
+
+## F4 泛型签名返回记录的具名字段保留来源
+
+- 断言：表值 `__index` 和自定义类型索引键返回的记录都能跳到字段写入或构造键；同型联合和交集合并来源，嵌套及自引用记录的来源可继续查询，合并不改变原调用的记录。
+- 证据：`test/feature/definition/field.lua`、`test/feature/definition/special.lua`、`test/vm/evaluation.lua`。
+- 代码：`script/vm/field.lua`、`script/vm/type.lua`、`script/vm/annotation.lua`、`script/vm/union.lua`。
+- 状态：成立（2026-12-04）；不包含调用对原表的副作用。
+
+## F5 反引号泛型形参从字符串读值解析类型名
+
+- 断言：固定形参上的单个反引号泛型可从字符串字面量或读点已知的字符串解析类和别名，类返回值的成员可求值并跳转。普通泛型保留字符串；找不到类型名或实参不是字符串时，不提供该泛型候选。
+- 证据：`test/vm/evaluation.lua`、`test/feature/definition/types.lua`。
+- 代码：`script/vm/signature.lua`、`script/vm/annotation.lua`。
+- 状态：成立（2026-12-04）；组合形态见 F6。
+
+## F6 单占位符类型名模板保留形参结构
+
+- 断言：字面前后缀与字符串实参拼接后可解析类或别名；可空包装和数组保留形参结构。数组中的已知字符串可提供候选，具名字段、类对象和未解析的名称不提供候选。
+- 证据：`test/parser/snapshot.lua`、`test/vm/evaluation.lua`、`test/feature/definition/types.lua`。
+- 代码：`script/parser/cats.lua`、`script/vm/signature.lua`。
+- 状态：成立（2026-12-04）；不包含多占位符模板。

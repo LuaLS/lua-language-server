@@ -191,6 +191,17 @@ local API = {}
 ---@package
 API.compiled = {}
 
+---@type table<Uri, string>
+local packageSources = {}
+
+--- 核对输入是否为服务端生成的标准库 package 源码。
+---@param uri Uri
+---@param text string
+---@return boolean
+function API.isTrustedPackageSource(uri, text)
+    return packageSources[uri] == text
+end
+
 ---@async
 ---@param version 'Lua 5.1' | 'Lua 5.2' | 'Lua 5.3' | 'Lua 5.4' | 'Lua 5.5' | 'LuaJIT'
 ---@param language 'en-us' | 'zh-cn' | string
@@ -228,6 +239,9 @@ function API.compile(version, language, encoding)
         end
 
         local compiledContent = builder:compileFile(content)
+        if sourceFile == (sourceDir / 'package.lua') then
+            packageSources[targetDir / 'package.lua'] = compiledContent
+        end
         ls.afs.write(targetFile, compiledContent)
 
         ::continue::

@@ -37,6 +37,8 @@ directions(1.1, number, true, false)
 directions(integer, number, true, true)
 directions(float, integer, true, false)
 directions(true, false, false, false)
+lt.assertEquals(canCast({}, string), false)
+lt.assertEquals(canCast({}, createType 'table'), true)
 directions(true, boolean, true, false)
 directions(false, boolean, true, false)
 directions('abc', "abc", true, true)
@@ -107,6 +109,44 @@ local function value() end
 return value
 ]] % { typeName })
 end
+
+local nonNilNumber = functionValue [[
+---@return number - nil
+local function value() end
+return value
+]]
+lt.assertEquals(ls.vm.valueType(nonNilNumber.returns[1].value), 'number')
+lt.assertEquals(canCast('str', nonNilNumber.returns[1].value), false)
+lt.assertEquals(canCast(1, nonNilNumber.returns[1].value), true)
+
+local floatMinusInteger = functionValue [[
+---@return float - integer
+local function value() return 1.5 end
+return value
+]]
+lt.assertEquals(ls.vm.valueType(floatMinusInteger.returns[1].value), 'float')
+
+local unionRemainder = functionValue [[
+---@return (number | string) - number
+local function value() end
+return value
+]]
+lt.assertEquals(ls.vm.valueType(unionRemainder.returns[1].value), 'string')
+
+local anyMinusString = functionValue [[
+---@return any - string
+local function value() end
+return value
+]]
+lt.assertEquals(ls.vm.valueType(anyMinusString.returns[1].value), 'any')
+
+local nonNilNumberFunctionType = functionValue [[
+---@type fun(): number - nil
+local value
+return value
+]]
+lt.assertEquals(ls.vm.isSignature(nonNilNumberFunctionType), true)
+lt.assertEquals(ls.vm.valueType(nonNilNumberFunctionType.returns[1].value), 'number')
 
 local overloaded = functionValue [[
 ---@param value integer

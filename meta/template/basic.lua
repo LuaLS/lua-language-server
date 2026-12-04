@@ -56,7 +56,7 @@ function error(message, level) end
 
 ---#DES '_G'
 ---@class _G
-_G = {}
+_G = _ENV
 
 ---@version 5.1
 ---#DES 'getfenv'
@@ -74,7 +74,7 @@ function getmetatable(object) end
 ---#DES 'ipairs'
 ---@generic T: table, V
 ---@param t T
----@return fun<V>(table: V[], i?: integer):integer, V ~ nil
+---@return fun<V>(table: V[], i?: integer):integer, V - nil
 ---@return T
 ---@return integer i
 function ipairs(t) end
@@ -155,7 +155,7 @@ function next(table, index) end
 ---#DES 'pairs'
 ---@generic T: table
 ---@param t T
----@return fun<K, V>(table: table<K, V>, index?: K):K, V ~ nil
+---@return fun<K, V>(table: table<K, V>, index?: K):K, V - nil
 ---@return T
 function pairs(t) end
 

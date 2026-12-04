@@ -55,8 +55,9 @@ function M:add(value)
         end
         return
     end
-    for _, member in self:each() do
+    for index, member in self:each() do
         if ls.vm.sameTypeMember(member, value) then
+            self[index] = ls.vm.mergeEqualFieldSources(member, value)
             return
         end
     end
@@ -108,4 +109,93 @@ function ls.vm.splitNil(value)
         end
     end
     return result:result(), result.n > 0, hasNil, true
+end
+
+---@class Custom.Node
+local CustomNode = {
+    __metatable = 'Custom.Node',
+}
+
+local incomplete = {}
+local nilValue = {}
+
+---@type table<Custom.Node, VM.Value?>
+local customValues = setmetatable({}, { __mode = 'k' })
+
+--- 将 VM 值包装为扩展回调可操作的节点。
+---@param value VM.Value?
+---@return Custom.Node
+function ls.vm.wrapCustomNode(value)
+    local node = setmetatable({}, CustomNode)
+    if value == nil then
+        value = nilValue
+    end
+    customValues[node] = value
+    return node
+end
+
+--- 判断值是否为扩展节点。
+---@param value any
+---@return boolean
+function ls.vm.isCustomNode(value)
+    return customValues[value] ~= nil
+end
+
+--- 将扩展节点还原为 VM 值，并区分未完成和显式 nil。
+---@param node Custom.Node
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.unwrapCustomNode(node)
+    local value = customValues[node]
+    assert(value ~= nil)
+    if value == incomplete then
+        return nil, false
+    end
+    if value == nilValue then
+        return nil, true
+    end
+    return value, true
+end
+
+--- 合并两个扩展节点，保留 VM 的联合语义。
+---@param other Custom.Node
+---@return Custom.Node
+function CustomNode:__bor(other)
+    local left, leftComplete = ls.vm.unwrapCustomNode(self)
+    local right, rightComplete = ls.vm.unwrapCustomNode(other)
+    if not leftComplete or not rightComplete then
+        return ls.vm.wrapCustomNode(incomplete)
+    end
+    local members = ls.vm.createUnion()
+    members:add(left)
+    members:add(right)
+    return ls.vm.wrapCustomNode(members:result())
+end
+
+--- 按 VM 注解规则求交集。
+---@param other Custom.Node
+---@return Custom.Node
+function CustomNode:__band(other)
+    local left, leftComplete = ls.vm.unwrapCustomNode(self)
+    local right, rightComplete = ls.vm.unwrapCustomNode(other)
+    if not leftComplete or not rightComplete then
+        return ls.vm.wrapCustomNode(incomplete)
+    end
+    local value, complete = ls.vm.intersectTypes(left, right)
+    if not complete then
+        return ls.vm.wrapCustomNode(incomplete)
+    end
+    return ls.vm.wrapCustomNode(value)
+end
+
+--- 按 VM 注解规则求差集。
+---@param other Custom.Node
+---@return Custom.Node
+function CustomNode:__sub(other)
+    local left, leftComplete = ls.vm.unwrapCustomNode(self)
+    local right, rightComplete = ls.vm.unwrapCustomNode(other)
+    if not leftComplete or not rightComplete then
+        return ls.vm.wrapCustomNode(incomplete)
+    end
+    return ls.vm.wrapCustomNode(ls.vm.subtractTypes(left, right))
 end

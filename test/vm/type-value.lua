@@ -2,6 +2,52 @@ local snapshot   = require 'parser'
 local newVM      = ls.vm.create
 local returnRead = require 'test.vm.return-read'
 
+local wrapCustomNode = ls.vm.wrapCustomNode
+local unwrapCustomNode = ls.vm.unwrapCustomNode
+
+do
+    local absent = wrapCustomNode(nil)
+    local falsy = wrapCustomNode(false)
+    lt.assertEquals(unwrapCustomNode(absent), nil)
+    lt.assertEquals(unwrapCustomNode(falsy), false)
+    lt.assertEquals(unwrapCustomNode(absent | absent), nil)
+    lt.assertEquals(unwrapCustomNode(falsy | falsy), false)
+    local combined = (falsy | absent) | (wrapCustomNode(1) | falsy)
+    local result = assert(ls.vm.asUnion(unwrapCustomNode(combined)))
+    lt.assertEquals(result.n, 3)
+    lt.assertEquals(result[1], false)
+    lt.assertEquals(result[2], nil)
+    lt.assertEquals(result[3], 1)
+end
+
+do
+    local leftSources = { ['left.lua'] = { 1 } }
+    local rightSources = { ['right.lua'] = { 2 } }
+    local left = ls.vm.createRecord { { name = 'x', value = 1, sources = leftSources } }
+    local right = ls.vm.createRecord { { name = 'x', value = 1, sources = rightSources } }
+    local wrappedLeft = wrapCustomNode(left)
+    local wrappedRight = wrapCustomNode(right)
+    lt.assertEquals(rawequal(unwrapCustomNode(wrappedLeft), left), true)
+    local result = assert(ls.vm.asType(unwrapCustomNode(wrappedLeft | wrappedRight)))
+    local field = assert(result.fields)[1]
+    lt.assertEquals(field.sources, { ['left.lua'] = { 1 }, ['right.lua'] = { 2 } })
+    lt.assertEquals(assert(left.fields)[1].sources, leftSources)
+    lt.assertEquals(assert(right.fields)[1].sources, rightSources)
+end
+
+do
+    local absent = wrapCustomNode(nil)
+    local falsy = wrapCustomNode(false)
+    local one = wrapCustomNode(1)
+    local members = absent | falsy | one
+    local value, complete = unwrapCustomNode(members & absent)
+    lt.assertEquals(value, nil)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(unwrapCustomNode(members & falsy), false)
+    lt.assertEquals(unwrapCustomNode(members - (absent | one)), false)
+    lt.assertEquals(ls.vm.viewValue((unwrapCustomNode(falsy - falsy))), 'never')
+end
+
 local function publishCode(vm, code, options)
     local ast = snapshot.parse(code, options)
     lt.assertEquals(#ast.errors, 0, code)
@@ -11,20 +57,200 @@ end
 
 ---@param code string
 ---@param options? table
+---@param enableCustomAliases? boolean
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateReturn(code, options)
-    local vm = newVM()
+local function evaluateReturn(code, options, enableCustomAliases)
+    local vm = newVM(enableCustomAliases)
     local ast = publishCode(vm, code, options)
     return vm:evaluate('test.lua', returnRead(ast))
 end
 
-local function expectReturnView(code, expected, options)
-    local value, complete = evaluateReturn(code, options)
+do
+    local value, complete = evaluateReturn [[
+---@alias RecursiveOperand RecursiveOperand
+---@type RecursiveOperand
+local value
+return value
+]]
+    lt.assertEquals(complete, true)
+    local absent = wrapCustomNode(nil)
+    local unresolved = wrapCustomNode(value) & absent
+    for _, node in ipairs { unresolved, unresolved | absent, absent - unresolved } do
+        local result, done = unwrapCustomNode(node)
+        lt.assertEquals(result, nil)
+        lt.assertEquals(done, false)
+    end
+end
+
+do
+    local vm = newVM()
+    local uri = 'use.lua'
+    local ast = snapshot.parse [[
+---@alias Merge<A> A
+---@alias Merge<A, B> A | B
+---@type Merge<1, 2>
+local value
+return value
+]]
+    vm:publish(uri, ast)
+
+    local function countAliases()
+        local value, complete = vm:evaluate(uri, returnRead(ast))
+        lt.assertEquals(complete, true)
+        return #assert(assert(ls.vm.asType(value)).aliases)
+    end
+
+    local customUri = 'custom.lua'
+    local function publishCustom(code)
+        local customAst = snapshot.parse(code)
+        lt.assertEquals(#customAst.errors, 0)
+        vm:publish(customUri, customAst)
+    end
+    lt.assertEquals(countAliases(), 1)
+    publishCustom [=[
+--[[@@@ alias Merge<A, B>
+error('must not run during binding')
+]]
+]=]
+    lt.assertEquals(countAliases(), 2)
+    publishCustom [=[
+--[[@@@ alias Merge<A>
+return args[1]
+]]
+]=]
+    lt.assertEquals(countAliases(), 1)
+    vm:publish(customUri, nil)
+    lt.assertEquals(countAliases(), 1)
+    lt.assertEquals(vm:getAliasDeclarations('Merge')?[customUri], nil)
+end
+
+do
+    local vm = newVM()
+    local code = [[
+---@type Hidden
+local value
+return value
+]]
+    local other = snapshot.parse(code)
+    local owner = snapshot.parse([=[
+--[[@@@ alias(local) Hidden
+return
+]]
+]=] .. code)
+    vm:publish('owner.lua', owner)
+    vm:publish('other.lua', other)
+    local value, complete = vm:evaluate('owner.lua', returnRead(owner))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(#assert(assert(ls.vm.asType(value)).aliases), 1)
+    local _, visible = vm:evaluate('other.lua', returnRead(other))
+    lt.assertEquals(visible, false)
+end
+
+local function expectReturnView(code, expected, options, enableCustomAliases)
+    local value, complete = evaluateReturn(code, options, enableCustomAliases)
     lt.assertEquals(complete, true, code)
     value, complete = ls.vm.expandAliases(value)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
+end
+
+expectReturnView([=[
+--[[@@@ alias Union<A, B>
+return args[1] | args.B
+]]
+---@alias Union<A, B> 'ordinary'
+---@type Union<1, false>
+local value
+return value
+]=], '1 | false | "ordinary"', nil, true)
+
+expectReturnView([=[
+--[[@@@ alias Isolated<T>
+if _G or os or io or debug or require or load or package or ls or getmetatable then
+    return value(false)
+end
+if args.T.__init or args.T.__index or args.T.value then
+    return value(false)
+end
+_ENV.ls = value(false)
+return value(true)
+]]
+---@type Isolated<1>
+local value
+return value
+]=], 'true', nil, true)
+
+expectReturnView([=[
+--[[@@@ alias ExplicitNil
+return value(nil)
+]]
+---@type ExplicitNil
+local value
+return value
+]=], 'nil', nil, true)
+
+do
+    local code = [=[
+--[[@@@ alias CustomResult
+return value(true)
+]]
+---@type CustomResult
+local value
+return value
+]=]
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true)
+    local _, expanded = ls.vm.expandAliases(value)
+    lt.assertEquals(expanded, false)
+end
+
+do
+    local value, complete = evaluateReturn([=[
+--[[@@@ alias InvalidResult
+return {}
+]]
+---@type InvalidResult
+local value
+return value
+]=], nil, true)
+    lt.assertEquals(complete, true)
+    local _, expanded = ls.vm.expandAliases(value)
+    lt.assertEquals(expanded, false)
+end
+
+do
+    local vm = newVM(true)
+    local ast = publishCode(vm, [[
+---@type Replaceable
+local value
+return value
+]])
+    local function expectExpansion(expected, expectedComplete)
+        local value, complete = vm:evaluate('test.lua', returnRead(ast))
+        lt.assertEquals(complete, true)
+        local result, expanded = ls.vm.expandAliases(value)
+        lt.assertEquals(result, expected)
+        lt.assertEquals(expanded, expectedComplete)
+    end
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return value(os)
+]]
+]=])
+    expectExpansion(nil, true)
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return os.time()
+]]
+]=])
+    expectExpansion(nil, false)
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return value(2)
+]]
+]=])
+    expectExpansion(2, true)
 end
 
 local function expectSignature(code, expected)

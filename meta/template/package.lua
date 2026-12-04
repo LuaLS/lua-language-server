@@ -1,31 +1,10 @@
 ---@meta package
 
---[[@@@
--- Module：modname -> 该模块文件根 return 的第一个值
--- （合并 RequireUri 的 modname->uri 解析与 RequireValue 的 uri->main return）
-alias 'Module'
-    : define(function (c)
-        c.param('T')
-        c.resetCacheOnScopeChanged()
-    end)
-    : onValue(function (c)
-        local modname = c.args[1]
-        local literal = modname?.value?.literal
-        if type(literal) ~= 'string' then
-            return c.type 'any'
-        end
-        local suri = c.location?.uri
-        local uris = c.scope:searchFiles(literal, suri)
-        if #uris == 0 then
-            return c.type 'any'
-        end
-        local ret = c.scope:getMainReturn(uris[1])
-        if not ret then
-            return c.type 'never'
-        end
-        return ret
-    end)
+--[[@@@ alias(local) Module<T>
+return moduleReturn(args.T)
+]]
 
+--[[@@@
 -- ModName：require 模块名（继承 string，hover 显示命中的文件路径）
 alias 'ModName'
     : define(function (c)
@@ -92,14 +71,14 @@ alias 'ModName'
 
 ---#if VERSION >=5.4 then
 ---#DES 'require>5.4'
----@generic T: ModName
+---@generic T: string
 ---@param modname T
 ---@return Module<T>
 ---@return unknown loaderdata
 function require(modname) end
 ---#else
 ---#DES 'require<5.3'
----@generic T: ModName
+---@generic T: string
 ---@param modname T
 ---@return Module<T>
 function require(modname) end

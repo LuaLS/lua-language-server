@@ -1,4 +1,168 @@
 TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param name `T`
+---@return T
+local function resolve(name) end
+
+local value = resolve('Foo')
+value:<?bar?>()
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:bar() end
+
+---@generic T
+---@param name T
+---@return T
+local function resolve(name) end
+
+local value = resolve('Foo')
+value:<?bar?>()
+]]
+
+TEST_DEF [[
+---@class n-Foo-2
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param names n-`T`-2[]
+---@return T
+local function resolve(names) end
+
+local value = resolve({ 'Foo' })
+value:<?bar?>()
+]]
+
+TEST_DEF [[
+---@class n-Foo-2
+local Foo = {}
+function Foo:bar() end
+
+---@generic T
+---@param names n-`T`-2[]
+---@return T
+local function resolve(names) end
+
+local value = resolve({ Foo })
+value:<?bar?>()
+]]
+
+TEST_DEF [[
+---@class n.Foo.2
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param name n.`T`.2
+---@return T
+local function resolve(name) end
+
+resolve('Foo'):<?bar?>()
+]]
+
+TEST_DEF [[
+---@class Foo*
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param name `T`*?
+---@return T
+local function resolve(name) end
+
+resolve('Foo'):<?bar?>()
+]]
+
+TEST_DEF [[
+---@class Parent
+local Parent = {}
+function Parent:<!run!>() end
+---@class Child: Parent
+---@type Child
+local instance
+instance:<?run?>()
+]]
+
+TEST_DEF [[
+---@class Parent
+local Parent = {}
+function Parent:run() end
+---@class Child: Parent
+local Child = {}
+function Child:<!run!>() end
+---@type Child
+local instance
+instance:<?run?>()
+]]
+
+TEST_DEF [[
+---@class Parent
+local Parent = {}
+Parent.value = 0
+---@class Child: Parent
+local Child = {}
+Child.<!value!> = 1
+Child.<!value!> = 2
+---@type Child
+local instance
+return instance.<?value?>
+]]
+
+TEST_DEF [[
+---@class First
+local First = {}
+First.<!value!> = 1
+---@class Second
+local Second = {}
+Second.value = 2
+---@class Child: First, Second
+---@type Child
+local instance
+return instance.<?value?>
+]]
+
+TEST_DEF [[
+---@class Parent
+---@field <!value!> number
+---@class Child: Parent
+local Child = {}
+Child.value = false
+---@type Child
+local instance
+return instance.<?value?>
+]]
+
+TEST_DEF [[
+---@class Parent
+---@field value number
+---@class Child: Parent
+---@field <!value!> boolean
+---@type Child
+local instance
+return instance.<?value?>
+]]
+
+TEST_DEF [[
+---@class Parent
+local Parent = {}
+Parent.<!value!> = unknown()
+---@class Child: Parent
+---@type Child
+local other = {}
+other.value = 2
+---@type Child
+local instance
+return instance.<?value?>
+]]
+
+TEST_DEF [[
 ---@class <!A!>
 ---@class B : <?A?>
 ]]

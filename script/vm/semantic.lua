@@ -41,6 +41,42 @@ function M:getMainReturn(uri)
     return self:evaluate(uri, result)
 end
 
+local moduleReturnGuard = {
+    __close = function (guard)
+        guard.active[guard.uri] = nil
+    end,
+}
+
+--- 求取当前模块快照的首返回值，保留具名字段来源。
+---@param uri Uri
+---@return VM.Value? value
+---@return boolean complete
+function M:getModuleReturn(uri)
+    return self:withEvaluation(function (context)
+        local ast = self:getCurrentSnapshot(uri)
+        local active = context.activeModules
+        if not ast or active[uri] then
+            return nil, false
+        end
+        active[uri] = true
+        local guard <close> = setmetatable({ active = active, uri = uri }, moduleReturnGuard)
+        local statement = firstReturn(ast, ast.root)
+        local result = statement and ast.first[statement]
+        if not result then
+            return nil, false
+        end
+        local value, complete = ls.vm.evaluateNode(context, uri, result)
+        if not complete then
+            return nil, false
+        end
+        value, complete = ls.vm.expandAliases(value)
+        if not complete then
+            return nil, false
+        end
+        return ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, result)
+    end)
+end
+
 ---@param value? VM.Value
 ---@param constraint? VM.Value
 ---@return VM.Value? member
@@ -580,5 +616,18 @@ function M:evaluateFieldWrite(uri, nodeId)
     if type(write.initializer) ~= 'number' then
         return nil, false
     end
-    return self:withEvaluation(ls.vm.evaluateNode, uri, write.initializer, write.returnIndex)
+    return self:withEvaluation(function (context)
+        local active = context.active[uri] or {}
+        if active[nodeId] then
+            return nil, false
+        end
+        context.active[uri] = active
+        active[nodeId] = true
+        local ok, value, complete = pcall(ls.vm.evaluateNode, context, uri, write.initializer, write.returnIndex)
+        active[nodeId] = nil
+        if not ok then
+            error(value, 0)
+        end
+        return value, complete
+    end)
 end

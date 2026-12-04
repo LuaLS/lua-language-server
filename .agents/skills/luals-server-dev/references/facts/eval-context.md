@@ -158,6 +158,49 @@
 - 代码：`script/vm/signature.lua` 的 `declaredSignature` 收集 `cat-generic`/`cat-generics` 并按 `generic`/`expression` 构造槽位。
 - 状态：成立。
 
+## S22 裸全局引用随跨文件快照更新
+
+- 断言：从默认共享环境的裸名写入或读取处查询，可找到同一 VM 的跨文件读写，包括只读文件；同名局部与独立 `_ENV` 不混入。`includeDeclaration=false` 排除写入。依赖文件发布新快照或撤销后，不再返回旧范围。
+- 证据：`test/feature/references/init.lua`。实现前跨文件回归预期 3 处、实际 2 处；实现后引用套件通过。
+- 代码：`script/vm/ast.lua` 收集裸名候选并用绑定图核验，`script/feature/references.lua` 从当前快照转换位置。
+- 状态：成立；目标工程语义诊断基线不可测。
+
+## S23 Custom Node 联合复用 VM 值语义
+
+- 断言：包装和拆包保留显式 `nil`、`false` 与记录对象身份。联合展平并去重；同型记录保留双方字段来源，不改写输入。
+- 证据：`test/vm/type-value.lua`。实现前缺包装入口；实现后 `--test vm.type-value` 通过。
+- 代码：`script/vm/union.lua` 的 `Custom.Node` 与 `VM.Union`。
+- 扩展运算：交集和差集与注解复用同一套求值。交集得到的显式 `nil` 是完成结果；递归别名导致的未完成结果不转成 `nil` 类型，后续联合和差集也保持未完成。`test/vm/type-value.lua` 覆盖以上区别。
+- 状态：成立；尚未接入别名回调，目标工程语义诊断基线不可测。
+
+## S24 Custom 静态声明参与普通别名绑定
+
+- 断言：自定义注释块的静态头登记为普通别名，同名同参量共同入选、不同参量不入选；文件局部别名不跨文件可见，替换或撤销快照使旧贡献失效。绑定不执行求值体。
+- 证据：`test/parser/snapshot.lua`、`test/vm/type-value.lua`；解析、类型求值与全量测试通过。
+- 代码：`script/parser/init.lua` 提取静态头，`script/parser/cats.lua` 生成别名快照，沿用 `script/vm/annotation.lua` 的匹配入口。
+- 状态：成立；尚未执行自定义代码。
+
+## S25 Custom 别名在显式启用的 VM 中按需求值
+
+- 断言：静态别名绑定不执行求值体，启用后同参量普通别名和 Custom 结果合并。求值体只收到包装实参及字面量构造，不继承宿主全局环境；运行失败或返回非扩展节点保持未完成，显式 `nil` 仍可完成。替换快照后可求得新结果。
+- 证据：`test/vm/type-value.lua` 覆盖 Union、零参、宿主全局和节点内部字段不可见、默认禁用、非法结果与快照换代。
+- 代码：`script/vm/annotation.lua` 的别名展开，`script/vm/union.lua` 的不透明包装，`script/vm/vm.lua` 的显式执行开关。
+- 状态：成立；未加入资源限制、模块返回值或编辑器回调，外部语义诊断基线不可测。
+
+## S26 模块返回值按调用文件解析并保留字段位置
+
+- 断言：签名内别名按声明文件绑定，只读模块返回接口按调用文件解析；同名模块不串用。具名字段跳到当前模块快照中的来源，缺字段、过时快照、撤销和循环不返回旧位置。同名普通函数不触发模块查询。
+- 证据：`test/feature/definition/init.lua`，定义套件覆盖 `require`、其他函数名、调用方目录、更新前后和循环。
+- 代码：`script/vm/annotation.lua` 传入只读接口，`script/vm/signature.lua` 保留调用文件，`script/scope/scope.lua` 复用路径查找，`script/vm/semantic.lua` 查询当前快照。
+- 状态：成立；目标工程语义诊断基线不可测。
+
+## S27 标准库 require 默认推断首返回值
+
+- 断言：未打开 Custom 执行开关的 Scope 能通过发布的 `package` 标准库快照推断 `require` 的首返回值。排除唯一匹配的调用文件；存在其他匹配时保留其字段值和定义。模块转发、循环和同名局部函数按各自语义处理。
+- 证据：`test/feature/definition/init.lua`。原先默认工作区的跨文件结果预期 1 处、实际 0 处；接入后返回目标字段的精确位置。改写生成文件后不执行其回调，恢复原文后恢复推断；工作区自身的自定义别名也不执行。
+- 代码：`meta/template/package.lua` 的标准库签名，`script/scope/scope.lua` 的生成文本核对，`script/vm/semantic.lua` 的模块返回值求值。
+- 状态：成立；目标工程语义诊断基线不可测。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

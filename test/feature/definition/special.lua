@@ -3,17 +3,104 @@ _ENV.<!x!> = 1
 print(<?x?>)
 ]]
 
---TEST_DEF [[
---_G.<!x!> = 1
---print(<?x?>)
---]]
+TEST_DEF [[
+---@class _G
+_G = _ENV
+_G.<!x!> = 1
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+<!x!> = 1
+print(_G.<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+local first = _G
+local second = first
+second.<!x!> = 1
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+local env = _G
+env = {}
+env.x = 1
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+do
+    local _G = {}
+    _G.x = 1
+end
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+do
+    local _ENV = { _G = {} }
+    _G.x = 1
+end
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class _G
+_G = _ENV
+local env = _G
+if condition then
+    env = {}
+end
+env.x = 1
+print(<?x?>)
+]]
+
+TEST_DEF [[
+---@class DefinitionContributor
+local prototype = {}
+prototype.<!x!> = 1
+---@type DefinitionContributor
+local instance = {}
+print(instance.<?x?>)
+]]
+
+TEST_DEF [[
+---@class DefinitionContributor
+local prototype = {}
+---@type DefinitionContributor
+local instance = {}
+instance.x = 1
+---@type DefinitionContributor
+local other = {}
+print(other.<?x?>)
+]]
+
+TEST_DEF [[
+---@class DefinitionContributor
+local prototype = {}
+function prototype:<!run!>() end
+---@type DefinitionContributor
+local instance = {}
+instance:<?run?>()
+]]
 
 -- TEST [[
 -- <!rawset(_G, 'x', 1)!>
 -- print(<?x?>)
 -- ]]
 
--- 暂缓：当前 VM 字段求值不保留 `__index` 字段的来源位置，待通用来源查询设计后恢复。
+-- 旧元表跳转用例保留作对照；下方以显式泛型签名测试返回记录的字段来源。
 --TEST_DEF [[
 -----@generic T, MT
 -----@param t T
@@ -123,6 +210,38 @@ print(<?x?>)
 --local obj = sm({}, mt)
 --obj:<?method1?>()
 --]]
+
+local setmetatableSignature = [[
+---@generic T, M
+---@param value T
+---@param metatable M
+---@return T & M['__index']
+local function setmetatable(value, metatable) end
+]]
+
+TEST_DEF(setmetatableSignature .. [[
+local mt = {}
+mt.__index = mt
+mt.<!x!> = 1
+local obj = setmetatable({}, mt)
+return obj.<?x?>
+]])
+
+TEST_DEF(setmetatableSignature .. [[
+local mt = {}
+function mt:<!run!>() end
+local obj = setmetatable({}, { __index = mt })
+obj:<?run?>()
+]])
+
+TEST_DEF(setmetatableSignature .. [[
+local sm = setmetatable
+local mt = {}
+mt.__index = mt
+function mt:<!run!>() end
+local obj = sm({}, mt)
+obj:<?run?>()
+]])
 
 TEST_DEF [[
 --!include setmetatable

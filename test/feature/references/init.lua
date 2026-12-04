@@ -44,3 +44,61 @@ end
 test.require 'test.feature.references.local'
 test.require 'test.feature.references.field'
 test.require 'test.feature.references.method'
+
+TEST_FRAME([[
+<!SharedSymbol!> = 1
+return <?SharedSymbol?>
+]], function (marks, uri, scope)
+    local reader = scope.uri / 'references-reader.lua'
+    local isolated = scope.uri / 'references-isolated.lua'
+    local text, readerMarks = test.catch([[
+local first = <!SharedSymbol!>
+local SharedSymbol = 2
+return SharedSymbol
+]], '!')
+    local readerFile <close> = ls.file.setServerText(reader, text)
+    local isolatedFile <close> = ls.file.setServerText(isolated, [[
+local _ENV = {}
+SharedSymbol = 3
+return SharedSymbol
+]])
+    assert(scope:awaitSnapshot(reader))
+    assert(scope:awaitSnapshot(isolated))
+
+    local function check(origin, offset, includeDeclaration, readerRanges)
+        local sourceRanges = {}
+        if includeDeclaration then
+            sourceRanges[#sourceRanges+1] = marks['!'][1]
+        end
+        sourceRanges[#sourceRanges+1] = marks['?'][1]
+        local expected = { [uri] = sourceRanges, [reader] = readerRanges }
+        local results = ls.feature.references(origin, offset, includeDeclaration)
+        lt.assertEquals(#results, #sourceRanges + #readerRanges)
+        local actual = {}
+        for _, result in ipairs(results) do
+            assert(result.uri and expected[result.uri], '引用不应来自隔离环境')
+            local ranges = actual[result.uri] or {}
+            ranges[#ranges+1] = result.range
+            actual[result.uri] = ranges
+        end
+        for source, ranges in pairs(expected) do
+            assert(founded(ranges, actual[source] or {}), '引用范围不匹配')
+        end
+    end
+
+    check(uri, marks['!'][1][1], true, readerMarks['!'])
+    check(reader, readerMarks['!'][1][1], false, readerMarks['!'])
+
+    local updated, updatedMarks = test.catch([[
+function <!SharedSymbol!>() end
+return <?SharedSymbol?>
+]], '!?')
+    readerFile:setServerText(updated)
+    assert(scope:awaitSnapshot(reader))
+    check(uri, marks['?'][1][1], true, { updatedMarks['!'][1], updatedMarks['?'][1] })
+    check(reader, updatedMarks['!'][1][1], false, updatedMarks['?'])
+
+    scope.vm:publish(reader, nil)
+    check(uri, marks['?'][1][1], true, {})
+    scope.vm:publish(isolated, nil)
+end)

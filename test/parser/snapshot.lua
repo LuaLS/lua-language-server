@@ -705,6 +705,29 @@ return -- line
     } } },
 }
 
+TEST [=[
+--[[@@@ alias Union<A, B>
+return args[1] | args[2]
+]]
+]=] {
+    tree = { kind = 'chunk', { kind = 'cat-alias', data = '\nreturn args[1] | args[2]\n',
+        { kind = 'cat-entry-name', data = 'Union' },
+        { kind = 'cat-generics',
+            { kind = 'cat-type-parameter', { kind = 'cat-entry-name', data = 'A' } },
+            { kind = 'cat-type-parameter', { kind = 'cat-entry-name', data = 'B' } },
+        },
+    } },
+}
+
+TEST [=[--[[@@@ alias(local) Hidden
+return args[1]
+]]]=] {
+    tree = { kind = 'chunk', { kind = 'cat-alias', data = '\nreturn args[1]\n',
+        { kind = 'cat-attributes', { kind = 'cat-attribute', data = 'local' } },
+        { kind = 'cat-entry-name', data = 'Hidden' },
+    } },
+}
+
 require('test.parser.cats')(TEST, expectRange)
 
 do
@@ -988,6 +1011,25 @@ TEST [[---@alias Alias<T> Prefix.`T`]] {
 }
 
 TEST [[
+---@class n-Foo-2
+---@class n.Foo.2
+---@class Foo*
+---@param names n-`T`-2[]
+]] {
+    tree = { kind = 'chunk',
+        { kind = 'class', data = 'n-Foo-2' },
+        { kind = 'class', data = 'n.Foo.2' },
+        { kind = 'class', data = 'Foo*' },
+        { kind = 'cat-param', { kind = 'cat-param-entry',
+            { kind = 'cat-entry-name', data = 'names' },
+            { kind = 'cat-array',
+                { kind = 'cat-name', data = 'n-`T`-2', { kind = 'cat-template', data = 'T' } },
+            },
+        } },
+    },
+}
+
+TEST [[
 ---@type Box<
 --- string,
 --- fun(
@@ -1000,6 +1042,17 @@ TEST [[
         { kind = 'cat-function', { kind = 'cat-params', { kind = 'cat-param',
             { kind = 'cat-entry-name', data = 'value' }, { kind = 'cat-name', data = 'number' },
         } } },
+    } } },
+}
+
+TEST [[
+---@type (number | string) - number
+]] {
+    tree = { kind = 'chunk', { kind = 'cat-type', { kind = 'cat-subtract',
+        { kind = 'cat-paren', { kind = 'cat-union',
+            { kind = 'cat-name', data = 'number' }, { kind = 'cat-name', data = 'string' },
+        } },
+        { kind = 'cat-name', data = 'number' },
     } } },
 }
 

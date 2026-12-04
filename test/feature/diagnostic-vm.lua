@@ -1253,6 +1253,30 @@ f()
 ]], { 'return-type-mismatch' })
 
 expectDiagnostics([[
+---@return string
+local function f()
+    return {}
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@return number - nil
+local function f()
+    return 1
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return number - nil
+local function f()
+    return 'str'
+end
+f()
+]], { 'return-type-mismatch' })
+
+expectDiagnostics([[
 ---@return number
 local function f()
     return 1
@@ -1270,7 +1294,7 @@ f()
 ]], { 'return-type-mismatch' })
 
 expectDiagnostics([[
----@return number ~ nil
+---@return number - nil
 local function f()
     return 1
 end
@@ -2016,6 +2040,17 @@ local function syncFunction()
 end
 syncFunction()
 ]], { 'await-in-sync' }, anyStatusAwait)
+
+expectDiagnostics([[
+local function syncFunction()
+    local ignored, first, second
+    ---@async
+    ignored, first, second = nil, (function () end), function () end
+    <?first?>()
+    second()
+end
+syncFunction()
+]], { 'await-in-sync' }, anyStatusAwait, 'await-in-sync')
 
 expectDiagnostics([[
 local a, b = function () end, function () end ---@async

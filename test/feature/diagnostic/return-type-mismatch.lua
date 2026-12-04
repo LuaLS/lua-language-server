@@ -24,7 +24,7 @@ f()
 ]] { 'return-type-mismatch' }
 
 TEST_DIAGNOSTIC [[
----@return number ~ nil
+---@return number - nil
 local function f()
     return 1
 end
@@ -32,7 +32,7 @@ f()
 ]] { '-return-type-mismatch' }
 
 TEST_DIAGNOSTIC [[
----@return number ~ nil
+---@return number - nil
 local function f()
     return <?'str'?>
 end
@@ -82,7 +82,7 @@ TEST_DIAGNOSTIC [[
 
 ---@generic T: table
 ---@param t T
----@return fun<V>(table: V[], i?: integer):integer, V ~ nil
+---@return fun<V>(table: V[], i?: integer):integer, V - nil
 ---@return T
 ---@return integer i
 function ipairs(t) end

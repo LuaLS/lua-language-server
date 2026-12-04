@@ -43,6 +43,132 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expectReturn([[
+---@class Foo
+local Foo = {}
+function Foo:bar() return 42 end
+
+---@generic T
+---@param name `T`
+---@return T
+local function resolve(name) end
+
+local name = 'Foo'
+return resolve(name):bar()
+]], 42)
+
+expectReturn([[
+---@alias Answer 42
+---@type fun<T>(name: `T`): T
+local resolve
+return resolve('Answer')
+]], 42)
+
+expectReturnType([[
+---@generic T
+---@param name `T`
+---@return T
+local function resolve(name) end
+return resolve('MissingType')
+]], 'any')
+
+expectReturnType([[
+---@class Foo
+local Foo = {}
+---@generic T
+---@param name `T`
+---@return T
+local function resolve(name) end
+return resolve(Foo)
+]], 'any')
+
+expectReturn([[
+---@class Foo
+local Foo = {}
+---@generic T
+---@param name T
+---@return T
+local function identity(name) end
+return identity('Foo')
+]], 'Foo')
+
+expectReturn([[
+---@alias Name.Foo.End 42
+---@type fun<T>(names: Name.`T`.End[]): T
+local resolve
+return resolve({ 'Missing', 'Foo' })
+]], 42)
+
+expectReturnType([[
+---@alias Name.Foo.End 42
+---@type fun<T>(names: Name.`T`.End[]): T
+local resolve
+return resolve({ extra = 'Foo' })
+]], 'any')
+
+do
+    local signature, complete = evaluateReturn [[
+---@generic T
+---@param names Name.`T`.End[]
+---@return T
+local function resolve(names) end
+return resolve
+]]
+    lt.assertEquals(complete, true)
+    assert(ls.vm.isSignature(signature))
+    ---@cast signature VM.Signature
+    lt.assertEquals(ls.vm.viewValue(signature.parameters[1].value), 'string[]')
+end
+
+expectReturn([[
+---@class Parent
+local Parent = {}
+function Parent:run() return 1 end
+---@class Child: Parent
+local Child = {}
+function Child:run() return 2 end
+---@type Child
+local instance
+return instance:run()
+]], 2)
+
+expectReturn([[
+---@class Parent
+local Parent = {}
+function Parent:run() return 1 end
+---@class Child: Parent
+---@type Child
+local instance
+return instance:run()
+]], 1)
+
+expectReturn([[
+---@class First
+local First = {}
+First.value = 1
+---@class Second
+local Second = {}
+Second.value = 2
+---@class Child: First, Second
+---@type Child
+local unrelated = {}
+unrelated.value = 3
+---@type Child
+local instance
+return instance.value
+]], 1)
+
+expectReturnType([[
+---@class Parent
+---@field value number
+---@class Child: Parent
+local Child = {}
+Child.value = false
+---@type Child
+local instance
+return instance.value
+]], 'number')
+
 expectReturnType([[
 ---@type string
 local value = 1
@@ -4371,6 +4497,18 @@ return result.own
 ]], true)
 
 expectReturn([[
+---@generic T, M
+---@param base T
+---@param options M
+---@return T & M['defaults']
+local function extend(base, options) end
+local defaults = { port = 10 }
+defaults.port = 80
+local result = extend({}, { defaults = defaults })
+return result.port
+]], 80)
+
+expectReturn([[
 ---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
 local function setmetatable(object, metatable) end
 local object = { own = true }
@@ -4445,6 +4583,21 @@ function object:accept(value)
 end
 return object:accept('text')
 ]], 'text')
+
+expectReturn([[
+a.b.c = 1
+local t = a.b
+return t.c
+]], 1)
+
+expectReturn([[
+local a = { b = {} }
+local t = a.b
+t.c = 1
+local before = a.b.c
+a.b = { c = 2 }
+return before * 100 + t.c * 10 + a.b.c
+]], 112)
 
 expectReturn([[
 local values = { count = 1 }
@@ -4621,6 +4774,74 @@ do
     vm:publish('source.lua', nil)
     lt.assertEquals(vm:getDefinitions('reader.lua', answer), nil)
     lt.assertEquals(vm:evaluate('reader.lua', answer), nil)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'basic.lua', [[
+    ---@class _G
+    _G = _ENV
+    ]])
+    local source = publishCode(vm, 'source.lua', [[
+    local first = _G
+    local second = first
+    second.answer = 42
+    ]])
+    local reader = publishCode(vm, 'reader.lua', [[return answer, _G.answer]])
+    local bare = returnRead(reader)
+    local field = assert(reader.next[bare])
+    local first = assert(source.first[source.root])
+    local second = assert(source.next[first])
+    local write = assert(source.first[assert(source.next[second])])
+    local key = assert(source.next[assert(source.first[write])])
+
+    lt.assertEquals(vm:evaluate('reader.lua', bare), 42)
+    lt.assertEquals(vm:evaluate('reader.lua', field), 42)
+    lt.assertEquals(vm:getDefinitions('reader.lua', bare), { ['source.lua'] = { key } })
+    lt.assertEquals(vm:getDefinitions('reader.lua', field), { ['source.lua'] = { key } })
+
+    vm:publish('basic.lua', nil)
+    lt.assertEquals(vm:evaluate('reader.lua', bare), nil)
+    lt.assertEquals(vm:getDefinitions('reader.lua', bare), nil)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'prototype.lua', [[
+    ---@class Contributor
+    local prototype = {}
+    prototype.answer = 42
+    ]])
+    local reader = publishCode(vm, 'reader.lua', [[
+    ---@type Contributor
+    local instance = {}
+    instance.private = 1
+    ---@type Contributor
+    local other = {}
+    return other.answer, other.private
+    ]])
+    local public = returnRead(reader)
+    local private = assert(reader.next[public])
+
+    lt.assertEquals(vm:evaluate('reader.lua', public), 42)
+    lt.assertEquals(vm:getFieldStatus('reader.lua', public), 'found')
+    lt.assertEquals(vm:getFieldStatus('reader.lua', private), 'missing')
+end
+
+do
+    local vm = newVM()
+    local snapshot = publishCode(vm, 'cycle.lua', [[
+    ---@class Contributor
+    local prototype = {}
+    ---@type Contributor
+    local instance = {}
+    prototype.answer = instance.answer
+    return instance.answer
+    ]])
+    local value, complete = vm:evaluate('cycle.lua', returnRead(snapshot))
+
+    lt.assertEquals(value, nil)
+    lt.assertEquals(complete, false)
 end
 
 do

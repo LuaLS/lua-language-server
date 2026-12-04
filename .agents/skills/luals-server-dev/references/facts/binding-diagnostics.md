@@ -35,3 +35,9 @@
 - 代码：`script/feature/diagnostic/providers/undefined-global.lua` 复用 `global-scope.lua`，用绑定图的 `globalWrites` / `globalFieldWritesByNode` 验证索引候选；跳过写点、局部绑定、`_ENV` 以及由 `unknown-cast-variable` 负责的注解目标。支持 `globals` / `globalsRegex` 白名单与通用诊断禁用。
 - 边界：本轮只检查 `graph.environments[node] == true` 的默认共享环境读取；重绑环境值中的缺名不在本轮验收内。标准库/meta 声明识别与真实 LSP 调度仍待独立集成验证，不要求裸 feature harness 加载标准库。
 - 状态：成立（2026-12-03）。新增首条回归在注册前失败，迁移后诊断套件与全量测试通过；外部语义诊断入口未恢复，基线不可测。
+
+## F6 共享环境的直接别名写入提供值与定义来源
+
+- 断言：经默认环境的普通全局引用及两级局部别名写入，其他快照的裸全局名和显式字段读取均取得该值并跳回同一处写入；撤销环境引用的声明快照后不保留旧结果。局部遮蔽、环境重绑和读点存在不同对象的分支不归入共享环境。普通类的 `@class` 绑定字段赋值提供值和来源，`@type` 绑定字段写入不贡献给其他实例。
+- 证据：`test/vm/evaluation.lua`、`test/feature/definition/special.lua`。
+- 状态：成立（2026-12-04）。有限的直接别名链，不包含调用副作用、`__index` 来源与 `inject-field`；标准库声明用显式快照夹具验证，未验收 LSP 真实工作区标准库装载。

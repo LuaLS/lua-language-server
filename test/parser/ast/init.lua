@@ -102,8 +102,6 @@ end
 
 require 'parser'
 
-require 'test.parser.ast.nil'
-require 'test.parser.ast.boolean'
 require 'test.parser.ast.string'
 require 'test.parser.ast.number'
 require 'test.parser.ast.comment'

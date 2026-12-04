@@ -129,6 +129,22 @@ return instance.<?value?>
 ]]
 
 TEST_DEF [[
+---@class First
+---@class Second
+---@field <!value!> string
+---@class Child: First, Second
+---@type Child
+local instance
+return instance.<?value?>
+]]
+
+TEST_DEF [[
+---@type { <!value!>: number, other: number }
+local instance
+return instance.<?value?>
+]]
+
+TEST_DEF [[
 ---@class Parent
 ---@field <!value!> number
 ---@class Child: Parent
@@ -170,6 +186,16 @@ TEST_DEF [[
 TEST_DEF [[
 ---@class <!A!>
 ---@type <?A?>
+]]
+
+TEST_DEF [[
+---@class <!A!>
+---@type B|<?A?>
+]]
+
+TEST_DEF [[
+---@class <!Value!>
+---@type Unknown<<?Value?>>
 ]]
 
 TEST_DEF [[
@@ -450,6 +476,51 @@ local function first(items) end
 local prototype = {}
 prototype.<!name!> = 'item'
 
+---@type { [number]: Item }
+local items
+return first(items).<?name?>
+]]
+
+TEST_DEF [[
+---@generic T
+---@param items { [integer]: T }
+---@return T
+local function first(items) end
+
+---@class Item
+local prototype = {}
+prototype.<!name!> = 'item'
+
+---@type { [number]: Item }
+local items
+return first(items).<?name?>
+]]
+
+TEST_DEF [[
+---@generic T
+---@param items { [number]: T }
+---@return T
+local function first(items) end
+
+---@class Item
+local prototype = {}
+prototype.<!name!> = 'item'
+
+---@type Item[]
+local items
+return first(items).<?name?>
+]]
+
+TEST_DEF [[
+---@generic T
+---@param items { [number]: T }
+---@return T
+local function first(items) end
+
+---@class Item
+local prototype = {}
+prototype.<!name!> = 'item'
+
 ---@type { [integer]: Item }
 local items
 return first(items).<?name?>
@@ -465,7 +536,52 @@ local function firstKey(items) end
 local prototype = {}
 prototype.<!name!> = 'item'
 
+---@type { [Item]: number }
+local items
+return firstKey(items).<?name?>
+]]
+
+TEST_DEF [[
+---@generic K
+---@param items { [K]: Item }
+---@return K
+local function firstKey(items) end
+
+---@class Item
+local prototype = {}
+prototype.name = 'item'
+
+---@type Item[]
+local items
+return firstKey(items).<?name?>
+]]
+
+TEST_DEF [[
+---@generic K
+---@param items { [K]: number }
+---@return K
+local function firstKey(items) end
+
+---@class Item
+local prototype = {}
+prototype.<!name!> = 'item'
+
 ---@type { [Item]: integer }
+local items
+return firstKey(items).<?name?>
+]]
+
+TEST_DEF [[
+---@generic K
+---@param items { [K]: integer }
+---@return K
+local function firstKey(items) end
+
+---@class Item
+local prototype = {}
+prototype.<!name!> = 'item'
+
+---@type { [Item]: number }
 local items
 return firstKey(items).<?name?>
 ]]

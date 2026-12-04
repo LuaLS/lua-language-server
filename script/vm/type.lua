@@ -468,6 +468,7 @@ local basicTypes = {
     ['boolean'] = true, ['string'] = true,
     ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true,
 }
+local integerType = ls.vm.createType 'integer'
 
 ---@param value? VM.Value
 ---@param abstract? VM.Type
@@ -543,6 +544,20 @@ local function canCast(source, target, strict)
             return ls.vm.isSubtype(sourceArray[1], targetArray[1])
         end
         return ls.vm.canCast(sourceArray[1], targetArray[1])
+    end
+    if sourceArray and targetType?.indexer then
+        local keyCompatible = canCast(integerType, targetType?.indexer?[1], strict)
+        if keyCompatible == false then
+            return false
+        end
+        local valueCompatible = canCast(sourceArray[1], targetType?.indexer?[2], strict)
+        if valueCompatible == false then
+            return false
+        end
+        if keyCompatible == true and valueCompatible == true then
+            return true
+        end
+        return nil
     end
     local from, to = basicKind(source, sourceType), basicKind(target, targetType)
     if targetArray then

@@ -1232,6 +1232,17 @@ f('str')
 ]], { 'param-type-mismatch' })
 
 expectDiagnostics([[
+---@param values table<integer, string>
+local function consume(values)
+end
+---@param values number[]
+local function check(values)
+    consume(<?values?>)
+end
+check({})
+]], { 'param-type-mismatch' })
+
+expectDiagnostics([[
 ---@param x string
 local function f(x)
 end

@@ -187,3 +187,11 @@
 - 证据：`test/vm/type-compatibility.lua` 覆盖 `number - nil`、联合成员差集、`any` 保留及函数类型签名；`test/parser/snapshot.lua` 覆盖差集语法；`test/feature/diagnostic-vm.lua` 覆盖 `number - nil` 返回 `1` 不报、返回 `'str'` 报错。
 - 代码：`script/vm/annotation.lua` 求值 `cat-subtract`；`script/vm/signature.lua` 将差集节点作为可求值的固定签名类型。
 - 状态：成立（2026-12-04）；原 `~` 拼写已统一改为 `-`，VM 类型相容性、解析与诊断定向测试通过，未跑外部基线。
+
+## T16 数组源值到整数索引表的类型相容
+
+- 断言：数组源值转为 `table<integer, V>` 时，整数索引必须能转入目标键类型，数组元素必须能转入目标值类型；任一明确不相容则返回 `false`，两者均兼容才返回 `true`，未判定保持 `nil`。
+- 证据：`test/vm/type-compatibility.lua` 覆盖元素冲突、兼容、非整数键域冲突及未判定元素；`test/feature/diagnostic-vm.lua` 覆盖 `number[]` 传给 `table<integer, string>` 时报告 `param-type-mismatch`。
+- 代码：`script/vm/type.lua` 的 `canCast` 对数组源类型与单一索引声明目标比较键域及元素类型；诊断 provider 继续消费 `ls.vm.canCast`，不加专属判断。
+- 边界：本事实不涵盖 `table<K, V>` 源值到数组、多索引表及类字段/类绑定比较。
+- 状态：成立（2026-12-04）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。

@@ -1997,6 +1997,116 @@ function ls.vm.getNamedRecordFields(vm, value, aliasVisits)
     return fields
 end
 
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return integer? callNode
+---@return integer? argumentIndex
+local function findTableArgument(ast, nodeId)
+    local tableNode
+    for candidate, kind in ipairs(ast.kind) do
+        if kind == 'table' then
+            local child = ast.first[candidate]
+            while child do
+                if child == nodeId then
+                    tableNode = candidate
+                    break
+                end
+                child = ast.next[child]
+            end
+            if tableNode then
+                break
+            end
+        end
+    end
+    if not tableNode then
+        return
+    end
+    local function unwrap(node)
+        while node and ast.kind[node] == 'paren' do
+            node = ast.first[node]
+        end
+        return node
+    end
+    for callNode, kind in ipairs(ast.kind) do
+        if ls.vm.isCall(kind) then
+            local callee = ast.first[callNode]
+            if callee then
+                local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
+                if method and unwrap(ast.first[callee]) == tableNode then
+                    return callNode, 1
+                end
+                local argumentIndex = method and 2 or 1
+                local argument = ast.next[callee]
+                while argument do
+                    if unwrap(argument) == tableNode then
+                        return callNode, argumentIndex
+                    end
+                    argumentIndex = argumentIndex + 1
+                    argument = ast.next[argument]
+                end
+            end
+        end
+    end
+end
+
+--- 查询作为调用实参的表构造键所对应的字段定义。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Declarations?
+function M:getTableArgumentFieldDefinitions(uri, nodeId)
+    return self:withEvaluation(function (context)
+        local ast = self.files[uri]
+        if not ast or ast.kind[nodeId] ~= 'table-name' then
+            return
+        end
+        local callNode, argumentIndex = findTableArgument(ast, nodeId)
+        if not callNode or not argumentIndex then
+            return
+        end
+        local values, complete = ls.vm.evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex)
+        if not complete or not values then
+            return
+        end
+        local name = ast.data[nodeId]
+        if not name then
+            return
+        end
+        local definitions
+        local seen = {}
+        ---@param value? VM.Value
+        local function collect(value)
+            if value == nil then
+                return
+            end
+            local expanded, aliasesComplete = ls.vm.expandAliases(value)
+            if not aliasesComplete or type(expanded) ~= 'table' or seen[expanded] then
+                return
+            end
+            seen[expanded] = true
+            local union = ls.vm.asUnion(expanded)
+            if union then
+                for index = 1, union.n do
+                    collect(union[index])
+                end
+                return
+            end
+            local fields = ls.vm.getNamedRecordFields(self, expanded)
+            if not fields then
+                return
+            end
+            for _, field in ipairs(fields) do
+                if field.name == name then
+                    definitions = ls.vm.mergeFieldSources(definitions, field.sources)
+                end
+            end
+        end
+        for index = 1, values.n do
+            collect(values[index])
+        end
+        return definitions
+    end)
+end
+
 --- 查询类实例的具名字段与展示，供悬浮使用；无法完整枚举时返回 nil。
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack

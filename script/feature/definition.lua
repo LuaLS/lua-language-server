@@ -445,7 +445,7 @@ local declarationKinds = {
     ['vararg-param'] = true,
 }
 
-local expressionKinds = { 'read', 'name', 'field', 'safe-field', 'method', 'safe-method', 'param', 'vararg-param' }
+local expressionKinds = { 'read', 'name', 'field', 'safe-field', 'method', 'safe-method', 'param', 'vararg-param', 'table-name' }
 
 --- 内置语义定义跳转：取光标处的值，定位创建该值的源码节点。
 ls.feature.provider.definition(function (param, action)
@@ -457,6 +457,28 @@ ls.feature.provider.definition(function (param, action)
         end
     end
     if not nodeId then
+        return
+    end
+    if param.snapshot.kind[nodeId] == 'table-name' then
+        local definitions = param.vm:getTableArgumentFieldDefinitions(param.uri, nodeId)
+        if not definitions then
+            return
+        end
+        local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
+        local originRange = { originStart, originFinish }
+        for uri, nodes in pairs(definitions) do
+            local ast = param.vm.files[uri]
+            if ast then
+                for _, source in ipairs(nodes) do
+                    local start, finish = guide.getRange(ast, source)
+                    action.push {
+                        uri = uri,
+                        range = { start, finish },
+                        originRange = originRange,
+                    }
+                end
+            end
+        end
         return
     end
     local graph = param.vm:getGraph(param.uri)

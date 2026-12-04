@@ -24,6 +24,7 @@
 - `return-invalidation`: 保留过早求值不得污染后续调用的语义，移除反向依赖登记要求。
 - `luacats-function-signatures`: 函数签名槽位保留未声明类型名，使定义来源与返回类型引用不丢失。
 - `luacats-named-type-merging`: 普通具名类型无声明时仍按名称作为名义类型求值；声明可见性只决定绑定的类或别名。
+- `vm-field-lookup`: 表构造实参的具名键可通过调用签名参数定位同名字段声明。
 
 ## Impact
 

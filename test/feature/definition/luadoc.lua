@@ -956,18 +956,6 @@ local t = {
 
 TEST_DEF [[
 ---@class A
----@field <!x!> number
-
----@param a A
-local function f(a) end
-
-f {
-    <?x?> = 1,
-}
-]]
-
-TEST_DEF [[
----@class A
 local a
 a.__index = a
 

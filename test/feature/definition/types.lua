@@ -737,3 +737,15 @@ for i, v in ipairs(items) do
     local result = v2.<?run?>
 end
 ]]
+
+TEST_DEF [[
+---@class A
+---@field <!x!> number
+
+---@param a A
+local function f(a) end
+
+f {
+    <?x?> = 1,
+}
+]]

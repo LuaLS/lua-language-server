@@ -530,6 +530,75 @@ function ls.vm.selectOverloadSignatures(signatures, arguments)
     end
 end
 
+--- 查询调用实参对应的签名参数值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callNode integer
+---@param argumentIndex integer
+---@return VM.ValuePack? values
+---@return boolean complete
+function ls.vm.evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex)
+    local callee = ast.first[callNode]
+    if not callee then
+        return nil, false
+    end
+    local callable, complete = ls.vm.evaluateNode(context, uri, callee)
+    if not complete then
+        return nil, false
+    end
+    local expanded, aliasesComplete = ls.vm.expandAliases(callable)
+    if not aliasesComplete then
+        return nil, false
+    end
+    ---@type VM.Signature[][]
+    local groups = {}
+    ---@param value? VM.Value
+    local function collect(value)
+        if not value then
+            return
+        end
+        local union = ls.vm.asUnion(value)
+        if union then
+            for index = 1, union.n do
+                collect(union[index])
+            end
+        elseif ls.vm.isOverloadSet(value) then
+            ---@cast value VM.OverloadSet
+            groups[#groups+1] = value.signatures
+        elseif ls.vm.isSignature(value) then
+            ---@cast value VM.Signature
+            groups[#groups+1] = { value }
+        end
+    end
+    collect(expanded)
+    if #groups == 0 then
+        return { n = 0 }, true
+    end
+    local call
+    call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+    if not complete or not call then
+        return nil, false
+    end
+    local values = { n = 0 }
+    for _, alternative in ipairs(call.arguments.alternatives or { call.arguments }) do
+        for _, group in ipairs(groups) do
+            local signatures = ls.vm.selectOverloadSignatures(group, alternative)
+            if not signatures then
+                return nil, false
+            end
+            for _, signature in ipairs(signatures) do
+                local entry = parameterAt(signature, argumentIndex)
+                if entry then
+                    values.n = values.n + 1
+                    values[values.n] = entryValue(entry)
+                end
+            end
+        end
+    end
+    return values, true
+end
+
 --- 合并返回槽并保留各条返回路径。
 ---@param packs VM.ValuePack[]
 ---@return VM.ValuePack

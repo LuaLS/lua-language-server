@@ -165,6 +165,13 @@
 - 代码：`script/vm/ast.lua` 收集裸名候选并用绑定图核验，`script/feature/references.lua` 从当前快照转换位置。
 - 状态：成立；目标工程语义诊断基线不可测。
 
+## S23 Custom Node 联合复用 VM 值语义
+
+- 断言：包装和拆包保留显式 `nil`、`false` 与记录对象身份。联合展平并去重；同型记录保留双方字段来源，不改写输入。
+- 证据：`test/vm/type-value.lua`。实现前缺包装入口；实现后 `--test vm.type-value` 通过。
+- 代码：`script/vm/union.lua` 的 `Custom.Node` 与 `VM.Union`。
+- 状态：成立；尚未接入别名回调，目标工程语义诊断基线不可测。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

@@ -110,3 +110,39 @@ function ls.vm.splitNil(value)
     end
     return result:result(), result.n > 0, hasNil, true
 end
+
+---@class Custom.Node
+local CustomNode = Class 'Custom.Node'
+
+---@type table<Custom.Node, VM.Value?>
+local customValues = setmetatable({}, { __mode = 'k' })
+
+---@param value VM.Value?
+function CustomNode:__init(value)
+    customValues[self] = value
+end
+
+--- 将 VM 值包装为扩展回调可操作的节点。
+---@param value VM.Value?
+---@return Custom.Node
+function ls.vm.wrapCustomNode(value)
+    return New 'Custom.Node' (value)
+end
+
+--- 将扩展节点还原为原 VM 值。
+---@param node Custom.Node
+---@return VM.Value?
+function ls.vm.unwrapCustomNode(node)
+    assert(getmetatable(node) == CustomNode)
+    return customValues[node]
+end
+
+--- 合并两个扩展节点，保留 VM 的联合语义。
+---@param other Custom.Node
+---@return Custom.Node
+function CustomNode:__bor(other)
+    local members = ls.vm.createUnion()
+    members:add(ls.vm.unwrapCustomNode(self))
+    members:add(ls.vm.unwrapCustomNode(other))
+    return ls.vm.wrapCustomNode(members:result())
+end

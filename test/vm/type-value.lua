@@ -2,6 +2,39 @@ local snapshot   = require 'parser'
 local newVM      = ls.vm.create
 local returnRead = require 'test.vm.return-read'
 
+local wrapCustomNode = ls.vm.wrapCustomNode
+local unwrapCustomNode = ls.vm.unwrapCustomNode
+
+do
+    local absent = wrapCustomNode(nil)
+    local falsy = wrapCustomNode(false)
+    lt.assertEquals(unwrapCustomNode(absent), nil)
+    lt.assertEquals(unwrapCustomNode(falsy), false)
+    lt.assertEquals(unwrapCustomNode(absent | absent), nil)
+    lt.assertEquals(unwrapCustomNode(falsy | falsy), false)
+    local combined = (falsy | absent) | (wrapCustomNode(1) | falsy)
+    local result = assert(ls.vm.asUnion(unwrapCustomNode(combined)))
+    lt.assertEquals(result.n, 3)
+    lt.assertEquals(result[1], false)
+    lt.assertEquals(result[2], nil)
+    lt.assertEquals(result[3], 1)
+end
+
+do
+    local leftSources = { ['left.lua'] = { 1 } }
+    local rightSources = { ['right.lua'] = { 2 } }
+    local left = ls.vm.createRecord { { name = 'x', value = 1, sources = leftSources } }
+    local right = ls.vm.createRecord { { name = 'x', value = 1, sources = rightSources } }
+    local wrappedLeft = wrapCustomNode(left)
+    local wrappedRight = wrapCustomNode(right)
+    lt.assertEquals(rawequal(unwrapCustomNode(wrappedLeft), left), true)
+    local result = assert(ls.vm.asType(unwrapCustomNode(wrappedLeft | wrappedRight)))
+    local field = assert(result.fields)[1]
+    lt.assertEquals(field.sources, { ['left.lua'] = { 1 }, ['right.lua'] = { 2 } })
+    lt.assertEquals(assert(left.fields)[1].sources, leftSources)
+    lt.assertEquals(assert(right.fields)[1].sources, rightSources)
+end
+
 local function publishCode(vm, code, options)
     local ast = snapshot.parse(code, options)
     lt.assertEquals(#ast.errors, 0, code)

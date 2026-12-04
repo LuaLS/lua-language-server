@@ -47,6 +47,18 @@ t.<?x?>()
 
 TEST_DEF [[
 local t
+t[<!1!>] = 1
+t[<?1?>]()
+]]
+
+TEST_DEF [[
+local t
+t[<!true!>] = 1
+t[<?true?>]()
+]]
+
+TEST_DEF [[
+local t
 t[<!"method"!>] = 1
 t[<?"method"?>]()
 ]]

@@ -48,14 +48,150 @@ function ls.feature.helper.collectSources(ast, offset)
     return sources
 end
 
---- 获取光标处被声明为模块名的字符串实参。
+---@alias Feature.CustomModule { uri: Uri, path: string, searcher: string, name?: string }
+---@class Feature.CustomContext
+---@field text string
+---@field prefix? string
+---@field findModules fun(name: string): Feature.CustomModule[]
+---@field completeModules fun(prefix: string): Feature.CustomModule[]
+---@alias Feature.CustomCallback fun(context: Feature.CustomContext): any
+---@class Feature.CustomAlias
+---@field definition? Feature.CustomCallback
+---@field hover? Feature.CustomCallback
+---@field completion? Feature.CustomCallback
+local CustomAlias = {}
+CustomAlias.__index = CustomAlias
+
+---@param callback Feature.CustomCallback
+---@return Feature.CustomAlias
+function CustomAlias:onDefinition(callback)
+    self.definition = callback
+    return self
+end
+
+---@param callback Feature.CustomCallback
+---@return Feature.CustomAlias
+function CustomAlias:onHover(callback)
+    self.hover = callback
+    return self
+end
+
+---@param callback Feature.CustomCallback
+---@return Feature.CustomAlias
+function CustomAlias:onCompletion(callback)
+    self.completion = callback
+    return self
+end
+
+---@type table<LuaParser.Ast, table<integer, Feature.CustomAlias>>
+local customAliases = setmetatable({}, { __mode = 'k' })
+
+--- 为指定快照中的别名声明注册可信宿主回调。
+---@param ast LuaParser.Ast
+---@param declaration integer
+---@return Feature.CustomAlias
+function ls.feature.helper.customAlias(ast, declaration)
+    assert(ast.kind[declaration] == 'cat-alias')
+    local entries = customAliases[ast] or {}
+    customAliases[ast] = entries
+    local entry = entries[declaration] or setmetatable({}, CustomAlias)
+    entries[declaration] = entry
+    return entry
+end
+
+local function moduleDescription(match)
+    return '* [{}]({}) （搜索路径：`{}`）' % { match.path, match.uri, match.searcher:gsub('^[/\\]+', '') }
+end
+
+local function registerPackageAlias(ast, declaration)
+    return ls.feature.helper.customAlias(ast, declaration)
+        : onDefinition(function (c)
+            local match = c.findModules(c.text)[1]
+            return match and { uri = match.uri, range = { 0, 0 } }
+        end)
+        : onHover(function (c)
+            local lines = {}
+            for i, match in ipairs(c.findModules(c.text)) do
+                lines[i] = moduleDescription(match)
+            end
+            if #lines > 0 then
+                return table.concat(lines, '\n')
+            end
+        end)
+        : onCompletion(function (c)
+            local items = {}
+            for i, match in ipairs(c.completeModules(assert(c.prefix))) do
+                items[i] = {
+                    label = match.name,
+                    kind = ls.spec.CompletionItemKind.Module,
+                    detail = match.path,
+                    documentation = { kind = 'markdown', value = moduleDescription(match) },
+                }
+            end
+            return items
+        end)
+end
+
+local initializedLibraries = setmetatable({}, { __mode = 'k' })
+
+local function registerLibraryAliases(vm, ast)
+    if initializedLibraries[ast] or not vm.trustedCustomSnapshots[ast] then
+        return
+    end
+    initializedLibraries[ast] = true
+    for declaration, kind in ipairs(ast.kind) do
+        if kind == 'cat-alias' then
+            local attributes = ast.first[declaration]
+            if ast.kind[attributes] == 'cat-attributes' and ast.data[ast.next[attributes]] == 'ModName' then
+                registerPackageAlias(ast, declaration)
+                return
+            end
+        end
+    end
+end
+
+---@param vm VM
+---@param signature VM.Signature
+---@param index integer
+---@param event 'definition'|'hover'|'completion'
+---@return Feature.CustomCallback?
+local function argumentCallback(vm, signature, index, event)
+    local slot = signature.parameters[index]
+    local uri = signature.uri
+    if not slot or not uri then
+        return nil
+    end
+    local value = slot.value
+    if slot.generic then
+        local constraint = signature.generics[slot.type]
+        if type(constraint) ~= 'number' then
+            return nil
+        end
+        value = ls.vm.evaluateType(vm, uri, constraint)
+    end
+    local alias = ls.vm.asType(value)
+    for _, declaration in ipairs(alias?.aliases or {}) do
+        local ast = vm:getCurrentSnapshot(declaration.uri)
+        if ast then
+            registerLibraryAliases(vm, ast)
+            local callback = customAliases[ast]?[declaration.node]?[event]
+            if callback then
+                return callback
+            end
+        end
+    end
+end
+
+--- 获取光标处字符串实参对应的可信别名回调。
 ---@param scope Scope
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param sources integer[]
 ---@param offset integer
+---@param event 'definition'|'hover'|'completion'
 ---@return integer? node
-function ls.feature.helper.moduleNameArgument(scope, uri, ast, sources, offset)
+---@return Feature.CustomCallback? callback
+function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, event)
     local node
     for _, source in ipairs(sources) do
         if ast.kind[source] == 'string' then
@@ -88,8 +224,8 @@ function ls.feature.helper.moduleNameArgument(scope, uri, ast, sources, offset)
                         end
                         if ls.vm.isSignature(value) then
                             ---@cast value VM.Signature
-                            local name = value.parameters[index]?.name
-                            return name and value.parameterHints?[name] == 'module' and node or nil
+                            local callback = argumentCallback(scope.vm, value, index, event)
+                            return callback and node or nil, callback
                         end
                         if ls.vm.isOverloadSet(value) then
                             ---@cast value VM.OverloadSet
@@ -97,9 +233,9 @@ function ls.feature.helper.moduleNameArgument(scope, uri, ast, sources, offset)
                             local signatures = args and ls.vm.selectOverloadSignatures(value.signatures, args.arguments)
                                                             or value.signatures
                             for _, signature in ipairs(signatures) do
-                                local name = signature.parameters[index]?.name
-                                if name and signature.parameterHints?[name] == 'module' then
-                                    return node
+                                local callback = argumentCallback(scope.vm, signature, index, event)
+                                if callback then
+                                    return node, callback
                                 end
                             end
                         end
@@ -113,14 +249,35 @@ function ls.feature.helper.moduleNameArgument(scope, uri, ast, sources, offset)
     end
 end
 
---- 构造模块匹配路径及搜索模板的 Markdown。
+--- 构造别名回调所需的文本和只读模块查询。
 ---@param scope Scope
 ---@param uri Uri
----@param searcher string
----@return string
-function ls.feature.helper.moduleNameDescription(scope, uri, searcher)
-    local path = scope:getRelativePath(uri) or uri
-    return '* [{}]({}) （搜索路径：`{}`）' % { path, uri, searcher:gsub('^[/\\]+', '') }
+---@param text string
+---@param prefix? string
+---@return Feature.CustomContext
+function ls.feature.helper.customArgumentContext(scope, uri, text, prefix)
+    return {
+        text = text,
+        prefix = prefix,
+        findModules = function (name)
+            local uris, searchers = scope:searchFiles(name, uri)
+            local results = {}
+            for i, target in ipairs(uris) do
+                results[i] = { uri = target, path = scope:getRelativePath(target) or target, searcher = searchers[i] }
+            end
+            return results
+        end,
+        completeModules = function (partial)
+            local results = {}
+            for i, match in ipairs(scope:searchFilesByPartial(partial, uri)) do
+                results[i] = {
+                    uri = match.uri, path = scope:getRelativePath(match.uri) or match.uri,
+                    searcher = match.searcher, name = match.name,
+                }
+            end
+            return results
+        end,
+    }
 end
 
 --- 取得字符串内容边界及光标前解码后的模块名前缀。

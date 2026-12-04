@@ -436,15 +436,10 @@ function ls.feature.hover(uri, offset)
         return nil
     end
     local sources = ls.feature.helper.collectSources(snapshot, offset)
-    local node = ls.feature.helper.moduleNameArgument(scope, uri, snapshot, sources, offset)
-    if node then
-        local uris, searchers = scope:searchFiles(snapshot.data[node], uri)
-        if #uris > 0 then
-            local lines = {}
-            for index, target in ipairs(uris) do
-                lines[index] = ls.feature.helper.moduleNameDescription(scope, target, searchers[index])
-            end
-            local description = table.concat(lines, '\n')
+    local node, callback = ls.feature.helper.customArgument(scope, uri, snapshot, sources, offset, 'hover')
+    if node and callback then
+        local description = callback(ls.feature.helper.customArgumentContext(scope, uri, snapshot.data[node]))
+        if description then
             local start, finish = guide.getRange(snapshot, node)
             return {
                 items = { { label = '模块', description = description } },

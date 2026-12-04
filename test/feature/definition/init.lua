@@ -196,11 +196,13 @@ return m.x
     packageFile:setServerText(changedPackage)
     assert(scope:awaitSnapshot(packageUri))
     lt.assertEquals(#ls.feature.definition(caller, offset), 0)
+    lt.assertEquals(#ls.feature.definition(caller, moduleOffset), 0)
     value, complete = scope.vm:getMainReturn(caller)
     lt.assertEquals(complete, false)
     packageFile:setServerText(packageText)
     assert(scope:awaitSnapshot(packageUri))
     lt.assertEquals(#ls.feature.definition(caller, offset), 1)
+    lt.assertEquals(#ls.feature.definition(caller, moduleOffset), 1)
 
     callerFile:setServerText('local function require() return { x = false } end\n' .. callerCode)
     assert(scope:awaitSnapshot(caller))
@@ -228,9 +230,8 @@ return x + 1
 end)
 
 TEST_FRAME([[
----@generic T: string
----@param path T
----@paramhint path module
+---@alias(local) ModName string
+---@param path ModName
 local function include(path) end
 include 'sample'
 include('samZZ')
@@ -249,6 +250,33 @@ end
     scope.config:set(scope.uri, 'Lua.runtime.path', { '?.lua' })
     local text = assert(scope:getDocument(caller)).text
     local start = assert(text:find("'sample'", 1, true))
+    scope.config:set(caller, 'Lua.runtime.path', { '?/init.lua', '?.lua' })
+    lt.assertEquals(#ls.feature.definition(caller, start + 2), 0)
+    scope.config:set(caller, 'Lua.runtime.path', nil)
+    local ast = assert(scope.vm:getCurrentSnapshot(caller))
+    local declaration
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'cat-alias' then
+            declaration = node
+            break
+        end
+    end
+    ls.feature.helper.customAlias(ast, assert(declaration))
+        : onDefinition(function (c)
+            local match = c.findModules(c.text)[1]
+            return match and { uri = match.uri, range = { 0, 0 } }
+        end)
+        : onHover(function (c)
+            local match = c.findModules(c.text)[1]
+            return match and (match.uri .. ' `' .. match.searcher .. '`')
+        end)
+        : onCompletion(function (c)
+            local items = {}
+            for i, match in ipairs(c.completeModules(assert(c.prefix))) do
+                items[i] = { label = match.name, detail = match.path, kind = ls.spec.CompletionItemKind.Module }
+            end
+            return items
+        end)
     lt.assertEquals(#ls.feature.definition(caller, start + 2), 0)
     scope.config:set(caller, 'Lua.runtime.path', { '?/init.lua', '?.lua' })
     local results = ls.feature.definition(caller, start + 2)
@@ -277,6 +305,13 @@ end
     for _, item in ipairs(ls.feature.completion(caller, selfPrefix)) do
         assert(item.label ~= selfName)
     end
+    local callerFile = assert(ls.file.get(caller))
+    callerFile:setServerText('-- 新快照有同一个别名，但没有注册回调\n' .. text)
+    assert(scope:awaitSnapshot(caller))
+    local replaced = assert(callerFile:getText():find("'sample'", 1, true)) + 2
+    lt.assertEquals(#ls.feature.definition(caller, replaced), 0)
+    lt.assertEquals(ls.feature.hover(caller, replaced), nil)
+
     scope.config:set(caller, 'Lua.runtime.path', nil)
     scope.config:set(scope.uri, 'Lua.runtime.path', nil)
     table.remove(scope.roots)

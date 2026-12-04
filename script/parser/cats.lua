@@ -656,9 +656,6 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
     elseif tag == 'cast' then
         parseCast()
-    elseif tag == 'paramhint' then
-        addChild(identifier('cat-entry-name'))
-        addChild(identifier('cat-hint-name'))
     elseif tag == 'narrow' then
         addChild(identifier('cat-entry-name'))
         addChild(expression(1))

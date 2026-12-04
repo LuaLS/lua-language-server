@@ -5,7 +5,6 @@
 ---@field uri? Uri
 ---@field node? integer # 创建该函数值的函数字面量或函数类型注解
 ---@field name? string
----@field parameterHints? table<string, string>
 ---@field parameters VM.SignatureEntry[]
 ---@field returns VM.SignatureEntry[]
 ---@field generics table<string, true|integer>
@@ -368,7 +367,7 @@ local function fixedSignatureType(vm, uri, typeNode, generics)
             return name, nil, true
         end
         if ls.vm.isBasicType(name) then
-            return name == 'modname' and 'string' or name, nil, true
+            return name, nil, true
         end
     end
     local value, complete = ls.vm.evaluateType(vm, uri, typeNode)
@@ -432,7 +431,6 @@ end
 ---@return boolean complete
 local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterEntries = annotation and {} or nil
-    local parameterHints
     local returns = {}
     local variadicReturns = false
     local varargType
@@ -471,13 +469,6 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                         parameterEntries[name] = false
                     end
                 end
-            end
-        elseif kind == 'cat-paramhint' then
-            local name = ast.first[annotation]
-            local hint = ast.next[name]
-            if ast.kind[name] == 'cat-entry-name' and ast.kind[hint] == 'cat-hint-name' then
-                parameterHints = parameterHints or {}
-                parameterHints[ast.data[name]] = ast.data[hint]
             end
         elseif kind == 'cat-vararg' then
             varargType = ast.first[annotation]
@@ -581,7 +572,6 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         uri = uri,
         node = nodeId,
         parameters = parameters,
-        parameterHints = parameterHints,
         variadic = variadic,
         variadicType = variadicTyped.type,
         variadicValue = variadicTyped.value,

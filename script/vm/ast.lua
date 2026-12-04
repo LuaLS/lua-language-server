@@ -1206,7 +1206,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         end
         if  not signatureGroup
         and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload'
-          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard' or kind == 'cat-paramhint')
+          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard')
         and not ast.trailingAnnotations[statement] then
             signatureGroup = statement
         end

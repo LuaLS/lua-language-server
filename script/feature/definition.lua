@@ -250,12 +250,14 @@ function ls.feature.definition(uri, offset)
         document = document,
         sources = ls.feature.helper.collectSources(snapshot, offset),
     }
-    local node = ls.feature.helper.moduleNameArgument(scope, uri, snapshot, param.sources, offset)
-    if node then
-        local uris = scope:searchFiles(snapshot.data[node], uri)
-        if uris[1] then
+    local node, callback = ls.feature.helper.customArgument(scope, uri, snapshot, param.sources, offset, 'definition')
+    if node and callback then
+        local result = callback(ls.feature.helper.customArgumentContext(scope, uri, snapshot.data[node]))
+        if result then
             local start, finish = guide.getRange(snapshot, node)
-            return { { uri = uris[1], range = { 0, 0 }, originUri = uri, originRange = { start, finish } } }
+            result.originUri = uri
+            result.originRange = { start, finish }
+            return { result }
         end
     end
     local results = providers.runner(param)

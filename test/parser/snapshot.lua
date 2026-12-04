@@ -705,6 +705,29 @@ return -- line
     } } },
 }
 
+TEST [=[
+--[[@@@ alias Union<A, B>
+return args[1] | args[2]
+]]
+]=] {
+    tree = { kind = 'chunk', { kind = 'cat-alias', data = '\nreturn args[1] | args[2]\n',
+        { kind = 'cat-entry-name', data = 'Union' },
+        { kind = 'cat-generics',
+            { kind = 'cat-type-parameter', { kind = 'cat-entry-name', data = 'A' } },
+            { kind = 'cat-type-parameter', { kind = 'cat-entry-name', data = 'B' } },
+        },
+    } },
+}
+
+TEST [=[--[[@@@ alias(local) Hidden
+return args[1]
+]]]=] {
+    tree = { kind = 'chunk', { kind = 'cat-alias', data = '\nreturn args[1]\n',
+        { kind = 'cat-attributes', { kind = 'cat-attribute', data = 'local' } },
+        { kind = 'cat-entry-name', data = 'Hidden' },
+    } },
+}
+
 require('test.parser.cats')(TEST, expectRange)
 
 do

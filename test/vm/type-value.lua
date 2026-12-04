@@ -82,6 +82,70 @@ return value
     end
 end
 
+do
+    local vm = newVM()
+    local uri = 'use.lua'
+    local ast = snapshot.parse [[
+---@alias Merge<A> A
+---@alias Merge<A, B> A | B
+---@type Merge<1, 2>
+local value
+return value
+]]
+    vm:publish(uri, ast)
+
+    local function countAliases()
+        local value, complete = vm:evaluate(uri, returnRead(ast))
+        lt.assertEquals(complete, true)
+        return #assert(assert(ls.vm.asType(value)).aliases)
+    end
+
+    local customUri = 'custom.lua'
+    local function publishCustom(code)
+        local customAst = snapshot.parse(code)
+        lt.assertEquals(#customAst.errors, 0)
+        vm:publish(customUri, customAst)
+    end
+    lt.assertEquals(countAliases(), 1)
+    publishCustom [=[
+--[[@@@ alias Merge<A, B>
+error('must not run during binding')
+]]
+]=]
+    lt.assertEquals(countAliases(), 2)
+    publishCustom [=[
+--[[@@@ alias Merge<A>
+return args[1]
+]]
+]=]
+    lt.assertEquals(countAliases(), 1)
+    vm:publish(customUri, nil)
+    lt.assertEquals(countAliases(), 1)
+    lt.assertEquals(vm:getAliasDeclarations('Merge')?[customUri], nil)
+end
+
+do
+    local vm = newVM()
+    local code = [[
+---@type Hidden
+local value
+return value
+]]
+    local other = snapshot.parse(code)
+    local owner = snapshot.parse([=[
+--[[@@@ alias(local) Hidden
+return
+]]
+]=] .. code)
+    vm:publish('owner.lua', owner)
+    vm:publish('other.lua', other)
+    local value, complete = vm:evaluate('owner.lua', returnRead(owner))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(#assert(assert(ls.vm.asType(value)).aliases), 1)
+    local _, visible = vm:evaluate('other.lua', returnRead(other))
+    lt.assertEquals(visible, false)
+end
+
 local function expectReturnView(code, expected, options)
     local value, complete = evaluateReturn(code, options)
     lt.assertEquals(complete, true, code)

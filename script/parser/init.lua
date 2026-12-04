@@ -210,6 +210,20 @@ local function parse(text, options, termOnly)
             return nil
         end
         if kind == 'block' then
+            local payload = text:sub(annotationStart + 1, annotationFinish)
+            local start, header, bodyStart = payload:match('^[ \t]*()(alias[ \t]+[%a_\128-\255][^\r\n]*)()')
+            if not header then
+                start, header, bodyStart = payload:match('^[ \t]*()(alias%([ \t]*local[ \t]*%)[ \t]+[^\r\n]*)()')
+            end
+            if start and header and bodyStart then
+                local errorCount = #ast.errors
+                local annotation = cats.parse(header, annotationStart + start - 1, ast, add, report, minor,
+                    castTarget, payload:sub(bodyStart))
+                if annotation and #ast.errors > errorCount then
+                    ast.kind[annotation] = 'cat-block'
+                end
+                return relateAnnotation(annotation, commentId, group)
+            end
             return relateAnnotation(add('cat-block', annotationStart, annotationFinish), commentId, group)
         end
         local payload = text:sub(annotationStart + 1, annotationFinish):gsub('([\r\n][ \t]*)%-%-%-', '%1   ')

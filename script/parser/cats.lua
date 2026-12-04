@@ -28,8 +28,9 @@ local builtinTypes = {
 ---@param report fun(code: string, token: string?, offset: integer)
 ---@param minor integer # Lua 5.x 的次版本号
 ---@param castTarget fun(source: string, offset: integer): integer?
+---@param customBody? string # 静态自定义别名头之后的求值体
 ---@return integer? nodeId
-local function parse(text, offset, ast, add, report, minor, castTarget)
+local function parse(text, offset, ast, add, report, minor, castTarget, customBody)
     local tokens = lexer:parse(text)
     local expression
     local nesting = 0
@@ -612,6 +613,15 @@ local function parse(text, offset, ast, add, report, minor, castTarget)
         end
         generics()
         if tag == 'alias' then
+            if customBody then
+                if tokens:peek() then
+                    report('expected-cat-type', nil, finish)
+                else
+                    ast.data[annotation] = customBody
+                end
+                guide.setRange(ast, annotation, start, finish)
+                return annotation
+            end
             finish = list(annotation, previous, finish, function () return expression(1) end)
         elseif consume(':') then
             finish = list(annotation, previous, finish)

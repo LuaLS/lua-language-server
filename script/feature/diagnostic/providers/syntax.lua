@@ -10,11 +10,70 @@ local codeMap = {
     ['invalid-string-escape'] = 'err-esc',
 }
 
+local parserCodes = {
+    'ambiguous-call',
+    'branch-after-else',
+    'break-outside-loop',
+    'expected-attribute-name',
+    'expected-call-arguments',
+    'expected-cat-attribute-end',
+    'expected-cat-close-bracket',
+    'expected-cat-close-paren',
+    'expected-cat-diagnostic-mode',
+    'expected-cat-function-delimiter',
+    'expected-cat-generic-end',
+    'expected-cat-index-type',
+    'expected-cat-integer',
+    'expected-cat-type',
+    'expected-cat-type-delimiter',
+    'expected-close-angle',
+    'expected-close-brace',
+    'expected-close-bracket',
+    'expected-close-paren',
+    'expected-do',
+    'expected-equals',
+    'expected-end',
+    'expected-expression',
+    'expected-field-name',
+    'expected-for-name',
+    'expected-for-operator',
+    'expected-function-name',
+    'expected-global-name',
+    'expected-label-end',
+    'expected-label-name',
+    'expected-local-name',
+    'expected-open-paren',
+    'expected-parameter',
+    'expected-single-for-name',
+    'expected-table-separator',
+    'expected-then',
+    'expected-until',
+    'invalid-assignment-target',
+    'invalid-custom-alias-section',
+    'invalid-numeric-for-range',
+    'invalid-string-escape',
+    'keyword-field-name',
+    'malformed-number',
+    'nested-long-string',
+    'nonstandard-symbol',
+    'parameter-after-varargs',
+    'statement-after-return',
+    'unfinished-comment',
+    'unfinished-string',
+    'unfinished-cat-string',
+    'unsupported-statement',
+    'unsupported-version-symbol',
+    'unknown-attribute',
+    'unicode-name',
+    'varargs-outside-function',
+}
+
 local messages = {
     ['break-outside']          = '<break> not inside a loop.',
     ['miss-exp']               = '<exp> expected.',
     ['miss-end']               = 'Miss corresponding `end`.',
     ['err-esc']                = 'Invalid escape sequence.',
+    ['expected-then']          = 'Expected `then`.',
     ['expected-close-brace']   = 'Missed symbol `}`.',
     ['expected-close-bracket'] = 'Missed symbol `]`.',
     ['expected-close-paren']   = 'Missed symbol `)`.',
@@ -38,6 +97,9 @@ for code in pairs(messages) do
 end
 for _, code in pairs(codeMap) do
     M.validCodes[code] = true
+end
+for _, code in ipairs(parserCodes) do
+    M.validCodes[codeMap[code] or code] = true
 end
 
 --- 把快照错误码映射为对外诊断码与消息。

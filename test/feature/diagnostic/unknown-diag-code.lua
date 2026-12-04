@@ -15,6 +15,17 @@ break
 ]] {}
 
 TEST_DIAGNOSTIC [[
+---@diagnostic disable: expected-then
+local _ = 1
+]] {}
+
+TEST_DIAGNOSTIC [[
+---@diagnostic disable: expected-then
+if true do
+end
+]] {}
+
+TEST_DIAGNOSTIC [[
 ---@diagnostic disable: typo-rule
 local _ =
 ]] { 'unknown-diag-code', 'miss-exp' }

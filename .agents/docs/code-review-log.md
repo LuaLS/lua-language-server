@@ -180,3 +180,9 @@
 
 - 验证：在固定目标运行 `bin\lua-language-server.exe --test --mem-limit=2`，全部已启用套件通过。用仓库宿主 `-e` 验证 CR-024 严格签名比较错误地返回 `true`，以及 CR-025 输出 `expected-then` 却未注册。未运行外部项目扫描和未接入的旧引擎套件；不将其计为已验证。
 - 决定：推进到固定目标 `1d313718cb7de1a0bda46ab33d1e71c8bcd49c58`。新增两项应修仍待处理，详见 [提交者意见与 Tasklist](./code-review-tasks.md)。本轮只修改审查工件。
+
+## 2026-12-04 修复轮（CR-024、CR-025）
+
+- CR-024：严格签名比较现在消费签名中保存的声明式变参值或类型，未标注时才回退 `any`。新增测试覆盖异型拒绝、同型接受及内联函数类型与声明式变参的等价性。
+- CR-025：语法诊断注册 parser 错误码清单，并将映射后的公开码用于 `---@diagnostic` 校验；`expected-then` 补充具体提示。
+- 验证：`bin\lua-language-server.exe --test vm.type-compatibility` 与 `bin\lua-language-server.exe --test feature.diagnostic` 均通过；改动源码及测试的 VS Code 问题面板无 error、warning、information。

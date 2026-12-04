@@ -183,6 +183,9 @@ log.in<??>
 expectCompletion([[
 local x
 x.y.z = xxx
+x.other.sibling = xxx
+local other
+other.y.unrelated = xxx
 x.y.<??>
 ]], { 'z' }, ls.spec.CompletionItemKind.Field)
 
@@ -205,3 +208,23 @@ local fff
 local function f(ff<??>)
 end
 ]], { 'fff' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+io = { x = 1 }
+print(io.<??>)
+]], { 'x' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local original = {}
+original.nested = {}
+original.nested.child = {}
+original.nested.child.value = 1
+local alias = original
+print(alias.nested.<??>)
+]], { 'child' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local t = {}
+t.ab = {}
+t.ab<??>.c
+]], { 'ab' }, ls.spec.CompletionItemKind.Field)

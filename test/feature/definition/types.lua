@@ -399,3 +399,73 @@ AAA.<!BBB!> = 1
 
 ---@see <?AAA.BBB?>
 ]]
+
+TEST_DEF [[
+---@class Item
+local prototype = {}
+prototype.<!name!> = 'item'
+
+---@type Item[]
+local items
+local first = items[1]
+return first.<?name?>
+]]
+
+TEST_DEF [[
+---@generic T
+---@param items T[]
+---@return T
+local function first(items) end
+
+---@class Item
+local prototype = {}
+prototype.<!name!> = 'item'
+
+---@type Item[]
+local items
+return first(items).<?name?>
+]]
+
+TEST_DEF [[
+---@class Item
+local prototype = {}
+function prototype:<!run!>() end
+
+---@class Other
+local other = {}
+function other:run() end
+
+---@type { [number]: Item }
+local items
+return items[1].<?run?>
+]]
+
+TEST_DEF [[
+---@generic T
+---@param items { [number]: T }
+---@return T
+local function first(items) end
+
+---@class Item
+local prototype = {}
+prototype.<!name!> = 'item'
+
+---@type { [integer]: Item }
+local items
+return first(items).<?name?>
+]]
+
+TEST_DEF [[
+---@generic K
+---@param items { [K]: number }
+---@return K
+local function firstKey(items) end
+
+---@class Item
+local prototype = {}
+prototype.<!name!> = 'item'
+
+---@type { [Item]: integer }
+local items
+return firstKey(items).<?name?>
+]]

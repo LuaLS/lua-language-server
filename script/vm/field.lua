@@ -2056,44 +2056,46 @@ local function getFieldCompletionNames(context, uri, receiverId)
     end
 
     local graph = vm:getGraph(uri)
-    local receiverKind = ast.kind[receiverId]
-    local receiverData = receiverKind == 'read' and ast.data[receiverId]
-    local receiverDeclaration = receiverKind == 'read' and graph?.definitions?[receiverId]
-    local receiverEnvironment = receiverKind == 'read' and graph?.environments?[receiverId]
-    if  receiverKind == 'read'
-    and not receiverDeclaration
-    and receiverEnvironment == nil
-    and receiverData ~= nil
-    then
-        local offset = guide.getRange(ast, receiverId)
-        receiverDeclaration = vm:getVisibleLocals(uri, offset)[receiverData]
+    local receiverRoot, receiverPath = ls.vm.fieldPathRoot(ast, receiverId)
+    local receiverName = receiverRoot and ast.data[receiverRoot]
+    local receiverDeclaration = graph?.definitions?[receiverRoot]
+    local receiverEnvironment = graph?.environments?[receiverRoot]
+    if receiverRoot and receiverName and not receiverDeclaration and receiverEnvironment == nil then
+        local offset = guide.getRange(ast, receiverRoot)
+        receiverDeclaration = vm:getVisibleLocals(uri, offset)[receiverName]
         if not receiverDeclaration then
             receiverEnvironment = true
         end
     end
+    local isNestedTable = ast.kind[receiverId] ~= 'read'
+        and complete and type(value) == 'table' and getmetatable(value) == nil
     for _, write in ipairs(graph?.fieldWrites or {}) do
         local target = write.target
         local targetReceiver = ast.first[target]
-        if not targetReceiver then
+        if not targetReceiver or (ast.kind[target] ~= 'field' and ast.kind[target] ~= 'method') then
             goto NEXT_FIELD_WRITE
         end
-        local targetDeclaration = ast.kind[targetReceiver] == 'read' and graph?.definitions?[targetReceiver]
-        local sameDeclaration = targetDeclaration and receiverDeclaration and targetDeclaration == receiverDeclaration
-        local targetData = ast.kind[targetReceiver] == 'read' and ast.data[targetReceiver]
-        local targetEnvironment = ast.kind[targetReceiver] == 'read' and graph?.environments?[targetReceiver]
-        local sameGlobal = not receiverDeclaration
-            and receiverData ~= nil
-            and targetData == receiverData
-            and not targetDeclaration
-            and receiverEnvironment == targetEnvironment
-        if (ast.kind[target] == 'field' or ast.kind[target] == 'method')
-        and (targetReceiver == receiverId or sameDeclaration or sameGlobal) then
-            local nameNode = ast.next[targetReceiver]
-            if nameNode then
-                local name = ast.data[nameNode]
-                if type(name) == 'string' then
-                    names[name] = true
+        local sameReceiver = targetReceiver == receiverId
+        if not sameReceiver and isNestedTable then
+            local targetValue, targetComplete = ls.vm.evaluateNode(context, uri, targetReceiver)
+            sameReceiver = targetComplete and rawequal(targetValue, value)
+        elseif not sameReceiver and receiverRoot and receiverPath then
+            local targetRoot, targetPath = ls.vm.fieldPathRoot(ast, targetReceiver)
+            if targetRoot and targetPath and ls.vm.fieldPathsEqual(receiverPath, targetPath) then
+                local targetDeclaration = graph?.definitions?[targetRoot]
+                if receiverDeclaration then
+                    sameReceiver = targetDeclaration == receiverDeclaration
+                else
+                    sameReceiver = receiverName ~= nil and ast.data[targetRoot] == receiverName
+                        and not targetDeclaration and graph?.environments?[targetRoot] == receiverEnvironment
                 end
+            end
+        end
+        local nameNode = ast.next[targetReceiver]
+        if sameReceiver and nameNode then
+            local name = ast.data[nameNode]
+            if type(name) == 'string' then
+                names[name] = true
             end
         end
         ::NEXT_FIELD_WRITE::

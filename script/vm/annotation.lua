@@ -1032,7 +1032,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments, parameters, seen)
-    local chunk = load('local args, value, moduleReturn = (...).args, (...).value, (...).moduleReturn\n' .. body,
+    local chunk = load('local c = ...\nlocal args, value, moduleReturn = c.args, c.value, c.moduleReturn\n' .. body,
                        '=custom alias', 't', {})
     if not chunk then
         return nil, false

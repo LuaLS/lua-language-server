@@ -331,3 +331,53 @@ end
     scope.config:set(scope.uri, 'Lua.runtime.path', nil)
     table.remove(scope.roots)
 end)
+
+TEST_FRAME('', function (_, caller, scope)
+    local root = New 'Scope.Root' (scope, 'workspace', scope.uri, scope.fs, scope.config)
+    scope.roots[#scope.roots+1] = root
+    local library = scope.uri / 'library.lua'
+    local target = scope.uri / 'target.lua'
+    local libraryFile <close> = ls.file.setServerText(library, '')
+    local targetFile <close> = ls.file.setServerText(target, 'return {}')
+    local callerFile = assert(ls.file.get(caller))
+    local code = "open 'target'"
+    callerFile:setServerText(code)
+    root.uriSet[target] = true
+    assert(scope:awaitSnapshot(caller))
+    assert(scope:awaitSnapshot(target))
+    local offset = assert(code:find('target', 1, true))
+    local function publish(body)
+        libraryFile:setServerText([=[
+--[[@@@ alias(local) Destination string
+@definition
+]=] .. body .. [=[
+
+]]
+---@param path Destination
+function open(path) end
+]=])
+        assert(scope:awaitSnapshot(library))
+        return assert(scope.vm:getCurrentSnapshot(library))
+    end
+    local ast = publish('return c.findModules(c.text):map(c.definition)')
+    lt.assertEquals(#ls.feature.definition(caller, offset), 0)
+    scope.vm.trustedCustomSnapshots[ast] = true
+    local results = ls.feature.definition(caller, offset)
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, target)
+    for _, body in ipairs {
+        'return {}',
+        'return c.findModules(c.text):map(function (module) c.definition(module); error() end)',
+        'return c.findModules(c.text):map(function () return {} end)',
+        'return +',
+    } do
+        ast = publish(body)
+        lt.assertEquals(#ls.feature.definition(caller, offset), 0)
+        scope.vm.trustedCustomSnapshots[ast] = true
+        lt.assertEquals(#ls.feature.definition(caller, offset), 0)
+    end
+    scope.vm:publish(library, nil)
+    lt.assertEquals(#ls.feature.definition(caller, offset), 0)
+    scope.vm:publish(target, nil)
+    table.remove(scope.roots)
+end)

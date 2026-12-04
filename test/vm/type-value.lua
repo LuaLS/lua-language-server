@@ -165,6 +165,18 @@ local value
 return value
 ]=], '1 | false | "ordinary"', nil, true)
 
+expectReturnView([=[
+--[[@@@ alias Sectioned<T>
+@definition
+return c.findModules(c.text):map(c.definition)
+@value
+return c.args.T
+]]
+---@type Sectioned<false>
+local value
+return value
+]=], 'false', nil, true)
+
 local dynamicTypeAlias = [=[
 --[[@@@ alias Lookup<T>
 local c = ...

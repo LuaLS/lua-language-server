@@ -105,13 +105,6 @@ end
 
 local function registerPackageAlias(ast, declaration)
     return ls.feature.helper.customAlias(ast, declaration)
-        : onDefinition(function (c)
-            local results = {}
-            for _, match in ipairs(c.findModules(c.text)) do
-                results[#results+1] = { uri = match.uri, range = { 0, 0 } }
-            end
-            return results
-        end)
         : onHover(function (c)
             local lines = {}
             for i, match in ipairs(c.findModules(c.text)) do
@@ -153,6 +146,60 @@ local function registerLibraryAliases(vm, ast)
     end
 end
 
+---@param body string
+---@return Feature.CustomCallback?
+local function customDefinition(body)
+    local chunk = load('local c = ...\n' .. body, '=custom definition', 't', {})
+    if not chunk then
+        return nil
+    end
+    return function (context)
+        local modules, locations = {}, {}
+        local ok, result = pcall(chunk, {
+            text = context.text,
+            findModules = function (name)
+                local matches = context.findModules(name)
+                local candidates = {}
+                for i, match in ipairs(matches) do
+                    local candidate = {}
+                    modules[candidate] = match.uri
+                    candidates[i] = candidate
+                end
+                return {
+                    map = function (_, callback)
+                        local mapped = {}
+                        for i, candidate in ipairs(candidates) do
+                            mapped[i] = assert(callback(candidate))
+                        end
+                        return mapped
+                    end,
+                }
+            end,
+            definition = function (candidate)
+                local location = {}
+                locations[location] = { uri = assert(modules[candidate]), range = { 0, 0 } }
+                return location
+            end,
+        })
+        if not ok or type(result) ~= 'table' then
+            return nil
+        end
+        local targets = {}
+        local count, length = 0, #result
+        for index, handle in pairs(result) do
+            local target = locations[handle]
+            if not target or math.type(index) ~= 'integer' or index < 1 or index > length then
+                return nil
+            end
+            targets[index] = target
+            count = count + 1
+        end
+        if count == length then
+            return targets
+        end
+    end
+end
+
 ---@param vm VM
 ---@param signature VM.Signature
 ---@param index integer
@@ -176,7 +223,16 @@ local function argumentCallback(vm, signature, index, event)
     for _, declaration in ipairs(alias?.aliases or {}) do
         local ast = vm:getCurrentSnapshot(declaration.uri)
         if ast then
-            registerLibraryAliases(vm, ast)
+            local body = ast.customDefinitions[declaration.node]
+            if event == 'definition' and body then
+                if vm.trustedCustomSnapshots[ast] then
+                    return customDefinition(body)
+                end
+                return nil
+            end
+            if event ~= 'definition' then
+                registerLibraryAliases(vm, ast)
+            end
             local callback = customAliases[ast]?[declaration.node]?[event]
             if callback then
                 return callback

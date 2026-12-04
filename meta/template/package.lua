@@ -1,11 +1,13 @@
 ---@meta package
 
 --[[@@@ alias(local) Module<T>
-local c = ...
 return c.moduleReturn(c.args.T)
 ]]
 
----@alias(local) ModName string
+--[[@@@ alias(local) ModName string
+@definition
+return c.findModules(c.text):map(c.definition)
+]]
 
 ---#if VERSION >=5.4 then
 ---#DES 'require>5.4'

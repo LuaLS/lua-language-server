@@ -1,4 +1,5 @@
 local time = require 'bee.time'
+local metaBuilder = require 'scope.meta-builder'
 require 'file'
 
 ---@class Scope: GCHost
@@ -201,12 +202,13 @@ function M:awaitSnapshot(uri)
     if not snapshotWorker then
         snapshotWorker = ls.async.create('snapshot', 2, 'parser.worker')
     end
+    local text = document.text
     self.vm:parseSnapshot(snapshotWorker, uri, {
-        text = document.text,
+        text = text,
         version = version,
         configRevision = configRevision,
         options = self:makeCompileOptions(uri),
-    })
+    }, metaBuilder.isTrustedPackageSource(uri, text))
     return self.vm:getCurrentSnapshot(uri)
 end
 

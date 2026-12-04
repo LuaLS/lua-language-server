@@ -41,6 +41,12 @@ function M:getMainReturn(uri)
     return self:evaluate(uri, result)
 end
 
+local moduleReturnGuard = {
+    __close = function (guard)
+        guard.active[guard.uri] = nil
+    end,
+}
+
 --- 求取当前模块快照的首返回值，保留具名字段来源。
 ---@param uri Uri
 ---@return VM.Value? value
@@ -48,15 +54,22 @@ end
 function M:getModuleReturn(uri)
     return self:withEvaluation(function (context)
         local ast = self:getCurrentSnapshot(uri)
-        if not ast then
+        local active = context.activeModules
+        if not ast or active[uri] then
             return nil, false
         end
+        active[uri] = true
+        local guard <close> = setmetatable({ active = active, uri = uri }, moduleReturnGuard)
         local statement = firstReturn(ast, ast.root)
         local result = statement and ast.first[statement]
         if not result then
             return nil, false
         end
         local value, complete = ls.vm.evaluateNode(context, uri, result)
+        if not complete then
+            return nil, false
+        end
+        value, complete = ls.vm.expandAliases(value)
         if not complete then
             return nil, false
         end

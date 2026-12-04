@@ -1,7 +1,7 @@
 ---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
 ---@alias VM.Declarations table<Uri, integer[]>
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
----@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>> }
+---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true> }
 
 ---@class VM
 ---@field files table<Uri, LuaParser.Ast?>
@@ -45,6 +45,7 @@ end
 ---@param resolveModule? VM.ModuleResolver
 function M:__init(enableCustomAliases, resolveModule)
     self.enableCustomAliases = enableCustomAliases == true
+    self.trustedCustomSnapshots = setmetatable({}, { __mode = 'k' }) ---@type table<LuaParser.Ast, true>
     self.resolveModule = resolveModule
     self.files = {}
     self.fileStates = {}
@@ -149,8 +150,9 @@ end
 ---@param worker Async.Master|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): LuaParser.Ast? }
 ---@param uri Uri
 ---@param input VM.ParseInput
+---@param trustCustomAliases? boolean # 仅由宿主根据解析输入的来源授权
 ---@return boolean queued # 是否接受解析结果进入发布队列
-function M:parseSnapshot(worker, uri, input)
+function M:parseSnapshot(worker, uri, input, trustCustomAliases)
     local state = self.parseStates[uri]
     if  not state
     or  state.version ~= input.version
@@ -166,6 +168,9 @@ function M:parseSnapshot(worker, uri, input)
     if not ast or self.files[uri] == ast and not self.pending[uri] then
         self.parseRequests[uri] = nil
         return false
+    end
+    if trustCustomAliases then
+        self.trustedCustomSnapshots[ast] = true
     end
     queuePublication(self, uri, ast, request)
     return true
@@ -221,7 +226,7 @@ local evaluationGuard = {
 ---@return boolean ok
 ---@return ... any
 local function runEvaluation(vm, thread, callback, ...)
-    local context <close> = setmetatable({ vm = vm, thread = thread, active = {} }, evaluationGuard)
+    local context <close> = setmetatable({ vm = vm, thread = thread, active = {}, activeModules = {} }, evaluationGuard)
     vm.evaluations[thread] = context
     return pcall(callback, context, ...)
 end

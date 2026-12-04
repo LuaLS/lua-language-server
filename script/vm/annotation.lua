@@ -1108,7 +1108,9 @@ function ls.vm.expandAliases(value, seen)
         local targetAst = assert(vm.files[targetUri])
         local generics, aliasedType = genericAliasBody(targetAst, target)
         local body = targetAst.data[target]
-        if type(body) == 'string' and not vm.enableCustomAliases then
+        if  type(body) == 'string'
+        and not vm.enableCustomAliases
+        and not vm.trustedCustomSnapshots[targetAst] then
             return nil, false
         end
         if type(body) ~= 'string' then

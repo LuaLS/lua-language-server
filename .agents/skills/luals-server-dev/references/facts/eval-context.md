@@ -192,7 +192,14 @@
 - 断言：签名内别名按声明文件绑定，只读模块返回接口按调用文件解析；同名模块不串用。具名字段跳到当前模块快照中的来源，缺字段、过时快照、撤销和循环不返回旧位置。同名普通函数不触发模块查询。
 - 证据：`test/feature/definition/init.lua`，定义套件覆盖 `require`、其他函数名、调用方目录、更新前后和循环。
 - 代码：`script/vm/annotation.lua` 传入只读接口，`script/vm/signature.lua` 保留调用文件，`script/scope/scope.lua` 复用路径查找，`script/vm/semantic.lua` 查询当前快照。
-- 状态：成立；默认工作区仍禁用 Custom 执行，目标工程语义诊断基线不可测。
+- 状态：成立；目标工程语义诊断基线不可测。
+
+## S27 标准库 require 默认推断首返回值
+
+- 断言：未打开 Custom 执行开关的 Scope 能通过发布的 `package` 标准库快照推断 `require` 的首返回值。排除唯一匹配的调用文件；存在其他匹配时保留其字段值和定义。模块转发、循环和同名局部函数按各自语义处理。
+- 证据：`test/feature/definition/init.lua`。原先默认工作区的跨文件结果预期 1 处、实际 0 处；接入后返回目标字段的精确位置。改写生成文件后不执行其回调，恢复原文后恢复推断；工作区自身的自定义别名也不执行。
+- 代码：`meta/template/package.lua` 的标准库签名，`script/scope/scope.lua` 的生成文本核对，`script/vm/semantic.lua` 的模块返回值求值。
+- 状态：成立；目标工程语义诊断基线不可测。
 
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 

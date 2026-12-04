@@ -161,11 +161,26 @@ return m.x
     local value, complete = scope.vm:getMainReturn(caller)
     lt.assertEquals(complete, true)
     lt.assertEquals(value, 42)
+    local alternate = workspace.uri / 'other' / 'sample' / 'init.lua'
+    local alternateFile <close> = ls.file.setServerText(alternate, 'return { x = 99 }')
+    workspace.uriSet[alternate] = true
+    assert(scope:awaitSnapshot(alternate))
+    scope.config:set(caller, 'Lua.runtime.pathStrict', false)
     local moduleOffset = assert(callerCode:find("'sample'", 1, true)) + 2
     results = ls.feature.definition(caller, moduleOffset)
-    lt.assertEquals(#results, 1)
+    lt.assertEquals(#results, 2)
     lt.assertEquals(results[1].uri, target)
-    lt.assertEquals(results[1].range, { 0, 0 })
+    lt.assertEquals(results[2].uri, alternate)
+    for _, result in ipairs(results) do
+        lt.assertEquals(result.range, { 0, 0 })
+        lt.assertEquals(result.originUri, caller)
+    end
+    value, complete = scope.vm:getMainReturn(caller)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 42)
+    workspace.uriSet[alternate] = nil
+    scope.vm:publish(alternate, nil)
+    scope.config:set(caller, 'Lua.runtime.pathStrict', nil)
 
     local leaf = workspace.uri / 'leaf.lua'
     local leafFile <close> = ls.file.setServerText(leaf, 'return { x = false }')
@@ -191,7 +206,7 @@ return m.x
 
     leafFile:setServerText('return { x = false }')
     assert(scope:awaitSnapshot(leaf))
-    local changedPackage = packageText:gsub('return moduleReturn%(args%.T%)', "return moduleReturn('leaf')")
+    local changedPackage = packageText:gsub('return c%.moduleReturn%(c%.args%.T%)', "return c.moduleReturn('leaf')")
     assert(changedPackage ~= packageText)
     packageFile:setServerText(changedPackage)
     assert(scope:awaitSnapshot(packageUri))

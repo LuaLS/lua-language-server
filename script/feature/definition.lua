@@ -254,10 +254,15 @@ function ls.feature.definition(uri, offset)
     if node and callback then
         local result = callback(ls.feature.helper.customArgumentContext(scope, uri, snapshot.data[node]))
         if result then
-            local start, finish = guide.getRange(snapshot, node)
-            result.originUri = uri
-            result.originRange = { start, finish }
-            return { result }
+            local locations = result.uri and { result } or result
+            if #locations > 0 then
+                local start, finish = guide.getRange(snapshot, node)
+                for _, location in ipairs(locations) do
+                    location.originUri = uri
+                    location.originRange = { start, finish }
+                end
+                return locations
+            end
         end
     end
     local results = providers.runner(param)

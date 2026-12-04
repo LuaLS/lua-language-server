@@ -1,7 +1,8 @@
 ---@meta package
 
 --[[@@@ alias(local) Module<T>
-return moduleReturn(args.T)
+local c = ...
+return c.moduleReturn(c.args.T)
 ]]
 
 ---@alias(local) ModName string

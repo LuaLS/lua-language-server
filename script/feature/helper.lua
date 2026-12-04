@@ -106,8 +106,11 @@ end
 local function registerPackageAlias(ast, declaration)
     return ls.feature.helper.customAlias(ast, declaration)
         : onDefinition(function (c)
-            local match = c.findModules(c.text)[1]
-            return match and { uri = match.uri, range = { 0, 0 } }
+            local results = {}
+            for _, match in ipairs(c.findModules(c.text)) do
+                results[#results+1] = { uri = match.uri, range = { 0, 0 } }
+            end
+            return results
         end)
         : onHover(function (c)
             local lines = {}

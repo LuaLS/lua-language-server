@@ -508,6 +508,164 @@ return items[1].<?run?>
 ]]
 
 TEST_DEF [[
+---@type A
+local instance
+instance:<?run?>()
+
+---@class A
+local prototype
+function prototype:<!run!>() end
+]]
+
+TEST_DEF [[
+---@type A
+local instance
+instance:<?run?>()
+
+---@class A
+local prototype = {}
+function prototype:<!run!>() end
+]]
+
+TEST_DEF [[
+---@class n.Foo
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param name n.`T`
+---@return T
+function resolve(name) end
+
+return resolve('Foo').<?run?>
+]]
+
+TEST_DEF [[
+---@class n.Foo
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param name n.`T`
+---@return T
+function resolve(name) end
+
+return resolve(Foo).<?run?>
+]]
+
+TEST_DEF [[
+---@class Foo*
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param name `T`*?
+---@return T
+function resolve(name) end
+
+local value = resolve('Foo')
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class Foo*
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param name `T`*?
+---@return T
+function resolve(name) end
+
+local value = resolve(Foo)
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param value T
+---@return T
+function identity(value) end
+
+local value = identity('Foo')
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param name `T`
+---@return T
+function resolve(name) end
+
+local value = resolve('Foo')
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class n-Foo-2
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param names n-`T`-2[]
+---@return T
+function resolve(names) end
+
+local value = resolve({ 'Foo' })
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class n-Foo-2
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param names n-`T`-2[]
+---@return T
+function resolve(names) end
+
+local value = resolve({ Foo })
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class n.Foo.2
+local Foo = {}
+function Foo:<!run!>() end
+
+---@generic T
+---@param name n.`T`.2
+---@return T
+function resolve(name) end
+
+local value = resolve('Foo')
+return value.<?run?>
+]]
+
+TEST_DEF [[
+---@class n.Foo.2
+local Foo = {}
+function Foo:run() end
+
+---@generic T
+---@param name n.`T`.2
+---@return T
+function resolve(name) end
+
+local value = resolve(Foo)
+return value.<?run?>
+]]
+
+TEST_DEF [[
 ---@generic T
 ---@param items { [number]: T }
 ---@return T

@@ -678,10 +678,11 @@ end
 ---@param base table
 ---@param key? VM.Value
 ---@param queryStatus? boolean
+---@param definitions? integer[]
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus, definitions)
     local union = ls.vm.asUnion(key)
     if union then
         return evaluateFieldKeyUnion(union, queryStatus, function (member)
@@ -769,11 +770,18 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                     end
                 end
                 values:add(value)
+                if definitions then
+                    local receiver = ast.first[write.write.target]
+                    definitions[#definitions+1] = ast.next[receiver]
+                end
                 uncertain = true
             end
         end
         if not cover then
             values:add(rawget(base, candidate))
+            if definitions then
+                definitions[#definitions+1] = context.vm.tableSources[base]?.fields[candidate]
+            end
         else
             local value
             if type(cover.initializer) == 'number' then
@@ -784,6 +792,10 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 end
             end
             values:add(value)
+            if definitions then
+                local receiver = ast.first[cover.write.target]
+                definitions[#definitions+1] = ast.next[receiver]
+            end
         end
         return values:result(), true, uncertain
     end
@@ -1811,6 +1823,32 @@ end
 
 ---@class VM
 local M = Class 'VM'
+
+--- 查询普通表固定键在当前读点的来源；无法确认时交回静态定义查询。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Declarations?
+function M:getRawFieldDefinitions(uri, nodeId)
+    return self:withEvaluation(function (context)
+        local ast = assert(self.files[uri])
+        local receiver = ast.first[nodeId]
+        local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+        if not complete or type(base) ~= 'table' or self.tableSources[base]?.uri ~= uri then
+            return nil
+        end
+        local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
+        local kind = type(key)
+        if not keyComplete or (kind ~= 'string' and kind ~= 'number' and kind ~= 'boolean') then
+            return nil
+        end
+        local definitions = {}
+        local _, resolved = evaluateRawField(context, uri, ast, nodeId, base, key, nil, definitions)
+        if resolved then
+            return #definitions > 0 and { [uri] = definitions } or {}
+        end
+        return nil
+    end)
+end
 
 --- 查询已知键的命中状态；未支持或证据不足时返回 unknown。
 ---@param uri Uri

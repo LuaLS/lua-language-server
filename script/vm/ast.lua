@@ -1648,6 +1648,10 @@ function VM:getDefinitions(uri, nodeId)
     local memberReceiver = member and ast.first[nodeId]
     local sharedReceiver = memberReceiver and isSharedEnvironment(self, uri, memberReceiver, {})
     if member and not sharedReceiver then
+        local definitions = self:getRawFieldDefinitions(uri, nodeId)
+        if definitions then
+            return next(definitions) and definitions or nil
+        end
         local root, path = environmentRoot(ast, nodeId)
         if root and path then
             local offset = guide.getRange(ast, nodeId)

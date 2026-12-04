@@ -44,6 +44,7 @@ function M:__init()
     self.generation = 0
     self.graphs = {}
     self.values = {}
+    self.tableSources = setmetatable({}, { __mode = 'k' }) ---@type table<table, { uri: Uri, fields: table<any, integer> }>
     self.pending = {}
     self.parseRequests = {}
     self.parseStates = {}
@@ -94,6 +95,7 @@ function M:flushPublications()
         self.generation = self.generation + 1
         self.graphs = {}
         self.values = {}
+        self.tableSources = setmetatable({}, { __mode = 'k' })
     end
 end
 

@@ -4447,6 +4447,21 @@ return object:accept('text')
 ]], 'text')
 
 expectReturn([[
+a.b.c = 1
+local t = a.b
+return t.c
+]], 1)
+
+expectReturn([[
+local a = { b = {} }
+local t = a.b
+t.c = 1
+local before = a.b.c
+a.b = { c = 2 }
+return before * 100 + t.c * 10 + a.b.c
+]], 112)
+
+expectReturn([[
 local values = { count = 1 }
 local alias = values
 local before = values.count

@@ -7,6 +7,8 @@
 ---@return boolean complete
 function ls.vm.evaluateTable(context, uri, ast, nodeId)
     local result = {}
+    local fields = {}
+    context.vm.tableSources[result] = { uri = uri, fields = fields }
     local index = 0
     local field = ast.first[nodeId]
     while field do
@@ -29,7 +31,9 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId)
                     return nil, false
                 end
                 for position = 1, results.n do
-                    result[index + position - 1] = results[position]
+                    local key = index + position - 1
+                    result[key] = results[position]
+                    fields[key] = field
                 end
                 return result, true
             end
@@ -51,6 +55,7 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId)
             return nil, false
         end
         result[key] = value
+        fields[key] = kind == 'table-index' and ast.first[field] or field
         field = ast.next[field]
     end
     return result, true

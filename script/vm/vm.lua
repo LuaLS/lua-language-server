@@ -32,13 +32,16 @@ function ls.vm.hasSafeChain(ast, node)
     return false
 end
 
---- 创建独立的 VM。
+--- 创建独立的 VM；仅在调用方显式启用时执行自定义别名求值体。
+---@param enableCustomAliases? boolean
 ---@return VM
-function ls.vm.create()
-    return New 'VM' ()
+function ls.vm.create(enableCustomAliases)
+    return New 'VM' (enableCustomAliases)
 end
 
-function M:__init()
+---@param enableCustomAliases? boolean
+function M:__init(enableCustomAliases)
+    self.enableCustomAliases = enableCustomAliases == true
     self.files = {}
     self.fileStates = {}
     self.generation = 0

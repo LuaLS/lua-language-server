@@ -112,23 +112,33 @@ function ls.vm.splitNil(value)
 end
 
 ---@class Custom.Node
-local CustomNode = Class 'Custom.Node'
+local CustomNode = {
+    __metatable = 'Custom.Node',
+}
 
 local incomplete = {}
+local nilValue = {}
 
 ---@type table<Custom.Node, VM.Value?>
 local customValues = setmetatable({}, { __mode = 'k' })
-
----@param value VM.Value?
-function CustomNode:__init(value)
-    customValues[self] = value
-end
 
 --- 将 VM 值包装为扩展回调可操作的节点。
 ---@param value VM.Value?
 ---@return Custom.Node
 function ls.vm.wrapCustomNode(value)
-    return New 'Custom.Node' (value)
+    local node = setmetatable({}, CustomNode)
+    if value == nil then
+        value = nilValue
+    end
+    customValues[node] = value
+    return node
+end
+
+--- 判断值是否为扩展节点。
+---@param value any
+---@return boolean
+function ls.vm.isCustomNode(value)
+    return customValues[value] ~= nil
 end
 
 --- 将扩展节点还原为 VM 值，并区分未完成和显式 nil。
@@ -136,10 +146,13 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 function ls.vm.unwrapCustomNode(node)
-    assert(getmetatable(node) == CustomNode)
     local value = customValues[node]
+    assert(value ~= nil)
     if value == incomplete then
         return nil, false
+    end
+    if value == nilValue then
+        return nil, true
     end
     return value, true
 end

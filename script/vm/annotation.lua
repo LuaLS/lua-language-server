@@ -1007,6 +1007,37 @@ function ls.vm.evaluateNamedType(vm, uri, name)
     return alias, true
 end
 
+---@param literal string|number|boolean|nil
+---@return Custom.Node
+local function customLiteral(literal)
+    local kind = type(literal)
+    assert(kind == 'string' or kind == 'number' or kind == 'boolean' or kind == 'nil')
+    return ls.vm.wrapCustomNode(literal)
+end
+
+---@param body string
+---@param arguments? VM.ValuePack
+---@param parameters? string[]
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateCustomAlias(body, arguments, parameters)
+    local chunk = load('local args, value = ...\n' .. body, '=custom alias', 't', {})
+    if not chunk then
+        return nil, false
+    end
+    local args = {}
+    for index, name in ipairs(parameters or {}) do
+        local node = ls.vm.wrapCustomNode(arguments?[index])
+        args[index] = node
+        args[name] = node
+    end
+    local ok, result = pcall(chunk, args, customLiteral)
+    if not ok or not ls.vm.isCustomNode(result) then
+        return nil, false
+    end
+    return ls.vm.unwrapCustomNode(result)
+end
+
 --- 展开当前查询需要的别名，保留完整的 nil 或 false。
 ---@param value? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
@@ -1051,16 +1082,23 @@ function ls.vm.expandAliases(value, seen)
         local targetUri, target = declaration.uri, declaration.node
         local targetAst = assert(vm.files[targetUri])
         local generics, aliasedType = genericAliasBody(targetAst, target)
-        if not aliasedType then
+        local body = targetAst.data[target]
+        if type(body) == 'string' and not vm.enableCustomAliases then
             return nil, false
         end
-        local following = targetAst.next[aliasedType]
-        if following and targetAst.kind[following] ~= 'cat-tail' then
-            return nil, false
+        if type(body) ~= 'string' then
+            if not aliasedType then
+                return nil, false
+            end
+            local following = targetAst.next[aliasedType]
+            if following and targetAst.kind[following] ~= 'cat-tail' then
+                return nil, false
+            end
         end
         local bindings
+        local parameters
         if generics then
-            local parameters = genericAliasParameters(vm, declaration)
+            parameters = genericAliasParameters(vm, declaration)
             local arguments = alias.arguments
             if not parameters or not arguments or arguments.n ~= #parameters then
                 return nil, false
@@ -1078,7 +1116,12 @@ function ls.vm.expandAliases(value, seen)
         end
         seen[targetUri] = visited
         visited[target] = true
-        local value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings)
+        local value, complete
+        if type(body) == 'string' then
+            value, complete = evaluateCustomAlias(body, alias.arguments, parameters)
+        else
+            value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings)
+        end
         if complete then
             value, complete = ls.vm.expandAliases(value, seen)
         end

@@ -57,10 +57,11 @@ end
 
 ---@param code string
 ---@param options? table
+---@param enableCustomAliases? boolean
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateReturn(code, options)
-    local vm = newVM()
+local function evaluateReturn(code, options, enableCustomAliases)
+    local vm = newVM(enableCustomAliases)
     local ast = publishCode(vm, code, options)
     return vm:evaluate('test.lua', returnRead(ast))
 end
@@ -146,12 +147,110 @@ return
     lt.assertEquals(visible, false)
 end
 
-local function expectReturnView(code, expected, options)
-    local value, complete = evaluateReturn(code, options)
+local function expectReturnView(code, expected, options, enableCustomAliases)
+    local value, complete = evaluateReturn(code, options, enableCustomAliases)
     lt.assertEquals(complete, true, code)
     value, complete = ls.vm.expandAliases(value)
     lt.assertEquals(complete, true, code)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
+end
+
+expectReturnView([=[
+--[[@@@ alias Union<A, B>
+return args[1] | args.B
+]]
+---@alias Union<A, B> 'ordinary'
+---@type Union<1, false>
+local value
+return value
+]=], '1 | false | "ordinary"', nil, true)
+
+expectReturnView([=[
+--[[@@@ alias Isolated<T>
+if _G or os or io or debug or require or load or package or ls or getmetatable then
+    return value(false)
+end
+if args.T.__init or args.T.__index or args.T.value then
+    return value(false)
+end
+_ENV.ls = value(false)
+return value(true)
+]]
+---@type Isolated<1>
+local value
+return value
+]=], 'true', nil, true)
+
+expectReturnView([=[
+--[[@@@ alias ExplicitNil
+return value(nil)
+]]
+---@type ExplicitNil
+local value
+return value
+]=], 'nil', nil, true)
+
+do
+    local code = [=[
+--[[@@@ alias CustomResult
+return value(true)
+]]
+---@type CustomResult
+local value
+return value
+]=]
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true)
+    local _, expanded = ls.vm.expandAliases(value)
+    lt.assertEquals(expanded, false)
+end
+
+do
+    local value, complete = evaluateReturn([=[
+--[[@@@ alias InvalidResult
+return {}
+]]
+---@type InvalidResult
+local value
+return value
+]=], nil, true)
+    lt.assertEquals(complete, true)
+    local _, expanded = ls.vm.expandAliases(value)
+    lt.assertEquals(expanded, false)
+end
+
+do
+    local vm = newVM(true)
+    local ast = publishCode(vm, [[
+---@type Replaceable
+local value
+return value
+]])
+    local function expectExpansion(expected, expectedComplete)
+        local value, complete = vm:evaluate('test.lua', returnRead(ast))
+        lt.assertEquals(complete, true)
+        local result, expanded = ls.vm.expandAliases(value)
+        lt.assertEquals(result, expected)
+        lt.assertEquals(expanded, expectedComplete)
+    end
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return value(os)
+]]
+]=])
+    expectExpansion(nil, true)
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return os.time()
+]]
+]=])
+    expectExpansion(nil, false)
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return value(2)
+]]
+]=])
+    expectExpansion(2, true)
 end
 
 local function expectSignature(code, expected)

@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, typeNameGeneric?: string, expression?: integer, pack?: VM.ValuePack }
+---@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, typeNameExpression?: integer, expression?: integer, pack?: VM.ValuePack }
 
 ---@class VM.Signature
 ---@field [table] boolean?
@@ -39,19 +39,42 @@ end
 ---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@param generics table<string, true|integer>
----@return string?
+---@return string? name
+---@return string prefix
+---@return string suffix
 local function typeNameGeneric(ast, nodeId, generics)
-    nodeId = unwrapSignatureType(ast, nodeId)
-    if ast.kind[nodeId] ~= 'cat-name' then
-        return nil
-    end
     local template = ast.first[nodeId]
-    if ast.kind[template] ~= 'cat-template' then
-        return nil
+    if ast.kind[nodeId] == 'cat-name' and ast.kind[template] == 'cat-template' and not ast.next[template] then
+        local prefix, name, suffix = ast.data[nodeId]:match('^([^`]*)`([^`]+)`([^`]*)$')
+        if name and generics[name] then
+            return name, prefix, suffix
+        end
     end
-    local name = ast.data[template]
-    if generics[name] and ast.data[nodeId] == '`' .. name .. '`' then
-        return name
+    return nil, '', ''
+end
+
+---@param ast LuaParser.Ast
+---@param nodeId? integer
+---@param generics table<string, true|integer>
+---@return VM.Value? value
+local function typeNameParameter(ast, nodeId, generics)
+    nodeId = unwrapSignatureType(ast, nodeId)
+    local kind = ast.kind[nodeId]
+    if kind == 'cat-array' or kind == 'cat-optional' then
+        local value = typeNameParameter(ast, ast.first[nodeId], generics)
+        if not value then
+            return nil
+        end
+        if kind == 'cat-array' then
+            return ls.vm.createArray(value)
+        end
+        local members = ls.vm.createUnion()
+        members:add(value)
+        members:add(nil)
+        return members:result()
+    end
+    if typeNameGeneric(ast, nodeId, generics) then
+        return ls.vm.typeValue('string')
     end
 end
 
@@ -209,9 +232,16 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
     end
     nodeId = unwrapSignatureType(ast, nodeId)
     local mode = ast.data[entry]
-    local template = ast.kind[entry] == 'cat-param' and not mode and typeNameGeneric(ast, nodeId, generics)
-    if template then
-        return { name = name, type = 'string', typeNameGeneric = template }
+    local typeName = ast.kind[entry] == 'cat-param' and (not mode or mode == 'optional')
+                 and typeNameParameter(ast, nodeId, generics)
+    if typeName then
+        return {
+            name = name,
+            type = ls.vm.valueType(typeName),
+            value = typeName,
+            optional = mode == 'optional' or nil,
+            typeNameExpression = nodeId,
+        }
     end
     local kind = ast.kind[nodeId]
     local generic = kind == 'cat-name' and generics[ast.data[nodeId]] ~= nil or nil
@@ -486,10 +516,14 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
             local name = ast.data[parameter]
             local entry = parameterEntries?[name]
             local typeNode = entry and ast.next[ast.first[entry]] or nil
-            local template = typeNameGeneric(ast, typeNode, generics)
+            local typeName = typeNameParameter(ast, typeNode, generics)
             local typed, complete
-            if template then
-                typed, complete = { type = 'string', typeNameGeneric = template }, true
+            if typeName then
+                typed, complete = {
+                    type = ls.vm.valueType(typeName),
+                    value = typeName,
+                    typeNameExpression = typeNode,
+                }, true
             else
                 typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics)
             end
@@ -501,7 +535,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                 type = typed.type,
                 value = typed.value,
                 generic = typed.generic,
-                typeNameGeneric = typed.typeNameGeneric,
+                typeNameExpression = typed.typeNameExpression,
                 expression = typed.expression,
                 optional = ast.data[entry] == 'optional' or nil,
             }
@@ -569,14 +603,34 @@ end
 ---@param actual? VM.Value
 ---@param tableLiteral true?
 ---@param side? VM.CallbackSlot
+---@param typeName? boolean
 ---@return boolean complete
-function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, side)
+function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, side, typeName)
     local vm = self.vm
     local uri = scope.uri
     local generics = scope.generics
     local ast = assert(vm.files[uri])
     nodeId = assert(unwrapSignatureType(ast, nodeId))
     local kind = ast.kind[nodeId]
+    if typeName then
+        if kind == 'cat-optional' then
+            return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), actual, tableLiteral, side, typeName)
+        end
+        if kind == 'cat-name' then
+            local name, prefix, suffix = typeNameGeneric(ast, nodeId, generics)
+            local members = ls.vm.asUnion(actual) or { actual, n = 1 }
+            for index = 1, members.n do
+                local member = members[index]
+                if name and type(member) == 'string' then
+                    local candidate, complete = ls.vm.evaluateNamedType(vm, uri, prefix .. member .. suffix)
+                    if complete and not self:addCandidate(scope, name, candidate, side) then
+                        return false
+                    end
+                end
+            end
+            return true
+        end
+    end
     if kind == 'cat-name' then
         local name = ast.data[nodeId]
         if generics[name] then
@@ -770,7 +824,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
             return true
         end
         if array then
-            return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), array[1], nil, side)
+            return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), array[1], nil, side, typeName)
         end
         local indexer = abstract?.indexer
         if indexer then
@@ -780,7 +834,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
             end
             local keyType = ls.vm.asType(key)?.type
             if keyType == 'integer' or keyType == 'number' then
-                return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), indexer[2], nil, side)
+                return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), indexer[2], nil, side, typeName)
             end
         end
         if tuple then
@@ -791,12 +845,12 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
             for index = 1, tuple.n do
                 elements:add(tuple[index])
             end
-            return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), elements:result(), nil, side)
+            return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), elements:result(), nil, side, typeName)
         end
         if tableLiteral and type(expanded) == 'table' then
             local elements = ls.vm.getTableArrayElements(expanded)
             if elements.n > 0 then
-                return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), elements:result(), nil, side)
+                return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), elements:result(), nil, side, typeName)
             end
         end
         return true
@@ -937,12 +991,9 @@ function Inference:inferTypeArguments(arguments, tableLiterals)
     for index, parameter in ipairs(signature.parameters) do
         local name = parameter.generic and parameter.type or nil
         local actual = arguments[index]
-        if parameter.typeNameGeneric then
-            if type(actual) == 'string' then
-                local candidate, complete = ls.vm.evaluateNamedType(vm, assert(signature.uri), actual)
-                if complete and not self:addCandidate(self.scope, parameter.typeNameGeneric, candidate) then
-                    return nil
-                end
+        if parameter.typeNameExpression then
+            if not self:inferCompoundArgument(self.scope, parameter.typeNameExpression, actual, tableLiterals[index], nil, true) then
+                return nil
             end
         elseif parameter.expression and not parameter.variadic then
             if not self:inferCompoundArgument(self.scope, parameter.expression, actual, tableLiterals[index]) then

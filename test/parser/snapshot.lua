@@ -988,6 +988,25 @@ TEST [[---@alias Alias<T> Prefix.`T`]] {
 }
 
 TEST [[
+---@class n-Foo-2
+---@class n.Foo.2
+---@class Foo*
+---@param names n-`T`-2[]
+]] {
+    tree = { kind = 'chunk',
+        { kind = 'class', data = 'n-Foo-2' },
+        { kind = 'class', data = 'n.Foo.2' },
+        { kind = 'class', data = 'Foo*' },
+        { kind = 'cat-param', { kind = 'cat-param-entry',
+            { kind = 'cat-entry-name', data = 'names' },
+            { kind = 'cat-array',
+                { kind = 'cat-name', data = 'n-`T`-2', { kind = 'cat-template', data = 'T' } },
+            },
+        } },
+    },
+}
+
+TEST [[
 ---@type Box<
 --- string,
 --- fun(

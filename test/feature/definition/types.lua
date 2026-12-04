@@ -27,6 +27,60 @@ value:<?bar?>()
 ]]
 
 TEST_DEF [[
+---@class n-Foo-2
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param names n-`T`-2[]
+---@return T
+local function resolve(names) end
+
+local value = resolve({ 'Foo' })
+value:<?bar?>()
+]]
+
+TEST_DEF [[
+---@class n-Foo-2
+local Foo = {}
+function Foo:bar() end
+
+---@generic T
+---@param names n-`T`-2[]
+---@return T
+local function resolve(names) end
+
+local value = resolve({ Foo })
+value:<?bar?>()
+]]
+
+TEST_DEF [[
+---@class n.Foo.2
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param name n.`T`.2
+---@return T
+local function resolve(name) end
+
+resolve('Foo'):<?bar?>()
+]]
+
+TEST_DEF [[
+---@class Foo*
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param name `T`*?
+---@return T
+local function resolve(name) end
+
+resolve('Foo'):<?bar?>()
+]]
+
+TEST_DEF [[
 ---@class Parent
 local Parent = {}
 function Parent:<!run!>() end

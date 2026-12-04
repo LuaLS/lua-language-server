@@ -51,6 +51,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 在签名声明文件解析该类型名并按普通泛型候选规则实例化返回槽；类成员的定义 SHALL 复用既有 VM 字段查询
 - **AND** 形参类型仍为 `string`；非字符串或未解析的名字 SHALL NOT 提供候选；普通泛型 SHALL 保留实参原值
 
+#### Scenario: 单占位符模板保留前后缀和数组形状
+- **WHEN** 固定形参使用带字面前后缀的反引号泛型，直接接收字符串或从数组元素取得字符串
+- **THEN** VM SHALL 拼接类型名并在签名声明文件解析；形参 SHALL 保留对应的字符串、可空或数组结构
+- **AND** 非字符串、未解析的名称和表的具名字段 SHALL NOT 提供数组模板候选
+
 #### Scenario: 泛型绑定代入整个签名
 - **WHEN** 以 `42` 和 `nil` 调用 `fun<T>(value: T, other: T?): (T?, T | false, T & number)`
 - **THEN** VM SHALL 由 `value` 推断 `T = 42`，将形参实例化为 `42` 和 `42 | nil`，再从实例化后的签名依次读取 `42 | nil`、`42 | false` 和 `42`

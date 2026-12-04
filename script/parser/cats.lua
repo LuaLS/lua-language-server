@@ -93,9 +93,16 @@ local function parse(text, offset, ast, add, report, minor, castTarget)
     ---@return integer?
     local function identifier(kind)
         local name, tokenKind, position = peek()
-        if kind == 'cat-name' and position then
+        if position and kind == 'class' then
+            local spelling = text:match('^[%a_\128-\255][%w_\128-\255%.%*%-]*', position + 1)
+            if spelling then
+                local finish = position + #spelling
+                tokens:fastForward(finish)
+                return add(kind, offset + position, offset + finish, spelling)
+            end
+        elseif position and kind == 'cat-name' then
             local spelling = text:match('^[%a_`\128-\255][%w_`\128-\255%.%*%-]*', position + 1)
-            if spelling?:find('`', 1, true) then
+            if spelling and spelling:find('`', 1, true) then
                 local finish = position + #spelling
                 tokens:fastForward(finish)
                 local nodeId = add(kind, offset + position, offset + finish, spelling)

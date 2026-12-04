@@ -93,6 +93,34 @@ return identity('Foo')
 ]], 'Foo')
 
 expectReturn([[
+---@alias Name.Foo.End 42
+---@type fun<T>(names: Name.`T`.End[]): T
+local resolve
+return resolve({ 'Missing', 'Foo' })
+]], 42)
+
+expectReturnType([[
+---@alias Name.Foo.End 42
+---@type fun<T>(names: Name.`T`.End[]): T
+local resolve
+return resolve({ extra = 'Foo' })
+]], 'any')
+
+do
+    local signature, complete = evaluateReturn [[
+---@generic T
+---@param names Name.`T`.End[]
+---@return T
+local function resolve(names) end
+return resolve
+]]
+    lt.assertEquals(complete, true)
+    assert(ls.vm.isSignature(signature))
+    ---@cast signature VM.Signature
+    lt.assertEquals(ls.vm.viewValue(signature.parameters[1].value), 'string[]')
+end
+
+expectReturn([[
 ---@class Parent
 local Parent = {}
 function Parent:run() return 1 end

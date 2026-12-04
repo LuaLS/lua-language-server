@@ -187,6 +187,13 @@
 - 代码：`script/vm/annotation.lua` 的别名展开，`script/vm/union.lua` 的不透明包装，`script/vm/vm.lua` 的显式执行开关。
 - 状态：成立；未加入资源限制、模块返回值或编辑器回调，外部语义诊断基线不可测。
 
+## S26 模块返回值按调用文件解析并保留字段位置
+
+- 断言：签名内别名按声明文件绑定，只读模块返回接口按调用文件解析；同名模块不串用。具名字段跳到当前模块快照中的来源，缺字段、过时快照、撤销和循环不返回旧位置。同名普通函数不触发模块查询。
+- 证据：`test/feature/definition/init.lua`，定义套件覆盖 `require`、其他函数名、调用方目录、更新前后和循环。
+- 代码：`script/vm/annotation.lua` 传入只读接口，`script/vm/signature.lua` 保留调用文件，`script/scope/scope.lua` 复用路径查找，`script/vm/semantic.lua` 查询当前快照。
+- 状态：成立；默认工作区仍禁用 Custom 执行，目标工程语义诊断基线不可测。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

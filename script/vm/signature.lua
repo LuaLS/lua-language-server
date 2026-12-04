@@ -1042,8 +1042,9 @@ end
 ---@param bindings table<string, VM.ValuePack?>
 ---@param packs table<string, VM.ValuePack?>
 ---@param typeBindings? table<string, VM.ValuePack?>
+---@param callUri Uri
 ---@return VM.Signature?
-local function instantiateSignature(vm, signature, bindings, packs, typeBindings)
+local function instantiateSignature(vm, signature, bindings, packs, typeBindings, callUri)
     local uri = assert(signature.uri)
     if signature.outerBindings then
         local combined = {}
@@ -1080,7 +1081,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
                 local value, pack
                 if entry.expression then
                     local complete
-                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, expressionBindings)
+                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, expressionBindings, key == 'returns' and callUri or nil)
                     if not complete then
                         return nil
                     end
@@ -1203,7 +1204,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
             typeBindings[name] = { value, n = 1 }
         end
     end
-    local instance = instantiateSignature(context.vm, signature, bindings, packs, typeBindings)
+    local instance = instantiateSignature(context.vm, signature, bindings, packs, typeBindings, uri)
     if not instance then
         return nil, false
     end

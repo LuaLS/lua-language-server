@@ -41,6 +41,29 @@ function M:getMainReturn(uri)
     return self:evaluate(uri, result)
 end
 
+--- 求取当前模块快照的首返回值，保留具名字段来源。
+---@param uri Uri
+---@return VM.Value? value
+---@return boolean complete
+function M:getModuleReturn(uri)
+    return self:withEvaluation(function (context)
+        local ast = self:getCurrentSnapshot(uri)
+        if not ast then
+            return nil, false
+        end
+        local statement = firstReturn(ast, ast.root)
+        local result = statement and ast.first[statement]
+        if not result then
+            return nil, false
+        end
+        local value, complete = ls.vm.evaluateNode(context, uri, result)
+        if not complete then
+            return nil, false
+        end
+        return ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, result)
+    end)
+end
+
 ---@param value? VM.Value
 ---@param constraint? VM.Value
 ---@return VM.Value? member

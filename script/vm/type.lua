@@ -14,6 +14,7 @@
 ---@field aliases? VM.TypeDeclaration[]
 ---@field owner? VM
 ---@field generation? integer
+---@field callUri? Uri
 ---@field real? number
 ---@field imag? number
 local M = Class 'VM.Type'
@@ -415,7 +416,8 @@ local function sameAbstractType(leftType, rightType, seen)
             end
         end
     end
-    if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation then
+    if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation
+    or leftType.callUri ~= rightType.callUri then
         return false
     end
     if not leftClasses or not rightClasses then

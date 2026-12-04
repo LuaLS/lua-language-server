@@ -1,5 +1,6 @@
 ---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
 ---@alias VM.Declarations table<Uri, integer[]>
+---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
 ---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>> }
 
 ---@class VM
@@ -34,14 +35,17 @@ end
 
 --- 创建独立的 VM；仅在调用方显式启用时执行自定义别名求值体。
 ---@param enableCustomAliases? boolean
+---@param resolveModule? VM.ModuleResolver
 ---@return VM
-function ls.vm.create(enableCustomAliases)
-    return New 'VM' (enableCustomAliases)
+function ls.vm.create(enableCustomAliases, resolveModule)
+    return New 'VM' (enableCustomAliases, resolveModule)
 end
 
 ---@param enableCustomAliases? boolean
-function M:__init(enableCustomAliases)
+---@param resolveModule? VM.ModuleResolver
+function M:__init(enableCustomAliases, resolveModule)
     self.enableCustomAliases = enableCustomAliases == true
+    self.resolveModule = resolveModule
     self.files = {}
     self.fileStates = {}
     self.generation = 0

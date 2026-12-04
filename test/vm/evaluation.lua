@@ -1436,6 +1436,83 @@ return choose('text')
 ]], true)
 
 expectReturn([[
+---@generic T
+---@overload fun(value: T): T
+local function identity(value) end
+local first = identity(42)
+return identity(first and 'text')
+]], 'text')
+
+expectReturn([[
+---@generic T
+---@overload fun(value: T, enabled: boolean): T
+---@param value T
+---@return T
+local function choose(value, enabled) end
+return choose(choose(42) and 'text', true)
+]], 'text')
+
+expectReturn([[
+---@overload fun(value: T): T
+---@generic T: number
+local function identity(value) end
+return identity(42)
+]], 42)
+
+expectReturn([[
+---@generic T
+---@overload fun(value: T): T - nil
+local function identity(value) end
+return identity(42)
+]], 42)
+
+expectReturn([[
+---@alias Answer 42
+---@generic T
+---@overload fun(name: `T`): T
+local function resolve(name) end
+return resolve('Answer')
+]], 42)
+
+expectReturnType([[
+---@generic T: number
+---@overload fun(value: T): T
+local function identity(value) end
+return identity('text')
+]], 'number')
+
+expectReturn([[
+---@generic T: string
+---@overload fun<T: number>(value: T): T
+local function identity(value) end
+return identity(42)
+]], 42)
+
+expectReturn([[
+---@generic T
+---@overload fun(callback: fun(value: T): T, value: T): T
+local function apply(callback, value) end
+---@param value number
+---@return number
+local function identity(value) return value end
+return apply(identity, 42)
+]], 42)
+
+expectReturnType([[
+---@generic T: Missing
+---@overload fun(value: string): integer
+local function identity(value) end
+return identity('text')
+]], 'integer')
+
+expectReturnType([[
+---@generic T: Missing
+---@overload fun(callback: fun<T>(value: T): T): boolean
+local function apply(callback) end
+return apply(nil)
+]], 'boolean')
+
+expectReturn([[
 ---@overload fun(value: string): true
 ---@overload fun(value: integer): false
 local function choose(value) end

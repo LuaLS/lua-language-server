@@ -994,7 +994,7 @@ function ls.vm.evaluateNamedType(vm, uri, name, callUri)
     end
     local declarations, isClass = typeDeclarations(vm, uri, name)
     if #declarations == 0 then
-        return nil, false
+        return ls.vm.createType(name), true
     end
     if isClass then
         for _, declaration in ipairs(declarations) do
@@ -1089,6 +1089,9 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
                 end
             end
             if type(name) ~= 'string' then
+                return nil
+            end
+            if not ls.vm.isBasicType(name) and #typeDeclarations(vm, declarationUri, name) == 0 then
                 return nil
             end
             local value, complete = ls.vm.evaluateNamedType(vm, declarationUri, name, callUri)

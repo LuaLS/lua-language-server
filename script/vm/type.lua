@@ -478,6 +478,12 @@ local function basicKind(value, abstract)
         if not abstract.classes and basicTypes[abstract.type] then
             return abstract.type
         end
+        if not abstract.classes and not abstract.aliases
+        and not abstract.array and not abstract.tuple
+        and not abstract.indexer and not abstract.indexers
+        and not abstract.fields and not abstract.arguments then
+            return abstract.type
+        end
         return nil
     end
     if ls.vm.isFunctionSignature(value) then

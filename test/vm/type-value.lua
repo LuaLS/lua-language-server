@@ -143,8 +143,10 @@ return
     local value, complete = vm:evaluate('owner.lua', returnRead(owner))
     lt.assertEquals(complete, true)
     lt.assertEquals(#assert(assert(ls.vm.asType(value)).aliases), 1)
-    local _, visible = vm:evaluate('other.lua', returnRead(other))
-    lt.assertEquals(visible, false)
+    local unresolved, visible = vm:evaluate('other.lua', returnRead(other))
+    lt.assertEquals(visible, true)
+    lt.assertEquals(ls.vm.viewValue(unresolved), 'Hidden')
+    lt.assertEquals(ls.vm.asType(unresolved)?.aliases, nil)
 end
 
 local function expectReturnView(code, expected, options, enableCustomAliases)

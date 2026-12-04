@@ -74,7 +74,7 @@ lt.assertEquals(canCast(
 lt.assertEquals(canCast(
     ls.vm.createArray(ls.vm.createType 'Record'),
     ls.vm.createIndexTable(integer, string)
-), nil)
+), false)
 
 local function unionOf(...)
     local union = ls.vm.createUnion()
@@ -104,7 +104,10 @@ directions(optional, unknown, false, true)
 directions(unionOf(unknown, nil), nil, false, true)
 directions(false, unknown, true, true)
 
-lt.assertEquals(canCast(createType 'Record', number), nil)
+local missing = createType 'Missing'
+directions(missing, createType 'userdata', false, false)
+directions(missing, createType 'Missing', true, true)
+lt.assertEquals(canCast(createType 'Record', number), false)
 
 local snapshot = require 'parser'
 local returnRead = require 'test.vm.return-read'

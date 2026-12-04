@@ -110,26 +110,6 @@ TEST_DEF [[
 ]]
 
 TEST_DEF [[
----@type <!fun():void!>
-local <?<!f!>?>
-]]
-
-TEST_DEF [[
----@param f <!fun():void!>
-function t(<?<!f!>?>) end
-]]
-
-TEST_DEF [[
----@vararg <!fun():void!>
-function f(<?...?>) end
-]]
-
-TEST_DEF [[
----@param ... <!fun():void!>
-function f(<?...?>) end
-]]
-
-TEST_DEF [[
 local function f()
     local x
     return x
@@ -970,18 +950,6 @@ TEST_DEF [[
 
 ---@type A
 local t = {
-    <?x?> = 1,
-}
-]]
-
-TEST_DEF [[
----@class A
----@field <!x!> number
-
----@param a A
-local function f(a) end
-
-f {
     <?x?> = 1,
 }
 ]]

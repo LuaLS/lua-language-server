@@ -561,7 +561,7 @@ local Container = {}
 function Container:getBad()
     return {}
 end
-]], { 'undefined-doc-name' })
+]], { 'undefined-doc-name', 'return-type-mismatch' })
 
 expectDiagnostics([[
 ---@param x falsy

@@ -298,6 +298,31 @@ function f(<?...?>) end
 ]]
 
 TEST_DEF [[
+---@type <!fun():void!>
+local <?<!f!>?>
+]]
+
+TEST_DEF [[
+---@param f <!fun():void!>
+function t(<?<!f!>?>) end
+]]
+
+TEST_DEF [[
+---@param f <!fun(x: MissingInput)!>
+function t(<?<!f!>?>) end
+]]
+
+TEST_DEF [[
+---@vararg <!fun():void!>
+function f(<?...?>) end
+]]
+
+TEST_DEF [[
+---@param ... <!fun():void!>
+function f(<?...?>) end
+]]
+
+TEST_DEF [[
 ---@alias A <!fun()!>
 
 ---@type A
@@ -711,4 +736,16 @@ for i, v in ipairs(items) do
     local v2 = v[1]
     local result = v2.<?run?>
 end
+]]
+
+TEST_DEF [[
+---@class A
+---@field <!x!> number
+
+---@param a A
+local function f(a) end
+
+f {
+    <?x?> = 1,
+}
 ]]

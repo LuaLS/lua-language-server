@@ -46,6 +46,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **WHEN** 将 `42` 或读点值已知为 `42` 的局部变量传给 `fun<T>(value: T): T`
 - **THEN** VM SHALL 绑定并返回字面量 `42`
 
+#### Scenario: 反引号泛型形参从字符串读值绑定类型名
+- **WHEN** 固定形参的类型是反引号包住的单个泛型名，且实参读值为可解析的字符串字面量
+- **THEN** VM SHALL 在签名声明文件解析该类型名并按普通泛型候选规则实例化返回槽；类成员的定义 SHALL 复用既有 VM 字段查询
+- **AND** 形参类型仍为 `string`；非字符串或未解析的名字 SHALL NOT 提供候选；普通泛型 SHALL 保留实参原值
+
 #### Scenario: 泛型绑定代入整个签名
 - **WHEN** 以 `42` 和 `nil` 调用 `fun<T>(value: T, other: T?): (T?, T | false, T & number)`
 - **THEN** VM SHALL 由 `value` 推断 `T = 42`，将形参实例化为 `42` 和 `42 | nil`，再从实例化后的签名依次读取 `42 | nil`、`42 | false` 和 `42`

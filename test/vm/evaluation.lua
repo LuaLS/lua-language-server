@@ -44,6 +44,55 @@ local function expectReturnType(code, expected, options)
 end
 
 expectReturn([[
+---@class Foo
+local Foo = {}
+function Foo:bar() return 42 end
+
+---@generic T
+---@param name `T`
+---@return T
+local function resolve(name) end
+
+local name = 'Foo'
+return resolve(name):bar()
+]], 42)
+
+expectReturn([[
+---@alias Answer 42
+---@type fun<T>(name: `T`): T
+local resolve
+return resolve('Answer')
+]], 42)
+
+expectReturnType([[
+---@generic T
+---@param name `T`
+---@return T
+local function resolve(name) end
+return resolve('MissingType')
+]], 'any')
+
+expectReturnType([[
+---@class Foo
+local Foo = {}
+---@generic T
+---@param name `T`
+---@return T
+local function resolve(name) end
+return resolve(Foo)
+]], 'any')
+
+expectReturn([[
+---@class Foo
+local Foo = {}
+---@generic T
+---@param name T
+---@return T
+local function identity(name) end
+return identity('Foo')
+]], 'Foo')
+
+expectReturn([[
 ---@class Parent
 local Parent = {}
 function Parent:run() return 1 end

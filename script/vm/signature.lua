@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, expression?: integer, pack?: VM.ValuePack }
+---@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, typeNameGeneric?: string, expression?: integer, pack?: VM.ValuePack }
 
 ---@class VM.Signature
 ---@field [table] boolean?
@@ -34,6 +34,25 @@ local function unwrapSignatureType(ast, nodeId)
         nodeId = ast.first[nodeId]
     end
     return nodeId
+end
+
+---@param ast LuaParser.Ast
+---@param nodeId? integer
+---@param generics table<string, true|integer>
+---@return string?
+local function typeNameGeneric(ast, nodeId, generics)
+    nodeId = unwrapSignatureType(ast, nodeId)
+    if ast.kind[nodeId] ~= 'cat-name' then
+        return nil
+    end
+    local template = ast.first[nodeId]
+    if ast.kind[template] ~= 'cat-template' then
+        return nil
+    end
+    local name = ast.data[template]
+    if generics[name] and ast.data[nodeId] == '`' .. name .. '`' then
+        return name
+    end
 end
 
 ---@param ast LuaParser.Ast
@@ -190,6 +209,10 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
     end
     nodeId = unwrapSignatureType(ast, nodeId)
     local mode = ast.data[entry]
+    local template = ast.kind[entry] == 'cat-param' and not mode and typeNameGeneric(ast, nodeId, generics)
+    if template then
+        return { name = name, type = 'string', typeNameGeneric = template }
+    end
     local kind = ast.kind[nodeId]
     local generic = kind == 'cat-name' and generics[ast.data[nodeId]] ~= nil or nil
     local typeName = 'any'
@@ -463,7 +486,13 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
             local name = ast.data[parameter]
             local entry = parameterEntries?[name]
             local typeNode = entry and ast.next[ast.first[entry]] or nil
-            local typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics)
+            local template = typeNameGeneric(ast, typeNode, generics)
+            local typed, complete
+            if template then
+                typed, complete = { type = 'string', typeNameGeneric = template }, true
+            else
+                typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics)
+            end
             if not complete then
                 return nil, false
             end
@@ -472,6 +501,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                 type = typed.type,
                 value = typed.value,
                 generic = typed.generic,
+                typeNameGeneric = typed.typeNameGeneric,
                 expression = typed.expression,
                 optional = ast.data[entry] == 'optional' or nil,
             }
@@ -907,7 +937,14 @@ function Inference:inferTypeArguments(arguments, tableLiterals)
     for index, parameter in ipairs(signature.parameters) do
         local name = parameter.generic and parameter.type or nil
         local actual = arguments[index]
-        if parameter.expression and not parameter.variadic then
+        if parameter.typeNameGeneric then
+            if type(actual) == 'string' then
+                local candidate, complete = ls.vm.evaluateNamedType(vm, assert(signature.uri), actual)
+                if complete and not self:addCandidate(self.scope, parameter.typeNameGeneric, candidate) then
+                    return nil
+                end
+            end
+        elseif parameter.expression and not parameter.variadic then
             if not self:inferCompoundArgument(self.scope, parameter.expression, actual, tableLiterals[index]) then
                 return nil
             end

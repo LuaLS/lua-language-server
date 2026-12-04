@@ -1,4 +1,32 @@
 TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:<!bar!>() end
+
+---@generic T
+---@param name `T`
+---@return T
+local function resolve(name) end
+
+local value = resolve('Foo')
+value:<?bar?>()
+]]
+
+TEST_DEF [[
+---@class Foo
+local Foo = {}
+function Foo:bar() end
+
+---@generic T
+---@param name T
+---@return T
+local function resolve(name) end
+
+local value = resolve('Foo')
+value:<?bar?>()
+]]
+
+TEST_DEF [[
 ---@class Parent
 local Parent = {}
 function Parent:<!run!>() end

@@ -27,3 +27,10 @@
 - 证据：`test/feature/definition/field.lua`、`test/feature/definition/special.lua`、`test/vm/evaluation.lua`。
 - 代码：`script/vm/field.lua`、`script/vm/type.lua`、`script/vm/annotation.lua`、`script/vm/union.lua`。
 - 状态：成立（2026-12-04）；不包含调用对原表的副作用。
+
+## F5 反引号泛型形参从字符串读值解析类型名
+
+- 断言：固定形参上的单个反引号泛型可从字符串字面量或读点已知的字符串解析类和别名，类返回值的成员可求值并跳转。普通泛型保留字符串；找不到类型名或实参不是字符串时，不提供该泛型候选。
+- 证据：`test/vm/evaluation.lua`、`test/feature/definition/types.lua`。
+- 代码：`script/vm/signature.lua`、`script/vm/annotation.lua`。
+- 状态：成立（2026-12-04）；未验证模板前后缀、命名空间模板及数组组合。

@@ -955,6 +955,16 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
     if binding then
         return abstractTypeValue(binding[1])
     end
+    return ls.vm.evaluateNamedType(vm, uri, name)
+end
+
+--- 按文件可见性解析非参数化的注解类型名。
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateNamedType(vm, uri, name)
     if ls.vm.isBasicType(name) then
         return ls.vm.typeValue(name), true
     end

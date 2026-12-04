@@ -1,16 +1,6 @@
 local config = test.scope.config
 config:set(test.fileUri, 'Lua.type.castNumberToInteger', false)
 TEST_DEF [[
----@class <!A!>
----@class B : <?A?>
-]]
-
-TEST_DEF [[
----@class <!A!>
----@type B|<?A?>
-]]
-
-TEST_DEF [[
 ---@class Class
 local <?<!t!>?>
 ---@type Class
@@ -115,11 +105,6 @@ end
 ]]
 
 TEST_DEF [[
----@alias <!B!> A
----@type <?B?>
-]]
-
-TEST_DEF [[
 ---@class <!Class!>
 ---@param a <?Class?>
 ]]
@@ -142,30 +127,6 @@ function f(<?...?>) end
 TEST_DEF [[
 ---@param ... <!fun():void!>
 function f(<?...?>) end
-]]
-
-TEST_DEF [[
----@alias A <!fun()!>
-
----@type A
-local <!<?x?>!>
-]]
-
-TEST_DEF [[
----@class A: <!{}!>
-
----@type A
-local <!<?x?>!>
-]]
-
-TEST_DEF [[
----@overload <!fun(y: boolean)!>
----@param x number
----@param y boolean
----@param z string
-function <!f!>(x, y, z) end
-
-print(<?f?>)
 ]]
 
 TEST_DEF [[
@@ -227,13 +188,6 @@ end
 ]]
 
 TEST_DEF [[
-AAA = {}
-AAA.<!BBB!> = 1
-
----@see <?AAA.BBB?>
-]]
-
-TEST_DEF [[
 ---@class AAAA
 ---@field a AAAA
 AAAA = {};
@@ -243,23 +197,6 @@ function AAAA:<!SSDF!>()
 end
 
 AAAA.a.<?SSDF?>
-]]
-
-TEST_DEF [[
----@return <!fun()!>
-local function f() end
-
-local <?<!r!>?> = f()
-]]
-
-TEST_DEF [[
----@generic T
----@param p T
----@return T
-local function f(p) end
-
-local k = <!function () end!>
-local <?<!r!>?> = f(k)
 ]]
 
 TEST_DEF [[

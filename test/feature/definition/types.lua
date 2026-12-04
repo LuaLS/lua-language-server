@@ -204,6 +204,22 @@ TEST_DEF [[
 ]]
 
 TEST_DEF [[
+---@alias <!B!> A
+---@type <?B?>
+]]
+
+TEST_DEF [[
+---@class X
+---@field <!a!> string
+
+---@class Y: X
+
+---@type Y
+local y
+return y.<?a?>
+]]
+
+TEST_DEF [[
 ---@class <!Class!>
 ---@param value <?Class?>
 function f(value) end

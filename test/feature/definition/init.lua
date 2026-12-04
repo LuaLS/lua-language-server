@@ -66,7 +66,6 @@ function require(name) end
 function import(name) end
 ]=], function (_, _, scope)
     local vm = scope.vm
-    vm.enableCustomAliases = true
 
     local left = scope.uri / 'left' / 'sample.lua'
     local right = scope.uri / 'right' / 'sample.lua'
@@ -124,7 +123,6 @@ return t.x, t.missing
     assert(scope:awaitSnapshot(rightCaller))
     check(rightCaller)
 
-    vm.enableCustomAliases = false
     for _, uri in ipairs { right, leftCaller, rightCaller } do
         vm:publish(uri, nil)
     end
@@ -161,11 +159,39 @@ return m.x
     local value, complete = scope.vm:getMainReturn(caller)
     lt.assertEquals(complete, true)
     lt.assertEquals(value, 42)
+    local alternate = workspace.uri / 'other' / 'sample' / 'init.lua'
+    local alternateFile <close> = ls.file.setServerText(alternate, 'return { x = 99 }')
+    workspace.uriSet[alternate] = true
+    assert(scope:awaitSnapshot(alternate))
+    scope.config:set(caller, 'Lua.runtime.pathStrict', false)
     local moduleOffset = assert(callerCode:find("'sample'", 1, true)) + 2
     results = ls.feature.definition(caller, moduleOffset)
-    lt.assertEquals(#results, 1)
+    lt.assertEquals(#results, 2)
     lt.assertEquals(results[1].uri, target)
-    lt.assertEquals(results[1].range, { 0, 0 })
+    lt.assertEquals(results[2].uri, alternate)
+    local hover = assert(ls.feature.hover(caller, moduleOffset))
+    lt.assertEquals(hover.items[1].label, '模块')
+    local line = '* [{}]({}) （搜索路径：`?/init.lua`）'
+    lt.assertEquals(hover.value, (line % { 'sample/init.lua', target }) .. '\n'
+                              .. (line % { 'other/sample/init.lua', alternate }))
+    local items = ls.feature.completion(caller, moduleOffset)
+    lt.assertEquals(items[1].label, 'sample')
+    lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Module)
+    lt.assertEquals(items[1].detail, 'other/sample/init.lua')
+    lt.assertEquals(items[1].documentation, {
+        kind = 'markdown',
+        value = '* [other/sample/init.lua]({}) （搜索路径：`other/?/init.lua`）' % { alternate },
+    })
+    for _, result in ipairs(results) do
+        lt.assertEquals(result.range, { 0, 0 })
+        lt.assertEquals(result.originUri, caller)
+    end
+    value, complete = scope.vm:getMainReturn(caller)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 42)
+    workspace.uriSet[alternate] = nil
+    scope.vm:publish(alternate, nil)
+    scope.config:set(caller, 'Lua.runtime.pathStrict', nil)
 
     local leaf = workspace.uri / 'leaf.lua'
     local leafFile <close> = ls.file.setServerText(leaf, 'return { x = false }')
@@ -191,14 +217,19 @@ return m.x
 
     leafFile:setServerText('return { x = false }')
     assert(scope:awaitSnapshot(leaf))
-    local changedPackage = packageText:gsub('return moduleReturn%(args%.T%)', "return moduleReturn('leaf')")
+    local changedPackage = packageText:gsub('return c%.moduleReturn%(c%.args%.T%)', "return c.moduleReturn('leaf')")
     assert(changedPackage ~= packageText)
     packageFile:setServerText(changedPackage)
     assert(scope:awaitSnapshot(packageUri))
-    lt.assertEquals(#ls.feature.definition(caller, offset), 0)
-    lt.assertEquals(#ls.feature.definition(caller, moduleOffset), 0)
+    results = ls.feature.definition(caller, offset)
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, leaf)
+    lt.assertEquals(#ls.feature.definition(caller, moduleOffset), 1)
+    lt.assertEquals(ls.feature.hover(caller, moduleOffset)?.items[1]?.label, '模块')
+    lt.assertEquals(ls.feature.completion(caller, moduleOffset)[1]?.kind, ls.spec.CompletionItemKind.Module)
     value, complete = scope.vm:getMainReturn(caller)
-    lt.assertEquals(complete, false)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, false)
     packageFile:setServerText(packageText)
     assert(scope:awaitSnapshot(packageUri))
     lt.assertEquals(#ls.feature.definition(caller, offset), 1)
@@ -220,8 +251,9 @@ return x + 1
 ]=]
     callerFile:setServerText(customFileCode)
     assert(scope:awaitSnapshot(caller))
-    _, complete = scope.vm:getMainReturn(caller)
-    lt.assertEquals(complete, false)
+    value, complete = scope.vm:getMainReturn(caller)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 43)
 
     for _, uri in ipairs { caller, target, leaf, packageUri } do
         scope.vm:publish(uri, nil)
@@ -314,5 +346,74 @@ end
 
     scope.config:set(caller, 'Lua.runtime.path', nil)
     scope.config:set(scope.uri, 'Lua.runtime.path', nil)
+    table.remove(scope.roots)
+end)
+
+TEST_FRAME('', function (_, caller, scope)
+    local root = New 'Scope.Root' (scope, 'workspace', scope.uri, scope.fs, scope.config)
+    scope.roots[#scope.roots+1] = root
+    local library = scope.uri / 'library.lua'
+    local target = scope.uri / 'target.lua'
+    local libraryFile <close> = ls.file.setServerText(library, '')
+    local targetFile <close> = ls.file.setServerText(target, 'return {}')
+    local callerFile = assert(ls.file.get(caller))
+    local code = "open 'target'"
+    callerFile:setServerText(code)
+    root.uriSet[target] = true
+    assert(scope:awaitSnapshot(caller))
+    assert(scope:awaitSnapshot(target))
+    local offset = assert(code:find('target', 1, true)) - 1
+    local function publish(body)
+        libraryFile:setServerText([=[
+--[[@@@ alias(local) Destination string
+@definition
+]=] .. body .. [=[
+
+]]
+---@param path Destination
+function open(path) end
+]=])
+        assert(scope:awaitSnapshot(library))
+    end
+    publish([[
+return c.findModules(c.text):map(c.definition)
+@hover
+return { label = 'Destination', description = c.text }
+@completion
+return { { label = c.prefix .. 'selected', kind = c.kind.Keyword } }
+]])
+    local hover = assert(ls.feature.hover(caller, offset))
+    lt.assertEquals(hover.items[1], { label = 'Destination', description = 'target' })
+    local items = ls.feature.completion(caller, offset)
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].label, 'selected')
+    lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Keyword)
+    lt.assertEquals(items[1].textEdit.newText, 'selected')
+    local results = ls.feature.definition(caller, offset)
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, target)
+    for _, body in ipairs {
+        'return {}',
+        'return c.findModules(c.text):map(function (module) c.definition(module); error() end)',
+        'return c.findModules(c.text):map(function () return {} end)',
+        'return +',
+    } do
+        publish(body)
+        lt.assertEquals(#ls.feature.definition(caller, offset), 0)
+    end
+    publish([[
+return {}
+@hover
+return { label = 'Invalid', description = false }
+@completion
+return { { label = 'partial' }, { label = false } }
+]])
+    assert(ls.feature.hover(caller, offset)?.items[1]?.label ~= 'Invalid')
+    for _, item in ipairs(ls.feature.completion(caller, offset)) do
+        assert(item.label ~= 'partial')
+    end
+    scope.vm:publish(library, nil)
+    lt.assertEquals(#ls.feature.definition(caller, offset), 0)
+    scope.vm:publish(target, nil)
     table.remove(scope.roots)
 end)

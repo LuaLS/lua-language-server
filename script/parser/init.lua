@@ -34,6 +34,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field trailingAnnotations table<integer, integer?>
 ---@field tableAnnotations table<integer, integer[]?>
 ---@field asyncFunctions table<integer, true?>
+---@field customSections table<integer, table<string, string?>?>
 
 ---@alias LuaParser.CompileOptions { version?: string, jit?: boolean, unicodeName?: boolean, nonestandardSymbols?: string[] }
 
@@ -74,6 +75,7 @@ local function parse(text, options, termOnly)
         trailingAnnotations = {},
         tableAnnotations = {},
         asyncFunctions = {},
+        customSections = {},
     }
     guide.setRange(ast, ast.root, 0, #text)
 

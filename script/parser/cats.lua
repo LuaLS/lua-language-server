@@ -28,7 +28,7 @@ local builtinTypes = {
 ---@param report fun(code: string, token: string?, offset: integer)
 ---@param minor integer # Lua 5.x 的次版本号
 ---@param castTarget fun(source: string, offset: integer): integer?
----@param customBody? string # 静态自定义别名头之后的求值体
+---@param customBody? string # 静态自定义别名头之后的分段代码
 ---@return integer? nodeId
 local function parse(text, offset, ast, add, report, minor, castTarget, customBody)
     local tokens = lexer:parse(text)
@@ -613,16 +613,22 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
         generics()
         if tag == 'alias' then
-            if customBody then
-                if tokens:peek() then
-                    report('expected-cat-type', nil, finish)
-                else
-                    ast.data[annotation] = customBody
-                end
-                guide.setRange(ast, annotation, start, finish)
-                return annotation
-            end
+            local staticType = tokens:peek() ~= nil
             finish = list(annotation, previous, finish, function () return expression(1) end)
+            if customBody then
+                local sections, invalid = lexer:splitCustomAlias(customBody)
+                if not sections then
+                    report('invalid-custom-alias-section', nil, offset + #text + assert(invalid))
+                elseif staticType and sections.value then
+                    report('invalid-custom-alias-section', nil, offset + #text)
+                else
+                    ast.data[annotation] = sections.value
+                    sections.value = nil
+                    if next(sections) then
+                        ast.customSections[annotation] = sections
+                    end
+                end
+            end
         elseif consume(':') then
             finish = list(annotation, previous, finish)
         end

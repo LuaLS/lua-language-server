@@ -99,53 +99,112 @@ function ls.feature.helper.customAlias(ast, declaration)
     return entry
 end
 
-local function moduleDescription(match)
-    return '* [{}]({}) （搜索路径：`{}`）' % { match.path, match.uri, match.searcher:gsub('^[/\\]+', '') }
-end
-
-local function registerPackageAlias(ast, declaration)
-    return ls.feature.helper.customAlias(ast, declaration)
-        : onDefinition(function (c)
-            local match = c.findModules(c.text)[1]
-            return match and { uri = match.uri, range = { 0, 0 } }
-        end)
-        : onHover(function (c)
-            local lines = {}
-            for i, match in ipairs(c.findModules(c.text)) do
-                lines[i] = moduleDescription(match)
-            end
-            if #lines > 0 then
-                return table.concat(lines, '\n')
-            end
-        end)
-        : onCompletion(function (c)
-            local items = {}
-            for i, match in ipairs(c.completeModules(assert(c.prefix))) do
-                items[i] = {
-                    label = match.name,
-                    kind = ls.spec.CompletionItemKind.Module,
-                    detail = match.path,
-                    documentation = { kind = 'markdown', value = moduleDescription(match) },
-                }
-            end
-            return items
-        end)
-end
-
-local initializedLibraries = setmetatable({}, { __mode = 'k' })
-
-local function registerLibraryAliases(vm, ast)
-    if initializedLibraries[ast] or not vm.trustedCustomSnapshots[ast] then
-        return
+---@param body string
+---@param event 'hover'|'completion'
+---@return Feature.CustomCallback?
+local function customEditor(body, event)
+    local chunk = load('local c = ...\n' .. body, '=custom ' .. event, 't', {})
+    if not chunk then
+        return nil
     end
-    initializedLibraries[ast] = true
-    for declaration, kind in ipairs(ast.kind) do
-        if kind == 'cat-alias' then
-            local attributes = ast.first[declaration]
-            if ast.kind[attributes] == 'cat-attributes' and ast.data[ast.next[attributes]] == 'ModName' then
-                registerPackageAlias(ast, declaration)
-                return
+    return function (context)
+        if event == 'hover' then
+            local ok, result = pcall(chunk, { text = context.text, findModules = context.findModules })
+            if ok and type(result) == 'table' and type(result.label) == 'string'
+            and type(result.description) == 'string' and result.description ~= '' then
+                return { label = result.label, description = result.description }
             end
+            return nil
+        end
+        local kind = {}
+        for name, id in pairs(ls.spec.CompletionItemKind) do
+            kind[name] = id
+        end
+        local ok, result = pcall(chunk, {
+            text = context.text,
+            prefix = context.prefix,
+            completeModules = context.completeModules,
+            kind = kind,
+        })
+        if not ok or type(result) ~= 'table' then
+            return nil
+        end
+        local items = {}
+        local count, length = 0, #result
+        for index, item in pairs(result) do
+            if  math.type(index) ~= 'integer' or index < 1 or index > length
+            or  type(item) ~= 'table' or type(item.label) ~= 'string'
+            or (item.kind ~= nil and math.type(item.kind) ~= 'integer')
+            or (item.detail ~= nil and type(item.detail) ~= 'string') then
+                return nil
+            end
+            local documentation = item.documentation
+            if documentation ~= nil then
+                if  type(documentation) ~= 'table' or documentation.kind ~= 'markdown'
+                or  type(documentation.value) ~= 'string' then
+                    return nil
+                end
+                documentation = { kind = 'markdown', value = documentation.value }
+            end
+            items[index] = { label = item.label, kind = item.kind, detail = item.detail, documentation = documentation }
+            count = count + 1
+        end
+        if count == length and length > 0 then
+            return items
+        end
+    end
+end
+
+---@param body string
+---@return Feature.CustomCallback?
+local function customDefinition(body)
+    local chunk = load('local c = ...\n' .. body, '=custom definition', 't', {})
+    if not chunk then
+        return nil
+    end
+    return function (context)
+        local modules, locations = {}, {}
+        local ok, result = pcall(chunk, {
+            text = context.text,
+            findModules = function (name)
+                local matches = context.findModules(name)
+                local candidates = {}
+                for i, match in ipairs(matches) do
+                    local candidate = {}
+                    modules[candidate] = match.uri
+                    candidates[i] = candidate
+                end
+                return {
+                    map = function (_, callback)
+                        local mapped = {}
+                        for i, candidate in ipairs(candidates) do
+                            mapped[i] = assert(callback(candidate))
+                        end
+                        return mapped
+                    end,
+                }
+            end,
+            definition = function (candidate)
+                local location = {}
+                locations[location] = { uri = assert(modules[candidate]), range = { 0, 0 } }
+                return location
+            end,
+        })
+        if not ok or type(result) ~= 'table' then
+            return nil
+        end
+        local targets = {}
+        local count, length = 0, #result
+        for index, handle in pairs(result) do
+            local target = locations[handle]
+            if not target or math.type(index) ~= 'integer' or index < 1 or index > length then
+                return nil
+            end
+            targets[index] = target
+            count = count + 1
+        end
+        if count == length then
+            return targets
         end
     end
 end
@@ -173,7 +232,16 @@ local function argumentCallback(vm, signature, index, event)
     for _, declaration in ipairs(alias?.aliases or {}) do
         local ast = vm:getCurrentSnapshot(declaration.uri)
         if ast then
-            registerLibraryAliases(vm, ast)
+            local body = ast.customSections[declaration.node]?[event]
+            if body then
+                if vm.enableCustomAliases or vm.trustedCustomSnapshots[ast] then
+                    if event == 'definition' then
+                        return customDefinition(body)
+                    end
+                    return customEditor(body, event == 'hover' and 'hover' or 'completion')
+                end
+                return nil
+            end
             local callback = customAliases[ast]?[declaration.node]?[event]
             if callback then
                 return callback

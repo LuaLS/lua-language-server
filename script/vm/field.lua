@@ -1196,40 +1196,51 @@ local evaluateClassField
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
+---@param recordsOnly? boolean
+---@param aliasVisits? table<Uri, table<integer, true?>>
 ---@return string[]?
-local function classFieldNames(vm, classes, arguments)
-    local names, seen, visited = {}, {}, {}
+local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits)
+    local names, seen, visited, active = {}, {}, {}, {}
     ---@param declarations VM.TypeDeclaration[]
     ---@param args? VM.ValuePack
     ---@return boolean
     local function enqueue(declarations, args)
         for _, declaration in ipairs(declarations) do
             local visitKey = '{}:{}' % { declaration.uri, declaration.node }
-            if not visited[visitKey] then
+            if recordsOnly and active[visitKey] then
+                return false
+            end
+            if recordsOnly or not visited[visitKey] then
                 visited[visitKey] = true
+                active[visitKey] = true
                 local ast = assert(vm.files[declaration.uri])
-                if ast.kind[declaration.node] == 'cat-table' then
-                    for _, field in ipairs(ls.vm.recordFieldNodes(ast, declaration.node) or {}) do
-                        if field.name and not seen[field.name] then
-                            seen[field.name] = true
-                            names[#names+1] = field.name
-                        end
+                local bindings
+                if recordsOnly and args and ast.kind[declaration.node] == 'class' then
+                    local parameters = annotation.genericParameters(vm, declaration)
+                    if not parameters or #parameters ~= args.n then
+                        return false
                     end
-                else
-                    for _, entry in ipairs(fieldEntries(ast, declaration.node)) do
-                        local mode = ast.data[entry]
-                        if mode ~= 'index' and mode ~= 'index-optional' then
-                            local keyNode = ast.first[entry]
-                            if ast.kind[keyNode] == 'cat-visibility' then
-                                keyNode = ast.next[keyNode]
+                    bindings = {}
+                    for index, parameter in ipairs(parameters) do
+                        bindings[parameter] = { args[index], n = 1 }
+                    end
+                end
+                for _, entry in ipairs(fieldEntries(ast, declaration.node)) do
+                    local mode = ast.data[entry]
+                    if mode == 'index' or mode == 'index-optional' then
+                        if recordsOnly then
+                            return false
+                        end
+                    else
+                        local keyNode = ast.first[entry]
+                        if ast.kind[keyNode] == 'cat-entry-name' then
+                            local name = ast.data[keyNode]
+                            if name and not seen[name] then
+                                seen[name] = true
+                                names[#names+1] = name
                             end
-                            if ast.kind[keyNode] == 'cat-entry-name' then
-                                local name = ast.data[keyNode]
-                                if name and not seen[name] then
-                                    seen[name] = true
-                                    names[#names+1] = name
-                                end
-                            end
+                        elseif recordsOnly then
+                            return false
                         end
                     end
                 end
@@ -1238,11 +1249,14 @@ local function classFieldNames(vm, classes, arguments)
                     while base do
                         local kind = ast.kind[base]
                         if kind == 'cat-name' or kind == 'cat-generic' then
-                            local value, complete = ls.vm.evaluateType(vm, declaration.uri, base, nil, nil)
+                            local value, complete = ls.vm.evaluateType(vm, declaration.uri, base, aliasVisits, bindings)
                             if complete then
-                                value, complete = ls.vm.expandAliases(value)
+                                value, complete = ls.vm.expandAliases(value, aliasVisits)
                             end
                             local abstract = complete and ls.vm.asType(value)
+                            if recordsOnly and abstract and (abstract.indexer or abstract.indexers or abstract.array or abstract.tuple) then
+                                return false
+                            end
                             local baseClasses = abstract?.classes
                             local baseFields = abstract?.fields
                             if baseClasses then
@@ -1260,10 +1274,16 @@ local function classFieldNames(vm, classes, arguments)
                                 return false
                             end
                         elseif kind == 'cat-table' then
-                            for _, field in ipairs(ls.vm.recordFieldNodes(ast, base) or {}) do
-                                if field.name and not seen[field.name] then
-                                    seen[field.name] = true
-                                    names[#names+1] = field.name
+                            if recordsOnly then
+                                if not enqueue({ { uri = declaration.uri, node = base, filename = declaration.filename } }) then
+                                    return false
+                                end
+                            else
+                                for _, field in ipairs(ls.vm.recordFieldNodes(ast, base) or {}) do
+                                    if field.name and not seen[field.name] then
+                                        seen[field.name] = true
+                                        names[#names+1] = field.name
+                                    end
                                 end
                             end
                         elseif kind ~= 'cat-tail' and kind ~= 'cat-generics' then
@@ -1272,6 +1292,7 @@ local function classFieldNames(vm, classes, arguments)
                         base = ast.next[base]
                     end
                 end
+                active[visitKey] = nil
             end
         end
         return true
@@ -1313,10 +1334,12 @@ end
 ---@param queryStatus? boolean
 ---@param arguments? VM.ValuePack
 ---@param onDefinitions? fun(locations: VM.Declarations)
+---@param aliasVisits? table<Uri, table<integer, true?>>
+---@param onOptional? fun(optional: boolean)
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions)
+function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions, aliasVisits, onOptional)
     local union = ls.vm.asUnion(key)
     if union then
         local members = ls.vm.createUnion()
@@ -1439,9 +1462,11 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                     value, complete = shapeField.value, true
                     optional = shapeField.optional
                 else
-                    value, complete = ls.vm.evaluateType(vm, source, field, nil, target.bindings)
+                    value, complete = ls.vm.evaluateType(vm, source, field, aliasVisits, target.bindings)
                 end
-                if complete and optional then
+                if onOptional then
+                    onOptional(optional == true)
+                elseif complete and optional then
                     local members = ls.vm.createUnion()
                     members:add(value)
                     members:add(nil)
@@ -1454,9 +1479,9 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
             while base do
                 local kind = ast.kind[base]
                 if kind == 'cat-name' or kind == 'cat-generic' then
-                    local value, complete = ls.vm.evaluateType(vm, source, base, nil, target.bindings)
+                    local value, complete = ls.vm.evaluateType(vm, source, base, aliasVisits, target.bindings)
                     if complete then
-                        value, complete = ls.vm.expandAliases(value)
+                        value, complete = ls.vm.expandAliases(value, aliasVisits)
                     end
                     if not complete then
                         queue[#queue+1] = false
@@ -1925,6 +1950,51 @@ end
 ---@return VM.FieldStatus
 function M:getFieldStatus(uri, nodeId)
     return self:withEvaluation(getFieldStatus, uri, nodeId)
+end
+
+--- 读取可完整枚举的具名记录或类字段，保留类型与定义来源。
+---@param vm VM
+---@param value? VM.Value
+---@param aliasVisits? table<Uri, table<integer, true?>>
+---@return VM.RecordField[]?
+function ls.vm.getNamedRecordFields(vm, value, aliasVisits)
+    local expanded, complete = ls.vm.expandAliases(value, aliasVisits)
+    local abstract = complete and ls.vm.asType(expanded)
+    if not abstract or abstract.indexer or abstract.indexers or abstract.tuple or abstract.array then
+        return nil
+    end
+    local classes = abstract.classes
+    if not classes then
+        for _, field in ipairs(abstract.fields or {}) do
+            local _, resolved = ls.vm.expandAliases(field.value, aliasVisits)
+            if not resolved then
+                return nil
+            end
+        end
+        return abstract.fields
+    end
+    local names = classFieldNames(vm, classes, abstract.arguments, true, aliasVisits)
+    if not names then
+        return nil
+    end
+    local fields = {}
+    for index, name in ipairs(names) do
+        local sources, optional
+        local member, resolved = evaluateClassField(vm, classes, name, false, abstract.arguments, function (locations)
+            sources = locations
+        end, aliasVisits, function (isOptional)
+            optional = isOptional or nil
+        end)
+        if not resolved then
+            return nil
+        end
+        local _, memberComplete = ls.vm.expandAliases(member, aliasVisits)
+        if not memberComplete then
+            return nil
+        end
+        fields[index] = { name = name, value = member, optional = optional, sources = sources }
+    end
+    return fields
 end
 
 --- 查询类实例的具名字段与展示，供悬浮使用；无法完整枚举时返回 nil。

@@ -438,12 +438,15 @@ function ls.feature.hover(uri, offset)
     local sources = ls.feature.helper.collectSources(snapshot, offset)
     local node, callback = ls.feature.helper.customArgument(scope, uri, snapshot, sources, offset, 'hover')
     if node and callback then
-        local description = callback(ls.feature.helper.customArgumentContext(scope, uri, snapshot.data[node]))
-        if description then
+        local item = callback(ls.feature.helper.customArgumentContext(scope, uri, snapshot.data[node]))
+        if item then
+            if type(item) == 'string' then
+                item = { label = '模块', description = item }
+            end
             local start, finish = guide.getRange(snapshot, node)
             return {
-                items = { { label = '模块', description = description } },
-                value = description,
+                items = { item },
+                value = item.description,
                 start = start,
                 finish = finish,
             }

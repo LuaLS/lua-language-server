@@ -48,6 +48,19 @@ local function expectFieldReads(code, expected, options)
     lt.assertEquals(index, #expected, code)
 end
 
+expectFieldReturnType([=[
+--[[@@@ alias ModName string
+@definition
+return c.findModules(c.text):map(c.definition)
+]]
+---@class Box
+---@field name ModName?
+---@type Box
+local box
+if not box.name then return end
+return box.name
+]=], 'string')
+
 local maybeField = [[
 ---@alias MaybeField string
 ---@alias MaybeField nil

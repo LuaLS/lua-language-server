@@ -1,10 +1,40 @@
 ---@meta package
 
 --[[@@@ alias(local) Module<T>
-return moduleReturn(args.T)
+return c.moduleReturn(c.args.T)
 ]]
 
----@alias(local) ModName string
+--[[@@@ alias(local) ModName string
+@definition
+return c.findModules(c.text):map(c.definition)
+@hover
+local matches = c.findModules(c.text)
+local description = ''
+for i = 1, #matches do
+    local match = matches[i]
+    if i > 1 then
+        description = description .. '\n'
+    end
+    description = description .. ('* [{}]({}) （搜索路径：`{}`）' % { match.path, match.uri, match.searcher:gsub('^[/\\]+', '') })
+end
+if #matches > 0 then
+    return { label = '模块', description = description }
+end
+@completion
+local matches = c.completeModules(c.prefix)
+local items = {}
+for i = 1, #matches do
+    local match = matches[i]
+    local description = '* [{}]({}) （搜索路径：`{}`）' % { match.path, match.uri, match.searcher:gsub('^[/\\]+', '') }
+    items[i] = {
+        label = match.name,
+        kind = c.kind.Module,
+        detail = match.path,
+        documentation = { kind = 'markdown', value = description },
+    }
+end
+return items
+]]
 
 ---#if VERSION >=5.4 then
 ---#DES 'require>5.4'

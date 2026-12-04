@@ -728,6 +728,57 @@ return args[1]
     } },
 }
 
+do
+    local code = [==[
+--[=[@@@ alias Both
+@value
+local text = [[
+@definition
+]]
+--[[
+@definition
+]]
+return c.value(text)
+@definition
+return {}
+]=]
+--[[@@@ alias Static string
+@definition
+return {}
+@hover
+return { label = 'Title', description = 'Body' }
+@completion
+return { { label = 'item' } }
+]]
+]==]
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0)
+    local both = assert(ast.first[ast.root])
+    local static = assert(ast.next[both])
+    lt.assertEquals(ast.kind[both], 'cat-alias')
+    lt.assertEquals(ast.data[both], 'local text = [[\n@definition\n]]\n--[[\n@definition\n]]\nreturn c.value(text)\n')
+    lt.assertEquals(ast.customSections[both]?.definition, 'return {}\n')
+    lt.assertEquals(ast.kind[static], 'cat-alias')
+    lt.assertEquals(ast.data[static], nil)
+    lt.assertEquals(ast.data[assert(ast.next[assert(ast.first[static])])], 'string')
+    lt.assertEquals(ast.customSections[static], {
+        definition = 'return {}\n',
+        hover = "return { label = 'Title', description = 'Body' }\n",
+        completion = "return { { label = 'item' } }\n",
+    })
+end
+
+for _, block in ipairs {
+    'alias Static string\nreturn c.value(1)',
+    'alias Static string\n@value\nreturn c.value(1)',
+    'alias Mixed\nreturn c.value(1)\n@definition\nreturn {}',
+    'alias Duplicate\n@value\nreturn c.value(1)\n@value\nreturn c.value(2)',
+} do
+    local ast = snapshot.parse('--[[@@@ ' .. block .. '\n]]')
+    lt.assertEquals(ast.errors[1].code, 'invalid-custom-alias-section')
+    lt.assertEquals(ast.kind[ast.first[ast.root]], 'cat-block')
+end
+
 require('test.parser.cats')(TEST, expectRange)
 
 do

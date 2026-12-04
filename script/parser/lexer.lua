@@ -263,6 +263,60 @@ function Lexer:scanString(text, tokens, token, start, minor, nonstandard, report
     return value, finish
 end
 
+--- 分离 Custom 别名中的独立入口，跳过 Lua 字符串和注释。
+---@param body string
+---@return table<string, string>? sections
+---@return integer? invalid # 无效段标记的零基偏移
+function Lexer:splitCustomAlias(body)
+    local tokens = self:parse(body)
+    local sections = {}
+    local allowed = { value = true, definition = true, hover = true, completion = true }
+    local section, contentStart
+    local function ignoreError() end
+    while true do
+        local token, _, start = tokens:peek()
+        if not start then
+            break
+        end
+        if token == '--' then
+            self:scanComment(body, tokens, start, token, {}, ignoreError, function () return 0, 0 end)
+        elseif self:scanString(body, tokens, token, start, 5, {}, ignoreError) == nil then
+            if token == '@' then
+                local name, nextLine = body:match('^@([%a_][%w_]*)[ \t]*()[\r\n]', start + 1)
+                if not name then
+                    name, nextLine = body:match('^@([%a_][%w_]*)[ \t]*()$', start + 1)
+                end
+                if name and nextLine then
+                    local lineStart = start + 1
+                    while lineStart > 1 and body:sub(lineStart - 1, lineStart - 1):match('[ \t]') do
+                        lineStart = lineStart - 1
+                    end
+                    local previous = body:sub(lineStart - 1, lineStart - 1)
+                    if lineStart == 1 or previous == '\n' or previous == '\r' then
+                        if section then
+                            sections[section] = body:sub(contentStart, lineStart - 1)
+                        elseif body:sub(1, lineStart - 1):find('%S') then
+                            return nil, start
+                        end
+                        if not allowed[name] or sections[name] then
+                            return nil, start
+                        end
+                        section = name
+                        contentStart = body:match('^\r\n()', nextLine) or body:match('^[\r\n]()', nextLine) or nextLine
+                    end
+                end
+            end
+            tokens:next()
+        end
+    end
+    if section then
+        sections[section] = body:sub(contentStart)
+    elseif body:find('%S') then
+        sections.value = body
+    end
+    return sections
+end
+
 Lexer.Sp = l.S' \t\v\f'
 Lexer.Nl = l.P'\r\n' + l.S'\r\n'
 Lexer.Number = l.R'09'^1

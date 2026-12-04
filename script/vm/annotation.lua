@@ -427,7 +427,7 @@ function ls.vm.subtractTypes(left, right)
     return remaining:result()
 end
 
----@alias VM.RecordFieldNode { name: string, type: integer, optional?: true }
+---@alias VM.RecordFieldNode { name: string, nameNode: integer, type: integer, optional?: true }
 ---@alias VM.IndexFieldNode { key: integer, value: integer }
 
 --- 取得仅包含索引声明的表注解节点。
@@ -494,6 +494,7 @@ function ls.vm.recordFieldNodes(ast, nodeId)
             end
             fields[#fields+1] = {
                 name = ast.data[name],
+                nameNode = name,
                 type = typeNode,
                 optional = ast.data[field] == 'optional' or nil,
             }
@@ -907,6 +908,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
                 name = field.name,
                 value = value,
                 optional = field.optional,
+                sources = { [uri] = { field.nameNode } },
             }
         end
         return ls.vm.createRecord(fields), true
@@ -1021,20 +1023,26 @@ local function customLiteral(literal)
 end
 
 ---@param vm VM
+---@param declarationUri Uri
 ---@param callUri? Uri
 ---@param body string
 ---@param arguments? VM.ValuePack
 ---@param parameters? string[]
+---@param seen table<Uri, table<integer, true?>>
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateCustomAlias(vm, callUri, body, arguments, parameters)
-    local chunk = load('local args, value, moduleReturn = ...\n' .. body, '=custom alias', 't', {})
+local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments, parameters, seen)
+    local chunk = load('local c = ...\nlocal args, value, moduleReturn = c.args, c.value, c.moduleReturn\n' .. body,
+                       '=custom alias', 't', {})
     if not chunk then
         return nil, false
     end
     local args = {}
+    local function wrap(value)
+        return ls.vm.wrapCustomNode(value, seen, vm)
+    end
     for index, name in ipairs(parameters or {}) do
-        local node = ls.vm.wrapCustomNode(arguments?[index])
+        local node = wrap(arguments?[index])
         args[index] = node
         args[name] = node
     end
@@ -1053,10 +1061,62 @@ local function evaluateCustomAlias(vm, callUri, body, arguments, parameters)
                 return nil
             end
             local value, complete = vm:getModuleReturn(uri)
-            return complete and ls.vm.wrapCustomNode(value) or nil
+            return complete and wrap(value) or nil
         end
     end
-    local ok, result = pcall(chunk, args, customLiteral, moduleReturn)
+    ---@type table<table, VM.RecordField>
+    local handles = {}
+    local ok, result = pcall(chunk, {
+        args = args,
+        value = customLiteral,
+        moduleReturn = moduleReturn,
+        type = function (name)
+            if ls.vm.isCustomNode(name) then
+                local complete
+                name, complete = ls.vm.unwrapCustomNode(name)
+                if not complete then
+                    return nil
+                end
+            end
+            if type(name) ~= 'string' then
+                return nil
+            end
+            local value, complete = ls.vm.evaluateNamedType(vm, declarationUri, name, callUri)
+            return complete and wrap(value) or nil
+        end,
+        array = ls.vm.customArray,
+        fields = function (node)
+            local value, complete = ls.vm.unwrapCustomNode(node)
+            assert(complete)
+            local fields = assert(ls.vm.getNamedRecordFields(vm, value, seen))
+            local index = 0
+            return function ()
+                index = index + 1
+                local field = fields[index]
+                if field then
+                    local handle = {}
+                    handles[handle] = field
+                    return handle
+                end
+            end
+        end,
+        optional = function (handle)
+            local field = assert(handles[handle])
+            local optional = {}
+            handles[optional] = { name = field.name, value = field.value, optional = true, sources = field.sources }
+            return optional
+        end,
+        record = function (entries)
+            local fields, names = {}, {}
+            for _, handle in ipairs(entries) do
+                local field = assert(handles[handle])
+                assert(not names[field.name])
+                names[field.name] = true
+                fields[#fields+1] = field
+            end
+            return ls.vm.wrapCustomNode(ls.vm.createRecord(fields), seen)
+        end,
+    })
     if not ok or not ls.vm.isCustomNode(result) then
         return nil, false
     end
@@ -1145,7 +1205,7 @@ function ls.vm.expandAliases(value, seen)
         visited[target] = true
         local value, complete
         if type(body) == 'string' then
-            value, complete = evaluateCustomAlias(vm, alias.callUri, body, alias.arguments, parameters)
+            value, complete = evaluateCustomAlias(vm, targetUri, alias.callUri, body, alias.arguments, parameters, seen)
         else
             value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings, alias.callUri)
         end

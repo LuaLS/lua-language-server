@@ -17,6 +17,19 @@ local _ =<??>
 ]] { 'miss-exp' }
 
 TEST_DIAGNOSTIC [[
+if true do
+end
+]] { 'expected-then' } (function (results)
+    for _, diag in ipairs(results) do
+        if diag.code == 'expected-then' then
+            assert(diag.message == 'Expected `then`.', diag.message)
+            return
+        end
+    end
+    error('expected-then not found')
+end)
+
+TEST_DIAGNOSTIC [[
 if true then
     x = 1
 ]] (nil) (function (results)

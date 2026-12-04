@@ -110,6 +110,14 @@ return value
 ]] % { typeName })
 end
 
+---@param value VM.Value
+---@return VM.Signature
+local function expectSignature(value)
+    assert(ls.vm.isSignature(value))
+    ---@cast value VM.Signature
+    return value
+end
+
 local nonNilNumber = functionValue [[
 ---@return number - nil
 local function value() end
@@ -186,6 +194,24 @@ directions(signature 'fun()', signature 'fun(): nil', true, true)
 directions(signature 'fun(...: string)', signature 'fun(value: string)', true, true)
 directions(signature 'fun(...: number)', signature 'fun(value: string)', false, false)
 directions(signature 'fun(): ...string', signature 'fun(): (string, string)', true, true)
+
+local declaredStringVariadic = expectSignature(functionValue [[
+---@param ... string
+local function value(...) end
+return value
+]])
+local declaredNumberVariadic = expectSignature(functionValue [[
+---@param ... number
+local function value(...) end
+return value
+]])
+local inlineStringVariadic = expectSignature(signature 'fun(...: string)')
+
+lt.assertEquals(ls.vm.signatureCanCast(declaredStringVariadic, declaredNumberVariadic, true), false)
+lt.assertEquals(ls.vm.signatureCanCast(declaredNumberVariadic, declaredStringVariadic, true), false)
+lt.assertEquals(ls.vm.signatureCanCast(declaredStringVariadic, declaredStringVariadic, true), true)
+lt.assertEquals(ls.vm.signatureCanCast(declaredStringVariadic, inlineStringVariadic, true), true)
+lt.assertEquals(ls.vm.signatureCanCast(inlineStringVariadic, declaredStringVariadic, true), true)
 directions(integerToString, createType 'function', true, true)
 directions(overloaded, any, true, true)
 directions(overloaded, unknown, true, true)

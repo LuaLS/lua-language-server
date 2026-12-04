@@ -129,7 +129,13 @@ local function signaturePack(signature, side)
     end
     if side == 'parameters' and signature.variadic then
         pack.n = pack.n + 1
-        pack[pack.n] = ls.vm.typeValue('any')
+        local variadicValue = signature.variadicValue
+        if variadicValue == nil then
+            variadicValue = signature.variadicType
+                and ls.vm.typeValue(signature.variadicType)
+                or ls.vm.typeValue('any')
+        end
+        pack[pack.n] = variadicValue
         pack.variadic = true
     end
     return pack

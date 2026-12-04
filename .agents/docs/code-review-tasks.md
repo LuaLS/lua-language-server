@@ -1,8 +1,22 @@
 # 提交者审查意见与 Tasklist
 
-目标：`461a85e262ed9a5971bde334de3d016230fc535b`。本轮确认并修复 1 项（`CR-023`）；`CR-021`、`CR-022` 复核关闭，`CR-018` 至 `CR-020` 维持已验证关闭。未覆盖范围见 [审阅台账](./code-review-log.md)。
+目标：`1d313718cb7de1a0bda46ab33d1e71c8bcd49c58`。基线到目标的净变更已按模块审查；本轮发现的 2 项应修均已修复并通过定向验证。`CR-023` 在该目标已验证关闭，其余既有事项状态不变。覆盖范围与验证见 [审阅台账](./code-review-log.md)。
 
-## 本轮已修复
+## 本轮修复
+
+### CR-024 签名兼容性检查忽略具名变参类型
+
+- [x] 已修复：`script/vm/signature-overload.lua` 打包参数时使用签名保存的变参值；缺少具体值时按变参类型构造值，未标注才回退 `any`。
+- 触发与实测：分别用 `---@param ... string`、`---@param ... number` 声明两个变参函数，经宿主求得的签名正确保存 `string` 和 `number`，但严格 `signatureCanCast` 将只接受字符串变参的函数判为可替代接受数字变参的函数。通过该签名检查的回调可能收到其不接受的实参。
+- 验收：`test/vm/type-compatibility.lua` 覆盖异型严格比较拒绝、同型接受，以及内联函数类型与声明式变参双向等价；`bin\lua-language-server.exe --test vm.type-compatibility` 通过。
+
+### CR-025 语法错误输出与诊断码校验使用的集合不一致
+
+- [x] 已修复：语法错误诊断为 `expected-then` 提供明确提示；语法诊断注册 parser 错误码清单，并对映射后的公开码进行校验。
+- 触发与实测：在 `if` 条件后误写 `do` 时，宿主输出 `expected-then` 和 `Unknown syntax error.`；同一个码不在 `validCodes` 中，会被 `script/feature/diagnostic/providers/unknown-diag-code.lua:25` 判为未知。旧语法诊断为这一类错误提供了具体的 `then` 提示。
+- 验收：`test/feature/diagnostic/syntax.lua` 验证 `expected-then` 提示，`test/feature/diagnostic/unknown-diag-code.lua` 验证该码可用于禁用指令；`bin\lua-language-server.exe --test feature.diagnostic` 通过。
+
+## 已验证关闭
 
 ### CR-023 模块返回值按源码顺序选择，忽略实际可达路径
 

@@ -42,7 +42,7 @@ function M:__init(name, uri, fs)
     self.wordIndex = New 'Scope.WordIndex' (self)
 
     self.configRevision = 0
-    self.vm = ls.vm.create(false, function (name, callUri)
+    self.vm = ls.vm.create(true, function (name, callUri)
         local uris = self:searchFiles(name, callUri)
         return uris[1]
     end)

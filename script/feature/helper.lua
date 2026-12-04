@@ -234,11 +234,11 @@ local function argumentCallback(vm, signature, index, event)
         if ast then
             local body = ast.customSections[declaration.node]?[event]
             if body then
-                if vm.trustedCustomSnapshots[ast] then
+                if vm.enableCustomAliases or vm.trustedCustomSnapshots[ast] then
                     if event == 'definition' then
                         return customDefinition(body)
                     end
-                    return customEditor(body, event)
+                    return customEditor(body, event == 'hover' and 'hover' or 'completion')
                 end
                 return nil
             end

@@ -66,7 +66,6 @@ function require(name) end
 function import(name) end
 ]=], function (_, _, scope)
     local vm = scope.vm
-    vm.enableCustomAliases = true
 
     local left = scope.uri / 'left' / 'sample.lua'
     local right = scope.uri / 'right' / 'sample.lua'
@@ -124,7 +123,6 @@ return t.x, t.missing
     assert(scope:awaitSnapshot(rightCaller))
     check(rightCaller)
 
-    vm.enableCustomAliases = false
     for _, uri in ipairs { right, leftCaller, rightCaller } do
         vm:publish(uri, nil)
     end
@@ -223,14 +221,15 @@ return m.x
     assert(changedPackage ~= packageText)
     packageFile:setServerText(changedPackage)
     assert(scope:awaitSnapshot(packageUri))
-    lt.assertEquals(#ls.feature.definition(caller, offset), 0)
-    lt.assertEquals(#ls.feature.definition(caller, moduleOffset), 0)
-    lt.assertEquals(ls.feature.hover(caller, moduleOffset)?.items[1]?.label == '模块', false)
-    for _, item in ipairs(ls.feature.completion(caller, moduleOffset)) do
-        assert(item.kind ~= ls.spec.CompletionItemKind.Module)
-    end
+    results = ls.feature.definition(caller, offset)
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, leaf)
+    lt.assertEquals(#ls.feature.definition(caller, moduleOffset), 1)
+    lt.assertEquals(ls.feature.hover(caller, moduleOffset)?.items[1]?.label, '模块')
+    lt.assertEquals(ls.feature.completion(caller, moduleOffset)[1]?.kind, ls.spec.CompletionItemKind.Module)
     value, complete = scope.vm:getMainReturn(caller)
-    lt.assertEquals(complete, false)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, false)
     packageFile:setServerText(packageText)
     assert(scope:awaitSnapshot(packageUri))
     lt.assertEquals(#ls.feature.definition(caller, offset), 1)
@@ -252,8 +251,9 @@ return x + 1
 ]=]
     callerFile:setServerText(customFileCode)
     assert(scope:awaitSnapshot(caller))
-    _, complete = scope.vm:getMainReturn(caller)
-    lt.assertEquals(complete, false)
+    value, complete = scope.vm:getMainReturn(caller)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, 43)
 
     for _, uri in ipairs { caller, target, leaf, packageUri } do
         scope.vm:publish(uri, nil)
@@ -374,18 +374,14 @@ TEST_FRAME('', function (_, caller, scope)
 function open(path) end
 ]=])
         assert(scope:awaitSnapshot(library))
-        return assert(scope.vm:getCurrentSnapshot(library))
     end
-    local ast = publish([[
+    publish([[
 return c.findModules(c.text):map(c.definition)
 @hover
 return { label = 'Destination', description = c.text }
 @completion
 return { { label = c.prefix .. 'selected', kind = c.kind.Keyword } }
 ]])
-    lt.assertEquals(#ls.feature.definition(caller, offset), 0)
-    assert(ls.feature.hover(caller, offset)?.items[1]?.label ~= 'Destination')
-    scope.vm.trustedCustomSnapshots[ast] = true
     local hover = assert(ls.feature.hover(caller, offset))
     lt.assertEquals(hover.items[1], { label = 'Destination', description = 'target' })
     local items = ls.feature.completion(caller, offset)
@@ -402,19 +398,16 @@ return { { label = c.prefix .. 'selected', kind = c.kind.Keyword } }
         'return c.findModules(c.text):map(function () return {} end)',
         'return +',
     } do
-        ast = publish(body)
-        lt.assertEquals(#ls.feature.definition(caller, offset), 0)
-        scope.vm.trustedCustomSnapshots[ast] = true
+        publish(body)
         lt.assertEquals(#ls.feature.definition(caller, offset), 0)
     end
-    ast = publish([[
+    publish([[
 return {}
 @hover
 return { label = 'Invalid', description = false }
 @completion
 return { { label = 'partial' }, { label = false } }
 ]])
-    scope.vm.trustedCustomSnapshots[ast] = true
     assert(ls.feature.hover(caller, offset)?.items[1]?.label ~= 'Invalid')
     for _, item in ipairs(ls.feature.completion(caller, offset)) do
         assert(item.label ~= 'partial')

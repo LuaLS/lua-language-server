@@ -75,8 +75,27 @@ function ls.feature.completion(uri, offset)
         return {}
     end
     local text = document.text
+    local sourcesAtCursor = ls.feature.helper.collectSources(snapshot, offset)
+    local node, callback = ls.feature.helper.customArgument(scope, uri, snapshot, sourcesAtCursor, offset, 'completion')
+    if node and callback then
+        local start, finish, prefix, quote = ls.feature.helper.moduleNamePrefix(snapshot, node, text, offset)
+        if start and finish and prefix then
+            local items = callback(ls.feature.helper.customArgumentContext(scope, uri, snapshot.data[node], prefix))
+            if items then
+                for _, item in ipairs(items) do
+                    local replacement = item.label
+                    if quote then
+                        replacement = replacement:gsub('\\', '\\\\'):gsub(quote, '\\' .. quote)
+                    end
+                    item.textEdit = { start = start, finish = finish, newText = replacement }
+                end
+                return items
+            end
+        end
+    end
     local sourceTextOffset = snapToSymbol(text, offset)
-    local sources = ls.feature.helper.collectSources(snapshot, sourceTextOffset)
+    local sources = sourceTextOffset == offset and sourcesAtCursor
+                 or ls.feature.helper.collectSources(snapshot, sourceTextOffset)
     local lineLeft = text:sub(1, offset):match('[^\r\n]*$') or ''
     local inString = false
     for _, nodeId in ipairs(sources) do

@@ -250,6 +250,16 @@ function ls.feature.definition(uri, offset)
         document = document,
         sources = ls.feature.helper.collectSources(snapshot, offset),
     }
+    local node, callback = ls.feature.helper.customArgument(scope, uri, snapshot, param.sources, offset, 'definition')
+    if node and callback then
+        local result = callback(ls.feature.helper.customArgumentContext(scope, uri, snapshot.data[node]))
+        if result then
+            local start, finish = guide.getRange(snapshot, node)
+            result.originUri = uri
+            result.originRange = { start, finish }
+            return { result }
+        end
+    end
     local results = providers.runner(param)
     return ls.feature.helper.organizeResultsByRange(results)
 end

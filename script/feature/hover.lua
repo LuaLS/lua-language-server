@@ -436,6 +436,19 @@ function ls.feature.hover(uri, offset)
         return nil
     end
     local sources = ls.feature.helper.collectSources(snapshot, offset)
+    local node, callback = ls.feature.helper.customArgument(scope, uri, snapshot, sources, offset, 'hover')
+    if node and callback then
+        local description = callback(ls.feature.helper.customArgumentContext(scope, uri, snapshot.data[node]))
+        if description then
+            local start, finish = guide.getRange(snapshot, node)
+            return {
+                items = { { label = '模块', description = description } },
+                value = description,
+                start = start,
+                finish = finish,
+            }
+        end
+    end
     ---@type Feature.Hover.Param
     local param = {
         uri = uri,

@@ -427,7 +427,7 @@ function ls.vm.subtractTypes(left, right)
     return remaining:result()
 end
 
----@alias VM.RecordFieldNode { name: string, type: integer, optional?: true }
+---@alias VM.RecordFieldNode { name: string, nameNode: integer, type: integer, optional?: true }
 ---@alias VM.IndexFieldNode { key: integer, value: integer }
 
 --- 取得仅包含索引声明的表注解节点。
@@ -494,6 +494,7 @@ function ls.vm.recordFieldNodes(ast, nodeId)
             end
             fields[#fields+1] = {
                 name = ast.data[name],
+                nameNode = name,
                 type = typeNode,
                 optional = ast.data[field] == 'optional' or nil,
             }
@@ -907,6 +908,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
                 name = field.name,
                 value = value,
                 optional = field.optional,
+                sources = { [uri] = { field.nameNode } },
             }
         end
         return ls.vm.createRecord(fields), true
@@ -1058,11 +1060,44 @@ local function evaluateCustomAlias(vm, callUri, body, arguments, parameters, see
             return complete and ls.vm.wrapCustomNode(value) or nil
         end
     end
+    ---@type table<table, VM.RecordField>
+    local handles = {}
     local ok, result = pcall(chunk, {
         args = args,
         value = customLiteral,
         moduleReturn = moduleReturn,
         array = ls.vm.customArray,
+        fields = function (node)
+            local value, complete = ls.vm.unwrapCustomNode(node)
+            assert(complete)
+            local fields = assert(ls.vm.getNamedRecordFields(vm, value, seen))
+            local index = 0
+            return function ()
+                index = index + 1
+                local field = fields[index]
+                if field then
+                    local handle = {}
+                    handles[handle] = field
+                    return handle
+                end
+            end
+        end,
+        optional = function (handle)
+            local field = assert(handles[handle])
+            local optional = {}
+            handles[optional] = { name = field.name, value = field.value, optional = true, sources = field.sources }
+            return optional
+        end,
+        record = function (entries)
+            local fields, names = {}, {}
+            for _, handle in ipairs(entries) do
+                local field = assert(handles[handle])
+                assert(not names[field.name])
+                names[field.name] = true
+                fields[#fields+1] = field
+            end
+            return ls.vm.wrapCustomNode(ls.vm.createRecord(fields), seen)
+        end,
     })
     if not ok or not ls.vm.isCustomNode(result) then
         return nil, false

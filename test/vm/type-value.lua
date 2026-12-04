@@ -165,6 +165,113 @@ local value
 return value
 ]=], '1 | false | "ordinary"', nil, true)
 
+local partialAlias = [=[
+--[[@@@ alias Partial<T>
+local c = ...
+local result = {}
+for field in c.fields(c.args.T) do
+    result[#result + 1] = c.optional(field)
+end
+if #result == 0 then
+    return c.args.T
+end
+return c.record(result)
+]]
+]=]
+
+expectReturnView(partialAlias .. [[
+---@type Partial<{ x: false, y: nil }>
+local value
+return value
+]], '{ x?: false, y?: nil }', nil, true)
+
+expectReturnView(partialAlias .. [[
+---@type Partial<{ x: false }>
+local value
+return value.x
+]], 'false | nil', nil, true)
+
+do
+    local code = partialAlias .. [[
+---@alias Original { x: false }
+---@type Original
+local original
+---@type Partial<Original>
+local partial
+return partial, original.x, partial.x
+]]
+    local vm = newVM(true)
+    local ast = publishCode(vm, code)
+    local partial = returnRead(ast)
+    local originalField = assert(ast.next[partial])
+    local partialField = assert(ast.next[originalField])
+    local value, bound = vm:evaluate('test.lua', partial)
+    lt.assertEquals(bound, true)
+    local expanded, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(expanded), '{ x?: false }')
+    local original, resolved = vm:evaluate('test.lua', originalField)
+    lt.assertEquals(resolved, true)
+    lt.assertEquals(original, false)
+    local definitions = assert(vm:getFieldDefinitions('test.lua', partialField))
+    local nodes = assert(definitions['test.lua'])
+    lt.assertEquals(#nodes, 1)
+    local start = require 'parser.guide'.getRange(ast, nodes[1])
+    lt.assertEquals(start, assert(code:find('x: false', 1, true)) - 1)
+end
+
+for _, input in ipairs { '{ [string]: number, x: 1 }', '{ x: 1 } | { y: 2 }', 'MissingBase', '{ x: RecursiveField }' } do
+    local code = partialAlias .. [[
+---@class MissingBase: NotDeclared
+---@field x number
+---@alias RecursiveField RecursiveField
+---@type Partial<{}>
+local value
+return value
+]] % { input }
+    local value, bound = evaluateReturn(code, nil, true)
+    lt.assertEquals(bound, true)
+    local _, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, false, input)
+end
+
+do
+    local vm = newVM(true)
+    local classUri = 'partial-class.lua'
+    local ast = publishCode(vm, partialAlias .. [[
+---@type Partial<PartialChild>
+local partial
+return partial.x
+]])
+    local field = returnRead(ast)
+    local function publishClass(literal)
+        local text = [[
+---@class PartialBase
+---@field x 0
+---@field y false
+---@class PartialChild: PartialBase
+---@field x {}
+]] % { literal }
+        local declaration = snapshot.parse(text)
+        lt.assertEquals(#declaration.errors, 0)
+        vm:publish(classUri, declaration)
+        local value, complete = vm:evaluate('test.lua', field)
+        lt.assertEquals(complete, true)
+        lt.assertEquals(ls.vm.viewValue(value), literal .. ' | nil')
+        local definitions = assert(vm:getFieldDefinitions('test.lua', field))
+        local nodes = definitions[classUri]
+        lt.assertEquals(#nodes, 1)
+        local start = require 'parser.guide'.getRange(declaration, nodes[1])
+        lt.assertEquals(start, assert(text:find('x ' .. literal, 1, true)) - 1)
+    end
+    publishClass('1')
+    publishClass('2')
+    vm:publish(classUri, nil)
+    local _, complete = vm:evaluate('test.lua', field)
+    lt.assertEquals(complete, false)
+    lt.assertEquals(vm:getFieldDefinitions('test.lua', field), nil)
+end
+
 local customArrays = [=[
 --[[@@@ alias ArrayOf<T>
 local c = ...

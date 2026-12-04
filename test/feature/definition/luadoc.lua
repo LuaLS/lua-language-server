@@ -320,49 +320,9 @@ print(v1.<?bar1?>)
 ]]
 
 TEST_DEF [[
----@class A
-local t
-
-t.<!x!> = 1
-
----@type A[]
-local b
-
-local c = b[1]
-c.<?x?>
-]]
-
-TEST_DEF [[
----@class A
-local t
-
-t.<!x!> = 1
-
----@type { [number]: A }
-local b
-
-local c = b[1]
-c.<?x?>
-]]
-
-TEST_DEF [[
 ---@class Foo
 local Foo = {}
 function Foo:<!bar1!>() end
-
----@type { [number]: Foo }
-local v1
-print(v1[1].<?bar1?>)
-]]
-
-TEST_DEF [[
----@class Foo
-local Foo = {}
-function Foo:<!bar1!>() end
-
----@class Foo2
-local Foo2 = {}
-function Foo2:bar1() end
 
 ---@type { [number]: Foo }
 local v1

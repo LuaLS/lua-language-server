@@ -785,3 +785,39 @@ local value = {
 
 return value.<?a?>
 ]]
+
+TEST_DEF [[
+---@class A
+local prototype
+prototype.<!x!> = 1
+
+---@type A[]
+local items
+local item = items[1]
+return item.<?x?>
+]]
+
+TEST_DEF [[
+---@class A
+local prototype
+prototype.<!x!> = 1
+
+---@type { [number]: A }
+local items
+local item = items[1]
+return item.<?x?>
+]]
+
+TEST_DEF [[
+---@class First
+local first = {}
+function first:<!run!>() end
+
+---@class Second
+local second = {}
+function second:run() end
+
+---@type { [number]: First }
+local items
+return items[1].<?run?>
+]]

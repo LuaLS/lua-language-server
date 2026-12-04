@@ -43,6 +43,55 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expectReturn([[
+---@class Parent
+local Parent = {}
+function Parent:run() return 1 end
+---@class Child: Parent
+local Child = {}
+function Child:run() return 2 end
+---@type Child
+local instance
+return instance:run()
+]], 2)
+
+expectReturn([[
+---@class Parent
+local Parent = {}
+function Parent:run() return 1 end
+---@class Child: Parent
+---@type Child
+local instance
+return instance:run()
+]], 1)
+
+expectReturn([[
+---@class First
+local First = {}
+First.value = 1
+---@class Second
+local Second = {}
+Second.value = 2
+---@class Child: First, Second
+---@type Child
+local unrelated = {}
+unrelated.value = 3
+---@type Child
+local instance
+return instance.value
+]], 1)
+
+expectReturnType([[
+---@class Parent
+---@field value number
+---@class Child: Parent
+local Child = {}
+Child.value = false
+---@type Child
+local instance
+return instance.value
+]], 'number')
+
 expectReturnType([[
 ---@type string
 local value = 1

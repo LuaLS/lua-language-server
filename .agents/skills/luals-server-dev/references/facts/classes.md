@@ -85,3 +85,10 @@
 - 代码：泛型在**返回位置的字段读取**（`MT['__index']`）上的解析；见
   `script/node/generic.lua`、`script/node/call.lua` / `script/node/fcall.lua`（`resolveGeneric`）
 - 状态：未满足（open）。要精确对齐目标工程测试，先修「返回位置上按已绑定泛型取字段」
+
+## 快照 VM 类具名成员继承与定义来源
+
+- 断言：显式字段优先；没有显式匹配时，求值与定义查询按同一继承顺序取第一个贡献类，保留该类的多条写入。仅带 `@type` 的实例写入不贡献给类，写入值未解析不影响成员跳转。
+- 证据：`test/vm/evaluation.lua`、`test/feature/definition/types.lua`。
+- 代码：`script/vm/field.lua`、`script/vm/ast.lua`。
+- 状态：成立（2026-12-04）。

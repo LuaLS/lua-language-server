@@ -1884,26 +1884,6 @@ function VM:getDefinitions(uri, nodeId)
         if type(keyName) == 'string' and sharedReceiver then
             name = keyName
         else
-            if receiver and type(keyName) == 'string' then
-                local value, complete = self:evaluate(uri, receiver)
-                if complete then
-                    value, complete = ls.vm.expandAliases(value)
-                end
-                local classes = complete and ls.vm.asType(value)?.classes
-                local locations = {}
-                for _, class in ipairs(classes or {}) do
-                    for source, targets in pairs(self:getClassFieldWrites(class, keyName) or {}) do
-                        locations[source] = locations[source] or {}
-                        local sourceAst = assert(self.files[source])
-                        for _, target in ipairs(targets) do
-                            locations[source][#locations[source]+1] = fieldNameNode(sourceAst, target)
-                        end
-                    end
-                end
-                if next(locations) then
-                    return locations
-                end
-            end
             receiver = nil
         end
     end

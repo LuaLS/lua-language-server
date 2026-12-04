@@ -1053,11 +1053,12 @@ end
 ---@param key string
 ---@return integer|false|nil
 ---@return boolean? optional
+---@return integer? nameNode
 local function declaredField(ast, classNode, key)
     for _, entry in ipairs(fieldEntries(ast, classNode)) do
         local name = ast.first[entry]
         if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
-            return ast.next[name] or false, ast.data[entry] == 'optional'
+            return ast.next[name] or false, ast.data[entry] == 'optional', name
         end
     end
 end
@@ -1311,10 +1312,11 @@ end
 ---@param key? VM.Value
 ---@param queryStatus? boolean
 ---@param arguments? VM.ValuePack
+---@param onDefinitions? fun(locations: VM.Declarations)
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-function evaluateClassField(vm, classes, key, queryStatus, arguments)
+function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions)
     local union = ls.vm.asUnion(key)
     if union then
         local members = ls.vm.createUnion()
@@ -1403,7 +1405,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments)
             local declaration = target.declaration
             local source = declaration.uri
             local ast = assert(vm.files[source])
-            local field, optional
+            local field, optional, nameNode
             local shapeField
             pendingIndexes[#pendingIndexes+1] = target
             if type(key) == 'string' then
@@ -1415,12 +1417,19 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments)
                         end
                     end
                 else
-                    field, optional = declaredField(ast, declaration.node, key)
+                    field, optional, nameNode = declaredField(ast, declaration.node, key)
                 end
             end
             if field ~= nil or shapeField then
-                if unresolvedBase and not queryStatus then
+                if unresolvedBase and (not queryStatus or onDefinitions) then
                     return nil, false, 'unknown'
+                end
+                if onDefinitions then
+                    if nameNode then
+                        onDefinitions { [source] = { nameNode } }
+                    elseif shapeField?.sources then
+                        onDefinitions(shapeField.sources)
+                    end
                 end
                 if queryStatus then
                     return nil, false, 'found'
@@ -1581,28 +1590,39 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments)
         end
         if not found then
             if not unresolvedBase and type(key) == 'string' then
-                local inferred = ls.vm.createUnion()
-                local hasWrites = false
                 for _, target in ipairs(pendingIndexes) do
                     local declaration = target and target.declaration
                     if declaration and vm.files[declaration.uri]?.kind[declaration.node] == 'class' then
-                        for source, writes in pairs(vm:getClassFieldWrites(declaration, key) or {}) do
+                        local writes = vm:getClassFieldWrites(declaration, key)
+                        if writes then
+                            if onDefinitions then
+                                local locations = {}
+                                for source, nodes in pairs(writes) do
+                                    local ast = assert(vm.files[source])
+                                    local names = {}
+                                    for index, node in ipairs(nodes) do
+                                        names[index] = ast.next[ast.first[node]]
+                                    end
+                                    locations[source] = names
+                                end
+                                onDefinitions(locations)
+                            end
                             if queryStatus then
                                 return nil, false, 'found'
                             end
-                            for _, write in ipairs(writes) do
-                                local value, resolved = vm:evaluateFieldWrite(source, write)
-                                if not resolved then
-                                    return nil, false, 'found'
+                            local inferred = ls.vm.createUnion()
+                            for source, nodes in pairs(writes) do
+                                for _, node in ipairs(nodes) do
+                                    local value, resolved = vm:evaluateFieldWrite(source, node)
+                                    if not resolved then
+                                        return nil, false, 'found'
+                                    end
+                                    inferred:add(value)
                                 end
-                                inferred:add(value)
-                                hasWrites = true
                             end
+                            return inferred:result(), true, 'found'
                         end
                     end
-                end
-                if hasWrites then
-                    return inferred:result(), true, 'found'
                 end
             end
             return nil, false, unresolvedBase and 'unknown' or 'missing'
@@ -1882,6 +1902,12 @@ function M:getFieldDefinitions(uri, nodeId)
         local definitions
         for index = 1, members.n do
             local abstract = ls.vm.asType(members[index])
+            local classes = abstract?.classes
+            if classes then
+                evaluateClassField(self, classes, key, true, abstract?.arguments, function (locations)
+                    definitions = ls.vm.mergeFieldSources(definitions, locations)
+                end)
+            end
             for _, field in ipairs(abstract?.fields or {}) do
                 if field.name == key then
                     definitions = ls.vm.mergeFieldSources(definitions, field.sources)

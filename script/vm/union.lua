@@ -123,16 +123,23 @@ local nilValue = {}
 
 ---@type table<Custom.Node, VM.Value?>
 local customValues = setmetatable({}, { __mode = 'k' })
----@type table<Custom.Node, table<Uri, table<integer, true?>>>
+---@alias Custom.AliasVisits table<Uri, table<integer, true?>>
+---@type table<Custom.Node, Custom.AliasVisits>
 local customAliasVisits = setmetatable({}, { __mode = 'k' })
+---@type table<Custom.AliasVisits, VM>
+local customVMs = setmetatable({}, { __mode = 'k' })
 
 --- 将 VM 值包装为扩展回调可操作的节点。
 ---@param value VM.Value?
----@param seen? table<Uri, table<integer, true?>>
+---@param seen? Custom.AliasVisits
+---@param vm? VM
 ---@return Custom.Node
-function ls.vm.wrapCustomNode(value, seen)
+function ls.vm.wrapCustomNode(value, seen, vm)
     local node = setmetatable({}, CustomNode)
     customAliasVisits[node] = seen
+    if seen and vm then
+        customVMs[seen] = vm
+    end
     if value == nil then
         value = nilValue
     end
@@ -203,6 +210,157 @@ function customMethods.every(self, callback)
             return ls.vm.wrapCustomNode(incomplete, seen)
         end
         result:add(mapped)
+    end
+    return ls.vm.wrapCustomNode(result:result(), seen)
+end
+
+--- 将整个节点作为数组元素。
+---@param self Custom.Node
+---@return Custom.Node
+function customMethods.array(self)
+    return ls.vm.customArray(self)
+end
+
+---@class Custom.Chain
+local chainMethods = {}
+local chainMeta = { __index = chainMethods, __metatable = 'Custom.Chain' }
+---@type table<Custom.Chain, Custom.Node[]>
+local chainBranches = setmetatable({}, { __mode = 'k' })
+
+---@param branches Custom.Node[]
+---@return Custom.Chain
+local function newChain(branches)
+    local chain = setmetatable({}, chainMeta)
+    chainBranches[chain] = branches
+    return chain
+end
+
+--- 开启独立的变换链。
+---@param self Custom.Node
+---@return Custom.Chain
+function customMethods.chain(self)
+    return newChain { self }
+end
+
+--- 展开各分支的联合，不拆交集。
+---@param self Custom.Chain
+---@return Custom.Chain
+function chainMethods.every(self)
+    local branches = {}
+    for _, node in ipairs(chainBranches[self]) do
+        local seen = customAliasVisits[node]
+        local value, complete = ls.vm.unwrapCustomNode(node)
+        if complete then
+            value, complete = ls.vm.expandAliases(value, seen)
+        end
+        if not complete then
+            return newChain { ls.vm.wrapCustomNode(incomplete, seen) }
+        end
+        local union = ls.vm.asUnion(value)
+        if union then
+            for _, member in union:each() do
+                branches[#branches+1] = ls.vm.wrapCustomNode(member, seen)
+            end
+        else
+            branches[#branches+1] = ls.vm.wrapCustomNode(value, seen)
+        end
+    end
+    return newChain(branches)
+end
+
+--- 将当前各分支分别构造成数组。
+---@param self Custom.Chain
+---@return Custom.Chain
+function chainMethods.array(self)
+    local branches = {}
+    for index, node in ipairs(chainBranches[self]) do
+        branches[index] = ls.vm.customArray(node)
+    end
+    return newChain(branches)
+end
+
+---@class Custom.Field
+local fieldMethods = {}
+local fieldMeta = { __index = fieldMethods, __metatable = 'Custom.Field' }
+---@type table<Custom.Field, VM.RecordField>
+local fieldValues = setmetatable({}, { __mode = 'k' })
+
+---@param field VM.RecordField
+---@return Custom.Field
+local function wrapField(field)
+    local handle = setmetatable({}, fieldMeta)
+    fieldValues[handle] = field
+    return handle
+end
+
+--- 返回可选字段，不修改原字段。
+---@param self Custom.Field
+---@return Custom.Field
+function fieldMethods.optional(self)
+    local field = assert(fieldValues[self])
+    return wrapField { name = field.name, value = field.value, optional = true, sources = field.sources }
+end
+
+---@param node Custom.Node
+---@param callback fun(field: Custom.Field): Custom.Field
+---@return Custom.Node
+local function mapFields(node, callback)
+    local seen = customAliasVisits[node]
+    local value, complete = ls.vm.unwrapCustomNode(node)
+    if complete then
+        value, complete = ls.vm.expandAliases(value, seen)
+    end
+    if not complete then
+        return ls.vm.wrapCustomNode(incomplete, seen)
+    end
+    local abstract = ls.vm.asType(value)
+    local kind = ls.vm.valueType(value)
+    if not ls.vm.asUnion(value) and not abstract?.classes
+    and kind ~= 'table' and kind ~= 'any' and kind ~= 'unknown' and kind ~= 'truly' then
+        return node
+    end
+    local vm = customVMs[seen]
+    local fields = vm and ls.vm.getNamedRecordFields(vm, value, seen)
+    if not fields then
+        return ls.vm.wrapCustomNode(incomplete, seen)
+    end
+    if #fields == 0 then
+        return node
+    end
+    local mapped = {}
+    for index, field in ipairs(fields) do
+        local replacement = assert(fieldValues[callback(wrapField(field))])
+        assert(replacement.name == field.name)
+        mapped[index] = replacement
+    end
+    return ls.vm.wrapCustomNode(ls.vm.createRecord(mapped), seen)
+end
+
+--- 变换各分支的具名字段，不能完整枚举时保持未完成。
+---@param self Custom.Chain
+---@param callback fun(field: Custom.Field): Custom.Field
+---@return Custom.Chain
+function chainMethods.eachField(self, callback)
+    local branches = {}
+    for index, node in ipairs(chainBranches[self]) do
+        branches[index] = mapFields(node, callback)
+    end
+    return newChain(branches)
+end
+
+--- 结束变换链并合并分支。
+---@param self Custom.Chain
+---@return Custom.Node
+function chainMethods.result(self)
+    local branches = chainBranches[self]
+    local seen = customAliasVisits[branches[1]]
+    local result = ls.vm.createUnion()
+    for _, node in ipairs(branches) do
+        local value, complete = ls.vm.unwrapCustomNode(node)
+        if not complete then
+            return ls.vm.wrapCustomNode(incomplete, seen)
+        end
+        result:add(value)
     end
     return ls.vm.wrapCustomNode(result:result(), seen)
 end

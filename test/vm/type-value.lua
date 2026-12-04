@@ -238,11 +238,20 @@ end
 do
     local vm = newVM(true)
     local classUri = 'partial-class.lua'
-    local ast = publishCode(vm, partialAlias .. [[
+    local ast = publishCode(vm, [=[
+--[[@@@ alias Partial<T>
+local c = ...
+return c.args.T
+    : chain()
+        : eachField(function (field)
+            return field:optional()
+        end)
+    : result()
+]]
 ---@type Partial<PartialChild>
 local partial
 return partial.x
-]])
+]=])
     local field = returnRead(ast)
     local function publishClass(literal)
         local text = [[
@@ -270,6 +279,69 @@ return partial.x
     local _, complete = vm:evaluate('test.lua', field)
     lt.assertEquals(complete, false)
     lt.assertEquals(vm:getFieldDefinitions('test.lua', field), nil)
+end
+
+local chainAlias = [=[
+--[[@@@ alias Chained<T>
+local c = ...
+return c.args.T
+    : chain()
+        : every()
+        : eachField(function (field)
+            return field:optional()
+        end)
+        : array()
+    : result()
+    : array()
+]]
+]=]
+
+expectReturnView(chainAlias .. [[
+---@type Chained<{ x: 1 } | { y: 2 }>
+local value
+return value
+]], '({ x?: 1 }[] | { y?: 2 }[])[]', nil, true)
+
+expectReturnView(chainAlias .. [[
+---@type Chained<({ x: 1 } & { y: 2 }) | false | nil>
+local value
+return value
+]], '({ x?: 1, y?: 2 }[] | false[] | nil[])[]', nil, true)
+
+expectReturnView([=[
+--[[@@@ alias Nested<A, B>
+local c = ...
+return c.args.A:every(function (node)
+    local nested = c.args.B
+        : chain()
+            : every()
+            : array()
+        : result()
+    return (node | nested):array()
+end)
+]]
+---@type Nested<1 | 2, false | nil>
+local value
+return value
+]=], '(1 | false[] | nil[])[] | (2 | false[] | nil[])[]', nil, true)
+
+for _, expression in ipairs {
+    'c.args.T:chain()',
+    'c.args.T:chain():every():eachField(function (field) return field:optional() end):result()',
+} do
+    local value, bound = evaluateReturn([=[
+--[[@@@ alias InvalidChain<T>
+local c = ...
+return {expression}
+]]
+---@type InvalidChain<{input}>
+local value
+return value
+]=] % { expression = expression, input = '{ x: 1 } | { [string]: number }' }, nil, true)
+    lt.assertEquals(bound, true)
+    assert(ls.vm.asType(value)?.aliases, expression)
+    local result, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, false, expression .. ' => ' .. ls.vm.viewValue(result))
 end
 
 local customArrays = [=[

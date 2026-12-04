@@ -1037,8 +1037,11 @@ local function evaluateCustomAlias(vm, callUri, body, arguments, parameters, see
         return nil, false
     end
     local args = {}
+    local function wrap(value)
+        return ls.vm.wrapCustomNode(value, seen, vm)
+    end
     for index, name in ipairs(parameters or {}) do
-        local node = ls.vm.wrapCustomNode(arguments?[index], seen)
+        local node = wrap(arguments?[index])
         args[index] = node
         args[name] = node
     end
@@ -1057,7 +1060,7 @@ local function evaluateCustomAlias(vm, callUri, body, arguments, parameters, see
                 return nil
             end
             local value, complete = vm:getModuleReturn(uri)
-            return complete and ls.vm.wrapCustomNode(value) or nil
+            return complete and wrap(value) or nil
         end
     end
     ---@type table<table, VM.RecordField>

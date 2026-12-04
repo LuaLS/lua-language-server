@@ -193,6 +193,39 @@ return m.x
     scope.vm:publish(alternate, nil)
     scope.config:set(caller, 'Lua.runtime.pathStrict', nil)
 
+    for _, case in ipairs {
+        { code = [[
+if true then return { x = 1 } end
+return { x = 2 }
+]], expected = 1 },
+        { code = [[
+goto done
+do return { x = 1 } end
+::done::
+return { x = 2 }
+]], expected = 2 },
+        { code = [[
+if flag then return { x = 1 } end
+return { x = 2 }
+]] },
+        { code = [[
+if flag then return { x = 1 } end
+]] },
+    } do
+        targetFile:setServerText(case.code)
+        assert(scope:awaitSnapshot(target))
+        value, complete = scope.vm:getMainReturn(caller)
+        lt.assertEquals(value, case.expected, case.code)
+        lt.assertEquals(complete, case.expected ~= nil, case.code)
+        results = ls.feature.definition(caller, offset)
+        lt.assertEquals(#results, case.expected and 1 or 0, case.code)
+        if case.expected then
+            local start = assert(case.code:find('x = ' .. case.expected, 1, true)) - 1
+            lt.assertEquals(results[1].uri, target)
+            lt.assertEquals(results[1].range, { start, start + 1 })
+        end
+    end
+
     local leaf = workspace.uri / 'leaf.lua'
     local leafFile <close> = ls.file.setServerText(leaf, 'return { x = false }')
     workspace.uriSet[leaf] = true

@@ -1232,8 +1232,8 @@ end
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param root integer
----@param functionNode? integer 所属函数节点，提供时登记该函数可达的返回点
-local function analyzeBlock(ast, graph, root, functionNode)
+---@param owner integer 主块或所属函数节点
+local function analyzeBlock(ast, graph, root, owner)
     local jumps = {}
     ---@type VM.FlowBuild
     local build = {
@@ -1251,22 +1251,20 @@ local function analyzeBlock(ast, graph, root, functionNode)
     end
     resolveJumps(jumps)
     local reached = solveFacts(graph, entry)
-    if functionNode then
-        local returns = {}
-        local fallsThrough = false
-        for _, point in ipairs(reached) do
-            if point == exit then
-                fallsThrough = true
-            elseif point.node and ast.kind[point.node] == 'return' then
-                returns[#returns+1] = point.node
-            end
+    local returns = {}
+    local fallsThrough = false
+    for _, point in ipairs(reached) do
+        if point == exit then
+            fallsThrough = true
+        elseif point.node and ast.kind[point.node] == 'return' then
+            returns[#returns+1] = point.node
         end
-        table.sort(returns)
-        graph.functionFlows[functionNode] = {
-            returns = returns,
-            fallsThrough = fallsThrough,
-        }
     end
+    table.sort(returns)
+    graph.returnFlows[owner] = {
+        returns = returns,
+        fallsThrough = fallsThrough,
+    }
 
     local predecessors = {}
     local castPredecessors = {}
@@ -1308,7 +1306,7 @@ end
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 function ls.vm.analyzeFlow(ast, graph)
-    analyzeBlock(ast, graph, ast.root)
+    analyzeBlock(ast, graph, ast.root, ast.root)
     for node, kind in ipairs(ast.kind) do
         if kind == 'function' then
             local parameters = ast.first[node]

@@ -1325,7 +1325,7 @@ end
 ---@param nodeId integer
 ---@param signature VM.Signature
 function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
-    local flow = graph.functionFlows[nodeId]
+    local flow = graph.returnFlows[nodeId]
     if not flow or graph.inferring[nodeId] or not signature.canInferReturns then
         return
     end

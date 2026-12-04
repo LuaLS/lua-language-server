@@ -165,6 +165,69 @@ local value
 return value
 ]=], '1 | false | "ordinary"', nil, true)
 
+local customArrays = [=[
+--[[@@@ alias ArrayOf<T>
+local c = ...
+return c.array(c.args.T)
+]]
+--[[@@@ alias ArrayEach<T>
+local c = ...
+return c.args[1]:every(c.array)
+]]
+]=]
+
+local function expectCustomArray(typeName, expected)
+    expectReturnView(customArrays .. ('---@type {}\nlocal value\nreturn value' % { typeName }), expected, nil, true)
+end
+
+expectCustomArray('ArrayOf<10>', '10[]')
+expectCustomArray('ArrayOf<10 | 20>', '(10 | 20)[]')
+expectCustomArray('ArrayEach<10 | 20>', '10[] | 20[]')
+expectCustomArray('ArrayEach<nil | false>', 'nil[] | false[]')
+
+expectReturnView([=[
+--[[@@@ alias Context<T>
+local c = ...
+if array or _G or getmetatable or c.args.T.__index or c.args.T.__bor then
+    return value(false)
+end
+return c.array(c.value(false))
+]]
+---@type Context<1>
+local value
+return value
+]=], 'false[]', nil, true)
+
+local incompleteArrayChecks = {
+    { 'RecursiveArrayOperand', 'c.array(c.args.T)' },
+    { '10 | RecursiveArrayOperand', 'c.args.T:every(c.array)' },
+    { '10 | 20', [[c.args.T:every(function (member)
+    if first then
+        first = false
+        return c.array(member)
+    end
+    return c.array(c.args.U & c.value(10))
+end)]] },
+}
+for _, check in ipairs(incompleteArrayChecks) do
+    local code = [=[
+---@alias RecursiveArrayOperand IncompleteArray<RecursiveArrayOperand, nil>
+--[[@@@ alias IncompleteArray<T, U>
+local c = ...
+local first = true
+return {operation}
+]]
+---@type IncompleteArray<{input}, RecursiveArrayOperand>
+local value
+return value
+]=] % { input = check[1], operation = check[2] }
+    local value, bound = evaluateReturn(code, nil, true)
+    lt.assertEquals(bound, true)
+    local result, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(result, nil)
+    lt.assertEquals(complete, false)
+end
+
 expectReturnView([=[
 --[[@@@ alias Isolated<T>
 if _G or os or io or debug or require or load or package or ls or getmetatable then

@@ -1025,16 +1025,18 @@ end
 ---@param body string
 ---@param arguments? VM.ValuePack
 ---@param parameters? string[]
+---@param seen table<Uri, table<integer, true?>>
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateCustomAlias(vm, callUri, body, arguments, parameters)
-    local chunk = load('local args, value, moduleReturn = ...\n' .. body, '=custom alias', 't', {})
+local function evaluateCustomAlias(vm, callUri, body, arguments, parameters, seen)
+    local chunk = load('local args, value, moduleReturn = (...).args, (...).value, (...).moduleReturn\n' .. body,
+                       '=custom alias', 't', {})
     if not chunk then
         return nil, false
     end
     local args = {}
     for index, name in ipairs(parameters or {}) do
-        local node = ls.vm.wrapCustomNode(arguments?[index])
+        local node = ls.vm.wrapCustomNode(arguments?[index], seen)
         args[index] = node
         args[name] = node
     end
@@ -1056,7 +1058,12 @@ local function evaluateCustomAlias(vm, callUri, body, arguments, parameters)
             return complete and ls.vm.wrapCustomNode(value) or nil
         end
     end
-    local ok, result = pcall(chunk, args, customLiteral, moduleReturn)
+    local ok, result = pcall(chunk, {
+        args = args,
+        value = customLiteral,
+        moduleReturn = moduleReturn,
+        array = ls.vm.customArray,
+    })
     if not ok or not ls.vm.isCustomNode(result) then
         return nil, false
     end
@@ -1145,7 +1152,7 @@ function ls.vm.expandAliases(value, seen)
         visited[target] = true
         local value, complete
         if type(body) == 'string' then
-            value, complete = evaluateCustomAlias(vm, alias.callUri, body, alias.arguments, parameters)
+            value, complete = evaluateCustomAlias(vm, alias.callUri, body, alias.arguments, parameters, seen)
         else
             value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings, alias.callUri)
         end

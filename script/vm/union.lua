@@ -112,7 +112,9 @@ function ls.vm.splitNil(value)
 end
 
 ---@class Custom.Node
+local customMethods = {}
 local CustomNode = {
+    __index = customMethods,
     __metatable = 'Custom.Node',
 }
 
@@ -121,12 +123,16 @@ local nilValue = {}
 
 ---@type table<Custom.Node, VM.Value?>
 local customValues = setmetatable({}, { __mode = 'k' })
+---@type table<Custom.Node, table<Uri, table<integer, true?>>>
+local customAliasVisits = setmetatable({}, { __mode = 'k' })
 
 --- 将 VM 值包装为扩展回调可操作的节点。
 ---@param value VM.Value?
+---@param seen? table<Uri, table<integer, true?>>
 ---@return Custom.Node
-function ls.vm.wrapCustomNode(value)
+function ls.vm.wrapCustomNode(value, seen)
     local node = setmetatable({}, CustomNode)
+    customAliasVisits[node] = seen
     if value == nil then
         value = nilValue
     end
@@ -157,19 +163,64 @@ function ls.vm.unwrapCustomNode(node)
     return value, true
 end
 
+--- 以节点为元素构造数组，不对联合分配。
+---@param node Custom.Node
+---@return Custom.Node
+function ls.vm.customArray(node)
+    local value, complete = ls.vm.unwrapCustomNode(node)
+    local seen = customAliasVisits[node]
+    if complete then
+        value, complete = ls.vm.expandAliases(value, seen)
+    end
+    if not complete then
+        return ls.vm.wrapCustomNode(incomplete, seen)
+    end
+    return ls.vm.wrapCustomNode(ls.vm.createArray(value), seen)
+end
+
+--- 逐成员映射联合；非联合只映射一次。
+---@param self Custom.Node
+---@param callback fun(node: Custom.Node): Custom.Node
+---@return Custom.Node
+function customMethods.every(self, callback)
+    local value, complete = ls.vm.unwrapCustomNode(self)
+    local seen = customAliasVisits[self]
+    if complete then
+        value, complete = ls.vm.expandAliases(value, seen)
+    end
+    if not complete then
+        return ls.vm.wrapCustomNode(incomplete, seen)
+    end
+    local source = ls.vm.asUnion(value) or { value, n = 1 }
+    local result = ls.vm.createUnion()
+    for index = 1, source.n do
+        local node = callback(ls.vm.wrapCustomNode(source[index], seen))
+        local mapped, resolved = ls.vm.unwrapCustomNode(node)
+        if resolved then
+            mapped, resolved = ls.vm.expandAliases(mapped, seen)
+        end
+        if not resolved then
+            return ls.vm.wrapCustomNode(incomplete, seen)
+        end
+        result:add(mapped)
+    end
+    return ls.vm.wrapCustomNode(result:result(), seen)
+end
+
 --- 合并两个扩展节点，保留 VM 的联合语义。
 ---@param other Custom.Node
 ---@return Custom.Node
 function CustomNode:__bor(other)
     local left, leftComplete = ls.vm.unwrapCustomNode(self)
     local right, rightComplete = ls.vm.unwrapCustomNode(other)
+    local seen = customAliasVisits[self] or customAliasVisits[other]
     if not leftComplete or not rightComplete then
-        return ls.vm.wrapCustomNode(incomplete)
+        return ls.vm.wrapCustomNode(incomplete, seen)
     end
     local members = ls.vm.createUnion()
     members:add(left)
     members:add(right)
-    return ls.vm.wrapCustomNode(members:result())
+    return ls.vm.wrapCustomNode(members:result(), seen)
 end
 
 --- 按 VM 注解规则求交集。
@@ -178,14 +229,15 @@ end
 function CustomNode:__band(other)
     local left, leftComplete = ls.vm.unwrapCustomNode(self)
     local right, rightComplete = ls.vm.unwrapCustomNode(other)
+    local seen = customAliasVisits[self] or customAliasVisits[other]
     if not leftComplete or not rightComplete then
-        return ls.vm.wrapCustomNode(incomplete)
+        return ls.vm.wrapCustomNode(incomplete, seen)
     end
-    local value, complete = ls.vm.intersectTypes(left, right)
+    local value, complete = ls.vm.intersectTypes(left, right, seen)
     if not complete then
-        return ls.vm.wrapCustomNode(incomplete)
+        return ls.vm.wrapCustomNode(incomplete, seen)
     end
-    return ls.vm.wrapCustomNode(value)
+    return ls.vm.wrapCustomNode(value, seen)
 end
 
 --- 按 VM 注解规则求差集。
@@ -194,8 +246,9 @@ end
 function CustomNode:__sub(other)
     local left, leftComplete = ls.vm.unwrapCustomNode(self)
     local right, rightComplete = ls.vm.unwrapCustomNode(other)
+    local seen = customAliasVisits[self] or customAliasVisits[other]
     if not leftComplete or not rightComplete then
-        return ls.vm.wrapCustomNode(incomplete)
+        return ls.vm.wrapCustomNode(incomplete, seen)
     end
-    return ls.vm.wrapCustomNode(ls.vm.subtractTypes(left, right))
+    return ls.vm.wrapCustomNode(ls.vm.subtractTypes(left, right), seen)
 end

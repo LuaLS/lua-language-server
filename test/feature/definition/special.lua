@@ -100,7 +100,7 @@ instance:<?run?>()
 -- print(<?x?>)
 -- ]]
 
--- 暂缓：当前 VM 字段求值不保留 `__index` 字段的来源位置，待通用来源查询设计后恢复。
+-- 旧元表跳转用例保留作对照；下方以显式泛型签名测试返回记录的字段来源。
 --TEST_DEF [[
 -----@generic T, MT
 -----@param t T
@@ -210,6 +210,38 @@ instance:<?run?>()
 --local obj = sm({}, mt)
 --obj:<?method1?>()
 --]]
+
+local setmetatableSignature = [[
+---@generic T, M
+---@param value T
+---@param metatable M
+---@return T & M['__index']
+local function setmetatable(value, metatable) end
+]]
+
+TEST_DEF(setmetatableSignature .. [[
+local mt = {}
+mt.__index = mt
+mt.<!x!> = 1
+local obj = setmetatable({}, mt)
+return obj.<?x?>
+]])
+
+TEST_DEF(setmetatableSignature .. [[
+local mt = {}
+function mt:<!run!>() end
+local obj = setmetatable({}, { __index = mt })
+obj:<?run?>()
+]])
+
+TEST_DEF(setmetatableSignature .. [[
+local sm = setmetatable
+local mt = {}
+mt.__index = mt
+function mt:<!run!>() end
+local obj = sm({}, mt)
+obj:<?run?>()
+]])
 
 TEST_DEF [[
 --!include setmetatable

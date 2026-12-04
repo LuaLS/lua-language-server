@@ -55,8 +55,9 @@ function M:add(value)
         end
         return
     end
-    for _, member in self:each() do
+    for index, member in self:each() do
         if ls.vm.sameTypeMember(member, value) then
+            self[index] = ls.vm.mergeEqualFieldSources(member, value)
             return
         end
     end

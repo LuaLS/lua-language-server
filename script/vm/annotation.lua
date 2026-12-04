@@ -246,6 +246,7 @@ local function intersectRecords(left, right, seen, active)
                 name = field.name,
                 value = value,
                 optional = previous.optional and field.optional,
+                sources = ls.vm.mergeFieldSources(previous.sources, field.sources),
             }
         end
     end
@@ -281,8 +282,11 @@ local function intersectTypeMember(left, right, never, seen, active)
     if leftKind == 'never' or rightKind == 'never' then
         return never, true
     end
-    if leftKind == 'any' or ls.vm.sameTypeMember(left, right) then
+    if leftKind == 'any' then
         return right, true
+    end
+    if ls.vm.sameTypeMember(left, right) then
+        return ls.vm.mergeEqualFieldSources(right, left), true
     end
     if rightKind == 'any' then
         return left, true

@@ -59,3 +59,77 @@ t.c = 1
 a.b = { <!c!> = 2 }
 return a.b.<?c?>
 ]]
+
+TEST_DEF [[
+---@generic T, M
+---@param base T
+---@param options M
+---@return T & M['defaults']
+local function extend(base, options) end
+local defaults = { port = 10 }
+defaults.<!port!> = 80
+local result = extend({}, { defaults = defaults })
+return result.<?port?>
+]]
+
+TEST_DEF [[
+---@generic A, B
+---@param a A
+---@param b B
+---@return A['defaults'] | B['defaults']
+local function combine(a, b) end
+local result = combine({ defaults = { child = { <!port!> = 80 } } }, { defaults = { child = { <!port!> = 80 } } })
+return result.child.<?port?>
+]]
+
+TEST_DEF [[
+---@generic A, B
+---@param a A
+---@param b B
+---@return A['defaults'] & B['defaults']
+local function combine(a, b) end
+local result = combine({ defaults = { <!port!> = 80 } }, { defaults = { <!port!> = 80, other = true } })
+return result.<?port?>
+]]
+
+TEST_DEF [[
+---@generic A, B
+---@param a A
+---@param b B
+---@return A['defaults'] & B['defaults']
+local function combine(a, b) end
+local result = combine({ defaults = { <!port!> = 80 } }, { defaults = { <!port!> = 80 } })
+return result.<?port?>
+]]
+
+TEST_DEF [[
+---@generic M
+---@param options M
+---@return M['defaults']
+local function defaults(options) end
+---@generic A, B
+---@param a A
+---@param b B
+---@return A | B
+local function combine(a, b) end
+local first = defaults({ defaults = { <!port!> = 80 } })
+local second = defaults({ defaults = { port = 80 } })
+local combined = combine(first, second)
+local _ = combined.port
+return first.<?port?>
+]]
+
+TEST_DEF [[
+---@generic A, B
+---@param a A
+---@param b B
+---@return A['defaults'] | B['defaults']
+local function combine(a, b) end
+local a, b = {}, {}
+a.self = a
+b.self = b
+a.<!port!> = 80
+b.<!port!> = 80
+local result = combine({ defaults = a }, { defaults = b })
+return result.self.<?port?>
+]]

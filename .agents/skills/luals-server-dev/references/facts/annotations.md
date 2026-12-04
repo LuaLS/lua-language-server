@@ -20,3 +20,10 @@
 - 证据：`test/parser/snapshot.lua`、`test/feature/diagnostic-vm.lua`（两种行尾写法、同行不同函数、非函数块、重载、同步调用点）。
 - 代码：`script/parser/init.lua`、`script/parser/expression.lua`、`script/vm/signature.lua`。
 - 状态：成立（2026-12-03）。目标工程的现有扫描入口仅报告语法错误，`await-in-sync` 基线不可测。
+
+## F4 泛型签名返回记录的具名字段保留来源
+
+- 断言：表值 `__index` 和自定义类型索引键返回的记录都能跳到字段写入或构造键；同型联合和交集合并来源，嵌套及自引用记录的来源可继续查询，合并不改变原调用的记录。
+- 证据：`test/feature/definition/field.lua`、`test/feature/definition/special.lua`、`test/vm/evaluation.lua`。
+- 代码：`script/vm/field.lua`、`script/vm/type.lua`、`script/vm/annotation.lua`、`script/vm/union.lua`。
+- 状态：成立（2026-12-04）；不包含调用对原表的副作用。

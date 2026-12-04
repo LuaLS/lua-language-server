@@ -1,5 +1,5 @@
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string }
----@alias VM.RecordField { name: string, value: VM.Value?, optional?: true }
+---@alias VM.RecordField { name: string, value: VM.Value?, optional?: true, sources?: VM.Declarations }
 ---@alias VM.IndexField { key: VM.Value?, value: VM.Value? }
 
 ---@class VM.Type
@@ -175,6 +175,117 @@ function ls.vm.createRecord(fields)
     return result
 end
 
+--- 合并定义位置，不修改输入。
+---@param left? VM.Declarations
+---@param right? VM.Declarations
+---@return VM.Declarations?
+function ls.vm.mergeFieldSources(left, right)
+    if not left or left == right then
+        return right
+    end
+    if not right then
+        return left
+    end
+    local result = {}
+    for uri, nodes in pairs(left) do
+        result[uri] = nodes
+    end
+    for uri, nodes in pairs(right) do
+        local previous = result[uri]
+        if not previous then
+            result[uri] = nodes
+        else
+            local combined, seen = {}, {}
+            for _, list in ipairs { previous, nodes } do
+                for _, node in ipairs(list) do
+                    if not seen[node] then
+                        seen[node] = true
+                        combined[#combined+1] = node
+                    end
+                end
+            end
+            result[uri] = combined
+        end
+    end
+    return result
+end
+
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen table<table, table<table, VM.Value>>
+---@return VM.Value?
+local function mergeEqualFieldSources(left, right, seen)
+    if left == right then
+        return left
+    end
+    local a, b = ls.vm.asType(left), ls.vm.asType(right)
+    if not a or not b then
+        local x, y = ls.vm.asUnion(left), ls.vm.asUnion(right)
+        if not x or not y then
+            return left
+        end
+        local members = ls.vm.createUnion()
+        for index, member in x:each() do
+            for _, other in y:each() do
+                if ls.vm.sameTypeMember(member, other) then
+                    members[index] = mergeEqualFieldSources(member, other, seen)
+                    break
+                end
+            end
+        end
+        members.n = x.n
+        return members
+    end
+    local leftFields, rightFields = a.fields, b.fields
+    local leftTuple, rightTuple = a.tuple, b.tuple
+    if not (leftFields and rightFields or leftTuple and rightTuple) then
+        return left
+    end
+    seen[a] = seen[a] or {}
+    if seen[a][b] then
+        return seen[a][b]
+    end
+    local result = ls.vm.createType(a.type)
+    for key, value in pairs(a) do
+        result[key] = value
+    end
+    seen[a][b] = result
+    if leftFields and rightFields then
+        local fields = {}
+        for index, field in ipairs(leftFields) do
+            fields[index] = field
+            for _, other in ipairs(rightFields) do
+                if field.name == other.name then
+                    fields[index] = {
+                        name = field.name,
+                        optional = field.optional,
+                        value = mergeEqualFieldSources(field.value, other.value, seen),
+                        sources = ls.vm.mergeFieldSources(field.sources, other.sources),
+                    }
+                    break
+                end
+            end
+        end
+        result.fields = fields
+    end
+    if leftTuple and rightTuple then
+        local tuple = { n = leftTuple.n }
+        for index = 1, tuple.n do
+            tuple[index] = mergeEqualFieldSources(leftTuple[index], rightTuple[index], seen)
+        end
+        result.tuple = tuple
+    end
+    return result
+end
+
+--- 合并已判为同型的值所携带的字段来源。
+---@param left? VM.Value
+---@param right? VM.Value
+---@return VM.Value?
+function ls.vm.mergeEqualFieldSources(left, right)
+    return mergeEqualFieldSources(left, right, {})
+end
+
 --- 创建保留槽位数量的固定元组类型。
 ---@param slots VM.ValuePack
 ---@return VM.Type
@@ -196,11 +307,12 @@ end
 
 ---@param left? VM.Value
 ---@param right? VM.Value
+---@param seen? table<VM.Type, table<VM.Type, true>>
 ---@return boolean
-local function sameSlot(left, right)
+local function sameSlot(left, right, seen)
     local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
     if not leftUnion and not rightUnion then
-        return ls.vm.sameTypeMember(left, right)
+        return ls.vm.sameTypeMember(left, right, seen)
     end
     if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
         return false
@@ -208,7 +320,7 @@ local function sameSlot(left, right)
     for _, member in leftUnion:each() do
         local found = false
         for _, other in rightUnion:each() do
-            if ls.vm.sameTypeMember(member, other) then
+            if ls.vm.sameTypeMember(member, other, seen) then
                 found = true
                 break
             end
@@ -220,25 +332,18 @@ local function sameSlot(left, right)
     return true
 end
 
---- 判断两个非联合成员是否相同。
----@param left? VM.Value
----@param right? VM.Value
+---@param leftType VM.Type
+---@param rightType VM.Type
+---@param seen table<VM.Type, table<VM.Type, true>>
 ---@return boolean
-function ls.vm.sameTypeMember(left, right)
-    if left == right then
-        return true
-    end
-    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
-    if not leftType or not rightType or leftType.type ~= rightType.type then
-        return false
-    end
+local function sameAbstractType(leftType, rightType, seen)
     if leftType.type == 'imaginary' then
         return leftType.real == rightType.real and leftType.imag == rightType.imag
     end
     local leftSlots, rightSlots = leftType.array or leftType.tuple, rightType.array or rightType.tuple
     if leftType.indexer or rightType.indexer then
         local a, b = leftType.indexer, rightType.indexer
-        return a ~= nil and b ~= nil and sameSlot(a[1], b[1]) and sameSlot(a[2], b[2])
+        return a ~= nil and b ~= nil and sameSlot(a[1], b[1], seen) and sameSlot(a[2], b[2], seen)
     end
     if leftType.indexers or rightType.indexers then
         local leftFields, rightFields = leftType.indexers, rightType.indexers
@@ -249,7 +354,9 @@ function ls.vm.sameTypeMember(left, right)
         for _, field in ipairs(leftFields) do
             local matched
             for index, other in ipairs(rightFields) do
-                if not used[index] and sameSlot(field.key, other.key) and sameSlot(field.value, other.value) then
+                if not used[index]
+                and sameSlot(field.key, other.key, seen)
+                and sameSlot(field.value, other.value, seen) then
                     used[index] = true
                     matched = true
                     break
@@ -276,7 +383,7 @@ function ls.vm.sameTypeMember(left, right)
             end
             if not matched
             or field.optional ~= matched.optional
-            or not sameSlot(field.value, matched.value) then
+            or not sameSlot(field.value, matched.value, seen) then
                 return false
             end
         end
@@ -290,7 +397,7 @@ function ls.vm.sameTypeMember(left, right)
             return false
         end
         for index = 1, leftSlots.n do
-            if not sameSlot(leftSlots[index], rightSlots[index]) then
+            if not sameSlot(leftSlots[index], rightSlots[index], seen) then
                 return false
             end
         end
@@ -303,7 +410,7 @@ function ls.vm.sameTypeMember(left, right)
             return false
         end
         for index = 1, leftArguments.n do
-            if not sameSlot(leftArguments[index], rightArguments[index]) then
+            if not sameSlot(leftArguments[index], rightArguments[index], seen) then
                 return false
             end
         end
@@ -324,6 +431,33 @@ function ls.vm.sameTypeMember(left, right)
         end
     end
     return true
+end
+
+--- 判断两个非联合成员是否同型，不比较字段来源。
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen? table<VM.Type, table<VM.Type, true>>
+---@return boolean
+function ls.vm.sameTypeMember(left, right, seen)
+    if left == right then
+        return true
+    end
+    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
+    if not leftType or not rightType or leftType.type ~= rightType.type then
+        return false
+    end
+    seen = seen or {}
+    local rights = seen[leftType]
+    if not rights then
+        rights = {}
+        seen[leftType] = rights
+    elseif rights[rightType] then
+        return true
+    end
+    rights[rightType] = true
+    local same = sameAbstractType(leftType, rightType, seen)
+    rights[rightType] = nil
+    return same
 end
 
 local basicTypes = {

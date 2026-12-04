@@ -4371,6 +4371,18 @@ return result.own
 ]], true)
 
 expectReturn([[
+---@generic T, M
+---@param base T
+---@param options M
+---@return T & M['defaults']
+local function extend(base, options) end
+local defaults = { port = 10 }
+defaults.port = 80
+local result = extend({}, { defaults = defaults })
+return result.port
+]], 80)
+
+expectReturn([[
 ---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
 local function setmetatable(object, metatable) end
 local object = { own = true }

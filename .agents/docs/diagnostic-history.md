@@ -1732,3 +1732,4 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
   改为先经 `---@type table<string, Node>` 的视图取一次，再 cast 到 `Node.Tracer`。
 - `script/node/variable.lua`：`setCurrentValue` 的形参放宽为 `Node?`
   （tracer 在查不到值时写入 nil 表示「清除收窄值」，同时触发 flushCache）。
+- 2026-12-05：裸表绑定类实例的直接读取已补 `@field` 字段定义跳转回归并通过；继承覆盖、方法及泛型记录来源仍按各自待处理条目核对。

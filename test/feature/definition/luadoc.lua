@@ -583,6 +583,14 @@ local t = {
 ]]
 
 TEST_DEF [[
+---@class Bare
+---@field <!x!> number
+local bare = {}
+
+bare.<?x?>
+]]
+
+TEST_DEF [[
 ---@class A
 local a
 a.__index = a

@@ -70,7 +70,6 @@ function TEST_DIAGNOSTIC(script)
     end
 end
 
-test.require 'test.feature.diagnostic.config'
 test.require 'test.feature.diagnostic.converter'
 test.require 'test.feature.diagnostic.push'
 test.require 'test.feature.diagnostic.pull'

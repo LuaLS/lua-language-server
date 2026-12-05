@@ -331,8 +331,9 @@
   走 `libraryFiles`，`scope:isIgnored(uri)` 走 `ignoredFiles`；取值 `Enable` 总是诊断、
   `Opened`（默认）仅在 `document.file:isOpenedByClient()` 时诊断、`Disable` 一律不诊断。
   `script/scope/scope.lua` 顺带抽出 `Scope:findRoot(uri)`（`isIgnored` 复用）。
-- **验证**：`test/feature/diagnostic/config.lua` 新增用例（stub root glob 模拟被忽略文件 +
-  stub root `kind='library'`），还原实现后该用例报 `expected 0 diagnostics, actual 2`；
+- **验证**：当时的配置用例用 stub root glob 模拟被忽略文件及 `kind='library'`，还原实现后
+  该用例报 `expected 0 diagnostics, actual 2`；当前回归在 `test/feature/diagnostic-vm.lua`，
+  使用真实 root 与忽略规则；
   `--test feature/node/parser/coder/tools` 全绿；目标工程扫描仍 401 处 / 69 文件。
 
 - **目标工程修正（2026-09-20）**：`script/core/code-lens.lua` 面板 3 条 `param-type-mismatch`

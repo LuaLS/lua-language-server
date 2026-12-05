@@ -68,6 +68,69 @@ lt.assertEquals(breakDiagnostics[1].level, ls.spec.DiagnosticSeverity.Error)
 lt.assertEquals(breakDiagnostics[1].data, 'syntax')
 
 expectDiagnostics([[
+break
+]], {}, { ['Lua.diagnostics.disable'] = { 'break-outside' } })
+
+expectDiagnostics([[
+break
+local x =
+]], {}, { ['Lua.diagnostics.enable'] = false })
+
+TEST_FRAME([[
+<?break?>
+]], function (catched, uri, scope)
+    local file = ls.file.get(uri)
+    if file then
+        ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    end
+    local root = New 'Scope.Root' (scope, 'workspace', scope.uri, scope.fs, scope.config)
+    root:initGlob { ignores = { '*.lua' } }
+    scope.roots[#scope.roots+1] = root
+    assert(scope:isIgnored(uri))
+
+    scope.config:set(scope.uri, 'Lua.diagnostics.ignoredFiles', 'Disable')
+    lt.assertEquals(#ls.feature.diagnostic(uri), 0)
+
+    scope.config:set(scope.uri, 'Lua.diagnostics.ignoredFiles', 'Enable')
+    local diagnostics = ls.feature.diagnostic(uri)
+    lt.assertEquals(#diagnostics, 1)
+    lt.assertEquals(diagnostics[1].code, 'break-outside')
+    lt.assertEquals(diagnostics[1].start, catched['?'][1][1])
+    lt.assertEquals(diagnostics[1].finish, catched['?'][1][2])
+
+    root.kind = 'library'
+    scope.config:set(scope.uri, 'Lua.diagnostics.libraryFiles', 'Disable')
+    lt.assertEquals(#ls.feature.diagnostic(uri), 0)
+
+    scope.config:set(scope.uri, 'Lua.diagnostics.ignoredFiles', nil)
+    scope.config:set(scope.uri, 'Lua.diagnostics.libraryFiles', nil)
+    table.remove(scope.roots)
+end)
+
+expectDiagnostics([[
+<?break?>
+]], { 'break-outside' }, nil, nil, true)
+
+local converter = require 'feature.diagnostic.converter'
+
+TEST_FRAME([[
+break
+]], function (_, uri)
+    local document = ls.scope.findDocument(uri)
+    assert(document)
+    local diagnostics = ls.feature.diagnostic(uri)
+    local items = converter.convert(document, diagnostics, 'utf-8')
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].code, 'break-outside')
+    lt.assertEquals(items[1].severity, ls.spec.DiagnosticSeverity.Error)
+    lt.assertEquals(items[1].source, 'Lua')
+    lt.assertEquals(items[1].range.start.line, 0)
+    lt.assertEquals(items[1].range.start.character, 0)
+    lt.assertEquals(items[1].range['end'].line, 0)
+    lt.assertEquals(items[1].range['end'].character, 5)
+end)
+
+expectDiagnostics([[
 local _ = 1
 ]], {})
 

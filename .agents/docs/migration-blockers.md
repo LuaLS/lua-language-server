@@ -64,6 +64,7 @@
 - `circle-doc-class`：报告范围为类名而非整条注解（快照 `class` 节点范围只含类名）。
 - `global-element`：按每次赋值报告（旧版去重逻辑实际未生效）。
 - `duplicate-doc-field`：同签名 `fun` 重载一律跳过，不做签名比较。
+- `doc-field-no-class`：两条旧例标记范围只含字段名和类型，新诊断均从注解名 `field` 开始，覆盖到类型末尾；旧文件保留，尚未决定范围是否兼容。
 - `missing-parameter` / `missing-return-value`：无法确定的推断返回、重载集合与 `...` 展开保守跳过。
 
 ## 三、definition 迁移边界（7.4d）

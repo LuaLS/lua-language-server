@@ -34,7 +34,7 @@ function Consume(...) end
     end
     local details = {}
     for index, diag in ipairs(results) do
-        details[index] = '{}: {}' % { diag.code, diag.message }
+        details[index] = '{} [{%d}, {%d}]: {}' % { diag.code, diag.start, diag.finish, diag.message }
     end
     lt.assertEquals(#results, #expected, script .. '\n' .. table.concat(details, '\n'))
     for index, code in ipairs(expected) do
@@ -49,11 +49,12 @@ function Consume(...) end
                 break
             end
         end
-        assert(found, 'no {} diagnostic for [{%d}, {%d}]\n{}' % {
+        assert(found, 'no {} diagnostic for [{%d}, {%d}]\n{}\n{}' % {
             exactRange and 'exact-range' or 'covering',
             mark[1],
             mark[2],
             script,
+            table.concat(details, '\n'),
         })
     end
 end
@@ -310,18 +311,25 @@ break ---@diagnostic disable-line: break-outside
 
 expectDiagnostics([[
 ---@param x number
----@param x string
+---@param <?x?> string
 local function _(x)
 end
-]], { 'duplicate-doc-param' })
+]], { 'duplicate-doc-param' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param x number
 ---@return number
----@param x string
+---@param <?x?> string
 local function _(x)
 end
-]], { 'duplicate-doc-param' })
+]], { 'duplicate-doc-param' }, nil, nil, true)
+
+expectDiagnostics([[
+---@param x number
+---@param y string
+local function _(x, y)
+end
+]], {})
 
 expectDiagnostics([[
 ---@param x number
@@ -337,15 +345,15 @@ g(1)
 ]], {})
 
 expectDiagnostics([[
----@alias A integer
----@alias A integer
-]], { 'duplicate-doc-alias', 'duplicate-doc-alias' })
+---@alias <?A?> integer
+---@alias <?A?> integer
+]], { 'duplicate-doc-alias', 'duplicate-doc-alias' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class A
 ---@class B
----@alias A B
-]], { 'duplicate-doc-alias' })
+---@alias <?A?> B
+]], { 'duplicate-doc-alias' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@alias A integer
@@ -359,15 +367,22 @@ expectDiagnostics([[
 
 expectDiagnostics([[
 ---@class A
----@field x Class
----@field x Class
-]], { 'duplicate-doc-field', 'duplicate-doc-field' })
+---@field <?x?> Class
+---@field <?x?> Class
+]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class Emit
 ---@field on fun(eventName: string, cb: function)
 ---@field on fun(eventName: '"died"', cb: fun(i: integer))
 ]], {})
+
+expectDiagnostics([[
+---@class Emit
+---@field on fun(eventName: string, cb: function)
+---@field on fun(eventName: '"died"', cb: fun(i: integer))
+---@field on fun(eventName: '"died"', cb: fun(i: integer))
+]], {}, nil, 'duplicate-doc-field')
 
 expectDiagnostics([[
 ---@class A
@@ -379,9 +394,9 @@ expectDiagnostics([[
 expectDiagnostics([[
 ---@class A
 ---@class B
----@field [A] A
----@field [A] true
-]], { 'duplicate-doc-field', 'duplicate-doc-field' })
+---@field [<?A?>] A
+---@field [<?A?>] true
+]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, nil, true)
 
 expectDiagnostics([[
 local function <?f?>()
@@ -657,8 +672,8 @@ f(1)
 ]], {})
 
 expectDiagnostics([[
----@class A : B
-]], { 'undefined-doc-class' })
+---@class A : <?B?>
+]], { 'undefined-doc-class' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class A
@@ -673,6 +688,20 @@ expectDiagnostics([[
 expectDiagnostics([[
 ---@type number
 ---@class A : number
+]], {})
+
+expectDiagnostics([[
+---@param <?y?> number
+local function f(x)
+end
+f(1)
+]], { 'undefined-doc-param' }, nil, nil, true)
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+f(1)
 ]], {})
 
 expectDiagnostics([[
@@ -692,11 +721,11 @@ f(1)
 ]], {})
 
 expectDiagnostics([[
----@param x number
+---@param <?x?> number
 local function f()
 end
 f()
-]], { 'undefined-doc-param' })
+]], { 'undefined-doc-param' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param self table

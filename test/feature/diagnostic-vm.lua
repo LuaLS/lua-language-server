@@ -76,19 +76,30 @@ if true then
 ]], { 'miss-end' })
 
 expectDiagnostics([[
-while true do
-end
-]], { 'empty-block' })
+<?while true do
+end?>
+]], { 'empty-block' }, nil, nil, true)
 
 expectDiagnostics([[
-repeat
-until true
-]], { 'empty-block' })
+<?repeat
+until true?>
+]], { 'empty-block' }, nil, nil, true)
+
+expectDiagnostics([[
+<?for i = 1, 10 do
+end?>
+]], { 'empty-block' }, nil, nil, true)
 
 expectDiagnostics([[
 for i = 1, 2 do
 end
 ]], { 'empty-block' })
+
+expectDiagnostics([[
+--!include pairs
+<?for k, v in pairs({}) do
+end?>
+]], { 'empty-block' }, nil, nil, true)
 
 expectDiagnostics([[
 local function pairs(t)
@@ -99,10 +110,44 @@ end?>
 ]], { 'empty-block' })
 
 expectDiagnostics([[
+<?if true then
+end?>
+]], { 'empty-block' }, nil, nil, true)
+
+expectDiagnostics([[
+<?if true then
+else
+end?>
+]], { 'empty-block' }, nil, nil, true)
+
+expectDiagnostics([[
+while true do
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
 if true then
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+if true then
+    local _ = 1
 else
 end
-]], { 'empty-block' })
+]], {})
+
+expectDiagnostics([[
+local function _()
+end
+]], {})
+
+expectDiagnostics([[
+do
+end
+]], {})
 
 expectDiagnostics([[
 while true do
@@ -124,14 +169,24 @@ expectDiagnostics('local x = 1\n', { 'unused-local' })
 expectDiagnostics('-- comment \n', {})
 
 expectDiagnostics([[
-local x = 1
-x = x
+local <?x?> = 1
+x = 2
+]], { 'unused-local' }, nil, nil, true)
+
+expectDiagnostics([[
+local <?x?> = 1
+]], { 'unused-local' }, nil, nil, true)
+
+expectDiagnostics([[
+for i = 1, 10 do
+    local _ = 1
+end
 ]], {})
 
 expectDiagnostics([[
 local x = 1
-x = 2
-]], { 'unused-local' })
+x = x
+]], {})
 
 expectDiagnostics([[
 local _ = 1
@@ -139,8 +194,8 @@ local _ = 1
 
 expectDiagnostics([[
 local x = 1
-local y = x
-]], { 'unused-local' })
+local <?y?> = x
+]], { 'unused-local' }, nil, nil, true)
 
 expectDiagnostics([[
 local t = {}
@@ -149,9 +204,9 @@ t.x = 1
 
 expectDiagnostics([[
 local function _()
-    return
+    <?return?>
 end
-]], { 'redundant-return' })
+]], { 'redundant-return' }, nil, nil, true)
 
 expectDiagnostics([[
 local function _()
@@ -168,11 +223,20 @@ end
 ]], {})
 
 expectDiagnostics([[
+local function _()
+    if true then
+        return 1
+    end
+end
+]], {})
+
+expectDiagnostics([[
+--!include print
 while true do
     break
-    Consume('x')
+    <?print('x')?>
 end
-]], { 'code-after-break' })
+]], { 'code-after-break' }, nil, nil, true)
 
 expectDiagnostics([[
 while true do
@@ -181,13 +245,14 @@ end
 ]], {})
 
 expectDiagnostics([[
+--!include print
 while true do
     if true then
         break
-        Consume('x')
+        <?print('x')?>
     end
 end
-]], { 'code-after-break' })
+]], { 'code-after-break' }, nil, nil, true)
 
 expectDiagnostics([[
 while true do
@@ -202,7 +267,7 @@ for i = 1, 10 do
     break
     <?i = i + 1?>
 end
-]], { 'code-after-break' })
+]], { 'code-after-break' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@diagnostic disable: unknown-rule-xyz

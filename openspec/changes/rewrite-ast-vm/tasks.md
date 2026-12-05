@@ -272,7 +272,7 @@
 		- diagnostic 指令与赋值对账续：核对 `doc-field-no-class` 3 条反例、`unknown-diag-code` 9 条、`unbalanced-assignments` 5 条及 `global-element` 5 条旧例，补齐原 `print` 夹具与配置后清理已覆盖单例；各旧文件保留其余范围或行为差异。
 		- diagnostic 基础语义迁移续：核对 `semantic` 8 条旧例，补齐精确范围、原 `print` 夹具和尾随空格，清理已完整覆盖的旧文件及入口；`global-element` 旧例未标记的 `GLOBAL1` 在新实现也报告，原文将其标为 allowed，旧文件保留待确认意图。
 		- diagnostic 语法与去重迁移续：核对 `syntax` 8 条和 `dedupe` 3 条旧例，补齐语法码的严重级别、来源、消息及精确范围，并在完整结果上检查重复位置；清理已完整覆盖的旧文件及入口。
-		- diagnostic 配置与转换迁移续：核对 `config` 7 条旧例，以真实 root 和忽略规则验证忽略文件与库文件设置，清理已完整覆盖的旧文件及入口；`converter` 的基础 LSP 坐标已覆盖，缺失 `end` 的关联信息未复现，旧文件保留。
+		- diagnostic 配置与转换迁移续：核对 `config` 7 条旧例，以真实 root 和忽略规则验证忽略文件与库文件设置，清理已完整覆盖的旧文件及入口；`converter` 的基础 LSP 坐标已覆盖，缺失 `end` 的关联位置现指向未闭合块起始 token，并由新回归断言主诊断及关联范围。
 		- diagnostic 类型名迁移续：核对 `undefined-doc-name` 11 条旧例，补齐精确范围、原函数体与特殊标记，清理已完整覆盖的旧文件及入口；`return-type-mismatch` 补齐 4 条兼容旧例的精确范围，其余旧例继续保留。
 		- diagnostic 返回类型迁移续：迁入 `return-type-mismatch` 旧文件中的泛型迭代器判空、类数组返回及泛型交集返回 3 条原始反例；两条返回联合类型的表构造旧例未报告预期错误，已记录并保留旧文件。
 		- diagnostic 赋值类型迁移续：迁入 14 条原始旧例，覆盖 Lua 5.5 命名变参、目标范围、可选字段及重复类绑定；记录数组记录字段类型不匹配和缺失必填字段两条旧例未报告的差异，旧文件及未启用探针保留。

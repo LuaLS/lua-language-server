@@ -22,7 +22,7 @@ local disable = require 'feature.diagnostic.disable'
 ---@field scope Scope
 ---@field document Document
 ---@field ast LuaParser.Ast
----@field errors { code: string, start: integer, finish: integer }[]
+---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
 ---@field text string
 
 ---@alias Feature.Diagnostic.Provider async fun(param: Feature.Diagnostic.Param, callback: fun(diag: Feature.Diagnostic))

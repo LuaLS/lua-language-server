@@ -179,6 +179,38 @@ break
     lt.assertEquals(items[1].range['end'].character, 5)
 end)
 
+TEST_FRAME([[if true then
+    local x = 1]], function (_, uri)
+    local document = ls.scope.findDocument(uri)
+    assert(document)
+    local diagnostics = ls.feature.diagnostic(uri)
+    local items = converter.convert(document, diagnostics, 'utf-8')
+    local missingEnd
+    local missingEndCount = 0
+    for _, item in ipairs(items) do
+        if item.code == 'miss-end' then
+            missingEnd = item
+            missingEndCount = missingEndCount + 1
+        end
+        assert(item.code ~= 'expected-then')
+    end
+    assert(missingEndCount == 1)
+    assert(missingEnd)
+    lt.assertEquals(missingEnd.range.start.line, 1)
+    lt.assertEquals(missingEnd.range.start.character, 15)
+    lt.assertEquals(missingEnd.range['end'].line, 1)
+    lt.assertEquals(missingEnd.range['end'].character, 15)
+
+    local related = missingEnd.relatedInformation
+    assert(related)
+    lt.assertEquals(#related, 1)
+    lt.assertEquals(related[1].location.uri, uri)
+    lt.assertEquals(related[1].location.range.start.line, 0)
+    lt.assertEquals(related[1].location.range.start.character, 0)
+    lt.assertEquals(related[1].location.range['end'].line, 0)
+    lt.assertEquals(related[1].location.range['end'].character, 2)
+end)
+
 expectDiagnostics([[
 local _ = 1
 ]], {})

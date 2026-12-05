@@ -240,6 +240,8 @@ LuaCats 重载集合在调用时按候选签名分派，并保留多返回槽之
 
 错误恢复：`if`/`elseif` 条件后缺少 `then`、却遇到 `do` 时，将 `do` 识别为误写的 `then` 并作为恢复分隔符消费；仍报告 `expected-then`，但不把 `do` 解析为嵌套块而级联报告 `miss-end`。禁用 `expected-then` 后，验收只要求不再报告 `miss-end`；空分支产生的 `empty-block` 是独立诊断，按其自身规则处理。
 
+缺少 `end` 时，parser 错误快照附带未闭合块起始 token 的零基、右端排除字节范围；语法诊断 provider 将其转换为当前 URI 的 `relatedInformation`，不改变主诊断范围。
+
 `close-non-object` 只标记带 `<close>` 属性的变量名，不扩展到属性文本。
 
 `doc-field-no-class` 的诊断范围从注解名 `field` 开始，覆盖字段名和类型；即使诊断码出现，也必须用其实际范围断言。字段注解与同组 `@class` 归属时，不产生此诊断。

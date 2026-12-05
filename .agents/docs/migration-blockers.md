@@ -107,7 +107,7 @@
 - [x] `unbalanced-assignments`：表字段赋值的旧例不允许 `undefined-field`；使用原 `print` 夹具实测新诊断额外报告该码，符合已确认的普通表缺失字段行为，旧文件保留。
 - [x] `unknown-diag-code`：已修复 `if`/`elseif` 条件后误用 `do` 的恢复：仍报告 `expected-then`，并消费 `do` 作为分隔符，避免级联 `miss-end`。回归只排除 `miss-end`；空分支的 `empty-block` 是独立诊断，不纳入此例断言。验证：`parser.snapshot-grammar`、`feature.diagnostic-vm`。
 - [ ] `missing-global-doc`：无注解全局函数的旧例标记包含 `function` 关键字，新诊断从函数名开始，均延伸到函数末尾；旧文件保留，尚未决定范围是否兼容。
-- [ ] `converter`：缺失 `end` 的旧例期望一个指向当前文件的 `relatedInformation`，新快照诊断转换后实测没有关联信息；旧文件保留。
+- [x] `converter`：已按确认结果为缺失 `end` 的 `miss-end` 补充同 URI 的 `relatedInformation`，范围精确指向未闭合块起始 token；parser 快照和 `feature.diagnostic-vm` 分别验证范围数据及 LSP 转换，旧文件保留作对照。
 
 ## 三、definition 迁移边界（7.4d）
 

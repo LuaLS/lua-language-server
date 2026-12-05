@@ -1591,6 +1591,114 @@ local x = 'str'
 Consume(x)
 ]], { 'assign-type-mismatch' })
 
+local lua55 = { ['Lua.runtime.version'] = 'Lua 5.5' }
+
+expectDiagnostics([[
+---@type number
+local <?x?> = 'str'
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@type number
+local x = 1
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@type number?
+local x = nil
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@type integer
+local <?x?> = 1.5
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@type number
+local x
+<?x?> = 'str'
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@type { a: integer }
+local <?t?> = 1
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@param ... string
+local function f(...args)
+    ---@type integer
+    local <?s?> = args[1]
+end
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@param ... string
+local function f(...args)
+    ---@type string
+    local ok = args[1]
+end
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@param ... string
+local function f(...args)
+    ---@type string
+    local <?n?> = args.n
+end
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@vararg integer
+local function f(...args)
+    ---@type string
+    local <?s?> = args[1]
+end
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@class UnionAny
+---@field k integer
+
+---@type UnionAny | any
+local v
+
+---@type string
+local s = v
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@param v string
+local function strToBool(v)
+    return v == 'true'
+end
+
+---@type { name: string, key: string, converter?: fun(value: string): any }[]
+local vars = {
+    { name = 'A', key = 'B' },
+    { name = 'C', key = 'D', converter = strToBool },
+}
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@type { a: integer, b?: integer }[]
+local vars = {
+    { a = 1 },
+    { a = 2, b = 3 },
+}
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+--!include print
+---@class Dup
+local d1 = { a = 1 }
+
+---@class Dup
+local d2 = { b = 2 }
+
+print(d1.a, d2.b)
+]], {}, lua55, 'assign-type-mismatch')
+
 expectDiagnostics([[
 ---@type number
 local x = 1

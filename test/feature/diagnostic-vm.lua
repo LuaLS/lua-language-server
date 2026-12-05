@@ -447,16 +447,19 @@ print(x)
 ]], { 'unknown-diag-code' }, nil, nil, true)
 
 expectDiagnostics([[
+--!include print
 ---@diagnostic disable: unused-local
 local x = 1
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@diagnostic disable: break-outside
 break
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@diagnostic disable: expected-then
 local _ = 1
 ]], {})
@@ -468,6 +471,7 @@ end
 ]], { 'miss-end' })
 
 expectDiagnostics([[
+--!include print
 ---@diagnostic disable: typo-rule
 local _ =
 ]], { 'miss-exp', 'unknown-diag-code' })
@@ -1046,17 +1050,20 @@ expectDiagnostics([[
 ]], { 'doc-field-no-class' })
 
 expectDiagnostics([[
+--!include print
 ---@class Class
 ---@field x Class
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@class Class
 ---@field x Class
 ---@field y Class
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@class Class
 ---doc
 ---doc
@@ -2636,6 +2643,7 @@ Consume(foo)
 local anyStatusGlobalElement = { ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' } }
 
 expectDiagnostics([[
+--!include print
 local x = 123
 x = 321
 <?Y?> = "global"
@@ -2657,6 +2665,7 @@ GLOBAL1 = "allowed"
 ]], { 'global-element', 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
 
 expectDiagnostics([[
+--!include print
 GLOBAL1 = "allowed"
 GLOBAL2 = "allowed"
 GLOBAL3 = "allowed"
@@ -2666,6 +2675,7 @@ GLOBAL3 = "allowed"
 }, 'global-element')
 
 expectDiagnostics([[
+--!include print
 FOO_bar = 1
 <?bar?> = 2
 ]], { 'global-element' }, {
@@ -2674,6 +2684,7 @@ FOO_bar = 1
 }, 'global-element', true)
 
 expectDiagnostics([[
+--!include print
 <?foo?> = 1
 ]], { 'global-element' }, anyStatusGlobalElement, 'global-element', true)
 

@@ -2945,6 +2945,7 @@ local x <close>
 ]], { 'close-non-object' })
 
 expectDiagnostics([[
+--!include print
 local x <close> = 1
 ]], {})
 

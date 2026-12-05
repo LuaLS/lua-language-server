@@ -203,6 +203,7 @@
 		- hover Lua 5.5 与跨文件对账续：按运行时版本迁入全局声明与无类型变参两条旧例；命名变参展示、重载变参展开共 7 条及跨文件类字段 1 条未复现，已记录并保留旧文件和未启用探针。
 		- hover 打包与多返回对账续：使用原夹具核对表打包/展开 6 条、受保护调用 4 条、协程包装 1 条，以及泛型重载多返回 4 条；均未复现原标签，已记录并保留旧例。
 		- hover 签名与类对账续：迁入泛型无界返回首槽及带私有成员的类实例悬浮两条旧例，清理对应旧单例；多返回字面量拓宽、多行形参类型、全局类结构条目及三处重载调用条目数未复现旧预期，保留原例并记录。
+		- hover 局部变量对账续：行尾类型注解及相邻未初始化局部的两条旧例、紧贴注释及调用位置的未初始化局部两条旧例均未复现旧预期，已记录并保留原例。
 		- 旧 harness 依赖的 `test.scope.rt`、`test.scope.vm:indexFile` 已随旧引擎移除；LSP 协议只负责状态转换，不是前置（见 6.4d）。
 		- [x] 7.4b provider 扩展点保留（用户确认）：`ls.feature.provider.hover/completion/definition` 的 `(callback, priority)` 注册与 `Feature.ProviderActions` 恢复；内置 VM 实现作为默认优先级 provider 注册。Param 保留旧字段名，`sources` 由 `LuaParser.Node.Base[]` 改为快照节点 id 数组（内层在前），并新增 `snapshot`/`document`；hover 仍提供 `source`，completion 保留 `scanner`/`inComment`/`inLuaDoc`/`inString` 等字段。`ls.feature.completionUtil` 依赖旧 Node API，暂未恢复，需要时另行讨论。
 		- [x] 7.4c completion 字段与可见局部：字段触发时枚举接收者已求出的具名字段与相同词法声明的字段写入，按光标前缀筛选，并阻止可见局部继续混入字段候选；补全集成用例覆盖局部表的多个字段写入。旧字段补全的无前缀、前缀和空格触发场景，以及旧 `word.lua` 的可见局部精确前缀、实参位置、词内前缀、局部遮蔽全局名和表构造上下文场景，迁至新 VM 测试 [completion-vm.lua](../../../test/feature/completion-vm.lua)，由 feature harness 实际加载。本轮再迁入 10 条回归，覆盖未定义接收者无候选、全局字段写入、do 块内局部可见/遮蔽/不泄漏、自身补全、方括号索引、空实参和空行局部候选。旧用例的函数内局部表、嵌套接收者及光标后有 token 三种形态实测均无候选，尚未迁入；表构造直接初始化的局部/全局接收者字段补全实测无候选；嵌套 do 用例预期一个候选、实测返回两个，均暂不迁入。本轮再迁入 6 条：`t.<??>` 后紧跟语句、关键字字段名 `log.in`、嵌套接收者 `x.y.<??>`、`m.f` 方法字段、全局 `io.stdout`/`io.stderr`、形参定义位置只出现外层局部；旧 `t .    <??> b`（光标后有 token）仍无候选，不迁入。
@@ -262,6 +263,9 @@
 		- diagnostic 参数数量迁移续：核对 `missing-parameter` 9 条和 `redundant-parameter` 7 条旧例，补齐精确范围、原调用形态和复杂重载反例；按旧例只排除目标诊断时保留同等范围的断言，清理已完整覆盖的旧文件及入口。
 		- diagnostic 禁用与返回数量迁移续：核对 `disable` 6 条和 `missing-return-value` 11 条旧例，补齐精确范围及空函数体、多返回值、变参传播的原始场景；按旧例只排除目标诊断时保留同等范围的断言，清理已完整覆盖的旧文件及入口。
 		- diagnostic 文档签名迁移续：核对 `incomplete-signature-doc` 6 条旧例并补齐原始源码与精确范围，清理已完整覆盖的旧文件及入口；`missing-global-doc` 首条旧例的函数范围与新诊断不同，旧文件保留。
+		- diagnostic 全局文档对账续：为 `missing-global-doc` 已迁 7 条正反旧例补齐原 `print` 夹具，并保留原诊断范围与配置；清理对应旧单例，首条函数范围差异仍保留。
+		- diagnostic 注解对账续：为 `duplicate-doc-field` 4 条活跃旧例及 `circle-doc-class` 2 条反例补齐原 `print` 夹具，清理对应旧单例；前者保留跳过的同签名探针，后者保留诊断范围不同的正例。
+		- diagnostic 指令与赋值对账续：核对 `doc-field-no-class` 3 条反例、`unknown-diag-code` 9 条、`unbalanced-assignments` 5 条及 `global-element` 5 条旧例，补齐原 `print` 夹具与配置后清理已覆盖单例；各旧文件保留其余范围或行为差异。
 		- diagnostic 基础语义迁移续：核对 `semantic` 8 条旧例，补齐精确范围、原 `print` 夹具和尾随空格，清理已完整覆盖的旧文件及入口；`global-element` 旧例未标记的 `GLOBAL1` 在新实现也报告，原文将其标为 allowed，旧文件保留待确认意图。
 		- diagnostic 语法与去重迁移续：核对 `syntax` 8 条和 `dedupe` 3 条旧例，补齐语法码的严重级别、来源、消息及精确范围，并在完整结果上检查重复位置；清理已完整覆盖的旧文件及入口。
 		- diagnostic 配置与转换迁移续：核对 `config` 7 条旧例，以真实 root 和忽略规则验证忽略文件与库文件设置，清理已完整覆盖的旧文件及入口；`converter` 的基础 LSP 坐标已覆盖，缺失 `end` 的关联信息未复现，旧文件保留。
@@ -278,6 +282,12 @@
 		- `await-in-sync` 旧文件的 26 条活跃用例已逐项对账并迁入新诊断套件，旧文件及旧入口注册已删除。
 		- D1 类型比较族：已迁入普通 Lua 表值与基础类型不相容、`A - B` 差集返回槽，以及数组源值到 `table<integer, V>` 的 VM/feature 回归；类字段、`table<K, V>` 源值到数组及类绑定非表值等未判定关系仍待逐条处理。
 		- D3 `need-check-nil`：已迁入提前返回守卫与重新赋 `nil` 的点号读取对照、普通下标有无守卫对照、简单 `and` 和判空 `or` 短路（含 `not` 真值守卫）、比较条件循环、泛型迭代器数组元素、闭包内方法接收者判空与 `N[]` 数字索引循环；旧文件 14 条活跃用例已逐项对账。确认并修复旧例误报：数值 `for` 控制表达式均为整数时循环变量为 `integer`，`T[]` 的 `get('integer')` 返回 `T`；固定元组整数查询合并槽位并保留显式 `nil`，`for i = 1, #list` 不再误报。旧文件中 `if false then` 下的探针未迁；闭包写入传播仍待单独验证。可空形参默认值合流已修复：普通赋值的右值可从语法证明非 `nil`、其他可达路径也已排除 `nil` 时，下标读取不报；可空右值仍报。已补 VM 和 feature 正反回归，并同步收窄主规格。
+		- diagnostic 判空原例对账续：按旧入口仅检查目标诊断，迁入 13 条带原 `print` 夹具、源码和精确标记的正反旧例，含两码排除反例；清理对应旧单例，保留动态键探针和未启用探针。
+		- diagnostic 赋值类型原例对账续：补齐原 `print` 夹具和 Lua 5.5 配置，核对并清理 15 条已覆盖旧例；记录类型数组及类绑定等未通过项和未启用探针保留。
+		- diagnostic 返回类型原例对账续：补齐原 `print` 夹具并保留精确标记和新套件原有断言，清理 10 条已覆盖旧例；两条联合返回值正例及类字段正例未复现，继续保留。
+		- diagnostic 参数类型原例对账续：为数组到索引表、短路、普通调用与重载等 17 条原例补齐 `print` 夹具，保留原诊断码与精确标记并清理对应旧单例；未通过项与探针继续保留。
+		- diagnostic 参数类型原例对账续：为迭代器返回槽、动态键、类、联合类型及谓词调用等 9 条原例补齐 `print` 夹具并清理对应旧单例；未通过对照与探针继续保留。
+		- diagnostic 字段原例清理续：复核 22 条已由新套件按原源码、`print`/`setmetatable` 夹具和目标诊断覆盖的旧例，清理对应旧单例；普通表行为差异、类型对照及探针继续保留。
 		- 实现现状：hover、completion、definition、references、implementation 已基于新 VM；diagnostic 入口与 45 个 provider 已迁移，仅调度待接。旧 references/implementation 的 harness 已改用 `TEST_FRAME` 与 `ls.feature.references/implementation`，但入口仍走 `ls.scope.findSources`（依赖 `document.ast.nodesMap`，新快照没有该表），因此需先把入口迁到 `ls.feature.helper.awaitSnapshot` 再按能力实现；两套用例尚未注册进 `test/feature/init.lua`。其余旧用例约 9300 行（definition 1939、completion 3855、diagnostic 3489），需按能力重写后再分批迁移。
 		- [x] 7.4c-F 嵌套补全接收者：迁入全局表字面量在实参位置的字段、嵌套别名和字段名前缀与点号之间的候选，共 3 条回归。嵌套接收者已求得普通表时按表身份匹配写入，否则按绑定根与静态键路径匹配；不把不同接收者上的写入混为同一组。点号后尚有字段名、函数内独立字段语句与元表返回值在独立字段语句中的补全仍无候选，未迁入。
 		- hover 剩余缺口：`---@async` 的 `async function` 展示、`(upvalue)` 判定、命名 vararg `...args` 的 `{ n: integer } & any[]` 视图、`---@return ... T` 的展开行、`---@see` 与字面量专项条目。

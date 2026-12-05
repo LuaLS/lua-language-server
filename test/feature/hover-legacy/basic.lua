@@ -7,49 +7,12 @@ print(x<??>)
 ]] 'local x: string | integer'
 
 TEST_HOVER [[
-local function <?x?>(a, b)
-end
-]] {
-    'local x: function',
-    'function x(a: any, b: any)',
-}
-
-TEST_HOVER [[
-local <?function?> x(a, b)
-end
-]] 'function x(a: any, b: any)'
-
-TEST_HOVER [[
 local function x(a, b)
 end
 <?x?>()
 ]] {
     'local x: function',
     'function x(a: any, b: any)'
-}
-
-TEST_HOVER [[
-function <?x?>(a, b)
-end
-]] {
-    'global x: function',
-    'function x(a: any, b: any)',
-}
-
-TEST_HOVER [[
-function M.<?x?>(a, b)
-end
-]] {
-    'global M.x: function',
-    'function M.x(a: any, b: any)',
-}
-
-TEST_HOVER [[
-function M:<?x?>(a, b)
-end
-]] {
-    'global M.x: function',
-    'function M:x(a: any, b: any)',
 }
 
 TEST_HOVER [[
@@ -63,36 +26,10 @@ obj.<?xxx?>()
 }
 
 TEST_HOVER [[
-obj.<?xxx?>()
-]] 'global obj.xxx: any'
-
-TEST_HOVER [[
-local <?x?> = 1
-]] 'local x: 1'
-
-TEST_HOVER [[
-<?x?> = 1
-]] 'global x: 1'
-
-TEST_HOVER [[
-local t = {}
-t.<?x?> = 1
-]] '(field) t.x: 1'
-
-TEST_HOVER [[
-t = {}
-t.<?x?> = 1
-]] 'global t.x: 1'
-
-TEST_HOVER [[
 t = {
     <?x?> = 1
 }
 ]] '(field) x: 1'
-
-TEST_HOVER [[
-local <?obj?> = {}
-]] 'local obj: {}'
 
 TEST_HOVER [[
 local function x(a, ...)
@@ -103,10 +40,6 @@ end
     'local x: function',
     'function x(a: any, ...: any)',
 }
-
-TEST_HOVER [[
-local <?t?> = - 1000
-]] 'local t: -1000'
 
 TEST_HOVER [[
 local <?n?>
@@ -129,22 +62,6 @@ local r: 'a'
 ]]
 
 TEST_HOVER [[
-local function <?f?>()
-    return nil, nil
-end
-]] {
-    'local f: function',
-    'function f()\n  -> nil\n  2. nil',
-}
-
-TEST_HOVER [[
-local function f()
-    return nil
-end
-local <?x?> = f()
-]] 'local x: nil'
-
-TEST_HOVER [[
 local function x()
     return y()
 end
@@ -157,17 +74,6 @@ function x()
   -> any
 ]],
 }
-
-TEST_HOVER [[
-local function f()
-    return ...
-end
-local <?n?> = f()
-]] 'local n: any'
-
-TEST_HOVER [[
-local <?n?> = table.unpack(t)
-]] 'local n: any'
 
 if false then
     TEST_HOVER [[
@@ -205,36 +111,6 @@ end
     'local f: function',
     'function f()\n  -> 1 | nil',
 }
-
-TEST_HOVER [[
-local <?t?> = {
-    b = 1,
-    c = 2,
-    d = 3,
-}
-local e = t.b
-]] [[
-local t: {
-    b: 1,
-    c: 2,
-    d: 3,
-}
-]]
-
-TEST_HOVER [[
-local <?t?> = {
-    b = 1,
-    c = 2,
-    d = 3,
-}
-g.e = t.b
-]] [[
-local t: {
-    b: 1,
-    c: 2,
-    d: 3,
-}
-]]
 
 TEST_HOVER [[
 local <?t?> = {

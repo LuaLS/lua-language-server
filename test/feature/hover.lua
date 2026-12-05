@@ -591,3 +591,16 @@ local <?t?> = {
     1,
 }
 ]], 'local t: {\n    [1]: 3,\n    [2]: 2,\n    [3]: 1,\n}')
+
+TEST_HOVER([[
+local <?n?> = table.unpack(t)
+]], 'local n: any')
+
+TEST_HOVER([[
+local <?t?> = {
+    b = 1,
+    c = 2,
+    d = 3,
+}
+g.e = t.b
+]], 'local t: {\n    b: 1,\n    c: 2,\n    d: 3,\n}')

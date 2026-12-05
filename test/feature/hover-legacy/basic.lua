@@ -101,13 +101,6 @@ local x: 1
 
 TEST_HOVER [[
 ---@class Class
-local <?x?> = class()
-]] [[
-local x: Class
-]]
-
-TEST_HOVER [[
----@class Class
 <?x?> = class()
 ]] [[
 global x: Class

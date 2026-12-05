@@ -169,6 +169,8 @@ expectDiagnostics('local x = 1\n', { 'unused-local' })
 
 expectDiagnostics('-- comment \n', {})
 
+expectDiagnostics('--!include print\nlocal x = 1 \nprint(x)', { 'trailing-space' })
+
 expectDiagnostics([[
 local <?x?> = 1
 x = 2
@@ -471,6 +473,44 @@ expectDiagnostics([[
 ---@field [<?A?>] A
 ---@field [<?A?>] true
 ]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, nil, true)
+
+expectDiagnostics([[
+local function <?f?>()
+end
+]], { 'unused-function' }, nil, nil, true)
+
+expectDiagnostics([[
+local function f()
+end
+f()
+]], {})
+
+expectDiagnostics([[
+<?::label::?>
+]], { 'unused-label' }, nil, nil, true)
+
+expectDiagnostics([[
+::label::
+goto label
+]], {})
+
+expectDiagnostics([[
+local function _(<?...?>)
+end
+]], { 'unused-vararg' }, nil, nil, true)
+
+expectDiagnostics([[
+local function _(...)
+    return ...
+end
+]], {})
+
+expectDiagnostics([[
+--!include print
+local x = 1
+local x = 2
+print(x)
+]], { 'unused-local', 'redefined-local' })
 
 expectDiagnostics([[
 local function <?f?>()
@@ -1735,6 +1775,48 @@ Consume(foo)
 ]], {}, { ['Lua.diagnostics.globalsRegex'] = { '^foo$' } })
 
 local anyStatusGlobalElement = { ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' } }
+
+expectDiagnostics([[
+local x = 123
+x = 321
+<?Y?> = "global"
+<?z?> = "global"
+]], { 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
+
+expectDiagnostics([[
+--!include print
+local function test1()
+    print()
+end
+test1()
+]], {}, anyStatusGlobalElement)
+
+expectDiagnostics([[
+GLOBAL1 = "allowed"
+<?global2?> = "not allowed"
+<?GLOBAL3?> = "not allowed"
+]], { 'global-element', 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
+
+expectDiagnostics([[
+GLOBAL1 = "allowed"
+GLOBAL2 = "allowed"
+GLOBAL3 = "allowed"
+]], {}, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' },
+    ['Lua.diagnostics.globals']           = { 'GLOBAL1', 'GLOBAL2', 'GLOBAL3' },
+}, 'global-element')
+
+expectDiagnostics([[
+FOO_bar = 1
+<?bar?> = 2
+]], { 'global-element' }, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' },
+    ['Lua.diagnostics.globalsRegex']     = { '^FOO_' },
+}, 'global-element', true)
+
+expectDiagnostics([[
+<?foo?> = 1
+]], { 'global-element' }, anyStatusGlobalElement, 'global-element', true)
 
 expectDiagnostics([[
 Y = 1

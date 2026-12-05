@@ -146,6 +146,7 @@
 - [ ] 旧 `word.lua` 的非连续字符模糊匹配期望局部候选，按旧调用片段配置实测无候选；原例保留。
 - [ ] 旧 `keyword.lua` 的 8 条活跃用例在 `callSnippet=Both` 下未复现：7 条缺少指定的关键字候选，`if` 的候选存在性用例返回空。当前内置 provider 只提供局部和字段候选；保留旧文件及其中的跳过项。
 - [ ] 旧 `text.lua` 在 `callSnippet=Both`、`showWord=Enable` 下的表字段词与声明位置词两例，均未返回要求的 Text 候选；旧文件保留。`special.lua` 的下标及表构造位置“不出现 do”断言已迁入，但当前没有关键字 provider，不能据此认定上下文筛选能力已实现。
+- [ ] 字段函数与冒号方法补全的旧例分别期望 `myfunc()` 和 `mymethod()`；按旧调用片段配置实测返回 `myfunc` 和 `mymethod`，内置字段候选统一为 Field 种类。全局函数词补全旧例期望 Function 候选，实测无候选；三个原例保留。
 
 ## 六、hover 展示差异（待确认是否兼容）
 

@@ -259,7 +259,7 @@
 		- [x] 7.4g-CF 循环与诊断指令：迁入泛型 `for` 空块、数值 `for` 中 `break` 后语句及嵌套 `break` 反例、按行及按名字禁用和恢复绑定错误，共 7 条回归，检查报告码和标记范围。
 		- diagnostic 迁移续：核对 `count-down-loop` 与 `duplicate-index` 各 5 条旧例，补齐旧例标记的精确诊断范围及原 `print` 夹具；全部覆盖后清理旧文件和旧加载入口。
 		- diagnostic 迁移续：逐项核对 `empty-block` 11 条、`unused-local` 8 条、`redundant-return` 5 条和 `code-after-break` 5 条旧例；补齐反例、精确诊断范围和原标准库夹具，完整覆盖后清理旧文件及加载入口。
-		- diagnostic 注解迁移续：核对 `duplicate-doc-param`、`duplicate-doc-alias`、`undefined-doc-class` 和 `undefined-doc-param` 各 4 条旧例，补齐精确范围并清理已完整覆盖的旧文件；`duplicate-doc-field` 保留同签名比较未实现项，`doc-field-no-class` 两条旧例报告范围不一致，两个旧文件继续保留。
+		- diagnostic 注解迁移续：核对 `duplicate-doc-param`、`duplicate-doc-alias`、`undefined-doc-class` 和 `undefined-doc-param` 各 4 条旧例，补齐精确范围并清理已完整覆盖的旧文件；`duplicate-doc-field` 保留同签名比较未实现项，`doc-field-no-class` 已确认从注解名到类型末尾的范围并补齐新回归，旧文件保留作对照。
 		- diagnostic 调用与赋值迁移续：核对 `newline-call`、`newfield-call`、`unknown-cast-variable` 各 3 条与 `redundant-value` 4 条旧例，补齐精确范围及原 `print` 夹具，清理已完整覆盖的旧文件；`unbalanced-assignments` 前 5 条已核对，表字段用例按已确认的新封闭表语义额外报告 `undefined-field`，旧文件保留；`close-non-object` 只标记变量名的范围差异已确认并补齐新回归。
 		- diagnostic 全局与指令迁移续：核对 `lowercase-global` 6 条、`global-in-nil-env` 2 条和 `undefined-global` 5 条旧例，补齐精确范围、配置和原 `print` 夹具，清理已完整覆盖的旧文件。
 		- [x] diagnostic 语法恢复：`if`/`elseif` 条件后遇到误用的 `do` 时仍报告 `expected-then`，但将 `do` 作为恢复分隔符而非嵌套块；feature 回归只排除级联 `miss-end`，保留独立 `empty-block`。通过 `parser.snapshot-grammar` 与 `feature.diagnostic-vm`。

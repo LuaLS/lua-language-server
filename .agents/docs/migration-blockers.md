@@ -102,7 +102,7 @@
 以下 `GLOBAL1`、范围、额外诊断及转换旧例差异记录于 **2026-12-05**：
 
 - [ ] `global-element` 旧例的 `GLOBAL1` 赋值文本为 `allowed`，但未配置白名单，旧断言也未要求该处不报告；新实现实测报告该处及另外两处标记，旧文件保留待确认意图。
-- [ ] `doc-field-no-class`：两条旧例标记范围只含字段名和类型，新诊断均从注解名 `field` 开始，覆盖到类型末尾；旧文件保留，尚未决定范围是否兼容。
+- [x] `doc-field-no-class`：已确认采用当前实现范围，从注解名 `field` 开始，覆盖字段名和类型；新回归精确断言范围，并检查同组 `@class` 时该码不出现。
 - [x] `close-non-object`：已确认只标记变量名，不扩展到 `<close>` 属性。新回归断言诊断码与变量名精确范围，并对有初始化值的同类声明显式排除此诊断。
 - [x] `unbalanced-assignments`：表字段赋值的旧例不允许 `undefined-field`；使用原 `print` 夹具实测新诊断额外报告该码，符合已确认的普通表缺失字段行为，旧文件保留。
 - [x] `unknown-diag-code`：已修复 `if`/`elseif` 条件后误用 `do` 的恢复：仍报告 `expected-then`，并消费 `do` 作为分隔符，避免级联 `miss-end`。回归只排除 `miss-end`；空分支的 `empty-block` 是独立诊断，不纳入此例断言。验证：`parser.snapshot-grammar`、`feature.diagnostic-vm`。

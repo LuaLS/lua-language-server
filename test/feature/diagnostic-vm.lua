@@ -1040,20 +1040,20 @@ T.m({}, 1)
 ]], {})
 
 expectDiagnostics([[
----@field x Class
-]], { 'doc-field-no-class' })
+---@<?field x Class?>
+]], { 'doc-field-no-class' }, nil, 'doc-field-no-class', true)
 
 expectDiagnostics([[
 ---@class Class
 
----@field x Class
-]], { 'doc-field-no-class' })
+---@<?field x Class?>
+]], { 'doc-field-no-class' }, nil, 'doc-field-no-class', true)
 
 expectDiagnostics([[
 --!include print
 ---@class Class
 ---@field x Class
-]], {})
+]], {}, nil, 'doc-field-no-class')
 
 expectDiagnostics([[
 --!include print

@@ -449,24 +449,6 @@ local <?obj?>
 
 TEST_HOVER [[
 ---@class A
-local M = {}
-
----@private
-M.x = 0
-
----@private
-function M:init()
-    self.x = 1
-end
-
----@type A
-local <?a?>
-]] [[
-local a: A
-]]
-
-TEST_HOVER [[
----@class A
 ---@field x number
 
 ---@see <?A.x?>
@@ -743,14 +725,6 @@ function f()
   -> ...: any
 ]],
 }
-
-TEST_HOVER [[
----@generic T: any[]
----@param t T
----@return ...T
-local function unpack(t) end
-local <?a?>, <?b?> = unpack(t)
-]] 'local a: any'
 
 TEST_HOVER [[
 ---@generic T: any[]

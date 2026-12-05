@@ -2,10 +2,10 @@
 
 ## F1 注解按连续注释行分组，`@class` 节点范围只覆盖类名
 
-- 断言：顶层注解通过 `ast.annotationGroups[注解节点]` 关联到注释分组，连续注释行（含无标签的 `---` 文档行）保持同组，空行或代码行断开分组；分组只挂在注解根节点上，其内部子节点没有分组。`---@class` 注解的节点为 `class` 类型，`ast.data` 为类名，范围只有类名的 token；属性、泛型与基础类型是它的子节点（`cat-attributes`、`cat-generics`、基础类型表达式）。`---@alias` 为 `cat-alias`，首子节点是 `cat-entry-name` 名称。注解类型名统一为 `cat-name`，含反引号的模板名保存在 `ast.data` 里。
-- 证据：`test/feature/diagnostic-vm.lua`（`doc-field-no-class` 的空行断开与 `---doc` 续行、`undefined-doc-name` 的文件类型与泛型、`undefined-doc-class` 的基础名、`circle-doc-class` 的继承环）。
+- 断言：顶层注解通过 `ast.annotationGroups[注解节点]` 关联到注释分组，连续注释行（含无标签的 `---` 文档行）保持同组，空行或代码行断开分组；分组只挂在注解根节点上，其内部子节点没有分组。`---@class` 注解的节点为 `class` 类型，`ast.data` 为类名，范围只有类名的 token；属性、泛型与基础类型是它的子节点（`cat-attributes`、`cat-generics`、基础类型表达式）。`circle-doc-class` 诊断采用 class 节点范围，不延伸到继承类型表达式。`---@alias` 为 `cat-alias`，首子节点是 `cat-entry-name` 名称。注解类型名统一为 `cat-name`，含反引号的模板名保存在 `ast.data` 里。
+- 证据：`test/feature/diagnostic-vm.lua`（`doc-field-no-class` 的空行断开与 `---doc` 续行、`undefined-doc-name` 的文件类型与泛型、`undefined-doc-class` 的基础名、`circle-doc-class` 的循环类名精确范围及无环反例）。
 - 代码：`script/feature/diagnostic/annotation-scope.lua` 按分组收集注解与末行；`script/feature/diagnostic/doc-type.lua` 提供文件类型表、基础类型收集与定义判定。
-- 状态：成立（2026-12-03）。泛型可见性按块从声明处向后可见，未按具体类型表达式收窄；泛型实参中的类型名会被检查，旧实现跳过。
+- 状态：成立（2026-12-03）；2026-12-05 补测确认 `circle-doc-class` 诊断采用类名范围，不延伸至继承类型表达式。泛型可见性按块从声明处向后可见，未按具体类型表达式收窄；泛型实参中的类型名会被检查，旧实现跳过。
 
 ## F2 函数签名注解的归属按紧贴函数语句上方的分组判定
 

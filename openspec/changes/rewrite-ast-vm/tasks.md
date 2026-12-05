@@ -268,7 +268,7 @@
 		- diagnostic 禁用与返回数量迁移续：核对 `disable` 6 条和 `missing-return-value` 11 条旧例，补齐精确范围及空函数体、多返回值、变参传播的原始场景；按旧例只排除目标诊断时保留同等范围的断言，清理已完整覆盖的旧文件及入口。
 		- diagnostic 文档签名迁移续：核对 `incomplete-signature-doc` 6 条旧例并补齐原始源码与精确范围，清理已完整覆盖的旧文件及入口；`missing-global-doc` 首条旧例的函数范围与新诊断不同，旧文件保留。
 		- diagnostic 全局文档对账续：为 `missing-global-doc` 已迁 7 条正反旧例补齐原 `print` 夹具，并保留原诊断范围与配置；清理对应旧单例，首条函数范围差异仍保留。
-		- diagnostic 注解对账续：为 `duplicate-doc-field` 4 条活跃旧例及 `circle-doc-class` 2 条反例补齐原 `print` 夹具，清理对应旧单例；前者保留跳过的同签名探针，后者保留诊断范围不同的正例。
+		- diagnostic 注解对账续：为 `duplicate-doc-field` 4 条活跃旧例及 `circle-doc-class` 2 条反例补齐原 `print` 夹具，清理对应旧单例；`duplicate-doc-field` 保留跳过的同签名探针，`circle-doc-class` 按已确认的类名范围补精确回归。
 		- diagnostic 指令与赋值对账续：核对 `doc-field-no-class` 3 条反例、`unknown-diag-code` 9 条、`unbalanced-assignments` 5 条及 `global-element` 5 条旧例，补齐原 `print` 夹具与配置后清理已覆盖单例；各旧文件保留其余范围或行为差异。
 		- diagnostic 基础语义迁移续：核对 `semantic` 8 条旧例，补齐精确范围、原 `print` 夹具和尾随空格，清理已完整覆盖的旧文件及入口；`global-element` 旧例未标记的 `GLOBAL1` 在新实现也报告，原文将其标为 allowed，旧文件保留待确认意图。
 		- diagnostic 语法与去重迁移续：核对 `syntax` 8 条和 `dedupe` 3 条旧例，补齐语法码的严重级别、来源、消息及精确范围，并在完整结果上检查重复位置；清理已完整覆盖的旧文件及入口。

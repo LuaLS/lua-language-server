@@ -1103,11 +1103,17 @@ expectDiagnostics([[
 ]], {})
 
 expectDiagnostics([[
----@class A : B
----@class B : C
----@class C : D
----@class D : A
-]], { 'circle-doc-class', 'circle-doc-class', 'circle-doc-class', 'circle-doc-class' })
+---@class <?A?> : B
+---@class <?B?> : C
+---@class <?C?> : D
+---@class <?D?> : A
+]], { 'circle-doc-class', 'circle-doc-class', 'circle-doc-class', 'circle-doc-class' },
+    nil, 'circle-doc-class', true)
+
+expectDiagnostics([[
+---@class A
+---@class B : A
+]], {}, nil, 'circle-doc-class')
 
 expectDiagnostics([[
 --!include print

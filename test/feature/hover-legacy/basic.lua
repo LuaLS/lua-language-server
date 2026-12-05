@@ -1,12 +1,6 @@
 local config = test.scope.config
 
 TEST_HOVER [[
----@type string|integer
-local x
-print(x<??>)
-]] 'local x: string | integer'
-
-TEST_HOVER [[
 function obj.xxx()
 end
 
@@ -1158,26 +1152,6 @@ local <?t?>
 }
 
 TEST_HOVER [[
----@class A
----@field x string
-
----@class B: A
----@field x integer
----@field y string
-
----@type B
-local <?t?>
-]] {
-    'local t: B',
-    [[
-(class) B {
-    x: integer,
-    y: string,
-}
-    ]],
-}
-
-TEST_HOVER [[
 local <?x?>
 local function f()
     x
@@ -1420,12 +1394,6 @@ TEST_HOVER [[
 <?a?>.b = 10 * 60
 ]] [[
 global a: { b: 600 }
-]]
-
-TEST_HOVER [[
-a.<?b?> = 10 * 60
-]] [[
-global a.b: 600
 ]]
 
 TEST_HOVER [[

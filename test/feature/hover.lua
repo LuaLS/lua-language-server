@@ -971,3 +971,28 @@ local <?t?> = {
     c = 3,
 }
 ]], 'local t: {\n    a: 1,\n    b: 2,\n    c: 3,\n}')
+
+TEST_HOVER([[
+a.<?b?> = 10 * 60
+]], 'global a.b: 600')
+
+TEST_HOVER([[
+---@type string|integer
+local x
+print(x<??>)
+]], 'local x: string | integer')
+
+TEST_HOVER([[
+---@class A
+---@field x string
+
+---@class B: A
+---@field x integer
+---@field y string
+
+---@type B
+local <?t?>
+]], {
+    'local t: B',
+    '(class) B {\n    x: integer,\n    y: string,\n}',
+})

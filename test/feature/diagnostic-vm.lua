@@ -2216,6 +2216,7 @@ Consume(d1.a, d2.b)
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@overload fun(v: 1): 1
 ---@overload fun(v: 2): 2
 local function f(v)
@@ -2224,6 +2225,7 @@ f(3)
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@overload fun(v: 1): 1
 ---@overload fun(v: 2): 2
 local function f(v)
@@ -2234,6 +2236,7 @@ f(x)
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@param s string
 local function f(s) end
 ---@type string
@@ -2242,6 +2245,7 @@ f(sp == '' and '.' or sp)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@overload fun(n: integer): string
 local function read(...) end
 ---@param reader fun(arg: integer): string
@@ -2250,6 +2254,7 @@ decode(read)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@overload fun(n: integer): string
 local function read() end
 ---@param reader fun(arg: integer): string
@@ -2258,6 +2263,7 @@ decode(read)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@type fun(): string | fun(n: number): string
 local f
 ---@param reader fun(arg: integer): string
@@ -2418,6 +2424,7 @@ f()
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@param x table<integer, any>
 local function f(x) end
 ---@param x any[]
@@ -2427,6 +2434,7 @@ end
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@param x table<integer, string>
 local function f(x) end
 ---@param x number[]
@@ -2436,6 +2444,7 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@param x table<string, number>
 local function f(x) end
 ---@param x string[]
@@ -2445,6 +2454,7 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@param x string
 local function f(x) end
 ---@param x string?
@@ -2456,6 +2466,7 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@param x string
 local function f(x) end
 ---@param x string?
@@ -2466,6 +2477,7 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@param x number
 local function f(x) end
 ---@param x string?
@@ -2475,6 +2487,7 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@param x string
 local function f(x) end
 ---@param t { value: string? }
@@ -2486,6 +2499,7 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@param x number
 local function f(x)
 end
@@ -2493,6 +2507,7 @@ f(<?'str'?>)
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@param x number
 local function f(x)
 end
@@ -2500,6 +2515,7 @@ f(1)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 local t = {}
 ---@param x number
 function t:m(self, x)
@@ -2508,6 +2524,7 @@ t:m(t, <?'str'?>)
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 local function f(...)
 end
 f(1, 'str', {})

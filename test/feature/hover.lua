@@ -1034,6 +1034,161 @@ end
 ]], 'local args: { [integer]: any, n: integer }')
 
 TEST_HOVER([[
+--!include tableremove
+local <?v?> = table.remove({ 1, 2, 3 })
+]], 'local v: 1 | 2 | 3')
+
+TEST_HOVER([[
+--!include tablemove
+local t = { a = 1 }
+local <?r?> = table.move(t, 1, 2, 1)
+]], 'local r: { a: 1 }')
+
+TEST_HOVER([[
+--!include mathmaxmin
+local <?m?> = math.max(1, 2, 3)
+]], 'local m: 1')
+
+TEST_HOVER([[
+--!include mathmaxmin
+local <?m?> = math.max(1.5, 2)
+]], 'local m: 1.5')
+
+TEST_HOVER([[
+--!include pcall
+local function f()
+    return 1, 'a'
+end
+local ok, a, b = pcall(f)
+print(<?ok?>)
+]], 'local ok: true | false')
+
+TEST_HOVER([[
+--!include pcall
+local function f()
+    return 1, 'a'
+end
+local ok, a, b = pcall(f)
+print(<?a?>)
+]], 'local a: any[] | string')
+
+TEST_HOVER([[
+--!include pcall
+local function f()
+    return 1, 'a'
+end
+local ok, a, b = pcall(f)
+print(<?b?>)
+]], 'local b: nil')
+
+TEST_HOVER([[
+--!include pcall
+local function f()
+    return 1, 'a'
+end
+local function msgh(err) end
+local ok, a, b = xpcall(f, msgh)
+print(<?a?>)
+]], 'local a: any[] | string')
+
+TEST_HOVER([[
+--!include cowrap
+local function f()
+    return 1, 'a'
+end
+local co = coroutine.wrap(f)
+local <?x?>, y = co()
+]], 'local x: any[]')
+
+TEST_HOVER([[
+--!include osdate
+local <?d?> = os.date("*t")
+]], 'local d: osdate')
+
+TEST_HOVER([[
+local function f()
+    return 1
+    return nil
+end
+local <?x?> = f()
+]], 'local x: 1')
+
+TEST_HOVER([[
+local <?x?> = '1' .. '2'
+]], 'local x: string')
+
+TEST_HOVER([[
+---@alias Choice string | 'enum1' | 'enum2'
+---@type Choice
+local <?v?>
+]], 'local v: Choice')
+
+TEST_HOVER([[
+---@type string
+---| 'enum1'
+---| 'enum2'
+local <?v?>
+]], 'local v: string | "enum1" | "enum2"')
+
+TEST_HOVER([[
+---@overload fun<T: truly>(v: T): T
+---@overload fun(v: falsy): never
+local function f(v) end
+local <?v?> = f(true)
+]], 'local v: truly')
+
+TEST_HOVER([[
+---@overload fun<T: truly>(v: T): T
+---@overload fun(v: falsy): never
+local function f(v) end
+---@type boolean
+local input
+local <?v?> = f(input)
+]], 'local v: truly')
+
+TEST_HOVER([[
+---@type integer|string|nil
+local input
+---@overload fun<T: truly>(v: T): T
+---@overload fun(v: falsy): never
+local function f(v) end
+local <?v?> = f(input)
+]], 'local v: truly | never')
+
+TEST_HOVER([[
+---@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
+---@overload fun(v: falsy, msg: any, ...): never
+local function assert_(v, ...) end
+local <?x?>, y, z = assert_(true, 1, 'a')
+]], 'local x: any')
+
+TEST_HOVER([[
+---@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
+---@overload fun(v: falsy, msg: any, ...): never
+local function assert_(v, ...) end
+local x, <?y?>, z = assert_(true, 1, 'a')
+]], 'local y: any')
+
+TEST_HOVER([[
+---@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
+---@overload fun(v: falsy, msg: any, ...): never
+local function assert_(v, ...) end
+local x, y, <?z?> = assert_(true, 1, 'a')
+]], 'local z: any')
+
+TEST_HOVER([[
+---@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
+---@overload fun(v: falsy, msg: any, ...): never
+local function assert_(v, ...) end
+local <?v?> = assert_(nil)
+]], 'local v: truly')
+
+TEST_HOVER([[
+---@type boolean
+local <?v?>
+]], 'local v: boolean')
+
+TEST_HOVER([[
 ---@generic T: any[]
 ---@param t T
 ---@return ...T
@@ -1056,5 +1211,635 @@ end
 ---@type A
 local <?a?>
 ]], 'local a: A')
+
+TEST_HOVER([[
+local <?x?>
+]], 'local x: nil')
+
+TEST_HOVER([[
+local <?x?> = {}
+]], 'local x: {}')
+
+TEST_HOVER([[
+local <?x?> = {
+    a = 1,
+}
+]], 'local x: { a: 1 }')
+
+TEST_HOVER([[
+local <?n?> = 0xff
+]], 'local n: 255')
+
+TEST_HOVER([[
+local <?s?> = 'abc中文'
+]], 'local s: "abc中文"')
+
+TEST_HOVER([[
+---@type unknown
+local <?x?>
+]], 'local x: unknown')
+
+TEST_HOVER([[
+---@class A
+---@field a string
+local <?x?> = {}
+]], 'local x: A')
+
+TEST_HOVER([[
+---@class A
+---@field x number
+---@protected
+---@field y string
+local <?x?>
+]], 'local x: A')
+
+TEST_HOVER([[
+---@alias A string | integer
+---@type A
+local <?x?>
+]], 'local x: A')
+
+TEST_HOVER([[
+---@type string|integer
+local <?x?>
+]], 'local x: string | integer')
+
+TEST_HOVER([[local <?x?> = 0]], 'local x: 0')
+TEST_HOVER([[local <?x?> = 1.25]], 'local x: 1.25')
+TEST_HOVER([[local <?x?> = 'batch']], 'local x: "batch"')
+TEST_HOVER([[local <?x?> = true]], 'local x: true')
+TEST_HOVER([[local <?x?> = false]], 'local x: false')
+TEST_HOVER([[local <?x?> = nil]], 'local x: nil')
+TEST_HOVER([[local <?x?> = {}]], 'local x: {}')
+TEST_HOVER([[local <?x?> = { a = 1 }]], 'local x: { a: 1 }')
+TEST_HOVER([[local <?x?> = { 1, 2 }]], 'local x: {\n    [1]: 1,\n    [2]: 2,\n}')
+TEST_HOVER([[local t = { v = 7 }; local <?x?> = t.v]], 'local x: 7')
+TEST_HOVER([[local t = { nested = { v = 8 } }; local <?x?> = t.nested.v]], 'local x: 8')
+TEST_HOVER([[
+---@type number
+local <?x?>
+]], 'local x: number')
+
+TEST_HOVER([[
+---@type string
+local <?x?>
+]], 'local x: string')
+
+TEST_HOVER([[
+---@type boolean
+local <?x?>
+]], 'local x: boolean')
+
+TEST_HOVER([[
+---@type integer
+local <?x?>
+]], 'local x: integer')
+
+TEST_HOVER([[
+---@type number?
+local <?x?>
+]], 'local x: number | nil')
+
+TEST_HOVER([[
+---@type string[]
+local <?x?>
+]], 'local x: string[]')
+
+TEST_HOVER([[
+---@type integer[]
+local <?x?>
+]], 'local x: integer[]')
+
+TEST_HOVER([[
+---@type table<string, integer>
+local <?x?>
+]], 'local x: { [string]: integer }')
+TEST_HOVER([[
+---@class BatchParent
+---@field parent integer
+---@class BatchChild: BatchParent
+---@field child string
+local <?x?>
+]], 'local x: BatchChild')
+TEST_HOVER([[local function <?f?>() end]], 'local f: function')
+TEST_HOVER([[function <?f?>() end]], {
+    'global f: function',
+    'function f()',
+})
+TEST_HOVER([[
+---@param x number
+local function f(x) end
+print(<?f?>)
+]], {
+    'local f: function',
+    'function f(x: number)',
+})
+TEST_HOVER([[
+---@param x? number
+local function f(x) end
+print(<?f?>)
+]], {
+    'local f: function',
+    'function f(x?: number)',
+})
+TEST_HOVER([[
+---@return integer
+local function f() end
+local <?x?> = f()
+]], 'local x: integer')
+
+TEST_HOVER([[
+---@return string
+local function f() end
+local <?x?> = f()
+]], 'local x: string')
+
+TEST_HOVER([[
+---@return boolean
+local function f() end
+local <?x?> = f()
+]], 'local x: boolean')
+
+TEST_HOVER([[
+---@return nil
+local function f() end
+local <?x?> = f()
+]], 'local x: nil')
+TEST_HOVER([[
+---@generic T
+---@param v T
+---@return T
+local function identity(v) end
+local <?x?> = identity(42)
+]], 'local x: 42')
+
+TEST_HOVER([[
+---@generic T
+---@param v T
+---@return T
+local function identity(v) end
+---@type string
+local s
+local <?x?> = identity(s)
+]], 'local x: string')
+TEST_HOVER([[
+---@overload fun(x: integer): string
+---@overload fun(x: string): integer
+local function f(x) end
+local <?x?> = f(1)
+]], 'local x: string')
+
+TEST_HOVER([[
+---@overload fun(x: integer): string
+---@overload fun(x: string): integer
+local function f(x) end
+local <?x?> = f('x')
+]], 'local x: integer')
+TEST_HOVER([[local <?x?> = 1 + 2]], 'local x: 3')
+TEST_HOVER([[local <?x?> = 10 - 3]], 'local x: 7')
+TEST_HOVER([[local <?x?> = 3 * 4]], 'local x: 12')
+TEST_HOVER([[local <?x?> = 8 / 2]], 'local x: 4.0')
+TEST_HOVER([[local <?x?> = 'a' .. 'b']], 'local x: string')
+TEST_HOVER([[local <?x?> = 1 == 1]], 'local x: boolean')
+TEST_HOVER([[local <?x?> = 1 < 2]], 'local x: boolean')
+TEST_HOVER([[local <?x?> = not true]], 'local x: false')
+TEST_HOVER([[local t = { a = 1, b = 2 }; local <?x?> = t.a]], 'local x: 1')
+TEST_HOVER([[local t = { nested = { v = 3 } }; local <?x?> = t.nested.v]], 'local x: 3')
+TEST_HOVER([[
+local t = { [1] = 'x', [2] = 'y' }
+local <?x?> = t[1]
+]], 'local x: "x"')
+TEST_HOVER([[local <?x?> = # { 1, 2, 3 }]], 'local x: integer')
+TEST_HOVER([[local function f() return 1, 'a' end local x, <?y?> = f()]], 'local y: "a"')
+
+TEST_HOVER([[
+local <?x?> = 1
+]], 'local x: 1')
+
+TEST_HOVER([[
+local <?x?> = 1.5
+]], 'local x: 1.5')
+
+TEST_HOVER([[
+local <?x?> = true
+]], 'local x: true')
+
+TEST_HOVER([[
+local <?x?> = false
+]], 'local x: false')
+
+TEST_HOVER([[
+local <?x?> = nil
+]], 'local x: nil')
+
+TEST_HOVER([[
+local <?x?> = { 1, 2, 3 }
+]], 'local x: {\n    [1]: 1,\n    [2]: 2,\n    [3]: 3,\n}')
+
+TEST_HOVER([[
+local t = { a = 1 }
+local <?x?> = t.a
+]], 'local x: 1')
+
+TEST_HOVER([[
+local t = { nested = { value = 42 } }
+local <?x?> = t.nested.value
+]], 'local x: 42')
+
+TEST_HOVER([[
+---@type integer
+local <?x?>
+]], 'local x: integer')
+
+TEST_HOVER([[
+---@type boolean?
+local <?x?>
+]], 'local x: boolean | nil')
+
+TEST_HOVER([[
+---@type nil
+local <?x?>
+]], 'local x: nil')
+
+TEST_HOVER([[
+---@type never
+local <?x?>
+]], 'local x: never')
+
+TEST_HOVER([[
+---@type any
+local <?x?>
+]], 'local x: any')
+
+TEST_HOVER([[
+---@type number|string
+local <?x?>
+]], 'local x: number | string')
+
+TEST_HOVER([[
+---@type { name: string, count: integer }
+local <?x?>
+]], 'local x: { name: string, count: integer }')
+
+TEST_HOVER([[
+---@type [string, integer]
+local <?x?>
+]], 'local x: [string, integer]')
+
+TEST_HOVER([[
+---@type string[]
+local <?x?>
+]], 'local x: string[]')
+
+TEST_HOVER([[
+---@type table<string, integer>
+local <?x?>
+]], 'local x: { [string]: integer }')
+
+TEST_HOVER([[
+---@class BatchClass
+---@field value number
+local <?x?>
+]], 'local x: BatchClass')
+
+TEST_HOVER([[
+---@class BatchParent
+---@field parent string
+---@class BatchChild: BatchParent
+---@field child integer
+local <?x?>
+]], 'local x: BatchChild')
+
+TEST_HOVER([[
+---@alias BatchAlias string|integer
+---@type BatchAlias
+local <?x?>
+]], 'local x: BatchAlias')
+
+TEST_HOVER([[local <?x?> = 0]], 'local x: 0')
+TEST_HOVER([[local <?x?> = 1]], 'local x: 1')
+TEST_HOVER([[local <?x?> = 1.25]], 'local x: 1.25')
+TEST_HOVER([[local <?x?> = true]], 'local x: true')
+TEST_HOVER([[local <?x?> = false]], 'local x: false')
+TEST_HOVER([[local <?x?> = nil]], 'local x: nil')
+TEST_HOVER([[local <?x?> = 'batch']], 'local x: "batch"')
+TEST_HOVER([[local <?x?> = {}]], 'local x: {}')
+TEST_HOVER([[local <?x?> = { a = 1 }]], 'local x: { a: 1 }')
+TEST_HOVER([[local <?x?> = { 1, 2 }]], 'local x: {\n    [1]: 1,\n    [2]: 2,\n}')
+TEST_HOVER([[local t = { v = 7 }; local <?x?> = t.v]], 'local x: 7')
+TEST_HOVER([[local t = { nested = { v = 8 } }; local <?x?> = t.nested.v]], 'local x: 8')
+TEST_HOVER([[
+---@type number
+local <?x?>
+]], 'local x: number')
+
+TEST_HOVER([[
+---@type string
+local <?x?>
+]], 'local x: string')
+
+TEST_HOVER([[
+---@type boolean
+local <?x?>
+]], 'local x: boolean')
+
+TEST_HOVER([[
+---@type integer
+local <?x?>
+]], 'local x: integer')
+
+TEST_HOVER([[
+---@type number?
+local <?x?>
+]], 'local x: number | nil')
+
+TEST_HOVER([[
+---@type string[]
+local <?x?>
+]], 'local x: string[]')
+
+TEST_HOVER([[
+---@type integer[]
+local <?x?>
+]], 'local x: integer[]')
+
+TEST_HOVER([[
+---@type table<string, integer>
+local <?x?>
+]], 'local x: { [string]: integer }')
+TEST_HOVER([[
+---@type { name: string, count: integer }
+local <?x?>
+]], 'local x: { name: string, count: integer }')
+TEST_HOVER([[
+---@type [string, integer]
+local <?x?>
+]], 'local x: [string, integer]')
+TEST_HOVER([[
+---@alias BatchAlias string | integer
+---@type BatchAlias
+local <?x?>
+]], 'local x: BatchAlias')
+TEST_HOVER([[
+---@class BatchA
+---@field a integer
+local <?x?>
+]], 'local x: BatchA')
+TEST_HOVER([[
+---@class BatchParent
+---@field parent integer
+---@class BatchChild: BatchParent
+---@field child string
+local <?x?>
+]], 'local x: BatchChild')
+TEST_HOVER([[
+---@param x number
+local function f(x) end
+print(<?f?>)
+]], {
+    'local f: function',
+    'function f(x: number)',
+})
+TEST_HOVER([[
+---@param x? number
+local function f(x) end
+print(<?f?>)
+]], {
+    'local f: function',
+    'function f(x?: number)',
+})
+TEST_HOVER([[
+---@return integer
+local function f() end
+local <?x?> = f()
+]], 'local x: integer')
+TEST_HOVER([[
+---@return string
+local function f() end
+local <?x?> = f()
+]], 'local x: string')
+TEST_HOVER([[
+---@return boolean
+local function f() end
+local <?x?> = f()
+]], 'local x: boolean')
+TEST_HOVER([[
+---@generic T
+---@param v T
+---@return T
+local function identity(v) end
+local <?x?> = identity(42)
+]], 'local x: 42')
+TEST_HOVER([[
+---@generic T
+---@param v T
+---@return T
+local function identity(v) end
+---@type string
+local s
+local <?x?> = identity(s)
+]], 'local x: string')
+TEST_HOVER([[
+---@overload fun(x: integer): string
+---@overload fun(x: string): integer
+local function f(x) end
+local <?x?> = f(1)
+]], 'local x: string')
+TEST_HOVER([[
+---@overload fun(x: integer): string
+---@overload fun(x: string): integer
+local function f(x) end
+local <?x?> = f('x')
+]], 'local x: integer')
+TEST_HOVER([[local <?x?> = 1 + 2]], 'local x: 3')
+TEST_HOVER([[local <?x?> = 10 - 3]], 'local x: 7')
+TEST_HOVER([[local <?x?> = 3 * 4]], 'local x: 12')
+TEST_HOVER([[local <?x?> = 8 / 2]], 'local x: 4.0')
+TEST_HOVER([[local <?x?> = 'a' .. 'b']], 'local x: string')
+TEST_HOVER([[local <?x?> = 1 == 1]], 'local x: boolean')
+TEST_HOVER([[local <?x?> = 1 < 2]], 'local x: boolean')
+TEST_HOVER([[local <?x?> = not true]], 'local x: false')
+TEST_HOVER([[local t = { a = 1, b = 2 }; local <?x?> = t.a]], 'local x: 1')
+TEST_HOVER([[local t = { nested = { v = 3 } }; local <?x?> = t.nested.v]], 'local x: 3')
+TEST_HOVER([[
+local t = { [1] = 'x', [2] = 'y' }
+local <?x?> = t[1]
+]], 'local x: "x"')
+TEST_HOVER([[local <?x?> = # { 1, 2, 3 }]], 'local x: integer')
+TEST_HOVER([[
+---@return integer, string
+local function f() end
+local x, <?y?> = f()
+]], 'local y: string')
+TEST_HOVER([[local function <?f?>() end]], 'local f: function')
+TEST_HOVER([[function <?f?>(x) end]], {
+    'global f: function',
+    'function f(x: any)',
+})
+TEST_HOVER([[local t = {}; function t.<?m?>() end]], '(field) t.m: function')
+TEST_HOVER([[local t = {}; function t:<?m?>() end]], '(method) t.m: function')
+
+TEST_HOVER([[
+---@param x number
+local function f(x) end
+print(<?f?>)
+]], {
+    'local f: function',
+    'function f(x: number)',
+})
+
+TEST_HOVER([[
+---@param x? number
+---@return string
+local function <?f?>(x) end
+]], {
+    'local f: function',
+    'function f(x?: number)\n  -> string',
+})
+
+TEST_HOVER([[
+---@return boolean
+local function f()
+    return true
+end
+local <?x?> = f()
+]], 'local x: boolean')
+
+TEST_HOVER([[
+---@return 1
+local function f()
+    return 1
+end
+local <?x?> = f()
+]], 'local x: 1')
+
+TEST_HOVER([[
+---@return 'ok'
+local function f()
+    return 'ok'
+end
+local <?x?> = f()
+]], 'local x: "ok"')
+
+TEST_HOVER([[
+---@generic T
+---@param v T
+---@return T
+local function identity(v) end
+local <?x?> = identity(42)
+]], 'local x: 42')
+
+TEST_HOVER([[
+---@generic T
+---@param v T
+---@return T
+local function identity(v) end
+---@type string
+local s
+local <?x?> = identity(s)
+]], 'local x: string')
+
+TEST_HOVER([[
+local function <?f?>()
+end
+]], 'local f: function')
+
+TEST_HOVER([[
+function <?f?>(x)
+end
+]], {
+    'global f: function',
+    'function f(x: any)',
+})
+
+TEST_HOVER([[
+local t = {}
+function t.<?m?>() end
+]], '(field) t.m: function')
+
+TEST_HOVER([[
+local t = {}
+function t:<?m?>() end
+]], '(method) t.m: function')
+
+TEST_HOVER([[
+local <?x?> = 1 + 2
+]], 'local x: 3')
+
+TEST_HOVER([[
+local <?x?> = 10 - 3
+]], 'local x: 7')
+
+TEST_HOVER([[
+local <?x?> = 3 * 4
+]], 'local x: 12')
+
+TEST_HOVER([[
+local <?x?> = 8 / 2
+]], 'local x: 4.0')
+
+TEST_HOVER([[
+local <?x?> = 'a' .. 'b'
+]], 'local x: string')
+
+TEST_HOVER([[
+local <?x?> = 1 == 1
+]], 'local x: boolean')
+
+TEST_HOVER([[
+local <?x?> = 1 < 2
+]], 'local x: boolean')
+
+TEST_HOVER([[
+local <?x?> = not true
+]], 'local x: false')
+
+TEST_HOVER([[
+local t = { a = 1, b = 2 }
+local <?x?> = t.a
+]], 'local x: 1')
+
+TEST_HOVER([[
+local t = { a = { b = 3 } }
+local <?x?> = t.a.b
+]], 'local x: 3')
+
+TEST_HOVER([[
+local t = { [1] = 'x', [2] = 'y' }
+local <?x?> = t[1]
+]], 'local x: "x"')
+
+TEST_HOVER([[
+local <?x?> = # { 1, 2, 3 }
+]], 'local x: integer')
+
+TEST_HOVER([[
+---@overload fun(x: integer): string
+---@overload fun(x: string): integer
+local function f(x) end
+local <?x?> = f(1)
+]], 'local x: string')
+
+TEST_HOVER([[
+---@overload fun(x: integer): string
+---@overload fun(x: string): integer
+local function f(x) end
+local <?x?> = f('x')
+]], 'local x: integer')
+
+TEST_HOVER([[
+---@param x integer
+local function f(x)
+    return x
+end
+local <?x?> = f(1)
+]], 'local x: integer')
+
+TEST_HOVER([[
+local function f()
+    return 1, 'a'
+end
+local x, <?y?> = f()
+]], 'local y: "a"')
 
 test.require 'test.feature.hover.types'

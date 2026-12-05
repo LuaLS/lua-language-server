@@ -1997,37 +1997,50 @@ Consume(x)
 local lua55 = { ['Lua.runtime.version'] = 'Lua 5.5' }
 
 expectDiagnostics([[
+--!include print
 ---@type number
 local <?x?> = 'str'
 ]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@type number
 local x = 1
 ]], {}, lua55, 'assign-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@type number?
 local x = nil
 ]], {}, lua55, 'assign-type-mismatch')
 
 expectDiagnostics([[
+--!include print
+---@type string
+X = 1
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+--!include print
 ---@type integer
 local <?x?> = 1.5
 ]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@type number
 local x
 <?x?> = 'str'
 ]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@type { a: integer }
 local <?t?> = 1
 ]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@param ... string
 local function f(...args)
     ---@type integer
@@ -2036,6 +2049,7 @@ end
 ]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@param ... string
 local function f(...args)
     ---@type string
@@ -2044,6 +2058,7 @@ end
 ]], {}, lua55, 'assign-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@param ... string
 local function f(...args)
     ---@type string
@@ -2052,6 +2067,7 @@ end
 ]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@vararg integer
 local function f(...args)
     ---@type string
@@ -2060,6 +2076,7 @@ end
 ]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
 
 expectDiagnostics([[
+--!include print
 ---@class UnionAny
 ---@field k integer
 
@@ -2071,6 +2088,7 @@ local s = v
 ]], {}, lua55, 'assign-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@param v string
 local function strToBool(v)
     return v == 'true'
@@ -2084,6 +2102,7 @@ local vars = {
 ]], {}, lua55, 'assign-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@type { a: integer, b?: integer }[]
 local vars = {
     { a = 1 },

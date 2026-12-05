@@ -282,6 +282,7 @@
 		- D1 类型比较族：已迁入普通 Lua 表值与基础类型不相容、`A - B` 差集返回槽，以及数组源值到 `table<integer, V>` 的 VM/feature 回归；类字段、`table<K, V>` 源值到数组及类绑定非表值等未判定关系仍待逐条处理。
 		- D3 `need-check-nil`：已迁入提前返回守卫与重新赋 `nil` 的点号读取对照、普通下标有无守卫对照、简单 `and` 和判空 `or` 短路（含 `not` 真值守卫）、比较条件循环、泛型迭代器数组元素、闭包内方法接收者判空与 `N[]` 数字索引循环；旧文件 14 条活跃用例已逐项对账。确认并修复旧例误报：数值 `for` 控制表达式均为整数时循环变量为 `integer`，`T[]` 的 `get('integer')` 返回 `T`；固定元组整数查询合并槽位并保留显式 `nil`，`for i = 1, #list` 不再误报。旧文件中 `if false then` 下的探针未迁；闭包写入传播仍待单独验证。可空形参默认值合流已修复：普通赋值的右值可从语法证明非 `nil`、其他可达路径也已排除 `nil` 时，下标读取不报；可空右值仍报。已补 VM 和 feature 正反回归，并同步收窄主规格。
 		- diagnostic 判空原例对账续：按旧入口仅检查目标诊断，迁入 13 条带原 `print` 夹具、源码和精确标记的正反旧例，含两码排除反例；清理对应旧单例，保留动态键探针和未启用探针。
+		- diagnostic 赋值类型原例对账续：补齐原 `print` 夹具和 Lua 5.5 配置，核对并清理 15 条已覆盖旧例；记录类型数组及类绑定等未通过项和未启用探针保留。
 		- 实现现状：hover、completion、definition、references、implementation 已基于新 VM；diagnostic 入口与 45 个 provider 已迁移，仅调度待接。旧 references/implementation 的 harness 已改用 `TEST_FRAME` 与 `ls.feature.references/implementation`，但入口仍走 `ls.scope.findSources`（依赖 `document.ast.nodesMap`，新快照没有该表），因此需先把入口迁到 `ls.feature.helper.awaitSnapshot` 再按能力实现；两套用例尚未注册进 `test/feature/init.lua`。其余旧用例约 9300 行（definition 1939、completion 3855、diagnostic 3489），需按能力重写后再分批迁移。
 		- [x] 7.4c-F 嵌套补全接收者：迁入全局表字面量在实参位置的字段、嵌套别名和字段名前缀与点号之间的候选，共 3 条回归。嵌套接收者已求得普通表时按表身份匹配写入，否则按绑定根与静态键路径匹配；不把不同接收者上的写入混为同一组。点号后尚有字段名、函数内独立字段语句与元表返回值在独立字段语句中的补全仍无候选，未迁入。
 		- hover 剩余缺口：`---@async` 的 `async function` 展示、`(upvalue)` 判定、命名 vararg `...args` 的 `{ n: integer } & any[]` 视图、`---@return ... T` 的展开行、`---@see` 与字面量专项条目。

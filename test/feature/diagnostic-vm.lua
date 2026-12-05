@@ -1344,6 +1344,120 @@ Consume(t.n)
 ]], {})
 
 expectDiagnostics([[
+--!include print
+--!include setmetatable
+local lang = setmetatable({ id = 'en-us' }, {
+    __index = function(self, name)
+        return function(key) end
+    end,
+})
+lang.script('CLI_CHECK_PROGRESS')
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function f() return {} end
+local t = f()
+t.foo = 1
+print(t.foo)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function f(k)
+    local t = {}
+    t[k] = 1
+    local u = t
+    print(u.foo)
+end
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function f(k, cond)
+    local t = {}
+    t[k] = { C = 1 }
+    local u = cond and t or {}
+    print(u.C)
+end
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+---@generic T
+---@param ... T
+---@return T & { n: integer }
+local function pack(...) end
+
+local t = pack(1, 2)
+print(t.n)
+print(t.zzz)
+]], { 'undefined-field' }, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local t = {}
+local w = t[1]
+print(w:match('x'))
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local t = {}
+t[1] = 'a'
+local w = t[1]
+---@type integer
+local n = w
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch')
+
+expectDiagnostics([[
+--!include print
+---@param src any
+local function f(src)
+    if src.type == 'getfield' and src.field then
+        print(src.field)
+    elseif src.type == 'getmethod' and src.method then
+        print(src.method)
+    end
+end
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function f() end
+
+local a, b = f()
+print(b.x)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local mod = require 'unknown_mod'
+local a, b = mod.call()
+print(b.x)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+---@class C
+---@field name string
+
+---@type C
+local c
+print(c.age)
+]], { 'undefined-field' }, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function g()
+    return 1
+end
+
+local i, j = g()
+print(j.y)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
 ---@param key string?
 local function check(key)
     local target = {}

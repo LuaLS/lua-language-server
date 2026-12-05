@@ -99,8 +99,8 @@
   `Lua.diagnostics.ignoredFiles`；两者取值语义一致：`Enable` 总是诊断、`Opened`（默认）仅在
   `document.file:isOpenedByClient()` 时诊断、`Disable` 一律不诊断。目标工程 `.luarc.json` 的
   `workspace.ignoreDir = ['/meta']` + `diagnostics.ignoredFiles = 'Disable'` 就依赖这条实现
-  （否则 `meta/template/*.lua` 会被当普通 Lua 诊断）。测试见 `test/feature/diagnostic/config.lua`
-  （用 stub root glob 模拟「被忽略」）。
+  （否则 `meta/template/*.lua` 会被当普通 Lua 诊断）。测试见 `test/feature/diagnostic-vm.lua`
+  （用真实 root 和忽略规则模拟「被忽略」）。
 
 ## 测试
 

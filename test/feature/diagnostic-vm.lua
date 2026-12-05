@@ -4,7 +4,9 @@
 ---@param expected string[]
 ---@param config? table<string, any>
 ---@param focusCode? string
-local function expectDiagnostics(script, expected, config, focusCode)
+---@param exactRange? boolean
+---@return Feature.Diagnostic[]
+local function expectDiagnostics(script, expected, config, focusCode, exactRange)
     script = script:gsub('\n$', '')
     local results, catched = TEST_FRAME(script, function (catched, uri, scope)
         local globalsUri = scope.uri / 'diagnostic-globals.lua'
@@ -33,7 +35,7 @@ function Consume(...) end
     end
     local details = {}
     for index, diag in ipairs(results) do
-        details[index] = '{}: {}' % { diag.code, diag.message }
+        details[index] = '{} [{%d}, {%d}]: {}' % { diag.code, diag.start, diag.finish, diag.message }
     end
     lt.assertEquals(#results, #expected, script .. '\n' .. table.concat(details, '\n'))
     for index, code in ipairs(expected) do
@@ -42,18 +44,165 @@ function Consume(...) end
     for _, mark in ipairs(catched?['?'] or {}) do
         local found = false
         for _, diag in ipairs(results) do
-            if diag.start <= mark[1] and diag.finish >= mark[2] then
+            if exactRange and diag.start == mark[1] and diag.finish == mark[2]
+            or not exactRange and diag.start <= mark[1] and diag.finish >= mark[2] then
                 found = true
                 break
             end
         end
-        assert(found, 'no diagnostic covering [{%d}, {%d}]\n{}' % { mark[1], mark[2], script })
+        assert(found, 'no {} diagnostic for [{%d}, {%d}]\n{}\n{}' % {
+            exactRange and 'exact-range' or 'covering',
+            mark[1],
+            mark[2],
+            script,
+            table.concat(details, '\n'),
+        })
     end
+    return results
 end
+
+TEST_FRAME([[
+collectgarbage('param', 'pause', 200)
+collectgarbage('incremental', 200, 200)
+collectgarbage('stop')
+collectgarbage('not-an-opt')
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local meta = scope.roots[2]
+    lt.assertEquals(meta.kind, 'meta')
+    local basicUri = meta.uri / 'basic.lua'
+    local basicText = assert(ls.afs.read(basicUri))
+    assert(basicText:find('"param"', 1, true))
+    assert(basicText:find('"collect"', 1, true))
+    local basicFile <close> = ls.file.setServerText(basicUri, basicText)
+    meta.uriSet[basicUri] = true
+    assert(scope:awaitSnapshot(basicUri))
+
+    local aliasUri = scope.uri / 'gcoptions-check.lua'
+    local aliasFile <close> = ls.file.setServerText(aliasUri, [[
+---@type gcoptions
+local options
+return options
+]])
+    assert(scope:awaitSnapshot(aliasUri))
+    local alias, complete = scope.vm:getMainReturn(aliasUri)
+    lt.assertEquals(complete, true)
+    local expanded, expandedComplete = ls.vm.expandAliases(alias)
+    lt.assertEquals(expandedComplete, true)
+    local options = ls.vm.viewValue(expanded)
+    assert(options:find('"param"', 1, true))
+    assert(options:find('"collect"', 1, true))
+
+    local file = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    local mismatches = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'param-type-mismatch' then
+            mismatches[#mismatches+1] = diag
+        end
+    end
+    lt.assertEquals(#mismatches, 1)
+    assert(file.serverText:sub(mismatches[1].start, mismatches[1].finish):find('not-an-opt', 1, true))
+
+    scope.vm:publish(aliasUri, nil)
+    scope.vm:publish(basicUri, nil)
+    scope.vm:flushPublications()
+    scope.roots = {}
+end, { ['Lua.runtime.version'] = 'Lua 5.5' })
+
+local breakDiagnostics = expectDiagnostics([[
+<?break?>
+]], { 'break-outside' }, nil, nil, true)
+lt.assertEquals(breakDiagnostics[1].level, ls.spec.DiagnosticSeverity.Error)
+lt.assertEquals(breakDiagnostics[1].data, 'syntax')
 
 expectDiagnostics([[
 break
-]], { 'break-outside' })
+]], {}, { ['Lua.diagnostics.disable'] = { 'break-outside' } })
+
+expectDiagnostics([[
+break
+local x =
+]], {}, { ['Lua.diagnostics.enable'] = false })
+
+TEST_FRAME([[
+<?break?>
+]], function (catched, uri, scope)
+    local file = ls.file.get(uri)
+    if file then
+        ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    end
+    local root = New 'Scope.Root' (scope, 'workspace', scope.uri, scope.fs, scope.config)
+    root:initGlob { ignores = { '*.lua' } }
+    scope.roots[#scope.roots+1] = root
+    assert(scope:isIgnored(uri))
+
+    scope.config:set(scope.uri, 'Lua.diagnostics.ignoredFiles', 'Disable')
+    lt.assertEquals(#ls.feature.diagnostic(uri), 0)
+
+    scope.config:set(scope.uri, 'Lua.diagnostics.ignoredFiles', 'Enable')
+    local diagnostics = ls.feature.diagnostic(uri)
+    lt.assertEquals(#diagnostics, 1)
+    lt.assertEquals(diagnostics[1].code, 'break-outside')
+    lt.assertEquals(diagnostics[1].start, catched['?'][1][1])
+    lt.assertEquals(diagnostics[1].finish, catched['?'][1][2])
+
+    root.kind = 'library'
+    scope.config:set(scope.uri, 'Lua.diagnostics.libraryFiles', 'Disable')
+    lt.assertEquals(#ls.feature.diagnostic(uri), 0)
+
+    scope.config:set(scope.uri, 'Lua.diagnostics.ignoredFiles', nil)
+    scope.config:set(scope.uri, 'Lua.diagnostics.libraryFiles', nil)
+    table.remove(scope.roots)
+end)
+
+expectDiagnostics([[
+<?break?>
+]], { 'break-outside' }, nil, nil, true)
+
+local converter = require 'feature.diagnostic.converter'
+
+TEST_FRAME([[
+break
+]], function (_, uri)
+    local document = ls.scope.findDocument(uri)
+    assert(document)
+    local diagnostics = ls.feature.diagnostic(uri)
+    local items = converter.convert(document, diagnostics, 'utf-8')
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].code, 'break-outside')
+    lt.assertEquals(items[1].severity, ls.spec.DiagnosticSeverity.Error)
+    lt.assertEquals(items[1].source, 'Lua')
+    lt.assertEquals(items[1].range.start.line, 0)
+    lt.assertEquals(items[1].range.start.character, 0)
+    lt.assertEquals(items[1].range['end'].line, 0)
+    lt.assertEquals(items[1].range['end'].character, 5)
+end)
+
+expectDiagnostics([[
+local _ = 1
+]], {})
+
+expectDiagnostics([[
+local _ =<??>
+]], { 'miss-exp' }, nil, nil, true)
+
+local expectedThenDiagnostics = expectDiagnostics([[
+if true do
+end
+]], { 'expected-then' }, nil, 'expected-then')
+lt.assertEquals(expectedThenDiagnostics[1].message, 'Expected `then`.')
+
+expectDiagnostics([[
+if true then
+    x = 1
+]], { 'miss-end' }, nil, 'miss-end')
+
+expectDiagnostics([[
+local x = 1
+x = 2
+return x
+]], {})
 
 expectDiagnostics([[
 local _ =
@@ -68,20 +217,51 @@ if true then
     X = 1
 ]], { 'miss-end' })
 
-expectDiagnostics([[
-while true do
+do
+    local results = TEST_FRAME([[
+--!include print
+if true then
+    x = 1
+]], function (_, uri)
+        local file = ls.file.get(uri)
+        if file then
+            ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        end
+        return ls.feature.diagnostic(uri)
+    end)
+    local seen = {}
+    for _, diag in ipairs(results) do
+        local key = '{}:{}' % { diag.start, diag.finish }
+        assert(not seen[key], 'duplicate position: ' .. key)
+        seen[key] = true
+    end
 end
-]], { 'empty-block' })
 
 expectDiagnostics([[
-repeat
-until true
-]], { 'empty-block' })
+<?while true do
+end?>
+]], { 'empty-block' }, nil, nil, true)
+
+expectDiagnostics([[
+<?repeat
+until true?>
+]], { 'empty-block' }, nil, nil, true)
+
+expectDiagnostics([[
+<?for i = 1, 10 do
+end?>
+]], { 'empty-block' }, nil, nil, true)
 
 expectDiagnostics([[
 for i = 1, 2 do
 end
 ]], { 'empty-block' })
+
+expectDiagnostics([[
+--!include pairs
+<?for k, v in pairs({}) do
+end?>
+]], { 'empty-block' }, nil, nil, true)
 
 expectDiagnostics([[
 local function pairs(t)
@@ -92,10 +272,44 @@ end?>
 ]], { 'empty-block' })
 
 expectDiagnostics([[
+<?if true then
+end?>
+]], { 'empty-block' }, nil, nil, true)
+
+expectDiagnostics([[
+<?if true then
+else
+end?>
+]], { 'empty-block' }, nil, nil, true)
+
+expectDiagnostics([[
+while true do
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
 if true then
+    local _ = 1
+end
+]], {})
+
+expectDiagnostics([[
+if true then
+    local _ = 1
 else
 end
-]], { 'empty-block' })
+]], {})
+
+expectDiagnostics([[
+local function _()
+end
+]], {})
+
+expectDiagnostics([[
+do
+end
+]], {})
 
 expectDiagnostics([[
 while true do
@@ -116,15 +330,27 @@ expectDiagnostics('local x = 1\n', { 'unused-local' })
 
 expectDiagnostics('-- comment \n', {})
 
+expectDiagnostics('--!include print\nlocal x = 1 \nprint(x)', { 'trailing-space' })
+
 expectDiagnostics([[
-local x = 1
-x = x
+local <?x?> = 1
+x = 2
+]], { 'unused-local' }, nil, nil, true)
+
+expectDiagnostics([[
+local <?x?> = 1
+]], { 'unused-local' }, nil, nil, true)
+
+expectDiagnostics([[
+for i = 1, 10 do
+    local _ = 1
+end
 ]], {})
 
 expectDiagnostics([[
 local x = 1
-x = 2
-]], { 'unused-local' })
+x = x
+]], {})
 
 expectDiagnostics([[
 local _ = 1
@@ -132,8 +358,8 @@ local _ = 1
 
 expectDiagnostics([[
 local x = 1
-local y = x
-]], { 'unused-local' })
+local <?y?> = x
+]], { 'unused-local' }, nil, nil, true)
 
 expectDiagnostics([[
 local t = {}
@@ -142,9 +368,9 @@ t.x = 1
 
 expectDiagnostics([[
 local function _()
-    return
+    <?return?>
 end
-]], { 'redundant-return' })
+]], { 'redundant-return' }, nil, nil, true)
 
 expectDiagnostics([[
 local function _()
@@ -161,11 +387,20 @@ end
 ]], {})
 
 expectDiagnostics([[
+local function _()
+    if true then
+        return 1
+    end
+end
+]], {})
+
+expectDiagnostics([[
+--!include print
 while true do
     break
-    Consume('x')
+    <?print('x')?>
 end
-]], { 'code-after-break' })
+]], { 'code-after-break' }, nil, nil, true)
 
 expectDiagnostics([[
 while true do
@@ -174,13 +409,14 @@ end
 ]], {})
 
 expectDiagnostics([[
+--!include print
 while true do
     if true then
         break
-        Consume('x')
+        <?print('x')?>
     end
 end
-]], { 'code-after-break' })
+]], { 'code-after-break' }, nil, nil, true)
 
 expectDiagnostics([[
 while true do
@@ -195,7 +431,7 @@ for i = 1, 10 do
     break
     <?i = i + 1?>
 end
-]], { 'code-after-break' })
+]], { 'code-after-break' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@diagnostic disable: unknown-rule-xyz
@@ -204,14 +440,70 @@ Consume(x)
 ]], { 'unknown-diag-code' })
 
 expectDiagnostics([[
+--!include print
+---@diagnostic disable: <?unknown-rule-xyz?>
+local x = 1
+print(x)
+]], { 'unknown-diag-code' }, nil, nil, true)
+
+expectDiagnostics([[
 ---@diagnostic disable: unused-local
 local x = 1
 ]], {})
 
 expectDiagnostics([[
+---@diagnostic disable: break-outside
+break
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable: expected-then
+local _ = 1
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable: expected-then
+if true do
+end
+]], { 'miss-end' })
+
+expectDiagnostics([[
+---@diagnostic disable: typo-rule
+local _ =
+]], { 'miss-exp', 'unknown-diag-code' })
+
+expectDiagnostics([[
 ---@diagnostic disable-next-line: missing-fields
 local x = 1
 Consume(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@diagnostic disable-next-line: missing-fields
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@diagnostic disable: duplicate-set-field
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@diagnostic disable: cast-local-type
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@diagnostic disable: missing-local-export-doc
+local x = 1
+print(x)
 ]], {})
 
 expectDiagnostics([[
@@ -222,7 +514,25 @@ break
 expectDiagnostics([[
 ---@diagnostic disable-next-line: miss-exp
 <?break?>
-]], { 'break-outside' })
+]], { 'break-outside' }, nil, nil, true)
+
+expectDiagnostics([[
+---@diagnostic disable: break-outside
+break
+break
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable
+<?break?>
+]], { 'break-outside' }, nil, nil, true)
+
+expectDiagnostics([[
+---@diagnostic disable: break-outside
+break
+---@diagnostic enable: break-outside
+<?break?>
+]], { 'break-outside' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@diagnostic disable: break-outside
@@ -238,18 +548,25 @@ break ---@diagnostic disable-line: break-outside
 
 expectDiagnostics([[
 ---@param x number
----@param x string
+---@param <?x?> string
 local function _(x)
 end
-]], { 'duplicate-doc-param' })
+]], { 'duplicate-doc-param' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param x number
 ---@return number
----@param x string
+---@param <?x?> string
 local function _(x)
 end
-]], { 'duplicate-doc-param' })
+]], { 'duplicate-doc-param' }, nil, nil, true)
+
+expectDiagnostics([[
+---@param x number
+---@param y string
+local function _(x, y)
+end
+]], {})
 
 expectDiagnostics([[
 ---@param x number
@@ -265,15 +582,15 @@ g(1)
 ]], {})
 
 expectDiagnostics([[
----@alias A integer
----@alias A integer
-]], { 'duplicate-doc-alias', 'duplicate-doc-alias' })
+---@alias <?A?> integer
+---@alias <?A?> integer
+]], { 'duplicate-doc-alias', 'duplicate-doc-alias' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class A
 ---@class B
----@alias A B
-]], { 'duplicate-doc-alias' })
+---@alias <?A?> B
+]], { 'duplicate-doc-alias' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@alias A integer
@@ -287,15 +604,22 @@ expectDiagnostics([[
 
 expectDiagnostics([[
 ---@class A
----@field x Class
----@field x Class
-]], { 'duplicate-doc-field', 'duplicate-doc-field' })
+---@field <?x?> Class
+---@field <?x?> Class
+]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class Emit
 ---@field on fun(eventName: string, cb: function)
 ---@field on fun(eventName: '"died"', cb: fun(i: integer))
 ]], {})
+
+expectDiagnostics([[
+---@class Emit
+---@field on fun(eventName: string, cb: function)
+---@field on fun(eventName: '"died"', cb: fun(i: integer))
+---@field on fun(eventName: '"died"', cb: fun(i: integer))
+]], {}, nil, 'duplicate-doc-field')
 
 expectDiagnostics([[
 ---@class A
@@ -307,9 +631,47 @@ expectDiagnostics([[
 expectDiagnostics([[
 ---@class A
 ---@class B
----@field [A] A
----@field [A] true
-]], { 'duplicate-doc-field', 'duplicate-doc-field' })
+---@field [<?A?>] A
+---@field [<?A?>] true
+]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, nil, true)
+
+expectDiagnostics([[
+local function <?f?>()
+end
+]], { 'unused-function' }, nil, nil, true)
+
+expectDiagnostics([[
+local function f()
+end
+f()
+]], {})
+
+expectDiagnostics([[
+<?::label::?>
+]], { 'unused-label' }, nil, nil, true)
+
+expectDiagnostics([[
+::label::
+goto label
+]], {})
+
+expectDiagnostics([[
+local function _(<?...?>)
+end
+]], { 'unused-vararg' }, nil, nil, true)
+
+expectDiagnostics([[
+local function _(...)
+    return ...
+end
+]], {})
+
+expectDiagnostics([[
+--!include print
+local x = 1
+local x = 2
+print(x)
+]], { 'unused-local', 'redefined-local' })
 
 expectDiagnostics([[
 local function <?f?>()
@@ -405,10 +767,10 @@ Consume(x)
 
 expectDiagnostics([[
 local _ = {
-    a = 1,
-    a = 2,
+    <?a?> = 1,
+    <?a?> = 2,
 }
-]], { 'duplicate-index', 'duplicate-index' })
+]], { 'duplicate-index', 'duplicate-index' }, nil, nil, true)
 
 expectDiagnostics([[
 local _ = {
@@ -439,8 +801,13 @@ local _ = {
 ]], {})
 
 expectDiagnostics([[
----@cast x integer
-]], { 'unknown-cast-variable' })
+---@cast <?x?> integer
+]], { 'unknown-cast-variable' }, nil, nil, true)
+
+expectDiagnostics([[
+local x, y
+---@cast y number
+]], {}, nil, 'unknown-cast-variable')
 
 expectDiagnostics([[
 local x, y
@@ -511,13 +878,13 @@ local _ = {
 ]], {})
 
 expectDiagnostics([[
----@type A
-]], { 'undefined-doc-name' })
+---@type <?A?>
+]], { 'undefined-doc-name' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class A
----@type A|B|C
-]], { 'undefined-doc-name', 'undefined-doc-name' })
+---@type A|<?B?>|<?C?>
+]], { 'undefined-doc-name', 'undefined-doc-name' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class AAA
@@ -526,8 +893,8 @@ expectDiagnostics([[
 ]], {})
 
 expectDiagnostics([[
----@alias B AAA
-]], { 'undefined-doc-name' })
+---@alias B <?AAA?>
+]], { 'undefined-doc-name' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@type number
@@ -557,11 +924,26 @@ expectDiagnostics([[
 ---@class Container<T>
 local Container = {}
 
----@return UndefinedType
+---@return <!UndefinedType!>
 function Container:getBad()
     return {}
 end
 ]], { 'undefined-doc-name', 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@param x falsy
+local function f(x) end
+]], {}, nil, 'undefined-doc-name')
+
+expectDiagnostics([[
+---@param events integer # Event flags (SELECT_READ | SELECT_WRITE)
+local function f(events) end
+]], {}, nil, 'undefined-doc-name')
+
+expectDiagnostics([[
+---@param options? integer | `fs.copy_options.overwrite_existing`
+local function f(options) end
+]], {}, nil, 'undefined-doc-name')
 
 expectDiagnostics([[
 ---@param x falsy
@@ -585,8 +967,8 @@ f(1)
 ]], {})
 
 expectDiagnostics([[
----@class A : B
-]], { 'undefined-doc-class' })
+---@class A : <?B?>
+]], { 'undefined-doc-class' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class A
@@ -601,6 +983,20 @@ expectDiagnostics([[
 expectDiagnostics([[
 ---@type number
 ---@class A : number
+]], {})
+
+expectDiagnostics([[
+---@param <?y?> number
+local function f(x)
+end
+f(1)
+]], { 'undefined-doc-param' }, nil, nil, true)
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+f(1)
 ]], {})
 
 expectDiagnostics([[
@@ -620,11 +1016,11 @@ f(1)
 ]], {})
 
 expectDiagnostics([[
----@param x number
+---@param <?x?> number
 local function f()
 end
 f()
-]], { 'undefined-doc-param' })
+]], { 'undefined-doc-param' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param self table
@@ -686,6 +1082,47 @@ local anyStatus = { ['Lua.diagnostics.neededFileStatus'] = { ['incomplete-signat
 
 expectDiagnostics([[
 ---@param p0 any
+function f(p0, <?p1?>)
+end
+]], { 'incomplete-signature-doc' }, anyStatus, 'incomplete-signature-doc', true)
+
+expectDiagnostics([[
+---@param p0 any
+---@param p1 any
+function f(p0, p1)
+end
+]], {}, anyStatus, 'incomplete-signature-doc')
+
+expectDiagnostics([[
+---@return integer
+function f()
+    return 0, <?1?>
+end
+]], { 'incomplete-signature-doc' }, anyStatus, 'incomplete-signature-doc', true)
+
+expectDiagnostics([[
+---@return integer
+---@return integer
+function f()
+    return 0, 1
+end
+]], {}, anyStatus, 'incomplete-signature-doc')
+
+expectDiagnostics([[
+---@param p any
+function f(p)
+    return <?0?>
+end
+]], { 'incomplete-signature-doc' }, anyStatus, 'incomplete-signature-doc', true)
+
+expectDiagnostics([[
+function f(p)
+    return 0
+end
+]], {}, anyStatus, 'incomplete-signature-doc')
+
+expectDiagnostics([[
+---@param p0 any
 function f(p0, p1)
 end
 f(1, 2)
@@ -730,6 +1167,45 @@ function f(p)
 end
 f(1)
 ]], {}, anyStatus)
+
+expectDiagnostics([[
+--!include print
+local x, <?y?> = 1
+print(x, y)
+]], { 'unbalanced-assignments' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local x, y = 1, 2
+print(x, y)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local function f() end
+local x, y = f()
+print(x, y)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local x, <?y?>, <?z?> = 1
+print(x, y, z)
+]], { 'unbalanced-assignments', 'unbalanced-assignments' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local a, b
+a, <?b?> = 1
+print(a, b)
+]], { 'unbalanced-assignments' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local t = {}
+t.a, <?t.b?> = 1
+print(t.a, t.b)
+]], { 'unbalanced-assignments', 'undefined-field' }, nil, nil, true)
 
 expectDiagnostics([[
 local x, y = 1
@@ -866,6 +1342,208 @@ local pack
 local t = pack(1, 2)
 Consume(t.n)
 ]], {})
+
+expectDiagnostics([[
+--!include print
+--!include setmetatable
+local lang = setmetatable({ id = 'en-us' }, {
+    __index = function(self, name)
+        return function(key) end
+    end,
+})
+lang.script('CLI_CHECK_PROGRESS')
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local t = { foo = 1 }
+print(t.foo)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local t = {}
+t.bar = 1
+print(t.bar)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@param t table
+local function f(t)
+    print(t.bar)
+end
+f({})
+]], {})
+
+local nilFieldOldCase = [[
+--!include print
+local t = nil
+print(t.bar)
+]]
+expectDiagnostics(nilFieldOldCase, {}, nil, 'undefined-field')
+expectDiagnostics(nilFieldOldCase, { 'need-check-nil' }, nil, 'need-check-nil')
+
+expectDiagnostics([[
+--!include print
+---@class C
+---@field foo number
+local C = {}
+
+---@param c C
+local function f(c)
+    print(c.foo)
+end
+f(C)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@class C
+---@field foo number
+local C = {}
+
+---@param c C
+local function f(c)
+    print(c.<?bar?>)
+end
+f(C)
+]], { 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
+--!include print
+local t = {}
+print(t:m())
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local t = {}
+function t:m()
+end
+print(t:m())
+]], {})
+
+expectDiagnostics([[
+--!include print
+local function f(k)
+    local t = {}
+    t[k] = 1
+    print(t.foo)
+end
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+---@type fun(...): table & { n: integer }
+local pack
+
+local t = pack(1, 2)
+print(t.n)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function f() return {} end
+local t = f()
+t.foo = 1
+print(t.foo)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function f(k)
+    local t = {}
+    t[k] = 1
+    local u = t
+    print(u.foo)
+end
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function f(k, cond)
+    local t = {}
+    t[k] = { C = 1 }
+    local u = cond and t or {}
+    print(u.C)
+end
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+---@generic T
+---@param ... T
+---@return T & { n: integer }
+local function pack(...) end
+
+local t = pack(1, 2)
+print(t.n)
+print(t.zzz)
+]], { 'undefined-field' }, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local t = {}
+local w = t[1]
+print(w:match('x'))
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local t = {}
+t[1] = 'a'
+local w = t[1]
+---@type integer
+local n = w
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch')
+
+expectDiagnostics([[
+--!include print
+---@param src any
+local function f(src)
+    if src.type == 'getfield' and src.field then
+        print(src.field)
+    elseif src.type == 'getmethod' and src.method then
+        print(src.method)
+    end
+end
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function f() end
+
+local a, b = f()
+print(b.x)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local mod = require 'unknown_mod'
+local a, b = mod.call()
+print(b.x)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+---@class C
+---@field name string
+
+---@type C
+local c
+print(c.age)
+]], { 'undefined-field' }, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local function g()
+    return 1
+end
+
+local i, j = g()
+print(j.y)
+]], {}, nil, 'undefined-field')
 
 expectDiagnostics([[
 ---@param key string?
@@ -1164,6 +1842,114 @@ local x = 'str'
 Consume(x)
 ]], { 'assign-type-mismatch' })
 
+local lua55 = { ['Lua.runtime.version'] = 'Lua 5.5' }
+
+expectDiagnostics([[
+---@type number
+local <?x?> = 'str'
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@type number
+local x = 1
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@type number?
+local x = nil
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@type integer
+local <?x?> = 1.5
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@type number
+local x
+<?x?> = 'str'
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@type { a: integer }
+local <?t?> = 1
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@param ... string
+local function f(...args)
+    ---@type integer
+    local <?s?> = args[1]
+end
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@param ... string
+local function f(...args)
+    ---@type string
+    local ok = args[1]
+end
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@param ... string
+local function f(...args)
+    ---@type string
+    local <?n?> = args.n
+end
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@vararg integer
+local function f(...args)
+    ---@type string
+    local <?s?> = args[1]
+end
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@class UnionAny
+---@field k integer
+
+---@type UnionAny | any
+local v
+
+---@type string
+local s = v
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@param v string
+local function strToBool(v)
+    return v == 'true'
+end
+
+---@type { name: string, key: string, converter?: fun(value: string): any }[]
+local vars = {
+    { name = 'A', key = 'B' },
+    { name = 'C', key = 'D', converter = strToBool },
+}
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+---@type { a: integer, b?: integer }[]
+local vars = {
+    { a = 1 },
+    { a = 2, b = 3 },
+}
+]], {}, lua55, 'assign-type-mismatch')
+
+expectDiagnostics([[
+--!include print
+---@class Dup
+local d1 = { a = 1 }
+
+---@class Dup
+local d2 = { b = 2 }
+
+print(d1.a, d2.b)
+]], {}, lua55, 'assign-type-mismatch')
+
 expectDiagnostics([[
 ---@type number
 local x = 1
@@ -1259,6 +2045,304 @@ Consume(d1.a, d2.b)
 ]], {})
 
 expectDiagnostics([[
+---@overload fun(v: 1): 1
+---@overload fun(v: 2): 2
+local function f(v)
+end
+f(3)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@overload fun(v: 1): 1
+---@overload fun(v: 2): 2
+local function f(v)
+end
+---@type 1 | 3
+local x
+f(x)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param s string
+local function f(s) end
+---@type string
+local sp
+f(sp == '' and '.' or sp)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@overload fun(n: integer): string
+local function read(...) end
+---@param reader fun(arg: integer): string
+local function decode(reader) end
+decode(read)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@overload fun(n: integer): string
+local function read() end
+---@param reader fun(arg: integer): string
+local function decode(reader) end
+decode(read)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@type fun(): string | fun(n: number): string
+local f
+---@param reader fun(arg: integer): string
+local function decode(reader) end
+decode(f)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param s string
+local function needString(s) end
+
+---@type integer
+local a
+needString(a .. 'x')
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param n integer
+local function needInt(n) end
+
+---@type integer
+local a
+---@type integer
+local b
+needInt(a & b)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param s string
+---@return integer
+local function len(s) end
+
+---@param v number|string
+local function f(v)
+    X = len(v)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@class AnyMemberNode
+---@field [integer] AnyMemberNode | any
+
+---@param s string
+local function f(s)
+end
+
+---@param o AnyMemberNode
+local function g(o)
+    f(o[1])
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@return fun(): string?, string?
+local function each() end
+
+---@param s string
+local function needString(s) end
+
+for k, v in each() do
+    needString(v)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param t table
+local function need(t) end
+
+---@param t table
+---@param key string
+local function f(t, key)
+    if t[key] then
+        return
+    end
+    local k = key
+    need(t[k])
+    need(t[key])
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param t table
+local function need(t) end
+
+---@param t table
+local function f(t)
+    if t.a then
+        return
+    end
+    need(t.b)
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param s string
+local function needString(s) end
+
+---@type string
+local s
+---@type any
+local u
+needString(s .. u)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@class X
+local XX = {}
+
+---@param x X
+local function take(x) end
+
+take('X')
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@class Base
+---@field a string
+local B = {}
+
+---@class Node: Base
+---@field b string
+local N = {}
+
+---@class Node.Value: Node
+local V = {}
+
+---@param n Node?
+local function take(n) end
+
+---@type Node.Value
+local v
+take(v)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@alias uri string
+
+---@param uri uri?
+---@param key string
+---@return boolean
+local function check(uri, key) end
+
+---@param u uri
+local function needUri(u) end
+
+---@return uri
+local function getUri() end
+
+local function f()
+    local uri = getUri()
+    if not check(uri, 'k') then
+        return
+    end
+    needUri(uri)
+end
+
+f()
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param x table<integer, any>
+local function f(x) end
+---@param x any[]
+local function check(x)
+    f(x)
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param x table<integer, string>
+local function f(x) end
+---@param x number[]
+local function check(x)
+    f(<?x?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x table<string, number>
+local function f(x) end
+---@param x string[]
+local function check(x)
+    f(<?x?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x string
+local function f(x) end
+---@param x string?
+local function check(x)
+    local result = x and f(x)
+    f(<?x?>)
+    return result
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x string
+local function f(x) end
+---@param x string?
+---@param flag boolean
+local function check(x, flag)
+    return (x and flag) or f(<?x?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x number
+local function f(x) end
+---@param x string?
+local function check(x)
+    return x and f(<?x?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x string
+local function f(x) end
+---@param t { value: string? }
+local function check(t)
+    local result = t.value and f(t.value)
+    f(<?t.value?>)
+    return result
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+f(<?'str'?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+f(1)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+local t = {}
+---@param x number
+function t:m(self, x)
+end
+t:m(t, <?'str'?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+local function f(...)
+end
+f(1, 'str', {})
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
 ---@param x table<integer, any>
 local function f(x)
 end
@@ -1303,10 +2387,10 @@ check('a')
 expectDiagnostics([[
 ---@return number
 local function f()
-    return 'str'
+    return <?'str'?>
 end
 f()
-]], { 'return-type-mismatch' })
+]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return string
@@ -1327,10 +2411,19 @@ f()
 expectDiagnostics([[
 ---@return number - nil
 local function f()
-    return 'str'
+    return <?'str'?>
 end
 f()
-]], { 'return-type-mismatch' })
+]], { 'return-type-mismatch' }, nil, nil, true)
+
+expectDiagnostics([[
+---@return number
+---@return string
+local function f()
+    return 1, <?{}?>
+end
+f()
+]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return number
@@ -1362,10 +2455,10 @@ expectDiagnostics([[
 local function f()
     ---@type string
     local s
-    return s
+    return <?s?>
 end
 f()
-]], { 'return-type-mismatch' })
+]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class AnyMemberNode
@@ -1377,6 +2470,91 @@ local function f(o)
     return o.n
 end
 f({})
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@class A
+---@field name string
+
+---@generic T: table
+---@param t T
+---@return fun<V>(table: V[], i?: integer):integer, V - nil
+---@return T
+---@return integer i
+function ipairs(t) end
+
+---@class D
+---@field severity string
+
+local function report(diags)
+    for _, d in ipairs(diags) do
+        print(d.severity)
+    end
+end
+
+report({})
+]], {}, nil, 'need-check-nil')
+
+expectDiagnostics([[
+---@class A
+---@field name string
+
+---@return A
+local function g(x)
+    return {
+        name = 'x',
+    }
+end
+
+---@return A[]
+local function f(source)
+    local objs = {}
+    objs[1] = g(source)
+    return objs
+end
+f(1)
+]], {}, nil, 'return-type-mismatch')
+
+expectDiagnostics([[
+--!include print
+---@generic T
+---@param v T
+---@return T & { x: number }
+local function f(v)
+    return v
+end
+
+---@type string
+local s
+local r = f(s)
+local bad = r.x + 1
+print(bad)
+]], {}, nil, 'return-type-mismatch')
+
+expectDiagnostics([[
+--!include print
+local x = 1, <?2?>
+print(x)
+]], { 'redundant-value' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local function f() end
+local x = f()
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local x, y = 1, 2
+print(x, y)
 ]], {})
 
 expectDiagnostics([[
@@ -1398,8 +2576,32 @@ Consume(x, y)
 ]], {})
 
 expectDiagnostics([[
+<?foo?> = 1
+]], { 'lowercase-global' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local foo = 1
+print(foo)
+]], {})
+
+expectDiagnostics([[
+--!include print
 foo = 1
+print(foo)
 ]], { 'lowercase-global' })
+
+expectDiagnostics([[
+--!include print
+foo = 1
+print(foo)
+]], {}, { ['Lua.diagnostics.globals'] = { 'foo' } })
+
+expectDiagnostics([[
+--!include print
+foo = 1
+print(foo)
+]], {}, { ['Lua.diagnostics.globalsRegex'] = { '^foo$' } })
 
 expectDiagnostics([[
 local foo = 1
@@ -1428,6 +2630,48 @@ Consume(foo)
 local anyStatusGlobalElement = { ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' } }
 
 expectDiagnostics([[
+local x = 123
+x = 321
+<?Y?> = "global"
+<?z?> = "global"
+]], { 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
+
+expectDiagnostics([[
+--!include print
+local function test1()
+    print()
+end
+test1()
+]], {}, anyStatusGlobalElement)
+
+expectDiagnostics([[
+GLOBAL1 = "allowed"
+<?global2?> = "not allowed"
+<?GLOBAL3?> = "not allowed"
+]], { 'global-element', 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
+
+expectDiagnostics([[
+GLOBAL1 = "allowed"
+GLOBAL2 = "allowed"
+GLOBAL3 = "allowed"
+]], {}, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' },
+    ['Lua.diagnostics.globals']           = { 'GLOBAL1', 'GLOBAL2', 'GLOBAL3' },
+}, 'global-element')
+
+expectDiagnostics([[
+FOO_bar = 1
+<?bar?> = 2
+]], { 'global-element' }, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' },
+    ['Lua.diagnostics.globalsRegex']     = { '^FOO_' },
+}, 'global-element', true)
+
+expectDiagnostics([[
+<?foo?> = 1
+]], { 'global-element' }, anyStatusGlobalElement, 'global-element', true)
+
+expectDiagnostics([[
 Y = 1
 ]], { 'global-element' }, anyStatusGlobalElement)
 
@@ -1453,32 +2697,37 @@ bar = 2
 })
 
 expectDiagnostics([[
-for i = 10, 1 do
-    Consume(i)
+--!include print
+for i = <?10, 1?> do
+    print(i)
 end
-]], { 'count-down-loop' })
+]], { 'count-down-loop' }, nil, nil, true)
 
 expectDiagnostics([[
+--!include print
 for i = 1, 10 do
-    Consume(i)
+    print(i)
 end
 ]], {})
 
 expectDiagnostics([[
-for i = 10, 1, 1 do
-    Consume(i)
+--!include print
+for i = <?10, 1, 1?> do
+    print(i)
 end
-]], { 'count-down-loop' })
+]], { 'count-down-loop' }, nil, nil, true)
 
 expectDiagnostics([[
+--!include print
 for i = 10, 1, -1 do
-    Consume(i)
+    print(i)
 end
 ]], {})
 
 expectDiagnostics([[
+--!include print
 for i = 1, 10, 2 do
-    Consume(i)
+    print(i)
 end
 ]], {})
 
@@ -1504,9 +2753,9 @@ end
 ]], { 'missing-global-doc' }, anyStatusGlobalDoc)
 
 expectDiagnostics([[
-function F(p)
+function F(<?p?>)
 end
-]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+]], { 'missing-global-doc' }, anyStatusGlobalDoc, nil, true)
 
 expectDiagnostics([[
 ---@param p any
@@ -1516,9 +2765,9 @@ end
 
 expectDiagnostics([[
 function F()
-    return 0
+    return <?0?>
 end
-]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+]], { 'missing-global-doc' }, anyStatusGlobalDoc, nil, true)
 
 expectDiagnostics([[
 ---@return integer
@@ -1537,6 +2786,12 @@ end
 
 expectDiagnostics([[
 local function F()
+end
+F()
+]], {}, anyStatusGlobalDoc, 'missing-global-doc')
+
+expectDiagnostics([[
+local function F()
     local _ = 1
 end
 F()
@@ -1548,8 +2803,8 @@ local function f()
     return 1
 end
 
-f()
-]], { 'discard-returns' })
+<?f()?>
+]], { 'discard-returns' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@nodiscard
@@ -1576,6 +2831,15 @@ local function f()
     return 1
 end
 
+local x = f()
+]], {}, nil, 'discard-returns')
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
 return f()
 ]], {})
 
@@ -1586,9 +2850,9 @@ local function f()
 end
 
 do
-    f()
+    <?f()?>
 end
-]], { 'discard-returns' })
+]], { 'discard-returns' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@nodiscard
@@ -1597,9 +2861,49 @@ local function f()
 end
 
 if 1 == 1 then
-    f()
+    <?f()?>
 end
-]], { 'discard-returns' })
+]], { 'discard-returns' }, nil, nil, true)
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+if f() then
+end
+]], {}, nil, 'discard-returns')
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+while f() do
+end
+]], {}, nil, 'discard-returns')
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+repeat
+until f()
+]], {}, nil, 'discard-returns')
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+for i = 1, f() do
+end
+]], {}, nil, 'discard-returns')
 
 expectDiagnostics([[
 ---@nodiscard
@@ -1656,9 +2960,9 @@ local function g(cb)
 end
 
 g(function ()
-    f()
+    <?f()?>
 end)
-]], { 'discard-returns' })
+]], { 'discard-returns' }, nil, nil, true)
 
 expectDiagnostics([[
 local function f()
@@ -2157,6 +3461,18 @@ syncFunction()
 ]], { 'await-in-sync' }, anyStatusAwait)
 
 expectDiagnostics([[
+--!include print
+local _ENV = nil
+<?print?>(1)
+]], { 'global-in-nil-env' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
 local _ENV = nil
 Consume(1)
 ]], { 'global-in-nil-env' })
@@ -2165,6 +3481,52 @@ expectDiagnostics([[
 local x = 1
 Consume(x)
 ]], {})
+
+expectDiagnostics([[
+---@deprecated use bar instead
+local function foo()
+end
+
+local function f()
+    <?foo?>()
+end
+f()
+]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
+---@deprecated
+local function foo()
+end
+
+foo()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+local function foo()
+end
+
+foo()
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@deprecated
+local x = 1
+local function f()
+    print(<?x?>)
+end
+f()
+]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+---@deprecated
+X = 1
+local function f()
+    print(<?X?>)
+end
+f()
+]], { 'deprecated' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@deprecated use bar instead
@@ -2216,8 +3578,8 @@ f()
 expectDiagnostics([[
 local function f(x)
 end
-f(1, 2)
-]], { 'redundant-parameter' })
+f(1, <?2?>)
+]], { 'redundant-parameter' }, nil, nil, true)
 
 expectDiagnostics([[
 local function f(x)
@@ -2235,8 +3597,8 @@ expectDiagnostics([[
 local t = {}
 function t:m(x)
 end
-t:m(1, 2)
-]], { 'redundant-parameter' })
+t:m(1, <?2?>)
+]], { 'redundant-parameter' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@overload fun(x: number, y: number)
@@ -2251,6 +3613,24 @@ local function g(f, x)
 end
 g(function () return '' end, 1)
 ]], {})
+
+expectDiagnostics([[
+---@overload fun(f: fun(): string, x: integer)
+local function g(f, x) end
+g(function () return '' end, 1)
+]], {}, nil, 'redundant-parameter')
+
+expectDiagnostics([[
+---@overload fun(f: integer|async fun(...):..., index: integer): string, any
+---@param thread thread
+---@param f integer|async fun(...):...
+---@param index integer
+---@return string name
+---@return any value
+local function getlocal(thread, f, index) end
+
+local n, l = getlocal(1, 2)
+]], {}, nil, 'redundant-parameter')
 
 expectDiagnostics([[
 local function f(x, y)
@@ -2272,8 +3652,8 @@ expectDiagnostics([[
 ---@param c any
 local function f(a, b, c)
 end
-f(1)
-]], { 'missing-parameter' })
+<?f(1)?>
+]], { 'missing-parameter' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param a any
@@ -2290,6 +3670,30 @@ function t:m(x, y)
 end
 t:m(1)
 ]], {})
+
+expectDiagnostics([[
+local lines = {}
+---@type any
+local line
+table.insert(lines, line)
+]], {}, nil, 'missing-parameter')
+
+expectDiagnostics([[
+---@param errs integer[]?
+local function f(a, b, errs) end
+f(1, 2)
+]], {}, nil, 'missing-parameter')
+
+expectDiagnostics([[
+---@return integer, integer
+local function pair() return 1, 2 end
+
+---@param a integer
+---@param b integer
+local function f(a, b) end
+
+f(pair())
+]], {}, nil, 'missing-parameter')
 
 expectDiagnostics([[
 ---@param errs integer[]?
@@ -2419,6 +3823,14 @@ f()
 expectDiagnostics([[
 ---@return number
 local function f()
+    <?return?>
+end
+f()
+]], { 'missing-return-value' }, nil, 'missing-return-value', true)
+
+expectDiagnostics([[
+---@return number
+local function f()
     return
 end
 f()
@@ -2427,10 +3839,10 @@ f()
 expectDiagnostics([[
 ---@return number, number
 local function f()
-    return 1
+    <?return?> 1
 end
 f()
-]], { 'missing-return-value' })
+]], { 'missing-return-value' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return number?
@@ -2482,6 +3894,44 @@ f()
 
 expectDiagnostics([[
 ---@return number
+local function one() end
+
+---@return number, number
+local function f()
+    return one()
+end
+f()
+]], { 'missing-return-value' }, nil, 'missing-return-value')
+
+expectDiagnostics([[
+---@return number, number
+local function two() end
+
+---@return number, number
+local function f()
+    return two()
+end
+f()
+]], {}, nil, 'missing-return-value')
+
+expectDiagnostics([[
+---@return ... any
+local function spread() end
+
+local function wait(cb)
+    return spread()
+end
+
+---@return string action
+---@return integer index
+local function f()
+    return wait(function () end)
+end
+f()
+]], {}, nil, 'missing-return-value')
+
+expectDiagnostics([[
+---@return number
 local function one()
     return 1
 end
@@ -2527,18 +3977,18 @@ f()
 expectDiagnostics([[
 ---@return number
 local function f()
-    return 1, true
+    return 1, <?true?>
 end
 f()
-]], { 'redundant-return-value' })
+]], { 'redundant-return-value' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return number, number?
 local function f()
-    return 1, 1, 1
+    return 1, 1, <?1?>
 end
 f()
-]], { 'redundant-return-value' })
+]], { 'redundant-return-value' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return number, number?
@@ -2629,6 +4079,38 @@ expectDiagnostics([[
 ---@type table<string, integer>
 local t = {}
 Consume(t.foo)
+]], {})
+
+expectDiagnostics([[
+local function f()
+    return <?x?>
+end
+f()
+]], { 'undefined-global' }, nil, nil, true)
+
+expectDiagnostics([[
+---@type number
+X = 1
+local function f()
+    return X
+end
+f()
+]], {})
+
+expectDiagnostics([[
+X = 1
+local function f()
+    return X
+end
+f()
+]], {})
+
+expectDiagnostics([[
+--!include print
+local function f()
+    print(1)
+end
+f()
 ]], {})
 
 expectDiagnostics([[

@@ -79,7 +79,7 @@
   其余一律算描述文本，且 `# desc` 取到行尾（顺带修掉描述被 `|` 截断）。
   ② 反引号里的字面名字（`catid` 的 `asCode`，如 `` `fs.copy_options.overwrite_existing` ``）
   是按文档约定写的字面量，不参与类型解析，不再报未定义。
-  回归测试：`test/feature/diagnostic/undefined-doc-name.lua`。
+  回归测试：`test/feature/diagnostic-vm.lua`。
 
 - `missing-parameter` 误报（目标工程 4 处 → 0）：
   ① 末位实参是**多返回值调用**时按展开计数（`f(g())` 实际收到 g 的全部返回值），
@@ -87,7 +87,7 @@
   ② `?` 后缀在 `catarray` 上被丢掉（`coder/cat.lua` 的 catarray provider 没并 `nil`），
   于是 `---@param errs typecheck.err[]?` 的形参被当成必填 → `vm.canCastType(uri, def, ref)` 被报
   「requires 4 argument(s)」；现在 `integer[]?` 的类型是 `integer[] | nil`（顺带修掉 1 处
-  param-type-mismatch）。回归测试：`test/feature/diagnostic/missing-parameter.lua`、
+  param-type-mismatch）。回归测试：`test/feature/diagnostic-vm.lua`、
   `test/coder/type-annotation.lua`。
 
 - `redundant-parameter` 误报：内联 `fun(...)` 出现在**列表项的类型位置**时，它的返回值列表会把外层列表的
@@ -99,7 +99,7 @@
   列表在 spread 处结束，后面的 `,` 归外层（`...`、`:...R` 两种情况都靠这条修好，与上下文无关）；
   ② 逗号后解析不出返回值时把逗号还给外层（恢复 `lexer.ci`），不再静默吞掉分隔符。
   目标工程 `redundant-parameter` 2 处消失（686 → 684，语法错误仍为 0），
-  回归测试：`test/parser/ast/cat.lua`、`test/feature/diagnostic/redundant-parameter.lua`。
+  回归测试：`test/parser/ast/cat.lua`、`test/feature/diagnostic-vm.lua`。
 
 - `missing-return-value` 误报：返回值计数把表达式个数当值个数（`...` 展开/不定长要跳过）
 - `Table:onCanBeCast` 与 `Union:get` 互相递归导致栈溢出
@@ -331,8 +331,9 @@
   走 `libraryFiles`，`scope:isIgnored(uri)` 走 `ignoredFiles`；取值 `Enable` 总是诊断、
   `Opened`（默认）仅在 `document.file:isOpenedByClient()` 时诊断、`Disable` 一律不诊断。
   `script/scope/scope.lua` 顺带抽出 `Scope:findRoot(uri)`（`isIgnored` 复用）。
-- **验证**：`test/feature/diagnostic/config.lua` 新增用例（stub root glob 模拟被忽略文件 +
-  stub root `kind='library'`），还原实现后该用例报 `expected 0 diagnostics, actual 2`；
+- **验证**：当时的配置用例用 stub root glob 模拟被忽略文件及 `kind='library'`，还原实现后
+  该用例报 `expected 0 diagnostics, actual 2`；当前回归在 `test/feature/diagnostic-vm.lua`，
+  使用真实 root 与忽略规则；
   `--test feature/node/parser/coder/tools` 全绿；目标工程扫描仍 401 处 / 69 文件。
 
 - **目标工程修正（2026-09-20）**：`script/core/code-lens.lua` 面板 3 条 `param-type-mismatch`

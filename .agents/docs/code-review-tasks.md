@@ -14,7 +14,7 @@
 
 - [x] 已修复：语法错误诊断为 `expected-then` 提供明确提示；语法诊断注册 parser 错误码清单，并对映射后的公开码进行校验。
 - 触发与实测：在 `if` 条件后误写 `do` 时，宿主输出 `expected-then` 和 `Unknown syntax error.`；同一个码不在 `validCodes` 中，会被 `script/feature/diagnostic/providers/unknown-diag-code.lua:25` 判为未知。旧语法诊断为这一类错误提供了具体的 `then` 提示。
-- 验收：`test/feature/diagnostic/syntax.lua` 验证 `expected-then` 提示，`test/feature/diagnostic/unknown-diag-code.lua` 验证该码可用于禁用指令；`bin\lua-language-server.exe --test feature.diagnostic` 通过。
+- 验收：`test/feature/diagnostic-vm.lua` 验证 `expected-then` 提示，`test/feature/diagnostic/unknown-diag-code.lua` 验证该码可用于禁用指令；`bin\lua-language-server.exe --test feature.diagnostic` 通过。
 
 ## 已验证关闭
 

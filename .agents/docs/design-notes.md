@@ -80,7 +80,7 @@
 
 ### 变量、表达式与控制流
 
-- **全局名先经过词法环境**：文件入口把隐式环境变量的写入值设为 `rt.VAR_G`。解析器已给普通名字绑定局部声明时，coder 取该局部的键；有 `source.env` 则取对应环境的同名子字段；两者都没有才直接查 runtime 全局。旧测试先给全局 `x` 赋 `1`，再声明 `local _ENV = { x = 2 }`，前后读取分别得 `1` 和 `2`；另有 `local _ENV = nil` 后读取 `print` 报 `global-in-nil-env` 的测试。前一用例验证词法重绑，不等于测试同一 `_ENV` 变量的流式重赋值。源码：`script/vm/coder/block.lua`、`script/vm/coder/coder.lua`；历史证据：`test/coder/flow.lua`、`test/feature/diagnostic/global-in-nil-env.lua`。
+- **全局名先经过词法环境**：文件入口把隐式环境变量的写入值设为 `rt.VAR_G`。解析器已给普通名字绑定局部声明时，coder 取该局部的键；有 `source.env` 则取对应环境的同名子字段；两者都没有才直接查 runtime 全局。旧测试先给全局 `x` 赋 `1`，再声明 `local _ENV = { x = 2 }`，前后读取分别得 `1` 和 `2`；另有 `local _ENV = nil` 后读取 `print` 报 `global-in-nil-env` 的测试。前一用例验证词法重绑，不等于测试同一 `_ENV` 变量的流式重赋值。源码：`script/vm/coder/block.lua`、`script/vm/coder/coder.lua`；历史证据：`test/coder/flow.lua`；新诊断回归：`test/feature/diagnostic-vm.lua`。
 - **变量读取有多级回退**：旧 `Node.Variable.value` 先找动态键读值或当前读值，再依次回退到期望类型、猜测值、`any`。当前值查询中，若本文件对某全局的写入仍待生效，不用全局聚合值作当前值兜底，避免把自己的后续写入读回来。变量再入时，求值上下文内返回不缓存的占位。源码：`script/node/variable.lua`。
 - **赋值不只是替换一个值**：`compileAssign` 同时处理字段登记、注解绑定与写入值。普通表字面量赋值在这条路径不写 `assignValue`，`_ENV` 是例外；匹配到注解时还把变量设为右值的期望类型来源，赋值记录仍保留原右值。要分别对照变量读取、全局环境和字段登记，不能用这一个入口概括所有赋值。源码：`script/vm/coder/state.lua`。
 - **逻辑运算保留操作数类型**：`a and b` 左侧为假时取左侧的假值部分，否则取 `b`；`a or b` 左侧为真时取左侧的真值部分，否则取 `b`。旧 coder 用三元节点表达这个选择，而不是一律返回 `boolean`。源码：`script/vm/coder/exp.lua`。

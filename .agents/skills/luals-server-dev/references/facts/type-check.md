@@ -25,7 +25,7 @@
 - 证据：
   - `test/feature/diagnostic/param-type-mismatch.lua` 末两例（`---@field [integer] Node|any` 的
     `o[1]` 传给 `string` 参数不报 / 对照组 `Node` 不含 `any` 必报）
-  - `test/feature/diagnostic/return-type-mismatch.lua` 末两例（同形状的返回值方向 + 对照）
+  - `test/feature/diagnostic-vm.lua` 中 `AnyMemberNode` / `NoAnyMemberNode` 返回值对照（含 `any` 不报、不含 `any` 报）
   - 最小复现（发现时的对照实验）：同一 `Node|any` 字段 —— **赋给** `string` 不报、
     **传给** `string` 参数报 ⇒ 引擎内部不一致
 - 代码：`script/feature/diagnostic/define.lua` 的 `hasAnyMember`（唯一实现）；
@@ -122,8 +122,8 @@
 - 断言：`undefined-field` 对类（`abstract.classes`）、注解记录（`abstract.fields`）以及普通表值的具名字段读取都检查，三者均以 `getFieldStatus` 为 `missing` 才报；`---@param t table`、`table<string, integer>` 一类注解表、动态键写入、非表基值、普通表上的方法读取与方括号键读取仍按不可判定跳过。`need-check-nil` 只在读点值显式包含 `nil` 成员时报告，`any` 不算；无类型且无初始化的局部按无信息跳过。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
 - 证据：`test/feature/diagnostic-vm.lua`（普通表：字面量命中 `t.foo` 不报、缺失 `t.bar`／空字面量／`timeout` 拼错 `timout`／函数返回表／数组字面量／经别名读取／写 `bar` 后读 `baz`／全局表／嵌套 `t.a.c` 与 `t.zz.a`／读点早于写入均报且带 `<?...?>` 范围标记；`t.bar = 1` 后读取、条件写入、`---@param t table`、`t[k] = 1`、`t:m()`、`t['bar']`、`table<string, integer>` 均不报；`t.a, t.b = 1` 时 `t.b` 报；类字段命中/缺失、显式 nil 与 `any` 对照、赋值与参数/返回的不匹配与兼容）。
 - 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。`undefined-field` 的写入目标排除按 `assign` 目标序列与函数声明目标收集，`isCheckable` 按 `kind == 'field'` 区分字段与方法，普通表分支只接受无元表的裸表值。
-- 边界：普通表值对基础类型可判定不相容；类字段和泛型表对基础类型或数组的部分比较仍可能返回未判定；具名记录结构比较见 T17。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
-- 状态：成立（2026-12-03；普通表与基础类型比较由 `test/vm/type-compatibility.lua` 和 `test/feature/diagnostic-vm.lua` 验证；跨函数写入限制见边界）。
+- 边界：普通表值与类值对已知基础标量类型可判定不相容；类值到 `function` 目标仍可能返回未判定。具名记录结构比较见 T17。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
+- 状态：成立（2026-12-05；普通表与类值的基础类型比较由 `test/vm/type-compatibility.lua` 和 `test/feature/diagnostic-vm.lua` 验证；跨函数写入限制见边界）。
 
 ## T7 `need-check-nil` 按局部变量的读取位置判断
 
@@ -211,3 +211,11 @@
 - 代码：`script/vm/type.lua` 比较记录、类、数组与元组形状；`script/vm/field.lua` 在显式启用的返回形状求值中区分确定字段与 nilable 值；`script/vm/ast.lua` 记录读点字段作用域；`script/feature/diagnostic/providers/return-type-mismatch.lua` 消费物化结果并只对完整比较报告。
 - 边界：本事实不涵盖跨函数调用副作用、动态或条件字段写入，也不把未完成比较判成不兼容。
 - 状态：成立（2026-12-04）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+
+## T19 类值与基础类型的明确相容结果
+
+- 断言：`ls.vm.canCast` 对类值到已知基础标量类型返回 `false`；到 `table`、`any` 或 `unknown` 返回 `true`；到 `function` 保留未判定。源联合含 `any` 成员时整体按 `any` 放行，即使其他成员不相容。
+- 证据：`test/vm/type-compatibility.lua` 覆盖类值到 `string`、`table` 及 `类 | any` 到 `string`；`test/feature/diagnostic-vm.lua` 覆盖无 `any` 的类字段返回报错及含 `any` 的对照不报。
+- 代码：`script/vm/type.lua` 的 `canCast` 对源类与基础目标给出明确结果，并在比较源联合前吸收 `any` 成员；诊断 provider 继续共用 `ls.vm.canCast`。
+- 边界：类值到 `function` 仍可能返回 `nil`；本事实不扩展类与其他复合目标的比较。
+- 状态：成立（2026-12-05）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。

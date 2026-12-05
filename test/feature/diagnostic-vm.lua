@@ -2512,6 +2512,54 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+--!include pcall
+---@param chunk string | function
+local function load(chunk) end
+
+---@return string?
+local function loadFile(path) end
+
+local buf = loadFile('x')
+if not buf then
+    return
+end
+local suc, res = pcall(function ()
+    return load(<?buf?>, 'name', 't')
+end)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param chunk string | function
+local function load(chunk) end
+
+---@return string?
+local function loadFile(path) end
+
+local buf = loadFile('x')
+if not buf then
+    return
+end
+local outer = function ()
+    return function ()
+        return load(<?buf?>, 'name', 't')
+    end
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x string
+local function consume(x) end
+
+local value = 'text'
+local function write()
+    value = 42
+end
+local function read()
+    consume(<?value?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
 --!include print
 ---@param x string
 local function f(x) end
@@ -2816,6 +2864,19 @@ local function f(o)
 end
 f({})
 ]], {})
+
+expectDiagnostics([[
+--!include print
+---@class NoAnyMemberNode
+---@field n NoAnyMemberNode
+
+---@param o NoAnyMemberNode
+---@return string
+local function f(o)
+    return <?o.n?>
+end
+f({})
+]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
 --!include print

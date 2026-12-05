@@ -40,9 +40,9 @@
 
 ### D1 类型比较族对"未判定"保守跳过（部分解决）
 
-- [ ] 现状：`assign-type-mismatch`、`param-type-mismatch`、`return-type-mismatch` 基于 `ls.vm.canCast`，返回 `nil`（未判定）时不报告。已修复普通 Lua 表值对基础类型的判定，并迁入空表返回 `string` 槽的回归。
+- [ ] 现状：`assign-type-mismatch`、`param-type-mismatch`、`return-type-mismatch` 基于 `ls.vm.canCast`，返回 `nil`（未判定）时不报告。已修复普通表值及类值对已知基础标量的判定，并迁入相应回归。
 - [ ] 实测仍无法复现的旧用例：
-  - [ ] 类字段值（`NoAnyMemberNode`）对 `string` 不匹配；
+  - [x] 类字段值（`NoAnyMemberNode`）对 `string` 不匹配；共享 `canCast` 已明确返回不相容，并迁入精确诊断回归。
   - [ ] `table<integer, string>` 实参对 `number[]` 形参不匹配；
   - [ ] `---@class` 绑定非表值（`local d = 1`）对类不匹配。
 - [ ] 上述三例当时的原因：VM 比较返回未判定而非 `false`；需要补类型相容规则或来源信息，不是 provider 特判能解决。

@@ -136,6 +136,13 @@
 - 代码：`script/vm/flow.lua` 的 `VM.FlowEvent` 事件流与 `mutatesBefore`；读点事实、比较限制和赋值来源都按事件序号判断，跨边失效仍看整点事件。
 - 状态：成立。目标工程语义诊断入口未恢复，基线不可测。
 
+## S19 跨函数局部读取合并赋值来源
+
+- 断言：读取词法外层、由赋值推导类型的局部变量时，不继承声明函数某个读点的局部收窄；声明初值和所有函数中的赋值来源合并为 union，包括尚无法证明会执行的闭包写入。闭包写入对收窄事实的保守失效规则不变。
+- 证据：`test/vm/narrowing.lua` 的一层与两层闭包赋值/读取；`test/feature/diagnostic-vm.lua` 的单层、双层闭包参数不相容及跨函数赋值 union。
+- 代码：`script/vm/ast.lua` 记录局部声明所属函数；`script/vm/flow.lua` 将所属函数传给 `readLocalWrites`；`script/vm/flow-read.lua` 按声明收集赋值来源；`script/vm/semantic.lua` 合并来源值。
+- 状态：成立（2026-12-05）；VM 与 feature 定向测试通过，目标工程语义诊断基线不可测。
+
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
 - 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例
@@ -794,7 +801,7 @@
   2. 临时拼一张「已出现字段」的表再 `canCast` ⇒ **爆栈**（每次新建节点，cast 缓存命中不了，
      表与类互转的递归不收敛）
   3. 只要求「有缺失」不要求「有交集」 ⇒ `{ [1] = ... }` 这类索引构造的表也放行，
-     破 `test/feature/diagnostic/return-type-mismatch.lua`（`objs[1] = g(source); return objs`）
+     破 `test/feature/diagnostic-vm.lua`（`objs[1] = g(source); return objs`）
 - 状态：成立（2026-09-28；目标 259 → 220，移除 23 / 新增 0）
 
 ## F26 以 noreturn 调用结尾的分支不参与合并（`---@noreturn` 注解 + 函数级推断）

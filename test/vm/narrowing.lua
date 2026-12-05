@@ -753,6 +753,27 @@ end
 ]], { 'string | nil', 'string', 'string', 'string', 'string | nil' })
 
 expectReadTypes([[
+local value = 'text'
+local function write()
+    value = 42
+end
+local function read()
+    return value
+end
+]], { '"text" | 42', '"text" | 42' })
+
+expectReadTypes([[
+local value = 'text'
+local function write()
+    value = 42
+    local function read()
+        return value
+    end
+    return read
+end
+]], { '"text" | 42', '"text" | 42' })
+
+expectReadTypes([[
 ---@alias Maybe string
 ---@alias Maybe nil
 ---@type Maybe

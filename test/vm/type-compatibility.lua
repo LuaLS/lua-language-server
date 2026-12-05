@@ -210,6 +210,12 @@ local classTarget = returnedValue [[
 local value
 return value
 ]]
+lt.assertEquals(canCast(classTarget, string), false)
+lt.assertEquals(canCast(classTarget, createType 'table'), true)
+lt.assertEquals(canCast(classTarget, any), true)
+lt.assertEquals(canCast(classTarget, unknown), true)
+lt.assertEquals(canCast(classTarget, createType 'function'), nil)
+lt.assertEquals(canCast(unionOf(classTarget, any), string), true)
 local partialClassValue = returnedValue [[
 return { x = 1 }
 ]]

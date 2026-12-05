@@ -253,6 +253,56 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
     return writes
 end
 
+--- 按声明收集跨函数读取需要合并的局部赋值来源。
+---@param graph VM.Graph
+---@return table<integer, integer[]>
+local function collectCrossFunctionWriteSources(graph)
+    local sourcesByDeclaration = {}
+    local includedByDeclaration = {}
+    ---@param source integer
+    local function addSource(source)
+        local declaration = graph.definitions[source]
+        if not declaration then
+            return
+        end
+        local sources = sourcesByDeclaration[declaration]
+        if not sources then
+            sources = { declaration }
+            sourcesByDeclaration[declaration] = sources
+            includedByDeclaration[declaration] = {
+                [declaration] = true,
+            }
+        end
+        local included = includedByDeclaration[declaration]
+        if not included[source] then
+            sources[#sources+1] = source
+            included[source] = true
+        end
+    end
+    for target in pairs(graph.declaredInitializers) do
+        addSource(target)
+    end
+    for target in pairs(graph.declaredReturnSlots) do
+        addSource(target)
+    end
+    for _, sources in pairs(sourcesByDeclaration) do
+        table.sort(sources)
+    end
+    return sourcesByDeclaration
+end
+
+---@param graph VM.Graph
+---@param declaration integer
+---@return integer[]
+local function crossFunctionWriteSources(graph, declaration)
+    local sourcesByDeclaration = graph.crossFunctionWriteSources
+    if not sourcesByDeclaration then
+        sourcesByDeclaration = collectCrossFunctionWriteSources(graph)
+        graph.crossFunctionWriteSources = sourcesByDeclaration
+    end
+    return sourcesByDeclaration[declaration] or { declaration }
+end
+
 --- 记录局部读点的可达写入来源。
 ---@param graph VM.Graph
 ---@param entry VM.FlowPoint
@@ -263,7 +313,16 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
         for _, entryRead in ipairs(ls.vm.flowPointReads(point)) do
             local read = entryRead.node
             local declaration = graph.definitions[read]
-            if not declaration or not graph.reassignedLocals[declaration] then
+            if not declaration then
+                goto continue
+            end
+            local localOwner = graph.localOwners[declaration]
+            local readOwner = graph.readOwners[read]
+            if localOwner and readOwner and localOwner ~= readOwner then
+                graph.valueReads[read] = crossFunctionWriteSources(graph, declaration)
+                goto continue
+            end
+            if not graph.reassignedLocals[declaration] then
                 goto continue
             end
             local captured = graph.capturedWrites[declaration] == true

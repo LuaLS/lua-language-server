@@ -664,6 +664,12 @@ canCast = function (source, target, strict, seen, depth)
     local sourceMembers = ls.vm.asUnion(source)
     local targetMembers = ls.vm.asUnion(target)
     if sourceMembers then
+        for index = 1, sourceMembers.n do
+            local member = sourceMembers[index]
+            if basicKind(member, ls.vm.asType(member)) == 'any' then
+                return true
+            end
+        end
         local complete = true
         for index = 1, sourceMembers.n do
             local compatible = canCast(sourceMembers[index], target, strict, seen, depth + 1)
@@ -881,6 +887,9 @@ canCast = function (source, target, strict, seen, depth)
             return nil
         end
         return nil
+    end
+    if not from and sourceType?.classes and basicTypes[to] and to ~= 'function' then
+        return to == 'any' or to == 'unknown' or to == 'table'
     end
     if not from or not to then
         return nil

@@ -41,6 +41,10 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
 ---@field outerLocals? table<string, integer|false>
+---@field localOwners table<integer, integer>
+---@field readOwners table<integer, integer>
+---@field functionOwner integer
+---@field crossFunctionWriteSources? table<integer, integer[]>
 ---@field localTypes? table<string, integer[]?>
 ---@field environments table<integer, integer|boolean|nil>
 ---@field signatures table<integer, integer>
@@ -515,6 +519,7 @@ end
 ---@return integer
 local function addLocalBinding(graph, localCounter, nodeId, localCount)
     localCount = localCount + 1
+    graph.localOwners[nodeId] = graph.functionOwner
     if localCount > MAX_ACTIVE_LOCALS and not localCounter.reported then
         localCounter.reported = true
         graph.bindingDiagnostics[#graph.bindingDiagnostics+1] = {
@@ -541,6 +546,7 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
     local localCounter = {}
     local localCount = 0
     local bindings = New 'VM.Graph' (ast, graph)
+    bindings.functionOwner = nodeId
     if implicitSelf then
         functionLocals.self = implicitSelf
     end
@@ -586,7 +592,7 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
         end
         if name then
             functionLocals[ast.data[name]] = name
-            localCount = addLocalBinding(graph, localCounter, name, localCount)
+            localCount = addLocalBinding(bindings, localCounter, name, localCount)
             if ast.kind[parameter] == 'param' then
                 if implicitSelf and parameterIndex == 0 and ast.data[name] == 'self' then
                     bindings.receiverAliases[name] = implicitSelf
@@ -656,6 +662,7 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         return
     end
     if ast.kind[nodeId] == 'read' then
+        graph.readOwners[nodeId] = graph.functionOwner
         graph.fieldReadScopes[nodeId] = graph.fieldWriteScope
         local name = ast.data[nodeId]
         local declaration = locals[name]
@@ -1237,6 +1244,9 @@ function Graph:__init(ast, parent)
         self.capturedWrites       = parent.capturedWrites
         self.reassignedLocals     = parent.reassignedLocals
         self.outerLocals          = parent.outerLocals
+        self.localOwners          = parent.localOwners
+        self.readOwners           = parent.readOwners
+        self.functionOwner        = parent.functionOwner
         self.environments         = parent.environments
         self.globalWrites         = parent.globalWrites
         self.globalFieldWrites    = parent.globalFieldWrites
@@ -1310,6 +1320,9 @@ function Graph:__init(ast, parent)
     self.flowReads            = {}
     self.capturedWrites       = {}
     self.reassignedLocals     = {}
+    self.localOwners          = {}
+    self.readOwners           = {}
+    self.functionOwner        = ast.root
     self.localTypes           = localTypes
     self.bindingDiagnostics  = {}
     for nodeId, kind in ipairs(ast.kind) do

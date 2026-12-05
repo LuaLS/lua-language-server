@@ -1794,6 +1794,76 @@ Consume(d1.a, d2.b)
 ]], {})
 
 expectDiagnostics([[
+---@overload fun(v: 1): 1
+---@overload fun(v: 2): 2
+local function f(v)
+end
+f(3)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@overload fun(v: 1): 1
+---@overload fun(v: 2): 2
+local function f(v)
+end
+---@type 1 | 3
+local x
+f(x)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param s string
+local function f(s) end
+---@type string
+local sp
+f(sp == '' and '.' or sp)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@overload fun(n: integer): string
+local function read(...) end
+---@param reader fun(arg: integer): string
+local function decode(reader) end
+decode(read)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@overload fun(n: integer): string
+local function read() end
+---@param reader fun(arg: integer): string
+local function decode(reader) end
+decode(read)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@type fun(): string | fun(n: number): string
+local f
+---@param reader fun(arg: integer): string
+local function decode(reader) end
+decode(f)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param s string
+local function needString(s) end
+
+---@type integer
+local a
+needString(a .. 'x')
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param n integer
+local function needInt(n) end
+
+---@type integer
+local a
+---@type integer
+local b
+needInt(a & b)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
 ---@param x table<integer, any>
 local function f(x) end
 ---@param x any[]

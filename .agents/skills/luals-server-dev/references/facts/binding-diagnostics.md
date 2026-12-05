@@ -41,3 +41,10 @@
 - 断言：经默认环境的普通全局引用及两级局部别名写入，其他快照的裸全局名和显式字段读取均取得该值并跳回同一处写入；撤销环境引用的声明快照后不保留旧结果。局部遮蔽、环境重绑和读点存在不同对象的分支不归入共享环境。普通类的 `@class` 绑定字段赋值提供值和来源，`@type` 绑定字段写入不贡献给其他实例。
 - 证据：`test/vm/evaluation.lua`、`test/feature/definition/special.lua`。
 - 状态：成立（2026-12-04）。有限的直接别名链，不包含调用副作用、`__index` 来源与 `inject-field`；标准库声明用显式快照夹具验证，未验收 LSP 真实工作区标准库装载。
+
+## F7 `global-element` 对同名未声明全局的每次赋值分别报告
+
+- 断言：同一未声明全局名在两条独立赋值中分别产生 `global-element`，诊断范围各精确覆盖目标名称。
+- 证据：`test/feature/diagnostic-vm.lua`（`REPEATED` 两次赋值及两个精确标记位置）。
+- 代码：`script/feature/diagnostic/providers/global-element.lua` 遍历每条赋值并逐个检查目标；历史实现的去重条件检查 `reported[name] == true`，但实际只将该值设为 `false`，不会抑制后续同名报告。
+- 状态：成立（2026-12-05）。新回归通过；无需改生产逻辑。

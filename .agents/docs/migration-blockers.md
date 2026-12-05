@@ -95,7 +95,7 @@
 
 - [ ] `undefined-doc-name`：泛型名按块从声明处向后可见，未按具体类型表达式收窄；`Map<Undefined>` 一类泛型实参会检查（旧版跳过）。
 - [x] `circle-doc-class`：已确认采用当前实现的类名范围，不包含继承类型表达式；新回归精确断言循环类名位置，并显式排除无环继承时的此诊断。
-- [ ] `global-element`：按每次赋值报告（旧版去重逻辑实际未生效）。
+- [x] `global-element`：同一未声明全局名的每次赋值分别报告；旧版去重逻辑实际未生效，已补两处精确范围回归。
 - [ ] `duplicate-doc-field`：同签名 `fun` 重载一律跳过，不做签名比较。
 - [ ] `missing-parameter` / `missing-return-value`：无法确定的推断返回、重载集合与 `...` 展开保守跳过。
 

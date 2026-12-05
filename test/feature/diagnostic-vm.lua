@@ -2894,6 +2894,11 @@ expectDiagnostics([[
 ]], { 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
 
 expectDiagnostics([[
+<?REPEATED?> = 1
+<?REPEATED?> = 2
+]], { 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
+
+expectDiagnostics([[
 --!include print
 GLOBAL1 = "allowed"
 GLOBAL2 = "allowed"

@@ -293,6 +293,7 @@
 		- diagnostic 参数类型原例对账续：为迭代器返回槽、动态键、类、联合类型及谓词调用等 9 条原例补齐 `print` 夹具并清理对应旧单例；未通过对照与探针继续保留。
 		- diagnostic 字段原例清理续：复核 22 条已由新套件按原源码、`print`/`setmetatable` 夹具和目标诊断覆盖的旧例，清理对应旧单例；普通表行为差异、类型对照及探针继续保留。
 		- diagnostic 关闭变量对账续：补齐无诊断反例的原 `print` 夹具并清理对应旧单例；正例诊断范围差异仍保留。
+		- diagnostic 全局项对账续：同一未声明全局名的两次赋值分别报告，新增两处精确范围回归；旧版按名称去重实际未生效。
 		- 实现现状：hover、completion、definition、references、implementation 已基于新 VM；diagnostic 入口与 45 个 provider 已迁移，仅调度待接。旧 references/implementation 的 harness 已改用 `TEST_FRAME` 与 `ls.feature.references/implementation`，但入口仍走 `ls.scope.findSources`（依赖 `document.ast.nodesMap`，新快照没有该表），因此需先把入口迁到 `ls.feature.helper.awaitSnapshot` 再按能力实现；两套用例尚未注册进 `test/feature/init.lua`。其余旧用例约 9300 行（definition 1939、completion 3855、diagnostic 3489），需按能力重写后再分批迁移。
 		- [x] 7.4c-F 嵌套补全接收者：迁入全局表字面量在实参位置的字段、嵌套别名和字段名前缀与点号之间的候选，共 3 条回归。嵌套接收者已求得普通表时按表身份匹配写入，否则按绑定根与静态键路径匹配；不把不同接收者上的写入混为同一组。点号后尚有字段名、函数内独立字段语句与元表返回值在独立字段语句中的补全仍无候选，未迁入。
 		- hover 剩余缺口：`---@async` 的 `async function` 展示、`(upvalue)` 判定、命名 vararg `...args` 的 `{ n: integer } & any[]` 视图、`---@return ... T` 的展开行、`---@see` 与字面量专项条目。

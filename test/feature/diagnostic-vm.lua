@@ -1864,6 +1864,113 @@ needInt(a & b)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+---@return fun(): string?, string?
+local function each() end
+
+---@param s string
+local function needString(s) end
+
+for k, v in each() do
+    needString(v)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param t table
+local function need(t) end
+
+---@param t table
+---@param key string
+local function f(t, key)
+    if t[key] then
+        return
+    end
+    local k = key
+    need(t[k])
+    need(t[key])
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param t table
+local function need(t) end
+
+---@param t table
+local function f(t)
+    if t.a then
+        return
+    end
+    need(t.b)
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param s string
+local function needString(s) end
+
+---@type string
+local s
+---@type any
+local u
+needString(s .. u)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@class X
+local XX = {}
+
+---@param x X
+local function take(x) end
+
+take('X')
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@class Base
+---@field a string
+local B = {}
+
+---@class Node: Base
+---@field b string
+local N = {}
+
+---@class Node.Value: Node
+local V = {}
+
+---@param n Node?
+local function take(n) end
+
+---@type Node.Value
+local v
+take(v)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@alias uri string
+
+---@param uri uri?
+---@param key string
+---@return boolean
+local function check(uri, key) end
+
+---@param u uri
+local function needUri(u) end
+
+---@return uri
+local function getUri() end
+
+local function f()
+    local uri = getUri()
+    if not check(uri, 'k') then
+        return
+    end
+    needUri(uri)
+end
+
+f()
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
 ---@param x table<integer, any>
 local function f(x) end
 ---@param x any[]

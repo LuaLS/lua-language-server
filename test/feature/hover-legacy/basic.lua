@@ -22,12 +22,6 @@ table.pack(n)
 ]] 'local n: any'
 
 TEST_HOVER [[
-local x = 1
-local y = x
-print(<?y?>)
-]] 'local y: 1'
-
-TEST_HOVER [[
 function a(v)
     return 'a'
 end
@@ -112,24 +106,6 @@ local x: 1
 ]]
 
 TEST_HOVER [[
----@return number
-local function f()
-end
-
-local <?r?> = f()
-]] 'local r: number'
-
-TEST_HOVER [[
----@generic T
----@param x T
----@return T
-local function f(x)
-end
-
-local <?r?> = f(1)
-]] 'local r: 1'
-
-TEST_HOVER [[
 ---@class Class
 local <?x?> = class()
 ]] [[
@@ -211,18 +187,6 @@ function <?t?>.f() end
     ]],
 }
 
--- @class c + @overload local function field hover
-TEST_HOVER [[
----@class c
-local t = {}
-
----@overload fun()
-function t.<?f?>() end
-]] {
-    '(field) t.f: function',
-    'function t.f()',
-}
-
 -- trailing-annotation local
 TEST_HOVER [[
 local <?x?> --- @type boolean
@@ -237,17 +201,6 @@ local <?y?>
 ]] [[
 local y: any
 ]]
-
-TEST_HOVER [[
----@class c
-t = {}
-
----@overload fun()
-function t.<?f?>() end
-]] {
-    'global t.f: function',
-    'function t.f()',
-}
 
 -- @class Object @field a / @type Object[] t[i]
 TEST_HOVER [[
@@ -266,29 +219,6 @@ print(v.a)
     [[
 (class) Object {
     a: string,
-}
-    ]],
-}
-
--- @class C @field x / @generic T assert(t)
-TEST_HOVER [[
----@class C
----@field x string
-local t
-
----@generic T
----@param v T
----@param message any
----@return T
-local function assert(v, message) end
-
-local <?v?> = assert(t)
-]]
-{
-    'local v: C',
-    [[
-(class) C {
-    x: string,
 }
     ]],
 }
@@ -317,21 +247,6 @@ local x: "12"
 --     x = 1,
 -- }
 -- ]]
-
-TEST_HOVER [[
----@class A
----@field private x number
----@field y number
-local <?t?>
-]] {
-    'local t: A',
-    [[
-(class) A {
-    x: number,
-    y: number,
-}
-    ]]
-}
 
 TEST_HOVER [[
 ---@class A
@@ -924,12 +839,6 @@ print(y<??>)
 ]] 'local y: 2'
 
 TEST_HOVER [[
----@type integer|string|nil
-local x
-print(x<??>)
-]] 'local x: integer | string | nil'
-
-TEST_HOVER [[
 ---@overload fun<T: truly>(v: T): T
 ---@overload fun(v: falsy): never
 local function f(v) end
@@ -1339,21 +1248,6 @@ TEST_HOVER [[
 x({}, <?function?> () end)
 ]] [[
 async function ()
-]]
-
--- local t = {a=1,b=2,c=3}
-TEST_HOVER [[
-local <?t?> = {
-    a = 1,
-    b = 2,
-    c = 3,
-}
-]] [[
-local t: {
-    a: 1,
-    b: 2,
-    c: 3,
-}
 ]]
 
 TEST_HOVER [[

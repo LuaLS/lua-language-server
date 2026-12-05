@@ -197,6 +197,7 @@
 		- hover 迁移续：迁入类返回值与数组索引、回调及异步签名、类与枚举声明、具名返回、整数除法和可选函数类型 10 条旧例；动态键表内空表展示、函数类型的多个具名返回槽及连续返回推断不符合旧预期，保留原例。
 		- hover 迁移续：迁入类类型变参的解构、表构造与下标读取，以及 `nil` 接收者字段悬浮，共 8 条；清理两个已覆盖的字段与方法旧例。实参匿名函数的异步标记、嵌套全局函数字段标签与旧预期不同，保留旧例。
 		- hover 迁移续：迁入 `select` 与 `tonumber` 夹具的 3 条重载悬浮旧例；`table.remove`、`table.move`、`math.max`、`os.date` 的 6 条旧例实测均为 `any`，4 条变参返回签名旧例也未复现，保留原例。
+		- hover 迁移续：迁入局部和全局字段重载、类泛型返回、类声明私有字段展示、变量别名、词尾悬浮和表构造共 7 条旧例，并核对清理两条保持原空行上下文的既有回归；未知下标的类数组元素与类实例私有字段隐藏未复现旧预期，保留原例。
 		- 旧 harness 依赖的 `test.scope.rt`、`test.scope.vm:indexFile` 已随旧引擎移除；LSP 协议只负责状态转换，不是前置（见 6.4d）。
 		- [x] 7.4b provider 扩展点保留（用户确认）：`ls.feature.provider.hover/completion/definition` 的 `(callback, priority)` 注册与 `Feature.ProviderActions` 恢复；内置 VM 实现作为默认优先级 provider 注册。Param 保留旧字段名，`sources` 由 `LuaParser.Node.Base[]` 改为快照节点 id 数组（内层在前），并新增 `snapshot`/`document`；hover 仍提供 `source`，completion 保留 `scanner`/`inComment`/`inLuaDoc`/`inString` 等字段。`ls.feature.completionUtil` 依赖旧 Node API，暂未恢复，需要时另行讨论。
 		- [x] 7.4c completion 字段与可见局部：字段触发时枚举接收者已求出的具名字段与相同词法声明的字段写入，按光标前缀筛选，并阻止可见局部继续混入字段候选；补全集成用例覆盖局部表的多个字段写入。旧字段补全的无前缀、前缀和空格触发场景，以及旧 `word.lua` 的可见局部精确前缀、实参位置、词内前缀、局部遮蔽全局名和表构造上下文场景，迁至新 VM 测试 [completion-vm.lua](../../../test/feature/completion-vm.lua)，由 feature harness 实际加载。本轮再迁入 10 条回归，覆盖未定义接收者无候选、全局字段写入、do 块内局部可见/遮蔽/不泄漏、自身补全、方括号索引、空实参和空行局部候选。旧用例的函数内局部表、嵌套接收者及光标后有 token 三种形态实测均无候选，尚未迁入；表构造直接初始化的局部/全局接收者字段补全实测无候选；嵌套 do 用例预期一个候选、实测返回两个，均暂不迁入。本轮再迁入 6 条：`t.<??>` 后紧跟语句、关键字字段名 `log.in`、嵌套接收者 `x.y.<??>`、`m.f` 方法字段、全局 `io.stdout`/`io.stderr`、形参定义位置只出现外层局部；旧 `t .    <??> b`（光标后有 token）仍无候选，不迁入。

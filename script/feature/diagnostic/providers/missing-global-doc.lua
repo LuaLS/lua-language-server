@@ -60,12 +60,12 @@ local function missingGlobalDocProvider(param, callback)
                 end
 
                 if not hasDoc and not hasParam and not hasReturn then
-                    local valueStart, valueFinish = guide.getRange(ast, value)
+                    local functionStart, functionFinish = guide.getRange(ast, node)
                     callback {
                         code    = 'missing-global-doc',
                         level   = 0,
-                        start   = valueStart,
-                        finish  = valueFinish,
+                        start   = functionStart,
+                        finish  = functionFinish,
                         message = 'Missing documentation for global function.',
                     }
                 else

@@ -41,3 +41,10 @@
 - 证据：`test/parser/snapshot.lua`、`test/vm/evaluation.lua`、`test/feature/definition/types.lua`。
 - 代码：`script/parser/cats.lua`、`script/vm/signature.lua`。
 - 状态：成立（2026-12-04）；未解析名称的候选按名义类型处理；不包含多占位符模板。
+
+## F7 整体 `missing-global-doc` 范围覆盖函数声明
+
+- 断言：全局函数没有签名文档、参数或返回值需要单独报告时，整体缺文档诊断范围从 `function` 关键字延伸至对应的 `end`。
+- 证据：`test/feature/diagnostic-vm.lua`（精确标记无注解全局函数声明范围）。
+- 代码：`script/feature/diagnostic/providers/missing-global-doc.lua` 使用函数声明节点范围。
+- 状态：成立（2026-12-05）；按确认结果兼容旧回归范围。

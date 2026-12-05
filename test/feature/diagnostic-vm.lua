@@ -2990,9 +2990,9 @@ local x <close> = 1
 local anyStatusGlobalDoc = { ['Lua.diagnostics.neededFileStatus'] = { ['missing-global-doc'] = 'Any' } }
 
 expectDiagnostics([[
-function F()
-end
-]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+<?function F()
+end?>
+]], { 'missing-global-doc' }, anyStatusGlobalDoc, 'missing-global-doc', true)
 
 expectDiagnostics([[
 --!include print

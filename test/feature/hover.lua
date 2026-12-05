@@ -997,4 +997,29 @@ local <?t?>
     '(class) B {\n    x: integer,\n    y: string,\n}',
 })
 
+---@async
+---@param script string
+---@param expected string
+local function expectLua55Hover(script, expected)
+    local hover = TEST_FRAME(script, function (catched, uri)
+        ---@diagnostic disable-next-line: await-in-sync
+        return ls.feature.hover(uri, catched['?'][1][1])
+    end, { ['Lua.runtime.version'] = 'Lua 5.5' })
+    lt.assertEquals(hover?.items?[1]?.label, expected, script)
+end
+
+expectLua55Hover([[
+global answer
+answer = 42
+print(answer<??>)
+]], 'global answer: 42')
+
+expectLua55Hover([[
+---@overload fun(...)
+function new(...)
+	local a = ...
+	print(<?a?>)
+end
+]], 'local a: any')
+
 test.require 'test.feature.hover.types'

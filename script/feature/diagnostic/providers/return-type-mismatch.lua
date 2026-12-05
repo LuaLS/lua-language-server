@@ -49,7 +49,23 @@ local function returnSlots(vm, uri, ast, statement)
         elseif kind == 'varargs' then
             slots[#slots+1] = { node = expression, complete = false }
         else
-            local value, complete = vm:evaluate(uri, expression)
+            local value, complete = vm:withEvaluation(function (context)
+                local value, complete = ls.vm.evaluateNode(context, uri, expression)
+                if not complete then
+                    return nil, false
+                end
+                local readPoint = expression
+                while ast.kind[readPoint] == 'paren' do
+                    readPoint = ast.first[readPoint]
+                end
+                if  ast.kind[readPoint] == 'table'
+                or not ls.vm.asUnion(value)
+                and (type(value) ~= 'table' or getmetatable(value) ~= nil or ls.vm.asType(value))
+                then
+                    return value, true
+                end
+                return ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, readPoint, true)
+            end)
             slots[#slots+1] = { node = expression, value = value, complete = complete }
         end
     end

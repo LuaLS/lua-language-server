@@ -122,6 +122,29 @@ local function returnedValue(code)
     return value
 end
 
+local function functionReturnValue(code)
+    local vm = ls.vm.create()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    local returnNode
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'return' then
+            returnNode = node
+        end
+    end
+    local expression = ast.first[returnNode]
+    local actual, actualComplete = vm:withEvaluation(function (context)
+        local value, complete = ls.vm.evaluateNode(context, 'test.lua', expression)
+        if not complete then
+            return nil, false
+        end
+        return ls.vm.evaluateTableValue(context, 'test.lua', ast, value, nil, nil, expression, true)
+    end)
+    lt.assertEquals(actualComplete, true, code)
+    return actual
+end
+
 local function functionValue(code)
     local value = returnedValue(code)
     assert(ls.vm.isFunctionSignature(value))
@@ -178,6 +201,125 @@ lt.assertEquals(canCast(optionalRecord, optionalRecord), true)
 lt.assertEquals(canCast(dynamicKeyRecord, requiredRecord), nil)
 lt.assertEquals(ls.vm.isSubtype(literalRecord, requiredRecord), true)
 lt.assertEquals(ls.vm.isSubtype(emptyRecord, requiredRecord), false)
+
+local classTarget = returnedValue [[
+---@class CompatibilityClass
+---@field x integer
+---@field y string
+---@type CompatibilityClass
+local value
+return value
+]]
+local partialClassValue = returnedValue [[
+return { x = 1 }
+]]
+local emptyClassValue = returnedValue [[
+return {}
+]]
+local numericClassValue = returnedValue [[
+return { [1] = 1 }
+]]
+local emptyAfterNilWrite = functionReturnValue [[
+local function value()
+    local object = {}
+    object.name = nil
+    object[1] = nil
+    return object
+end
+]]
+local unrelatedClassValue = returnedValue [[
+return { other = 1 }
+]]
+local incompatibleClassValue = returnedValue [[
+return { x = 'value' }
+]]
+lt.assertEquals(canCast(partialClassValue, classTarget), true)
+lt.assertEquals(canCast(emptyClassValue, classTarget), true)
+lt.assertEquals(canCast(emptyAfterNilWrite, classTarget), true)
+lt.assertEquals(canCast(numericClassValue, classTarget), false)
+lt.assertEquals(canCast(unrelatedClassValue, classTarget), false)
+lt.assertEquals(canCast(incompatibleClassValue, classTarget), false)
+
+local integerArray = returnedValue [[
+---@type integer[]
+local value
+return value
+]]
+local integerTable = returnedValue [[
+return { [1] = 1, [2] = 2 }
+]]
+local incompatibleIntegerTable = returnedValue [[
+return { [1] = 1, [2] = 'value' }
+]]
+lt.assertEquals(canCast(integerTable, integerArray), true)
+lt.assertEquals(canCast(incompatibleIntegerTable, integerArray), false)
+lt.assertEquals(canCast(emptyRecord, integerArray), true)
+
+local integerStringTuple = returnedValue [[
+---@type [integer, string]
+local value
+return value
+]]
+local integerTuple = returnedValue [[
+---@type [integer, integer]
+local value
+return value
+]]
+local stringArray = returnedValue [[
+---@type string[]
+local value
+return value
+]]
+local integerStringTable = returnedValue [[
+return { [1] = 1, [2] = 'value' }
+]]
+lt.assertEquals(canCast(integerStringTable, integerStringTuple), true)
+lt.assertEquals(canCast(stringArray, integerStringTuple), false)
+lt.assertEquals(canCast(stringArray, returnedValue [[
+---@type [string, string]
+local value
+return value
+]]), true)
+lt.assertEquals(canCast(integerStringTuple, returnedValue [[
+---@type [integer]
+local value
+return value
+]]), true)
+lt.assertEquals(canCast(integerTuple, integerStringTuple), false)
+lt.assertEquals(canCast(integerStringTuple, integerArray), false)
+
+local unionTable = functionReturnValue [[
+local function f()
+    local objs = {}
+    objs[1] = 1
+    return objs
+end
+]]
+local unionTableType = ls.vm.asType(unionTable)
+lt.assertEquals(unionTableType?.tuple ~= nil, true, ls.vm.viewValue(unionTable))
+
+local unionCallTable = functionReturnValue [[
+---@class CompatibilityCallClass
+---@field name string
+
+---@return CompatibilityCallClass | [CompatibilityCallClass] | string | number | boolean | nil
+local function value()
+    return nil
+end
+
+---@return CompatibilityCallClass | [CompatibilityCallClass] | string | number | boolean | nil
+local function f()
+    local objs = {}
+    objs[1] = value()
+    return objs
+end
+]]
+local unionCallTableType = ls.vm.asType(unionCallTable)
+lt.assertEquals(
+    ls.vm.asUnion(unionCallTableType?.tuple?[1]) ~= nil,
+    true,
+    ls.vm.viewValue(unionCallTable)
+)
 
 local function signature(typeName)
     return functionValue([[

@@ -274,9 +274,19 @@ local function intersectTypeMember(left, right, never, seen, active)
         for _, declaration in ipairs(rightClasses) do
             classes[#classes+1] = declaration
         end
-        local leftName = assert(leftType).type
-        local rightName = assert(rightType).type
-        return ls.vm.createType(leftName .. ' & ' .. rightName, classes), true
+        local left = assert(leftType)
+        local right = assert(rightType)
+        local leftName = left.type
+        local rightName = right.type
+        local result = ls.vm.createType(leftName .. ' & ' .. rightName, classes)
+        local owner = left.owner
+        if owner and owner == right.owner
+        and left.generation == right.generation
+        and owner.generation == left.generation then
+            result.owner = owner
+            result.generation = owner.generation
+        end
+        return result, true
     end
     local leftKind, rightKind = ls.vm.valueType(left), ls.vm.valueType(right)
     if leftKind == 'never' or rightKind == 'never' then
@@ -1003,7 +1013,10 @@ function ls.vm.evaluateNamedType(vm, uri, name, callUri)
                 return nil, false
             end
         end
-        return ls.vm.createType(name, declarations), true
+        local result = ls.vm.createType(name, declarations)
+        result.owner = vm
+        result.generation = vm.generation
+        return result, true
     end
     local aliases = {}
     for _, declaration in ipairs(declarations) do

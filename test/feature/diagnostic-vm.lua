@@ -2703,6 +2703,43 @@ make(1)
 ]], {}, nil, 'return-type-mismatch')
 
 expectDiagnostics([[
+---@class A
+---@field name string
+
+---@return A | [A] | string | number | boolean | nil
+local function g(x)
+    return nil
+end
+
+---@return A | [A] | string | number | boolean | nil
+local function f(source)
+    local objs = {}
+    objs[1] = g(source)
+    return <?objs?>
+end
+f(1)
+]], { 'return-type-mismatch' }, nil, nil, true)
+
+expectDiagnostics([[
+---@class A
+---@field name string
+
+---@return A | [A] | string | number | boolean | nil
+local function g(x)
+    return nil
+end
+
+---@return A | [A] | string | number | boolean | nil
+local function f(source)
+    local obj = {
+        name = g(source),
+    }
+    return <?obj?>
+end
+f(1)
+]], { 'return-type-mismatch' }, nil, nil, true)
+
+expectDiagnostics([[
 --!include print
 ---@return number - nil
 local function f()

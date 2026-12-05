@@ -202,4 +202,12 @@
 - 证据：`test/vm/type-compatibility.lua` 覆盖表字面量、嵌套记录、额外字段、必需/可选字段、字段类型冲突、动态键与注解 `table` 未知形状，并断言严格子类型结果；`test/feature/diagnostic-vm.lua` 验证可空字段返回报告 `return-type-mismatch`，相容记录返回不报告。
 - 代码：`script/vm/type.lua` 的 `canCast` 在基础类型比较前消费记录字段结构；诊断继续通过 `ls.vm.canCast` 查询，不在 provider 特判。
 - 边界：类字段及记录与索引、数组或元组混合形状保持未判定。
+- 状态：成立（2026-12-05）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+
+## T18 类、数组与元组的历史结构相容及返回读点物化
+
+- 断言：类目标接受真正的空表（包括字段赋 `nil` 后的空表）；非空记录可在至少一个目标字段重叠且重叠值相容时按历史规则宽限缺失字段，但非空无交集记录不兼容，数字槽表不能当作空表。数组到数组比较元素，固定元组按槽位比较；数组到固定元组逐槽检查元素，固定元组到数组要求每个槽都相容。返回类型诊断在返回读点物化确定的表写入，并保留调用签名的联合与 `nil` 成员；条件或未知形状保持未完成，不报告。
+- 证据：`test/vm/type-compatibility.lua` 覆盖类空表、nil 写入后空表、部分重叠、无交集、数字槽、字段冲突、数组、元组和调用返回写入；`test/feature/diagnostic-vm.lua` 覆盖数组槽与具名记录分别由调用签名产生联合值时的 `return-type-mismatch`。
+- 代码：`script/vm/type.lua` 比较记录、类、数组与元组形状；`script/vm/field.lua` 在显式启用的返回形状求值中区分确定字段与 nilable 值；`script/vm/ast.lua` 记录读点字段作用域；`script/feature/diagnostic/providers/return-type-mismatch.lua` 消费物化结果并只对完整比较报告。
+- 边界：本事实不涵盖跨函数调用副作用、动态或条件字段写入，也不把未完成比较判成不兼容。
 - 状态：成立（2026-12-04）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。

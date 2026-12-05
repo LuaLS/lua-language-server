@@ -681,14 +681,15 @@ end
 ---@param key? VM.Value
 ---@param queryStatus? boolean
 ---@param definitions? VM.Declarations
+---@param includeNilWrites? boolean
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus, definitions)
+local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus, definitions, includeNilWrites)
     local union = ls.vm.asUnion(key)
     if union then
         return evaluateFieldKeyUnion(union, queryStatus, function (member)
-            return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus)
+            return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus, nil, includeNilWrites)
         end)
     end
     local dynamic = isDynamicFieldKey(key)
@@ -726,17 +727,18 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
     ---@return VM.Value? value
     ---@return boolean complete
     ---@return boolean uncertain
+    ---@return boolean written
     local function readCandidate(candidate)
         local matching = {}
         local cover
         for _, write in ipairs(writes) do
             local matched = canMatch(candidate, write.key)
             if matched == nil then
-                return nil, false, true
+                return nil, false, true, false
             end
             if matched then
                 if write.unknownBase or write.initializer == false then
-                    return nil, false, true
+                    return nil, false, true, false
                 end
                 if  not write.conditional
                 and not isDynamicFieldKey(write.key)
@@ -753,6 +755,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         end
         local values = ls.vm.createUnion()
         local uncertain = false
+        local written = false
         local nodes = definitions and {}
         for _, write in ipairs(matching) do
             local overwritten
@@ -769,7 +772,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                     local complete
                     value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
                     if not complete then
-                        return nil, false, true
+                        return nil, false, true, false
                     end
                 end
                 values:add(value)
@@ -781,7 +784,9 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
         end
         if not cover then
-            values:add(rawget(base, candidate))
+            local value = rawget(base, candidate)
+            values:add(value)
+            written = value ~= nil
             if definitions and nodes then
                 local source = context.vm.tableSources[base]
                 local target = source?.fields[candidate]
@@ -799,10 +804,11 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 local complete
                 value, complete = ls.vm.evaluateNode(context, uri, cover.initializer, cover.returnIndex)
                 if not complete then
-                    return nil, false, true
+                    return nil, false, true, false
                 end
             end
             values:add(value)
+            written = value ~= nil
             if nodes then
                 local receiver = ast.first[cover.write.target]
                 nodes[#nodes+1] = ast.next[receiver]
@@ -811,11 +817,14 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         if definitions and nodes and #nodes > 0 then
             definitions[uri] = nodes
         end
-        return values:result(), true, uncertain
+        return values:result(), true, uncertain, written
     end
     if not dynamic then
-        local value, complete, uncertain = readCandidate(key)
-        return value, complete, queryStatus and complete and not uncertain and rawFieldStatus(value) or 'unknown'
+        local value, complete, uncertain, written = readCandidate(key)
+        local status = queryStatus and complete and not uncertain
+            and (includeNilWrites and written and 'found' or rawFieldStatus(value))
+            or 'unknown'
+        return value, complete, status
     end
     local candidates, seen = {}, {}
     for candidate in pairs(base) do
@@ -889,14 +898,17 @@ end
 ---@param nodes? table<table, integer>
 ---@param seen? table<table, VM.Type>
 ---@param readPoint? integer
+---@param includeNilWrites? boolean
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint)
+function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint, includeNilWrites)
     local union = ls.vm.asUnion(value)
     if union then
         local members = ls.vm.createUnion()
         for _, member in union:each() do
-            local abstract, complete = ls.vm.evaluateTableValue(context, uri, ast, member, nodes, seen, readPoint)
+            local abstract, complete = ls.vm.evaluateTableValue(
+                context, uri, ast, member, nodes, seen, readPoint, includeNilWrites
+            )
             if not complete then
                 return nil, false
             end
@@ -969,7 +981,9 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
         if not complete then
             return nil, false, false
         end
-        local _, _, status = evaluateRawField(context, uri, ast, nodeId, value, key, true)
+        local _, _, status = evaluateRawField(
+            context, uri, ast, nodeId, value, key, true, nil, includeNilWrites
+        )
         if status == 'unknown' then
             return nil, false, false
         end
@@ -990,7 +1004,9 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
                     definitions[source.uri] = { target }
                 end
             end
-            member, complete = ls.vm.evaluateTableValue(context, uri, ast, member, nodes, seen, nodeId)
+            member, complete = ls.vm.evaluateTableValue(
+                context, uri, ast, member, nodes, seen, nodeId, includeNilWrites
+            )
             if not complete then
                 return nil, false
             end
@@ -1003,20 +1019,26 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
     end
     if #numericKeys > 0 then
         local tuple = { n = #numericKeys }
+        local hasNumericValue = false
         for index = 1, tuple.n do
             local member, complete, found = readValue(index)
             if not complete then
                 return nil, false
             end
             if found then
-                member, complete = ls.vm.evaluateTableValue(context, uri, ast, member, nodes, seen, readPoint)
+                hasNumericValue = true
+                member, complete = ls.vm.evaluateTableValue(
+                    context, uri, ast, member, nodes, seen, readPoint, includeNilWrites
+                )
                 if not complete then
                     return nil, false
                 end
             end
             tuple[index] = member
         end
-        abstract.tuple = tuple
+        if hasNumericValue then
+            abstract.tuple = tuple
+        end
     end
     abstract.fields = fields
     return abstract, true

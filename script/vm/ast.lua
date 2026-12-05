@@ -656,6 +656,7 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         return
     end
     if ast.kind[nodeId] == 'read' then
+        graph.fieldReadScopes[nodeId] = graph.fieldWriteScope
         local name = ast.data[nodeId]
         local declaration = locals[name]
         if declaration then

@@ -276,6 +276,7 @@
 		- diagnostic 嵌套块冗余返回值：`redundant-return-value` 复用函数体返回遍历，检查当前函数内嵌套块并跳过内层函数；补嵌套 `if` 精确位置正例和内层函数隔离负例。
 		- diagnostic 函数类型零返回：无返回列表的 `fun(...)` 最少与最多返回数均为 0；`missing-return-value` 与 `redundant-return-value` 均补重载回归。
 		- [x] 7.4g-MR `missing-return`：按 VM 返回流的自然落尾判断显式必需返回与未注解函数的最低保证返回数；循环可能零次执行时报告，已知 `noreturn` 与确定不落尾的循环不报告。补空函数、分支、循环、可空槽、推断返回、精确位置及旧行为差异回归；`feature.diagnostic-vm` 通过。
+		- [x] diagnostic 返回类型结构相容迁移续：按历史语义实现类、记录、数组与固定元组的通用相容比较；返回读点物化确定表写入及调用签名联合值，条件或未知形状保持未完成。迁入两条联合类型表构造返回诊断；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过。
 		- diagnostic 禁用与返回数量迁移续：核对 `disable` 6 条和 `missing-return-value` 11 条旧例，补齐精确范围及空函数体、多返回值、变参传播的原始场景；按旧例只排除目标诊断时保留同等范围的断言，清理已完整覆盖的旧文件及入口。
 		- diagnostic 文档签名迁移续：核对 `incomplete-signature-doc` 6 条旧例并补齐原始源码与精确范围，清理已完整覆盖的旧文件及入口；`missing-global-doc` 首条旧例的完整函数范围已按确认结果迁入。
 		- diagnostic 全局文档对账续：为 `missing-global-doc` 迁入 7 条正反旧例，补齐原 `print` 夹具、精确诊断范围和配置；旧单例及其加载入口已清理。

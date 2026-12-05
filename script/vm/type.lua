@@ -503,12 +503,28 @@ end
 
 ---@param value? VM.Value
 ---@param abstract? VM.Type
+---@param asSource? boolean
 ---@return VM.RecordField[]?
-local function recordFields(value, abstract)
+local function recordFields(value, abstract, asSource)
     if abstract then
-        if abstract.type ~= 'table' or abstract.classes or abstract.aliases
-        or abstract.array or abstract.tuple or abstract.indexer or abstract.indexers then
+        if abstract.aliases or abstract.indexer or abstract.indexers then
             return nil
+        end
+        if abstract.classes then
+            local owner = abstract.owner
+            if not owner or abstract.generation ~= owner.generation then
+                return nil
+            end
+            return ls.vm.getNamedRecordFields(owner, value)
+        end
+        if abstract.type ~= 'table' then
+            return nil
+        end
+        if abstract.array or abstract.tuple then
+            if not asSource then
+                return nil
+            end
+            return abstract.fields or {}
         end
         return abstract.fields
     end
@@ -527,12 +543,122 @@ local function recordFields(value, abstract)
     return fields
 end
 
+local canCast
+
+---@param source? VM.Value
+---@param sourceFields VM.RecordField[]
+---@param target? VM.Value
+---@param targetFields VM.RecordField[]
+---@param strict boolean
+---@param partialClass boolean
+---@param emptyClassValue boolean
+---@param seen table<table, table<table, true>>
+---@param depth integer
+---@return boolean?
+local function compareRecordFields(source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth)
+    local sourceKey = assert(source)
+    local targetKey = assert(target)
+    local targets = seen[sourceKey]
+    if targets and targets[targetKey] then
+        return true
+    end
+    if not targets then
+        targets = {}
+        seen[sourceKey] = targets
+    end
+    targets[targetKey] = true
+    local function finish(result)
+        targets[targetKey] = nil
+        if not next(targets) then
+            seen[sourceKey] = nil
+        end
+        return result
+    end
+
+    local fieldsByName = {}
+    for _, field in ipairs(sourceFields) do
+        fieldsByName[field.name] = field
+    end
+    local missing, overlaps, complete = false, 0, true
+    for _, targetField in ipairs(targetFields) do
+        local sourceField = fieldsByName[targetField.name]
+        if not sourceField then
+            if not targetField.optional then
+                missing = true
+            end
+        else
+            overlaps = overlaps + 1
+            if sourceField.optional and not targetField.optional then
+                return finish(false)
+            end
+            local compatible = canCast(sourceField.value, targetField.value, strict, seen, depth + 1)
+            if compatible == false then
+                return finish(false)
+            end
+            if compatible ~= true then
+                complete = false
+            end
+        end
+    end
+    if missing and not (partialClass and (overlaps > 0 or emptyClassValue)) then
+        return finish(false)
+    end
+    if complete then
+        return finish(true)
+    end
+    return finish(nil)
+end
+
+---@param source? VM.Value
+---@param sourceType? VM.Type
+---@param index integer
+---@return VM.Value? value
+---@return boolean complete
+local function tupleSourceSlot(source, sourceType, index)
+    local tuple = sourceType?.tuple
+    if tuple then
+        return tuple[index], true
+    end
+    local array = sourceType?.array
+    if array then
+        return array[1], true
+    end
+    local indexer, indexers = sourceType?.indexer, sourceType?.indexers
+    if indexer or indexers then
+        local value, complete, found = ls.vm.findIndexField(assert(sourceType), index)
+        if not complete then
+            return nil, false
+        end
+        return found and value or nil, true
+    end
+    if sourceType then
+        if recordFields(source, sourceType, true) then
+            return nil, true
+        end
+        return nil, false
+    end
+    if type(source) == 'table' and getmetatable(source) == nil then
+        return rawget(source, index), true
+    end
+    return nil, false
+end
+
+local CAST_DEPTH_LIMIT = 64
+local compareTypes
+
 --- 判断源基础类型能否转到目标类型；尚未支持或规则未定时返回 nil。
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@param strict boolean
+---@param seen? table<table, table<table, true>>
+---@param depth? integer
 ---@return boolean?
-local function canCast(source, target, strict)
+canCast = function (source, target, strict, seen, depth)
+    depth = depth or 0
+    if depth >= CAST_DEPTH_LIMIT then
+        return true
+    end
+    seen = seen or {}
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
     local sourceMembers = ls.vm.asUnion(source)
@@ -540,7 +666,7 @@ local function canCast(source, target, strict)
     if sourceMembers then
         local complete = true
         for index = 1, sourceMembers.n do
-            local compatible = canCast(sourceMembers[index], target, strict)
+            local compatible = canCast(sourceMembers[index], target, strict, seen, depth + 1)
             if compatible == false then
                 return false
             end
@@ -556,7 +682,7 @@ local function canCast(source, target, strict)
     if targetMembers then
         local complete = true
         for index = 1, targetMembers.n do
-            local compatible = canCast(source, targetMembers[index], strict)
+            local compatible = canCast(source, targetMembers[index], strict, seen, depth + 1)
             if compatible then
                 return true
             end
@@ -571,58 +697,56 @@ local function canCast(source, target, strict)
     end
 
     local sourceArray, targetArray = sourceType?.array, targetType?.array
+    local sourceTuple = sourceType?.tuple
+    local sourceIndexer, sourceIndexers = sourceType?.indexer, sourceType?.indexers
+    local targetIndexer = targetType?.indexer
+    local targetTuple = targetType?.tuple
+    local targetClasses = targetType?.classes
     if sourceArray and targetArray then
-        if strict then
-            return ls.vm.isSubtype(sourceArray[1], targetArray[1])
-        end
-        return ls.vm.canCast(sourceArray[1], targetArray[1])
+        return compareTypes(sourceArray[1], targetArray[1], strict, seen, depth + 1)
     end
-    if sourceArray and targetType?.indexer then
-        local keyCompatible = canCast(integerType, targetType?.indexer?[1], strict)
+    if (sourceArray or sourceTuple) and targetIndexer then
+        local keyCompatible = canCast(integerType, targetIndexer[1], strict)
         if keyCompatible == false then
             return false
         end
-        local valueCompatible = canCast(sourceArray[1], targetType?.indexer?[2], strict)
-        if valueCompatible == false then
-            return false
+        local values = sourceArray or sourceTuple
+        if not values then
+            return nil
         end
-        if keyCompatible == true and valueCompatible == true then
+        local complete = keyCompatible == true
+        for index = 1, values.n do
+            local valueCompatible = compareTypes(values[index], targetIndexer[2], strict, seen, depth + 1)
+            if valueCompatible == false then
+                return false
+            end
+            if valueCompatible ~= true then
+                complete = false
+            end
+        end
+        if complete then
             return true
         end
         return nil
     end
-    if targetType?.fields then
-        local targetFields = recordFields(target, targetType)
-        if not targetFields then
-            return nil
+    if targetTuple then
+        local from = basicKind(source, sourceType)
+        if from == 'any' or from == 'unknown' or from == 'never' then
+            return true
         end
-        local sourceFields = recordFields(source, sourceType)
-        if not sourceFields then
-            local from = basicKind(source, sourceType)
-            if from == 'any' or from == 'unknown' or from == 'never' then
-                return true
-            end
-            if from and from ~= 'table' then
-                return false
-            end
-            return nil
+        if sourceType and sourceType.type ~= 'table' and not sourceType.classes then
+            return false
         end
-        local fieldsByName = {}
-        for _, field in ipairs(sourceFields) do
-            fieldsByName[field.name] = field
+        if not sourceType and (type(source) ~= 'table' or getmetatable(source) ~= nil) then
+            return false
         end
         local complete = true
-        for _, targetField in ipairs(targetFields) do
-            local sourceField = fieldsByName[targetField.name]
-            if not sourceField then
-                if not targetField.optional then
-                    return false
-                end
+        for index = 1, targetTuple.n do
+            local value, known = tupleSourceSlot(source, sourceType, index)
+            if not known then
+                complete = false
             else
-                if sourceField.optional and not targetField.optional then
-                    return false
-                end
-                local compatible = canCast(sourceField.value, targetField.value, strict)
+                local compatible = compareTypes(value, targetTuple[index], strict, seen, depth + 1)
                 if compatible == false then
                     return false
                 end
@@ -636,10 +760,125 @@ local function canCast(source, target, strict)
         end
         return nil
     end
+    if targetClasses then
+        if type(source) == 'string' and source == targetType?.type then
+            return true
+        end
+        local from = basicKind(source, sourceType)
+        if from == 'any' or from == 'unknown' or from == 'never' then
+            return true
+        end
+        if from and from ~= 'table' then
+            return false
+        end
+        local targetFields = recordFields(target, targetType)
+        if not targetFields then
+            return nil
+        end
+        local sourceFields = recordFields(source, sourceType, true)
+        if not sourceFields then
+            if from == 'table' then
+                return nil
+            end
+            return false
+        end
+        local sourceClasses = sourceType?.classes
+        local partialClass = not sourceClasses and not sourceArray
+                             and not sourceTuple and not sourceIndexer and not sourceIndexers
+        local emptyClassValue = false
+        if sourceType then
+            emptyClassValue = sourceType.type == 'table'
+                and sourceType.fields ~= nil
+                and #sourceType.fields == 0
+                and not sourceType.array
+                and not sourceType.tuple
+                and not sourceType.indexer
+                and not sourceType.indexers
+        elseif type(source) == 'table' and getmetatable(source) == nil then
+            emptyClassValue = next(source) == nil
+        end
+        return compareRecordFields(
+            source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth
+        )
+    end
+    if targetType?.fields then
+        local targetFields = recordFields(target, targetType)
+        if not targetFields then
+            return nil
+        end
+        local sourceFields = recordFields(source, sourceType, true)
+        if not sourceFields then
+            local from = basicKind(source, sourceType)
+            if from == 'any' or from == 'unknown' or from == 'never' then
+                return true
+            end
+            if from and from ~= 'table' then
+                return false
+            end
+            return nil
+        end
+        return compareRecordFields(source, sourceFields, target, targetFields, strict, false, false, seen, depth)
+    end
     local from, to = basicKind(source, sourceType), basicKind(target, targetType)
     if targetArray then
         if from == 'any' or from == 'never' then
             return true
+        end
+        local values, count
+        if sourceTuple then
+            values, count = sourceTuple, sourceTuple.n
+        elseif sourceIndexer or sourceIndexers then
+            values, count = {}, 0
+            local fields = sourceIndexers
+            if not fields then
+                local indexer = assert(sourceIndexer)
+                fields = {
+                    { key = indexer[1], value = indexer[2] },
+                }
+            end
+            for _, field in ipairs(fields) do
+                if not field.key then
+                    return nil
+                end
+                local keyCanBeInteger = ls.vm.canCast(integerType, field.key)
+                local integerCanBeKey = ls.vm.canCast(field.key, integerType)
+                if keyCanBeInteger == nil or integerCanBeKey == nil then
+                    return nil
+                end
+                if keyCanBeInteger or integerCanBeKey then
+                    count = count + 1
+                    values[count] = field.value
+                end
+            end
+        elseif sourceType then
+            if recordFields(source, sourceType, true) then
+                return true
+            end
+            return nil
+        elseif type(source) == 'table' and getmetatable(source) == nil then
+            values, count = {}, 0
+            for key, value in pairs(source) do
+                if type(key) == 'number' and key >= 1 and math.tointeger(key) then
+                    count = count + 1
+                    values[count] = value
+                end
+            end
+        end
+        if values then
+            local complete = true
+            for index = 1, count do
+                local compatible = compareTypes(values[index], targetArray[1], strict, seen, depth + 1)
+                if compatible == false then
+                    return false
+                end
+                if compatible ~= true then
+                    complete = false
+                end
+            end
+            if complete then
+                return true
+            end
+            return nil
         end
         return nil
     end
@@ -684,15 +923,17 @@ end
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@param strict boolean
+---@param seen? table<table, table<table, true>>
+---@param depth? integer
 ---@return boolean?
-local function compareTypes(source, target, strict)
+compareTypes = function (source, target, strict, seen, depth)
     local sourceComplete, targetComplete
     source, sourceComplete = ls.vm.expandAliases(source)
     target, targetComplete = ls.vm.expandAliases(target)
     if not sourceComplete or not targetComplete then
         return nil
     end
-    return canCast(source, target, strict)
+    return canCast(source, target, strict, seen, depth)
 end
 
 --- 判断源类型能否转到目标类型，必要时展开别名。

@@ -351,7 +351,25 @@ break
 expectDiagnostics([[
 ---@diagnostic disable-next-line: miss-exp
 <?break?>
-]], { 'break-outside' })
+]], { 'break-outside' }, nil, nil, true)
+
+expectDiagnostics([[
+---@diagnostic disable: break-outside
+break
+break
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable
+<?break?>
+]], { 'break-outside' }, nil, nil, true)
+
+expectDiagnostics([[
+---@diagnostic disable: break-outside
+break
+---@diagnostic enable: break-outside
+<?break?>
+]], { 'break-outside' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@diagnostic disable: break-outside
@@ -2823,6 +2841,14 @@ f()
 expectDiagnostics([[
 ---@return number
 local function f()
+    <?return?>
+end
+f()
+]], { 'missing-return-value' }, nil, 'missing-return-value', true)
+
+expectDiagnostics([[
+---@return number
+local function f()
     return
 end
 f()
@@ -2831,10 +2857,10 @@ f()
 expectDiagnostics([[
 ---@return number, number
 local function f()
-    return 1
+    <?return?> 1
 end
 f()
-]], { 'missing-return-value' })
+]], { 'missing-return-value' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return number?
@@ -2883,6 +2909,44 @@ local function f()
 end
 f()
 ]], { 'missing-return-value' })
+
+expectDiagnostics([[
+---@return number
+local function one() end
+
+---@return number, number
+local function f()
+    return one()
+end
+f()
+]], { 'missing-return-value' }, nil, 'missing-return-value')
+
+expectDiagnostics([[
+---@return number, number
+local function two() end
+
+---@return number, number
+local function f()
+    return two()
+end
+f()
+]], {}, nil, 'missing-return-value')
+
+expectDiagnostics([[
+---@return ... any
+local function spread() end
+
+local function wait(cb)
+    return spread()
+end
+
+---@return string action
+---@return integer index
+local function f()
+    return wait(function () end)
+end
+f()
+]], {}, nil, 'missing-return-value')
 
 expectDiagnostics([[
 ---@return number

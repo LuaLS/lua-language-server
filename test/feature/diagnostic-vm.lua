@@ -2941,13 +2941,13 @@ end
 ]], {})
 
 expectDiagnostics([[
-local x <close>
-]], { 'close-non-object' })
+local <?x?> <close>
+]], { 'close-non-object' }, nil, 'close-non-object', true)
 
 expectDiagnostics([[
 --!include print
 local x <close> = 1
-]], {})
+]], {}, nil, 'close-non-object')
 
 local anyStatusGlobalDoc = { ['Lua.diagnostics.neededFileStatus'] = { ['missing-global-doc'] = 'Any' } }
 

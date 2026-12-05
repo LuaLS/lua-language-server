@@ -2292,6 +2292,7 @@ needInt(a & b)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@param s string
 ---@return integer
 local function len(s) end
@@ -2303,6 +2304,7 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@class AnyMemberNode
 ---@field [integer] AnyMemberNode | any
 
@@ -2317,6 +2319,7 @@ end
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@return fun(): string?, string?
 local function each() end
 
@@ -2329,6 +2332,7 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@param t table
 local function need(t) end
 
@@ -2345,6 +2349,7 @@ end
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@param t table
 local function need(t) end
 
@@ -2358,6 +2363,7 @@ end
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@param s string
 local function needString(s) end
 
@@ -2369,6 +2375,7 @@ needString(s .. u)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@class X
 local XX = {}
 
@@ -2379,6 +2386,7 @@ take('X')
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@class Base
 ---@field a string
 local B = {}
@@ -2399,6 +2407,7 @@ take(v)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+--!include print
 ---@alias uri string
 
 ---@param uri uri?

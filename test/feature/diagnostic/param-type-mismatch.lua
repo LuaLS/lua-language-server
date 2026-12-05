@@ -152,60 +152,6 @@ end
 ]] { '-param-type-mismatch' }
 end
 
--- 第二个控制变量可以是 nil，不参与该收窄
-TEST_DIAGNOSTIC [[
----@return fun(): string?, string?
-local function each() end
-
----@param s string
-local function needString(s) end
-
-for k, v in each() do
-    needString(v)
-end
-]] { 'param-type-mismatch' }
-
--- 动态键读取在中间码中共用一个槽位，不同键之间不得互相收窄
-TEST_DIAGNOSTIC [[
----@param t table
-local function need(t) end
-
----@param t table
----@param key string
-local function f(t, key)
-    if t[key] then
-        return
-    end
-    local k = key
-    need(t[k])
-    need(t[key])
-end
-]] { '-param-type-mismatch' }
-
-TEST_DIAGNOSTIC [[
----@param t table
-local function need(t) end
-
----@param t table
-local function f(t)
-    if t.a then
-        return
-    end
-    need(t.b)
-end
-]] { '-param-type-mismatch' }
-
-TEST_DIAGNOSTIC [[
----@param s string
-local function needString(s) end
-
----@type string
-local s
----@type any
-local u
-needString(s .. u)
-]] { '-param-type-mismatch' }
-
 -- 经动态键读取得到的变量，其字面量字段在分支内仍应收窄
 if false then
     TEST_DIAGNOSTIC [[
@@ -225,17 +171,6 @@ local function f(t, key)
 end
 ]] { '-param-type-mismatch' }
 end
-
--- 类名字面量可作为该类使用（`Class 'X'` 这类用法的实参）
-TEST_DIAGNOSTIC [[
----@class X
-local XX = {}
-
----@param x X
-local function take(x) end
-
-take('X')
-]] { '-param-type-mismatch' }
 
 TEST_DIAGNOSTIC [[
 ---@class X
@@ -260,27 +195,6 @@ local function take(y) end
 take(<?'X'?>)
 ]] { 'param-type-mismatch' }
 
--- 类实例传给可选参数（`Node?`）时只要求能转成某个非 nil 成员（子类上溯继承）
-TEST_DIAGNOSTIC [[
----@class Base
----@field a string
-local B = {}
-
----@class Node: Base
----@field b string
-local N = {}
-
----@class Node.Value: Node
-local V = {}
-
----@param n Node?
-local function take(n) end
-
----@type Node.Value
-local v
-take(v)
-]] { '-param-type-mismatch' }
-
 TEST_DIAGNOSTIC [[
 ---@class Node
 local N = {}
@@ -295,32 +209,6 @@ local function take(n) end
 local s
 take(s)
 ]] { 'param-type-mismatch' }
-
--- 谓词调用的形参注解可选时，不该把实参收窄成含 nil 的形参变量
-TEST_DIAGNOSTIC [[
----@alias uri string
-
----@param uri uri?
----@param key string
----@return boolean
-local function check(uri, key) end
-
----@param u uri
-local function needUri(u) end
-
----@return uri
-local function getUri() end
-
-local function f()
-    local uri = getUri()
-    if not check(uri, 'k') then
-        return
-    end
-    needUri(uri)
-end
-
-f()
-]] { '-param-type-mismatch' }
 
 -- `---@cast x T` 之后按 T 使用
 if false then
@@ -457,18 +345,6 @@ end
 ]==] { '-param-type-mismatch' }
 end
 
--- 同上的对照组：不带 cast 时该报
-TEST_DIAGNOSTIC [==[
----@param s string
----@return integer
-local function len(s) end
-
----@param v number|string
-local function f(v)
-    X = len(v)
-end
-]==] { 'param-type-mismatch' }
-
 -- 目标工程 tools/lua51.lua 的形状：`tonumber(v) or 0` 推出 number，用 cast 压回 integer
 if false then
     TEST_DIAGNOSTIC [==[
@@ -509,21 +385,6 @@ local function f(v)
 end
 
 ]==] { 'param-type-mismatch' }
-
--- `X | any` 等价于 any：实参带 any 成员时不应报（与 assign-type-mismatch 同规则）
-TEST_DIAGNOSTIC [[
----@class AnyMemberNode
----@field [integer] AnyMemberNode | any
-
----@param s string
-local function f(s)
-end
-
----@param o AnyMemberNode
-local function g(o)
-    f(o[1])
-end
-]] { '-param-type-mismatch' }
 
 -- 对照：没有 any 成员时必须报
 TEST_DIAGNOSTIC [[

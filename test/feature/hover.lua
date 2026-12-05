@@ -490,7 +490,7 @@ TEST_HOVER([[
 local t
 
 print(<?t?>.foo)
-]], 'local t: { [string]: string }[]')
+]], { 'local t: { [string]: string }[]' })
 
 TEST_HOVER([[
 ---@class A
@@ -604,3 +604,121 @@ local <?t?> = {
 }
 g.e = t.b
 ]], 'local t: {\n    b: 1,\n    c: 2,\n    d: 3,\n}')
+
+TEST_HOVER([[
+---@return any
+function <?f?>()
+    ---@type integer
+    local a
+    return a
+end
+]], {
+    'global f: function',
+    'function f()\n  -> any',
+})
+
+TEST_HOVER([[
+---@return any
+function f()
+    ---@type integer
+    local a
+    return a
+end
+
+local <?x?> = f()
+]], 'local x: any')
+
+TEST_HOVER([[
+---@param x? number
+---@param y? boolean
+---@return table?, string?
+local function <?f?>(x, y)
+end
+]], {
+    'local f: function',
+    'function f(x?: number, y?: boolean)\n  -> table | nil\n  2. string | nil',
+})
+
+TEST_HOVER([[
+---@async
+local function <?f?>() end
+]], {
+    'local f: function',
+    'async function f()',
+})
+
+TEST_HOVER([[
+---@return nil
+local function <?f?>() end
+]], {
+    'local f: function',
+    'function f()\n  -> nil',
+})
+
+TEST_HOVER([[
+---@type unknown
+local <?t?>
+t.a = 1
+]], 'local t: unknown')
+
+TEST_HOVER([[
+---@return number
+local function f() end
+local <?u?> = f()
+print(u.x)
+]], 'local u: number')
+
+TEST_HOVER([[
+---@type function
+local <?f?>
+]], 'local f: function')
+
+TEST_HOVER([[
+---@alias uri string
+
+---@type uri
+local <?uri?>
+]], 'local uri: uri')
+
+TEST_HOVER([[
+local function x(a, b)
+end
+<?x?>()
+]], {
+    'local x: function',
+    'function x(a: any, b: any)',
+})
+
+TEST_HOVER([[
+t = {
+    <?x?> = 1
+}
+]], '(field) x: 1')
+
+TEST_HOVER([[
+local function x(a, ...)
+end
+
+<?x?>(1, 2, 3, 4, 5, 6, 7)
+]], {
+    'local x: function',
+    'function x(a: any, ...: any)',
+})
+
+TEST_HOVER([[
+local <?t?> = {
+    [-1] = -1,
+    [0]  = 0,
+    [1]  = 1,
+}
+]], 'local t: {\n    [-1]: -1,\n    [0]: 0,\n    [1]: 1,\n}')
+
+TEST_HOVER([[
+local <?t?> = {
+    a = true
+}
+
+local t2 = {
+    [t.a] = function () end,
+}
+]], 'local t: { a: true }')

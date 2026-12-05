@@ -7,15 +7,6 @@ print(x<??>)
 ]] 'local x: string | integer'
 
 TEST_HOVER [[
-local function x(a, b)
-end
-<?x?>()
-]] {
-    'local x: function',
-    'function x(a: any, b: any)'
-}
-
-TEST_HOVER [[
 function obj.xxx()
 end
 
@@ -23,22 +14,6 @@ obj.<?xxx?>()
 ]] {
     'global obj.xxx: function',
     'function obj.xxx()',
-}
-
-TEST_HOVER [[
-t = {
-    <?x?> = 1
-}
-]] '(field) x: 1'
-
-TEST_HOVER [[
-local function x(a, ...)
-end
-
-<?x?>(1, 2, 3, 4, 5, 6, 7)
-]] {
-    'local x: function',
-    'function x(a: any, ...: any)',
 }
 
 TEST_HOVER [[
@@ -114,20 +89,6 @@ end
 
 TEST_HOVER [[
 local <?t?> = {
-    [-1] = -1,
-    [0]  = 0,
-    [1]  = 1,
-}
-]] [[
-local t: {
-    [-1]: -1,
-    [0]: 0,
-    [1]: 1,
-}
-]]
-
-TEST_HOVER [[
-local <?t?> = {
     'aaa',
     'bbb',
     'ccc',
@@ -151,114 +112,12 @@ local x: 1
 ]]
 
 TEST_HOVER [[
-local <?x?> <close> = 1
-]] [[
-local x: 1
-]]
-
-TEST_HOVER [[
-local x <close> = 1
-print(<?x?>)
-]] [[
-local x: 1
-]]
-
-TEST_HOVER [[
-local <?t?> = {
-    a = true
-}
-
-local t2 = {
-    [t.a] = function () end,
-}
-]] [[
-local t: { a: true }
-]]
-
-TEST_HOVER [[
----@class Class
-local mt = {}
-
----@param t Class
-function f(<?t?>)
-end
-]] '(parameter) t: Class'
-
-TEST_HOVER [[
----@class Class
-local mt = {}
-
----@param t Class
-function f(t)
-    print(<?t?>)
-end
-]] '(parameter) t: Class'
-
-TEST_HOVER [[
 ---@return number
 local function f()
 end
 
 local <?r?> = f()
 ]] 'local r: number'
-
-TEST_HOVER [[
----@param x number
----@param y boolean
-local function <?f?>(x, y)
-end
-]] {
-    'local f: function',
-    'function f(x: number, y: boolean)',
-}
-
-TEST_HOVER [[
----@class A
----@class B
----@class C
-
----@return A|B
----@return C
-local function <?f?>()
-end
-]] {
-    'local f: function',
-    [[
-function f()
-  -> A | B
-  2. C
-]],
-}
-
-TEST_HOVER [[
----@type string[]
-local <?x?>
-]] 'local x: string[]'
-
-TEST_HOVER [[
----@type string[]|boolean
-local <?x?>
-]] 'local x: string[] | boolean'
-
-TEST_HOVER [[
----@type string[]
-local t
-local <?x?> = t[1]
-]] 'local x: string'
-
-TEST_HOVER [[
----@generic T
----@param x T
----@return T
-local function <?f?>(x)
-end
-]] {
-    'local f: function',
-    [[
-function f<T>(x: T)
-  -> T
-]],
-}
 
 TEST_HOVER [[
 ---@generic T
@@ -269,11 +128,6 @@ end
 
 local <?r?> = f(1)
 ]] 'local r: 1'
-
-TEST_HOVER [[
----@type fun(x: number, y: number):boolean
-local <?f?>
-]] 'local f: function'
 
 TEST_HOVER [[
 ---@type fun(x: number, y: number):boolean
@@ -315,123 +169,12 @@ local <?x?> = class()
 local x: A | B | C
 ]]
 
-TEST_HOVER [[
----@class Class
-
----@param k Class
-for <?k?> in pairs(t) do
-end
-]] [[
-local k: Class
-]]
-
-TEST_HOVER [[
----@class Class
-
----@param v Class
-for k, <?v?> in pairs(t) do
-end
-]] [[
-local v: Class
-]]
-
 -- table<K,V> annotation
 TEST_HOVER [[
 ---@type table<ClassA, ClassB>
 local <?x?>
 ]] [[
 local x: table<ClassA, ClassB>
-]]
-
--- fun():void parameter
-TEST_HOVER [[
----@class void
-
----@param f fun():void
-function t(<?f?>) end
-]] {
-    '(parameter) f: function',
-    [[
-function ()
-  -> void
-]]
-}
-
--- fun(a,b) field method
-TEST_HOVER [[
----@type fun(a:any, b:any)
-local f
-local t = {f = f}
-t:<?f?>()
-]] {
-    '(method) t.f: function',
-    [[
-function (a: any, b: any)
-]]
-}
-
--- @param names string[] parameter
-TEST_HOVER [[
----@param names string[]
-local function f(<?names?>)
-end
-]] [[
-(parameter) names: string[]
-]]
-
--- @return any function declaration hover
-TEST_HOVER [[
----@return any
-function <?f?>()
-    ---@type integer
-    local a
-    return a
-end
-]] {
-    'global f: function',
-    [[
-function f()
-  -> any
-]],
-}
-
--- @return any local x = f() hover
-TEST_HOVER [[
----@return any
-function f()
-    ---@type integer
-    local a
-    return a
-end
-
-local <?x?> = f()
-]] 'local x: any'
-
--- @overload function hover
-TEST_HOVER [[
----@overload fun(y: boolean)
----@param x number
----@param y boolean
----@param z string
-function f(x, y, z) end
-
-print(<?f?>)
-]] {
-    'global f: function',
-    [[
-function f(x: number, y: boolean, z: string)
-    ]],
-    [[
-function f(y: boolean)
-    ]],
-}
-
--- [ClassA, ClassB] tuple annotation
-TEST_HOVER [[
----@type [ClassA, ClassB]
-local <?x?>
-]] [[
-local x: [ClassA, ClassB]
 ]]
 
 -- fun(x?: boolean):boolean? local declaration
@@ -445,63 +188,6 @@ function (x?: boolean)
   -> boolean | nil
 ]]
 }
-
--- optional params + multi-return
-TEST_HOVER [[
----@param x? number
----@param y? boolean
----@return table?, string?
-local function <?f?>(x, y)
-end
-]] {
-    'local f: function',
-    [[
-function f(x?: number, y?: boolean)
-  -> table | nil
-  2. string | nil
-]],
-}
-
--- named return
-TEST_HOVER [[
----@return table first, string? second
-local function <?f?>(x, y)
-end
-]] {
-    'local f: function',
-    [[
-function f(x: any, y: any)
-  -> first: table
-  2. second: string | nil
-    ]],
-}
-
--- @class + @field local hover
-TEST_HOVER [[
----@class Class
----@field x number
----@field y number
----@field z string
-local <?t?>
-]] {
-    'local t: Class',
-    [[
-(class) Class {
-    x: number,
-    y: number,
-    z: string,
-}
-    ]],
-}
-
--- @class A annotation type hover
-TEST_HOVER [[
----@class A
-
----@type <?A?>
-]] [[
-(class) A
-]]
 
 -- string | enum literal union
 TEST_HOVER [[
@@ -517,16 +203,6 @@ TEST_HOVER [[
 (alias) A 展开为 'enum1' | 'enum2' | string
 ]]
 
--- @alias A / @type A local hover
-TEST_HOVER [[
----@alias A string | 'enum1' | 'enum2'
-
----@type A
-local <?t?>
-]] [[
-local t: A
-]]
-
 -- multiline union annotation
 TEST_HOVER [[
 ---@type string
@@ -536,21 +212,6 @@ local <?t?>
 ]] [[
 local t: 'enum1' | 'enum2' | string
 ]]
-
--- @class Class + literal table local hover
-TEST_HOVER [[
----@class Class
-local <?x?> = {
-    b = 1
-}
-]] {
-    'local x: Class',
-    [[
-(class) Class {
-    b: 1,
-}
-    ]],
-}
 
 -- @class c + @overload global table hover
 TEST_HOVER [[
@@ -578,21 +239,6 @@ function t.<?f?>() end
 ]] {
     '(field) t.f: function',
     'function t.f()',
-}
-
-TEST_HOVER [[
----@class C
----@field field any
-
----@type C
-local <?c?>
-]] {
-    'local c: C',
-    [[
-(class) C {
-    field: any,
-}
-    ]],
 }
 
 TEST_HOVER [[
@@ -657,27 +303,6 @@ print(v.a)
     ]],
 }
 
--- @async local function f() hover
-TEST_HOVER [[
----@async
-local function <?f?>() end
-]] {
-    'local f: function',
-    'async function f()',
-}
-
--- @return nil function hover
-TEST_HOVER [[
----@return nil
-local function <?f?>() end
-]] {
-    'local f: function',
-    [[
-function f()
-  -> nil
-]],
-}
-
 TEST_HOVER [[
 ---@class c
 t = {}
@@ -738,19 +363,6 @@ local <?x?>--测试
 ]] 'local x: any'
 
 TEST_HOVER [[
----@type unknown
-local <?t?>
-t.a = 1
-]] 'local t: unknown'
-
-TEST_HOVER [[
----@return number
-local function f() end
-local <?u?> = f()
-print(u.x)
-]] 'local u: number'
-
-TEST_HOVER [[
 local f
 
 <?f?>()
@@ -764,12 +376,6 @@ local <?x?> = '1' .. '2'
 local x: "12"
 ]]
 
--- @type function local
-TEST_HOVER [[
----@type function
-local <?f?>
-]] 'local f: function'
-
 -- @type async fun() local
 TEST_HOVER [[
 ---@type async fun()
@@ -780,37 +386,12 @@ local <?f?>
     'async function ()',
 }
 
-TEST_HOVER [[
----@alias uri string
-
----@type uri
-local <?uri?>
-]] [[
-local uri: uri
-]]
-
-TEST_HOVER [[
----@alias uri string
-
----@type uri
-local <?uri?>
-]] [[
-local uri: uri
-]]
-
 -- TEST_HOVER [[
 -- ---@enum <?A?>
 -- local m = {
 --     x = 1,
 -- }
 -- ]]
-
--- bitshift literal
-TEST_HOVER [[
-local <?x?> = 1 << 2
-]] [[
-local x: 4
-]]
 
 TEST_HOVER [[
 ---@class A
@@ -1063,37 +644,12 @@ local a: A
 
 TEST_HOVER [[
 ---@class A
----@field x fun(): string
-
----@type table<string, A>
-local obj
-
-local x = obj[''].<?x?>()
-]] {
-    "(field) obj[''].x: function",
-    [[
-function ()
-  -> string
-    ]],
-}
-
-TEST_HOVER [[
----@class A
 ---@field x number
 
 ---@see <?A.x?>
 ]] [[
 (field) A.x: number
 ]]
-
-TEST_HOVER [[
----@type { [string]: string }[]
-local t
-
-print(<?t?>.foo)
-]] {
-    'local t: { [string]: string }[]',
-}
 
 TEST_HOVER [[
 local t = {

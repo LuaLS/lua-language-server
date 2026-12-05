@@ -234,6 +234,37 @@ test.includeCodes['print'] = [[
 function print(...) end
 ]]
 
+test.includeCodes['collectgarbage'] = [[
+---@alias gcoptions
+---| "param"
+---| "collect"
+---| "incremental"
+---| "stop"
+
+---@param opt? gcoptions
+---@param ... any
+function collectgarbage(opt, ...) end
+]]
+
+test.includeCodes['packagesearchpath'] = [[
+package = { path = '' }
+
+---@param name string
+---@param path string
+---@param sep? string
+---@param rep? string
+---@return string? filename
+---@return string? errmsg
+function package.searchpath(name, path, sep, rep) end
+]]
+
+test.includeCodes['ioopen'] = [[
+io = {}
+
+---@param filename string
+function io.open(filename) end
+]]
+
 local includeMethods = {}
 includeMethods.__index = includeMethods
 

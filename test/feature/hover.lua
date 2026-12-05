@@ -1027,6 +1027,12 @@ function new(...)
 end
 ]], 'local a: any')
 
+expectLua55Hover([[
+function named(...args)
+	print(<?args?>)
+end
+]], 'local args: { [integer]: any, n: integer }')
+
 TEST_HOVER([[
 ---@generic T: any[]
 ---@param t T

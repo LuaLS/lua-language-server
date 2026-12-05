@@ -15,14 +15,22 @@ end
 ---@param blocks Feature.Diagnostic.BlockScope
 ---@return table<integer, true> locals
 ---@return table<string, true> globals
+---@return table<integer, true> fields
 local function collectDeprecated(ast, blocks)
     local locals = {}
     local globals = {}
+    local fields = {}
 
     ---@param statement integer
     local function mark(statement)
         local kind = ast.kind[statement]
-        if kind == 'local' or kind == 'global' then
+        if kind == 'cat-field' then
+            local entry = ast.first[statement]
+            local name = entry and ast.first[entry]
+            if name and ast.kind[name] == 'cat-entry-name' then
+                fields[name] = true
+            end
+        elseif kind == 'local' or kind == 'global' then
             local name = ast.first[statement]
             if ast.kind[name] == 'prefix-attribute' then
                 name = ast.next[name]
@@ -70,6 +78,10 @@ local function collectDeprecated(ast, blocks)
                 if kind == 'cat-deprecated' then
                     deprecated = true
                 end
+                if kind == 'cat-field' and deprecated and group then
+                    mark(statement)
+                    deprecated = nil
+                end
             else
                 if deprecated and group then
                     mark(statement)
@@ -79,7 +91,7 @@ local function collectDeprecated(ast, blocks)
             statement = ast.next[statement]
         end
     end
-    return locals, globals
+    return locals, globals, fields
 end
 
 --- 收集赋值目标，写点不算引用。
@@ -109,19 +121,39 @@ local function deprecatedProvider(param, callback)
     local ast = param.ast
     local graph = param.scope.vm:getGraph(param.uri)
     local blocks = blockScope.build(ast)
-    local locals, globals = collectDeprecated(ast, blocks)
+    local locals, globals, fields = collectDeprecated(ast, blocks)
     local targets = writeTargets(ast)
     for node, kind in ipairs(ast.kind) do
-        if kind == 'read' and not targets[node] then
+        if (kind == 'read' or kind == 'field' or kind == 'method') and not targets[node] then
             local declaration = graph?.definitions?[node]
             local deprecated
             if declaration then
                 deprecated = locals[declaration]
-            else
+            elseif kind == 'read' then
                 deprecated = globals[ast.data[node]]
             end
+            if not deprecated and kind ~= 'read' then
+                local definitions = param.scope.vm:getFieldDefinitions(param.uri, node)
+                if definitions then
+                    for source, nodes in pairs(definitions) do
+                        for _, definition in ipairs(nodes) do
+                            if fields[definition] then
+                                deprecated = true
+                                break
+                            end
+                        end
+                        if deprecated then
+                            break
+                        end
+                    end
+                end
+            end
             if deprecated then
-                local start, finish = guide.getRange(ast, node)
+                local rangeNode = node
+                if kind == 'field' or kind == 'method' then
+                    rangeNode = ast.next[ast.first[node]]
+                end
+                local start, finish = guide.getRange(ast, rangeNode)
                 callback {
                     code    = 'deprecated',
                     level   = 0,

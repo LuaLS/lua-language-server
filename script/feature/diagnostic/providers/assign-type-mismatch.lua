@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local assignment = require 'feature.diagnostic.assignment'
 
 --- 比较一次赋值的实际值与声明类型。
 ---@param param Feature.Diagnostic.Param
@@ -45,22 +46,13 @@ local function assignTypeMismatchProvider(param, callback)
     end
     for node, kind in ipairs(ast.kind) do
         if kind == 'local' then
-            local name = ast.first[node]
-            if ast.kind[name] == 'prefix-attribute' then
-                name = ast.next[name]
-            end
-            local names = {}
-            while name and ast.kind[name] == 'name' do
-                names[#names+1] = name
-                name = ast.next[name]
-            end
-            local value = name
-            for index, target in ipairs(names) do
+            local targets, values = assignment.split(ast, node)
+            for index, target in ipairs(targets) do
                 local declared = graph.declaredTypes[target] or graph.classTypes[target]
+                local value = values[index]
                 if declared and value then
                     checkAssignment(param, callback, target, value, declared)
                 end
-                value = value and ast.next[value]
             end
         elseif kind == 'assign' then
             local target = ast.first[node]

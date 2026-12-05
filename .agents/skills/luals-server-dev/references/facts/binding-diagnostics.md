@@ -55,3 +55,10 @@
 - 证据：`test/feature/diagnostic-vm.lua`（参数或返回类型不同的签名排除、形参名不同的相同签名精确正例，以及普通字段和索引字段重复）。
 - 代码：`script/feature/diagnostic/providers/duplicate-doc-field.lua` 对函数类型 AST 结构比较节点 kind/data，并忽略形参名；其它字段仍复用原有重复判定。
 - 状态：成立（2026-12-05）。新回归和诊断套件通过；旧单例完整迁入后清理。
+
+## F9 类字段与字段方法可标记弃用
+
+- 断言：紧邻类字段声明的 `---@deprecated` 只标记该字段，后续字段不继承弃用；读取该字段或其函数类型字段方法时报告 `deprecated`，范围覆盖字段名；独立 `---@field` 不属于类时不提供弃用声明来源。
+- 证据：`test/feature/diagnostic-vm.lua` 的弃用字段正反例及字段方法正例。
+- 代码：`script/feature/diagnostic/providers/deprecated.lua` 收集 `cat-field` 键节点并通过 `VM:getFieldDefinitions` 与读点字段来源匹配；紧邻字段标记后立即清除注解状态。
+- 状态：成立（2026-12-05）；定向诊断套件通过。Lua 方法声明、字段写入声明与库/meta 声明仍未接入。

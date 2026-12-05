@@ -1063,6 +1063,19 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     }
                     graph.fieldWrites[#graph.fieldWrites+1] = write
                     graph.fieldWritesByNode[child] = write
+                    local root, path = environmentRoot(ast, child)
+                    if root and path and #path > 0
+                    and graph.globalFieldWrites and graph.environments[root] == true then
+                        local entry = {
+                            target = child,
+                            name = ast.data[root],
+                            path = path,
+                            finish = finish,
+                            initializer = functionNode,
+                        }
+                        graph.globalFieldWrites[#graph.globalFieldWrites+1] = entry
+                        graph.globalFieldWritesByNode[child] = entry
+                    end
                 end
                 graph.signatures[functionNode] = signature or signatureGroup
                 if kind == 'global-function' and ast.kind[child] == 'read' then

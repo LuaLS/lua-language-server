@@ -211,6 +211,7 @@ local value
 return value
 ]]
 lt.assertEquals(canCast(classTarget, string), false)
+lt.assertEquals(canCast(1, classTarget), false)
 lt.assertEquals(canCast(classTarget, createType 'table'), true)
 lt.assertEquals(canCast(classTarget, any), true)
 lt.assertEquals(canCast(classTarget, unknown), true)
@@ -251,6 +252,7 @@ local integerArray = returnedValue [[
 local value
 return value
 ]]
+local numberArray = ls.vm.createArray(number)
 local integerTable = returnedValue [[
 return { [1] = 1, [2] = 2 }
 ]]
@@ -260,6 +262,8 @@ return { [1] = 1, [2] = 'value' }
 lt.assertEquals(canCast(integerTable, integerArray), true)
 lt.assertEquals(canCast(incompatibleIntegerTable, integerArray), false)
 lt.assertEquals(canCast(emptyRecord, integerArray), true)
+lt.assertEquals(canCast(ls.vm.createIndexTable(integer, string), numberArray), false)
+lt.assertEquals(canCast(ls.vm.createIndexTable(integer, integer), numberArray), true)
 
 local integerStringTuple = returnedValue [[
 ---@type [integer, string]

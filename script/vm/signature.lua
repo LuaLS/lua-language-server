@@ -945,6 +945,36 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
     return self:inferCompoundArgument(scope, assert(branch), actual, tableLiteral, side)
 end
 
+---@param actual? VM.Value
+---@param constraint VM.Value
+---@return VM.Value? candidate
+---@return boolean? compatible
+local function constrainedCandidate(actual, constraint)
+    local compatible = ls.vm.canCast(actual, constraint)
+    if compatible ~= false then
+        return actual, compatible
+    end
+    local members = ls.vm.asUnion(actual)
+    if not members then
+        return actual, compatible
+    end
+    local retained = ls.vm.createUnion()
+    local removed = false
+    for index = 1, members.n do
+        local member = members[index]
+        if ls.vm.canCast(member, constraint) == false then
+            removed = true
+        else
+            retained:add(member)
+        end
+    end
+    if not removed or retained.n == 0 then
+        return actual, compatible
+    end
+    actual = retained:result()
+    return actual, ls.vm.canCast(actual, constraint)
+end
+
 ---@param scope VM.SignatureInferenceScope
 ---@param name string
 ---@param actual? VM.Value
@@ -961,7 +991,8 @@ function Inference:addCandidate(scope, name, actual, side)
     end
     local constraint = self.constraints[name]
     if constraint then
-        local compatible = ls.vm.canCast(actual, constraint[1])
+        local compatible
+        actual, compatible = constrainedCandidate(actual, constraint[1])
         if compatible ~= true then
             return compatible == false
         end
@@ -1036,7 +1067,8 @@ function Inference:inferTypeArguments(arguments, tableLiterals)
                 for position = index, arguments.n do
                     local actual = arguments[position]
                     if constraint then
-                        local compatible = ls.vm.canCast(actual, constraint[1])
+                        local compatible
+                        actual, compatible = constrainedCandidate(actual, constraint[1])
                         if compatible == nil then
                             return nil
                         end

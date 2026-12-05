@@ -5,7 +5,7 @@
 ## VM 的数字转换与类型包含
 
 - 断言：`number`、`float` 和整数值字面量能转到 `integer`，非整数值字面量不能；类型包含关系仍区分 `number` 与 `integer`，交集、索引宽窄和重载保留原有规则。数组及整数索引表可用动态数字键读取，不因越界补 `nil`。
-- 证据：`test/vm/type-compatibility.lua`、`test/vm/evaluation.lua`。修改前 `number` 转 `integer` 为 false，动态 `number` 读取数组未完成。
+- 证据：`test/vm/type-compatibility.lua`、`test/vm/evaluation.lua`；`test/feature/diagnostic-vm.lua` 验证 `tonumber(v) or 0` 可传给 `boolean|integer|nil` 参数且不报告。修改前 `number` 转 `integer` 为 false，动态 `number` 读取数组未完成。
 - 代码：`script/vm/type.lua` 分别判断转换与类型包含；`script/vm/annotation.lua`、`script/vm/signature.lua` 和 `script/vm/signature-overload.lua` 使用包含关系；`script/vm/field.lua` 处理数组与索引字段读取。
 - 状态：成立。目标工程语义诊断入口未恢复，基线不可测。
 
@@ -188,20 +188,20 @@
 - 代码：`script/vm/annotation.lua` 求值 `cat-subtract`；`script/vm/signature.lua` 将差集节点作为可求值的固定签名类型。
 - 状态：成立（2026-12-04）；原 `~` 拼写已统一改为 `-`，VM 类型相容性、解析与诊断定向测试通过，未跑外部基线。
 
-## T16 数组源值到整数索引表的类型相容
+## T16 数组与整数索引表之间的类型相容
 
-- 断言：数组源值转为 `table<integer, V>` 时，整数索引必须能转入目标键类型，数组元素必须能转入目标值类型；任一明确不相容则返回 `false`，两者均兼容才返回 `true`，未判定保持 `nil`。
-- 证据：`test/vm/type-compatibility.lua` 覆盖元素冲突、兼容、非整数键域冲突及未判定元素；`test/feature/diagnostic-vm.lua` 覆盖 `number[]` 传给 `table<integer, string>` 时报告 `param-type-mismatch`。
-- 代码：`script/vm/type.lua` 的 `canCast` 对数组源类型与单一索引声明目标比较键域及元素类型；诊断 provider 继续消费 `ls.vm.canCast`，不加专属判断。
-- 边界：本事实不涵盖 `table<K, V>` 源值到数组、多索引表及类字段/类绑定比较。
-- 状态：成立（2026-12-04）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+- 断言：数组源值转为 `table<integer, V>` 时，整数索引必须能转入目标键类型，数组元素必须能转入目标值类型；有明确整数索引的单索引表转为数组时，索引和值也必须与目标元素类型相容。任一明确不相容返回 `false`，可判定兼容返回 `true`，未判定保持 `nil`。
+- 证据：`test/vm/type-compatibility.lua` 覆盖数组元素与键域冲突、兼容、未判定元素，以及整数索引表到数组的元素冲突/兼容；`test/feature/diagnostic-vm.lua` 覆盖数组传给 `table<integer, string>` 和 `table<integer, string>` 传给 `number[]` 的 `param-type-mismatch`。
+- 代码：`script/vm/type.lua` 的 `canCast` 分别比较数组源到索引表目标、索引表源到数组目标；诊断 provider 继续消费 `ls.vm.canCast`，不加专属判断。
+- 边界：本事实不涵盖未知键域与多索引表的全部组合，也不扩展类字段的复合结构比较。
+- 状态：成立（2026-12-05）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
 
 ## T17 已知具名记录按结构宽相容
 
 - 断言：`ls.vm.canCast` 对完整具名记录按字段结构比较：源值包含目标必需字段且字段值可相容才接受；源可选字段不能满足目标必需字段；目标可选字段可缺席；多余源字段允许。已知缺失或类型冲突返回 `false`，未知源形状返回 `nil`。
-- 证据：`test/vm/type-compatibility.lua` 覆盖表字面量、嵌套记录、额外字段、必需/可选字段、字段类型冲突、动态键与注解 `table` 未知形状，并断言严格子类型结果；`test/feature/diagnostic-vm.lua` 验证可空字段返回报告 `return-type-mismatch`，相容记录返回不报告。
+- 证据：`test/vm/type-compatibility.lua` 覆盖表字面量、嵌套记录、额外字段、必需/可选字段、字段类型冲突、动态键与注解 `table` 未知形状，并断言严格子类型结果；`test/feature/diagnostic-vm.lua` 验证可空字段返回报告 `return-type-mismatch`，相容记录返回不报告，数组内记录字段类型冲突与必需字段缺失均报告 `assign-type-mismatch`。
 - 代码：`script/vm/type.lua` 的 `canCast` 在基础类型比较前消费记录字段结构；诊断继续通过 `ls.vm.canCast` 查询，不在 provider 特判。
-- 边界：类字段及记录与索引、数组或元组混合形状保持未判定。
+- 边界：类字段及记录与索引、元组等其他复合形状仍需逐项确认；数组元素记录按本事实的字段规则递归比较。
 - 状态：成立（2026-12-05）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
 
 ## T18 类、数组与元组的历史结构相容及返回读点物化
@@ -214,8 +214,57 @@
 
 ## T19 类值与基础类型的明确相容结果
 
-- 断言：`ls.vm.canCast` 对类值到已知基础标量类型返回 `false`；到 `table`、`any` 或 `unknown` 返回 `true`；到 `function` 保留未判定。源联合含 `any` 成员时整体按 `any` 放行，即使其他成员不相容。
-- 证据：`test/vm/type-compatibility.lua` 覆盖类值到 `string`、`table` 及 `类 | any` 到 `string`；`test/feature/diagnostic-vm.lua` 覆盖无 `any` 的类字段返回报错及含 `any` 的对照不报。
+- 断言：`ls.vm.canCast` 对类值到已知基础标量类型、已知非表值到类目标返回 `false`；类值到 `table`、`any` 或 `unknown` 返回 `true`；到 `function` 保留未判定。源联合含 `any` 成员时整体按 `any` 放行，即使其他成员不相容。
+- 证据：`test/vm/type-compatibility.lua` 覆盖类值到 `string`/`table`、数值到类目标及 `类 | any` 到 `string`；`test/feature/diagnostic-vm.lua` 覆盖无 `any` 的类字段返回报错、含 `any` 的对照不报、类标注目标绑定数值时报错、类整数索引字段传给 `string` 形参时报错，以及未知/其他类名字面量和字符串传给类形参时报错。
 - 代码：`script/vm/type.lua` 的 `canCast` 对源类与基础目标给出明确结果，并在比较源联合前吸收 `any` 成员；诊断 provider 继续共用 `ls.vm.canCast`。
 - 边界：类值到 `function` 仍可能返回 `nil`；本事实不扩展类与其他复合目标的比较。
 - 状态：成立（2026-12-05）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+
+## T20 参数诊断中的泛型约束与迭代器元素类型
+
+- 断言：参数诊断对尚未实例化的泛型形参只使用显式约束比较实参；无约束或约束求值未完成时，不将泛型名当作具体类型。泛型 `for-in` 通过迭代器签名推断元素类型，元素可选字段传给必填形参时在字段实参处报告 `param-type-mismatch`。内联函数类型的多返回槽需括号包住，避免后续槽位被解析为外层返回。
+- 证据：`test/feature/diagnostic-vm.lua` 覆盖 `Item[]` 传给 `T:table` 不误报、`T:table` 拒绝数值、`T: false` 拒绝 `true`、无约束 `T` 接受数值、`item.uri` 精确范围报错，以及 `pairs(table | nil)` 仅在外层参数处报告；迁移回归将内联迭代器签名写为 `: (K, V)`。`test/vm/evaluation.lua` 断言迭代元素为 `Item`、可选字段为 `Uri | nil`，并验证正确分组的 `pairs` 签名求得循环变量。
+- 代码：`script/feature/diagnostic/providers/param-type-mismatch.lua` 从泛型签名约束求期望类型；`script/vm/signature-overload.lua` 按迭代器返回签名求循环变量，`script/vm/field.lua` 保留可选字段的 `nil`。
+- 状态：成立（2026-12-05）；`vm.evaluation` 与 `feature.diagnostic-vm` 定向测试通过。
+
+## T21 重载诊断按联合成员覆盖
+
+- 断言：若无单个重载接受整个联合实参，则逐成员检查；每个成员至少被一个重载接受时不报告 `param-type-mismatch`，存在未覆盖成员时报告。先复用整联合 `canCast`，保留含 `any` 联合的顶类型语义。
+- 证据：`test/feature/diagnostic-vm.lua` 验证 `1 | 2` 分别被 `1` 与 `2` 重载覆盖时不报、`1 | 3` 有未覆盖成员时报告；同套件还覆盖类值联合 `any` 的放行。
+- 代码：`script/feature/diagnostic/providers/param-type-mismatch.lua` 先检查整联合，再将未覆盖联合分配到重载集合逐成员匹配。
+- 状态：成立（2026-12-05）；`feature.diagnostic-vm` 定向测试通过。
+
+## T22 泛型约束从部分兼容联合恢复绑定
+
+- 断言：泛型实参联合中有成员不满足显式约束时，推导绑定过滤不相容成员；兼容成员仍参与绑定。参数诊断继续使用原始实参联合，不能因推导恢复而把不相容成员视为合法。
+- 证据：`test/vm/evaluation.lua` 验证 `table<string, integer> | nil` 传给 `T:table` 后 `T` 保留具名索引和值类型，并覆盖受约束变参；同文件验证 `T:number` 从 `42` 与 `[21, false]` 推导为 `42 | 21`。`test/feature/diagnostic-vm.lua` 验证 `pairs(table | nil)` 仍报告参数不匹配。
+- 代码：`script/vm/signature.lua` 的 `constrainedCandidate` 只从约束比较明确不相容的联合成员中恢复绑定候选；诊断 provider 仍求值原始实参。
+- 状态：成立（2026-12-05）；`vm.evaluation`、`feature.diagnostic-vm` 与 `tools.facts` 定向测试通过。
+
+## T23 跨函数表写入不推导数组元素类型
+
+- 断言：普通空表不能根据兄弟函数或闭包中的 `#t + 1` 写入推导数组元素类型；反向循环中的索引读取不因这些跨函数写入而变成已知元素。显式标注为 `T[]` 后，整数索引仍求得 `T`。
+- 证据：`test/feature/diagnostic-vm.lua` 对未标注的线程表断言读取处报告 `param-type-mismatch`，并对显式 `thread[]` 的同形逆序遍历断言不报告；`test/vm/evaluation.lua` 断言数组经具名表字段读取仍为 `thread`。
+- 代码：`script/vm/field.lua` 的 `relevantFieldWrites` 仅收集读点可达写入及当前读作用域的祖先作用域写入；数组整数索引类型由注解数组值提供。
+- 状态：成立（2026-12-05）；`vm.evaluation` 与 `feature.diagnostic-vm` 定向测试通过。
+
+## T24 共享环境表中的函数声明参与字段求值
+
+- 断言：默认共享环境中的嵌套函数声明（如 `function io.open(...) end`）同时作为根表字段写入记录；读取共享全局表时，合并可见的嵌套字段后可取得函数签名。`string?` 返回值经 nil 守卫后可传给 `string` 形参；未守卫可空值及错误数字实参仍报告 `param-type-mismatch`。
+- 证据：`test/feature/diagnostic-vm.lua` 通过 `--!include` 声明最小 `io.open`、`package.searchpath` 签名和 `package.path` 字段，断言两个调用求值为函数签名，并精确核对守卫、未守卫及错误实参诊断。
+- 代码：`script/vm/ast.lua` 将默认共享环境下的嵌套函数声明登记为根名与字段路径；`script/vm/field.lua` 在读点可见范围内将其合并进共享环境表。
+- 状态：成立（2026-12-05）；`feature.diagnostic-vm` 定向测试通过。不覆盖真实标准库 meta 模板的类字段绑定。
+
+## T25 元表对象的嵌套数字字段赋值诊断
+
+- 断言：自引用 `__index` 元表上的数字字段和嵌套数字字段赋给 `string` 声明时，保留具体数字值并报告 `assign-type-mismatch`；显式泛型签名的嵌套字段求值仍返回具体值。
+- 证据：`test/feature/diagnostic-vm.lua` 以直接字段和嵌套字段正例精确标记局部名；`test/vm/evaluation.lua` 验证显式泛型 `T & MT['__index']` 下 `object.nested.inherited` 为 `8`。
+- 代码：`script/feature/diagnostic/providers/assign-type-mismatch.lua` 的局部声明赋值改用 `feature.diagnostic.assignment.split`，与赋值和多返回槽共用右值切分。
+- 状态：成立（2026-12-05）；`feature.diagnostic-vm` 与 `vm.evaluation` 定向测试通过。元表实现仍通过签名表达，不添加名称特判或固定 `setmetatable` 分派。
+
+## T26 嵌套记录、元组和数组赋值冲突
+
+- 断言：嵌套具名记录、固定元组槽位和数组元素与声明目标存在明确冲突时，`assign-type-mismatch` 报告；兼容结构继续按共享相容规则判定。
+- 证据：`test/feature/diagnostic-vm.lua` 精确覆盖嵌套记录中的数字赋给字符串、元组的坏槽位及数组混合元素。
+- 代码：`script/feature/diagnostic/providers/assign-type-mismatch.lua` 复用局部和全局赋值切分后调用 `ls.vm.canCast`；复合结构判定由 `script/vm/type.lua` 及注解求值提供。
+- 状态：成立（2026-12-05）；定向诊断套件通过。

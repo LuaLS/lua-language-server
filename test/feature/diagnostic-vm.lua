@@ -62,22 +62,12 @@ function Consume(...) end
 end
 
 TEST_FRAME([[
+--!include collectgarbage
 collectgarbage('param', 'pause', 200)
 collectgarbage('incremental', 200, 200)
 collectgarbage('stop')
 collectgarbage('not-an-opt')
 ]], function (_, uri, scope)
-    scope:buildRoots({})
-    local meta = scope.roots[2]
-    lt.assertEquals(meta.kind, 'meta')
-    local basicUri = meta.uri / 'basic.lua'
-    local basicText = assert(ls.afs.read(basicUri))
-    assert(basicText:find('"param"', 1, true))
-    assert(basicText:find('"collect"', 1, true))
-    local basicFile <close> = ls.file.setServerText(basicUri, basicText)
-    meta.uriSet[basicUri] = true
-    assert(scope:awaitSnapshot(basicUri))
-
     local aliasUri = scope.uri / 'gcoptions-check.lua'
     local aliasFile <close> = ls.file.setServerText(aliasUri, [[
 ---@type gcoptions
@@ -95,6 +85,7 @@ return options
 
     local file = assert(ls.file.get(uri))
     ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    assert(scope:awaitSnapshot(uri), '解析更新后的诊断用例失败')
     local mismatches = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         if diag.code == 'param-type-mismatch' then
@@ -105,10 +96,76 @@ return options
     assert(file.serverText:sub(mismatches[1].start, mismatches[1].finish):find('not-an-opt', 1, true))
 
     scope.vm:publish(aliasUri, nil)
-    scope.vm:publish(basicUri, nil)
     scope.vm:flushPublications()
-    scope.roots = {}
 end, { ['Lua.runtime.version'] = 'Lua 5.5' })
+
+TEST_FRAME([[
+--!include packagesearchpath
+--!include ioopen
+local function search(name)
+    local filename, err = package.searchpath(name, package.path)
+    if not filename then
+        return err
+    end
+    io.open(filename)
+end
+
+local function unguarded(name)
+    local filename = package.searchpath(name, package.path)
+    io.open(<?filename?>)
+end
+
+package.searchpath(<?42?>, package.path)
+io.open(<?42?>)
+]], function (catched, uri, scope)
+    local file = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    assert(scope:awaitSnapshot(uri), '解析更新后的诊断用例失败')
+    local ast = assert(scope.vm.files[uri])
+    local function assertCallSignature(name)
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'call' then
+                local callee = assert(ast.first[node])
+                local receiver = callee and ast.kind[callee] == 'field' and ast.first[callee]
+                local key = receiver and ast.next[receiver]
+                if key and ast.data[key] == name then
+                    local value, complete = scope.vm:evaluate(uri, callee)
+                    assert(complete and ls.vm.isFunctionSignature(value),
+                        '{} signature was not resolved' % { name })
+                    return
+                end
+            end
+        end
+        error('{} call not found' % { name })
+    end
+    assertCallSignature('open')
+    assertCallSignature('searchpath')
+
+    local mismatches = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'param-type-mismatch' then
+            mismatches[#mismatches+1] = diag
+        end
+    end
+    local mismatchDetails = {}
+    for index, diag in ipairs(mismatches) do
+        mismatchDetails[index] = '{}: {}' % {
+            file.serverText:sub(diag.start, diag.finish),
+            diag.message,
+        }
+    end
+    lt.assertEquals(#mismatches, 3, table.concat(mismatchDetails, '\n'))
+    for _, mark in ipairs(catched['?'] or {}) do
+        local found = false
+        for _, diag in ipairs(mismatches) do
+            if diag.start == mark[1] and diag.finish == mark[2] then
+                found = true
+                break
+            end
+        end
+        assert(found, 'no param-type-mismatch for marked argument')
+    end
+end)
 
 local breakDiagnostics = expectDiagnostics([[
 <?break?>
@@ -1418,6 +1475,27 @@ lang.script('CLI_CHECK_PROGRESS')
 
 expectDiagnostics([[
 --!include print
+--!include setmetatable
+local mt = { inherited = 1 }
+mt.__index = mt
+local obj = setmetatable({}, mt)
+---@type string
+local <?value?> = obj.inherited
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+--!include print
+---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
+local function setmetatable(object, metatable) end
+local mt = { nested = { inherited = 1 } }
+mt.__index = mt
+local obj = setmetatable({}, mt)
+---@type string
+local <?value?> = obj.nested.inherited
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+--!include print
 local t = { foo = 1 }
 print(t.foo)
 ]], {})
@@ -2161,6 +2239,28 @@ local vars = {
 
 expectDiagnostics([[
 --!include print
+---@type { a: integer }[]
+local <?vars?> = {
+    { a = 'str' },
+}
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+--!include print
+---@type { a: integer, b: integer }[]
+local <?vars?> = {
+    { a = 1 },
+    { a = 2, b = 3 },
+}
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@class Dup2
+local <?d?> = 1
+]], { 'assign-type-mismatch' }, lua55, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+--!include print
 ---@class Dup
 local d1 = { a = 1 }
 
@@ -2255,6 +2355,21 @@ Consume(t)
 ]], { 'assign-type-mismatch' })
 
 expectDiagnostics([[
+---@type { outer: { name: string } }
+local <?t?> = { outer = { name = 1 } }
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@type [string, integer]
+local <?t?> = { 'ok', 'bad' }
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@type string[]
+local <?t?> = { 'ok', 1 }
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
 ---@class Dup
 local d1 = { a = 1 }
 
@@ -2272,6 +2387,16 @@ local function f(v)
 end
 f(3)
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@overload fun(v: 1): 1
+---@overload fun(v: 2): 2
+local function f(v) end
+
+---@type 1 | 2
+local value
+f(value)
+]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
 --!include print
@@ -2365,6 +2490,170 @@ end
 local function g(o)
     f(o[1])
 end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@class NoAnyMemberNode
+---@field [integer] NoAnyMemberNode
+
+---@param s string
+local function needString(s) end
+
+---@param o NoAnyMemberNode
+local function check(o)
+    needString(<?o[1]?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@class X
+local XValue = {}
+
+---@param x X
+local function take(x) end
+
+take(<?'Y'?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@class X
+local XValue = {}
+
+---@class Y
+local YValue = {}
+
+---@param y Y
+local function take(y) end
+
+take(<?'X'?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@class Node
+local NodeValue = {}
+
+---@class Node.Value: Node
+local Value = {}
+
+---@param n Node?
+local function take(n) end
+
+---@type string
+local value
+take(<?value?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@generic T: table, V
+---@param t T
+---@return fun<V>(table: V[], i?: integer): (integer, V)
+---@return T
+function ipairs(t) end
+
+---@class Uri
+---@class Item
+---@field uri? Uri
+
+---@param uri Uri
+local function check(uri) end
+
+---@param items Item[]
+local function filter(items)
+    for _, item in ipairs(items) do
+        check(<?item.uri?>)
+    end
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@generic T: table
+---@param value T
+local function take(value) end
+
+take(<?1?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@generic T: false
+---@param value T
+local function take(value) end
+
+take(<?true?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@generic T: table, K, V
+---@param t T
+---@return fun(table: table<K, V>, index?: K): (K, V)
+---@return T
+local function pairs(t) end
+
+---@generic T: table, V
+---@param t T
+---@return fun(table: V[], index?: integer): (integer, V)
+---@return T
+---@return integer index
+local function ipairs(t) end
+
+local function decode(flag)
+    if flag then
+        return {}
+    end
+    return nil
+end
+---@type boolean
+local flag
+local result = decode(flag)
+for key, value in pairs(<?result?>) do
+    for _, entry in ipairs(value) do
+    end
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@type thread
+local co
+---@param co thread
+local function close(co) end
+local m = { needClose = {} }
+function m.stop()
+    m.needClose[#m.needClose+1] = co
+end
+function m.step()
+    for i = #m.needClose, 1, -1 do
+        close(<?m.needClose[i]?>)
+        m.needClose[i] = nil
+    end
+end
+m.step()
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@type thread
+local co
+---@param co thread
+local function close(co) end
+---@type thread[]
+local needClose = {}
+local m = { needClose = needClose }
+function m.stop()
+    m.needClose[#m.needClose+1] = co
+end
+function m.step()
+    for i = #m.needClose, 1, -1 do
+        close(m.needClose[i])
+        m.needClose[i] = nil
+    end
+end
+m.step()
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@generic T
+---@param value T
+local function identity(value) end
+
+identity(1)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
@@ -2510,6 +2799,22 @@ local function check(x)
     f(<?x?>)
 end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param e string
+---@param base? integer
+---@return number?
+local function tonumber(e, base) end
+
+---@param code boolean|integer|nil
+local function osExit(code) end
+
+---@param v string
+local function check(v)
+    local code = tonumber(v) or 0
+    osExit(code)
+end
+]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
 --!include pcall
@@ -3930,6 +4235,35 @@ end
 
 foo()
 ]], {})
+
+expectDiagnostics([[
+---@class DeprecatedField
+---@deprecated
+---@field old number
+---@field current number
+
+---@type DeprecatedField
+local value
+Consume(value.<?old?>)
+Consume(value.current)
+]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
+---@class DeprecatedMethod
+---@deprecated
+---@field run fun()
+
+---@type DeprecatedMethod
+local value
+value.<?run?>()
+]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
+---@deprecated
+---@field old number
+local value = {}
+Consume(value.old)
+]], {}, nil, 'deprecated')
 
 expectDiagnostics([[
 --!include print

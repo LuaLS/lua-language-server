@@ -1857,6 +1857,26 @@ local function wrap(value) end
 return wrap(42)
 ]], '42[]')
 
+expectReturnType([[
+---@generic T: table
+---@param value T
+---@return T
+local function keep(value) end
+
+---@type table<string, integer> | nil
+local value
+return keep(value)
+]], '{ [string]: integer }')
+
+expectReturnType([[
+---@type fun<T: table>(...: T): (...T)
+local function keep(...) end
+
+---@type table<string, integer> | nil
+local value
+return keep(value)
+]], '{ [string]: integer }')
+
 do
     local vm = newVM()
     local uri = 'test.lua'
@@ -1917,6 +1937,15 @@ local values
 local index
 return values[index]
 ]], 'string')
+
+expectReturnType([[
+---@type thread[]
+local needClose = {}
+local m = { needClose = needClose }
+---@type integer
+local index
+return m.needClose[index]
+]], 'thread')
 
 expectReturnType([[
 ---@type string[]
@@ -3316,13 +3345,13 @@ local values
 return infer(values)
 ]], nil)
 
-expectReturn([[
+expectReturnType([[
 ---@type fun<T: number>(value: T, values: T[]): T
 local function infer(value, values) end
 ---@type [21, false]
 local values
 return infer(42, values)
-]], 42)
+]], '42 | 21')
 
 expectReturnType([[
 ---@type fun<T: number>(value: T, values: T[]): T
@@ -4316,6 +4345,87 @@ for key, value in iterate(entries) do end
     end
 end
 
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+---@generic T: table, V
+---@param t T
+---@return fun<V>(table: V[], i?: integer): (integer, V)
+---@return T
+local function ipairs(t) end
+
+---@class Uri
+---@class Item
+---@field uri? Uri
+
+---@param items Item[]
+local function filter(items)
+    for _, item in ipairs(items) do
+        Consume(item.uri)
+    end
+end
+]])
+    local graph = assert(vm:getGraph('test.lua'))
+    local itemNode, fieldNode
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'name' and ast.data[nodeId] == 'item' and graph.loopVariables[nodeId] then
+            itemNode = nodeId
+        elseif kind == 'field' then
+            fieldNode = nodeId
+        end
+    end
+    local slot = graph.loopVariables[assert(itemNode)]
+    lt.assertEquals(slot.index, 2)
+    local iterators, iteratorsComplete = vm:evaluateReturns('test.lua', slot.iterator)
+    lt.assertEquals(iteratorsComplete, true)
+    iterators = assert(iterators)
+    lt.assertEquals(iterators.n, 2)
+    lt.assertEquals(ls.vm.viewValue(iterators[2]), 'Item[]')
+    local item, itemComplete = vm:evaluateDeclaration('test.lua', assert(itemNode))
+    lt.assertEquals(itemComplete, true)
+    lt.assertEquals(ls.vm.viewValue(item), 'Item')
+    local field, fieldComplete = vm:evaluate('test.lua', assert(fieldNode))
+    lt.assertEquals(fieldComplete, true)
+    lt.assertEquals(ls.vm.viewValue(field), 'Uri | nil')
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+---@generic T: table, K, V
+---@param t T
+---@return fun(table: table<K, V>, index?: K): (K, V)
+---@return T
+local function pairs(t) end
+
+local function decode(flag)
+    if flag then
+        return {}
+    end
+    return nil
+end
+---@type boolean
+local flag
+local result = decode(flag)
+for key, item in pairs(result) do end
+]])
+    local graph = assert(vm:getGraph('test.lua'))
+    local itemNode
+    for nodeId, kind in ipairs(ast.kind) do
+        if kind == 'name' and ast.data[nodeId] == 'item' and graph.loopVariables[nodeId] then
+            itemNode = nodeId
+        end
+    end
+    local slot = graph.loopVariables[assert(itemNode)]
+    local iterators, complete = vm:evaluateReturns('test.lua', slot.iterator)
+    lt.assertEquals(complete, true)
+    iterators = assert(iterators)
+    lt.assertEquals(ls.vm.isFunctionSignature(iterators[1]), true)
+    local item, itemComplete = vm:evaluateDeclaration('test.lua', assert(itemNode))
+    lt.assertEquals(itemComplete, true)
+    lt.assertEquals(ls.vm.viewValue(item), 'any')
+end
+
 expectReturn([[
 ---@class Foo
 local Foo = {}
@@ -4655,6 +4765,16 @@ metatable.__index = metatable
 metatable.inherited = 8
 local object = setmetatable({}, metatable)
 return object.inherited
+]], 8)
+
+expectReturn([[
+---@type fun<T, MT>(object: T, metatable: MT): T & MT['__index']
+local function setmetatable(object, metatable) end
+local metatable = {}
+metatable.__index = metatable
+metatable.nested = { inherited = 8 }
+local object = setmetatable({}, metatable)
+return object.nested.inherited
 ]], 8)
 
 expectReturn([[

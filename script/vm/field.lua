@@ -232,11 +232,25 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
         return evaluateGlobalFieldTable(context, uri, nodeId, name)
     end
     local hasFieldWrite = false
+    local ast = assert(vm.files[uri])
+    local offset = guide.getRange(ast, nodeId)
     for source, target in pairs(writes) do
         local sourceGraph = vm:getGraph(source)
         local fieldWrite = sourceGraph?.globalFieldWritesByNode?[target]
         if fieldWrite and fieldWrite.name == name then
             hasFieldWrite = true
+        else
+            local baseWrite = sourceGraph?.globalWrites?[target]
+                or sourceGraph?.fieldWritesByNode?[target]
+            local baseFinish = baseWrite?.finish
+            for _, entry in ipairs(sourceGraph?.globalFieldWrites or {}) do
+                if  entry.name == name
+                and (source ~= uri or entry.finish <= offset)
+                and (not baseFinish or baseFinish < entry.finish) then
+                    hasFieldWrite = true
+                    break
+                end
+            end
         end
     end
     if hasFieldWrite then

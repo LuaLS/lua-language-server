@@ -526,8 +526,13 @@ local _ = {
 ]], {})
 
 expectDiagnostics([[
----@cast x integer
-]], { 'unknown-cast-variable' })
+---@cast <?x?> integer
+]], { 'unknown-cast-variable' }, nil, nil, true)
+
+expectDiagnostics([[
+local x, y
+---@cast y number
+]], {}, nil, 'unknown-cast-variable')
 
 expectDiagnostics([[
 local x, y
@@ -831,6 +836,45 @@ function f(p)
 end
 f(1)
 ]], {}, anyStatus)
+
+expectDiagnostics([[
+--!include print
+local x, <?y?> = 1
+print(x, y)
+]], { 'unbalanced-assignments' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local x, y = 1, 2
+print(x, y)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local function f() end
+local x, y = f()
+print(x, y)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local x, <?y?>, <?z?> = 1
+print(x, y, z)
+]], { 'unbalanced-assignments', 'unbalanced-assignments' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local a, b
+a, <?b?> = 1
+print(a, b)
+]], { 'unbalanced-assignments' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local t = {}
+t.a, <?t.b?> = 1
+print(t.a, t.b)
+]], { 'unbalanced-assignments', 'undefined-field' }, nil, nil, true)
 
 expectDiagnostics([[
 local x, y = 1
@@ -1478,6 +1522,31 @@ local function f(o)
     return o.n
 end
 f({})
+]], {})
+
+expectDiagnostics([[
+--!include print
+local x = 1, <?2?>
+print(x)
+]], { 'redundant-value' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local function f() end
+local x = f()
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local x, y = 1, 2
+print(x, y)
 ]], {})
 
 expectDiagnostics([[

@@ -28,11 +28,10 @@
 - 真因：剩余比较在 VM 中返回未判定而非 `false`；需要补类型相容规则或来源信息，不是 provider 特判能解决。
 - 进度：已迁入普通表值与基础类型不相容、`A - B` 差集返回槽的回归；本轮补上数组源值到 `table<integer, V>` 的相容性比较，键域与元素类型都兼容才通过，明确冲突返回 `false`，未判定继续返回 `nil`。类字段、`table<K, V>` 源值到数组等方向及类绑定非表值仍待逐条确认并实现。
 
-### D2 `undefined-field` 把普通表按开放结构处理
+### D2 `undefined-field` 普通表缺字段（已确认）
 
-- 现状：仅接收者为类（`abstract.classes`）或注解记录（`abstract.fields`）时报告缺失字段；表字面量、`---@param t table`、动态键写入一律跳过。
-- 影响：`local t = { foo = 1 }; t.bar`、`t.a.b = 1` 后的读取等旧用例保持"不报告"；与 VM `getFieldStatus` 的 `missing` 语义不完全一致（VM 认为字面量表是封闭记录）。
-- 待决：是否改用 VM 的封闭判定（会新增报告，需用户确认是否接受）。
+- 现状：已按确认的新验收使用 VM 缺失判定，普通表值的具名点号读取仅在 VM 确认缺失时报告。
+- 影响：部分旧例原本不报告缺失字段；新行为已改写相关回归，差异不应当作相同预期迁移。
 
 ### D3 `need-check-nil` 部分用例仍待迁移
 
@@ -53,10 +52,10 @@
 - 现状：只标记本地名、全局名与直接函数声明；字段/方法声明与库（meta）声明的 `@deprecated` 不参与。
 - 解除条件：字段解析暴露声明注解；库声明依赖 B1。
 
-### D6 Lua 5.5 专属用例无法在 feature harness 复现
+### D6 Lua 5.5 专属用例
 
-- 现状：feature harness 固定 Lua 5.4；`global x` 的 `unknown-cast-variable` 用例、Lua 5.5 命名不定长 `...args` 的部分 assign 用例未迁。
-- 解除条件：harness 支持按用例设置 `Lua.runtime.version`（`TEST_FRAME` 已传 `scope`，但共享 scope 的版本切换需统一入口）。
+- 现状：feature harness 默认使用 Lua 5.4，已支持按用例设置 `Lua.runtime.version`；`global x` 的 `unknown-cast-variable` 旧例已按 Lua 5.5 迁入。
+- 剩余工作：逐项核对其他 Lua 5.5 专属旧例。
 
 ### D7 已记录的实现近似
 
@@ -65,6 +64,8 @@
 - `global-element`：按每次赋值报告（旧版去重逻辑实际未生效）。
 - `duplicate-doc-field`：同签名 `fun` 重载一律跳过，不做签名比较。
 - `doc-field-no-class`：两条旧例标记范围只含字段名和类型，新诊断均从注解名 `field` 开始，覆盖到类型末尾；旧文件保留，尚未决定范围是否兼容。
+- `close-non-object`：旧例标记变量名及其 `<close>` 属性，新诊断只标记变量名；旧文件保留，尚未决定范围是否兼容。
+- `unbalanced-assignments`：表字段赋值的旧例不允许 `undefined-field`；使用原 `print` 夹具实测新诊断额外报告该码，符合已确认的普通表缺失字段行为，旧文件保留。
 - `missing-parameter` / `missing-return-value`：无法确定的推断返回、重载集合与 `...` 展开保守跳过。
 
 ## 三、definition 迁移边界（7.4d）

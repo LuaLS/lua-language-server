@@ -249,6 +249,7 @@
 		- diagnostic 迁移续：核对 `count-down-loop` 与 `duplicate-index` 各 5 条旧例，补齐旧例标记的精确诊断范围及原 `print` 夹具；全部覆盖后清理旧文件和旧加载入口。
 		- diagnostic 迁移续：逐项核对 `empty-block` 11 条、`unused-local` 8 条、`redundant-return` 5 条和 `code-after-break` 5 条旧例；补齐反例、精确诊断范围和原标准库夹具，完整覆盖后清理旧文件及加载入口。
 		- diagnostic 注解迁移续：核对 `duplicate-doc-param`、`duplicate-doc-alias`、`undefined-doc-class` 和 `undefined-doc-param` 各 4 条旧例，补齐精确范围并清理已完整覆盖的旧文件；`duplicate-doc-field` 保留同签名比较未实现项，`doc-field-no-class` 两条旧例报告范围不一致，两个旧文件继续保留。
+		- diagnostic 调用与赋值迁移续：核对 `newline-call`、`newfield-call`、`unknown-cast-variable` 各 3 条与 `redundant-value` 4 条旧例，补齐精确范围及原 `print` 夹具，清理已完整覆盖的旧文件；`unbalanced-assignments` 前 5 条已核对，表字段用例按已确认的新封闭表语义额外报告 `undefined-field`，旧文件保留；`close-non-object` 旧例标记范围不同，旧文件保留。
 		- `await-in-sync` 旧文件的 26 条活跃用例已逐项对账并迁入新诊断套件，旧文件及旧入口注册已删除。
 		- D1 类型比较族：已迁入普通 Lua 表值与基础类型不相容、`A - B` 差集返回槽，以及数组源值到 `table<integer, V>` 的 VM/feature 回归；类字段、`table<K, V>` 源值到数组及类绑定非表值等未判定关系仍待逐条处理。
 		- D3 `need-check-nil`：已迁入提前返回守卫与重新赋 `nil` 的点号读取对照、普通下标有无守卫对照、简单 `and` 和判空 `or` 短路（含 `not` 真值守卫）、比较条件循环、泛型迭代器数组元素、闭包内方法接收者判空与 `N[]` 数字索引循环；旧文件 14 条活跃用例已逐项对账。确认并修复旧例误报：数值 `for` 控制表达式均为整数时循环变量为 `integer`，`T[]` 的 `get('integer')` 返回 `T`；固定元组整数查询合并槽位并保留显式 `nil`，`for i = 1, #list` 不再误报。旧文件中 `if false then` 下的探针未迁；闭包写入传播仍待单独验证。可空形参默认值合流已修复：普通赋值的右值可从语法证明非 `nil`、其他可达路径也已排除 `nil` 时，下标读取不报；可空右值仍报。已补 VM 和 feature 正反回归，并同步收窄主规格。

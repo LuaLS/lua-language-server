@@ -1568,6 +1568,145 @@ check('a')
 ]], { 'need-check-nil' })
 
 expectDiagnostics([[
+--!include print
+---@param key string?
+local function check(key)
+    local target = {}
+    target[<?key?>:upper()] = true
+end
+]], { 'need-check-nil' }, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
+--!include print
+---@class shortCircuitValue
+---@field finish integer
+---@param x shortCircuitValue?
+local function check(x)
+    return <?x?>.finish
+end
+]], { 'need-check-nil' }, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
+--!include print
+local function f(name)
+    while true do
+        local parent, nextPos = name:match '^([^%.]+)()'
+        if not parent then
+            break
+        end
+        if nextPos > #name then
+            break
+        else
+            name = name:sub(nextPos + 1)
+        end
+    end
+end
+f('a.b')
+]], {}, nil, 'need-check-nil')
+
+expectDiagnostics([[
+--!include print
+---@type number?
+local x
+print(<?x?>.y)
+]], { 'need-check-nil' }, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
+--!include print
+local x = nil
+print(<?x?>.y)
+]], { 'need-check-nil' }, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
+--!include print
+---@return number
+local x = 1
+print(x.y)
+]], {}, nil, 'need-check-nil')
+
+expectDiagnostics([[
+--!include print
+local x = 1
+print(x.y)
+]], {}, nil, 'need-check-nil')
+
+expectDiagnostics([[
+--!include print
+---@type any
+local lm
+if not lm.notest then
+    lm.notest = true
+end
+]], {}, nil, 'need-check-nil')
+
+expectDiagnostics([[
+--!include print
+---@type any
+local x
+print(x.y)
+]], {}, nil, 'need-check-nil')
+
+expectDiagnostics([[
+--!include print
+---@generic T: table, V
+---@param t T
+---@return fun<V>(table: V[], i?: integer):integer, V
+---@return T
+---@return integer i
+function ipairs(t) end
+
+local function f(json_data)
+    for _, section in ipairs(json_data) do
+        return section.DOC
+    end
+end
+f(1)
+]], {}, nil, 'need-check-nil')
+
+expectDiagnostics([[
+--!include print
+---@class A
+---@field type string
+
+---@param a A?
+local function f(a)
+    print(<?a?>.type)
+end
+]], { 'need-check-nil' }, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
+--!include print
+---@class N
+---@field type string
+---@field cate? string
+
+---@param list N[]
+local function f(list)
+    for i = 1, #list do
+        local c = list[i]
+        if c.type == 'nil'
+        or (c.type == 'global' and c.cate == 'type') then
+            print(i)
+        end
+    end
+end
+]], {}, nil, 'need-check-nil')
+
+local anyUpvalueOldCase = [[
+--!include print
+local param
+
+local function f()
+    if param then
+        print(param.anything)
+        param:anyMethod()
+    end
+end
+]]
+expectDiagnostics(anyUpvalueOldCase, {}, nil, 'need-check-nil')
+expectDiagnostics(anyUpvalueOldCase, {}, nil, 'undefined-field')
+
+expectDiagnostics([[
 ---@class shortCircuitValue
 ---@field finish integer
 

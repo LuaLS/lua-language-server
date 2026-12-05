@@ -10,14 +10,6 @@ end
 ]] { '-need-check-nil' }
 end
 
-TEST_DIAGNOSTIC [[
----@param key string?
-local function check(key)
-    local target = {}
-    target[<?key?>:upper()] = true
-end
-]] { 'need-check-nil' }
-
 if false then
     TEST_DIAGNOSTIC [[
 ---@param first { finish: integer }
@@ -48,69 +40,6 @@ local function check(x)
 end
 ]] { '-need-check-nil' }
 end
-
-TEST_DIAGNOSTIC [[
----@class shortCircuitValue
----@field finish integer
----@param x shortCircuitValue?
-local function check(x)
-    return <?x?>.finish
-end
-]] { 'need-check-nil' }
-
--- 回归：比较条件（`>`）不产生收窄，也不应污染后续读取
-TEST_DIAGNOSTIC [[
-local function f(name)
-    while true do
-        local parent, nextPos = name:match '^([^%.]+)()'
-        if not parent then
-            break
-        end
-        if nextPos > #name then
-            break
-        else
-            name = name:sub(nextPos + 1)
-        end
-    end
-end
-f('a.b')
-]] { '-need-check-nil' }
-
-TEST_DIAGNOSTIC [[
----@type number?
-local x
-print(<?x?>.y)
-]] { 'need-check-nil' }
-
-TEST_DIAGNOSTIC [[
-local x = nil
-print(<?x?>.y)
-]] { 'need-check-nil' }
-
-TEST_DIAGNOSTIC [[
----@return number
-local x = 1
-print(x.y)
-]] { '-need-check-nil' }
-
-TEST_DIAGNOSTIC [[
-local x = 1
-print(x.y)
-]] { '-need-check-nil' }
-
-TEST_DIAGNOSTIC [[
----@type any
-local lm
-if not lm.notest then
-    lm.notest = true
-end
-]] { '-need-check-nil' }
-
-TEST_DIAGNOSTIC [[
----@type any
-local x
-print(x.y)
-]] { '-need-check-nil' }
 
 if false then
     TEST_DIAGNOSTIC [[
@@ -143,22 +72,6 @@ t.x = 1
 local y = t.x
 ]] { '-need-check-nil' }
 end
-
-TEST_DIAGNOSTIC [[
----@generic T: table, V
----@param t T
----@return fun<V>(table: V[], i?: integer):integer, V
----@return T
----@return integer i
-function ipairs(t) end
-
-local function f(json_data)
-    for _, section in ipairs(json_data) do
-        return section.DOC
-    end
-end
-f(1)
-]] { '-need-check-nil' }
 
 -- 短路：`or` 右侧只在左侧为假时求值，此时左侧已确定非 nil
 if false then
@@ -201,17 +114,6 @@ local function f(a)
 end
 ]] { '-need-check-nil' }
 end
-
--- 反向护栏：没有守卫时仍要提示
-TEST_DIAGNOSTIC [[
----@class A
----@field type string
-
----@param a A?
-local function f(a)
-    print(<?a?>.type)
-end
-]] { 'need-check-nil' }
 
 -- 探针：`---@cast` 之后不应丢掉守卫得到的非 nil 收窄
 if false then
@@ -301,23 +203,6 @@ end
 ]] { '-need-check-nil' }
 end
 
-TEST_DIAGNOSTIC [[
----@class N
----@field type string
----@field cate? string
-
----@param list N[]
-local function f(list)
-    for i = 1, #list do
-        local c = list[i]
-        if c.type == 'nil'
-        or (c.type == 'global' and c.cate == 'type') then
-            print(i)
-        end
-    end
-end
-]] { '-need-check-nil' }
-
 -- 闭包里对外层变量（upvalue）的守卫收窄：注解值作为收窄基值
 if false then
     TEST_DIAGNOSTIC [[
@@ -349,18 +234,6 @@ local function f()
 end
 ]] { '-need-check-nil' }
 end
-
--- 无注解（any）的外层变量不做收窄：truly 标记不应盖住读值
-TEST_DIAGNOSTIC [[
-local param
-
-local function f()
-    if param then
-        print(param.anything)
-        param:anyMethod()
-    end
-end
-]] { '-need-check-nil', '-undefined-field' }
 
 -- 同一次调用的多个返回值之间不做「无信息」的间接窄化：
 -- 对任一返回值做真值判断，不该把其他返回值的守卫收窄（如 t 的非 nil）覆盖掉

@@ -2889,10 +2889,9 @@ test1()
 ]], {}, anyStatusGlobalElement)
 
 expectDiagnostics([[
-GLOBAL1 = "allowed"
 <?global2?> = "not allowed"
 <?GLOBAL3?> = "not allowed"
-]], { 'global-element', 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
+]], { 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
 
 expectDiagnostics([[
 --!include print

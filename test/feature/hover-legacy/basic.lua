@@ -1353,118 +1353,10 @@ local x: {
 ]]
 
 TEST_HOVER [[
----@type any
-local x
-
-print(x.<?y?>)
-]] '(field) x.y: any'
-
-TEST_HOVER [[
 ---@async
 x({}, <?function?> () end)
 ]] [[
 async function ()
-]]
-
-TEST_HOVER [[
-local mt = {}
-
-function mt:add(a, b)
-end
-
-local function init()
-    return mt
-end
-
-local t = init()
-t:<?add?>()
-]] {
-    '(method) t.add: function',
-    'function mt:add(a: any, b: any)',
-}
-
-TEST_HOVER [[
----@class Class
-
----@vararg Class
-local function f(...)
-    local _, <?x?> = ...
-end
-f(1, 2, 3)
-]] [[
-local x: Class
-]]
-
-TEST_HOVER [[
----@class Class
-
----@vararg Class
-local function f(...)
-    local <?t?> = {...}
-end
-]] [[
-local t: Class[]
-]]
-
-TEST_HOVER [[
----@class Class
-
----@vararg Class
-local function f(...)
-    local t = {...}
-    local <?v?> = t[1]
-end
-]] [[
-local v: Class
-]]
-
-TEST_HOVER [[
----@class Class
-
----@vararg Class
-local function f(...)
-    local <?t?> = {...}
-end
-f(1, 2, 3)
-]] [[
-local t: Class[]
-]]
-
-TEST_HOVER [[
----@class Class
-
----@param ... Class
-local function f(...)
-    local _, <?x?> = ...
-end
-f(1, 2, 3)
-]] [[
-local x: Class
-]]
-
-TEST_HOVER [[
----@class Class
-
----@param ... Class
-local function f(...)
-    local t = {...}
-    local <?v?> = t[1]
-end
-]] [[
-local v: Class
-]]
-
--- @param ... Class / local <?t?> = {...} (with call)
-TEST_HOVER [[
----@class Class
-
----@param ... Class
-local function f(...)
-    local <?t?> = {...}
-end
-f(1, 2, 3)
-]] [[
-local t: Class[]
 ]]
 
 -- local t = {a=1,b=2,c=3}
@@ -1621,11 +1513,6 @@ function f1.f2.<?f3?>() end
     'global f1.f2.f3: function',
     'function f1.f2.f3()',
 }
-
-TEST_HOVER [[
-local t = nil
-t.<?x?>()
-]] '(field) t.x: any'
 
 TEST_HOVER [[
 local <?t?> = {

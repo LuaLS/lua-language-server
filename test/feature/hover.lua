@@ -808,3 +808,77 @@ TEST_HOVER([[
 local f
 local <?r?> = f()
 ]], 'local r: boolean')
+
+TEST_HOVER([[
+---@class Class
+
+---@vararg Class
+local function f(...)
+    local _, <?x?> = ...
+end
+f(1, 2, 3)
+]], 'local x: Class')
+
+TEST_HOVER([[
+---@class Class
+
+---@vararg Class
+local function f(...)
+    local <?t?> = {...}
+end
+]], 'local t: Class[]')
+
+TEST_HOVER([[
+---@class Class
+
+---@vararg Class
+local function f(...)
+    local t = {...}
+    local <?v?> = t[1]
+end
+]], 'local v: Class')
+
+TEST_HOVER([[
+---@class Class
+
+---@vararg Class
+local function f(...)
+    local <?t?> = {...}
+end
+f(1, 2, 3)
+]], 'local t: Class[]')
+
+TEST_HOVER([[
+---@class Class
+
+---@param ... Class
+local function f(...)
+    local _, <?x?> = ...
+end
+f(1, 2, 3)
+]], 'local x: Class')
+
+TEST_HOVER([[
+---@class Class
+
+---@param ... Class
+local function f(...)
+    local t = {...}
+    local <?v?> = t[1]
+end
+]], 'local v: Class')
+
+TEST_HOVER([[
+---@class Class
+
+---@param ... Class
+local function f(...)
+    local <?t?> = {...}
+end
+f(1, 2, 3)
+]], 'local t: Class[]')
+
+TEST_HOVER([[
+local t = nil
+t.<?x?>()
+]], '(field) t.x: any')

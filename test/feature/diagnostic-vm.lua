@@ -5,6 +5,7 @@
 ---@param config? table<string, any>
 ---@param focusCode? string
 ---@param exactRange? boolean
+---@return Feature.Diagnostic[]
 local function expectDiagnostics(script, expected, config, focusCode, exactRange)
     script = script:gsub('\n$', '')
     local results, catched = TEST_FRAME(script, function (catched, uri, scope)
@@ -57,11 +58,39 @@ function Consume(...) end
             table.concat(details, '\n'),
         })
     end
+    return results
 end
 
+local breakDiagnostics = expectDiagnostics([[
+<?break?>
+]], { 'break-outside' }, nil, nil, true)
+lt.assertEquals(breakDiagnostics[1].level, ls.spec.DiagnosticSeverity.Error)
+lt.assertEquals(breakDiagnostics[1].data, 'syntax')
+
 expectDiagnostics([[
-break
-]], { 'break-outside' })
+local _ = 1
+]], {})
+
+expectDiagnostics([[
+local _ =<??>
+]], { 'miss-exp' }, nil, nil, true)
+
+local expectedThenDiagnostics = expectDiagnostics([[
+if true do
+end
+]], { 'expected-then' }, nil, 'expected-then')
+lt.assertEquals(expectedThenDiagnostics[1].message, 'Expected `then`.')
+
+expectDiagnostics([[
+if true then
+    x = 1
+]], { 'miss-end' }, nil, 'miss-end')
+
+expectDiagnostics([[
+local x = 1
+x = 2
+return x
+]], {})
 
 expectDiagnostics([[
 local _ =
@@ -75,6 +104,26 @@ expectDiagnostics([[
 if true then
     X = 1
 ]], { 'miss-end' })
+
+do
+    local results = TEST_FRAME([[
+--!include print
+if true then
+    x = 1
+]], function (_, uri)
+        local file = ls.file.get(uri)
+        if file then
+            ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        end
+        return ls.feature.diagnostic(uri)
+    end)
+    local seen = {}
+    for _, diag in ipairs(results) do
+        local key = '{}:{}' % { diag.start, diag.finish }
+        assert(not seen[key], 'duplicate position: ' .. key)
+        seen[key] = true
+    end
+end
 
 expectDiagnostics([[
 <?while true do

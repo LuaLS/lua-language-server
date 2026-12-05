@@ -70,7 +70,6 @@ function TEST_DIAGNOSTIC(script)
     end
 end
 
-test.require 'test.feature.diagnostic.syntax'
 test.require 'test.feature.diagnostic.config'
 test.require 'test.feature.diagnostic.converter'
 test.require 'test.feature.diagnostic.push'
@@ -91,5 +90,4 @@ test.require 'test.feature.diagnostic.param-type-mismatch'
 test.require 'test.feature.diagnostic.collectgarbage'
 test.require 'test.feature.diagnostic.narrow-guard'
 test.require 'test.feature.diagnostic.return-type-mismatch'
-test.require 'test.feature.diagnostic.dedupe'
 test.require 'test.feature.diagnostic.noreturn'

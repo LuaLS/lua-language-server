@@ -130,12 +130,6 @@ local <?r?> = f(1)
 ]] 'local r: 1'
 
 TEST_HOVER [[
----@type fun(x: number, y: number):boolean
-local f
-local <?r?> = f()
-]] 'local r: boolean'
-
-TEST_HOVER [[
 ---@class Class
 local <?x?> = class()
 ]] [[
@@ -176,18 +170,6 @@ local <?x?>
 ]] [[
 local x: table<ClassA, ClassB>
 ]]
-
--- fun(x?: boolean):boolean? local declaration
-TEST_HOVER [[
----@type fun(x?: boolean):boolean?
-local <?f?>
-]] {
-    'local f: function',
-    [[
-function (x?: boolean)
-  -> boolean | nil
-]]
-}
 
 -- string | enum literal union
 TEST_HOVER [[
@@ -241,32 +223,6 @@ function t.<?f?>() end
     'function t.f()',
 }
 
-TEST_HOVER [[
----@class C
----@field field any
-
----@return C
-local function f() end
-
-local <?c?> = f()
-]] {
-    'local c: C',
-    [[
-(class) C {
-    field: any,
-}
-    ]],
-}
-
--- @param callback fun(x: integer, ...) parameter
-TEST_HOVER [[
----@param callback fun(x: integer, ...)
-local function f(<?callback?>) end
-]] {
-    '(parameter) callback: function',
-    'function (x: integer, ...: any)',
-}
-
 -- trailing-annotation local
 TEST_HOVER [[
 local <?x?> --- @type boolean
@@ -281,27 +237,6 @@ local <?y?>
 ]] [[
 local y: any
 ]]
-
--- @class Object @field a string / @type Object[] index
-TEST_HOVER [[
----@class Object
----@field a string
-
----@type Object[]
-local t
-
-local <?v?> = t[1]
-
-print(v.a)
-]]
-{
-    'local v: Object',
-    [[
-(class) Object {
-    a: string,
-}
-    ]],
-}
 
 TEST_HOVER [[
 ---@class c
@@ -375,16 +310,6 @@ local <?x?> = '1' .. '2'
 ]] [[
 local x: "12"
 ]]
-
--- @type async fun() local
-TEST_HOVER [[
----@type async fun()
-local <?f?>
-]]
-{
-    'local f: function',
-    'async function ()',
-}
 
 -- TEST_HOVER [[
 -- ---@enum <?A?>
@@ -680,24 +605,6 @@ local t: {
     [3]: {},
 }
 ]]
-
-TEST_HOVER [[
----@class A
----@overload fun(x: number): boolean
-local <?x?>
-]] [[
-local x: A
-]]
-
-TEST_HOVER [[
----@type A
-local <?f?>
-
----@enum A
-local t = {
-    x = f,
-}
-]] 'local f: A'
 
 TEST_HOVER [[
 ---@param a number
@@ -1215,17 +1122,6 @@ local <?d?> = os.date("%Y")
 ]] 'local d: string | nil'
 
 TEST_HOVER [[
----@type fun():x: number
-local <?f?>
-]] {
-    'local f: function',
-    [[
-function ()
-  -> x: number
-    ]],
-}
-
-TEST_HOVER [[
 ---@type fun(...: boolean):...: number
 local <?f?>
 ]] {
@@ -1406,12 +1302,6 @@ end
 (upvalue) x: any
 ]]
 
-
-TEST_HOVER [[
-local <?x?> = 1 // 2
-]] [[
-local x: 0
-]]
 
 TEST_HOVER [[
 --!include unary

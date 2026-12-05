@@ -996,3 +996,5 @@ local <?t?>
     'local t: B',
     '(class) B {\n    x: integer,\n    y: string,\n}',
 })
+
+test.require 'test.feature.hover.types'

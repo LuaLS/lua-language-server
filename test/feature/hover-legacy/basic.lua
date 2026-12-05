@@ -122,17 +122,6 @@ local t = {
 (field) x: Class
 ]]
 
-TEST_HOVER [[
----@class A
----@class B
----@class C
-
----@type A|B|C
-local <?x?> = class()
-]] [[
-local x: A | B | C
-]]
-
 -- table<K,V> annotation
 TEST_HOVER [[
 ---@type table<ClassA, ClassB>
@@ -838,13 +827,6 @@ TEST_HOVER [[
 local function f(v) end
 local <?x?> = f(true)
 ]] 'local x: true'
-
-TEST_HOVER [[
----@overload fun<T: truly>(v: T): T
----@overload fun(v: falsy): never
-local function f(v) end
-local <?x?> = f(false)
-]] 'local x: never'
 
 TEST_HOVER [[
 ---@overload fun<T: truly>(v: T): T

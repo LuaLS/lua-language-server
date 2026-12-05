@@ -228,3 +228,30 @@ local t = {}
 t.ab = {}
 t.ab<??>.c
 ]], { 'ab' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local index
+tbl[inde<??>]
+]], { 'index' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local xxxx = {
+    xxyy = 1,
+    xxzz = 2,
+}
+local t = {
+    x<??>
+}
+]], { 'xxxx' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local x
+x.y.z = xxx
+
+x.y.<??>
+]], { 'z' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local t = {}
+t.loc<??>
+]], {}, ls.spec.CompletionItemKind.Keyword)

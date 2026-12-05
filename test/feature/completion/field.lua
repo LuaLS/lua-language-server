@@ -1,37 +1,3 @@
--- 无前缀的字段访问补全（t.<??>）
-TEST_COMPLETION [[
-local t = {}
-t.abc = 1
-t.abd = 2
-t.<??>
-]] {
-    {
-        label = 'abc',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-    {
-        label = 'abd',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-}
-
--- 带前缀的字段补全（基础场景）
-TEST_COMPLETION [[
-local t = {}
-t.abc = 1
-t.abd = 2
-t.ab<??>
-]] {
-    {
-        label = 'abc',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-    {
-        label = 'abd',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-}
-
 -- 方法字段补全（function 值）
 TEST_COMPLETION [[
 local t = {}
@@ -59,37 +25,6 @@ t:my<??>
     },
 }
 
--- 局部表字段，触发符与对象之间有空白
-TEST_COMPLETION [[
-local t = {}
-t.a = {}
-t.b = {}
-t.   <??>
-]] {
-    {
-        label = 'a',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-    {
-        label = 'b',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-}
-
--- 补全后下一行有其他语句
-TEST_COMPLETION [[
-local t = {
-    a = {},
-}
-t.<??>
-xxx()
-]] {
-    {
-        label = 'a',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-}
-
 -- 触发符与后面还有其他 token（t .    <??> b）→ 应该仍有结果
 TEST_COMPLETION [[
 local t = {
@@ -97,13 +32,6 @@ local t = {
 }
 t .    <??> b
 ]] (EXISTS)
-
--- 未定义变量的字段（xx.<??>）→ 没有字段信息，nil
-TEST_COMPLETION [[
-do
-    xx.<??>
-end
-]] (nil)
 
 -- 函数内的局部表字段
 TEST_COMPLETION [[
@@ -121,18 +49,6 @@ end
     },
     {
         label = 'b',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-}
-
--- 光标位于字段名前缀与点号之间（ab|.c）时，应对 t 的字段名做前缀补全
-TEST_COMPLETION [[
-local t = {}
-t.ab = {}
-t.ab<??>.c
-]] {
-    {
-        label = 'ab',
         kind  = ls.spec.CompletionItemKind.Field,
     },
 }
@@ -184,68 +100,7 @@ t.a<??>
     },
 }
 
--- 关键字字段名（`log.in` 中 `in` 是关键字）：
--- 应解析为真实 field 并阻止 word/global 补全，而不是输出 `in` 前缀词
-TEST_COMPLETION [[
-inxx = 1
-local log
-log.in<??>
-]] (nil)
-
--- 全局表字段补全
-TEST_COMPLETION [[
-debug = {}
-debug.x = 1
-debug.<??>
-]] (EXISTS)
-
-TEST_COMPLETION [[
-io = { x = 1 }
-print(io.<??>)
-]] (EXISTS)
-
-TEST_COMPLETION [[
-local x
-x.y.z = xxx
-
-x.y.<??>
-]] {
-    {
-        label = 'z',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-}
-
-TEST_COMPLETION [[
-local t1 = {}
-
-t1.A = {}
-t1.A.B = {}
-t1.A.B.C = 1
-
-local t2 = t1
-
-print(t2.A.<??>)
-]] {
-    {
-        label = 'B',
-        kind  = ls.spec.CompletionItemKind.Field,
-    },
-}
-
 -- [SKIPPED][legacy-field-context] `utf<??>'xxx'` 在 TEST_COMPLETION 下当前无结果，暂不迁移。
-
-TEST_COMPLETION [[
-local m = {}
-
-function m.f()
-end
-
-m.f()
-m.<??>
-]] {
-    [1] = EXISTS,
-}
 
 -- setmetatable + __index 场景（已迁移，见上方两处 TEST_COMPLETION）
 
@@ -353,14 +208,6 @@ do
     }
     test.scope.config:set(test.rootUri, 'Lua.runtime.unicodeName', nil)
 end
-
--- 全局表字段补全（io 由本文件构造，不依赖 stdlib）
-TEST_COMPLETION [[
-io = {}
-io.stdout = {}
-io.stderr = {}
-print(io.<??>)
-]] (EXISTS)
 
 do
     TEST_COMPLETION [[

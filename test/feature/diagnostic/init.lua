@@ -1,3 +1,4 @@
+---@async
 ---@param script string
 ---@return fun(codes: string[]?): fun(callback: fun(results: Feature.Diagnostic[])?)
 function TEST_DIAGNOSTIC(script)
@@ -79,7 +80,6 @@ test.require 'test.feature.diagnostic.empty-block'
 test.require 'test.feature.diagnostic.unused-local'
 test.require 'test.feature.diagnostic.redundant-return'
 test.require 'test.feature.diagnostic.code-after-break'
-test.require 'test.feature.diagnostic.duplicate-index'
 test.require 'test.feature.diagnostic.duplicate-doc-param'
 test.require 'test.feature.diagnostic.duplicate-doc-alias'
 test.require 'test.feature.diagnostic.unknown-cast-variable'
@@ -95,7 +95,6 @@ test.require 'test.feature.diagnostic.unknown-diag-code'
 test.require 'test.feature.diagnostic.lowercase-global'
 test.require 'test.feature.diagnostic.global-element'
 test.require 'test.feature.diagnostic.redundant-value'
-test.require 'test.feature.diagnostic.count-down-loop'
 test.require 'test.feature.diagnostic.undefined-doc-param'
 test.require 'test.feature.diagnostic.close-non-object'
 test.require 'test.feature.diagnostic.newline-call'

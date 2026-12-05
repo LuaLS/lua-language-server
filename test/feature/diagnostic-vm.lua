@@ -4,7 +4,8 @@
 ---@param expected string[]
 ---@param config? table<string, any>
 ---@param focusCode? string
-local function expectDiagnostics(script, expected, config, focusCode)
+---@param exactRange? boolean
+local function expectDiagnostics(script, expected, config, focusCode, exactRange)
     script = script:gsub('\n$', '')
     local results, catched = TEST_FRAME(script, function (catched, uri, scope)
         local globalsUri = scope.uri / 'diagnostic-globals.lua'
@@ -42,12 +43,18 @@ function Consume(...) end
     for _, mark in ipairs(catched?['?'] or {}) do
         local found = false
         for _, diag in ipairs(results) do
-            if diag.start <= mark[1] and diag.finish >= mark[2] then
+            if exactRange and diag.start == mark[1] and diag.finish == mark[2]
+            or not exactRange and diag.start <= mark[1] and diag.finish >= mark[2] then
                 found = true
                 break
             end
         end
-        assert(found, 'no diagnostic covering [{%d}, {%d}]\n{}' % { mark[1], mark[2], script })
+        assert(found, 'no {} diagnostic for [{%d}, {%d}]\n{}' % {
+            exactRange and 'exact-range' or 'covering',
+            mark[1],
+            mark[2],
+            script,
+        })
     end
 end
 
@@ -405,10 +412,10 @@ Consume(x)
 
 expectDiagnostics([[
 local _ = {
-    a = 1,
-    a = 2,
+    <?a?> = 1,
+    <?a?> = 2,
 }
-]], { 'duplicate-index', 'duplicate-index' })
+]], { 'duplicate-index', 'duplicate-index' }, nil, nil, true)
 
 expectDiagnostics([[
 local _ = {
@@ -1453,32 +1460,37 @@ bar = 2
 })
 
 expectDiagnostics([[
-for i = 10, 1 do
-    Consume(i)
+--!include print
+for i = <?10, 1?> do
+    print(i)
 end
-]], { 'count-down-loop' })
+]], { 'count-down-loop' }, nil, nil, true)
 
 expectDiagnostics([[
+--!include print
 for i = 1, 10 do
-    Consume(i)
+    print(i)
 end
 ]], {})
 
 expectDiagnostics([[
-for i = 10, 1, 1 do
-    Consume(i)
+--!include print
+for i = <?10, 1, 1?> do
+    print(i)
 end
-]], { 'count-down-loop' })
+]], { 'count-down-loop' }, nil, nil, true)
 
 expectDiagnostics([[
+--!include print
 for i = 10, 1, -1 do
-    Consume(i)
+    print(i)
 end
 ]], {})
 
 expectDiagnostics([[
+--!include print
 for i = 1, 10, 2 do
-    Consume(i)
+    print(i)
 end
 ]], {})
 

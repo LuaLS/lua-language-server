@@ -112,7 +112,7 @@ lt.assertEquals(canCast(createType 'Record', number), false)
 local snapshot = require 'parser'
 local returnRead = require 'test.vm.return-read'
 
-local function functionValue(code)
+local function returnedValue(code)
     local vm = ls.vm.create()
     local ast = snapshot.parse(code)
     lt.assertEquals(#ast.errors, 0, code)
@@ -121,6 +121,63 @@ local function functionValue(code)
     lt.assertEquals(complete, true, code)
     return value
 end
+
+local function functionValue(code)
+    local value = returnedValue(code)
+    assert(ls.vm.isFunctionSignature(value))
+    return value
+end
+
+local requiredRecord = returnedValue [[
+---@type { f: integer }
+local value
+return value
+]]
+local optionalRecord = returnedValue [[
+---@type { f?: integer }
+local value
+return value
+]]
+local nestedRecord = returnedValue [[
+return { nested = { f = 1 } }
+]]
+local nestedTarget = returnedValue [[
+---@type { nested: { f: integer } }
+local value
+return value
+]]
+local literalRecord = returnedValue [[
+return { f = 1, extra = 'value' }
+]]
+local emptyRecord = returnedValue [[
+return {}
+]]
+local incompatibleRecord = returnedValue [[
+return { f = 'value' }
+]]
+local unknownTable = returnedValue [[
+---@type table
+local value
+return value
+]]
+local dynamicKeyRecord = returnedValue [[
+---@type string
+local key
+return { [key] = 1 }
+]]
+
+lt.assertEquals(canCast(literalRecord, requiredRecord), true)
+lt.assertEquals(canCast(literalRecord, optionalRecord), true)
+lt.assertEquals(canCast(nestedRecord, nestedTarget), true)
+lt.assertEquals(canCast(emptyRecord, optionalRecord), true)
+lt.assertEquals(canCast(emptyRecord, requiredRecord), false)
+lt.assertEquals(canCast(incompatibleRecord, requiredRecord), false)
+lt.assertEquals(canCast(unknownTable, requiredRecord), nil)
+lt.assertEquals(canCast(optionalRecord, requiredRecord), false)
+lt.assertEquals(canCast(optionalRecord, optionalRecord), true)
+lt.assertEquals(canCast(dynamicKeyRecord, requiredRecord), nil)
+lt.assertEquals(ls.vm.isSubtype(literalRecord, requiredRecord), true)
+lt.assertEquals(ls.vm.isSubtype(emptyRecord, requiredRecord), false)
 
 local function signature(typeName)
     return functionValue([[

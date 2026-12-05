@@ -2648,6 +2648,24 @@ f()
 ]], { 'return-type-mismatch' })
 
 expectDiagnostics([[
+---@param value integer?
+---@return { f: integer }
+local function make(value)
+    return <?{ f = value }?>
+end
+make(1)
+]], { 'return-type-mismatch' }, nil, nil, true)
+
+expectDiagnostics([[
+---@param value integer
+---@return { f: integer }
+local function make(value)
+    return { f = value, extra = 'value' }
+end
+make(1)
+]], {}, nil, 'return-type-mismatch')
+
+expectDiagnostics([[
 --!include print
 ---@return number - nil
 local function f()

@@ -122,7 +122,7 @@
 - 断言：`undefined-field` 对类（`abstract.classes`）、注解记录（`abstract.fields`）以及普通表值的具名字段读取都检查，三者均以 `getFieldStatus` 为 `missing` 才报；`---@param t table`、`table<string, integer>` 一类注解表、动态键写入、非表基值、普通表上的方法读取与方括号键读取仍按不可判定跳过。`need-check-nil` 只在读点值显式包含 `nil` 成员时报告，`any` 不算；无类型且无初始化的局部按无信息跳过。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
 - 证据：`test/feature/diagnostic-vm.lua`（普通表：字面量命中 `t.foo` 不报、缺失 `t.bar`／空字面量／`timeout` 拼错 `timout`／函数返回表／数组字面量／经别名读取／写 `bar` 后读 `baz`／全局表／嵌套 `t.a.c` 与 `t.zz.a`／读点早于写入均报且带 `<?...?>` 范围标记；`t.bar = 1` 后读取、条件写入、`---@param t table`、`t[k] = 1`、`t:m()`、`t['bar']`、`table<string, integer>` 均不报；`t.a, t.b = 1` 时 `t.b` 报；类字段命中/缺失、显式 nil 与 `any` 对照、赋值与参数/返回的不匹配与兼容）。
 - 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。`undefined-field` 的写入目标排除按 `assign` 目标序列与函数声明目标收集，`isCheckable` 按 `kind == 'field'` 区分字段与方法，普通表分支只接受无元表的裸表值。
-- 边界：普通表值对基础类型可判定不相容；类/记录和泛型表对基础类型或数组的部分比较仍可能返回未判定。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
+- 边界：普通表值对基础类型可判定不相容；类字段和泛型表对基础类型或数组的部分比较仍可能返回未判定；具名记录结构比较见 T17。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
 - 状态：成立（2026-12-03；普通表与基础类型比较由 `test/vm/type-compatibility.lua` 和 `test/feature/diagnostic-vm.lua` 验证；跨函数写入限制见边界）。
 
 ## T7 `need-check-nil` 按局部变量的读取位置判断
@@ -194,4 +194,12 @@
 - 证据：`test/vm/type-compatibility.lua` 覆盖元素冲突、兼容、非整数键域冲突及未判定元素；`test/feature/diagnostic-vm.lua` 覆盖 `number[]` 传给 `table<integer, string>` 时报告 `param-type-mismatch`。
 - 代码：`script/vm/type.lua` 的 `canCast` 对数组源类型与单一索引声明目标比较键域及元素类型；诊断 provider 继续消费 `ls.vm.canCast`，不加专属判断。
 - 边界：本事实不涵盖 `table<K, V>` 源值到数组、多索引表及类字段/类绑定比较。
+- 状态：成立（2026-12-04）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+
+## T17 已知具名记录按结构宽相容
+
+- 断言：`ls.vm.canCast` 对完整具名记录按字段结构比较：源值包含目标必需字段且字段值可相容才接受；源可选字段不能满足目标必需字段；目标可选字段可缺席；多余源字段允许。已知缺失或类型冲突返回 `false`，未知源形状返回 `nil`。
+- 证据：`test/vm/type-compatibility.lua` 覆盖表字面量、嵌套记录、额外字段、必需/可选字段、字段类型冲突、动态键与注解 `table` 未知形状，并断言严格子类型结果；`test/feature/diagnostic-vm.lua` 验证可空字段返回报告 `return-type-mismatch`，相容记录返回不报告。
+- 代码：`script/vm/type.lua` 的 `canCast` 在基础类型比较前消费记录字段结构；诊断继续通过 `ls.vm.canCast` 查询，不在 provider 特判。
+- 边界：类字段及记录与索引、数组或元组混合形状保持未判定。
 - 状态：成立（2026-12-04）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。

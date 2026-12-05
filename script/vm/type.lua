@@ -501,6 +501,32 @@ local function basicKind(value, abstract)
     end
 end
 
+---@param value? VM.Value
+---@param abstract? VM.Type
+---@return VM.RecordField[]?
+local function recordFields(value, abstract)
+    if abstract then
+        if abstract.type ~= 'table' or abstract.classes or abstract.aliases
+        or abstract.array or abstract.tuple or abstract.indexer or abstract.indexers then
+            return nil
+        end
+        return abstract.fields
+    end
+    if type(value) ~= 'table' or getmetatable(value) ~= nil then
+        return nil
+    end
+    local fields = {}
+    for key, member in pairs(value) do
+        local kind = type(key)
+        if kind == 'string' then
+            fields[#fields+1] = { name = key, value = member }
+        elseif kind ~= 'number' and kind ~= 'boolean' then
+            return nil
+        end
+    end
+    return fields
+end
+
 --- 判断源基础类型能否转到目标类型；尚未支持或规则未定时返回 nil。
 ---@param source? VM.Value
 ---@param target? VM.Value
@@ -561,6 +587,51 @@ local function canCast(source, target, strict)
             return false
         end
         if keyCompatible == true and valueCompatible == true then
+            return true
+        end
+        return nil
+    end
+    if targetType?.fields then
+        local targetFields = recordFields(target, targetType)
+        if not targetFields then
+            return nil
+        end
+        local sourceFields = recordFields(source, sourceType)
+        if not sourceFields then
+            local from = basicKind(source, sourceType)
+            if from == 'any' or from == 'unknown' or from == 'never' then
+                return true
+            end
+            if from and from ~= 'table' then
+                return false
+            end
+            return nil
+        end
+        local fieldsByName = {}
+        for _, field in ipairs(sourceFields) do
+            fieldsByName[field.name] = field
+        end
+        local complete = true
+        for _, targetField in ipairs(targetFields) do
+            local sourceField = fieldsByName[targetField.name]
+            if not sourceField then
+                if not targetField.optional then
+                    return false
+                end
+            else
+                if sourceField.optional and not targetField.optional then
+                    return false
+                end
+                local compatible = canCast(sourceField.value, targetField.value, strict)
+                if compatible == false then
+                    return false
+                end
+                if compatible ~= true then
+                    complete = false
+                end
+            end
+        end
+        if complete then
             return true
         end
         return nil

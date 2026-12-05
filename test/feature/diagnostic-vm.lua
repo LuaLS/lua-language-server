@@ -277,14 +277,70 @@ Consume(x)
 ]], { 'unknown-diag-code' })
 
 expectDiagnostics([[
+--!include print
+---@diagnostic disable: <?unknown-rule-xyz?>
+local x = 1
+print(x)
+]], { 'unknown-diag-code' }, nil, nil, true)
+
+expectDiagnostics([[
 ---@diagnostic disable: unused-local
 local x = 1
 ]], {})
 
 expectDiagnostics([[
+---@diagnostic disable: break-outside
+break
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable: expected-then
+local _ = 1
+]], {})
+
+expectDiagnostics([[
+---@diagnostic disable: expected-then
+if true do
+end
+]], { 'miss-end' })
+
+expectDiagnostics([[
+---@diagnostic disable: typo-rule
+local _ =
+]], { 'miss-exp', 'unknown-diag-code' })
+
+expectDiagnostics([[
 ---@diagnostic disable-next-line: missing-fields
 local x = 1
 Consume(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@diagnostic disable-next-line: missing-fields
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@diagnostic disable: duplicate-set-field
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@diagnostic disable: cast-local-type
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@diagnostic disable: missing-local-export-doc
+local x = 1
+print(x)
 ]], {})
 
 expectDiagnostics([[
@@ -1568,8 +1624,32 @@ Consume(x, y)
 ]], {})
 
 expectDiagnostics([[
+<?foo?> = 1
+]], { 'lowercase-global' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local foo = 1
+print(foo)
+]], {})
+
+expectDiagnostics([[
+--!include print
 foo = 1
+print(foo)
 ]], { 'lowercase-global' })
+
+expectDiagnostics([[
+--!include print
+foo = 1
+print(foo)
+]], {}, { ['Lua.diagnostics.globals'] = { 'foo' } })
+
+expectDiagnostics([[
+--!include print
+foo = 1
+print(foo)
+]], {}, { ['Lua.diagnostics.globalsRegex'] = { '^foo$' } })
 
 expectDiagnostics([[
 local foo = 1
@@ -2332,6 +2412,18 @@ syncFunction()
 ]], { 'await-in-sync' }, anyStatusAwait)
 
 expectDiagnostics([[
+--!include print
+local _ENV = nil
+<?print?>(1)
+]], { 'global-in-nil-env' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+local x = 1
+print(x)
+]], {})
+
+expectDiagnostics([[
 local _ENV = nil
 Consume(1)
 ]], { 'global-in-nil-env' })
@@ -2804,6 +2896,38 @@ expectDiagnostics([[
 ---@type table<string, integer>
 local t = {}
 Consume(t.foo)
+]], {})
+
+expectDiagnostics([[
+local function f()
+    return <?x?>
+end
+f()
+]], { 'undefined-global' }, nil, nil, true)
+
+expectDiagnostics([[
+---@type number
+X = 1
+local function f()
+    return X
+end
+f()
+]], {})
+
+expectDiagnostics([[
+X = 1
+local function f()
+    return X
+end
+f()
+]], {})
+
+expectDiagnostics([[
+--!include print
+local function f()
+    print(1)
+end
+f()
 ]], {})
 
 expectDiagnostics([[

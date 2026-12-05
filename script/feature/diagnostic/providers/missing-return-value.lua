@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
+local returnVisitor = require 'feature.diagnostic.return-visitor'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -24,9 +25,8 @@ local function missingReturnValueProvider(param, callback)
             if found and not uncertain and required and required > 0 then
                 local parameters = ast.first[node]
                 local body = parameters and ast.next[parameters]
-                local statement = body and ast.first[body]
-                while statement do
-                    if ast.kind[statement] == 'return' then
+                if body then
+                    returnVisitor.each(ast, body, function (statement)
                         local values = info.returnValues(ast, statement)
                         local returned
                         if #values == 0 then
@@ -48,8 +48,7 @@ local function missingReturnValueProvider(param, callback)
                                     % { required, returned },
                             }
                         end
-                    end
-                    statement = ast.next[statement]
+                    end)
                 end
             end
         end

@@ -119,8 +119,10 @@ end
 ---@param start integer
 ---@param finish integer
 ---@param message string
-function M.push(callback, code, start, finish, message)
-    callback {
+---@param related? Feature.Diagnostic.Related[]
+function M.push(callback, code, start, finish, message, related)
+    ---@type Feature.Diagnostic
+    local diagnostic = {
         code    = code,
         level   = ls.spec.DiagnosticSeverity.Error,
         start   = start,
@@ -128,6 +130,10 @@ function M.push(callback, code, start, finish, message)
         message = message,
         data    = 'syntax',
     }
+    if related then
+        diagnostic.related = related
+    end
+    callback(diagnostic)
 end
 
 --- 判断范围是否落在字符串或注释内。
@@ -162,7 +168,16 @@ local function syntaxProvider(param, callback)
     end
     for _, err in ipairs(param.errors) do
         local code, message = M.describe(err.code)
-        M.push(callback, code, err.start, err.finish, message)
+        local related
+        if err.related then
+            related = {{
+                uri = param.uri,
+                start = err.related.start,
+                finish = err.related.finish,
+                message = 'This block starts here.',
+            }}
+        end
+        M.push(callback, code, err.start, err.finish, message, related)
     end
 end
 

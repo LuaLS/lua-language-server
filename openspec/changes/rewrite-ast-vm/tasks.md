@@ -259,21 +259,33 @@
 		- [x] 7.4g-CF 循环与诊断指令：迁入泛型 `for` 空块、数值 `for` 中 `break` 后语句及嵌套 `break` 反例、按行及按名字禁用和恢复绑定错误，共 7 条回归，检查报告码和标记范围。
 		- diagnostic 迁移续：核对 `count-down-loop` 与 `duplicate-index` 各 5 条旧例，补齐旧例标记的精确诊断范围及原 `print` 夹具；全部覆盖后清理旧文件和旧加载入口。
 		- diagnostic 迁移续：逐项核对 `empty-block` 11 条、`unused-local` 8 条、`redundant-return` 5 条和 `code-after-break` 5 条旧例；补齐反例、精确诊断范围和原标准库夹具，完整覆盖后清理旧文件及加载入口。
-		- diagnostic 注解迁移续：核对 `duplicate-doc-param`、`duplicate-doc-alias`、`undefined-doc-class` 和 `undefined-doc-param` 各 4 条旧例，补齐精确范围并清理已完整覆盖的旧文件；`duplicate-doc-field` 保留同签名比较未实现项，`doc-field-no-class` 两条旧例报告范围不一致，两个旧文件继续保留。
-		- diagnostic 调用与赋值迁移续：核对 `newline-call`、`newfield-call`、`unknown-cast-variable` 各 3 条与 `redundant-value` 4 条旧例，补齐精确范围及原 `print` 夹具，清理已完整覆盖的旧文件；`unbalanced-assignments` 前 5 条已核对，表字段用例按已确认的新封闭表语义额外报告 `undefined-field`，旧文件保留；`close-non-object` 旧例标记范围不同，旧文件保留。
+		- diagnostic 注解迁移续：核对 `duplicate-doc-param`、`duplicate-doc-alias`、`undefined-doc-class` 和 `undefined-doc-param` 各 4 条旧例，补齐精确范围并清理已完整覆盖的旧文件；`duplicate-doc-field` 保留同签名比较未实现项，`doc-field-no-class` 已确认从注解名到类型末尾的范围并补齐新回归，旧文件保留作对照。
+		- diagnostic 调用与赋值迁移续：核对 `newline-call`、`newfield-call`、`unknown-cast-variable` 各 3 条与 `redundant-value` 4 条旧例，补齐精确范围及原 `print` 夹具，清理已完整覆盖的旧文件；`unbalanced-assignments` 前 5 条已核对，表字段用例按已确认的新封闭表语义额外报告 `undefined-field`，旧文件保留；`close-non-object` 只标记变量名的范围差异已确认并补齐新回归。
 		- diagnostic 全局与指令迁移续：核对 `lowercase-global` 6 条、`global-in-nil-env` 2 条和 `undefined-global` 5 条旧例，补齐精确范围、配置和原 `print` 夹具，清理已完整覆盖的旧文件。
 		- [x] diagnostic 语法恢复：`if`/`elseif` 条件后遇到误用的 `do` 时仍报告 `expected-then`，但将 `do` 作为恢复分隔符而非嵌套块；feature 回归只排除级联 `miss-end`，保留独立 `empty-block`。通过 `parser.snapshot-grammar` 与 `feature.diagnostic-vm`。
 		- diagnostic 返回值与弃用迁移续：核对 `discard-returns` 12 条、`deprecated` 5 条和 `redundant-return-value` 4 条旧例，补齐精确范围、原 `print` 夹具及仅排除目标诊断的反例，清理已完整覆盖的旧文件及入口。
 		- diagnostic 参数数量迁移续：核对 `missing-parameter` 9 条和 `redundant-parameter` 7 条旧例，补齐精确范围、原调用形态和复杂重载反例；按旧例只排除目标诊断时保留同等范围的断言，清理已完整覆盖的旧文件及入口。
+		- diagnostic 数量边界确认：末位实参调用返回数未知时跳过 `missing-parameter`，不沿用旧版按一个实参计数；确认后加入白名单负向回归。
+		- diagnostic 重载调用数量修正：末位重载调用按实际实参筛选签名后统计保证返回数；覆盖所选重载、不同返回数候选及可空返回槽计入实参数。
+		- diagnostic 零返回调用计数：有可达路径且所有推断返回均无值时确认为 0；末位调用按 0 个实参展开，覆盖自然落尾与裸 `return`。
+		- diagnostic 变参返回展开边界：固定返回前缀之后仍有 `...` 时总返回数量未知，缺参诊断跳过并有白名单负向回归。
+		- diagnostic 重载未知返回边界：多个参数匹配候选中任一返回数未知时，即使另一候选已知但不足，也跳过缺参诊断并补白名单负向回归。
+		- diagnostic 重载返回边界确认：函数体返回满足任一已知重载的最小必需数量即可；增加重载返回数不同时的白名单负向回归。
+		- diagnostic 变参返回固定前缀：`missing-return-value` 仍检查 spread 前的固定必需槽，纯变参最低必需数为 0；普通 LuaDoc 与函数类型重载均补白名单位置正反例。
+		- diagnostic 嵌套块返回值：`missing-return-value` 遍历当前函数内嵌套块并跳过内层函数；补嵌套 `if` 精确位置正例和内层函数负例。
+		- diagnostic 嵌套块冗余返回值：`redundant-return-value` 复用函数体返回遍历，检查当前函数内嵌套块并跳过内层函数；补嵌套 `if` 精确位置正例和内层函数隔离负例。
+		- diagnostic 函数类型零返回：无返回列表的 `fun(...)` 最少与最多返回数均为 0；`missing-return-value` 与 `redundant-return-value` 均补重载回归。
+		- [x] 7.4g-MR `missing-return`：按 VM 返回流的自然落尾判断显式必需返回与未注解函数的最低保证返回数；循环可能零次执行时报告，已知 `noreturn` 与确定不落尾的循环不报告。补空函数、分支、循环、可空槽、推断返回、精确位置及旧行为差异回归；`feature.diagnostic-vm` 通过。
 		- diagnostic 禁用与返回数量迁移续：核对 `disable` 6 条和 `missing-return-value` 11 条旧例，补齐精确范围及空函数体、多返回值、变参传播的原始场景；按旧例只排除目标诊断时保留同等范围的断言，清理已完整覆盖的旧文件及入口。
-		- diagnostic 文档签名迁移续：核对 `incomplete-signature-doc` 6 条旧例并补齐原始源码与精确范围，清理已完整覆盖的旧文件及入口；`missing-global-doc` 首条旧例的函数范围与新诊断不同，旧文件保留。
-		- diagnostic 全局文档对账续：为 `missing-global-doc` 已迁 7 条正反旧例补齐原 `print` 夹具，并保留原诊断范围与配置；清理对应旧单例，首条函数范围差异仍保留。
-		- diagnostic 注解对账续：为 `duplicate-doc-field` 4 条活跃旧例及 `circle-doc-class` 2 条反例补齐原 `print` 夹具，清理对应旧单例；前者保留跳过的同签名探针，后者保留诊断范围不同的正例。
+		- diagnostic 文档签名迁移续：核对 `incomplete-signature-doc` 6 条旧例并补齐原始源码与精确范围，清理已完整覆盖的旧文件及入口；`missing-global-doc` 首条旧例的完整函数范围已按确认结果迁入。
+		- diagnostic 全局文档对账续：为 `missing-global-doc` 迁入 7 条正反旧例，补齐原 `print` 夹具、精确诊断范围和配置；旧单例及其加载入口已清理。
+		- diagnostic 注解对账续：为 `duplicate-doc-field` 4 条活跃旧例及 `circle-doc-class` 2 条反例补齐原 `print` 夹具，清理对应旧单例；`duplicate-doc-field` 保留跳过的同签名探针，`circle-doc-class` 按已确认的类名范围补精确回归。
 		- diagnostic 指令与赋值对账续：核对 `doc-field-no-class` 3 条反例、`unknown-diag-code` 9 条、`unbalanced-assignments` 5 条及 `global-element` 5 条旧例，补齐原 `print` 夹具与配置后清理已覆盖单例；各旧文件保留其余范围或行为差异。
 		- diagnostic 基础语义迁移续：核对 `semantic` 8 条旧例，补齐精确范围、原 `print` 夹具和尾随空格，清理已完整覆盖的旧文件及入口；`global-element` 旧例未标记的 `GLOBAL1` 在新实现也报告，原文将其标为 allowed，旧文件保留待确认意图。
 		- diagnostic 语法与去重迁移续：核对 `syntax` 8 条和 `dedupe` 3 条旧例，补齐语法码的严重级别、来源、消息及精确范围，并在完整结果上检查重复位置；清理已完整覆盖的旧文件及入口。
-		- diagnostic 配置与转换迁移续：核对 `config` 7 条旧例，以真实 root 和忽略规则验证忽略文件与库文件设置，清理已完整覆盖的旧文件及入口；`converter` 的基础 LSP 坐标已覆盖，缺失 `end` 的关联信息未复现，旧文件保留。
+		- diagnostic 配置与转换迁移续：核对 `config` 7 条旧例，以真实 root 和忽略规则验证忽略文件与库文件设置，清理已完整覆盖的旧文件及入口；`converter` 的基础 LSP 坐标已覆盖，缺失 `end` 的关联位置现指向未闭合块起始 token，并由新回归断言主诊断及关联范围。
 		- diagnostic 类型名迁移续：核对 `undefined-doc-name` 11 条旧例，补齐精确范围、原函数体与特殊标记，清理已完整覆盖的旧文件及入口；`return-type-mismatch` 补齐 4 条兼容旧例的精确范围，其余旧例继续保留。
+		- diagnostic 泛型实参未定义类型名：按确认结果保留对泛型实参的名称检查，补充 `Map` 的未定义类型实参精确范围回归。
 		- diagnostic 返回类型迁移续：迁入 `return-type-mismatch` 旧文件中的泛型迭代器判空、类数组返回及泛型交集返回 3 条原始反例；两条返回联合类型的表构造旧例未报告预期错误，已记录并保留旧文件。
 		- diagnostic 赋值类型迁移续：迁入 14 条原始旧例，覆盖 Lua 5.5 命名变参、目标范围、可选字段及重复类绑定；记录数组记录字段类型不匹配和缺失必填字段两条旧例未报告的差异，旧文件及未启用探针保留。
 		- diagnostic 参数类型迁移续：逐项迁入前段 11 条活跃旧例，覆盖数组到索引表、短路与字段读取、普通及方法调用的精确范围；泛型迭代器旧例实测报告位置与旧预期不同，已记录并保留旧文件及未启用探针。
@@ -293,6 +305,8 @@
 		- diagnostic 参数类型原例对账续：为迭代器返回槽、动态键、类、联合类型及谓词调用等 9 条原例补齐 `print` 夹具并清理对应旧单例；未通过对照与探针继续保留。
 		- diagnostic 字段原例清理续：复核 22 条已由新套件按原源码、`print`/`setmetatable` 夹具和目标诊断覆盖的旧例，清理对应旧单例；普通表行为差异、类型对照及探针继续保留。
 		- diagnostic 关闭变量对账续：补齐无诊断反例的原 `print` 夹具并清理对应旧单例；正例诊断范围差异仍保留。
+		- diagnostic 全局项对账续：同一未声明全局名的两次赋值分别报告，新增两处精确范围回归；旧版按名称去重实际未生效。
+		- diagnostic LuaDoc 重复字段对账续：同名函数仅在签名结构相同时报重复，形参名不参与比较；不同签名作为重载保留。六条旧例已迁入活动套件并清理旧单例与加载入口。
 		- 实现现状：hover、completion、definition、references、implementation 已基于新 VM；diagnostic 入口与 45 个 provider 已迁移，仅调度待接。旧 references/implementation 的 harness 已改用 `TEST_FRAME` 与 `ls.feature.references/implementation`，但入口仍走 `ls.scope.findSources`（依赖 `document.ast.nodesMap`，新快照没有该表），因此需先把入口迁到 `ls.feature.helper.awaitSnapshot` 再按能力实现；两套用例尚未注册进 `test/feature/init.lua`。其余旧用例约 9300 行（definition 1939、completion 3855、diagnostic 3489），需按能力重写后再分批迁移。
 		- [x] 7.4c-F 嵌套补全接收者：迁入全局表字面量在实参位置的字段、嵌套别名和字段名前缀与点号之间的候选，共 3 条回归。嵌套接收者已求得普通表时按表身份匹配写入，否则按绑定根与静态键路径匹配；不把不同接收者上的写入混为同一组。点号后尚有字段名、函数内独立字段语句与元表返回值在独立字段语句中的补全仍无候选，未迁入。
 		- hover 剩余缺口：`---@async` 的 `async function` 展示、`(upvalue)` 判定、命名 vararg `...args` 的 `{ n: integer } & any[]` 视图、`---@return ... T` 的展开行、`---@see` 与字面量专项条目。

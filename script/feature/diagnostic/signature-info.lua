@@ -107,9 +107,6 @@ function M.returnSlots(signature)
     if signature.canInferReturns or signature.variadicReturns then
         return nil
     end
-    if #signature.returns == 0 then
-        return nil
-    end
     for _, entry in ipairs(signature.returns) do
         if entry.variadic or entry.spread then
             return nil
@@ -122,16 +119,16 @@ end
 ---@param signature VM.Signature
 ---@return integer?
 function M.requiredReturns(signature)
-    if signature.canInferReturns or signature.variadicReturns then
-        return nil
-    end
-    if #signature.returns == 0 then
+    if signature.canInferReturns
+    or signature.variadicReturns and signature.variadicReturnPrefix == nil then
         return nil
     end
     local count = 0
-    for _, entry in ipairs(signature.returns) do
-        if entry.variadic or entry.spread then
-            return nil
+    local limit = signature.variadicReturnPrefix or #signature.returns
+    for index = 1, limit do
+        local entry = signature.returns[index]
+        if not entry or entry.variadic or entry.spread then
+            break
         end
         if not entry.optional and not M.nilable(entry) then
             count = count + 1
@@ -176,22 +173,31 @@ function M.expandedReturns(vm, uri, ast, argument)
     if not ls.vm.isCall(kind) then
         return 1
     end
-    local callee = ast.first[argument]
-    local value = callee and vm:evaluate(uri, callee)
+    local pack = M.returnPack(vm, uri, argument)
+    if not pack or pack.variadic then
+        return nil
+    end
     local count
-    local uncertain = false
-    local found = M.each(value, function (signature)
-        local returns = M.returnsCount(signature)
-        if returns == nil then
-            uncertain = true
-            return
+    for _, alternative in ipairs(pack.alternatives or { pack }) do
+        if alternative.variadic then
+            return nil
+        end
+        local returns
+        if alternative.signature then
+            if alternative.signature.inferredReturnCount ~= nil then
+                returns = alternative.signature.inferredReturnCount
+            else
+                returns = M.returnsCount(alternative.signature)
+            end
+            if returns == nil then
+                return nil
+            end
+        else
+            returns = alternative.n
         end
         if not count or returns < count then
             count = returns
         end
-    end)
-    if not found or uncertain then
-        return nil
     end
     return count
 end

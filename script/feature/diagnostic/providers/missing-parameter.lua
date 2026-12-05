@@ -33,9 +33,7 @@ local function missingParameterProvider(param, callback)
                 if last then
                     local expanded = info.expandedReturns(vm, uri, ast, last)
                     if expanded then
-                        if expanded > 1 then
-                            callArgs = callArgs + expanded - 1
-                        end
+                        callArgs = callArgs - 1 + expanded
                     else
                         known = false
                     end

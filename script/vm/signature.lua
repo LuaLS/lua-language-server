@@ -18,7 +18,9 @@
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
 ---@field canInferReturns? true
 ---@field returnsInferred? true
+---@field inferredReturnCount? integer
 ---@field variadicReturns? true
+---@field variadicReturnPrefix? integer
 
 local signatureKind = {}
 ---@type VM.AnnotationHelpers
@@ -571,6 +573,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         return nil, false
     end
     local canInferReturns
+    local variadicReturnPrefix = variadicReturns and #returns or nil
     if #returns == 0 then
         returns[1] = { type = 'any' }
         canInferReturns = not variadicReturns or nil
@@ -599,6 +602,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         generics = generics,
         canInferReturns = canInferReturns,
         variadicReturns = variadicReturns or nil,
+        variadicReturnPrefix = variadicReturnPrefix,
         async = async,
         nodiscard = nodiscard,
     }, true
@@ -1095,7 +1099,9 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         generics = {},
         variadic = signature.variadic,
         noReturn = signature.noReturn,
+        inferredReturnCount = signature.inferredReturnCount,
         variadicReturns = signature.variadicReturns,
+        variadicReturnPrefix = signature.variadicReturnPrefix,
         async = signature.async,
         nodiscard = signature.nodiscard,
         narrowArguments = signature.narrowArguments,
@@ -1138,7 +1144,10 @@ end
 ---@param signature VM.Signature
 ---@return VM.ValuePack
 local function getReturnPack(signature)
-    local results = { n = 0 }
+    local results = {
+        n = 0,
+        signature = signature,
+    }
     if signature.variadicReturns then
         results.variadic = true
     end
@@ -1404,6 +1413,9 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
         count = math.max(count, values.n)
     end
     if count == 0 then
+        if #packs > 0 then
+            signature.inferredReturnCount = 0
+        end
         return
     end
     local returns = {}

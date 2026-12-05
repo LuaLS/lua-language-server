@@ -179,6 +179,38 @@ break
     lt.assertEquals(items[1].range['end'].character, 5)
 end)
 
+TEST_FRAME([[if true then
+    local x = 1]], function (_, uri)
+    local document = ls.scope.findDocument(uri)
+    assert(document)
+    local diagnostics = ls.feature.diagnostic(uri)
+    local items = converter.convert(document, diagnostics, 'utf-8')
+    local missingEnd
+    local missingEndCount = 0
+    for _, item in ipairs(items) do
+        if item.code == 'miss-end' then
+            missingEnd = item
+            missingEndCount = missingEndCount + 1
+        end
+        assert(item.code ~= 'expected-then')
+    end
+    assert(missingEndCount == 1)
+    assert(missingEnd)
+    lt.assertEquals(missingEnd.range.start.line, 1)
+    lt.assertEquals(missingEnd.range.start.character, 15)
+    lt.assertEquals(missingEnd.range['end'].line, 1)
+    lt.assertEquals(missingEnd.range['end'].character, 15)
+
+    local related = missingEnd.relatedInformation
+    assert(related)
+    lt.assertEquals(#related, 1)
+    lt.assertEquals(related[1].location.uri, uri)
+    lt.assertEquals(related[1].location.range.start.line, 0)
+    lt.assertEquals(related[1].location.range.start.character, 0)
+    lt.assertEquals(related[1].location.range['end'].line, 0)
+    lt.assertEquals(related[1].location.range['end'].character, 2)
+end)
+
 expectDiagnostics([[
 local _ = 1
 ]], {})
@@ -563,7 +595,7 @@ expectDiagnostics([[
 ---@param <?x?> string
 local function _(x)
 end
-]], { 'duplicate-doc-param' }, nil, nil, true)
+]], { 'duplicate-doc-param' }, nil, 'duplicate-doc-param', true)
 
 expectDiagnostics([[
 ---@param x number
@@ -611,21 +643,27 @@ expectDiagnostics([[
 ---@class A
 ---@field <?x?> Class
 ---@field <?x?> Class
-]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, nil, true)
+]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, 'duplicate-doc-field', true)
 
 expectDiagnostics([[
 --!include print
 ---@class Emit
 ---@field on fun(eventName: string, cb: function)
 ---@field on fun(eventName: '"died"', cb: fun(i: integer))
-]], {})
+]], {}, nil, 'duplicate-doc-field')
+
+expectDiagnostics([[
+---@class Returns
+---@field get fun(): string
+---@field get fun(): integer
+]], {}, nil, 'duplicate-doc-field')
 
 expectDiagnostics([[
 ---@class Emit
 ---@field on fun(eventName: string, cb: function)
----@field on fun(eventName: '"died"', cb: fun(i: integer))
----@field on fun(eventName: '"died"', cb: fun(i: integer))
-]], {}, nil, 'duplicate-doc-field')
+---@field <?on?> fun(eventName: '"died"', cb: fun(i: integer))
+---@field <?on?> fun(name: '"died"', cb: fun(other: integer))
+]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, 'duplicate-doc-field', true)
 
 expectDiagnostics([[
 --!include print
@@ -633,7 +671,7 @@ expectDiagnostics([[
 ---@class B
 ---@field [integer] A
 ---@field [A] true
-]], {})
+]], {}, nil, 'duplicate-doc-field')
 
 expectDiagnostics([[
 --!include print
@@ -641,7 +679,7 @@ expectDiagnostics([[
 ---@class B
 ---@field [<?A?>] A
 ---@field [<?A?>] true
-]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, nil, true)
+]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, 'duplicate-doc-field', true)
 
 expectDiagnostics([[
 local function <?f?>()
@@ -901,6 +939,11 @@ expectDiagnostics([[
 ]], {})
 
 expectDiagnostics([[
+---@class Map<K, V>
+---@type Map<string, <?Unknown?>>
+]], { 'undefined-doc-name' }, nil, 'undefined-doc-name', true)
+
+expectDiagnostics([[
 ---@alias B <?AAA?>
 ]], { 'undefined-doc-name' }, nil, nil, true)
 
@@ -926,7 +969,7 @@ local Map = {}
 ---@return V
 function Map:get(key)
 end
-]], {})
+]], { 'missing-return' })
 
 expectDiagnostics([[
 ---@class Container<T>
@@ -1040,20 +1083,20 @@ T.m({}, 1)
 ]], {})
 
 expectDiagnostics([[
----@field x Class
-]], { 'doc-field-no-class' })
+---@<?field x Class?>
+]], { 'doc-field-no-class' }, nil, 'doc-field-no-class', true)
 
 expectDiagnostics([[
 ---@class Class
 
----@field x Class
-]], { 'doc-field-no-class' })
+---@<?field x Class?>
+]], { 'doc-field-no-class' }, nil, 'doc-field-no-class', true)
 
 expectDiagnostics([[
 --!include print
 ---@class Class
 ---@field x Class
-]], {})
+]], {}, nil, 'doc-field-no-class')
 
 expectDiagnostics([[
 --!include print
@@ -1071,11 +1114,17 @@ expectDiagnostics([[
 ]], {})
 
 expectDiagnostics([[
----@class A : B
----@class B : C
----@class C : D
----@class D : A
-]], { 'circle-doc-class', 'circle-doc-class', 'circle-doc-class', 'circle-doc-class' })
+---@class <?A?> : B
+---@class <?B?> : C
+---@class <?C?> : D
+---@class <?D?> : A
+]], { 'circle-doc-class', 'circle-doc-class', 'circle-doc-class', 'circle-doc-class' },
+    nil, 'circle-doc-class', true)
+
+expectDiagnostics([[
+---@class A
+---@class B : A
+]], {}, nil, 'circle-doc-class')
 
 expectDiagnostics([[
 --!include print
@@ -1977,16 +2026,16 @@ expectDiagnostics([[
 ---@return fun(state: V[], control?: integer): integer, V
 ---@return V[]
 ---@return integer
-local function iterate(items) end
+local function iterate(items) <??>end
 
 ---@param json_data { DOC: string }[]
 local function f(json_data)
     for _, section in iterate(json_data) do
         return section.DOC
-    end
+    end<??>
 end
 f({})
-]], {})
+]], { 'missing-return', 'missing-return' }, nil, 'missing-return', true)
 
 expectDiagnostics([[
 ---@type number
@@ -2851,10 +2900,14 @@ test1()
 ]], {}, anyStatusGlobalElement)
 
 expectDiagnostics([[
-GLOBAL1 = "allowed"
 <?global2?> = "not allowed"
 <?GLOBAL3?> = "not allowed"
-]], { 'global-element', 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
+]], { 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
+
+expectDiagnostics([[
+<?REPEATED?> = 1
+<?REPEATED?> = 2
+]], { 'global-element', 'global-element' }, anyStatusGlobalElement, 'global-element', true)
 
 expectDiagnostics([[
 --!include print
@@ -2941,20 +2994,20 @@ end
 ]], {})
 
 expectDiagnostics([[
-local x <close>
-]], { 'close-non-object' })
+local <?x?> <close>
+]], { 'close-non-object' }, nil, 'close-non-object', true)
 
 expectDiagnostics([[
 --!include print
 local x <close> = 1
-]], {})
+]], {}, nil, 'close-non-object')
 
 local anyStatusGlobalDoc = { ['Lua.diagnostics.neededFileStatus'] = { ['missing-global-doc'] = 'Any' } }
 
 expectDiagnostics([[
-function F()
-end
-]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+<?function F()
+end?>
+]], { 'missing-global-doc' }, anyStatusGlobalDoc, 'missing-global-doc', true)
 
 expectDiagnostics([[
 --!include print
@@ -3913,6 +3966,112 @@ f(pair())
 ]], {}, nil, 'missing-parameter')
 
 expectDiagnostics([[
+---@param first integer
+---@param second integer
+local function takes(first, second) end
+---@type any
+local source
+takes(source())
+]], {}, nil, 'missing-parameter')
+
+expectDiagnostics([[
+---@return string
+---@return any ...
+local function spread() end
+
+---@param first string
+---@param second any
+local function takes(first, second) end
+takes(spread())
+]], {}, nil, 'missing-parameter')
+
+expectDiagnostics([[
+local function noReturn() end
+
+---@param required integer
+local function takes(required) end
+<?takes(noReturn())?>
+]], { 'missing-parameter' }, nil, 'missing-parameter', true)
+
+expectDiagnostics([[
+local function noReturn()
+    return
+end
+
+---@param required integer
+local function takes(required) end
+<?takes(noReturn())?>
+]], { 'missing-parameter' }, nil, 'missing-parameter', true)
+
+expectDiagnostics([[
+---@generic T
+---@param value T
+local function noReturn(value) end
+
+---@param required integer
+local function takes(required) end
+<?takes(noReturn('value'))?>
+]], { 'missing-parameter' }, nil, 'missing-parameter', true)
+
+expectDiagnostics([[
+---@overload fun(flag: true): string, string
+---@overload fun(flag: false): string
+local function values(flag) end
+
+---@param first string
+---@param second string
+local function consume(first, second) end
+consume(values(true))
+]], {}, nil, 'missing-parameter')
+
+expectDiagnostics([[
+---@overload fun(flag: true): string, string
+---@overload fun(flag: false): string
+local function values(flag) end
+
+---@param first string
+---@param second string
+local function consume(first, second) end
+<?consume(values(false))?>
+]], { 'missing-parameter' }, nil, 'missing-parameter', true)
+
+expectDiagnostics([[
+---@overload fun(flag: true): string, string
+---@overload fun(flag: false): string
+local function values(flag) end
+
+---@type boolean
+local flag
+---@param first string
+---@param second string
+local function consume(first, second) end
+<?consume(values(flag))?>
+]], { 'missing-parameter' }, nil, 'missing-parameter', true)
+
+expectDiagnostics([[
+---@overload fun(flag: true): string
+---@overload fun(flag: false): string, ... any
+local function values(flag) end
+
+---@type boolean
+local flag
+---@param first string
+---@param second any
+local function consume(first, second) end
+consume(values(flag))
+]], {}, nil, 'missing-parameter')
+
+expectDiagnostics([[
+---@return string, integer?
+local function optional() end
+
+---@param first string
+---@param second integer
+local function consume(first, second) end
+consume(optional())
+]], {}, nil, 'missing-parameter')
+
+expectDiagnostics([[
 ---@param errs integer[]?
 local function f(a, b, errs)
 end
@@ -4046,6 +4205,28 @@ f()
 ]], { 'missing-return-value' }, nil, 'missing-return-value', true)
 
 expectDiagnostics([[
+---@return string
+local function f(condition)
+    if condition then
+        <?return?>
+    end
+    return ''
+end
+f(true)
+]], { 'missing-return-value' }, nil, 'missing-return-value', true)
+
+expectDiagnostics([[
+---@return string
+local function outer()
+    local function inner()
+        return
+    end
+    return ''
+end
+outer()
+]], {}, nil, 'missing-return-value')
+
+expectDiagnostics([[
 ---@return number
 local function f()
     return
@@ -4084,6 +4265,39 @@ local function f()
 end
 f()
 ]], { 'redundant-return' })
+
+expectDiagnostics([[
+---@return string
+---@return ... any
+local function f()
+    <?return?>
+end
+f()
+]], { 'missing-return-value' }, nil, 'missing-return-value', true)
+
+expectDiagnostics([[
+---@return ... any
+local function f()
+    return
+end
+f()
+]], {}, nil, 'missing-return-value')
+
+expectDiagnostics([[
+---@overload fun(): string, ... any
+local function f()
+    <?return?>
+end
+f()
+]], { 'missing-return-value' }, nil, 'missing-return-value', true)
+
+expectDiagnostics([[
+---@overload fun(flag: true): string
+---@overload fun(flag: false)
+local function f(flag)
+    return
+end
+]], {}, nil, 'missing-return-value')
 
 expectDiagnostics([[
 ---@return boolean ok, string[] outputPaths, (string|nil)[]? errs
@@ -4174,6 +4388,15 @@ f()
 ]], {})
 
 expectDiagnostics([[
+---@overload fun(mode: true): string
+---@param mode boolean
+---@return string, integer
+local function f(mode)
+    return ''
+end
+]], {}, nil, 'missing-return-value')
+
+expectDiagnostics([[
 ---@return ... any
 local function spread()
     return 1
@@ -4208,6 +4431,36 @@ f()
 ]], { 'redundant-return-value' }, nil, nil, true)
 
 expectDiagnostics([[
+---@overload fun(flag: false)
+local function f(flag)
+    return <?1?>
+end
+f(false)
+]], { 'redundant-return-value' }, nil, nil, true)
+
+expectDiagnostics([[
+---@return number
+local function f(condition)
+    if condition then
+        return 1, <?true?>
+    end
+    return 1
+end
+f(true)
+]], { 'redundant-return-value' }, nil, nil, true)
+
+expectDiagnostics([[
+---@return number
+local function outer()
+    local function inner()
+        return 1, true
+    end
+    return 1
+end
+outer()
+]], {}, nil, 'redundant-return-value')
+
+expectDiagnostics([[
 ---@return number, number?
 local function f()
     return 1, 1
@@ -4222,6 +4475,95 @@ local function f()
 end
 f()
 ]], {})
+
+expectDiagnostics([[
+---@type fun():number
+local function f()
+<??>end
+]], { 'missing-return' }, nil, 'missing-return', true)
+
+expectDiagnostics([[
+---@return number
+local function f(condition)
+    if condition then
+        return 1
+    end<??>
+end
+]], { 'missing-return' }, nil, 'missing-return', true)
+
+expectDiagnostics([[
+---@return number
+local function f(condition)
+    if condition then
+        return 1
+    else
+        return 2
+    end
+end
+]], {}, nil, 'missing-return')
+
+expectDiagnostics([[
+---@noreturn
+local function terminate() end
+---@return number
+local function f(condition)
+    while condition do
+        if condition then
+            return 1
+        else
+            return 2
+        end
+    end<??>
+end
+]], { 'missing-return' }, nil, 'missing-return', true)
+
+expectDiagnostics([[
+---@return number
+local function f()
+    while true do
+        if condition then
+            return 1
+        end
+    end
+end
+]], {}, nil, 'missing-return')
+
+expectDiagnostics([[
+---@noreturn
+local function terminate() end
+
+---@return number
+local function f(condition)
+    while condition do
+        if condition then
+            return 1
+        end
+    end
+    terminate()
+end
+]], {}, nil, 'missing-return')
+
+expectDiagnostics([[
+---@return number?
+local function f()
+end
+]], {}, nil, 'missing-return')
+
+expectDiagnostics([[
+local function f(condition)
+    if condition then
+        return unknown()
+    end
+end
+]], {}, nil, 'missing-return')
+
+expectDiagnostics([[
+local function f(condition)
+    if condition then
+        return 1
+    end<??>
+end
+]], { 'missing-return' }, nil, 'missing-return', true)
 
 expectDiagnostics([[
 local opt = { timeout = 1 }

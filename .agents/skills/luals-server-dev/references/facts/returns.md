@@ -413,15 +413,29 @@
 
 ## 诊断：签名槽位计数与 nil 兼容性
 
-- 断言：最少实参数量取从右往左第一个不可 `nil` 的形参下标；形参未注解按 `any`、基础非空类型名（`boolean`/`string`/`integer`/`float`/`number`/`table`/`function`/`thread`/`userdata`）不可 `nil`，其余按可能 `nil`。最多实参数量为形参数量，变参签名视为无限。返回必要数量统计非可选且不可 `nil` 的注解返回槽；返回槽上限为注解返回数量；含可选、展开或 `...` 返回时不判定。末位实参为调用且返回值数量可确定时参与实参数量展开，数量无法确定时不报告缺少参数。方法调用按隐式 `self` 平移最少/最多数量。
-- 证据：`test/feature/diagnostic-vm.lua`（`missing-parameter` 的 `any`/`boolean` 组合与 `pair()` 展开、`redundant-parameter` 的变参/重载/方法、`missing-return-value` 的可选返回与调用展开、`redundant-return-value` 的返回槽上限）。
-- 代码：`script/feature/diagnostic/signature-info.lua`；`script/feature/diagnostic/providers/missing-parameter.lua`、`redundant-parameter.lua`、`missing-return-value.lua`、`redundant-return-value.lua`。
-- 状态：成立（2026-12-03）。
+- 断言：最少实参数量取从右往左第一个不可 `nil` 的形参下标；形参未注解按 `any`、基础非空类型名（`boolean`/`string`/`integer`/`float`/`number`/`table`/`function`/`thread`/`userdata`）不可 `nil`，其余按可能 `nil`。最多实参数量为形参数量，变参签名视为无限。`missing-return-value` 的必要数量统计 spread 之前非可选且不可 `nil` 的固定注解槽；函数类型的 variadic/spread 尾槽不计入，普通 LuaDoc 变参签名记录固定前缀长度；纯变参签名最低必需数为 0。函数类型未写返回列表时最少必需数与返回槽上限均为 0；函数声明未注解返回时仍由 `canInferReturns` 表示未知。返回槽上限和调用展开仍把 `...` 总数视为未知。重载返回数量不同时，函数体返回满足任一已知签名的最小必需数量即可。末位实参为调用时，按实参匹配重载后以仍匹配结果的最小保证返回数展开；若任一仍匹配候选的返回数未知，则整体跳过缺参诊断；带固定前缀的 `...` 变参返回也按总数未知处理。函数体推断完成且至少一条可达路径上所有返回均无值时，签名单独记录推断返回数为 0，不改变原 `any` 返回类型视图；末位调用以展开数量替换其实参占位。方法调用按隐式 `self` 平移最少/最多数量。
+- 证据：`test/feature/diagnostic-vm.lua`（`missing-parameter` 的 `any`/`boolean` 组合、`pair()` 展开、`source()` 未知返回与固定前缀 `spread()` 变参返回均跳过、空函数体/裸 `return`/泛型实例的零返回展开、`values(true)`/`values(false)` 重载分派、多个布尔重载候选仍匹配时取最小返回数、已知短返回候选与未知变参返回候选仍匹配时跳过及可空返回槽仍计入实参数；`missing-return-value` 的可选返回、调用展开、重载最小必需数量、普通声明和函数类型重载的固定 spread 前缀正例、纯变参负例、嵌套块中的精确位置正例及内层函数边界负例；无返回列表的 `fun(flag: false)` 重载不要求返回值且限制最多返回槽为 0）；`test/vm/evaluation.lua`（空函数签名仍保持 `any` 返回视图）；`redundant-parameter` 的变参/重载/方法；`redundant-return-value` 的返回槽上限。
+- 代码：`script/feature/diagnostic/signature-info.lua` 的 `returnSlots`、`requiredReturns`；`script/feature/diagnostic/providers/missing-parameter.lua` 的展开计数；`script/feature/diagnostic/providers/redundant-parameter.lua`、`missing-return-value.lua` 的嵌套块遍历与内层函数隔离、`redundant-return-value.lua`；`script/vm/signature.lua` 的返回包来源签名、零返回元数推断及 `variadicReturnPrefix` 元数据；`script/vm/semantic.lua` 的 `VM.ValuePack`。
+- 状态：成立（2026-12-05）；`missing-return-value` 检查固定变参前缀及嵌套块返回，不穿透内层函数；无返回列表的函数类型最少/最多均为 0；调用展开数量仍未知。
+
+## 诊断：嵌套块中的多余返回值
+
+- 断言：`redundant-return-value` 检查当前函数体内嵌套块中的 `return`，但不把内层函数的返回按外层签名计数。
+- 证据：`test/feature/diagnostic-vm.lua`（嵌套 `if` 中多余值的精确位置正例；内层函数返回不受外层签名影响的负例）。
+- 代码：`script/feature/diagnostic/return-visitor.lua`；`script/feature/diagnostic/providers/redundant-return-value.lua`。
+- 状态：成立（2026-12-05）；与 `missing-return-value` 共用遍历器，跳过内层函数。
 
 ## 诊断：实参与返回按 VM 求值槽位比较，变参返回计数未知
 
 - 断言：参数类型与返回值类型诊断按 VM 实参槽 / 返回槽逐槽比较：末位调用用 `VM:evaluateReturns` 展开全部返回槽，非末位与括号只取一项，各返回路径长度不一致的槽位不比较，求值未完成的槽位跳过。函数体返回推断完成（`returnsInferred`）后 `returnsCount` 采用推断槽数；`---@return ...` 这类变参返回在签名上标记 `variadicReturns`，返回包标记 `variadic`，函数体返回推断遇到该标记即放弃，缺少参数与返回数量检查保持未知。`mergeReturnPacks` 保留变参标记。
-- 证据：`test/feature/diagnostic-vm.lua`（CR-018 推断/注解双返回与括号限制、CR-020 第二实参槽不匹配、CR-019 直接返回调用与非末位调用；原 `spread`/`wait` 链保持无诊断）。
+- 证据：`test/feature/diagnostic-vm.lua`（CR-018 推断/注解双返回与括号限制、CR-020 第二实参槽不匹配、CR-019 直接返回调用与非末位调用；带固定返回前缀的 `spread()` 在缺参诊断中按未知数量跳过；原 `spread`/`wait` 链保持无诊断）。
 - 代码：`script/vm/semantic.lua` 的 `VM:evaluateReturns`；`script/vm/signature.lua` 的 `declaredSignature`、`instantiateSignature`、`getReturnPack`、`inferFunctionReturns`；`script/vm/signature-overload.lua` 的 `mergeReturnPacks`；`script/feature/diagnostic/signature-info.lua` 的 `returnsCount`、`returnPack`、`packSlot`。
-- 边界：变参返回的调用按一个 `any` 槽参与类型检查；展开数量未知的实参不参与缺少参数判断。
-- 状态：成立（2026-12-03）。
+- 边界：变参返回的调用按一个 `any` 槽参与类型检查；展开数量未知的实参不参与缺少参数判断，即使旧版会将无匹配签名的调用按一个实参计数。
+- 状态：成立（2026-12-05）。
+
+## 诊断：函数可能自然落尾时缺少必需返回
+
+- 断言：`missing-return` 只在 VM `returnFlows[node].fallsThrough` 为真且函数保证至少返回一个槽时报告。显式签名使用 `signature-info.requiredReturns`；未注解函数按可达 `return` 语句的最低保证数量判断，裸 `return` 或无法确定的末位调用使最低数为 0，没有可达 `return` 时不从空体推断返回要求。可空签名槽不要求显式返回；meta 根中的空函数体不报告。循环可零次执行而导致自然落尾时报告；确定不落尾的循环与已知 `noreturn` 调用不报告。
+- 证据：`test/feature/diagnostic-vm.lua`（空函数必需签名、条件分支落尾与完整分支、可能零次执行的循环、确定不退出的循环、显式 `noreturn`、可空返回槽、未注解函数及裸 `return` 的最低保证数；循环迭代器返回例同时精确断言空 stub 与循环后落尾位置）。
+- 代码：`script/feature/diagnostic/providers/missing-return.lua`；`script/vm/flow.lua` 的 `returnFlows`。
+- 状态：成立（2026-12-05）；`bin\\lua-language-server.exe --test feature.diagnostic-vm` 通过。按已确认的 flow 落尾语义，循环可能跳过时报告，即使旧版对循环体各分支均返回的例子不报告。

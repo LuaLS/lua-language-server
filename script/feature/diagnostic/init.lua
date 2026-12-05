@@ -22,7 +22,7 @@ local disable = require 'feature.diagnostic.disable'
 ---@field scope Scope
 ---@field document Document
 ---@field ast LuaParser.Ast
----@field errors { code: string, start: integer, finish: integer }[]
+---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
 ---@field text string
 
 ---@alias Feature.Diagnostic.Provider async fun(param: Feature.Diagnostic.Param, callback: fun(diag: Feature.Diagnostic))
@@ -200,6 +200,7 @@ require 'feature.diagnostic.providers.global-in-nil-env'
 require 'feature.diagnostic.providers.deprecated'
 require 'feature.diagnostic.providers.missing-parameter'
 require 'feature.diagnostic.providers.redundant-parameter'
+require 'feature.diagnostic.providers.missing-return'
 require 'feature.diagnostic.providers.missing-return-value'
 require 'feature.diagnostic.providers.redundant-return-value'
 require 'feature.diagnostic.providers.undefined-field'

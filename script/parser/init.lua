@@ -25,7 +25,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field first table<integer, integer?>
 ---@field next table<integer, integer?>
 ---@field data table<integer, any>
----@field errors { code: string, start: integer, finish: integer }[]
+---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
 ---@field positions integer[]
 ---@field numberSuffixes table<integer, string?>
 ---@field comments integer[]
@@ -93,9 +93,15 @@ local function parse(text, options, termOnly)
     ---@param code string
     ---@param token? string
     ---@param start? integer
-    local function report(code, token, start)
+    ---@param related? { start: integer, finish: integer }
+    local function report(code, token, start, related)
         start = start or #text
-        ast.errors[#ast.errors+1] = { code = code, start = start, finish = start + (token and #token or 0) }
+        ast.errors[#ast.errors+1] = {
+            code = code,
+            start = start,
+            finish = start + (token and #token or 0),
+            related = related,
+        }
     end
 
     ---@param minimum integer
@@ -446,7 +452,14 @@ local function parse(text, options, termOnly)
             tokens:next()
             finish = closeStart + #closing
         else
-            report('expected-' .. expected, closing, closeStart)
+            local related
+            if expected == 'end' then
+                local opening = text:match('^[%a]+', start + 1)
+                if opening then
+                    related = { start = start, finish = start + #opening }
+                end
+            end
+            report('expected-' .. expected, closing, closeStart, related)
         end
         guide.setRange(ast, nodeId, start, finish)
         return finish, closed

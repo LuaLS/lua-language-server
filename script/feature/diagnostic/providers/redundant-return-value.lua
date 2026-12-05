@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
+local returnVisitor = require 'feature.diagnostic.return-visitor'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -22,9 +23,8 @@ local function redundantReturnValueProvider(param, callback)
             if slots and not unbounded then
                 local parameters = ast.first[node]
                 local body = parameters and ast.next[parameters]
-                local statement = body and ast.first[body]
-                while statement do
-                    if ast.kind[statement] == 'return' then
+                if body then
+                    returnVisitor.each(ast, body, function (statement)
                         local values = info.returnValues(ast, statement)
                         if #values > slots then
                             local message = 'This function can only return up to {} value(s) but instead it is returning {}.'
@@ -40,8 +40,7 @@ local function redundantReturnValueProvider(param, callback)
                                 }
                             end
                         end
-                    end
-                    statement = ast.next[statement]
+                    end)
                 end
             end
         end

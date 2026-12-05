@@ -1,5 +1,11 @@
 ---@alias VM.Value number|boolean|string|table
----@alias VM.ValuePack { n: integer, variadic?: true, [integer]: VM.Value?, alternatives?: VM.ValuePack[] }
+---@alias VM.ValuePack {
+---    n: integer,
+---    variadic?: true,
+---    signature?: VM.Signature,
+---    [integer]: VM.Value?,
+---    alternatives?: VM.ValuePack[],
+---}
 
 ---@class VM
 ---@field values table<Uri, table<integer, VM.Value?>?>

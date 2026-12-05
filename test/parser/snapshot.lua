@@ -78,13 +78,15 @@ return x
     errors = { { code = 'expected-expression', start = 15 } },
 }
 
-TEST [[do local x = 1]] {
+local unclosedDo = TEST [[do local x = 1]] {
     tree = {
         kind = 'chunk',
         { kind = 'do', { kind = 'local', { kind = 'name', data = 'x' }, { kind = 'integer', data = 1 } } },
     },
     errors = { { code = 'expected-end', start = 14 } },
 }
+assert(unclosedDo.errors[1].related.start == 0)
+assert(unclosedDo.errors[1].related.finish == 2)
 
 TEST [[
 local x = object.

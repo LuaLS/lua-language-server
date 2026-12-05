@@ -93,21 +93,32 @@
 
 ### D7 已记录的实现近似与诊断差异（待处理或待确认）
 
-- [ ] `undefined-doc-name`：泛型名按块从声明处向后可见，未按具体类型表达式收窄；`Map<Undefined>` 一类泛型实参会检查（旧版跳过）。
-- [ ] `circle-doc-class`：报告范围为类名而非整条注解（快照 `class` 节点范围只含类名）。
-- [ ] `global-element`：按每次赋值报告（旧版去重逻辑实际未生效）。
-- [ ] `duplicate-doc-field`：同签名 `fun` 重载一律跳过，不做签名比较。
-- [ ] `missing-parameter` / `missing-return-value`：无法确定的推断返回、重载集合与 `...` 展开保守跳过。
+- [x] `undefined-doc-name`：泛型形参按块从声明处向后可见；已定义类型的泛型实参若含未定义类型名，仍报告此诊断，已补精确位置回归。
+- [x] `circle-doc-class`：已确认采用当前实现的类名范围，不包含继承类型表达式；新回归精确断言循环类名位置，并显式排除无环继承时的此诊断。
+- [x] `global-element`：同一未声明全局名的每次赋值分别报告；旧版去重逻辑实际未生效，已补两处精确范围回归。
+- [x] `duplicate-doc-field`：同名 `fun` 字段仅在函数签名结构相同时报告重复；形参名不参与比较，不同签名保留为重载。旧例已迁入并清理。
+- [x] `missing-parameter`（末位调用返回数量未知）：确认保守跳过，不沿用旧版无匹配签名时按一个实参计数的行为；已补白名单负向回归。
+- [x] `missing-parameter`（末位实参为重载调用）：先按实际实参匹配签名，再按匹配结果的最小保证返回数展开；未匹配的短返回签名不再造成误报。
+- [x] `missing-parameter`（推断可证零返回）：有可达返回路径且所有路径均不产生返回值时，末位调用按 0 个实参展开；覆盖自然落尾和裸 `return`。
+- [x] `missing-parameter`（末位 `...` 变参返回）：即使有固定返回槽前缀，总返回数量仍未知，跳过缺参诊断；已补白名单负向回归。
+- [x] `missing-parameter`（仍匹配的重载含未知返回数）：即使另一个可匹配候选返回数已知但不足，整体仍按未知跳过；已补布尔实参的白名单负向回归。
+- [x] `missing-return-value`（已知重载返回数量不同）：函数体返回满足任一重载即可；最低必需返回数量规则已补白名单负向回归。
+- [x] `missing-return-value`（固定前缀后有 `...`）：固定前缀仍作为最低必需返回数，纯变参签名不要求固定返回槽；覆盖 LuaDoc 声明和函数类型重载的白名单位置正反例。
+- [x] `missing-return-value`（嵌套块返回）：检查当前函数内嵌套块中的 `return`，但跳过内层函数；已补精确位置正例和边界负例。
+- [x] `redundant-return-value`（嵌套块返回）：检查当前函数内嵌套块中的 `return`，但跳过内层函数；已补精确位置正例和内层函数隔离负例。
+- [x] `missing-return-value` / `redundant-return-value`（函数类型无返回列表）：`fun(...)` 未列返回槽表示最少与最多均为 0；不同于函数声明未注解返回时的推断未知。
+- [x] `missing-return`（控制流自然落尾）：按 VM `returnFlows[node].fallsThrough` 判断；循环可能零次执行导致自然落尾时报告，即使旧版不报告循环体各分支均返回的例子。未注解函数按可达返回路径的最低保证数量过滤；空函数、可空返回、已知 `noreturn` 与确定不落尾循环均有回归。
+- [ ] `missing-parameter` / `missing-return-value`（未知边界）：无法确定的其他推断返回，以及未覆盖的 `missing-return-value` 重载边界仍待逐项核对。
 
 以下 `GLOBAL1`、范围、额外诊断及转换旧例差异记录于 **2026-12-05**：
 
-- [ ] `global-element` 旧例的 `GLOBAL1` 赋值文本为 `allowed`，但未配置白名单，旧断言也未要求该处不报告；新实现实测报告该处及另外两处标记，旧文件保留待确认意图。
-- [ ] `doc-field-no-class`：两条旧例标记范围只含字段名和类型，新诊断均从注解名 `field` 开始，覆盖到类型末尾；旧文件保留，尚未决定范围是否兼容。
-- [ ] `close-non-object`：旧例标记变量名及其 `<close>` 属性，新诊断只标记变量名；旧文件保留，尚未决定范围是否兼容。
+- [x] `global-element` 旧例只明确标记 `global2` 与 `GLOBAL3`；未标记的 `GLOBAL1 = "allowed"` 不构成正向或负向断言。活动回归现只断言两个标记位置并移除未指定的赋值，旧单例已完整迁入并清理。
+- [x] `doc-field-no-class`：已确认采用当前实现范围，从注解名 `field` 开始，覆盖字段名和类型；新回归精确断言范围，并检查同组 `@class` 时该码不出现。
+- [x] `close-non-object`：已确认只标记变量名，不扩展到 `<close>` 属性。新回归断言诊断码与变量名精确范围，并对有初始化值的同类声明显式排除此诊断。
 - [x] `unbalanced-assignments`：表字段赋值的旧例不允许 `undefined-field`；使用原 `print` 夹具实测新诊断额外报告该码，符合已确认的普通表缺失字段行为，旧文件保留。
 - [x] `unknown-diag-code`：已修复 `if`/`elseif` 条件后误用 `do` 的恢复：仍报告 `expected-then`，并消费 `do` 作为分隔符，避免级联 `miss-end`。回归只排除 `miss-end`；空分支的 `empty-block` 是独立诊断，不纳入此例断言。验证：`parser.snapshot-grammar`、`feature.diagnostic-vm`。
-- [ ] `missing-global-doc`：无注解全局函数的旧例标记包含 `function` 关键字，新诊断从函数名开始，均延伸到函数末尾；旧文件保留，尚未决定范围是否兼容。
-- [ ] `converter`：缺失 `end` 的旧例期望一个指向当前文件的 `relatedInformation`，新快照诊断转换后实测没有关联信息；旧文件保留。
+- [x] `missing-global-doc`：按确认结果将整体缺文档诊断范围扩展到函数声明，从 `function` 关键字至 `end`；新回归精确断言范围，完整迁入后清理旧测试文件及加载入口。
+- [x] `converter`：已按确认结果为缺失 `end` 的 `miss-end` 补充同 URI 的 `relatedInformation`，范围精确指向未闭合块起始 token；parser 快照和 `feature.diagnostic-vm` 分别验证范围数据及 LSP 转换，旧文件保留作对照。
 
 ## 三、definition 迁移边界（7.4d）
 

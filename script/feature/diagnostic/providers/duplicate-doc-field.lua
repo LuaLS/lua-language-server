@@ -27,6 +27,50 @@ function M.keyOf(ast, entry)
     end
 end
 
+---@param ast LuaParser.Ast
+---@param left integer
+---@param right integer
+---@return boolean
+local function sameFunctionType(ast, left, right)
+    local pending = { {
+        left   = left,
+        right  = right,
+        parent = nil,
+    } }
+    local index = 1
+    while index <= #pending do
+        local pair = pending[index]
+        index = index + 1
+        local leftKind = ast.kind[pair.left]
+        local rightKind = ast.kind[pair.right]
+        if leftKind ~= rightKind then
+            return false
+        end
+        local isParameterOrReturnName = leftKind == 'cat-entry-name'
+            and (pair.parent == 'cat-param'
+              or pair.parent == 'cat-return'
+              or pair.parent == 'cat-return-entry')
+        if not isParameterOrReturnName and ast.data[pair.left] ~= ast.data[pair.right] then
+            return false
+        end
+        local leftChild = ast.first[pair.left]
+        local rightChild = ast.first[pair.right]
+        while leftChild and rightChild do
+            pending[#pending+1] = {
+                left   = leftChild,
+                right  = rightChild,
+                parent = leftKind,
+            }
+            leftChild = ast.next[leftChild]
+            rightChild = ast.next[rightChild]
+        end
+        if leftChild ~= rightChild then
+            return false
+        end
+    end
+    return true
+end
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
@@ -36,7 +80,7 @@ local function duplicateDocFieldProvider(param, callback)
     for node, kind in ipairs(ast.kind) do
         if kind == 'class' then
             local group = ast.annotationGroups[node]
-            ---@type table<string, { key: integer, start: integer, finish: integer }[]>
+            ---@type table<string, { key: integer, start: integer, finish: integer, functionType?: integer }[]>
             local groups = {}
             local annotation = ast.next[node]
             while group and annotation and ast.annotationGroups[annotation] == group
@@ -44,19 +88,24 @@ local function duplicateDocFieldProvider(param, callback)
             do
                 if ast.kind[annotation] == 'cat-field' then
                     local entry = ast.first[annotation]
-                    local keyText, keyNode = M.keyOf(ast, entry)
-                    if keyNode then
-                        local value = ast.next[keyNode]
-                        if  keyText
-                        and not (value and ast.kind[value] == 'cat-function')
-                        then
-                            local list = groups[keyText]
-                            if not list then
-                                list = {}
-                                groups[keyText] = list
+                    if entry then
+                        local keyText, keyNode = M.keyOf(ast, entry)
+                        if keyNode then
+                            local value = ast.next[keyNode]
+                            if keyText then
+                                local list = groups[keyText]
+                                if not list then
+                                    list = {}
+                                    groups[keyText] = list
+                                end
+                                local start, finish = guide.getRange(ast, keyNode)
+                                list[#list+1] = {
+                                    key          = keyNode,
+                                    start        = start,
+                                    finish       = finish,
+                                    functionType = value and ast.kind[value] == 'cat-function' and value or nil,
+                                }
                             end
-                            local start, finish = guide.getRange(ast, keyNode)
-                            list[#list+1] = { key = keyNode, start = start, finish = finish }
                         end
                     end
                 end
@@ -65,9 +114,26 @@ local function duplicateDocFieldProvider(param, callback)
             for keyText, list in pairs(groups) do
                 if #list >= 2 then
                     for index, item in ipairs(list) do
-                        if not reported[item.key] then
+                        local other
+                        for otherIndex, candidate in ipairs(list) do
+                            if index ~= otherIndex then
+                                local itemFunctionType = item.functionType
+                                local candidateFunctionType = candidate.functionType
+                                if itemFunctionType then
+                                    if candidateFunctionType then
+                                        if sameFunctionType(ast, itemFunctionType, candidateFunctionType) then
+                                            other = candidate
+                                            break
+                                        end
+                                    end
+                                elseif not candidateFunctionType then
+                                    other = candidate
+                                    break
+                                end
+                            end
+                        end
+                        if other and not reported[item.key] then
                             reported[item.key] = true
-                            local other = index == 1 and list[2] or list[1]
                             callback {
                                 code    = 'duplicate-doc-field',
                                 level   = 0,

@@ -4,11 +4,12 @@
 ---@param script string
 ---@param expected string[]
 ---@param kind integer
-local function expectCompletion(script, expected, kind)
+---@param config? table<string, any>
+local function expectCompletion(script, expected, kind, config)
     local results = TEST_FRAME(script, function (catched, uri)
         local cursor = catched['?'][1][1]
         return ls.feature.completion(uri, cursor)
-    end)
+    end, config)
 
     lt.assertEquals(#results, #expected, script)
     for index, label in ipairs(expected) do
@@ -255,3 +256,30 @@ expectCompletion([[
 local t = {}
 t.loc<??>
 ]], {}, ls.spec.CompletionItemKind.Keyword)
+
+local legacyCompletionConfig = { ['Lua.completion.callSnippet'] = 'Both' }
+
+expectCompletion('local s = "a:<??>"', {}, ls.spec.CompletionItemKind.Text, legacyCompletionConfig)
+
+expectCompletion([[
+local function f(a, <??>)
+end
+]], {}, ls.spec.CompletionItemKind.Variable, legacyCompletionConfig)
+
+for _, script in ipairs {
+    [[
+local t = x[<??>]
+]],
+    [[
+local x = {
+<??>
+})
+]],
+} do
+    local results = TEST_FRAME(script, function (catched, uri)
+        return ls.feature.completion(uri, catched['?'][1][1])
+    end, legacyCompletionConfig)
+    for _, result in ipairs(results) do
+        assert(result.label ~= 'do')
+    end
+end

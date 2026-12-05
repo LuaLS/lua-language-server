@@ -1864,6 +1864,31 @@ needInt(a & b)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+---@param s string
+---@return integer
+local function len(s) end
+
+---@param v number|string
+local function f(v)
+    X = len(v)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@class AnyMemberNode
+---@field [integer] AnyMemberNode | any
+
+---@param s string
+local function f(s)
+end
+
+---@param o AnyMemberNode
+local function g(o)
+    f(o[1])
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
 ---@return fun(): string?, string?
 local function each() end
 

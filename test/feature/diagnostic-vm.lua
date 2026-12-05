@@ -2648,12 +2648,49 @@ f()
 ]], { 'return-type-mismatch' })
 
 expectDiagnostics([[
+local function log(msg) end
+
 ---@param value integer?
 ---@return { f: integer }
 local function make(value)
+    if not value then
+        log('miss')
+    end
     return <?{ f = value }?>
 end
 make(1)
+]], { 'return-type-mismatch' }, nil, nil, true)
+
+expectDiagnostics([[
+---@param log any
+---@param value integer?
+---@return { f: integer }
+local function make(value, log)
+    if not value then
+        log('miss')
+    end
+    return <?{ f = value }?>
+end
+make(1, nil)
+]], { 'return-type-mismatch' }, nil, nil, true)
+
+expectDiagnostics([[
+---@noreturn
+local function fatal(msg) end
+
+local function ok(msg) end
+
+---@param callback fun(msg: any)
+---@param value integer?
+---@return { f: integer }
+local function make(value, callback)
+    if not value then
+        callback('miss')
+    end
+    return <?{ f = value }?>
+end
+make(1, fatal)
+make(1, ok)
 ]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[

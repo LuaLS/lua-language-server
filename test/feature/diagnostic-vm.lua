@@ -2578,8 +2578,8 @@ f()
 expectDiagnostics([[
 local function f(x)
 end
-f(1, 2)
-]], { 'redundant-parameter' })
+f(1, <?2?>)
+]], { 'redundant-parameter' }, nil, nil, true)
 
 expectDiagnostics([[
 local function f(x)
@@ -2597,8 +2597,8 @@ expectDiagnostics([[
 local t = {}
 function t:m(x)
 end
-t:m(1, 2)
-]], { 'redundant-parameter' })
+t:m(1, <?2?>)
+]], { 'redundant-parameter' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@overload fun(x: number, y: number)
@@ -2613,6 +2613,24 @@ local function g(f, x)
 end
 g(function () return '' end, 1)
 ]], {})
+
+expectDiagnostics([[
+---@overload fun(f: fun(): string, x: integer)
+local function g(f, x) end
+g(function () return '' end, 1)
+]], {}, nil, 'redundant-parameter')
+
+expectDiagnostics([[
+---@overload fun(f: integer|async fun(...):..., index: integer): string, any
+---@param thread thread
+---@param f integer|async fun(...):...
+---@param index integer
+---@return string name
+---@return any value
+local function getlocal(thread, f, index) end
+
+local n, l = getlocal(1, 2)
+]], {}, nil, 'redundant-parameter')
 
 expectDiagnostics([[
 local function f(x, y)
@@ -2634,8 +2652,8 @@ expectDiagnostics([[
 ---@param c any
 local function f(a, b, c)
 end
-f(1)
-]], { 'missing-parameter' })
+<?f(1)?>
+]], { 'missing-parameter' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@param a any
@@ -2652,6 +2670,30 @@ function t:m(x, y)
 end
 t:m(1)
 ]], {})
+
+expectDiagnostics([[
+local lines = {}
+---@type any
+local line
+table.insert(lines, line)
+]], {}, nil, 'missing-parameter')
+
+expectDiagnostics([[
+---@param errs integer[]?
+local function f(a, b, errs) end
+f(1, 2)
+]], {}, nil, 'missing-parameter')
+
+expectDiagnostics([[
+---@return integer, integer
+local function pair() return 1, 2 end
+
+---@param a integer
+---@param b integer
+local function f(a, b) end
+
+f(pair())
+]], {}, nil, 'missing-parameter')
 
 expectDiagnostics([[
 ---@param errs integer[]?

@@ -87,7 +87,7 @@
   ② `?` 后缀在 `catarray` 上被丢掉（`coder/cat.lua` 的 catarray provider 没并 `nil`），
   于是 `---@param errs typecheck.err[]?` 的形参被当成必填 → `vm.canCastType(uri, def, ref)` 被报
   「requires 4 argument(s)」；现在 `integer[]?` 的类型是 `integer[] | nil`（顺带修掉 1 处
-  param-type-mismatch）。回归测试：`test/feature/diagnostic/missing-parameter.lua`、
+  param-type-mismatch）。回归测试：`test/feature/diagnostic-vm.lua`、
   `test/coder/type-annotation.lua`。
 
 - `redundant-parameter` 误报：内联 `fun(...)` 出现在**列表项的类型位置**时，它的返回值列表会把外层列表的
@@ -99,7 +99,7 @@
   列表在 spread 处结束，后面的 `,` 归外层（`...`、`:...R` 两种情况都靠这条修好，与上下文无关）；
   ② 逗号后解析不出返回值时把逗号还给外层（恢复 `lexer.ci`），不再静默吞掉分隔符。
   目标工程 `redundant-parameter` 2 处消失（686 → 684，语法错误仍为 0），
-  回归测试：`test/parser/ast/cat.lua`、`test/feature/diagnostic/redundant-parameter.lua`。
+  回归测试：`test/parser/ast/cat.lua`、`test/feature/diagnostic-vm.lua`。
 
 - `missing-return-value` 误报：返回值计数把表达式个数当值个数（`...` 展开/不定长要跳过）
 - `Table:onCanBeCast` 与 `Union:get` 互相递归导致栈溢出

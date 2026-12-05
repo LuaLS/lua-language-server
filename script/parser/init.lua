@@ -480,6 +480,10 @@ local function parse(text, options, termOnly)
                     finish = separatorStart + #separator
                 else
                     report('expected-then', separator, separatorStart)
+                    if separator == 'do' then
+                        tokens:next()
+                        finish = separatorStart + #separator
+                    end
                 end
             end
             local body, bodyFinish = bodyBlock(finish)

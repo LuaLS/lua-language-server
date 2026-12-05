@@ -468,7 +468,7 @@ expectDiagnostics([[
 ---@diagnostic disable: expected-then
 if true do
 end
-]], { 'miss-end' })
+]], {}, nil, 'miss-end')
 
 expectDiagnostics([[
 --!include print

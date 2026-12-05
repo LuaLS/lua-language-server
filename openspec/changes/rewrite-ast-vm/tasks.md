@@ -261,7 +261,8 @@
 		- diagnostic 迁移续：逐项核对 `empty-block` 11 条、`unused-local` 8 条、`redundant-return` 5 条和 `code-after-break` 5 条旧例；补齐反例、精确诊断范围和原标准库夹具，完整覆盖后清理旧文件及加载入口。
 		- diagnostic 注解迁移续：核对 `duplicate-doc-param`、`duplicate-doc-alias`、`undefined-doc-class` 和 `undefined-doc-param` 各 4 条旧例，补齐精确范围并清理已完整覆盖的旧文件；`duplicate-doc-field` 保留同签名比较未实现项，`doc-field-no-class` 两条旧例报告范围不一致，两个旧文件继续保留。
 		- diagnostic 调用与赋值迁移续：核对 `newline-call`、`newfield-call`、`unknown-cast-variable` 各 3 条与 `redundant-value` 4 条旧例，补齐精确范围及原 `print` 夹具，清理已完整覆盖的旧文件；`unbalanced-assignments` 前 5 条已核对，表字段用例按已确认的新封闭表语义额外报告 `undefined-field`，旧文件保留；`close-non-object` 旧例标记范围不同，旧文件保留。
-		- diagnostic 全局与指令迁移续：核对 `lowercase-global` 6 条、`global-in-nil-env` 2 条和 `undefined-global` 5 条旧例，补齐精确范围、配置和原 `print` 夹具，清理已完整覆盖的旧文件；`unknown-diag-code` 的语法禁用例实测多出 `miss-end`，旧文件保留。
+		- diagnostic 全局与指令迁移续：核对 `lowercase-global` 6 条、`global-in-nil-env` 2 条和 `undefined-global` 5 条旧例，补齐精确范围、配置和原 `print` 夹具，清理已完整覆盖的旧文件。
+		- [x] diagnostic 语法恢复：`if`/`elseif` 条件后遇到误用的 `do` 时仍报告 `expected-then`，但将 `do` 作为恢复分隔符而非嵌套块；feature 回归只排除级联 `miss-end`，保留独立 `empty-block`。通过 `parser.snapshot-grammar` 与 `feature.diagnostic-vm`。
 		- diagnostic 返回值与弃用迁移续：核对 `discard-returns` 12 条、`deprecated` 5 条和 `redundant-return-value` 4 条旧例，补齐精确范围、原 `print` 夹具及仅排除目标诊断的反例，清理已完整覆盖的旧文件及入口。
 		- diagnostic 参数数量迁移续：核对 `missing-parameter` 9 条和 `redundant-parameter` 7 条旧例，补齐精确范围、原调用形态和复杂重载反例；按旧例只排除目标诊断时保留同等范围的断言，清理已完整覆盖的旧文件及入口。
 		- diagnostic 禁用与返回数量迁移续：核对 `disable` 6 条和 `missing-return-value` 11 条旧例，补齐精确范围及空函数体、多返回值、变参传播的原始场景；按旧例只排除目标诊断时保留同等范围的断言，清理已完整覆盖的旧文件及入口。

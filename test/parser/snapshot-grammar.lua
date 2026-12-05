@@ -119,6 +119,16 @@ for _, example in ipairs {
 end
 
 for _, example in ipairs {
+    { 'if true ', 'do', ' end' },
+    { 'if true then elseif false ', 'do', ' end' },
+} do
+    local prefix, token, suffix = table.unpack(example)
+    local ast = parser.parse(prefix .. token .. suffix)
+    assert(#ast.errors == 1, prefix .. token .. suffix)
+    expectError(ast, 1, 'expected-then', prefix, token)
+end
+
+for _, example in ipairs {
     { '', '::', 'label::', 'Lua 5.1' },
     { 'local x = 1 ', '//', ' 2', 'Lua 5.2' },
     { 'local x = 1 ', '>>', ' 2', 'Lua 5.2' },

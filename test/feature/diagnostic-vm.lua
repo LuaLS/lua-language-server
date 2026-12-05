@@ -1795,6 +1795,102 @@ Consume(d1.a, d2.b)
 
 expectDiagnostics([[
 ---@param x table<integer, any>
+local function f(x) end
+---@param x any[]
+local function check(x)
+    f(x)
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param x table<integer, string>
+local function f(x) end
+---@param x number[]
+local function check(x)
+    f(<?x?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x table<string, number>
+local function f(x) end
+---@param x string[]
+local function check(x)
+    f(<?x?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x string
+local function f(x) end
+---@param x string?
+local function check(x)
+    local result = x and f(x)
+    f(<?x?>)
+    return result
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x string
+local function f(x) end
+---@param x string?
+---@param flag boolean
+local function check(x, flag)
+    return (x and flag) or f(<?x?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x number
+local function f(x) end
+---@param x string?
+local function check(x)
+    return x and f(<?x?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x string
+local function f(x) end
+---@param t { value: string? }
+local function check(t)
+    local result = t.value and f(t.value)
+    f(<?t.value?>)
+    return result
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+f(<?'str'?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param x number
+local function f(x)
+end
+f(1)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+local t = {}
+---@param x number
+function t:m(self, x)
+end
+t:m(t, <?'str'?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+local function f(...)
+end
+f(1, 'str', {})
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param x table<integer, any>
 local function f(x)
 end
 ---@param x any[]

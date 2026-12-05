@@ -18,6 +18,34 @@ local function expectCompletion(script, expected, kind, config)
     end
 end
 
+TEST_FRAME([[
+local t = {}
+function t.myfunc() end
+t.my<??>
+]], function (catched, uri)
+    local results = ls.feature.completion(uri, catched['?'][1][1])
+    for _, item in ipairs(results) do
+        if item.label == 'myfunc()' and item.kind == ls.spec.CompletionItemKind.Function then
+            return
+        end
+    end
+    error('function field completion missing')
+end)
+
+TEST_FRAME([[
+local t = {}
+function t:mymethod() end
+t:my<??>
+]], function (catched, uri)
+    local results = ls.feature.completion(uri, catched['?'][1][1])
+    for _, item in ipairs(results) do
+        if item.label == 'mymethod()' and item.kind == ls.spec.CompletionItemKind.Method then
+            return
+        end
+    end
+    error('method field completion missing')
+end)
+
 expectCompletion([[
 local t = {}
 t.abc = 1
@@ -69,12 +97,20 @@ end
 hidden.<??>
 ]], {}, ls.spec.CompletionItemKind.Field)
 
-expectCompletion([[
+TEST_FRAME([[
 do
     local inner = 1
     in<??>
 end
-]], { 'inner' }, ls.spec.CompletionItemKind.Variable)
+]], function (catched, uri)
+    local results = ls.feature.completion(uri, catched['?'][1][1])
+    local foundVariable, foundKeyword = false, false
+    for _, item in ipairs(results) do
+        if item.label == 'inner' then foundVariable = true end
+        if item.label == 'in' and item.kind == ls.spec.CompletionItemKind.Keyword then foundKeyword = true end
+    end
+    assert(foundVariable and foundKeyword)
+end)
 
 expectCompletion([[
 local outer = 1
@@ -83,6 +119,44 @@ do
     ou<??>
 end
 ]], { 'outer' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local same = 1
+do
+    local same = 2
+    sa<??>
+end
+]], { 'same' }, ls.spec.CompletionItemKind.Variable)
+
+for _, pair in ipairs {
+    { 'loc<??>', 'local' },
+    { 'retu<??>', 'return' },
+    { 'els<??>', 'else' },
+    { 'if<??>', 'if' },
+} do
+    TEST_FRAME(pair[1], function (catched, uri)
+        local results = ls.feature.completion(uri, catched['?'][1][1])
+        for _, item in ipairs(results) do
+            if item.label == pair[2] and item.kind == ls.spec.CompletionItemKind.Keyword then
+                return
+            end
+        end
+        error('keyword missing: ' .. pair[2])
+    end)
+end
+
+TEST_FRAME([[
+local t = { xxxxx = 1 }
+xx<??>
+]], function (catched, uri)
+    local results = ls.feature.completion(uri, catched['?'][1][1])
+    for _, item in ipairs(results) do
+        if item.label == 'xxxxx' and item.kind == ls.spec.CompletionItemKind.Text then
+            return
+        end
+    end
+    error('Text word missing')
+end, { ['Lua.completion.showWord'] = 'Enable' })
 
 expectCompletion([[
 local outer = 1
@@ -143,11 +217,19 @@ local zabcde
 za<??>
 ]], { 'zabcde' }, ls.spec.CompletionItemKind.Variable)
 
-expectCompletion([[
+TEST_FRAME([[
 local fa = 1
 local function myfunc(x) end
 myfunc(fa<??>)
-]], { 'fa' }, ls.spec.CompletionItemKind.Variable)
+]], function (catched, uri)
+    local results = ls.feature.completion(uri, catched['?'][1][1])
+    local foundVariable, foundKeyword = false, false
+    for _, item in ipairs(results) do
+        if item.label == 'fa' and item.kind == ls.spec.CompletionItemKind.Variable then foundVariable = true end
+        if item.label == 'false' and item.kind == ls.spec.CompletionItemKind.Keyword then foundKeyword = true end
+    end
+    assert(foundVariable and foundKeyword)
+end)
 
 expectCompletion([[
 local abc
@@ -176,6 +258,24 @@ xxxx()
 ]], { 'a' }, ls.spec.CompletionItemKind.Field)
 
 expectCompletion([[
+return function ()
+    local t = {
+        a = {},
+        b = {},
+    }
+    t.<??>
+end
+]], { 'a', 'b' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local function f()
+    local t = {}
+    t.a = 1
+    t.<??>
+end
+]], { 'a' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
 inxx = 1
 local log
 log.in<??>
@@ -195,7 +295,7 @@ local m = {}
 function m.f() end
 m.f()
 m.<??>
-]], { 'f' }, ls.spec.CompletionItemKind.Field)
+]], { 'f()' }, ls.spec.CompletionItemKind.Function)
 
 expectCompletion([[
 io = {}
@@ -229,6 +329,29 @@ local t = {}
 t.ab = {}
 t.ab<??>.c
 ]], { 'ab' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local t = {
+    a = 1,
+}
+t .    <??> b
+]], { 'a' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local t = {
+    a = 1,
+}
+t.<??>
+]], { 'a' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local t = {}
+t.ab = {
+    c1 = 1,
+    c2 = 2,
+}
+t.ab.<??>c
+]], { 'c1', 'c2' }, ls.spec.CompletionItemKind.Field)
 
 expectCompletion([[
 local index

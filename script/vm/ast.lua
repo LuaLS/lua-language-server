@@ -2018,6 +2018,32 @@ local function collectVisibleLocals(ast, parent, offset, visible)
         elseif kind == 'do' and offset < finish then
             collectVisibleLocals(ast, statement, offset, visible)
             return
+        elseif kind == 'return' and offset < finish then
+            local child = ast.first[statement]
+            while child do
+                if ast.kind[child] == 'function' then
+                    local body = ast.first[child]
+                    while body do
+                        if ast.kind[body] == 'block' then
+                            collectVisibleLocals(ast, body, offset, visible)
+                            break
+                        end
+                        body = ast.next[body]
+                    end
+                end
+                child = ast.next[child]
+            end
+            return
+        elseif (kind == 'local-function' or kind == 'function') and offset < finish then
+            local child = ast.first[statement]
+            while child do
+                if ast.kind[child] == 'block' then
+                    collectVisibleLocals(ast, child, offset, visible)
+                    break
+                end
+                child = ast.next[child]
+            end
+            return
         end
         statement = ast.next[statement]
     end

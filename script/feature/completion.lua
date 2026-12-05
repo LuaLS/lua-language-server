@@ -145,19 +145,39 @@ ls.feature.provider.completion(function (param, action)
     end
     local trigger, objEnd, word = param.scanner:getFieldTriggerBack()
     if trigger then
-        local receiverOffset = objEnd - 1
-        local receiverId = param.document:findSnapshotNode(receiverOffset, 'read')
-                        or param.document:findSnapshotNode(receiverOffset, 'field')
-                        or param.document:findSnapshotNode(receiverOffset, 'method')
-                        or param.document:findSnapshotNode(receiverOffset, 'safe-field')
-                        or param.document:findSnapshotNode(receiverOffset, 'safe-method')
+        local receiverId
+        for delta = 0, 2 do
+            local receiverOffset = objEnd - 1 - delta
+            receiverId = param.document:findSnapshotNode(receiverOffset, 'read')
+                      or param.document:findSnapshotNode(receiverOffset, 'field')
+                      or param.document:findSnapshotNode(receiverOffset, 'method')
+                      or param.document:findSnapshotNode(receiverOffset, 'safe-field')
+                      or param.document:findSnapshotNode(receiverOffset, 'safe-method')
+            if receiverId then
+                break
+            end
+        end
         if receiverId then
             for name in pairs(param.vm:getFieldCompletionNames(param.uri, receiverId)) do
                 if name:sub(1, #word) == word then
-                    action.push {
-                        label = name,
-                        kind = 5,
-                    }
+                    local isFunction = param.vm:isFieldCompletionFunction(param.uri, receiverId, name)
+                    if isFunction then
+                        action.push {
+                            label = name .. '()',
+                            kind = trigger == ':' and ls.spec.CompletionItemKind.Method
+                                or ls.spec.CompletionItemKind.Function,
+                            textEdit = {
+                                start = param.sourceTextOffset,
+                                finish = param.offset,
+                                newText = name,
+                            },
+                        }
+                    else
+                        action.push {
+                            label = name,
+                            kind = ls.spec.CompletionItemKind.Field,
+                        }
+                    end
                 end
             end
         end
@@ -176,6 +196,63 @@ ls.feature.provider.completion(function (param, action)
                 label = name,
                 kind = 6,
                 textEdit = { start = start, finish = finish, newText = name },
+            }
+        end
+    end
+end)
+
+ls.feature.provider.completion(function (param, action)
+    if param.inComment or param.inString then
+        return
+    end
+    local trigger = param.scanner:getFieldTriggerBack()
+    if trigger then
+        return
+    end
+    local word = param.scanner:getWordBack()
+    if word == '' then
+        return
+    end
+    local keywords = {
+        'and', 'break', 'do', 'else', 'elseif', 'end', 'false', 'for',
+        'function', 'goto', 'if', 'in', 'local', 'nil', 'not', 'or',
+        'repeat', 'return', 'then', 'true', 'until', 'while',
+    }
+    for _, keyword in ipairs(keywords) do
+        if keyword:sub(1, #word) == word then
+            action.push {
+                label = keyword,
+                kind = ls.spec.CompletionItemKind.Keyword,
+            }
+        end
+    end
+end)
+
+ls.feature.provider.completion(function (param, action)
+    if param.inComment or param.inString then
+        return
+    end
+    if param.scope.config:get(param.uri, 'Lua.completion.showWord') ~= 'Enable' then
+        return
+    end
+    if not param.scope.config:get(param.uri, 'Lua.completion.workspaceWord') then
+        return
+    end
+    local trigger = param.scanner:getFieldTriggerBack()
+    if trigger then
+        return
+    end
+    local word, start = param.scanner:getWordBack()
+    for name in pairs(param.document.words) do
+        if name:sub(1, #word) == word then
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Text,
+                textEdit = {
+                    start = start - 1,
+                    finish = param.offset,
+                    newText = name,
+                },
             }
         end
     end

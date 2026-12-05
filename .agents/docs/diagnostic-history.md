@@ -1733,3 +1733,8 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 - `script/node/variable.lua`：`setCurrentValue` 的形参放宽为 `Node?`
   （tracer 在查不到值时写入 nil 表示「清除收窄值」，同时触发 flushCache）。
 - 2026-12-05：裸表绑定类实例的直接读取已补 `@field` 字段定义跳转回归并通过；继承覆盖、方法及泛型记录来源仍按各自待处理条目核对。
+- 2026-12-05：补全修复直接表字面量、嵌套字段写入表及空白点号后带后续 token 的候选；接收者查找尝试对象末端附近偏移，字段名兜底枚举局部初始化器和静态字段写入表。
+- 2026-12-05：补全补齐函数字面量、局部函数内局部表及独立字段写入候选；可见局部收集扩展到 return function 与 local-function block，静态字段兜底只枚举 assign 目标并按声明身份隔离 do 块。
+- 2026-12-05：核对嵌套 do 同名局部遮蔽，内层候选只保留内层声明，不重复外层同名候选；现有 completion 回归通过。
+- 2026-12-05：completion 增加基础关键字前缀和 `showWord=Enable` 的 Text 上下文词 provider；关键字仅在非空前缀提供，Text 按当前文档词过滤并保留 textEdit。
+- 2026-12-05：字段补全按接收者字段签名区分 Function/Method；点号字段函数和冒号方法分别返回 `name()` 标签及对应 kind，普通字段仍保持 Field。

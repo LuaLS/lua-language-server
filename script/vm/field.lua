@@ -2153,6 +2153,45 @@ function M:getClassFieldViews(classes, arguments)
     return self:withEvaluation(getClassFieldViews, classes, arguments)
 end
 
+---@param ast LuaParser.Ast
+---@param tableNode integer
+---@param path string[]
+---@param names table<string, true>
+local function addTableLiteralNames(ast, tableNode, path, names)
+    ---@type integer?
+    local target = tableNode
+    for _, key in ipairs(path) do
+        if ast.kind[target] ~= 'table' then
+            return
+        end
+        local field = ast.first[target]
+        target = nil
+        while field do
+            if ast.kind[field] == 'table-name' and ast.data[field] == key then
+                target = ast.first[field]
+                break
+            end
+            field = ast.next[field]
+        end
+        if not target then
+            return
+        end
+    end
+    if ast.kind[target] ~= 'table' then
+        return
+    end
+    local field = ast.first[target]
+    while field do
+        if ast.kind[field] == 'table-name' then
+            local name = ast.data[field]
+            if type(name) == 'string' then
+                names[name] = true
+            end
+        end
+        field = ast.next[field]
+    end
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param receiverId integer
@@ -2163,6 +2202,132 @@ local function getFieldCompletionNames(context, uri, receiverId)
     local names = {}
     if not ast then
         return names
+    end
+
+    local graph = vm:getGraph(uri)
+    local declaration = graph?.definitions?[receiverId]
+    if not declaration then
+        local receiver = ast.first[receiverId]
+        if receiver then
+            declaration = graph?.definitions?[receiver]
+        end
+    end
+    if not declaration then
+        local root = ls.vm.fieldPathRoot(ast, receiverId)
+        if root then
+            local start = guide.getRange(ast, root)
+            declaration = vm:getVisibleLocals(uri, start)[ast.data[root]]
+        end
+    end
+    local initializer = declaration and graph?.initializers?[declaration]
+    if not initializer and declaration then
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'local' then
+                local name = ast.first[node]
+                local namesEnd
+                while name and ast.kind[name] == 'name' do
+                    if name == declaration then
+                        namesEnd = name
+                        break
+                    end
+                    name = ast.next[name]
+                end
+                if namesEnd then
+                    local value = ast.next[namesEnd]
+                    if value and ast.kind[value] == 'table' then
+                        initializer = value
+                    end
+                    break
+                end
+            end
+        end
+    end
+    if initializer and ast.kind[initializer] == 'table' then
+        local root, path = ls.vm.fieldPathRoot(ast, receiverId)
+        addTableLiteralNames(ast, initializer, path or {}, names)
+    end
+
+    local receiverRoot, receiverPath = ls.vm.fieldPathRoot(ast, receiverId)
+    if receiverRoot and receiverPath then
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'assign' then
+                local target = ast.first[node]
+                for _ = 1, ast.data[node] do
+                    if not target then
+                        break
+                    end
+                    local targetRoot, targetPath = ls.vm.fieldPathRoot(ast, target)
+                    if targetRoot and targetPath
+                    and ast.data[targetRoot] == ast.data[receiverRoot]
+                    and #targetPath == #receiverPath + 1 then
+                        local prefix = true
+                        for index = 1, #receiverPath do
+                            if targetPath[index] ~= receiverPath[index] then
+                                prefix = false
+                                break
+                            end
+                        end
+                        if prefix then
+                            local receiverDeclaration = vm:getVisibleLocals(uri, guide.getRange(ast, receiverRoot))[ast.data[receiverRoot]]
+                            local targetDeclaration = vm:getVisibleLocals(uri, guide.getRange(ast, targetRoot))[ast.data[targetRoot]]
+                            if  receiverDeclaration and targetDeclaration == receiverDeclaration
+                            or not receiverDeclaration and not targetDeclaration then
+                                local name = targetPath[#targetPath]
+                                if type(name) == 'string' then
+                                    names[name] = true
+                                end
+                            end
+                        end
+                    end
+                    target = ast.next[target]
+                end
+            end
+        end
+        for _, write in ipairs(graph?.fieldWrites or {}) do
+            local target = write.target
+            if target and (ast.kind[target] == 'field' or ast.kind[target] == 'method') then
+                local targetRoot, targetPath = ls.vm.fieldPathRoot(ast, target)
+                if targetRoot and targetPath and ast.data[targetRoot] == ast.data[receiverRoot] then
+                    local receiverDeclaration = graph?.definitions?[receiverRoot]
+                    if not receiverDeclaration then
+                        receiverDeclaration = vm:getVisibleLocals(uri, guide.getRange(ast, receiverRoot))[ast.data[receiverRoot]]
+                    end
+                    local targetDeclaration = graph?.definitions?[targetRoot]
+                    if not targetDeclaration then
+                        targetDeclaration = vm:getVisibleLocals(uri, guide.getRange(ast, targetRoot))[ast.data[targetRoot]]
+                    end
+                    if  receiverDeclaration and targetDeclaration ~= receiverDeclaration
+                    or not receiverDeclaration and targetDeclaration then
+                        goto NEXT_COMPLETION_WRITE
+                    end
+                    local prefix = #targetPath == #receiverPath + 1
+                    if prefix then
+                        for index = 1, #receiverPath do
+                            if targetPath[index] ~= receiverPath[index] then
+                                prefix = false
+                                break
+                            end
+                        end
+                    end
+                    if prefix then
+                        local name = targetPath[#targetPath]
+                        if type(name) == 'string' then
+                            names[name] = true
+                        end
+                    end
+                end
+                if targetRoot and targetPath and ls.vm.fieldPathsEqual(receiverPath, targetPath) then
+                    if ast.data[targetRoot] == ast.data[receiverRoot]
+                    and type(write.initializer) == 'number'
+                    and ast.kind[write.initializer] == 'table' then
+                        local initializer = write.initializer
+                        ---@cast initializer integer
+                        addTableLiteralNames(ast, initializer, {}, names)
+                    end
+                end
+            end
+            ::NEXT_COMPLETION_WRITE::
+        end
     end
 
     local value, complete = ls.vm.evaluateNode(context, uri, receiverId)
@@ -2203,7 +2368,6 @@ local function getFieldCompletionNames(context, uri, receiverId)
         end
     end
 
-    local graph = vm:getGraph(uri)
     local receiverRoot, receiverPath = ls.vm.fieldPathRoot(ast, receiverId)
     local receiverName = receiverRoot and ast.data[receiverRoot]
     local receiverDeclaration = graph?.definitions?[receiverRoot]
@@ -2257,4 +2421,44 @@ end
 ---@return table<string, true>
 function M:getFieldCompletionNames(uri, receiverId)
     return self:withEvaluation(getFieldCompletionNames, uri, receiverId)
+end
+
+--- 查询补全字段是否为函数；未判定时返回 nil。
+---@param uri Uri
+---@param receiverId integer
+---@param name string
+---@return boolean?
+function M:isFieldCompletionFunction(uri, receiverId, name)
+    return self:withEvaluation(function (context)
+        local ast = self.files[uri]
+        local graph = self:getGraph(uri)
+        if not ast or not graph then
+            return nil
+        end
+        local receiverRoot, receiverPath = ls.vm.fieldPathRoot(ast, receiverId)
+        for _, write in ipairs(graph.fieldWrites or {}) do
+            local target = write.target
+            if target and (ast.kind[target] == 'field' or ast.kind[target] == 'method') then
+                local targetReceiver = ast.first[target]
+                if targetReceiver then
+                    local targetRoot, targetPath = ls.vm.fieldPathRoot(ast, targetReceiver)
+                    if targetRoot and targetPath
+                    and ast.data[targetRoot] == ast.data[receiverRoot]
+                    and ls.vm.fieldPathsEqual(receiverPath or {}, targetPath) then
+                        local nameNode = ast.next[targetReceiver]
+                        if nameNode and ast.data[nameNode] == name
+                        and type(write.initializer) == 'number' then
+                            local initializer = write.initializer
+                            ---@cast initializer integer
+                            local value, complete = ls.vm.evaluateNode(context, uri, initializer)
+                            if complete then
+                                return ls.vm.isFunctionSignature(value) or nil
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end)
 end

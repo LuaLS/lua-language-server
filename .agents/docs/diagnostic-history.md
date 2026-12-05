@@ -79,7 +79,7 @@
   其余一律算描述文本，且 `# desc` 取到行尾（顺带修掉描述被 `|` 截断）。
   ② 反引号里的字面名字（`catid` 的 `asCode`，如 `` `fs.copy_options.overwrite_existing` ``）
   是按文档约定写的字面量，不参与类型解析，不再报未定义。
-  回归测试：`test/feature/diagnostic/undefined-doc-name.lua`。
+  回归测试：`test/feature/diagnostic-vm.lua`。
 
 - `missing-parameter` 误报（目标工程 4 处 → 0）：
   ① 末位实参是**多返回值调用**时按展开计数（`f(g())` 实际收到 g 的全部返回值），

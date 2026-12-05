@@ -73,7 +73,6 @@ end
 test.require 'test.feature.diagnostic.converter'
 test.require 'test.feature.diagnostic.push'
 test.require 'test.feature.diagnostic.pull'
-test.require 'test.feature.diagnostic.undefined-doc-name'
 test.require 'test.feature.diagnostic.doc-field-no-class'
 test.require 'test.feature.diagnostic.circle-doc-class'
 test.require 'test.feature.diagnostic.duplicate-doc-field'

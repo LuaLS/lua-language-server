@@ -829,13 +829,13 @@ local _ = {
 ]], {})
 
 expectDiagnostics([[
----@type A
-]], { 'undefined-doc-name' })
+---@type <?A?>
+]], { 'undefined-doc-name' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class A
----@type A|B|C
-]], { 'undefined-doc-name', 'undefined-doc-name' })
+---@type A|<?B?>|<?C?>
+]], { 'undefined-doc-name', 'undefined-doc-name' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class AAA
@@ -844,8 +844,8 @@ expectDiagnostics([[
 ]], {})
 
 expectDiagnostics([[
----@alias B AAA
-]], { 'undefined-doc-name' })
+---@alias B <?AAA?>
+]], { 'undefined-doc-name' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@type number
@@ -875,11 +875,26 @@ expectDiagnostics([[
 ---@class Container<T>
 local Container = {}
 
----@return UndefinedType
+---@return <!UndefinedType!>
 function Container:getBad()
     return {}
 end
 ]], { 'undefined-doc-name', 'return-type-mismatch' })
+
+expectDiagnostics([[
+---@param x falsy
+local function f(x) end
+]], {}, nil, 'undefined-doc-name')
+
+expectDiagnostics([[
+---@param events integer # Event flags (SELECT_READ | SELECT_WRITE)
+local function f(events) end
+]], {}, nil, 'undefined-doc-name')
+
+expectDiagnostics([[
+---@param options? integer | `fs.copy_options.overwrite_existing`
+local function f(options) end
+]], {}, nil, 'undefined-doc-name')
 
 expectDiagnostics([[
 ---@param x falsy
@@ -1715,10 +1730,10 @@ check('a')
 expectDiagnostics([[
 ---@return number
 local function f()
-    return 'str'
+    return <?'str'?>
 end
 f()
-]], { 'return-type-mismatch' })
+]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return string
@@ -1739,10 +1754,19 @@ f()
 expectDiagnostics([[
 ---@return number - nil
 local function f()
-    return 'str'
+    return <?'str'?>
 end
 f()
-]], { 'return-type-mismatch' })
+]], { 'return-type-mismatch' }, nil, nil, true)
+
+expectDiagnostics([[
+---@return number
+---@return string
+local function f()
+    return 1, <?{}?>
+end
+f()
+]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return number
@@ -1774,10 +1798,10 @@ expectDiagnostics([[
 local function f()
     ---@type string
     local s
-    return s
+    return <?s?>
 end
 f()
-]], { 'return-type-mismatch' })
+]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class AnyMemberNode

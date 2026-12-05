@@ -1356,6 +1356,94 @@ lang.script('CLI_CHECK_PROGRESS')
 
 expectDiagnostics([[
 --!include print
+local t = { foo = 1 }
+print(t.foo)
+]], {})
+
+expectDiagnostics([[
+--!include print
+local t = {}
+t.bar = 1
+print(t.bar)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@param t table
+local function f(t)
+    print(t.bar)
+end
+f({})
+]], {})
+
+local nilFieldOldCase = [[
+--!include print
+local t = nil
+print(t.bar)
+]]
+expectDiagnostics(nilFieldOldCase, {}, nil, 'undefined-field')
+expectDiagnostics(nilFieldOldCase, { 'need-check-nil' }, nil, 'need-check-nil')
+
+expectDiagnostics([[
+--!include print
+---@class C
+---@field foo number
+local C = {}
+
+---@param c C
+local function f(c)
+    print(c.foo)
+end
+f(C)
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@class C
+---@field foo number
+local C = {}
+
+---@param c C
+local function f(c)
+    print(c.<?bar?>)
+end
+f(C)
+]], { 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
+--!include print
+local t = {}
+print(t:m())
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+local t = {}
+function t:m()
+end
+print(t:m())
+]], {})
+
+expectDiagnostics([[
+--!include print
+local function f(k)
+    local t = {}
+    t[k] = 1
+    print(t.foo)
+end
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
+---@type fun(...): table & { n: integer }
+local pack
+
+local t = pack(1, 2)
+print(t.n)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+--!include print
 local function f() return {} end
 local t = f()
 t.foo = 1

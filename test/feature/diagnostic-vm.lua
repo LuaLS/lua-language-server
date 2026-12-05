@@ -1803,8 +1803,8 @@ local function f()
     return 1
 end
 
-f()
-]], { 'discard-returns' })
+<?f()?>
+]], { 'discard-returns' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@nodiscard
@@ -1831,6 +1831,15 @@ local function f()
     return 1
 end
 
+local x = f()
+]], {}, nil, 'discard-returns')
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
 return f()
 ]], {})
 
@@ -1841,9 +1850,9 @@ local function f()
 end
 
 do
-    f()
+    <?f()?>
 end
-]], { 'discard-returns' })
+]], { 'discard-returns' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@nodiscard
@@ -1852,9 +1861,49 @@ local function f()
 end
 
 if 1 == 1 then
-    f()
+    <?f()?>
 end
-]], { 'discard-returns' })
+]], { 'discard-returns' }, nil, nil, true)
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+if f() then
+end
+]], {}, nil, 'discard-returns')
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+while f() do
+end
+]], {}, nil, 'discard-returns')
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+repeat
+until f()
+]], {}, nil, 'discard-returns')
+
+expectDiagnostics([[
+---@nodiscard
+local function f()
+    return 1
+end
+
+for i = 1, f() do
+end
+]], {}, nil, 'discard-returns')
 
 expectDiagnostics([[
 ---@nodiscard
@@ -1911,9 +1960,9 @@ local function g(cb)
 end
 
 g(function ()
-    f()
+    <?f()?>
 end)
-]], { 'discard-returns' })
+]], { 'discard-returns' }, nil, nil, true)
 
 expectDiagnostics([[
 local function f()
@@ -2436,6 +2485,52 @@ Consume(x)
 expectDiagnostics([[
 ---@deprecated use bar instead
 local function foo()
+end
+
+local function f()
+    <?foo?>()
+end
+f()
+]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
+---@deprecated
+local function foo()
+end
+
+foo()
+]], { 'deprecated' })
+
+expectDiagnostics([[
+local function foo()
+end
+
+foo()
+]], {})
+
+expectDiagnostics([[
+--!include print
+---@deprecated
+local x = 1
+local function f()
+    print(<?x?>)
+end
+f()
+]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include print
+---@deprecated
+X = 1
+local function f()
+    print(<?X?>)
+end
+f()
+]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
+---@deprecated use bar instead
+local function foo()
     local _ = 1
 end
 
@@ -2794,18 +2889,18 @@ f()
 expectDiagnostics([[
 ---@return number
 local function f()
-    return 1, true
+    return 1, <?true?>
 end
 f()
-]], { 'redundant-return-value' })
+]], { 'redundant-return-value' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return number, number?
 local function f()
-    return 1, 1, 1
+    return 1, 1, <?1?>
 end
 f()
-]], { 'redundant-return-value' })
+]], { 'redundant-return-value' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@return number, number?

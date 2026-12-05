@@ -882,3 +882,21 @@ TEST_HOVER([[
 local t = nil
 t.<?x?>()
 ]], '(field) t.x: any')
+
+TEST_HOVER([[
+--!include select
+
+local <?n?> = select('#', 1, 2, 3)
+]], 'local n: integer')
+
+TEST_HOVER([[
+--!include tonumber
+
+local <?n?> = tonumber(3)
+]], 'local n: 3')
+
+TEST_HOVER([[
+--!include tonumber
+
+local <?n?> = tonumber('10', 16)
+]], 'local n: number | nil')

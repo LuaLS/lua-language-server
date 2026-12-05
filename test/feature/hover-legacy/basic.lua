@@ -1010,12 +1010,6 @@ end
 TEST_HOVER [[
 --!include select
 
-local <?n?> = select('#', 1, 2, 3)
-]] 'local n: integer'
-
-TEST_HOVER [[
---!include select
-
 local x, y = select(2, 'a', 'b')
 print(y<??>)
 ]] 'local y: \'b\''
@@ -1085,18 +1079,6 @@ local function msgh(err) end
 local ok, a, b = xpcall(f, msgh)
 print(a<??>)
 ]] 'local a: 1 | string'
-
-TEST_HOVER [[
---!include tonumber
-
-local <?n?> = tonumber(3)
-]] 'local n: 3'
-
-TEST_HOVER [[
---!include tonumber
-
-local <?n?> = tonumber('10', 16)
-]] 'local n: number | nil'
 
 TEST_HOVER [[
 --!include cowrap

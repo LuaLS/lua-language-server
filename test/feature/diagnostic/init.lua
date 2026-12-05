@@ -70,11 +70,9 @@ function TEST_DIAGNOSTIC(script)
     end
 end
 
-test.require 'test.feature.diagnostic.converter'
 test.require 'test.feature.diagnostic.push'
 test.require 'test.feature.diagnostic.pull'
 test.require 'test.feature.diagnostic.doc-field-no-class'
-test.require 'test.feature.diagnostic.circle-doc-class'
 test.require 'test.feature.diagnostic.unbalanced-assignments'
 test.require 'test.feature.diagnostic.unknown-diag-code'
 test.require 'test.feature.diagnostic.close-non-object'

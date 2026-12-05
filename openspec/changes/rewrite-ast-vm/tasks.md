@@ -277,14 +277,14 @@
 		- diagnostic 函数类型零返回：无返回列表的 `fun(...)` 最少与最多返回数均为 0；`missing-return-value` 与 `redundant-return-value` 均补重载回归。
 		- [x] 7.4g-MR `missing-return`：按 VM 返回流的自然落尾判断显式必需返回与未注解函数的最低保证返回数；循环可能零次执行时报告，已知 `noreturn` 与确定不落尾的循环不报告。补空函数、分支、循环、可空槽、推断返回、精确位置及旧行为差异回归；`feature.diagnostic-vm` 通过。
 		- [x] diagnostic 返回类型结构相容迁移续：按历史语义实现类、记录、数组与固定元组的通用相容比较；返回读点物化确定表写入及调用签名联合值，条件或未知形状保持未完成。迁入两条联合类型表构造返回诊断；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过。
-		- diagnostic 禁用与返回数量迁移续：核对 `disable` 6 条和 `missing-return-value` 11 条旧例，补齐精确范围及空函数体、多返回值、变参传播的原始场景；按旧例只排除目标诊断时保留同等范围的断言，清理已完整覆盖的旧文件及入口。
-		- diagnostic 文档签名迁移续：核对 `incomplete-signature-doc` 6 条旧例并补齐原始源码与精确范围，清理已完整覆盖的旧文件及入口；`missing-global-doc` 首条旧例的完整函数范围已按确认结果迁入。
-		- diagnostic 全局文档对账续：为 `missing-global-doc` 迁入 7 条正反旧例，补齐原 `print` 夹具、精确诊断范围和配置；旧单例及其加载入口已清理。
-		- diagnostic 注解对账续：为 `duplicate-doc-field` 4 条活跃旧例及 `circle-doc-class` 2 条反例补齐原 `print` 夹具，清理对应旧单例；`duplicate-doc-field` 保留跳过的同签名探针，`circle-doc-class` 按已确认的类名范围补精确回归。
-		- diagnostic 指令与赋值对账续：核对 `doc-field-no-class` 3 条反例、`unknown-diag-code` 9 条、`unbalanced-assignments` 5 条及 `global-element` 5 条旧例，补齐原 `print` 夹具与配置后清理已覆盖单例；各旧文件保留其余范围或行为差异。
-		- diagnostic 基础语义迁移续：核对 `semantic` 8 条旧例，补齐精确范围、原 `print` 夹具和尾随空格，清理已完整覆盖的旧文件及入口；`global-element` 旧例未标记的 `GLOBAL1` 在新实现也报告，原文将其标为 allowed，旧文件保留待确认意图。
-		- diagnostic 语法与去重迁移续：核对 `syntax` 8 条和 `dedupe` 3 条旧例，补齐语法码的严重级别、来源、消息及精确范围，并在完整结果上检查重复位置；清理已完整覆盖的旧文件及入口。
-		- diagnostic 配置与转换迁移续：核对 `config` 7 条旧例，以真实 root 和忽略规则验证忽略文件与库文件设置，清理已完整覆盖的旧文件及入口；`converter` 的基础 LSP 坐标已覆盖，缺失 `end` 的关联位置现指向未闭合块起始 token，并由新回归断言主诊断及关联范围。
+		- [x] diagnostic 禁用与返回数量迁移续：逐条核对 `disable` 6 条和 `missing-return-value` 11 条旧例；现行回归覆盖禁用/恢复范围、空函数体、多返回值及变参传播，按旧例只排除目标诊断时保留同等范围断言，旧文件及入口已清理。
+		- [x] diagnostic 文档签名迁移续：逐条核对 `incomplete-signature-doc` 6 条旧例并补齐原始源码与精确范围，该旧测试文件及入口已清理；`missing-global-doc` 首例保留完整函数范围。
+		- [x] diagnostic 全局文档对账续：逐条核对 `missing-global-doc` 剩余 7 条正反旧例，保留原 `print` 夹具、精确诊断范围和配置；旧单例及其加载入口已清理。
+		- [x] diagnostic 注解对账续：逐条核对 `duplicate-doc-field` 4 条活跃旧例及 `circle-doc-class` 2 条无环反例；同签名函数字段报告重复（形参名不参与比较），不同签名保留为重载，循环诊断精确标记类名；原夹具与范围已迁入，完整迁入的旧单例及入口已清理。
+		- [x] diagnostic 指令与赋值对账续：逐项对照 `doc-field-no-class` 3 条反例、`unknown-diag-code` 9 条及 `unbalanced-assignments` 的 5 个标记范围；`global-element` 的标记与配置用例均已迁入。保留原夹具与精确范围，记录表字段额外报告 `undefined-field`、未标记 `GLOBAL1` 不构成断言；仍有对照价值的旧文件保留。
+		- [x] diagnostic 基础语义迁移续：逐条核对 `semantic` 8 条旧例，精确范围、原 `print` 场景和尾随空格均有回归；旧文件及入口已清理。
+		- [x] diagnostic 语法与去重迁移续：逐条核对基线 `syntax` 7 条与 `dedupe` 3 条旧例；新回归断言语法码、级别、来源、消息及精确范围，并在完整结果上检查重复位置；旧文件及入口已清理。
+		- [x] diagnostic 配置与转换迁移续：逐条核对 `config` 7 条旧例，以真实 root 验证忽略文件与库文件设置；`converter` 回归断言错误码、级别、来源、精确坐标，以及 `miss-end` 主范围和指向未闭合块起始 token 的关联范围。旧单例及入口已清理；`feature.diagnostic` 与 `feature.diagnostic-vm` 通过。
 		- diagnostic 类型名迁移续：核对 `undefined-doc-name` 11 条旧例，补齐精确范围、原函数体与特殊标记，清理已完整覆盖的旧文件及入口；`return-type-mismatch` 补齐 4 条兼容旧例的精确范围，其余旧例继续保留。
 		- diagnostic 泛型实参未定义类型名：按确认结果保留对泛型实参的名称检查，补充 `Map` 的未定义类型实参精确范围回归。
 		- diagnostic 返回类型迁移续：迁入 `return-type-mismatch` 旧文件中的泛型迭代器判空、类数组返回及泛型交集返回 3 条原始反例；两条返回联合类型的表构造旧例未报告预期错误，已记录并保留旧文件。

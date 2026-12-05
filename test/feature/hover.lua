@@ -762,6 +762,11 @@ print(v.a)
 })
 
 TEST_HOVER([[
+---@class Class
+local <?x?> = class()
+]], 'local x: Class')
+
+TEST_HOVER([[
 ---@type async fun()
 local <?f?>
 ]], {

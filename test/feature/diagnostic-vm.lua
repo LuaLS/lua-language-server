@@ -2556,6 +2556,7 @@ check('a')
 ]], { 'param-type-mismatch' })
 
 expectDiagnostics([[
+--!include print
 ---@return number
 local function f()
     return <?'str'?>
@@ -2572,6 +2573,7 @@ f()
 ]], { 'return-type-mismatch' })
 
 expectDiagnostics([[
+--!include print
 ---@return number - nil
 local function f()
     return 1
@@ -2580,6 +2582,7 @@ f()
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@return number - nil
 local function f()
     return <?'str'?>
@@ -2588,6 +2591,7 @@ f()
 ]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
+--!include print
 ---@return number
 ---@return string
 local function f()
@@ -2597,6 +2601,7 @@ f()
 ]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
+--!include print
 ---@return number
 local function f()
     return 1
@@ -2622,6 +2627,7 @@ f()
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@return number
 local function f()
     ---@type string
@@ -2632,6 +2638,7 @@ f()
 ]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
+--!include print
 ---@class AnyMemberNode
 ---@field n AnyMemberNode | any
 
@@ -2668,6 +2675,7 @@ report({})
 ]], {}, nil, 'need-check-nil')
 
 expectDiagnostics([[
+--!include print
 ---@class A
 ---@field name string
 

@@ -1817,6 +1817,66 @@ f({})
 
 expectDiagnostics([[
 --!include print
+---@class A
+---@field name string
+
+---@generic T: table
+---@param t T
+---@return fun<V>(table: V[], i?: integer):integer, V - nil
+---@return T
+---@return integer i
+function ipairs(t) end
+
+---@class D
+---@field severity string
+
+local function report(diags)
+    for _, d in ipairs(diags) do
+        print(d.severity)
+    end
+end
+
+report({})
+]], {}, nil, 'need-check-nil')
+
+expectDiagnostics([[
+---@class A
+---@field name string
+
+---@return A
+local function g(x)
+    return {
+        name = 'x',
+    }
+end
+
+---@return A[]
+local function f(source)
+    local objs = {}
+    objs[1] = g(source)
+    return objs
+end
+f(1)
+]], {}, nil, 'return-type-mismatch')
+
+expectDiagnostics([[
+--!include print
+---@generic T
+---@param v T
+---@return T & { x: number }
+local function f(v)
+    return v
+end
+
+---@type string
+local s
+local r = f(s)
+local bad = r.x + 1
+print(bad)
+]], {}, nil, 'return-type-mismatch')
+
+expectDiagnostics([[
+--!include print
 local x = 1, <?2?>
 print(x)
 ]], { 'redundant-value' }, nil, nil, true)

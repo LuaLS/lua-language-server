@@ -866,6 +866,47 @@ local anyStatus = { ['Lua.diagnostics.neededFileStatus'] = { ['incomplete-signat
 
 expectDiagnostics([[
 ---@param p0 any
+function f(p0, <?p1?>)
+end
+]], { 'incomplete-signature-doc' }, anyStatus, 'incomplete-signature-doc', true)
+
+expectDiagnostics([[
+---@param p0 any
+---@param p1 any
+function f(p0, p1)
+end
+]], {}, anyStatus, 'incomplete-signature-doc')
+
+expectDiagnostics([[
+---@return integer
+function f()
+    return 0, <?1?>
+end
+]], { 'incomplete-signature-doc' }, anyStatus, 'incomplete-signature-doc', true)
+
+expectDiagnostics([[
+---@return integer
+---@return integer
+function f()
+    return 0, 1
+end
+]], {}, anyStatus, 'incomplete-signature-doc')
+
+expectDiagnostics([[
+---@param p any
+function f(p)
+    return <?0?>
+end
+]], { 'incomplete-signature-doc' }, anyStatus, 'incomplete-signature-doc', true)
+
+expectDiagnostics([[
+function f(p)
+    return 0
+end
+]], {}, anyStatus, 'incomplete-signature-doc')
+
+expectDiagnostics([[
+---@param p0 any
 function f(p0, p1)
 end
 f(1, 2)
@@ -1777,9 +1818,9 @@ end
 ]], { 'missing-global-doc' }, anyStatusGlobalDoc)
 
 expectDiagnostics([[
-function F(p)
+function F(<?p?>)
 end
-]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+]], { 'missing-global-doc' }, anyStatusGlobalDoc, nil, true)
 
 expectDiagnostics([[
 ---@param p any
@@ -1789,9 +1830,9 @@ end
 
 expectDiagnostics([[
 function F()
-    return 0
+    return <?0?>
 end
-]], { 'missing-global-doc' }, anyStatusGlobalDoc)
+]], { 'missing-global-doc' }, anyStatusGlobalDoc, nil, true)
 
 expectDiagnostics([[
 ---@return integer
@@ -1807,6 +1848,12 @@ function F(p)
     return p
 end
 ]], {}, anyStatusGlobalDoc)
+
+expectDiagnostics([[
+local function F()
+end
+F()
+]], {}, anyStatusGlobalDoc, 'missing-global-doc')
 
 expectDiagnostics([[
 local function F()

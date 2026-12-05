@@ -603,12 +603,14 @@ expectDiagnostics([[
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@class A
 ---@field <?x?> Class
 ---@field <?x?> Class
 ]], { 'duplicate-doc-field', 'duplicate-doc-field' }, nil, nil, true)
 
 expectDiagnostics([[
+--!include print
 ---@class Emit
 ---@field on fun(eventName: string, cb: function)
 ---@field on fun(eventName: '"died"', cb: fun(i: integer))
@@ -622,6 +624,7 @@ expectDiagnostics([[
 ]], {}, nil, 'duplicate-doc-field')
 
 expectDiagnostics([[
+--!include print
 ---@class A
 ---@class B
 ---@field [integer] A
@@ -629,6 +632,7 @@ expectDiagnostics([[
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@class A
 ---@class B
 ---@field [<?A?>] A
@@ -1067,6 +1071,7 @@ expectDiagnostics([[
 ]], { 'circle-doc-class', 'circle-doc-class', 'circle-doc-class', 'circle-doc-class' })
 
 expectDiagnostics([[
+--!include print
 ---@class A : B
 ---@class B : C
 ---@class C : D
@@ -1074,6 +1079,7 @@ expectDiagnostics([[
 ]], {})
 
 expectDiagnostics([[
+--!include print
 ---@class A : B
 ---@class B
 ]], {})
@@ -2747,29 +2753,34 @@ end
 ]], { 'missing-global-doc' }, anyStatusGlobalDoc)
 
 expectDiagnostics([[
+--!include print
 ---@comment
 function F()
 end
 ]], { 'missing-global-doc' }, anyStatusGlobalDoc)
 
 expectDiagnostics([[
+--!include print
 function F(<?p?>)
 end
 ]], { 'missing-global-doc' }, anyStatusGlobalDoc, nil, true)
 
 expectDiagnostics([[
+--!include print
 ---@param p any
 function F(p)
 end
 ]], {}, anyStatusGlobalDoc)
 
 expectDiagnostics([[
+--!include print
 function F()
     return <?0?>
 end
 ]], { 'missing-global-doc' }, anyStatusGlobalDoc, nil, true)
 
 expectDiagnostics([[
+--!include print
 ---@return integer
 function F()
     return 0
@@ -2777,6 +2788,7 @@ end
 ]], {}, anyStatusGlobalDoc)
 
 expectDiagnostics([[
+--!include print
 ---@param p any
 ---@return integer
 function F(p)
@@ -2785,6 +2797,7 @@ end
 ]], {}, anyStatusGlobalDoc)
 
 expectDiagnostics([[
+--!include print
 local function F()
 end
 F()

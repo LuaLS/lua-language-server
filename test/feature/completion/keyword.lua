@@ -46,14 +46,6 @@ els<??>
     },
 }
 
--- 字段访问上下文不应出现关键字
-TEST_COMPLETION [[
-local t = {}
-t.loc<??>
-]] {
-    -- 无结果（字段访问上下文，不补全关键字）
-}
-
 -- if 块内 else<??> — 只有关键字（无同名变量干扰）
 TEST_COMPLETION [[
 local function f()

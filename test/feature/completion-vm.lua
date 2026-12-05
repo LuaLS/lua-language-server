@@ -250,3 +250,8 @@ x.y.z = xxx
 
 x.y.<??>
 ]], { 'z' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local t = {}
+t.loc<??>
+]], {}, ls.spec.CompletionItemKind.Keyword)

@@ -61,6 +61,55 @@ function Consume(...) end
     return results
 end
 
+TEST_FRAME([[
+collectgarbage('param', 'pause', 200)
+collectgarbage('incremental', 200, 200)
+collectgarbage('stop')
+collectgarbage('not-an-opt')
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local meta = scope.roots[2]
+    lt.assertEquals(meta.kind, 'meta')
+    local basicUri = meta.uri / 'basic.lua'
+    local basicText = assert(ls.afs.read(basicUri))
+    assert(basicText:find('"param"', 1, true))
+    assert(basicText:find('"collect"', 1, true))
+    local basicFile <close> = ls.file.setServerText(basicUri, basicText)
+    meta.uriSet[basicUri] = true
+    assert(scope:awaitSnapshot(basicUri))
+
+    local aliasUri = scope.uri / 'gcoptions-check.lua'
+    local aliasFile <close> = ls.file.setServerText(aliasUri, [[
+---@type gcoptions
+local options
+return options
+]])
+    assert(scope:awaitSnapshot(aliasUri))
+    local alias, complete = scope.vm:getMainReturn(aliasUri)
+    lt.assertEquals(complete, true)
+    local expanded, expandedComplete = ls.vm.expandAliases(alias)
+    lt.assertEquals(expandedComplete, true)
+    local options = ls.vm.viewValue(expanded)
+    assert(options:find('"param"', 1, true))
+    assert(options:find('"collect"', 1, true))
+
+    local file = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    local mismatches = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'param-type-mismatch' then
+            mismatches[#mismatches+1] = diag
+        end
+    end
+    lt.assertEquals(#mismatches, 1)
+    assert(file.serverText:sub(mismatches[1].start, mismatches[1].finish):find('not-an-opt', 1, true))
+
+    scope.vm:publish(aliasUri, nil)
+    scope.vm:publish(basicUri, nil)
+    scope.vm:flushPublications()
+    scope.roots = {}
+end, { ['Lua.runtime.version'] = 'Lua 5.5' })
+
 local breakDiagnostics = expectDiagnostics([[
 <?break?>
 ]], { 'break-outside' }, nil, nil, true)

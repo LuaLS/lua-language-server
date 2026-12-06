@@ -36,6 +36,14 @@ print(t.x.<?y?>)
 ]]
 
 TEST_DEF [[
+local t = {}
+t.<!x!> = 1
+local first = t
+local second = first
+second.<?x?>
+]]
+
+TEST_DEF [[
 local a = { b = {} }
 local t = a.b
 t.<!c!> = 1

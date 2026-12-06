@@ -35,9 +35,17 @@ alias.<?<!x!>?> = 2
 
 TEST_REF [[
 local t = {}
+t.<!x!> = 1
+local first = t
+local second = first
+first.<!x!> = 2
+second.<?<!x!>?> = 3
+]]
+
+TEST_REF [[
+local t = {}
 t.a = {}
 t.a.<!b!> = 1
 local alias = t.a
 print(alias.<?<!b!>?>)
 ]]
-

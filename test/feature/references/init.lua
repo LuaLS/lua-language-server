@@ -123,3 +123,41 @@ alias.<?x?> = 2
     lt.assertEquals(ranges[uri], marks['!'][1])
     lt.assertEquals(ranges[reader], readerMarks['?'][1])
 end)
+
+TEST_FRAME([[
+SharedTableMulti = {}
+SharedTableMulti.<!x!> = 1
+]], function (marks, uri, scope)
+    local reader = scope.uri / 'cross-table-multi-alias-reader.lua'
+    local text, readerMarks = test.catch([[
+local first = SharedTableMulti
+local second = first
+second.<!x!> = 2
+return second.<?x?>
+]], '!?')
+    local readerFile <close> = ls.file.setServerText(reader, text)
+    assert(scope:awaitSnapshot(reader))
+
+    local expected = {
+        [uri] = { marks['!'][1] },
+        [reader] = { readerMarks['!'][1], readerMarks['?'][1] },
+    }
+
+    local function check(origin, offset)
+        local results = ls.feature.references(origin, offset, false)
+        local actual = {}
+        for _, result in ipairs(results) do
+            assert(expected[result.uri], tostring(result.uri))
+            local ranges = actual[result.uri] or {}
+            ranges[#ranges+1] = result.range
+            actual[result.uri] = ranges
+        end
+        for target, ranges in pairs(expected) do
+            lt.assertEquals(#(actual[target] or {}), #ranges)
+            assert(founded(ranges, actual[target] or {}), '引用范围不匹配')
+        end
+    end
+
+    check(uri, marks['!'][1][1])
+    check(reader, readerMarks['?'][1][1])
+end)

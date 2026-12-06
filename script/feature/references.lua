@@ -146,6 +146,78 @@ local function writeTargets(ast)
     return targets
 end
 
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph?
+---@param receiver integer
+---@return string? name
+---@return (string|number|boolean)[]? path
+local function sharedGlobalFieldPath(vm, uri, ast, graph, receiver)
+    if not graph then
+        return nil
+    end
+    local root, path = ls.vm.fieldPathRoot(ast, receiver)
+    if type(root) ~= 'number' then
+        return nil
+    end
+
+    local function declarationOf(node)
+        local declaration = graph.definitions[node]
+        if declaration then
+            return declaration
+        end
+        local start = guide.getRange(ast, node)
+        return vm:getVisibleLocals(uri, start)[ast.data[node]]
+    end
+
+    local declaration = declarationOf(root)
+    local aliasHops = 0
+    local seen = {}
+    while declaration and not seen[declaration] do
+        seen[declaration] = true
+        local initializer = graph.initializers[declaration]
+        if type(initializer) ~= 'number' then
+            return nil
+        end
+        if aliasHops >= 2 then
+            return nil
+        end
+        local nextRoot, nextPath = ls.vm.fieldPathRoot(ast, initializer)
+        if type(nextRoot) ~= 'number' then
+            return nil
+        end
+        local combined = {}
+        for _, key in ipairs(nextPath or {}) do
+            combined[#combined+1] = key
+        end
+        for _, key in ipairs(path or {}) do
+            combined[#combined+1] = key
+        end
+        path = combined
+        root = nextRoot
+        declaration = declarationOf(root)
+        aliasHops = aliasHops + 1
+    end
+    if declaration then
+        return nil
+    end
+
+    local name = ast.data[root]
+    if type(name) ~= 'string' then
+        return nil
+    end
+    for source, nodes in pairs(vm:getDeclarations('global:' .. name) or {}) do
+        local sourceGraph = vm:getGraph(source)
+        for _, node in ipairs(nodes) do
+            if sourceGraph?.globalWrites?[node] then
+                return name, path
+            end
+        end
+    end
+    return nil
+end
+
 --- 内置词法引用：局部、形参、全局与同接收者的字段/方法。
 ls.feature.provider.references(function (param, action)
     local nodeId = findSymbolNode(param)
@@ -347,102 +419,48 @@ ls.feature.provider.references(function (param, action)
         collectFields(key, receiverDeclaration, receiverName, receiverPath)
         if receiver and (kind == 'field' or kind == 'safe-field'
         or kind == 'method' or kind == 'safe-method') then
-            local root, path = ls.vm.fieldPathRoot(ast, receiver)
-            if root then
-                local sharedName = ast.data[root]
-                local sharedBase = false
-                local declaration = graph?.definitions?[root]
-                if not declaration then
-                    local start = guide.getRange(ast, root)
-                    declaration = param.vm:getVisibleLocals(param.uri, start)[ast.data[root]]
-                end
-                if declaration then
-                    local initializer = graph?.initializers?[declaration]
-                    if type(initializer) == 'number' and ast.kind[initializer] == 'read' then
-                        sharedName = ast.data[initializer]
-                        sharedBase = true
-                    end
-                end
-                if not sharedBase and type(sharedName) == 'string' then
-                    for source, nodes in pairs(param.vm:getDeclarations('global:' .. sharedName) or {}) do
-                        local sourceGraph = param.vm:getGraph(source)
-                        for _, target in ipairs(nodes) do
-                            if sourceGraph?.globalWrites?[target] then
-                                sharedBase = true
-                                break
-                            end
-                        end
-                        if sharedBase then
-                            break
+            local sharedName, path = sharedGlobalFieldPath(param.vm, param.uri, ast, graph, receiver)
+            if sharedName then
+                local fields = param.vm:getSharedEnvironmentFieldDefinitions(param.uri, nodeId, sharedName, path or {})
+                for uri, locations in pairs(fields or {}) do
+                    local targetAst = param.vm.files[uri]
+                    if targetAst then
+                        for _, location in ipairs(locations) do
+                            local start, finish = guide.getRange(targetAst, location)
+                            action.push {
+                                uri = uri,
+                                range = { start, finish },
+                                originRange = { originStart, originFinish },
+                            }
                         end
                     end
                 end
-                if type(sharedName) == 'string' and sharedBase then
-                    local fields = param.vm:getSharedEnvironmentFieldDefinitions(param.uri, nodeId, sharedName, path or {})
-                    for uri, locations in pairs(fields or {}) do
-                        local targetAst = param.vm.files[uri]
-                        if targetAst then
-                            for _, location in ipairs(locations) do
-                                local start, finish = guide.getRange(targetAst, location)
-                                action.push {
-                                    uri = uri,
-                                    range = { start, finish },
-                                    originRange = { originStart, originFinish },
-                                }
-                            end
-                        end
-                    end
-                    for source, targetAst in pairs(param.vm.files) do
-                        local targetGraph = param.vm:getGraph(source)
-                        for target, targetKind in ipairs(targetAst.kind) do
-                            if targetKind == 'field' or targetKind == 'safe-field'
-                            or targetKind == 'method' or targetKind == 'safe-method' then
-                                local targetReceiver = targetAst.first[target]
-                                local targetName = targetReceiver and targetAst.next[targetReceiver]
-                                if targetName and targetAst.data[targetName] == key then
-                                    local targetRoot, targetPath
-                                    if type(targetReceiver) == 'number' then
-                                        targetRoot, targetPath = ls.vm.fieldPathRoot(targetAst, targetReceiver)
-                                    end
-                                    if targetRoot then
-                                        local targetSharedName = targetAst.data[targetRoot]
-                                        local targetDeclaration = targetGraph?.definitions?[targetRoot]
-                                        if not targetDeclaration then
-                                            local start = guide.getRange(targetAst, targetRoot)
-                                            targetDeclaration = param.vm:getVisibleLocals(source, start)[targetAst.data[targetRoot]]
-                                        end
-                                        if targetDeclaration then
-                                            local targetInitializer = targetGraph?.initializers?[targetDeclaration]
-                                            if type(targetInitializer) == 'number'
-                                            and targetAst.kind[targetInitializer] == 'read' then
-                                                targetSharedName = targetAst.data[targetInitializer]
-                                            end
-                                        end
-                                        local targetSharedBase = false
-                                        if targetDeclaration then
-                                            local targetInitializer = targetGraph?.initializers?[targetDeclaration]
-                                            targetSharedBase = type(targetInitializer) == 'number'
-                                                and targetAst.kind[targetInitializer] == 'read'
-                                        end
-                                        if not targetSharedBase then
-                                            for _, target in ipairs(param.vm:getDeclarations('global:' .. targetSharedName) and param.vm:getDeclarations('global:' .. targetSharedName)[source] or {}) do
-                                                if targetGraph?.globalWrites?[target] then
-                                                    targetSharedBase = true
-                                                    break
-                                                end
-                                            end
-                                        end
-                                        if targetSharedName == sharedName
-                                        and targetSharedBase
-                                        and ls.vm.fieldPathsEqual(targetPath or {}, path or {}) then
-                                            local start, finish = guide.getRange(targetAst, targetName)
-                                            action.push {
-                                                uri = source,
-                                                range = { start, finish },
-                                                originRange = { originStart, originFinish },
-                                            }
-                                        end
-                                    end
+                for source, targetAst in pairs(param.vm.files) do
+                    local targetGraph = param.vm:getGraph(source)
+                    for target, targetKind in ipairs(targetAst.kind) do
+                        if targetKind == 'field' or targetKind == 'safe-field'
+                        or targetKind == 'method' or targetKind == 'safe-method' then
+                            local targetReceiver = targetAst.first[target]
+                            local targetName = targetReceiver and targetAst.next[targetReceiver]
+                            if targetName and targetAst.data[targetName] == key then
+                                local targetSharedName, targetPath
+                                if type(targetReceiver) == 'number' then
+                                    targetSharedName, targetPath = sharedGlobalFieldPath(
+                                        param.vm,
+                                        source,
+                                        targetAst,
+                                        targetGraph,
+                                        targetReceiver
+                                    )
+                                end
+                                if targetSharedName == sharedName
+                                and ls.vm.fieldPathsEqual(targetPath or {}, path or {}) then
+                                    local start, finish = guide.getRange(targetAst, targetName)
+                                    action.push {
+                                        uri = source,
+                                        range = { start, finish },
+                                        originRange = { originStart, originFinish },
+                                    }
                                 end
                             end
                         end

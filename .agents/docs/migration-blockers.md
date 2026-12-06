@@ -161,7 +161,9 @@
 ## 四、references / implementation 暂缓项（7.4e / 7.4f）
 
 - [x] 任务清单 7.4e-G 已验收跨文件共享环境裸全局引用，含声明/读取发起、遮蔽、环境隔离和快照替换。
-- [x] 表成员引用已覆盖：同文件直接、嵌套及多层局部 alias（definition 与 references，`test/feature/definition/field.lua`、`test/feature/references/field.lua`），以及跨快照一层局部 alias 指向共享全局表（`test/feature/references/init.lua`）均有回归并通过；跨快照多层 alias、重绑及非共享表对象仍未覆盖。
+- [x] 表成员引用已覆盖：同文件直接、嵌套及多层局部 alias（definition 与 references，`test/feature/definition/field.lua`、`test/feature/references/field.lua`），以及跨快照一层局部 alias 指向共享全局表（`test/feature/references/init.lua`）均有回归并通过。
+- [x] 2026-12-06 用户确认共享全局表字段经两级局部 alias 后，定义、写入、读取应是同一引用；定义端与读取端均精确返回三处位置，`feature.references` 与完整 `feature` suite 通过。
+- [ ] 跨快照重绑及非共享表对象仍未覆盖。
 - [x] 表构造键非局部所有者已确认按 `nil` 处理：全局表构造键不借用局部 owner，不产出 reference。
 - [x] 2026-12-06 复核基线 `688e8c889` 的 `test/feature` 与当前 references/implementation 测试，未找到 `if false` 守卫下的接口继承引用用例；当前 `implementation/interface.lua` 是激活用例，不属于此阻碍。移除此无可定位样例的待确认项。
 

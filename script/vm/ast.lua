@@ -1179,7 +1179,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             end
             bindAssignment(ast, statement, locals, graph)
             local target = ast.first[statement]
-            if classDeclared and target and ast.kind[target] == 'read'
+            if classDeclared and target
             and not graph.definitions[target] and graph.globalWrites?[target] then
                 graph.classTypes[target] = classDeclared
             end
@@ -1452,6 +1452,9 @@ local function getDirectGlobalBinding(vm, uri, nodeId, name)
     end
 end
 
+---@type fun(vm: VM, uri: Uri, nodeId: integer, visited: table<Uri, table<integer, true>>): boolean
+local isSharedEnvironment
+
 --- 查询读点或共享全局绑定上的类注解声明。
 ---@param uri Uri
 ---@param nodeId integer
@@ -1480,6 +1483,21 @@ function VM:getClassTypeDeclaration(uri, nodeId)
             end
         end
     end
+    if ast and (ast.kind[nodeId] == 'field' or ast.kind[nodeId] == 'index') then
+        local receiver = ast.first[nodeId]
+        local key = receiver and ast.next[receiver]
+        if receiver and key
+        and (ast.kind[key] == 'field-name' or ast.kind[key] == 'string')
+        and isSharedEnvironment(self, uri, receiver, {}) then
+            local source, target = getDirectGlobalBinding(self, uri, nodeId, ast.data[key])
+            if source and target then
+                classNode = self:getGraph(source)?.classTypes[target]
+                if classNode then
+                    return source, classNode
+                end
+            end
+        end
+    end
     return nil
 end
 
@@ -1488,7 +1506,7 @@ end
 ---@param nodeId integer
 ---@param visited table<Uri, table<integer, true>>
 ---@return boolean
-local function isSharedEnvironment(vm, uri, nodeId, visited)
+function isSharedEnvironment(vm, uri, nodeId, visited)
     local ast = assert(vm.files[uri])
     local graph = assert(vm:getGraph(uri))
     local nodes = visited[uri] or {}

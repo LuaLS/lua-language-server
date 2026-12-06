@@ -138,6 +138,50 @@ local n
 n.<?method?>()
 ]]
 
+TEST_DEF [[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+
+function Recursive:<!run!>() end
+
+Recursive.next.next.<?run?>
+]]
+
+TEST_DEF [[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+function Recursive:<!run!>() end
+return _ENV.Recursive.next.<?run?>
+]]
+
+TEST_DEF [[
+---@class Recursive
+---@field <!next!> Recursive
+Recursive = {}
+Recursive.next = nil
+return Recursive.<?next?>
+]]
+
+TEST_FRAME([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+function Recursive:<!run!>() end
+]], function (marks, uri, scope)
+    local reader = scope.uri / 'recursive-class-reader.lua'
+    local text, readerMarks = test.catch([[
+return Recursive.next.<?run?>
+]], '?')
+    local readerFile <close> = ls.file.setServerText(reader, text)
+    assert(scope:awaitSnapshot(reader))
+    local results = ls.feature.definition(reader, readerMarks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, uri)
+    lt.assertEquals(results[1].range, marks['!'][1])
+end)
+
 TEST_FRAME([[
 ---@class Previous
 local previous = {}

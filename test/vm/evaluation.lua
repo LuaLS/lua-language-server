@@ -47,6 +47,150 @@ expectReturn([[A = 1
 return A
 ]], 1)
 
+expectReturnType([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+return Recursive.next
+]], 'Recursive')
+
+expectReturnType([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+Recursive.next = nil
+return Recursive.next
+]], 'Recursive')
+
+do
+    local value, complete = evaluateReturn [[
+---@class Recursive
+---@field next Recursive
+Recursive = { other = 7 }
+return Recursive
+]]
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value.other, 7)
+end
+
+expectReturn([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+function Recursive:run() return 42 end
+return Recursive.next:run()
+]], 42)
+
+expectReturn([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+function Recursive:run() return 42 end
+return _ENV.Recursive.next:run()
+]], 42)
+
+expectReturn([[
+---@class Recursive
+---@field next Recursive
+_ENV.Recursive = {}
+function Recursive:run() return 42 end
+return Recursive.next:run()
+]], 42)
+
+expectReturn([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+function Recursive:run() return 42 end
+local environment = _ENV
+return environment['Recursive'].next:run()
+]], 42)
+
+expectReturn([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+Recursive.other = 7
+return Recursive.other
+]], 7)
+
+expectReturn([[
+---@class Recursive
+Recursive = {}
+function Recursive:run() return 1 end
+function Recursive:run() return 2 end
+return Recursive:run()
+]], 2)
+
+expectReturn([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+Recursive = { next = 7 }
+return Recursive.next
+]], 7)
+
+expectReturn([[
+---@class Recursive
+Recursive = {}
+function Recursive:run() return 42 end
+Recursive = {}
+function Recursive:run() return 7 end
+---@type Recursive
+local instance
+return instance:run()
+]], 42)
+
+expectReturn([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+local Recursive = { next = 7 }
+return Recursive.next
+]], 7)
+
+expectReturn([[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+local _ENV = { Recursive = { next = 7 } }
+return _ENV.Recursive.next
+]], 7)
+
+expectReturn([[
+if condition then
+    ---@class Recursive
+    ---@field next Recursive
+    Recursive = {}
+end
+return Recursive.next
+]], nil)
+
+do
+    local vm = newVM()
+    publishCode(vm, 'recursive-class.lua', [[
+---@class Recursive
+---@field next Recursive
+Recursive = {}
+]])
+    publishCode(vm, 'recursive-method.lua', [[
+function Recursive:run() return 42 end
+]])
+    local reader = publishCode(vm, 'recursive-reader.lua', [[
+return Recursive.next:run()
+]])
+    local read = returnRead(reader)
+    lt.assertEquals(vm:evaluate('recursive-reader.lua', read), 42)
+
+    publishCode(vm, 'recursive-method.lua', [[
+function Recursive:run() return 43 end
+]])
+    lt.assertEquals(vm:evaluate('recursive-reader.lua', read), 43)
+    vm:publish('recursive-method.lua', nil)
+    local _, complete = vm:evaluate('recursive-reader.lua', read)
+    lt.assertEquals(complete, false)
+end
+
 expectReturn([[
 A.B.C = 1
 return A.B.C

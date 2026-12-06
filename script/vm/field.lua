@@ -1444,16 +1444,19 @@ end
 ---@param onDefinitions? fun(locations: VM.Declarations)
 ---@param aliasVisits? table<Uri, table<integer, true?>>
 ---@param onOptional? fun(optional: boolean)
+---@param declaredOnly? boolean
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions, aliasVisits, onOptional)
+function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions, aliasVisits, onOptional, declaredOnly)
     local union = ls.vm.asUnion(key)
     if union then
         local members = ls.vm.createUnion()
         local status
         for _, member in union:each() do
-            local value, complete, memberStatus = evaluateClassField(vm, classes, member, queryStatus, arguments)
+            local value, complete, memberStatus = evaluateClassField(
+                vm, classes, member, queryStatus, arguments, nil, nil, nil, declaredOnly
+            )
             if queryStatus then
                 if memberStatus == 'unknown' or status and status ~= memberStatus then
                     return nil, false, 'unknown'
@@ -1722,7 +1725,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
             return nil, false, 'unknown'
         end
         if not found then
-            if not unresolvedBase and type(key) == 'string' then
+            if not declaredOnly and not unresolvedBase and type(key) == 'string' then
                 for _, target in ipairs(pendingIndexes) do
                     local declaration = target and target.declaration
                     if declaration and vm.files[declaration.uri]?.kind[declaration.node] == 'class' then
@@ -1939,6 +1942,57 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
     return evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
 end
 
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver? integer
+---@return VM.TypeDeclaration[]?
+local function globalReceiverClasses(context, uri, ast, receiver)
+    if not receiver then
+        return nil
+    end
+    local vm = context.vm
+    local kind = ast.kind[receiver]
+    if kind == 'read' then
+        local graph = vm:getGraph(uri)
+        if graph?.definitions?[receiver] or graph?.environments?[receiver] ~= true then
+            return nil
+        end
+    elseif kind == 'field' or kind == 'index' then
+        local environment = ast.first[receiver]
+        if not environment then
+            return nil
+        end
+        local value, complete = ls.vm.evaluateNode(context, uri, environment)
+        if not complete or value ~= vm.environment then
+            return nil
+        end
+    else
+        return nil
+    end
+    local source, node = vm:getClassTypeDeclaration(uri, receiver)
+    if not source or not node then
+        return nil
+    end
+    local graph = vm:getGraph(source)
+    local certain
+    for binding, classNode in pairs(graph?.classTypes or {}) do
+        local write = graph?.globalWrites?[binding]
+        if classNode == node and write then
+            if write.conditional then
+                return nil
+            end
+            certain = true
+        end
+    end
+    if not certain then
+        return nil
+    end
+    return {
+        { uri = source, node = node, filename = source:match('[^/\\]+$') or source },
+    }
+end
+
 --- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -1972,7 +2026,14 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     if not keyComplete then
         return nil, false, 'unknown'
     end
-    local value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+    local classes = globalReceiverClasses(context, uri, ast, receiver)
+    local value, resolved, status
+    if classes then
+        value, resolved, status = evaluateClassField(context.vm, classes, key, queryStatus, nil, nil, nil, nil, true)
+    end
+    if status ~= 'found' then
+        value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+    end
     if resolved and hasNil and not queryStatus then
         local members = ls.vm.createUnion()
         members:add(value)
@@ -2125,6 +2186,16 @@ function M:getFieldDefinitions(uri, nodeId)
         local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
         if not keyComplete then
             return nil
+        end
+        local classes = globalReceiverClasses(context, uri, ast, receiver)
+        if classes then
+            local classDefinitions
+            evaluateClassField(self, classes, key, true, nil, function (locations)
+                classDefinitions = ls.vm.mergeFieldSources(classDefinitions, locations)
+            end, nil, nil, true)
+            if classDefinitions then
+                return classDefinitions
+            end
         end
         local kind = type(key)
         if self.tableSources[base]?.uri == uri and (kind == 'string' or kind == 'number' or kind == 'boolean') then

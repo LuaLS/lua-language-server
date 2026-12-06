@@ -49,6 +49,13 @@ local function collectDeprecated(ast, blocks)
             local target = ast.first[statement]
             if ast.kind[target] == 'read' then
                 globals[ast.data[target]] = true
+            elseif ast.kind[target] == 'field' or ast.kind[target] == 'method'
+            or ast.kind[target] == 'safe-field' or ast.kind[target] == 'safe-method' then
+                local receiver = ast.first[target]
+                local name = receiver and ast.next[receiver]
+                if name then
+                    fields[name] = true
+                end
             end
         elseif kind == 'assign' then
             local target = ast.first[statement]
@@ -109,6 +116,11 @@ local function writeTargets(ast)
                 targets[target] = true
                 target = ast.next[target]
             end
+        elseif kind == 'function-declaration' or kind == 'global-function' then
+            local target = ast.first[node]
+            if target then
+                targets[target] = true
+            end
         end
     end
     return targets
@@ -141,9 +153,94 @@ local function deprecatedProvider(param, callback)
                                 deprecated = true
                                 break
                             end
+                            if source == param.uri then
+                                goto NEXT_DEPRECATED_DEFINITION
+                            end
+                            local sourceAst = param.scope.vm.files[source]
+                            if sourceAst then
+                                for sourceNode, sourceKind in ipairs(sourceAst.kind) do
+                                    if sourceKind == 'cat-field' then
+                                        local entry = sourceAst.first[sourceNode]
+                                        local name = entry and sourceAst.first[entry]
+                                        if name == definition then
+                                            local group = sourceAst.annotationGroups[sourceNode]
+                                            if group then
+                                                for previous, previousKind in ipairs(sourceAst.kind) do
+                                                    if previousKind == 'cat-deprecated'
+                                                    and sourceAst.annotationGroups[previous] == group then
+                                                        deprecated = true
+                                                        break
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    elseif sourceKind == 'function-declaration'
+                                    or sourceKind == 'global-function' then
+                                        local target = sourceAst.first[sourceNode]
+                                        if target and (sourceAst.kind[target] == 'field' or sourceAst.kind[target] == 'method') then
+                                            local receiver = sourceAst.first[target]
+                                            local name = receiver and sourceAst.next[receiver]
+                                            if name == definition then
+                                                local group = sourceAst.annotationGroups[sourceNode]
+                                                if group then
+                                                    for previous, previousKind in ipairs(sourceAst.kind) do
+                                                        if previousKind == 'cat-deprecated'
+                                                        and sourceAst.annotationGroups[previous] == group then
+                                                            deprecated = true
+                                                            break
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    end
+                                    if deprecated then
+                                        break
+                                    end
+                                end
+                            end
+                            ::NEXT_DEPRECATED_DEFINITION::
                         end
                         if deprecated then
                             break
+                        end
+                    end
+                end
+                if not deprecated then
+                    local receiver = ast.first[node]
+                    local key = receiver and ast.next[receiver]
+                    local root, path = ls.vm.fieldPathRoot(ast, node)
+                    local rootName = root and ast.data[root]
+                    local keyName = key and ast.data[key]
+                    if rootName and keyName then
+                        for source, sourceAst in pairs(param.scope.vm.files) do
+                            if source ~= param.uri then
+                                for sourceNode, sourceKind in ipairs(sourceAst.kind) do
+                                    if sourceKind == 'function-declaration'
+                                    or sourceKind == 'global-function' then
+                                        local target = sourceAst.first[sourceNode]
+                                        if target and (sourceAst.kind[target] == 'field' or sourceAst.kind[target] == 'method') then
+                                            local methodReceiver = sourceAst.first[target]
+                                            local name = methodReceiver and sourceAst.next[methodReceiver]
+                                            if name and sourceAst.data[name] == keyName then
+                                                local methodRoot = sourceAst.data[methodReceiver]
+                                                if methodRoot == rootName then
+                                                    for previous, previousKind in ipairs(sourceAst.kind) do
+                                                        if previousKind == 'cat-deprecated'
+                                                        and sourceAst.next[previous] == sourceNode then
+                                                            deprecated = true
+                                                            break
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                            if deprecated then
+                                break
+                            end
                         end
                     end
                 end

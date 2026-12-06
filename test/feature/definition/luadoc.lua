@@ -27,6 +27,17 @@ t.<?x?>
 
 TEST_DEF [[
 ---@class A
+---@field <!a!> number
+
+---@class B: A
+
+---@type B
+local y
+
+y.<?a?>
+]]
+TEST_DEF [[
+---@class A
 local A
 
 function A:x() end

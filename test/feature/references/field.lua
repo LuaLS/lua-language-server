@@ -19,3 +19,17 @@ local t = {
 print(t.<!k!>)
 print(t.<?<!k!>?>)
 ]]
+
+TEST_REF [[
+y = {
+    <?insert?> = 1,
+}
+]]
+
+TEST_REF [[
+local t = {}
+t.<!x!> = 1
+local alias = t
+alias.<?<!x!>?> = 2
+]]
+

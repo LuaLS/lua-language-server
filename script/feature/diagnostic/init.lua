@@ -143,19 +143,24 @@ ls.file.onDidChange:on(function (uri)
     local scope = ls.scope.find(uri)
     if scope?.ready then
         ---@cast scope -?
-        local diagnostic = scope.diagnostic
-        if diagnostic then
-            diagnostic:refreshAfter(1)
+        local document = scope:getDocument(uri)
+        if document then
+            local diagnostic = document.diagnostic
+            if not diagnostic then
+                diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
+                document.diagnostic = diagnostic
+            end
+            diagnostic:refreshThrottle(1)
         end
     end
 end)
 
 ---@param scope Scope
 ls.scope.onDidLoad:on(function (scope)
-    local diagnostic = scope.diagnostic
-    if diagnostic then
-        diagnostic:refreshNow()
+    if not scope.diagnostic then
+        scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
     end
+    scope.diagnostic:refreshNow()
 end)
 
 

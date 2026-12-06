@@ -35,6 +35,25 @@ local function isIdentChar(ch)
         or (ch >= '0' and ch <= '9')
 end
 
+---@param name string
+---@param prefix string
+---@return boolean
+local function matchesWord(name, prefix)
+    if prefix == '' or name:sub(1, #prefix) == prefix then
+        return true
+    end
+    local index = 1
+    for i = 1, #prefix do
+        local char = prefix:sub(i, i)
+        local found = name:find(char, index, true)
+        if not found then
+            return false
+        end
+        index = found + 1
+    end
+    return true
+end
+
 --- 向左吸附到非空白符号，限定补全替换的起点。
 ---@param text string
 ---@param offset integer
@@ -191,7 +210,7 @@ ls.feature.provider.completion(function (param, action)
     end
     local prefix = param.document.text:sub(start + 1, param.offset)
     for name in pairs(param.vm:getVisibleLocals(param.uri, param.offset)) do
-        if name:sub(1, #prefix) == prefix then
+        if matchesWord(name, prefix) then
             action.push {
                 label = name,
                 kind = 6,

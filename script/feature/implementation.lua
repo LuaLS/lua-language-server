@@ -235,6 +235,39 @@ ls.feature.provider.implementation(function (param, action)
     ---@param receiverName? string
     ---@param withValue? boolean 表项同时报告函数初值
     local function collectFields(key, receiverDeclaration, receiverName, withValue)
+        local function resolveDeclaration(receiver)
+            local declaration = receiver and graph?.definitions?[receiver]
+            if not declaration and receiver then
+                local root = ast.data[receiver]
+                if ast.kind[receiver] == 'read' and root then
+                    local start = guide.getRange(ast, receiver)
+                    declaration = param.vm:getVisibleLocals(param.uri, start)[root]
+                end
+            end
+            if declaration then
+                local seen = {}
+                while declaration and not seen[declaration] do
+                    seen[declaration] = true
+                    local initializer = graph?.initializers?[declaration]
+                    if type(initializer) ~= 'number' or ast.kind[initializer] ~= 'read' then
+                        break
+                    end
+                    local nextDeclaration = graph?.definitions?[initializer]
+                    if not nextDeclaration then
+                        local root = ast.data[initializer]
+                        if root then
+                            local start = guide.getRange(ast, initializer)
+                            nextDeclaration = param.vm:getVisibleLocals(param.uri, start)[root]
+                        end
+                    end
+                    if not nextDeclaration then
+                        break
+                    end
+                    declaration = nextDeclaration
+                end
+            end
+            return declaration
+        end
         for node, nodeKind in ipairs(ast.kind) do
             if fieldKinds[nodeKind] then
                 local otherReceiver = ast.first[node]
@@ -242,7 +275,13 @@ ls.feature.provider.implementation(function (param, action)
                 if otherName and ast.data[otherName] == key then
                     local sameReceiver
                     if receiverDeclaration then
-                        sameReceiver = graph?.definitions?[otherReceiver] == receiverDeclaration
+                        sameReceiver = resolveDeclaration(otherReceiver) == receiverDeclaration
+                        if not sameReceiver and ast.kind[otherReceiver] == 'read' then
+                            local resolved = resolveDeclaration(otherReceiver)
+                            sameReceiver = resolved ~= nil
+                                and receiverName ~= nil
+                                and ast.data[resolved] == receiverName
+                        end
                         if  not sameReceiver
                         and ast.kind[otherReceiver] == 'read'
                         and not graph?.definitions?[otherReceiver]
@@ -381,6 +420,29 @@ ls.feature.provider.implementation(function (param, action)
         end
         local receiverDeclaration = graph?.definitions?[receiver]
         local receiverName = receiver and ast.kind[receiver] == 'read' and ast.data[receiver] or nil
+        if receiverDeclaration then
+            local seen = {}
+            while receiverDeclaration and not seen[receiverDeclaration] do
+                seen[receiverDeclaration] = true
+                local initializer = graph?.initializers?[receiverDeclaration]
+                if type(initializer) ~= 'number' or ast.kind[initializer] ~= 'read' then
+                    break
+                end
+                local nextDeclaration = graph?.definitions?[initializer]
+                if not nextDeclaration then
+                    local root = ast.data[initializer]
+                    if root then
+                        local start = guide.getRange(ast, initializer)
+                        nextDeclaration = param.vm:getVisibleLocals(param.uri, start)[root]
+                    end
+                end
+                if not nextDeclaration then
+                    break
+                end
+                receiverDeclaration = nextDeclaration
+                receiverName = ast.data[initializer]
+            end
+        end
         collectFields(key, receiverDeclaration, receiverName, true)
         return
     end

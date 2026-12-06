@@ -70,7 +70,6 @@ function TEST_DIAGNOSTIC(script)
     end
 end
 
-test.require 'test.feature.diagnostic.push'
 test.require 'test.feature.diagnostic.pull'
 test.require 'test.feature.diagnostic.doc-field-no-class'
 test.require 'test.feature.diagnostic.unbalanced-assignments'
@@ -83,3 +82,4 @@ test.require 'test.feature.diagnostic.param-type-mismatch'
 test.require 'test.feature.diagnostic.collectgarbage'
 test.require 'test.feature.diagnostic.narrow-guard'
 test.require 'test.feature.diagnostic.noreturn'
+test.require 'test.feature.diagnostic.push'

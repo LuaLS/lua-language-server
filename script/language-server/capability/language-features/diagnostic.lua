@@ -15,9 +15,15 @@ ls.capability.register('textDocument/diagnostic', function (_, params, task)
         }
         return
     end
-    local vfile = scope.vm:getFile(uri)
-               or scope.vm:createFile(uri)
-    vfile.diagnostic:refreshNow()
+    local _, document = ls.feature.helper.awaitSnapshot(uri)
+    if document then
+        local diagnostic = document.diagnostic
+        if not diagnostic then
+            diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
+            document.diagnostic = diagnostic
+        end
+        diagnostic:refreshNow()
+    end
 
     task:resolve {
         kind     = ls.spec.DocumentDiagnosticReportKind.Unchanged,
@@ -31,6 +37,9 @@ ls.capability.register('workspace/diagnostic', function (server, params, task)
 
     local items = {}
     for _, scope in ipairs(ls.scope.all) do
+        if not scope.diagnostic then
+            scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
+        end
         ---@type table<Uri, Feature.Diagnostic[]>
         local results = scope.diagnostic:refreshNow():await()
         for uri, diagnostics in pairs(results) do

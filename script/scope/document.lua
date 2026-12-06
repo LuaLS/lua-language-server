@@ -46,6 +46,8 @@ end
 
 ---@type string
 M.text = nil
+---@type Feature.Diagnostic.File?
+M.diagnostic = nil
 
 M.__getter.text = function (self)
     return self.file:getText() or ''

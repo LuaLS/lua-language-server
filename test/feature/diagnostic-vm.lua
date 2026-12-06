@@ -2370,6 +2370,16 @@ local <?t?> = { 'ok', 1 }
 ]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
 
 expectDiagnostics([[
+---@type { [integer]: string, [string]: integer }
+local <?t?> = { [1] = 1, [2] = 'bad', name = 'bad' }
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@type { name: string } | { count: integer }
+local <?t?> = { name = 1, count = 'bad' }
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
 ---@class Dup
 local d1 = { a = 1 }
 
@@ -4235,6 +4245,22 @@ end
 
 foo()
 ]], {})
+
+expectDiagnostics([[
+local mt = {}
+
+---@deprecated
+function mt:init() end
+
+mt.<?init?>()
+]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include deprecatedmeta
+---@type DeprecatedMeta
+local value
+value.<?old?>()
+]], { 'deprecated' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@class DeprecatedField

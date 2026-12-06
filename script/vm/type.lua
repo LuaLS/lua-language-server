@@ -708,6 +708,31 @@ canCast = function (source, target, strict, seen, depth)
     local targetIndexer = targetType?.indexer
     local targetTuple = targetType?.tuple
     local targetClasses = targetType?.classes
+    if (targetIndexer or targetType?.indexers) and type(source) == 'table'
+    and getmetatable(source) == nil then
+        if not targetType then
+            return nil
+        end
+        local complete = true
+        for key, sourceValue in pairs(source) do
+            local targetValue, resolved, found = ls.vm.findIndexField(targetType, key)
+            if not resolved then
+                complete = false
+            elseif found then
+                local compatible = compareTypes(sourceValue, targetValue, strict, seen, depth + 1)
+                if compatible == false then
+                    return false
+                end
+                if compatible ~= true then
+                    complete = false
+                end
+            end
+        end
+        if complete then
+            return true
+        end
+        return nil
+    end
     if sourceArray and targetArray then
         return compareTypes(sourceArray[1], targetArray[1], strict, seen, depth + 1)
     end

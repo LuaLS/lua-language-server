@@ -11,6 +11,17 @@ test.includeCodes['setmetatable'] = [[
 function setmetatable(t, mt) end
 ]]
 
+test.includeCodes['deprecatedmeta'] = [[
+---@class DeprecatedMeta
+---@deprecated
+---@field old fun()
+
+DeprecatedMeta = {}
+
+---@deprecated
+function DeprecatedMeta.init() end
+]]
+
 test.includeCodes['select'] = [[
 ---@overload fun(index: "#", ...):integer
 ---@overload fun<T: any[]>(index: integer, ...T):...T

@@ -1,7 +1,8 @@
 local converter = require 'feature.diagnostic.converter'
 
 ---@class Feature.Diagnostic.File: Class.Base
----@field vfile VM.Vfile
+---@field uri Uri
+---@field scope Scope
 ---@field contributions Feature.Diagnostic[]
 ---@field lastResults Feature.Diagnostic[]?
 ---@field version integer
@@ -10,8 +11,10 @@ local converter = require 'feature.diagnostic.converter'
 ---@field pushTimer Timer?
 local M = Class 'Feature.Diagnostic.File'
 
----@type VM.Vfile
-M.vfile = nil
+---@type Uri
+M.uri = nil
+---@type Scope
+M.scope = nil
 ---@type Feature.Diagnostic[]
 M.contributions = nil
 ---@type Feature.Diagnostic[]?
@@ -21,9 +24,11 @@ M.version = -1
 ---@type boolean
 M.calculated = false
 
----@param vfile VM.Vfile
-function M:__init(vfile)
-    self.vfile = vfile
+---@param scope Scope
+---@param uri Uri
+function M:__init(scope, uri)
+    self.scope = scope
+    self.uri = uri
     self.contributions = {}
 end
 
@@ -67,26 +72,30 @@ function M:refreshNow(callback)
     self.refreshTask = ls.task.create()
         ---@async
         : execute(function (task)
-            local vfile = self.vfile
-            -- 一次求值期：期间登记的缓存失效被推迟到求值结束后批量生效
-            -- （避免失效与求值交错导致节点换身份、环保护失效 —— facts：classes.md F25 / returns.md F2）
-            ---@async
-            vfile.scope.rt:withEval(function ()
-                ls.scope.waitReady(vfile.uri)
-                if self.calculated and self.version == vfile.version then
-                    task:resolve(self.lastResults or {})
-                    return
-                end
-                self:stop()
-                self.contributions = {}
-                self.calculated = true
-                self.version = vfile.version
-                local results = ls.feature.diagnostic(vfile.uri, function (item)
-                    self:contribute(item)
-                end)
-
-                task:resolve(results)
+            local uri = self.uri
+            local document = self.scope:getDocument(uri)
+            if not document then
+                task:resolve({})
+                return
+            end
+            local snapshot, scope = ls.feature.helper.awaitSnapshot(uri)
+            if not snapshot or not scope then
+                task:resolve({})
+                return
+            end
+            if self.calculated and self.version == document.version then
+                task:resolve(self.lastResults or {})
+                return
+            end
+            self:stop()
+            self.contributions = {}
+            self.calculated = true
+            self.version = document.version
+            local results = ls.feature.diagnostic(uri, function (item)
+                self:contribute(item)
             end)
+
+            task:resolve(results)
         end)
         : onResolved(function (result)
             self:pushNow()
@@ -153,14 +162,14 @@ function M:pushNow()
     end
     local items = {}
     if #results > 0 then
-        local document = self.vfile.scope:getDocument(self.vfile.uri)
+        local document = self.scope:getDocument(self.uri)
         if not document then
             return
         end
         items = converter.convert(document, results, server.positionEncoding)
     end
     server.client:notify('textDocument/publishDiagnostics', {
-        uri         = self.vfile.uri,
+        uri         = self.uri,
         diagnostics = items,
     })
 end

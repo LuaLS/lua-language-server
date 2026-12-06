@@ -217,6 +217,11 @@ local zabcde
 za<??>
 ]], { 'zabcde' }, ls.spec.CompletionItemKind.Variable)
 
+expectCompletion([[
+local zabcde
+zace<??>
+]], { 'zabcde' }, ls.spec.CompletionItemKind.Variable)
+
 TEST_FRAME([[
 local fa = 1
 local function myfunc(x) end

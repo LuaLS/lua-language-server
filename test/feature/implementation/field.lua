@@ -29,3 +29,10 @@ mt.<!x!> = 1
 mt.<!x!> = 2
 print(mt.<?x?>)
 ]]
+
+TEST_IMPL [[
+local t = {}
+t.<!x!> = 1
+local alias = t
+alias.<?<!x!>?> = 2
+]]

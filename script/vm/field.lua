@@ -1071,9 +1071,8 @@ local function fieldEntries(ast, classNode)
         end
         return entries
     end
-    local group = ast.annotationGroups[classNode]
     local annotation = ast.next[classNode]
-    while group and annotation and ast.annotationGroups[annotation] == group and ast.kind[annotation] ~= 'class' do
+    while annotation and ast.kind[annotation] ~= 'class' do
         if ast.kind[annotation] == 'cat-field' then
             local entry = ast.first[annotation]
             if ast.kind[entry] == 'cat-visibility' then

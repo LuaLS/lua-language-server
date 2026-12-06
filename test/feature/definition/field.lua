@@ -1,3 +1,5 @@
+---@diagnostic disable: await-in-sync
+
 TEST_DEF [[
 X.<!y!> = 1
 
@@ -67,6 +69,41 @@ t.c = 1
 a.b = { <!c!> = 2 }
 return a.b.<?c?>
 ]]
+
+TEST_DEF [[
+---@class Nested
+local Nested = {}
+
+---@field <!method!> <!fun()!>
+
+---@type Nested
+local n
+n.<?method?>()
+]]
+
+TEST_FRAME([[
+---@class Previous
+local previous = {}
+---@class Nearest
+local nearest = {}
+---@field <!method!> <!fun()!>
+
+---@type Previous
+local previousValue
+previousValue.<?method?>()
+
+---@type Nearest
+local nearestValue
+nearestValue.<?method?>()
+]], function (marks, uri)
+    local previous = ls.feature.definition(uri, marks['?'][1][1])
+    lt.assertEquals(#previous, 0)
+
+    local nearest = ls.feature.definition(uri, marks['?'][2][1])
+    lt.assertEquals(#nearest, 2)
+    lt.assertEquals(nearest[1].range, marks['!'][1])
+    lt.assertEquals(nearest[2].range, marks['!'][2])
+end)
 
 TEST_DEF [[
 ---@generic T, M

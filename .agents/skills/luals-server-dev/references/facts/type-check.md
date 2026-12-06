@@ -119,18 +119,18 @@
 
 ## T6 新 VM 诊断只对封闭结构与可判定比较报告类型问题
 
-- 断言：`undefined-field` 对类（`abstract.classes`）、注解记录（`abstract.fields`）以及普通表值的具名字段读取都检查，三者均以 `getFieldStatus` 为 `missing` 才报；`---@param t table`、`table<string, integer>` 一类注解表、动态键写入、非表基值、普通表上的方法读取与方括号键读取仍按不可判定跳过。`need-check-nil` 只在读点值显式包含 `nil` 成员时报告，`any` 不算；无类型且无初始化的局部按无信息跳过。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
-- 证据：`test/feature/diagnostic-vm.lua`（普通表：字面量命中 `t.foo` 不报、缺失 `t.bar`／空字面量／`timeout` 拼错 `timout`／函数返回表／数组字面量／经别名读取／写 `bar` 后读 `baz`／全局表／嵌套 `t.a.c` 与 `t.zz.a`／读点早于写入均报且带 `<?...?>` 范围标记；`t.bar = 1` 后读取、条件写入、`---@param t table`、`t[k] = 1`、`t:m()`、`t['bar']`、`table<string, integer>` 均不报；`t.a, t.b = 1` 时 `t.b` 报；类字段命中/缺失、显式 nil 与 `any` 对照、赋值与参数/返回的不匹配与兼容）。
+- 断言：`undefined-field` 对类（`abstract.classes`）、注解记录（`abstract.fields`）以及普通表值的具名字段读取都检查，三者均以 `getFieldStatus` 为 `missing` 才报；`---@param t table`、`table<string, integer>` 一类注解表、动态键写入、非表基值、普通表上的方法读取与方括号键读取仍按不可判定跳过。`need-check-nil` 对读点值显式包含 `nil` 成员时报告；`any` 不算（2026-12-06 用户确认继续保持此规则），无类型且无初始化的局部按 flow 求得 `nil` 并报告；无初始来源且值未能判定的形参、变参和循环变量不视为 `nil`。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
+- 证据：`test/feature/diagnostic-vm.lua`（普通表：字面量命中 `t.foo` 不报、缺失 `t.bar`／空字面量／`timeout` 拼错 `timout`／函数返回表／数组字面量／经别名读取／写 `bar` 后读 `baz`／全局表／嵌套 `t.a.c` 与 `t.zz.a`／读点早于写入均报且带 `<?...?>` 范围标记；`t.bar = 1` 后读取、条件写入、`---@param t table`、`t[k] = 1`、`t:m()`、`t['bar']`、`table<string, integer>` 均不报；`t.a, t.b = 1` 时 `t.b` 报；类字段命中/缺失、显式 nil 与 `any` 对照（包括 any 接收者读取不报告）、无类型未初始化局部的精确接收者范围回归，以及赋值与参数/返回的不匹配与兼容）。
 - 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。`undefined-field` 的写入目标排除按 `assign` 目标序列与函数声明目标收集，`isCheckable` 按 `kind == 'field'` 区分字段与方法，普通表分支只接受无元表的裸表值。
 - 边界：普通表值与类值对已知基础标量类型可判定不相容；类值到 `function` 目标仍可能返回未判定。具名记录结构比较见 T17。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
-- 状态：成立（2026-12-05；普通表与类值的基础类型比较由 `test/vm/type-compatibility.lua` 和 `test/feature/diagnostic-vm.lua` 验证；跨函数写入限制见边界）。
+- 状态：成立（2026-12-05；普通表与类值的基础类型比较由 `test/vm/type-compatibility.lua` 和 `test/feature/diagnostic-vm.lua` 验证；跨函数写入限制见边界）。D3 判空规则于 2026-12-06 更新并通过 `feature.diagnostic-vm`。
 
 ## T7 `need-check-nil` 按局部变量的读取位置判断
 
-- 断言：可空形参通过提前返回的判空守卫后，第一次点号读取不报；显式重新赋 `nil` 后，第二次点号读取报告一次，范围覆盖接收者。
-- 证据：`test/feature/diagnostic-vm.lua` 的可空记录形参对照用例。
-- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 消费 `VM:evaluate` 的读点值；`script/vm/semantic.lua` 在读点应用流分析结果。
-- 状态：点号对照成立（2026-12-03）；仅迁测试，无生产逻辑变更，未跑外部基线。
+- 断言：可空形参通过提前返回的判空守卫后，第一次点号读取不报；显式重新赋 `nil` 后，第二次点号读取报告一次，范围覆盖接收者。无类型且无初始化的局部在读点求得 `nil` 时也报告；无初始来源且不能判定求值的形参、变参和循环变量不能误当作 `nil`。
+- 证据：`test/feature/diagnostic-vm.lua` 的可空记录形参对照及无类型未初始化局部回归。
+- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 消费 `VM:evaluate` 的读点值，并排除无初始来源且无法判定的参数和循环变量；`script/vm/semantic.lua` 在读点应用流分析结果。
+- 状态：成立（2026-12-06）；更新 provider 处理 flow 已求得的局部 `nil`，通过 `feature.diagnostic-vm` 与 `tools.facts`，未跑外部基线。
 
 ## T8 普通下标与短路守卫的判空诊断
 
@@ -214,10 +214,10 @@
 
 ## T19 类值与基础类型的明确相容结果
 
-- 断言：`ls.vm.canCast` 对类值到已知基础标量类型、已知非表值到类目标返回 `false`；类值到 `table`、`any` 或 `unknown` 返回 `true`；到 `function` 保留未判定。源联合含 `any` 成员时整体按 `any` 放行，即使其他成员不相容。
+- 断言：`ls.vm.canCast` 对类值到已知基础标量类型、已知非表值到类目标返回 `false`；类值到 `table`、`any` 或 `unknown` 返回 `true`；到 `function` 保留未判定并跳过诊断（用户确认保持此边界，当前未建模 `__call` 可调用性）。源联合含 `any` 成员时整体按 `any` 放行，即使其他成员不相容。
 - 证据：`test/vm/type-compatibility.lua` 覆盖类值到 `string`/`table`、数值到类目标及 `类 | any` 到 `string`；`test/feature/diagnostic-vm.lua` 覆盖无 `any` 的类字段返回报错、含 `any` 的对照不报、类标注目标绑定数值时报错、类整数索引字段传给 `string` 形参时报错，以及未知/其他类名字面量和字符串传给类形参时报错。
 - 代码：`script/vm/type.lua` 的 `canCast` 对源类与基础目标给出明确结果，并在比较源联合前吸收 `any` 成员；诊断 provider 继续共用 `ls.vm.canCast`。
-- 边界：类值到 `function` 仍可能返回 `nil`；本事实不扩展类与其他复合目标的比较。
+- 边界：类值到 `function` 返回 `nil` 是已确认的保守边界；本事实不扩展类与其他复合目标的比较。
 - 状态：成立（2026-12-05）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
 
 ## T20 参数诊断中的泛型约束与迭代器元素类型

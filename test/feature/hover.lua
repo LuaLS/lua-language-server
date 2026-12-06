@@ -1340,18 +1340,27 @@ end
 ]], '(field) args.n: integer')
 
 
-TEST_FRAME([[
+expectLua55Hover([[
 ---@overload fun(x: number, y: number, z: number)
 ---@overload fun(v: string)
 function new(...args)
 	print(<?args?>)
 end
-]], function (catched, uri)
-    ---@diagnostic disable-next-line: await-in-sync
-    local hover = ls.feature.hover(uri, catched['?'][1][1])
-    local label = hover?.items?[1]?.label
-    lt.assertEquals(label, 'local args: { [integer]: number | string, n: integer }')
-end, { ['Lua.runtime.version'] = 'Lua 5.5' })
+]], 'local args: { [1]: number, [2]: number, [3]: number, n: 3 } | { [1]: string, n: 1 }')
+
+expectLua55Hover([[
+---@overload fun(x: number, ...)
+function new(...args)
+	print(<?args?>)
+end
+]], 'local args: { [1]: number, [integer]: any, n: integer }')
+
+expectLua55Hover([[
+---@overload fun(prefix: string, ...)
+function named(prefix, ...args)
+	print(<?args?>)
+end
+]], 'local args: { [integer]: any, n: integer }')
 
 expectLua55Hover([[
 ---@overload fun(x: number, y: number, z: number)

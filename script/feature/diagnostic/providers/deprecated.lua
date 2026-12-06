@@ -138,6 +138,7 @@ local function deprecatedProvider(param, callback)
     local blocks = blockScope.build(ast)
     local locals, globals, fields = collectDeprecated(ast, blocks)
     local targets = writeTargets(ast)
+    local deprecatedFieldsBySource = {}
     for node, kind in ipairs(ast.kind) do
         if (kind == 'read' or kind == 'field' or kind == 'method') and not targets[node] then
             local declaration = graph?.definitions?[node]
@@ -156,53 +157,23 @@ local function deprecatedProvider(param, callback)
                                 deprecated = true
                                 break
                             end
-                            if source == param.uri then
-                                goto NEXT_DEPRECATED_DEFINITION
-                            end
-                            local sourceAst = param.scope.vm.files[source]
-                            if sourceAst then
-                                for sourceNode, sourceKind in ipairs(sourceAst.kind) do
-                                    if sourceKind == 'cat-field' then
-                                        local entry = sourceAst.first[sourceNode]
-                                        local name = entry and sourceAst.first[entry]
-                                        if name == definition then
-                                            local group = sourceAst.annotationGroups[sourceNode]
-                                            if group then
-                                                for previous, previousKind in ipairs(sourceAst.kind) do
-                                                    if previousKind == 'cat-deprecated'
-                                                    and sourceAst.annotationGroups[previous] == group then
-                                                        deprecated = true
-                                                        break
-                                                    end
-                                                end
-                                            end
-                                        end
-                                    elseif sourceKind == 'function-declaration'
-                                    or sourceKind == 'global-function' then
-                                        local target = sourceAst.first[sourceNode]
-                                        if target and (sourceAst.kind[target] == 'field' or sourceAst.kind[target] == 'method') then
-                                            local receiver = sourceAst.first[target]
-                                            local name = receiver and sourceAst.next[receiver]
-                                            if name == definition then
-                                                local group = sourceAst.annotationGroups[sourceNode]
-                                                if group then
-                                                    for previous, previousKind in ipairs(sourceAst.kind) do
-                                                        if previousKind == 'cat-deprecated'
-                                                        and sourceAst.annotationGroups[previous] == group then
-                                                            deprecated = true
-                                                            break
-                                                        end
-                                                    end
-                                                end
-                                            end
-                                        end
+                            if source ~= param.uri then
+                                local sourceAst = param.scope.vm.files[source]
+                                if sourceAst then
+                                    local sourceFields = deprecatedFieldsBySource[source]
+                                    if not sourceFields then
+                                        local _, _, collectedFields = collectDeprecated(
+                                            sourceAst, blockScope.build(sourceAst)
+                                        )
+                                        sourceFields = collectedFields
+                                        deprecatedFieldsBySource[source] = sourceFields
                                     end
-                                    if deprecated then
+                                    if sourceFields[definition] then
+                                        deprecated = true
                                         break
                                     end
                                 end
                             end
-                            ::NEXT_DEPRECATED_DEFINITION::
                         end
                         if deprecated then
                             break

@@ -2053,6 +2053,11 @@ Consume(x.y)
 ]], {})
 
 expectDiagnostics([[
+local value
+local result = <?value?>.field
+]], { 'need-check-nil' }, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
 ---@type any
 local x
 Consume(x.y)

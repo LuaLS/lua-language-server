@@ -322,18 +322,101 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 local function evaluateNamedVariadicValue(context, uri, ast, graph, functionNode)
-    local element, complete = ls.vm.evaluateVariadicValue(
+    local signature, complete = ls.vm.evaluateFunction(
         context.vm, uri, ast, graph, functionNode
     )
     if not complete then
         return nil, false
     end
-    local integer = assert(ls.vm.typeValue('integer'))
-    local pack = ls.vm.createIndexTable(integer, element)
-    pack.fields = {
-        { name = 'n', value = integer },
-    }
-    return pack, true
+    if not signature then
+        return nil, false
+    end
+    local fixedParameters = 0
+    local parameterList = ast.first[functionNode]
+    local parameter = parameterList and ast.first[parameterList]
+    while parameter do
+        if ast.kind[parameter] == 'vararg-param' then
+            break
+        end
+        if ast.kind[parameter] == 'param' then
+            fixedParameters = fixedParameters + 1
+        end
+        parameter = ast.next[parameter]
+    end
+    ---@param member VM.Signature
+    ---@return VM.Value
+    local function makePack(member)
+        local integer = assert(ls.vm.typeValue('integer'))
+        local indexers = {}
+        local variadic = member.variadic
+        local variadicValue = member.variadicValue
+        if variadicValue == nil then
+            variadicValue = ls.vm.typeValue(member.variadicType or 'any')
+        end
+        for index = fixedParameters + 1, #member.parameters do
+            local entry = member.parameters[index]
+            if entry.variadic or entry.spread or entry.genericPack then
+                variadic = true
+            else
+                local value = entry.value
+                if value == nil and entry.type ~= 'nil' then
+                    value = ls.vm.typeValue(entry.type)
+                end
+                if entry.optional then
+                    local values = ls.vm.createUnion()
+                    values:add(value)
+                    values:add(nil)
+                    value = values:result()
+                end
+                indexers[#indexers+1] = {
+                    key = index - fixedParameters,
+                    value = value,
+                }
+            end
+        end
+        if variadic then
+            indexers[#indexers+1] = {
+                key = integer,
+                value = variadicValue,
+            }
+        end
+        local pack = #indexers > 0
+            and ls.vm.createMultiIndexTable(indexers)
+            or ls.vm.createType('table')
+        local count = math.max(0, #member.parameters - fixedParameters)
+        local countValue = integer
+        if not variadic then
+            local minimum = count
+            for index = #member.parameters, fixedParameters + 1, -1 do
+                if not member.parameters[index].optional then
+                    break
+                end
+                minimum = minimum - 1
+            end
+            if minimum == count then
+                countValue = count
+            else
+                local counts = ls.vm.createUnion()
+                for value = minimum, count do
+                    counts:add(value)
+                end
+                countValue = assert(counts:result())
+            end
+        end
+        pack.fields = {
+            { name = 'n', value = countValue },
+        }
+        return pack
+    end
+    if ls.vm.isOverloadSet(signature) then
+        local packs = ls.vm.createUnion()
+        for _, member in ipairs(signature.signatures) do
+            packs:add(makePack(member))
+        end
+        return packs:result(), true
+    end
+    ---@cast signature VM.Signature
+    return makePack(signature), true
 end
 
 ---@param context VM.Evaluation

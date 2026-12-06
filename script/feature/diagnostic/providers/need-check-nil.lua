@@ -38,8 +38,13 @@ local function needCheckNilProvider(param, callback)
         if not valueComplete then
             return
         end
-        if value == nil and graph.initializers[declaration] == nil
-        and graph.declaredInitializers[declaration] == nil then
+        if value == nil
+        and graph.initializers[declaration] == nil
+        and graph.declaredInitializers[declaration] == nil
+        and (graph.parameters[declaration]
+        or  graph.loopVariables[declaration]
+        or  graph.varargParameters[declaration]
+        or  graph.namedVarargParameters[declaration]) then
             return
         end
         if explicitlyNilable(value) then

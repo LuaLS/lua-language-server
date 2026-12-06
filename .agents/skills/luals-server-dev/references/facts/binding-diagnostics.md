@@ -59,6 +59,6 @@
 ## F9 类字段与字段方法可标记弃用
 
 - 断言：紧邻类字段声明的 `---@deprecated` 只标记该字段，后续字段不继承弃用；读取或写入该字段或其函数类型字段方法时报告 `deprecated`，范围覆盖字段名；独立 `---@field` 不属于类时不提供弃用声明来源。
-- 证据：`test/feature/diagnostic-vm.lua` 的弃用字段正反例及字段方法正例。
-- 代码：`script/feature/diagnostic/providers/deprecated.lua` 收集 `cat-field` 键节点并通过 `VM:getFieldDefinitions` 与读写点字段来源匹配；字段赋值目标不计入普通写点排除集合；紧邻字段标记后立即清除注解状态。
-- 状态：成立（2026-12-06）；定向诊断套件通过。跨快照库/meta 字段写入已通过最小夹具；真实工作区 meta 壳需另行验收。
+- 证据：`test/feature/diagnostic-vm.lua` 的弃用字段正反例及字段方法正例；`test/feature/diagnostic/deprecated-meta.lua` 验证真实 scope meta root 中只对弃用字段报告。
+- 代码：`script/feature/diagnostic/providers/deprecated.lua` 收集 `cat-field` 键节点并通过 `VM:getFieldDefinitions` 与读写点字段来源匹配；跨快照声明复用 `collectDeprecated`，保持字段级弃用范围；字段赋值目标不计入普通写点排除集合。
+- 状态：成立（2026-12-06）；`feature.diagnostic-vm` 与 `feature.diagnostic.deprecated-meta` 定向测试通过，真实 scope meta root 的字段范围已验收。

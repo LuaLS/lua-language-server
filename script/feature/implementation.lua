@@ -230,44 +230,54 @@ ls.feature.provider.implementation(function (param, action)
         }
     end
 
+    ---@param receiver integer
+    ---@return integer? declaration
+    ---@return (string|number|boolean)[]? path
+    local function resolveDeclaration(receiver)
+        if not receiver then
+            return nil, nil
+        end
+        local root, path = ls.vm.fieldPathRoot(ast, receiver)
+        if type(root) ~= 'number' then
+            return nil, nil
+        end
+        local declaration = graph?.definitions?[root]
+        if not declaration then
+            local start = guide.getRange(ast, root)
+            declaration = param.vm:getVisibleLocals(param.uri, start)[ast.data[root]]
+        end
+        local seen = {}
+        while declaration and not seen[declaration] do
+            seen[declaration] = true
+            local initializer = graph?.initializers?[declaration]
+            if type(initializer) ~= 'number' then
+                break
+            end
+            local nextRoot, nextPath = ls.vm.fieldPathRoot(ast, initializer)
+            if type(nextRoot) == 'number' then
+                local nextDeclaration = graph?.definitions?[nextRoot]
+                if not nextDeclaration then
+                    local start = guide.getRange(ast, nextRoot)
+                    nextDeclaration = param.vm:getVisibleLocals(param.uri, start)[ast.data[nextRoot]]
+                end
+                declaration = nextDeclaration
+                local combined = {}
+                for _, field in ipairs(nextPath or {}) do combined[#combined+1] = field end
+                for _, field in ipairs(path or {}) do combined[#combined+1] = field end
+                path = combined
+            else
+                break
+            end
+        end
+        return declaration, path
+    end
+
     ---@param key VM.Value
     ---@param receiverDeclaration? integer
     ---@param receiverName? string
     ---@param withValue? boolean 表项同时报告函数初值
-    local function collectFields(key, receiverDeclaration, receiverName, withValue)
-        local function resolveDeclaration(receiver)
-            local declaration = receiver and graph?.definitions?[receiver]
-            if not declaration and receiver then
-                local root = ast.data[receiver]
-                if ast.kind[receiver] == 'read' and root then
-                    local start = guide.getRange(ast, receiver)
-                    declaration = param.vm:getVisibleLocals(param.uri, start)[root]
-                end
-            end
-            if declaration then
-                local seen = {}
-                while declaration and not seen[declaration] do
-                    seen[declaration] = true
-                    local initializer = graph?.initializers?[declaration]
-                    if type(initializer) ~= 'number' or ast.kind[initializer] ~= 'read' then
-                        break
-                    end
-                    local nextDeclaration = graph?.definitions?[initializer]
-                    if not nextDeclaration then
-                        local root = ast.data[initializer]
-                        if root then
-                            local start = guide.getRange(ast, initializer)
-                            nextDeclaration = param.vm:getVisibleLocals(param.uri, start)[root]
-                        end
-                    end
-                    if not nextDeclaration then
-                        break
-                    end
-                    declaration = nextDeclaration
-                end
-            end
-            return declaration
-        end
+    ---@param receiverPath? (string|number|boolean)[]
+    local function collectFields(key, receiverDeclaration, receiverName, withValue, receiverPath)
         for node, nodeKind in ipairs(ast.kind) do
             if fieldKinds[nodeKind] then
                 local otherReceiver = ast.first[node]
@@ -275,19 +285,28 @@ ls.feature.provider.implementation(function (param, action)
                 if otherName and ast.data[otherName] == key then
                     local sameReceiver
                     if receiverDeclaration then
-                        sameReceiver = resolveDeclaration(otherReceiver) == receiverDeclaration
+                        local otherDeclaration, otherPath
+                        if type(otherReceiver) == 'number' then
+                            otherDeclaration, otherPath = resolveDeclaration(otherReceiver)
+                        end
+                        sameReceiver = otherDeclaration == receiverDeclaration
+                            and ls.vm.fieldPathsEqual(otherPath or {}, receiverPath or {})
                         if not sameReceiver and ast.kind[otherReceiver] == 'read' then
-                            local resolved = resolveDeclaration(otherReceiver)
-                            sameReceiver = resolved ~= nil
+                            local resolvedDeclaration
+                            if type(otherReceiver) == 'number' then
+                                resolvedDeclaration = resolveDeclaration(otherReceiver)
+                            end
+                            sameReceiver = resolvedDeclaration ~= nil
                                 and receiverName ~= nil
-                                and ast.data[resolved] == receiverName
+                                and ast.data[resolvedDeclaration] == receiverName
                         end
                         if  not sameReceiver
                         and ast.kind[otherReceiver] == 'read'
                         and not graph?.definitions?[otherReceiver]
                         then
                             local tableNode = enclosingTable(ast, guide.getRange(ast, node))
-                            sameReceiver = tableNode ~= nil and tableOwner(ast, tableNode) == receiverDeclaration
+                            local owner = tableNode and tableOwner(ast, tableNode)
+                            sameReceiver = owner ~= nil and owner == receiverDeclaration
                         end
                     elseif otherReceiver and ast.kind[otherReceiver] == 'read' then
                         sameReceiver = not graph?.definitions?[otherReceiver]
@@ -302,7 +321,8 @@ ls.feature.provider.implementation(function (param, action)
             elseif nodeKind == 'table-name' and ast.data[node] == key then
                 if receiverDeclaration and type(key) == 'string' then
                     local tableNode = enclosingTable(ast, guide.getRange(ast, node))
-                    if tableNode and tableOwner(ast, tableNode) == receiverDeclaration then
+                    local owner = tableNode and tableOwner(ast, tableNode)
+                    if owner ~= nil and owner == receiverDeclaration then
                         local start = guide.getRange(ast, node)
                         push(start, start + #key)
                         local value = ast.first[node]
@@ -418,32 +438,12 @@ ls.feature.provider.implementation(function (param, action)
         if key == nil then
             return
         end
-        local receiverDeclaration = graph?.definitions?[receiver]
-        local receiverName = receiver and ast.kind[receiver] == 'read' and ast.data[receiver] or nil
-        if receiverDeclaration then
-            local seen = {}
-            while receiverDeclaration and not seen[receiverDeclaration] do
-                seen[receiverDeclaration] = true
-                local initializer = graph?.initializers?[receiverDeclaration]
-                if type(initializer) ~= 'number' or ast.kind[initializer] ~= 'read' then
-                    break
-                end
-                local nextDeclaration = graph?.definitions?[initializer]
-                if not nextDeclaration then
-                    local root = ast.data[initializer]
-                    if root then
-                        local start = guide.getRange(ast, initializer)
-                        nextDeclaration = param.vm:getVisibleLocals(param.uri, start)[root]
-                    end
-                end
-                if not nextDeclaration then
-                    break
-                end
-                receiverDeclaration = nextDeclaration
-                receiverName = ast.data[initializer]
-            end
+        if type(receiver) ~= 'number' then
+            return
         end
-        collectFields(key, receiverDeclaration, receiverName, true)
+        local receiverDeclaration, receiverPath = resolveDeclaration(receiver)
+        local receiverName = receiver and ast.kind[receiver] == 'read' and ast.data[receiver] or nil
+        collectFields(key, receiverDeclaration, receiverName, true, receiverPath)
         return
     end
 

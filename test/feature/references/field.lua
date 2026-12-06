@@ -33,3 +33,11 @@ local alias = t
 alias.<?<!x!>?> = 2
 ]]
 
+TEST_REF [[
+local t = {}
+t.a = {}
+t.a.<!b!> = 1
+local alias = t.a
+print(alias.<?<!b!>?>)
+]]
+

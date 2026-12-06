@@ -36,3 +36,11 @@ t.<!x!> = 1
 local alias = t
 alias.<?<!x!>?> = 2
 ]]
+
+TEST_IMPL [[
+local t = {}
+t.a = {}
+function t.a.<!run!>() end
+local alias = t.a
+print(alias.<?run?>)
+]]

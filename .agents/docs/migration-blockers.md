@@ -156,7 +156,7 @@
 - [x] 未声明类型名：已在 7.4d-U 修复。普通注解和签名统一保留同名不透明名义类型，不添加签名专用状态；无声明时不臆造字段或定义位置，名称存在性由独立诊断报告。相容性按名义类型比较；再次发布声明后重新求值并绑定当前声明。局部变量、普通形参与两种变参注解的定义跳转旧例已迁入 `types.lua`。`void` 仍非内置类型，且未改变签名槽位的求值时机。
 - [x] `table.lua` 表构造与字段索引跳转：旧局部表、布尔/数字/字符串键、嵌套字段、表构造顺序项及独立表反例已由现行 [table.lua](../../../test/feature/definition/table.lua) 回归覆盖；定向套件全部通过，保留独立空表不借用同名字段的隔离行为。
 - [x] 任务清单 7.4d-X4 已迁入 `require-return.lua` 的返回字段跳转及缺字段行为；X6、X10、X12、X14 已覆盖 `custom.lua` 的模块名跳转。
-- [ ] 两个旧文件继续保留作对照，尚有其他旧例未迁完；class 匿名表基类型与泛型记录别名双目标由 `record-alias.lua` 覆盖，`nil` 表构造字段和绑定类的 `@see A.f` 方法跳转由 `types.lua` 覆盖，Custom alias 无匹配由 `init.lua` 覆盖；旧 Playground 注册接口仍不迁移。
+- [ ] 两个旧文件继续保留作对照，尚有其他旧例未迁完；字段覆盖/继承独立读取与方法覆盖/继承局部值来源四例已迁入 `field.lua` 并通过 definition suite。class 匿名表基类型与泛型记录别名双目标由 `record-alias.lua` 覆盖，`nil` 表构造字段和绑定类的 `@see A.f` 方法跳转由 `types.lua` 覆盖，Custom alias 无匹配由 `init.lua` 覆盖；旧 Playground 注册接口仍不迁移。
 
 ## 四、references / implementation 暂缓项（7.4e / 7.4f）
 

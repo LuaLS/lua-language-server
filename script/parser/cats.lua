@@ -304,6 +304,20 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 ast.first[returns] = child
                 local _, returnFinish = guide.getRange(ast, child or returns)
                 finish = returnFinish
+                local returnName = child and ast.first[child]
+                local commaToken = tokens:peek()
+                local _, nextKind = tokens:peek(1)
+                if returnName
+                and ast.kind[returnName] == 'cat-entry-name'
+                and not ast.data[child]
+                and commaToken == ','
+                and nextKind == 'Word'
+                and tokens:peek(2) == ':' then
+                    local comma = consume(',')
+                    if comma then
+                        finish = list(returns, child, comma, result)
+                    end
+                end
             end
             if opening then
                 finish = expect(')', 'expected-cat-close-paren', finish)

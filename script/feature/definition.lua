@@ -138,6 +138,39 @@ local function typeDefinitions(param, name, source)
 end
 
 ---@param param Feature.Definition.Param
+---@param classes VM.TypeDeclaration[]
+---@param source integer
+---@return Location[]
+local function classBaseDefinitions(param, classes, source)
+    local seen = {}
+    local results = {}
+    local originStart, originFinish = guide.getRange(param.snapshot, source)
+    for _, declaration in ipairs(classes) do
+        local uri = declaration.uri
+        local node = declaration.node
+        local key = '{}:{}' % { uri, node }
+        local ast = param.vm.files[uri]
+        if ast and not seen[key] and ast.kind[node] == 'class' then
+            seen[key] = true
+            local base = ast.first[node]
+            while base do
+                if ast.kind[base] == 'cat-table' then
+                    local start, finish = guide.getRange(ast, base)
+                    results[#results+1] = {
+                        uri = uri,
+                        range = { start, finish },
+                        originUri = param.uri,
+                        originRange = { originStart, originFinish },
+                    }
+                end
+                base = ast.next[base]
+            end
+        end
+    end
+    return results
+end
+
+---@param param Feature.Definition.Param
 ---@param typeNode? integer
 ---@param source integer
 ---@return Location[]
@@ -147,33 +180,22 @@ local function classBaseTypeDefinitions(param, typeNode, source)
     end
     local graph = param.vm:getGraph(param.uri)
     local name = param.snapshot.data[typeNode]
+    local classes = {}
     local seen = {}
-    local results = {}
-    local originStart, originFinish = guide.getRange(param.snapshot, source)
-    ---@param uri Uri
-    ---@param declarations integer[]
     local function collect(uri, declarations)
         local ast = param.vm.files[uri]
         if not ast then
             return
         end
-        for _, declaration in ipairs(declarations) do
-            local key = '{}:{}' % { uri, declaration }
-            if not seen[key] and ast.kind[declaration] == 'class' then
+        for _, node in ipairs(declarations) do
+            local key = '{}:{}' % { uri, node }
+            if not seen[key] and ast.kind[node] == 'class' then
                 seen[key] = true
-                local base = ast.first[declaration]
-                while base do
-                    if ast.kind[base] == 'cat-table' then
-                        local start, finish = guide.getRange(ast, base)
-                        results[#results+1] = {
-                            uri = uri,
-                            range = { start, finish },
-                            originUri = param.uri,
-                            originRange = { originStart, originFinish },
-                        }
-                    end
-                    base = ast.next[base]
-                end
+                classes[#classes+1] = {
+                    uri = uri,
+                    node = node,
+                    filename = uri:match('[^/\\]+$') or uri,
+                }
             end
         end
     end
@@ -181,7 +203,27 @@ local function classBaseTypeDefinitions(param, typeNode, source)
     for uri, declarations in pairs(param.vm:getClassDeclarations(name) or {}) do
         collect(uri, declarations)
     end
-    return results
+    return classBaseDefinitions(param, classes, source)
+end
+
+---@param param Feature.Definition.Param
+---@param value? VM.Value
+---@param source integer
+---@return Location[]
+local function classValueBaseDefinitions(param, value, source)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return {}
+    end
+    local members = ls.vm.asUnion(expanded) or { expanded, n = 1 }
+    local classes = {}
+    for index = 1, members.n do
+        local abstract = ls.vm.asType(members[index])
+        for _, declaration in ipairs(abstract?.classes or {}) do
+            classes[#classes+1] = declaration
+        end
+    end
+    return classBaseDefinitions(param, classes, source)
 end
 
 ---@param param Feature.Definition.Param
@@ -423,6 +465,14 @@ ls.feature.provider.definition(function (param, action)
                 }
                 for _, overload in ipairs(overloadTypeDefinitions(param, uri, location, nodeId)) do
                     action.push(overload)
+                end
+            end
+        end
+        if param.snapshot.kind[nodeId] == 'field' or param.snapshot.kind[nodeId] == 'safe-field' then
+            local value, complete = param.vm:evaluate(param.uri, nodeId)
+            if complete then
+                for _, location in ipairs(classValueBaseDefinitions(param, value, nodeId)) do
+                    action.push(location)
                 end
             end
         end

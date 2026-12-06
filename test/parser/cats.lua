@@ -56,6 +56,10 @@ return function (TEST, expectRange)
 		expectRange(ast, ast.next[base], 11, 20)
 	end
 	checkType('A<number, boolean>', genericCall('A', name('number'), name('boolean')))
+	checkType('fun():x: number, y: boolean', func(params(), results(
+		result(key('x'), name('number')),
+		result(key('y'), name('boolean'))
+	)))
 	do
 		local ast, outer = checkType('table<string, table<string, integer>>',
 			genericCall('table', name('string'), genericCall('table', name('string'), name('integer'))))

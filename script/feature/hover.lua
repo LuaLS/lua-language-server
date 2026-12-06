@@ -135,12 +135,19 @@ local function viewTableStructure(value, indent)
         if type(key) == 'string' and key:match('^[%a_][%w_]*$') then
             labels[index] = key
         else
-            labels[index] = '[' .. ls.vm.viewValue(key) .. ']'
+            labels[index] = '[' .. ls.vm.viewValue(key, true) .. ']'
         end
     end
     local entries = {}
     for index, key in ipairs(keys) do
-        entries[index] = '{}: {}' % { labels[index], ls.vm.viewValue(value[key]) }
+        local member = value[key]
+        local memberView
+        if type(member) == 'table' and getmetatable(member) == nil and next(member) == nil then
+            memberView = '{}'
+        else
+            memberView = ls.vm.viewValue(member, true)
+        end
+        entries[index] = '{}: {}' % { labels[index], memberView }
     end
     if #entries == 0 then
         return '{}'
@@ -171,7 +178,7 @@ local function viewType(value, complete)
     if structured then
         return structured
     end
-    return ls.vm.viewValue(value)
+    return ls.vm.viewValue(value, true)
 end
 
 --- 追加函数签名的展示行。
@@ -182,7 +189,7 @@ end
 local function pushSignatures(items, value, param, target)
     if ls.vm.isSignature(value) then
         ---@cast value VM.Signature
-        items[#items+1] = { label = ls.vm.viewSignature(value) }
+        items[#items+1] = { label = ls.vm.viewSignature(value, true) }
     elseif ls.vm.isOverloadSet(value) then
         ---@cast value VM.OverloadSet
         local signatures = value.signatures
@@ -228,7 +235,7 @@ local function pushSignatures(items, value, param, target)
             end
         end
         for _, signature in ipairs(signatures) do
-            items[#items+1] = { label = ls.vm.viewSignature(signature) }
+            items[#items+1] = { label = ls.vm.viewSignature(signature, true) }
         end
     end
 end
@@ -296,12 +303,41 @@ local function fieldPrefix(graph, ast, vm, uri, fieldNode)
 end
 
 --- 取得字段节点的展示名称，含接收者路径。
+---@param value? VM.Value
+---@return string?
+local function methodSignatureName(value)
+    if ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        return value.name
+    end
+    if ls.vm.isOverloadSet(value) then
+        ---@cast value VM.OverloadSet
+        for _, signature in ipairs(value.signatures) do
+            if signature.name then
+                return signature.name
+            end
+        end
+    end
+end
+
 ---@param ast LuaParser.Ast
 ---@param document Document
 ---@param nodeId integer
 ---@param fieldNode integer
+---@param value? VM.Value
 ---@return string
-local function fieldName(ast, document, nodeId, fieldNode)
+local function fieldName(ast, document, nodeId, fieldNode, value)
+    local kind = ast.kind[fieldNode]
+    if kind == 'method' or kind == 'safe-method' then
+        local receiver = assert(ast.first[fieldNode])
+        if ast.kind[receiver] == 'read' and ast.data[receiver] == 'self' then
+            local name = methodSignatureName(value)
+            if name then
+                local path = name:gsub(':', '.')
+                return path
+            end
+        end
+    end
     local receiver = assert(ast.first[fieldNode])
     local start, finish = guide.getRange(ast, receiver)
     return document.text:sub(start + 1, finish) .. '.' .. tostring(ast.data[nodeId])
@@ -371,7 +407,7 @@ local function pushDeclaredClassView(items, vm, ast, classNode, value)
         end
         table.sort(keys)
         for _, key in ipairs(keys) do
-            views[#views+1] = { name = key, view = ls.vm.viewValue(value[key]) }
+            views[#views+1] = { name = key, view = ls.vm.viewValue(value[key], true) }
         end
     end
     items[#items+1] = { label = formatClassView(className, views) }
@@ -390,7 +426,24 @@ local function pushAliasView(items, value)
     if not complete then
         return
     end
-    items[#items+1] = { label = '(alias) {} 展开为 {}' % { abstract?.type or '?', ls.vm.viewValue(expanded) } }
+    local union = ls.vm.asUnion(expanded)
+    if union then
+        local ordered = ls.vm.createUnion()
+        for _, member in union:each() do
+            if type(member) ~= 'table' then
+                ordered:add(member)
+            end
+        end
+        for _, member in union:each() do
+            if type(member) == 'table' then
+                ordered:add(member)
+            end
+        end
+        expanded = ordered:result()
+    end
+    items[#items+1] = {
+        label = '(alias) {} 展开为 {}' % { abstract?.type or '?', ls.vm.viewValue(expanded, true) },
+    }
 end
 
 --- 构造指定节点的悬浮条目。
@@ -427,7 +480,11 @@ local function hoverItems(param, nodeId)
                     or document.text:sub(receiverStart + 1, receiverFinish)
                 local name = '{}.{}' % { receiverName, ast.data[nameNode] }
                 items[1] = {
-                    label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, viewType(value, complete) },
+                    label = '{} {}: {}' % {
+                        fieldPrefix(graph, ast, vm, uri, fieldNode),
+                        name,
+                        viewType(value, complete),
+                    },
                 }
                 if complete then
                     pushSignatures(items, value, param, fieldNode)
@@ -483,7 +540,7 @@ local function hoverItems(param, nodeId)
         if not value and not complete then
             value, complete = vm:evaluate(uri, fieldNode)
         end
-        local name = fieldName(ast, document, nodeId, fieldNode)
+        local name = fieldName(ast, document, nodeId, fieldNode, value)
         items[1] = {
             label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, viewType(value, complete) },
         }

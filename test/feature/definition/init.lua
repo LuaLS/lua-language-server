@@ -50,6 +50,7 @@ test.require 'test.feature.definition.label'
 test.require 'test.feature.definition.special'
 test.require 'test.feature.definition.bug'
 test.require 'test.feature.definition.types'
+test.require 'test.feature.definition.record-alias'
 
 TEST_FRAME([=[
 --[[@@@ alias Module<T>

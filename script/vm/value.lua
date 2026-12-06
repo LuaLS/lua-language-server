@@ -45,8 +45,9 @@ local viewValue
 --- 展示联合或结构化表值，递归时传递当前路径上的已展示表。
 ---@param value table
 ---@param seen table<table, true>
+---@param singleQuoted? boolean
 ---@return string
-local function viewTableValue(value, seen)
+local function viewTableValue(value, seen, singleQuoted)
     if ls.vm.isFunctionSignature(value) then
         return 'function'
     end
@@ -58,9 +59,9 @@ local function viewTableValue(value, seen)
             local structured = abstract?.array or abstract?.tuple or abstract?.indexer
                             or abstract?.indexers or abstract?.fields or abstract?.arguments
                             or abstract?.type == 'imaginary'
-            names[index] = structured and viewValue(member, seen)
+            names[index] = structured and viewValue(member, seen, singleQuoted)
                         or type(member) == 'table' and ls.vm.valueType(member)
-                        or viewValue(member, seen)
+                        or viewValue(member, seen, singleQuoted)
         end
         return table.concat(names, ' | ')
     end
@@ -71,7 +72,7 @@ local function viewTableValue(value, seen)
             return 'imaginary'
         end
         ---@cast imag number
-        local text = viewValue(imag, seen)
+        local text = viewValue(imag, seen, singleQuoted)
         if imag >= 0 then
             return '0+' .. text .. 'i'
         end
@@ -81,13 +82,13 @@ local function viewTableValue(value, seen)
     if arguments then
         local entries = {}
         for index = 1, arguments.n do
-            entries[index] = viewValue(arguments[index], seen)
+            entries[index] = viewValue(arguments[index], seen, singleQuoted)
         end
         return '{}<{}>' % { assert(abstract).type, table.concat(entries, ', ') }
     end
     local array = abstract?.array
     if array then
-        local element = viewValue(array[1], seen)
+        local element = viewValue(array[1], seen, singleQuoted)
         if ls.vm.asUnion(array[1]) then
             return '({})[]' % { element }
         end
@@ -99,27 +100,39 @@ local function viewTableValue(value, seen)
     if (indexer or indexers) and fields then
         local entries = {}
         if indexer then
-            entries[#entries+1] = '[{}]: {}' % { viewValue(indexer[1], seen), viewValue(indexer[2], seen) }
+            entries[#entries+1] = '[{}]: {}' % {
+                viewValue(indexer[1], seen, singleQuoted),
+                viewValue(indexer[2], seen, singleQuoted),
+            }
         end
         for _, field in ipairs(indexers or {}) do
-            entries[#entries+1] = '[{}]: {}' % { viewValue(field.key, seen), viewValue(field.value, seen) }
+            entries[#entries+1] = '[{}]: {}' % {
+                viewValue(field.key, seen, singleQuoted),
+                viewValue(field.value, seen, singleQuoted),
+            }
         end
         for _, field in ipairs(fields) do
             entries[#entries+1] = '{}{}: {}' % {
                 field.name,
                 field.optional and '?' or '',
-                viewValue(field.value, seen),
+                viewValue(field.value, seen, singleQuoted),
             }
         end
         return '{ ' .. table.concat(entries, ', ') .. ' }'
     end
     if indexer then
-        return '{ [{}]: {} }' % { viewValue(indexer[1], seen), viewValue(indexer[2], seen) }
+        return '{ [{}]: {} }' % {
+            viewValue(indexer[1], seen, singleQuoted),
+            viewValue(indexer[2], seen, singleQuoted),
+        }
     end
     if indexers then
         local entries = {}
         for index, field in ipairs(indexers) do
-            entries[index] = '[{}]: {}' % { viewValue(field.key, seen), viewValue(field.value, seen) }
+            entries[index] = '[{}]: {}' % {
+                viewValue(field.key, seen, singleQuoted),
+                viewValue(field.value, seen, singleQuoted),
+            }
         end
         return '{ ' .. table.concat(entries, ', ') .. ' }'
     end
@@ -130,14 +143,14 @@ local function viewTableValue(value, seen)
             entries[index] = '{}{}: {}' % {
                 field.name,
                 field.optional and '?' or '',
-                viewValue(field.value, seen),
+                viewValue(field.value, seen, singleQuoted),
             }
         end
         local record = #entries > 0 and '{ ' .. table.concat(entries, ', ') .. ' }' or '{}'
         if tuple then
             local slots = {}
             for index = 1, tuple.n do
-                slots[index] = viewValue(tuple[index], seen)
+                slots[index] = viewValue(tuple[index], seen, singleQuoted)
             end
             return '[{}] & {}' % { table.concat(slots, ', '), record }
         end
@@ -146,29 +159,62 @@ local function viewTableValue(value, seen)
     if tuple then
         local slots = {}
         for index = 1, tuple.n do
-            slots[index] = viewValue(tuple[index], seen)
+            slots[index] = viewValue(tuple[index], seen, singleQuoted)
         end
         return '[{}]' % { table.concat(slots, ', ') }
     end
     return abstract?.type or 'table'
 end
 
+--- 将 `%q` 的双引号字面量转为单引号，保留其转义内容。
+---@param value string
+---@return string
+local function viewString(value)
+    local quoted = '{%q}' % { value }
+    local output = { "'" }
+    local index = 2
+    while index < #quoted do
+        local character = quoted:sub(index, index)
+        if character == '\\' then
+            local nextCharacter = quoted:sub(index + 1, index + 1)
+            if nextCharacter == '"' then
+                output[#output+1] = '"'
+            else
+                output[#output+1] = '\\' .. nextCharacter
+            end
+            index = index + 2
+        elseif character == "'" then
+            output[#output+1] = "\\'"
+            index = index + 1
+        else
+            output[#output+1] = character
+            index = index + 1
+        end
+    end
+    output[#output+1] = "'"
+    return table.concat(output)
+end
+
 --- 展示快照值，保留联合成员的顺序；自引用位置展示为类型名。
 ---@param value? VM.Value
 ---@param seen? table<table, true>
+---@param singleQuoted? boolean
 ---@return string
-function viewValue(value, seen)
+function viewValue(value, seen, singleQuoted)
     if type(value) == 'table' then
         if seen?[value] then
             return ls.vm.asType(value)?.type or 'table'
         end
         seen = seen or {}
         seen[value] = true
-        local text = viewTableValue(value, seen)
+        local text = viewTableValue(value, seen, singleQuoted)
         seen[value] = nil
         return text
     end
     if type(value) == 'string' then
+        if singleQuoted then
+            return viewString(value)
+        end
         return '{%q}' % { value }
     end
     if type(value) == 'number' and math.type(value) == 'float' then
@@ -183,9 +229,10 @@ end
 
 --- 展示快照值，保留联合成员的顺序。
 ---@param value? VM.Value
+---@param singleQuoted? boolean
 ---@return string
-function ls.vm.viewValue(value)
-    return viewValue(value, nil)
+function ls.vm.viewValue(value, singleQuoted)
+    return viewValue(value, nil, singleQuoted)
 end
 
 --- 判断名称是否为 VM 内置注解类型。

@@ -1766,8 +1766,9 @@ end
 
 --- 展示函数签名，参数按声明顺序排列，返回注解另起一行。
 ---@param signature VM.Signature
+---@param singleQuoted? boolean
 ---@return string
-function ls.vm.viewSignature(signature)
+function ls.vm.viewSignature(signature, singleQuoted)
     local parameters = {}
     for _, entry in ipairs(signature.parameters) do
         local name = entry.name or ''
@@ -1800,7 +1801,7 @@ function ls.vm.viewSignature(signature)
         local prefix = index == 1 and '  -> '
             or index < 10 and '  {}. ' % { index }
             or '  {} ' % { index }
-        local typeText = entry.value ~= nil and ls.vm.viewValue(entry.value) or entry.type
+        local typeText = entry.value ~= nil and ls.vm.viewValue(entry.value, singleQuoted) or entry.type
         local label = entry.name and '{}: {}' % { entry.name, typeText } or typeText
         lines[#lines+1] = prefix .. label
     end

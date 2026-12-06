@@ -1757,3 +1757,4 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 - 2026-12-06：修复类悬浮私有字段泄漏，getClassFieldViews 按 cat-visibility 过滤 private；protected/public 保留。
 - 2026-12-06：修复类悬浮泄漏 private 字段：getClassFieldViews 按 cat-visibility 过滤 private，protected/public 保留。
 - 2026-12-06：hover 接入 cat-see-name 类声明视图；类名可复用 getClassFieldViews，别名和跨文件 see 另列。
+- 2026-12-06：递归类字段与嵌套具名方法跳转回归通过，新入口可定位递归 next 字段和方法声明。

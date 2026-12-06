@@ -14,6 +14,27 @@ t.<?x?>
 ]]
 
 TEST_DEF [[
+---@class Recursive
+---@field <!next!> Recursive
+
+---@type Recursive
+local r
+
+r.next.<?next?>
+]]
+
+TEST_DEF [[
+---@class Nested
+local Nested = {}
+
+---@field <!method!> fun()
+
+---@type Nested
+local n
+n.<?method?>()
+]]
+
+TEST_DEF [[
 ---@class A
 ---@field <!x!> number
 

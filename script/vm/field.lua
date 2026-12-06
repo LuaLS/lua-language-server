@@ -2003,6 +2003,114 @@ end
 ---@class VM
 local M = Class 'VM'
 
+---@param context VM.Evaluation
+---@param classes VM.TypeDeclaration[]
+---@param fieldName string
+---@return VM.Declarations?
+local function classInitializerFieldDefinitions(context, classes, fieldName)
+    local vm = context.vm
+    local definitions
+    local seen = {}
+    for _, class in ipairs(classes) do
+        local ast = vm.files[class.uri]
+        local graph = vm:getGraph(class.uri)
+        if ast and graph then
+            local bindings = {}
+            for binding, classNode in pairs(graph.classTypes or {}) do
+                if classNode == class.node then
+                    bindings[#bindings+1] = binding
+                end
+            end
+            table.sort(bindings)
+            for _, binding in ipairs(bindings) do
+                local initializer = graph.declaredInitializers[binding]
+                    or graph.globalWrites?[binding]?.initializer
+                if type(initializer) == 'number' and ast.kind[initializer] == 'table' then
+                    local value, complete = ls.vm.evaluateNode(context, class.uri, initializer)
+                    if complete and type(value) == 'table' then
+                        local source = vm.tableSources[value]
+                        local fieldNode = source?.uri == class.uri and source.fields[fieldName]
+                        if fieldNode then
+                            local key = '{}:{}' % { class.uri, fieldNode }
+                            if not seen[key] then
+                                seen[key] = true
+                                definitions = definitions or {}
+                                definitions[class.uri] = definitions[class.uri] or {}
+                                definitions[class.uri][#definitions[class.uri]+1] = fieldNode
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return definitions
+end
+
+---查询指定类及其继承链的具名字段定义来源。
+---@param uri Uri
+---@param className string
+---@param fieldName string
+---@return VM.Declarations?
+function M:getClassFieldDefinitions(uri, className, fieldName)
+    local graph = self:getGraph(uri)
+    if not graph then
+        return nil
+    end
+    ---@type VM.TypeDeclaration[]
+    local classes = {}
+    ---@type table<string, true>
+    local seen = {}
+    ---@param source Uri
+    ---@param nodes integer[]
+    local function collect(source, nodes)
+        local ast = self.files[source]
+        if not ast then
+            return
+        end
+        local filename = source:match('[^/\\]+$') or source
+        for _, node in ipairs(nodes) do
+            if ast.kind[node] == 'class' then
+                local key = '{}:{}' % { source, node }
+                if not seen[key] then
+                    seen[key] = true
+                    classes[#classes+1] = {
+                        uri = source,
+                        node = node,
+                        filename = filename,
+                    }
+                end
+            end
+        end
+    end
+    collect(uri, graph.localTypes[className] or {})
+    for source, nodes in pairs(self:getClassDeclarations(className) or {}) do
+        collect(source, nodes)
+    end
+    if #classes == 0 then
+        return nil
+    end
+    table.sort(classes, function (left, right)
+        if left.filename ~= right.filename then
+            return left.filename < right.filename
+        end
+        if left.uri ~= right.uri then
+            return left.uri < right.uri
+        end
+        return left.node < right.node
+    end)
+    return self:withEvaluation(function (context)
+        local definitions
+        evaluateClassField(self, classes, fieldName, true, nil, function (locations)
+            definitions = ls.vm.mergeFieldSources(definitions, locations)
+        end)
+        if not definitions then
+            definitions = classInitializerFieldDefinitions(context, classes, fieldName)
+        end
+        return definitions
+    end)
+end
+
 --- 查询固定键的普通表或记录字段来源；无法确认时交回静态定义查询。
 ---@param uri Uri
 ---@param nodeId integer
@@ -2046,6 +2154,17 @@ function M:getFieldDefinitions(uri, nodeId)
                 if field.name == key then
                     definitions = ls.vm.mergeFieldSources(definitions, field.sources)
                     break
+                end
+            end
+        end
+        if not definitions then
+            for index = 1, members.n do
+                local classes = ls.vm.asType(members[index])?.classes
+                if classes then
+                    definitions = ls.vm.mergeFieldSources(
+                        definitions,
+                        classInitializerFieldDefinitions(context, classes, key)
+                    )
                 end
             end
         end

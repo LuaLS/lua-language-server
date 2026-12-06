@@ -321,8 +321,39 @@ A.<!x!> = 1
 ]]
 
 TEST_DEF [[
+---@class A
+local mt
+
+function mt:<!f!>() end
+
+---@see <?A.f?>
+]]
+
+TEST_DEF [[
 ---@alias <!Text!> string
 ---@see <?Text?>
+]]
+
+TEST_DEF [[
+---@class A
+local t = {
+    <!x!> = nil,
+}
+
+---@type A
+local value
+value.<?x?>
+]]
+
+TEST_DEF [[
+---@class A
+G = {
+    <!x!> = nil,
+}
+
+---@type A
+local value
+value.<?x?>
 ]]
 
 TEST_DEF [[

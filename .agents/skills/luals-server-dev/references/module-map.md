@@ -25,7 +25,7 @@
 - `script/vm/vm.lua`：声明主类 `VM`，通过 `ls.vm.create()` 创建实例；管理 AST 快照发布、声明索引和缓存生命周期。
 - `script/vm/ast.lua`、`script/vm/semantic.lua`、`script/vm/flow.lua`、`script/vm/type.lua`：分别负责 AST 绑定、求值、流收窄和抽象类型。
 - `script/vm/flow-read.lua`：按流图的可达前驱收集读点可见的局部与字段写入；`flow.lua` 构建流图与读取事件，本模块只消费。
-- `script/vm/field.lua`：查询普通表和类的已知键；`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。
+- `script/vm/field.lua`：查询普通表和类的已知键与定义来源；`VM:getClassFieldDefinitions` 按类声明和继承链查询具名成员来源，`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。
 
 ## 旧 VM And Coder（历史参考）
 - `script/vm/init.lua`：加载 VM 核心模块。

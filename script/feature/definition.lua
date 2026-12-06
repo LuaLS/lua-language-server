@@ -397,6 +397,9 @@ ls.feature.provider.definition(function (param, action)
             local root, path = seeFieldPath(name)
             if root and path then
                 local fields = param.vm:getSharedEnvironmentFieldDefinitions(param.uri, nodeId, root, path)
+                if not fields and #path == 1 then
+                    fields = param.vm:getClassFieldDefinitions(param.uri, root, path[1])
+                end
                 local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
                 for uri, locations in pairs(fields or {}) do
                     local ast = assert(param.vm.files[uri], 'definition target snapshot missing')

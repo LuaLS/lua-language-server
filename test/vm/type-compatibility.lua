@@ -199,6 +199,16 @@ local dynamicKeyRecord = returnedValue [[
 local key
 return { [key] = 1 }
 ]]
+local anyDynamicKeyRecord = returnedValue [[
+---@type any
+local key
+return { [key] = 1 }
+]]
+local dynamicKeyWithKnownField = returnedValue [[
+---@type string
+local key
+return { f = 1, [key] = 2 }
+]]
 
 lt.assertEquals(canCast(literalRecord, requiredRecord), true)
 lt.assertEquals(canCast(literalRecord, optionalRecord), true)
@@ -209,7 +219,10 @@ lt.assertEquals(canCast(incompatibleRecord, requiredRecord), false)
 lt.assertEquals(canCast(unknownTable, requiredRecord), nil)
 lt.assertEquals(canCast(optionalRecord, requiredRecord), false)
 lt.assertEquals(canCast(optionalRecord, optionalRecord), true)
-lt.assertEquals(canCast(dynamicKeyRecord, requiredRecord), nil)
+lt.assertEquals(canCast(dynamicKeyRecord, requiredRecord), false)
+lt.assertEquals(canCast(dynamicKeyRecord, optionalRecord), nil)
+lt.assertEquals(canCast(dynamicKeyWithKnownField, requiredRecord), nil)
+lt.assertEquals(canCast(anyDynamicKeyRecord, requiredRecord), nil)
 lt.assertEquals(ls.vm.isSubtype(literalRecord, requiredRecord), true)
 lt.assertEquals(ls.vm.isSubtype(emptyRecord, requiredRecord), false)
 

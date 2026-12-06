@@ -610,6 +610,33 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
 end
 
 ---@param source? VM.Value
+---@param targetFields VM.RecordField[]
+---@return boolean
+local function missesRequiredFieldDueToDynamicStringKey(source, targetFields)
+    if type(source) ~= 'table' or getmetatable(source) ~= nil then
+        return false
+    end
+    local fields = {}
+    local hasDynamicStringKey = false
+    for key in pairs(source) do
+        if type(key) == 'string' then
+            fields[key] = true
+        elseif basicKind(key, ls.vm.asType(key)) == 'string' then
+            hasDynamicStringKey = true
+        end
+    end
+    if not hasDynamicStringKey then
+        return false
+    end
+    for _, field in ipairs(targetFields) do
+        if not field.optional and not fields[field.name] then
+            return true
+        end
+    end
+    return false
+end
+
+---@param source? VM.Value
 ---@param sourceType? VM.Type
 ---@param index integer
 ---@return VM.Value? value
@@ -860,6 +887,9 @@ canCast = function (source, target, strict, seen, depth)
                 return true
             end
             if from and from ~= 'table' then
+                return false
+            end
+            if missesRequiredFieldDueToDynamicStringKey(source, targetFields) then
                 return false
             end
             return nil

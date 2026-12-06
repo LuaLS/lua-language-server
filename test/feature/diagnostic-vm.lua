@@ -2816,6 +2816,22 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+---@param value { f: integer }
+local function consume(value) end
+---@type string
+local key
+consume(<?{ [key] = 1 }?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param value { f: integer }
+local function consume(value) end
+---@type any
+local key
+consume({ [key] = 1 })
+]], {})
+
+expectDiagnostics([[
 ---@param e string
 ---@param base? integer
 ---@return number?

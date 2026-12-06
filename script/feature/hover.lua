@@ -177,13 +177,53 @@ end
 --- 追加函数签名的展示行。
 ---@param items Feature.Hover.Item[]
 ---@param value? VM.Value
-local function pushSignatures(items, value)
+---@param param Feature.Hover.Param
+---@param target integer
+local function pushSignatures(items, value, param, target)
     if ls.vm.isSignature(value) then
         ---@cast value VM.Signature
         items[#items+1] = { label = ls.vm.viewSignature(value) }
     elseif ls.vm.isOverloadSet(value) then
         ---@cast value VM.OverloadSet
-        for _, signature in ipairs(value.signatures) do
+        local signatures = value.signatures
+        local ast = param.snapshot
+        for _, source in ipairs(param.sources) do
+            if ls.vm.isCall(ast.kind[source]) then
+                local callee = ast.first[source]
+                local unwrapped = callee
+                while ast.kind[unwrapped] == 'paren' do
+                    unwrapped = ast.first[unwrapped]
+                end
+                if unwrapped == target then
+                    local selected = param.vm:withEvaluation(function (context)
+                        local call, complete = ls.vm.evaluateCallArguments(context, param.uri, ast, callee)
+                        if not complete or not call then
+                            return nil
+                        end
+                        local matches = {}
+                        for _, arguments in ipairs(call.arguments.alternatives or { call.arguments }) do
+                            local candidates = ls.vm.selectOverloadSignatures(signatures, arguments)
+                            if not candidates then
+                                return nil
+                            end
+                            for _, candidate in ipairs(candidates) do
+                                matches[candidate] = true
+                            end
+                        end
+                        local result = {}
+                        for _, signature in ipairs(signatures) do
+                            if matches[signature] then
+                                result[#result+1] = signature
+                            end
+                        end
+                        return result
+                    end)
+                    signatures = selected or signatures
+                    break
+                end
+            end
+        end
+        for _, signature in ipairs(signatures) do
             items[#items+1] = { label = ls.vm.viewSignature(signature) }
         end
     end
@@ -192,13 +232,54 @@ end
 --- 取得字段接收者的前缀；接收者来自共享环境时记为全局。
 ---@param graph VM.Graph
 ---@param ast LuaParser.Ast
+---@param vm VM
+---@param uri Uri
 ---@param fieldNode integer
 ---@return string
-local function fieldPrefix(graph, ast, fieldNode)
+local function fieldPrefix(graph, ast, vm, uri, fieldNode)
     local fieldKind = ast.kind[fieldNode]
     local method = fieldKind == 'method' or fieldKind == 'safe-method'
     local receiver = ast.first[fieldNode]
     local globalBase = ast.kind[receiver] == 'read' and not graph.definitions[receiver]
+    local classBound = false
+    if globalBase and ast.kind[receiver] == 'read' then
+        local rootName = ast.data[receiver]
+        local nameNode = ast.next[receiver]
+        local fieldName = nameNode and ast.data[nameNode]
+        if type(rootName) == 'string' and type(fieldName) == 'string' then
+            for source, declarations in pairs(vm:getClassDeclarations(rootName) or {}) do
+                local sourceAst = vm.files[source]
+                if sourceAst then
+                    for _, declaration in ipairs(declarations) do
+                        local group = sourceAst.annotationGroups[declaration]
+                        for node, kind in ipairs(sourceAst.kind) do
+                            if kind == 'cat-field' and sourceAst.annotationGroups[node] == group then
+                                local entry = sourceAst.first[node]
+                                local name = entry and sourceAst.first[entry]
+                                if name and sourceAst.data[name] == fieldName then
+                                    globalBase = false
+                                    classBound = true
+                                    break
+                                end
+                            end
+                        end
+                        if not globalBase then
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not globalBase then
+        local root
+        if type(receiver) == 'number' then
+            root = ls.vm.fieldPathRoot(ast, receiver)
+        end
+        if not classBound and type(root) == 'number' then
+            globalBase = ast.kind[root] == 'read' and not graph.definitions[root]
+        end
+    end
     local isWrite = graph.fieldWritesByNode?[fieldNode] ~= nil
         or graph.globalWrites?[fieldNode] ~= nil
     if globalBase and (not method or isWrite) then
@@ -309,17 +390,50 @@ local function pushAliasView(items, value)
 end
 
 --- 构造指定节点的悬浮条目。
----@param scope Scope
----@param uri Uri
----@param ast LuaParser.Ast
----@param document Document
+---@param param Feature.Hover.Param
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]
-local function hoverItems(scope, uri, ast, document, nodeId)
-    local vm = scope.vm
+local function hoverItems(param, nodeId)
+    local uri = param.uri
+    local ast = param.snapshot
+    local document = param.document
+    local vm = param.vm
     local graph = assert(vm:getGraph(uri))
     local kind = ast.kind[nodeId]
     local items = {}
+    if kind == 'read' then
+        local fieldNode = findEnclosing(ast, nodeId, fieldKinds)
+        if fieldNode then
+            local receiver = ast.first[fieldNode]
+            local nameNode = receiver and ast.next[receiver]
+            if receiver and nameNode then
+                local globalBase = ast.kind[receiver] == 'read'
+                    and not graph.definitions[receiver]
+                    and ls.vm.sharedGlobalName(graph, ast, receiver) ~= nil
+                if not globalBase then
+                    goto CONTINUE_HOVER_ITEMS
+                end
+                local value, complete = vm:evaluateFieldWrite(uri, fieldNode)
+                if not value and not complete then
+                    value, complete = vm:evaluate(uri, fieldNode)
+                end
+                local receiverStart, receiverFinish = guide.getRange(ast, receiver)
+                local receiverName = ast.kind[receiver] == 'read'
+                    and ast.data[receiver]
+                    or document.text:sub(receiverStart + 1, receiverFinish)
+                local name = '{}.{}' % { receiverName, ast.data[nameNode] }
+                items[1] = {
+                    label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, viewType(value, complete) },
+                }
+                if complete then
+                    pushSignatures(items, value, param, fieldNode)
+                end
+                pushClassView(items, vm, value)
+                return items
+            end
+        end
+    end
+    ::CONTINUE_HOVER_ITEMS::
     if kind == 'cat-see-name' then
         local name = ast.data[nodeId]
         if type(name) == 'string' then
@@ -353,7 +467,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
         if not complete then
             return items
         end
-        pushSignatures(items, value)
+        pushSignatures(items, value, param, nodeId)
         return items
     end
     if kind == 'field-name' then
@@ -367,10 +481,10 @@ local function hoverItems(scope, uri, ast, document, nodeId)
         end
         local name = fieldName(ast, document, nodeId, fieldNode)
         items[1] = {
-            label = '{} {}: {}' % { fieldPrefix(graph, ast, fieldNode), name, viewType(value, complete) },
+            label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, viewType(value, complete) },
         }
         if complete then
-            pushSignatures(items, value)
+            pushSignatures(items, value, param, fieldNode)
         end
         pushClassView(items, vm, value)
         return items
@@ -422,7 +536,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
             prefix = 'local'
         end
     end
-    local classNode = declaration and graph.classTypes?[declaration]
+    local classNode = graph.classTypes?[declaration or nodeId]
     local typeText = viewType(value, complete)
     if classNode and ast.data[classNode] then
         typeText = ast.data[classNode]
@@ -435,7 +549,7 @@ local function hoverItems(scope, uri, ast, document, nodeId)
     end
     items[1] = { label = label }
     if complete then
-        pushSignatures(items, value)
+        pushSignatures(items, value, param, nodeId)
     end
     if classNode then
         pushDeclaredClassView(items, vm, ast, classNode, value)
@@ -517,7 +631,7 @@ ls.feature.provider.hover(function (param, action)
     if not nodeId then
         return
     end
-    local items = hoverItems(param.scope, param.uri, param.snapshot, param.document, nodeId)
+    local items = hoverItems(param, nodeId)
     for _, item in ipairs(items) do
         action.push(item)
     end

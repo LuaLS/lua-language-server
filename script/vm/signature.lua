@@ -23,6 +23,7 @@
 ---@field variadicReturnPrefix? integer
 
 local signatureKind = {}
+local guide = require 'parser.guide'
 ---@type VM.AnnotationHelpers
 local annotation = require 'vm.annotation'
 ---@class VM.SignatureInference
@@ -495,12 +496,21 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         elseif kind == 'cat-vararg' then
             varargType = ast.first[annotation]
         elseif kind == 'cat-return' then
-            local entry = ast.first[annotation]
-            while ast.kind[entry] == 'cat-return-entry' do
+            local annotationStart, annotationFinish = guide.getRange(ast, annotation)
+            for node, entryKind in ipairs(ast.kind) do
+                if entryKind ~= 'cat-return-entry' then
+                    goto NEXT_RETURN_ENTRY
+                end
+                local entryStart, entryFinish = guide.getRange(ast, node)
+                if entryStart < annotationStart or annotationFinish < entryFinish then
+                    goto NEXT_RETURN_ENTRY
+                end
+                local entry = node
                 if not ast.data[entry] then
-                    local typeNode = ast.first[entry]
-                    if ast.kind[typeNode] == 'cat-entry-name' then
-                        typeNode = ast.next[typeNode]
+                    local nameNode = ast.first[entry]
+                    local typeNode = nameNode
+                    if ast.kind[nameNode] == 'cat-entry-name' then
+                        typeNode = ast.next[nameNode]
                     end
                     if not typeNode
                     or not containsGeneric(ast, typeNode, generics)
@@ -524,7 +534,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                 elseif ast.data[entry] == 'spread' or ast.data[entry] == 'spread-optional' then
                     variadicReturns = true
                 end
-                entry = ast.next[entry]
+                ::NEXT_RETURN_ENTRY::
             end
         end
         annotation = ast.next[annotation]
@@ -575,7 +585,11 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local canInferReturns
     local variadicReturnPrefix = variadicReturns and #returns or nil
     if #returns == 0 then
-        returns[1] = { type = 'any' }
+        if variadicReturns then
+            returns = {}
+        else
+            returns[1] = { type = 'any' }
+        end
         canInferReturns = not variadicReturns or nil
     end
     local async, nodiscard
@@ -1211,6 +1225,24 @@ end
 ---@return VM.ValuePack? results
 ---@return boolean complete
 local function evaluateSignature(context, uri, ast, callee, signature, call)
+    if signature.canInferReturns
+    and not signature.returnsInferred
+    and type(signature.node) == 'number' then
+        local vm = context.vm
+        local signatureUri = signature.uri or uri
+        local signatureAst = vm.files[signatureUri]
+        local graph = vm:getGraph(signatureUri)
+        if signatureAst and graph then
+            ls.vm.inferFunctionReturns(
+                context,
+                signatureUri,
+                signatureAst,
+                graph,
+                signature.node,
+                signature
+            )
+        end
+    end
     if not next(signature.generics) then
         return getReturnPack(signature), true
     end
@@ -1568,7 +1600,8 @@ function ls.vm.viewSignature(signature)
         local prefix = index == 1 and '  -> '
             or index < 10 and '  {}. ' % { index }
             or '  {} ' % { index }
-        local label = entry.name and '{}: {}' % { entry.name, entry.type } or entry.type
+        local typeText = entry.value ~= nil and ls.vm.viewValue(entry.value) or entry.type
+        local label = entry.name and '{}: {}' % { entry.name, typeText } or typeText
         lines[#lines+1] = prefix .. label
     end
     return table.concat(lines, '\n')

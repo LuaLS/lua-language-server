@@ -1151,6 +1151,22 @@ do
     assert(#annotations == 2 and ast.kind[firstAnnotation] == 'cat-type' and ast.kind[secondAnnotation] == 'cat-type')
     assert(ast.annotationComments[firstAnnotation] == ast.comments[1])
     assert(ast.annotationComments[secondAnnotation] == ast.comments[2])
+    assert(ast.tableFieldAnnotations[firstField][1] == firstAnnotation)
+    assert(ast.tableFieldAnnotations[ast.next[firstField]][1] == secondAnnotation)
+end
+
+do
+    local ast = snapshot.parse('return {\n---@class A\n---@field v string\nx = 1,\ny = 2, ---@class B\nz = 3\n}')
+    local constructor = ast.first[ast.first[ast.root]]
+    local firstField = ast.first[constructor]
+    local secondField = ast.next[firstField]
+    local thirdField = ast.next[secondField]
+    local annotations = ast.tableFieldAnnotations[firstField]
+    assert(ast.kind[annotations[1]] == 'class')
+    assert(ast.kind[annotations[2]] == 'cat-field')
+    assert(ast.next[annotations[1]] == annotations[2])
+    assert(not ast.tableFieldAnnotations[secondField])
+    assert(not ast.tableFieldAnnotations[thirdField])
 end
 
 do

@@ -687,6 +687,11 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         graph.varargs[nodeId] = graph.fieldWriteScope
         return
     end
+    for _, annotation in ipairs(ast.tableFieldAnnotations[nodeId] or {}) do
+        if ast.kind[annotation] == 'class' then
+            graph.classTypes[nodeId] = annotation
+        end
+    end
     if ast.kind[nodeId] == 'field' or ast.kind[nodeId] == 'method'
     or ast.kind[nodeId] == 'safe-field' or ast.kind[nodeId] == 'safe-method' then
         graph.fieldReadScopes[nodeId] = graph.fieldWriteScope

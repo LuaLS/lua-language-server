@@ -1,3 +1,5 @@
+---@diagnostic disable: await-in-sync
+
 TEST_FRAME([[
 --!include print
 --!include setmetatable
@@ -33,6 +35,24 @@ end
 TEST_FRAME('', function (_, _, scope)
     lt.assertEquals(scope.vm:getDeclarations('global:print'), nil)
     lt.assertEquals(ls.file.get(scope.uri / '__test_include.lua'), nil)
+end)
+
+TEST_FRAME('', function (_, uri, scope)
+    local types = scope.uri / 'cross-class-types.lua'
+    local usage = scope.uri / 'cross-class-usage.lua'
+    local typesFile <close> = ls.file.setServerText(types, [[
+---@class M
+---@field xxx integer
+M = {}
+]])
+    local usageText, usageMarks = test.catch([[
+M.<?xxx?> = 1
+]], '!?')
+    local usageFile <close> = ls.file.setServerText(usage, usageText)
+    assert(scope:awaitSnapshot(types))
+    assert(scope:awaitSnapshot(usage))
+    local hover = ls.feature.hover(usage, usageMarks['?'][1][1])
+    lt.assertEquals(hover?.items?[1]?.label, '(field) M.xxx: 1')
 end)
 
 TEST_HOVER([[
@@ -132,6 +152,41 @@ t.<?x?> = 1
 ]], 'global t.x: 1')
 
 TEST_HOVER([[
+GlobalConfig.section.value = 1
+print(<?GlobalConfig?>)
+]], 'global GlobalConfig: { section: { value: 1 } }')
+
+TEST_HOVER([[
+GlobalConfig.section.value = 1
+print(<?GlobalConfig.section?>)
+]], 'global GlobalConfig.section: { value: 1 }')
+
+TEST_HOVER([[
+M = {}
+function M.<?run?>() end
+]], {
+    'global M.run: function',
+    'function M.run()',
+})
+
+TEST_HOVER([[
+M = {}
+function M.run() end
+print(<?M.run?>())
+]], {
+    'global M.run: function',
+    'function M.run()',
+})
+
+TEST_HOVER([[
+M = { nested = {} }
+function M.nested.<?run?>() end
+]], {
+    'global M.nested.run: function',
+    'function M.nested.run()',
+})
+
+TEST_HOVER([[
 t = {
     <?x?> = 1,
 }
@@ -187,6 +242,22 @@ local function f(...)
     local value = <?...?>
 end
 ]], '...: boolean')
+
+TEST_HOVER([[
+---@return number ...
+local function <?f?>() end
+]], {
+    'local f: function',
+    'function f()\n  -> number',
+})
+
+TEST_HOVER([[
+---@return string, integer ...
+local function <?f?>() end
+]], {
+    'local f: function',
+    'function f()\n  -> string\n  2. integer',
+})
 
 TEST_HOVER([[
 ---@param ... boolean
@@ -454,6 +525,19 @@ end
 ]], {
     '(method) self.test: function',
     'function mt:test(a: any, b: any)',
+})
+
+TEST_HOVER([[
+---@class A
+---@field x integer
+local t
+
+function t:test()
+    print(<?self?>)
+end
+]], {
+    'local self: A',
+    '(class) A {\n    x: integer,\n}',
 })
 
 TEST_HOVER([[
@@ -767,10 +851,164 @@ local <?x?> = class()
 ]], 'local x: Class')
 
 TEST_HOVER([[
+---@overload fun(x: number, y: number): string
+---@overload fun(x: number): number
+---@return boolean
+local function f() end
+local value = <?f?>()
+]], {
+    'local f: function',
+    'function f()\n  -> boolean',
+})
+
+TEST_HOVER([[
+---@overload fun(x: number, y: number): string
+---@overload fun(x: number): number
+---@return boolean
+local function f() end
+local value = <?f?>(0)
+]], {
+    'local f: function',
+    'function f(x: number)\n  -> number',
+})
+
+TEST_HOVER([[
+---@overload fun(x: number, y: number): string
+---@overload fun(x: number): number
+---@return boolean
+local function f() end
+local value = <?f?>(0, 0)
+]], {
+    'local f: function',
+    'function f(x: number, y: number)\n  -> string',
+})
+
+TEST_HOVER([[
+---@overload fun(x: number): string
+---@overload fun(x: string): number
+local function <?f?>(x) end
+]], {
+    'local f: function',
+    'function f(x: number)\n  -> string',
+    'function f(x: string)\n  -> number',
+})
+
+TEST_HOVER([[
+---@overload fun(x: number): string
+---@overload fun(x: string): number
+local function f(x) end
+local value = (<?f?>)(1)
+]], {
+    'local f: function',
+    'function f(x: number)\n  -> string',
+})
+
+TEST_HOVER([[
+---@overload fun(x: number): string
+---@overload fun(x: string): number
+local function f(x) end
+local t = { f = f }
+local value = t.<?f?>(1)
+]], {
+    '(field) t.f: function',
+    'function f(x: number)\n  -> string',
+})
+
+TEST_HOVER([[
+---@overload fun(self: table, x: number): string
+---@overload fun(self: table, x: string): number
+local function f(self, x) end
+local t = { f = f }
+local value = t:<?f?>(1)
+]], {
+    '(method) t.f: function',
+    'function f(self: table, x: number)\n  -> string',
+})
+
+TEST_HOVER([[
+---@overload fun(x: number): string
+---@overload fun(x: string): number
+local function f(x) end
+local value = <?f?>(false)
+]], {
+    'local f: function',
+    'function f(x: number)\n  -> string',
+    'function f(x: string)\n  -> number',
+})
+
+TEST_HOVER([[
+---@overload fun(): number
+---@overload fun(): string
+local function source() end
+---@overload fun(x: number): boolean
+---@overload fun(x: string): boolean
+---@overload fun(x: boolean): boolean
+local function f(x) end
+local value = <?f?>(source())
+]], {
+    'local f: function',
+    'function f(x: number)\n  -> boolean',
+    'function f(x: string)\n  -> boolean',
+})
+
+TEST_HOVER([[
+---@overload fun(x: number): string
+---@overload fun(x: string): number
+local function f(x) end
+consume(<?f?>)
+]], {
+    'local f: function',
+    'function f(x: number)\n  -> string',
+    'function f(x: string)\n  -> number',
+})
+
+TEST_HOVER([[
+---@class Class
+<?x?> = class()
+]], 'global x: Class')
+
+TEST_HOVER([[
+local t = {
+    ---@class Class
+    <?x?> = class()
+}
+]], '(field) x: Class')
+
+TEST_HOVER([[
+local t = {
+    ---@class Class
+    ---@field value string
+    <?x?> = class()
+}
+]], {
+    '(field) x: Class',
+    '(class) Class {\n    value: string,\n}',
+})
+
+TEST_HOVER([[
+local t = {
+    ---@class Class
+    x = class(),
+    <?y?> = class(),
+}
+]], '(field) y: any')
+
+TEST_HOVER([[
 ---@type async fun()
 local <?f?>
 ]], {
     'local f: function',
+    'async function ()',
+})
+
+TEST_HOVER([[
+---@param cb async fun()
+local function consume(cb) end
+
+consume(---@async
+    <?function?>() end
+)
+]], {
     'async function ()',
 })
 
@@ -1032,6 +1270,13 @@ function named(...args)
 	print(<?args?>)
 end
 ]], 'local args: { [integer]: any, n: integer }')
+
+expectLua55Hover([[
+function named(...args)
+	print(args.<?n?>)
+end
+]], '(field) args.n: integer')
+
 
 TEST_FRAME([[
 ---@overload fun(x: number, y: number, z: number)
@@ -1979,5 +2224,26 @@ local function f()
 end
 local x, <?y?> = f()
 ]], 'local y: "a"')
+
+TEST_HOVER([[
+local function test1()
+    return 1, 2, 3
+end
+
+local <?v?> = test1()
+]], 'local v: 1')
+
+TEST_HOVER([[
+local function test1()
+    return 1, 2, 3
+end
+
+local function <?test2?>()
+    return test1()
+end
+]], {
+    'local test2: function',
+    'function test2()\n  -> 1\n  2. 2\n  3. 3',
+})
 
 test.require 'test.feature.hover.types'

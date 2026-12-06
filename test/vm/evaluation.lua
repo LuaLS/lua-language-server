@@ -119,6 +119,17 @@ local name = 'Foo'
 return resolve(name):bar()
 ]], 42)
 
+expectReturnType([[
+local container = {
+    ---@class TableFieldClass
+    ---@field value string
+    item = {}
+}
+---@type TableFieldClass
+local instance
+return instance.value
+]], 'string')
+
 expectReturn([[
 ---@alias Answer 42
 ---@type fun<T>(name: `T`): T

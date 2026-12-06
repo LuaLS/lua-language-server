@@ -33,6 +33,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field annotationGroups table<integer, integer?>
 ---@field trailingAnnotations table<integer, integer?>
 ---@field tableAnnotations table<integer, integer[]?>
+---@field tableFieldAnnotations table<integer, integer[]?>
 ---@field asyncFunctions table<integer, true?>
 ---@field customSections table<integer, table<string, string?>?>
 
@@ -74,6 +75,7 @@ local function parse(text, options, termOnly)
         annotationGroups = {},
         trailingAnnotations = {},
         tableAnnotations = {},
+        tableFieldAnnotations = {},
         asyncFunctions = {},
         customSections = {},
     }

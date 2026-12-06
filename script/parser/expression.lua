@@ -92,6 +92,7 @@ local function create(context)
         local annotations
         local pendingAsync
         local pendingGroup
+        local pendingAnnotations
         local separated = true
         while true do
             local token, kind, position = peek()
@@ -131,7 +132,14 @@ local function create(context)
                         if group ~= pendingGroup then
                             pendingGroup = group
                             pendingAsync = nil
+                            pendingAnnotations = nil
                         end
+                        pendingAnnotations = pendingAnnotations or {}
+                        local previousAnnotation = pendingAnnotations[#pendingAnnotations]
+                        if previousAnnotation then
+                            ast.next[previousAnnotation] = annotation
+                        end
+                        pendingAnnotations[#pendingAnnotations+1] = annotation
                         if ast.kind[annotation] == 'cat-async' then
                             pendingAsync = true
                         end
@@ -204,6 +212,7 @@ local function create(context)
                 break
             end
             local field = add(fieldKind, position, finish, name)
+            ast.tableFieldAnnotations[field] = pendingAnnotations
             if key then
                 ast.first[field] = key
                 ast.next[key] = value
@@ -218,6 +227,7 @@ local function create(context)
             previous, separated = field, false
             pendingAsync = nil
             pendingGroup = nil
+            pendingAnnotations = nil
             ::continue::
         end
         local constructor = add('table', start, finish)
@@ -292,10 +302,42 @@ local function create(context)
     ---@return integer finish
     local function expressionList(previous, finish)
         local first
+        local pendingAsync
         while true do
+            ::continue::
+            local token, kind, position = expressionPeek()
+            if token == '--' or token == '/*' or (token == '//' and nonstandard['//']) then
+                local annotation
+                if type(position) == 'number' then
+                    annotation = context.parseComment(position, token)
+                    if annotation then
+                        context.attachTrailingAsync(annotation, position)
+                    end
+                end
+                if annotation then
+                    if not ast.trailingAnnotations[annotation] and ast.kind[annotation] == 'cat-async' then
+                        pendingAsync = true
+                    end
+                end
+                goto continue
+            end
             local item = expression()
             if not item then
                 return first, finish
+            end
+            if pendingAsync then
+                local functionNode = item
+                while functionNode do
+                    local functionKind = ast.kind[functionNode]
+                    if functionKind ~= 'paren' then
+                        if functionKind == 'function' then
+                            ast.asyncFunctions[functionNode] = true
+                        end
+                        break
+                    end
+                    functionNode = ast.first[functionNode]
+                end
+                pendingAsync = nil
             end
             first = first or item
             if previous then

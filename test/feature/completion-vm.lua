@@ -223,6 +223,31 @@ zace<??>
 ]], { 'zabcde' }, ls.spec.CompletionItemKind.Variable)
 
 TEST_FRAME([[
+function myfunc() end
+myf<??>
+]], function (catched, uri)
+    local results = ls.feature.completion(uri, catched['?'][1][1])
+    for _, item in ipairs(results) do
+        if item.label == 'myfunc()' and item.kind == ls.spec.CompletionItemKind.Function then
+            return
+        end
+    end
+    error('global function completion missing')
+end)
+
+expectCompletion([[
+local function outer(xxx)
+    for f in xx<??>
+end
+]], { 'xxx' }, ls.spec.CompletionItemKind.Variable)
+
+expectCompletion([[
+local xxxx
+local XXXX
+xxxx<??>
+]], { 'XXXX', 'xxxx' }, ls.spec.CompletionItemKind.Variable)
+
+TEST_FRAME([[
 local fa = 1
 local function myfunc(x) end
 myfunc(fa<??>)

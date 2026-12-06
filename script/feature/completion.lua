@@ -39,6 +39,8 @@ end
 ---@param prefix string
 ---@return boolean
 local function matchesWord(name, prefix)
+    name = name:lower()
+    prefix = prefix:lower()
     if prefix == '' or name:sub(1, #prefix) == prefix then
         return true
     end
@@ -215,6 +217,35 @@ ls.feature.provider.completion(function (param, action)
                 label = name,
                 kind = 6,
                 textEdit = { start = start, finish = finish, newText = name },
+            }
+        end
+    end
+end)
+
+ls.feature.provider.completion(function (param, action)
+    if param.inComment or param.inString then
+        return
+    end
+    local trigger = param.scanner:getFieldTriggerBack()
+    if trigger then
+        return
+    end
+    local word, start = param.scanner:getWordBack()
+    if word == '' then
+        return
+    end
+    local locals = param.vm:getVisibleLocals(param.uri, param.offset)
+    for name in pairs(param.vm:getGlobalCompletionNames()) do
+        if not locals[name] and matchesWord(name, word)
+        and param.vm:isGlobalCompletionFunction(param.uri, param.offset, name) then
+            action.push {
+                label = name .. '()',
+                kind = ls.spec.CompletionItemKind.Function,
+                textEdit = {
+                    start = start - 1,
+                    finish = param.offset,
+                    newText = name,
+                },
             }
         end
     end

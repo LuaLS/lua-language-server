@@ -208,6 +208,18 @@ function M:getAliasDeclarations(name)
     return self.declarations['alias:' .. name]
 end
 
+--- 查询已索引的全局声明名。
+---@return table<string, true>
+function M:getGlobalCompletionNames()
+    local names = {}
+    for key in pairs(self.declarations) do
+        if key:sub(1, 7) == 'global:' then
+            names[key:sub(8)] = true
+        end
+    end
+    return names
+end
+
 local evaluationGuard = {
     ---@param context VM.Evaluation
     __close = function (context)

@@ -2022,6 +2022,29 @@ local function collectVisibleLocals(ast, parent, offset, visible)
                 visible[ast.data[declaration]] = declaration
                 declaration = ast.next[declaration]
             end
+        elseif kind == 'local-function' or kind == 'function' then
+            local target = ast.first[statement]
+            local functionNode = ast.kind[target] == 'function' and target or target and ast.next[target]
+            if functionNode and ast.kind[functionNode] == 'function' and offset < finish then
+                local parameters = ast.first[functionNode]
+                local body = parameters and ast.next[parameters]
+                if body then
+                    local bodyStart = guide.getRange(ast, body)
+                    if bodyStart <= offset then
+                        local parameter = ast.first[parameters]
+                        while parameter do
+                            local name = ast.kind[parameter] == 'param' and parameter
+                                or ast.kind[parameter] == 'vararg-param' and ast.first[parameter]
+                            if name then
+                                visible[ast.data[name]] = name
+                            end
+                            parameter = ast.next[parameter]
+                        end
+                        collectVisibleLocals(ast, body, offset, visible)
+                    end
+                end
+                return
+            end
         elseif kind == 'do' and offset < finish then
             collectVisibleLocals(ast, statement, offset, visible)
             return
@@ -2029,24 +2052,23 @@ local function collectVisibleLocals(ast, parent, offset, visible)
             local child = ast.first[statement]
             while child do
                 if ast.kind[child] == 'function' then
-                    local body = ast.first[child]
-                    while body do
-                        if ast.kind[body] == 'block' then
+                    local parameters = ast.first[child]
+                    local body = parameters and ast.next[parameters]
+                    if body then
+                        local bodyStart = guide.getRange(ast, body)
+                        if bodyStart <= offset then
+                            local parameter = ast.first[parameters]
+                            while parameter do
+                                local name = ast.kind[parameter] == 'param' and parameter
+                                    or ast.kind[parameter] == 'vararg-param' and ast.first[parameter]
+                                if name then
+                                    visible[ast.data[name]] = name
+                                end
+                                parameter = ast.next[parameter]
+                            end
                             collectVisibleLocals(ast, body, offset, visible)
-                            break
                         end
-                        body = ast.next[body]
                     end
-                end
-                child = ast.next[child]
-            end
-            return
-        elseif (kind == 'local-function' or kind == 'function') and offset < finish then
-            local child = ast.first[statement]
-            while child do
-                if ast.kind[child] == 'block' then
-                    collectVisibleLocals(ast, child, offset, visible)
-                    break
                 end
                 child = ast.next[child]
             end
@@ -2067,4 +2089,29 @@ function VM:getVisibleLocals(uri, offset)
         collectVisibleLocals(ast, ast.root, offset, visible)
     end
     return visible
+end
+
+---@param uri Uri
+---@param offset integer
+---@param name string
+---@return boolean?
+function VM:isGlobalCompletionFunction(uri, offset, name)
+    return self:withEvaluation(function (context)
+        for source, nodes in pairs(self:getDeclarations('global:' .. name) or {}) do
+            local ast = self.files[source]
+            local graph = self:getGraph(source)
+            if ast and graph then
+                for _, target in ipairs(nodes) do
+                    local write = graph.globalWrites?[target]
+                    if write and (source ~= uri or write.finish <= offset) then
+                        local value, complete = ls.vm.evaluateDeclaration(context, source, target)
+                        if complete and ls.vm.isFunctionSignature(value) then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end)
 end

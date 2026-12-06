@@ -444,6 +444,95 @@ ls.feature.provider.implementation(function (param, action)
         local receiverDeclaration, receiverPath = resolveDeclaration(receiver)
         local receiverName = receiver and ast.kind[receiver] == 'read' and ast.data[receiver] or nil
         collectFields(key, receiverDeclaration, receiverName, true, receiverPath)
+        local root, path = ls.vm.fieldPathRoot(ast, receiver)
+        if root then
+            local sharedName = ast.data[root]
+            local sharedBase = false
+            local declaration = graph?.definitions?[root]
+            if not declaration then
+                local start = guide.getRange(ast, root)
+                declaration = param.vm:getVisibleLocals(param.uri, start)[ast.data[root]]
+            end
+            if declaration then
+                local initializer = graph?.initializers?[declaration]
+                if type(initializer) == 'number' and ast.kind[initializer] == 'read' then
+                    sharedName = ast.data[initializer]
+                    sharedBase = true
+                end
+            end
+            if not sharedBase and type(sharedName) == 'string' then
+                for source, nodes in pairs(param.vm:getDeclarations('global:' .. sharedName) or {}) do
+                    local sourceGraph = param.vm:getGraph(source)
+                    for _, target in ipairs(nodes) do
+                        if sourceGraph?.globalWrites?[target] then
+                            sharedBase = true
+                            break
+                        end
+                    end
+                    if sharedBase then
+                        break
+                    end
+                end
+            end
+            if type(sharedName) == 'string' and sharedBase then
+                for source, targetAst in pairs(param.vm.files) do
+                    local targetGraph = param.vm:getGraph(source)
+                    for target, targetKind in ipairs(targetAst.kind) do
+                        if targetKind == 'field' or targetKind == 'safe-field'
+                        or targetKind == 'method' or targetKind == 'safe-method' then
+                            local targetReceiver = targetAst.first[target]
+                            local targetName = targetReceiver and targetAst.next[targetReceiver]
+                            if targetName and targetAst.data[targetName] == key then
+                                local targetRoot, targetPath
+                                if type(targetReceiver) == 'number' then
+                                    targetRoot, targetPath = ls.vm.fieldPathRoot(targetAst, targetReceiver)
+                                end
+                                if targetRoot then
+                                    local targetSharedName = targetAst.data[targetRoot]
+                                    local targetDeclaration = targetGraph?.definitions?[targetRoot]
+                                    if not targetDeclaration then
+                                        local start = guide.getRange(targetAst, targetRoot)
+                                        targetDeclaration = param.vm:getVisibleLocals(source, start)[targetAst.data[targetRoot]]
+                                    end
+                                    if targetDeclaration then
+                                        local targetInitializer = targetGraph?.initializers?[targetDeclaration]
+                                        if type(targetInitializer) == 'number'
+                                        and targetAst.kind[targetInitializer] == 'read' then
+                                            targetSharedName = targetAst.data[targetInitializer]
+                                        end
+                                    end
+                                    local targetSharedBase = false
+                                    if targetDeclaration then
+                                        local targetInitializer = targetGraph?.initializers?[targetDeclaration]
+                                        targetSharedBase = type(targetInitializer) == 'number'
+                                            and targetAst.kind[targetInitializer] == 'read'
+                                    end
+                                    if not targetSharedBase then
+                                        local declarations = param.vm:getDeclarations('global:' .. targetSharedName)
+                                        for _, target in ipairs(declarations and declarations[source] or {}) do
+                                            if targetGraph?.globalWrites?[target] then
+                                                targetSharedBase = true
+                                                break
+                                            end
+                                        end
+                                    end
+                                    if targetSharedName == sharedName
+                                    and targetSharedBase
+                                    and ls.vm.fieldPathsEqual(targetPath or {}, path or {}) then
+                                        local start, finish = guide.getRange(targetAst, targetName)
+                                        action.push {
+                                            uri = source,
+                                            range = { start, finish },
+                                            originRange = originRange,
+                                        }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
         return
     end
 

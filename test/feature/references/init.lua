@@ -102,3 +102,24 @@ return <?SharedSymbol?>
     check(uri, marks['?'][1][1], true, {})
     scope.vm:publish(isolated, nil)
 end)
+
+TEST_FRAME([[
+SharedTable = {}
+SharedTable.<!x!> = 1
+]], function (marks, uri, scope)
+    local reader = scope.uri / 'cross-table-reader.lua'
+    local text, readerMarks = test.catch([[
+local alias = SharedTable
+alias.<?x?> = 2
+]], '!?')
+    local readerFile <close> = ls.file.setServerText(reader, text)
+    assert(scope:awaitSnapshot(reader))
+    local results = ls.feature.references(reader, readerMarks['?'][1][1], false)
+    lt.assertEquals(#results, 2)
+    local ranges = {}
+    for _, location in ipairs(results) do
+        ranges[location.uri] = location.range
+    end
+    lt.assertEquals(ranges[uri], marks['!'][1])
+    lt.assertEquals(ranges[reader], readerMarks['?'][1])
+end)

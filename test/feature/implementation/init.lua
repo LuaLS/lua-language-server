@@ -44,3 +44,24 @@ test.require 'test.feature.implementation.local'
 test.require 'test.feature.implementation.field'
 test.require 'test.feature.implementation.method'
 test.require 'test.feature.implementation.interface'
+
+TEST_FRAME([[
+ImplementationSharedTable = {}
+ImplementationSharedTable.<!x!> = 1
+]], function (marks, uri, scope)
+    local reader = scope.uri / 'cross-table-implementation-reader.lua'
+    local text, readerMarks = test.catch([[
+local alias = ImplementationSharedTable
+alias.<?x?> = 2
+]], '!?')
+    local readerFile <close> = ls.file.setServerText(reader, text)
+    assert(scope:awaitSnapshot(reader))
+    local results = ls.feature.implementation(reader, readerMarks['?'][1][1])
+    lt.assertEquals(#results, 2)
+    local ranges = {}
+    for _, location in ipairs(results) do
+        ranges[location.uri] = location.range
+    end
+    lt.assertEquals(ranges[uri], marks['!'][1])
+    lt.assertEquals(ranges[reader], readerMarks['?'][1])
+end)

@@ -53,6 +53,54 @@ t.abd = 2
 t.<??>
 ]], { 'abc', 'abd' }, ls.spec.CompletionItemKind.Field)
 
+TEST_FRAME([[
+local t = { ['a.b.c'] = {} }
+t.<??>
+]], function (catched, uri)
+    local cursor = catched['?'][1][1]
+    local results = ls.feature.completion(uri, cursor)
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].label, "'a.b.c'")
+    lt.assertEquals(results[1].kind, ls.spec.CompletionItemKind.Field)
+    lt.assertEquals(results[1].textEdit, {
+        start = cursor,
+        finish = cursor,
+        newText = "['a.b.c']",
+    })
+    lt.assertEquals(results[1].additionalTextEdits, {
+        { start = cursor - 1, finish = cursor, newText = '' },
+    })
+end)
+
+TEST_FRAME([[
+local t = { ["a.b'c"] = {} }
+t .   a<??>bc
+]], function (catched, uri)
+    local cursor = catched['?'][1][1]
+    local results = ls.feature.completion(uri, cursor)
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].label, "'a.b\\'c'")
+    lt.assertEquals(results[1].filterText, "a.b'c")
+    lt.assertEquals(results[1].textEdit, {
+        start = cursor - 4,
+        finish = cursor + 2,
+        newText = "['a.b\\'c']",
+    })
+    lt.assertEquals(results[1].additionalTextEdits, {
+        { start = cursor - 5, finish = cursor - 4, newText = '' },
+    })
+end)
+
+TEST_FRAME([[
+local t = { ['a\n.b'] = 1 }
+t.<??>
+]], function (catched, uri)
+    local cursor = catched['?'][1][1]
+    local results = ls.feature.completion(uri, cursor)
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].textEdit.newText, "['a\\010.b']")
+end)
+
 expectCompletion([[
 --!include setmetatable
 local mt = {}

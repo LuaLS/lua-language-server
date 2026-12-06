@@ -181,8 +181,33 @@ ls.feature.provider.completion(function (param, action)
         if receiverId then
             for name in pairs(param.vm:getFieldCompletionNames(param.uri, receiverId)) do
                 if name:sub(1, #word) == word then
-                    local isFunction = param.vm:isFieldCompletionFunction(param.uri, receiverId, name)
-                    if isFunction then
+                    if trigger == '.' and name:find('.', 1, true) then
+                        local dot = param.document.text:find('%.', objEnd + 1)
+                        assert(dot)
+                        local finish = param.offset
+                        while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+                            finish = finish + 1
+                        end
+                        local quoted = "'" .. name:gsub("[%c\\']", function (char)
+                            if char == '\\' or char == "'" then
+                                return '\\' .. char
+                            end
+                            return '\\{%03d}' % { char:byte() }
+                        end) .. "'"
+                        action.push {
+                            label = quoted,
+                            filterText = name,
+                            kind = ls.spec.CompletionItemKind.Field,
+                            textEdit = {
+                                start = dot,
+                                finish = finish,
+                                newText = '[' .. quoted .. ']',
+                            },
+                            additionalTextEdits = {
+                                { start = dot - 1, finish = dot, newText = '' },
+                            },
+                        }
+                    elseif param.vm:isFieldCompletionFunction(param.uri, receiverId, name) then
                         action.push {
                             label = name .. '()',
                             kind = trigger == ':' and ls.spec.CompletionItemKind.Method

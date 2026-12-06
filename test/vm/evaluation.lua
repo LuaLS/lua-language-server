@@ -43,6 +43,68 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expectReturn([[A = 1
+return A
+]], 1)
+
+expectReturn([[
+A.B.C = 1
+return A.B.C
+]], 1)
+
+expectReturn([[
+A[1].C = 1
+return A[1].C
+]], 1)
+
+expectReturnType([[
+---@alias BatchAlias 1 | 2 | 3
+---@type BatchAlias
+local value
+return value
+]], '1 | 2 | 3')
+
+expectReturnType([[
+---@alias BatchAlias number?
+---@type BatchAlias
+local value
+return value
+]], 'number | nil')
+
+expectReturnType([[
+---@alias BatchAlias number[]
+---@type BatchAlias
+local value
+return value
+]], 'number[]')
+
+expectReturnType([[
+---@alias BatchAlias { x: number, y: string }
+---@type BatchAlias
+local value
+return value
+]], '{ x: number, y: string }')
+
+expectReturnType([[
+---@alias BatchAlias [1, 2, 3]
+---@type BatchAlias
+local value
+return value
+]], '[1, 2, 3]')
+
+expectReturnType([[
+---@alias BatchAlias table<number, boolean>
+---@type BatchAlias
+local value
+return value
+]], '{ [number]: boolean }')
+
+expectReturnType([[
+---@type async fun<T1: table, T2>(a: T1, b?: string, ...: T2): (T2[])
+local value
+return value
+]], 'function')
+
 expectReturn([[
 ---@class Foo
 local Foo = {}

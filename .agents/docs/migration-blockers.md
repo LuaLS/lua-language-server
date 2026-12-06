@@ -41,6 +41,7 @@
 ### D1 类型比较族对"未判定"保守跳过（部分解决）
 
 - [ ] 现状：`assign-type-mismatch`、`param-type-mismatch`、`return-type-mismatch` 基于 `ls.vm.canCast`，返回 `nil`（未判定）时不报告。已修复普通表值及类值对已知基础标量的判定，并迁入相应回归。
+- [x] 旧 coder/common 基础批次已迁入新 VM：全局字段、数字别名、记录、数组、元组、索引表和异步签名由 `test/vm/evaluation.lua` 直接验收。
 - [x] 曾无法复现的三个旧用例已补齐：
   - [x] 类字段值（`NoAnyMemberNode`）对 `string` 不匹配；共享 `canCast` 已明确返回不相容，并迁入精确诊断回归。
   - [x] `table<integer, string>` 实参对 `number[]` 形参不匹配；现有新诊断回归与 VM 单测验证索引和值的比较。

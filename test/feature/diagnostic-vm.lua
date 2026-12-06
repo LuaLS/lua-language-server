@@ -4292,6 +4292,25 @@ Consume(value.old)
 ]], {}, nil, 'deprecated')
 
 expectDiagnostics([[
+---@class DeprecatedFieldWrite
+---@deprecated
+---@field old number
+---@field current number
+
+---@type DeprecatedFieldWrite
+local value
+value.<?old?> = 1
+value.current = 1
+]], { 'deprecated' }, nil, 'deprecated')
+
+expectDiagnostics([[
+--!include deprecatedmeta
+---@type DeprecatedMeta
+local value
+value.<?old?> = function () end
+]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
 --!include print
 ---@deprecated
 local x = 1

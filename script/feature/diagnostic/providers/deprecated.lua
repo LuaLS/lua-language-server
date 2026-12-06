@@ -113,7 +113,10 @@ local function writeTargets(ast)
                 if not target then
                     break
                 end
-                targets[target] = true
+                if ast.kind[target] ~= 'field' and ast.kind[target] ~= 'safe-field'
+                and ast.kind[target] ~= 'method' and ast.kind[target] ~= 'safe-method' then
+                    targets[target] = true
+                end
                 target = ast.next[target]
             end
         elseif kind == 'function-declaration' or kind == 'global-function' then

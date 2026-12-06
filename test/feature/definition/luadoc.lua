@@ -57,6 +57,65 @@ local y
 
 y.<?a?>
 ]]
+
+TEST_DEF [[
+---@class IndexParent
+---@field [<!1!>]? <!{}!>
+
+---@class IndexChild: IndexParent
+---@type IndexChild
+local value
+
+value.<?[1]?>
+]]
+
+TEST_DEF [[
+---@class StringParent
+---@field [<!'key'!>]? <!{}!>
+
+---@class StringChild: StringParent
+---@type StringChild
+local value
+
+print(value.<?key?>)
+]]
+
+TEST_DEF [[
+---@class MethodParent
+function MethodParent:<!run!>() end
+
+---@class MethodChild: MethodParent
+---@type MethodChild
+local value
+
+value.<?run?>()
+]]
+
+TEST_DEF [[
+---@class ArrayItem
+---@field <!name!> string
+
+---@type ArrayItem[]
+local items
+
+items[1].<?name?>
+]]
+
+TEST_DEF [[
+---@generic T
+---@param items T[]
+---@return T
+local function first(items) end
+
+---@class GenericItem
+local prototype = {}
+prototype.<!name!> = 'item'
+
+---@type GenericItem[]
+local items
+
+first(items).<?name?>
+]]
 TEST_DEF [[
 ---@class A
 local A

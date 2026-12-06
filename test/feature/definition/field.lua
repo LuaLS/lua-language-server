@@ -96,6 +96,90 @@ t.<?x?>
 ]]
 
 TEST_DEF [[
+---@class IndexParent
+---@field [<!1!>]? {}
+
+---@class IndexChild: IndexParent
+---@type IndexChild
+local value
+
+value[<?1?>]
+]]
+
+TEST_DEF [[
+---@class StringParent
+---@field [<!'key'!>]? {}
+
+---@class StringChild: StringParent
+---@type StringChild
+local value
+
+print(value.<?key?>)
+]]
+
+TEST_DEF [[
+---@class Indexed
+---@field [<!true!>]? MissingType
+---@type Indexed
+local value
+return value[<?true?>]
+]]
+
+TEST_DEF [[
+---@class Parent
+---@field [1] string
+---@class Child: Parent
+---@field [<!1!>] boolean
+---@type Child
+local value
+return value[<?1?>]
+]]
+
+TEST_DEF [[
+---@class Parent
+---@field [<!1!>] boolean
+---@class Child: Parent
+---@field [number] string
+---@type Child
+local value
+return value[<?1?>]
+]]
+
+TEST_DEF [[
+---@class Indexed
+---@field [number] string
+---@type Indexed
+local value
+return value[<?1?>]
+]]
+
+TEST_FRAME([[
+---@class Child: Parent
+---@type Child
+local value
+return value.<?key?>
+]], function (marks, uri, scope)
+    local source = scope.uri / 'index-parent.lua'
+    local text, sourceMarks = test.catch([[
+---@class Parent
+---@field [<!'key'!>]? {}
+]], '!')
+    local file <close> = ls.file.setServerText(source, text)
+    assert(scope:awaitSnapshot(source))
+    local results = ls.feature.definition(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, source)
+    lt.assertEquals(results[1].range, sourceMarks['!'][1])
+
+    file:setServerText([[
+---@class Parent
+---@field ['other']? {}
+]])
+    assert(scope:awaitSnapshot(source))
+    lt.assertEquals(#ls.feature.definition(uri, marks['?'][1][1]), 0)
+end)
+
+TEST_DEF [[
 ---@class A
 local A
 

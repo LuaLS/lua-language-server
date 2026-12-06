@@ -1111,6 +1111,7 @@ end
 ---@return boolean? exact 精确匹配为 true，宽匹配无法确定时为 false
 ---@return VM.IndexField[]? fields
 ---@return table<integer, boolean>? optionalFields
+---@return VM.IndexField? selected
 local function declaredIndex(vm, target, key)
     local declaration = target.declaration
     local ast = assert(vm.files[declaration.uri])
@@ -1129,19 +1130,24 @@ local function declaredIndex(vm, target, key)
                 return nil, false
             end
             local valueNode = ast.next[keyNode]
-            fields[#fields+1] = { key = indexKey, value = valueNode or false }
+            local keyKind = ast.kind[keyNode]
+            local sources
+            if keyKind == 'cat-string' or keyKind == 'cat-integer' or keyKind == 'cat-boolean' then
+                sources = { [declaration.uri] = { keyNode } }
+            end
+            fields[#fields+1] = { key = indexKey, value = valueNode or false, sources = sources }
             if valueNode then
                 optionalFields[valueNode] = mode == 'index-optional'
             end
         end
     end
-    local field, complete, found, exact = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
+    local field, complete, found, exact, selected = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
     if not complete then
         return nil, false, nil, exact, fields, optionalFields
     end
     if found then
         assert(type(field) == 'number' or field == false)
-        return field, true, field and optionalFields[field], exact, fields, optionalFields
+        return field, true, field and optionalFields[field], exact, fields, optionalFields, selected
     end
     return nil, true, nil, nil, fields, optionalFields
 end
@@ -1659,23 +1665,27 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
             end
         else
             assert(key ~= nil)
-            local field, complete, optional, exact, fields, optionalFields
+            local field, complete, optional, exact, fields, optionalFields, selected
             local found
             if target.shape then
                 fields = target.shape.indexers or {}
                 if target.shape.indexer then
                     fields = { { key = target.shape.indexer[1], value = target.shape.indexer[2] } }
                 end
-                field, complete, found, exact = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
+                field, complete, found, exact, selected = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
                 optionalFields = {}
             else
-                field, complete, optional, exact, fields, optionalFields = declaredIndex(vm, target, key)
+                field, complete, optional, exact, fields, optionalFields, selected = declaredIndex(vm, target, key)
                 found = field ~= nil
             end
             if not complete and exact ~= false then
                 return nil, false, 'unknown'
             end
             if found and exact then
+                local sources = selected?.sources
+                if onDefinitions and sources then
+                    onDefinitions(sources)
+                end
                 if queryStatus then
                     return nil, false, 'found'
                 end
@@ -1762,6 +1772,10 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                 end
             end
             return nil, false, unresolvedBase and 'unknown' or 'missing'
+        end
+        local sources = selected?.sources
+        if onDefinitions and sources then
+            onDefinitions(sources)
         end
         if queryStatus then
             return nil, false, 'found'
@@ -2203,7 +2217,7 @@ function M:getFieldDefinitions(uri, nodeId)
             local _, resolved = evaluateRawField(context, uri, ast, nodeId, base, key, nil, definitions)
             return resolved and definitions or nil
         end
-        if kind ~= 'string' then
+        if kind ~= 'string' and kind ~= 'number' and kind ~= 'boolean' then
             return nil
         end
         local expanded, expandedComplete = ls.vm.expandAliases(base)
@@ -2221,13 +2235,13 @@ function M:getFieldDefinitions(uri, nodeId)
                 end)
             end
             for _, field in ipairs(abstract?.fields or {}) do
-                if field.name == key then
+                if kind == 'string' and field.name == key then
                     definitions = ls.vm.mergeFieldSources(definitions, field.sources)
                     break
                 end
             end
         end
-        if not definitions then
+        if not definitions and kind == 'string' then
             for index = 1, members.n do
                 local classes = ls.vm.asType(members[index])?.classes
                 if classes then

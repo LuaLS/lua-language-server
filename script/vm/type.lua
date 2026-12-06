@@ -1,6 +1,6 @@
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string }
 ---@alias VM.RecordField { name: string, value: VM.Value?, optional?: true, sources?: VM.Declarations }
----@alias VM.IndexField { key: VM.Value?, value: VM.Value? }
+---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, sources?: VM.Declarations }
 
 ---@class VM.Type
 ---@field type string

@@ -48,22 +48,5 @@ assert(#mismatches == 1,
             return m
         end)(), '\n')))
 
-local doc = assert(test.scope:getDocument(test.fileUri))
-local ast = assert(doc.ast)
-local strings = ast.nodesMap['string']
-assert(strings and strings[1], 'string literal not found')
-local src = strings[1]
-
-local hover = ls.feature.hover(test.fileUri, src.start)
-local sentinel
-if hover then
-    for _, item in ipairs(hover.items) do
-        if item.description and item.description:find('cgopt', 1, true) then
-            sentinel = item.description
-        end
-    end
-end
-assert(sentinel, ('expected enum hover description, got nil\nvalue:%s'):format(hover and hover.value or 'nil'))
-
 test.scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
 test.scope.roots = {}

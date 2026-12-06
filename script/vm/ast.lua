@@ -1452,6 +1452,37 @@ local function getDirectGlobalBinding(vm, uri, nodeId, name)
     end
 end
 
+--- 查询读点或共享全局绑定上的类注解声明。
+---@param uri Uri
+---@param nodeId integer
+---@return Uri? source
+---@return integer? classNode
+function VM:getClassTypeDeclaration(uri, nodeId)
+    local graph = self:getGraph(uri)
+    if not graph then
+        return nil
+    end
+    local declaration = graph.definitions[nodeId] or nodeId
+    local classNode = graph.classTypes[declaration]
+    if classNode then
+        return uri, classNode
+    end
+    local ast = self.files[uri]
+    if ast and ast.kind[nodeId] == 'read' and graph.environments[nodeId] == true then
+        local name = ast.data[nodeId]
+        if type(name) == 'string' then
+            local source, target = getDirectGlobalBinding(self, uri, nodeId, name)
+            if source and target then
+                classNode = self:getGraph(source)?.classTypes[target]
+                if classNode then
+                    return source, classNode
+                end
+            end
+        end
+    end
+    return nil
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer

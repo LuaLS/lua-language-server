@@ -37,6 +37,30 @@ TEST_FRAME('', function (_, _, scope)
     lt.assertEquals(ls.file.get(scope.uri / '__test_include.lua'), nil)
 end)
 
+TEST_FRAME([[
+---@alias Option 'collect' | 'stop'
+---@param option Option
+local function choose(option) end
+choose('collect<??>')
+]], function (catched, uri, scope)
+    local ast = assert(scope.vm:getCurrentSnapshot(uri))
+    local declaration
+    for node, kind in ipairs(ast.kind) do
+        local name = kind == 'cat-alias' and ast.first[node]
+        if name and ast.kind[name] == 'cat-entry-name' and ast.data[name] == 'Option' then
+            declaration = node
+            break
+        end
+    end
+    assert(declaration)
+    ls.feature.helper.customAlias(ast, declaration):onHover(function (context)
+        return { label = 'Option', description = 'Option: ' .. context.text }
+    end)
+    local hover = ls.feature.hover(uri, catched['?'][1][1])
+    lt.assertEquals(hover?.items?[1]?.label, 'Option')
+    lt.assertEquals(hover?.items?[1]?.description, 'Option: collect')
+end)
+
 TEST_FRAME('', function (_, uri, scope)
     local types = scope.uri / 'cross-class-types.lua'
     local usage = scope.uri / 'cross-class-usage.lua'
@@ -987,6 +1011,17 @@ TEST_HOVER([[
 ]], 'global x: Class')
 
 TEST_HOVER([[
+---@class c
+t = {}
+
+---@overload fun()
+function <?t?>.f() end
+]], {
+    'global t: c',
+    '(class) c {\n    f: function,\n}',
+})
+
+TEST_HOVER([[
 local t = {
     ---@class Class
     <?x?> = class()
@@ -1578,6 +1613,16 @@ local <?x?>
 ]], 'local x: unknown')
 
 TEST_HOVER([[
+---@type [MissingA, MissingB]
+local <?x?>
+]], 'local x: [MissingA, MissingB]')
+
+TEST_HOVER([[
+---@type [<?MissingA?>, MissingB]
+local x
+]], {})
+
+TEST_HOVER([[
 ---@class A
 ---@field a string
 local <?x?> = {}
@@ -1619,7 +1664,7 @@ function <?f?>(a, b, ...args)
 end
 ]], {
     'global f: function',
-    'function f(a: number, b: string, ...: boolean)',
+    'function f(a: number, b: string, ...args: boolean)',
 })
 
 TEST_HOVER([[
@@ -1679,7 +1724,12 @@ local <?x?> = 1
 TEST_HOVER([[
 ---@type table<string, integer>
 local <?x?>
-]], 'local x: { [string]: integer }')
+]], 'local x: table<string, integer>')
+
+TEST_HOVER([[
+---@type table<ClassA, ClassB>
+local <?x?>
+]], 'local x: table<ClassA, ClassB>')
 
 TEST_HOVER([[
 local <?x?> --- @type boolean
@@ -1739,7 +1789,7 @@ local <?x?>
 TEST_HOVER([[
 ---@type table<string, integer>
 local <?x?>
-]], 'local x: { [string]: integer }')
+]], 'local x: table<string, integer>')
 TEST_HOVER([[
 ---@class BatchParent
 ---@field parent integer
@@ -1751,6 +1801,18 @@ TEST_HOVER([[local function <?f?>() end]], 'local f: function')
 TEST_HOVER([[function <?f?>() end]], {
     'global f: function',
     'function f()',
+})
+TEST_HOVER([[
+---@param x number
+---@return boolean
+local function <?f?>(
+    x
+)
+end
+]], {
+    'local f: function',
+    [[function f(x: number)
+  -> boolean]],
 })
 TEST_HOVER([[
 ---@param x number
@@ -1920,7 +1982,7 @@ local <?x?>
 TEST_HOVER([[
 ---@type table<string, integer>
 local <?x?>
-]], 'local x: { [string]: integer }')
+]], 'local x: table<string, integer>')
 
 TEST_HOVER([[
 ---@class BatchClass
@@ -1992,7 +2054,7 @@ local <?x?>
 TEST_HOVER([[
 ---@type table<string, integer>
 local <?x?>
-]], 'local x: { [string]: integer }')
+]], 'local x: table<string, integer>')
 TEST_HOVER([[
 ---@type { name: string, count: integer }
 local <?x?>

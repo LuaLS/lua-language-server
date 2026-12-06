@@ -1236,8 +1236,9 @@ local evaluateClassField
 ---@param arguments? VM.ValuePack
 ---@param recordsOnly? boolean
 ---@param aliasVisits? table<Uri, table<integer, true?>>
+---@param includeWrites? boolean
 ---@return string[]?
-local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits)
+local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits, includeWrites)
     local names, seen, visited, active = {}, {}, {}, {}
     ---@param declarations VM.TypeDeclaration[]
     ---@param args? VM.ValuePack
@@ -1280,6 +1281,44 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits)
                         elseif recordsOnly then
                             return false
                         end
+                    end
+                end
+                if includeWrites and not recordsOnly and ast.kind[declaration.node] == 'class' then
+                    local writeNames = {}
+                    local prefix = 'field-write:'
+                    for key in pairs(vm.declarations) do
+                        if key:sub(1, #prefix) == prefix then
+                            local name = key:sub(#prefix + 1)
+                            if not seen[name] then
+                                local writes = vm:getClassFieldWrites(declaration, name)
+                                local globalWrite = false
+                                for source, targets in pairs(writes or {}) do
+                                    local sourceAst = assert(vm.files[source])
+                                    local graph = assert(vm:getGraph(source))
+                                    for _, target in ipairs(targets) do
+                                        local receiver = sourceAst.first[target]
+                                        if receiver
+                                        and sourceAst.kind[receiver] == 'read'
+                                        and not graph.definitions[receiver]
+                                        and graph.environments[receiver] == true then
+                                            globalWrite = true
+                                            break
+                                        end
+                                    end
+                                    if globalWrite then
+                                        break
+                                    end
+                                end
+                                if globalWrite then
+                                    writeNames[#writeNames+1] = name
+                                end
+                            end
+                        end
+                    end
+                    table.sort(writeNames)
+                    for _, name in ipairs(writeNames) do
+                        seen[name] = true
+                        names[#names+1] = name
                     end
                 end
                 if ast.kind[declaration.node] ~= 'cat-table' then
@@ -1344,10 +1383,11 @@ end
 ---@param context VM.Evaluation
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
+---@param includeWrites? boolean
 ---@return { name: string, view: string }[]?
-local function getClassFieldViews(context, classes, arguments)
+local function getClassFieldViews(context, classes, arguments, includeWrites)
     local vm = context.vm
-    local names = classFieldNames(vm, classes, arguments)
+    local names = classFieldNames(vm, classes, arguments, nil, nil, includeWrites)
     if not names then
         return nil
     end
@@ -2179,9 +2219,10 @@ end
 --- 查询类实例的具名字段与展示，供悬浮使用；无法完整枚举时返回 nil。
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
+---@param includeWrites? boolean
 ---@return { name: string, view: string }[]?
-function M:getClassFieldViews(classes, arguments)
-    return self:withEvaluation(getClassFieldViews, classes, arguments)
+function M:getClassFieldViews(classes, arguments, includeWrites)
+    return self:withEvaluation(getClassFieldViews, classes, arguments, includeWrites)
 end
 
 ---@param ast LuaParser.Ast

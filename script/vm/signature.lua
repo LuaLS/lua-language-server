@@ -11,6 +11,7 @@
 ---@field genericPacks? table<string, true>
 ---@field outerBindings? table<string, VM.ValuePack?>
 ---@field variadic? boolean
+---@field variadicName? string
 ---@field variadicType? string
 ---@field variadicValue? VM.Value
 ---@field noReturn? true
@@ -594,6 +595,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameters = {}
     local parameter = ast.first[ast.first[nodeId]]
     local variadic = false
+    local variadicName
     while parameter do
         if ast.kind[parameter] == 'param' then
             local name = ast.data[parameter]
@@ -624,6 +626,10 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
             }
         else
             variadic = true
+            local name = ast.first[parameter]
+            if name and ast.kind[name] == 'name' then
+                variadicName = ast.data[name]
+            end
         end
         parameter = ast.next[parameter]
     end
@@ -674,6 +680,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         node = nodeId,
         parameters = parameters,
         variadic = variadic,
+        variadicName = variadicName,
         variadicType = variadicTyped.type,
         variadicValue = variadicTyped.value,
         returns = returns,
@@ -1311,6 +1318,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         returns = {},
         generics = {},
         variadic = signature.variadic,
+        variadicName = signature.variadicName,
         noReturn = signature.noReturn,
         inferredReturnCount = signature.inferredReturnCount,
         variadicReturns = signature.variadicReturns,
@@ -1778,7 +1786,8 @@ function ls.vm.viewSignature(signature, singleQuoted)
         parameters[#parameters+1] = '{}: {}' % { name, entry.type }
     end
     if signature.variadic then
-        parameters[#parameters+1] = '...: ' .. (signature.variadicType or 'any')
+        local name = signature.variadicName and '...' .. signature.variadicName or '...'
+        parameters[#parameters+1] = '{}: {}' % { name, signature.variadicType or 'any' }
     end
     local genericNames = {}
     for name in pairs(signature.generics) do

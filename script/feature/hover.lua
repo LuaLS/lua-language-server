@@ -379,7 +379,8 @@ end
 ---@param ast LuaParser.Ast
 ---@param classNode integer
 ---@param value? VM.Value
-local function pushDeclaredClassView(items, vm, ast, classNode, value)
+---@param includeWrites? boolean
+local function pushDeclaredClassView(items, vm, ast, classNode, value, includeWrites)
     local className = ast.data[classNode]
     if not className then
         return
@@ -393,7 +394,7 @@ local function pushDeclaredClassView(items, vm, ast, classNode, value)
     if #declarations == 0 then
         return
     end
-    local views = vm:getClassFieldViews(declarations) or {}
+    local views = vm:getClassFieldViews(declarations, nil, includeWrites) or {}
     if type(value) == 'table' and getmetatable(value) == nil then
         local existing = {}
         for _, field in ipairs(views) do
@@ -469,6 +470,20 @@ local function hoverItems(param, nodeId)
                     and ls.vm.sharedGlobalName(graph, ast, receiver) ~= nil
                 if not globalBase then
                     goto CONTINUE_HOVER_ITEMS
+                end
+                local declaration = findEnclosing(ast, nodeId, declarationKinds)
+                if declaration
+                and ast.kind[declaration] == 'function-declaration'
+                and ast.first[declaration] == fieldNode then
+                    local classUri, classNode = vm:getClassTypeDeclaration(uri, receiver)
+                    if classUri and classNode then
+                        local classAst = assert(vm.files[classUri])
+                        items[1] = {
+                            label = 'global {}: {}' % { ast.data[receiver], classAst.data[classNode] },
+                        }
+                        pushDeclaredClassView(items, vm, classAst, classNode, nil, true)
+                        return items
+                    end
                 end
                 local value, complete = vm:evaluateFieldWrite(uri, fieldNode)
                 if not value and not complete then
@@ -601,6 +616,15 @@ local function hoverItems(param, nodeId)
     local typeText = viewType(value, complete)
     if classNode and ast.data[classNode] then
         typeText = ast.data[classNode]
+    end
+    local declaredType = graph.declaredTypes[declaration or nodeId]
+    if complete and not classNode and declaredType
+    and ast.kind[declaredType] == 'cat-generic' then
+        local key, mappedValue = ls.vm.indexTableNodes(ast, declaredType)
+        if key and mappedValue then
+            local start, finish = guide.getRange(ast, declaredType)
+            typeText = document.text:sub(start + 1, finish)
+        end
     end
     local label
     if prefix == '' then

@@ -702,6 +702,22 @@ canCast = function (source, target, strict, seen, depth)
         return nil
     end
 
+    if targetType?.type == 'truly' and not targetType?.classes and not targetType?.aliases then
+        if source == nil or source == false or sourceType?.type == 'nil' then
+            return false
+        end
+        if sourceType?.type == 'boolean' or sourceType?.type == 'unknown'
+        or sourceType?.type == 'falsy' then
+            return false
+        end
+        if not sourceType or basicTypes[sourceType.type] or sourceType.type == 'truly'
+        or sourceType.classes or sourceType.array or sourceType.tuple
+        or sourceType.indexer or sourceType.indexers or sourceType.fields then
+            return true
+        end
+        return nil
+    end
+
     local sourceArray, targetArray = sourceType?.array, targetType?.array
     local sourceTuple = sourceType?.tuple
     local sourceIndexer, sourceIndexers = sourceType?.indexer, sourceType?.indexers

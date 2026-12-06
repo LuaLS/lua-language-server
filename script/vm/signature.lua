@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, typeNameExpression?: integer, expression?: integer, pack?: VM.ValuePack }
+---@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, pack?: VM.ValuePack }
 
 ---@class VM.Signature
 ---@field [table] boolean?
@@ -8,6 +8,7 @@
 ---@field parameters VM.SignatureEntry[]
 ---@field returns VM.SignatureEntry[]
 ---@field generics table<string, true|integer>
+---@field genericPacks? table<string, true>
 ---@field outerBindings? table<string, VM.ValuePack?>
 ---@field variadic? boolean
 ---@field variadicType? string
@@ -111,7 +112,7 @@ end
 local function usesGeneric(ast, nodeId, generics)
     nodeId = unwrapSignatureType(ast, nodeId)
     local kind = ast.kind[nodeId]
-    if kind == 'cat-name' then
+    if kind == 'cat-name' or kind == 'cat-param-pack' then
         return generics[ast.data[nodeId]] ~= nil
             or typeNameGeneric(ast, nodeId, generics) ~= nil
     end
@@ -234,8 +235,23 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
         name = ast.data[nodeId]
         nodeId = ast.next[nodeId]
     end
+    local packName
+    if ast.kind[nodeId] == 'cat-param-pack' then
+        packName = ast.data[nodeId]
+        nodeId = ast.next[nodeId]
+    end
     nodeId = unwrapSignatureType(ast, nodeId)
     local mode = ast.data[entry]
+    if packName then
+        generics[packName] = generics[packName] or true
+        return {
+            name = name,
+            type = packName,
+            generic = true,
+            genericPack = true,
+            variadic = true,
+        }
+    end
     local typeName = ast.kind[entry] == 'cat-param' and (not mode or mode == 'optional')
                  and typeNameParameter(ast, nodeId, generics)
     if typeName then
@@ -249,6 +265,15 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
     end
     local kind = ast.kind[nodeId]
     local generic = kind == 'cat-name' and generics[ast.data[nodeId]] ~= nil or nil
+    local boundPack = kind == 'cat-name' and bindings?[ast.data[nodeId]]?.genericPack
+    if mode == 'spread' and boundPack then
+        return {
+            name = name,
+            type = 'any',
+            spread = true,
+            pack = boundPack,
+        }
+    end
     local typeName = 'any'
     local value
     local expression
@@ -285,9 +310,10 @@ end
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param bindings? table<string, VM.ValuePack?>
 ---@param outerGenerics? table<string, true|integer>
+---@param outerGenericPacks? table<string, true>
 ---@return VM.Signature? signature
 ---@return boolean complete
-local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGenerics)
+local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGenerics, outerGenericPacks)
     ---@type VM.Signature
     local signature = {
         [signatureKind] = true,
@@ -296,11 +322,13 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
         parameters      = {},
         returns         = {},
         generics        = {},
+        genericPacks    = {},
         async           = ast.data[nodeId] and true or nil,
     }
     for name, constraint in pairs(outerGenerics or {}) do
         if usesGeneric(ast, nodeId, { [name] = constraint }) then
             signature.generics[name] = constraint
+            signature.genericPacks[name] = outerGenericPacks?[name]
         end
     end
     local group = ast.first[nodeId]
@@ -312,6 +340,7 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
                 local nameNode = ast.first[entry]
                 local constraint = ast.next[nameNode]
                 signature.generics[ast.data[nameNode]] = constraint or true
+                signature.genericPacks[ast.data[nameNode]] = ast.data[entry] == 'pack' and true or nil
             elseif kind == 'cat-params' or kind == 'cat-returns' then
                 local slot = signatureEntry(vm, uri, ast, entry, signature.generics, seen, bindings)
                 if not slot then
@@ -342,10 +371,11 @@ end
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param bindings? table<string, VM.ValuePack?>
 ---@param outerGenerics? table<string, true|integer>
+---@param outerGenericPacks? table<string, true>
 ---@return VM.Signature? signature
 ---@return boolean complete
-function ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings, outerGenerics)
-    return annotatedSignature(vm, uri, assert(vm.files[uri]), nodeId, seen, bindings, outerGenerics)
+function ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings, outerGenerics, outerGenericPacks)
+    return annotatedSignature(vm, uri, assert(vm.files[uri]), nodeId, seen, bindings, outerGenerics, outerGenericPacks)
 end
 
 ---@param ast LuaParser.Ast
@@ -364,9 +394,11 @@ end
 ---@param ast LuaParser.Ast
 ---@param annotation? integer
 ---@return table<string, true|integer>
+---@return table<string, true>
 function ls.vm.collectSignatureGenerics(ast, annotation)
     local group = ast.annotationGroups[annotation]
     local generics = {}
+    local packs = {}
     if group then
         for node, kind in ipairs(ast.kind) do
             if (kind == 'cat-generics' or kind == 'cat-generic')
@@ -375,12 +407,22 @@ function ls.vm.collectSignatureGenerics(ast, annotation)
                 while entry do
                     local nameNode = ast.first[entry]
                     generics[ast.data[nameNode]] = ast.next[nameNode] or true
+                    if ast.data[entry] == 'pack' then
+                        packs[ast.data[nameNode]] = true
+                    end
                     entry = ast.next[entry]
+                end
+            elseif kind == 'cat-param' and ast.annotationGroups[node] == group then
+                local entry = ast.first[node]
+                local pack = ast.next[ast.first[entry]]
+                if ast.kind[pack] == 'cat-param-pack' then
+                    local name = ast.data[pack]
+                    generics[name] = generics[name] or true
                 end
             end
         end
     end
-    return generics
+    return generics, packs
 end
 
 ---@param vm VM
@@ -467,9 +509,10 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     local parameterEntries = annotation and {} or nil
     local returns = {}
     local variadicReturns = false
+    local variadicReturnPrefix
     local varargType
     local group = ast.annotationGroups[annotation]
-    local generics = ls.vm.collectSignatureGenerics(ast, annotation)
+    local generics, genericPacks = ls.vm.collectSignatureGenerics(ast, annotation)
     while parameterEntries and annotation and ast.annotationGroups[annotation] == group do
         local kind = ast.kind[annotation]
         if ast.trailingAnnotations[annotation] then
@@ -482,7 +525,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
             if ast.kind[nameNode] == 'cat-entry-name' then
                 local name = ast.data[nameNode]
                 local typeNode = ast.next[nameNode]
-                if not isGenericTypeNode(ast, typeNode, generics) then
+                if ast.kind[typeNode] ~= 'cat-param-pack' and not isGenericTypeNode(ast, typeNode, generics) then
                     typeNode = fixedSignatureNode(ast, entry, typeNode)
                 end
                 if typeNode then
@@ -532,7 +575,15 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                     end
                     returns[#returns+1] = typed
                 elseif ast.data[entry] == 'spread' or ast.data[entry] == 'spread-optional' then
-                    variadicReturns = true
+                    local typed = signatureEntry(vm, uri, ast, entry, generics)
+                    if not typed then
+                        return nil, false
+                    end
+                    if not typed.generic then
+                        variadicReturns = true
+                        variadicReturnPrefix = #returns
+                    end
+                    returns[#returns+1] = typed
                 end
                 ::NEXT_RETURN_ENTRY::
             end
@@ -578,12 +629,25 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
     end
     local variadicEntry = parameterEntries?['...']
     local variadicType = variadicEntry and ast.next[ast.first[variadicEntry]] or varargType
+    local packName
+    if ast.kind[variadicType] == 'cat-param-pack' then
+        packName = ast.data[variadicType]
+        variadicType = ast.next[variadicType]
+        generics[packName] = generics[packName] or true
+        parameters[#parameters+1] = {
+            name = '...',
+            type = packName,
+            generic = true,
+            genericPack = true,
+            variadic = true,
+        }
+        variadic = false
+    end
     local variadicTyped, variadicComplete = signatureTypeEntry(vm, uri, ast, variadicType, generics)
     if not variadicComplete then
         return nil, false
     end
     local canInferReturns
-    local variadicReturnPrefix = variadicReturns and #returns or nil
     if #returns == 0 then
         if variadicReturns then
             returns = {}
@@ -614,6 +678,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
         variadicValue = variadicTyped.value,
         returns = returns,
         generics = generics,
+        genericPacks = genericPacks,
         canInferReturns = canInferReturns,
         variadicReturns = variadicReturns or nil,
         variadicReturnPrefix = variadicReturnPrefix,
@@ -752,12 +817,36 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
             while entry do
                 local slot = slots[index]
                 local mode = ast.data[entry]
-                if not slot or slot.variadic or slot.spread or (mode and mode ~= 'optional') then
-                    break
-                end
                 local child = ast.first[entry]
                 if ast.kind[child] == 'cat-entry-name' then
                     child = ast.next[child]
+                end
+                if not isParameter and mode == 'spread'
+                and ast.kind[child] == 'cat-name' and generics[ast.data[child]] then
+                    local pack = { n = 0 }
+                    for position = index, #slots do
+                        local item = slots[position]
+                        if item.pack then
+                            pack = ls.vm.appendCallTail(pack, item.pack)
+                        else
+                            pack.n = pack.n + 1
+                            local value = item.value
+                            if value == nil then
+                                value = ls.vm.typeValue(item.type)
+                            end
+                            pack[pack.n] = value
+                            if item.spread or item.variadic then
+                                pack.variadic = true
+                            end
+                        end
+                    end
+                    if expanded.variadicReturns and not pack.variadic then
+                        return false
+                    end
+                    return self:bindPack(ast.data[child], pack)
+                end
+                if not slot or slot.variadic or slot.spread or (mode and mode ~= 'optional') then
+                    break
                 end
                 local value = slot.value
                 if value == nil then
@@ -964,6 +1053,23 @@ end
 ---@return VM.Value? candidate
 ---@return boolean? compatible
 local function constrainedCandidate(actual, constraint)
+    local expanded, complete = ls.vm.expandAliases(constraint)
+    if not complete then
+        return nil, nil
+    end
+    if ls.vm.asType(expanded)?.type == 'truly' then
+        local value, resolved = ls.vm.expandAliases(actual)
+        if not resolved then
+            return nil, nil
+        end
+        local members = ls.vm.asUnion(value) or { value, n = 1 }
+        for index = 1, members.n do
+            if ls.vm.canCast(members[index], expanded) == nil then
+                return nil, nil
+            end
+        end
+        return ls.vm.filterTruth(actual, true)
+    end
     local compatible = ls.vm.canCast(actual, constraint)
     if compatible ~= false then
         return actual, compatible
@@ -987,6 +1093,55 @@ local function constrainedCandidate(actual, constraint)
     end
     actual = retained:result()
     return actual, ls.vm.canCast(actual, constraint)
+end
+
+---@param name string
+---@param candidates VM.ValuePack
+---@return boolean complete
+function Inference:bindPack(name, candidates)
+    local constraint = self.constraints[name]
+    local node = self.signature.generics[name]
+    if constraint and type(node) == 'number' and not self.signature.genericPacks?[name] then
+        local ast = assert(self.vm.files[assert(self.signature.uri)])
+        if ast.kind[node] == 'cat-array' then
+            local array = ls.vm.asType(constraint[1])?.array
+            if not array then
+                return false
+            end
+            constraint = { array[1], n = 1 }
+        end
+    end
+    local alternatives = {}
+    for _, candidate in ipairs(candidates.alternatives or { candidates }) do
+        local pack = { n = candidate.n, variadic = candidate.variadic }
+        for index = 1, candidate.n do
+            local actual = candidate[index]
+            if constraint then
+                local compatible
+                actual, compatible = constrainedCandidate(actual, constraint[1])
+                if compatible == nil then
+                    return false
+                end
+                if not compatible then
+                    actual = constraint[1]
+                end
+            end
+            pack[index] = actual
+        end
+        alternatives[#alternatives+1] = pack
+    end
+    local pack = #alternatives == 1 and alternatives[1] or ls.vm.mergeReturnPacks(alternatives)
+    local previous = self.packs[name]
+    if previous then
+        pack = ls.vm.mergeReturnPacks { previous, pack }
+    end
+    self.packs[name] = pack
+    local tuples = ls.vm.createUnion()
+    for _, alternative in ipairs(pack.alternatives or { pack }) do
+        tuples:add(ls.vm.createTuple(alternative))
+    end
+    self.bindings[name] = { tuples:result(), n = 1, genericPack = pack }
+    return true
 end
 
 ---@param scope VM.SignatureInferenceScope
@@ -1065,7 +1220,7 @@ function Inference:inferTypeArguments(arguments, tableLiterals)
     end
     for index, parameter in ipairs(signature.parameters) do
         local name = parameter.generic and parameter.type or nil
-        local actual = arguments[index]
+        local actual = ls.vm.selectPackValue(arguments, index)
         if parameter.typeNameExpression then
             if not self:inferCompoundArgument(self.scope, parameter.typeNameExpression, actual, tableLiterals[index], nil, true) then
                 return nil
@@ -1077,10 +1232,13 @@ function Inference:inferTypeArguments(arguments, tableLiterals)
         elseif name then
             local constraint = self.constraints[name]
             if parameter.variadic then
-                local pack = { n = math.max(0, arguments.n - index + 1) }
+                local pack = {
+                    n = math.max(arguments.variadic and 1 or 0, arguments.n - index + 1),
+                    variadic = arguments.variadic,
+                }
                 for position = index, arguments.n do
                     local actual = arguments[position]
-                    if constraint then
+                    if constraint and not parameter.genericPack then
                         local compatible
                         actual, compatible = constrainedCandidate(actual, constraint[1])
                         if compatible == nil then
@@ -1092,7 +1250,16 @@ function Inference:inferTypeArguments(arguments, tableLiterals)
                     end
                     pack[position - index + 1] = actual
                 end
-                self.packs[name] = pack
+                if arguments.variadic and index > arguments.n then
+                    pack[1] = arguments[arguments.n]
+                end
+                if parameter.genericPack then
+                    if not self:bindPack(name, pack) then
+                        return nil
+                    end
+                else
+                    self.packs[name] = pack
+                end
             elseif not self:addCandidate(self.scope, name, actual) then
                 return nil
             end
@@ -1200,10 +1367,8 @@ local function getReturnPack(signature)
     for _, result in ipairs(signature.returns) do
         local pack = result.pack
         if result.spread and pack then
-            for index = 1, pack.n do
-                results.n = results.n + 1
-                results[results.n] = pack[index]
-            end
+            results = ls.vm.appendCallTail(results, pack)
+            results.signature = signature
         else
             local value = result.value
             if value == nil then
@@ -1211,6 +1376,9 @@ local function getReturnPack(signature)
             end
             results.n = results.n + 1
             results[results.n] = value
+            if result.spread or result.variadic then
+                results.variadic = true
+            end
         end
     end
     return results
@@ -1274,6 +1442,38 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
     if not bindings or not packs then
         return nil, false
     end
+    for _, entry in ipairs(signature.returns) do
+        local constraint = signature.generics[entry.type]
+        if entry.spread and entry.generic and not packs[entry.type]
+        and type(constraint) == 'number' then
+            local signatureAst = assert(context.vm.files[assert(signature.uri)])
+            if signatureAst.kind[constraint] == 'cat-array' then
+                local binding = assert(bindings[entry.type])
+                local value, complete = ls.vm.evaluateTableValue(
+                    context, uri, ast, binding[1], call.tableValueNodes, nil, callee
+                )
+                if not complete then
+                    return nil, false
+                end
+                value, complete = ls.vm.expandAliases(value)
+                if not complete then
+                    return nil, false
+                end
+                local abstract = ls.vm.asType(value)
+                local tuple = abstract?.tuple
+                local array = abstract?.array
+                if tuple then
+                    packs[entry.type] = tuple
+                elseif array then
+                    packs[entry.type] = { array[1], n = 1, variadic = true }
+                elseif abstract?.fields then
+                    packs[entry.type] = { n = 0 }
+                else
+                    return nil, false
+                end
+            end
+        end
+    end
     local hasExpression = false
     for _, entry in ipairs(signature.parameters) do
         if entry.expression then
@@ -1300,7 +1500,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
             if not complete then
                 return nil, false
             end
-            typeBindings[name] = { value, n = 1 }
+            typeBindings[name] = { value, n = 1, genericPack = binding.genericPack }
         end
     end
     local instance = instantiateSignature(context.vm, signature, bindings, packs, typeBindings, uri)

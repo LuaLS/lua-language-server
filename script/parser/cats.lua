@@ -185,12 +185,22 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             finish = expect(']', 'expected-cat-close-bracket', keyFinish)
             nesting = nesting - 1
             mode = 'index'
+        elseif token == '...' and kind == 'cat-type-parameter' then
+            tokens:next()
+            key = identifier('cat-entry-name')
+            if not key then
+                report('expected-cat-type', nil, start + #token)
+                return nil
+            end
+            local _, nameFinish = guide.getRange(ast, key)
+            finish = nameFinish
+            mode = 'pack'
         elseif token == '...' then
             key = identifier('cat-entry-name')
             finish = start + #token
             mode = (kind == 'cat-return-entry' or kind == 'cat-return') and 'spread' or 'variadic'
             local packName, packKind, packStart = tokens:peek()
-            if  kind == 'cat-param-entry'
+            if  (kind == 'cat-param-entry' or kind == 'cat-param')
             and packKind == 'Word'
             and offset + packStart == finish
             and not builtinTypes[packName] then

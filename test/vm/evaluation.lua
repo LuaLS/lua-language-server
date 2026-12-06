@@ -1650,6 +1650,27 @@ return describe()
 ]], 'none')
 
 expectReturn([[
+---@overload fun(value?: string): 'optional'
+---@overload fun(value: number): 'number'
+local function describe(value) end
+return describe(nil)
+]], 'optional')
+
+expectReturn([[
+---@overload fun<T>(values: T[]): 'array'
+---@overload fun(value: any): 'any'
+local function describe(value) end
+return describe()
+]], 'any')
+
+expectReturn([[
+---@overload fun(values: number[]): 'array'
+---@overload fun(value: any): 'any'
+local function describe(value) end
+return describe()
+]], 'any')
+
+expectReturn([[
 ---@overload fun(...: string): 'strings'
 ---@overload fun(value: number): 'number'
 local function describe(...) end
@@ -2228,6 +2249,176 @@ local function callback() end
 local result = infer(callback)
 return result()
 ]], false)
+
+expectReturn([[
+---@type fun<V>(callback: fun(): V): V
+local function infer(callback) end
+local result = infer(function()
+    return function(key) return 7 end
+end)
+return result('x')
+]], 7)
+
+expectReturn([[
+---@type fun<V>(options: { handler: fun(): V }): V
+local function infer(options) end
+local result = infer({
+    handler = function()
+        return function(key) return 7 end
+    end,
+})
+return result('x')
+]], 7)
+
+expectReturn([[
+---@type fun<V>(options: { handler: fun(): V }): { [any]: V }
+local function infer(options) end
+local result = infer({
+    handler = function()
+        return function(key) return 7 end
+    end,
+})
+return result.script('x')
+]], 7)
+
+expectReturnType([[
+---@type { id: 42 } & { [string]: number }
+local value
+return value.name
+]], 'number')
+
+expectReturnType([[
+---@type { [string]: number } & { id: 42 }
+local value
+return value.name
+]], 'number')
+
+expectReturnType([[
+---@type { id: 42 } & { extra: 7, [string]: number }
+local value
+return value.name
+]], 'number')
+
+expectReturn([[
+---@type fun<T, V>(target: T, options: { handler: fun(): V }): T & { [any]: V }
+local function infer(target, options) end
+local result = infer({ id = 42 }, {
+    handler = function()
+        return function(key) return 7 end
+    end,
+})
+return result.script('x')
+]], 7)
+
+expectReturn([[
+---@generic T: table, MT: table|nil, V
+---@overload fun(t: T, mt: { __index: fun(self: T, key: any): V }): T & { [any]: V }
+---@param t T
+---@param mt MT
+---@return T & MT['__index']
+local function extend(t, mt) end
+local result = extend({ id = 42 }, {
+    __index = function(self, name)
+        return function(key) return 7 end
+    end,
+})
+return result.script('x')
+]], 7)
+
+do
+    local value, complete = evaluateExpandedReturn([[
+    ---@generic T: table, MT: table|nil, V
+    ---@overload fun(t: T, mt: { __index: fun(self: T, key: any): V }): T & { [any]: V }
+    ---@param t T
+    ---@param mt MT
+    ---@return T & MT['__index']
+    local function extend(t, mt) end
+    return extend({ id = 'en-us' }, {
+        __index = function(self, name)
+            return function(key) end
+        end,
+    })
+    ]])
+    lt.assertEquals(complete, true)
+    local record = assert(ls.vm.asType(value))
+    lt.assertEquals(record.fields?[1]?.name, 'id')
+    lt.assertEquals(record.fields?[1]?.value, 'en-us')
+    local callback, resolved, found = ls.vm.findIndexField(record, 'script')
+    lt.assertEquals(resolved, true)
+    lt.assertEquals(found, true)
+    lt.assertEquals(ls.vm.isSignature(callback), true)
+    ---@cast callback VM.Signature
+    lt.assertEquals(callback.parameters[1].name, 'key')
+end
+
+expectReturn([[
+---@generic T: table, MT: table|nil, V
+---@overload fun(t: T, mt: { __index: fun(self: T, key: any): V }): T & { [any]: V }
+---@param t T
+---@param mt MT
+---@return T & MT['__index']
+local function extend(t, mt) end
+local mt = { inherited = 1 }
+mt.__index = mt
+local result = extend({}, mt)
+return result.inherited
+]], 1)
+
+expectReturn([[
+---@generic T, MT, V
+---@overload fun(target: T, options: { handler: fun(): V }): 11
+---@param target T
+---@param options MT
+---@return 22
+local function choose(target, options) end
+return choose({}, { handler = function() return 7 end })
+]], 11)
+
+expectReturn([[
+---@generic T, MT, V
+---@overload fun(target: T, options: { handler: fun(): V }): 11
+---@param target T
+---@param options MT
+---@return 22
+local function choose(target, options) end
+return choose({}, { handler = {} })
+]], 22)
+
+expectReturnType([[
+---@generic T, MT, V
+---@overload fun(target: T, options: { handler: fun(): V }): 11
+---@param target T
+---@param options MT
+---@return 22
+local function choose(target, options) end
+---@type any
+local options
+return choose({}, options)
+]], '22 | 11')
+
+expectReturnType([[
+---@generic A, B
+---@overload fun(a: { handler: fun(): A }, b: B): 11
+---@overload fun(a: A, b: { handler: fun(): B }): 22
+---@param a A
+---@param b B
+---@return 33
+local function choose(a, b) end
+local value = { handler = function() return 7 end }
+return choose(value, value)
+]], '11 | 22')
+
+expectReturnType([[
+---@generic T, MT, V
+---@overload fun(target: T, options: { handler: fun(): V }): 11
+---@param target T
+---@param options MT
+---@return 22
+local function choose(target, options) end
+---@type { handler: any }
+local options
+return choose({}, options)
+]], '22 | 11')
 
 expectReturnType([[
 ---@type fun<K, V>(values: { [K]: V }): [K, V]
@@ -3786,6 +3977,90 @@ return choose(42, 21)
 ]], '42 | 21')
 
 expectReturn([[
+---@overload fun<T: truly>(v: T): T
+---@overload fun(v: falsy): never
+local function choose(v) end
+return choose(true)
+]], true)
+
+expectReturn([[
+---@alias Truth truly
+---@type fun<T: Truth>(v: T): T
+local choose
+return choose(true)
+]], true)
+
+expectReturn([[
+---@alias Truth truly
+---@type fun<T: Truth>(v: T): T
+local choose
+---@type boolean
+local value
+return choose(value)
+]], true)
+
+expectReturnType([[
+---@type fun<T: truly>(v: T): T
+local choose
+---@type unknown
+local value
+return choose(value)
+]], 'truly')
+
+expectReturnType([[
+---@type fun<T: truly>(v: T): T
+local choose
+---@type any
+local value
+return choose(value)
+]], 'truly')
+
+expectIncomplete([[
+---@type fun<T: truly>(v: T): T
+local choose
+---@type Undeclared
+local value
+return choose(value)
+]])
+
+expectReturn([[
+---@overload fun<T: truly>(v: T): T
+---@overload fun(v: falsy): never
+local function choose(v) end
+---@type boolean
+local value
+return choose(value)
+]], true)
+
+expectReturnType([[
+---@overload fun<T: truly>(v: T): T
+---@overload fun(v: falsy): never
+local function choose(v) end
+---@type integer | string | nil
+local value
+return choose(value)
+]], 'integer | string')
+
+expectReturn([[
+---@overload fun<T: truly>(v: T): T
+---@overload fun(v: falsy): never
+local function choose(v) end
+---@overload fun(v: integer): 1
+---@overload fun(v: string): 2
+local function use(v) end
+---@type integer | nil
+local value
+return use(choose(value))
+]], 1)
+
+expectReturnType([[
+---@overload fun<T: truly>(v: T): T
+---@overload fun(v: falsy): never
+local function choose(v) end
+return choose(nil)
+]], 'never')
+
+expectReturn([[
 ---@type fun<T: 42 | 7>(a: T, b: T): T
 local function choose(a, b) end
 return choose(21, 42)
@@ -3827,6 +4102,331 @@ expectReturn([[
 local function values(...) end
 local items = { values(nil, 'text') }
 return items[2]
+]], 'text')
+
+expectReturn([[
+---@type fun<...R: number>(...R): (...R)
+local function values(...) end
+local first, second = values(1, 2)
+return second
+]], 2)
+
+expectReturnType([[
+---@type fun<...R: number>(...R): (...R)
+local function values(...) end
+local first, second = values(1, 'text')
+return second
+]], 'number')
+
+expectReturn([[
+---@type fun<R: number[]>(...R): (...R)
+local function values(...) end
+local first, second = values(1, 2)
+return second
+]], 2)
+
+expectReturn([[
+---@generic ...R: number
+---@param ...R number
+---@return ...R
+local function values(...) end
+local first, second = values(1, 2)
+return second
+]], 2)
+
+expectReturn([[
+---@generic R: any[]
+---@param ...R any
+---@return R & { n: integer }
+local function values(...) end
+local result = values(1, 'text')
+return result[2]
+]], 'text')
+
+expectReturn([[
+---@type fun<...R>(...R): (...R)
+local function values(...) end
+local first, second, third = values(false, nil, 'text')
+return third
+]], 'text')
+
+expectReturn([[
+---@type fun<...R>(...R): (...R)
+local function values(...) end
+local first = values()
+return first
+]], nil)
+
+expectReturn([[
+---@generic R: any[]
+---@param input R
+---@return ...R
+local function values(input) end
+local first, second = values({ 1, 'text' })
+return second
+]], 'text')
+
+expectReturn([[
+---@generic R: any[]
+---@param input R
+---@return ...R
+local function values(input) end
+local first, second = values({ [1] = 1, [2] = 'text' })
+return second
+]], 'text')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@generic R: number[]
+    ---@param input R
+    ---@return ...R
+    local function values(input) end
+    ---@type fun<...T>(...T): (...T)
+    local function identity(...) end
+    ---@type number[]
+    local input
+    return identity(1, values(input))
+    ]])
+    local pack, complete = vm:evaluateReturns('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    pack = assert(pack)
+    lt.assertEquals(pack.n, 2)
+    lt.assertEquals(pack[1], 1)
+    lt.assertEquals(ls.vm.viewValue(pack[2]), 'number')
+    lt.assertEquals(pack.variadic, true)
+end
+
+do
+    local pack = ls.vm.mergeReturnPacks {
+        { n = 1, [1] = ls.vm.typeValue('number'), variadic = true },
+        { n = 3, 1, 2, 3 },
+    }
+    lt.assertEquals(pack.n, 3)
+    lt.assertEquals(pack.variadic, true)
+    lt.assertEquals(ls.vm.canCast(42, pack[3]), true)
+end
+
+expectReturnType([[
+---@generic R: number[]
+---@param input R
+---@return ...R
+local function values(input) end
+---@type number[]
+local input
+local first, second, third = values(input)
+return third
+]], 'number')
+
+expectReturnType([[
+---@generic R: number[]
+---@param input R
+---@return ...R
+local function values(input) end
+---@type fun<T>(first: T, second: T): T
+local function pair(first, second) end
+---@type number[]
+local input
+return pair(values(input))
+]], 'number')
+
+expectReturn([[
+---@generic R: number[]
+---@param input R
+---@return ...R
+local function values(input) end
+---@overload fun(first: number, second: string): 'text'
+---@overload fun(first: number, second: number): 'number'
+local function choose(first, second) end
+---@type number[]
+local input
+return choose(values(input))
+]], 'number')
+
+expectReturnType([[
+---@generic R: number[]
+---@param input R
+---@return ...R
+local function values(input) end
+---@type fun<...T>(first: number, second: number, ...T): (...T)
+local function tail(first, second, ...) end
+---@type number[]
+local input
+local first, second = tail(values(input))
+return second
+]], 'number')
+
+expectReturnType([[
+---@generic R: (number|nil)[]
+---@param input R
+---@return ...R
+local function values(input) end
+---@type (number|nil)[]
+local input
+local first, second, third = values(input)
+return third
+]], 'number | nil')
+
+expectReturnType([[
+---@return ...number
+local function values() end
+local first, second, third = values()
+return third
+]], 'number')
+
+expectReturnType([[
+---@return ...number?
+local function values() end
+local first, second, third = values()
+return third
+]], 'number | nil')
+
+expectReturnType([[
+---@type fun(): ...number
+local function values() end
+local first, second, third = values()
+return third
+]], 'number')
+
+expectReturn([[
+---@generic ...R: number
+---@overload fun(...R): (...R)
+local function values(...) end
+local first, second = values(1, 2)
+return second
+]], 2)
+
+expectReturn([[
+---@param ...R any
+---@return R & { n: integer }
+local function values(...) end
+local result = values(1, 'text')
+return result[2]
+]], 'text')
+
+expectReturn([[
+---@generic ...R: number[]
+---@overload fun(...R): (...R)
+local function values(...) end
+local first = values({ 1, 2 })
+return first[2]
+]], 2)
+
+expectReturn([[
+---@type fun<...R: number>(callback: fun(): (...R)): (...R)
+local function invoke(callback) end
+---@type fun(): (1, 2)
+local callback
+local first, second = invoke(callback)
+return second
+]], 2)
+
+expectReturnType([[
+---@type fun<...R>(left: fun(): (...R), right: fun(): (...R)): (...R)
+local function choose(left, right) end
+---@type fun(): 1
+local left
+---@type fun(): 2
+local right
+return choose(left, right)
+]], '1 | 2')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type fun<...R>(left: fun(): (...R), right: fun(): (...R)): (...R)
+    local function choose(left, right) end
+    ---@type fun(): (1, 'a')
+    local left
+    ---@type fun(): 2
+    local right
+    return choose(left, right)
+    ]])
+    local pack, complete = vm:evaluateReturns('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    local alternatives = assert(assert(pack).alternatives)
+    lt.assertEquals(#alternatives, 2)
+    lt.assertEquals(alternatives[1].n, 2)
+    lt.assertEquals(alternatives[1][1], 1)
+    lt.assertEquals(alternatives[1][2], 'a')
+    lt.assertEquals(alternatives[2].n, 1)
+    lt.assertEquals(alternatives[2][1], 2)
+end
+
+expectReturnType([[
+---@type fun<...R>(left: fun(): (...R), right: fun(): (...R)): (...R)
+local function choose(left, right) end
+---@type fun(): (1, 'a')
+local left
+---@type fun(): 2
+local right
+---@overload fun(first: 1, second: 'a'): 'pair'
+---@overload fun(first: 2): 'single'
+local function route(...) end
+return route(choose(left, right))
+]], '"pair" | "single"')
+
+expectReturn([[
+---@type fun<...R>(callback: fun(): (...R)): (...R)
+local function invoke(callback) end
+---@type fun(): (false, nil)
+local callback
+return invoke(callback)
+]], false)
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type fun<...R: number>(left: fun(): (...R), right: fun(): (...R)): (...R)
+    local function choose(left, right) end
+    ---@type fun(): (1, 'a')
+    local left
+    ---@type fun(): 2
+    local right
+    return choose(left, right)
+    ]])
+    local pack, complete = vm:evaluateReturns('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    local alternatives = assert(assert(pack).alternatives)
+    lt.assertEquals(#alternatives, 2)
+    lt.assertEquals(alternatives[1][1], 1)
+    lt.assertEquals(ls.vm.viewValue(alternatives[1][2]), 'number')
+    lt.assertEquals(alternatives[2][1], 2)
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+    ---@type fun<...R>(left: fun(): (...R), right: fun(): (...R)): fun(): (...R)
+    local function choose(left, right) end
+    ---@type fun<...P: number>(callback: fun(): (...P)): (...P)
+    local function invoke(callback) end
+    ---@type fun(): (1, 'a')
+    local left
+    ---@type fun(): 2
+    local right
+    return invoke(choose(left, right))
+    ]])
+    local pack, complete = vm:evaluateReturns('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    local alternatives = assert(assert(pack).alternatives)
+    lt.assertEquals(#alternatives, 2)
+    lt.assertEquals(alternatives[1][1], 1)
+    lt.assertEquals(ls.vm.viewValue(alternatives[1][2]), 'number')
+    lt.assertEquals(alternatives[2].n, 1)
+    lt.assertEquals(alternatives[2][1], 2)
+end
+
+expectReturn([[
+---@generic R: any[]
+---@param callback fun(): (...R)
+---@return fun(): (...R)
+local function wrap(callback) end
+---@type fun(): (1, 'text')
+local callback
+local wrapped = wrap(callback)
+local first, second = wrapped()
+return second
 ]], 'text')
 
 do

@@ -202,7 +202,11 @@ local function pushSignatures(items, value, param, target)
                         end
                         local matches = {}
                         for _, arguments in ipairs(call.arguments.alternatives or { call.arguments }) do
-                            local candidates = ls.vm.selectOverloadSignatures(signatures, arguments)
+                            local candidates = ls.vm.selectCallOverloadSignatures(context, param.uri, ast, callee, signatures, {
+                                arguments = arguments,
+                                tableLiterals = call.tableLiterals,
+                                tableValueNodes = call.tableValueNodes,
+                            })
                             if not candidates then
                                 return nil
                             end

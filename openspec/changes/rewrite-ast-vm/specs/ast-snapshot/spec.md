@@ -87,6 +87,16 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** 候选 `42` SHALL 满足该约束，候选 `21` SHALL NOT 因同为 `integer` 而满足该约束或参与推断
 - **AND** 没有合格候选时，VM SHALL 使用原约束作为绑定；受约束的变参按槽保留位置，不相容槽使用原约束
 
+#### Scenario: 真值约束保留候选的真值部分
+- **WHEN** 泛型受 `truly` 或其别名约束，候选为宽 `boolean` 或可空联合
+- **THEN** VM SHALL 分别保留 `true` 或联合中可证明为真的成员；候选无法确定时 SHALL 保持查询未完成
+- **AND** 真值与假值重载并存时，`never` 返回分支 SHALL NOT 污染可用返回结果或后续重载匹配
+
+#### Scenario: 空类型参与联合和返回包
+- **WHEN** `never` 与其他类型合并
+- **THEN** 联合 SHALL 排除 `never`；只有 `never` 时 SHALL 保留它
+- **AND** 合并返回包时，固定槽含 `never` 的路径 SHALL NOT 与其他可能的路径一同参与后续调用；单独的变参尾槽含 `never` SHALL NOT 使路径为空
+
 #### Scenario: 联合形参只从固定分支未覆盖的值反推
 - **WHEN** `T | number` 接收 `string | number`
 - **THEN** VM SHALL 只将 `string` 作为 `T` 的候选；若固定分支覆盖全部成员，组合槽 SHALL NOT 提供候选
@@ -244,6 +254,12 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **WHEN** `fun(x: A): B` 形参接收 `fun(x: number): string`
 - **THEN** VM SHALL 仅从签名按位置绑定 `A = number`、`B = string`，不读取函数体
 - **AND** 缺槽 SHALL NOT 提供候选，无其他候选或声明约束时 SHALL 回退到 `any`；显式 `nil` SHALL 作为候选
+
+#### Scenario: 嵌套回调反推重载返回中的索引字段
+- **WHEN** 重载的记录形参含返回 `V` 的回调，返回值为 `T & { [any]: V }`，且实参回调返回一个函数
+- **THEN** VM SHALL 从回调签名推断 `V` 为该函数签名，实例化返回值时同时保留 `T` 的具名字段和索引字段
+- **AND** 确定匹配的记录形参 SHALL 优先于对应的裸泛型形参；记录字段确定不兼容时 SHALL NOT 匹配该重载
+- **AND** 字段为 `any` 或不同参数的宽窄关系互相竞争时 SHALL 保留可能的候选；悬浮 SHALL 复用调用筛选
 
 #### Scenario: 重复泛型在回调输入侧取交集、输出侧取联合
 - **WHEN** `fun(x: T, y: T)` 接收 `fun(x: number, y: string)` 或 `fun(x: number, y: integer)`

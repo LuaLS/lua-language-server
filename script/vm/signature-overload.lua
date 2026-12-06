@@ -49,14 +49,14 @@ end
 ---@return boolean complete
 function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
     local group = ast.annotationGroups[annotation]
-    local generics = ls.vm.collectSignatureGenerics(ast, annotation)
+    local generics, genericPacks = ls.vm.collectSignatureGenerics(ast, annotation)
     local signatures = {}
     local hasBaseSignature = false
     local current = annotation
     while current and ast.annotationGroups[current] == group do
         local kind = ast.kind[current]
         if kind == 'cat-overload' then
-            local signature, complete = ls.vm.evaluateFunctionType(vm, uri, ast.first[current], nil, nil, generics)
+            local signature, complete = ls.vm.evaluateFunctionType(vm, uri, ast.first[current], nil, nil, generics, genericPacks)
             if not complete or not signature then
                 return nil, false
             end
@@ -150,6 +150,21 @@ local function packValue(pack, index)
         return pack[pack.n]
     end
     return pack[index]
+end
+
+--- 读取值包的指定槽，并合并各条候选序列的对应值。
+---@param pack VM.ValuePack
+---@param index integer
+---@return VM.Value?
+function ls.vm.selectPackValue(pack, index)
+    if not pack.alternatives then
+        return packValue(pack, index)
+    end
+    local values = ls.vm.createUnion()
+    for _, alternative in ipairs(pack.alternatives) do
+        values:add(packValue(alternative, index))
+    end
+    return values:result()
 end
 
 ---@param source VM.SignaturePack
@@ -293,11 +308,12 @@ function ls.vm.appendCallTail(arguments, tail)
             arguments.n = arguments.n + 1
             arguments[arguments.n] = tail[index]
         end
+        arguments.variadic = tail.variadic
         return arguments
     end
     local alternatives = {}
     for _, values in ipairs(tail.alternatives) do
-        local combined = { n = arguments.n }
+        local combined = { n = arguments.n, variadic = values.variadic }
         for index = 1, arguments.n do
             combined[index] = arguments[index]
         end
@@ -371,23 +387,87 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee)
 end
 
 ---@param signature VM.Signature
+---@param index integer
+---@return VM.SignatureEntry?
+local function parameterAt(signature, index)
+    local parameter = signature.parameters[index]
+    if parameter then
+        return parameter
+    end
+    local last = signature.parameters[#signature.parameters]
+    if last?.variadic or last?.spread then
+        return last
+    end
+    if signature.variadic then
+        return { type = 'any' }
+    end
+end
+
+---@param signature VM.Signature
+---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
+---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
+---@return integer min
+---@return integer? max
+local function parameterRange(signature, resolveGeneric, checkExpression)
+    local minimum = 0
+    ---@type integer?
+    local maximum = #signature.parameters
+    for index, parameter in ipairs(signature.parameters) do
+        if parameter.variadic or parameter.spread then
+            maximum = nil
+        elseif not parameter.optional then
+            local expected = entryValue(parameter)
+            if parameter.generic and resolveGeneric then
+                local value, complete = resolveGeneric(signature, parameter)
+                if complete then
+                    expected = value
+                end
+            end
+            local _, _, hasNil, complete = ls.vm.splitNil(expected)
+            ---@type boolean?
+            local canOmit = not complete or hasNil
+            if parameter.expression and checkExpression then
+                canOmit = checkExpression(signature, parameter, nil)
+            end
+            if canOmit == false then
+                minimum = index
+            end
+        end
+    end
+    if signature.variadic then
+        maximum = nil
+    end
+    return minimum, maximum
+end
+
+---@param signature VM.Signature
 ---@param arguments VM.ValuePack
+---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
+---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@return boolean
 ---@return table<integer, boolean> special
-local function matchesArguments(signature, arguments)
+local function matchesArguments(signature, arguments, checkExpression, resolveGeneric)
     local special = {}
-    for index = 1, arguments.n do
-        local actual = arguments[index]
-        local parameter = signature.parameters[index]
-        if not parameter and signature.parameters[#signature.parameters]?.variadic then
-            parameter = signature.parameters[#signature.parameters]
-        elseif not parameter and signature.variadic then
-            parameter = { type = 'any' }
-        end
+    local count = arguments.n
+    if arguments.variadic then
+        count = math.max(count, #signature.parameters)
+    end
+    for index = 1, count do
+        local actual = ls.vm.selectPackValue(arguments, index)
+        local parameter = parameterAt(signature, index)
         if not parameter then
+            if arguments.variadic and index >= arguments.n then
+                break
+            end
             return false, special
         end
         local expected = entryValue(parameter)
+        if parameter.generic and not parameter.variadic and resolveGeneric then
+            local value, complete = resolveGeneric(signature, parameter)
+            if complete then
+                expected = value
+            end
+        end
         local members = ls.vm.asUnion(actual)
         local matched = false
         local count = members and members.n or 1
@@ -396,24 +476,23 @@ local function matchesArguments(signature, arguments)
             if members then
                 member = members[memberIndex]
             end
-            local forward = ls.vm.canCast(member, expected)
-            if forward == true then
+            if member == nil and parameter.optional then
                 matched = true
-                if type(member) == 'table' and ls.vm.isSubtype(member, expected) == false then
+            elseif not parameter.expression or not checkExpression
+            or checkExpression(signature, parameter, member) ~= false then
+                local forward = ls.vm.canCast(member, expected)
+                if forward == true then
+                    matched = true
+                    if type(member) == 'table' and ls.vm.isSubtype(member, expected) == false then
+                        special[index] = true
+                    end
+                elseif type(member) == 'table' and ls.vm.canCast(expected, member) == true then
+                    matched = true
                     special[index] = true
                 end
-            elseif type(member) == 'table' and ls.vm.canCast(expected, member) == true then
-                matched = true
-                special[index] = true
             end
         end
         if not matched then
-            return false, special
-        end
-    end
-    for index = arguments.n + 1, #signature.parameters do
-        local parameter = signature.parameters[index]
-        if not parameter.optional and not parameter.variadic then
             return false, special
         end
     end
@@ -430,45 +509,14 @@ local function isMoreExact(left, right)
     return ls.vm.isMoreSpecific(entryValue(left), entryValue(right))
 end
 
----@param signature VM.Signature
----@param index integer
----@return VM.SignatureEntry?
-local function parameterAt(signature, index)
-    local parameter = signature.parameters[index]
-    if parameter then
-        return parameter
-    end
-    local last = signature.parameters[#signature.parameters]
-    if last?.variadic then
-        return last
-    end
-    if signature.variadic then
-        return { type = 'any' }
-    end
-end
-
----@param signature VM.Signature
----@param argumentCount integer
----@return integer
-local function arityDistance(signature, argumentCount)
-    local count = #signature.parameters
-    local variadic = signature.variadic or signature.parameters[count]?.variadic
-    if signature.parameters[count]?.variadic then
-        count = count - 1
-    end
-    if variadic and argumentCount >= count then
-        return 0
-    end
-    return math.abs(count - argumentCount)
-end
-
 ---@param left VM.Signature
 ---@param right VM.Signature
 ---@param arguments VM.ValuePack
 ---@param leftSpecial table<integer, boolean>
 ---@param rightSpecial table<integer, boolean>
+---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
 ---@return boolean?
-local function compareSignatures(left, right, arguments, leftSpecial, rightSpecial)
+local function compareSignatures(left, right, arguments, leftSpecial, rightSpecial, checkExpression)
     for index = 1, arguments.n do
         if leftSpecial[index] ~= rightSpecial[index] then
             return nil
@@ -482,17 +530,84 @@ local function compareSignatures(left, right, arguments, leftSpecial, rightSpeci
             end
         end
     end
+    if not checkExpression then
+        return nil
+    end
+    local preferred
+    for index = 1, arguments.n do
+        if type(arguments[index]) == 'table' then
+            local leftParameter = parameterAt(left, index)
+            local rightParameter = parameterAt(right, index)
+            if not leftParameter or not rightParameter then
+                return nil
+            end
+            local moreExact
+            if leftParameter.expression and rightParameter.generic then
+                if checkExpression(left, leftParameter, arguments[index]) ~= true then
+                    return nil
+                end
+                moreExact = true
+            elseif rightParameter.expression and leftParameter.generic then
+                if checkExpression(right, rightParameter, arguments[index]) ~= true then
+                    return nil
+                end
+                moreExact = false
+            elseif leftParameter.generic and rightParameter.generic then
+                if leftParameter.type ~= rightParameter.type
+                or left.generics[leftParameter.type] ~= right.generics[rightParameter.type] then
+                    return nil
+                end
+            elseif leftParameter.expression or rightParameter.expression
+            or leftParameter.optional ~= rightParameter.optional
+            or not ls.vm.sameTypeMember(entryValue(leftParameter), entryValue(rightParameter)) then
+                return nil
+            end
+            if moreExact ~= nil then
+                if preferred ~= nil and preferred ~= moreExact then
+                    return nil
+                end
+                preferred = moreExact
+            end
+        end
+    end
+    return preferred
 end
 
---- 按实参与原型宽窄筛选签名。
+---@param signature VM.Signature
+---@param argumentCount integer
+---@return integer
+local function arityDistance(signature, argumentCount)
+    local last = signature.parameters[#signature.parameters]
+    local variadic = signature.variadic or last?.variadic or last?.spread
+    local count = #signature.parameters - ((last?.variadic or last?.spread) and 1 or 0)
+    if variadic and argumentCount >= count then
+        return 0
+    end
+    return math.abs(count - argumentCount)
+end
+
 ---@param signatures VM.Signature[]
 ---@param arguments VM.ValuePack
+---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
+---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@return VM.Signature[]?
-function ls.vm.selectOverloadSignatures(signatures, arguments)
+local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric)
+    local feasible = {}
+    local argumentMin = arguments.variadic and arguments.n - 1 or arguments.n
+    for _, signature in ipairs(signatures) do
+        local minimum, maximum = parameterRange(signature, resolveGeneric, checkExpression)
+        if (arguments.variadic or arguments.n >= minimum)
+        and (not maximum or argumentMin <= maximum) then
+            feasible[#feasible+1] = signature
+        end
+    end
+    if #feasible == 0 then
+        return signatures
+    end
     local candidates = {}
     local specialBySignature = {}
-    for _, signature in ipairs(signatures) do
-        local matched, special = matchesArguments(signature, arguments)
+    for _, signature in ipairs(feasible) do
+        local matched, special = matchesArguments(signature, arguments, checkExpression, resolveGeneric)
         if matched then
             candidates[#candidates+1] = signature
             specialBySignature[signature] = special
@@ -516,7 +631,7 @@ function ls.vm.selectOverloadSignatures(signatures, arguments)
         local dominated = false
         for _, other in ipairs(nearest) do
             if  other ~= candidate
-            and compareSignatures(other, candidate, arguments, specialBySignature[other], specialBySignature[candidate]) == true then
+            and compareSignatures(other, candidate, arguments, specialBySignature[other], specialBySignature[candidate], checkExpression) == true then
                 dominated = true
                 break
             end
@@ -528,6 +643,117 @@ function ls.vm.selectOverloadSignatures(signatures, arguments)
     if #best > 0 then
         return best
     end
+end
+
+--- 按实参与原型宽窄筛选签名。
+---@param signatures VM.Signature[]
+---@param arguments VM.ValuePack
+---@return VM.Signature[]?
+function ls.vm.selectOverloadSignatures(signatures, arguments)
+    return selectOverloadSignatures(signatures, arguments)
+end
+
+---@param actual? VM.Value
+---@param expected? VM.Value
+---@param seen table<table, table<table, true>>
+---@return boolean
+local function hasUnknownRecordField(actual, expected, seen)
+    local target = ls.vm.asType(expected)
+    if target?.type == 'any' or target?.type == 'unknown' then
+        return false
+    end
+    local source = ls.vm.asType(actual)
+    if source?.type == 'any' or source?.type == 'unknown' then
+        return true
+    end
+    local members = ls.vm.asUnion(actual)
+    if members then
+        for _, member in members:each() do
+            if hasUnknownRecordField(member, expected, seen) then
+                return true
+            end
+        end
+    end
+    if not source or not target or not source.fields or not target.fields then
+        return false
+    end
+    local targets = seen[source]
+    if not targets then
+        targets = {}
+        seen[source] = targets
+    elseif targets[target] then
+        return false
+    end
+    targets[target] = true
+    for _, field in ipairs(target.fields) do
+        for _, candidate in ipairs(source.fields) do
+            if candidate.name == field.name and hasUnknownRecordField(candidate.value, field.value, seen) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--- 按调用实参与可确定的复合泛型形参结构筛选签名。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee? integer
+---@param signatures VM.Signature[]
+---@param call VM.CallArguments
+---@return VM.Signature[]?
+function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
+    ---@param signature VM.Signature
+    ---@param parameter VM.SignatureEntry
+    ---@return VM.Value?
+    ---@return boolean
+    local function resolveGeneric(signature, parameter)
+        local constraint = signature.generics[parameter.type]
+        if type(constraint) ~= 'number' then
+            return ls.vm.typeValue('any'), true
+        end
+        return ls.vm.evaluateType(context.vm, assert(signature.uri), constraint, nil, signature.outerBindings)
+    end
+
+    ---@param signature VM.Signature
+    ---@param parameter VM.SignatureEntry
+    ---@param actual? VM.Value
+    ---@return boolean?
+    local function checkExpression(signature, parameter, actual)
+        local bindings = {}
+        for name, binding in pairs(signature.outerBindings or {}) do
+            bindings[name] = binding
+        end
+        for name in pairs(signature.generics) do
+            bindings[name] = { ls.vm.typeValue('any'), n = 1 }
+        end
+        local expected, complete = ls.vm.evaluateType(
+            context.vm, assert(signature.uri), assert(parameter.expression), nil, bindings
+        )
+        if not complete then
+            return nil
+        end
+        if actual == nil then
+            local _, _, hasNil, nilComplete = ls.vm.splitNil(expected)
+            if not nilComplete then
+                return nil
+            end
+            return hasNil
+        end
+        actual, complete = ls.vm.evaluateTableValue(
+            context, uri, ast, actual, call.tableValueNodes, nil, callee
+        )
+        if not complete then
+            return nil
+        end
+        local compatible = ls.vm.canCast(actual, expected)
+        if compatible and hasUnknownRecordField(actual, expected, {}) then
+            return nil
+        end
+        return compatible
+    end
+    return selectOverloadSignatures(signatures, call.arguments, checkExpression, resolveGeneric)
 end
 
 --- 查询调用实参对应的签名参数值。
@@ -583,7 +809,11 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
     local values = { n = 0 }
     for _, alternative in ipairs(call.arguments.alternatives or { call.arguments }) do
         for _, group in ipairs(groups) do
-            local signatures = ls.vm.selectOverloadSignatures(group, alternative)
+            local signatures = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, group, {
+                arguments = alternative,
+                tableLiterals = call.tableLiterals,
+                tableValueNodes = call.tableValueNodes,
+            })
             if not signatures then
                 return nil, false
             end
@@ -604,6 +834,7 @@ end
 ---@return VM.ValuePack
 function ls.vm.mergeReturnPacks(packs)
     local alternatives = {}
+    local emptyAlternatives = {}
     ---@param pack VM.ValuePack
     local function append(pack)
         if pack.alternatives then
@@ -611,11 +842,20 @@ function ls.vm.mergeReturnPacks(packs)
                 append(alternative)
             end
         else
+            for index = 1, pack.variadic and pack.n - 1 or pack.n do
+                if ls.vm.asType(pack[index])?.type == 'never' then
+                    emptyAlternatives[#emptyAlternatives+1] = pack
+                    return
+                end
+            end
             alternatives[#alternatives+1] = pack
         end
     end
     for _, pack in ipairs(packs) do
         append(pack)
+    end
+    if #alternatives == 0 then
+        alternatives = emptyAlternatives
     end
     local merged = { n = 0, alternatives = alternatives }
     for _, pack in ipairs(alternatives) do
@@ -627,7 +867,7 @@ function ls.vm.mergeReturnPacks(packs)
     for index = 1, merged.n do
         local members = ls.vm.createUnion()
         for _, pack in ipairs(alternatives) do
-            members:add(pack[index])
+            members:add(packValue(pack, index))
         end
         merged[index] = members:result()
     end
@@ -701,7 +941,11 @@ local function evaluateCallableValue(context, uri, ast, callee, callable, call)
         ---@type VM.Signature[]
         local signatures
         if overloads then
-            local selected = ls.vm.selectOverloadSignatures(overloads, alternative)
+            local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, overloads, {
+                arguments = alternative,
+                tableLiterals = call.tableLiterals,
+                tableValueNodes = call.tableValueNodes,
+            })
             if not selected then
                 return nil, false
             end

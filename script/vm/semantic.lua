@@ -3,6 +3,7 @@
 ---    n: integer,
 ---    variadic?: true,
 ---    signature?: VM.Signature,
+---    genericPack?: VM.ValuePack,
 ---    [integer]: VM.Value?,
 ---    alternatives?: VM.ValuePack[],
 ---}
@@ -462,7 +463,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         if not complete or type(results) ~= 'table' then
             return nil, false
         end
-        return results[returnIndex or 1], true
+        return ls.vm.selectPackValue(results, returnIndex or 1), true
     end
     if kind == 'varargs' then
         return ls.vm.evaluateVarargs(context, uri, ast, nodeId)

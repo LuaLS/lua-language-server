@@ -1027,6 +1027,27 @@ TEST [[
     } } },
 }
 
+TEST [[
+---@generic ...R: number
+---@type fun<...T: string>(...T): (...T)
+]] {
+    tree = { kind = 'chunk', { kind = 'cat-generic',
+        { kind = 'cat-type-parameter', data = 'pack',
+            { kind = 'cat-entry-name', data = 'R' }, { kind = 'cat-name', data = 'number' },
+        },
+    }, { kind = 'cat-type', { kind = 'cat-function',
+        { kind = 'cat-generics', { kind = 'cat-type-parameter', data = 'pack',
+            { kind = 'cat-entry-name', data = 'T' }, { kind = 'cat-name', data = 'string' },
+        } },
+        { kind = 'cat-params', { kind = 'cat-param', data = 'variadic',
+            { kind = 'cat-entry-name', data = '...' }, { kind = 'cat-param-pack', data = 'T' },
+        } },
+        { kind = 'cat-returns', { kind = 'cat-return', data = 'spread',
+            { kind = 'cat-entry-name', data = '...' }, { kind = 'cat-name', data = 'T' },
+        } },
+    } } },
+}
+
 TEST [[---@type $object.field | nil]] {
     tree = { kind = 'chunk', { kind = 'cat-type', { kind = 'cat-union',
         { kind = 'cat-reference', data = 'object.field', { kind = 'field',

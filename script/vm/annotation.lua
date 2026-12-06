@@ -303,6 +303,25 @@ local function intersectTypeMember(left, right, never, seen, active)
     end
     local leftFields, rightFields = leftType?.fields, rightType?.fields
     local leftTuple, rightTuple = leftType?.tuple, rightType?.tuple
+    local leftIndex = leftType?.indexer or leftType?.indexers
+    local rightIndex = rightType?.indexer or rightType?.indexers
+    if  (leftFields and rightIndex or rightFields and leftIndex)
+    and not (leftIndex and rightIndex)
+    and not (leftTuple or rightTuple)
+    then
+        local result, complete
+        if leftFields and rightFields then
+            result, complete = intersectRecords(leftFields, rightFields, seen, active)
+        else
+            result, complete = ls.vm.createRecord(assert(leftFields or rightFields)), true
+        end
+        if not complete or not result then
+            return nil, false
+        end
+        result.indexer = leftType?.indexer or rightType?.indexer
+        result.indexers = leftType?.indexers or rightType?.indexers
+        return result, true
+    end
     if leftFields and rightFields or leftFields and rightTuple or rightFields and leftTuple then
         if leftTuple and rightTuple
         and not ls.vm.sameTypeMember(ls.vm.createTuple(leftTuple), ls.vm.createTuple(rightTuple)) then

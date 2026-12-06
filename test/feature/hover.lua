@@ -893,6 +893,25 @@ local function <?f?>(x) end
     'function f(x: string)\n  -> number',
 })
 
+for _, example in ipairs {
+    { 'function() return 7 end', '11' },
+    { '{}', '22' },
+} do
+    TEST_FRAME([[
+    ---@generic T, MT, V
+    ---@overload fun(target: T, options: { handler: fun(): V }): 11
+    ---@param target T
+    ---@param options MT
+    ---@return 22
+    local function choose(target, options) end
+    <?choose?>({}, { handler = ]] .. example[1] .. [[ })
+    ]], function (marks, uri, scope)
+        local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+        lt.assertEquals(#hover.items, 2)
+        assert(hover.items[2].label:find('-> ' .. example[2], 1, true), hover.items[2].label)
+    end)
+end
+
 TEST_HOVER([[
 ---@overload fun(x: number): string
 ---@overload fun(x: string): number
@@ -1353,7 +1372,7 @@ local function f()
 end
 local ok, a, b = pcall(f)
 print(<?a?>)
-]], 'local a: any[] | string')
+]], 'local a: 1 | string')
 
 TEST_HOVER([[
 --!include pcall
@@ -1362,7 +1381,7 @@ local function f()
 end
 local ok, a, b = pcall(f)
 print(<?b?>)
-]], 'local b: nil')
+]], 'local b: "a" | nil')
 
 TEST_HOVER([[
 --!include pcall
@@ -1372,7 +1391,7 @@ end
 local function msgh(err) end
 local ok, a, b = xpcall(f, msgh)
 print(<?a?>)
-]], 'local a: any[] | string')
+]], 'local a: 1 | string')
 
 TEST_HOVER([[
 --!include cowrap
@@ -1381,7 +1400,7 @@ local function f()
 end
 local co = coroutine.wrap(f)
 local <?x?>, y = co()
-]], 'local x: any[]')
+]], 'local x: 1')
 
 TEST_HOVER([[
 --!include osdate
@@ -1418,7 +1437,7 @@ TEST_HOVER([[
 ---@overload fun(v: falsy): never
 local function f(v) end
 local <?v?> = f(true)
-]], 'local v: truly')
+]], 'local v: true')
 
 TEST_HOVER([[
 ---@overload fun<T: truly>(v: T): T
@@ -1427,7 +1446,7 @@ local function f(v) end
 ---@type boolean
 local input
 local <?v?> = f(input)
-]], 'local v: truly')
+]], 'local v: true')
 
 TEST_HOVER([[
 ---@type integer|string|nil
@@ -1436,35 +1455,49 @@ local input
 ---@overload fun(v: falsy): never
 local function f(v) end
 local <?v?> = f(input)
-]], 'local v: truly | never')
+]], 'local v: integer | string')
 
 TEST_HOVER([[
 ---@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
 ---@overload fun(v: falsy, msg: any, ...): never
 local function assert_(v, ...) end
 local <?x?>, y, z = assert_(true, 1, 'a')
-]], 'local x: any')
+]], 'local x: true')
 
 TEST_HOVER([[
 ---@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
 ---@overload fun(v: falsy, msg: any, ...): never
 local function assert_(v, ...) end
 local x, <?y?>, z = assert_(true, 1, 'a')
-]], 'local y: any')
+]], 'local y: 1')
 
 TEST_HOVER([[
 ---@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
 ---@overload fun(v: falsy, msg: any, ...): never
 local function assert_(v, ...) end
 local x, y, <?z?> = assert_(true, 1, 'a')
-]], 'local z: any')
+]], 'local z: "a"')
 
 TEST_HOVER([[
 ---@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
 ---@overload fun(v: falsy, msg: any, ...): never
 local function assert_(v, ...) end
 local <?v?> = assert_(nil)
-]], 'local v: truly')
+]], 'local v: never')
+
+TEST_HOVER([[
+---@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
+---@overload fun(v: falsy, msg: any, ...): never
+local function assert_(v, ...) end
+local <?v?> = assert_()
+]], 'local v: never')
+
+TEST_HOVER([[
+---@overload fun(value: number, extra: string): 'two'
+---@overload fun(value: number, extra: any, ...): 'optional'
+local function f(...) end
+local <?v?> = f(1)
+]], 'local v: "optional"')
 
 TEST_HOVER([[
 ---@type boolean

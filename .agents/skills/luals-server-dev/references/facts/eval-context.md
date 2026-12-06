@@ -243,6 +243,18 @@
 - 断言：同一别名的值段与定义段独立保存，字符串和注释中的标记不切段。动态值段可直接读取局部 `c`；静态类型照常参与收窄。当前可信快照的定义段按顺序一次返回跳转目标，未授权、失败或无结果时不返回部分目标。
 - 证据：`test/parser/snapshot.lua`、`test/vm/type-value.lua`、`test/vm/narrowing.lua`、`test/feature/definition/init.lua`。改前分段快照用例产生解析错误；接入后专项和全量测试通过。目标工程语义诊断基线不可测。
 
+## S35 真值泛型与空返回路径
+
+- 断言：`truly` 约束保留候选的真值部分，不确定的名义类型保持未完成；`never` 与其他类型合并时移除，独立时保留。返回包固定槽含 `never` 的路径不污染其他可能路径；变参尾槽可不存在。
+- 证据：`test/vm/type-compatibility.lua`、`test/vm/type-value.lua`、`test/vm/evaluation.lua`、`test/feature/hover.lua`。修复通用重载筛选和表交集后，`test/feature/diagnostic-vm.lua` 的函数式及表式 `__index` 用例通过；目标工程语义诊断基线不可测。
+- 状态：成立。
+
+## S36 嵌套回调泛型与记录索引交集
+
+- 断言：回调返回的函数签名可经记录字段反推泛型；记录与单侧索引表交集同时保留具名与索引字段。确定的结构重载优先于裸泛型，不匹配、未知字段及相互竞争的候选分别按对应规则处理。
+- 证据：`test/vm/evaluation.lua`、`test/feature/hover.lua`、`test/feature/diagnostic-vm.lua`。目标工程语义诊断基线不可测。
+- 状态：成立。
+
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束

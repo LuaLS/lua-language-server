@@ -21,6 +21,45 @@ do
 end
 
 do
+    local never = ls.vm.createType 'never'
+    local values = ls.vm.createUnion()
+    values:add(never)
+    values:add(never)
+    lt.assertEquals(ls.vm.viewValue(values:result()), 'never')
+    values:add(nil)
+    values:add(never)
+    values:add(false)
+    lt.assertEquals(values.n, 2)
+    lt.assertEquals(values[1], nil)
+    lt.assertEquals(values[2], false)
+    local reversed = ls.vm.createUnion()
+    reversed:add(false)
+    reversed:add(never)
+    lt.assertEquals(reversed:result(), false)
+end
+
+do
+    local never = ls.vm.createType 'never'
+    local merged = ls.vm.mergeReturnPacks {
+        { n = 2, 1, never },
+        { n = 1 },
+    }
+    lt.assertEquals(merged.n, 1)
+    lt.assertEquals(merged[1], nil)
+    lt.assertEquals(#merged.alternatives, 1)
+    local variadic = ls.vm.mergeReturnPacks {
+        { n = 1, never, variadic = true },
+        { n = 1, 1 },
+    }
+    lt.assertEquals(#variadic.alternatives, 2)
+    local empty = ls.vm.mergeReturnPacks {
+        { n = 1, never },
+        { n = 1, never },
+    }
+    lt.assertEquals(ls.vm.viewValue(empty[1]), 'never')
+end
+
+do
     local leftSources = { ['left.lua'] = { 1 } }
     local rightSources = { ['right.lua'] = { 2 } }
     local left = ls.vm.createRecord { { name = 'x', value = 1, sources = leftSources } }

@@ -298,8 +298,10 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
                         if ls.vm.isOverloadSet(value) then
                             ---@cast value VM.OverloadSet
                             local args = ls.vm.evaluateCallArguments(context, uri, ast, callee)
-                            local signatures = args and ls.vm.selectOverloadSignatures(value.signatures, args.arguments)
-                                                            or value.signatures
+                            local signatures = args and ls.vm.selectCallOverloadSignatures(
+                                context, uri, ast, callee, value.signatures, args
+                            )
+                                            or value.signatures
                             for _, signature in ipairs(signatures) do
                                 local callback = argumentCallback(scope.vm, signature, index, event)
                                 if callback then

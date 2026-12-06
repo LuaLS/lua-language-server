@@ -55,6 +55,14 @@ function M:add(value)
         end
         return
     end
+    local isNever = ls.vm.asType(value)?.type == 'never'
+    if isNever and self.n > 0 then
+        return
+    end
+    if not isNever and self.n == 1 and ls.vm.asType(self[1])?.type == 'never' then
+        self[1] = value
+        return
+    end
     for index, member in self:each() do
         if ls.vm.sameTypeMember(member, value) then
             self[index] = ls.vm.mergeEqualFieldSources(member, value)

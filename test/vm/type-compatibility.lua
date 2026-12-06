@@ -204,6 +204,16 @@ local anyDynamicKeyRecord = returnedValue [[
 local key
 return { [key] = 1 }
 ]]
+local numericIndexTable = returnedValue [[
+---@type table<number, string>
+local value
+return value
+]]
+local stringIndexTable = returnedValue [[
+---@type table<string, string>
+local value
+return value
+]]
 local dynamicKeyWithKnownField = returnedValue [[
 ---@type string
 local key
@@ -223,6 +233,8 @@ lt.assertEquals(canCast(dynamicKeyRecord, requiredRecord), false)
 lt.assertEquals(canCast(dynamicKeyRecord, optionalRecord), nil)
 lt.assertEquals(canCast(dynamicKeyWithKnownField, requiredRecord), nil)
 lt.assertEquals(canCast(anyDynamicKeyRecord, requiredRecord), nil)
+lt.assertEquals(canCast(numericIndexTable, requiredRecord), false)
+lt.assertEquals(canCast(stringIndexTable, requiredRecord), nil)
 lt.assertEquals(ls.vm.isSubtype(literalRecord, requiredRecord), true)
 lt.assertEquals(ls.vm.isSubtype(emptyRecord, requiredRecord), false)
 

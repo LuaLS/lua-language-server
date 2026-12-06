@@ -636,6 +636,45 @@ local function missesRequiredFieldDueToDynamicStringKey(source, targetFields)
     return false
 end
 
+---@param sourceType? VM.Type
+---@param targetFields VM.RecordField[]
+---@return boolean
+local function missesRequiredFieldDueToIndexKeyDomain(sourceType, targetFields)
+    local indexers = sourceType?.indexer
+        and { { key = sourceType?.indexer?[1] } }
+        or sourceType?.indexers
+    if not indexers then
+        return false
+    end
+    for _, targetField in ipairs(targetFields) do
+        if not targetField.optional then
+            local hasNamedField = false
+            for _, sourceField in ipairs(sourceType?.fields or {}) do
+                if sourceField.name == targetField.name then
+                    hasNamedField = true
+                    break
+                end
+            end
+            if not hasNamedField then
+                local canProvideField = false
+                for _, indexer in ipairs(indexers) do
+                    if not indexer.key then
+                        return false
+                    end
+                    if canCast(targetField.name, indexer.key) ~= false then
+                        canProvideField = true
+                        break
+                    end
+                end
+                if not canProvideField then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 ---@param source? VM.Value
 ---@param sourceType? VM.Type
 ---@param index integer
@@ -889,7 +928,8 @@ canCast = function (source, target, strict, seen, depth)
             if from and from ~= 'table' then
                 return false
             end
-            if missesRequiredFieldDueToDynamicStringKey(source, targetFields) then
+            if missesRequiredFieldDueToDynamicStringKey(source, targetFields)
+            or missesRequiredFieldDueToIndexKeyDomain(sourceType, targetFields) then
                 return false
             end
             return nil

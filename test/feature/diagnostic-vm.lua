@@ -2832,6 +2832,14 @@ consume({ [key] = 1 })
 ]], {})
 
 expectDiagnostics([[
+---@param value { f: integer }
+local function consume(value) end
+---@type table<number, string>
+local values
+consume(<?values?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
 ---@param e string
 ---@param base? integer
 ---@return number?

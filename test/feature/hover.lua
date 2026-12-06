@@ -954,7 +954,7 @@ TEST_HOVER([[
 local <?t?>
 ]], {
     'local t: A',
-    '(class) A {\n    x: number,\n    y: number,\n}',
+    '(class) A {\n    y: number,\n}',
 })
 
 TEST_HOVER([[
@@ -1032,6 +1032,44 @@ function named(...args)
 	print(<?args?>)
 end
 ]], 'local args: { [integer]: any, n: integer }')
+
+TEST_FRAME([[
+---@overload fun(x: number, y: number, z: number)
+---@overload fun(v: string)
+function new(...args)
+	print(<?args?>)
+end
+]], function (catched, uri)
+    ---@diagnostic disable-next-line: await-in-sync
+    local hover = ls.feature.hover(uri, catched['?'][1][1])
+    local label = hover?.items?[1]?.label
+    lt.assertEquals(label, 'local args: { [integer]: number | string, n: integer }')
+end, { ['Lua.runtime.version'] = 'Lua 5.5' })
+
+expectLua55Hover([[
+---@overload fun(x: number, y: number, z: number)
+---@overload fun(v: string)
+function new(...)
+	local x, y, z = ...
+	print(<?x?>)
+end
+]], 'local x: number | string')
+
+expectLua55Hover([[
+---@overload fun(x: number, y: number, z: number)
+---@overload fun(v: string)
+function new(...)
+	local x, y, z = ...
+	print(<?y?>)
+]], 'local y: number | string')
+
+expectLua55Hover([[
+---@overload fun(x: number, y: number, z: number)
+---@overload fun(v: string)
+function new(...)
+	local x, y, z = ...
+	print(<?z?>)
+]], 'local z: number | string')
 
 TEST_HOVER([[
 --!include tableremove
@@ -1213,6 +1251,17 @@ local <?a?>
 ]], 'local a: A')
 
 TEST_HOVER([[
+---@class Visible
+---@field private hidden number
+---@field protected guarded string
+---@field public visible boolean
+local <?t?>
+]], {
+    'local t: Visible',
+    '(class) Visible {\n    guarded: string,\n    visible: boolean,\n}',
+})
+
+TEST_HOVER([[
 local <?x?>
 ]], 'local x: nil')
 
@@ -1263,6 +1312,94 @@ TEST_HOVER([[
 ---@type string|integer
 local <?x?>
 ]], 'local x: string | integer')
+
+TEST_HOVER([[
+local enum = { a = 1, b = 2 }
+local <?t?> = {
+    [enum.a] = true,
+    [enum.b] = 2,
+    [3] = {},
+}
+]], 'local t: {\n    [1]: true,\n    [2]: 2,\n    [3]: table,\n}')
+
+TEST_HOVER([[
+---@param a number
+---@param b string
+---@param ... boolean
+function <?f?>(a, b, ...args)
+end
+]], {
+    'global f: function',
+    'function f(a: number, b: string, ...: boolean)',
+})
+
+TEST_HOVER([[
+---@class A
+---@field private x number
+---@field protected y number
+---@field z number
+---@class B: A
+local <?t?>
+]], {
+    'local t: B',
+    '(class) B {\n    x: number,\n    y: number,\n    z: number,\n}',
+})
+
+TEST_HOVER([[
+---@class Record
+---@field a integer
+---@field b string
+---@field c boolean
+local <?x?>
+]], 'local x: Record')
+
+TEST_HOVER([[
+local <?t?> = {
+    'a', 'b', 'c',
+    [10] = 'd',
+    x = 'e',
+    y = 'f',
+    ['z'] = 'g',
+    [3] = 'h',
+}
+]], 'local t: {\n    [1]: "a",\n    [2]: "b",\n    [3]: "h",\n    [10]: "d",\n    x: "e",\n    y: "f",\n    z: "g",\n}')
+
+TEST_HOVER([[
+local <?x?> = {
+    a = 1,
+    b = 2,
+    c = 3,
+}
+]], 'local x: {\n    a: 1,\n    b: 2,\n    c: 3,\n}')
+
+TEST_HOVER([[
+---@type boolean
+local <?x?> 
+]], 'local x: boolean')
+
+TEST_HOVER([[
+local x
+---@type string
+local <?y?>
+]], 'local y: string')
+
+TEST_HOVER([[
+local <?x?> = 1
+]], 'local x: 1')
+
+TEST_HOVER([[
+---@type table<string, integer>
+local <?x?>
+]], 'local x: { [string]: integer }')
+
+TEST_HOVER([[
+local <?x?> --- @type boolean
+]], 'local x: boolean')
+
+TEST_HOVER([[
+local x --- @type boolean
+local <?y?>
+]], 'local y: boolean')
 
 TEST_HOVER([[local <?x?> = 0]], 'local x: 0')
 TEST_HOVER([[local <?x?> = 1.25]], 'local x: 1.25')
@@ -1580,6 +1717,7 @@ TEST_HOVER([[
 ---@type BatchAlias
 local <?x?>
 ]], 'local x: BatchAlias')
+
 TEST_HOVER([[
 ---@class BatchA
 ---@field a integer

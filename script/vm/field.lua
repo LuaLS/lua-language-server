@@ -1353,6 +1353,36 @@ local function getClassFieldViews(context, classes, arguments)
     end
     local views = {}
     for _, name in ipairs(names) do
+        local privateField = false
+        for _, target in ipairs(classes) do
+            local ast = vm.files[target.uri]
+            if ast then
+                local group = ast.annotationGroups[target.node]
+                local annotation = ast.next[target.node]
+                while group and annotation and ast.annotationGroups[annotation] == group do
+                    if ast.kind[annotation] == 'cat-field' then
+                        local entry = ast.first[annotation]
+                        if ast.kind[entry] == 'cat-visibility'
+                        and ast.data[entry] == 'private' then
+                            local keyEntry = ast.next[entry]
+                            local key = keyEntry and ast.first[keyEntry]
+                            if ast.kind[key] == 'cat-entry-name'
+                            and ast.data[key] == name then
+                                privateField = true
+                                break
+                            end
+                        end
+                    end
+                    annotation = ast.next[annotation]
+                end
+            end
+            if privateField then
+                break
+            end
+        end
+        if privateField then
+            goto NEXT_CLASS_FIELD_VIEW
+        end
         local value, complete = evaluateClassField(vm, classes, name, false, arguments)
         if not complete then
             return nil
@@ -1362,6 +1392,7 @@ local function getClassFieldViews(context, classes, arguments)
             return nil
         end
         views[#views+1] = { name = name, view = ls.vm.viewValue(expanded) }
+        ::NEXT_CLASS_FIELD_VIEW::
     end
     return views
 end

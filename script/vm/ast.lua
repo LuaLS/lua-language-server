@@ -1192,6 +1192,13 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             or ls.vm.indexTableFieldNodes(ast, annotation)
             or ls.vm.recordFieldNodes(ast, annotation)
         ) and annotation or nil
+        local trailingTarget = ast.trailingAnnotations[statement]
+        if kind == 'cat-type' and trailingTarget then
+            local target = firstLocalName(ast, trailingTarget)
+            if target then
+                graph.declaredTypes[target] = ast.first[statement] or statement
+            end
+        end
         local group = ast.annotationGroups[statement]
         if group ~= behaviorGroup then
             behaviorGroup = group

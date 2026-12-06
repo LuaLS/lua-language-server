@@ -1351,9 +1351,20 @@ function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode)
         local values = ls.vm.createUnion()
         for _, member in ipairs(signature.signatures) do
             if member.variadicValue == nil then
-                return nil, false
+                if member.variadicType then
+                    values:add(ls.vm.typeValue(member.variadicType))
+                elseif member.variadic then
+                    values:add(ls.vm.typeValue('any'))
+                else
+                    for _, parameter in ipairs(member.parameters) do
+                        if parameter.type then
+                            values:add(ls.vm.typeValue(parameter.type))
+                        end
+                    end
+                end
+            else
+                values:add(member.variadicValue)
             end
-            values:add(member.variadicValue)
         end
         return values:result(), true
     end

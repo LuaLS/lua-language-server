@@ -1751,3 +1751,9 @@ walker 只能按位置猜操作数（`traceAnd` 用 exp[2]/exp[3]，比较用 ex
 - 2026-12-05：修复多索引表赋给目标时未判定冲突的问题；整数键对 string 值、字符串键对 integer 值的明确不相容由共享 canCast 报告。
 - 2026-12-06：继承字段独立表达式补齐跳转回归，子类实例读父类字段可定位父类声明；覆盖与多继承差异仍另列。
 - 2026-12-06：修复简单表成员别名引用与实现：alias=t 后 alias.x 与 t.x 共同归并到原字段声明/写入位置；嵌套与跨文件别名仍待。
+- 2026-12-06：行尾 `---@type` 绑定到上一行局部并补 hover 回归；下一行局部现行被绑定效果影响为 boolean，旧 y any 差异保留。
+- 2026-12-06：Lua 5.5 重载 named varargs 修复为由重载形参合成元素联合；named args 包现为 number|string，三槽重载值按候选合并。
+- 2026-12-06：下一批 hover 已迁入动态数字键、多字段表、私有字段继承、具名 vararg、三字段结构和行尾注解现行展示回归。
+- 2026-12-06：修复类悬浮私有字段泄漏，getClassFieldViews 按 cat-visibility 过滤 private；protected/public 保留。
+- 2026-12-06：修复类悬浮泄漏 private 字段：getClassFieldViews 按 cat-visibility 过滤 private，protected/public 保留。
+- 2026-12-06：hover 接入 cat-see-name 类声明视图；类名可复用 getClassFieldViews，别名和跨文件 see 另列。

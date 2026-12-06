@@ -28,6 +28,7 @@ local hoverKinds = {
     ['varargs']      = true,
     ['function']     = true,
     ['cat-name']     = true,
+    ['cat-see-name'] = true,
 }
 
 ---@type table<string, true>
@@ -319,7 +320,26 @@ local function hoverItems(scope, uri, ast, document, nodeId)
     local graph = assert(vm:getGraph(uri))
     local kind = ast.kind[nodeId]
     local items = {}
-    if kind == 'cat-name' then
+    if kind == 'cat-see-name' then
+        local name = ast.data[nodeId]
+        if type(name) == 'string' then
+            local declarations = {}
+            for source, nodes in pairs(vm:getClassDeclarations(name) or {}) do
+                for _, node in ipairs(nodes) do
+                    declarations[#declarations+1] = {
+                        uri = source,
+                        node = node,
+                        filename = source:match('[^/\\]+$') or '',
+                    }
+                end
+            end
+            if #declarations > 0 then
+                pushClassView(items, vm, ls.vm.createType(name, declarations))
+            end
+        end
+        return items
+    end
+    if kind == 'cat-name' or kind == 'cat-see-name' then
         local value, complete = ls.vm.evaluateType(vm, uri, nodeId)
         if not complete then
             return items

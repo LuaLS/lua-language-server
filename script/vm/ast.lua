@@ -1141,7 +1141,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             if declaration then
                 graph.castTargets[declaration] = true
             end
-        elseif kind == 'field' or kind == 'safe-field' or kind == 'index' then
+        elseif kind == 'field' or kind == 'safe-field' or kind == 'index'
+        or kind == 'method' or kind == 'safe-method' then
             bindExpression(ast, statement, locals, graph)
         elseif ls.vm.isCall(ast.kind[statement]) then
             bindExpression(ast, statement, locals, graph)

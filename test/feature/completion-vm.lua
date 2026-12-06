@@ -54,6 +54,52 @@ t.<??>
 ]], { 'abc', 'abd' }, ls.spec.CompletionItemKind.Field)
 
 expectCompletion([[
+--!include setmetatable
+local mt = {}
+mt.__index = mt
+local t = setmetatable({}, mt)
+t.<??>
+]], { '__index' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+--!include setmetatable
+local base = { aaa = 1, bbb = 2 }
+local mt = { __index = base }
+local t = setmetatable({}, mt)
+t.a<??>
+]], { 'aaa' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local t = { old = 1 }
+t = { new = 2 }
+t.<??>
+]], { 'new' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local t = { outer = 1 }
+do
+    local t = { inner = 2 }
+    t.<??>
+end
+]], { 'inner' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+local t = { outer = 1 }
+do
+    local t = { inner = 2 }
+end
+t.<??>
+]], { 'outer' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
+---@type { inner: integer }?
+local t
+if t then
+    t.<??>
+end
+]], { 'inner' }, ls.spec.CompletionItemKind.Field)
+
+expectCompletion([[
 local t = {}
 t.abc = 1
 t.abd = 2

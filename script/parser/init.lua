@@ -970,7 +970,12 @@ local function parse(text, options, termOnly)
                 or     (ast.kind[statement] ~= 'call' and ast.kind[statement] ~= 'safe-call') then
                     report('unsupported-statement', token, start)
                     recover(stopAtBlockEnd)
-                    goto continue
+                    local expressionKind = ast.kind[statement]
+                    if expressionKind ~= 'field' and expressionKind ~= 'safe-field'
+                    and expressionKind ~= 'method' and expressionKind ~= 'safe-method'
+                    and expressionKind ~= 'index' then
+                        goto continue
+                    end
                 end
             else
                 report('unsupported-statement', token, start)

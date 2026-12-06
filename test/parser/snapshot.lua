@@ -51,6 +51,28 @@ local declarationAndReturn = {
 }
 
 do
+    local ast = snapshot.parse('local x = {}\nx.a\nreturn x')
+    local declaration = ast.first[ast.root]
+    local field = ast.next[declaration]
+    assert(ast.kind[field] == 'field')
+    assert(ast.kind[ast.first[field]] == 'read')
+    assert(ast.kind[ast.next[field]] == 'return')
+    assert(#ast.errors == 1)
+    assert(ast.errors[1].code == 'unsupported-statement')
+    assert(ast.errors[1].start == 13 and ast.errors[1].finish == 14)
+end
+
+do
+    local ast = snapshot.parse('local x = {}\nx.\nreturn x')
+    local field = ast.next[ast.first[ast.root]]
+    assert(ast.kind[field] == 'field')
+    assert(ast.kind[ast.next[field]] == 'return')
+    assert(#ast.errors == 2)
+    assert(ast.errors[1].code == 'expected-field-name')
+    assert(ast.errors[2].code == 'unsupported-statement')
+end
+
+do
     local shebang = '#!/usr/bin/env lua'
     local ast = snapshot.parse(shebang .. '\r\nreturn #items')
     assert(#ast.errors == 0 and #ast.comments == 1)

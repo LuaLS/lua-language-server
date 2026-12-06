@@ -38,6 +38,26 @@ local function expectReadViews(code, expected, options)
     lt.assertEquals(index, #expected, code)
 end
 
+do
+    local vm = newVM()
+    local ast = snapshot.parse([[
+local value = { x = 1 }
+value = { x = 2 }
+value:x
+]])
+    lt.assertEquals(ast.errors[#ast.errors].code, 'unsupported-statement')
+    vm:publish('test.lua', ast)
+    local declaration = ast.first[ast.root]
+    local method = ast.next[ast.next[declaration]]
+    lt.assertEquals(ast.kind[method], 'method')
+    local receiver = ast.first[method]
+    local graph = assert(vm:getGraph('test.lua'))
+    lt.assertEquals(graph.definitions[receiver], ast.first[declaration])
+    local value, complete = vm:evaluate('test.lua', receiver)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.valueType(value), 'table')
+end
+
 expectReadViews([[
 local value = 10
 value = 5

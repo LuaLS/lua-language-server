@@ -466,7 +466,10 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         return ls.vm.selectPackValue(results, returnIndex or 1), true
     end
     if kind == 'varargs' then
-        return ls.vm.evaluateVarargs(context, uri, ast, nodeId)
+        return ls.vm.evaluateVarargs(
+            context, uri, ast, nodeId,
+            returnIndex ~= 0 and returnIndex or nil
+        )
     end
     if kind == 'annotated-expression' then
         local expression = ast.first[nodeId]

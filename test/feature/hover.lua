@@ -1368,7 +1368,7 @@ expectLua55Hover([[
 function new(...)
 	local x, y, z = ...
 	print(<?y?>)
-]], 'local y: number | string')
+]], 'local y: number | nil')
 
 expectLua55Hover([[
 ---@overload fun(x: number, y: number, z: number)
@@ -1376,7 +1376,7 @@ expectLua55Hover([[
 function new(...)
 	local x, y, z = ...
 	print(<?z?>)
-]], 'local z: number | string')
+]], 'local z: number | nil')
 
 TEST_HOVER([[
 --!include tableremove

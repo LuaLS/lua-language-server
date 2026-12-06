@@ -275,6 +275,7 @@ lt.assertEquals(canCast(incompatibleIntegerTable, integerArray), false)
 lt.assertEquals(canCast(emptyRecord, integerArray), true)
 lt.assertEquals(canCast(ls.vm.createIndexTable(integer, string), numberArray), false)
 lt.assertEquals(canCast(ls.vm.createIndexTable(integer, integer), numberArray), true)
+directions(ls.vm.createIndexTable(any, number), numberArray, true, true)
 
 local integerStringTuple = returnedValue [[
 ---@type [integer, string]

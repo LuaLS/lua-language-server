@@ -2862,6 +2862,26 @@ end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+---@generic K
+---@param values table<K, number>
+local function consume(values) end
+---@param values number[]
+local function check(values)
+    consume(values)
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param array number[]
+local function consumeArray(array) end
+---@generic K
+---@param map table<K, number>
+local function check(map)
+    consumeArray(map)
+end
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
 ---@param x string
 local function consume(x) end
 

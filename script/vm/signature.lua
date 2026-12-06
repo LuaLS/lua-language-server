@@ -1576,19 +1576,52 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
     return signature, complete
 end
 
---- 求函数 `...` 展开的元素值；无注解时按 any 处理。
+--- 求函数 `...` 的元素值，或固定参数重载的指定位置；无注解时按 any 处理。
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param functionNode integer
+---@param index? integer 指定重载参数位置
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode)
+function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
     local signature = ls.vm.evaluateFunction(vm, uri, ast, graph, functionNode)
     if ls.vm.isOverloadSet(signature) then
         ---@cast signature VM.OverloadSet
         local values = ls.vm.createUnion()
+        if index then
+            local fixedArity = true
+            for _, member in ipairs(signature.signatures) do
+                if member.variadic or member.variadicType or member.variadicValue then
+                    fixedArity = false
+                    break
+                end
+                for _, parameter in ipairs(member.parameters) do
+                    if parameter.variadic or parameter.spread then
+                        fixedArity = false
+                        break
+                    end
+                end
+                if not fixedArity then
+                    break
+                end
+            end
+            if fixedArity then
+                for _, member in ipairs(signature.signatures) do
+                    local parameter = member.parameters[index]
+                    if parameter then
+                        values:add(ls.vm.typeValue(parameter.type))
+                        if parameter.optional then
+                            values:add(ls.vm.typeValue('nil'))
+                        end
+                    else
+                        values:add(ls.vm.typeValue('nil'))
+                    end
+                end
+                return values:result(), true
+            end
+        end
         for _, member in ipairs(signature.signatures) do
             if member.variadicValue == nil then
                 if member.variadicType then
@@ -1618,21 +1651,22 @@ function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode)
     return ls.vm.typeValue(signature.variadicType or 'any'), true
 end
 
---- 求 `...` 表达式展开的元素值。
+--- 求 `...` 表达式展开的元素值或指定重载槽位。
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
+---@param index? integer 指定重载参数位置
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateVarargs(context, uri, ast, nodeId)
+function ls.vm.evaluateVarargs(context, uri, ast, nodeId, index)
     local vm = context.vm
     local graph = assert(vm:getGraph(uri))
     local functionNode = graph.varargs?[nodeId]
     if not functionNode then
         return ls.vm.typeValue('any'), true
     end
-    return ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode)
+    return ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
 end
 
 --- 按函数入口可达的返回位置推断返回类型；已有返回注解时跳过。
@@ -1738,6 +1772,32 @@ function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)    local slot = gr
         return nil, true
     end
     local value = entry.value
+    if value == nil and entry.expression then
+        local signatureUri = assert(signature.uri)
+        local bindings = {}
+        for name, binding in pairs(signature.outerBindings or {}) do
+            bindings[name] = binding
+        end
+        for name in pairs(signature.generics) do
+            bindings[name] = { ls.vm.typeValue('any'), n = 1 }
+        end
+        for name, constraint in pairs(signature.generics) do
+            if type(constraint) == 'number' then
+                local constrained, constraintComplete = ls.vm.evaluateType(
+                    vm, signatureUri, constraint, nil, bindings
+                )
+                if not constraintComplete then
+                    return nil, false
+                end
+                bindings[name] = { constrained, n = 1 }
+            end
+        end
+        local complete
+        value, complete = ls.vm.evaluateType(vm, signatureUri, entry.expression, nil, bindings)
+        if not complete then
+            return nil, false
+        end
+    end
     if value == nil then
         value = ls.vm.typeValue(entry.type)
     end

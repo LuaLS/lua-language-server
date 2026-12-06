@@ -4996,6 +4996,48 @@ until value
 return value
 ]], 'value', { 1, 2, 1, 3, 1, 4, 5, 5, 1 })
 
+expectReturnType([[
+---@generic K
+---@param values table<K, number>
+---@return K
+local function inferKey(values) end
+---@type number[]
+local values
+return inferKey(values)
+]], 'integer')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', [[
+---@generic K
+---@param map table<K, number>
+local function check(map) end
+---@generic K: integer
+---@param constrained table<K, string>
+local function checkConstrained(constrained) end
+]])
+    local graph = assert(vm:getGraph('test.lua'))
+    local parameters = {}
+    for nodeId in pairs(graph.parameters) do
+        parameters[ast.data[nodeId]] = nodeId
+    end
+    local value, complete = vm:evaluateDeclaration('test.lua', assert(parameters.map))
+    lt.assertEquals(complete, true)
+    local abstract = assert(ls.vm.asType(value))
+    local indexer = assert(abstract.indexer)
+    lt.assertEquals(ls.vm.viewValue(indexer[1]), 'any')
+    lt.assertEquals(ls.vm.viewValue(indexer[2]), 'number')
+    local constrainedValue, constrainedComplete = vm:evaluateDeclaration(
+        'test.lua', assert(parameters.constrained)
+    )
+    lt.assertEquals(constrainedComplete, true)
+    local constrainedType = assert(ls.vm.asType(constrainedValue))
+    local constrainedIndexer = assert(constrainedType.indexer)
+    lt.assertEquals(ls.vm.viewValue(constrainedIndexer[1]), 'integer')
+    lt.assertEquals(ls.vm.viewValue(constrainedIndexer[2]), 'string')
+    lt.assertEquals(#ast.errors, 0)
+end
+
 do
     local vm = newVM()
     local ast = publishCode(vm, 'test.lua', [[

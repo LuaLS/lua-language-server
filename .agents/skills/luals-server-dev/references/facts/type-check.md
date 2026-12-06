@@ -191,7 +191,7 @@
 ## T16 数组与整数索引表之间的类型相容
 
 - 断言：数组源值转为 `table<integer, V>` 时，整数索引必须能转入目标键类型，数组元素必须能转入目标值类型；有明确整数索引的单索引表转为数组时，索引和值也必须与目标元素类型相容。任一明确不相容返回 `false`，可判定兼容返回 `true`，未判定保持 `nil`。
-- 证据：`test/vm/type-compatibility.lua` 覆盖数组元素与键域冲突、兼容、未判定元素，以及整数索引表到数组的元素冲突/兼容；`test/feature/diagnostic-vm.lua` 覆盖数组传给 `table<integer, string>` 和 `table<integer, string>` 传给 `number[]` 的 `param-type-mismatch`。
+- 证据：`test/vm/type-compatibility.lua` 覆盖数组元素与键域冲突、兼容、未判定元素，以及整数索引表到数组的元素冲突/兼容；同时验证 `table<any, number>` 与 `number[]` 双向兼容。`test/feature/diagnostic-vm.lua` 覆盖数组传给 `table<integer, string>` 和 `table<integer, string>` 传给 `number[]` 的 `param-type-mismatch`。
 - 代码：`script/vm/type.lua` 的 `canCast` 分别比较数组源到索引表目标、索引表源到数组目标；诊断 provider 继续消费 `ls.vm.canCast`，不加专属判断。
 - 边界：本事实不涵盖未知键域与多索引表的全部组合，也不扩展类字段的复合结构比较。
 - 状态：成立（2026-12-05）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
@@ -268,3 +268,10 @@
 - 证据：`test/feature/diagnostic-vm.lua` 精确覆盖嵌套记录中的数字赋给字符串、元组的坏槽位及数组混合元素。
 - 代码：`script/feature/diagnostic/providers/assign-type-mismatch.lua` 复用局部和全局赋值切分后调用 `ls.vm.canCast`；复合结构判定由 `script/vm/type.lua` 及注解求值提供。
 - 状态：成立（2026-12-05）；定向诊断套件通过。
+
+## T27 泛型映射表参数保留结构并推导键
+
+- 断言：泛型函数体内 `table<K, V>` 形参保留索引结构；未绑定泛型按 `any` 代入，显式约束按约束类型代入。数组实参传给该泛型参数时，调用推导将 `K` 绑定为 `integer`，并按元素类型推导 `V`。
+- 证据：`test/vm/evaluation.lua` 验证函数体形参的索引键和值类型、`K: integer` 约束，以及 `inferKey(number[])` 返回 `integer`；`test/feature/diagnostic-vm.lua` 验证数组实参传给 `table<K, number>` 和 `table<K, number>` 形参传给数组参数均不报告 `param-type-mismatch`；`test/vm/type-compatibility.lua` 验证 `table<any, number>` 与 `number[]` 双向兼容。
+- 代码：`script/vm/signature.lua` 的 `evaluateParameter` 以泛型绑定重新求值复合形参表达式；`Inference:inferCompoundArgument` 将 `table<K, V>` 拆成键和值节点，数组实参以 `integer` 和元素类型分别提供候选，再由 `addCandidate` 绑定泛型。
+- 状态：成立（2026-12-06）；`vm.evaluation`、`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过。

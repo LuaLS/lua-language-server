@@ -313,6 +313,14 @@ TEST_DEF [[
 ]]
 
 TEST_DEF [[
+---@class A
+local A
+A.<!x!> = 1
+
+---@see A.<?x?>
+]]
+
+TEST_DEF [[
 ---@alias <!Text!> string
 ---@see <?Text?>
 ]]

@@ -367,6 +367,28 @@ ls.feature.provider.definition(function (param, action)
                         }
                     end
                 end
+                if not fields then
+                    for target, kind in ipairs(param.snapshot.kind) do
+                        if kind == 'field' or kind == 'safe-field'
+                        or kind == 'method' or kind == 'safe-method' then
+                            local targetRoot, targetPath = ls.vm.fieldPathRoot(param.snapshot, target)
+                            if targetRoot
+                            and param.snapshot.data[targetRoot] == root
+                            and ls.vm.fieldPathsEqual(targetPath or {}, path) then
+                                local receiver = param.snapshot.first[target]
+                                local nameNode = receiver and param.snapshot.next[receiver]
+                                if nameNode then
+                                    local start, finish = guide.getRange(param.snapshot, nameNode)
+                                    action.push {
+                                        uri = param.uri,
+                                        range = { start, finish },
+                                        originRange = { originStart, originFinish },
+                                    }
+                                end
+                            end
+                        end
+                    end
+                end
             end
         end
         return

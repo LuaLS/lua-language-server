@@ -161,3 +161,152 @@ return second.<?x?>
     check(uri, marks['!'][1][1])
     check(reader, readerMarks['?'][1][1])
 end)
+
+TEST_FRAME([[
+SharedTableDeepAlias = {}
+SharedTableDeepAlias.<!x!> = 1
+]], function (marks, uri, scope)
+    local reader = scope.uri / 'cross-table-deep-alias-reader.lua'
+    local text, readerMarks = test.catch([[
+local first = SharedTableDeepAlias
+local second = first
+local third = second
+third.<!x!> = 2
+return third.<?x?>
+]], '!?')
+    local readerFile <close> = ls.file.setServerText(reader, text)
+    assert(scope:awaitSnapshot(reader))
+
+    local expected = {
+        [uri] = { marks['!'][1] },
+        [reader] = { readerMarks['!'][1], readerMarks['?'][1] },
+    }
+
+    local function check(origin, offset)
+        local results = ls.feature.references(origin, offset, false)
+        local actual = {}
+        for _, result in ipairs(results) do
+            assert(expected[result.uri], tostring(result.uri))
+            local ranges = actual[result.uri] or {}
+            ranges[#ranges+1] = result.range
+            actual[result.uri] = ranges
+        end
+        for target, ranges in pairs(expected) do
+            lt.assertEquals(#(actual[target] or {}), #ranges)
+            assert(founded(ranges, actual[target] or {}), '引用范围不匹配')
+        end
+    end
+
+    check(uri, marks['!'][1][1])
+    check(reader, readerMarks['?'][1][1])
+end)
+
+TEST_FRAME([[
+SharedTableRebind = {}
+SharedTableRebind.<!x!> = 1
+]], function (marks, uri, scope)
+    local reader = scope.uri / 'cross-table-rebind-reader.lua'
+    local text, readerMarks = test.catch([[
+local alias = SharedTableRebind
+alias.<!x!> = 2
+alias = {}
+alias.<!x!> = 3
+return alias.<?x?>
+]], '!?')
+    local readerFile <close> = ls.file.setServerText(reader, text)
+    assert(scope:awaitSnapshot(reader))
+
+    local function check(origin, offset, expected, includeDeclaration)
+        local results = ls.feature.references(origin, offset, includeDeclaration)
+        local actual = {}
+        for _, result in ipairs(results) do
+            assert(expected[result.uri], tostring(result.uri))
+            local ranges = actual[result.uri] or {}
+            ranges[#ranges+1] = result.range
+            actual[result.uri] = ranges
+        end
+        local count = 0
+        for target, ranges in pairs(expected) do
+            count = count + #ranges
+            lt.assertEquals(#(actual[target] or {}), #ranges)
+            assert(founded(ranges, actual[target] or {}), '引用范围不匹配')
+        end
+        lt.assertEquals(#results, count)
+    end
+
+    check(uri, marks['!'][1][1], {
+        [uri] = marks['!'],
+        [reader] = { readerMarks['!'][1] },
+    }, false)
+    check(reader, readerMarks['?'][1][1], {
+        [reader] = { readerMarks['!'][2], readerMarks['?'][1] },
+    }, true)
+end)
+
+TEST_FRAME([[
+SharedPath = {}
+local object = {}
+SharedPath.child = object
+object.<!value!> = 1
+SharedPath.child.<!value!> = 3
+]], function (marks, uri, scope)
+    local reader = scope.uri / 'cross-table-path-reader.lua'
+    local text, readerMarks = test.catch([[
+local child = SharedPath.child
+child.<!value!> = 2
+return child.<?value?>
+]], '!?')
+    local readerFile <close> = ls.file.setServerText(reader, text)
+    assert(scope:awaitSnapshot(reader))
+
+    local function check(origin, offset, expected)
+        local results = ls.feature.references(origin, offset, true)
+        local actual = {}
+        for _, result in ipairs(results) do
+            assert(expected[result.uri], tostring(result.uri))
+            local ranges = actual[result.uri] or {}
+            ranges[#ranges+1] = result.range
+            actual[result.uri] = ranges
+        end
+        local count = 0
+        for target, ranges in pairs(expected) do
+            count = count + #ranges
+            assert(founded(ranges, actual[target] or {}), '引用范围不匹配')
+        end
+        lt.assertEquals(#results, count)
+    end
+
+    check(uri, marks['!'][1][1], { [uri] = { marks['!'][1] } })
+    local shared = {
+        [uri] = { marks['!'][2] },
+        [reader] = { readerMarks['!'][1], readerMarks['?'][1] },
+    }
+    check(reader, readerMarks['?'][1][1], shared)
+    check(uri, marks['!'][2][1], shared)
+end)
+
+TEST_FRAME([[
+local t = {}
+t.<!x!> = 1
+return t.<?x?>
+]], function (marks, uri, scope)
+    local other = scope.uri / 'cross-table-local-reader.lua'
+    local text = test.catch([[
+local t = {}
+t.<!x!> = 2
+return t.<?x?>
+]], '!?')
+    local otherFile <close> = ls.file.setServerText(other, text)
+    assert(scope:awaitSnapshot(other))
+
+    local results = ls.feature.references(uri, marks['?'][1][1], true)
+    lt.assertEquals(#results, 2)
+    for _, result in ipairs(results) do
+        lt.assertEquals(result.uri, uri)
+    end
+    local ranges = {}
+    for _, result in ipairs(results) do
+        ranges[#ranges+1] = result.range
+    end
+    assert(founded({ marks['!'][1], marks['?'][1] }, ranges))
+end)

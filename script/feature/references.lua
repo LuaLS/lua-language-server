@@ -146,6 +146,20 @@ local function writeTargets(ast)
     return targets
 end
 
+---@param prefix (string|number|boolean)[]
+---@param suffix (string|number|boolean)[]
+---@return (string|number|boolean)[]
+local function appendFieldPath(prefix, suffix)
+    local combined = {}
+    for _, key in ipairs(prefix) do
+        combined[#combined+1] = key
+    end
+    for _, key in ipairs(suffix) do
+        combined[#combined+1] = key
+    end
+    return combined
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -171,51 +185,97 @@ local function sharedGlobalFieldPath(vm, uri, ast, graph, receiver)
         return vm:getVisibleLocals(uri, start)[ast.data[node]]
     end
 
-    local declaration = declarationOf(root)
-    local aliasHops = 0
+    ---@type { node?: integer, path?: (string|number|boolean)[], declaration?: integer, exit?: true }[]
+    local pending = { { node = root, path = path or {} } }
     local seen = {}
-    while declaration and not seen[declaration] do
-        seen[declaration] = true
-        local initializer = graph.initializers[declaration]
-        if type(initializer) ~= 'number' then
-            return nil
-        end
-        if aliasHops >= 2 then
-            return nil
-        end
-        local nextRoot, nextPath = ls.vm.fieldPathRoot(ast, initializer)
-        if type(nextRoot) ~= 'number' then
-            return nil
-        end
-        local combined = {}
-        for _, key in ipairs(nextPath or {}) do
-            combined[#combined+1] = key
-        end
-        for _, key in ipairs(path or {}) do
-            combined[#combined+1] = key
-        end
-        path = combined
-        root = nextRoot
-        declaration = declarationOf(root)
-        aliasHops = aliasHops + 1
-    end
-    if declaration then
-        return nil
-    end
-
-    local name = ast.data[root]
-    if type(name) ~= 'string' then
-        return nil
-    end
-    for source, nodes in pairs(vm:getDeclarations('global:' .. name) or {}) do
-        local sourceGraph = vm:getGraph(source)
-        for _, node in ipairs(nodes) do
-            if sourceGraph?.globalWrites?[node] then
-                return name, path
+    local resolvedName
+    local resolvedPath
+    while #pending > 0 do
+        local task = pending[#pending]
+        pending[#pending] = nil
+        if task.exit then
+            seen[assert(task.declaration)] = nil
+        else
+            local currentNode = assert(task.node)
+            local currentPath = assert(task.path)
+            local declaration = declarationOf(currentNode)
+            if not declaration then
+                local name = ast.data[currentNode]
+                if type(name) ~= 'string' then
+                    return nil
+                end
+                local isShared
+                for source, nodes in pairs(vm:getDeclarations('global:' .. name) or {}) do
+                    local sourceGraph = vm:getGraph(source)
+                    for _, target in ipairs(nodes) do
+                        if sourceGraph?.globalWrites?[target] then
+                            isShared = true
+                            break
+                        end
+                    end
+                    if isShared then
+                        break
+                    end
+                end
+                if not isShared
+                or resolvedName and resolvedName ~= name
+                or resolvedPath and not ls.vm.fieldPathsEqual(resolvedPath, currentPath) then
+                    return nil
+                end
+                resolvedName = name
+                resolvedPath = currentPath
+            else
+                if seen[declaration] then
+                    return nil
+                end
+                seen[declaration] = true
+                pending[#pending+1] = { exit = true, declaration = declaration }
+                local sources = graph.valueReads[currentNode]
+                local branches = {}
+                if sources ~= nil then
+                    if sources == false or #sources == 0 then
+                        return nil
+                    end
+                    for _, source in ipairs(sources) do
+                        local initializer = graph.declaredInitializers[source]
+                        local nextRoot, nextPath
+                        if type(initializer) == 'number' then
+                            nextRoot, nextPath = ls.vm.fieldPathRoot(ast, initializer)
+                        end
+                        if type(nextRoot) ~= 'number' then
+                            return nil
+                        end
+                        branches[#branches+1] = {
+                            node = nextRoot,
+                            path = appendFieldPath(nextPath or {}, currentPath),
+                        }
+                    end
+                else
+                    if graph.reassignedLocals[declaration] or graph.capturedWrites[declaration] then
+                        return nil
+                    end
+                    local initializer = graph.initializers[declaration]
+                        or graph.declaredInitializers[declaration]
+                    local nextRoot, nextPath
+                    if type(initializer) == 'number' then
+                        nextRoot, nextPath = ls.vm.fieldPathRoot(ast, initializer)
+                    end
+                    if type(nextRoot) ~= 'number' then
+                        return nil
+                    end
+                    branches[#branches+1] = {
+                        node = nextRoot,
+                        path = appendFieldPath(nextPath or {}, currentPath),
+                    }
+                end
+                for index = #branches, 1, -1 do
+                    pending[#pending+1] = branches[index]
+                end
             end
         end
     end
-    return nil
+
+    return resolvedName, resolvedPath
 end
 
 --- 内置词法引用：局部、形参、全局与同接收者的字段/方法。
@@ -299,35 +359,51 @@ ls.feature.provider.references(function (param, action)
         if type(root) ~= 'number' then
             return nil, nil
         end
-        local declaration = graph?.definitions?[root]
-        if not declaration then
-            local start = guide.getRange(ast, root)
-            declaration = param.vm:getVisibleLocals(param.uri, start)[ast.data[root]]
+        local function declarationOf(node)
+            local declaration = graph?.definitions?[node]
+            if not declaration then
+                local start = guide.getRange(ast, node)
+                declaration = param.vm:getVisibleLocals(param.uri, start)[ast.data[node]]
+            end
+            return declaration
         end
+
+        local declaration = declarationOf(root)
+        local currentPath = path or {}
         local seen = {}
-        while declaration and not seen[declaration] do
+        while declaration do
+            if seen[declaration] then
+                return nil, currentPath
+            end
             seen[declaration] = true
-            local initializer = graph?.initializers?[declaration]
+            local sources = graph?.valueReads?[root]
+            local source
+            local initializer
+            if sources ~= nil then
+                if sources == false or #sources ~= 1 then
+                    return nil, currentPath
+                end
+                source = sources[1]
+                initializer = graph?.declaredInitializers?[source]
+            else
+                if graph?.reassignedLocals?[declaration] or graph?.capturedWrites?[declaration] then
+                    return nil, currentPath
+                end
+                initializer = graph?.initializers?[declaration]
+                    or graph?.declaredInitializers?[declaration]
+            end
             if type(initializer) ~= 'number' then
-                break
+                return source or declaration, currentPath
             end
             local nextRoot, nextPath = ls.vm.fieldPathRoot(ast, initializer)
-            if type(nextRoot) == 'number' then
-                local nextDeclaration = graph?.definitions?[nextRoot]
-                if not nextDeclaration then
-                    local start = guide.getRange(ast, nextRoot)
-                    nextDeclaration = param.vm:getVisibleLocals(param.uri, start)[ast.data[nextRoot]]
-                end
-                declaration = nextDeclaration
-                local combined = {}
-                for _, key in ipairs(nextPath or {}) do combined[#combined+1] = key end
-                for _, key in ipairs(path or {}) do combined[#combined+1] = key end
-                path = combined
-            else
-                break
+            if type(nextRoot) ~= 'number' then
+                return source or declaration, currentPath
             end
+            currentPath = appendFieldPath(nextPath or {}, currentPath)
+            root = nextRoot
+            declaration = declarationOf(root)
         end
-        return declaration, path
+        return nil, currentPath
     end
 
     ---@param key VM.Value
@@ -421,7 +497,12 @@ ls.feature.provider.references(function (param, action)
         or kind == 'method' or kind == 'safe-method') then
             local sharedName, path = sharedGlobalFieldPath(param.vm, param.uri, ast, graph, receiver)
             if sharedName then
-                local fields = param.vm:getSharedEnvironmentFieldDefinitions(param.uri, nodeId, sharedName, path or {})
+                local fields = param.vm:getSharedEnvironmentFieldDefinitions(
+                    param.uri,
+                    nodeId,
+                    sharedName,
+                    appendFieldPath(path or {}, { key })
+                )
                 for uri, locations in pairs(fields or {}) do
                     local targetAst = param.vm.files[uri]
                     if targetAst then

@@ -350,6 +350,8 @@ end
     lt.assertEquals(results[1].uri, target)
     lt.assertEquals(results[1].range, { 0, 0 })
     lt.assertEquals(results[1].originRange, { start - 1, start + 7 })
+    local missing = assert(text:find("'case'", 1, true)) + 2
+    lt.assertEquals(#ls.feature.definition(caller, missing), 0)
     local hover = assert(ls.feature.hover(caller, start + 2))
     assert(hover.value:find(target, 1, true))
     assert(hover.value:find('`?/init.lua`', 1, true))

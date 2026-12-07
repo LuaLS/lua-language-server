@@ -1341,6 +1341,32 @@ comp<??>
     for _, item in ipairs(results) do
         found[item.label] = true
     end
+    assert(found['compute(first)'] and found['compute(first, second)'])
+end, { ['Lua.completion.callSnippet'] = 'Both' })
+
+TEST_FRAME([[
+---@overload fun(first: any, second: any)
+local function compute(first, ...) end
+comp<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        found[item.label] = true
+    end
+    assert(not found['compute(first, ...)'] and found['compute(first, second)'])
+end, { ['Lua.completion.callSnippet'] = 'Both' })
+
+TEST_FRAME([[
+---@overload fun(first: any, second?: any)
+local function compute(first) end
+comp<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        found[item.label] = true
+    end
     assert(not found['compute(first)'] and found['compute(first, second)'])
 end, { ['Lua.completion.callSnippet'] = 'Both' })
 

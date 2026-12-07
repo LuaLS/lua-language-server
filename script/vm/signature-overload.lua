@@ -61,10 +61,40 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
                 return nil, false
             end
             signatures[#signatures+1] = signature
-        elseif kind == 'cat-param' or kind == 'cat-return' then
+        elseif kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-vararg' then
             hasBaseSignature = true
         end
         current = ast.next[current]
+    end
+    if not hasBaseSignature then
+        local parameters = ast.first[nodeId]
+        local parameter = ast.first[parameters]
+        local fixed, variadic = 0, false
+        while parameter do
+            if ast.kind[parameter] == 'param' then
+                fixed = fixed + 1
+            elseif ast.kind[parameter] == 'vararg-param' then
+                variadic = true
+            end
+            parameter = ast.next[parameter]
+        end
+        for _, signature in ipairs(signatures) do
+            local count, required, open = 0, 0, signature.variadic == true
+            for _, entry in ipairs(signature.parameters) do
+                if entry.variadic or entry.spread then
+                    open = true
+                else
+                    count = count + 1
+                    if not entry.optional then
+                        required = count
+                    end
+                end
+            end
+            if variadic and fixed > count or not variadic and (open or fixed < required or fixed > count) then
+                hasBaseSignature = true
+                break
+            end
+        end
     end
     if hasBaseSignature then
         local signature, complete = ls.vm.evaluateDeclaredSignature(vm, uri, ast, nodeId, annotation)

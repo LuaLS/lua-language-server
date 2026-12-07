@@ -1719,6 +1719,79 @@ do
     lt.assertEquals(nextSignature.parameters, { { name = 'first', type = 'any' } })
 end
 
+for _, case in ipairs {
+    { [[---@overload fun(a: string, b: number)
+local function f(a) end
+return f]], 2 },
+    { [[---@overload fun(a: string)
+local function f(a, b) end
+return f]], 2 },
+    { [[---@overload fun(a: string, b: number)
+---@overload fun(a: boolean)
+local function f(a) end
+return f]], 3 },
+    { [[---@overload fun(a: string)
+---@overload fun(a: number)
+local function f(a) end
+return f]], 2 },
+    { [[---@overload fun(a: string, b?: number)
+local function f(a) end
+return f]], 1 },
+    { [[---@overload fun(a: string, b?: number)
+local function f(a, b) end
+return f]], 1 },
+    { [[---@overload fun(a: string, b?: number)
+local function f(a, b, c) end
+return f]], 2 },
+    { [[---@overload fun(a?: string, b: number)
+local function f(a) end
+return f]], 2 },
+    { [[---@overload fun(a?: string)
+local function f(a) end
+return f]], 1 },
+    { [[---@overload fun(a: string, b: number)
+local function f(a, ...) end
+return f]], 1 },
+    { [[---@overload fun(a: string, ...: number)
+local function f(a, ...) end
+return f]], 1 },
+    { [[---@overload fun(a: string, ...: number)
+local function f(a, b, ...) end
+return f]], 2 },
+    { [[---@overload fun(a: string, ...: number)
+local function f(a) end
+return f]], 2 },
+    { [[---@overload fun(a: string)
+---@return boolean
+local function f(a) end
+return f]], 2 },
+    { [[---@overload fun(a: string)
+---@param a any
+local function f(a) end
+return f]], 2 },
+    { [[---@overload fun(a: string, ...: number)
+---@vararg number
+local function f(a, ...) end
+return f]], 2 },
+} do
+    local value, complete = evaluateReturn(case[1])
+    assert(complete, case[1])
+    assert(ls.vm.isOverloadSet(value), case[1])
+    lt.assertEquals(#value.signatures, case[2], case[1])
+end
+
+expectReturn([[
+---@overload fun(a: string, b: number): 'overload'
+local function f(a) return 'base' end
+return f(true)
+]], 'base')
+
+expectReturn([[
+---@overload fun(a: string): 'overload'
+local function f(a, ...) return 'base' end
+return f('text')
+]], 'overload')
+
 expectReturn([[
 ---@overload fun(value: string): true
 ---@overload fun(value: integer): false

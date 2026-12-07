@@ -1,6 +1,179 @@
 ---@diagnostic disable: await-in-sync
 
 TEST_DEF [[
+---@class NestedPrototype
+local prototype = { nested = {} }
+function prototype.nested.<!run!>() end
+---@type NestedPrototype
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class DeepPrototype
+local prototype = { outer = { nested = {} } }
+function prototype.outer.nested.<!run!>() end
+---@type DeepPrototype
+local instance
+instance.outer.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class ReboundPrototype
+local prototype = { nested = {} }
+function prototype.nested.<!run!>() end
+prototype.nested = {}
+function prototype.nested.<!run!>() end
+---@type ReboundPrototype
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class IsolatedPrototype
+local prototype = { nested = {} }
+function prototype.nested.<!run!>() end
+---@class OtherPrototype
+local other = { nested = {} }
+function other.nested.run() end
+---@type IsolatedPrototype
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class ReassignedRoot
+local prototype = { nested = {} }
+prototype = { nested = {} }
+function prototype.nested.<!run!>() end
+---@type ReassignedRoot
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class ShadowedPrototype
+local prototype = { nested = {} }
+function prototype.nested.<!run!>() end
+do
+    local prototype = { nested = {} }
+    function prototype.nested.run() end
+end
+---@type ShadowedPrototype
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class PrototypeAncestor
+local prototype = { nested = {} }
+function prototype.nested.<!run!>() end
+---@class PrototypeDescendant: PrototypeAncestor
+---@type PrototypeDescendant
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class AncestorNested
+local parent = { nested = {} }
+function parent.nested.run() end
+---@class ChildOverrideNested: AncestorNested
+local child = { nested = {} }
+function child.nested.<!run!>() end
+---@type ChildOverrideNested
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class BlockingParent
+local parent = { nested = {} }
+function parent.nested.<!run!>() end
+---@class BlockingChild: BlockingParent
+local child = { nested = {} }
+---@type BlockingChild
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_FRAME([[
+---@type CrossNested
+local instance
+instance.nested.<?run?>()
+]], function (marks, uri, scope)
+    local source = scope.uri / 'cross-nested.lua'
+    local text, targets = test.catch([[
+---@class CrossNested
+local prototype = { nested = {} }
+function prototype.nested.<!run!>() end
+]], '!')
+    local file <close> = ls.file.setServerText(source, text)
+    assert(scope:awaitSnapshot(source))
+    local function check(expected)
+        local results = ls.feature.definition(uri, marks['?'][1][1])
+        lt.assertEquals(#results, expected and 1 or 0)
+        if expected then
+            lt.assertEquals(results[1].uri, source)
+            lt.assertEquals(results[1].range, expected)
+        end
+    end
+    check(targets['!'][1])
+    local updated, updatedTargets = test.catch([[
+---@class CrossNested
+local prototype = { nested = {} }
+
+function prototype.nested.<!run!>() end
+]], '!')
+    file:setServerText(updated)
+    assert(scope:awaitSnapshot(source))
+    check(updatedTargets['!'][1])
+    file:setServerText('---@class CrossNested\nlocal prototype = { nested = {} }\n')
+    assert(scope:awaitSnapshot(source))
+    check(nil)
+end)
+
+TEST_DEF [[
+---@class IndexedNested
+local prototype = { nested = {} }
+prototype.nested = { <!run!> = <!function () end!> }
+---@type IndexedNested
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class BeforePrototype
+local prototype = { nested = {} }
+---@type BeforePrototype
+local instance
+instance.nested.<?run?>()
+function prototype.nested.<!run!>() end
+]]
+
+TEST_DEF [[
+---@class AliasNested
+local prototype = { nested = {} }
+function prototype.nested.<!run!>() end
+---@type AliasNested
+local instance
+local alias = instance
+alias.nested.<?run?>()
+]]
+
+TEST_DEF [[
+---@class DeclaredNested
+---@field <!run!> <!fun()!>
+---@class DeclaredRoot
+---@field nested DeclaredNested
+local prototype = { nested = {} }
+function prototype.nested.run() end
+---@type DeclaredRoot
+local instance
+instance.nested.<?run?>()
+]]
+
+TEST_DEF [[
 ---@class Foo
 local Foo = {}
 function Foo:<!bar!>() end
@@ -139,6 +312,80 @@ TEST_DEF [[
 local instance
 return instance.<?value?>
 ]]
+
+TEST_DEF [[
+---@class First
+---@field <!value!> string
+---@class Second
+---@field value integer
+---@class Child: First, Second
+---@type Child
+local instance
+return instance.<?value?>
+]]
+
+TEST_DEF [[
+---@class First
+---@field value string
+---@class Second
+---@field <!value!> integer
+---@class Child: Second, First
+---@type Child
+local instance
+return instance.<?value?>
+]]
+
+TEST_DEF [[
+---@class First
+---@field value string
+---@class Second
+---@field value integer
+---@class Child: First, Second
+---@field <!value!> boolean
+---@type Child
+local instance
+return instance.<?value?>
+]]
+
+TEST_FRAME([[
+---@type InheritedChild
+local instance
+return instance.<?value?>
+]], function (marks, uri, scope)
+    local source = scope.uri / 'parent-fields.lua'
+    local text, targets = test.catch([[
+---@class InheritedFirst
+---@field <!value!> string
+---@class InheritedSecond
+---@field value integer
+---@class InheritedChild: InheritedFirst, InheritedSecond
+]], '!')
+    local file <close> = ls.file.setServerText(source, text)
+    assert(scope:awaitSnapshot(source))
+    local function check(expected)
+        local results = ls.feature.definition(uri, marks['?'][1][1])
+        lt.assertEquals(#results, expected and 1 or 0)
+        if expected then
+            lt.assertEquals(results[1].uri, source)
+            lt.assertEquals(results[1].range, expected)
+        end
+    end
+    check(targets['!'][1])
+
+    local updated, updatedTargets = test.catch([[
+---@class InheritedFirst
+---@class InheritedSecond
+---@field <!value!> integer
+---@class InheritedChild: InheritedFirst, InheritedSecond
+]], '!')
+    file:setServerText(updated)
+    assert(scope:awaitSnapshot(source))
+    check(updatedTargets['!'][1])
+
+    file:setServerText('---@class InheritedFirst\n---@class InheritedSecond\n---@class InheritedChild: InheritedFirst, InheritedSecond\n')
+    assert(scope:awaitSnapshot(source))
+    check(nil)
+end)
 
 TEST_DEF [[
 ---@type { <!value!>: number, other: number }
@@ -905,6 +1152,30 @@ function Item:<!run!>() end
 ---@type table<number, table<number, Item>>
 local items
 local result = items[1][1].<?run?>
+]]
+
+TEST_DEF [[
+---@type { [1]?: <!{}!> }
+local values
+local <!value!> = values[1]
+print(<?value?>)
+]]
+
+TEST_DEF [[
+---@class OptionalIndexed
+---@field [1]? <!{}!>
+local values
+local <!value!> = values[1]
+print(<?value?>)
+]]
+
+TEST_DEF [[
+---@alias FirstEmpty <!{}!>
+---@alias SecondEmpty <!{}!>
+---@type { [1]?: FirstEmpty | SecondEmpty }
+local values
+local <!value!> = values[1]
+print(<?value?>)
 ]]
 
 TEST_DEF [[

@@ -2080,6 +2080,95 @@ end
 ---@class VM
 local M = Class 'VM'
 
+--- 查询类字段是否有显式声明，不包括类绑定写入。
+---@param value? VM.Value
+---@param key VM.Value
+---@return VM.FieldStatus
+function M:getDeclaredClassFieldStatus(value, key)
+    local expanded, complete = ls.vm.expandAliases(value)
+    local abstract = complete and ls.vm.asType(expanded)
+    if not abstract then
+        return 'unknown'
+    end
+    local classes = abstract.classes
+    if not classes then
+        return 'unknown'
+    end
+    local _, _, status = evaluateClassField(self, classes, key, true, abstract.arguments, nil, nil, nil, true)
+    return status
+end
+
+--- 按类继承顺序查询嵌套路径上的类绑定写入。
+---@param value? VM.Value
+---@param path (string|number|boolean)[]
+---@return VM.Declarations?
+function M:getClassNestedFieldDefinitions(value, path)
+    local expanded, complete = ls.vm.expandAliases(value)
+    local abstract = complete and ls.vm.asType(expanded)
+    local queue = {}
+    for _, class in ipairs(abstract?.classes or {}) do
+        queue[#queue+1] = { declaration = class, arguments = abstract?.arguments }
+    end
+    local visited = {}
+    local cursor = 1
+    while cursor <= #queue do
+        local target = queue[cursor]
+        cursor = cursor + 1
+        local class = target.declaration
+        local key = '{}:{}' % { class.uri, class.node }
+        if visited[key] then
+            goto continue
+        end
+        visited[key] = true
+        local ast = assert(self.files[class.uri])
+        local graph = assert(self:getGraph(class.uri))
+        local locations = {}
+        for _, write in ipairs(graph.fieldWrites or {}) do
+            local root, writePath = ls.vm.fieldPathRoot(ast, write.target)
+            local binding = root and graph.definitions[root]
+            if binding and graph.classTypes[binding] == class.node
+            and writePath and ls.vm.fieldPathsEqual(path, writePath) then
+                local receiver = ast.first[write.target]
+                locations[#locations+1] = ast.next[receiver]
+            end
+        end
+        if #locations > 0 then
+            return { [class.uri] = locations }
+        end
+        local base = annotation.declarationBody(ast, class.node)
+        local bindings
+        if ast.kind[base] == 'cat-generics' then
+            local parameters = annotation.genericParameters(self, class)
+            if not parameters or not target.arguments or #parameters ~= target.arguments.n then
+                return nil
+            end
+            bindings = {}
+            for index, parameter in ipairs(parameters) do
+                bindings[parameter] = { target.arguments[index], n = 1 }
+            end
+            base = ast.next[base]
+        end
+        while base do
+            local kind = ast.kind[base]
+            if kind == 'cat-name' or kind == 'cat-generic' then
+                local parent, parentComplete = ls.vm.evaluateType(self, class.uri, base, nil, bindings)
+                if parentComplete then
+                    parent, parentComplete = ls.vm.expandAliases(parent)
+                end
+                if not parentComplete then
+                    return nil
+                end
+                local parentType = ls.vm.asType(parent)
+                for _, declaration in ipairs(parentType?.classes or {}) do
+                    queue[#queue+1] = { declaration = declaration, arguments = parentType?.arguments }
+                end
+            end
+            base = ast.next[base]
+        end
+        ::continue::
+    end
+end
+
 ---@param context VM.Evaluation
 ---@param classes VM.TypeDeclaration[]
 ---@param fieldName string

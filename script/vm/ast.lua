@@ -1786,15 +1786,34 @@ function VM:getDefinitions(uri, nodeId)
     local sharedReceiver = memberReceiver and isSharedEnvironment(self, uri, memberReceiver, {})
     if member and not sharedReceiver then
         local definitions = self:getFieldDefinitions(uri, nodeId)
-        if definitions then
-            return next(definitions) and definitions or nil
-        end
         local root, path = environmentRoot(ast, nodeId)
         if root and path then
             local offset = guide.getRange(ast, nodeId)
             local locations = {}
             local rootName = ast.data[root]
             local rootDeclaration = graph.definitions[root]
+            local declaredType = rootDeclaration and graph.declaredTypes[rootDeclaration]
+            local receiverValue, receiverComplete
+            local receiverStatus = 'unknown'
+            if #path > 1 and rootDeclaration then
+                if declaredType then
+                    receiverValue, receiverComplete = ls.vm.evaluateType(self, uri, declaredType)
+                else
+                    receiverValue, receiverComplete = self:evaluate(uri, root)
+                end
+                if receiverComplete then
+                    receiverStatus = self:getDeclaredClassFieldStatus(receiverValue, path[1])
+                end
+            end
+            if receiverComplete and #path > 1 and receiverStatus == 'missing' then
+                local locations = self:getClassNestedFieldDefinitions(receiverValue, path)
+                if locations then
+                    return locations
+                end
+            end
+            if definitions then
+                return next(definitions) and definitions or nil
+            end
             local rootIsEnvironment = graph.environments[root] == true
             local fieldRoots = {}
             local receiver = rootDeclaration and graph.receiverAliases[rootDeclaration]
@@ -1990,6 +2009,9 @@ function VM:getDefinitions(uri, nodeId)
             if next(locations) then
                 return locations
             end
+        end
+        if definitions then
+            return next(definitions) and definitions or nil
         end
     end
     local declaration = graph.definitions[nodeId]

@@ -319,6 +319,7 @@ local function intersectTypeMember(left, right, never, seen, active)
             return nil, false
         end
         result.indexer = leftType?.indexer or rightType?.indexer
+        result.indexerSources = leftType?.indexerSources or rightType?.indexerSources
         result.indexers = leftType?.indexers or rightType?.indexers
         return result, true
     end
@@ -457,7 +458,7 @@ function ls.vm.subtractTypes(left, right)
 end
 
 ---@alias VM.RecordFieldNode { name: string, nameNode: integer, type: integer, optional?: true }
----@alias VM.IndexFieldNode { key: integer, value: integer }
+---@alias VM.IndexFieldNode { key: integer, value: integer, optional?: boolean }
 
 --- 取得仅包含索引声明的表注解节点。
 ---@param ast LuaParser.Ast
@@ -470,13 +471,13 @@ function ls.vm.indexTableFieldNodes(ast, nodeId)
     local fields = {}
     local field = ast.first[nodeId]
     while field do
-        if ast.data[field] == 'index' then
+        if ast.data[field] == 'index' or ast.data[field] == 'index-optional' then
             local key = ast.first[field]
             local value = key and ast.next[key]
             if not key or not value then
                 return
             end
-            fields[#fields+1] = { key = key, value = value }
+            fields[#fields+1] = { key = key, value = value, optional = ast.data[field] == 'index-optional' }
         end
         field = ast.next[field]
     end
@@ -506,7 +507,7 @@ function ls.vm.indexTableNodes(ast, nodeId)
         return
     end
     local field = ast.first[nodeId]
-    if ast.data[field] == 'index' and not ast.next[field] then
+    if (ast.data[field] == 'index' or ast.data[field] == 'index-optional') and not ast.next[field] then
         local key = ast.first[field]
         local value = ast.next[key]
         if value then
@@ -526,7 +527,8 @@ function ls.vm.recordFieldNodes(ast, nodeId)
     local fields = {}
     local field = ast.first[nodeId]
     while field do
-        if ast.kind[field] == 'cat-table-field' and ast.data[field] ~= 'index' then
+        if ast.kind[field] == 'cat-table-field'
+        and ast.data[field] ~= 'index' and ast.data[field] ~= 'index-optional' then
             local name = ast.first[field]
             local typeNode = name and ast.next[name]
             if ast.kind[name] ~= 'cat-entry-name' or not typeNode then
@@ -541,7 +543,7 @@ function ls.vm.recordFieldNodes(ast, nodeId)
         end
         field = ast.next[field]
     end
-    if #fields > 0 then
+    if #fields > 0 or not ast.first[nodeId] then
         return fields
     end
 end
@@ -909,11 +911,17 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
             if not complete then
                 return nil, false
             end
-            fields[index] = { key = key, value = value }
+            if field.optional then
+                local values = ls.vm.createUnion()
+                values:add(value)
+                values:add(nil)
+                value = values:result()
+            end
+            fields[index] = { key = key, value = value, sources = { [uri] = { field.key } } }
         end
         local result
         if #fields == 1 then
-            result = ls.vm.createIndexTable(fields[1].key, fields[1].value)
+            result = ls.vm.createIndexTable(fields[1].key, fields[1].value, fields[1].sources)
         else
             result = ls.vm.createMultiIndexTable(fields)
         end
@@ -929,9 +937,13 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
                     name = field.name,
                     value = value,
                     optional = field.optional,
+                    sources = { [uri] = { field.nameNode } },
                 }
             end
             result.fields = entries
+        end
+        if kind == 'cat-table' and nodeId then
+            result.typeSources = { [uri] = { nodeId } }
         end
         return result, true
     end
@@ -950,7 +962,11 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
                 sources = { [uri] = { field.nameNode } },
             }
         end
-        return ls.vm.createRecord(fields), true
+        local result = ls.vm.createRecord(fields)
+        if nodeId then
+            result.typeSources = { [uri] = { nodeId } }
+        end
+        return result, true
     end
     if kind == 'cat-array' then
         local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri)
@@ -991,8 +1007,27 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
         if kind == 'cat-subtract' then
             return ls.vm.subtractTypes(left, right), true
         end
-        if kind == 'cat-intersection' then
-            return ls.vm.intersectTypes(left, right, seen)
+        if kind == 'cat-intersection' and nodeId then
+            local value, complete = ls.vm.intersectTypes(left, right, seen)
+            if not complete then
+                return nil, false
+            end
+            local members = ls.vm.asUnion(value) or { value, n = 1 }
+            local result = ls.vm.createUnion()
+            for index = 1, members.n do
+                local member = members[index]
+                local abstract = ls.vm.asType(member)
+                if abstract and (abstract.fields or abstract.indexer or abstract.indexers) then
+                    local copy = ls.vm.createType(abstract.type)
+                    for key, field in pairs(abstract) do
+                        copy[key] = field
+                    end
+                    copy.typeSources = { [uri] = { nodeId } }
+                    member = copy
+                end
+                result:add(member)
+            end
+            return result:result(), true
         end
         local members = ls.vm.createUnion()
         members:add(left)

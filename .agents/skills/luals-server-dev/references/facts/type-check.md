@@ -275,3 +275,10 @@
 - 证据：`test/vm/evaluation.lua` 验证函数体形参的索引键和值类型、`K: integer` 约束，以及 `inferKey(number[])` 返回 `integer`；`test/feature/diagnostic-vm.lua` 验证数组实参传给 `table<K, number>` 和 `table<K, number>` 形参传给数组参数均不报告 `param-type-mismatch`；`test/vm/type-compatibility.lua` 验证 `table<any, number>` 与 `number[]` 双向兼容。
 - 代码：`script/vm/signature.lua` 的 `evaluateParameter` 以泛型绑定重新求值复合形参表达式；`Inference:inferCompoundArgument` 将 `table<K, V>` 拆成键和值节点，数组实参以 `integer` 和元素类型分别提供候选，再由 `addCandidate` 绑定泛型。
 - 状态：成立（2026-12-06）；`vm.evaluation`、`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过。
+
+## T28 空表注解与缺字段
+
+- 断言：空表注解求为没有已声明字段的记录，读取具名缺失字段得到 `nil` 并报告 `undefined-field`；宽泛 `table` 的缺字段保持未知、不报告该诊断。
+- 证据：`test/vm/evaluation.lua` 的空记录及缺字段读取；`test/feature/diagnostic-vm.lua` 的空记录与宽泛表正反例。
+- 代码：`script/vm/annotation.lua` 识别空记录；`script/vm/field.lua` 与 `script/feature/diagnostic/providers/undefined-field.lua` 使用现有记录字段规则。
+- 状态：成立（2026-12-06）；目标工程语义诊断入口尚未恢复，基线不可测。

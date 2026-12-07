@@ -1,3 +1,5 @@
+---@diagnostic disable: await-in-sync
+
 TEST_DEF [[
 ---@class Foo
 local Foo = {}
@@ -903,6 +905,115 @@ function Item:<!run!>() end
 ---@type table<number, table<number, Item>>
 local items
 local result = items[1][1].<?run?>
+]]
+
+TEST_DEF [[
+---@type <!{}!>
+local <!value!>
+print(<?value?>)
+]]
+
+TEST_DEF [[
+local original = {}
+local <!value!> = original
+print(<?value?>)
+]]
+
+TEST_DEF [[
+---@alias First <!{}!>
+---@alias Second <!{}!>
+---@type First | Second
+local <!value!>
+print(<?value?>)
+]]
+
+TEST_DEF [[
+---@type <!{ x: number } & { y: string }!>
+local <!value!>
+print(<?value?>)
+]]
+
+TEST_DEF [[
+---@alias Empty {}
+---@type <!Empty & any!>
+local <!value!>
+print(<?value?>)
+]]
+
+TEST_DEF [[
+---@generic T
+---@param input T
+---@return T & any
+---@return T
+local function split(input) end
+
+---@type <!{}!>
+local input
+local intersection, <!value!> = split(input)
+print(<?value?>)
+]]
+
+TEST_FRAME([[
+---@type ExternalRecord
+local <!value!>
+print(<?value?>)
+]], function (marks, uri, scope)
+    local source = scope.uri / 'external-record.lua'
+    local text, sourceMarks = test.catch('---@alias ExternalRecord <!{}!>\n', '!')
+    local file <close> = ls.file.setServerText(source, text)
+    assert(scope:awaitSnapshot(source))
+    local function check(expected)
+        local results = ls.feature.definition(uri, marks['?'][1][1])
+        local byUri = {}
+        for _, result in ipairs(results) do
+            byUri[result.uri] = result.range
+        end
+        lt.assertEquals(#results, expected and 2 or 1)
+        lt.assertEquals(byUri[uri], marks['!'][1])
+        lt.assertEquals(byUri[source], expected)
+    end
+    check(sourceMarks['!'][1])
+
+    local updated, updatedMarks = test.catch('\n---@alias ExternalRecord <!{ x: string }!>\n', '!')
+    file:setServerText(updated)
+    assert(scope:awaitSnapshot(source))
+    check(updatedMarks['!'][1])
+
+    file:setServerText('---@alias ExternalRecord string\n')
+    assert(scope:awaitSnapshot(source))
+    check(nil)
+end)
+
+TEST_DEF [[
+---@class Indexed<V>: { [number]: V }
+---@type Indexed<<!{}!>>
+local items
+
+---@generic T
+---@param items T
+---@return fun<V>(items: { [number]: V }): V
+---@return T
+local function iterator(items) end
+
+for <!value!> in iterator(items) do
+    print(<?value?>)
+end
+]]
+
+TEST_DEF [[
+---@class Indexed<K, V>: { [K]: V }
+---@type Indexed<number, <!{}!>>
+local items
+
+---@generic T
+---@param items T
+---@return fun<V>(items: { [number]: V }): V
+---@return T
+local function iterator(items) end
+
+for <!value!> in iterator(items) do
+    print(<?value?>)
+end
 ]]
 
 TEST_DEF [[

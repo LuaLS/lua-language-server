@@ -1,5 +1,7 @@
 ---@diagnostic disable: await-in-sync
 
+local guide = require 'parser.guide'
+
 TEST_DEF [[
 X.<!y!> = 1
 
@@ -106,6 +108,105 @@ local value
 value[<?1?>]
 ]]
 
+TEST_FRAME([[
+---@type { [<!1!>]?: {} }
+local value
+return value[<?1?>]
+]], function (marks, uri, scope)
+    local ast = assert(scope.vm:getCurrentSnapshot(uri))
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' then
+            local receiver, complete = scope.vm:evaluate(uri, ast.first[node])
+            assert(complete, 'receiver evaluation incomplete')
+            local record = assert(ls.vm.asType(receiver), 'receiver is not a record')
+            assert(record.indexerSources, 'index source missing from receiver')
+            local definitions = scope.vm:getFieldDefinitions(uri, node)
+            assert(definitions and definitions[uri], 'index definition missing')
+            lt.assertEquals(#definitions[uri], 1)
+            local start, finish = guide.getRange(ast, definitions[uri][1])
+            lt.assertEquals({ start, finish }, marks['!'][1])
+            local results = ls.feature.definition(uri, marks['?'][1][1])
+            lt.assertEquals(#results, 1)
+            lt.assertEquals(results[1].range, marks['!'][1])
+            return
+        end
+    end
+    error('index node missing')
+end)
+
+TEST_DEF [[
+---@type { [<!'key'!>]?: string }
+local value
+return value.<?key?>
+]]
+
+TEST_DEF [[
+---@alias Optional<T> { [<!'key'!>]?: T }
+---@type Optional<string>
+local value
+return value.<?key?>
+]]
+
+TEST_DEF [[
+---@alias First { [<!'key'!>]?: string }
+---@alias Second { [<!'key'!>]?: string }
+---@type First | Second
+local value
+return value.<?key?>
+]]
+
+TEST_DEF [[
+---@alias First { [<!'key'!>]?: string, [number]: boolean }
+---@alias Second { [<!'key'!>]?: string, [number]: boolean }
+---@type First | Second
+local value
+return value.<?key?>
+]]
+
+TEST_DEF [[
+---@type { [number]: boolean, [<!1!>]?: string }
+local value
+return value[<?1?>]
+]]
+
+TEST_DEF [[
+---@type { ['key']?: string, <!name!>: boolean }
+local value
+return value.<?name?>
+]]
+
+TEST_FRAME([[
+---@type IndexedAlias
+local value
+return value.<?key?>
+]], function (marks, uri, scope)
+    local source = scope.uri / 'index-alias.lua'
+    local text, sourceMarks = test.catch([[
+---@alias IndexedAlias { [<!'key'!>]?: string }
+]], '!')
+    local file <close> = ls.file.setServerText(source, text)
+    assert(scope:awaitSnapshot(source))
+    local results = ls.feature.definition(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, source)
+    lt.assertEquals(results[1].range, sourceMarks['!'][1])
+
+    local updated, updatedMarks = test.catch([[
+
+---@alias IndexedAlias { [<!'key'!>]?: number }
+]], '!')
+    file:setServerText(updated)
+    assert(scope:awaitSnapshot(source))
+    results = ls.feature.definition(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].uri, source)
+    lt.assertEquals(results[1].range, updatedMarks['!'][1])
+
+    file:setServerText('---@alias IndexedAlias { [\'other\']?: number }')
+    assert(scope:awaitSnapshot(source))
+    lt.assertEquals(#ls.feature.definition(uri, marks['?'][1][1]), 0)
+end)
+
 TEST_DEF [[
 ---@class StringParent
 ---@field [<!'key'!>]? {}
@@ -147,7 +248,7 @@ return value[<?1?>]
 
 TEST_DEF [[
 ---@class Indexed
----@field [number] string
+---@field [<!number!>] string
 ---@type Indexed
 local value
 return value[<?1?>]

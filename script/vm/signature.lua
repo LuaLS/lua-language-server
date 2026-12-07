@@ -884,6 +884,35 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         local abstract = ls.vm.asType(expanded)
         local key, value
         local indexer, array, tuple = abstract?.indexer, abstract?.array, abstract?.tuple
+        local classes = abstract?.classes
+        if not indexer and classes and #classes == 1 then
+            local declaration = classes[1]
+            local targetAst = assert(vm.files[declaration.uri])
+            local base = annotation.declarationBody(targetAst, declaration.node)
+            local bindings
+            if targetAst.kind[base] == 'cat-generics' then
+                local parameters = annotation.genericParameters(vm, declaration)
+                local arguments = abstract?.arguments
+                if not parameters or not arguments or #parameters ~= arguments.n then
+                    return false
+                end
+                bindings = {}
+                for index, parameter in ipairs(parameters) do
+                    bindings[parameter] = { arguments[index], n = 1 }
+                end
+                base = targetAst.next[base]
+            end
+            if base and targetAst.kind[base] == 'cat-table' then
+                local following = targetAst.next[base]
+                if not following or targetAst.kind[following] == 'cat-tail' then
+                    local shape, shapeComplete = ls.vm.evaluateType(vm, declaration.uri, base, nil, bindings)
+                    if not shapeComplete then
+                        return false
+                    end
+                    indexer = ls.vm.asType(shape)?.indexer
+                end
+            end
+        end
         if indexer then
             key, value = indexer[1], indexer[2]
         elseif array then

@@ -7,8 +7,10 @@
 ---@field array? VM.ValuePack
 ---@field tuple? VM.ValuePack
 ---@field indexer? VM.ValuePack
+---@field indexerSources? VM.Declarations
 ---@field indexers? VM.IndexField[]
 ---@field fields? VM.RecordField[]
+---@field typeSources? VM.Declarations
 ---@field classes? VM.TypeDeclaration[]
 ---@field arguments? VM.ValuePack
 ---@field aliases? VM.TypeDeclaration[]
@@ -47,10 +49,12 @@ end
 --- 创建保留声明键和值的单索引表类型。
 ---@param key? VM.Value
 ---@param value? VM.Value
+---@param sources? VM.Declarations
 ---@return VM.Type
-function ls.vm.createIndexTable(key, value)
+function ls.vm.createIndexTable(key, value, sources)
     local result = ls.vm.createType('table')
     result.indexer = { key, value, n = 2 }
+    result.indexerSources = sources
     return result
 end
 
@@ -108,7 +112,7 @@ end
 function ls.vm.findIndexField(abstract, key, prefer)
     local fields = abstract.indexers
     if abstract.indexer then
-        fields = { { key = abstract.indexer[1], value = abstract.indexer[2] } }
+        fields = { { key = abstract.indexer[1], value = abstract.indexer[2], sources = abstract.indexerSources } }
     end
     if not fields then
         return nil, true, false
@@ -211,6 +215,8 @@ function ls.vm.mergeFieldSources(left, right)
     return result
 end
 
+local sameSlot
+
 ---@param left? VM.Value
 ---@param right? VM.Value
 ---@param seen table<table, table<table, VM.Value>>
@@ -239,7 +245,11 @@ local function mergeEqualFieldSources(left, right, seen)
     end
     local leftFields, rightFields = a.fields, b.fields
     local leftTuple, rightTuple = a.tuple, b.tuple
-    if not (leftFields and rightFields or leftTuple and rightTuple) then
+    local leftIndex, rightIndex = a.indexer, b.indexer
+    local leftIndexes, rightIndexes = a.indexers, b.indexers
+    if not (leftFields and rightFields or leftTuple and rightTuple
+        or leftIndex and rightIndex or leftIndexes and rightIndexes
+        or a.typeSources or b.typeSources) then
         return left
     end
     seen[a] = seen[a] or {}
@@ -251,6 +261,36 @@ local function mergeEqualFieldSources(left, right, seen)
         result[key] = value
     end
     seen[a][b] = result
+    result.typeSources = ls.vm.mergeFieldSources(a.typeSources, b.typeSources)
+    if leftIndex and rightIndex then
+        result.indexer = {
+            mergeEqualFieldSources(leftIndex[1], rightIndex[1], seen),
+            mergeEqualFieldSources(leftIndex[2], rightIndex[2], seen),
+            n = 2,
+        }
+        result.indexerSources = ls.vm.mergeFieldSources(a.indexerSources, b.indexerSources)
+    end
+    if leftIndexes and rightIndexes then
+        local indexes = {}
+        local used = {}
+        for index, field in ipairs(leftIndexes) do
+            indexes[index] = field
+            for otherIndex, other in ipairs(rightIndexes) do
+                if not used[otherIndex]
+                and sameSlot(field.key, other.key, {})
+                and sameSlot(field.value, other.value, {}) then
+                    used[otherIndex] = true
+                    indexes[index] = {
+                        key = mergeEqualFieldSources(field.key, other.key, seen),
+                        value = mergeEqualFieldSources(field.value, other.value, seen),
+                        sources = ls.vm.mergeFieldSources(field.sources, other.sources),
+                    }
+                    break
+                end
+            end
+        end
+        result.indexers = indexes
+    end
     if leftFields and rightFields then
         local fields = {}
         for index, field in ipairs(leftFields) do
@@ -310,7 +350,7 @@ end
 ---@param right? VM.Value
 ---@param seen? table<VM.Type, table<VM.Type, true>>
 ---@return boolean
-local function sameSlot(left, right, seen)
+sameSlot = function (left, right, seen)
     local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
     if not leftUnion and not rightUnion then
         return ls.vm.sameTypeMember(left, right, seen)
@@ -344,9 +384,10 @@ local function sameAbstractType(leftType, rightType, seen)
     local leftSlots, rightSlots = leftType.array or leftType.tuple, rightType.array or rightType.tuple
     if leftType.indexer or rightType.indexer then
         local a, b = leftType.indexer, rightType.indexer
-        return a ~= nil and b ~= nil and sameSlot(a[1], b[1], seen) and sameSlot(a[2], b[2], seen)
-    end
-    if leftType.indexers or rightType.indexers then
+        if not a or not b or not sameSlot(a[1], b[1], seen) or not sameSlot(a[2], b[2], seen) then
+            return false
+        end
+    elseif leftType.indexers or rightType.indexers then
         local leftFields, rightFields = leftType.indexers, rightType.indexers
         if not leftFields or not rightFields or #leftFields ~= #rightFields then
             return false
@@ -367,6 +408,9 @@ local function sameAbstractType(leftType, rightType, seen)
                 return false
             end
         end
+    end
+    if (leftType.indexer or leftType.indexers)
+    and not (leftType.fields or rightType.fields or leftSlots or rightSlots) then
         return true
     end
     if leftType.fields or rightType.fields then

@@ -495,21 +495,31 @@ ls.feature.provider.definition(function (param, action)
 end)
 
 ---@param value? VM.Value
----@param callback fun(signature: VM.Signature)
-local function eachSignature(value, callback)
+---@param includeTypeSources boolean
+---@param callback fun(uri: Uri, node: integer)
+local function eachValueSource(value, includeTypeSources, callback)
     local expanded = ls.vm.expandAliases(value)
     local union = ls.vm.asUnion(expanded)
     if union then
         for _, member in union:each() do
-            eachSignature(member, callback)
+            eachValueSource(member, includeTypeSources, callback)
         end
     elseif ls.vm.isSignature(expanded) then
         ---@cast expanded VM.Signature
-        callback(expanded)
+        if expanded.uri and expanded.node then
+            callback(expanded.uri, expanded.node)
+        end
     elseif ls.vm.isOverloadSet(expanded) then
         ---@cast expanded VM.OverloadSet
         for _, signature in ipairs(expanded.signatures) do
-            callback(signature)
+            eachValueSource(signature, includeTypeSources, callback)
+        end
+    elseif includeTypeSources then
+        local abstract = ls.vm.asType(expanded)
+        for uri, nodes in pairs(abstract?.typeSources or {}) do
+            for _, node in ipairs(nodes) do
+                callback(uri, node)
+            end
         end
     end
 end
@@ -565,11 +575,8 @@ ls.feature.provider.definition(function (param, action)
     end
     local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
     local originRange = { originStart, originFinish }
-    eachSignature(value, function (signature)
-        local uri, source = signature.uri, signature.node
-        if not uri or not source then
-            return
-        end
+    local kind = param.snapshot.kind[nodeId]
+    eachValueSource(value, kind == 'read' or declarationKinds[kind] == true, function (uri, source)
         local ast = param.vm.files[uri]
         if not ast then
             return

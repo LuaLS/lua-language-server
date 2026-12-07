@@ -1466,6 +1466,62 @@ return value?[1]
 ]], 'boolean | nil', { nonestandardSymbols = { '?[' } })
 
 expectReturnType([[
+---@type { [1]?: string }
+local value
+return value[1]
+]], 'string | nil')
+
+expectReturnType([[
+---@type {}
+local value
+return value
+]], '{}')
+
+expectReturn([[
+---@type {}
+local value
+return value.missing
+]], nil)
+
+expectReturnType([[
+---@type { ['key']?: string }
+local value
+return value.key
+]], 'string | nil')
+
+expectReturnType([[
+---@type { [1]?: string, [number]: boolean }
+local value
+return value[1]
+]], 'string | nil')
+
+expectReturnType([[
+---@type { [1]?: string, [number]: boolean }
+local value
+return value[2]
+]], 'boolean')
+
+expectReturnType([[
+---@type { [1]?: string, [number]: boolean }
+local value
+---@type number
+local key
+return value[key]
+]], 'string | nil | boolean')
+
+expectReturnType([[
+---@type { [1]?: string, a: boolean } | { [1]?: string, b: number }
+local value
+return value.a
+]], 'boolean | nil')
+
+expectReturn([[
+---@type fun<T>(values: { [1]?: T }): T
+local function infer(values) end
+return infer({ [1] = 42 })
+]], 42)
+
+expectReturnType([[
 ---@class IndexedBase
 ---@field [number] string
 ---@class IndexedChild: IndexedBase

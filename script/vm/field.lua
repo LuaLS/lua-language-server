@@ -1130,12 +1130,11 @@ local function declaredIndex(vm, target, key)
                 return nil, false
             end
             local valueNode = ast.next[keyNode]
-            local keyKind = ast.kind[keyNode]
-            local sources
-            if keyKind == 'cat-string' or keyKind == 'cat-integer' or keyKind == 'cat-boolean' then
-                sources = { [declaration.uri] = { keyNode } }
-            end
-            fields[#fields+1] = { key = indexKey, value = valueNode or false, sources = sources }
+            fields[#fields+1] = {
+                key = indexKey,
+                value = valueNode or false,
+                sources = { [declaration.uri] = { keyNode } },
+            }
             if valueNode then
                 optionalFields[valueNode] = mode == 'index-optional'
             end
@@ -1670,7 +1669,11 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
             if target.shape then
                 fields = target.shape.indexers or {}
                 if target.shape.indexer then
-                    fields = { { key = target.shape.indexer[1], value = target.shape.indexer[2] } }
+                    fields = { {
+                        key = target.shape.indexer[1],
+                        value = target.shape.indexer[2],
+                        sources = target.shape.indexerSources,
+                    } }
                 end
                 field, complete, found, exact, selected = ls.vm.findIndexField(ls.vm.createMultiIndexTable(fields), key)
                 optionalFields = {}
@@ -2233,6 +2236,13 @@ function M:getFieldDefinitions(uri, nodeId)
                 evaluateClassField(self, classes, key, true, abstract?.arguments, function (locations)
                     definitions = ls.vm.mergeFieldSources(definitions, locations)
                 end)
+            end
+            if abstract and key ~= nil and (abstract.indexer or abstract.indexers) then
+                local _, complete, found, _, selected = ls.vm.findIndexField(abstract, key)
+                local sources = selected?.sources
+                if complete and found and sources then
+                    definitions = ls.vm.mergeFieldSources(definitions, sources)
+                end
             end
             for _, field in ipairs(abstract?.fields or {}) do
                 if kind == 'string' and field.name == key then

@@ -1366,6 +1366,18 @@ Consume(t.<?bar?>)
 ]], { 'undefined-field' })
 
 expectDiagnostics([[
+---@type {}
+local value
+Consume(value.<?missing?>)
+]], { 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
+---@type table
+local value
+Consume(value.missing)
+]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
 local t = {}
 t.bar = 1
 Consume(t.bar)

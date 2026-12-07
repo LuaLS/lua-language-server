@@ -37,6 +37,13 @@
 - 代码：`script/vm/annotation.lua`、`script/vm/signature-alias.lua`、`script/vm/field.lua`。
 - 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
 
+## VM：可选索引记录
+
+- 断言：可选索引记录的命中值包含 `nil`；字面量索引优先、动态键合并各候选，带相同索引但不同具名字段的记录联合不合并。
+- 证据：`test/vm/evaluation.lua` 的可选数字、字符串、多索引、动态键和混合记录联合用例；`test/feature/definition/field.lua` 的别名、同型联合和跨快照索引来源用例。
+- 代码：`script/vm/annotation.lua`、`script/vm/type.lua`、`script/vm/field.lua`。
+- 状态：成立（2026-12-06）；目标工程语义诊断入口尚未恢复，基线不可测。
+
 ## VM：固定元组下标读取
 
 - 断言：固定元组按 Lua 数字键读取槽位，`1.0` 与 `1` 等价，零、负数及越界键返回 `nil`；动态数字键合并各槽，不额外补 `nil`，显式 `nil`、别名及可选链正常参与求值。

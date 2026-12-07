@@ -331,9 +331,10 @@ end
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param callee? integer
+---@param incompleteArgument? integer
 ---@return VM.CallArguments? call
 ---@return boolean complete
-function ls.vm.evaluateCallArguments(context, uri, ast, callee)
+function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgument)
     local tableValueNodes = {}
     local arguments = { n = 0 }
     local tableLiterals = {}
@@ -359,7 +360,13 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee)
     while argument do
         local following = ast.next[argument]
         local expand = not following and ls.vm.isCall(ast.kind[argument])
-        local value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
+        local value, complete
+        if arguments.n + 1 == incompleteArgument then
+            value, complete = ls.vm.typeValue('any'), true
+            expand = false
+        else
+            value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
+        end
         if not complete then
             return nil, false
         end
@@ -762,9 +769,10 @@ end
 ---@param ast LuaParser.Ast
 ---@param callNode integer
 ---@param argumentIndex integer
+---@param incompleteArgument? integer
 ---@return VM.ValuePack? values
 ---@return boolean complete
-local function evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex)
+local function evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex, incompleteArgument)
     local callee = ast.first[callNode]
     if not callee then
         return nil, false
@@ -802,15 +810,22 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
         return { n = 0 }, true
     end
     local call
-    call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+    call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgument)
     if not complete or not call then
         return nil, false
     end
     local values = { n = 0 }
     for _, alternative in ipairs(call.arguments.alternatives or { call.arguments }) do
+        local arguments = alternative
+        if incompleteArgument then
+            arguments = { n = math.max(alternative.n, incompleteArgument), variadic = alternative.variadic }
+            for index = 1, arguments.n do
+                arguments[index] = index == incompleteArgument and ls.vm.typeValue('any') or alternative[index]
+            end
+        end
         for _, group in ipairs(groups) do
             local signatures = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, group, {
-                arguments = alternative,
+                arguments = arguments,
                 tableLiterals = call.tableLiterals,
                 tableValueNodes = call.tableValueNodes,
             })
@@ -818,10 +833,36 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
                 return nil, false
             end
             for _, signature in ipairs(signatures) do
-                local entry = parameterAt(signature, argumentIndex)
+                local parameterIndex = argumentIndex
+                local signatureAst = signature.uri and context.vm.files[signature.uri]
+                if signatureAst
+                and (ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method')
+                and signatureAst.kind[signature.node] == 'function' then
+                    for statement, kind in ipairs(signatureAst.kind) do
+                        if kind == 'function-declaration' or kind == 'global-function' then
+                            local target = signatureAst.first[statement]
+                            if signatureAst.kind[target] == 'method' and signatureAst.next[target] == signature.node then
+                                parameterIndex = parameterIndex - 1
+                                break
+                            end
+                        end
+                    end
+                end
+                local entry = parameterAt(signature, parameterIndex)
                 if entry then
+                    local value = entryValue(entry)
+                    local constraint = entry.generic and signature.generics[entry.type]
+                    if incompleteArgument and type(constraint) == 'number' and signature.uri then
+                        local complete
+                        value, complete = ls.vm.evaluateType(
+                            context.vm, signature.uri, constraint, nil, signature.outerBindings
+                        )
+                        if not complete then
+                            return nil, false
+                        end
+                    end
                     values.n = values.n + 1
-                    values[values.n] = entryValue(entry)
+                    values[values.n] = value
                 end
             end
         end
@@ -1167,7 +1208,7 @@ function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
 end
 
 ---@class VM.SignatureOverloadAPI
----@field evaluateCallParameterValues fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, callNode: integer, argumentIndex: integer): VM.ValuePack?, boolean
+---@field evaluateCallParameterValues fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, callNode: integer, argumentIndex: integer, incompleteArgument?: integer): VM.ValuePack?, boolean
 return {
     evaluateCallParameterValues = evaluateCallParameterValues,
 }

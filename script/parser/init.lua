@@ -862,13 +862,15 @@ local function parse(text, options, termOnly)
             if not first then
                 return nil
             end
-            if peek() == '=' then
+            local equals, _, equalsStart = peek()
+            if equals == '=' then
                 tokens:next()
                 local child, valuesFinish = expressions.list(last, finish)
-                if not child then
-                    return nil
+                if child then
+                    finish = valuesFinish
+                else
+                    finish = equalsStart + 1
                 end
-                finish = valuesFinish
             end
         end
         local statement = add(keyword, start, finish)

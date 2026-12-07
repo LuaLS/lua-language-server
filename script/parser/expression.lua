@@ -176,10 +176,12 @@ local function create(context)
                     tokens:next()
                 end
             end
+            local equalFinish
             if fieldKind ~= 'table-item' then
                 local equal, _, equalStart = peek()
                 if equal == '=' then
                     tokens:next()
+                    equalFinish = equalStart + 1
                 else
                     report('expected-equals', equal, equalStart)
                 end
@@ -202,6 +204,8 @@ local function create(context)
                         functionNode = ast.first[functionNode]
                     end
                 end
+            elseif equalFinish and (fieldKind == 'table-name' or key) then
+                finish = equalFinish
             elseif key and keyFinish and peek() == '}' then
                 finish = keyFinish
             else

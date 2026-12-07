@@ -683,9 +683,10 @@ end
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param bindings? table<string, VM.ValuePack?>
 ---@param callUri? Uri
+---@param generics? table<string, true|integer>
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
+function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
     local ast = assert(vm.files[uri])
     local kind = ast.kind[nodeId]
     if kind == 'cat-integer' or kind == 'cat-string' or kind == 'cat-boolean' then
@@ -693,7 +694,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
         return value, value ~= nil
     end
     if kind == 'cat-paren' or kind == 'cat-described' then
-        return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri)
+        return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri, generics)
     end
     if kind == 'cat-reference' then
         local referenceNode = ast.first[nodeId]
@@ -722,7 +723,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
         local arguments = { n = 0 }
         local argument = ast.next[calleeNode]
         while argument do
-            local value, complete = ls.vm.evaluateType(vm, uri, argument, seen, bindings, callUri)
+            local value, complete = ls.vm.evaluateType(vm, uri, argument, seen, bindings, callUri, generics)
             if not complete then
                 return nil, false
             end
@@ -756,11 +757,11 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
             if not keyNode or not valueNode then
                 return nil, false
             end
-            local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings, callUri)
+            local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings, callUri, generics)
             if not keyComplete then
                 return nil, false
             end
-            local value, valueComplete = ls.vm.evaluateType(vm, uri, valueNode, seen, bindings, callUri)
+            local value, valueComplete = ls.vm.evaluateType(vm, uri, valueNode, seen, bindings, callUri, generics)
             if not valueComplete then
                 return nil, false
             end
@@ -771,7 +772,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
             local arguments = { n = 0 }
             local argument = ast.next[nameNode]
             while argument do
-                local value, complete = ls.vm.evaluateType(vm, uri, argument, seen, bindings, callUri)
+                local value, complete = ls.vm.evaluateType(vm, uri, argument, seen, bindings, callUri, generics)
                 if not complete then
                     return nil, false
                 end
@@ -862,7 +863,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
         end
         local arguments = { n = #argumentNodes }
         for index, argumentNode in ipairs(argumentNodes) do
-            local value, complete = ls.vm.evaluateType(vm, uri, argumentNode, seen, bindings, callUri)
+            local value, complete = ls.vm.evaluateType(vm, uri, argumentNode, seen, bindings, callUri, generics)
             if not complete then
                 return nil, false
             end
@@ -887,11 +888,11 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
         if not keyNode then
             return nil, false
         end
-        local base, baseComplete = ls.vm.evaluateType(vm, uri, baseNode, seen, bindings, callUri)
+        local base, baseComplete = ls.vm.evaluateType(vm, uri, baseNode, seen, bindings, callUri, generics)
         if not baseComplete then
             return nil, false
         end
-        local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings, callUri)
+        local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings, callUri, generics)
         if not keyComplete then
             return nil, false
         end
@@ -903,11 +904,11 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
     if indexFields then
         local fields = {}
         for index, field in ipairs(indexFields) do
-            local key, keyComplete = ls.vm.evaluateType(vm, uri, field.key, seen, bindings, callUri)
+            local key, keyComplete = ls.vm.evaluateType(vm, uri, field.key, seen, bindings, callUri, generics)
             if not keyComplete then
                 return nil, false
             end
-            local value, complete = ls.vm.evaluateType(vm, uri, field.value, seen, bindings, callUri)
+            local value, complete = ls.vm.evaluateType(vm, uri, field.value, seen, bindings, callUri, generics)
             if not complete then
                 return nil, false
             end
@@ -929,7 +930,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
         if recordFields then
             local entries = {}
             for index, field in ipairs(recordFields) do
-                local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings, callUri)
+                local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings, callUri, generics)
                 if not complete then
                     return nil, false
                 end
@@ -951,7 +952,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
     if recordFieldNodes then
         local fields = {}
         for index, field in ipairs(recordFieldNodes) do
-            local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings, callUri)
+            local value, complete = ls.vm.evaluateType(vm, uri, field.type, seen, bindings, callUri, generics)
             if not complete then
                 return nil, false
             end
@@ -969,7 +970,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
         return result, true
     end
     if kind == 'cat-array' then
-        local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri)
+        local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri, generics)
         if not complete then
             return nil, false
         end
@@ -979,7 +980,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
         local slots = { n = 0 }
         local child = ast.first[nodeId]
         while child do
-            local value, complete = ls.vm.evaluateType(vm, uri, child, seen, bindings, callUri)
+            local value, complete = ls.vm.evaluateType(vm, uri, child, seen, bindings, callUri, generics)
             if not complete then
                 return nil, false
             end
@@ -992,14 +993,14 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
     if kind == 'cat-union' or kind == 'cat-optional'
     or kind == 'cat-intersection' or kind == 'cat-subtract' then
         local child = ast.first[nodeId]
-        local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen, bindings, callUri)
+        local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen, bindings, callUri, generics)
         if not leftComplete then
             return nil, false
         end
         local right
         if kind ~= 'cat-optional' then
             local rightComplete
-            right, rightComplete = ls.vm.evaluateType(vm, uri, ast.next[child], seen, bindings, callUri)
+            right, rightComplete = ls.vm.evaluateType(vm, uri, ast.next[child], seen, bindings, callUri, generics)
             if not rightComplete then
                 return nil, false
             end
@@ -1041,6 +1042,15 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri)
     local binding = bindings?[name]
     if binding then
         return abstractTypeValue(binding[1])
+    end
+    local code = type(name) == 'string' and name:match('^`([^`]+)`$')
+    if code then
+        if generics?[code] or bindings?[code] then
+            return ls.vm.typeValue('string'), true
+        end
+        local value = ls.vm.createType(name)
+        value.completionCode = code
+        return value, true
     end
     return ls.vm.evaluateNamedType(vm, uri, name, callUri)
 end

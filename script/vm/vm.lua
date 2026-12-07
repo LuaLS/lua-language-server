@@ -62,6 +62,27 @@ function M:__init(enableCustomAliases, resolveModule)
     self.environment = {}
 end
 
+--- 收集当前位置可见的类和别名名称。
+---@param uri Uri
+---@return table<string, true>
+function M:getTypeCompletionNames(uri)
+    local names = {}
+    for key in pairs(self.declarations) do
+        local kind, name = key:match('^(class):(.*)$')
+        if not kind then
+            kind, name = key:match('^(alias):(.*)$')
+        end
+        if kind and name then
+            names[name] = true
+        end
+    end
+    local graph = self:getGraph(uri)
+    for name in pairs(graph?.localTypes or {}) do
+        names[name] = true
+    end
+    return names
+end
+
 --- 应用待发布的快照，并在快照变化时清除绑定和求值缓存。
 function M:flushPublications()
     if next(self.pending) == nil then

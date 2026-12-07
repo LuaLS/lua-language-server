@@ -43,6 +43,20 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expectReturnType([[
+---@alias Identity<T> T
+---@type Identity<boolean>
+local value
+return value
+]], 'boolean')
+
+expectReturnType([[
+---@alias Identity<T> `T`
+---@type Identity<42>
+local value
+return value
+]], 'string')
+
 expectReturn([[A = 1
 return A
 ]], 1)

@@ -96,7 +96,11 @@ local broken =
 local x = 1
 return x
 ]] {
-    tree = declarationAndReturn,
+    tree = { kind = 'chunk',
+        { kind = 'local', { kind = 'name', data = 'broken' } },
+        { kind = 'local', { kind = 'name', data = 'x' }, { kind = 'integer', data = 1 } },
+        { kind = 'return', { kind = 'read', data = 'x' } },
+    },
     errors = { { code = 'expected-expression', start = 15 } },
 }
 
@@ -176,7 +180,10 @@ TEST [[
 local broken = 1e+
 return 1
 ]] {
-    tree = { kind = 'chunk', { kind = 'return', { kind = 'integer', data = 1 } } },
+    tree = { kind = 'chunk',
+        { kind = 'local', { kind = 'name', data = 'broken' } },
+        { kind = 'return', { kind = 'integer', data = 1 } },
+    },
     errors = { { code = 'malformed-number', start = 15 } },
 }
 

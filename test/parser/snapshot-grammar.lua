@@ -1,6 +1,29 @@
 local parser = require 'parser'
 local guide = require 'parser.guide'
 
+do
+    local ast = parser.parse('local value =')
+    local statement = assert(ast.first[ast.root])
+    assert(ast.kind[statement] == 'local')
+    assert(ast.kind[ast.first[statement]] == 'name')
+    local start, finish = guide.getRange(ast, statement)
+    lt.assertEquals(start, 0)
+    lt.assertEquals(finish, 13)
+    assert(#ast.errors > 0)
+end
+
+do
+    local ast = parser.parse('local value = { choice = }')
+    local statement = assert(ast.first[ast.root])
+    local name = assert(ast.first[statement])
+    local constructor = assert(ast.next[name])
+    local field = assert(ast.first[constructor])
+    lt.assertEquals(ast.kind[field], 'table-name')
+    lt.assertEquals(ast.data[field], 'choice')
+    lt.assertEquals(ast.first[field], nil)
+    assert(#ast.errors > 0)
+end
+
 for _, code in ipairs {
     'local _, And, AND, _VERSION, _1',
     'return function (...) return (...)[1] end',

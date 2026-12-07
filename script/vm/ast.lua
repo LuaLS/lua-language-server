@@ -1366,6 +1366,70 @@ function Graph:__init(ast, parent)
     self:collectBindingDiagnostics(ast)
 end
 
+--- 查询注解组绑定的函数形参名。
+---@param uri Uri
+---@param annotation integer
+---@return string[] names
+---@return boolean hasSelf
+function VM:getAnnotationParameterNames(uri, annotation)
+    local ast = assert(self.files[uri])
+    local graph = assert(self:getGraph(uri))
+    local group = ast.annotationGroups[annotation]
+    local names = {}
+    if not group then
+        return names, false
+    end
+    local hasSelf = false
+    for node, signature in pairs(graph.signatures) do
+        if ast.annotationGroups[signature] == group and ast.kind[node] == 'function' then
+            for statement, kind in ipairs(ast.kind) do
+                if kind == 'function-declaration' or kind == 'global-function' then
+                    local target = ast.first[statement]
+                    if ast.kind[target] == 'method' and ast.next[target] == node then
+                        hasSelf = true
+                        break
+                    end
+                end
+            end
+            local parameters = ast.first[node]
+            local parameter = parameters and ast.first[parameters]
+            while parameter do
+                if ast.kind[parameter] == 'param' then
+                    names[#names+1] = ast.data[parameter]
+                elseif ast.kind[parameter] == 'vararg-param' then
+                    names[#names+1] = '...'
+                end
+                parameter = ast.next[parameter]
+            end
+        end
+    end
+    return names, hasSelf
+end
+
+--- 查询函数绑定注解中声明的参数名。
+---@param uri Uri
+---@param functionNode integer
+---@return string[]
+function VM:getFunctionAnnotationParameterNames(uri, functionNode)
+    local ast = assert(self.files[uri])
+    local graph = assert(self:getGraph(uri))
+    local annotation = graph.signatures[functionNode]
+    local group = ast.annotationGroups[annotation]
+    local names, seen = {}, {}
+    while annotation and group and ast.annotationGroups[annotation] == group do
+        if ast.kind[annotation] == 'cat-param' then
+            local entry = ast.first[annotation]
+            local name = entry and ast.first[entry]
+            if ast.kind[name] == 'cat-entry-name' and not seen[ast.data[name]] then
+                seen[ast.data[name]] = true
+                names[#names+1] = ast.data[name]
+            end
+        end
+        annotation = ast.next[annotation]
+    end
+    return names
+end
+
 --- 获取文件快照的绑定图，首次访问时构建。
 ---@param uri Uri
 ---@return VM.Graph?
@@ -2101,6 +2165,13 @@ local function collectVisibleLocals(ast, parent, offset, visible)
             end
         elseif kind == 'local-function' or kind == 'function' then
             local target = ast.first[statement]
+            if kind == 'local-function' and ast.kind[target] == 'name' then
+                local parameters = ast.first[ast.next[target]]
+                local body = parameters and ast.next[parameters]
+                if finish < offset or body and guide.getRange(ast, body) <= offset then
+                    visible[ast.data[target]] = target
+                end
+            end
             local functionNode = ast.kind[target] == 'function' and target or target and ast.next[target]
             if functionNode and ast.kind[functionNode] == 'function' and offset < finish then
                 local parameters = ast.first[functionNode]

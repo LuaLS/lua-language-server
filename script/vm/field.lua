@@ -1864,6 +1864,29 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus)
     return nil, false, 'unknown'
 end
 
+--- 查询字段写入目标的声明类型。
+---@param vm VM
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
+    return vm:withEvaluation(function (context)
+        local ast = assert(vm.files[uri])
+        local receiver = assert(ast.first[nodeId])
+        local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+        if not complete then
+            return nil, false
+        end
+        local key
+        key, complete = evaluateFieldKey(context, uri, ast, receiver)
+        if not complete then
+            return nil, false
+        end
+        return ls.vm.evaluateTypeField(vm, base, key)
+    end)
+end
+
 --- 查询类型值中的静态字段类型。
 ---@param vm VM
 ---@param base? VM.Value
@@ -2705,6 +2728,19 @@ local function getFieldCompletionNames(context, uri, receiverId)
     end
 
     local value, complete = ls.vm.evaluateNode(context, uri, receiverId)
+    local classUri, classNode = vm:getClassTypeDeclaration(uri, receiverId)
+    if classUri and classNode then
+        local classAst = vm.files[classUri]
+        local className = classAst?.data[classNode]
+        if type(className) == 'string' then
+            local classValue, classComplete = ls.vm.evaluateNamedType(vm, classUri, className)
+            if classComplete then
+                for _, field in ipairs(ls.vm.getNamedRecordFields(vm, classValue) or {}) do
+                    names[field.name] = true
+                end
+            end
+        end
+    end
     if complete then
         local stack = { value }
         while #stack > 0 do

@@ -285,7 +285,7 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
             expression = nodeId
         else
             local complete
-            value, complete = ls.vm.evaluateType(vm, uri, nodeId, seen, bindings)
+            value, complete = ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, nil, generics)
             if not complete then
                 return nil
             end
@@ -447,7 +447,7 @@ local function fixedSignatureType(vm, uri, typeNode, generics)
             return name, nil, true
         end
     end
-    local value, complete = ls.vm.evaluateType(vm, uri, typeNode)
+    local value, complete = ls.vm.evaluateType(vm, uri, typeNode, nil, nil, nil, generics)
     return ls.vm.valueType(value), value, complete
 end
 

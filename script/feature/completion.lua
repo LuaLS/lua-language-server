@@ -1,4 +1,6 @@
 local guide = require 'parser.guide'
+local signatureOverload = require 'vm.signature-overload'
+local assignment = require 'feature.diagnostic.assignment'
 require 'feature.text-scanner'
 
 ---@class Feature.Completion.Param
@@ -117,12 +119,31 @@ function ls.feature.completion(uri, offset)
     local sourceTextOffset = snapToSymbol(text, offset)
     local sources = sourceTextOffset == offset and sourcesAtCursor
                  or ls.feature.helper.collectSources(snapshot, sourceTextOffset)
+    if sourceTextOffset ~= offset then
+        for _, nodeId in ipairs(sourcesAtCursor) do
+            if snapshot.kind[nodeId] == 'string' then
+                local start, finish = guide.getRange(snapshot, nodeId)
+                local quote = text:sub(start + 1, start + 1)
+                local closed = finish > start + 1 and text:sub(finish, finish) == quote
+                if start < offset and (offset < finish or offset == finish and not closed) then
+                    sources = sourcesAtCursor
+                    sourceTextOffset = offset
+                    break
+                end
+            end
+        end
+    end
     local lineLeft = text:sub(1, offset):match('[^\r\n]*$') or ''
     local inString = false
-    for _, nodeId in ipairs(sources) do
+    for _, nodeId in ipairs(sourcesAtCursor) do
         if snapshot.kind[nodeId] == 'string' then
-            inString = true
-            break
+            local start, finish = guide.getRange(snapshot, nodeId)
+            local quote = text:sub(start + 1, start + 1)
+            local closed = finish > start + 1 and text:sub(finish, finish) == quote
+            if start < offset and (offset < finish or offset == finish and not closed) then
+                inString = true
+                break
+            end
         end
     end
     ---@type Feature.Completion.Param
@@ -159,9 +180,488 @@ function ls.feature.provider.completion(callback, priority)
     end
 end
 
---- 内置可见局部补全。
+--- 补全 LuaDoc 注解标签。
+ls.feature.provider.completion(function (param, action)
+    if not param.inLuaDoc then
+        return
+    end
+    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local prefix = line:match('^%s*%-%-%-@([%a%-]*)$')
+    if not prefix then
+        return
+    end
+    local finish = param.offset
+    while param.document.text:sub(finish + 1, finish + 1):match('[%a%-]') do
+        finish = finish + 1
+    end
+    local tags = {
+        'alias', 'as', 'async', 'cast', 'class', 'deprecated', 'diagnostic',
+        'enum', 'field', 'generic', 'meta', 'module', 'nodiscard', 'noreturn',
+        'overload', 'param', 'return', 'see', 'type', 'vararg', 'version',
+    }
+    for _, tag in ipairs(tags) do
+        if tag:sub(1, #prefix) == prefix then
+            action.push {
+                label = tag,
+                kind = ls.spec.CompletionItemKind.Event,
+                textEdit = {
+                    start = param.offset - #prefix,
+                    finish = finish,
+                    newText = tag,
+                },
+            }
+        end
+    end
+end)
+
+--- 补全 LuaDoc 中的类名和别名。
+ls.feature.provider.completion(function (param, action)
+    if not param.inLuaDoc then
+        return
+    end
+    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local owner, expression = line:match('^%s*%-%-%-@class%s+([%w_%.]+)%s*:%s*(.*)$')
+    if not expression then
+        expression = line:match('^%s*%-%-%-@type%s+(.*)$')
+                  or line:match('^%s*%-%-%-@param%s+[%w_%.]+%??%s+(.*)$')
+    end
+    local lastSegment = expression and (expression:match('([^|,<>]*)$') or expression)
+    local prefix = lastSegment and not expression:find('#', 1, true)
+               and not lastSegment:find('[\'"`]') and lastSegment:match('([%w_%.]*)$')
+    if not prefix then
+        return
+    end
+    local finish = param.offset
+    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
+    end
+    for name in pairs(param.vm:getTypeCompletionNames(param.uri)) do
+        if name ~= owner and name:sub(1, #prefix) == prefix then
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Class,
+                textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
+            }
+        end
+    end
+end)
+
+--- 补全 LuaDoc 参数名。
+ls.feature.provider.completion(function (param, action)
+    if not param.inLuaDoc then
+        return
+    end
+    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local prefix = line:match('^%s*%-%-%-@param%s+([%w_%.]*)$')
+    if not prefix then
+        return
+    end
+    local annotation
+    for node, kind in ipairs(param.snapshot.kind) do
+        if kind == 'cat-param' then
+            local start, finish = guide.getRange(param.snapshot, node)
+            if start <= param.offset and finish <= param.offset
+            and param.document.text:sub(finish + 1, param.offset):match('^%s*$') then
+                annotation = node
+            elseif start <= param.offset and param.offset <= finish then
+                annotation = node
+            end
+        end
+    end
+    if not annotation then
+        return
+    end
+    local finish = param.offset
+    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
+    end
+    local names, hasSelf = param.vm:getAnnotationParameterNames(param.uri, annotation)
+    if hasSelf and ('self'):sub(1, #prefix) == prefix then
+        action.push {
+            label = 'self',
+            kind = ls.spec.CompletionItemKind.Interface,
+            textEdit = { start = param.offset - #prefix, finish = finish, newText = 'self' },
+        }
+    end
+    if prefix == '' and #names > 0 then
+        local lines = {}
+        for index, name in ipairs(names) do
+            lines[index] = name .. ' ${' .. index .. ':any}'
+            if index > 1 then
+                lines[index] = '---@param ' .. lines[index]
+            end
+        end
+        action.push {
+            label = table.concat(names, ', '),
+            kind = ls.spec.CompletionItemKind.Snippet,
+            insertText = table.concat(lines, '\n'),
+            insertTextFormat = 2,
+        }
+    end
+    for _, name in ipairs(names) do
+        if name:sub(1, #prefix) == prefix then
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Interface,
+                textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
+            }
+        end
+    end
+end)
+
+--- 根据注解补全函数参数声明。
+ls.feature.provider.completion(function (param, action)
+    if param.inComment or param.inString then
+        return
+    end
+    local ast = param.snapshot
+    local params
+    for _, node in ipairs(ls.feature.helper.collectSources(ast, param.offset)) do
+        if ast.kind[node] == 'params' then
+            params = node
+            break
+        end
+    end
+    if not params then
+        return
+    end
+    local functionNode
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function' and ast.first[node] == params then
+            functionNode = node
+            break
+        end
+    end
+    if not functionNode then
+        return
+    end
+    local prefix, wordStart = param.scanner:getWordBack()
+    local finish = param.offset
+    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
+    end
+    local names = param.vm:getFunctionAnnotationParameterNames(param.uri, functionNode)
+    if #names > 1 then
+        action.push {
+            label = table.concat(names, ', '),
+            kind = ls.spec.CompletionItemKind.Snippet,
+            insertText = table.concat(names, ', '),
+        }
+    end
+    for _, name in ipairs(names) do
+        if name:sub(1, #prefix) == prefix then
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Interface,
+                textEdit = { start = wordStart - 1, finish = finish, newText = name },
+            }
+        end
+    end
+end)
+
+--- 按上下文声明类型补全字符串枚举。
 ls.feature.provider.completion(function (param, action)
     if param.inComment then
+        return
+    end
+    local ast = param.snapshot
+    local stringNode
+    for _, node in ipairs(param.sources) do
+        if ast.kind[node] == 'string' then
+            local start, finish = guide.getRange(ast, node)
+            local quote = param.document.text:sub(start + 1, start + 1)
+            local closed = finish > start + 1 and param.document.text:sub(finish, finish) == quote
+            if start < param.offset and (param.offset < finish or param.offset == finish and not closed) then
+                stringNode = node
+                break
+            end
+        end
+    end
+    local start, finish, quote, prefix, closed
+    if stringNode then
+        start, finish = guide.getRange(ast, stringNode)
+        quote = param.document.text:sub(start + 1, start + 1)
+        if quote ~= "'" and quote ~= '"' then
+            return
+        end
+        closed = finish > start + 1 and param.document.text:sub(finish, finish) == quote
+        prefix = param.document.text:sub(start + 2, param.offset)
+    elseif param.inString then
+        return
+    else
+        start, finish = param.offset, param.offset
+        quote, prefix = '"', ''
+    end
+    local seen = {}
+    local codePrefix, codeStart = param.scanner:getWordBack()
+    if not stringNode then
+        local codeEnd = param.offset
+        local first = codeEnd
+        while first > 0 do
+            local char = param.document.text:sub(first, first)
+            if not isIdentChar(char) and char ~= '.' then
+                break
+            end
+            first = first - 1
+        end
+        local candidate = param.document.text:sub(first + 1, codeEnd)
+        if candidate:match('^[%a_][%w_%.]*$') then
+            codePrefix, codeStart = candidate, first + 1
+        end
+    end
+    local codeFinish = param.offset
+    while isIdentChar(param.document.text:sub(codeFinish + 1, codeFinish + 1)) do
+        codeFinish = codeFinish + 1
+    end
+    local function collect(value)
+        local expanded, resolved = ls.vm.expandAliases(value)
+        if not resolved then
+            return
+        end
+        local union = ls.vm.asUnion(expanded)
+        local code = ls.vm.asType(expanded)?.completionCode
+        if code and not stringNode and not seen[code] and code:sub(1, #codePrefix) == codePrefix then
+            seen[code] = true
+            action.push {
+                label = code,
+                kind = ls.spec.CompletionItemKind.EnumMember,
+                textEdit = { start = codeStart - 1, finish = codeFinish, newText = code },
+            }
+        elseif union then
+            for _, member in union:each() do
+                collect(member)
+            end
+        elseif type(expanded) == 'string' and not seen[expanded] then
+            local escaped = expanded:gsub('[%c\\\\' .. quote .. ']', function (char)
+                if char == '\\' or char == quote then
+                    return '\\' .. char
+                end
+                return '\\{%03d}' % { char:byte() }
+            end)
+            if escaped:sub(1, #prefix) ~= prefix then
+                return
+            end
+            seen[expanded] = true
+            local label = quote .. escaped .. quote
+            action.push {
+                label = label,
+                kind = ls.spec.CompletionItemKind.EnumMember,
+                textEdit = {
+                    start = stringNode and start + 1 or start,
+                    finish = stringNode and (closed and finish - 1 or finish) or finish,
+                    newText = stringNode and (closed and escaped or escaped .. quote) or label,
+                },
+            }
+        end
+    end
+    local sources = stringNode and param.sources or ls.feature.helper.collectSources(ast, param.sourceTextOffset)
+    local function targetValue(target)
+        local graph = param.vm:getGraph(param.uri)
+        local declaration = target and (graph?.definitions[target] or target)
+        local declared = declaration and graph?.declaredTypes[declaration]
+        if declared then
+            return ls.vm.evaluateType(param.vm, param.uri, declared)
+        end
+        if ast.kind[target] == 'field' or ast.kind[target] == 'index' then
+            return ls.vm.getFieldExpectedValue(param.vm, param.uri, target)
+        end
+        return nil, false
+    end
+    local function collectTarget(target)
+        local value, complete = targetValue(target)
+        if complete then
+            collect(value)
+        end
+    end
+    local tableNode
+    local path = {}
+    local tableSources = stringNode and sources or ls.feature.helper.collectSources(ast, param.offset)
+    for _, source in ipairs(tableSources) do
+        if ast.kind[source] == 'table' then
+            if not stringNode and not tableNode then
+                local tableStart, tableFinish = guide.getRange(ast, source)
+                local before = param.document.text:sub(tableStart + 2, param.offset)
+                if param.offset <= tableFinish and (before:match('^%s*$') or before:match('[,;]%s*$')) then
+                    local sequence = 0
+                    local field = ast.first[source]
+                    while field do
+                        local _, fieldFinish = guide.getRange(ast, field)
+                        if fieldFinish > param.offset then
+                            break
+                        end
+                        if ast.kind[field] == 'table-item' then
+                            sequence = sequence + 1
+                        end
+                        field = ast.next[field]
+                    end
+                    tableNode = source
+                    path[1] = sequence + 1
+                    goto continueTable
+                end
+            end
+            local sequence = 0
+            local field = ast.first[source]
+            while field do
+                local kind = ast.kind[field]
+                local key, value
+                if kind == 'table-item' then
+                    sequence = sequence + 1
+                    key, value = sequence, ast.first[field]
+                elseif kind == 'table-name' then
+                    key, value = ast.data[field], ast.first[field]
+                    if not stringNode and not tableNode and not value then
+                        local _, fieldFinish = guide.getRange(ast, field)
+                        if fieldFinish <= param.offset
+                        and param.document.text:sub(fieldFinish + 1, param.offset):match('^%s*$') then
+                            tableNode = source
+                            path[1] = key
+                            break
+                        end
+                    end
+                elseif kind == 'table-index' then
+                    local keyNode = ast.first[field]
+                    if ast.kind[keyNode] == 'string' or ast.kind[keyNode] == 'integer'
+                    or ast.kind[keyNode] == 'float' or ast.kind[keyNode] == 'boolean' then
+                        key, value = ast.data[keyNode], ast.next[keyNode]
+                        if not stringNode and not tableNode and not value then
+                            local _, fieldFinish = guide.getRange(ast, field)
+                            if fieldFinish <= param.offset
+                            and param.document.text:sub(fieldFinish + 1, param.offset):match('^%s*$') then
+                                tableNode = source
+                                path[1] = key
+                                break
+                            end
+                        end
+                    end
+                end
+                if value and (value == stringNode or value == tableNode) then
+                    table.insert(path, 1, key)
+                    tableNode = source
+                    break
+                end
+                field = ast.next[field]
+            end
+            ::continueTable::
+        end
+    end
+    for _, source in ipairs(sources) do
+        if ast.kind[source] == 'binary' and (ast.data[source] == '==' or ast.data[source] == '~=') then
+            local left = ast.first[source]
+            local right = left and ast.next[left]
+            local _, sourceFinish = guide.getRange(ast, source)
+            local atMissingRight = not stringNode and not right
+                and param.document.text:sub(sourceFinish + 1, param.offset):match('^%s*$') ~= nil
+            if left and (right == stringNode and stringNode or atMissingRight
+                or not stringNode and right and (ast.kind[right] == 'read' or ast.kind[right] == 'field')
+                and guide.getRange(ast, right) == codeStart - 1) then
+                local value, complete = param.vm:evaluate(param.uri, left)
+                if complete then
+                    collect(value)
+                end
+                return
+            end
+            if stringNode and left == stringNode and right then
+                local value, complete = param.vm:evaluate(param.uri, right)
+                if complete then
+                    collect(value)
+                end
+                return
+            end
+        elseif ast.kind[source] == 'assign' or ast.kind[source] == 'local' then
+            local targets, values = assignment.split(ast, source)
+            if not stringNode and #values < #targets then
+                local _, sourceFinish = guide.getRange(ast, source)
+                local gap = param.document.text:sub(sourceFinish + 1, param.offset)
+                local before = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+                if gap:match('^%s*$') and before:match('=%s*$') then
+                    collectTarget(targets[#values + 1])
+                    return
+                end
+            end
+            for index, valueNode in ipairs(values) do
+                if valueNode == stringNode or tableNode and valueNode == tableNode
+                or not stringNode and codePrefix ~= '' and (ast.kind[valueNode] == 'read' or ast.kind[valueNode] == 'field')
+                and guide.getRange(ast, valueNode) == codeStart - 1 then
+                    local value, complete = targetValue(targets[index])
+                    if tableNode then
+                        for _, key in ipairs(path) do
+                            if not complete then
+                                break
+                            end
+                            value, complete = ls.vm.evaluateTypeField(param.vm, value, key)
+                        end
+                    end
+                    if complete then
+                        collect(value)
+                    end
+                    return
+                end
+            end
+        end
+    end
+    for _, call in ipairs(sources) do
+        if ls.vm.isCall(ast.kind[call]) then
+            local callee = assert(ast.first[call])
+            local index = (ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method') and 2 or 1
+            local argument = ast.next[callee]
+            local matched = false
+            while argument do
+                local expression = argument
+                while ast.kind[expression] == 'paren' do
+                    expression = ast.first[expression]
+                end
+                if expression == tableNode and tableNode or stringNode and expression == stringNode
+                or not stringNode and codePrefix ~= '' and expression
+                and (ast.kind[expression] == 'read' or ast.kind[expression] == 'field')
+                and guide.getRange(ast, expression) == codeStart - 1 then
+                    matched = true
+                    break
+                end
+                local _, argumentFinish = guide.getRange(ast, argument)
+                if not stringNode and argumentFinish <= param.offset then
+                    index = index + 1
+                elseif not stringNode then
+                    break
+                else
+                    index = index + 1
+                end
+                argument = ast.next[argument]
+            end
+            if not stringNode and not matched then
+                local _, calleeFinish = guide.getRange(ast, callee)
+                local before = param.document.text:sub(calleeFinish + 1, param.offset)
+                matched = before:match('^%s*%($') ~= nil or before:match(',%s*$') ~= nil
+            end
+            if matched then
+                local values, complete = param.vm:withEvaluation(
+                    signatureOverload.evaluateCallParameterValues, param.uri, ast, call, index, index
+                )
+                if not complete or not values then
+                    return
+                end
+                for position = 1, values.n do
+                    local value, resolved = values[position], true
+                    if tableNode then
+                        for _, key in ipairs(path) do
+                            value, resolved = ls.vm.evaluateTypeField(param.vm, value, key)
+                            if not resolved then
+                                break
+                            end
+                        end
+                    end
+                    if resolved then
+                        collect(value)
+                    end
+                end
+                return
+            end
+        end
+    end
+end)
+
+--- 内置可见局部补全。
+ls.feature.provider.completion(function (param, action)
+    if param.inComment or param.inString then
         return
     end
     local trigger, objEnd, word = param.scanner:getFieldTriggerBack()
@@ -236,13 +736,46 @@ ls.feature.provider.completion(function (param, action)
         start, finish = guide.getRange(param.snapshot, nodeId)
     end
     local prefix = param.document.text:sub(start + 1, param.offset)
-    for name in pairs(param.vm:getVisibleLocals(param.uri, param.offset)) do
+    for name, declaration in pairs(param.vm:getVisibleLocals(param.uri, param.offset)) do
         if matchesWord(name, prefix) then
-            action.push {
-                label = name,
-                kind = 6,
-                textEdit = { start = start, finish = finish, newText = name },
-            }
+            local value, complete = param.vm:evaluateDeclaration(param.uri, declaration)
+            local signatures = ls.vm.isOverloadSet(value) and value?.signatures
+                            or ls.vm.isSignature(value) and { value }
+            local mode = param.scope.config:get(param.uri, 'Lua.completion.callSnippet')
+            if complete and signatures and mode ~= 'Disable' then
+                for _, signature in ipairs(signatures) do
+                    local parameters, placeholders = {}, {}
+                    for index, entry in ipairs(signature.parameters) do
+                        local parameter = entry.name or ('arg{}' % { index })
+                        parameters[#parameters+1] = parameter
+                        placeholders[#placeholders+1] = '${' .. index .. ':' .. parameter .. (entry.optional and '?' or '') .. '}'
+                    end
+                    if signature.variadic then
+                        parameters[#parameters+1] = '...'
+                        placeholders[#placeholders+1] = '${' .. (#placeholders + 1) .. ':...}'
+                    end
+                    local label = name .. '(' .. table.concat(parameters, ', ') .. ')'
+                    if mode == 'Both' then
+                        action.push {
+                            label = label,
+                            kind = ls.spec.CompletionItemKind.Function,
+                            insertText = name,
+                        }
+                    end
+                    action.push {
+                        label = label,
+                        kind = ls.spec.CompletionItemKind.Snippet,
+                        insertText = name .. '(' .. table.concat(placeholders, ', ') .. ')',
+                        insertTextFormat = 2,
+                    }
+                end
+            else
+                action.push {
+                    label = name,
+                    kind = 6,
+                    textEdit = { start = start, finish = finish, newText = name },
+                }
+            end
         end
     end
 end)

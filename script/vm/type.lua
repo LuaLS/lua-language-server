@@ -11,6 +11,7 @@
 ---@field indexers? VM.IndexField[]
 ---@field fields? VM.RecordField[]
 ---@field typeSources? VM.Declarations
+---@field completionCode? string
 ---@field classes? VM.TypeDeclaration[]
 ---@field arguments? VM.ValuePack
 ---@field aliases? VM.TypeDeclaration[]
@@ -705,7 +706,7 @@ local function missesRequiredFieldDueToIndexKeyDomain(sourceType, targetFields)
                     if not indexer.key then
                         return false
                     end
-                    if canCast(targetField.name, indexer.key) ~= false then
+                    if canCast(targetField.name, indexer.key, false) ~= false then
                         canProvideField = true
                         break
                     end

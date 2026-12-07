@@ -109,6 +109,53 @@ local value = source
 print(<?value?>)
 ]], 'local value: 1')
 
+TEST_HOVER([[
+local <?items?> = {
+    'aaa',
+    'bbb',
+    'ccc',
+}
+]], [[
+local items: {
+    [1]: 'aaa',
+    [2]: 'bbb',
+    [3]: 'ccc',
+}]])
+
+TEST_HOVER([[
+--!include setmetatable
+local mt = {}
+mt.a = 1
+mt.b = 2
+mt.c = 3
+local <?obj?> = setmetatable({}, { __index = mt })
+]], [[
+local obj: {
+    a: 1,
+    b: 2,
+    c: 3,
+}]])
+
+TEST_HOVER([[
+---@type {}
+local <?value?>
+]], 'local value: {}')
+
+TEST_HOVER([[
+---@type { name: string }
+local <?value?>
+]], 'local value: { name: string }')
+
+TEST_HOVER([[
+---@type { [number]: string, flag?: boolean }
+local <?value?>
+]], 'local value: {\n    [number]: string,\n    flag?: boolean,\n}')
+
+TEST_HOVER([[
+---@type { [number]: string, [boolean]: integer }
+local <?value?>
+]], 'local value: {\n    [number]: string,\n    [boolean]: integer,\n}')
+
 -- 声明位置
 TEST_HOVER([[
 local <?x?> = 1
@@ -1331,7 +1378,7 @@ expectLua55Hover([[
 function named(...args)
 	print(<?args?>)
 end
-]], 'local args: { [integer]: any, n: integer }')
+]], 'local args: {\n    [integer]: any,\n    n: integer,\n}')
 
 expectLua55Hover([[
 function named(...args)
@@ -1346,21 +1393,21 @@ expectLua55Hover([[
 function new(...args)
 	print(<?args?>)
 end
-]], 'local args: { [1]: number, [2]: number, [3]: number, n: 3 } | { [1]: string, n: 1 }')
+]], 'local args: {\n    [1]: number,\n    [2]: number,\n    [3]: number,\n    n: 3,\n} | {\n    [1]: string,\n    n: 1,\n}')
 
 expectLua55Hover([[
 ---@overload fun(x: number, ...)
 function new(...args)
 	print(<?args?>)
 end
-]], 'local args: { [1]: number, [integer]: any, n: integer }')
+]], 'local args: {\n    [1]: number,\n    [integer]: any,\n    n: integer,\n}')
 
 expectLua55Hover([[
 ---@overload fun(prefix: string, ...)
 function named(prefix, ...args)
 	print(<?args?>)
 end
-]], 'local args: { [integer]: any, n: integer }')
+]], 'local args: {\n    [integer]: any,\n    n: integer,\n}')
 
 expectLua55Hover([[
 ---@overload fun(x: number, y: number, z: number)
@@ -1976,7 +2023,7 @@ local <?x?>
 TEST_HOVER([[
 ---@type { name: string, count: integer }
 local <?x?>
-]], 'local x: { name: string, count: integer }')
+]], 'local x: {\n    name: string,\n    count: integer,\n}')
 
 TEST_HOVER([[
 ---@type [string, integer]
@@ -2067,7 +2114,7 @@ local <?x?>
 TEST_HOVER([[
 ---@type { name: string, count: integer }
 local <?x?>
-]], 'local x: { name: string, count: integer }')
+]], 'local x: {\n    name: string,\n    count: integer,\n}')
 TEST_HOVER([[
 ---@type [string, integer]
 local <?x?>

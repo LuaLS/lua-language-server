@@ -64,11 +64,11 @@ return value
     local readOffset = readRange[1] + 1
 
     ---@async
-    local function expectHover(text, expected)
+    local function expectHover(text, expected, hoverExpected)
         ls.file.setServerText(modelUri, text)
         publishSnapshot(modelUri)
         local hover = assert(ls.feature.hover(test.fileUri, readOffset))
-        lt.assertEquals(hover.value, '```lua\nlocal value: {}\n```' % { expected })
+        lt.assertEquals(hover.value, '```lua\nlocal value: {}\n```' % { hoverExpected or expected })
         lt.assertEquals({ hover.start, hover.finish }, readRange)
         local value, complete = scope.vm:evaluate(test.fileUri, returnRead(ast))
         lt.assertEquals(complete, true)
@@ -77,7 +77,7 @@ return value
 
     expectHover([[model = 21]], '21')
     expectHover([[model = false]], 'false')
-    expectHover([[model = 'loaded']], '"loaded"')
+    expectHover([[model = 'loaded']], '"loaded"', "'loaded'")
 
     local location = assert(ls.feature.definition(test.fileUri, readOffset)[1])
     lt.assertEquals(location.uri, test.fileUri)

@@ -53,7 +53,7 @@ expectHover('21')
 local ast = assert(document.ast)
 for index, case in ipairs {
     { 'model = false', 'false' },
-    { "model = 'loaded'", '"loaded"' },
+    { "model = 'loaded'", "'loaded'" },
     { '---@type string | false | nil\nlocal value\nmodel = value', 'string | false | nil' },
 } do
     harness.invoke('textDocument/didChange', {

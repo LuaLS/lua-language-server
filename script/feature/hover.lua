@@ -174,9 +174,44 @@ local function viewType(value, complete)
     if ls.vm.isFunctionSignature(value) then
         return 'function'
     end
+    local union = ls.vm.asUnion(value)
+    if union then
+        local members = {}
+        for index, member in union:each() do
+            members[index] = viewType(member, true)
+        end
+        return table.concat(members, ' | ')
+    end
     local structured = viewTableStructure(value, '')
     if structured then
         return structured
+    end
+    local abstract = ls.vm.asType(value)
+    if abstract and abstract.type == 'table'
+    and not abstract.arguments and not abstract.array and not abstract.tuple then
+        local entries = {}
+        if abstract.indexer then
+            entries[#entries+1] = '[{}]: {}' % {
+                ls.vm.viewValue(abstract.indexer[1], true),
+                ls.vm.viewValue(abstract.indexer[2], true),
+            }
+        end
+        for _, field in ipairs(abstract.indexers or {}) do
+            entries[#entries+1] = '[{}]: {}' % {
+                ls.vm.viewValue(field.key, true),
+                ls.vm.viewValue(field.value, true),
+            }
+        end
+        for _, field in ipairs(abstract.fields or {}) do
+            entries[#entries+1] = '{}{}: {}' % {
+                field.name,
+                field.optional and '?' or '',
+                ls.vm.viewValue(field.value, true),
+            }
+        end
+        if #entries >= 2 then
+            return '{\n    ' .. table.concat(entries, ',\n    ') .. ',\n}'
+        end
     end
     return ls.vm.viewValue(value, true)
 end

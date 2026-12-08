@@ -2708,6 +2708,101 @@ function ls.vm.getTypeFieldCompletionNames(vm, value)
     return names
 end
 
+--- 查询重绑环境中裸名的声明状态，不以 nil 值代替声明来源。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.FieldStatus
+function M:getEnvironmentNameDeclarationStatus(uri, nodeId)
+    return self:withEvaluation(function (context)
+        local ast = assert(self.files[uri])
+        local graph = assert(self:getGraph(uri))
+        local name = ast.data[nodeId]
+        local binding = graph.environmentBindings[nodeId]
+        local sources = binding and graph.valueReads[nodeId]
+        if sources == false then
+            return 'unknown'
+        end
+        local annotation = binding and (graph.declaredTypes[binding] or graph.classTypes[binding])
+        if annotation and (not sources or #sources == 1 and sources[1] == binding) then
+            local value, complete = ls.vm.evaluateType(self, uri, annotation)
+            if not complete then
+                return 'unknown'
+            end
+            local _, _, status = ls.vm.evaluateTypeField(self, value, name)
+            if status ~= 'missing' then
+                return status
+            end
+        end
+        local environments = {}
+        if sources then
+            for _, source in ipairs(sources) do
+                local initializer = graph.declaredInitializers[source]
+                if type(initializer) ~= 'number' then
+                    return 'unknown'
+                end
+                environments[#environments+1] = initializer
+            end
+        else
+            local environment = graph.environments[nodeId]
+            if type(environment) ~= 'number' then
+                return 'unknown'
+            end
+            environments[1] = environment
+        end
+        local found, missing = false, false
+        for _, environment in ipairs(environments) do
+            local base, complete = ls.vm.evaluateNode(context, uri, environment)
+            if not complete or type(base) ~= 'table' or ls.vm.asUnion(base) then
+                return 'unknown'
+            end
+            local abstract = ls.vm.asType(base)
+            if abstract then
+                local _, _, status = ls.vm.evaluateTypeField(self, base, name)
+                if status == 'unknown' then
+                    return 'unknown'
+                end
+                found = found or status == 'found'
+                missing = missing or status == 'missing'
+            elseif getmetatable(base) == nil and base ~= self.environment then
+                local declared = self.tableSources[base]?.fields[name] ~= nil
+                local writes, resolved = relevantFieldWrites(context, uri, ast, nodeId, base)
+                if not resolved or not writes then
+                    return 'unknown'
+                end
+                for _, write in ipairs(writes) do
+                    if not write.write.castActions then
+                        ---@type boolean?
+                        local match = rawequal(write.key, name)
+                        if not match and (isDynamicFieldKey(write.key) or ls.vm.asUnion(write.key)) then
+                            match = matchesDynamicField(write.key, name)
+                            if match == nil then
+                                return 'unknown'
+                            end
+                        end
+                        if match then
+                            if write.unknownBase then
+                                return 'unknown'
+                            end
+                            declared = true
+                        end
+                    end
+                end
+                found = found or declared
+                missing = missing or not declared
+            else
+                return 'unknown'
+            end
+        end
+        if found and not missing then
+            return 'found'
+        end
+        if missing and not found then
+            return 'missing'
+        end
+        return 'unknown'
+    end)
+end
+
 --- 读取可完整枚举的具名记录或类字段，保留类型与定义来源。
 ---@param vm VM
 ---@param value? VM.Value

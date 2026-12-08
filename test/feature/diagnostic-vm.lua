@@ -903,6 +903,139 @@ local _ = {
 }
 ]], {})
 
+TEST_FRAME([[
+local _ENV = { Existing = nil }
+---@cast Existing integer
+]], function (_, uri, scope)
+    local file = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    assert(scope:awaitSnapshot(uri))
+    local function count()
+        local total = 0
+        for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
+            if diagnostic.code == 'unknown-cast-variable' then
+                total = total + 1
+            end
+        end
+        return total
+    end
+    lt.assertEquals(count(), 0)
+    ls.file.setClientText(uri, 'local _ENV = {}\n---@cast Existing integer\n', file.clientVersion + 1)
+    assert(scope:awaitSnapshot(uri))
+    lt.assertEquals(count(), 1)
+    ls.file.setClientText(uri, 'local _ENV = { Existing = nil }\n---@cast Existing integer\n', file.clientVersion + 1)
+    assert(scope:awaitSnapshot(uri))
+    lt.assertEquals(count(), 0)
+end)
+
+expectDiagnostics([[
+local _ENV = { Existing = nil }
+---@cast Existing integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+local env = { Existing = nil }
+local _ENV = env
+---@cast Existing integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+---@type { Existing: integer? }
+local _ENV = {}
+---@cast Existing.field integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+local _ENV = {}
+---@cast <?Future?> integer
+Future = nil
+]], { 'unknown-cast-variable' }, nil, 'unknown-cast-variable', true)
+
+expectDiagnostics([[
+local _ENV = {}
+if condition then
+    Existing = nil
+end
+---@cast Existing integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+local key = 'Existing'
+local _ENV = {}
+_ENV[key] = nil
+---@cast Existing integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+local _ENV = {}
+_ENV.Existing = nil
+---@cast Existing integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+local _ENV = {}
+Existing = nil
+---@cast Existing integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+---@type { Existing: integer? }
+local _ENV = {}
+---@cast Existing integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+---@type table
+local _ENV
+---@cast Unknown integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+local _ENV = { Existing = false }
+---@cast Existing integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+local _ENV = { Existing = nil }
+_ENV = {}
+---@cast <?Existing?> integer
+]], { 'unknown-cast-variable' }, nil, 'unknown-cast-variable', true)
+
+expectDiagnostics([[
+Existing = nil
+---@cast Existing integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+local _ENV = { Existing = nil }
+---@cast Existing.field integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+local _ENV = { Existing = { field = 1 } }
+---@cast Existing.field integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+Existing = {}
+local _ENV = {}
+---@cast <?Existing?>.field integer
+]], { 'unknown-cast-variable' }, nil, 'unknown-cast-variable', true)
+
+expectDiagnostics([[
+local _ENV = {}
+---@cast <?missing?>.field integer
+]], { 'unknown-cast-variable' }, nil, 'unknown-cast-variable', true)
+
+expectDiagnostics([[
+---@cast <?missing?>.field integer
+]], { 'unknown-cast-variable' }, nil, 'unknown-cast-variable', true)
+
+expectDiagnostics([[
+Existing = { field = 1 }
+---@cast Existing.field integer
+]], {}, nil, 'unknown-cast-variable')
+
 expectDiagnostics([[
 ---@cast <?x?> integer
 ]], { 'unknown-cast-variable' }, nil, nil, true)

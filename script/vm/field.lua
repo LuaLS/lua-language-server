@@ -2406,6 +2406,41 @@ function M:getFieldStatus(uri, nodeId)
     return self:withEvaluation(getFieldStatus, uri, nodeId)
 end
 
+--- 列出类型可解析的补全字段及类绑定写入。
+---@param vm VM
+---@param value? VM.Value
+---@return table<string, true>
+function ls.vm.getTypeFieldCompletionNames(vm, value)
+    local names = {}
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then
+        return names
+    end
+    local abstract = ls.vm.asType(expanded)
+    if not abstract then
+        return names
+    end
+    for _, field in ipairs(abstract.fields or {}) do
+        names[field.name] = true
+    end
+    if abstract.classes then
+        for _, name in ipairs(classFieldNames(vm, abstract.classes, abstract.arguments) or {}) do
+            names[name] = true
+        end
+        for key in pairs(vm.declarations) do
+            local prefix = 'field-write:'
+            if key:sub(1, #prefix) == prefix then
+                local name = key:sub(#prefix + 1)
+                local _, resolved, status = evaluateClassField(vm, abstract.classes, name, false, abstract.arguments)
+                if resolved and status == 'found' then
+                    names[name] = true
+                end
+            end
+        end
+    end
+    return names
+end
+
 --- 读取可完整枚举的具名记录或类字段，保留类型与定义来源。
 ---@param vm VM
 ---@param value? VM.Value

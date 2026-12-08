@@ -221,9 +221,11 @@ ls.feature.provider.completion(function (param, action)
     end
     local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
     local owner, expression = line:match('^%s*%-%-%-@class%s+([%w_%.]+)%s*:%s*(.*)$')
+    local seeExpression = line:match('^%s*%-%-%-@see%s+([%w_%.]*)$')
     if not expression then
         expression = line:match('^%s*%-%-%-@type%s+(.*)$')
                   or line:match('^%s*%-%-%-@param%s+[%w_%.]+%??%s+(.*)$')
+                  or seeExpression
     end
     local lastSegment = expression and (expression:match('([^|,<>]*)$') or expression)
     local prefix = lastSegment and not expression:find('#', 1, true)
@@ -235,13 +237,35 @@ ls.feature.provider.completion(function (param, action)
     while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
         finish = finish + 1
     end
-    for name in pairs(param.vm:getTypeCompletionNames(param.uri)) do
+    local typeNames = param.vm:getTypeCompletionNames(param.uri)
+    for name in pairs(typeNames) do
         if name ~= owner and name:sub(1, #prefix) == prefix then
             action.push {
                 label = name,
                 kind = ls.spec.CompletionItemKind.Class,
                 textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
             }
+        end
+    end
+    if seeExpression then
+        local typeName, fieldPrefix = seeExpression:match('^(.*)%.([%w_]*)$')
+        if typeName and typeNames[typeName] then
+            local value, complete = ls.vm.evaluateNamedType(param.vm, param.uri, typeName)
+            if complete then
+                for name in pairs(ls.vm.getTypeFieldCompletionNames(param.vm, value)) do
+                    if name:sub(1, #fieldPrefix) == fieldPrefix then
+                        action.push {
+                            label = name,
+                            kind = ls.spec.CompletionItemKind.Field,
+                            textEdit = {
+                                start = param.offset - #fieldPrefix,
+                                finish = finish,
+                                newText = name,
+                            },
+                        }
+                    end
+                end
+            end
         end
     end
 end)

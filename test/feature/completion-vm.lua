@@ -927,6 +927,133 @@ end)
 
 TEST_FRAME([[
 ---@class Candidate
+---@alias CandidateAlias Candidate
+---@see Can<??>didate
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.Candidate and found.CandidateAlias)
+    lt.assertEquals(found.Candidate.textEdit, {
+        start = marks['?'][1][1] - 3,
+        finish = marks['?'][1][1] + 6,
+        newText = 'Candidate',
+    })
+end)
+
+TEST_FRAME([[
+---@class Candidate
+---@field first integer
+---@field next fun()
+---@alias CandidateAlias Candidate
+---@see CandidateAlias.f<??>irst
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.first and not found.next)
+    lt.assertEquals(found.first.textEdit, {
+        start = marks['?'][1][1] - 1,
+        finish = marks['?'][1][1] + 4,
+        newText = 'first',
+    })
+end)
+
+TEST_FRAME([[
+---@class First
+local first = {}
+function first:alpha() end
+---@class Second
+local second = {}
+function second:beta() end
+---@see First.<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.alpha and not found.beta)
+end)
+
+TEST_FRAME([[
+---@class Candidate
+local proto = {}
+function proto:run() end
+---@see Candidate.r<??>
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'run' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@see SharedAlias.<??>
+]], function (marks, uri, scope)
+    local other = scope.uri / 'completion-see-types.lua'
+    local file <close> = ls.file.setServerText(other, [[
+---@class SharedSee
+---@field first integer
+---@alias SharedAlias SharedSee
+]])
+    assert(scope:awaitSnapshot(other))
+    local function has(name)
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            if item.label == name then
+                return true
+            end
+        end
+        return false
+    end
+    assert(has('first') and not has('second'))
+    file:setServerText([[
+---@class SharedSee
+---@field second string
+---@alias SharedAlias SharedSee
+]])
+    assert(scope:awaitSnapshot(other))
+    assert(has('second') and not has('first'))
+end)
+
+TEST_FRAME([[
+---@class LocalType
+---@class(local) HiddenType
+---@see Local<??>
+]], function (marks, uri, scope)
+    local other = scope.uri / 'completion-see-private.lua'
+    local file <close> = ls.file.setServerText(other, [[
+---@class(local) LocalPrivate
+---@class LocalPublic
+]])
+    assert(scope:awaitSnapshot(other))
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.LocalType and found.LocalPublic and not found.LocalPrivate)
+end)
+
+TEST_FRAME([[
+---@class Parent
+---@field inherited integer
+---@class Child: Parent
+---@field own string
+---@see Child.<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.inherited and found.own)
+end)
+
+TEST_FRAME([[
+---@class Candidate
 ---@class Child: Can<??>
 ]], function (marks, uri)
     local results = ls.feature.completion(uri, marks['?'][1][1])

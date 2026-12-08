@@ -271,6 +271,9 @@ local function addTargetWrite(build, point, target)
     local ast = build.ast
     local graph = build.graph
     local declaration = graph.definitions[target]
+    if graph.implicitEnvironmentWrites[target] then
+        declaration = 0
+    end
     addWrite(point, declaration, target)
     if declaration then
         local initializer = graph.declaredInitializers[target]

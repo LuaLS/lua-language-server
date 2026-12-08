@@ -1153,6 +1153,7 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
     end
     ---@type table<table, VM.RecordField>
     local handles = {}
+    local incompleteFields = false
     local ok, result = pcall(chunk, {
         args = args,
         value = customLiteral,
@@ -1177,8 +1178,11 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
         array = ls.vm.customArray,
         fields = function (node)
             local value, complete = ls.vm.unwrapCustomNode(node)
-            assert(complete)
-            local fields = assert(ls.vm.getNamedRecordFields(vm, value, seen))
+            local fields = complete and ls.vm.getNamedRecordFields(vm, value, seen)
+            if not fields then
+                incompleteFields = true
+                return function () end
+            end
             local index = 0
             return function ()
                 index = index + 1
@@ -1207,7 +1211,7 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
             return ls.vm.wrapCustomNode(ls.vm.createRecord(fields), seen)
         end,
     })
-    if not ok or not ls.vm.isCustomNode(result) then
+    if not ok or incompleteFields or not ls.vm.isCustomNode(result) then
         return nil, false
     end
     return ls.vm.unwrapCustomNode(result)

@@ -89,6 +89,15 @@ local function solvePostDominators(point, visited, predecessors)
         end
     end
     local pdom = { [point] = { [point] = true } }
+    for current in pairs(visited) do
+        if current ~= point then
+            local all = {}
+            for candidate in pairs(visited) do
+                all[candidate] = true
+            end
+            pdom[current] = all
+        end
+    end
     local changed = true
     while changed do
         changed = false
@@ -300,6 +309,9 @@ local function collectCrossFunctionWriteSources(graph)
     ---@param source integer
     local function addSource(source)
         local declaration = graph.definitions[source]
+        if graph.implicitEnvironmentWrites[source] then
+            declaration = 0
+        end
         if not declaration then
             return
         end
@@ -316,6 +328,9 @@ local function collectCrossFunctionWriteSources(graph)
             sources[#sources+1] = source
             included[source] = true
         end
+    end
+    for target in pairs(graph.implicitEnvironmentWrites) do
+        addSource(target)
     end
     for target in pairs(graph.declaredInitializers) do
         addSource(target)
@@ -351,13 +366,18 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
         for _, entryRead in ipairs(ls.vm.flowPointReads(point)) do
             local read = entryRead.node
             local declaration = graph.definitions[read] or graph.environmentBindings[read]
+            local implicit = not declaration and graph.environments[read] ~= nil
+            if implicit then
+                declaration = 0
+            end
             if not declaration then
                 goto continue
             end
+            local results = implicit and graph.implicitEnvironmentReads or graph.valueReads
             local localOwner = graph.localOwners[declaration]
             local readOwner = graph.readOwners[read]
             if localOwner and readOwner and localOwner ~= readOwner then
-                graph.valueReads[read] = crossFunctionWriteSources(graph, declaration)
+                results[read] = crossFunctionWriteSources(graph, declaration)
                 goto continue
             end
             if not graph.reassignedLocals[declaration] then
@@ -366,7 +386,7 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
             local captured = graph.capturedWrites[declaration] == true
             local pointSource, pointUncertain = lastLocalEffect(point, declaration, captured, entryRead.order)
             if pointSource or pointUncertain then
-                graph.valueReads[read] = pointSource and { pointSource } or false
+                results[read] = pointSource and { pointSource } or false
                 goto continue
             end
             local uncertain = captured and hasCallBefore(point, entryRead.order)
@@ -376,8 +396,12 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
                 if not visited[current] then
                     visited[current] = true
                     if current == entry then
-                        uncertain = true
-                        break
+                        if implicit then
+                            sources[0] = true
+                        else
+                            uncertain = true
+                            break
+                        end
                     end
                     for _, previous in ipairs(predecessors[current] or {}) do
                         local source, effectUncertain = lastLocalEffect(previous, declaration, captured)
@@ -397,7 +421,7 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
                 ordered[#ordered+1] = source
             end
             table.sort(ordered)
-            graph.valueReads[read] = not uncertain and ordered or false
+            results[read] = not uncertain and ordered or false
             ::continue::
         end
     end

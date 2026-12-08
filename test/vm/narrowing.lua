@@ -1925,6 +1925,15 @@ ProbeTable = { c = 3 }
 local result = ProbeTable.a
 ]], { 'nil' })
 
+-- 循环回边的后必经分析必须收敛，且循环内写入仅在循环后可能生效。
+expectFieldReads([[
+local t = { x = 0 }
+while flag do
+    t.x = 1
+end
+local result = t.x
+]], { '1 | 0' })
+
 -- 逆向 goto 后的字段覆盖按执行顺序取舍
 expectFieldReads([[
 local t = { x = 0 }

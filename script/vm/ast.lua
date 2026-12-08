@@ -64,6 +64,8 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field namedVarargParameters table<integer, integer?>
 ---@field varargTypeSources table<integer, integer?>
 ---@field implicitEnvironment? integer|false
+---@field implicitEnvironmentReads table<integer, integer[]|false?>
+---@field implicitEnvironmentWrites table<integer, true?>
 ---@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer, conditional?: boolean }>
 ---@field globalFieldWrites? VM.GlobalFieldWrite[]
 ---@field globalFieldWritesByNode? table<integer, VM.GlobalFieldWrite>
@@ -782,6 +784,13 @@ local function bindAssignment(ast, statement, locals, graph)
                 graph.declaredReturnSlots[target] = slot
                 ls.vm.recordLocalWrite(graph, declaration, ast.data[target])
             elseif ast.data[target] == '_ENV' then
+                graph.implicitEnvironmentWrites[target] = true
+                graph.declaredInitializers[target] = initializer ~= true and initializer or nil
+                graph.declaredReturnSlots[target] = slot
+                graph.reassignedLocals[0] = true
+                if graph.functionOwner ~= ast.root then
+                    graph.capturedWrites[0] = true
+                end
                 if initializer == true then
                     initializer = false
                 end
@@ -827,7 +836,9 @@ local function bindAssignment(ast, statement, locals, graph)
                 graph.fieldWrites[#graph.fieldWrites+1] = write
                 graph.fieldWritesByNode[target] = write
             end
-        elseif graph.fieldWrites and ((ast.kind[target] == 'read' and graph.environmentBindings[target])
+        elseif graph.fieldWrites and ((ast.kind[target] == 'read'
+            and not graph.definitions[target]
+            and ast.data[target] ~= '_ENV')
             or ast.kind[target] == 'field' or ast.kind[target] == 'index') then
             local write = {
                 target = target,
@@ -1208,7 +1219,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             bindAssignment(ast, statement, locals, graph)
             local target = ast.first[statement]
             if classDeclared and target
-            and not graph.definitions[target] and graph.globalWrites?[target] then
+            and not graph.definitions[target]
+            and (graph.globalWrites?[target] or graph.implicitEnvironmentWrites[target]) then
                 graph.classTypes[target] = classDeclared
             end
         end
@@ -1303,6 +1315,8 @@ function Graph:__init(ast, parent)
         self.functionOwner        = parent.functionOwner
         self.environments         = parent.environments
         self.environmentBindings  = parent.environmentBindings
+        self.implicitEnvironmentReads = parent.implicitEnvironmentReads
+        self.implicitEnvironmentWrites = parent.implicitEnvironmentWrites
         self.globalWrites         = parent.globalWrites
         self.globalFieldWrites    = parent.globalFieldWrites
         self.globalFieldWritesByNode = parent.globalFieldWritesByNode
@@ -1341,6 +1355,9 @@ function Graph:__init(ast, parent)
     self.receiverAliases      = {}
     self.environments         = {}
     self.environmentBindings  = {}
+    self.implicitEnvironmentReads = {}
+    self.implicitEnvironmentWrites = {}
+    self.localOwners          = { [0] = ast.root }
     self.signatures           = {}
     self.noReturnSignatures   = {}
     self.narrowSignatures     = {}
@@ -1376,7 +1393,6 @@ function Graph:__init(ast, parent)
     self.flowReads            = {}
     self.capturedWrites       = {}
     self.reassignedLocals     = {}
-    self.localOwners          = {}
     self.readOwners           = {}
     self.functionOwner        = ast.root
     self.localTypes           = localTypes
@@ -1595,6 +1611,87 @@ function VM:getClassTypeDeclaration(uri, nodeId)
     return nil
 end
 
+--- 求隐式词法环境在指定读点的值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateImplicitEnvironment(context, uri, nodeId)
+    local vm = context.vm
+    local graph = assert(vm:getGraph(uri))
+    local sources = graph.implicitEnvironmentReads[nodeId]
+    if sources == false then
+        return nil, false
+    end
+    local members = ls.vm.createUnion()
+    for _, source in ipairs(sources or { 0 }) do
+        local value, complete
+        if source == 0 then
+            value, complete = vm.environment, true
+        else
+            local slot = graph.declaredReturnSlots[source]
+            local initializer = graph.declaredInitializers[source]
+            if slot then
+                value, complete = ls.vm.evaluateNode(context, uri, slot.call, slot.index)
+            elseif initializer then
+                value, complete = ls.vm.evaluateNode(context, uri, initializer)
+            else
+                value, complete = nil, true
+            end
+        end
+        if not complete then
+            return nil, false
+        end
+        members:add(value)
+    end
+    return members:result(), true
+end
+
+--- 查询读取点的实际词法环境。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateReadEnvironment(context, uri, nodeId)
+    local vm = context.vm
+    local graph = assert(vm:getGraph(uri))
+    local binding = graph.environmentBindings[nodeId]
+    if not binding then
+        return ls.vm.evaluateImplicitEnvironment(context, uri, nodeId)
+    end
+    local sources = graph.valueReads[nodeId]
+    if sources == false then
+        return nil, false
+    end
+    if sources then
+        local members = ls.vm.createUnion()
+        for _, source in ipairs(sources) do
+            local slot = graph.declaredReturnSlots[source]
+            local initializer = graph.declaredInitializers[source]
+            local value, complete
+            if slot then
+                value, complete = ls.vm.evaluateNode(context, uri, slot.call, slot.index)
+            elseif initializer then
+                value, complete = ls.vm.evaluateNode(context, uri, initializer)
+            else
+                value, complete = nil, true
+            end
+            if not complete then
+                return nil, false
+            end
+            members:add(value)
+        end
+        return members:result(), true
+    end
+    local environment = graph.environments[nodeId]
+    if type(environment) == 'number' then
+        return ls.vm.evaluateNode(context, uri, environment)
+    end
+    return nil, false
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
@@ -1637,8 +1734,24 @@ function isSharedEnvironment(vm, uri, nodeId, visited)
                 result = type(initializer) == 'number' and isSharedEnvironment(vm, uri, initializer, visited)
             end
         elseif name == '_ENV' then
-            result = environment == true
-                or type(environment) == 'number' and isSharedEnvironment(vm, uri, environment, visited)
+            local sources = graph.implicitEnvironmentReads[nodeId]
+            if sources == false then
+                result = false
+            elseif sources then
+                result = #sources > 0
+                for _, source in ipairs(sources) do
+                    local initializer = graph.declaredInitializers[source]
+                    if source ~= 0 and (graph.declaredReturnSlots[source]
+                    or type(initializer) ~= 'number'
+                    or not isSharedEnvironment(vm, uri, initializer, visited)) then
+                        result = false
+                        break
+                    end
+                end
+            else
+                result = environment == true
+                    or type(environment) == 'number' and isSharedEnvironment(vm, uri, environment, visited)
+            end
         elseif environment == true then
             local source, target = getDirectGlobalBinding(vm, uri, nodeId, name)
             if source and target then
@@ -1724,10 +1837,22 @@ local function collectSharedEnvironmentWrites(vm, uri, nodeId, name)
     local offset = guide.getRange(ast, nodeId)
     local writes = {}
     for source, nodes in pairs(candidates) do
-        local graph = vm:getGraph(source)
+        local sourceAst = assert(vm.files[source])
+        local graph = assert(vm:getGraph(source))
         for _, target in ipairs(nodes) do
-            local write = graph?.globalWrites?[target]
-            local fieldWrite = graph?.globalFieldWritesByNode?[target]
+            local write = graph.globalWrites?[target]
+            local fieldWrite = graph.globalFieldWritesByNode?[target]
+            local environmentWrite = graph.fieldWritesByNode[target]
+            if  not write
+            and environmentWrite
+            and (graph.environmentBindings[target] or graph.implicitEnvironmentReads[target])
+            and not graph.definitions[target]
+            and sourceAst.kind[target] == 'read' then
+                local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, source, target)
+                if complete and environment == vm.environment then
+                    write = environmentWrite
+                end
+            end
             local finish = write and write.finish or fieldWrite and fieldWrite.finish
             if  finish
             and (source ~= uri or finish <= offset) then

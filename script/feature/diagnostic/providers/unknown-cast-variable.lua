@@ -16,20 +16,15 @@ local function unknownCastVariableProvider(param, callback)
             end
             if target and ast.kind[target] == 'read' then
                 local name = ast.data[target]
-                local environment = graph?.environments[target]
-                local shared = environment == true
-                if type(environment) == 'number' then
-                    local value, complete = param.scope.vm:evaluate(param.uri, environment)
-                    shared = complete and value == param.scope.vm.environment
+                local vm = param.scope.vm
+                local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, target)
+                if not complete then
+                    goto continue
                 end
                 local writes
-                if shared then
-                    writes = param.scope.vm:getSharedEnvironmentWrites(param.uri, target, name)
-                elseif type(environment) == 'number' then
-                    if param.scope.vm:getEnvironmentNameDeclarationStatus(param.uri, target) ~= 'missing' then
-                        goto continue
-                    end
-                elseif environment == false then
+                if environment == vm.environment then
+                    writes = vm:getSharedEnvironmentWrites(param.uri, target, name)
+                elseif vm:getEnvironmentNameDeclarationStatus(param.uri, target) ~= 'missing' then
                     goto continue
                 end
                 if  name ~= '_ENV'

@@ -5647,6 +5647,177 @@ local _ = MissingSharedName
 ]], {}, nil, 'undefined-global')
 
 expectDiagnostics([[
+_ENV = {}
+local _ = MissingSharedName
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
+local original = _ENV
+_ENV = {}
+_ENV = original
+local _ = <?MissingSharedName?>
+]], { 'undefined-global' }, nil, 'undefined-global', true)
+
+expectDiagnostics([[
+_ENV = {}
+local _ = MissingSharedName
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+local original = _ENV
+local condition = true
+if condition then
+    _ENV = {}
+end
+local _ = MissingSharedName
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
+local original = _ENV
+_ENV = {}
+_ENV = original
+SharedValue = 1
+local _ = SharedValue
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
+local condition = ...
+if condition then
+    _ENV = {}
+end
+---@cast MissingSharedName integer
+]], {}, nil, 'unknown-cast-variable')
+
+expectDiagnostics([[
+_ENV = { existing = nil }
+---@cast existing integer
+---@cast <?missing?> integer
+]], { 'unknown-cast-variable' }, nil, 'unknown-cast-variable', true)
+
+expectDiagnostics([[
+---@type { existing: integer }
+_ENV = {}
+---@cast existing string
+---@cast <?missing?> string
+]], { 'unknown-cast-variable' }, nil, 'unknown-cast-variable', true)
+
+expectDiagnostics([[
+local original = _ENV
+_ENV = {}
+_ENV = original
+---@cast <?missing?> integer
+]], { 'unknown-cast-variable' }, nil, 'unknown-cast-variable', true)
+
+expectDiagnostics([[
+local condition = ...
+if condition then
+    _ENV = {}
+end
+MissingSharedName = 1
+local _ = MissingSharedName
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
+local original = _ENV
+local condition = ...
+if condition then
+    _ENV = {}
+    LeakedName = 1
+end
+_ENV = original
+local _ = <?LeakedName?>
+]], { 'undefined-global' }, nil, 'undefined-global', true)
+
+expectDiagnostics([[
+local original = _ENV
+local _ENV = {}
+_ENV = original
+SharedName = 1
+local _ = SharedName
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
+local _ENV = _ENV
+local condition = ...
+if condition then
+    _ENV = {}
+end
+LeakedName = 1
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
+local _ = <?LeakedName?>
+]], { 'undefined-global' }, nil, 'undefined-global', true)
+
+expectDiagnostics([[
+_ENV = { present = 1 }
+local _ = present
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+_ENV = {}
+local _ = <?missing?>
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+---@class EnvironmentClass
+---@field present integer
+_ENV = {}
+local _ = <?missing?>
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+local condition = ...
+if condition then
+    ---@type { present: integer }
+    _ENV = {}
+else
+    ---@type { present: string }
+    _ENV = {}
+end
+local _ = <?missing?>
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+local condition = ...
+if condition then
+    ---@type { present: integer }
+    _ENV = {}
+else
+    _ENV = {}
+end
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+local condition = ...
+if condition then
+    ---@type { present: integer }
+    _ENV = {}
+else
+    ---@type { present: string }
+    _ENV = { missing = 1 }
+end
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+_ENV = {}
+_ENV = { missing = 1 }
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+_ENV = {}
+missing = 1
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
 local _ = AllowedGlobal
 ]], {}, { ['Lua.diagnostics.globals'] = { 'AllowedGlobal' } })
 

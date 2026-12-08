@@ -282,6 +282,29 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     return ls.vm.evaluateNode(context, targetUri, write.initializer, write.returnIndex)
 end
 
+---@param context VM.Evaluation
+---@param uri Uri
+---@param target integer
+---@return boolean
+local function mayUseSharedEnvironment(context, uri, target)
+    local environment, complete = ls.vm.evaluateReadEnvironment(context, uri, target)
+    if not complete then
+        return false
+    end
+    if environment == context.vm.environment then
+        return true
+    end
+    local members = ls.vm.asUnion(environment)
+    if members then
+        for _, member in members:each() do
+            if member == context.vm.environment then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 --- 应用共享环境裸名读点可达的类型转换。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -302,7 +325,7 @@ function ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
         local target = write.target
         local targetReceiver = ast.kind[target] == 'field' and ast.first[target]
         local targetName = targetReceiver and ast.data[ast.next[targetReceiver]] or ast.data[target]
-        local shared = ast.kind[target] == 'read' and graph?.environments[target] == true
+        local shared = ast.kind[target] == 'read' and mayUseSharedEnvironment(context, uri, target)
         if targetReceiver then
             local receiverValue, complete = ls.vm.evaluateNode(context, uri, targetReceiver)
             shared = complete and receiverValue == context.vm.environment
@@ -314,7 +337,8 @@ function ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
                 local otherTarget = other.write.target
                 local otherReceiver = ast.kind[otherTarget] == 'field' and ast.first[otherTarget]
                 local otherName = otherReceiver and ast.data[ast.next[otherReceiver]] or ast.data[otherTarget]
-                local otherShared = ast.kind[otherTarget] == 'read' and graph?.environments[otherTarget] == true
+                local otherShared = ast.kind[otherTarget] == 'read'
+                                and mayUseSharedEnvironment(context, uri, otherTarget)
                 if otherReceiver then
                     local otherValue, complete = ls.vm.evaluateNode(context, uri, otherReceiver)
                     otherShared = complete and otherValue == context.vm.environment
@@ -714,23 +738,39 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local function add(write, conditional, rank, coveredBy)
         local environmentWrite = ast.kind[write.target] == 'read'
         local receiver = environmentWrite and graph.environments[write.target] or ast.first[write.target]
-        if receiver == true and environmentWrite then
-            return true
-        end
-        if type(receiver) ~= 'number' then
+        local writtenBase, baseComplete
+        if environmentWrite then
+            writtenBase, baseComplete = ls.vm.evaluateReadEnvironment(context, uri, write.target)
+        elseif type(receiver) == 'number' then
+            writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
+        else
             return false
         end
-        local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
+        if writtenBase == context.vm.environment then
+            return true
+        end
         local abstract = ls.vm.asType(writtenBase)
-        local unknownBase = not baseComplete or ls.vm.asUnion(writtenBase) ~= nil
+        local unknownBase = not baseComplete
             or abstract and (abstract.type == 'any' or abstract.type == 'unknown'
                 or abstract.type == 'table' or abstract.classes ~= nil)
-        if unknownBase or rawequal(writtenBase, base) then
+        local members = ls.vm.asUnion(writtenBase)
+        local matches = rawequal(writtenBase, base)
+        if members and environmentWrite then
+            for _, member in members:each() do
+                if rawequal(member, base) then
+                    matches = true
+                    break
+                end
+            end
+        elseif members then
+            unknownBase = true
+        end
+        if unknownBase or matches then
             local writtenKey, complete
             if environmentWrite then
                 writtenKey, complete = ast.data[write.target], true
             else
-                writtenKey, complete = evaluateFieldKey(context, uri, ast, receiver)
+                writtenKey, complete = evaluateFieldKey(context, uri, ast, assert(ast.first[write.target]))
             end
             if not complete or writtenKey == nil then
                 return false
@@ -2718,12 +2758,24 @@ function M:getEnvironmentNameDeclarationStatus(uri, nodeId)
         local graph = assert(self:getGraph(uri))
         local name = ast.data[nodeId]
         local binding = graph.environmentBindings[nodeId]
-        local sources = binding and graph.valueReads[nodeId]
+        local implicit
+        if not binding then
+            implicit = graph.implicitEnvironmentReads[nodeId]
+        end
+        local sources
+        if binding then
+            sources = graph.valueReads[nodeId]
+        else
+            sources = implicit
+        end
         if sources == false then
             return 'unknown'
         end
         local annotation = binding and (graph.declaredTypes[binding] or graph.classTypes[binding])
-        if annotation and (not sources or #sources == 1 and sources[1] == binding) then
+        if not binding and implicit and #implicit == 1 and implicit[1] ~= 0 then
+            annotation = graph.declaredTypes[implicit[1]] or graph.classTypes[implicit[1]]
+        end
+        if annotation and (not sources or #sources == 1 and (not binding or sources[1] == binding)) then
             local value, complete = ls.vm.evaluateType(self, uri, annotation)
             if not complete then
                 return 'unknown'
@@ -2736,11 +2788,13 @@ function M:getEnvironmentNameDeclarationStatus(uri, nodeId)
         local environments = {}
         if sources then
             for _, source in ipairs(sources) do
-                local initializer = graph.declaredInitializers[source]
-                if type(initializer) ~= 'number' then
-                    return 'unknown'
+                if source ~= 0 then
+                    local initializer = graph.declaredInitializers[source]
+                    if type(initializer) ~= 'number' or graph.declaredReturnSlots[source] then
+                        return 'unknown'
+                    end
+                    environments[#environments+1] = initializer
                 end
-                environments[#environments+1] = initializer
             end
         else
             local environment = graph.environments[nodeId]
@@ -2750,6 +2804,11 @@ function M:getEnvironmentNameDeclarationStatus(uri, nodeId)
             environments[1] = environment
         end
         local found, missing = false, false
+        for _, source in ipairs(implicit or {}) do
+            if source == 0 then
+                return 'unknown'
+            end
+        end
         for _, environment in ipairs(environments) do
             local base, complete = ls.vm.evaluateNode(context, uri, environment)
             if not complete or type(base) ~= 'table' or ls.vm.asUnion(base) then

@@ -6,10 +6,20 @@ local globalScope = require 'feature.diagnostic.global-scope'
 ---@return boolean
 local function isDefined(vm, name)
     for uri, nodes in pairs(vm:getDeclarations('global:' .. name) or {}) do
-        local graph = vm:getGraph(uri)
+        local graph = assert(vm:getGraph(uri))
+        local ast = assert(vm.files[uri])
         for _, node in ipairs(nodes) do
-            if graph?.globalWrites?[node] or graph?.globalFieldWritesByNode?[node] then
+            if graph.globalWrites?[node] or graph.globalFieldWritesByNode?[node] then
                 return true
+            end
+            if  graph.fieldWritesByNode[node]
+            and ast.kind[node] == 'read'
+            and not graph.definitions[node]
+            then
+                local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, uri, node)
+                if complete and environment == vm.environment then
+                    return true
+                end
             end
         end
     end
@@ -22,23 +32,8 @@ end
 ---@param node integer
 ---@return boolean
 local function isSharedAtRead(vm, uri, graph, node)
-    local environment = graph.environments[node]
-    local binding = graph.environmentBindings[node]
-    local sources = binding and graph.valueReads[node]
-    if sources == false then
-        return false
-    end
-    if sources then
-        for _, source in ipairs(sources) do
-            local initializer = graph.declaredInitializers[source]
-            if type(initializer) ~= 'number' or vm:evaluate(uri, initializer) ~= vm.environment then
-                return false
-            end
-        end
-        return #sources > 0
-    end
-    return environment == true
-        or type(environment) == 'number' and vm:evaluate(uri, environment) == vm.environment
+    local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, uri, node)
+    return complete and environment == vm.environment
 end
 
 ---@async
@@ -64,6 +59,7 @@ local function undefinedGlobalProvider(param, callback)
         if kind ~= 'read'
         or not isSharedAtRead(vm, param.uri, graph, node)
         or graph.globalWrites[node]
+        or graph.fieldWritesByNode[node]
         or castTargets[node] then
             goto continue
         end
@@ -122,6 +118,26 @@ local function undefinedEnvChildProvider(param, callback)
     for node, kind in ipairs(ast.kind) do
         local binding = graph.environmentBindings[node]
         local annotation = binding and (graph.declaredTypes[binding] or graph.classTypes[binding])
+        local implicitSources = graph.implicitEnvironmentReads[node]
+        if kind == 'read' and not binding and implicitSources and #implicitSources > 0 then
+            local missing = true
+            for _, source in ipairs(implicitSources) do
+                local annotationNode = graph.declaredTypes[source] or graph.classTypes[source]
+                if source == 0 or not annotationNode then
+                    missing = false
+                    break
+                end
+                local declared, resolved = ls.vm.evaluateType(vm, param.uri, annotationNode)
+                local _, _, status = ls.vm.evaluateTypeField(vm, declared, ast.data[node])
+                if not resolved or status ~= 'missing' then
+                    missing = false
+                    break
+                end
+            end
+            if missing then
+                annotation = graph.declaredTypes[implicitSources[1]] or graph.classTypes[implicitSources[1]]
+            end
+        end
         if graph.valueReads[node] then
             for _, source in ipairs(graph.valueReads[node]) do
                 if source ~= binding then
@@ -131,29 +147,26 @@ local function undefinedEnvChildProvider(param, callback)
             end
         end
         if kind == 'read' and annotation and not targets[node] then
-            local environment = graph.environments[node]
-            if type(environment) == 'number' then
-                local base, complete = vm:evaluate(param.uri, environment)
-                if complete and base ~= vm.environment then
-                    local value, resolved = ls.vm.evaluateType(vm, param.uri, annotation)
-                    if resolved then
-                        local _, _, status = ls.vm.evaluateTypeField(vm, value, ast.data[node])
-                        if status == 'missing' then
-                            local _, _, actualStatus = vm:withEvaluation(
-                                ls.vm.evaluateEnvironmentMember, param.uri, ast, node, base, true
-                            )
-                            if actualStatus ~= 'missing' then
-                                goto continue
-                            end
-                            local start, finish = guide.getRange(ast, node)
-                            callback {
-                                code = 'undefined-env-child',
-                                level = 0,
-                                start = start,
-                                finish = finish,
-                                message = 'Undefined environment field `{}`.' % { ast.data[node] },
-                            }
+            local base, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, node)
+            if complete and base ~= vm.environment then
+                local value, resolved = ls.vm.evaluateType(vm, param.uri, annotation)
+                if resolved then
+                    local _, _, status = ls.vm.evaluateTypeField(vm, value, ast.data[node])
+                    if status == 'missing' then
+                        local _, _, actualStatus = vm:withEvaluation(
+                            ls.vm.evaluateEnvironmentMember, param.uri, ast, node, base, true
+                        )
+                        if actualStatus ~= 'missing' then
+                            goto continue
                         end
+                        local start, finish = guide.getRange(ast, node)
+                        callback {
+                            code = 'undefined-env-child',
+                            level = 0,
+                            start = start,
+                            finish = finish,
+                            message = 'Undefined environment field `{}`.' % { ast.data[node] },
+                        }
                     end
                 end
             end

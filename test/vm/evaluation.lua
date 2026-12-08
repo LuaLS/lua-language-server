@@ -192,6 +192,238 @@ end
 return value
 ]], '1 | 2')
 
+expectReturnType([[
+SharedValue = 1
+local condition = ...
+if condition then
+    _ENV = { SharedValue = 2 }
+end
+return SharedValue
+]], '1 | 2')
+
+expectReturn([[
+value = 1
+local condition = ...
+if condition then
+    _ENV = { value = 2 }
+end
+---@cast value string
+return value
+]], ls.vm.typeValue('string'))
+
+expectReturn([[
+value = 1
+local condition = ...
+if condition then
+    _ENV = { value = 2 }
+end
+---@cast value string
+value = 3
+return value
+]], 3)
+
+expectReturnType([[
+SharedValue = 1
+local condition = ...
+while condition do
+    _ENV = { SharedValue = 2 }
+end
+return SharedValue
+]], '1 | 2')
+
+expectReturn([[
+SharedValue = 1
+local original = _ENV
+_ENV = { SharedValue = 2 }
+_ENV = original
+return SharedValue
+]], 1)
+
+expectReturn([[
+---@type { value: integer }
+_ENV = {}
+return value
+]], ls.vm.typeValue('integer'))
+
+expectReturn([[
+---@class EnvironmentClass
+---@field value integer
+_ENV = {}
+return value
+]], ls.vm.typeValue('integer'))
+
+expectReturnType([[
+local condition = ...
+if condition then
+    ---@type { value: integer }
+    _ENV = {}
+else
+    _ENV = { value = 2 }
+end
+return value
+]], 'integer | 2')
+
+expectReturn([[
+_ENV = { value = 1 }
+value = 2
+return value
+]], 2)
+
+expectReturn([[
+local old = _ENV
+_ENV = {}
+_ENV = old
+value = 2
+_ENV = {}
+return value
+]], nil)
+
+expectReturnType([[
+local old = _ENV
+_ENV = {}
+_ENV = old
+value = 2
+local condition = ...
+if condition then
+    _ENV = {}
+end
+return value
+]], '2 | nil')
+
+expectReturn([[
+local condition = ...
+if condition then
+    _ENV = {}
+end
+value = 2
+return value
+]], 2)
+
+expectReturnType([[
+_ENV = { value = 1 }
+local condition = ...
+if condition then
+    _ENV = { value = 2 }
+end
+return value
+]], '1 | 2')
+
+expectReturn([[
+_ENV = { value = 1 }
+local condition = ...
+if condition then
+    _ENV = { value = 2 }
+end
+value = 3
+return value
+]], 3)
+
+expectReturn([[
+local old = _ENV
+_ENV = {}
+_ENV = old
+value = 2
+return value
+]], 2)
+
+expectReturn([[
+local old = _ENV
+_ENV = {}
+_ENV = old
+_ENV.value = 2
+return value
+]], 2)
+
+expectReturn([[
+local old = _ENV
+_ENV = {}
+_ENV = old
+value = 1
+---@cast value string
+return value
+]], ls.vm.typeValue('string'))
+
+expectReturn([[
+local function make()
+    return { value = 4 }
+end
+_ENV = make()
+return value
+]], 4)
+
+expectIncomplete([[
+_ENV = nil
+return value
+]])
+
+expectReturnType([[
+local condition = ...
+if condition then
+    _ENV = { value = 1 }
+else
+    _ENV = { value = 2 }
+end
+return value
+]], '1 | 2')
+
+expectReturn([[
+_ENV = { value = 1 }
+_ENV.value = 2
+return value
+]], 2)
+
+expectReturn([[
+_ENV = { value = 1 }
+---@cast value string
+return value
+]], ls.vm.typeValue('string'))
+
+expectReturn([[
+local original = _ENV
+_ENV = { value = 1 }
+local _ENV = original
+SharedValue = 3
+return SharedValue
+]], 3)
+
+expectReturn([[
+_ENV = { value = 1 }
+local alias = _ENV
+alias.value = 2
+return value
+]], 2)
+
+expectIncomplete([[
+SharedValue = 1
+local function rebind()
+    _ENV = { SharedValue = 2 }
+end
+rebind()
+return SharedValue
+]])
+
+expectReturnType([[
+SharedValue = 1
+local function read()
+    return SharedValue
+end
+_ENV = { SharedValue = 2 }
+return read()
+]], '1 | 2')
+
+expectReturnType([[
+local function read(condition)
+    local value = 0
+    if condition then
+        value = 1
+    else
+        value = 2
+    end
+    return value
+end
+return read()
+]], '1 | 2')
+
 expectReturn([[A = 1
 return A
 ]], 1)

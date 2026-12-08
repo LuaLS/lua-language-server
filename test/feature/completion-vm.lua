@@ -1053,6 +1053,22 @@ TEST_FRAME([[
 end)
 
 TEST_FRAME([[
+local original = _ENV
+_ENV = {}
+_ENV = original
+SharedCandidate = 1
+---@cast Shared<??> integer
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'SharedCandidate' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
 GlobalCandidate = 1
 local localCandidate = 2
 ---@cast lo<??>calCandidate integer

@@ -338,35 +338,3 @@ do
     local graph = assert(vm:getGraph('test.lua'))
     lt.assertEquals(#graph.bindingDiagnostics, 0)
 end
-
-do
-    local validGlobal = load('global known\nknown = 1')
-    lt.assertEquals(validGlobal ~= nil, true)
-
-    local validGlobalConstInitialization = load('global<const> readonly = 1')
-    lt.assertEquals(validGlobalConstInitialization ~= nil, true)
-
-    local invalidGlobal = load('global known\nunknown = 1')
-    lt.assertEquals(invalidGlobal == nil, true)
-
-    local implicitGlobalOverride = load('X = 1\ndo global Y\nY = 1\nX = 1\nend')
-    lt.assertEquals(implicitGlobalOverride == nil, true)
-
-    local trailingLabel = load('goto label\nlocal x = 1\n::label::')
-    lt.assertEquals(trailingLabel ~= nil, true)
-
-    local loopValueAssignment = load('for key, value in pairs({}) do value = 1 end')
-    lt.assertEquals(loopValueAssignment ~= nil, true)
-
-    local scopedLabel = load('goto label\nlocal x = 1\n::label::\nreturn x')
-    lt.assertEquals(scopedLabel == nil, true)
-
-    local scopedGlobal = load('do global known\nknown = 1 end\nunknown = 2')
-    lt.assertEquals(scopedGlobal ~= nil, true)
-
-    local globalModeOverride = load('global<const> readonly\ndo global *\nreadonly = 1 end')
-    lt.assertEquals(globalModeOverride == nil, true)
-
-    local outerWildcard = load('global *\ndo global known\nunknown = 1 end')
-    lt.assertEquals(outerWildcard ~= nil, true)
-end

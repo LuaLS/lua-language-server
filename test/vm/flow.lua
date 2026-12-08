@@ -58,6 +58,43 @@ value:x
     lt.assertEquals(ls.vm.valueType(value), 'table')
 end
 
+do
+    local points = { {}, {}, {}, {}, {} }
+    for _, point in ipairs(points) do
+        point.events = {}
+    end
+    local entry, first, loop, exit, read = table.unpack(points)
+    local earlier = { finish = 1 }
+    local later = { finish = 2 }
+    first.events = { { kind = 'field-write', write = earlier } }
+    exit.events = { { kind = 'field-write', write = later } }
+    read.events = { { kind = 'read', node = 1 } }
+    local predecessors = {
+        [first] = { entry },
+        [loop] = { first, loop },
+        [exit] = { loop },
+        [read] = { exit },
+    }
+    local graph = { definitions = {}, fieldReadWrites = {} }
+    local build = { ast = { kind = { 'field' } }, graph = graph }
+    ---@cast build VM.FlowBuild
+    ls.vm.readFieldWrites(build, entry, points, predecessors)
+    local writes = graph.fieldReadWrites[1]
+    lt.assertEquals(#writes, 2)
+    lt.assertEquals(writes[1].write, earlier)
+    lt.assertEquals(writes[1].coveredBy[later], true)
+    lt.assertEquals(writes[2].write, later)
+    lt.assertEquals(writes[2].coveredBy, nil)
+
+    predecessors[read] = { exit, first }
+    graph.fieldReadWrites = {}
+    ls.vm.readFieldWrites(build, entry, points, predecessors)
+    writes = graph.fieldReadWrites[1]
+    lt.assertEquals(#writes, 2)
+    lt.assertEquals(writes[1].coveredBy, nil)
+    lt.assertEquals(writes[2].conditional, true)
+end
+
 expectReadViews([[
 local value = 10
 value = 5

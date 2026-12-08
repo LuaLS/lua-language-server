@@ -1727,7 +1727,8 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
                 complete = false
                 break
             end
-            if child == tail and type(value) == 'table' and value.n then
+            if child == tail and (ls.vm.isCall(ast.kind[child]) or ast.kind[child] == 'varargs')
+            and type(value) == 'table' and value.n then
                 if value.variadic then
                     complete = false
                     break

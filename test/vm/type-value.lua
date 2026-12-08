@@ -293,6 +293,12 @@ return c.record(result)
 ]=]
 
 expectReturnView(partialAlias .. [[
+---@type Partial<{}>
+local value
+return value
+]], '{}', nil, true)
+
+expectReturnView(partialAlias .. [[
 ---@type Partial<{ x: false, y: nil }>
 local value
 return value
@@ -346,6 +352,27 @@ return value
     lt.assertEquals(bound, true)
     local _, complete = ls.vm.expandAliases(value)
     lt.assertEquals(complete, false, input)
+end
+
+for _, operation in ipairs {
+    'c.fields(c.args.T & c.value(nil))',
+    'c.fields(c.value(false))',
+} do
+    local value, bound = evaluateReturn([=[
+---@alias RecursiveFields RecursiveFields
+--[[@@@ alias IgnoreFields<T>
+local c = ...
+for field in {operation} do end
+return c.value(true)
+]]
+---@type IgnoreFields<RecursiveFields>
+local value
+return value
+]=] % { operation = operation }, nil, true)
+    lt.assertEquals(bound, true)
+    local result, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(result, nil, operation)
+    lt.assertEquals(complete, false, operation)
 end
 
 do

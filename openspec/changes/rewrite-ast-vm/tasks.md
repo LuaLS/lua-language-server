@@ -215,6 +215,11 @@
 		- completion 特殊上下文迁移续：按旧调用片段配置迁入字符串、形参声明、下标和表构造位置的 4 条旧例；关键字 8 条与启用上下文词的 2 条旧例未复现，已记录并保留旧文件。下标和表构造的关键字排除断言不能代替关键字 provider 验收。
 		- completion 元表与模糊匹配对账续：按旧配置和真实 `setmetatable` 夹具复核两条元表旧例，均无候选，与既有阻碍记录一致；局部名非连续字符匹配旧例也无候选，原例保留。
 		- [x] 7.4c-LOCAL-OVERLOAD：按确认的无注解和参数覆盖规则判定虚函数；未完全覆盖时保留基础签名参与调用与补全。验证固定、可选、变参、多重载、注解反例及 `tonumber` 旧夹具。完整启用套件通过，目标工程诊断基线不可测。
+		- [x] 7.4c-NUMERIC-INDEX：迁入数字索引记录字段补全，覆盖联合字面量键、宽索引排除、类声明、继承和泛型基类及文本编辑。
+		- [ ] 7.4c-CALLBACK-SNIPPET：调用参数和记录字段的函数骨架已迁入，覆盖重载筛选、前缀和文本编辑；类字段重载补全按确认方案在缺少读点签名时回退类声明，覆盖直接/方法调用、相邻字段、遮蔽、重绑和跨快照更新；多返回、变参及特殊签名继续核对。
+		- [ ] 7.4c-CAST-LOCAL：按用户确认在 `@cast` 目标名位置补全可见局部变量及形参，覆盖空前缀、名称前缀、词法作用域与遮蔽。
+		- [ ] 7.4c-SEE-TYPE：按用户确认为 `@see` 类型名提供可见类与别名候选，并按可解析的类或别名补全成员；覆盖前缀替换、可见性、成员隔离及快照更新。
+		- [x] 7.4c-TABLE-PARAM：调用实参表的类字段补全，覆盖已有字段排除、正在编辑的字段、关键字前缀、重载筛选及值位置隔离。
 		- [x] 7.4c-CLASS-BINDING：类声明绑定空表的字段补全旧例已迁入，复用 VM 类字段枚举，覆盖继承、局部遮蔽与变量重赋。
 		- [x] completion 表字面量与嵌套字段：局部表字面量、字段写入的嵌套表及空白点号后带后续 token 的接收者补全均已迁入回归并通过；候选来源复用局部初始化器与字段写入表，不猜测动态键。
 		- [x] completion 含点号字符串字段：迁入旧字段补全用例，保留字段候选和两段文本编辑；前缀、光标后字段名、引号及控制字符转义和 UTF-16 LSP 范围已有回归。其他特殊键和冒号触发不包含在本项验收范围。
@@ -291,6 +296,8 @@
 		- diagnostic 迁移续：核对 `count-down-loop` 与 `duplicate-index` 各 5 条旧例，补齐旧例标记的精确诊断范围及原 `print` 夹具；全部覆盖后清理旧文件和旧加载入口。
 		- diagnostic 迁移续：逐项核对 `empty-block` 11 条、`unused-local` 8 条、`redundant-return` 5 条和 `code-after-break` 5 条旧例；补齐反例、精确诊断范围和原标准库夹具，完整覆盖后清理旧文件及加载入口。
 		- diagnostic 注解迁移续：核对 `duplicate-doc-param`、`duplicate-doc-alias`、`undefined-doc-class` 和 `undefined-doc-param` 各 4 条旧例，补齐精确范围并清理已完整覆盖的旧文件；`duplicate-doc-field` 保留同签名比较未实现项，`doc-field-no-class` 已确认从注解名到类型末尾的范围并补齐新回归，旧文件保留作对照。
+		- [ ] 7.4g-ENV-CHILD：按用户确认恢复 V3 `undefined-env-child`：仅检查绑定 `@type` 或 `@class` 的重绑环境，VM 明确判定裸名字段缺失才报告；无注解、字段状态未知或元表可能提供字段时不报。`undefined-global` 按对象身份检查确为共享全局表的环境，包括显式重绑回共享表；身份不明时跳过。覆盖环境别名、重绑、分支及元表，避免两种诊断重复。
+		- [ ] 7.4g-ENV-META：按用户确认用真实 scope meta 根集成验收 `undefined-global`，覆盖标准库已定义与未知全局；不以手写夹具代替真实标准库声明。
 		- diagnostic 调用与赋值迁移续：核对 `newline-call`、`newfield-call`、`unknown-cast-variable` 各 3 条与 `redundant-value` 4 条旧例，补齐精确范围及原 `print` 夹具，清理已完整覆盖的旧文件；`unbalanced-assignments` 前 5 条已核对，表字段用例按已确认的新封闭表语义额外报告 `undefined-field`，旧文件保留；`close-non-object` 只标记变量名的范围差异已确认并补齐新回归。
 		- diagnostic 全局与指令迁移续：核对 `lowercase-global` 6 条、`global-in-nil-env` 2 条和 `undefined-global` 5 条旧例，补齐精确范围、配置和原 `print` 夹具，清理已完整覆盖的旧文件。
 		- [x] diagnostic 语法恢复：`if`/`elseif` 条件后遇到误用的 `do` 时仍报告 `expected-then`，但将 `do` 作为恢复分隔符而非嵌套块；feature 回归只排除级联 `miss-end`，保留独立 `empty-block`。通过 `parser.snapshot-grammar` 与 `feature.diagnostic-vm`。
@@ -341,7 +348,8 @@
 		- diagnostic 返回类型原例对账续：补齐原 `print` 夹具并保留精确标记和新套件原有断言，清理 10 条已覆盖旧例；两条联合返回值正例及类字段正例未复现，继续保留。
 		- diagnostic 参数类型原例对账续：为数组到索引表、短路、普通调用与重载等 17 条原例补齐 `print` 夹具，保留原诊断码与精确标记并清理对应旧单例；未通过项与探针继续保留。
 		- diagnostic 参数类型原例对账续：为迭代器返回槽、动态键、类、联合类型及谓词调用等 9 条原例补齐 `print` 夹具并清理对应旧单例；未通过对照与探针继续保留。
-		- [x] D1 索引键域与具名记录：按用户确认，`table<number, string>` 不可能提供必需字符串字段，判不相容并报告；`table<string, string>` 可能包含该字段，保持未判定。VM 与 `param-type-mismatch` 回归通过。
+		- [x] D1 索引键域与具名记录：当时按用户确认，`table<number, string>` 判不相容；`table<string, string>` 保持未判定。VM 与 `param-type-mismatch` 回归通过；后者已由 2026-12-08 决定更正，见下项。
+		- [ ] D1 字符串索引表与具名记录：2026-12-08 用户更正默认规则，`table<string, V>` 不能保证必需具名字段存在，应判不相容并报告；覆盖字段值相容及不相容、可选字段和明确具名字段等正反例。未来可能提供允许转换的选项，具体机制与范围待讨论，本项不实现选项。
 		- diagnostic 参数类型迁移续：将旧 `assign-type-mismatch.lua` 中单层和双层闭包的参数读取例迁入新套件；旧例位于 `if false`，未把其无诊断预期视为已验证行为。按确认规则，捕获局部读合并声明初值及所有函数赋值来源为 union，VM 与 feature 回归通过。
 		- diagnostic 字段原例清理续：复核 22 条已由新套件按原源码、`print`/`setmetatable` 夹具和目标诊断覆盖的旧例，清理对应旧单例；普通表行为差异、类型对照及探针继续保留。
 		- diagnostic 关闭变量对账续：补齐无诊断反例的原 `print` 夹具并清理对应旧单例；正例诊断范围差异仍保留。

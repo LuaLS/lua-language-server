@@ -1091,13 +1091,23 @@ end
 ---@return integer|false|nil
 ---@return boolean? optional
 ---@return integer? nameNode
+---@return integer[]? overloads
 local function declaredField(ast, classNode, key)
+    local field, optional, nameNode, overloads
     for _, entry in ipairs(fieldEntries(ast, classNode)) do
         local name = ast.first[entry]
         if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
-            return ast.next[name] or false, ast.data[entry] == 'optional', name
+            local value = ast.next[name] or false
+            if field == nil then
+                field, optional, nameNode = value, ast.data[entry] == 'optional', name
+            end
+            if ast.kind[field] == 'cat-function' and ast.kind[value] == 'cat-function' then
+                overloads = overloads or {}
+                overloads[#overloads+1] = value
+            end
         end
     end
+    return field, optional, nameNode, overloads
 end
 
 ---@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type }
@@ -1544,7 +1554,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
             local declaration = target.declaration
             local source = declaration.uri
             local ast = assert(vm.files[source])
-            local field, optional, nameNode
+            local field, optional, nameNode, overloads
             local shapeField
             pendingIndexes[#pendingIndexes+1] = target
             if type(key) == 'string' then
@@ -1556,7 +1566,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                         end
                     end
                 else
-                    field, optional, nameNode = declaredField(ast, declaration.node, key)
+                    field, optional, nameNode, overloads = declaredField(ast, declaration.node, key)
                 end
             end
             if field ~= nil or shapeField then
@@ -1577,6 +1587,16 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                 if shapeField then
                     value, complete = shapeField.value, true
                     optional = shapeField.optional
+                elseif overloads and #overloads > 1 then
+                    local signatures = {}
+                    for _, node in ipairs(overloads) do
+                        local signature, resolved = ls.vm.evaluateType(vm, source, node, aliasVisits, target.bindings)
+                        if not resolved or not ls.vm.isSignature(signature) then
+                            return nil, false, 'found'
+                        end
+                        signatures[#signatures+1] = signature
+                    end
+                    value, complete = ls.vm.createOverloadSet(signatures), true
                 else
                     value, complete = ls.vm.evaluateType(vm, source, field, aliasVisits, target.bindings)
                 end
@@ -2452,6 +2472,9 @@ local function findTableArgument(ast, nodeId)
             end
         end
     end
+    if ast.kind[nodeId] == 'table' then
+        tableNode = nodeId
+    end
     if not tableNode then
         return
     end
@@ -2481,6 +2504,64 @@ local function findTableArgument(ast, nodeId)
             end
         end
     end
+end
+
+--- 查询调用实参表的具名字段候选。
+---@param uri Uri
+---@param tableNode integer
+---@param offset integer
+---@return table<string, true>
+function M:getTableArgumentCompletionNames(uri, tableNode, offset)
+    return self:withEvaluation(function (context)
+        local ast = assert(self.files[uri])
+        local names = {}
+        local call, index = findTableArgument(ast, tableNode)
+        if not call or not index then
+            return names
+        end
+        local values, complete = signatureOverload.evaluateCallParameterValues(context, uri, ast, call, index, index)
+        if not complete or not values then
+            return names
+        end
+        local function collect(value)
+            local expanded, resolved = ls.vm.expandAliases(value)
+            if not resolved then
+                return
+            end
+            local union = ls.vm.asUnion(expanded)
+            if union then
+                for _, member in union:each() do
+                    collect(member)
+                end
+            else
+                for _, field in ipairs(ls.vm.getNamedRecordFields(self, expanded) or {}) do
+                    names[field.name] = true
+                end
+            end
+        end
+        for position = 1, values.n do
+            collect(values[position])
+        end
+        local field = ast.first[tableNode]
+        while field do
+            local start, finish = guide.getRange(ast, field)
+            if start <= offset and offset <= finish then
+                field = ast.next[field]
+                goto continueField
+            end
+            if ast.kind[field] == 'table-name' then
+                names[ast.data[field]] = nil
+            elseif ast.kind[field] == 'table-index' then
+                local key = ast.first[field]
+                if ast.kind[key] == 'string' then
+                    names[ast.data[key]] = nil
+                end
+            end
+            field = ast.next[field]
+            ::continueField::
+        end
+        return names
+    end)
 end
 
 --- 查询作为调用实参的表构造键所对应的字段定义。
@@ -2831,6 +2912,93 @@ end
 ---@return table<string, true>
 function M:getFieldCompletionNames(uri, receiverId)
     return self:withEvaluation(getFieldCompletionNames, uri, receiverId)
+end
+
+--- 查询接收者静态数字索引候选。
+---@param uri Uri
+---@param receiverId integer
+---@return table<number, true>
+function M:getNumericFieldCompletionKeys(uri, receiverId)
+    return self:withEvaluation(function (context)
+        local keys = {}
+        local value, complete = ls.vm.evaluateNode(context, uri, receiverId)
+        if not complete then
+            return keys
+        end
+        local visited = {}
+        local function collect(member)
+            local expanded, resolved = ls.vm.expandAliases(member)
+            if not resolved then
+                return
+            end
+            local union = ls.vm.asUnion(expanded)
+            if union then
+                for _, item in union:each() do
+                    collect(item)
+                end
+                return
+            end
+            local function collectKey(key)
+                local keyUnion = ls.vm.asUnion(key)
+                if keyUnion then
+                    for _, item in keyUnion:each() do
+                        collectKey(item)
+                    end
+                elseif type(key) == 'number' then
+                    keys[key] = true
+                end
+            end
+            local abstract = ls.vm.asType(expanded)
+            for _, class in ipairs(abstract?.classes or {}) do
+                local identity = '{}:{}' % { class.uri, class.node }
+                if visited[identity] then
+                    goto nextClass
+                end
+                visited[identity] = true
+                local ast = assert(self.files[class.uri])
+                local bindings
+                local arguments = abstract?.arguments
+                if arguments then
+                    local parameters = annotation.genericParameters(self, class)
+                    if parameters and #parameters == arguments.n then
+                        bindings = {}
+                        for index, name in ipairs(parameters) do
+                            bindings[name] = { arguments[index], n = 1 }
+                        end
+                    end
+                end
+                for _, entry in ipairs(fieldEntries(ast, class.node)) do
+                    if ast.data[entry] == 'index' or ast.data[entry] == 'index-optional' then
+                        local key, keyComplete = ls.vm.evaluateType(self, class.uri, ast.first[entry], nil, bindings)
+                        if keyComplete then
+                            collectKey(key)
+                        end
+                    end
+                end
+                local base = annotation.declarationBody(ast, class.node)
+                while base do
+                    local kind = ast.kind[base]
+                    if kind == 'cat-name' or kind == 'cat-generic' or kind == 'cat-table' then
+                        local parent, parentComplete = ls.vm.evaluateType(self, class.uri, base, nil, bindings)
+                        if parentComplete then
+                            collect(parent)
+                        end
+                    end
+                    base = ast.next[base]
+                end
+                ::nextClass::
+            end
+            local indexer = abstract?.indexer
+            if indexer then
+                collectKey(indexer[1])
+            end
+            for _, field in ipairs(abstract?.indexers or {}) do
+                collectKey(field.key)
+            end
+        end
+        collect(value)
+        return keys
+    end)
 end
 
 --- 查询补全字段是否为函数；未判定时返回 nil。

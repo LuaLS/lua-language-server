@@ -1,69 +1,55 @@
 # LuaLS 4.0 迁移交接
 
-## 当前交接（2026-12-06）
+## 当前交接（2026-12-07）
 
 ### 恢复入口
 
-- 当前分支 `explore/coder-flow-graph`；交接前工作区干净，最新已有提交 `99874f05f`。本地提交未确认推送；换机前需确保新机器能够取得这些提交。
-- 优先迁移 `test/parser`、`test/coder`、`test/node`、`test/feature` 的旧测试，不推进其他开发或 OpenSpec 任务。当前继续核对 [迁移阻碍](migration-blockers.md)，具体状态以该台账、[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md)和现行测试入口为准；旧例未逐条对账完成，不能认定所有阻碍已解决。
-- 恢复时先读 [协作指南](../../AGENTS.md)、[诊断工作流程](diagnostic-workflow.md)和 [luals-server-dev](../skills/luals-server-dev/SKILL.md)；收窄或诊断改动先读对应事实台账。功能变更按现有 OpenSpec 规划和验收。
-- 当前引擎由子线程生成可序列化 AST 快照，主线程通过 `ls.vm` 按需绑定和求值。常规 LSP 启动尚未接入新引擎，目标工程语义诊断基线不可测，不用旧引擎结果替代。
+- 当前分支 `explore/coder-flow-graph`；交接前最新功能提交 `5c6f605cb`。本地提交未确认推送，换机前需确保新机器能取得它们。
+- 主人要求“把阻碍全搞完，有问题问我”：持续推进 `test/parser`、`test/coder`、`test/node`、`test/feature` 旧测试迁移和阻碍项，不推进其他 OpenSpec 工作；遇到实质设计冲突或成本超预期再询问。具体进度以 [迁移阻碍台账](migration-blockers.md)、[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md) 和活动测试为准，未逐条对账完成，不能宣称全部迁完。
+- 先读 [协作指南](../../AGENTS.md)、[诊断工作流程](diagnostic-workflow.md)和 [luals-server-dev](../skills/luals-server-dev/SKILL.md)；修改收窄或诊断前读相应事实台账。当前常规 LSP 启动尚未接入新引擎，目标工程语义诊断基线不可测，不用旧引擎结果替代。
 
-### 最近完成
+### 当前现场：类字段重载的回调补全
+
+- 类同名函数类型字段现组成重载集合，按调用实参筛选；局部类绑定读点没有可调用签名时，仅补全回退到绑定类声明，不改变 VM 读值。已有可调用签名优先，详见重构设计。
+- `test/feature/completion-vm.lua` 的原 `EventSink` 失败用例已通过；回归覆盖直接/方法调用、不同重载、相邻字段、局部遮蔽、重绑和跨快照更新。`test/vm/evaluation.lua` 覆盖返回值、继承覆盖、泛型及局部重绑读值。
+- 回调骨架的多返回、变参及特殊签名仍待逐例核对；继续依台账迁移，遇到实质设计冲突再询问主人。
+
+### 本轮已完成
 
 | 提交 | 内容 |
 | --- | --- |
-| `f91120bc6` | 含点号的字符串字段补全：方括号文本编辑、转义、前缀及 UTF-16 LSP 范围。 |
-| `fd21e6792` | 类索引定义跳转：选中索引键的声明来源，覆盖继承覆盖和跨文件更新，不额外返回值类型来源。 |
-| `8602e9b7c` | 可选索引记录和空记录：可选索引值包含 `nil`，定义保留索引键来源；空表注解是无已声明字段的记录，而非宽泛 `table`。同型索引来源合并、混合记录联合和跨快照更新已有回归；类宽索引自然命中时也返回来源。 |
-| `99874f05f` | 记录泛型类迭代器的匿名类型定义来源阻碍，尚未决定是否投入处理。 |
+| `7204cda78` | 泛型类迭代器与匿名表类型定义来源；显式交集保留整个表达式来源，不改共享操作数。 |
+| `9d97c1715` | 类绑定表一层、两层嵌套函数跳转；同一绑定重绑前后目标均保留，根变量重绑后仍贡献，含隔离与更新回归。 |
+| `68cbad3d7` | 按主人确认规则判定重载虚函数：无参数/返回注解且声明形参覆盖所有重载才省略基础签名；变参和可选槽边界见设计文档。 |
+| `0a43bbc6a`、`ff7b0fa68`、`5cafa1528`、`7a8a6000a` | 字符串枚举补全分批迁入直接实参、赋值、比较、表构造、泛型约束；旧标准库等其他上下文仍待逐条对账。 |
+| `ce84bb7ce`、`017c75c7f` | 恢复反引号代码枚举补全及点号前缀；泛型占位符不作代码候选。 |
+| `41b199762`、`bda5a77ff`、`3ec71015a`、`83dd99e01` | LuaDoc 标签、类型名、注解参数名和函数参数声明位置补全；其他 LuaDoc 旧例未全部迁移。 |
+| `61c9574d8`、`f19744485`、`020f41ad0`、`d77871bf2` | 类绑定字段、调用实参表字段、关键字前缀、数字索引字段补全。 |
+| `5c6f605cb` | 首批函数类型回调骨架补全；类字段重载回调是当前未解决项。 |
 
-`8602e9b7c` 验证通过：`vm.evaluation`、`vm.type-compatibility`、`vm.type-value`、完整 `feature` 和 `tools.facts`；本轮改动文件的问题面板 error、warning、information 复查为零。后来核对迭代器旧例时临时加入的失败用例已移除，恢复后的 `feature.definition` 通过。此前完整 `vm` 套件曾在 `test/vm/integration.lua:80` 的 hover 单双引号预期差异处失败，不能将上述定向结果表述为完整 `vm` 通过。
+此外 `70a18af3e` 按主人确认统一悬浮表结构格式：空表和单字段单行、两个及以上多行，显式 `table<K, V>` 保留拼写。`1d008c681` 与 `5cafa1528` 保留缺失初值的声明或表字段快照节点并继续报告语法错误。
 
-### 首要待确认：泛型类迭代器定义来源
+### 协作与验证边界
 
-旧 [luadoc.lua](../../test/feature/definition/luadoc.lua) 的单泛型和双泛型索引基类两例分别按旧预期在活动测试入口验证，预期两个定义目标，实测均只有一个，缺少匿名表类型来源；旧例保留。简化形式：
-
-```lua
----@class Indexed<V>: { [number]: V }
----@type Indexed<{}>
-local values
-
----@generic T
----@param values T
----@return fun<V>(values: { [number]: V }): V
----@return T
-local function iterator(values) end
-
-for value in iterator(values) do
-    print(value)
-end
-```
-
-操作是对循环体读取的 `value` 执行定义跳转；旧预期为循环变量声明和 `Indexed` 泛型实参中的匿名表类型两个目标。索引形参的反推目前直接识别索引表、数组或元组，类基类型展开与类型来源传播还需进一步核对，不能把这个初步观察当作完整根因。
-
-继续恢复预计中高成本：涉及类结构反推、匿名类型跨调用和迭代传播，以及覆盖、误合并和快照更新风险；暂缓成本低，保留旧例继续处理其他阻碍。此前提问被中断，**主人尚未作出选择**；恢复时先按 [协作指南](../../AGENTS.md) 单独询问这个问题，写明示例、操作、预期及两个方案的改动范围、复杂度和风险。若实施成本超出预期，再请主人确认。
-
-### 已确认的暂缓与协作边界
-
-- 类绑定表的嵌套函数跳转因中高成本暂缓：一层旧例无目标，两层尚未实测；不要将其当成已解决。共享字段与局部表字段不跨路径合并，属于已确认的成本取舍。
-- 若其他功能自然覆盖因成本暂缓的能力，应启用并验证，不为维持暂缓状态特意过滤；出现语义或设计冲突仍先讨论。
-- 每次只问一个问题，代码问题给最小 Lua 示例，明确操作、期望和按改动范围、复杂度、风险估计的成本，不换算工时；主人确认的设计写入仓库文档，不把提案当作授权。
-- 已确认阶段完整验证后自行提交，保持无关改动隔离；未经讨论不删除含未迁用例或探针的旧文件。
+- 语义值运算不得将输入对象原地改成结果；允许为同一身份补充惰性求值信息。相关决策见 [重构设计](../../openspec/changes/rewrite-ast-vm/design.md)。共享字段与局部表字段不跨路径合并的既有成本取舍仍有效。
+- 向主人提问一次只问一个问题；先在聊天正文展示最小 `lua` 围栏示例，再提问，不能只在提问控件里声称“上例”：主人此前多次反馈看不到示例。说明操作、预期、各选项的改动范围、复杂度和风险。
+- 已确认阶段完整验证后自行提交，不纳入无关改动；未经讨论不删除含未迁用例或探针的旧文件。文本 UTF-8 无 BOM、CRLF，非空文件末尾一个 CRLF。
+- 2026-12-08 已依次通过 `feature.completion-vm`、`vm.evaluation`、`feature`、`tools.facts` 和完整 `--test`。相关源码和测试的问题面板在 error、warning、information 范围为 0；只改 Lua 脚本不重编译。
+- 此前 `script/vm/signature.lua` 的两条 `redundant-parameter` 于本轮复查已不在问题面板中。
 
 ### 验证入口
 
-在仓库根目录依次运行所需套件，不并发执行：
+在仓库根目录依次运行，不并发执行：
 
 ```cmd
+bin\lua-language-server.exe --test feature.completion-vm
 bin\lua-language-server.exe --test vm.evaluation
-bin\lua-language-server.exe --test vm.type-compatibility
-bin\lua-language-server.exe --test vm.type-value
 bin\lua-language-server.exe --test feature
 bin\lua-language-server.exe --test tools.facts
+bin\lua-language-server.exe --test
 ```
 
-按改动选择最小相关套件；代码改动收尾前检查 VS Code 问题面板的 error、warning、information 并复查。只改 Lua 脚本不用重编译；新机器按 [make.bat](../../make.bat) 构建本仓库宿主，不用上游发行版替代。
+只改 Lua 脚本不用重编译；新机器按 [make.bat](../../make.bat) 构建本仓库宿主，不用上游发行版替代。
 
 ## 历史交接（2026-12-03，仅供对照）
 

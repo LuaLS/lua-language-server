@@ -431,6 +431,32 @@ ls.feature.provider.completion(function (param, action)
             for _, member in union:each() do
                 collect(member)
             end
+        elseif ls.vm.isSignature(expanded) and not stringNode
+        and ('function'):sub(1, #codePrefix) == codePrefix then
+            ---@cast expanded VM.Signature
+            local parameters, labels = {}, {}
+            for index, entry in ipairs(expanded.parameters) do
+                local name = entry.name or ('arg{}' % { index })
+                parameters[index] = '${' .. index .. ':' .. name .. '}'
+                labels[index] = name .. ': ' .. entry.type
+            end
+            local label = 'fun(' .. table.concat(labels, ', ') .. ')'
+            if #expanded.returns > 0 then
+                label = label .. ':' .. expanded.returns[1].type
+            end
+            if not seen[label] then
+                seen[label] = true
+                action.push {
+                    label = label,
+                    kind = ls.spec.CompletionItemKind.Function,
+                    insertTextFormat = 2,
+                    textEdit = {
+                        start = codeStart - 1,
+                        finish = codeFinish,
+                        newText = 'function (' .. table.concat(parameters, ', ') .. ')\n\t$0\nend',
+                    },
+                }
+            end
         elseif type(expanded) == 'string' and not seen[expanded] then
             local escaped = expanded:gsub('[%c\\\\' .. quote .. ']', function (char)
                 if char == '\\' or char == quote then
@@ -636,6 +662,32 @@ ls.feature.provider.completion(function (param, action)
                 local values, complete = param.vm:withEvaluation(
                     signatureOverload.evaluateCallParameterValues, param.uri, ast, call, index, index
                 )
+                local callable, callableComplete = param.vm:evaluate(param.uri, callee)
+                if (not callableComplete or not ls.vm.isFunctionSignature(callable))
+                and (not complete or values?.n == 0)
+                and (ast.kind[callee] == 'field' or ast.kind[callee] == 'method'
+                  or ast.kind[callee] == 'safe-field' or ast.kind[callee] == 'safe-method') then
+                    local receiver = ast.first[callee]
+                    local key = receiver and ast.next[receiver]
+                    local classUri, classNode
+                    if receiver then
+                        classUri, classNode = param.vm:getClassTypeDeclaration(param.uri, receiver)
+                    end
+                    if classUri and classNode and ast.kind[key] == 'field-name' then
+                        local classValue = ls.vm.createType('class', { {
+                            uri = classUri,
+                            node = classNode,
+                            filename = classUri:match('[^/\\]+$') or classUri,
+                        } })
+                        local callable, resolved = ls.vm.evaluateTypeField(param.vm, classValue, ast.data[key])
+                        if resolved then
+                            values, complete = param.vm:withEvaluation(
+                                signatureOverload.evaluateCallParameterValues,
+                                param.uri, ast, call, index, index, callable
+                            )
+                        end
+                    end
+                end
                 if not complete or not values then
                     return
                 end
@@ -655,6 +707,57 @@ ls.feature.provider.completion(function (param, action)
                 end
                 return
             end
+        end
+    end
+end)
+
+--- 补全调用实参表的声明字段。
+ls.feature.provider.completion(function (param, action)
+    if param.inComment or param.inString then
+        return
+    end
+    local tableNode
+    for _, source in ipairs(ls.feature.helper.collectSources(param.snapshot, param.offset)) do
+        if param.snapshot.kind[source] == 'table' then
+            tableNode = source
+            break
+        end
+    end
+    local word, start = param.scanner:getWordBack()
+    if not tableNode then
+        local beforeWord = start - 1
+        while beforeWord > 0 and isBlank(param.document.text:sub(beforeWord, beforeWord)) do
+            beforeWord = beforeWord - 1
+        end
+        for _, source in ipairs(ls.feature.helper.collectSources(param.snapshot, beforeWord)) do
+            if param.snapshot.kind[source] == 'table' then
+                local _, finish = guide.getRange(param.snapshot, source)
+                if param.document.text:sub(finish + 1, start - 1):match('^%s*$') then
+                    tableNode = source
+                    break
+                end
+            end
+        end
+    end
+    if not tableNode then
+        return
+    end
+    local tableStart = guide.getRange(param.snapshot, tableNode)
+    local before = param.document.text:sub(tableStart + 2, start - 1)
+    if not (before:match('^%s*$') or before:match('[,;]%s*$')) then
+        return
+    end
+    local finish = param.offset
+    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
+    end
+    for name in pairs(param.vm:getTableArgumentCompletionNames(param.uri, tableNode, param.offset)) do
+        if name:sub(1, #word) == word then
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Property,
+                textEdit = { start = start - 1, finish = finish, newText = name },
+            }
         end
     end
 end)
@@ -679,6 +782,20 @@ ls.feature.provider.completion(function (param, action)
             end
         end
         if receiverId then
+            if trigger == '.' then
+                local dot = param.document.text:find('%.', objEnd + 1)
+                assert(dot)
+                for key in pairs(param.vm:getNumericFieldCompletionKeys(param.uri, receiverId)) do
+                    local label = tostring(key)
+                    if label:sub(1, #word) == word then
+                        action.push {
+                            label = label,
+                            kind = ls.spec.CompletionItemKind.Field,
+                            textEdit = { start = dot - 1, finish = param.offset, newText = '[' .. label .. ']' },
+                        }
+                    end
+                end
+            end
             for name in pairs(param.vm:getFieldCompletionNames(param.uri, receiverId)) do
                 if name:sub(1, #word) == word then
                     if trigger == '.' and name:find('.', 1, true) then

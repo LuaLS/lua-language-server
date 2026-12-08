@@ -43,6 +43,71 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expectReturn([[
+---@class EventSink
+---@field on fun(event: 'start'): integer
+---@field on fun(event: 'stop'): string
+---@type EventSink
+local sink
+return sink.on('stop')
+]], ls.vm.typeValue('string'))
+
+expectReturnType([[
+---@class EventSink
+---@field on fun(event: 'start'): integer
+---@field other fun(event: 'stop'): boolean
+---@field on fun(event: 'stop'): string
+---@type EventSink
+local sink
+return sink.on('start')
+]], 'integer')
+
+expectReturnType([[
+---@class EventSink
+---@field on fun(event: 'start'): integer
+---@field other fun(event: 'stop'): boolean
+---@field on fun(event: 'stop'): string
+---@type EventSink
+local sink
+return sink.other('stop')
+]], 'boolean')
+
+expectReturnType([[
+---@class Parent
+---@field on fun(event: 'start'): integer
+---@field on fun(event: 'stop'): string
+---@class Child: Parent
+---@field on fun(event: 'stop'): boolean
+---@type Child
+local sink
+return sink.on('stop')
+]], 'boolean')
+
+expectReturnType([[
+---@class Box<T>
+---@field on fun(event: 'first'): T
+---@field on fun(event: 'second'): string
+---@type Box<integer>
+local box
+return box.on('first')
+]], 'integer')
+
+expectReturn([[
+---@class EventSink
+---@field on fun(): integer
+local sink = {}
+sink = { on = function () return 'new' end }
+return sink.on()
+]], 'new')
+
+expectIncomplete([[
+---@class EventSink
+---@field on fun(event: 'start'): integer
+---@field on fun(event: 'stop'): string
+local sink = {}
+return sink.on('stop')
+]])
+
 expectReturnType([[
 ---@alias Identity<T> T
 ---@type Identity<boolean>

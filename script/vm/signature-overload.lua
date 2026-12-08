@@ -24,6 +24,13 @@ function ls.vm.hasOverloads(ast, annotation)
     return false
 end
 
+--- 构造函数重载集合。
+---@param signatures VM.Signature[]
+---@return VM.OverloadSet
+function ls.vm.createOverloadSet(signatures)
+    return { [overloadSetKind] = true, signatures = signatures }
+end
+
 --- 判断值是否为 LuaCats 重载集合。
 ---@param value? VM.Value
 ---@return boolean
@@ -800,14 +807,18 @@ end
 ---@param callNode integer
 ---@param argumentIndex integer
 ---@param incompleteArgument? integer
+---@param completionCallable? VM.Value
 ---@return VM.ValuePack? values
 ---@return boolean complete
-local function evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex, incompleteArgument)
+local function evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex, incompleteArgument, completionCallable)
     local callee = ast.first[callNode]
     if not callee then
         return nil, false
     end
-    local callable, complete = ls.vm.evaluateNode(context, uri, callee)
+    local callable, complete = completionCallable, true
+    if not callable then
+        callable, complete = ls.vm.evaluateNode(context, uri, callee)
+    end
     if not complete then
         return nil, false
     end
@@ -1238,7 +1249,7 @@ function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
 end
 
 ---@class VM.SignatureOverloadAPI
----@field evaluateCallParameterValues fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, callNode: integer, argumentIndex: integer, incompleteArgument?: integer): VM.ValuePack?, boolean
+---@field evaluateCallParameterValues fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, callNode: integer, argumentIndex: integer, incompleteArgument?: integer, completionCallable?: VM.Value): VM.ValuePack?, boolean
 return {
     evaluateCallParameterValues = evaluateCallParameterValues,
 }

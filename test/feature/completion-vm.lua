@@ -1370,6 +1370,545 @@ comp<??>
     assert(not found['compute(first)'] and found['compute(first, second)'])
 end, { ['Lua.completion.callSnippet'] = 'Both' })
 
+TEST_FRAME([[
+---@param first string
+---@param second integer
+local function use(<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Interface then
+            found[item.label] = true
+        end
+    end
+    assert(found.first and found.second)
+end)
+
+TEST_FRAME([[
+---@class OptionsFields
+---@field alpha number
+---@field beta string
+---@param options OptionsFields
+local function use(options) end
+use({ <??> })
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.alpha and found.beta)
+end)
+
+TEST_FRAME([[
+---@class OptionsFields
+---@field alpha number
+---@field beta string
+---@param options OptionsFields
+local function use(options) end
+use({ alpha = 1, <??> })
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(not found.alpha and found.beta)
+end)
+
+TEST_FRAME([[
+---@class OptionsFields
+---@field alpha number
+---@field beta number
+---@param options OptionsFields
+local function use(options) end
+use({ alpha <??> })
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.kind ~= ls.spec.CompletionItemKind.Property)
+    end
+end)
+
+TEST_FRAME([[
+---@class OptionsFields
+---@field alpha number
+---@field beta number
+---@param options OptionsFields
+local function use(options) end
+use({ { <??> } })
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.kind ~= ls.spec.CompletionItemKind.Property)
+    end
+end)
+
+TEST_FRAME([[
+---@overload fun(tag: 'one', options: { alpha: number })
+---@overload fun(tag: 'two', options: { beta: string })
+local function use(tag, options) end
+use('one', { <??> })
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.alpha and not found.beta)
+end)
+
+TEST_FRAME([[
+---@param options { alpha: number, beta: string }
+local function use(options) end
+use({ al<??>pha = 1 })
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.alpha and not found.beta)
+end)
+
+TEST_FRAME([[
+---@param options { alpha: number, beta: string }
+local function use(options) end
+use({ alpha = <??> })
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    for _, item in ipairs(results) do
+        assert(item.kind ~= ls.spec.CompletionItemKind.Property)
+    end
+end)
+
+TEST_FRAME([[
+---@param options { iffff: number }
+local function use(options) end
+use({ if<??> })
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = false
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Property and item.label == 'iffff' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@param options { iffff: number }
+local function use(options) end
+use({ if<??> })
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Property and item.label == 'iffff' then
+            lt.assertEquals(item.textEdit, {
+                start = marks['?'][1][1] - 2,
+                finish = marks['?'][1][1],
+                newText = 'iffff',
+            })
+            return
+        end
+    end
+    error('property completion missing')
+end)
+
+TEST_FRAME([[
+---@param options { alpha: number, beta: string }
+local function use(options) end
+use({ al<??> })
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = false
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Property and item.label == 'alpha' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@param options { alpha: number, beta: string }
+local function use(prefix, options) end
+use(1, { <??> })
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.alpha and found.beta)
+end)
+
+TEST_FRAME([[
+---@class Namespace.Item
+---@type Namespace.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found
+    for _, item in ipairs(results) do
+        if item.label == 'Namespace.Item' then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit, {
+        start = marks['?'][1][1] - #'Namespace.',
+        finish = marks['?'][1][1],
+        newText = 'Namespace.Item',
+    })
+end)
+
+TEST_FRAME([[
+---@type { [1]: number }
+local values
+values.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found
+    for _, item in ipairs(results) do
+        if item.label == '1' and item.kind == ls.spec.CompletionItemKind.Field then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit.newText, '[1]')
+end)
+
+TEST_FRAME([[
+---@type { [1]: number }
+local values
+values.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found
+    for _, item in ipairs(results) do
+        if item.label == '1' then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit, {
+        start = marks['?'][1][1] - 1,
+        finish = marks['?'][1][1],
+        newText = '[1]',
+    })
+end)
+
+TEST_FRAME([[
+---@type { [number]: string }
+local values
+values.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    for _, item in ipairs(results) do
+        assert(item.label ~= 'number')
+    end
+end)
+
+TEST_FRAME([[
+---@type { [1 | 2]: number }
+local values
+values.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Field then
+            found[item.label] = true
+        end
+    end
+    assert(found['1'] and found['2'])
+end)
+
+TEST_FRAME([[
+---@class IndexedClass
+---@field [1] string
+---@type IndexedClass
+local values
+values.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = false
+    for _, item in ipairs(results) do
+        if item.label == '1' and item.kind == ls.spec.CompletionItemKind.Field then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@class ParentIndexed
+---@field [1] string
+---@class ChildIndexed: ParentIndexed
+---@type ChildIndexed
+local values
+values.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = false
+    for _, item in ipairs(results) do
+        if item.label == '1' and item.kind == ls.spec.CompletionItemKind.Field then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@class Map<K>: { [K]: string }
+---@class ChildMap: Map<1>
+---@type ChildMap
+local values
+values.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = false
+    for _, item in ipairs(results) do
+        if item.label == '1' and item.kind == ls.spec.CompletionItemKind.Field then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@type { run: fun(value: string): number }
+local options = { run = <??> }
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = false
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Function and item.label:find('fun', 1, true) then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@param callback fun(first: string, second: number): boolean
+local function use(callback) end
+use(fun<??>)
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found
+    for _, item in ipairs(results) do
+        if item.label == 'fun(first: string, second: number):boolean' then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit, {
+        start = marks['?'][1][1] - 3,
+        finish = marks['?'][1][1],
+        newText = 'function (${1:first}, ${2:second})\n\t$0\nend',
+    })
+end)
+
+TEST_FRAME([[
+---@overload fun(tag: 'one', callback: fun(value: integer))
+---@overload fun(tag: 'two', callback: fun(other: string))
+local function use(tag, callback) end
+use('one', <??>)
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Function then
+            found[item.label] = true
+        end
+    end
+    assert(found['fun(value: integer)'] and not found['fun(other: string)'])
+end)
+
+TEST_FRAME([[
+---@param callback fun(value: integer)
+local function use(callback) end
+use(oth<??>)
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    for _, item in ipairs(results) do
+        assert(item.label ~= 'fun(value: integer)')
+    end
+end)
+
+TEST_FRAME([[
+---@class EventSink
+---@field on fun(event: 'start', callback: fun(value: integer))
+---@field on fun(event: 'stop', callback: fun(value: string))
+local sink = {}
+sink.on('start', <??>)
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        if item.kind == ls.spec.CompletionItemKind.Function then
+            found[item.label] = true
+        end
+    end
+    assert(found['fun(value: integer)'] and not found['fun(value: string)'])
+end)
+
+TEST_FRAME([[
+---@class Receiver
+---@field on fun(event: 'start', callback: fun(value: integer))
+---@field on fun(event: 'stop', callback: fun(value: string))
+---@field other fun(event: 'stop', callback: fun(value: boolean))
+local sink = {}
+sink.on('stop', <??>)
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Function then
+            found[item.label] = true
+        end
+    end
+    assert(found['fun(value: string)'] and not found['fun(value: integer)'] and not found['fun(value: boolean)'])
+end)
+
+TEST_FRAME([[
+---@class Receiver
+---@field on fun(self: Receiver, event: 'start', callback: fun(value: integer))
+---@field on fun(self: Receiver, event: 'stop', callback: fun(value: string))
+local sink = {}
+sink:on('stop', <??>)
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Function then
+            found[item.label] = true
+        end
+    end
+    assert(found['fun(value: string)'] and not found['fun(value: integer)'])
+end)
+
+TEST_FRAME([[
+---@alias Start 'start'
+---@alias Stop 'stop'
+---@class Receiver
+---@field on fun(self: Receiver, event: string, callback: function)
+---@field on fun(self: Receiver, event: Start, callback: fun(value: integer))
+---@field on fun(self: Receiver, event: Stop, callback: fun(value: string))
+local sink = {}
+sink:on('start', <??>)
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Function then
+            found[item.label] = true
+        end
+    end
+    assert(found['fun(value: integer)'] and not found['fun(value: string)'])
+end)
+
+TEST_FRAME([[
+---@alias Start 'start'
+---@alias Stop 'stop'
+---@class Receiver
+---@field on fun(self: Receiver, event: string, callback: function)
+---@field on fun(self: Receiver, event: Start, callback: fun(value: integer))
+---@field on fun(self: Receiver, event: Stop, callback: fun(value: string))
+local sink = {}
+sink.on(sink, 'stop', <??>)
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Function then
+            found[item.label] = true
+        end
+    end
+    assert(found['fun(value: string)'] and not found['fun(value: integer)'])
+end)
+
+TEST_FRAME([[
+---@class Receiver
+---@field on fun(callback: fun(value: integer))
+local sink = {}
+sink = { on = function (callback) end }
+---@param callback fun(value: string)
+function sink.on(callback) end
+sink.on(<??>)
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Function then
+            found[item.label] = true
+        end
+    end
+    assert(found['fun(value: string)'] and not found['fun(value: integer)'])
+end)
+
+TEST_FRAME([[
+---@class Receiver
+---@field on fun(event: 'start', callback: fun(value: integer))
+local sink = {}
+---@param event string
+function sink.on(event) end
+sink.on('start', <??>)
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'fun(value: integer)')
+    end
+end)
+
+TEST_FRAME([[
+---@class Receiver
+---@field on fun(callback: fun(value: integer))
+local sink = {}
+do
+    local sink = {}
+    sink.on(<??>)
+end
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'fun(value: integer)')
+    end
+end)
+
+TEST_FRAME([[
+---@class Receiver: CallbackParent
+local sink = {}
+sink.on('stop', <??>)
+]], function (marks, uri, scope)
+    local other = scope.uri / 'completion-callback-parent.lua'
+    local file <close> = ls.file.setServerText(other, [[
+---@class CallbackParent
+---@field on fun(event: 'start', callback: fun(value: integer))
+---@field on fun(event: 'stop', callback: fun(value: string))
+]])
+    assert(scope:awaitSnapshot(other))
+    local function has(label)
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            if item.kind == ls.spec.CompletionItemKind.Function and item.label == label then
+                return true
+            end
+        end
+        return false
+    end
+    assert(has('fun(value: string)') and not has('fun(value: boolean)'))
+    file:setServerText([[
+---@class CallbackParent
+---@field on fun(event: 'stop', callback: fun(value: boolean))
+]])
+    assert(scope:awaitSnapshot(other))
+    assert(has('fun(value: boolean)') and not has('fun(value: string)'))
+end)
+
 ---@async
 ---@param script string
 ---@param expected string[]

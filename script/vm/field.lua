@@ -282,6 +282,96 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
     return ls.vm.evaluateNode(context, targetUri, write.initializer, write.returnIndex)
 end
 
+--- 应用共享环境裸名读点可达的类型转换。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
+    local graph = context.vm:getGraph(uri)
+    local receiver = ast.first[nodeId]
+    local name = ast.kind[nodeId] == 'read' and ast.data[nodeId]
+              or receiver and ast.data[ast.next[receiver]]
+    local casts = ls.vm.createUnion()
+    local matched, coverage = {}, nil
+    for _, entry in ipairs(graph?.fieldReadWrites[nodeId] or {}) do
+        local write = entry.write
+        local target = write.target
+        local targetReceiver = ast.kind[target] == 'field' and ast.first[target]
+        local targetName = targetReceiver and ast.data[ast.next[targetReceiver]] or ast.data[target]
+        local shared = ast.kind[target] == 'read' and graph?.environments[target] == true
+        if targetReceiver then
+            local receiverValue, complete = ls.vm.evaluateNode(context, uri, targetReceiver)
+            shared = complete and receiverValue == context.vm.environment
+        end
+        if write.castActions and targetName == name and shared then
+            local skip = false
+            local conditionalWrite = false
+            for _, other in ipairs(graph?.fieldReadWrites[nodeId] or {}) do
+                local otherTarget = other.write.target
+                local otherReceiver = ast.kind[otherTarget] == 'field' and ast.first[otherTarget]
+                local otherName = otherReceiver and ast.data[ast.next[otherReceiver]] or ast.data[otherTarget]
+                local otherShared = ast.kind[otherTarget] == 'read' and graph?.environments[otherTarget] == true
+                if otherReceiver then
+                    local otherValue, complete = ls.vm.evaluateNode(context, uri, otherReceiver)
+                    otherShared = complete and otherValue == context.vm.environment
+                end
+                if other.write ~= write and not other.write.castActions
+                and otherName == name and otherShared
+                and other.write.finish > write.finish then
+                    if other.conditional then
+                        conditionalWrite = true
+                    else
+                        skip = true
+                    end
+                end
+            end
+            if skip then
+                goto continue
+            end
+            local old, complete = ls.vm.evaluateNode(context, uri, write.target)
+            if not complete then
+                return nil, false
+            end
+            local cast
+            cast, complete = ls.vm.applyCastSequence(context.vm, uri, ast, old, write.castActions)
+            if not complete then
+                return nil, false
+            end
+            if entry.conditional then
+                casts:add(cast)
+                matched[write] = true
+                coverage = entry.coverage
+            elseif conditionalWrite then
+                local members = ls.vm.createUnion()
+                members:add(value)
+                members:add(cast)
+                value = members:result()
+            else
+                value = cast
+            end
+        end
+        ::continue::
+    end
+    if casts.n > 0 then
+        local allCovered = coverage ~= nil
+        for write in pairs(coverage or {}) do
+            if not matched[write] then
+                allCovered = false
+                break
+            end
+        end
+        if not allCovered then
+            casts:add(value)
+        end
+        value = casts:result()
+    end
+    return value, true
+end
+
 ---@param key VM.Value
 ---@param fieldKey? VM.Value
 ---@return boolean?
@@ -624,6 +714,9 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local function add(write, conditional, rank, coveredBy)
         local environmentWrite = ast.kind[write.target] == 'read'
         local receiver = environmentWrite and graph.environments[write.target] or ast.first[write.target]
+        if receiver == true and environmentWrite then
+            return true
+        end
         if type(receiver) ~= 'number' then
             return false
         end
@@ -791,7 +884,16 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
             if not overwritten then
                 local value
-                if type(write.initializer) == 'number' then
+                if write.write.castActions then
+                    local current, complete = ls.vm.evaluateNode(context, uri, write.write.target)
+                    if not complete then
+                        return nil, false, true, false
+                    end
+                    value, complete = ls.vm.applyCastSequence(context.vm, uri, ast, current, write.write.castActions)
+                    if not complete then
+                        return nil, false, true, false
+                    end
+                elseif type(write.initializer) == 'number' then
                     local complete
                     value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
                     if not complete then
@@ -823,7 +925,16 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
         else
             local value
-            if type(cover.initializer) == 'number' then
+            if cover.write.castActions then
+                local current, complete = ls.vm.evaluateNode(context, uri, cover.write.target)
+                if not complete then
+                    return nil, false, true, false
+                end
+                value, complete = ls.vm.applyCastSequence(context.vm, uri, ast, current, cover.write.castActions)
+                if not complete then
+                    return nil, false, true, false
+                end
+            elseif type(cover.initializer) == 'number' then
                 local complete
                 value, complete = ls.vm.evaluateNode(context, uri, cover.initializer, cover.returnIndex)
                 if not complete then
@@ -896,7 +1007,16 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
             if matched then
                 local value
-                if type(write.initializer) == 'number' then
+                if write.write.castActions then
+                    local current, complete = ls.vm.evaluateNode(context, uri, write.write.target)
+                    if not complete then
+                        return nil, false, 'unknown'
+                    end
+                    value, complete = ls.vm.applyCastSequence(context.vm, uri, ast, current, write.write.castActions)
+                    if not complete then
+                        return nil, false, 'unknown'
+                    end
+                elseif type(write.initializer) == 'number' then
                     local complete
                     value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
                     if not complete then
@@ -1999,13 +2119,137 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
     end
     local abstract = ls.vm.asType(base)
     if abstract then
-        return evaluateAbstractField(context.vm, abstract, key, queryStatus)
+        local value, complete, status = evaluateAbstractField(context.vm, abstract, key, queryStatus)
+        if not queryStatus and complete then
+            local graph = context.vm:getGraph(uri)
+            local castValues = ls.vm.createUnion()
+            local castCoverage
+            local matchedCasts = {}
+            local readReceiver = ast.first[nodeId]
+            local readRoot, readPath
+            if readReceiver then
+                readRoot, readPath = ls.vm.fieldPathRoot(ast, readReceiver)
+            end
+            for _, entry in ipairs(graph?.fieldReadWrites[nodeId] or {}) do
+                local write = entry.write
+                if write.castActions and readRoot and readPath then
+                    local writeReceiver = ast.first[write.target]
+                    local writeRoot, writePath
+                    if writeReceiver then
+                        writeRoot, writePath = ls.vm.fieldPathRoot(ast, writeReceiver)
+                    end
+                    local readBinding = graph?.definitions[readRoot]
+                    local writeBinding = writeRoot and graph?.definitions[writeRoot]
+                    local readSources = graph?.valueReads[readRoot]
+                    local writeSources = writeRoot and graph?.valueReads[writeRoot]
+                    local readRootValue, readRootComplete = ls.vm.evaluateNode(context, uri, readRoot)
+                    local writeRootValue, writeRootComplete
+                    if writeRoot then
+                        writeRootValue, writeRootComplete = ls.vm.evaluateNode(context, uri, writeRoot)
+                    end
+                    local aliasRoot = readBinding and graph?.declaredInitializers[readBinding]
+                    local aliasSources = aliasRoot and graph?.valueReads[aliasRoot]
+                    local aliasMatches = aliasRoot and not graph?.reassignedLocals[readBinding]
+                        and graph?.definitions[aliasRoot] == writeBinding
+                    if aliasMatches and aliasSources and writeSources then
+                        aliasMatches = #aliasSources == #writeSources
+                        for index, source in ipairs(aliasSources) do
+                            if source ~= writeSources[index] then
+                                aliasMatches = false
+                                break
+                            end
+                        end
+                    elseif aliasMatches and aliasSources ~= writeSources then
+                        aliasMatches = false
+                    end
+                    local sameSource = readBinding and readBinding == writeBinding
+                                    or aliasMatches
+                                    or writeRoot and not readBinding and not writeBinding
+                                       and ast.data[readRoot] == ast.data[writeRoot]
+                                       and graph?.environments[readRoot] == true
+                                       and graph?.environments[writeRoot] == true
+                                    or readRootComplete and writeRootComplete and rawequal(readRootValue, writeRootValue)
+                    if readBinding == writeBinding and sameSource and readSources and writeSources then
+                        sameSource = #readSources == #writeSources
+                        for index, source in ipairs(readSources) do
+                            if source ~= writeSources[index] then
+                                sameSource = false
+                                break
+                            end
+                        end
+                    elseif readBinding == writeBinding and readSources ~= writeSources then
+                        sameSource = false
+                    end
+                    local writeKey, keyComplete = evaluateFieldKey(context, uri, ast, writeReceiver)
+                    local interrupted = false
+                    for _, other in ipairs(graph?.fieldReadWrites[nodeId] or {}) do
+                        if other.write ~= write and other.write.finish > write.finish
+                        and (not other.write.castActions or not other.conditional) then
+                            local otherRoot, otherPath = ls.vm.fieldPathRoot(ast, other.write.target)
+                            if otherRoot and graph?.definitions[otherRoot] == readBinding and otherPath
+                            and #otherPath <= #readPath + 1 then
+                                local matches = true
+                                for index, part in ipairs(otherPath) do
+                                    local expected = index <= #readPath and readPath[index] or key
+                                    if expected ~= part then
+                                        matches = false
+                                        break
+                                    end
+                                end
+                                interrupted = interrupted or matches
+                            end
+                        end
+                    end
+                    local matches = keyComplete and (writeKey == key
+                        or writeKey ~= nil and isDynamicFieldKey(writeKey) and matchesDynamicField(writeKey, key))
+                    if sameSource and matches and not interrupted and writePath
+                    and ls.vm.fieldPathsEqual(readPath, writePath) then
+                        local current, currentComplete = ls.vm.evaluateNode(context, uri, write.target)
+                        if not currentComplete then
+                            return nil, false, 'unknown'
+                        end
+                        local cast
+                        cast, complete = ls.vm.applyCastSequence(context.vm, uri, ast, current, write.castActions)
+                        if not complete then
+                            return nil, false, 'unknown'
+                        end
+                        if entry.conditional or isDynamicFieldKey(writeKey) then
+                            castValues:add(cast)
+                            if not isDynamicFieldKey(writeKey) then
+                                matchedCasts[write] = true
+                                castCoverage = entry.coverage
+                            end
+                        else
+                            value = cast
+                        end
+                    end
+                end
+            end
+            if castValues.n > 0 then
+                local allCovered = castCoverage ~= nil
+                for write in pairs(castCoverage or {}) do
+                    if not matchedCasts[write] then
+                        allCovered = false
+                        break
+                    end
+                end
+                if not allCovered then
+                    castValues:add(value)
+                end
+                value = castValues:result()
+            end
+        end
+        return value, complete, status
     end
     if base == context.vm.environment and type(key) == 'string' then
         if queryStatus then
             return nil, false, 'unknown'
         end
         local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, key)
+        if not complete then
+            return nil, false, 'unknown'
+        end
+        value, complete = ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
         return value, complete, 'unknown'
     end
     return evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)

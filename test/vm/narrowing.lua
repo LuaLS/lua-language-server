@@ -11,7 +11,6 @@ local function expectFieldReturnType(code, expected, options)
     lt.assertEquals(complete, true, code)
     value, complete = ls.vm.expandAliases(value)
     lt.assertEquals(complete, true, code)
-    assert(type(value) == 'table')
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
@@ -47,6 +46,349 @@ local function expectFieldReads(code, expected, options)
     end
     lt.assertEquals(index, #expected, code)
 end
+
+expectFieldReturnType([[
+local obj = { alpha = 1, beta = 2 }
+---@type string
+local key
+---@cast obj[key] string
+return obj.alpha
+]], 'string | 1')
+
+expectFieldReturnType([[
+---@type { alpha: integer, beta: integer }
+local obj
+---@type string
+local key
+---@cast obj[key] string
+return obj.alpha
+]], 'string | integer')
+
+expectFieldReturnType([[
+local value = 1
+---@cast value string
+return value
+]], 'string')
+
+expectFieldReturnType([[
+local _ENV = { value = 1 }
+---@cast value string
+value = 2
+return value
+]], '2')
+
+expectFieldReturnType([[
+local _ENV = { value = 1 }
+---@cast value string
+return value
+]], 'string')
+
+expectFieldReturnType([[
+GlobalValue = 1
+---@cast GlobalValue string
+local env = _ENV
+env.GlobalValue = 2
+return GlobalValue
+]], '2')
+
+expectFieldReturnType([[
+GlobalValue = 1
+---@cast GlobalValue string
+_ENV.GlobalValue = 2
+return GlobalValue
+]], '2')
+
+expectFieldReturnType([[
+GlobalValue = 1
+local env = _ENV
+---@cast env.GlobalValue string
+return GlobalValue
+]], 'string')
+
+expectFieldReturnType([[
+GlobalValue = 1
+---@cast _ENV.GlobalValue string
+return GlobalValue
+]], 'string')
+
+expectFieldReturnType([[
+GlobalValue = 1
+---@cast GlobalValue string
+return _ENV.GlobalValue
+]], 'string')
+
+expectFieldReturnType([[
+GlobalValue = 1
+---@cast GlobalValue string
+local _ENV = { GlobalValue = 2 }
+return GlobalValue
+]], '2')
+
+expectFieldReturnType([[
+GlobalValue = 1
+---@cast GlobalValue string
+---@cast GlobalValue boolean
+return GlobalValue
+]], 'boolean')
+
+expectFieldReturnType([[
+GlobalValue = 1
+if condition then
+    ---@cast GlobalValue string
+else
+    ---@cast GlobalValue boolean
+end
+return GlobalValue
+]], 'string | boolean')
+
+expectFieldReturnType([[
+GlobalValue = 1
+if condition then
+    ---@cast GlobalValue string
+end
+return GlobalValue
+]], 'string | 1')
+
+expectFieldReturnType([[
+GlobalValue = 1
+---@cast GlobalValue string
+if condition then
+    GlobalValue = 2
+end
+return GlobalValue
+]], '2 | string')
+
+expectFieldReturnType([[
+GlobalValue = 1
+---@cast GlobalValue string
+GlobalValue = 2
+return GlobalValue
+]], '2')
+
+expectFieldReturnType([[
+GlobalValue = 1
+---@cast GlobalValue string
+return GlobalValue
+]], 'string')
+
+expectFieldReturnType([[
+---@type { value: integer, other: integer }
+local obj
+if condition then
+    ---@cast obj.value string
+else
+    ---@cast obj.other boolean
+end
+return obj.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+---@type { value: integer }
+local obj
+while condition do
+    ---@cast obj.value string
+end
+return obj.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+---@type { value: integer, other: integer }
+local obj
+if condition then
+    ---@cast obj.value string
+else
+    obj.other = 1
+end
+return obj.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+---@type { value: integer }
+local obj
+if condition then
+    ---@cast obj.value string
+else
+    ---@cast obj.value boolean
+end
+return obj.value
+]], 'string | boolean')
+
+expectFieldReturnType([[
+---@type { value: integer }
+local obj
+---@cast obj.value string
+---@cast obj.value boolean
+return obj.value
+]], 'boolean')
+
+expectFieldReturnType([[
+---@type { value: integer }
+local obj
+---@cast obj.value string
+---@cast obj.value +boolean
+return obj.value
+]], 'string | boolean')
+
+expectFieldReturnType([[
+local obj = { nested = { value = 1 } }
+---@cast obj.nested.value string
+---@cast obj.nested.value +boolean
+return obj.nested.value
+]], 'string | boolean')
+
+expectFieldReturnType([[
+---@type { value: string | integer }
+local obj
+local key = 'value'
+---@cast obj[key] string
+return obj.value
+]], 'string')
+
+expectFieldReturnType([[
+local obj = { value = 1 }
+local key = 'value'
+---@cast obj[key] string
+return obj.value
+]], 'string')
+
+expectFieldReturnType([[
+---@type { value: string | integer }
+local obj
+---@cast obj.value -integer
+return obj.value
+]], 'string')
+
+expectFieldReturnType([[
+local obj = { value = 1 }
+---@cast obj.value +string
+return obj.value
+]], '1 | string')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local obj
+if condition then
+    ---@cast obj.nested.value string
+end
+return obj.nested.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local obj
+---@cast obj.nested.value string
+if condition then
+    obj.nested.value = 1
+end
+return obj.nested.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+local obj = { nested = { value = 1 } }
+if condition then
+    ---@cast obj.nested.value string
+end
+return obj.nested.value
+]], 'string | 1')
+
+expectFieldReturnType([[
+local obj = { nested = { value = 1 } }
+---@cast obj.nested.value string
+if condition then
+    obj.nested.value = false
+end
+return obj.nested.value
+]], 'false | string')
+
+expectFieldReturnType([[
+local first = { nested = { value = 1 } }
+local second = { nested = { value = 1 } }
+---@cast first.nested.value string
+return second.nested.value
+]], '1')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local first
+---@type { nested: { value: string | integer } }
+local second
+---@cast first.nested.value string
+return second.nested.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+local obj = { nested = { value = 1 } }
+local alias = obj
+---@cast obj.nested.value string
+return alias.nested.value
+]], 'string')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local obj
+---@cast obj.nested.value string
+return obj.nested.value
+]], 'string')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local obj
+---@cast obj.nested.value string
+obj.nested.value = 1
+return obj.nested.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local obj
+---@cast obj.nested.value string
+obj.nested = { value = 1 }
+return obj.nested.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local obj
+local alias = obj
+---@cast obj.nested.value string
+return alias.nested.value
+]], 'string')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local first
+---@type { nested: { value: string | integer } }
+local second
+local alias = first
+alias = second
+---@cast first.nested.value string
+return alias.nested.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local obj
+local alias = obj
+---@cast obj.nested.value string
+obj = { nested = { value = 1 } }
+return alias.nested.value
+]], 'string')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+local obj
+local alias = obj
+obj = { nested = { value = 1 } }
+---@cast obj.nested.value string
+return alias.nested.value
+]], 'string | integer')
+
+expectFieldReturnType([[
+---@type { nested: { value: string | integer } }
+GlobalObject = {}
+---@cast GlobalObject.nested.value string
+return GlobalObject.nested.value
+]], 'string')
 
 expectFieldReturnType([=[
 --[[@@@ alias ModName string

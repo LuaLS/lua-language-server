@@ -3,6 +3,7 @@
 ---    conditional?: true,
 ---    rank?: integer,
 ---    coveredBy?: table<VM.FieldWrite, true>,
+---    coverage?: table<VM.FieldWrite, true>,
 --- }
 
 --- 判断流点中指定序号之前是否有调用事件。
@@ -175,8 +176,9 @@ end
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
 ---@param definite table<VM.FlowPoint, table<VM.FieldWrite, true>?>
+---@param entryPoint VM.FlowPoint
 ---@return VM.FlowReadWrite[]
-local function collectFieldWrites(point, order, predecessors, pointWrites, definite)
+local function collectFieldWrites(point, order, predecessors, pointWrites, definite, entryPoint)
     local collected = {}
     local ranks = {}
     local writePoints = {}
@@ -217,6 +219,38 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
         pending = following
     end
     local pdom = solvePostDominators(point, visited, predecessors)
+    local coverage
+    local blocked = {}
+    for write in pairs(collected) do
+        if write.castActions then
+            blocked[writePoints[write]] = true
+        end
+    end
+    if next(blocked) then
+        local seen, pending = {}, { point }
+        local bypass = false
+        while #pending > 0 and not bypass do
+            local current = table.remove(pending)
+            if not seen[current] and not blocked[current] then
+                seen[current] = true
+                if current == entryPoint then
+                    bypass = true
+                else
+                    for _, previous in ipairs(predecessors[current] or {}) do
+                        pending[#pending+1] = previous
+                    end
+                end
+            end
+        end
+        if not bypass then
+            coverage = {}
+            for write in pairs(collected) do
+                if write.castActions then
+                    coverage[write] = true
+                end
+            end
+        end
+    end
     local covers = {}
     for write, conditional in pairs(collected) do
         if not conditional then
@@ -248,8 +282,12 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
             conditional = conditional or nil,
             rank = ranks[write],
             coveredBy = coveredBy,
+            coverage = coverage,
         }
     end
+    table.sort(writes, function (left, right)
+        return left.write.finish < right.write.finish
+    end)
     return writes
 end
 
@@ -398,9 +436,9 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors)
                 local node = assert(event.node)
                 local kind = ast.kind[node]
                 if kind == 'field' or kind == 'safe-field'
-                or kind == 'read' and graph.environmentBindings[node] then
+                or kind == 'read' and not graph.definitions[node] then
                     graph.fieldReadWrites[node] = collectFieldWrites(
-                        point, index, predecessors, pointWrites, definite
+                        point, index, predecessors, pointWrites, definite, entry
                     )
                 end
             end

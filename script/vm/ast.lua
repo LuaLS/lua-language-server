@@ -21,7 +21,7 @@ local MAX_ACTIVE_LOCALS = 200
 
 ---@alias VM.GlobalFieldWrite { target: integer, name: string, path: (string|number|boolean)[], finish: integer, initializer: integer|boolean, returnIndex?: integer }
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
----@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer }
+---@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[] }
 
 ---@class VM.Graph
 ---@field initializers table<integer, integer|false|nil>
@@ -814,6 +814,19 @@ local function bindAssignment(ast, statement, locals, graph)
                 returnIndex = slot?.index,
                 conditional = graph.fieldWriteConditional or graph.fieldWriteScope ~= ast.root,
             }
+            if ast.kind[target] == 'read' then
+                local write = {
+                    target = target,
+                    finish = finish,
+                    initializer = slot and slot.call or initializer,
+                    returnIndex = slot?.index,
+                    scope = assert(graph.fieldWriteScope),
+                    conditional = graph.fieldWriteConditional,
+                    loop = graph.fieldWriteLoop,
+                }
+                graph.fieldWrites[#graph.fieldWrites+1] = write
+                graph.fieldWritesByNode[target] = write
+            end
         elseif graph.fieldWrites and ((ast.kind[target] == 'read' and graph.environmentBindings[target])
             or ast.kind[target] == 'field' or ast.kind[target] == 'index') then
             local write = {
@@ -1143,6 +1156,18 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             local declaration = graph.definitions[target]
             if declaration then
                 graph.castTargets[declaration] = true
+            elseif target and (ast.kind[target] == 'field'
+                or ast.kind[target] == 'read' and ast.data[target] ~= '_ENV') then
+                local write = {
+                    target = target,
+                    finish = select(2, guide.getRange(ast, statement)),
+                    initializer = true,
+                    scope = assert(graph.fieldWriteScope),
+                    conditional = graph.fieldWriteConditional,
+                    loop = graph.fieldWriteLoop,
+                }
+                graph.fieldWrites[#graph.fieldWrites+1] = write
+                graph.fieldWritesByNode[target] = write
             end
         elseif kind == 'field' or kind == 'safe-field' or kind == 'index'
         or kind == 'method' or kind == 'safe-method' then

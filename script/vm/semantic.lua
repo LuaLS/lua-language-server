@@ -188,6 +188,7 @@ local function removeCastMember(value, name)
     return members.n == 0 and ls.vm.typeValue('never') or members:result()
 end
 
+--- 对当前值执行语句式类型转换序列。
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -195,7 +196,7 @@ end
 ---@param sequence VM.FlowCastSequence
 ---@return VM.Value? result
 ---@return boolean complete
-local function applyCastSequence(vm, uri, ast, value, sequence)
+function ls.vm.applyCastSequence(vm, uri, ast, value, sequence)
     for _, action in ipairs(sequence) do
         local optional = ast.kind[action.node] == 'cat-cast-optional'
         local castType
@@ -242,7 +243,7 @@ local function applyCastReads(vm, uri, graph, nodeId, value)
     local ast = assert(vm.files[uri])
     local members = ls.vm.createUnion()
     for _, sequence in ipairs(alternatives) do
-        local result, complete = applyCastSequence(vm, uri, ast, value, sequence)
+        local result, complete = ls.vm.applyCastSequence(vm, uri, ast, value, sequence)
         if not complete then
             return nil, false
         end
@@ -499,7 +500,11 @@ local function evaluateInitializer(context, uri, nodeId)
         if name == '_ENV' then
             return vm.environment, true
         end
-        return ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+        local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+        if not complete then
+            return nil, false
+        end
+        return ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
     end
     if environment == false then
         return nil, false

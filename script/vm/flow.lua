@@ -289,7 +289,19 @@ local function addTargetWrite(build, point, target)
     end
     local kind = ast.kind[target]
     if kind == 'field' or kind == 'method' then
-        addFieldWrite(point, fieldKey(ast, ast.first[target]), graph.fieldWritesByNode[target])
+        local write = graph.fieldWritesByNode[target]
+        if not write and graph.globalWrites?[target] then
+            local global = graph.globalWrites[target]
+            write = {
+                target = target,
+                finish = global.finish,
+                initializer = global.initializer,
+                returnIndex = global.returnIndex,
+                scope = graph.fieldWriteScope,
+                conditional = global.conditional,
+            }
+        end
+        addFieldWrite(point, fieldKey(ast, ast.first[target]), write)
     elseif kind == 'read' and not declaration then
         addFieldWrite(point, ast.data[target], graph.fieldWritesByNode[target])
     end
@@ -420,8 +432,7 @@ function evaluateFlow(build, point, node)
     if isCall(kind) then
         addEvent(point, { kind = 'call' })
     end
-    if kind == 'field' or kind == 'read'
-    and (build.graph.definitions[node] or build.graph.environmentBindings[node]) then
+    if kind == 'field' or kind == 'read' then
         addEvent(point, { kind = 'read', node = node })
     end
     return point
@@ -609,7 +620,8 @@ local function buildFlow(build, root, jumps, exit)
                 connect(point, following)
             elseif kind == 'cat-cast' then
                 local subject = subjectOf(build, child, true)
-                if subject then
+                local write = graph.fieldWritesByNode[child]
+                if subject or write then
                     local actions = {}
                     local item = ast.next[child]
                     while item do
@@ -637,9 +649,17 @@ local function buildFlow(build, root, jumps, exit)
                         item = ast.next[item]
                     end
                     if #actions > 0 then
-                        local casts = point.casts or {}
-                        casts[subject] = actions
-                        point.casts = casts
+                        if write then
+                            write.castActions = actions
+                            point = evaluateFlow(build, point, child)
+                            local key = ast.kind[child] == 'read' and ast.data[child]
+                                     or fieldKey(ast, ast.first[child])
+                            addFieldWrite(point, key, write)
+                        elseif subject then
+                            local casts = point.casts or {}
+                            casts[subject] = actions
+                            point.casts = casts
+                        end
                     end
                 end
                 connect(point, following)

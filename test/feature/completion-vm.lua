@@ -1053,6 +1053,153 @@ TEST_FRAME([[
 end)
 
 TEST_FRAME([[
+GlobalCandidate = 1
+local localCandidate = 2
+---@cast lo<??>calCandidate integer
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.localCandidate, 'localCandidate missing')
+    lt.assertEquals(found.localCandidate.textEdit, {
+        start = marks['?'][1][1] - 2,
+        finish = marks['?'][1][1] + 12,
+        newText = 'localCandidate',
+    })
+end)
+
+TEST_FRAME([[
+GlobalCandidate = 1
+local localCandidate = 2
+---@cast <??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.localCandidate and found.GlobalCandidate)
+end)
+
+TEST_FRAME([[
+local _ENV = {}
+old = 1
+_ENV = {}
+---@cast old<??> integer
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'old')
+    end
+end)
+
+TEST_FRAME([[
+local _ENV = {}
+new = 2
+---@cast new<??> integer
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'new' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+local old = {}
+local _ENV = old
+local x = 1
+_ENV = { new = 2 }
+---@cast new<??> integer
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'new' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+local _ENV = { old = 1 }
+_ENV = { new = 2 }
+---@cast n<??> integer
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.new and not found.old)
+end)
+
+TEST_FRAME([[
+local _ENV = { localGlobal = 1 }
+---@cast localG<??> integer
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'localGlobal' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+GlobalCandidate = 1
+local _ENV = {}
+---@cast Global<??> integer
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'GlobalCandidate')
+    end
+end)
+
+TEST_FRAME([[
+GlobalCandidate = 1
+local GlobalCandidate = 2
+---@cast Global<??> integer
+]], function (marks, uri)
+    local count = 0
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'GlobalCandidate' then
+            count = count + 1
+        end
+    end
+    lt.assertEquals(count, 1)
+end)
+
+TEST_FRAME([[
+local obj = { nested = { alpha = 1, beta = 2 } }
+---@cast obj.nested.al<??>pha integer
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.alpha and not found.beta)
+end)
+
+TEST_FRAME([[
+---@type { alpha: integer, beta: integer }
+local obj
+---@cast obj['al<??>pha'] integer
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.alpha and not found.beta)
+    lt.assertEquals(found.alpha.textEdit, {
+        start = marks['?'][1][1] - 2,
+        finish = marks['?'][1][1] + 3,
+        newText = 'alpha',
+    })
+end)
+
+TEST_FRAME([[
 ---@class Candidate
 ---@class Child: Can<??>
 ]], function (marks, uri)

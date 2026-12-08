@@ -118,15 +118,23 @@ local function undefinedEnvChildProvider(param, callback)
     for node, kind in ipairs(ast.kind) do
         local binding = graph.environmentBindings[node]
         local annotation = binding and (graph.declaredTypes[binding] or graph.classTypes[binding])
-        local implicitSources = graph.implicitEnvironmentReads[node]
-        if kind == 'read' and not binding and implicitSources and #implicitSources > 0 then
+        local sources = binding and graph.valueReads[node] or nil
+        if not binding then
+            sources = graph.implicitEnvironmentReads[node]
+        end
+        if kind == 'read' and sources == false then
+            annotation = nil
+        elseif kind == 'read' and sources and #sources > 0 then
             local missing = true
-            for _, source in ipairs(implicitSources) do
-                local annotationNode = graph.declaredTypes[source] or graph.classTypes[source]
+            local firstAnnotation
+            for _, source in ipairs(sources) do
+                local annotationNode = source == binding and annotation
+                                    or graph.declaredTypes[source] or graph.classTypes[source]
                 if source == 0 or not annotationNode then
                     missing = false
                     break
                 end
+                firstAnnotation = firstAnnotation or annotationNode
                 local declared, resolved = ls.vm.evaluateType(vm, param.uri, annotationNode)
                 local _, _, status = ls.vm.evaluateTypeField(vm, declared, ast.data[node])
                 if not resolved or status ~= 'missing' then
@@ -134,17 +142,7 @@ local function undefinedEnvChildProvider(param, callback)
                     break
                 end
             end
-            if missing then
-                annotation = graph.declaredTypes[implicitSources[1]] or graph.classTypes[implicitSources[1]]
-            end
-        end
-        if graph.valueReads[node] then
-            for _, source in ipairs(graph.valueReads[node]) do
-                if source ~= binding then
-                    annotation = nil
-                    break
-                end
-            end
+            annotation = missing and firstAnnotation or nil
         end
         if kind == 'read' and annotation and not targets[node] then
             local base, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, node)

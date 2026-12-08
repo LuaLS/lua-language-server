@@ -5770,6 +5770,54 @@ local _ = <?missing?>
 
 expectDiagnostics([[
 local condition = ...
+local _ENV
+if condition then
+    ---@type { present: integer }
+    _ENV = {}
+else
+    ---@type { present: string }
+    _ENV = {}
+end
+local _ = <?missing?>
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+local condition = ...
+---@type { present: integer }
+local _ENV = {}
+if condition then
+    ---@type { present: string }
+    _ENV = {}
+end
+local _ = <?missing?>
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+local condition = ...
+local _ENV
+if condition then
+    ---@type { present: integer }
+    _ENV = {}
+else
+    _ENV = { missing = 1 }
+end
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+local condition = ...
+local _ENV
+if condition then
+    ---@type { present: integer }
+    _ENV = {}
+else
+    _ENV = {}
+end
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+local condition = ...
 if condition then
     ---@type { present: integer }
     _ENV = {}

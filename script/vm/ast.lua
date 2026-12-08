@@ -1192,8 +1192,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 for _ = 1, ast.data[statement] do
                     if  not target
                     or  not typeNode
-                    or  ast.kind[target] ~= 'read'
-                    or  graph.definitions[target] then
+                    or  ast.kind[target] ~= 'read' then
                         break
                     end
                     graph.declaredTypes[target] = typeNode

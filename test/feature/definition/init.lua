@@ -17,6 +17,8 @@ local function founded(targets, results)
 end
 
 ---@param script string
+---@return nil
+---@return string? errorMessage
 function TEST_DEF(script)
     local ranges, catched = TEST_FRAME(script, function (catched, uri)
         local results = ls.feature.definition(uri, catched['?'][1][1])
@@ -27,6 +29,9 @@ function TEST_DEF(script)
 
         return ranges
     end)
+    if type(catched) == 'string' then
+        return nil, catched
+    end
     if not founded(catched['!'], ranges) then
         print('FAILED TEST_DEF:')
         print(script)

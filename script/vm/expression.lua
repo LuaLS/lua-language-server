@@ -99,11 +99,10 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
         end
         local resultType = operator == '~' and 'integer' or leftType
         if type(left) == 'number' then
-            local ok, value = pcall(unaryOperators[operator], left)
-            if not ok then
+            if operator == '~' and not math.tointeger(left) then
                 return nil, false
             end
-            return value, true
+            return unaryOperators[operator](left), true
         end
         return ls.vm.typeValue(resultType), true
     end
@@ -136,11 +135,16 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     local bitwise = operator == '&' or operator == '|' or operator == '~' or operator == '<<' or operator == '>>'
     local resultType = (operator == '/' or operator == '^' or not bitwise and (leftType == 'float' or rightType == 'float')) and 'float' or 'integer'
     if type(left) == 'number' and type(right) == 'number' then
-        local ok, value = pcall(binaryOperators[operator], left, right)
-        if not ok then
+        if bitwise and (not math.tointeger(left) or not math.tointeger(right)) then
             return nil, false
         end
-        return value, true
+        if  (operator == '//' or operator == '%')
+        and math.type(left) == 'integer'
+        and math.type(right) == 'integer'
+        and right == 0 then
+            return nil, false
+        end
+        return binaryOperators[operator](left, right), true
     end
     return ls.vm.typeValue(resultType), true
 end

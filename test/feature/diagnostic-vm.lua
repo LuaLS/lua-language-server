@@ -5,7 +5,8 @@
 ---@param config? table<string, any>
 ---@param focusCode? string
 ---@param exactRange? boolean
----@return Feature.Diagnostic[]
+---@return Feature.Diagnostic[]?
+---@return string? errorMessage
 local function expectDiagnostics(script, expected, config, focusCode, exactRange)
     script = script:gsub('\n$', '')
     local results, catched = TEST_FRAME(script, function (catched, uri, scope)
@@ -23,6 +24,9 @@ function Consume(...) end
         scope.vm:flushPublications()
         return diagnostics
     end, config)
+    if type(catched) == 'string' then
+        return nil, catched
+    end
     results = results or {}
     if focusCode then
         local focused = {}
@@ -170,8 +174,8 @@ end)
 local breakDiagnostics = expectDiagnostics([[
 <?break?>
 ]], { 'break-outside' }, nil, nil, true)
-lt.assertEquals(breakDiagnostics[1].level, ls.spec.DiagnosticSeverity.Error)
-lt.assertEquals(breakDiagnostics[1].data, 'syntax')
+lt.assertEquals(breakDiagnostics?[1]?.level, ls.spec.DiagnosticSeverity.Error)
+lt.assertEquals(breakDiagnostics?[1]?.data, 'syntax')
 
 expectDiagnostics([[
 break
@@ -280,7 +284,7 @@ local expectedThenDiagnostics = expectDiagnostics([[
 if true do
 end
 ]], { 'expected-then' }, nil, 'expected-then')
-lt.assertEquals(expectedThenDiagnostics[1].message, 'Expected `then`.')
+lt.assertEquals(expectedThenDiagnostics?[1]?.message, 'Expected `then`.')
 
 expectDiagnostics([[
 if true then

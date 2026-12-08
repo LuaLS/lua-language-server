@@ -19,9 +19,14 @@ TEST_FRAME('', function (_, _, scope)
 end)
 
 do
-    local ok, message = pcall(TEST_FRAME, '--!include missing_include', function () end)
-    lt.assertEquals(ok, false)
-    assert(message:find('Include file not found: missing_include', 1, true))
+    local result, message = TEST_FRAME('--!include missing_include', function () end)
+    lt.assertEquals(result, nil)
+    lt.assertEquals(message, 'Include file not found: missing_include')
+    local success, hoverMessage = TEST_HOVER('--!include missing_include', '')
+    lt.assertEquals(success, false)
+    lt.assertEquals(hoverMessage, message)
+    lt.assertEquals(table.remove(test.failures), message)
+    lt.assertEquals(table.remove(test.failures), message)
 end
 
 do

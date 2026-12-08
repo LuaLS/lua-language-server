@@ -3,6 +3,14 @@ local guide      = require 'parser.guide'
 local newVM      = ls.vm.create
 local returnRead = require 'test.vm.return-read'
 
+do
+    local worker = require 'parser.worker'
+    ---@type fun(method: string, input: VM.ParseInput): LuaParser.Ast?
+    local resolve = worker.resolve
+    local result = resolve('unknown', { text = '' })
+    lt.assertEquals(result, nil)
+end
+
 -- 真实 worker 保留 CRLF 字节范围，并接收主线程传来的解析选项。
 do
     local vm = newVM()

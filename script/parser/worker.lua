@@ -1,11 +1,13 @@
 local snapshot = require 'parser'
 
 --- 在线程中解析 AST 快照。
----@param method 'parse'
+---@param method string
 ---@param input VM.ParseInput
----@return LuaParser.Ast
+---@return LuaParser.Ast?
 local function resolve(method, input)
-    assert(method == 'parse')
+    if method ~= 'parse' then
+        return nil
+    end
     return snapshot.parse(input.text, input.options)
 end
 

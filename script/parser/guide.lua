@@ -6,9 +6,17 @@ local maxOffset = 0xFFFFFFFF
 ---@param nodeId integer
 ---@param start integer
 ---@param finish integer
+---@return boolean success
 function guide.setRange(ast, nodeId, start, finish)
-    assert(start >= 0 and start <= finish and finish <= maxOffset, 'invalid snapshot range')
+    if  math.type(start) ~= 'integer'
+    or  math.type(finish) ~= 'integer'
+    or  start < 0
+    or  start > finish
+    or  finish > maxOffset then
+        return false
+    end
     ast.positions[nodeId] = (start << 32) | finish
+    return true
 end
 
 --- 读取节点的零基字节范围，左闭右开。

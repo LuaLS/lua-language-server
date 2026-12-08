@@ -8,6 +8,7 @@ package.path = package.path.. ';./?.lua;./?/init.lua'
 test = {}
 
 test.arg = {}
+test.failures = {}
 
 require 'master'
 require 'filesystem'
@@ -119,6 +120,10 @@ ls.await.call(function ()
     end)
     ls.await.sleep(1)
     ls.eventLoop.stop()
+    if suc and #test.failures > 0 then
+        suc = false
+        err = table.concat(test.failures, '\n')
+    end
     if suc then
         print('测试完成')
     else

@@ -5151,6 +5151,11 @@ for _, code in ipairs { 'return 0 / 0', 'return 1.0 % 0' } do
     lt.assertEquals(value ~= value, true, code)
 end
 expectIncomplete [[return 1 % 0]]
+expectIncomplete [[return 1.5 & 1]]
+expectIncomplete [[return 1 | 1.5]]
+expectIncomplete [[return ~1.5]]
+expectIncomplete [[return 1 << 1.5]]
+expectReturn([[return 2.0 & 3]], 2)
 expectReturn([[return 'a\x62']], 'ab')
 
 expectReturn([[

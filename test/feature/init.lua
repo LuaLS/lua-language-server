@@ -9,12 +9,16 @@ local caseIndex = 0
 ---@async
 ---@param script string
 ---@return { items: Feature.Hover.Item[], value: string }?
+---@return string? errorMessage
 local function openHover(script)
     local text, catched = test.catch(script, '!?')
     caseIndex = caseIndex + 1
     local uri = root / ('case{}.lua' % { caseIndex })
     local file <close> = ls.file.setServerText(uri, text)
-    local include <close> = test.checkInclude(text, scope)
+    local include <close>, includeError = test.checkInclude(text, scope)
+    if includeError then
+        return nil, includeError
+    end
     if include then
         assert(scope:awaitSnapshot(include.uri), '解析 include 失败')
     end
@@ -34,11 +38,16 @@ end
 ---@async
 ---@param script string
 ---@param expects string|string[]|fun(hover: { items: Feature.Hover.Item[], value: string }?)
+---@return boolean success
+---@return string? errorMessage
 function TEST_HOVER(script, expects)
-    local hover = openHover(script:gsub('\n$', ''))
+    local hover, includeError = openHover(script:gsub('\n$', ''))
+    if includeError then
+        return false, includeError
+    end
     if type(expects) == 'function' then
         expects(hover)
-        return
+        return true
     end
     local labels = {}
     for index, item in ipairs(hover?.items or {}) do
@@ -46,12 +55,13 @@ function TEST_HOVER(script, expects)
     end
     if type(expects) == 'string' then
         lt.assertEquals(labels[1], expects, script)
-        return
+        return true
     end
     lt.assertEquals(#labels, #expects, script)
     for index, label in ipairs(expects) do
         lt.assertEquals(labels[index], label, script)
     end
+    return true
 end
 
 ---@async
@@ -59,13 +69,16 @@ end
 ---@param callback fun(catched: table, uri: Uri, scope: Scope): any
 ---@param config? table<string, any>
 ---@return any
----@return table
+---@return table|string
 function TEST_FRAME(script, callback, config)
     local text, catched = test.catch(script, '!?')
     caseIndex = caseIndex + 1
     local uri = root / ('case{}.lua' % { caseIndex })
     local file <close> = ls.file.setServerText(uri, text)
-    local include <close> = test.checkInclude(text, scope)
+    local include <close>, includeError = test.checkInclude(text, scope)
+    if includeError then
+        return nil, includeError
+    end
     if config then
         for option, value in pairs(config) do
             scope.config:set(scope.uri, option, value)

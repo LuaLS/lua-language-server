@@ -291,11 +291,16 @@ includeMethods.__close = includeMethods.close
 ---@param script string
 ---@param scope Scope
 ---@return { uri: Uri, file: File, scope: Scope, close: fun(self: table) }?
+---@return string? errorMessage
 function test.checkInclude(script, scope)
     local buf = {}
     for include in script:gmatch('%-%-!include%s+([%w_]+)') do
         local code = test.includeCodes[include]
-        assert(code, 'Include file not found: ' .. include)
+        if not code then
+            local message = 'Include file not found: ' .. include
+            test.failures[#test.failures+1] = message
+            return nil, message
+        end
         buf[#buf+1] = code
     end
 
@@ -306,5 +311,6 @@ function test.checkInclude(script, scope)
     local uri = scope.uri / '__test_include.lua'
     assert(not ls.file.get(uri), 'Include file already exists: ' .. uri)
     local file = ls.file.setServerText(uri, table.concat(buf, '\n'))
-    return setmetatable({ uri = uri, file = file, scope = scope }, includeMethods)
+    local include = setmetatable({ uri = uri, file = file, scope = scope }, includeMethods)
+    return include
 end

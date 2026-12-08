@@ -1382,5 +1382,9 @@ do
     guide.setRange(ast, 1, 0x80000000, 0xFFFFFFFF)
     assert(ast.positions[1] < 0)
     expectRange(ast, 1, 0x80000000, 0xFFFFFFFF)
-    assert(not pcall(guide.setRange, ast, 1, 0, 0x100000000))
+    lt.assertEquals(guide.setRange(ast, 1, 0, 0x100000000), false)
+    expectRange(ast, 1, 0x80000000, 0xFFFFFFFF)
+    lt.assertEquals(guide.setRange(ast, 1, -1, 0), false)
+    lt.assertEquals(guide.setRange(ast, 1, 2, 1), false)
+    lt.assertEquals(guide.setRange(ast, 1, 0.5, 1), false)
 end

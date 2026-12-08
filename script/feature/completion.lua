@@ -22,6 +22,12 @@ require 'feature.text-scanner'
 ---@type Feature.Provider<Feature.Completion.Param>
 local providers = ls.feature.helper.providers()
 
+local keywords = {
+    'and', 'break', 'do', 'else', 'elseif', 'end', 'false', 'for',
+    'function', 'goto', 'if', 'in', 'local', 'nil', 'not', 'or',
+    'repeat', 'return', 'then', 'true', 'until', 'while',
+}
+
 ---@param ch string
 ---@return boolean
 local function isBlank(ch)
@@ -281,7 +287,7 @@ ls.feature.provider.completion(function (param, action)
         local receiverOffset = param.offset - #indexedPrefix - 3
         local receiverId
         for node, kind in ipairs(param.snapshot.kind) do
-            if kind == 'read' or kind == 'field' then
+            if kind == 'read' or kind == 'field' or kind == 'index' then
                 local _, nodeFinish = guide.getRange(param.snapshot, node)
                 if nodeFinish == receiverOffset + 1 then
                     receiverId = node
@@ -305,7 +311,7 @@ ls.feature.provider.completion(function (param, action)
         end
         return
     end
-    local target = line:match('^%s*%-%-%-@cast%s+([%w_%.]*)$')
+    local target = line:match('^%s*%-%-%-@cast%s+(.-)$')
     if not target then
         return
     end
@@ -317,6 +323,7 @@ ls.feature.provider.completion(function (param, action)
     if receiver then
         local receiverOffset = param.offset - #prefix - 1
         local receiverId = param.document:findSnapshotNode(receiverOffset, 'field')
+                        or param.document:findSnapshotNode(receiverOffset, 'index')
                         or param.document:findSnapshotNode(receiverOffset, 'read')
         if receiverId then
             for name in pairs(param.vm:getFieldCompletionNames(param.uri, receiverId)) do
@@ -898,7 +905,87 @@ ls.feature.provider.completion(function (param, action)
     while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
         finish = finish + 1
     end
-    for name in pairs(param.vm:getTableArgumentCompletionNames(param.uri, tableNode, param.offset)) do
+    local names = param.vm:getTableArgumentCompletionNames(param.uri, tableNode, param.offset)
+    local ast = param.snapshot
+    local current = tableNode
+    local path = {}
+    for _, source in ipairs(ls.feature.helper.collectSources(ast, param.offset)) do
+        if ast.kind[source] == 'paren' and ast.first[source] == current then
+            current = source
+        elseif ast.kind[source] == 'table' and source ~= current then
+            local sequence = 0
+            local field = ast.first[source]
+            while field do
+                local kind = ast.kind[field]
+                local key, value
+                if kind == 'table-item' then
+                    sequence = sequence + 1
+                    key, value = sequence, ast.first[field]
+                elseif kind == 'table-name' then
+                    key, value = ast.data[field], ast.first[field]
+                elseif kind == 'table-index' then
+                    local index = ast.first[field]
+                    if ast.kind[index] == 'string' or ast.kind[index] == 'integer'
+                    or ast.kind[index] == 'float' or ast.kind[index] == 'boolean' then
+                        key, value = ast.data[index], ast.next[index]
+                    end
+                end
+                if value == current and key ~= nil then
+                    table.insert(path, 1, key)
+                    current = source
+                    break
+                end
+                field = ast.next[field]
+            end
+        elseif ast.kind[source] == 'local' or ast.kind[source] == 'assign' or ast.kind[source] == 'global' then
+            local targets, values = assignment.split(ast, source)
+            for index, value in ipairs(values) do
+                if value == current then
+                    local target = targets[index]
+                    local graph = param.vm:getGraph(param.uri)
+                    local declaration = target and (graph?.definitions[target] or target)
+                    local annotation = declaration and graph?.declaredTypes[declaration]
+                    local expected, complete
+                    if annotation then
+                        expected, complete = ls.vm.evaluateType(param.vm, param.uri, annotation)
+                    elseif ast.kind[target] == 'field' or ast.kind[target] == 'index' then
+                        expected, complete = ls.vm.getFieldExpectedValue(param.vm, param.uri, target)
+                    end
+                    if complete then
+                        for _, key in ipairs(path) do
+                            if not complete then
+                                break
+                            end
+                            expected, complete = ls.vm.evaluateTypeField(param.vm, expected, key)
+                        end
+                        if complete then
+                            for _, field in ipairs(ls.vm.getNamedRecordFields(param.vm, expected) or {}) do
+                                names[field.name] = true
+                            end
+                        end
+                    end
+                    break
+                end
+            end
+            break
+        end
+    end
+    local field = ast.first[tableNode]
+    while field do
+        local fieldStart, fieldFinish = guide.getRange(ast, field)
+        if not (fieldStart <= param.offset and param.offset <= fieldFinish) then
+            if ast.kind[field] == 'table-name' then
+                names[ast.data[field]] = nil
+            elseif ast.kind[field] == 'table-index' then
+                local key = ast.first[field]
+                if ast.kind[key] == 'string' then
+                    names[ast.data[key]] = nil
+                end
+            end
+        end
+        field = ast.next[field]
+    end
+    for name in pairs(names) do
         if name:sub(1, #word) == word then
             action.push {
                 label = name,
@@ -919,8 +1006,17 @@ ls.feature.provider.completion(function (param, action)
         local receiverId
         for delta = 0, 2 do
             local receiverOffset = objEnd - 1 - delta
-            receiverId = param.document:findSnapshotNode(receiverOffset, 'read')
-                      or param.document:findSnapshotNode(receiverOffset, 'field')
+            local read = param.document:findSnapshotNode(receiverOffset, 'read')
+            local field = param.document:findSnapshotNode(receiverOffset, 'field')
+            if field then
+                local _, fieldFinish = guide.getRange(param.snapshot, field)
+                if fieldFinish > objEnd then
+                    field = nil
+                end
+            end
+            receiverId = field
+                      or param.document:findSnapshotNode(receiverOffset, 'index')
+                      or read
                       or param.document:findSnapshotNode(receiverOffset, 'method')
                       or param.document:findSnapshotNode(receiverOffset, 'safe-field')
                       or param.document:findSnapshotNode(receiverOffset, 'safe-method')
@@ -943,15 +1039,29 @@ ls.feature.provider.completion(function (param, action)
                     end
                 end
             end
+            local finish = param.offset
+            while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+                finish = finish + 1
+            end
             for name in pairs(param.vm:getFieldCompletionNames(param.uri, receiverId)) do
                 if name:sub(1, #word) == word then
-                    if trigger == '.' and name:find('.', 1, true) then
+                    local keyword = false
+                    for _, reserved in ipairs(keywords) do
+                        if name == reserved and (name ~= 'goto' or param.snapshot.version ~= 'Lua 5.1') then
+                            keyword = true
+                            break
+                        end
+                    end
+                    local identifier = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
+                        and name:match('^[%a_\128-\255][%w_\128-\255]*$')
+                        or name:match('^[%a_][%w_]*$')
+                    local quotedField = trigger == '.' and (keyword or not identifier)
+                    if trigger == ':' and (keyword or not identifier) then
+                        goto NEXT_COMPLETION_FIELD
+                    end
+                    if quotedField then
                         local dot = param.document.text:find('%.', objEnd + 1)
                         assert(dot)
-                        local finish = param.offset
-                        while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
-                            finish = finish + 1
-                        end
                         local quoted = "'" .. name:gsub("[%c\\']", function (char)
                             if char == '\\' or char == "'" then
                                 return '\\' .. char
@@ -977,8 +1087,8 @@ ls.feature.provider.completion(function (param, action)
                             kind = trigger == ':' and ls.spec.CompletionItemKind.Method
                                 or ls.spec.CompletionItemKind.Function,
                             textEdit = {
-                                start = param.sourceTextOffset,
-                                finish = param.offset,
+                                start = param.offset - #word,
+                                finish = finish,
                                 newText = name,
                             },
                         }
@@ -986,9 +1096,11 @@ ls.feature.provider.completion(function (param, action)
                         action.push {
                             label = name,
                             kind = ls.spec.CompletionItemKind.Field,
+                            textEdit = { start = param.offset - #word, finish = finish, newText = name },
                         }
                     end
                 end
+                ::NEXT_COMPLETION_FIELD::
             end
         end
         return
@@ -1053,19 +1165,47 @@ ls.feature.provider.completion(function (param, action)
         return
     end
     local word, start = param.scanner:getWordBack()
-    if word == '' then
-        return
+    local finish = param.offset
+    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
     end
     local locals = param.vm:getVisibleLocals(param.uri, param.offset)
+    local read = param.document:findSnapshotNode(start - 1, 'read')
+    local graph = param.vm:getGraph(param.uri)
+    if read then
+        local readStart, readFinish = guide.getRange(param.snapshot, read)
+        if graph?.definitions[read] or readStart ~= start - 1 or readFinish < param.offset
+        or locals._ENV and graph?.environmentBindings[read] ~= locals._ENV
+        or not locals._ENV and next(graph?.implicitEnvironmentWrites or {})
+        and graph?.implicitEnvironmentReads[read] == nil then
+            read = nil
+        end
+    end
+    local environment, environmentComplete
+    if read then
+        environment, environmentComplete = param.vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, read)
+    elseif not locals._ENV then
+        if not next(graph?.implicitEnvironmentWrites or {}) then
+            environment, environmentComplete = param.vm.environment, true
+        end
+    end
     for name in pairs(param.vm:getGlobalCompletionNames()) do
-        if not locals[name] and matchesWord(name, word)
+        if not locals[name] and not action.hasLabel(name) and matchesWord(name, word)
+        and environmentComplete and environment == param.vm.environment then
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Field,
+                textEdit = { start = start - 1, finish = finish, newText = name },
+            }
+        end
+        if not locals[name] and matchesWord(name, word) and environmentComplete and environment == param.vm.environment
         and param.vm:isGlobalCompletionFunction(param.uri, param.offset, name) then
             action.push {
                 label = name .. '()',
                 kind = ls.spec.CompletionItemKind.Function,
                 textEdit = {
                     start = start - 1,
-                    finish = param.offset,
+                    finish = finish,
                     newText = name,
                 },
             }
@@ -1081,20 +1221,20 @@ ls.feature.provider.completion(function (param, action)
     if trigger then
         return
     end
-    local word = param.scanner:getWordBack()
+    local word, start = param.scanner:getWordBack()
     if word == '' then
         return
     end
-    local keywords = {
-        'and', 'break', 'do', 'else', 'elseif', 'end', 'false', 'for',
-        'function', 'goto', 'if', 'in', 'local', 'nil', 'not', 'or',
-        'repeat', 'return', 'then', 'true', 'until', 'while',
-    }
+    local finish = param.offset
+    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
+    end
     for _, keyword in ipairs(keywords) do
         if keyword:sub(1, #word) == word then
             action.push {
                 label = keyword,
                 kind = ls.spec.CompletionItemKind.Keyword,
+                textEdit = { start = start - 1, finish = finish, newText = keyword },
             }
         end
     end

@@ -2331,6 +2331,22 @@ local function describe(...) end
 return describe('first', 'second')
 ]], 'strings')
 
+expectReturn([[
+---@overload fun(value: number): 'number'
+---@param ... string
+---@return 'strings'
+local function describe(...) end
+return describe(1)
+]], 'number')
+
+expectReturn([[
+---@overload fun(value: number): 'number'
+---@param ... string
+---@return 'strings'
+local function describe(...) end
+return describe('text')
+]], 'strings')
+
 expectReturnType([[
 ---@overload fun(...: string): 'strings'
 ---@overload fun(left: string, right: string): 'fixed'

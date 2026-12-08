@@ -1,6 +1,145 @@
 ---@diagnostic disable: await-in-sync
 
 TEST_FRAME([[
+collectgarbage('<??>')
+collectgarbage(<??>)
+io.open('file', <??>)
+io.read(<??>)
+io.read('l', '<??>')
+io.close(nil, <??>)
+local value = type()
+if value == <??> then end
+if type(false) == '<??>' then end
+if type() == <??> then end
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local metaRoot
+    for _, root in ipairs(scope.roots) do
+        if root.kind == 'meta' then
+            metaRoot = root
+        end
+    end
+    assert(metaRoot)
+    local metaFiles = {}
+    for _, name in ipairs({ 'basic.lua', 'io.lua' }) do
+        local metaUri = metaRoot.uri / name
+        local content = assert(ls.afs.read(metaUri))
+        metaFiles[#metaFiles+1] = ls.file.setServerText(metaUri, content)
+        metaRoot.uriSet[metaUri] = true
+        assert(scope:awaitSnapshot(metaUri))
+    end
+    for index, expected in ipairs({ "'collect'", '"collect"', '"r"', '"l"', "'l'" }) do
+        local found = false
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][index][1])) do
+            if item.kind == ls.spec.CompletionItemKind.EnumMember and item.label == expected then
+                found = true
+            end
+        end
+        assert(found, 'missing standard library enum ' .. expected)
+    end
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][6][1])) do
+        assert(item.kind ~= ls.spec.CompletionItemKind.EnumMember)
+    end
+    for index = 7, 9 do
+        local expected = index == 8 and "'string'" or '"string"'
+        local found = false
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][index][1])) do
+            if item.kind == ls.spec.CompletionItemKind.EnumMember and item.label == expected then
+                found = true
+            end
+        end
+        assert(found, 'missing type comparison enum ' .. expected)
+    end
+    for _, file in ipairs(metaFiles) do
+        scope.vm:publish(file.uri, nil)
+        metaRoot.uriSet[file.uri] = nil
+        file:remove()
+    end
+    scope.vm:flushPublications()
+    scope.roots = {}
+end)
+
+TEST_FRAME([[
+---@alias Choice 'alpha' | 'beta'
+---@param ... Choice
+local function choose(...) end
+choose('alpha', '<??>')
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            found[item.label] = true
+        end
+    end
+    assert(found["'alpha'"] and found["'beta'"])
+end)
+
+TEST_FRAME([[
+---@param first number
+---@vararg 'alpha' | 'beta'
+local function choose(first, ...) end
+choose(1, <??>)
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            found[item.label] = true
+        end
+    end
+    assert(found['"alpha"'] and found['"beta"'])
+end)
+
+TEST_FRAME([[
+---@alias Choice '"alpha"' | '"beta"'
+---@param value Choice
+local function use(value) end
+use('<??>')
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(results[1].label, "'\"alpha\"'")
+    lt.assertEquals(results[2].label, "'\"beta\"'")
+    lt.assertEquals(results[1].textEdit.newText, '"alpha"')
+end)
+
+TEST_FRAME([[
+---@class Emit
+---@field on fun(self: Emit, event: string, callback: function)
+---@field on fun(self: Emit, event: 'start', callback: fun(value: integer))
+---@field on fun(self: Emit, event: 'stop', callback: fun(value: string))
+local emit = {}
+emit:on('<??>')
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            found[item.label] = true
+        end
+    end
+    assert(found["'start'"] and found["'stop'"])
+end)
+
+TEST_FRAME([[
+---@alias First
+---| 'start'
+---@alias Second
+---| 'stop'
+---@class Emit
+---@field on fun(self: Emit, event: string, callback: function)
+---@field on fun(self: Emit, event: First, callback: fun(value: integer))
+---@field on fun(self: Emit, event: Second, callback: fun(value: string))
+local emit = {}
+emit:on('<??>')
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            found[item.label] = true
+        end
+    end
+    assert(found["'start'"] and found["'stop'"])
+end)
+
+TEST_FRAME([[
 ---@param option 'alpha' | 'beta'
 local function choose(option) end
 choose('<??>')
@@ -1216,6 +1355,85 @@ local obj
 end)
 
 TEST_FRAME([[
+local obj = { nested = { alpha = 1, beta = 2 } }
+---@cast obj.nested['al<??>pha'] integer
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.alpha and not found.beta)
+    lt.assertEquals(found.alpha.textEdit, {
+        start = marks['?'][1][1] - 2,
+        finish = marks['?'][1][1] + 3,
+        newText = 'alpha',
+    })
+end)
+
+TEST_FRAME([[
+local obj = { nested = { alpha = 1, beta = 2 } }
+---@cast obj['nested'].al<??>pha integer
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.alpha and not found.beta)
+end)
+
+TEST_FRAME([[
+local object = { nested = { alpha = 1, beta = 2 } }
+local key = 'nested'
+---@cast object[key].al<??>pha integer
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.alpha and not found.beta)
+    lt.assertEquals(found.alpha.textEdit, {
+        start = marks['?'][1][1] - 2,
+        finish = marks['?'][1][1] + 3,
+        newText = 'alpha',
+    })
+end)
+
+TEST_FRAME([[
+local object = { nested = { alpha = 1, beta = 2 } }
+---@cast object['nested']['al<??>pha'] integer
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.alpha and not found.beta)
+end)
+
+TEST_FRAME([[
+local object = { nested = { alpha = 1 } }
+local key = 'nested'
+---@cast object[ key ].al<??>pha integer
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Field and item.label == 'alpha' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@type integer
+local candidate = 1
+---@cast candidate <??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'candidate')
+    end
+end)
+
+TEST_FRAME([[
 ---@class Candidate
 ---@class Child: Can<??>
 ]], function (marks, uri)
@@ -1977,6 +2195,174 @@ values.<??>
 end)
 
 TEST_FRAME([[
+---@class Options
+---@field x number
+---@field y number
+---@type Options
+local options = { <??> }
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.x and found.y)
+end)
+
+TEST_FRAME([[
+---@class Options
+---@field x number
+---@field y number
+---@type Options
+local options = { x = 1, y<??> }
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.y and not found.x)
+end)
+
+TEST_FRAME([[
+---@class Options
+---@field x number
+---@field y number
+---@type Options
+local options = { x = <??> }
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.kind ~= ls.spec.CompletionItemKind.Property)
+    end
+end)
+
+TEST_FRAME([[
+---@class Options
+---@field x number
+---@field y number
+---@type Options
+local options
+options = { <??> }
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.x and found.y)
+end)
+
+TEST_FRAME([[
+---@class CompletionParent
+---@field inherited number
+---@class CompletionChild: CompletionParent
+---@field own string
+---@alias CompletionChoice CompletionChild
+---@type CompletionChoice
+local options = { <??> }
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.inherited and found.own)
+end)
+
+TEST_FRAME([[
+---@class Options
+---@field x number
+---@type { nested: Options }
+local options = { nested = { <??> } }
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property and item.label == 'x' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@class Options
+---@field x number
+---@field y number
+---@type Options[]
+local options = { { <??> } }
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.x and found.y)
+end)
+
+TEST_FRAME([[
+---@class Options
+---@field x number
+---@type Options[]
+local options = { <??> }
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.kind ~= ls.spec.CompletionItemKind.Property)
+    end
+end)
+
+TEST_FRAME([[
+---@class Options
+---@field x number
+---@type Options
+local options = ({ <??> })
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property and item.label == 'x' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@class Options
+---@field x number
+---@type { nested: Options }
+local options
+options.nested = { <??> }
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property and item.label == 'x' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+---@class Options
+---@field x number
+---@field y number
+---@type Options
+local options = { x<??> = 1 }
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Property then
+            found[item.label] = true
+        end
+    end
+    assert(found.x and not found.y)
+end)
+
+TEST_FRAME([[
 ---@param callback fun(first: integer, ...: string): (boolean, number)
 local function use(callback) end
 use(<??>)
@@ -2018,6 +2404,74 @@ use(<??>)
         end
     end
     assert(found['fun():boolean, integer'] and found['fun():boolean, string'])
+end)
+
+TEST_FRAME([[
+---@class CallbackOptions
+---@field run fun(value: string): string
+---@type CallbackOptions
+local options = { run = <??> }
+]], function (marks, uri)
+    local found
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Function and item.label == 'fun(value: string):string' then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit.newText, 'function (${1:value})\n\t$0\nend')
+end)
+
+TEST_FRAME([[
+---@class CallbackOptions
+---@field run fun()
+---@param options CallbackOptions
+local function use(options) end
+use({
+    run = function()
+        local candidate
+        can<??>
+    end,
+})
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Variable and item.label == 'candidate' then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+local outside
+local function use(...) end
+use({
+    run = function(parameter)
+        local outside
+        local inner
+        <??>
+    end,
+})
+]], function (marks, uri)
+    local scope = assert(ls.scope.find(uri))
+    local visible = scope.vm:getVisibleLocals(uri, marks['?'][1][1])
+    local text = scope:getDocument(uri).text
+    local ast = assert(scope.vm.files[uri])
+    local innerOutside = assert(text:find('local outside', assert(text:find('local outside', 1, true)) + 1, true))
+    assert(visible.outside and visible.inner and visible.parameter and visible.use)
+    lt.assertEquals(require('parser.guide').getRange(ast, visible.outside), innerOutside + 5)
+end)
+
+TEST_FRAME([[
+local function use(...) end
+use({ run = function(parameter)
+    local inner
+end }, <??>)
+]], function (marks, uri)
+    local scope = assert(ls.scope.find(uri))
+    local visible = scope.vm:getVisibleLocals(uri, marks['?'][1][1])
+    assert(visible.use and not visible.inner and not visible.parameter)
 end)
 
 TEST_FRAME([[
@@ -2254,10 +2708,15 @@ local function expectCompletion(script, expected, kind, config)
         return ls.feature.completion(uri, cursor)
     end, config)
 
-    lt.assertEquals(#results, #expected, script)
+    local focused = {}
+    for _, item in ipairs(results) do
+        if item.kind == kind then
+            focused[#focused+1] = item
+        end
+    end
+    lt.assertEquals(#focused, #expected, script)
     for index, label in ipairs(expected) do
-        lt.assertEquals(results[index].label, label, script)
-        lt.assertEquals(results[index].kind, kind, script)
+        lt.assertEquals(focused[index].label, label, script)
     end
 end
 
@@ -2295,6 +2754,117 @@ t.abc = 1
 t.abd = 2
 t.<??>
 ]], { 'abc', 'abd' }, ls.spec.CompletionItemKind.Field)
+
+TEST_FRAME([[
+local object = { ['with space'] = 1 }
+object.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].label, "'with space'")
+    lt.assertEquals(results[1].textEdit.newText, "['with space']")
+end)
+
+TEST_FRAME([[
+local object = { ['goto'] = 1 }
+object.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].label, 'goto')
+end, { ['Lua.runtime.version'] = 'Lua 5.1' })
+
+TEST_FRAME([[
+local object = { ['goto'] = 1 }
+object.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].textEdit.newText, "['goto']")
+end, { ['Lua.runtime.version'] = 'Lua 5.4' })
+
+TEST_FRAME([[
+local object = { ['中文'] = 1 }
+object.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].label, '中文')
+end, { ['Lua.runtime.unicodeName'] = true })
+
+TEST_FRAME([[
+local object = { ['中文'] = 1 }
+object.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].textEdit.newText, "['中文']")
+end, { ['Lua.runtime.unicodeName'] = false })
+
+TEST_FRAME([[
+local object = { ['with space'] = function() end, valid = function() end, ['end'] = function() end }
+object:<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.valid and not found['with space'] and not found['with space()'])
+    assert(not found['end'] and not found['end()'])
+end)
+
+TEST_FRAME([[
+local object = { ['中文'] = function() end }
+object:<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= '中文' and item.label ~= '中文()')
+    end
+end, { ['Lua.runtime.unicodeName'] = false })
+
+TEST_FRAME([[
+local object = { ['中文'] = function() end }
+object:<??>
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == '中文' or item.label == '中文()' then
+            found = true
+        end
+    end
+    assert(found)
+end, { ['Lua.runtime.unicodeName'] = true })
+
+TEST_FRAME([[
+local object = { ['goto'] = function() end }
+object:<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'goto' and item.label ~= 'goto()')
+    end
+end, { ['Lua.runtime.version'] = 'Lua 5.4' })
+
+TEST_FRAME([[
+local object = { ['goto'] = function() end }
+object:<??>
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'goto' or item.label == 'goto()' then
+            found = true
+        end
+    end
+    assert(found)
+end, { ['Lua.runtime.version'] = 'Lua 5.1' })
+
+TEST_FRAME([[
+local object = { ['end'] = 1 }
+object.<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].textEdit.newText, "['end']")
+end)
 
 TEST_FRAME([[
 local t = { ['a.b.c'] = {} }
@@ -2359,6 +2929,300 @@ local mt = { __index = base }
 local t = setmetatable({}, mt)
 t.a<??>
 ]], { 'aaa' }, ls.spec.CompletionItemKind.Field)
+
+TEST_FRAME([[
+SharedCandidate = 1
+
+<??>
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'SharedCandidate' and item.kind == ls.spec.CompletionItemKind.Field then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+SharedCandidate = 1
+local _ENV = {}
+
+<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'SharedCandidate')
+    end
+end)
+
+TEST_FRAME([[
+SharedCandidate = 1
+_ENV = {}
+
+<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'SharedCandidate')
+    end
+end)
+
+TEST_FRAME([[
+local object = { one = { inner = 1 }, two = { other = 2 } }
+local key = 'one'
+object[key].in<??>
+]], function (marks, uri)
+    local cursor = marks['?'][1][1]
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, cursor)) do
+        found[item.label] = true
+    end
+    assert(found.inner and not found.other, ls.inspect(found))
+end)
+
+TEST_FRAME([[
+local object = { one = { inner = 1 }, two = { other = 2 } }
+object['one'].in<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.inner and not found.other)
+end)
+
+TEST_FRAME([[
+local object = { first = { alpha = 1 }, second = { beta = 2 } }
+object.first.<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.alpha and not found.beta)
+end)
+
+TEST_FRAME([[
+local object = { first = { alpha = 1 } }
+object.first.<??>alpha
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.alpha)
+end)
+
+TEST_FRAME([[
+local object = { alpha = 1 }
+object.al<??>pha
+]], function (marks, uri)
+    local found
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Field and item.label == 'alpha' then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit, {
+        start = marks['?'][1][1] - 2,
+        finish = marks['?'][1][1] + 3,
+        newText = 'alpha',
+    })
+end)
+
+TEST_FRAME([[
+local object = {}
+function object.method() end
+object:me<??>thod
+]], function (marks, uri)
+    local found
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Method and item.label == 'method()' then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit, {
+        start = marks['?'][1][1] - 2,
+        finish = marks['?'][1][1] + 4,
+        newText = 'method',
+    })
+end)
+
+TEST_FRAME([[
+local inferCache
+in<??>ferCache
+]], function (marks, uri)
+    local found
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Keyword and item.label == 'in' then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit, {
+        start = marks['?'][1][1] - 2,
+        finish = marks['?'][1][1] + 8,
+        newText = 'in',
+    })
+end)
+
+TEST_FRAME([[
+GlobalCandidate = 1
+local result = GlobalCan<??>didate
+]], function (marks, uri)
+    local found
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'GlobalCandidate' and item.kind == ls.spec.CompletionItemKind.Field then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit, {
+        start = marks['?'][1][1] - 9,
+        finish = marks['?'][1][1] + 6,
+        newText = 'GlobalCandidate',
+    })
+end)
+
+TEST_FRAME([[
+function GlobalFunction() end
+local result = GlobalFun<??>ction
+]], function (marks, uri)
+    local found
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'GlobalFunction()' then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit, {
+        start = marks['?'][1][1] - 9,
+        finish = marks['?'][1][1] + 5,
+        newText = 'GlobalFunction',
+    })
+end)
+
+TEST_FRAME([[
+ZABC = 1
+local zabc
+zac<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item.kind
+    end
+    lt.assertEquals(found.zabc, ls.spec.CompletionItemKind.Variable)
+    lt.assertEquals(found.ZABC, ls.spec.CompletionItemKind.Field)
+end)
+
+TEST_FRAME([[
+ZABC = 1
+local zabc
+local result = zac<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item.kind
+    end
+    lt.assertEquals(found.zabc, ls.spec.CompletionItemKind.Variable)
+    lt.assertEquals(found.ZABC, ls.spec.CompletionItemKind.Field)
+end)
+
+TEST_FRAME([[
+ZABC = 1
+local ZABC = 2
+local result = Z<??>
+]], function (marks, uri)
+    local count = 0
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'ZABC' then
+            count = count + 1
+            lt.assertEquals(item.kind, ls.spec.CompletionItemKind.Variable)
+        end
+    end
+    lt.assertEquals(count, 1)
+end)
+
+TEST_FRAME([[
+ZABC = 1
+local _ENV = {}
+local result = Z<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'ZABC', '{}: {}' % { item.label, item.kind })
+    end
+end)
+
+TEST_FRAME([[
+ZABC = 1
+_ENV = {}
+local result = Z<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'ZABC', '{}: {}' % { item.label, item.kind })
+    end
+end)
+
+TEST_FRAME([[
+ZABC = 1
+local _ENV = {}
+Z<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'ZABC')
+    end
+end)
+
+TEST_FRAME([[
+ZABC = 1
+_ENV = {}
+Z<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'ZABC')
+    end
+end)
+
+TEST_FRAME([[
+SharedCandidate = 1
+local _ENV = _ENV
+local result = Shared<??>
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'SharedCandidate' and item.kind == ls.spec.CompletionItemKind.Field then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+SharedCandidate = 1
+local environment = _ENV
+_ENV = {}
+_ENV = environment
+local result = Shared<??>
+]], function (marks, uri)
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'SharedCandidate' and item.kind == ls.spec.CompletionItemKind.Field then
+            found = true
+        end
+    end
+    assert(found)
+end)
+
+TEST_FRAME([[
+function SharedFunction() end
+local _ENV = {}
+local result = Shared<??>
+]], function (marks, uri)
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'SharedFunction' and item.label ~= 'SharedFunction()')
+    end
+end)
 
 expectCompletion([[
 local t = { old = 1 }

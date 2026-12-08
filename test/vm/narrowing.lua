@@ -48,6 +48,30 @@ local function expectFieldReads(code, expected, options)
 end
 
 expectFieldReturnType([[
+local object = { value = 1 }
+---@cast object.value +?
+return object.value
+]], '1 | nil')
+
+expectFieldReturnType([[
+---@type { value: string? }
+local object
+---@cast object.value -?
+return object.value
+]], 'string')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+---@cast alias.value +?
+return alias.value
+]], '1 | 2 | nil')
+
+expectFieldReturnType([[
 local obj = { alpha = 1, beta = 2 }
 ---@type string
 local key
@@ -315,6 +339,161 @@ local second
 ---@cast first.nested.value string
 return second.nested.value
 ]], 'string | integer')
+
+expectFieldReturnType([[
+local object = { nested = { value = 1 } }
+local first = object
+local second = first
+---@cast second.nested.value string
+return object.nested.value
+]], 'string')
+
+expectFieldReturnType([[
+local object = { nested = { value = 1 } }
+local first = object.nested
+local second = first
+---@cast second.value string
+return object.nested.value
+]], 'string')
+
+expectFieldReturnType([[
+local object = { nested = { value = 1 } }
+local first = object.nested
+local second = first
+---@cast object.nested.value string
+return second.value
+]], 'string')
+
+expectFieldReturnType([[
+local object = { nested = { value = 1 } }
+local first = object
+local second = first
+if condition then
+    ---@cast second.nested.value string
+end
+return object.nested.value
+]], 'string | 1')
+
+expectFieldReturnType([[
+local object = { nested = { value = 1 } }
+local first = object
+local second = first
+---@cast second.nested.value string
+object.nested.value = false
+return first.nested.value
+]], 'false')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+---@cast alias.value string
+return alias.value
+]], 'string')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+if other then
+    ---@cast alias.value string
+end
+return alias.value
+]], 'string | 1 | 2')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+alias.value = 'text'
+return alias.value
+]], '"text"')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+---@cast alias.value string
+alias = first
+return alias.value
+]], 'string | 1')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+---@cast alias.value string
+return first.value
+]], 'string | 1')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+alias.value = 'text'
+return first.value
+]], '"text" | 1')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local third = { value = 3 }
+local alias = first
+if condition then
+    alias = second
+end
+---@cast alias.value string
+return third.value
+]], '3')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+---@cast alias.value string
+return second.value
+]], 'string | 2')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+---@cast alias.value string
+---@cast first.value boolean
+return first.value
+]], 'boolean')
+
+expectFieldReturnType([[
+local object = { nested = { value = 1 } }
+local old = object.nested
+object.nested = { value = 2 }
+---@cast old.value string
+return object.nested.value
+]], '2')
 
 expectFieldReturnType([[
 local obj = { nested = { value = 1 } }

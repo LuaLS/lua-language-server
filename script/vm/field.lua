@@ -755,15 +755,32 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
                 or abstract.type == 'table' or abstract.classes ~= nil)
         local members = ls.vm.asUnion(writtenBase)
         local matches = rawequal(writtenBase, base)
-        if members and environmentWrite then
+        if members then
+            local memberMatch = false
             for _, member in members:each() do
                 if rawequal(member, base) then
-                    matches = true
-                    break
+                    memberMatch = true
+                elseif ls.vm.asType(member) or ls.vm.asUnion(member) then
+                    unknownBase = true
                 end
             end
-        elseif members then
-            unknownBase = true
+            matches = memberMatch
+            local readReceiver = ast.first[nodeId]
+            local readBinding = readReceiver and ast.kind[readReceiver] == 'read' and graph.definitions[readReceiver]
+            local writeBinding = receiver and ast.kind[receiver] == 'read' and graph.definitions[receiver]
+            local readSources = readReceiver and graph.valueReads[readReceiver]
+            local writeSources = receiver and graph.valueReads[receiver]
+            local sameRead = readBinding and readBinding == writeBinding and readSources and writeSources
+                          and #readSources == #writeSources
+            if sameRead and readSources and writeSources then
+                for index, source in ipairs(readSources) do
+                    if source ~= writeSources[index] then
+                        sameRead = false
+                        break
+                    end
+                end
+            end
+            conditional = conditional or not environmentWrite and memberMatch and members.n > 1 and not sameRead
         end
         if unknownBase or matches then
             local writtenKey, complete

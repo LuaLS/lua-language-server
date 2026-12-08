@@ -2377,6 +2377,39 @@ local function collectVisibleLocals(ast, parent, offset, visible)
             end
             return
         end
+        if offset < finish then
+            local pending = { statement }
+            while #pending > 0 do
+                local node = table.remove(pending)
+                local nodeStart, nodeFinish = guide.getRange(ast, node)
+                if nodeStart <= offset and offset < nodeFinish then
+                    if ast.kind[node] == 'function' then
+                        local parameters = ast.first[node]
+                        local body = parameters and ast.next[parameters]
+                        if body and guide.getRange(ast, body) <= offset then
+                            local parameter = ast.first[parameters]
+                            while parameter do
+                                local name = ast.kind[parameter] == 'param' and parameter
+                                    or ast.kind[parameter] == 'vararg-param' and ast.first[parameter]
+                                if name then
+                                    visible[ast.data[name]] = name
+                                end
+                                parameter = ast.next[parameter]
+                            end
+                            collectVisibleLocals(ast, body, offset, visible)
+                            return
+                        end
+                    else
+                        local child = ast.first[node]
+                        while child do
+                            pending[#pending+1] = child
+                            child = ast.next[child]
+                        end
+                    end
+                end
+            end
+            return
+        end
         statement = ast.next[statement]
     end
 end

@@ -443,7 +443,7 @@ local function parameterAt(signature, index)
         return last
     end
     if signature.variadic then
-        return { type = 'any' }
+        return { type = signature.variadicType or 'any', value = signature.variadicValue }
     end
 end
 

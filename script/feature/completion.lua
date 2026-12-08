@@ -436,13 +436,21 @@ ls.feature.provider.completion(function (param, action)
             ---@cast expanded VM.Signature
             local parameters, labels = {}, {}
             for index, entry in ipairs(expanded.parameters) do
-                local name = entry.name or ('arg{}' % { index })
-                parameters[index] = '${' .. index .. ':' .. name .. '}'
+                local name = (entry.variadic or entry.spread) and '...' or entry.name or ('arg{}' % { index })
+                parameters[index] = name == '...' and name or '${' .. index .. ':' .. name .. '}'
                 labels[index] = name .. ': ' .. entry.type
+            end
+            if expanded.variadic then
+                parameters[#parameters+1] = '...'
+                labels[#labels+1] = '...: ' .. (expanded.variadicType or 'any')
             end
             local label = 'fun(' .. table.concat(labels, ', ') .. ')'
             if #expanded.returns > 0 then
-                label = label .. ':' .. expanded.returns[1].type
+                local returns = {}
+                for _, entry in ipairs(expanded.returns) do
+                    returns[#returns+1] = entry.type
+                end
+                label = label .. ':' .. table.concat(returns, ', ')
             end
             if not seen[label] then
                 seen[label] = true

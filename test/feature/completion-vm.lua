@@ -1687,6 +1687,50 @@ values.<??>
 end)
 
 TEST_FRAME([[
+---@param callback fun(first: integer, ...: string): (boolean, number)
+local function use(callback) end
+use(<??>)
+]], function (marks, uri)
+    local found
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'fun(first: integer, ...: string):boolean, number' then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.textEdit.newText, 'function (${1:first}, ...)\n\t$0\nend')
+end)
+
+TEST_FRAME([[
+---@param callback fun(value: string | integer): (string | integer, boolean)
+local function use(callback) end
+use(<??>)
+]], function (marks, uri)
+    local found
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Function then
+            found = item
+        end
+    end
+    assert(found)
+    lt.assertEquals(found.label, 'fun(value: string | integer):string | integer, boolean')
+end)
+
+TEST_FRAME([[
+---@param callback fun(): (boolean, integer) | fun(): (boolean, string)
+local function use(callback) end
+use(<??>)
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Function then
+            found[item.label] = true
+        end
+    end
+    assert(found['fun():boolean, integer'] and found['fun():boolean, string'])
+end)
+
+TEST_FRAME([[
 ---@type { run: fun(value: string): number }
 local options = { run = <??> }
 ]], function (marks, uri)

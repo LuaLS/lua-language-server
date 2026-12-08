@@ -706,6 +706,9 @@ local function missesRequiredFieldDueToIndexKeyDomain(sourceType, targetFields)
                     if not indexer.key then
                         return false
                     end
+                    if basicKind(indexer.key, ls.vm.asType(indexer.key)) == 'string' then
+                        return true
+                    end
                     if canCast(targetField.name, indexer.key, false) ~= false then
                         canProvideField = true
                         break

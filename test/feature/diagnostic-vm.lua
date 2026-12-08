@@ -2852,6 +2852,38 @@ consume(<?values?>)
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
+---@param value { f: integer }
+local function consume(value) end
+---@type table<string, integer>
+local values
+consume(<?values?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@type table<string, string>
+local values
+---@type { f: integer }
+local <?target?> = values
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@return { f: integer }
+local function produce()
+    ---@type table<string, integer>
+    local values
+    return <?values?>
+end
+]], { 'return-type-mismatch' }, nil, 'return-type-mismatch', true)
+
+expectDiagnostics([[
+---@param value { f?: integer }
+local function consume(value) end
+---@type table<string, integer>
+local values
+consume(values)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
 ---@param e string
 ---@param base? integer
 ---@return number?

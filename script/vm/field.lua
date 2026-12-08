@@ -622,14 +622,23 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
     ---@param coveredBy? table<VM.FieldWrite, true> 该读点路径上必然覆盖这次写入的确定写入
     ---@return boolean complete
     local function add(write, conditional, rank, coveredBy)
-        local receiver = ast.first[write.target]
+        local environmentWrite = ast.kind[write.target] == 'read'
+        local receiver = environmentWrite and graph.environments[write.target] or ast.first[write.target]
+        if type(receiver) ~= 'number' then
+            return false
+        end
         local writtenBase, baseComplete = ls.vm.evaluateNode(context, uri, receiver)
         local abstract = ls.vm.asType(writtenBase)
         local unknownBase = not baseComplete or ls.vm.asUnion(writtenBase) ~= nil
             or abstract and (abstract.type == 'any' or abstract.type == 'unknown'
                 or abstract.type == 'table' or abstract.classes ~= nil)
         if unknownBase or rawequal(writtenBase, base) then
-            local writtenKey, complete = evaluateFieldKey(context, uri, ast, receiver)
+            local writtenKey, complete
+            if environmentWrite then
+                writtenKey, complete = ast.data[write.target], true
+            else
+                writtenKey, complete = evaluateFieldKey(context, uri, ast, receiver)
+            end
             if not complete or writtenKey == nil then
                 return false
             end
@@ -2000,6 +2009,20 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
         return value, complete, 'unknown'
     end
     return evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+end
+
+--- 查询重绑环境的裸字段读点。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param base VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+function ls.vm.evaluateEnvironmentMember(context, uri, ast, nodeId, base, queryStatus)
+    return evaluateFieldMember(context, uri, ast, nodeId, base, ast.data[nodeId], queryStatus)
 end
 
 ---@param context VM.Evaluation

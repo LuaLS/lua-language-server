@@ -1,5 +1,20 @@
 # 事实台账：绑定阶段诊断
 
+## F11 重绑环境字段读写及未定义诊断
+
+- 断言：绑定 `@type` 或 `@class` 的局部重绑环境中，声明和实际读点均明确缺少裸名字段时报告 `undefined-env-child`；已写入、条件写入、元表可能提供字段、宽索引、无注解及禁用该诊断时不报告。读点早于写入仍报告；重绑后旧环境写入不进入新环境。
+- 证据：`test/feature/diagnostic-vm.lua` 覆盖注解记录、类、字段写入顺序、元表、索引、分支、共享环境别名重绑与诊断禁用；`test/vm/evaluation.lua` 覆盖裸字段写入、环境重绑、别名隔离和分支合流。
+- 代码：`script/vm/ast.lua` 记录环境绑定与裸字段写入，`script/vm/flow.lua` 和 `script/vm/flow-read.lua` 记录读点来源；`script/vm/semantic.lua` 与 `script/vm/field.lua` 求值字段；`script/feature/diagnostic/providers/undefined-global.lua` 消费共享环境身份和字段缺失状态。
+- 边界：隐式全局 `_ENV` 的重绑及更复杂的对象身份与元表仍需逐项验收；目标工程语义诊断入口尚未恢复，基线不可测。
+- 状态：部分成立（2026-12-08）；本轮覆盖局部环境绑定。
+
+## F10 真实标准库声明参与未定义全局检查
+
+- 断言：从真实 scope meta 根读取并发布生成的 `basic.lua` 后，标准库 `print` 不报告 `undefined-global`；未声明的全局调用仍报告该诊断。
+- 证据：`test/feature/diagnostic/deprecated-meta.lua`；不以手写标准库声明代替生成文件。
+- 代码：`script/scope/load.lua` 构建 meta 根，`script/feature/diagnostic/providers/undefined-global.lua` 查询 VM 全局声明索引。
+- 状态：成立（2026-12-08）；目标工程语义诊断入口尚未恢复，基线不可测。
+
 ## F1 `LOCAL_LIMIT` 在绑定阶段按活跃局部槽位检查
 
 - 断言：一个函数中同时活跃的局部绑定超过 200 个时，VM.Graph 记录首次超限的绑定节点；参数、局部声明、局部函数和循环变量槽位均计入，同一词法函数的子块退出后释放局部槽位。Lua 5.4 及更新版本的泛型循环比 Lua 5.1 多一个隐藏槽位。

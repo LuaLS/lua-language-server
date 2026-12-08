@@ -296,8 +296,8 @@
 		- diagnostic 迁移续：核对 `count-down-loop` 与 `duplicate-index` 各 5 条旧例，补齐旧例标记的精确诊断范围及原 `print` 夹具；全部覆盖后清理旧文件和旧加载入口。
 		- diagnostic 迁移续：逐项核对 `empty-block` 11 条、`unused-local` 8 条、`redundant-return` 5 条和 `code-after-break` 5 条旧例；补齐反例、精确诊断范围和原标准库夹具，完整覆盖后清理旧文件及加载入口。
 		- diagnostic 注解迁移续：核对 `duplicate-doc-param`、`duplicate-doc-alias`、`undefined-doc-class` 和 `undefined-doc-param` 各 4 条旧例，补齐精确范围并清理已完整覆盖的旧文件；`duplicate-doc-field` 保留同签名比较未实现项，`doc-field-no-class` 已确认从注解名到类型末尾的范围并补齐新回归，旧文件保留作对照。
-		- [ ] 7.4g-ENV-CHILD：按用户确认恢复 V3 `undefined-env-child`：仅检查绑定 `@type` 或 `@class` 的重绑环境，VM 明确判定裸名字段缺失才报告；无注解、字段状态未知或元表可能提供字段时不报。`undefined-global` 按对象身份检查确为共享全局表的环境，包括显式重绑回共享表；身份不明时跳过。覆盖环境别名、重绑、分支及元表，避免两种诊断重复。
-		- [ ] 7.4g-ENV-META：按用户确认用真实 scope meta 根集成验收 `undefined-global`，覆盖标准库已定义与未知全局；不以手写夹具代替真实标准库声明。
+		- [ ] 7.4g-ENV-CHILD：按用户确认恢复 V3 `undefined-env-child`：仅检查绑定 `@type` 或 `@class` 的重绑环境，VM 明确判定裸名字段缺失才报告；无注解、字段状态未知或元表可能提供字段时不报。`undefined-global` 按对象身份检查确为共享全局表的环境，包括显式重绑回共享表；身份不明时跳过。局部环境已覆盖环境别名、重绑、分支、元表、裸字段写入及诊断禁用；隐式全局 `_ENV` 重绑等边界待验收，避免两种诊断重复。
+		- [x] 7.4g-ENV-META：按用户确认从真实 scope meta 根读取并发布生成的 `basic.lua`，验收 `print` 已定义及未知全局 `undefined-global`；不以手写夹具代替真实标准库声明。
 		- diagnostic 调用与赋值迁移续：核对 `newline-call`、`newfield-call`、`unknown-cast-variable` 各 3 条与 `redundant-value` 4 条旧例，补齐精确范围及原 `print` 夹具，清理已完整覆盖的旧文件；`unbalanced-assignments` 前 5 条已核对，表字段用例按已确认的新封闭表语义额外报告 `undefined-field`，旧文件保留；`close-non-object` 只标记变量名的范围差异已确认并补齐新回归。
 		- diagnostic 全局与指令迁移续：核对 `lowercase-global` 6 条、`global-in-nil-env` 2 条和 `undefined-global` 5 条旧例，补齐精确范围、配置和原 `print` 夹具，清理已完整覆盖的旧文件。
 		- [x] diagnostic 语法恢复：`if`/`elseif` 条件后遇到误用的 `do` 时仍报告 `expected-then`，但将 `do` 作为恢复分隔符而非嵌套块；feature 回归只排除级联 `miss-end`，保留独立 `empty-block`。通过 `parser.snapshot-grammar` 与 `feature.diagnostic-vm`。

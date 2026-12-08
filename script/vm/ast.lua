@@ -47,6 +47,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field crossFunctionWriteSources? table<integer, integer[]>
 ---@field localTypes? table<string, integer[]?>
 ---@field environments table<integer, integer|boolean|nil>
+---@field environmentBindings table<integer, integer?>
 ---@field signatures table<integer, integer>
 ---@field noReturnSignatures table<integer, true?>
 ---@field narrowSignatures table<integer, table<integer, VM.NarrowArgument>?>
@@ -680,6 +681,7 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         else
             graph.definitions[nodeId] = nil
             graph.environments[nodeId] = bindEnvironment(locals, graph)
+            graph.environmentBindings[nodeId] = locals._ENV or nil
         end
         return
     end
@@ -812,7 +814,8 @@ local function bindAssignment(ast, statement, locals, graph)
                 returnIndex = slot?.index,
                 conditional = graph.fieldWriteConditional or graph.fieldWriteScope ~= ast.root,
             }
-        elseif graph.fieldWrites and (ast.kind[target] == 'field' or ast.kind[target] == 'index') then
+        elseif graph.fieldWrites and ((ast.kind[target] == 'read' and graph.environmentBindings[target])
+            or ast.kind[target] == 'field' or ast.kind[target] == 'index') then
             local write = {
                 target = target,
                 finish = finish,
@@ -1274,6 +1277,7 @@ function Graph:__init(ast, parent)
         self.readOwners           = parent.readOwners
         self.functionOwner        = parent.functionOwner
         self.environments         = parent.environments
+        self.environmentBindings  = parent.environmentBindings
         self.globalWrites         = parent.globalWrites
         self.globalFieldWrites    = parent.globalFieldWrites
         self.globalFieldWritesByNode = parent.globalFieldWritesByNode
@@ -1311,6 +1315,7 @@ function Graph:__init(ast, parent)
     self.definitions          = {}
     self.receiverAliases      = {}
     self.environments         = {}
+    self.environmentBindings  = {}
     self.signatures           = {}
     self.noReturnSignatures   = {}
     self.narrowSignatures     = {}

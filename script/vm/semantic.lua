@@ -458,7 +458,7 @@ local function evaluateInitializer(context, uri, nodeId)
     if ls.vm.isCall(kind) then
         return ls.vm.evaluateCall(context, uri, ast, nodeId)
     end
-    local sources = graph.valueReads[nodeId]
+    local sources = graph.definitions[nodeId] and graph.valueReads[nodeId]
     if sources == false then
         return ls.vm.typeValue('any'), true
     end
@@ -505,18 +505,75 @@ local function evaluateInitializer(context, uri, nodeId)
         return nil, false
     end
     if type(environment) == 'number' then
-        local base, complete = ls.vm.evaluateNode(context, uri, environment)
+        local base, complete
+        local sources = graph.environmentBindings[nodeId] and graph.valueReads[nodeId]
+        if sources == false then
+            return nil, false
+        elseif sources then
+            local members = ls.vm.createUnion()
+            for _, source in ipairs(sources) do
+                local initializer = graph.declaredInitializers[source]
+                if type(initializer) ~= 'number' then
+                    return nil, false
+                end
+                local value, resolved = ls.vm.evaluateNode(context, uri, initializer)
+                if not resolved then
+                    return nil, false
+                end
+                members:add(value)
+            end
+            base, complete = members:result(), true
+        else
+            base, complete = ls.vm.evaluateNode(context, uri, environment)
+        end
         local name = ast.data[nodeId]
         if name == '_ENV' then
             return base, complete
         end
-        if not complete or type(base) ~= 'table' or ls.vm.asUnion(base) then
+        if not complete or type(base) ~= 'table' then
             return nil, false
+        end
+        local environments = ls.vm.asUnion(base)
+        if environments then
+            local values = ls.vm.createUnion()
+            for _, member in environments:each() do
+                if type(member) ~= 'table' then
+                    return nil, false
+                end
+                if member == vm.environment then
+                    local value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+                    if not resolved then
+                        return nil, false
+                    end
+                    values:add(value)
+                elseif getmetatable(member) == nil then
+                    local value, resolved = ls.vm.evaluateEnvironmentMember(context, uri, ast, nodeId, member)
+                    if not resolved then
+                        return nil, false
+                    end
+                    values:add(value)
+                else
+                    return nil, false
+                end
+            end
+            return values:result(), true
         end
         if base == vm.environment then
             return ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
         end
-        return base[name], true
+        local annotation = graph.environmentBindings[nodeId]
+            and graph.declaredTypes[graph.environmentBindings[nodeId]]
+        if annotation then
+            local declared, resolved = ls.vm.evaluateType(vm, uri, annotation)
+            if resolved then
+                local value, fieldComplete, status = ls.vm.evaluateTypeField(vm, declared, name)
+                if status == 'found' then
+                    return value, fieldComplete
+                end
+            end
+        end
+        local value, resolved = ls.vm.evaluateEnvironmentMember(context, uri, ast, nodeId, base)
+        return value, resolved
     end
     if initializer == false then
         return nil, false

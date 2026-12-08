@@ -122,6 +122,76 @@ local value
 return value
 ]], 'string')
 
+expectReturnType([[
+---@type { value: integer }
+local _ENV = {}
+return value
+]], 'integer')
+
+expectReturn([[
+local _ENV = {}
+value = 42
+return value
+]], 42)
+
+expectReturn([[
+local old = {}
+local _ENV = old
+_ENV = {}
+value = 2
+return old.value
+]], nil)
+
+expectReturn([[
+local old = {}
+local _ENV = old
+value = 1
+_ENV = {}
+return old.value
+]], 1)
+
+expectReturn([[
+local _ENV = {}
+_ENV = {}
+value = 2
+return value
+]], 2)
+
+expectReturn([[
+local _ENV = {}
+value = 1
+_ENV = {}
+return value
+]], nil)
+
+expectReturn([[
+local _ENV = {}
+value = 1
+_ENV = {}
+value = 2
+return value
+]], 2)
+
+expectIncomplete([[
+local _ENV = { value = 1 }
+_ENV = nil
+return value
+]])
+
+expectReturn([[
+local _ENV = { value = 1 }
+_ENV = { value = 2 }
+return value
+]], 2)
+
+expectReturnType([[
+local _ENV = { value = 1 }
+if condition then
+    _ENV = { value = 2 }
+end
+return value
+]], '1 | 2')
+
 expectReturn([[A = 1
 return A
 ]], 1)

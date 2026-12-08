@@ -5358,6 +5358,158 @@ local _ = <?HiddenGlobal?>
 ]], { 'undefined-global' })
 
 expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+local _ = missing
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+local _ = missing
+]], {}, { ['Lua.diagnostics.disable'] = { 'undefined-env-child' } }, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+local _ = <?missing?>
+local _ = present
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+---@class EnvironmentClass
+---@field present integer
+local _ENV = {}
+present = 1
+local _ = <?missing?>
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+---@class EnvironmentClass
+---@field present integer
+local _ENV = {}
+local _ = <?missing?>
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+---@class EnvironmentClass
+---@field present integer
+---@type EnvironmentClass
+local _ENV = {}
+local _ = <?missing?>
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+--!include setmetatable
+---@type { present: integer }
+local _ENV = setmetatable({}, { __index = { missing = 1 } })
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type table<string, integer>
+local _ENV = {}
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+local _ = <?missing?>
+_ENV.missing = 1
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+_ENV.missing = 1
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+local _ = <?missing?>
+missing = 1
+]], { 'undefined-env-child' }, nil, 'undefined-env-child', true)
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+if present then
+    missing = 1
+end
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+missing = 1
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+missing = 1
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+---@cast present integer
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+_ENV = { missing = 1 }
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+---@type { present: integer }
+local _ENV = {}
+local _ = present
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+local _ENV = {}
+local _ = missing
+]], {}, nil, 'undefined-env-child')
+
+expectDiagnostics([[
+local original = _ENV
+local _ENV = original
+local _ = <?MissingSharedName?>
+]], { 'undefined-global' }, nil, 'undefined-global', true)
+
+expectDiagnostics([[
+local original = _ENV
+local _ENV = original
+_ENV = {}
+local _ = MissingSharedName
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
+local original = _ENV
+local _ENV = {}
+_ENV = original
+local _ = <?MissingSharedName?>
+]], { 'undefined-global' }, nil, 'undefined-global', true)
+
+expectDiagnostics([[
+local original = _ENV
+local condition = true
+local _ENV = original
+if condition then
+    _ENV = {}
+end
+local _ = MissingSharedName
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
 local _ = AllowedGlobal
 ]], {}, { ['Lua.diagnostics.globals'] = { 'AllowedGlobal' } })
 

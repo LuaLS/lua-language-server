@@ -312,7 +312,7 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
     for _, point in ipairs(reached) do
         for _, entryRead in ipairs(ls.vm.flowPointReads(point)) do
             local read = entryRead.node
-            local declaration = graph.definitions[read]
+            local declaration = graph.definitions[read] or graph.environmentBindings[read]
             if not declaration then
                 goto continue
             end
@@ -397,7 +397,8 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors)
             if event.kind == 'read' then
                 local node = assert(event.node)
                 local kind = ast.kind[node]
-                if kind == 'field' or kind == 'safe-field' then
+                if kind == 'field' or kind == 'safe-field'
+                or kind == 'read' and graph.environmentBindings[node] then
                     graph.fieldReadWrites[node] = collectFieldWrites(
                         point, index, predecessors, pointWrites, definite
                     )

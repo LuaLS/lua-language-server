@@ -291,7 +291,7 @@ local function addTargetWrite(build, point, target)
     if kind == 'field' or kind == 'method' then
         addFieldWrite(point, fieldKey(ast, ast.first[target]), graph.fieldWritesByNode[target])
     elseif kind == 'read' and not declaration then
-        addFieldWrite(point, ast.data[target])
+        addFieldWrite(point, ast.data[target], graph.fieldWritesByNode[target])
     end
 end
 
@@ -420,7 +420,8 @@ function evaluateFlow(build, point, node)
     if isCall(kind) then
         addEvent(point, { kind = 'call' })
     end
-    if kind == 'field' or kind == 'read' and build.graph.definitions[node] then
+    if kind == 'field' or kind == 'read'
+    and (build.graph.definitions[node] or build.graph.environmentBindings[node]) then
         addEvent(point, { kind = 'read', node = node })
     end
     return point

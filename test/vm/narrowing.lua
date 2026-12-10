@@ -438,6 +438,46 @@ if condition then
     alias = second
 end
 ---@cast alias.value string
+if other then
+    alias = first
+end
+return alias.value
+]], 'string | 1')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local sameObject = second
+local alias = first
+if condition then
+    alias = second
+end
+alias.value = 'text'
+if other then
+    alias = sameObject
+end
+return alias.value
+]], '"text" | 2')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+alias, alias.value = first, 'text'
+return alias.value
+]], '"text" | 1')
+
+expectFieldReturnType([[
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then
+    alias = second
+end
+---@cast alias.value string
 return first.value
 ]], 'string | 1')
 

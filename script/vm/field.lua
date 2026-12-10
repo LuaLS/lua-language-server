@@ -712,6 +712,24 @@ local function rawFieldStatus(value)
     return 'found'
 end
 
+---@param value? VM.Value
+---@param base table
+---@return boolean
+local function mayReferToTable(value, base)
+    if rawequal(value, base) or ls.vm.asType(value) then
+        return true
+    end
+    local union = ls.vm.asUnion(value)
+    if union then
+        for _, member in union:each() do
+            if mayReferToTable(member, base) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -734,8 +752,9 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
     ---@param conditional? boolean
     ---@param rank? integer 离读点的流点距离，越小表示执行越晚
     ---@param coveredBy? table<VM.FieldWrite, true> 该读点路径上必然覆盖这次写入的确定写入
+    ---@param rebindings? table<integer, true>
     ---@return boolean complete
-    local function add(write, conditional, rank, coveredBy)
+    local function add(write, conditional, rank, coveredBy, rebindings)
         local environmentWrite = ast.kind[write.target] == 'read'
         local receiver = environmentWrite and graph.environments[write.target] or ast.first[write.target]
         local writtenBase, baseComplete
@@ -780,7 +799,19 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
                     end
                 end
             end
-            conditional = conditional or not environmentWrite and memberMatch and members.n > 1 and not sameRead
+            if not conditional and not environmentWrite and memberMatch and members.n > 1 then
+                if rebindings then
+                    for source in pairs(rebindings) do
+                        local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
+                        if not complete or mayReferToTable(value, base) then
+                            conditional = true
+                            break
+                        end
+                    end
+                else
+                    conditional = not sameRead
+                end
+            end
         end
         if unknownBase or matches then
             local writtenKey, complete
@@ -810,7 +841,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
     local reachable = graph.fieldReadWrites[nodeId]
     if reachable then
         for _, entry in ipairs(reachable) do
-            if not add(entry.write, entry.conditional, entry.rank, entry.coveredBy) then
+            if not add(entry.write, entry.conditional, entry.rank, entry.coveredBy, entry.rebindings) then
                 return nil, false
             end
         end

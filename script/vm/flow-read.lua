@@ -4,6 +4,7 @@
 ---    rank?: integer,
 ---    coveredBy?: table<VM.FieldWrite, true>,
 ---    coverage?: table<VM.FieldWrite, true>,
+---    rebindings?: table<integer, true>,
 --- }
 
 --- 判断流点中指定序号之前是否有调用事件。
@@ -427,6 +428,47 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
     end
 end
 
+---@param point VM.FlowPoint
+---@param order integer
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@param declaration integer
+---@param receiver integer
+---@return table<integer, true>
+local function collectFieldRebindings(point, order, predecessors, declaration, receiver)
+    local sources = {}
+    local visited = {}
+    local pending = {}
+
+    ---@param current VM.FlowPoint
+    ---@param limit integer
+    local function visit(current, limit)
+        local events = current.events or {}
+        for index = limit - 1, 1, -1 do
+            local event = events[index]
+            if event.kind == 'read' and event.node == receiver then
+                return
+            end
+            if event.kind == 'write' and event.declaration == declaration then
+                sources[assert(event.source)] = true
+                return
+            end
+        end
+        for _, previous in ipairs(predecessors[current] or {}) do
+            if not visited[previous] then
+                visited[previous] = true
+                pending[#pending+1] = previous
+            end
+        end
+    end
+
+    visit(point, order)
+    while #pending > 0 do
+        local current = table.remove(pending)
+        visit(current, #(current.events or {}) + 1)
+    end
+    return sources
+end
+
 --- 记录每个字段读点可达的写入，供字段求值与状态查询复用。
 ---@param build VM.FlowBuild
 ---@param entry VM.FlowPoint
@@ -461,9 +503,27 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors)
                 local kind = ast.kind[node]
                 if kind == 'field' or kind == 'safe-field'
                 or kind == 'read' and not graph.definitions[node] then
-                    graph.fieldReadWrites[node] = collectFieldWrites(
+                    local writes = collectFieldWrites(
                         point, index, predecessors, pointWrites, definite, entry
                     )
+                    graph.fieldReadWrites[node] = writes
+                    local receiver = ast.first[node]
+                    local declaration = ast.kind[receiver] == 'read' and graph.definitions[receiver]
+                    local sources = receiver and graph.valueReads[receiver]
+                    if declaration and sources and not graph.capturedWrites[declaration]
+                    and not graph.castReads[receiver] and not graph.declaredTypes[declaration] then
+                        for _, candidate in ipairs(writes) do
+                            local target = ast.first[candidate.write.target]
+                            local writeSources = target and graph.valueReads[target]
+                            if target and not candidate.conditional and ast.kind[target] == 'read'
+                            and graph.definitions[target] == declaration
+                            and writeSources and #writeSources > 1 and not graph.castReads[target] then
+                                candidate.rebindings = collectFieldRebindings(
+                                    point, index, predecessors, declaration, target
+                                )
+                            end
+                        end
+                    end
                 end
             end
         end

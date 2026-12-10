@@ -420,6 +420,25 @@ local function evaluateNamedVariadicValue(context, uri, ast, graph, functionNode
     return makePack(signature), true
 end
 
+--- 求值一条可达局部赋值来源。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param graph VM.Graph
+---@param source integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateLocalSource(context, uri, graph, source)
+    local slot = graph.declaredReturnSlots[source]
+    if slot then
+        return ls.vm.evaluateNode(context, uri, slot.call, slot.index)
+    end
+    local initializer = graph.declaredInitializers[source]
+    if initializer ~= nil then
+        return ls.vm.evaluateNode(context, uri, initializer or nil)
+    end
+    return nil, true
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param nodeId integer
@@ -466,16 +485,7 @@ local function evaluateInitializer(context, uri, nodeId)
     if sources then
         local members = ls.vm.createUnion()
         for _, source in ipairs(sources) do
-            local slot = graph.declaredReturnSlots[source]
-            local initializer = graph.declaredInitializers[source]
-            local value, complete
-            if slot then
-                value, complete = ls.vm.evaluateNode(context, uri, slot.call, slot.index)
-            elseif initializer ~= nil then
-                value, complete = ls.vm.evaluateNode(context, uri, initializer or nil)
-            else
-                complete = true
-            end
+            local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
             if not complete then
                 return nil, false
             end

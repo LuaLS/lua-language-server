@@ -1,6 +1,52 @@
 # LuaLS 4.0 迁移交接
 
-## 当前交接（2026-12-07）
+## 当前交接（2026-12-10）
+
+- 多路径别名条件重绑已按主人确认的精度修复；读回归结果为 `string | 1`，并验证普通字段写入、同一对象重新引入和多目标赋值顺序。范围见[重构设计](../../openspec/changes/rewrite-ast-vm/design.md)及 [casts 事实 F7](../skills/luals-server-dev/references/facts/casts.md)。
+- 继续按[迁移阻碍台账](migration-blockers.md)和[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md)逐例对账。回调骨架特殊签名、cast 目标、枚举、LuaDoc、definition 和 diagnostic 剩余旧例不因本项完成而视为迁完。
+
+## 上一轮交接（2026-12-08，仅供对照）
+
+### 恢复入口
+
+- 分支 `explore/coder-flow-graph`；交接前最新功能和测试提交 `4a0e93cfa`。交接前 `git status --short` 为空；本地提交是否已推送未核实。
+- 主人要求“把阻碍全部解决，不懂的问我”，当前明确暂停到今天结束。恢复后继续迁移 `test/parser`、`test/coder`、`test/node`、`test/feature`，不推进其他 OpenSpec 工作；实质设计冲突或成本超预期先询问。具体状态以 [迁移阻碍台账](migration-blockers.md)、[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md) 和活动测试为准，不能宣称全部迁完或阻碍全解决。
+- 先读 [协作指南](../../AGENTS.md)、[诊断工作流程](diagnostic-workflow.md)和 [luals-server-dev](../skills/luals-server-dev/SKILL.md)；改收窄或诊断前读相应事实台账。常规 LSP 启动尚未接入新引擎，目标工程语义诊断基线不可测，不用旧引擎结果替代。
+
+### 恢复时先处理：多路径别名条件重绑
+
+主人尚未决定该处的精度方案；提问后主人要求交接并结束今天工作，不代表批准任何选项。示例：
+
+```lua
+local first = { value = 1 }
+local second = { value = 2 }
+local alias = first
+if condition then alias = second end
+---@cast alias.value string
+if other then alias = first end
+return alias.value
+```
+
+- `test/vm/narrowing.lua` 已记录实测：当前返回 `string | 1 | 2`；按路径关联，`2` 不可达，精确结果应为 `string | 1`。回归当前锁定实测值，不把它当作用户认可的最终语义。
+- 待主人选择：精确追踪路径与对象身份关联（涉及 VM 流分析，范围大、复杂度高，性能和回归风险较高），或保留保守联合（范围小、风险低，但类型过宽），或指定其他范围。用户问问题时正文先给最小 `lua` 示例，再用选择控件问一个问题并说明各选项成本。
+- `script/vm/field.lua` 的相关写入匹配、`script/vm/flow-read.lua` 的可达来源是排查入口；不要把已实现的相同来源必经转换误当成跨重绑路径关联。见 [casts 事实 F7](../skills/luals-server-dev/references/facts/casts.md) 和 [迁移阻碍台账](migration-blockers.md)。
+
+### 本轮完成
+
+- `3e1da2711`、`67bdb4af9`、`477684481`、`69b3edb4f`、`41fab1f00`：真实标准库枚举、变参类型及重载方法枚举回归；主人确认字符串值内的引号保留。
+- `7e8593117`、`c883a7a6e`、`75c156998`：多路径表别名字段写入、同来源必经转换与可空转换回归；条件重绑差异另由 `4a0e93cfa` 记录，尚未定案。
+- `4bc1e9ffb`、`5d3c9d742`、`1878e5d2b`：转换目标混合索引和普通索引接收者字段补全，含嵌套接收者回归。
+- `df29c70d7`、`8ea03f706`：特殊字段点号补全转方括号；主人确认冒号触发隐藏无法直接调用的字段，覆盖关键字、Lua 版本及 Unicode 配置。
+- `625deeb09`、`a6ae9ff5f`、`49e7db6ab`、`759f8dcf1`：共享全局词、空前缀、字段/关键字编辑范围及环境隔离回归。没有有效读点且存在隐式环境重绑时，保守跳过共享全局候选。
+- `53da80454`：局部环境多分支重绑保留赋值注解，逐条检查来源的 `undefined-env-child`；见 [绑定诊断事实 F13](../skills/luals-server-dev/references/facts/binding-diagnostics.md)。
+
+### 剩余范围与验证
+
+- `7.4c-CALLBACK-SNIPPET`、`7.4c-CAST-TARGET`、`7.4c-ENUM`、`7.4c-LUADOC`、definition 与 diagnostic 旧例仍未逐项对账；隐式环境多路径、跨文件边界亦待核对。台账部分旧叙述有历史状态，以后续补充条目和活动回归为准。
+- 已运行完整 `bin\lua-language-server.exe --test` 通过（含事实台账）；其后条件重绑只新增实测回归，`--test vm.narrowing` 通过。相关改动文件的问题面板 error、warning、information 已检查为 0；最后一次测试文件检查返回无匹配文件，应在下次代码改动收尾时复查。
+- 不并发运行测试；只改 Lua 脚本不重编译。每个完成并验证的阶段自行提交，禁止纳入无关改动；未完整迁移的旧文件与探针保留。源码 UTF-8 无 BOM、CRLF，非空文件末尾恰好一个 CRLF。
+
+## 上一轮交接（2026-12-07，仅供对照）
 
 ### 恢复入口
 

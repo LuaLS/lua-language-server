@@ -76,7 +76,7 @@ do
         [read] = { exit },
     }
     local graph = { definitions = {}, fieldReadWrites = {} }
-    local build = { ast = { kind = { 'field' } }, graph = graph }
+    local build = { ast = { kind = { 'field' }, first = {} }, graph = graph }
     ---@cast build VM.FlowBuild
     ls.vm.readFieldWrites(build, entry, points, predecessors)
     local writes = graph.fieldReadWrites[1]

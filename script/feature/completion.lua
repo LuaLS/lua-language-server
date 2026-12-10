@@ -1,6 +1,7 @@
 local guide = require 'parser.guide'
 local signatureOverload = require 'vm.signature-overload'
 local assignment = require 'feature.diagnostic.assignment'
+local keywordSnippet = require 'feature.completion.keyword'
 require 'feature.text-scanner'
 
 ---@class Feature.Completion.Param
@@ -1596,14 +1597,31 @@ ls.feature.provider.completion(function (param, action)
     while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
         finish = finish + 1
     end
+    local mode = param.scope.config:get(param.uri, 'Lua.completion.keywordSnippet')
     for _, keyword in ipairs(keywords) do
         if keyword:sub(1, #word) == word then
+            local label, snippet
+            if mode ~= 'Disable' and (keyword == 'then' or keyword == 'function') then
+                label, snippet = keywordSnippet(param, keyword, start - 1, finish)
+            end
+            if label and snippet and not action.hasLabel(label) then
+                action.push {
+                    label = label,
+                    kind = ls.spec.CompletionItemKind.Snippet,
+                    insertTextFormat = 2,
+                    textEdit = { start = start - 1, finish = finish, newText = snippet },
+                }
+                if mode == 'Replace' then
+                    goto continueKeyword
+                end
+            end
             action.push {
                 label = keyword,
                 kind = ls.spec.CompletionItemKind.Keyword,
                 textEdit = { start = start - 1, finish = finish, newText = keyword },
             }
         end
+        ::continueKeyword::
     end
 end)
 

@@ -68,8 +68,7 @@ TEST_COMPLETION [[
 if<??>
 ]] (EXISTS)
 
--- [SKIPPED][legacy-keyword-context] `then` 系列补全依赖旧 TEST 宏上下文，TEST_COMPLETION 下当前返回为空。
--- [SKIPPED][legacy-keyword-context] `if <??> then` / `elseif <??> then` 无补全断言同属旧上下文行为，暂不迁移。
+-- [MIGRATED][legacy-keyword-context] `then` 片段及空条件位置不出现关键字或片段的回归见 completion-vm.lua。
 
 -- else<?> 同时存在同名前缀局部变量和全局变量
 TEST_COMPLETION [[
@@ -93,9 +92,7 @@ else<??>
     },
 }
 
--- [SKIPPED][empty-in-declaration-context] function<?> 在函数声明上下文中返回空，暂不迁移
-
--- [SKIPPED][empty-in-declaration-context] local t = function<?> 在函数字面量上下文中返回空，暂不迁移
+-- [MIGRATED][empty-in-declaration-context] 函数声明与函数字面量的片段由 completion-vm.lua 覆盖。
 
 -- in<?> 关键字补全（inferCache 变量暂不出现，参见 legacy 测试）
 TEST_COMPLETION [[

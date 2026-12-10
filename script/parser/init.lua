@@ -794,8 +794,7 @@ local function parse(text, options, termOnly)
 
     local function functionStatement(start, statementKind)
         local isLocal = statementKind == 'local-function'
-        local _, _, functionStart = tokens:next()
-        ---@cast functionStart -nil
+        local functionStart = assert(tokens:consume('function'))
         local finish = functionStart + #'function'
         local name, kind, nameStart = peek()
         local target
@@ -825,7 +824,7 @@ local function parse(text, options, termOnly)
         else
             report('expected-function-name', name, nameStart)
         end
-        local value = functionBody(functionStart, finish)
+        local value = functionBody(target and nameStart or functionStart, finish)
         local _, valueFinish = guide.getRange(ast, value)
         local statement = add(statementKind, start, valueFinish)
         ast.first[statement] = target or value

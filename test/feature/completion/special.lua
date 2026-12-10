@@ -1,6 +1,6 @@
 -- special 补全测试
 
--- [SKIPPED][legacy-comment-context] 注释与 LuaDoc 注释触发补全在 TEST_COMPLETION 下结果不稳定，暂不迁移。
+-- [MIGRATED][legacy-comment-context] 两种空 LuaDoc 注释触发的函数文档骨架由 completion-vm.lua 覆盖。
 
 -- [MIGRATED][empty-in-comment-context] 普通行注释中的 #region/#endregion 由 completion-vm.lua 覆盖。
 

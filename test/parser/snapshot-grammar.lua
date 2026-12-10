@@ -100,6 +100,22 @@ local function expectError(ast, index, code, prefix, token)
     assert(diagnostic.start == #prefix and diagnostic.finish == #prefix + #token, code)
 end
 
+for _, case in ipairs {
+    { '', 'function-declaration' },
+    { 'local ', 'local-function' },
+} do
+    local prefix, kind = table.unpack(case)
+    local code = prefix .. 'function'
+    local ast = parser.parse(code)
+    local statement = assert(ast.first[ast.root], code)
+    lt.assertEquals(ast.kind[statement], kind, code)
+    local value = assert(ast.first[statement], code)
+    lt.assertEquals(ast.kind[value], 'function', code)
+    local start, finish = guide.getRange(ast, value)
+    lt.assertEquals({ start, finish }, { #prefix, #code }, code)
+    expectError(ast, 1, 'expected-function-name', code, '')
+end
+
 for _, example in ipairs {
     { '', 'global', ' value', 'global' },
     { '', 'global', ' *', 'global' },

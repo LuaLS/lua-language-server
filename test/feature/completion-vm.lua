@@ -3131,6 +3131,106 @@ expectCompletion([=[
 ]]
 ]=], {}, ls.spec.CompletionItemKind.Snippet)
 
+local keywordSnippetConfig = { ['Lua.completion.keywordSnippet'] = 'Both' }
+for _, case in ipairs {
+    { 'if true <!then!><??>', 'then', 'then .. end', 'then\n\t$0\nend' },
+    { 'if true <!then!><??>\nend', 'then' },
+    { 'if true <!then!><??>\nelse', 'then' },
+    { 'if true <!then!><??>\nelseif', 'then' },
+    { 'do\n    if true <!then!><??>\nend', 'then', 'then .. end', 'then\n    \t$0\n    end' },
+    { 'do\n    if true <!then!><??>\nend\nend', 'then' },
+    { '<!function!><??>', 'function', 'function ()', 'function $1($2)\n\t$0\nend' },
+    { 'local t = <!function!><??>', 'function', 'function ()', 'function ($1)\n\t$0\nend' },
+    { 'local t = <!function!><??>() end', 'function' },
+} do
+    local script, keyword, label, snippet = table.unpack(case)
+    TEST_FRAME(script, function (marks, uri)
+        local results = ls.feature.completion(uri, marks['?'][1][1])
+        local items = {}
+        for _, item in ipairs(results) do
+            if item.kind == ls.spec.CompletionItemKind.Keyword
+            or item.kind == ls.spec.CompletionItemKind.Snippet then
+                items[#items+1] = item
+            end
+        end
+        lt.assertEquals(#items, label and 2 or 1, script)
+        lt.assertEquals(items[1].label, keyword, script)
+        lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Keyword, script)
+        if label then
+            lt.assertEquals(items[2].label, label, script)
+            lt.assertEquals(items[2].kind, ls.spec.CompletionItemKind.Snippet, script)
+            lt.assertEquals(items[2].insertTextFormat, 2, script)
+            lt.assertEquals(items[2].textEdit, {
+                start = marks['!'][1][1],
+                finish = marks['!'][1][2],
+                newText = snippet,
+            }, script)
+        end
+    end, keywordSnippetConfig)
+end
+
+expectCompletion('if true then<??>', {}, ls.spec.CompletionItemKind.Snippet, {
+    ['Lua.completion.keywordSnippet'] = 'Disable',
+})
+expectCompletion('if true then<??>', {}, ls.spec.CompletionItemKind.Keyword, {
+    ['Lua.completion.keywordSnippet'] = 'Replace',
+})
+for _, script in ipairs { 'if <??> then', 'elseif <??> then' } do
+    TEST_FRAME(script, function (marks, uri)
+        local results = ls.feature.completion(uri, marks['?'][1][1])
+        for _, item in ipairs(results) do
+            assert(item.kind ~= ls.spec.CompletionItemKind.Keyword
+               and item.kind ~= ls.spec.CompletionItemKind.Snippet, script .. ': ' .. item.label)
+        end
+    end, keywordSnippetConfig)
+end
+
+for _, case in ipairs {
+    { '', '${1:comment}\n---@param x ${2:any}\n---@param y ${3:any}' },
+    { ' ', '${1:comment}\n--- @param x ${2:any}\n--- @param y ${3:any}' },
+} do
+    local pad, expected = table.unpack(case)
+    TEST_FRAME('---' .. pad .. '<??>\nlocal x = function (x, y) end', function (marks, uri)
+        local offset = marks['?'][1][1]
+        local results = ls.feature.completion(uri, offset)
+        lt.assertEquals(#results, 1)
+        lt.assertEquals(results[1].label, '@param;@return')
+        lt.assertEquals(results[1].kind, ls.spec.CompletionItemKind.Snippet)
+        lt.assertEquals(results[1].insertTextFormat, 2)
+        lt.assertEquals(results[1].textEdit, { start = offset, finish = offset, newText = expected })
+    end)
+end
+
+TEST_FRAME([[
+local object = {}
+do
+    ---<??>
+    function object:f(flag, ...)
+        if flag then return 1 end
+        return "x"
+    end
+end
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].textEdit.newText, '${1:comment}\n'
+        .. '    ---@param flag ${2:any}\n'
+        .. '    ---@param ... ${3:any}\n'
+        .. '    ---@return ${4:1 | "x"}')
+end)
+
+expectCompletion([[
+---@param x number
+---<??>
+local function f(x) end
+]], {}, ls.spec.CompletionItemKind.Snippet)
+
+expectCompletion([[
+---<??>
+local x = 1
+local function f(y) end
+]], {}, ls.spec.CompletionItemKind.Snippet)
+
 TEST_FRAME('    --<!#en<??>dregion!> description', function (marks, uri)
     local results = ls.feature.completion(uri, marks['?'][1][1])
     lt.assertEquals(#results, 1)

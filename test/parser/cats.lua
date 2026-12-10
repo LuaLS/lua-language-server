@@ -87,6 +87,17 @@ return function (TEST, expectRange)
 		node('cat-return', nil, node('cat-return-entry', nil, name('A'))),
 		node('cat-return', nil, node('cat-return-entry', 'spread', key('...'))))
 
+	check([[
+---@param x string
+---| "first" # first option
+---| "second" # second option
+]], node('cat-param', nil, node('cat-param-entry', nil, key('x'),
+	union(
+		union(name('string'),
+			node('cat-described', 'first option', node('cat-string', 'first'))),
+		node('cat-described', 'second option', node('cat-string', 'second'))
+	))))
+
 	check('---@return T & { n: integer }', node('cat-return', nil, node('cat-return-entry', nil,
 		node('cat-intersection', nil, name('T'), node('cat-table', nil,
 			node('cat-table-field', nil, key('n'), name('integer')))))))

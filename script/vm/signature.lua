@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, pack?: VM.ValuePack }
+---@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer, pack?: VM.ValuePack }
 
 ---@class VM.Signature
 ---@field [table] boolean?
@@ -228,8 +228,9 @@ end
 ---@param generics table<string, true|integer>
 ---@param seen? table<Uri, table<integer, true?>>
 ---@param bindings? table<string, VM.ValuePack?>
+---@param keepSourceType? boolean
 ---@return VM.SignatureEntry? result
-local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
+local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings, keepSourceType)
     local nodeId = ast.first[entry]
     local name
     if ast.kind[nodeId] == 'cat-entry-name' then
@@ -241,6 +242,7 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
         packName = ast.data[nodeId]
         nodeId = ast.next[nodeId]
     end
+    local sourceType = keepSourceType and nodeId
     nodeId = unwrapSignatureType(ast, nodeId)
     local mode = ast.data[entry]
     if packName then
@@ -251,6 +253,7 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
             generic = true,
             genericPack = true,
             variadic = true,
+            sourceType = sourceType,
         }
     end
     local typeName = ast.kind[entry] == 'cat-param' and (not mode or mode == 'optional')
@@ -262,6 +265,7 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
             value = typeName,
             optional = mode == 'optional' or nil,
             typeNameExpression = nodeId,
+            sourceType = sourceType,
         }
     end
     local kind = ast.kind[nodeId]
@@ -273,6 +277,7 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
             type = 'any',
             spread = true,
             pack = boundPack,
+            sourceType = sourceType,
         }
     end
     local typeName = 'any'
@@ -298,6 +303,7 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings)
         value = value,
         generic = generic,
         expression = expression,
+        sourceType = sourceType,
         optional = mode == 'optional' or nil,
         variadic = mode == 'variadic' or mode == 'variadic-optional',
         spread = mode == 'spread' or mode == 'spread-optional',
@@ -343,7 +349,9 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
                 signature.generics[ast.data[nameNode]] = constraint or true
                 signature.genericPacks[ast.data[nameNode]] = ast.data[entry] == 'pack' and true or nil
             elseif kind == 'cat-params' or kind == 'cat-returns' then
-                local slot = signatureEntry(vm, uri, ast, entry, signature.generics, seen, bindings)
+                local slot = signatureEntry(
+                    vm, uri, ast, entry, signature.generics, seen, bindings, kind == 'cat-params'
+                )
                 if not slot then
                     return nil, false
                 end
@@ -486,17 +494,19 @@ end
 ---@param ast LuaParser.Ast
 ---@param typeNode? integer
 ---@param generics table<string, true|integer>
+---@param keepSourceType? boolean
 ---@return VM.SignatureEntry entry
 ---@return boolean complete
-local function signatureTypeEntry(vm, uri, ast, typeNode, generics)
+local function signatureTypeEntry(vm, uri, ast, typeNode, generics, keepSourceType)
+    local sourceType = keepSourceType and typeNode
     if typeNode and isGenericTypeNode(ast, typeNode, generics) then
-        return { type = ast.data[typeNode], generic = true }, true
+        return { type = ast.data[typeNode], generic = true, sourceType = sourceType }, true
     end
     if typeNode and containsGeneric(ast, typeNode, generics) then
-        return { type = 'any', expression = typeNode }, true
+        return { type = 'any', expression = typeNode, sourceType = sourceType }, true
     end
     local name, value, complete = fixedSignatureType(vm, uri, typeNode, generics)
-    return { type = name, value = value }, complete
+    return { type = name, value = value, sourceType = sourceType }, complete
 end
 
 ---@param vm VM
@@ -572,6 +582,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                             type = typed.type,
                             value = typed.value,
                             generic = typed.generic,
+                            sourceType = typed.sourceType,
                         }
                     end
                     returns[#returns+1] = typed
@@ -608,9 +619,10 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                     type = ls.vm.valueType(typeName),
                     value = typeName,
                     typeNameExpression = typeNode,
+                    sourceType = typeNode,
                 }, true
             else
-                typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics)
+                typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics, true)
             end
             if not complete then
                 return nil, false
@@ -622,6 +634,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation)
                 generic = typed.generic,
                 typeNameExpression = typed.typeNameExpression,
                 expression = typed.expression,
+                sourceType = typed.sourceType,
                 optional = ast.data[entry] == 'optional' or nil,
             }
         else

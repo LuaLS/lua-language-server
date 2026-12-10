@@ -2303,7 +2303,8 @@ end
 ---@param parent integer
 ---@param offset integer
 ---@param visible table<string, integer>
-local function collectVisibleLocals(ast, parent, offset, visible)
+---@param declarations table<string, integer>
+local function collectVisibleLocals(ast, parent, offset, visible, declarations)
     local statement = ast.first[parent]
     while statement do
         local start, finish = guide.getRange(ast, statement)
@@ -2315,6 +2316,7 @@ local function collectVisibleLocals(ast, parent, offset, visible)
             local declaration = firstLocalName(ast, statement)
             while ast.kind[declaration] == 'name' do
                 visible[ast.data[declaration]] = declaration
+                declarations[ast.data[declaration]] = statement
                 declaration = ast.next[declaration]
             end
         elseif kind == 'local-function' or kind == 'function' then
@@ -2324,6 +2326,7 @@ local function collectVisibleLocals(ast, parent, offset, visible)
                 local body = parameters and ast.next[parameters]
                 if finish < offset or body and guide.getRange(ast, body) <= offset then
                     visible[ast.data[target]] = target
+                    declarations[ast.data[target]] = statement
                 end
             end
             local functionNode = ast.kind[target] == 'function' and target or target and ast.next[target]
@@ -2339,16 +2342,17 @@ local function collectVisibleLocals(ast, parent, offset, visible)
                                 or ast.kind[parameter] == 'vararg-param' and ast.first[parameter]
                             if name then
                                 visible[ast.data[name]] = name
+                                declarations[ast.data[name]] = statement
                             end
                             parameter = ast.next[parameter]
                         end
-                        collectVisibleLocals(ast, body, offset, visible)
+                        collectVisibleLocals(ast, body, offset, visible, declarations)
                     end
                 end
                 return
             end
         elseif kind == 'do' and offset < finish then
-            collectVisibleLocals(ast, statement, offset, visible)
+            collectVisibleLocals(ast, statement, offset, visible, declarations)
             return
         elseif kind == 'return' and offset < finish then
             local child = ast.first[statement]
@@ -2365,10 +2369,11 @@ local function collectVisibleLocals(ast, parent, offset, visible)
                                     or ast.kind[parameter] == 'vararg-param' and ast.first[parameter]
                                 if name then
                                     visible[ast.data[name]] = name
+                                    declarations[ast.data[name]] = child
                                 end
                                 parameter = ast.next[parameter]
                             end
-                            collectVisibleLocals(ast, body, offset, visible)
+                            collectVisibleLocals(ast, body, offset, visible, declarations)
                         end
                     end
                 end
@@ -2392,10 +2397,11 @@ local function collectVisibleLocals(ast, parent, offset, visible)
                                     or ast.kind[parameter] == 'vararg-param' and ast.first[parameter]
                                 if name then
                                     visible[ast.data[name]] = name
+                                    declarations[ast.data[name]] = statement
                                 end
                                 parameter = ast.next[parameter]
                             end
-                            collectVisibleLocals(ast, body, offset, visible)
+                            collectVisibleLocals(ast, body, offset, visible, declarations)
                             return
                         end
                     else
@@ -2413,25 +2419,29 @@ local function collectVisibleLocals(ast, parent, offset, visible)
     end
 end
 
---- 查询指定位置可见的局部变量，返回名称到声明节点的映射。
+--- 查询指定位置可见的局部变量及其来源语句。
 ---@param uri Uri
 ---@param offset integer # 零基字节偏移
----@return table<string, integer>
+---@return table<string, integer> declarations
+---@return table<string, integer> sourceStatements
 function VM:getVisibleLocals(uri, offset)
     local ast = self.files[uri]
     local visible = {}
+    local declarations = {}
     if ast then
-        collectVisibleLocals(ast, ast.root, offset, visible)
+        collectVisibleLocals(ast, ast.root, offset, visible, declarations)
     end
-    return visible
+    return visible, declarations
 end
 
+--- 获取指定位置可见的全局声明值与来源。
 ---@param uri Uri
 ---@param offset integer
 ---@param name string
----@return boolean?
-function VM:isGlobalCompletionFunction(uri, offset, name)
+---@return { uri: Uri, node: integer, value?: VM.Value }[]
+function VM:getGlobalCompletionInfo(uri, offset, name)
     return self:withEvaluation(function (context)
+        local candidates = {}
         for source, nodes in pairs(self:getDeclarations('global:' .. name) or {}) do
             local ast = self.files[source]
             local graph = self:getGraph(source)
@@ -2440,13 +2450,47 @@ function VM:isGlobalCompletionFunction(uri, offset, name)
                     local write = graph.globalWrites?[target]
                     if write and (source ~= uri or write.finish <= offset) then
                         local value, complete = ls.vm.evaluateDeclaration(context, source, target)
-                        if complete and ls.vm.isFunctionSignature(value) then
-                            return true
+                        local node = target
+                        local initializer = write.initializer
+                        if type(initializer) == 'number'
+                        and ast.kind[initializer] == 'function'
+                        and graph.functionNames[initializer] == name then
+                            node = initializer
                         end
+                        local candidate = { uri = source, node = node }
+                        if complete then
+                            candidate.value = value
+                        end
+                        candidates[#candidates+1] = candidate
                     end
                 end
             end
         end
-        return nil
+        return candidates
     end)
+end
+
+--- 获取指定位置可见的全局函数签名。
+---@param uri Uri
+---@param offset integer
+---@param name string
+---@return VM.Signature[]
+function VM:getGlobalCompletionSignatures(uri, offset, name)
+    local signatures = {}
+    local seen = {}
+    for _, candidate in ipairs(self:getGlobalCompletionInfo(uri, offset, name)) do
+        local value = candidate.value
+        if value and ls.vm.isOverloadSet(value) then
+            for _, signature in ipairs(value.signatures) do
+                if not seen[signature] then
+                    seen[signature] = true
+                    signatures[#signatures+1] = signature
+                end
+            end
+        elseif value and ls.vm.isSignature(value) and not seen[value] then
+            seen[value] = true
+            signatures[#signatures+1] = value
+        end
+    end
+    return signatures
 end

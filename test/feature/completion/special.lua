@@ -4,6 +4,6 @@
 
 -- [SKIPPED][empty-in-comment-context] --<?> #region/#endregion 补全在 TEST_COMPLETION 下返回空，暂不迁移
 
--- [SKIPPED][config-dependent] require '<?>' count=9 依赖文件系统/配置，暂不迁移
+-- [MIGRATED][custom-provider] require modname 的前缀与空前缀由 completion/custom.lua 覆盖；不要求复刻旧 count=9。
 
--- postfix 语法补全测试已迁移到 `test/feature/completion/postfix.lua`
+-- postfix 语法补全测试已迁移到 `test/feature/completion/postfix.lua`。

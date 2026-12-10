@@ -7,10 +7,16 @@ io.open('file', <??>)
 io.read(<??>)
 io.read('l', '<??>')
 io.close(nil, <??>)
+io.close(1, <??>)
 local value = type()
 if value == <??> then end
 if type(false) == '<??>' then end
+if type(arg) == '<??>' then end
+if type(arg) == <??> then end
 if type() == <??> then end
+local xpcal
+xpcal<??>
+local utf8Pattern = utf8.charpat<??>
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local metaRoot
@@ -21,8 +27,12 @@ if type() == <??> then end
     end
     assert(metaRoot)
     local metaFiles = {}
-    for _, name in ipairs({ 'basic.lua', 'io.lua' }) do
-        local metaUri = metaRoot.uri / name
+    local metaUris = {
+        metaRoot.uri / 'basic.lua',
+        metaRoot.uri / 'io.lua',
+        metaRoot.uri / 'utf8.lua',
+    }
+    for _, metaUri in ipairs(metaUris) do
         local content = assert(ls.afs.read(metaUri))
         metaFiles[#metaFiles+1] = ls.file.setServerText(metaUri, content)
         metaRoot.uriSet[metaUri] = true
@@ -37,19 +47,44 @@ if type() == <??> then end
         end
         assert(found, 'missing standard library enum ' .. expected)
     end
-    for _, item in ipairs(ls.feature.completion(uri, marks['?'][6][1])) do
-        assert(item.kind ~= ls.spec.CompletionItemKind.EnumMember)
-    end
-    for index = 7, 9 do
-        local expected = index == 8 and "'string'" or '"string"'
-        local found = false
+    for index = 6, 7 do
         for _, item in ipairs(ls.feature.completion(uri, marks['?'][index][1])) do
+            assert(item.kind ~= ls.spec.CompletionItemKind.EnumMember)
+        end
+    end
+    local expectedTypes = { '"string"', "'string'", "'string'", '"string"', '"string"' }
+    for index, expected in ipairs(expectedTypes) do
+        local found = false
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][index + 7][1])) do
             if item.kind == ls.spec.CompletionItemKind.EnumMember and item.label == expected then
                 found = true
             end
         end
         assert(found, 'missing type comparison enum ' .. expected)
     end
+    local functionCandidates = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][13][1])) do
+        if item.label:sub(1, 7) == 'xpcall(' and item.label ~= 'xpcall()' then
+            functionCandidates[item.kind] = item
+        end
+    end
+    local functionItem = functionCandidates[ls.spec.CompletionItemKind.Function]
+    local snippetItem = functionCandidates[ls.spec.CompletionItemKind.Snippet]
+    assert(functionItem and functionItem.insertText == 'xpcall')
+    assert(snippetItem and snippetItem.insertTextFormat == 2)
+    assert(snippetItem.insertText:find('${1:', 1, true))
+    local charpattern
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][14][1])) do
+        if item.label == 'charpattern' then
+            charpattern = item
+        end
+    end
+    assert(charpattern)
+    assert(charpattern.detail == 'string')
+    local charpatternDocumentation = charpattern.documentation
+    assert(type(charpatternDocumentation) == 'string'
+        and charpatternDocumentation:find('---utf8.charpattern', 1, true)
+        and charpatternDocumentation:find('---@field charpattern string', 1, true))
     for _, file in ipairs(metaFiles) do
         scope.vm:publish(file.uri, nil)
         metaRoot.uriSet[file.uri] = nil
@@ -57,6 +92,181 @@ if type() == <??> then end
     end
     scope.vm:flushPublications()
     scope.roots = {}
+end, { ['Lua.completion.callSnippet'] = 'Both' })
+
+TEST_FRAME([[
+---@param x string
+---| "选项1" # 注释1
+---| "选项2" # 注释2
+local function choose(x) end
+choose(<??>)
+]], function (marks, uri)
+    local options = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            options[item.label] = item
+        end
+    end
+    assert(options['"选项1"'] and options['"选项1"'].documentation == '注释1')
+    assert(options['"选项2"'] and options['"选项2"'].documentation == '注释2')
+end)
+
+TEST_FRAME([[
+---Type documentation.
+---@class C
+local C = {}
+---Variable documentation.
+---@type C
+local vvv
+vvv<??>
+]], function (marks, uri)
+    local variable
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'vvv' and item.kind == ls.spec.CompletionItemKind.Variable then
+            variable = item
+        end
+    end
+    assert(variable)
+    assert(variable.detail == 'C')
+    local documentation = variable.documentation
+    assert(type(documentation) == 'string'
+        and documentation:find('---Type documentation.', 1, true)
+        and documentation:find('---Variable documentation.', 1, true),
+        tostring(documentation))
+end)
+
+TEST_FRAME([[
+---@param callback fun(x: number, y: number):string
+local function run(callback) end
+run(<??>)
+]], function (marks, uri)
+    local callback
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'fun(x: number, y: number):string'
+        and item.kind == ls.spec.CompletionItemKind.Function then
+            callback = item
+        end
+    end
+    assert(callback)
+    lt.assertEquals(callback.documentation, '```lua\nfunction (x, y)\n\t\nend\n```')
+end)
+
+TEST_FRAME([[
+---@class Documented
+---A comment users wrote.
+---@field name string
+local documented = {}
+documented.na<??>
+]], function (marks, uri)
+    local name
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'name' then
+            name = item
+        end
+    end
+    assert(name)
+    assert(name.detail == 'string')
+    local nameDocumentation = name.documentation
+    assert(type(nameDocumentation) == 'string'
+        and nameDocumentation:find('---A comment users wrote.', 1, true)
+        and nameDocumentation:find('---@field name string', 1, true))
+end)
+
+TEST_FRAME([[
+---@class QuotedDocumented
+---@field ['with quotes'] integer
+local documented = {}
+documented.<??>
+]], function (marks, uri)
+    local quotedField
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == "'with quotes'" then
+            quotedField = item
+        end
+    end
+    assert(quotedField and quotedField.detail == 'integer')
+    local cursor = marks['?'][1][1]
+    lt.assertEquals(quotedField.label, "'with quotes'")
+    lt.assertEquals(quotedField.textEdit, {
+        start = cursor,
+        finish = cursor,
+        newText = "['with quotes']",
+    })
+    lt.assertEquals(quotedField.additionalTextEdits, {
+        { start = cursor - 1, finish = cursor, newText = '' },
+    })
+    local quotedDocumentation = quotedField.documentation
+    assert(type(quotedDocumentation) == 'string'
+        and quotedDocumentation:find("---@field ['with quotes'] integer", 1, true))
+end)
+
+TEST_FRAME([[
+---Global description.
+---@type string
+globalText = ''
+globalT<??>
+]], function (marks, uri)
+    local globalText
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'globalText' then
+            globalText = item
+        end
+    end
+    assert(globalText)
+    assert(globalText.detail == 'string')
+    local globalDocumentation = globalText.documentation
+    assert(type(globalDocumentation) == 'string'
+        and globalDocumentation:find('---Global description.', 1, true)
+        and globalDocumentation:find('---@type string', 1, true))
+end)
+
+TEST_FRAME([[
+---@overload fun(first: any, second: any)
+---@param first any
+function globalCompute(first) end
+globalComp<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = found[item.label] or {}
+        found[item.label][item.kind] = true
+    end
+    local first = found['globalCompute(first)']
+    local second = found['globalCompute(first, second)']
+    assert(first and first[ls.spec.CompletionItemKind.Function] and first[ls.spec.CompletionItemKind.Snippet])
+    assert(second and second[ls.spec.CompletionItemKind.Function] and second[ls.spec.CompletionItemKind.Snippet])
+end, { ['Lua.completion.callSnippet'] = 'Both' })
+
+TEST_FRAME([[
+---@param value any
+function globalFunction(value) end
+global<??>
+]], function (marks, uri)
+    local functionItem
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'globalFunction(value)' or item.kind ~= ls.spec.CompletionItemKind.Snippet)
+        if item.label == 'globalFunction()' then
+            functionItem = item
+        end
+    end
+    assert(functionItem)
+    assert(type(functionItem.detail) == 'string')
+    local documentation = functionItem.documentation
+    assert(type(documentation) == 'string' and documentation:find('---@param value any', 1, true), tostring(documentation))
+end, { ['Lua.completion.callSnippet'] = 'Disable' })
+
+TEST_FRAME([[
+--!include iolib
+---@type iolib
+local ioTable = {
+    <??>
+}
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
+    end
+    assert(found.stdin and found.stdout and found.stderr)
 end)
 
 TEST_FRAME([[
@@ -419,6 +629,25 @@ object['choice'] = <??>
         end
     end
     assert(found['"alpha"'] and found['"beta"'])
+end)
+
+TEST_FRAME([[
+---@type table<string, integer>
+local values = {
+    a = 1,
+    b = 2,
+    c = 3,
+}
+values.<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'a' or item.label == 'b' or item.label == 'c' then
+            assert(item.kind == ls.spec.CompletionItemKind.Field)
+            found[item.label] = true
+        end
+    end
+    assert(found.a and found.b and found.c)
 end)
 
 TEST_FRAME([[
@@ -2501,12 +2730,15 @@ local function use(callback) end
 use(<??>)
 ]], function (marks, uri)
     local found = {}
+    local functionSnippetCount = 0
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
         if item.kind == ls.spec.CompletionItemKind.Function then
             found[item.label] = true
+        elseif item.label == 'function ()' and item.kind == ls.spec.CompletionItemKind.Snippet then
+            functionSnippetCount = functionSnippetCount + 1
         end
     end
-    assert(found['fun():boolean, integer'] and found['fun():boolean, string'])
+    assert(found['fun():boolean, integer'] and found['fun():boolean, string'] and functionSnippetCount == 1)
 end)
 
 TEST_FRAME([[
@@ -2597,14 +2829,19 @@ local function use(callback) end
 use(fun<??>)
 ]], function (marks, uri)
     local results = ls.feature.completion(uri, marks['?'][1][1])
-    local found
+    local foundFunction, foundKeyword, foundSnippet
     for _, item in ipairs(results) do
-        if item.label == 'fun(first: string, second: number):boolean' then
-            found = item
+        if item.label == 'fun(first: string, second: number):boolean'
+        and item.kind == ls.spec.CompletionItemKind.Function then
+            foundFunction = item
+        elseif item.label == 'function' and item.kind == ls.spec.CompletionItemKind.Keyword then
+            foundKeyword = true
+        elseif item.label == 'function ()' and item.kind == ls.spec.CompletionItemKind.Snippet then
+            foundSnippet = true
         end
     end
-    assert(found)
-    lt.assertEquals(found.textEdit, {
+    assert(foundFunction and foundKeyword and foundSnippet)
+    lt.assertEquals(foundFunction.textEdit, {
         start = marks['?'][1][1] - 3,
         finish = marks['?'][1][1],
         newText = 'function (${1:first}, ${2:second})\n\t$0\nend',
@@ -2647,12 +2884,31 @@ sink.on('start', <??>)
 ]], function (marks, uri)
     local results = ls.feature.completion(uri, marks['?'][1][1])
     local found = {}
+    local foundSnippet = false
     for _, item in ipairs(results) do
         if item.kind == ls.spec.CompletionItemKind.Function then
             found[item.label] = true
+        elseif item.label == 'function ()' and item.kind == ls.spec.CompletionItemKind.Snippet then
+            foundSnippet = true
         end
     end
+    assert(found['fun(value: integer)'] and not found['fun(value: string)'] and not foundSnippet)
+end)
+
+TEST_FRAME([[
+---@class EventSink
+---@field on fun(event: 'start', callback: fun(value: integer))
+---@field on fun(event: 'stop', callback: fun(value: string))
+local sink = {}
+sink.on('start', fun<??>)
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    local found = {}
+    for _, item in ipairs(results) do
+        found[item.label] = true
+    end
     assert(found['fun(value: integer)'] and not found['fun(value: string)'])
+    assert(not found['function ()'] and not found['function'])
 end)
 
 TEST_FRAME([[

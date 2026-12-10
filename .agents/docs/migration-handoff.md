@@ -5,9 +5,20 @@
 - 多路径别名条件重绑已按主人确认的精度修复；读回归结果为 `string | 1`，并验证普通字段写入、同一对象重新引入和多目标赋值顺序。范围见[重构设计](../../openspec/changes/rewrite-ast-vm/design.md)及 [casts 事实 F7](../skills/luals-server-dev/references/facts/casts.md)。
 - 继续按[迁移阻碍台账](migration-blockers.md)和[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md)逐例对账。回调骨架特殊签名、cast 目标、枚举、LuaDoc、definition 和 diagnostic 剩余旧例不因本项完成而视为迁完。
 - 字符串枚举补全新增字面量联合索引键在点号/方括号赋值中的回归，`feature.completion-vm` 通过；测试夹具拆分为独立快照后原 provider 即通过，无生产逻辑改动。枚举其余上下文仍待逐例核对。
+- 多行字面量别名的类方法重载枚举已由 `feature.completion-vm` 覆盖，替代旧 `luadoc.lua` 中已过时的跳过项。
 - LuaDoc 补全新增 `@type` 类名与别名名前缀回归，`feature.completion-vm` 通过；LuaDoc 字段名及其他上下文仍未逐例迁完。
 - 又补点号限定 `@type` 类名候选和替换范围回归，`feature.completion-vm` 通过。
 - 再补 `@type` 联合注解末段的前缀与替换范围回归，`feature.completion-vm` 通过。
+- `@cast` 局部变量空前缀/前缀与 `iolib` 表构造字段旧项已由现行回归覆盖；`test/include.lua` 提供最小 `iolib` 声明，不依赖真实标准库快照。
+- 主人确认 `table<string, V>` 中从初始化器得出的已知键继续作为 `Field` 候选，不恢复旧 `Enum` 分类；`completion-vm.lua` 已补候选及 kind 回归。
+- 主人确认全局函数签名补全通用生成；`xpcall` 真实 meta 签名、用户函数重载及 `callSnippet=Disable` 回归已加入，`feature.completion-vm` 通过；VM 按读点查询全局签名，不按函数名特判。
+- completion 字段与全局候选已补 VM 类型 `detail` 和源注释原文 `documentation`；真实 `utf8.charpattern` meta、用户字段和全局注释回归已加入。按主人确认，当前原样显示源文件注释，不在 feature 层解析或改写 meta 指令；待标准库 meta 预处理提供实际说明正文后再展示生成结果。
+- LuaDoc 带引号的字面量字符串字段先前未进入 VM 具名字段枚举；现已只放行可求值为字符串常量的索引键，动态/非字符串索引仍不枚举。普通字段与带引号字段的 detail、源注释及 `.` 转 `[]` 编辑均由 `completion-vm` 覆盖；旧字段/global skip 已迁移，旧字段 description 代码块按确认保留为展示差异。
+- 主人确认跨行 LuaDoc 字符串联合成员可带行尾说明；参数签名保留其来源类型 AST，枚举候选按对应字面量显示说明。parser、VM evaluation、completion-vm 与 completion 测试均通过，旧枚举注释和标准库枚举 skip 已迁移。
+- 局部变量候选现通过来源 provider 合并变量声明与 VM 类型（类/别名）声明的原始 LuaDoc；`completion-vm` 验证 `detail=C` 与两类 documentation 均出现，旧变量 description skip 已迁移。
+- typed callback Function 候选现以 Markdown Lua 代码块展示无占位符的函数骨架，参数及变参名称与插入片段一致；精确 documentation 回归已通过，旧回调 description skip 已迁移。
+- 主人确认 `require` 模块名补全不要求复刻旧 `count=9`；以 `ModName` 自定义 completion 回调驱动候选，现有 `completion/custom.lua` 覆盖前缀、空前缀及模块说明，`feature.completion` 通过。该旧 skip 已迁移，详见[迁移阻碍台账](migration-blockers.md)。
+- 按主人确认恢复普通回调 `fun` 前缀下的 `function ()` 通用 snippet；`feature.completion-vm` 覆盖类型化骨架、关键字、通用片段及联合签名去重，并确认类字段重载仍只给匹配的类型化候选，不额外给通用片段或关键字。其他特殊签名仍待逐例核对。
 
 ## 上一轮交接（2026-12-08，仅供对照）
 

@@ -64,6 +64,296 @@ local function matchesWord(name, prefix)
     return true
 end
 
+---@param gap string
+---@return boolean
+local function isAdjacentCommentGap(gap)
+    return gap:gsub('\r\n', '\n'):match('^[ \t]*\n[ \t]*$') ~= nil
+end
+
+---@param gap string
+---@return boolean
+local function isCommentBeforeFunction(gap)
+    gap = gap:gsub('\r\n', '\n')
+    return gap:match('^[ \t]*\n[ \t]*function[ \t]+$') ~= nil
+end
+
+---@param ast LuaParser.Ast
+---@param document Document
+---@param node integer
+---@return string?
+local function getRawCommentBlock(ast, document, node)
+    local nodeStart = guide.getRange(ast, node)
+    local comments = ast.comments
+    local low, high = 1, #comments + 1
+    while low < high do
+        local middle = (low + high) // 2
+        local commentStart = guide.getRange(ast, comments[middle])
+        if commentStart <= nodeStart then
+            low = middle + 1
+        else
+            high = middle
+        end
+    end
+    local lastIndex = low - 1
+    if lastIndex == 0 then
+        return nil
+    end
+    local _, lastFinish = guide.getRange(ast, comments[lastIndex])
+    if lastFinish <= nodeStart then
+        local gap = document.text:sub(lastFinish + 1, nodeStart)
+        if not isAdjacentCommentGap(gap) and not isCommentBeforeFunction(gap) then
+            return nil
+        end
+    end
+    local firstIndex = lastIndex
+    while firstIndex > 1 do
+        local currentStart = guide.getRange(ast, comments[firstIndex])
+        local _, previousFinish = guide.getRange(ast, comments[firstIndex - 1])
+        if not isAdjacentCommentGap(document.text:sub(previousFinish + 1, currentStart)) then
+            break
+        end
+        firstIndex = firstIndex - 1
+    end
+    local commentStart = guide.getRange(ast, comments[firstIndex])
+    local _, commentFinish = guide.getRange(ast, comments[lastIndex])
+    return document.text:sub(commentStart + 1, commentFinish)
+end
+
+---@param sources VM.Declarations
+---@param uri Uri
+---@param node integer
+local function addCompletionSource(sources, uri, node)
+    local nodes = sources[uri]
+    if not nodes then
+        nodes = {}
+        sources[uri] = nodes
+    end
+    nodes[#nodes+1] = node
+end
+
+---@param scope Scope
+---@param values VM.Value[]
+---@param sources VM.Declarations
+---@return string? detail
+---@return string? documentation
+local function getCompletionMetadata(scope, values, sources)
+    local detailSet = {}
+    for _, value in ipairs(values) do
+        if ls.vm.isOverloadSet(value) then
+            ---@cast value VM.OverloadSet
+            for _, signature in ipairs(value.signatures) do
+                detailSet[ls.vm.viewSignature(signature)] = true
+            end
+        elseif ls.vm.isSignature(value) then
+            ---@cast value VM.Signature
+            detailSet[ls.vm.viewSignature(value)] = true
+        else
+            detailSet[ls.vm.viewValue(value)] = true
+        end
+    end
+    local details = {}
+    for detail in pairs(detailSet) do
+        details[#details+1] = detail
+    end
+    table.sort(details)
+
+    local documentationSet = {}
+    for uri, nodes in pairs(sources) do
+        local ast = scope.vm.files[uri]
+        local document = ls.scope.findDocument(uri)
+        if ast and document then
+            for _, node in ipairs(nodes) do
+                local comment = getRawCommentBlock(ast, document, node)
+                if comment then
+                    documentationSet[comment] = true
+                end
+            end
+        end
+    end
+    local documentation = {}
+    for comment in pairs(documentationSet) do
+        documentation[#documentation+1] = comment
+    end
+    table.sort(documentation)
+    return #details > 0 and table.concat(details, ' | ') or nil,
+        #documentation > 0 and table.concat(documentation, '\n\n') or nil
+end
+
+---@param scope Scope
+---@param fields VM.RecordField[]?
+---@return string? detail
+---@return string? documentation
+local function getFieldCompletionMetadata(scope, fields)
+    local values = {}
+    local sources = {}
+    for _, field in ipairs(fields or {}) do
+        if field.value ~= nil then
+            values[#values+1] = field.value
+        end
+        for uri, nodes in pairs(field.sources or {}) do
+            for _, node in ipairs(nodes) do
+                addCompletionSource(sources, uri, node)
+            end
+        end
+    end
+    return getCompletionMetadata(scope, values, sources)
+end
+
+---@param scope Scope
+---@param candidates { uri: Uri, node: integer, value?: VM.Value }[]
+---@return string? detail
+---@return string? documentation
+local function getGlobalCompletionMetadata(scope, candidates)
+    local values = {}
+    local sources = {}
+    for _, candidate in ipairs(candidates) do
+        if candidate.value ~= nil then
+            values[#values+1] = candidate.value
+        end
+        addCompletionSource(sources, candidate.uri, candidate.node)
+    end
+    return getCompletionMetadata(scope, values, sources)
+end
+
+---@param scope Scope
+---@param uri Uri
+---@param sourceStatement integer
+---@param values VM.Value[]
+---@return string? detail
+---@return string? documentation
+local function getLocalCompletionMetadata(scope, uri, sourceStatement, values)
+    local sources = {}
+    addCompletionSource(sources, uri, sourceStatement)
+    local seen = {}
+    ---@param value VM.Value
+    local function collectTypeSources(value)
+        if type(value) ~= 'table' or seen[value] then
+            return
+        end
+        seen[value] = true
+        local union = ls.vm.asUnion(value)
+        if union then
+            for _, member in union:each() do
+                collectTypeSources(member)
+            end
+            return
+        end
+        local abstract = ls.vm.asType(value)
+        if not abstract then
+            return
+        end
+        for _, source in ipairs(abstract.classes or {}) do
+            addCompletionSource(sources, source.uri, source.node)
+        end
+        for _, source in ipairs(abstract.aliases or {}) do
+            addCompletionSource(sources, source.uri, source.node)
+        end
+        for sourceUri, nodes in pairs(abstract.typeSources or {}) do
+            for _, node in ipairs(nodes) do
+                addCompletionSource(sources, sourceUri, node)
+            end
+        end
+    end
+    for _, value in ipairs(values) do
+        collectTypeSources(value)
+    end
+    return getCompletionMetadata(scope, values, sources)
+end
+
+---@param ast LuaParser.Ast
+---@param node? integer
+---@param values table<string, true>
+---@param descriptions table<string, table<string, true>>
+local function collectDescribedStrings(ast, node, values, descriptions)
+    if not node then
+        return
+    end
+    local kind = ast.kind[node]
+    if kind == 'cat-described' then
+        local valueNode = ast.first[node]
+        local value = ast.kind[valueNode] == 'cat-string' and ast.data[valueNode]
+        local description = ast.data[node]
+        if type(value) == 'string' and values[value] and type(description) == 'string' then
+            local set = descriptions[value]
+            if not set then
+                set = {}
+                descriptions[value] = set
+            end
+            set[description] = true
+        end
+        return
+    end
+    if kind ~= 'cat-union'
+    and kind ~= 'cat-intersection'
+    and kind ~= 'cat-subtract'
+    and kind ~= 'cat-optional'
+    and kind ~= 'cat-paren' then
+        return
+    end
+    local child = ast.first[node]
+    while child do
+        collectDescribedStrings(ast, child, values, descriptions)
+        child = ast.next[child]
+    end
+end
+
+---@param scope Scope
+---@param callable? VM.Value
+---@param argumentIndex integer
+---@param values VM.ValuePack
+---@return table<string, string>
+local function getStringCompletionDocumentation(scope, callable, argumentIndex, values)
+    local available = {}
+    ---@param value? VM.Value
+    local function collectValue(value)
+        if type(value) == 'string' then
+            available[value] = true
+            return
+        end
+        local union = ls.vm.asUnion(value)
+        if union then
+            for _, member in union:each() do
+                collectValue(member)
+            end
+        end
+    end
+    for index = 1, values.n do
+        collectValue(values[index])
+    end
+    if not next(available) then
+        return {}
+    end
+
+    local signatures
+    if ls.vm.isOverloadSet(callable) then
+        ---@cast callable VM.OverloadSet
+        signatures = callable.signatures
+    elseif ls.vm.isSignature(callable) then
+        ---@cast callable VM.Signature
+        signatures = { callable }
+    else
+        return {}
+    end
+    local descriptions = {}
+    for _, signature in ipairs(signatures) do
+        local parameter = signature.parameters[argumentIndex]
+        local ast = signature.uri and scope.vm.files[signature.uri]
+        if ast and parameter?.sourceType then
+            collectDescribedStrings(ast, parameter.sourceType, available, descriptions)
+        end
+    end
+    local documentation = {}
+    for value, notes in pairs(descriptions) do
+        local ordered = {}
+        for note in pairs(notes) do
+            ordered[#ordered+1] = note
+        end
+        table.sort(ordered)
+        documentation[value] = table.concat(ordered, '\n\n')
+    end
+    return documentation
+end
+
 --- 向左吸附到非空白符号，限定补全替换的起点。
 ---@param text string
 ---@param offset integer
@@ -186,7 +476,46 @@ function ls.feature.provider.completion(callback, priority)
     end
 end
 
---- 补全 LuaDoc 注解标签。
+--- 生成函数调用候选和参数片段。
+---@param action Feature.ProviderActions<CompletionItem>
+---@param name string
+---@param signatures VM.Signature[]
+---@param mode string
+---@param detail? string
+---@param documentation? string
+local function pushCallSnippets(action, name, signatures, mode, detail, documentation)
+    for _, signature in ipairs(signatures) do
+        local parameters, placeholders = {}, {}
+        for index, entry in ipairs(signature.parameters) do
+            local parameter = entry.name or ('arg{}' % { index })
+            parameters[#parameters+1] = parameter
+            placeholders[#placeholders+1] = '${' .. index .. ':' .. parameter .. (entry.optional and '?' or '') .. '}'
+        end
+        if signature.variadic then
+            parameters[#parameters+1] = '...'
+            placeholders[#placeholders+1] = '${' .. (#placeholders + 1) .. ':...}'
+        end
+        local label = name .. '(' .. table.concat(parameters, ', ') .. ')'
+        if mode == 'Both' then
+            action.push {
+                label = label,
+                kind = ls.spec.CompletionItemKind.Function,
+                insertText = name,
+                detail = detail,
+                documentation = documentation,
+            }
+        end
+        action.push {
+            label = label,
+            kind = ls.spec.CompletionItemKind.Snippet,
+            insertText = name .. '(' .. table.concat(placeholders, ', ') .. ')',
+            insertTextFormat = 2,
+            detail = detail,
+            documentation = documentation,
+        }
+    end
+end
+
 ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
@@ -299,12 +628,16 @@ ls.feature.provider.completion(function (param, action)
             finish = finish + 1
         end
         if receiverId then
-            for name in pairs(param.vm:getFieldCompletionNames(param.uri, receiverId)) do
+            local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
+            for name in pairs(names) do
                 if name:sub(1, #indexedPrefix) == indexedPrefix then
+                    local detail, documentation = getFieldCompletionMetadata(param.scope, records[name])
                     action.push {
                         label = name,
                         kind = ls.spec.CompletionItemKind.Field,
                         textEdit = { start = param.offset - #indexedPrefix, finish = finish, newText = name },
+                        detail = detail,
+                        documentation = documentation,
                     }
                 end
             end
@@ -326,12 +659,16 @@ ls.feature.provider.completion(function (param, action)
                         or param.document:findSnapshotNode(receiverOffset, 'index')
                         or param.document:findSnapshotNode(receiverOffset, 'read')
         if receiverId then
-            for name in pairs(param.vm:getFieldCompletionNames(param.uri, receiverId)) do
+            local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
+            for name in pairs(names) do
                 if name:sub(1, #prefix) == prefix then
+                    local detail, documentation = getFieldCompletionMetadata(param.scope, records[name])
                     action.push {
                         label = name,
                         kind = ls.spec.CompletionItemKind.Field,
                         textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
+                        detail = detail,
+                        documentation = documentation,
                     }
                 end
             end
@@ -383,10 +720,14 @@ ls.feature.provider.completion(function (param, action)
     end
     for name in pairs(globalNames) do
         if not locals[name] and matchesWord(name, target) then
+            local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
+            local detail, documentation = getGlobalCompletionMetadata(param.scope, candidates)
             action.push {
                 label = name,
                 kind = ls.spec.CompletionItemKind.Variable,
                 textEdit = { start = param.offset - #target, finish = finish, newText = name },
+                detail = detail,
+                documentation = documentation,
             }
         end
     end
@@ -539,6 +880,7 @@ ls.feature.provider.completion(function (param, action)
         quote, prefix = '"', ''
     end
     local seen = {}
+    local functionSnippetSeen = false
     local codePrefix, codeStart = param.scanner:getWordBack()
     if not stringNode then
         local codeEnd = param.offset
@@ -559,7 +901,7 @@ ls.feature.provider.completion(function (param, action)
     while isIdentChar(param.document.text:sub(codeFinish + 1, codeFinish + 1)) do
         codeFinish = codeFinish + 1
     end
-    local function collect(value)
+    local function collect(value, fromFieldOverload, documentationByValue)
         local expanded, resolved = ls.vm.expandAliases(value)
         if not resolved then
             return
@@ -575,19 +917,21 @@ ls.feature.provider.completion(function (param, action)
             }
         elseif union then
             for _, member in union:each() do
-                collect(member)
+                collect(member, fromFieldOverload, documentationByValue)
             end
         elseif ls.vm.isSignature(expanded) and not stringNode
         and ('function'):sub(1, #codePrefix) == codePrefix then
             ---@cast expanded VM.Signature
-            local parameters, labels = {}, {}
+            local parameters, documentationParameters, labels = {}, {}, {}
             for index, entry in ipairs(expanded.parameters) do
                 local name = (entry.variadic or entry.spread) and '...' or entry.name or ('arg{}' % { index })
                 parameters[index] = name == '...' and name or '${' .. index .. ':' .. name .. '}'
+                documentationParameters[index] = name
                 labels[index] = name .. ': ' .. entry.type
             end
             if expanded.variadic then
                 parameters[#parameters+1] = '...'
+                documentationParameters[#documentationParameters+1] = '...'
                 labels[#labels+1] = '...: ' .. (expanded.variadicType or 'any')
             end
             local label = 'fun(' .. table.concat(labels, ', ') .. ')'
@@ -600,6 +944,11 @@ ls.feature.provider.completion(function (param, action)
             end
             if not seen[label] then
                 seen[label] = true
+                if fromFieldOverload then
+                    action.skip()
+                end
+                local documentation = '```lua\nfunction ({})\n{}\nend\n```'
+                    % { table.concat(documentationParameters, ', '), '\t' }
                 action.push {
                     label = label,
                     kind = ls.spec.CompletionItemKind.Function,
@@ -609,7 +958,15 @@ ls.feature.provider.completion(function (param, action)
                         finish = codeFinish,
                         newText = 'function (' .. table.concat(parameters, ', ') .. ')\n\t$0\nend',
                     },
+                    documentation = documentation,
                 }
+                if not fromFieldOverload and not functionSnippetSeen then
+                    functionSnippetSeen = true
+                    action.push {
+                        label = 'function ()',
+                        kind = ls.spec.CompletionItemKind.Snippet,
+                    }
+                end
             end
         elseif type(expanded) == 'string' and not seen[expanded] then
             local escaped = expanded:gsub('[%c\\\\' .. quote .. ']', function (char)
@@ -631,6 +988,7 @@ ls.feature.provider.completion(function (param, action)
                     finish = stringNode and (closed and finish - 1 or finish) or finish,
                     newText = stringNode and (closed and escaped or escaped .. quote) or label,
                 },
+                documentation = documentationByValue?[expanded],
             }
         end
     end
@@ -817,6 +1175,11 @@ ls.feature.provider.completion(function (param, action)
                     signatureOverload.evaluateCallParameterValues, param.uri, ast, call, index, index
                 )
                 local callable, callableComplete = param.vm:evaluate(param.uri, callee)
+                local fromFieldOverload = index >= 2
+                    and (ast.kind[callee] == 'field' or ast.kind[callee] == 'method'
+                      or ast.kind[callee] == 'safe-field' or ast.kind[callee] == 'safe-method')
+                    and ls.vm.isOverloadSet(callable)
+                local completionCallable = callable
                 if (not callableComplete or not ls.vm.isFunctionSignature(callable))
                 and (not complete or values?.n == 0)
                 and (ast.kind[callee] == 'field' or ast.kind[callee] == 'method'
@@ -833,11 +1196,14 @@ ls.feature.provider.completion(function (param, action)
                             node = classNode,
                             filename = classUri:match('[^/\\]+$') or classUri,
                         } })
-                        local callable, resolved = ls.vm.evaluateTypeField(param.vm, classValue, ast.data[key])
+                        local fieldCallable, resolved = ls.vm.evaluateTypeField(param.vm, classValue, ast.data[key])
                         if resolved then
+                            completionCallable = fieldCallable
+                            fromFieldOverload = fromFieldOverload or index >= 2
+                                and ls.vm.isOverloadSet(fieldCallable)
                             values, complete = param.vm:withEvaluation(
                                 signatureOverload.evaluateCallParameterValues,
-                                param.uri, ast, call, index, index, callable
+                                param.uri, ast, call, index, index, fieldCallable
                             )
                         end
                     end
@@ -845,6 +1211,9 @@ ls.feature.provider.completion(function (param, action)
                 if not complete or not values then
                     return
                 end
+                local documentationByValue = getStringCompletionDocumentation(
+                    param.scope, completionCallable, index, values
+                )
                 for position = 1, values.n do
                     local value, resolved = values[position], true
                     if tableNode then
@@ -856,7 +1225,7 @@ ls.feature.provider.completion(function (param, action)
                         end
                     end
                     if resolved then
-                        collect(value)
+                        collect(value, fromFieldOverload, documentationByValue)
                     end
                 end
                 return
@@ -1043,7 +1412,8 @@ ls.feature.provider.completion(function (param, action)
             while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
                 finish = finish + 1
             end
-            for name in pairs(param.vm:getFieldCompletionNames(param.uri, receiverId)) do
+            local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
+            for name in pairs(names) do
                 if name:sub(1, #word) == word then
                     local keyword = false
                     for _, reserved in ipairs(keywords) do
@@ -1059,6 +1429,7 @@ ls.feature.provider.completion(function (param, action)
                     if trigger == ':' and (keyword or not identifier) then
                         goto NEXT_COMPLETION_FIELD
                     end
+                    local detail, documentation = getFieldCompletionMetadata(param.scope, records[name])
                     if quotedField then
                         local dot = param.document.text:find('%.', objEnd + 1)
                         assert(dot)
@@ -1080,6 +1451,8 @@ ls.feature.provider.completion(function (param, action)
                             additionalTextEdits = {
                                 { start = dot - 1, finish = dot, newText = '' },
                             },
+                            detail = detail,
+                            documentation = documentation,
                         }
                     elseif param.vm:isFieldCompletionFunction(param.uri, receiverId, name) then
                         action.push {
@@ -1091,12 +1464,16 @@ ls.feature.provider.completion(function (param, action)
                                 finish = finish,
                                 newText = name,
                             },
+                            detail = detail,
+                            documentation = documentation,
                         }
                     else
                         action.push {
                             label = name,
                             kind = ls.spec.CompletionItemKind.Field,
                             textEdit = { start = param.offset - #word, finish = finish, newText = name },
+                            detail = detail,
+                            documentation = documentation,
                         }
                     end
                 end
@@ -1112,44 +1489,29 @@ ls.feature.provider.completion(function (param, action)
         start, finish = guide.getRange(param.snapshot, nodeId)
     end
     local prefix = param.document.text:sub(start + 1, param.offset)
-    for name, declaration in pairs(param.vm:getVisibleLocals(param.uri, param.offset)) do
+    local locals, localStatements = param.vm:getVisibleLocals(param.uri, param.offset)
+    for name, declaration in pairs(locals) do
         if matchesWord(name, prefix) then
             local value, complete = param.vm:evaluateDeclaration(param.uri, declaration)
             local signatures = ls.vm.isOverloadSet(value) and value?.signatures
                             or ls.vm.isSignature(value) and { value }
             local mode = param.scope.config:get(param.uri, 'Lua.completion.callSnippet')
             if complete and signatures and mode ~= 'Disable' then
-                for _, signature in ipairs(signatures) do
-                    local parameters, placeholders = {}, {}
-                    for index, entry in ipairs(signature.parameters) do
-                        local parameter = entry.name or ('arg{}' % { index })
-                        parameters[#parameters+1] = parameter
-                        placeholders[#placeholders+1] = '${' .. index .. ':' .. parameter .. (entry.optional and '?' or '') .. '}'
-                    end
-                    if signature.variadic then
-                        parameters[#parameters+1] = '...'
-                        placeholders[#placeholders+1] = '${' .. (#placeholders + 1) .. ':...}'
-                    end
-                    local label = name .. '(' .. table.concat(parameters, ', ') .. ')'
-                    if mode == 'Both' then
-                        action.push {
-                            label = label,
-                            kind = ls.spec.CompletionItemKind.Function,
-                            insertText = name,
-                        }
-                    end
-                    action.push {
-                        label = label,
-                        kind = ls.spec.CompletionItemKind.Snippet,
-                        insertText = name .. '(' .. table.concat(placeholders, ', ') .. ')',
-                        insertTextFormat = 2,
-                    }
-                end
+                pushCallSnippets(action, name, signatures, mode)
             else
+                local values = {}
+                if complete and value ~= nil then
+                    values[1] = value
+                end
+                local detail, documentation = getLocalCompletionMetadata(
+                    param.scope, param.uri, localStatements[name] or declaration, values
+                )
                 action.push {
                     label = name,
                     kind = 6,
                     textEdit = { start = start, finish = finish, newText = name },
+                    detail = detail,
+                    documentation = documentation,
                 }
             end
         end
@@ -1190,25 +1552,52 @@ ls.feature.provider.completion(function (param, action)
         end
     end
     for name in pairs(param.vm:getGlobalCompletionNames()) do
-        if not locals[name] and not action.hasLabel(name) and matchesWord(name, word)
+        if not locals[name] and matchesWord(name, word)
         and environmentComplete and environment == param.vm.environment then
-            action.push {
-                label = name,
-                kind = ls.spec.CompletionItemKind.Field,
-                textEdit = { start = start - 1, finish = finish, newText = name },
-            }
-        end
-        if not locals[name] and matchesWord(name, word) and environmentComplete and environment == param.vm.environment
-        and param.vm:isGlobalCompletionFunction(param.uri, param.offset, name) then
-            action.push {
-                label = name .. '()',
-                kind = ls.spec.CompletionItemKind.Function,
-                textEdit = {
-                    start = start - 1,
-                    finish = finish,
-                    newText = name,
-                },
-            }
+            local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
+            local detail, documentation = getGlobalCompletionMetadata(param.scope, candidates)
+            if not action.hasLabel(name) then
+                action.push {
+                    label = name,
+                    kind = ls.spec.CompletionItemKind.Field,
+                    textEdit = { start = start - 1, finish = finish, newText = name },
+                    detail = detail,
+                    documentation = documentation,
+                }
+            end
+            local signatures = {}
+            local seen = {}
+            for _, candidate in ipairs(candidates) do
+                local value = candidate.value
+                if value and ls.vm.isOverloadSet(value) then
+                    for _, signature in ipairs(value.signatures) do
+                        if not seen[signature] then
+                            seen[signature] = true
+                            signatures[#signatures+1] = signature
+                        end
+                    end
+                elseif value and ls.vm.isSignature(value) and not seen[value] then
+                    seen[value] = true
+                    signatures[#signatures+1] = value
+                end
+            end
+            if #signatures > 0 then
+                action.push {
+                    label = name .. '()',
+                    kind = ls.spec.CompletionItemKind.Function,
+                    textEdit = {
+                        start = start - 1,
+                        finish = finish,
+                        newText = name,
+                    },
+                    detail = detail,
+                    documentation = documentation,
+                }
+                local mode = param.scope.config:get(param.uri, 'Lua.completion.callSnippet')
+                if mode ~= 'Disable' then
+                    pushCallSnippets(action, name, signatures, mode, detail, documentation)
+                end
+            end
         end
     end
 end)

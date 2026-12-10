@@ -276,6 +276,13 @@ io = {}
 function io.open(filename) end
 ]]
 
+test.includeCodes['iolib'] = [[
+---@class iolib
+---@field stdin any
+---@field stdout any
+---@field stderr any
+]]
+
 local includeMethods = {}
 includeMethods.__index = includeMethods
 

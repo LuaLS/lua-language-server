@@ -224,4 +224,4 @@ GG.<??>
         },
     }
 end
--- [SKIPPED][stdlib-dependent] utf8.charpatter<?> detail/description 依赖标准库，暂不迁移
+-- [MIGRATED] utf8.charpattern detail/documentation 已迁至 test/feature/completion-vm.lua

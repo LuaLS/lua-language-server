@@ -1497,21 +1497,29 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                 end
                 for _, entry in ipairs(fieldEntries(ast, declaration.node)) do
                     local mode = ast.data[entry]
+                    local keyNode = ast.first[entry]
                     if mode == 'index' or mode == 'index-optional' then
                         if recordsOnly then
-                            return false
-                        end
-                    else
-                        local keyNode = ast.first[entry]
-                        if ast.kind[keyNode] == 'cat-entry-name' then
-                            local name = ast.data[keyNode]
-                            if name and not seen[name] then
+                            if not keyNode then
+                                return false
+                            end
+                            local name, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode, nil, bindings)
+                            if not complete or type(name) ~= 'string' then
+                                return false
+                            end
+                            if not seen[name] then
                                 seen[name] = true
                                 names[#names+1] = name
                             end
-                        elseif recordsOnly then
-                            return false
                         end
+                    elseif keyNode and ast.kind[keyNode] == 'cat-entry-name' then
+                        local name = ast.data[keyNode]
+                        if name and not seen[name] then
+                            seen[name] = true
+                            names[#names+1] = name
+                        end
+                    elseif recordsOnly then
+                        return false
                     end
                 end
                 if includeWrites and not recordsOnly and ast.kind[declaration.node] == 'class' then
@@ -3177,13 +3185,25 @@ end
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param receiverId integer
----@return table<string, true>
+---@return table<string, true> names
+---@return table<string, VM.RecordField[]> records
 local function getFieldCompletionNames(context, uri, receiverId)
     local vm = context.vm
     local ast = vm.files[uri]
     local names = {}
+    local records = {}
+    ---@param field VM.RecordField
+    local function addRecord(field)
+        names[field.name] = true
+        local fields = records[field.name]
+        if not fields then
+            fields = {}
+            records[field.name] = fields
+        end
+        fields[#fields+1] = field
+    end
     if not ast then
-        return names
+        return names, records
     end
 
     local graph = vm:getGraph(uri)
@@ -3321,7 +3341,7 @@ local function getFieldCompletionNames(context, uri, receiverId)
             local classValue, classComplete = ls.vm.evaluateNamedType(vm, classUri, className)
             if classComplete then
                 for _, field in ipairs(ls.vm.getNamedRecordFields(vm, classValue) or {}) do
-                    names[field.name] = true
+                    addRecord(field)
                 end
             end
         end
@@ -3351,10 +3371,7 @@ local function getFieldCompletionNames(context, uri, receiverId)
                 if fields then
                     for _, field in ipairs(fields) do
                         if field then
-                            local fieldName = field.name
-                            if fieldName then
-                                names[fieldName] = true
-                            end
+                            addRecord(field)
                         end
                     end
                 end
@@ -3407,13 +3424,14 @@ local function getFieldCompletionNames(context, uri, receiverId)
         end
         ::NEXT_FIELD_WRITE::
     end
-    return names
+    return names, records
 end
 
---- 查询接收者已知的字段名，供补全使用。
+--- 查询接收者已知字段名及具名字段信息，供补全使用。
 ---@param uri Uri
 ---@param receiverId integer
----@return table<string, true>
+---@return table<string, true> names
+---@return table<string, VM.RecordField[]> records
 function M:getFieldCompletionNames(uri, receiverId)
     return self:withEvaluation(getFieldCompletionNames, uri, receiverId)
 end

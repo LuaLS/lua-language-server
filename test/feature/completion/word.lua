@@ -97,7 +97,7 @@ zzz<??>
     },
 }
 
--- [SKIPPED][detail-not-populated] 全局变量 detail/description 字段在当前实现中未填充到补全项，暂不迁移
+-- [MIGRATED] 全局变量 detail/documentation 已迁至 test/feature/completion-vm.lua
 
 -- 全局变量赋值后在空行触发存在性补全
 TEST_COMPLETION [[
@@ -106,8 +106,8 @@ AAA = 1
 <??>
 ]] (EXISTS)
 
--- [SKIPPED][stdlib-dependent] xpcal<?> insertText + xpcall 标准库补全依赖标准库，暂不迁移
--- [SKIPPED][stdlib-dependent] collectgarbage/io.*/type 标准库枚举补全依赖标准库，暂不迁移
+-- [MIGRATED] xpcal<?> 的 xpcall 全局函数签名片段由 completion-vm.lua 覆盖
+-- [MIGRATED][stdlib-enum] collectgarbage/io.*/type 标准库枚举见 completion-vm.lua
 
 do
     test.scope.config:set(test.rootUri, 'Lua.completion.callSnippet', 'Disable')
@@ -132,4 +132,4 @@ GGG<??>
     test.scope.config:set(test.rootUri, 'Lua.completion.callSnippet', 'Both')
 end
 
--- [SKIPPED][config-dependent] require '<?>' count=9 依赖文件系统/配置，暂不迁移
+-- [MIGRATED][custom-provider] require modname 的前缀与空前缀由 completion/custom.lua 覆盖；不要求复刻旧 count=9。

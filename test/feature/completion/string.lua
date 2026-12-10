@@ -1,15 +1,12 @@
 -- string 补全测试
--- TODO: 实现字符串枚举补全 provider 后补充用例
+-- 旧夹具保留对照；现行枚举回归见 completion-vm.lua。
 
--- [SKIPPED][stdlib-dependent] collectgarbage(<?>) EXISTS 依赖标准库，暂不迁移
--- [SKIPPED][stdlib-dependent] collectgarbage('<?>') 枚举补全依赖标准库，暂不迁移
--- [SKIPPED][stdlib-dependent] io.read(<?>) 枚举补全依赖标准库，暂不迁移
--- [SKIPPED][stdlib-dependent] io.open('', <?>) EXISTS 依赖标准库，暂不迁移
--- [SKIPPED][stdlib-dependent] io.close(1, <?>) nil 依赖标准库，暂不迁移
--- [SKIPPED][stdlib-dependent] local t = type(); print(t == <?>) EXISTS 依赖标准库类型推断，暂不迁移
--- [SKIPPED][stdlib-dependent] if type(arg) == '<?>' EXISTS 依赖标准库，暂不迁移
--- [SKIPPED][stdlib-dependent] if type(arg) == <?> EXISTS 依赖标准库，暂不迁移
--- [SKIPPED][stdlib-dependent] if type() == '<?>' EXISTS 依赖标准库，暂不迁移
+-- [MIGRATED][stdlib-dependent] collectgarbage(<?>) 与字符串枚举见 completion-vm.lua。
+-- [MIGRATED][stdlib-dependent] io.read(<?>) 与 io.open('', <?>) 枚举见 completion-vm.lua。
+-- [MIGRATED][stdlib-dependent] io.close(1, <?>) 的额外参数不产生枚举，见 completion-vm.lua。
+-- [MIGRATED][stdlib-dependent] type() 返回值局部比较见 completion-vm.lua。
+-- [MIGRATED][stdlib-dependent] type(arg) 的有引号与无引号比较见 completion-vm.lua。
+-- [MIGRATED][stdlib-dependent] if type() == '<?>' 枚举见 completion-vm.lua。
 
 TEST_COMPLETION [[
 ---@param x string | "AAA" | "BBB" | "CCC"

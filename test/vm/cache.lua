@@ -89,7 +89,9 @@ do
     expectType(vm, 'caller.lua', call, 'integer')
     local signature, complete = vm:evaluate('caller.lua', assert(ast.next[call]))
     assert(complete and type(signature) == 'table')
-    lt.assertEquals(signature.parameters, { { name = 'item', type = 'boolean' } })
+    lt.assertEquals(#signature.parameters, 1)
+    lt.assertEquals(signature.parameters[1].name, 'item')
+    lt.assertEquals(signature.parameters[1].type, 'boolean')
 
     publishCode(vm, 'declaration.lua', [[
     ---@return string

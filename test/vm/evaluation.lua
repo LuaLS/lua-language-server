@@ -3,6 +3,18 @@ local guide      = require 'parser.guide'
 local newVM      = ls.vm.create
 local returnRead = require 'test.vm.return-read'
 
+local function signatureEntriesShape(entries)
+    local result = {}
+    for index, entry in ipairs(entries) do
+        local shaped = { type = entry.type }
+        if entry.name then
+            shaped.name = entry.name
+        end
+        result[index] = shaped
+    end
+    return result
+end
+
 local function publishCode(vm, uri, code, options)
     local ast = snapshot.parse(code, options)
     lt.assertEquals(#ast.errors, 0, code)
@@ -2074,7 +2086,7 @@ do
     local read = returnRead(ast)
     local signature, complete = vm:evaluate('test.lua', read)
     assert(complete and type(signature) == 'table')
-    lt.assertEquals(signature.parameters, {
+    lt.assertEquals(signatureEntriesShape(signature.parameters), {
         { name = 'first', type = 'integer' },
         { name = 'middle', type = 'any' },
         { name = 'last', type = 'string' },
@@ -5254,7 +5266,7 @@ do
     local functionNode = returnRead(ast)
     local signature = evaluate(functionNode)
     assert(type(signature) == 'table')
-    lt.assertEquals(signature.parameters, {
+    lt.assertEquals(signatureEntriesShape(signature.parameters), {
         { name = 'left', type = 'unknown' },
         { name = 'right', type = 'truly' },
         { name = 'empty', type = 'never' },

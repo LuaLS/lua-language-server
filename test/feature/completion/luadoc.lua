@@ -588,7 +588,7 @@ local s = f()
 s.<??>
 ]] (EXISTS)
 
--- [SKIPPED][description] 暂时跳过：字段 description 精确断言
+-- [CONFIRMED-DIFFERENCE][documentation] 按主人确认显示源 LuaDoc 原文，不恢复旧格式化代码块；现行回归见 completion-vm.lua。
 -- TEST_COMPLETION [[
 -- ---@class cc
 -- ---@field aaa number
@@ -751,7 +751,7 @@ emit:on('AAA', <??>)
 	}
 }
 
--- [SKIPPED][overload-alias] method overload + multiline alias 参数枚举当前返回空，暂不迁移
+-- [MIGRATED][overload-alias] 多行字面量别名的类方法重载枚举见 completion-vm.lua。
 
 TEST_COMPLETION [[
 ---@class ZZZZZ.XXXX
@@ -771,9 +771,9 @@ TEST_COMPLETION [[
 	assert(count == 1)
 end)
 
--- [SKIPPED][cast-local] ---@cast 空前缀局部变量补全当前返回空，暂不迁移
+-- [MIGRATED][cast-local] 空前缀局部变量候选见 completion-vm.lua。
 
--- [SKIPPED][cast-local] ---@cast 前缀局部变量补全当前返回空，暂不迁移
+-- [MIGRATED][cast-local] 局部变量前缀与编辑范围见 completion-vm.lua。
 
 TEST_COMPLETION [[
 --- @alias event.AAA "AAA"
@@ -793,12 +793,7 @@ emit:on('BBB', <??>)
 	}
 }
 
--- [SKIPPED][iolib-table] 暂时跳过：iolib 表构造字段补全存在性
--- TEST_COMPLETION [[
--- ---@type iolib
--- local t = {
---     <??>
--- ]] (EXISTS)
+-- [MIGRATED][iolib-table] iolib 表构造字段候选见 completion-vm.lua。
 
 TEST_COMPLETION [[
 ---@class AAA.BBB
@@ -920,7 +915,7 @@ f({
 	},
 }
 
--- [SKIPPED][description] 暂时跳过：带引号字段与普通字段 description 精确断言
+-- [CONFIRMED-DIFFERENCE][documentation] 普通和带引号字段均显示源 LuaDoc 原文；旧格式化代码块仅保留作对照，现行回归见 completion-vm.lua。
 -- Cared['description'] = true
 -- TEST_COMPLETION [[
 -- ---@class Foo
@@ -1066,7 +1061,7 @@ local t = {
 	},
 }
 
--- [SKIPPED][description] 暂时跳过：字面量枚举注释 description 断言
+-- [MIGRATED][description] 字面量枚举注释 description 见 completion-vm.lua。
 -- TEST_COMPLETION [[
 -- ---@param x string
 -- ---| "选项1" # 注释1
@@ -1087,7 +1082,7 @@ local t = {
 -- 	},
 -- }
 
--- [SKIPPED][description] 暂时跳过：变量补全 description 存在性断言
+-- [MIGRATED][description] 局部变量类型与声明双来源 documentation 见 completion-vm.lua。
 -- TEST_COMPLETION [[
 -- ---@class C
 -- local t
@@ -1103,7 +1098,7 @@ local t = {
 -- 	},
 -- }
 
--- [SKIPPED][description] 暂时跳过：函数参数补全 description 精确断言
+-- [MIGRATED][description] typed callback Function 候选代码块 documentation 见 completion-vm.lua。
 -- TEST_COMPLETION [[
 -- ---@param callback fun(x: number, y: number):string
 -- local function f(callback) end
@@ -1132,7 +1127,7 @@ local s
 s.<??>
 ]] (EXISTS)
 
--- [SKIPPED][typed-table-enum] ---@type table<string,V> 枚举键补全（kind=Enum）实现已移除，待 Node API 支持泛型参数检测后重新实现
+-- [CONFIRMED-DIFFERENCE][typed-table-enum] 主人确认已知键保留 Field 分类，不恢复旧 Enum；候选回归见 completion-vm.lua。
 -- TEST_COMPLETION [[
 -- ---@type table<string, integer>
 -- local x = {

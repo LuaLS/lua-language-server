@@ -870,7 +870,35 @@ prototype.<!name!> = 'item'
 
 ---@type Item[]
 local items
-return first(items).<?name?>
+first(items).<?name?>
+]]
+
+TEST_DEF [[
+---@return fun<V>(items: V[]): V
+local function makeFirst() end
+
+---@type MissingItem[]
+local items
+local first = makeFirst()
+local <?<!result!>?> = first(items)
+]]
+
+TEST_DEF [[
+---@generic T
+---@param items T
+---@return fun<V>(items: V[]): V
+---@return T
+local function makeFirst(items) end
+
+---@class Item
+local prototype
+prototype.<!name!> = 1
+
+---@type Item[]
+local items
+local first, values = makeFirst(items)
+local result = first(values)
+result.<?name?>
 ]]
 
 TEST_DEF [[

@@ -108,6 +108,17 @@ local value
 value[<?1?>]
 ]]
 
+TEST_DEF [[
+---@class IndexParent
+---@field [1]? {}
+
+---@class IndexChild: IndexParent
+---@type IndexChild
+local value
+
+value.<?[1]?>
+]]
+
 TEST_FRAME([[
 ---@type { [<!1!>]?: {} }
 local value
@@ -136,6 +147,13 @@ end)
 
 TEST_DEF [[
 ---@type { [<!'key'!>]?: string }
+local value
+return value.<?key?>
+]]
+
+TEST_DEF [[
+---@class Indexed
+---@field [<!'key'!>]? {}
 local value
 return value.<?key?>
 ]]
@@ -321,6 +339,89 @@ local Nested = {}
 ---@type Nested
 local n
 n.<?method?>()
+]]
+
+TEST_DEF [[
+---@class Class
+---@field <!name!> string
+---@field id integer
+local mt = {}
+mt.<?name?>
+]]
+
+TEST_DEF [[
+---@class Bare
+---@field <!x!> number
+local bare = {}
+
+bare.<?x?>
+]]
+
+TEST_DEF [[
+---@class Bare
+---@field x number
+local bare = { <!x!> = 1 }
+bare.<?x?>
+]]
+
+TEST_DEF [[
+---@class Bare
+---@field x number
+local bare = {}
+bare = {}
+bare.<?x?>
+]]
+
+TEST_DEF [[
+---@class Recursive
+---@field <!next!> Recursive
+
+---@type Recursive
+local value
+value.next.<?next?>
+]]
+
+TEST_DEF [[
+---@class ArrayItem
+---@field <!name!> string
+
+---@type ArrayItem[]
+local items
+items[1].<?name?>
+]]
+
+TEST_DEF [[
+---@class EmptyParent
+
+---@class FieldParent
+---@field <!name!> string
+
+---@class Child: EmptyParent, FieldParent
+
+---@type Child
+local value
+value.<?name?>
+]]
+
+TEST_DEF [[
+---@class MethodParent
+function MethodParent:run() end
+
+---@class MethodChild: MethodParent
+---@type MethodChild
+local value
+
+value.<?run?>()
+]]
+
+TEST_DEF [[
+---@class MetaParent
+local parent
+parent.__index = parent
+
+---@class MetaChild: MetaParent
+local child
+child.<!<?__index?>!> = child
 ]]
 
 TEST_DEF [[

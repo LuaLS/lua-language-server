@@ -2779,12 +2779,31 @@ function M:getFieldDefinitions(uri, nodeId)
         if type(base) == 'table' and self.tableSources[base]?.uri == uri
         and (kind == 'string' or kind == 'number' or kind == 'boolean') then
             local definitions = {}
-            local _, resolved = evaluateRawField(context, uri, ast, nodeId, base, key, nil, definitions)
+            local _, resolved, status = evaluateRawField(context, uri, ast, nodeId, base, key, true, definitions)
             if not resolved then
                 return nil
             end
             if next(definitions) then
                 return definitions
+            end
+            if status == 'missing' and receiver and ast.kind[receiver] == 'read' then
+                local graph = assert(self:getGraph(uri))
+                local binding = graph.definitions[receiver]
+                local class = binding and graph.classTypes[binding]
+                local initializer = binding and graph.declaredInitializers[binding]
+                if class and initializer and ast.kind[initializer] == 'table' then
+                    local original, complete = ls.vm.evaluateNode(context, uri, initializer)
+                    if complete and rawequal(base, original) then
+                        local classes = { { uri = uri, node = class, filename = uri:match('[^/\\]+$') or uri } }
+                        local classDefinitions
+                        evaluateClassField(self, classes, key, true, nil, function (locations)
+                            classDefinitions = ls.vm.mergeFieldSources(classDefinitions, locations)
+                        end, nil, nil, true)
+                        if classDefinitions then
+                            return classDefinitions
+                        end
+                    end
+                end
             end
         end
         if kind ~= 'string' and kind ~= 'number' and kind ~= 'boolean' then

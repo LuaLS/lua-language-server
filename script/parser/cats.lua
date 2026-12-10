@@ -525,7 +525,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             finish = nameFinish
         end
     end
-    annotation = annotation or add('cat-' .. tag, start, finish)
+    annotation = annotation or add(tag == 'enum' and 'cat-alias' or 'cat-' .. tag, start, finish)
 
     ---@param child? integer
     local function addChild(child)
@@ -631,7 +631,21 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         finish = list(annotation, previous, finish, castItem)
     end
 
-    if tag == 'class' or tag == 'alias' then
+    if tag == 'enum' then
+        local name = identifier('cat-entry-name')
+        addChild(name)
+        if name then
+            local keys = false
+            local attribute = ast.first[attributes]
+            while attribute do
+                if ast.data[attribute] == 'key' then
+                    keys = true
+                end
+                attribute = ast.next[attribute]
+            end
+            addChild(add(keys and 'cat-enum-keys' or 'cat-enum-values', finish, finish))
+        end
+    elseif tag == 'class' or tag == 'alias' then
         if tag == 'alias' then
             addChild(identifier('cat-entry-name'))
         end

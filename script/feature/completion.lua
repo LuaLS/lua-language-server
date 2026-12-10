@@ -45,6 +45,34 @@ local function isIdentChar(ch)
 end
 
 ---@param name string
+---@param version string
+---@param unicodeName boolean?
+---@return boolean
+local function isBareFieldName(name, version, unicodeName)
+    if not (unicodeName and name:match('^[%a_\128-\255][%w_\128-\255]*$')
+         or name:match('^[%a_][%w_]*$')) then
+        return false
+    end
+    for _, keyword in ipairs(keywords) do
+        if name == keyword and (name ~= 'goto' or version ~= 'Lua 5.1') then
+            return false
+        end
+    end
+    return true
+end
+
+---@param name string
+---@return string
+local function quoteFieldName(name)
+    return "'" .. name:gsub("[%c\\']", function (char)
+        if char == '\\' or char == "'" then
+            return '\\' .. char
+        end
+        return '\\{%03d}' % { char:byte() }
+    end) .. "'"
+end
+
+---@param name string
 ---@param prefix string
 ---@return boolean
 local function matchesWord(name, prefix)
@@ -1448,20 +1476,12 @@ ls.feature.provider.completion(function (param, action)
                 finish = finish + 1
             end
             local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
+            local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
             for name in pairs(names) do
                 if name:sub(1, #word) == word then
-                    local keyword = false
-                    for _, reserved in ipairs(keywords) do
-                        if name == reserved and (name ~= 'goto' or param.snapshot.version ~= 'Lua 5.1') then
-                            keyword = true
-                            break
-                        end
-                    end
-                    local identifier = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
-                        and name:match('^[%a_\128-\255][%w_\128-\255]*$')
-                        or name:match('^[%a_][%w_]*$')
-                    local quotedField = trigger == '.' and (keyword or not identifier)
-                    if trigger == ':' and (keyword or not identifier) then
+                    local bare = isBareFieldName(name, param.snapshot.version, unicodeName)
+                    local quotedField = trigger == '.' and not bare
+                    if trigger == ':' and not bare then
                         goto NEXT_COMPLETION_FIELD
                     end
                     local detail, documentation = getFieldCompletionMetadata(param.scope, records[name])
@@ -1509,12 +1529,7 @@ ls.feature.provider.completion(function (param, action)
                     if quotedField then
                         local dot = param.document.text:find('%.', objEnd + 1)
                         assert(dot)
-                        local quoted = "'" .. name:gsub("[%c\\']", function (char)
-                            if char == '\\' or char == "'" then
-                                return '\\' .. char
-                            end
-                            return '\\{%03d}' % { char:byte() }
-                        end) .. "'"
+                        local quoted = quoteFieldName(name)
                         action.push {
                             label = quoted,
                             filterText = name,
@@ -1682,9 +1697,14 @@ ls.feature.provider.completion(function (param, action)
     if trigger then
         return
     end
-    local word, start = param.scanner:getWordBack()
+    local text = param.document.text
+    local start = param.offset + 1
+    while start > 1 and text:sub(start - 1, start - 1):match('[%w_\128-\255]') do
+        start = start - 1
+    end
+    local word = text:sub(start, param.offset)
     local finish = param.offset
-    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+    while text:sub(finish + 1, finish + 1):match('[%w_\128-\255]') do
         finish = finish + 1
     end
     local locals = param.vm:getVisibleLocals(param.uri, param.offset)
@@ -1707,9 +1727,44 @@ ls.feature.provider.completion(function (param, action)
             environment, environmentComplete = param.vm.environment, true
         end
     end
-    for name in pairs(param.vm:getGlobalCompletionNames()) do
-        if not locals[name] and matchesWord(name, word)
-        and environmentComplete and environment == param.vm.environment then
+    if not environmentComplete or environment ~= param.vm.environment then
+        return
+    end
+    local version = param.snapshot.version
+    local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
+    local names = param.vm:getGlobalCompletionNames()
+    if word ~= '' then
+        local fields = param.vm:getSharedEnvironmentFieldCompletionNames(param.uri, start - 1, word, function (name)
+            return not isBareFieldName(name, version, unicodeName)
+        end)
+        for name in pairs(fields) do
+            names[name] = true
+        end
+    end
+    local environmentName
+    local checkedEnvironmentName = false
+    for name in pairs(names) do
+        if not locals[name] and matchesWord(name, word) then
+            if not isBareFieldName(name, version, unicodeName) then
+                if not checkedEnvironmentName then
+                    checkedEnvironmentName = true
+                    if version ~= 'Lua 5.1' then
+                        environmentName = '_ENV'
+                    elseif not locals._G and param.vm:isSharedEnvironmentGlobal(param.uri, start - 1, '_G') then
+                        environmentName = '_G'
+                    end
+                end
+                if environmentName then
+                    local quoted = quoteFieldName(name)
+                    action.push {
+                        label = quoted,
+                        filterText = name,
+                        kind = ls.spec.CompletionItemKind.Field,
+                        textEdit = { start = start - 1, finish = finish, newText = environmentName .. '[' .. quoted .. ']' },
+                    }
+                end
+                goto NEXT_GLOBAL
+            end
             local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
             local detail, documentation = getGlobalCompletionMetadata(param.scope, candidates)
             if not action.hasLabel(name) then
@@ -1756,6 +1811,7 @@ ls.feature.provider.completion(function (param, action)
                 end
             end
         end
+        ::NEXT_GLOBAL::
     end
 end)
 

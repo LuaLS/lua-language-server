@@ -2,6 +2,10 @@ test.includeUri = ls.uri.encode(test.rootPath .. '/include.lua')
 
 test.includeCodes = {}
 
+test.includeCodes['globalenvironment'] = [[
+_G = _ENV
+]]
+
 test.includeCodes['stringmethods'] = [[
 ---@class string: StringMethodFixture
 ---@class StringMethodFixture

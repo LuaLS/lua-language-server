@@ -1,5 +1,5 @@
 -- luadoc 补全测试
--- TODO: 实现 luadoc 补全 provider 后补充用例
+-- 迁移对照；现行 LuaDoc 补全回归见 completion-vm.lua。
 
 -- [MIGRATED][tag] class 标签候选见 completion-vm.lua。
 
@@ -75,7 +75,7 @@
 
 -- [MIGRATED][class-inherited-method] 子类绑定表的继承方法候选见 completion-vm.lua。
 
--- [CONFIRMED-DIFFERENCE][quoted-string-literal] 主人已确认 LuaDoc 字符串字面量中的内层引号属于实际值，不按旧行为剥除；正常字面量重载与枚举回归见 completion-vm.lua。
+-- [CONFIRMED-DIFFERENCE][quoted-string-literal] 保留内层引号，不按旧行为剥除；现行枚举回归精确验证候选及插入文本，见 completion-vm.lua。
 -- TEST_COMPLETION [[
 -- --- @class Emit
 -- --- @field on fun(self: Emit, eventName: string, cb: function)
@@ -86,6 +86,7 @@
 -- emit:on('<??>')
 -- ]] (EXISTS)
 --
+-- [MIGRATED][quoted-string-overload-callback] 保留内层引号作为实参值，覆盖函数调用、冒号调用与显式 self 调用的回调重载筛选，见 completion-vm.lua。
 -- TEST_COMPLETION [[
 -- --- @class Emit
 -- --- @field on fun(eventName: string, cb: function)

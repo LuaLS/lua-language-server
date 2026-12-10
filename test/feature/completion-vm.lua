@@ -341,17 +341,129 @@ choose(1, <??>)
     assert(found['"alpha"'] and found['"beta"'])
 end)
 
-TEST_FRAME([[
+for _, case in ipairs {
+    {
+        code = [[
 ---@alias Choice '"alpha"' | '"beta"'
 ---@param value Choice
 local function use(value) end
 use('<??>')
-]], function (marks, uri)
-    local results = ls.feature.completion(uri, marks['?'][1][1])
-    lt.assertEquals(results[1].label, "'\"alpha\"'")
-    lt.assertEquals(results[2].label, "'\"beta\"'")
-    lt.assertEquals(results[1].textEdit.newText, '"alpha"')
-end)
+]],
+        expected = { { "'\"alpha\"'", '"alpha"' }, { "'\"beta\"'", '"beta"' } },
+        inString = true,
+    },
+    {
+        code = [[
+---@type fun(value: "'alpha'" | "'beta'")
+local use
+use('<??>')
+]],
+        expected = { { "'\\'alpha\\''", "\\'alpha\\'" }, { "'\\'beta\\''", "\\'beta\\'" } },
+        inString = true,
+    },
+    {
+        code = [[
+---@class QuotedEnumMethod
+---@field choose fun(self: QuotedEnumMethod, value: "'alpha'" | "'beta'")
+local object = {}
+object:choose(<??>)
+]],
+        expected = { { "\"'alpha'\"", "\"'alpha'\"" }, { "\"'beta'\"", "\"'beta'\"" } },
+        inString = false,
+    },
+    {
+        code = [[
+---@class QuotedEnumField
+---@field choose fun(value: "'alpha'" | "'beta'")
+local object = {}
+object.choose('<??>')
+]],
+        expected = { { "'\\'alpha\\''", "\\'alpha\\'" }, { "'\\'beta\\''", "\\'beta\\'" } },
+        inString = true,
+    },
+} do
+    TEST_FRAME(case.code, function (marks, uri)
+        local offset = marks['?'][1][1]
+        local results = ls.feature.completion(uri, offset)
+        local enums = {}
+        for _, item in ipairs(results) do
+            if item.kind == ls.spec.CompletionItemKind.EnumMember then
+                enums[#enums+1] = { item.label, item.textEdit.newText }
+                lt.assertEquals(item.textEdit.start, offset)
+                lt.assertEquals(item.textEdit.finish, offset)
+            end
+        end
+        if case.inString then
+            lt.assertEquals(#results, #case.expected)
+        end
+        lt.assertEquals(enums, case.expected)
+    end)
+end
+
+for _, case in ipairs {
+    {
+        code = [[
+---@enum(key) Options
+local options = { a = 1, b = 2 }
+
+---@class Settings
+---@field option Options
+
+---@param settings Settings
+local function configure(settings) end
+configure { option = <??> }
+]],
+        labels = { '"a"', '"b"' },
+    },
+    {
+        code = [[
+---@enum(key) Options
+local options = { a = 1, b = 2, c = 3 }
+
+---@class Receiver
+local Receiver = {}
+---@param option Options
+function Receiver:choose(option) end
+---@return Receiver
+function Receiver:self() return self end
+
+---@type Receiver
+local receiver
+receiver:self(<??>):choose()
+]],
+        labels = {},
+    },
+    {
+        code = [[
+---@enum(key) Options
+local options = { a = 1, b = 2, c = 3 }
+
+---@class Receiver
+local Receiver = {}
+---@return Receiver
+function Receiver.create() return Receiver end
+---@param option Options
+---@return self
+function Receiver:choose(option) return self end
+---@return Receiver
+function Receiver:self() return self end
+
+Receiver.create():choose(<??>):self()
+]],
+        labels = { '"a"', '"b"', '"c"' },
+    },
+} do
+    TEST_FRAME(case.code, function (marks, uri)
+        local results = ls.feature.completion(uri, marks['?'][1][1])
+        local labels = {}
+        for _, item in ipairs(results) do
+            if item.kind == ls.spec.CompletionItemKind.EnumMember then
+                labels[#labels+1] = item.label
+            end
+        end
+        lt.assertEquals(labels, case.labels, case.code)
+    end)
+end
 
 TEST_FRAME([[
 ---@class Emit
@@ -4178,6 +4290,68 @@ sink.on(sink, 'stop', <??>)
 end)
 
 TEST_FRAME([[
+---@class EmitDirect
+---@field on fun(eventName: string, cb: function)
+---@field on fun(eventName: '"died"', cb: fun(i: integer))
+---@field on fun(eventName: '"won"', cb: fun(s: string))
+local emit = {}
+emit.on('"died"', <??>)
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].kind, ls.spec.CompletionItemKind.Function)
+    lt.assertEquals(results[1].label, 'fun(i: integer)')
+end)
+
+TEST_FRAME([[
+---@class EmitMethod
+---@field on fun(self: EmitMethod, eventName: string, cb: function)
+---@field on fun(self: EmitMethod, eventName: '"won"', cb: fun(s: string))
+---@field on fun(self: EmitMethod, eventName: '"died"', cb: fun(i: integer))
+local emit = {}
+emit:on('"won"', <??>)
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].kind, ls.spec.CompletionItemKind.Function)
+    lt.assertEquals(results[1].label, 'fun(s: string)')
+end)
+
+TEST_FRAME([[
+---@class EmitExplicitSelf
+---@field on fun(self: EmitExplicitSelf, eventName: string, cb: function)
+---@field on fun(self: EmitExplicitSelf, eventName: '"won"', cb: fun(s: string))
+---@field on fun(self: EmitExplicitSelf, eventName: '"died"', cb: fun(i: integer))
+local emit = {}
+emit.on(emit, '"won"', <??>)
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].kind, ls.spec.CompletionItemKind.Function)
+    lt.assertEquals(results[1].label, 'fun(s: string)')
+end)
+
+TEST_FRAME([[
+---@class EmitQuotedEnum
+---@field on fun(self: EmitQuotedEnum, eventName: string, cb: function)
+---@field on fun(self: EmitQuotedEnum, eventName: '"died"', cb: fun(i: integer))
+---@field on fun(self: EmitQuotedEnum, eventName: '"won"', cb: fun(s: string))
+local emit = {}
+emit:on('<??>')
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            found[item.label] = item.textEdit.newText
+        end
+    end
+    lt.assertEquals(found, {
+        ["'\"died\"'"] = '"died"',
+        ["'\"won\"'"] = '"won"',
+    })
+end)
+
+TEST_FRAME([[
 ---@class Receiver
 ---@field on fun(callback: fun(value: integer))
 local sink = {}
@@ -5780,6 +5954,84 @@ zzz<??>
     lt.assertEquals(results[2].kind, ls.spec.CompletionItemKind.Snippet)
     assert(results[2].insertText ~= nil)
 end, legacyCompletionConfig)
+
+for _, version in ipairs { 'Lua 5.4', 'Lua 5.1' } do
+    TEST_FRAME([[
+--!include globalenvironment
+_G['z.b.c'] = {}
+
+z<??>
+]], function (marks, uri)
+        local offset = marks['?'][1][1]
+        local results = ls.feature.completion(uri, offset)
+        lt.assertEquals(#results, 1, version)
+        local item = results[1]
+        lt.assertEquals(item.kind, ls.spec.CompletionItemKind.Field)
+        lt.assertEquals(item.label, "'z.b.c'")
+        lt.assertEquals(item.filterText, 'z.b.c')
+        lt.assertEquals(item.textEdit, {
+            start = offset - 1,
+            finish = offset,
+            newText = (version == 'Lua 5.1' and '_G' or '_ENV') .. "['z.b.c']",
+        })
+    end, { ['Lua.runtime.version'] = version })
+end
+
+for _, unicodeName in ipairs { true, false } do
+    TEST_FRAME([[
+中文字段 = 1
+
+中文<??>字段
+]], function (marks, uri)
+        local offset = marks['?'][1][1]
+        local results = ls.feature.completion(uri, offset)
+        lt.assertEquals(#results, 1)
+        local item = results[1]
+        lt.assertEquals(item.kind, ls.spec.CompletionItemKind.Field)
+        lt.assertEquals(item.label, unicodeName and '中文字段' or "'中文字段'")
+        lt.assertEquals(item.textEdit, {
+            start = offset - #'中文',
+            finish = offset + #'字段',
+            newText = unicodeName and '中文字段' or "_ENV['中文字段']",
+        })
+    end, { ['Lua.runtime.unicodeName'] = unicodeName })
+end
+
+for _, code in ipairs {
+    [[
+--!include globalenvironment
+_G['z.b.c'] = {}
+local _G = {}
+return z<??>
+]],
+    [[
+--!include globalenvironment
+_G['z.b.c'] = {}
+if condition then _G = {} end
+return z<??>
+]],
+    [[
+local object = {}
+object['z.b.c'] = {}
+return z<??>
+]],
+} do
+    TEST_FRAME(code, function (marks, uri)
+        local results = ls.feature.completion(uri, marks['?'][1][1])
+        for _, item in ipairs(results) do
+            assert(item.label ~= "'z.b.c'")
+        end
+    end, { ['Lua.runtime.version'] = 'Lua 5.1' })
+end
+
+TEST_FRAME([[
+_ENV['z.b.c'] = {}
+local _ENV = {}
+return z<??>
+]], function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 0)
+end, { ['Lua.runtime.version'] = 'Lua 5.4' })
 
 TEST_FRAME([[
 GGG = 1

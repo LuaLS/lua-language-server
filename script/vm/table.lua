@@ -61,6 +61,52 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId)
     return result, true
 end
 
+--- 将已知表构造的键或值收集为普通字面量联合。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@param useKeys boolean
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateEnumUnion(context, uri, nodeId, useKeys)
+    local value, complete = ls.vm.evaluateNode(context, uri, nodeId)
+    if not complete or type(value) ~= 'table' or getmetatable(value) ~= nil then
+        return nil, false
+    end
+    local source = context.vm.tableSources[value]
+    if not source then
+        return nil, false
+    end
+    local keys = {}
+    for key in pairs(value) do
+        local kind = type(key)
+        if kind ~= 'string' and kind ~= 'number' and kind ~= 'boolean' then
+            return nil, false
+        end
+        keys[#keys+1] = key
+    end
+    table.sort(keys, function (left, right)
+        local leftField, rightField = source.fields[left], source.fields[right]
+        if leftField ~= rightField then
+            return leftField < rightField
+        end
+        return left < right
+    end)
+    local members = ls.vm.createUnion()
+    for _, key in ipairs(keys) do
+        local member = key
+        if not useKeys then
+            member = value[key]
+        end
+        local kind = type(member)
+        if kind ~= 'string' and kind ~= 'number' and kind ~= 'boolean' then
+            return nil, false
+        end
+        members:add(member)
+    end
+    return members:result(), true
+end
+
 --- 从表构造式的求值结果提取数组元素候选。
 ---@param value table
 ---@return VM.Union elements

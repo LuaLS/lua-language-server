@@ -51,6 +51,22 @@ local declarationAndReturn = {
 }
 
 do
+    local ast = snapshot.parse([[
+---@enum(key) Keys
+local value = { x = 1 }
+]])
+    lt.assertEquals(#ast.errors, 0)
+    local alias = ast.first[ast.root]
+    lt.assertEquals(ast.kind[alias], 'cat-alias')
+    local name = ast.next[ast.first[alias]]
+    lt.assertEquals(ast.data[name], 'Keys')
+    local body = ast.next[name]
+    lt.assertEquals(ast.kind[body], 'cat-enum-keys')
+    local declaration = ast.next[alias]
+    lt.assertEquals(ast.data[body], ast.next[ast.first[declaration]])
+end
+
+do
     local ast = snapshot.parse('local x = {}\nx.a\nreturn x')
     local declaration = ast.first[ast.root]
     local field = ast.next[declaration]
@@ -89,6 +105,19 @@ local x = 1
 return x
 ]] {
     tree = declarationAndReturn,
+}
+
+TEST [[
+local value
+value
+return value
+]] {
+    tree = { kind = 'chunk',
+        { kind = 'local', { kind = 'name', data = 'value' } },
+        { kind = 'read', data = 'value' },
+        { kind = 'return', { kind = 'read', data = 'value' } },
+    },
+    errors = { { code = 'unsupported-statement', start = 12, finish = 17 } },
 }
 
 TEST [[

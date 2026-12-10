@@ -1181,7 +1181,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 graph.fieldWrites[#graph.fieldWrites+1] = write
                 graph.fieldWritesByNode[target] = write
             end
-        elseif kind == 'field' or kind == 'safe-field' or kind == 'index'
+        elseif kind == 'read' or kind == 'field' or kind == 'safe-field' or kind == 'index'
         or kind == 'method' or kind == 'safe-method' then
             bindExpression(ast, statement, locals, graph)
         elseif ls.vm.isCall(ast.kind[statement]) then
@@ -1821,20 +1821,15 @@ end
 
 ---@param vm VM
 ---@param uri Uri
----@param nodeId integer
+---@param offset integer
 ---@param name string
 ---@return table<Uri, integer[]>?
-local function collectSharedEnvironmentWrites(vm, uri, nodeId, name)
+local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
     local candidates = vm:getDeclarations('global:' .. name) or {}
     local fields = vm:getDeclarations('field-write:' .. name) or {}
     if not next(candidates) and not next(fields) then
         return nil
     end
-    local ast = vm.files[uri]
-    if not ast then
-        return nil
-    end
-    local offset = guide.getRange(ast, nodeId)
     local writes = {}
     for source, nodes in pairs(candidates) do
         local sourceAst = assert(vm.files[source])
@@ -1873,6 +1868,19 @@ local function collectSharedEnvironmentWrites(vm, uri, nodeId, name)
     return writes
 end
 
+---@param vm VM
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@return table<Uri, integer[]>?
+local function collectSharedEnvironmentWrites(vm, uri, nodeId, name)
+    local ast = vm.files[uri]
+    if ast then
+        local offset = guide.getRange(ast, nodeId)
+        return collectSharedEnvironmentWritesAt(vm, uri, offset, name)
+    end
+end
+
 --- 查询各文件在读取点可见的最近共享环境写入。
 ---@param uri Uri
 ---@param nodeId integer
@@ -1898,6 +1906,72 @@ function VM:getSharedEnvironmentWrites(uri, nodeId, name)
         end
     end
     return writes
+end
+
+--- 查询指定读取点可见的共享环境字段名。
+---@param uri Uri
+---@param offset integer
+---@param prefix string
+---@param accept fun(name: string): boolean
+---@return table<string, true>
+function VM:getSharedEnvironmentFieldCompletionNames(uri, offset, prefix, accept)
+    local names = {}
+    local namespace = 'field-write:'
+    local keyPrefix = namespace .. prefix
+    for key, sources in pairs(self.declarations) do
+        if key:sub(1, #keyPrefix) == keyPrefix then
+            local name = key:sub(#namespace + 1)
+            if accept(name) then
+                for source, targets in pairs(sources) do
+                    for _, target in ipairs(targets) do
+                        local write = self:getSharedEnvironmentDirectWrite(source, target)
+                        if write and (source ~= uri or write.finish <= offset) then
+                            names[name] = true
+                            break
+                        end
+                    end
+                    if names[name] then
+                        break
+                    end
+                end
+            end
+        end
+    end
+    return names
+end
+
+--- 判断全局名是否由唯一可见写入绑定到共享环境。
+---@param uri Uri
+---@param offset integer
+---@param name string
+---@return boolean
+function VM:isSharedEnvironmentGlobal(uri, offset, name)
+    local writes = collectSharedEnvironmentWritesAt(self, uri, offset, name)
+    local confirmed = false
+    for source, targets in pairs(writes or {}) do
+        local ast = assert(self.files[source])
+        local graph = assert(self:getGraph(source))
+        local seen = {}
+        for _, target in ipairs(targets) do
+            if not seen[target] then
+                seen[target] = true
+                local write = graph.globalWrites?[target]
+                local receiver = ast.first[target]
+                if not write and receiver and ast.data[ast.next[receiver]] == name then
+                    write = self:getSharedEnvironmentDirectWrite(source, target)
+                end
+                if write then
+                    local initializer = write.initializer
+                    if confirmed or write.conditional or write.returnIndex or type(initializer) ~= 'number'
+                    or not isSharedEnvironment(self, source, initializer, {}) then
+                        return false
+                    end
+                    confirmed = true
+                end
+            end
+        end
+    end
+    return confirmed
 end
 
 ---查询读取点可见的共享环境字段写入位置。

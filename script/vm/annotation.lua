@@ -695,6 +695,13 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         local value = ast.data[nodeId]
         return value, value ~= nil
     end
+    if kind == 'cat-enum-values' or kind == 'cat-enum-keys' then
+        local tableNode = ast.data[nodeId]
+        if type(tableNode) == 'number' then
+            return vm:withEvaluation(ls.vm.evaluateEnumUnion, uri, tableNode, kind == 'cat-enum-keys')
+        end
+        return nil, false
+    end
     if kind == 'cat-paren' or kind == 'cat-described' then
         return ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri, generics)
     end

@@ -891,6 +891,7 @@ local function parse(text, options, termOnly)
     function block(parent, stopAtBlockEnd)
         local previous
         local previousStatement
+        local enumBodies = {}
         local returned = false
         while true do
             local token, kind, start = peek()
@@ -972,7 +973,8 @@ local function parse(text, options, termOnly)
                     report('unsupported-statement', token, start)
                     recover(stopAtBlockEnd)
                     local expressionKind = ast.kind[statement]
-                    if expressionKind ~= 'field' and expressionKind ~= 'safe-field'
+                    if expressionKind ~= 'read'
+                    and expressionKind ~= 'field' and expressionKind ~= 'safe-field'
                     and expressionKind ~= 'method' and expressionKind ~= 'safe-method'
                     and expressionKind ~= 'index' then
                         goto continue
@@ -985,6 +987,44 @@ local function parse(text, options, termOnly)
                 goto continue
             end
 
+            if isComment and not ast.trailingAnnotations[statement] and ast.kind[statement] == 'cat-alias' then
+                local name = ast.first[statement]
+                if ast.kind[name] == 'cat-attributes' then
+                    name = ast.next[name]
+                end
+                local body = ast.next[name]
+                if ast.kind[body] == 'cat-enum-values' or ast.kind[body] == 'cat-enum-keys' then
+                    enumBodies[#enumBodies+1] = body
+                end
+            elseif not isComment and #enumBodies > 0 then
+                local value = ast.first[statement]
+                local statementKind = ast.kind[statement]
+                if statementKind == 'local' or statementKind == 'global' then
+                    if ast.kind[value] == 'prefix-attribute' then
+                        value = ast.next[value]
+                    end
+                    while ast.kind[value] == 'name' do
+                        value = ast.next[value]
+                    end
+                elseif statementKind == 'assign' then
+                    local count = ast.data[statement]
+                    ---@cast count integer
+                    for _ = 1, count do
+                        value = ast.next[value]
+                    end
+                else
+                    value = nil
+                end
+                while ast.kind[value] == 'paren' do
+                    value = ast.first[value]
+                end
+                if ast.kind[value] == 'table' then
+                    for _, body in ipairs(enumBodies) do
+                        ast.data[body] = value
+                    end
+                end
+                enumBodies = {}
+            end
             if previous then
                 ast.next[previous] = statement
             else

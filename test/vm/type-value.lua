@@ -196,6 +196,29 @@ local function expectReturnView(code, expected, options, enableCustomAliases)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expectReturnView([[
+---@enum Values
+local values = { x = 1, y = 2, z = 3 }
+---@type Values
+local value
+return value
+]], '1 | 2 | 3')
+
+expectReturnView([[
+local values
+---@enum(key) Keys
+values = { x = 1, y = 2, z = 3 }
+---@type Keys
+local value
+return value
+]], '"x" | "y" | "z"')
+
+expectReturnView([[
+---@enum Values
+local values = { x = 1, y = 2, z = 3 }
+return values.y
+]], '2')
+
 do
     local code = [=[
 ---@alias f fun<T>(a: T): T[]

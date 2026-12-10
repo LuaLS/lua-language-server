@@ -900,6 +900,15 @@ local value
 return value
 ]], '1')
 
+expectReturnView([[
+WitnessGlobal = 1
+local _ENV = { WitnessGlobal = 'local' }
+---@alias WitnessValue $WitnessGlobal
+---@type WitnessValue
+local value
+return value
+]], '"local"')
+
 do
     local vm = newVM()
     local modelAst = snapshot.parse('ProbeShared.B.C = 1', nil)

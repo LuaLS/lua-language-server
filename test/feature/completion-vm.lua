@@ -95,6 +95,48 @@ local utf8Pattern = utf8.charpat<??>
 end, { ['Lua.completion.callSnippet'] = 'Both' })
 
 TEST_FRAME([[
+require '<??>'
+require('pack<??>Old')
+require 'other<??>'
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local workspace, meta = scope.roots[1], scope.roots[2]
+    local packageUri = meta.uri / 'package.lua'
+    local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
+    assert(scope:awaitSnapshot(packageUri))
+    local direct = workspace.uri / 'pack.lua'
+    local nested = workspace.uri / 'pack' / 'util.lua'
+    local unrelated = workspace.uri / 'plain.lua'
+    for _, moduleUri in ipairs { uri, direct, nested, unrelated } do
+        workspace.uriSet[moduleUri] = true
+    end
+
+    for index, expected in ipairs { { 'pack', 'pack.util', 'plain' }, { 'pack', 'pack.util' }, {} } do
+        local offset = marks['?'][index][1]
+        local items = ls.feature.completion(uri, offset)
+        local labels = {}
+        for i, item in ipairs(items) do
+            labels[i] = item.label
+            lt.assertEquals(item.kind, ls.spec.CompletionItemKind.Module)
+        end
+        lt.assertEquals(labels, expected)
+        if index == 2 then
+            lt.assertEquals(items[1].detail, 'pack.lua')
+            lt.assertEquals(items[1].documentation, {
+                kind = 'markdown',
+                value = '* [pack.lua]({}) （搜索路径：`?.lua`）' % { direct },
+            })
+            lt.assertEquals(items[1].textEdit, { start = offset - #'pack', finish = offset + #'Old', newText = 'pack' })
+        end
+    end
+    scope.vm:publish(packageUri, nil)
+    scope.roots = {}
+end, {
+    ['Lua.runtime.path'] = { '?.lua' },
+    ['Lua.runtime.pathStrict'] = true,
+})
+
+TEST_FRAME([[
 ---@param x string
 ---| "选项1" # 注释1
 ---| "选项2" # 注释2

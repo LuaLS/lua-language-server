@@ -132,4 +132,4 @@ GGG<??>
     test.scope.config:set(test.rootUri, 'Lua.completion.callSnippet', 'Both')
 end
 
--- [MIGRATED][custom-provider] require modname 的前缀与空前缀由 completion/custom.lua 覆盖；不要求复刻旧 count=9。
+-- [MIGRATED][custom-provider] require modname 的前缀与空前缀由 completion-vm.lua 覆盖；不要求复刻旧 count=9。

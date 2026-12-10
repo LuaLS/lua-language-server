@@ -214,7 +214,8 @@
 - [x] LuaDoc 字符串枚举的跨行 union 注释：主人确认 `---| "选项" # 说明` 将说明关联到对应字面量；`completion-vm.lua` 覆盖两个选项分别显示各自行尾说明，旧 description skip 已迁移。
 - [x] 局部变量旧 description：主人确认同时展示变量声明与 VM 类型来源（如类声明）的 LuaDoc；普通局部补全通过声明来源和类型来源合并原始 documentation，并由 `completion-vm.lua` 验证 `detail=C` 与两类注释。
 - [x] typed callback Function 候选的旧 `description`：按主人确认恢复 Markdown Lua 函数骨架，普通形参与变参使用实际名称，不显示 snippet 占位符或类型注解；精确输出由 `completion-vm.lua` 覆盖。
-- [x] 2026-12-10 `require` 模块名补全：主人确认不必复刻旧 `count=9`；以 `ModName` 自定义 completion 回调作为验收契约。现有 `test/feature/completion/custom.lua` 覆盖 `require` 的前缀与空前缀候选及模块说明，`feature.completion` 通过；旧 skip 已标记为迁移。
+- [x] 2026-12-10 `require` 模块名补全：主人确认不必复刻旧 `count=9`；由生成的 `package.lua` 中 `ModName` 的 `@completion` 段提供候选。活动套件 `test/feature/completion-vm.lua` 验证前缀、空前缀、无匹配、模块说明和引号内替换；旧 `completion/custom.lua` 未加载，不作为证据。
+- [x] 2026-12-10 postfix：旧模板及截断长度表达式补全用例迁入 `test/feature/completion-postfix.lua`；验证文本修改、片段格式、嵌套缩进，以及不在注释和字符串中提供 postfix。
 
 ## 六、hover 展示差异（待确认是否兼容）
 

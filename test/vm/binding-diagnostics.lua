@@ -240,23 +240,35 @@ expectBindingDiagnostics('local value = 1\nglobal value\nvalue = 2', {
 }, {})
 
 do
-    local ast = snapshot.parse('local value = 1\nvalue = 1\nglobal value\nvalue = 2', {
+    local ast = snapshot.parse([[
+local value
+value = 1
+global value
+value = 2
+local value
+value = 3
+]], {
         version = 'Lua 5.5',
     })
     local vm = newVM()
     vm:publish('test.lua', ast)
     ---@type VM.Graph
     local graph = assert(vm:getGraph('test.lua'))
-    local reads = {}
+    local reads, locals = {}, {}
     for node, kind in ipairs(ast.kind) do
         if kind == 'read' and ast.data[node] == 'value' then
             reads[#reads+1] = node
+        elseif kind == 'local' then
+            locals[#locals+1] = ast.first[node]
         end
     end
-    lt.assertEquals(#reads, 2)
-    lt.assertEquals(graph.definitions[reads[1]] ~= nil, true)
+    lt.assertEquals(#graph.bindingDiagnostics, 0)
+    lt.assertEquals(#reads, 3)
+    lt.assertEquals(#locals, 2)
+    lt.assertEquals(graph.definitions[reads[1]], locals[1])
     lt.assertEquals(graph.definitions[reads[2]], nil)
     lt.assertEquals(graph.environments[reads[2]], true)
+    lt.assertEquals(graph.definitions[reads[3]], locals[2])
 end
 
 expectBindingDiagnostics('local value = 1\nglobal<const> value\nvalue = 2', {
@@ -316,6 +328,14 @@ expectBindingDiagnostics('global<const> readonly = 1', {
 }, {})
 
 expectBindingDiagnostics('global function named() end', {
+    version = 'Lua 5.5',
+}, {})
+
+expectBindingDiagnostics('global x\nglobal function f() end', {
+    version = 'Lua 5.5',
+}, {})
+
+expectBindingDiagnostics('local f <const> = 1\nglobal function f() end', {
     version = 'Lua 5.5',
 }, {})
 

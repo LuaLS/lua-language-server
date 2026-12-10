@@ -58,19 +58,18 @@ end
 --- 带过滤器的 require，只有 modname 匹配过滤器时才执行
 ---@param modname string
 function test.require(modname)
-    if test.filter then
-        -- 只运行前缀匹配的模块（含子模块）或精确匹配
-        if modname ~= test.filter
-            and modname:sub(1, #test.filter + 1) ~= test.filter .. '.'
-            and test.filter:sub(1, #modname + 1) ~= modname .. '.'
-        then
-            return
-        end
+    local selected = not test.filter
+                  or modname == test.filter
+                  or modname:sub(1, #test.filter + 1) == test.filter .. '.'
+    if not selected and test.filter:sub(1, #modname + 1) ~= modname .. '.' then
+        return
     end
     print(('[%s] 测试中...'):format(modname))
     local start = os.clock()
     testRequire(modname)
-    test.loadedAnyFile = true
+    if selected then
+        test.loadedAnyFile = true
+    end
     local elapsed = os.clock() - start
     if elapsed > 0.05 then
         print(('[%s] 测试完毕 (%.2fs)'):format(modname, elapsed))

@@ -1,55 +1,39 @@
-require 'language-server.capability'
+local harness = require 'test.lsp.harness'
+
 require 'language-server.progress'
 require 'language-server.capability.language-features.diagnostic'
 
-assert(ls.capability.registered['textDocument/diagnostic'], 'textDocument/diagnostic not registered')
-assert(ls.capability.registered['workspace/diagnostic'], 'workspace/diagnostic not registered')
-assert(ls.capability.serverCapabilities.diagnosticProvider == nil, 'diagnosticProvider should not be advertised')
-
-local function callHandler(uri)
-    local handler = ls.capability.registered['textDocument/diagnostic'].callback
-    local resolved
-    local mockTask = {
-        resolve = function (_, result)
-            resolved = result
-        end,
-    }
-    handler({ positionEncoding = 'utf-8' }, { textDocument = { uri = uri } }, mockTask)
-    return resolved
-end
+lt.assertEquals(ls.capability.serverCapabilities.diagnosticProvider, nil)
 
 TEST_FRAME([[
 break
-]], function ()
-    local r = callHandler(test.fileUri)
-    assert(r, 'pull should resolve')
-    assert(r.kind == ls.spec.DocumentDiagnosticReportKind.Unchanged, tostring(r.kind))
-    assert(r.resultId == test.fileUri, tostring(r.resultId))
+]], function (_, uri)
+    local report = harness.invoke('textDocument/diagnostic', {
+        textDocument = { uri = uri },
+    }, 'utf-8')
+    lt.assertEquals(report, {
+        kind = ls.spec.DocumentDiagnosticReportKind.Unchanged,
+        resultId = uri,
+    })
 end)
 
 TEST_FRAME([[
 break
-]], function ()
-    local handler = ls.capability.registered['workspace/diagnostic'].callback
-    local resolved
-    local mockTask = {
-        resolve = function (_, result)
-            resolved = result
-        end,
-    }
-    ---@diagnostic disable-next-line: await-in-sync
-    handler({ positionEncoding = 'utf-8' }, {}, mockTask)
-    assert(resolved, 'workspace diagnostic should resolve')
-    assert(type(resolved.items) == 'table', 'missing items')
+]], function (_, uri)
+    local resolved = harness.invoke('workspace/diagnostic', { previousResultIds = {} }, 'utf-8')
     local report
     for _, item in ipairs(resolved.items) do
-        if item.uri == test.fileUri then
+        if item.uri == uri then
             report = item
             break
         end
     end
     assert(report, 'missing report for test file')
-    assert(report.kind == ls.spec.DocumentDiagnosticReportKind.Full, tostring(report.kind))
-    assert(#report.items == 1, 'expected 1 diagnostic, actual ' .. #report.items)
-    assert(report.items[1].code == 'break-outside', tostring(report.items[1].code))
+    lt.assertEquals(report.kind, ls.spec.DocumentDiagnosticReportKind.Full)
+    lt.assertEquals(#report.items, 1)
+    lt.assertEquals(report.items[1].code, 'break-outside')
+    lt.assertEquals(report.items[1].range, {
+        start = { line = 0, character = 0 },
+        ['end'] = { line = 0, character = 5 },
+    })
 end)

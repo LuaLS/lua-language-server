@@ -665,6 +665,38 @@ local resource <close> = open()
     },
 }
 
+do
+    local code = 'local <const> value\nlocal <close> resource'
+    local ast = TEST(code) {
+        options = { version = 'Lua 5.5' },
+        tree = {
+            kind = 'chunk',
+            { kind = 'local', { kind = 'prefix-attribute', data = 'const' }, { kind = 'name', data = 'value' } },
+            { kind = 'local', { kind = 'prefix-attribute', data = 'close' }, { kind = 'name', data = 'resource' } },
+        },
+    }
+    local declaration = ast.first[ast.root]
+    expectRange(ast, declaration, 0, #'local <const> value')
+    expectRange(ast, ast.first[declaration], #'local ', #'local <const>')
+end
+
+TEST [[
+global<const> first, second <const>
+local global = 2
+function named(global) return global end
+]] {
+    options = { version = 'Lua 5.5' },
+    tree = {
+        kind = 'chunk',
+        { kind = 'global', { kind = 'prefix-attribute', data = 'const' },
+            { kind = 'name', data = 'first' }, { kind = 'name', data = 'second', { kind = 'attribute', data = 'const' } } },
+        { kind = 'local', { kind = 'name', data = 'global' }, { kind = 'integer', data = 2 } },
+        { kind = 'function-declaration', { kind = 'read', data = 'named' },
+            { kind = 'function', { kind = 'params', { kind = 'param', data = 'global' } },
+                { kind = 'block', { kind = 'return', { kind = 'read', data = 'global' } } } } },
+    },
+}
+
 TEST [[
 global <const> *
 global item = 1

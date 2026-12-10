@@ -1460,7 +1460,7 @@ expectDiagnostics([[
 --!include print
 local t = {}
 t.a, <?t.b?> = 1
-print(t.a, t.b)
+print(t.a, t.<?b?>)
 ]], { 'unbalanced-assignments', 'undefined-field' }, nil, nil, true)
 
 expectDiagnostics([[
@@ -1665,6 +1665,77 @@ end
 f({})
 ]], {})
 
+expectDiagnostics([[
+--!include print
+local t = { foo = 1 }
+print(t.<?bar?>)
+]], { 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
+--!include print
+local t = {}
+t.foo = 1
+print(t.<?bar?>)
+]], { 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
+--!include print
+local t = {}
+local function write(key)
+    t[key] = { C = 1 }
+end
+print(t.<?C?>)
+]], { 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
+--!include setmetatable
+local t = setmetatable({ a = 1 }, {
+    __index = function(self, key) return 42 end,
+})
+---@type string
+local <?value?> = t.a
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+--!include setmetatable
+local t = setmetatable({}, {
+    __index = function(self, key) return 42 end,
+})
+---@type string
+local <?value?> = t.anything
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+local t = {}
+t.a.b = 1
+---@type string
+local value = t.a.b
+]], {}, nil, 'assign-type-mismatch')
+
+expectDiagnostics([[
+local t = { a = {} }
+t.a.b = 1
+---@type string
+local <?value?> = t.a.b
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+--!include print
+--!include setmetatable
+---@class C
+local builder = { switch = 1 }
+
+function builder:get()
+    print(self.<?extra?>)
+end
+
+---@class C
+local instance = setmetatable({ extra = true }, { __index = builder })
+
+print(instance.extra)
+print(builder:get())
+]], { 'undefined-field' }, nil, 'undefined-field', true)
+
 local nilFieldOldCase = [[
 --!include print
 local t = nil
@@ -1672,6 +1743,26 @@ print(t.bar)
 ]]
 expectDiagnostics(nilFieldOldCase, {}, nil, 'undefined-field')
 expectDiagnostics(nilFieldOldCase, { 'need-check-nil' }, nil, 'need-check-nil')
+
+expectDiagnostics([[
+--!include pairslib
+---@param mark table
+---@param key string
+local function check(mark, key)
+    if mark[key] then
+        return
+    end
+    mark[key] = true
+    for _, value in ipairs({ 1, 2 }) do
+        if value == 3 then
+            mark[key] = nil
+            return
+        end
+    end
+    mark[key] = nil
+    return mark[key]
+end
+]], {}, nil, 'need-check-nil')
 
 expectDiagnostics([[
 --!include print
@@ -2549,8 +2640,8 @@ expectDiagnostics([[
 ---@overload fun(v: 2): 2
 local function f(v)
 end
-f(3)
-]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+f(<?3?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
 ---@overload fun(v: 1): 1
@@ -2570,8 +2661,8 @@ local function f(v)
 end
 ---@type 1 | 3
 local x
-f(x)
-]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+f(<?x?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
 --!include print

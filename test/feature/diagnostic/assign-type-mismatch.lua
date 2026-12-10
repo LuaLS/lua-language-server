@@ -1,20 +1,4 @@
-test.scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.5')
-
-TEST_DIAGNOSTIC [[
----@type { a: integer }[]
-local vars = {
-    { a = 'str' },
-}
-]] { 'assign-type-mismatch' }
-
--- 非可选字段缺失仍要报
-TEST_DIAGNOSTIC [[
----@type { a: integer, b: integer }[]
-local vars = {
-    { a = 1 },
-    { a = 2, b = 3 },
-}
-]] { 'assign-type-mismatch' }
+-- [MIGRATED] 记录数组的字段类型冲突、必需字段缺失及类绑定数值见 diagnostic-vm.lua。
 
 -- 收窄后的局部变量直接读取（嵌套函数/闭包内读取见 项目实践.md 已知未决）
 if false then
@@ -70,11 +54,3 @@ end
 print(outer)
 ]] { '-param-type-mismatch' }
 end
-
--- 类标注目标放宽「推断字段」不代表什么都能赋：非表值仍要报
-TEST_DIAGNOSTIC [[
----@class Dup2
-local d = 1
-
-print(d)
-]] { 'assign-type-mismatch' }

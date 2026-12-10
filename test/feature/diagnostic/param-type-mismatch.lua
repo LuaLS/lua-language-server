@@ -43,99 +43,7 @@ end
 ]] { '-param-type-mismatch' }
 end
 
-TEST_DIAGNOSTIC [[
----@generic T: table, V
----@param t T
----@return fun<V>(table: V[], i?: integer):integer, V
----@return T
-function ipairs(t) end
-
----@class uri
-
----@class item
----@field uri? uri
-
----@param uri uri
----@return boolean
-function check(uri) end
-
----@param items item[]
-local function filter(items)
-    for _, item in ipairs(items) do
-        if check(<?item.uri?>) then
-        end
-    end
-end
-
----@type item[]
-local all
-filter(all)
-]] { 'param-type-mismatch' }
-
-TEST_DIAGNOSTIC [[
----@overload fun(v: 1): 1
----@overload fun(v: 2): 2
-local function f(v)
-end
----@type 1 | 2
-local x
-f(x)
-]] { '-param-type-mismatch' }
-
-TEST_DIAGNOSTIC [[
---!include pairslib
-local function decode(flag)
-    if flag then
-        return {}
-    end
-    return nil
-end
-local result = decode(FLAG)
-for k, v in pairs(result) do
-    for _, entry in ipairs(v) do
-    end
-end
-]] { '-param-type-mismatch' }
-
-TEST_DIAGNOSTIC [[
----@type thread
-local co
----@param co thread
-local function close(co) end
-local m = {}
-m.needClose = {}
-function m.stop()
-    m.needClose[#m.needClose+1] = co
-end
-function m.step()
-    for i = #m.needClose, 1, -1 do
-        close(m.needClose[i])
-        m.needClose[i] = nil
-    end
-end
-m.step()
-]] { '-param-type-mismatch' }
-
--- 临时探针：二元运算占位类型作为实参时是否被当作 any
-TEST_DIAGNOSTIC [[
----@param s string
-local function needString(s) end
-
----@type integer
-local a
-needString(a .. 'x')
-]] { '-param-type-mismatch' }
-
-TEST_DIAGNOSTIC [[
----@param n integer
-local function needInt(n) end
-
----@type integer
-local a
----@type integer
-local b
-needInt(a & b)
-]] { '-param-type-mismatch' }
+-- [MIGRATED] 迭代器可选字段、重载的联合成员覆盖、可空表传入 pairs、跨函数数组写入及二元运算见 diagnostic-vm.lua。
 
 -- 泛型 for 的第一个控制变量在循环体内恒非 nil（迭代器返回 `string?` 时不该带 nil）
 if false then
@@ -172,43 +80,7 @@ end
 ]] { '-param-type-mismatch' }
 end
 
-TEST_DIAGNOSTIC [[
----@class X
-local XX = {}
-
----@param x X
-local function take(x) end
-
-take(<?'Y'?>)
-]] { 'param-type-mismatch' }
-
-TEST_DIAGNOSTIC [[
----@class X
-local XX = {}
-
----@class Y
-local YY = {}
-
----@param y Y
-local function take(y) end
-
-take(<?'X'?>)
-]] { 'param-type-mismatch' }
-
-TEST_DIAGNOSTIC [[
----@class Node
-local N = {}
-
----@class Node.Value: Node
-local V = {}
-
----@param n Node?
-local function take(n) end
-
----@type string
-local s
-take(s)
-]] { 'param-type-mismatch' }
+-- [MIGRATED] 未声明或其他类名的字符串字面量、字符串传给可选类形参见 diagnostic-vm.lua。
 
 -- `---@cast x T` 之后按 T 使用
 if false then
@@ -364,39 +236,4 @@ end
 ]==] { '-param-type-mismatch' }
 end
 
--- 同上的对照组：不带 cast 时该报（`0 | number` 不能赋给 `boolean|integer|nil`）
-TEST_DIAGNOSTIC [==[
----@param e string
----@param base? integer
----@return number?
-local function tonumber(e, base) end
-
----@param code boolean|integer|nil
-local function osExit(code) end
-
----@param v string
-
-local function f(v)
-
-    local code = tonumber(v) or 0
-
-    osExit(code)
-
-end
-
-]==] { 'param-type-mismatch' }
-
--- 对照：没有 any 成员时必须报
-TEST_DIAGNOSTIC [[
----@class NoAnyMemberNode
----@field [integer] NoAnyMemberNode
-
----@param s string
-local function f(s)
-end
-
----@param o NoAnyMemberNode
-local function g(o)
-    f(o[1])
-end
-]] { 'param-type-mismatch' }
+-- [MIGRATED] number 默认值沿宽松转换不报；类字段含 any 与不含 any 的对照见 diagnostic-vm.lua。

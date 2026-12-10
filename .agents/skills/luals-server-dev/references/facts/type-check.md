@@ -23,8 +23,7 @@
 - 依据（本仓库自己的语义）：`any` 是赋值的顶类型，`X | any` 语义上就是 `any`；
   仓库在 assign 检查里早已这么定（见下「代码」的既有注释）。
 - 证据：
-  - `test/feature/diagnostic/param-type-mismatch.lua` 末两例（`---@field [integer] Node|any` 的
-    `o[1]` 传给 `string` 参数不报 / 对照组 `Node` 不含 `any` 必报）
+  - `test/feature/diagnostic-vm.lua` 中 `AnyMemberNode` / `NoAnyMemberNode` 参数对照（含 `any` 的整数索引值传给 `string` 不报，对照组精确标记实参）
   - `test/feature/diagnostic-vm.lua` 中 `AnyMemberNode` / `NoAnyMemberNode` 返回值对照（含 `any` 不报、不含 `any` 报）
   - 最小复现（发现时的对照实验）：同一 `Node|any` 字段 —— **赋给** `string` 不报、
     **传给** `string` 参数报 ⇒ 引擎内部不一致

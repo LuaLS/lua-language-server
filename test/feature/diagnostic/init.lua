@@ -71,7 +71,6 @@ function TEST_DIAGNOSTIC(script)
 end
 
 test.require 'test.feature.diagnostic.pull'
-test.require 'test.feature.diagnostic.unbalanced-assignments'
 test.require 'test.feature.diagnostic.undefined-field'
 test.require 'test.feature.diagnostic.need-check-nil'
 test.require 'test.feature.diagnostic.assign-type-mismatch'

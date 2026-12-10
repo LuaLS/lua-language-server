@@ -155,7 +155,7 @@
 	- [x] 7.2d 已修复：`---@type` 按位置绑定多名 `local`（`A, B` 分别绑定第一、第二个变量，单类型只绑定第一个，覆盖右侧推断，循环体内首句同样生效）；`type-annotation` 的多值绑定用例已迁入。
 	- [x] 7.2e `test/coder/custom.lua` 依赖旧自定义类型系统（`--[[@@@]]` DSL），新 VM 无等价扩展入口；按用户确认不迁，作为旧引擎专属测试排除。
 	- [x] 7.2f 已实现 `$x` 见证类型：`$name` 求值该名字的读取值并转为类型，`$t['x']` 走类型字段查询；注解子树在 `bindBlock` 中补做绑定，使 `castTarget` 生成的读取节点能解析到局部或全局。`type-value.lua` 补局部字段与全局两例。
-	- [x] 7.2g `metatable.lua`：可迁用例已迁——别名泛型（`T[]`、`T['__index']`）、`---@type` 作用于全局赋值的多返回与泛型实例化、`---@return` 注解函数；旧文件其余用例直接构造旧 runtime 对象（`rt.variable`/`rt.func`/`rt.field`），属于旧 VM 内部单元测试，无新引擎对应，不迁。
+	- [x] 7.2g `metatable.lua`：可迁用例已迁——别名泛型（`T[]`、`T['__index']`）、`---@type` 作用于全局赋值的多返回与泛型实例化、`---@return` 注解函数；自引用 `__index` 的泛型签名字段读取由 `test/vm/evaluation.lua` 覆盖，整体值展示由 `test/vm/type-value.lua` 覆盖。旧文件其余直接构造 `rt.variable`/`rt.func`/`rt.field` 的内容属于旧 VM 内部单元测试，无新引擎对应，不迁。
 	- [x] 7.2n 已修复：`---@type` 作用于全局赋值目标。`bindBlock` 对 `assign` 的全局目标按位置绑定声明类型（含 `cat-function` 类型），`evaluateEnvironmentField` 优先返回该声明类型。
 	- [x] 7.2o 已修复：`---@generic` 声明式签名。`declaredSignature` 收集同注解组的 `cat-generic(s)`，纯泛型名按名字绑定、复合泛型（如 `T[]`）经 `expression` 延迟到实例化；补齐 `signature.uri` 供推断使用。
 	- [x] 7.2p 全局赋值多目标槽位：`a, b, c = f(), g()` 的尾调用按显式右值个数偏移取返回位（`position - valueCount + 1`），避免第二个目标取到 `g()` 的第 2 个返回。
@@ -164,8 +164,8 @@
 		- 已修：嵌套全局表写入——`A.B.C = 1` 与 `A[1].C = 1` 记录根名、静态路径与写入位置，读全局根时按路径合成表：字符串键进具名字段，数字键进索引表，混合时读取合并两侧；同根多次写入合并，跨文件嵌套写入按声明索引合并。`type-value.lua` 补六例（含跨文件）。
 		- 已修：record 混合具名字段与 `[number]:` 索引——求值端同时保留具名字段与索引表，读取按具名与索引分别求值后合并，视图合并展示；`table<K, V>` 映射语法按单索引表求值。`type-value.lua` 补视图与两种读取。
 		- 已修：类与类交集——交集成员返回同时携带两方类声明的类型，视图为 `A & B`，字段读取合并两侧；`type-value.lua` 补视图与两侧字段读取。
-		- 更正：`-->` 不是 LuaCats 语法，旧用例里是行内期望标注（Lua 注释）。`common.lua` 两处用例实际依赖的是类型调用 `f(number)`（旧 `catcall`），新引擎未实现，记为缺口。
-		- 不迁：类实例整体字段合并（表字面量字段、`self.x`、`---@class` 加全局空表）属旧类模型，新模型按读点求值；整表视图不展开全局来源结构的字段（读字段正常）；`$t['x']` 见证类型见 7.2f。
+		- 补迁：`common.lua` 的 `f(number) --> number[]` 旧例迁入 `test/vm/type-value.lua`，验证别名读取视图 `r` 展开为 `number[]`；按用户确认保留新 VM 的别名视图，不迁旧 VM 的逐层内部访问 `r → f(number) → number[]`。函数类型调用的单返回/多返回行为已有 7.2s 的测试记录。
+		- 不迁：类实例整体字段合并（表字面量字段、`self.x`、`---@class` 加全局空表）属旧类模型，新模型按读点求值；`$t['x']` 见证类型见 7.2f。2026-12-10 主人确认，同文件局部表赋给共享全局后，整表视图按该读点物化字段写入；字段排序沿用旧 `stringLess`（下划线排在字母后），多于一个字段时多行显示，递归表值用 `{ ... }` 标记。`VM:viewValue` 与悬浮读取复用读点物化，`VM:evaluate` 仍返回原始值；无法确定字段时返回未完成。`type-value.lua` 与 `hover.lua` 覆盖自引用、读点及不确定写入。
 	- [x] 7.2s `flow.lua`（1227 行）已完整核对：
 		- 已迁入 `test/vm/flow.lua`：同块内连续赋值后的读点、`?` 真值分支、字面量 union 的 `==`/`~=`/反向比较、`and`/`or` 结果值、`integer[]` 非字面量键读取、重载多返回第一槽的真值收窄、`any` 接收者点号调用不崩溃。
 		- 修复：`readLocalWrites` 漏掉同一流点内、读事件之前的写入，`local value = 10; value = 5; use(value)` 原得 `10`；现先按读事件序号取最近写入，再回溯前驱。
@@ -184,6 +184,7 @@
 	- [x] 7.2l 已修复：分支图未共享 `globalWrites` 导致 `if`/`elseif` 内的全局写入在分支后不可见；`VM.Graph` 子图改为共享该表，`block.lua` 的三分支写入用例已迁入。
 	- [x] 7.2m 已修复：泛型 `for` 元素类型。绑定期记录循环变量到迭代表达式的映射，求值期取迭代值（调用按值包、直接函数按签名）对应位置的返回类型；`for x, y in next` 与 `for x, y in pairs()` 两例已迁入。
 	- [x] 7.2t `multi-return.lua` 已核对：四条用例分别由 `coder.lua` 的「单值右值在多余位置上是 nil」「多个右值按位置对应」「未知函数返回值个数未知」「表上的未知字段当函数调用」覆盖，不重复迁移。
+	- [x] `type-annotation.lua` 的 `float[*,*]` 参数注解旧例已迁入 `test/vm/type-value.lua`：parser 保留 `expected-cat-index-type` 并恢复为数组，VM 函数签名参数求值为 `float[]`。
 	- 清理单个已迁用例：`block.lua` 的返回注解、块内全局写入、空函数、多返回及泛型循环共 7 例，`multi-return.lua` 的缺项补 `nil` 两例，以及 `type-annotation.lua` 的多值绑定和可空数组 5 例；保留旧探针和需要进一步核对的差异。
 	- [x] 7.3 已核对 `test/node`：全部用例直接构造旧 `rt` 对象（`rt.type`、`rt.alias`、`rt.table():addField`、`rt.TRUE` 等），属于已移除的旧 Node 内部单元测试，无新引擎对应，不迁。语义归属：
 		- 类型相容性与函数逆变：`test/vm/type-compatibility.lua`。

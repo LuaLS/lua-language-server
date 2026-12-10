@@ -190,7 +190,7 @@ local function evaluateGlobalFieldTable(context, uri, nodeId, name, writes)
                 indexes[#indexes+1] = key
             end
         end
-        table.sort(names)
+        table.sort(names, ls.util.stringLess)
         table.sort(indexes)
         local fields = {}
         local indexers = {}
@@ -1148,7 +1148,7 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
         return members:result(), true
     end
     if type(value) ~= 'table' or getmetatable(value) ~= nil
-    or ls.vm.asType(value) or ls.vm.isSignature(value) then
+    or ls.vm.asType(value) or ls.vm.isFunctionSignature(value) then
         return value, true
     end
     seen = seen or {}
@@ -1199,7 +1199,7 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
             numericKeys[#numericKeys+1] = key
         end
     end
-    table.sort(fieldKeys)
+    table.sort(fieldKeys, ls.util.stringLess)
     table.sort(numericKeys)
     if numericKeys[#numericKeys] and numericKeys[#numericKeys] > #numericKeys then
         return nil, false

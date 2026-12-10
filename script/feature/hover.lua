@@ -649,6 +649,12 @@ local function hoverItems(param, nodeId)
     end
     local classNode = graph.classTypes?[declaration or nodeId]
     local typeText = viewType(value, complete)
+    if kind == 'read' and not graph.globalWrites?[nodeId]
+    and complete and type(value) == 'table' and getmetatable(value) == nil
+    and not ls.vm.isFunctionSignature(value) then
+        local view, viewComplete = vm:viewValue(uri, nodeId, true)
+        typeText = viewComplete and view or 'any'
+    end
     if classNode and ast.data[classNode] then
         typeText = ast.data[classNode]
     end

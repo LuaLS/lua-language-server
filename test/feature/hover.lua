@@ -103,6 +103,27 @@ print(<?answer?>)
 ]], 'global answer: 42')
 
 TEST_HOVER([[
+local mt = {}
+mt.__index = mt
+mt.xxx = 1
+MT = mt
+return <?MT?>
+]], [[
+global MT: {
+    xxx: 1,
+    __index: { ... },
+}]])
+
+TEST_HOVER([[
+local mt = {}
+MT = mt
+if flag then
+    mt.x = 1
+end
+return <?MT?>
+]], 'global MT: any')
+
+TEST_HOVER([[
 ---@type string | integer
 local value
 print(<?value?>)
@@ -125,6 +146,15 @@ local items: {
     [1]: 'aaa',
     [2]: 'bbb',
     [3]: 'ccc',
+}]])
+
+TEST_HOVER([[
+local items = { 'aaa', 'bbb' }
+return <?items?>
+]], [[
+local items: {
+    [1]: 'aaa',
+    [2]: 'bbb',
 }]])
 
 TEST_HOVER([[

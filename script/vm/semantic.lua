@@ -788,6 +788,30 @@ function M:evaluate(uri, nodeId)
     return self:withEvaluation(ls.vm.evaluateNode, uri, nodeId)
 end
 
+--- 展示节点读点可确定的值及表字段。
+---@param uri Uri
+---@param nodeId integer
+---@param singleQuoted? boolean
+---@return string? view
+---@return boolean complete
+function M:viewValue(uri, nodeId, singleQuoted)
+    return self:withEvaluation(function (context)
+        local ast = self.files[uri]
+        if not ast or not ast.kind[nodeId] then
+            return nil, false
+        end
+        local value, complete = ls.vm.evaluateNode(context, uri, nodeId)
+        if not complete then
+            return nil, false
+        end
+        value, complete = ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, nodeId)
+        if not complete then
+            return nil, false
+        end
+        return ls.vm.viewValue(value, singleQuoted, true), true
+    end)
+end
+
 --- 对调用节点的全部返回值求值。
 ---@param uri Uri
 ---@param nodeId integer

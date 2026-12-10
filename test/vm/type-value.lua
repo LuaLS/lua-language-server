@@ -196,6 +196,22 @@ local function expectReturnView(code, expected, options, enableCustomAliases)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+do
+    local code = [=[
+---@alias f fun<T>(a: T): T[]
+---@alias r f(number)
+---@type r
+local value
+return value
+]=]
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.viewValue(value), 'r', code)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.viewValue(value), 'number[]', code)
+end
+
 expectReturnView([=[
 --[[@@@ alias Union<A, B>
 return args[1] | args.B
@@ -658,6 +674,24 @@ local function expectSignature(code, expected)
     lt.assertEquals(table.concat(generics, ','), expected.generics, code)
 end
 
+do
+    local code = [=[
+---@param results float[*,*]
+local function f(results) end
+return f
+]=]
+    local vm = newVM()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 1, code)
+    lt.assertEquals(ast.errors[1].code, 'expected-cat-index-type', code)
+    vm:publish('test.lua', ast)
+    local value, complete = vm:evaluate('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.isSignature(value), true, code)
+    ---@cast value VM.Signature
+    lt.assertEquals(ls.vm.viewValue(value.parameters[1].value), 'float[]', code)
+end
+
 expectReturnView([[
 ---@alias ProbeLiteral 1
 ---@type ProbeLiteral
@@ -883,6 +917,103 @@ expectReturnView([[
 ProbeNilKey[nil] = 10
 return 1
 ]], '1')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+local mt = {}
+mt.__index = mt
+mt.xxx = 1
+MT = mt
+return MT
+]])
+    local node = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', node)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(type(value), 'table')
+    local view
+    view, complete = vm:viewValue('test.lua', node)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, [[
+{
+    xxx: 1,
+    __index: { ... },
+}]])
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+local mt = {}
+MT = mt
+local before = MT
+mt.x = 1
+return MT
+]])
+    local before
+    local graph = assert(vm:getGraph('test.lua'))
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'read' and ast.data[node] == 'MT'
+        and node ~= returnRead(ast) and not graph.globalWrites[node] then
+            before = node
+            break
+        end
+    end
+    assert(before)
+    local view, complete = vm:viewValue('test.lua', before)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, '{}')
+    view, complete = vm:viewValue('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, '{ x: 1 }')
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+local mt = {}
+MT = mt
+if flag then
+    mt.x = 1
+end
+return MT
+]])
+    local view, complete = vm:viewValue('test.lua', returnRead(ast))
+    lt.assertEquals(complete, false)
+    lt.assertEquals(view, nil)
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+local mt = { nested = { x = 1, y = 2 }, z = 3 }
+MT = mt
+return MT
+]])
+    local view, complete = vm:viewValue('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, [[
+{
+    nested: {
+        x: 1,
+        y: 2,
+    },
+    z: 3,
+}]])
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+---@overload fun(x: string)
+---@param x number
+local function f(x) end
+return f
+]])
+    local view, complete = vm:viewValue('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, 'function')
+end
 
 expectReturnView([[
 local t = { x = 1 }

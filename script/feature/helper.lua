@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local lexer = require 'parser.lexer'.new()
+local assignment = require 'feature.diagnostic.assignment'
 
 ---@class Feature.Helper
 ls.feature.helper = {}
@@ -46,6 +47,74 @@ function ls.feature.helper.collectSources(ast, offset)
         return leftSize < rightSize
     end)
     return sources
+end
+
+--- 查询赋值目标为表构造提供的声明类型。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param sources integer[]
+---@param tableNode integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.feature.helper.getTableAssignmentType(vm, uri, ast, sources, tableNode)
+    local current = tableNode
+    local path = {}
+    for _, source in ipairs(sources) do
+        if ast.kind[source] == 'paren' and ast.first[source] == current then
+            current = source
+        elseif ast.kind[source] == 'table' and source ~= current then
+            local sequence = 0
+            local field = ast.first[source]
+            while field do
+                local kind = ast.kind[field]
+                local key, value
+                if kind == 'table-item' then
+                    sequence = sequence + 1
+                    key, value = sequence, ast.first[field]
+                elseif kind == 'table-name' then
+                    key, value = ast.data[field], ast.first[field]
+                elseif kind == 'table-index' then
+                    local index = ast.first[field]
+                    if ast.kind[index] == 'string' or ast.kind[index] == 'integer'
+                    or ast.kind[index] == 'float' or ast.kind[index] == 'boolean' then
+                        key, value = ast.data[index], ast.next[index]
+                    end
+                end
+                if value == current and key ~= nil then
+                    table.insert(path, 1, key)
+                    current = source
+                    break
+                end
+                field = ast.next[field]
+            end
+        elseif ast.kind[source] == 'local' or ast.kind[source] == 'assign' or ast.kind[source] == 'global' then
+            local targets, values = assignment.split(ast, source)
+            for index, value in ipairs(values) do
+                if value == current then
+                    local target = targets[index]
+                    local graph = vm:getGraph(uri)
+                    local declaration = target and (graph?.definitions[target] or target)
+                    local annotation = declaration and graph?.declaredTypes[declaration]
+                    local expected, complete
+                    if annotation then
+                        expected, complete = ls.vm.evaluateType(vm, uri, annotation)
+                    elseif ast.kind[target] == 'field' or ast.kind[target] == 'index' then
+                        expected, complete = ls.vm.getFieldExpectedValue(vm, uri, target)
+                    end
+                    for _, key in ipairs(path) do
+                        if not complete then
+                            break
+                        end
+                        expected, complete = ls.vm.evaluateTypeField(vm, expected, key)
+                    end
+                    return expected, complete == true
+                end
+            end
+            break
+        end
+    end
+    return nil, false
 end
 
 ---@alias Feature.CustomModule { uri: Uri, path: string, searcher: string, name?: string }

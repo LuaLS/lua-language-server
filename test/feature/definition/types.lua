@@ -1401,6 +1401,36 @@ f {
 ]]
 
 TEST_DEF [[
+---@class A
+---@field <!x!> number
+
+---@type A
+local t = {
+    <?x?> = 1,
+}
+]]
+
+TEST_DEF [[
+---@type { child: { <!x!>: number }, x: string }
+local t
+t = ({
+    child = { <?x?> = 1 },
+})
+]]
+
+TEST_DEF [[
+---@class A
+---@field x number
+
+local t = { <?x?> = 1 }
+]]
+
+TEST_DEF [[
+---@type { x: number }
+local t = { x = <?1?> }
+]]
+
+TEST_DEF [[
 ---@class Foo
 local Foo = {}
 function Foo:<!bar!>() end

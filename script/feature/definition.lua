@@ -532,6 +532,27 @@ local declarationKinds = {
 
 local expressionKinds = { 'read', 'name', 'field', 'safe-field', 'method', 'safe-method', 'param', 'vararg-param', 'table-name' }
 
+---@param param Feature.Definition.Param
+---@param nodeId integer
+---@return VM.Declarations?
+local function tableAssignmentFieldDefinitions(param, nodeId)
+    local ast = param.snapshot
+    for _, source in ipairs(param.sources) do
+        if ast.kind[source] == 'table' then
+            local expected, complete = ls.feature.helper.getTableAssignmentType(param.vm, param.uri, ast, param.sources, source)
+            if complete then
+                for _, field in ipairs(ls.vm.getNamedRecordFields(param.vm, expected) or {}) do
+                    if field.name == ast.data[nodeId] then
+                        return field.sources
+                    end
+                end
+            end
+            return nil
+        end
+    end
+    return nil
+end
+
 --- 内置语义定义跳转：取光标处的值，定位创建该值的源码节点。
 ls.feature.provider.definition(function (param, action)
     local nodeId
@@ -545,11 +566,18 @@ ls.feature.provider.definition(function (param, action)
         return
     end
     if param.snapshot.kind[nodeId] == 'table-name' then
+        local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
         local definitions = param.vm:getTableArgumentFieldDefinitions(param.uri, nodeId)
+        if not definitions then
+            originStart, originFinish = definitionRange(param.snapshot, nodeId)
+            if param.offset > originFinish then
+                return
+            end
+            definitions = tableAssignmentFieldDefinitions(param, nodeId)
+        end
         if not definitions then
             return
         end
-        local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
         local originRange = { originStart, originFinish }
         for uri, nodes in pairs(definitions) do
             local ast = param.vm.files[uri]

@@ -3121,6 +3121,29 @@ local function expectCompletion(script, expected, kind, config)
     end
 end
 
+expectCompletion('--<??>', { '#endregion', '#region' }, ls.spec.CompletionItemKind.Snippet)
+expectCompletion('-- explanation <??>', {}, ls.spec.CompletionItemKind.Snippet)
+expectCompletion('---<??>', {}, ls.spec.CompletionItemKind.Snippet)
+expectCompletion([[local s = "--<??>"]], {}, ls.spec.CompletionItemKind.Snippet)
+expectCompletion([=[
+--[[
+--<??>
+]]
+]=], {}, ls.spec.CompletionItemKind.Snippet)
+
+TEST_FRAME('    --<!#en<??>dregion!> description', function (marks, uri)
+    local results = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#results, 1)
+    local item = results[1]
+    lt.assertEquals(item.kind, ls.spec.CompletionItemKind.Snippet)
+    lt.assertEquals(item.label, '#endregion')
+    lt.assertEquals(item.textEdit, {
+        start = marks['!'][1][1],
+        finish = marks['!'][1][2],
+        newText = '#endregion',
+    })
+end)
+
 TEST_FRAME([[
 local t = {}
 function t.myfunc() end

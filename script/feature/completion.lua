@@ -517,6 +517,40 @@ local function pushCallSnippets(action, name, signatures, mode, detail, document
 end
 
 ls.feature.provider.completion(function (param, action)
+    if not param.inComment or param.inLuaDoc then
+        return
+    end
+    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local prefix = line:match('^%s*%-%-([#%a]*)$')
+    if not prefix then
+        return
+    end
+    local lineComment
+    for _, source in ipairs(param.sources) do
+        if param.snapshot.kind[source] == 'comment' and param.snapshot.data[source] == 'line' then
+            lineComment = true
+            break
+        end
+    end
+    if not lineComment then
+        return
+    end
+    local finish = param.offset
+    while param.document.text:sub(finish + 1, finish + 1):match('[#%a]') do
+        finish = finish + 1
+    end
+    for _, marker in ipairs { '#region', '#endregion' } do
+        if marker:sub(1, #prefix) == prefix then
+            action.push {
+                label = marker,
+                kind = ls.spec.CompletionItemKind.Snippet,
+                textEdit = { start = param.offset - #prefix, finish = finish, newText = marker },
+            }
+        end
+    end
+end)
+
+ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
@@ -1276,67 +1310,11 @@ ls.feature.provider.completion(function (param, action)
     end
     local names = param.vm:getTableArgumentCompletionNames(param.uri, tableNode, param.offset)
     local ast = param.snapshot
-    local current = tableNode
-    local path = {}
-    for _, source in ipairs(ls.feature.helper.collectSources(ast, param.offset)) do
-        if ast.kind[source] == 'paren' and ast.first[source] == current then
-            current = source
-        elseif ast.kind[source] == 'table' and source ~= current then
-            local sequence = 0
-            local field = ast.first[source]
-            while field do
-                local kind = ast.kind[field]
-                local key, value
-                if kind == 'table-item' then
-                    sequence = sequence + 1
-                    key, value = sequence, ast.first[field]
-                elseif kind == 'table-name' then
-                    key, value = ast.data[field], ast.first[field]
-                elseif kind == 'table-index' then
-                    local index = ast.first[field]
-                    if ast.kind[index] == 'string' or ast.kind[index] == 'integer'
-                    or ast.kind[index] == 'float' or ast.kind[index] == 'boolean' then
-                        key, value = ast.data[index], ast.next[index]
-                    end
-                end
-                if value == current and key ~= nil then
-                    table.insert(path, 1, key)
-                    current = source
-                    break
-                end
-                field = ast.next[field]
-            end
-        elseif ast.kind[source] == 'local' or ast.kind[source] == 'assign' or ast.kind[source] == 'global' then
-            local targets, values = assignment.split(ast, source)
-            for index, value in ipairs(values) do
-                if value == current then
-                    local target = targets[index]
-                    local graph = param.vm:getGraph(param.uri)
-                    local declaration = target and (graph?.definitions[target] or target)
-                    local annotation = declaration and graph?.declaredTypes[declaration]
-                    local expected, complete
-                    if annotation then
-                        expected, complete = ls.vm.evaluateType(param.vm, param.uri, annotation)
-                    elseif ast.kind[target] == 'field' or ast.kind[target] == 'index' then
-                        expected, complete = ls.vm.getFieldExpectedValue(param.vm, param.uri, target)
-                    end
-                    if complete then
-                        for _, key in ipairs(path) do
-                            if not complete then
-                                break
-                            end
-                            expected, complete = ls.vm.evaluateTypeField(param.vm, expected, key)
-                        end
-                        if complete then
-                            for _, field in ipairs(ls.vm.getNamedRecordFields(param.vm, expected) or {}) do
-                                names[field.name] = true
-                            end
-                        end
-                    end
-                    break
-                end
-            end
-            break
+    local sources = ls.feature.helper.collectSources(ast, param.offset)
+    local expected, complete = ls.feature.helper.getTableAssignmentType(param.vm, param.uri, ast, sources, tableNode)
+    if complete then
+        for _, field in ipairs(ls.vm.getNamedRecordFields(param.vm, expected) or {}) do
+            names[field.name] = true
         end
     end
     local field = ast.first[tableNode]

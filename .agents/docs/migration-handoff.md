@@ -19,6 +19,7 @@
 - typed callback Function 候选现以 Markdown Lua 代码块展示无占位符的函数骨架，参数及变参名称与插入片段一致；精确 documentation 回归已通过，旧回调 description skip 已迁移。
 - 主人确认 `require` 模块名补全不要求复刻旧 `count=9`。旧 `completion/custom.lua` 实际未加载；已用真实 meta 中的 `ModName` 自定义段在 `feature.completion-vm` 验证前缀、空前缀、无匹配及编辑范围。测试过滤器现在会拒绝只加载了父入口的请求，详见[迁移阻碍台账](migration-blockers.md)。
 - Lua 5.5 解析和绑定补齐前置属性范围、显式全局前后的局部绑定与同名全局函数声明；`_ENV` 重绑下的见证类型由 VM 回归验收。补全 postfix 和诊断拉取旧例现由 `feature.completion-postfix`、`feature.diagnostic.pull` 实际加载。
+- 普通行注释折叠标记已迁入 `feature.completion-vm`；带声明类型的表构造键跳转已迁入 `feature.definition.types`，复用补全的赋值目标查询。旧 LuaDoc 的五条泛型迭代器成员例已由同一跳转套件覆盖。
 - 按主人确认恢复普通回调 `fun` 前缀下的 `function ()` 通用 snippet；`feature.completion-vm` 覆盖类型化骨架、关键字、通用片段及联合签名去重，并确认类字段重载仍只给匹配的类型化候选，不额外给通用片段或关键字。其他特殊签名仍待逐例核对。
 
 ## 上一轮交接（2026-12-08，仅供对照）

@@ -2,6 +2,16 @@ test.includeUri = ls.uri.encode(test.rootPath .. '/include.lua')
 
 test.includeCodes = {}
 
+test.includeCodes['stringmethods'] = [[
+---@class string: StringMethodFixture
+---@class StringMethodFixture
+string = {}
+---@param self string
+---@param start integer
+---@return string
+function string.sub(self, start) end
+]]
+
 test.includeCodes['setmetatable'] = [[
 ---@generic T: table, MT: table|nil, V
 ---@overload fun(t: T, mt: { __index: fun(self: T, key: any): V }): T & { [any]: V }

@@ -1870,6 +1870,10 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
             ---@cast signature VM.Signature
             return evaluateSignature(context, uri, ast, callee, signature)
         end
+        local overloads, ok = ls.vm.classCallOverloads(context.vm, signature)
+        if ok and overloads then
+            return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
+        end
         return nil, false
     end
     return ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)

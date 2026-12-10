@@ -25,6 +25,52 @@ local function expectType(vm, uri, node, expected)
     return value
 end
 
+do
+    local vm = newVM()
+    publishCode(vm, 'members.lua', '---@class string\n---@field marker integer\nreturn nil')
+    local _, read = publishCode(vm, 'usage.lua', "return ('text').marker")
+    expectType(vm, 'usage.lua', read, 'integer')
+
+    publishCode(vm, 'members.lua', '---@class string\n---@field marker boolean\nreturn nil')
+    expectType(vm, 'usage.lua', read, 'boolean')
+    vm:publish('members.lua', nil)
+    local value, complete = vm:evaluate('usage.lua', read)
+    lt.assertEquals(value, nil)
+    lt.assertEquals(complete, false)
+end
+
+do
+    local vm = newVM()
+    local _, localRead = publishCode(vm, 'local.lua', [[
+---@class(local) string
+---@field marker integer
+return ('text').marker
+]])
+    local _, otherRead = publishCode(vm, 'other.lua', "return ('text').marker")
+    expectType(vm, 'local.lua', localRead, 'integer')
+    local value, complete = vm:evaluate('other.lua', otherRead)
+    lt.assertEquals(value, nil)
+    lt.assertEquals(complete, false)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'declaration.lua', [[
+---@class(local) string
+---@field marker integer
+---@alias StringMarker string['marker']
+return nil
+]])
+    local _, read = publishCode(vm, 'caller.lua', [[
+---@class(local) string
+---@field marker boolean
+---@type StringMarker
+local value
+return value
+]])
+    expectType(vm, 'caller.lua', read, 'integer')
+end
+
 -- 重发同一份快照保留缓存；替换任一文件的快照使整代缓存失效。
 do
     local vm = newVM()

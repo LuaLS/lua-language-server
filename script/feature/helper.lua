@@ -106,7 +106,7 @@ function ls.feature.helper.getTableAssignmentType(vm, uri, ast, sources, tableNo
                         if not complete then
                             break
                         end
-                        expected, complete = ls.vm.evaluateTypeField(vm, expected, key)
+                        expected, complete = ls.vm.evaluateTypeField(vm, expected, key, uri)
                     end
                     return expected, complete == true
                 end

@@ -1,592 +1,53 @@
 -- luadoc 补全测试
 -- TODO: 实现 luadoc 补全 provider 后补充用例
 
-TEST_COMPLETION [[
----@cl<??>
-]] {
-	{
-		label = 'class',
-		kind  = ls.spec.CompletionItemKind.Event,
-	},
-}
+-- [MIGRATED][tag] class 标签候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class ZABC
----@class ZBBC : Z<??>
-]] {
-	{
-		label = 'ZABC',
-		kind  = ls.spec.CompletionItemKind.Class,
-	},
-}
+-- [MIGRATED][class-parent] 继承类型名前缀与自身排除见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class ZBBC
----@class ZBBC : Z<??>
-]] (nil)
+-- [MIGRATED][type-name] 类和未解析别名前缀候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class zabc
-local abcd
----@type za<??>
-]] {
-	{
-		label = 'zabc',
-		kind  = ls.spec.CompletionItemKind.Class,
-	},
-}
+-- [MIGRATED][class-parent] 继承类型名空前缀与自身排除见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@alias zabc zabb
----@type za<??>
-]] {
-	{
-		label = 'zabc',
-		kind  = ls.spec.CompletionItemKind.Class,
-	},
-}
+-- [MIGRATED][duplicate-class] 重复父类声明的精确候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class ZABC
----@class ZBBC : <??>
-]] (function (results)
-	local ok
-	for _, res in ipairs(results) do
-		if res.label == 'ZABC' then
-			ok = true
-		end
-		if res.label == 'ZBBC' then
-			error('ZBBC should not be here')
-		end
-	end
-	assert(ok, 'ZABC should be here')
-end)
+-- [MIGRATED][type-name] type 注解空前缀候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class ZBBC
----@class ZBBC : <??>
-]] (function (results)
-	for _, res in ipairs(results) do
-		if res.label == 'ZBBC' then
-			error('ZBBC should not be here')
-		end
-	end
-end)
+-- [MIGRATED][type-name] 联合类型末段与参数类型前缀候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class ZABC
----@class ZABC
----@class ZBBC : Z<??>
-]] {
-	{
-		label = 'ZABC',
-		kind  = ls.spec.CompletionItemKind.Class,
-	},
-}
+-- [MIGRATED][param-name] 参数名前缀、作用域、方法和批量片段见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class abc
-local abcd
----@type <??>
-]] (EXISTS)
+-- [MIGRATED][type-name] param 类型注解空前缀候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class zabc
-local abcd
----@type zxxx|z<??>
-]] {
-	{
-		label = 'zabc',
-		kind  = ls.spec.CompletionItemKind.Class,
-	}
-}
+-- [MIGRATED][param-declaration] 形参声明位置的名称前缀候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class ZClass
----@param x ZC<??>
-]] {
-	{
-		label = 'ZClass',
-		kind  = ls.spec.CompletionItemKind.Class,
-	},
-}
+-- [MIGRATED][param-declaration] 空前缀的未闭合与已闭合形参列表见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@param <??>
-function f(a, b, c)
-end
-]] {
-	{
-		label = 'a, b, c',
-		kind = ls.spec.CompletionItemKind.Snippet,
-		insertText = [[
-a ${1:any}
----@param b ${2:any}
----@param c ${3:any}]]
-	},
-	{
-		label = 'a',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'b',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'c',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-}
+-- [MIGRATED][tag] 函数体内 type 标签候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@param <??>
-function f(a, b, c) end
+-- [MIGRATED][class-field] 类绑定字段的精确候选见 completion-vm.lua。
 
-function f2(a) end
-]] {
-	{
-		label = 'a, b, c',
-		kind = ls.spec.CompletionItemKind.Snippet,
-		insertText = [[
-a ${1:any}
----@param b ${2:any}
----@param c ${3:any}]]
-	},
-	{
-		label = 'a',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'b',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'c',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-}
+-- [MIGRATED][overload-call] 重载和基础签名的候选及插入文本见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@param aa<??>
-function f(aaa, bbb, ccc)
-end
-]] {
-	{
-		label = 'aaa',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-}
+-- [MIGRATED][optional-call] 多个可选参数及变参的调用候选和片段见 completion-vm.lua。
 
-TEST_COMPLETION [[
-local function f()
-	---@param <??>
-	function f(a, b, c)
-	end
-end
-]] {
-	{
-		label = 'a, b, c',
-		kind = ls.spec.CompletionItemKind.Snippet,
-		insertText = [[
-a ${1:any}
----@param b ${2:any}
----@param c ${3:any}]]
-	},
-	{
-		label = 'a',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'b',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'c',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-}
+-- [MIGRATED][function-param-call] 函数类型参数的调用候选及插入文本见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@param <??>
-function mt:f(a, b, c, ...)
-end
-]] {
-	{
-		label = 'a, b, c, ...',
-		kind = ls.spec.CompletionItemKind.Snippet,
-		insertText = [[
-a ${1:any}
----@param b ${2:any}
----@param c ${3:any}
----@param ... ${4:any}]],
-	},
-	{
-		label = 'self',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'a',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'b',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'c',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = '...',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-}
+-- [MIGRATED][array-class-field] 类数组元素字段候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@param aaa <??>
-function f(aaa, bbb, ccc)
-end
-]] (EXISTS)
+-- [MIGRATED][field-type-conflict] 字段声明与函数写入的双候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@param xyz Class
----@param xxx Class
-function f(x<??>)
-]] {
-	{
-		label = 'xyz, xxx',
-		kind = ls.spec.CompletionItemKind.Snippet,
-	},
-	{
-		label = 'xyz',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'xxx',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-}
+-- [MIGRATED][callback-snippet] 函数类型回调的三项候选及编辑范围见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@param xyz Class
----@param xxx Class
-function f(<??>
-]] {
-	{
-		label = 'xyz, xxx',
-		kind = ls.spec.CompletionItemKind.Snippet,
-	},
-	{
-		label = 'xyz',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'xxx',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-}
+-- [MIGRATED][table-call-fields] 调用实参表的字段候选及已写字段过滤见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@param xyz Class
----@param xxx Class
-function f(<??>)
-]] {
-	{
-		label = 'xyz, xxx',
-		kind = ls.spec.CompletionItemKind.Snippet,
-	},
-	{
-		label = 'xyz',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-	{
-		label = 'xxx',
-		kind = ls.spec.CompletionItemKind.Interface,
-	},
-}
+-- [MIGRATED][table-call-position] 已完成名称元素后的空白位置无候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
-local function f()
-	---@t<??>
-end
-]] {
-	{
-		label = 'type',
-		kind = ls.spec.CompletionItemKind.Event,
-	},
-}
+-- [MIGRATED][table-call-fields] 类字段关键字前缀候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class Class
----@field name string
----@field id integer
-local mt = {}
-mt.<??>
-]] {
-	{
-		label = 'id',
-		kind = ls.spec.CompletionItemKind.Field,
-	},
-	{
-		label = 'name',
-		kind = ls.spec.CompletionItemKind.Field,
-	},
-}
+-- [MIGRATED][table-call-position] 记录实参数组元素位置的嵌套表无候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@overload fun(a: any, b: any)
-local function zzzz(a) end
-zzzz<??>
-]] {
-	{
-		label = 'zzzz(a)',
-		kind  = ls.spec.CompletionItemKind.Function,
-		insertText = 'zzzz',
-	},
-	{
-		label = 'zzzz(a)',
-		kind  = ls.spec.CompletionItemKind.Snippet,
-		insertText = 'zzzz(${1:a})',
-	},
-	{
-		label = 'zzzz(a, b)',
-		kind  = ls.spec.CompletionItemKind.Function,
-		insertText = 'zzzz',
-	},
-	{
-		label = 'zzzz(a, b)',
-		kind  = ls.spec.CompletionItemKind.Snippet,
-		insertText = 'zzzz(${1:a}, ${2:b})',
-	},
-}
-
-TEST_COMPLETION [[
----@param a any
----@param b? any
----@param c? any
----@vararg any
-local function foo(a, b, c, ...) end
-foo<??>
-]] {
-	include = true,
-	{
-		label = 'foo(a, b, c, ...)',
-		kind  = ls.spec.CompletionItemKind.Function,
-		insertText = 'foo',
-	},
-	{
-		label = 'foo(a, b, c, ...)',
-		kind  = ls.spec.CompletionItemKind.Snippet,
-		insertText = 'foo(${1:a}, ${2:b?}, ${3:c?}, ${4:...})',
-	},
-}
-
-TEST_COMPLETION [[
----@param a? any
----@param b? any
----@param c? any
----@vararg any
-local function foo(a, b, c, ...) end
-foo<??>
-]] {
-	include = true,
-	{
-		label = 'foo(a, b, c, ...)',
-		kind  = ls.spec.CompletionItemKind.Function,
-		insertText = 'foo',
-	},
-	{
-		label = 'foo(a, b, c, ...)',
-		kind  = ls.spec.CompletionItemKind.Snippet,
-		insertText = 'foo(${1:a?}, ${2:b?}, ${3:c?}, ${4:...})',
-	},
-}
-
-TEST_COMPLETION [[
----@param f fun(a: any, b: any)
-local function foo(f) end
-foo<??>
-]] {
-	include = true,
-	{
-		label = 'foo(f)',
-		kind  = ls.spec.CompletionItemKind.Function,
-		insertText = 'foo',
-	},
-	{
-		label = 'foo(f)',
-		kind  = ls.spec.CompletionItemKind.Snippet,
-		insertText = 'foo(${1:f})',
-	},
-}
-
-TEST_COMPLETION [[
---- @diagnostic disable: unused-local
---- @class Test2
---- @field world integer
-local Test2 = {}
-
---- @type Test2
-local tdirect
---- @type Test2[]
-local tarray
-
-local b = tdirect
-local c = tarray[1].<??>
-]] (EXISTS)
-
-TEST_COMPLETION [[
----@class C
----@field GGG number
-local t = {}
-
-t.GGG = function ()
-end
-
-t.GGG<??>
-]] {
-	{
-		label = 'GGG',
-		kind  = ls.spec.CompletionItemKind.Field,
-	},
-	{
-		label = 'GGG()',
-		kind  = ls.spec.CompletionItemKind.Function,
-	},
-}
-
-TEST_COMPLETION [[
----@param f fun(a: any, b: any):boolean
-local function f(f) end
-
-f(fun<??>)
-]] {
-	{
-		label    = 'fun(a: any, b: any):boolean',
-		kind     = ls.spec.CompletionItemKind.Function,
-		textEdit = {
-			newText = 'function (${1:a}, ${2:b})\n\t$0\nend',
-			start   = 30002,
-			finish  = 30005,
-		}
-	},
-	{
-		label = 'function',
-		kind  = ls.spec.CompletionItemKind.Keyword,
-	},
-	{
-		label = 'function ()',
-		kind  = ls.spec.CompletionItemKind.Snippet,
-	}
-}
-
-TEST_COMPLETION [[
----@class cc
----@field aaa number # a1
----@field bbb number # a2
-
----@param x cc
-local function f(x) end
-
-f({
-    <??>
-})
-]] {
-	{
-		label = 'aaa',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-	{
-		label = 'bbb',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-}
-
-TEST_COMPLETION [[
----@class cc
----@field aaa number # a1
----@field bbb number # a2
-
----@param x cc
-local function f(x) end
-
-f({
-    aaa = 1,
-    <??>
-})
-]] {
-	{
-		label = 'bbb',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-}
-
-TEST_COMPLETION [[
----@class cc
----@field aaa number # a1
----@field bbb number # a2
-
----@param x cc
-local function f(x) end
-
-f({aaa = 1,<??>})
-]] {
-	{
-		label = 'bbb',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-}
-
-TEST_COMPLETION [[
----@class cc
----@field aaa number # a1
----@field bbb number # a2
-
----@param x cc
-local function f(x) end
-
-f({aaa <??>})
-]] (nil)
-
-TEST_COMPLETION [[
----@class cc
----@field iffff number # a1
-
----@param x cc
-local function f(x) end
-
-f({if<??>})
-]] {
-	include = true,
-	{
-		label = 'iffff',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-}
-
-TEST_COMPLETION [[
----@class cc
----@field aaa number # a1
----@field bbb number # a2
-
----@param x cc
-local function f(x) end
-
-f({
-    {
-        <??>
-    }
-})
-]] (nil)
-
-TEST_COMPLETION [[
----@return string
-local function f() end
-
-local s = f()
-
-s.<??>
-]] (EXISTS)
+-- [MIGRATED][basic-type-method] 字符串返回值的库声明方法候选见 completion-vm.lua。
 
 -- [CONFIRMED-DIFFERENCE][documentation] 按主人确认显示源 LuaDoc 原文，不恢复旧格式化代码块；现行回归见 completion-vm.lua。
 -- TEST_COMPLETION [[
@@ -608,312 +69,95 @@ s.<??>
 -- 	},
 -- }
 
-TEST_COMPLETION [[
----@class AAA
+-- [MIGRATED][duplicate-class] 重复类声明的类型与继承候选去重见 completion-vm.lua。
 
----@class AAA
+-- [MIGRATED][table-call-fields] 类字段前缀及第二参数表实参见 completion-vm.lua。
 
----@type AAA<??>
-]] {
-	[1] = {
-		label = 'AAA',
-		kind  = ls.spec.CompletionItemKind.Class,
-	}
-}
+-- [MIGRATED][class-inherited-method] 子类绑定表的继承方法候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class AAA
+-- [CONFIRMED-DIFFERENCE][quoted-string-literal] 主人已确认 LuaDoc 字符串字面量中的内层引号属于实际值，不按旧行为剥除；正常字面量重载与枚举回归见 completion-vm.lua。
+-- TEST_COMPLETION [[
+-- --- @class Emit
+-- --- @field on fun(self: Emit, eventName: string, cb: function)
+-- --- @field on fun(self: Emit, eventName: '"died"', cb: fun(i: integer))
+-- --- @field on fun(self: Emit, eventName: '"won"', cb: fun(s: string))
+-- local emit = {}
+--
+-- emit:on('<??>')
+-- ]] (EXISTS)
+--
+-- TEST_COMPLETION [[
+-- --- @class Emit
+-- --- @field on fun(eventName: string, cb: function)
+-- --- @field on fun(eventName: '"died"', cb: fun(i: integer))
+-- --- @field on fun(eventName: '"won"', cb: fun(s: string))
+-- local emit = {}
+--
+-- emit.on('died', <??>)
+-- ]] {
+-- 	[1] = {
+-- 		label    = 'fun(i: integer)',
+-- 		kind     = ls.spec.CompletionItemKind.Function,
+-- 	}
+-- }
+--
+-- TEST_COMPLETION [[
+-- --- @class Emit
+-- --- @field on fun(self: Emit, eventName: string, cb: function)
+-- --- @field on fun(self: Emit, eventName: '"died"', cb: fun(i: integer))
+-- --- @field on fun(self: Emit, eventName: '"won"', cb: fun(s: string))
+-- local emit = {}
+--
+-- emit:on('won', <??>)
+-- ]] {
+-- 	[1] = {
+-- 		label    = 'fun(s: string)',
+-- 		kind     = ls.spec.CompletionItemKind.Function,
+-- 	}
+-- }
+--
+-- TEST_COMPLETION [[
+-- --- @class Emit
+-- --- @field on fun(self: Emit, eventName: string, cb: function)
+-- --- @field on fun(self: Emit, eventName: '"died"', cb: fun(i: integer))
+-- --- @field on fun(self: Emit, eventName: '"won"', cb: fun(s: string))
+-- local emit = {}
+--
+-- emit.on(emit, 'won', <??>)
+-- ]] {
+-- 	[1] = {
+-- 		label    = 'fun(s: string)',
+-- 		kind     = ls.spec.CompletionItemKind.Function,
+-- 	}
+-- }
 
----@class AAA
-
----@class BBB: AAA<??>
-]] {
-	[1] = {
-		label = 'AAA',
-		kind  = ls.spec.CompletionItemKind.Class,
-	}
-}
-
-TEST_COMPLETION [[
----@class A
----@field zzzz number
-
----@param x A
-local function f(x) end
-
-f({zzz<??>})
-]] {
-	[1] = {
-		label = 'zzzz',
-		kind  = ls.spec.CompletionItemKind.Property,
-	}
-}
-
-TEST_COMPLETION [[
----@class A
----@field zzzz number
-
----@param y A
-local function f(x, y) end
-
-f(1, {<??>})
-]] {
-	[1] = {
-		label = 'zzzz',
-		kind  = ls.spec.CompletionItemKind.Property,
-	}
-}
-
-TEST_COMPLETION [[
----@class class1
-class1 = {}
-
-function class1:method1() end
-
----@class class2 : class1
-class2 = {}
-
-class2:<??>
-]] {
-	[1] = EXISTS,
-}
-
-TEST_COMPLETION [[
---- @class Emit
---- @field on fun(self: Emit, eventName: string, cb: function)
---- @field on fun(self: Emit, eventName: '"died"', cb: fun(i: integer))
---- @field on fun(self: Emit, eventName: '"won"', cb: fun(s: string))
-local emit = {}
-
-emit:on('<??>')
-]] (EXISTS)
-
-TEST_COMPLETION [[
---- @class Emit
---- @field on fun(eventName: string, cb: function)
---- @field on fun(eventName: '"died"', cb: fun(i: integer))
---- @field on fun(eventName: '"won"', cb: fun(s: string))
-local emit = {}
-
-emit.on('died', <??>)
-]] {
-	[1] = {
-		label    = 'fun(i: integer)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	}
-}
-
-TEST_COMPLETION [[
---- @class Emit
---- @field on fun(self: Emit, eventName: string, cb: function)
---- @field on fun(self: Emit, eventName: '"died"', cb: fun(i: integer))
---- @field on fun(self: Emit, eventName: '"won"', cb: fun(s: string))
-local emit = {}
-
-emit:on('won', <??>)
-]] {
-	[1] = {
-		label    = 'fun(s: string)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	}
-}
-
-TEST_COMPLETION [[
---- @class Emit
---- @field on fun(self: Emit, eventName: string, cb: function)
---- @field on fun(self: Emit, eventName: '"died"', cb: fun(i: integer))
---- @field on fun(self: Emit, eventName: '"won"', cb: fun(s: string))
-local emit = {}
-
-emit.on(emit, 'won', <??>)
-]] {
-	[1] = {
-		label    = 'fun(s: string)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	}
-}
-
-TEST_COMPLETION [[
---- @alias event.AAA "AAA"
---- @alias event.BBB "BBB"
-
---- @class Emit
---- @field on fun(self: Emit, eventName: string, cb: function)
---- @field on fun(self: Emit, eventName: event.AAA, cb: fun(i: integer))
---- @field on fun(self: Emit, eventName: event.BBB, cb: fun(s: string))
-local emit = {}
-
-emit:on('AAA', <??>)
-]] {
-	[1] = {
-		label    = 'fun(i: integer)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	}
-}
+-- [MIGRATED][overload-alias-callback] 别名重载的首分支回调候选见 completion-vm.lua。
 
 -- [MIGRATED][overload-alias] 多行字面量别名的类方法重载枚举见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class ZZZZZ.XXXX
----@class ZZZZZ.XXXX
----@class ZZZZZ.XXXX
----@class ZZZZZ.XXXX
----@class ZZZZZ.XXXX
-
----@type <??>
-]] (function (results)
-	local count = 0
-	for _, res in ipairs(results) do
-		if res.label == 'ZZZZZ.XXXX' then
-			count = count + 1
-		end
-	end
-	assert(count == 1)
-end)
+-- [MIGRATED][duplicate-class] 多次重复的限定类名候选去重见 completion-vm.lua。
 
 -- [MIGRATED][cast-local] 空前缀局部变量候选见 completion-vm.lua。
 
 -- [MIGRATED][cast-local] 局部变量前缀与编辑范围见 completion-vm.lua。
 
-TEST_COMPLETION [[
---- @alias event.AAA "AAA"
---- @alias event.BBB "BBB"
-
---- @class Emit
---- @field on fun(self: Emit, eventName: string, cb: function)
---- @field on fun(self: Emit, eventName: event.AAA, cb: fun(i: integer))
---- @field on fun(self: Emit, eventName: event.BBB, cb: fun(s: string))
-local emit = {}
-
-emit:on('BBB', <??>)
-]] {
-	[1] = {
-		label    = 'fun(s: string)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	}
-}
+-- [MIGRATED][overload-alias-callback] 别名重载的第二分支回调候选见 completion-vm.lua。
 
 -- [MIGRATED][iolib-table] iolib 表构造字段候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class AAA.BBB
+-- [MIGRATED][qualified-type] 限定类名的精确候选及编辑范围见 completion-vm.lua。
 
----@type AAA.<??>
-]] {
-	{
-		label = 'AAA.BBB',
-		kind  = ls.spec.CompletionItemKind.Class,
-		textEdit = {
-			range = {
-				start = {
-					line = 2,
-						character = 10,
-				},
-				['end'] = {
-					line = 2,
-					character = 13,
-				},
-			},
-			newText = 'AAA.BBB',
-		},
-	}
-}
+-- [MIGRATED][numeric-field] 数字索引的精确候选及编辑范围见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@type {[1]: number}
-local t
+-- [MIGRATED][declared-function-field] 类绑定上函数字段的冒号候选见 completion-vm.lua。
 
-t.<??>
-]] {
-	{
-		label = '1',
-		kind  = ls.spec.CompletionItemKind.Field,
-		textEdit = {
-			newText = '[1]',
-			range = {
-				start = { line = 3, character = 1 },
-				['end'] = { line = 3, character = 2 },
-			},
-		},
-	},
-}
+-- [MIGRATED][table-field-callback] 类型化表字段值的回调骨架候选见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class Class
----@field on fun()
-local c
+-- [MIGRATED][record-shorthand] 匿名记录形参与无括号表构造调用见 completion-vm.lua。
 
-c:<??>
-]] {
-	{
-		label = 'on',
-		kind  = ls.spec.CompletionItemKind.Field,
-	}
-}
+-- [MIGRATED][recursive-alias] 递归数组别名的字符串补全空结果见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class A
----@field f fun(x: string): string
-
----@type A
-local t = {
-    f = <??>
-}
-]] {
-	{
-		label = 'fun(x: string):string',
-		kind  = ls.spec.CompletionItemKind.Function,
-	}
-}
-
-TEST_COMPLETION [[
----@param x {damage: integer, count: integer, health:integer}
-local function f(x) end
-
-f {<??>}
-]] {
-	{
-		label = 'count',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-	{
-		label = 'damage',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-	{
-		label = 'health',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-}
-
-TEST_COMPLETION [[
----@alias Foo Foo[]
----@type Foo
-local foo
-foo = {"<??>"}
-]] (nil)
-
-TEST_COMPLETION [[
----@class c
----@field abc fun()
----@field abc2 fun()
-
----@param p c
-local function f(p) end
-
-f({
-    abc = function(s)
-        local abc3
-        abc<??>
-    end,
-})
-]] {
-	include = true,
-	{
-		label = 'abc3',
-		kind  = ls.spec.CompletionItemKind.Variable,
-	},
-}
+-- [MIGRATED][callback-local] 表实参嵌套回调内的局部变量候选见 completion-vm.lua。
 
 -- [CONFIRMED-DIFFERENCE][documentation] 普通和带引号字段均显示源 LuaDoc 原文；旧格式化代码块仅保留作对照，现行回归见 completion-vm.lua。
 -- Cared['description'] = true
@@ -958,108 +202,9 @@ f({
 -- }
 -- Cared['description'] = false
 
-TEST_COMPLETION [[
----@class A
-local M = {}
+-- [MIGRATED][class-method] 普通类实例的点号、冒号方法与静态函数候选见 completion-vm.lua。
 
-function M:method1()
-end
-
-function M.static1(tt)
-end
-
-function M:method2()
-end
-
-function M.static2(tt)
-end
-
----@type A
-local a
-
-a.<??>
-]] {
-	{
-		label ='static1(tt)',
-		kind  = ls.spec.CompletionItemKind.Function,
-	},
-	{
-		label ='static2(tt)',
-		kind  = ls.spec.CompletionItemKind.Function,
-	},
-	{
-		label ='method1(self)',
-		kind  = ls.spec.CompletionItemKind.Method,
-	},
-	{
-		label ='method2(self)',
-		kind  = ls.spec.CompletionItemKind.Method,
-	},
-}
-
-TEST_COMPLETION [[
----@class A
-local M = {}
-
-function M:method1()
-end
-
-function M.static1(tt)
-end
-
-function M:method2()
-end
-
-function M.static2(tt)
-end
-
----@type A
-local a
-
-a:<??>
-]] {
-	{
-		label ='method1()',
-		kind  = ls.spec.CompletionItemKind.Method,
-	},
-	{
-		label ='method2()',
-		kind  = ls.spec.CompletionItemKind.Method,
-	},
-	{
-		label ='static1()',
-		kind  = ls.spec.CompletionItemKind.Function,
-	},
-	{
-		label ='static2()',
-		kind  = ls.spec.CompletionItemKind.Function,
-	},
-}
-
-TEST_COMPLETION [[
----@class A
----@field x number
----@field y? number
----@field z number
-
----@type A
-local t = {
-    <??>
-}
-]] {
-	{
-		label = 'x',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-	{
-		label = 'z',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-	{
-		label = 'y?',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-}
+-- [MIGRATED][optional-property] 可选字段标签与插入文本见 completion-vm.lua。
 
 -- [MIGRATED][description] 字面量枚举注释 description 见 completion-vm.lua。
 -- TEST_COMPLETION [[
@@ -1121,11 +266,7 @@ local t = {
 -- 	},
 -- }
 
-TEST_COMPLETION [[
----@type string
-local s
-s.<??>
-]] (EXISTS)
+-- [MIGRATED][basic-type-method] 标注字符串变量的成员候选见 completion-vm.lua。
 
 -- [CONFIRMED-DIFFERENCE][typed-table-enum] 主人确认已知键保留 Field 分类，不恢复旧 Enum；候选回归见 completion-vm.lua。
 -- TEST_COMPLETION [[
@@ -1152,629 +293,44 @@ s.<??>
 -- 	},
 -- }
 
-TEST_COMPLETION [[
----@class A.B.C
-local m
+-- [MIGRATED][field-call-snippet] 类字段函数在 callSnippet=Both/Replace/Disable 下的 Function 与 Snippet 候选见 completion-vm.lua。
 
-function m.f()
-end
+-- [MIGRATED][class-overload] 类声明及限定类名的 @overload 表实参候选见 completion-vm.lua。
 
-m.f<??>
-]] {
-	{
-		label  = "f()",
-		kind   = ls.spec.CompletionItemKind.Function,
-		insertText = EXISTS,
-	},
-	{
-		label  = "f()",
-		kind   = ls.spec.CompletionItemKind.Snippet,
-		insertText = 'f()',
-	},
-}
+-- [MIGRATED][generic-class] 泛型类实例的点号、冒号字段与方法补全见 completion-vm.lua。
 
-TEST_COMPLETION [[
----@class A
----@overload fun(x: {id: string})
+-- [MIGRATED][table-call-count] 两字段记录表实参的候选数量见 completion-vm.lua。
 
----@generic T
----@param t `T`
----@return T
-local function new(t) end
+-- [MIGRATED][overload-word] 局部及全局函数的重载 Function 候选见 completion-vm.lua。
 
-new 'A' {
-    <??>
-}
-]] {
-	{
-		label = 'id',
-		kind  = ls.spec.CompletionItemKind.Property,
-	}
-}
+-- [CONFIRMED-DIFFERENCE][virtual-overload] 按 2026-12-07 主人确认的虚函数规则，无注解变参声明完全覆盖全部重载故省略基础签名 `fff(...)`；现行回归验证输出 `fff(x)` 与 `fff(x, y)`，见 completion-vm.lua。
+-- TEST_COMPLETION [[
+-- ---@overload fun(x: number)
+-- ---@overload fun(x: number, y: number)
+-- function t.fff(...)
+-- end
+--
+-- t.fff<??>
+-- ]] {
+-- 	care = {
+-- 		kind = ls.spec.CompletionItemKind.Function,
+-- 		label = 'fff(...)',
+-- 	},
+-- 	{
+-- 		label    = 'fff(...)',
+-- 		kind     = ls.spec.CompletionItemKind.Function,
+-- 	},
+-- }
 
-TEST_COMPLETION [[
----@class namespace.A
----@overload fun(x: {id: string})
+-- [MIGRATED][public-field] 私有或受保护字段并存时，公开字段的候选见 completion-vm.lua；旧例未断言隐藏其他字段。
 
----@generic T
----@param t namespace.`T`
----@return T
-local function new(t) end
+-- [MIGRATED][see-class] see 注解的类名候选见 completion-vm.lua。
 
-new 'A' {
-    <??>
-}
-]] {
-	{
-		label = 'id',
-		kind  = ls.spec.CompletionItemKind.Property,
-	}
-}
+-- [CONFIRMED-DIFFERENCE][vararg-completion] 2026-12-10 主人确认补全不提供顶层隐式 `...` Variable 候选；以下类型化数组嵌套表、空位置、回调体与 `@vararg` 表实参的字段与函数候选回归均已迁入 completion-vm.lua。
+-- （原 12 例均以 `...` Variable 存在性或空前缀 nil 作为探针，已对照核验并迁入有效语义断言。）
 
-TEST_COMPLETION [[
----@class Array<T>: { [integer]: T }
----@field length integer
-local Array
+-- [MIGRATED][typed-table-fields] 类类型表构造的精确字段及前缀候选见 completion-vm.lua。
 
-function Array:push() end
+-- [MIGRATED][numeric-alias-comments] 调用前额外数字注释仍无 EnumMember 候选见 completion-vm.lua。
 
----@type Array<string>
-local a
-print(a.<??>)
-]] {
-	include = true,
-	{
-		label = 'length',
-		kind  = ls.spec.CompletionItemKind.Field,
-	},
-	{
-		label = 'push(self)',
-		kind  = ls.spec.CompletionItemKind.Method,
-	},
-}
-
-TEST_COMPLETION [[
----@class Array<T>: { [integer]: T }
----@field length integer
-local Array
-
-function Array:push() end
-
----@type Array<string>
-local a
-print(a:<??>)
-]] {
-	{
-		label = 'push()',
-		kind  = ls.spec.CompletionItemKind.Method,
-	},
-}
-
-TEST_COMPLETION [[
----@class Options
----@field page number
----@field active boolean
-
----@param opts Options
-local function acceptOptions(opts) end
-
-acceptOptions({
-<??>
-})
-]] (function (results)
-	assert(#results == 2)
-end)
-
-TEST_COMPLETION [[
----@overload fun(x: number)
----@overload fun(x: number, y: number)
-local function fff(...)
-end
-
-fff<??>
-]] {
-	care = {
-		kind = ls.spec.CompletionItemKind.Function,
-		label = {
-			'fff(x)',
-			'fff(x, y)',
-		},
-	},
-	include = true,
-	{
-		label    = 'fff(x)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	},
-	{
-		label    = 'fff(x, y)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	},
-}
-
-TEST_COMPLETION [[
----@overload fun(x: number)
----@overload fun(x: number, y: number)
-function fff(...)
-end
-
-fff<??>
-]] {
-	care = {
-		kind = ls.spec.CompletionItemKind.Function,
-		label = {
-			'fff(x)',
-			'fff(x, y)',
-		},
-	},
-	include = true,
-	{
-		label    = 'fff(x)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	},
-	{
-		label    = 'fff(x, y)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	},
-}
-
-TEST_COMPLETION [[
----@overload fun(x: number)
----@overload fun(x: number, y: number)
-function t.fff(...)
-end
-
-t.fff<??>
-]] {
-	care = {
-		kind = ls.spec.CompletionItemKind.Function,
-		label = 'fff(...)',
-	},
-	{
-		label    = 'fff(...)',
-		kind     = ls.spec.CompletionItemKind.Function,
-	},
-}
-
-TEST_COMPLETION [[
----@class A
----@field private x number
----@field y number
-
----@type A
-local t
-
-t.<??>
-]] {
-	care = {
-		kind = ls.spec.CompletionItemKind.Field,
-		label = 'y',
-	},
-	{
-		label    = 'y',
-		kind     = ls.spec.CompletionItemKind.Field,
-	},
-}
-
-TEST_COMPLETION [[
----@class A
----@field private x number
----@field protected y number
----@field z number
-
----@class B: A
-local t
-
-t.<??>
-]] {
-	care = {
-		kind = ls.spec.CompletionItemKind.Field,
-		label = 'z',
-	},
-	{
-		label    = 'z',
-		kind     = ls.spec.CompletionItemKind.Field,
-	},
-}
-
-TEST_COMPLETION [[
----@class A
----@field private x number
----@field protected y number
----@field z number
-
----@class B: A
-
----@type B
-local t
-
-t.<??>
-]] {
-	care = {
-		kind = ls.spec.CompletionItemKind.Field,
-		label = 'z',
-	},
-	{
-		label    = 'z',
-		kind     = ls.spec.CompletionItemKind.Field,
-	},
-}
-
-TEST_COMPLETION [[
----@class ABCD
-
----@see ABCD<??>
-]] {
-	care = {
-		kind = ls.spec.CompletionItemKind.Class,
-		label = 'ABCD',
-	},
-	{
-		label    = 'ABCD',
-		kind     = ls.spec.CompletionItemKind.Class,
-	},
-}
-
-	TEST_COMPLETION [[
-	---@class OptionObj
-	---@field a boolean
-	---@field b boolean
-
-	---@type OptionObj[]
-	local l = { {<??>} }
-	]] {
-		care = {
-			kind = ls.spec.CompletionItemKind.Variable,
-			label = '...',
-		},
-		{
-			label = '...',
-			kind = ls.spec.CompletionItemKind.Variable,
-		}
-	}
-
-	TEST_COMPLETION [[
-	---@class OptionObj
-	---@field a boolean
-	---@field b boolean
-
-	---@type OptionObj[]
-	local l = { <??> }
-	]] {
-		care = {
-			kind = ls.spec.CompletionItemKind.Variable,
-			label = '...',
-		},
-		{
-			label = '...',
-			kind = ls.spec.CompletionItemKind.Variable,
-		},
-	}
-
-	TEST_COMPLETION [[
-	---@class OptionObj
-	---@field a boolean
-	---@field b boolean
-
-	---@type OptionObj[]
-	local l = <??>
-	]] (nil)
-
-	TEST_COMPLETION [[
-	---@class OptionObj
-	---@field a boolean
-	---@field b boolean
-	---@field children OptionObj[]
-
-	---@type OptionObj[]
-	local l = {
-	    {
-	        a = true,
-	        children = { {<??>} }
-	    }
-	}
-	]] {
-		care = {
-			kind = ls.spec.CompletionItemKind.Variable,
-			label = '...',
-		},
-		{
-			label = '...',
-			kind = ls.spec.CompletionItemKind.Variable,
-		}
-	}
-
-	TEST_COMPLETION [[
-	---@class OptionObj
-	---@field a boolean
-	---@field b boolean
-	---@field children OptionObj[]
-
-	---@type OptionObj[]
-	local l = {
-	    {
-	        children = {<??>}
-	    }
-	}
-	]] {
-		care = {
-			kind = ls.spec.CompletionItemKind.Variable,
-			label = '...',
-		},
-		{
-			label = '...',
-			kind = ls.spec.CompletionItemKind.Variable,
-		},
-	}
-
-	TEST_COMPLETION [[
-	---@class OptionObj
-	---@field a boolean
-	---@field b boolean
-	---@field children OptionObj[]
-
-	---@type OptionObj[]
-	local l = {
-	    {
-	        children = <??>
-	    }
-	}
-	]] {
-		care = {
-			kind = ls.spec.CompletionItemKind.Variable,
-			label = '...',
-		},
-		{
-			label = '...',
-			kind = ls.spec.CompletionItemKind.Variable,
-		},
-	}
-
-	TEST_COMPLETION [[
-	---@class OptionObj
-	---@field a boolean
-	---@field b boolean
-	---@param x OptionObj[]
-	function f(x)
-	end
-
-	f({ {<??>} })
-	]] (nil)
-
-	TEST_COMPLETION [[
-	---@class OptionObj
-	---@field a boolean
-	---@field b boolean
-	---@param x OptionObj[]
-	function f(x)
-	end
-
-	f({<??>})
-	]] {
-		care = {
-			kind = ls.spec.CompletionItemKind.Variable,
-			label = '...',
-		},
-		{
-			label = '...',
-			kind = ls.spec.CompletionItemKind.Variable,
-		},
-	}
-
-	TEST_COMPLETION [[
-	---@class OptionObj
-	---@field a boolean
-	---@field b boolean
-	---@param x OptionObj[]
-	function f(x)
-	end
-
-	f(<??>)
-	]] (nil)
-
-	TEST_COMPLETION [[
-	---this is
-	---a multi line
-	---comment
-	---@alias XXXX
-	---comment 1
-	---comment 1
-	---| 1
-	---comment 2
-	---comment 2
-	---| 2
-
-	---@param x XXXX
-	local function f(x)
-	end
-
-	f(<??>)
-	]] {
-		care = {
-			kind = ls.spec.CompletionItemKind.EnumMember,
-		},
-	}
-
-	TEST_COMPLETION [[
-	---@param x function | 'function () end'
-	function f(x)
-	end
-
-	f(function ()
-	    <??>
-	end)
-	]] {
-		care = function (item)
-			return item.label == '...'
-				or item.label == 'f'
-				or item.label == 'f(x)'
-		end,
-		include = true,
-		{
-			label = '...',
-		},
-		{
-			label = 'f',
-		},
-		{
-			label = 'f(x)',
-			insertText = 'f',
-		},
-		{
-			label = 'f(x)',
-			insertText = 'f(${1:x})',
-		},
-	}
-
-	TEST_COMPLETION [[
-	---@class C
-	---@field x number
-	---@field y number
-
-	---@vararg C
-	local function f(x, ...)
-	end
-
-	f(1, {
-	    <??>
-	})
-	]] {
-		care = function (item)
-			return item.label == '...'
-				or item.label == 'f(x, ...)'
-		end,
-		include = true,
-		{
-			label = '...',
-		},
-		{
-			label = 'f(x, ...)',
-			insertText = 'f',
-		},
-		{
-			label = 'f(x, ...)',
-			insertText = 'f(${1:x}, ${2:...})',
-		}
-	}
-
-	TEST_COMPLETION [[
-	---@class C
-	---@field x number
-	---@field y number
-
-	---@vararg C
-	local function f(x, ...)
-	end
-
-	f(1, {}, {}, {
-	    <??>
-	})
-	]] {
-		care = function (item)
-			return item.label == '...'
-				or item.label == 'f(x, ...)'
-		end,
-		include = true,
-		{
-			label = '...',
-		},
-		{
-			label = 'f(x, ...)',
-			insertText = 'f',
-		},
-		{
-			label = 'f(x, ...)',
-			insertText = 'f(${1:x}, ${2:...})',
-		}
-	}
-
-	TEST_COMPLETION [[
-	---@class C
-	---@field x number
-	---@field y number
-
-	---@type C
-	local t = {
-	    <??>
-	}
-
-	]] {
-		{
-			label = 'x',
-			kind  = ls.spec.CompletionItemKind.Property,
-		},
-		{
-			label = 'y',
-			kind  = ls.spec.CompletionItemKind.Property,
-		}
-	}
-
-	TEST_COMPLETION [[
-	---@class C
-	---@field x number
-	---@field y number
-
-	---@type C
-	local t = {
-	    x<??>
-	}
-
-	]] {
-		include = true,
-		{
-			label = 'x',
-			kind  = ls.spec.CompletionItemKind.Property,
-		},
-	}
-
-	TEST_COMPLETION [[
-	---this is
-	---a multi line
-	---comment
-	---@alias XXXX
-	---comment 1
-	---comment 1
-	---| 1
-	---comment 2
-	---comment 2
-	---| 2
-	---@param x XXXX
-	local function f(x)
-	end
-
-	---comment 3
-	---comment 3
-	---| 3
-
-	f(<??>)
-	]] {
-		care = {
-			kind = ls.spec.CompletionItemKind.EnumMember,
-		},
-	}
-
-TEST_COMPLETION [[
----@class A
----@field x number
----@field y? number
----@field z number
-
----@param t A
-local function f(t) end
-
-f {
-    <??>
-}
-]] {
-	{
-		label = 'x',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-	{
-		label = 'y',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-	{
-		label = 'z',
-		kind  = ls.spec.CompletionItemKind.Property,
-	},
-}
+-- [MIGRATED][optional-property] 调用实参的可选字段统一按主人确认显示 `y?`；回归见 completion-vm.lua。

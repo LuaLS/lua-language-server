@@ -136,7 +136,7 @@ local function undefinedEnvChildProvider(param, callback)
                 end
                 firstAnnotation = firstAnnotation or annotationNode
                 local declared, resolved = ls.vm.evaluateType(vm, param.uri, annotationNode)
-                local _, _, status = ls.vm.evaluateTypeField(vm, declared, ast.data[node])
+                local _, _, status = ls.vm.evaluateTypeField(vm, declared, ast.data[node], param.uri)
                 if not resolved or status ~= 'missing' then
                     missing = false
                     break
@@ -149,7 +149,7 @@ local function undefinedEnvChildProvider(param, callback)
             if complete and base ~= vm.environment then
                 local value, resolved = ls.vm.evaluateType(vm, param.uri, annotation)
                 if resolved then
-                    local _, _, status = ls.vm.evaluateTypeField(vm, value, ast.data[node])
+                    local _, _, status = ls.vm.evaluateTypeField(vm, value, ast.data[node], param.uri)
                     if status == 'missing' then
                         local _, _, actualStatus = vm:withEvaluation(
                             ls.vm.evaluateEnvironmentMember, param.uri, ast, node, base, true

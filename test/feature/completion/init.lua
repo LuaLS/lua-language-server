@@ -189,11 +189,8 @@ function TEST_COMPLETION(script)
 end
 
 test.require 'test.feature.completion.word'
-test.require 'test.feature.completion.keyword'
 test.require 'test.feature.completion.field'
 test.require 'test.feature.completion.luadoc'
 test.require 'test.feature.completion.string'
-test.require 'test.feature.completion.postfix'
 test.require 'test.feature.completion.special'
-test.require 'test.feature.completion.text'
 test.require 'test.feature.completion.custom'

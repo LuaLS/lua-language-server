@@ -8,6 +8,100 @@
 ---@field tableValueNodes table<table, integer>
 
 local overloadSetKind = {}
+---@type VM.AnnotationHelpers
+local annotation = require 'vm.annotation'
+
+--- 从类声明及其父类继承链收集可调用重载集合。
+---@param vm VM
+---@param value? VM.Value
+---@return VM.OverloadSet? overloads
+---@return boolean complete
+function ls.vm.classCallOverloads(vm, value)
+    local expanded, aliasesComplete = ls.vm.expandAliases(value)
+    if not aliasesComplete then
+        return nil, false
+    end
+    local abstract = ls.vm.asType(expanded)
+    if not abstract?.classes then
+        return nil, true
+    end
+    local signatures = {}
+    local queue = {}
+    local visited = {}
+    ---@param declaration VM.TypeDeclaration
+    ---@param arguments? VM.ValuePack
+    local function enqueue(declaration, arguments)
+        local fileVisited = visited[declaration.uri]
+        if not fileVisited then
+            fileVisited = {}
+            visited[declaration.uri] = fileVisited
+        end
+        if fileVisited[declaration.node] then
+            return
+        end
+        fileVisited[declaration.node] = true
+        queue[#queue+1] = { declaration = declaration, arguments = arguments }
+    end
+    for _, declaration in ipairs(abstract.classes) do
+        enqueue(declaration, abstract.arguments)
+    end
+    local head = 1
+    while head <= #queue do
+        local target = queue[head]
+        head = head + 1
+        local declaration = target.declaration
+        local ast = vm.files[declaration.uri]
+        if ast then
+            local base = annotation.declarationBody(ast, declaration.node)
+            local bindings
+            if ast.kind[base] == 'cat-generics' then
+                local parameters = annotation.genericParameters(vm, declaration)
+                if parameters and target.arguments and #parameters == target.arguments.n then
+                    bindings = {}
+                    for index, parameter in ipairs(parameters) do
+                        bindings[parameter] = { target.arguments[index], n = 1 }
+                    end
+                end
+                base = ast.next[base]
+            end
+            local group = ast.annotationGroups[declaration.node]
+            local current = ast.next[declaration.node]
+            while group and current and ast.annotationGroups[current] == group and ast.kind[current] ~= 'class' do
+                if ast.kind[current] == 'cat-overload' then
+                    local signature, complete = ls.vm.evaluateFunctionType(
+                        vm, declaration.uri, ast.first[current], nil, bindings
+                    )
+                    if not complete or not signature then
+                        return nil, false
+                    end
+                    signatures[#signatures+1] = signature
+                end
+                current = ast.next[current]
+            end
+            while base do
+                local kind = ast.kind[base]
+                if kind == 'cat-name' or kind == 'cat-generic' then
+                    local parent, parentComplete = ls.vm.evaluateType(vm, declaration.uri, base, nil, bindings)
+                    if parentComplete then
+                        parent, parentComplete = ls.vm.expandAliases(parent)
+                    end
+                    if not parentComplete then
+                        return nil, false
+                    end
+                    local parentType = ls.vm.asType(parent)
+                    for _, parentDecl in ipairs(parentType?.classes or {}) do
+                        enqueue(parentDecl, parentType?.arguments)
+                    end
+                end
+                base = ast.next[base]
+            end
+        end
+    end
+    if #signatures == 0 then
+        return nil, true
+    end
+    return ls.vm.createOverloadSet(signatures), true
+end
 
 --- 判断注解组是否含有 LuaCats 重载。
 ---@param ast LuaParser.Ast
@@ -43,6 +137,31 @@ end
 ---@return boolean
 function ls.vm.isFunctionSignature(value)
     return ls.vm.isSignature(value) or ls.vm.isOverloadSet(value)
+end
+
+--- 判断签名是否来自冒号方法声明。
+---@param vm VM
+---@param signature VM.Signature
+---@return boolean
+function ls.vm.isMethodSignature(vm, signature)
+    local ast = signature.uri and vm.files[signature.uri]
+    if not ast then
+        return false
+    end
+    local graph = vm:getGraph(signature.uri)
+    for statement, kind in ipairs(ast.kind) do
+        if kind == 'function-declaration' or kind == 'global-function' then
+            local target = ast.first[statement]
+            if ast.kind[target] == 'method' then
+                local functionNode = ast.next[target]
+                if functionNode == signature.node
+                or signature.name and graph?.functionNames[functionNode] == signature.name then
+                    return true
+                end
+            end
+        end
+    end
+    return false
 end
 
 --- 从 LuaCats 注解组构造独立的重载签名集合。
@@ -828,9 +947,10 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
     end
     ---@type VM.Signature[][]
     local groups = {}
+    local failed = false
     ---@param value? VM.Value
     local function collect(value)
-        if not value then
+        if not value or failed then
             return
         end
         local union = ls.vm.asUnion(value)
@@ -844,9 +964,21 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
         elseif ls.vm.isSignature(value) then
             ---@cast value VM.Signature
             groups[#groups+1] = { value }
+        else
+            local overloads, ok = ls.vm.classCallOverloads(context.vm, value)
+            if not ok then
+                failed = true
+                return
+            end
+            if overloads then
+                groups[#groups+1] = overloads.signatures
+            end
         end
     end
     collect(expanded)
+    if failed then
+        return nil, false
+    end
     if #groups == 0 then
         return { n = 0 }, true
     end
@@ -876,18 +1008,10 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
             for _, signature in ipairs(signatures) do
                 local parameterIndex = argumentIndex
                 local signatureAst = signature.uri and context.vm.files[signature.uri]
-                if signatureAst
-                and (ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method')
-                and signatureAst.kind[signature.node] == 'function' then
-                    for statement, kind in ipairs(signatureAst.kind) do
-                        if kind == 'function-declaration' or kind == 'global-function' then
-                            local target = signatureAst.first[statement]
-                            if signatureAst.kind[target] == 'method' and signatureAst.next[target] == signature.node then
-                                parameterIndex = parameterIndex - 1
-                                break
-                            end
-                        end
-                    end
+                if (ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method')
+                and signatureAst?.kind[signature.node] == 'function'
+                and ls.vm.isMethodSignature(context.vm, signature) then
+                    parameterIndex = parameterIndex - 1
                 end
                 local entry = parameterAt(signature, parameterIndex)
                 if entry then
@@ -986,7 +1110,11 @@ function ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
             ---@cast member VM.Signature
             results, complete = ls.vm.evaluateSignatureCall(context, uri, ast, callee, member)
         else
-            return nil, false
+            local overloads, ok = ls.vm.classCallOverloads(context.vm, member)
+            if not ok or not overloads then
+                return nil, false
+            end
+            results, complete = ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
         end
         if not complete or not results then
             return nil, false

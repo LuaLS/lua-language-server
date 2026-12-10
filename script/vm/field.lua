@@ -1461,6 +1461,28 @@ end
 
 local evaluateClassField
 
+---@param vm VM
+---@param uri? Uri
+---@param value? VM.Value
+---@return VM.TypeDeclaration[]?
+local function basicTypeClasses(vm, uri, value)
+    local abstract = ls.vm.asType(value)
+    if abstract then
+        if abstract.classes or abstract.aliases or abstract.fields or abstract.indexer
+        or abstract.indexers or abstract.array or abstract.tuple then
+            return nil
+        end
+    end
+    local name = ls.vm.valueType(value)
+    if not ls.vm.isBasicType(name) then
+        return nil
+    end
+    local declarations, isClass = annotation.typeDeclarations(vm, uri, name)
+    if isClass then
+        return declarations
+    end
+end
+
 --- 列出类声明链上的具名记录字段，按声明顺序去重。
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
@@ -1573,7 +1595,7 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                             if recordsOnly and abstract and (abstract.indexer or abstract.indexers or abstract.array or abstract.tuple) then
                                 return false
                             end
-                            local baseClasses = abstract?.classes
+                            local baseClasses = abstract?.classes or basicTypeClasses(vm, declaration.uri, value)
                             local baseFields = abstract?.fields
                             if baseClasses then
                                 if not enqueue(baseClasses, abstract?.arguments) then
@@ -1685,10 +1707,11 @@ end
 ---@param aliasVisits? table<Uri, table<integer, true?>>
 ---@param onOptional? fun(optional: boolean)
 ---@param declaredOnly? boolean
+---@param writesOnly? boolean
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions, aliasVisits, onOptional, declaredOnly)
+function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions, aliasVisits, onOptional, declaredOnly, writesOnly)
     local union = ls.vm.asUnion(key)
     if union then
         local members = ls.vm.createUnion()
@@ -1794,7 +1817,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                     field, optional, nameNode, overloads = declaredField(ast, declaration.node, key)
                 end
             end
-            if field ~= nil or shapeField then
+            if not writesOnly and (field ~= nil or shapeField) then
                 if unresolvedBase and (not queryStatus or onDefinitions) then
                     return nil, false, 'unknown'
                 end
@@ -1848,7 +1871,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                         queue[#queue+1] = false
                     else
                         local abstract = ls.vm.asType(value)
-                        local bases = abstract?.classes
+                        local bases = abstract?.classes or basicTypeClasses(vm, source, value)
                         if bases then
                             enqueue(bases, abstract?.arguments, target)
                         elseif abstract and (abstract.fields or abstract.indexer or abstract.indexers) then
@@ -1869,6 +1892,49 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                 base = ast.next[base]
             end
         end
+    end
+    local function findWrites()
+        if unresolvedBase or type(key) ~= 'string' then
+            return nil, false, 'unknown'
+        end
+        for _, target in ipairs(pendingIndexes) do
+            local declaration = target and target.declaration
+            if declaration and vm.files[declaration.uri]?.kind[declaration.node] == 'class' then
+                local writes = vm:getClassFieldWrites(declaration, key)
+                if writes then
+                    if onDefinitions then
+                        local locations = {}
+                        for source, nodes in pairs(writes) do
+                            local ast = assert(vm.files[source])
+                            local names = {}
+                            for index, node in ipairs(nodes) do
+                                names[index] = ast.next[ast.first[node]]
+                            end
+                            locations[source] = names
+                        end
+                        onDefinitions(locations)
+                    end
+                    if queryStatus then
+                        return nil, false, 'found'
+                    end
+                    local inferred = ls.vm.createUnion()
+                    for source, nodes in pairs(writes) do
+                        for _, node in ipairs(nodes) do
+                            local value, resolved = vm:evaluateFieldWrite(source, node)
+                            if not resolved then
+                                return nil, false, 'found'
+                            end
+                            inferred:add(value)
+                        end
+                    end
+                    return inferred:result(), true, 'found'
+                end
+            end
+        end
+        return nil, false, 'missing'
+    end
+    if writesOnly then
+        return findWrites()
     end
     local dynamicValues = ls.vm.createUnion()
     local dynamicKeys = { n = 0 }
@@ -1984,40 +2050,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
         end
         if not found then
             if not declaredOnly and not unresolvedBase and type(key) == 'string' then
-                for _, target in ipairs(pendingIndexes) do
-                    local declaration = target and target.declaration
-                    if declaration and vm.files[declaration.uri]?.kind[declaration.node] == 'class' then
-                        local writes = vm:getClassFieldWrites(declaration, key)
-                        if writes then
-                            if onDefinitions then
-                                local locations = {}
-                                for source, nodes in pairs(writes) do
-                                    local ast = assert(vm.files[source])
-                                    local names = {}
-                                    for index, node in ipairs(nodes) do
-                                        names[index] = ast.next[ast.first[node]]
-                                    end
-                                    locations[source] = names
-                                end
-                                onDefinitions(locations)
-                            end
-                            if queryStatus then
-                                return nil, false, 'found'
-                            end
-                            local inferred = ls.vm.createUnion()
-                            for source, nodes in pairs(writes) do
-                                for _, node in ipairs(nodes) do
-                                    local value, resolved = vm:evaluateFieldWrite(source, node)
-                                    if not resolved then
-                                        return nil, false, 'found'
-                                    end
-                                    inferred:add(value)
-                                end
-                            end
-                            return inferred:result(), true, 'found'
-                        end
-                    end
-                end
+                return findWrites()
             end
             return nil, false, unresolvedBase and 'unknown' or 'missing'
         end
@@ -2081,10 +2114,11 @@ end
 ---@param abstract VM.Type
 ---@param key? VM.Value
 ---@param queryStatus? boolean
+---@param uri? Uri
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-local function evaluateAbstractField(vm, abstract, key, queryStatus)
+local function evaluateAbstractField(vm, abstract, key, queryStatus, uri)
     if abstract.tuple and abstract.fields then
         return evaluateTupleRecordField(abstract.tuple, abstract.fields, key, queryStatus)
     end
@@ -2103,8 +2137,29 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus)
     if abstract.fields then
         return evaluateRecordField(abstract.fields, key, queryStatus)
     end
-    if abstract.classes then
-        return evaluateClassField(vm, abstract.classes, key, queryStatus, abstract.arguments)
+    local classes = abstract.classes or basicTypeClasses(vm, uri, abstract)
+    if classes then
+        return evaluateClassField(vm, classes, key, queryStatus, abstract.arguments)
+    end
+    return nil, false, 'unknown'
+end
+
+---@param vm VM
+---@param uri? Uri
+---@param base? VM.Value
+---@param key? VM.Value
+---@param queryStatus? boolean
+---@return VM.Value? value
+---@return boolean complete
+---@return VM.FieldStatus status
+local function evaluateValueField(vm, uri, base, key, queryStatus)
+    local abstract = ls.vm.asType(base)
+    if abstract then
+        return evaluateAbstractField(vm, abstract, key, queryStatus, uri)
+    end
+    local classes = basicTypeClasses(vm, uri, base)
+    if classes then
+        return evaluateClassField(vm, classes, key, queryStatus)
     end
     return nil, false, 'unknown'
 end
@@ -2128,7 +2183,7 @@ function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
         if not complete then
             return nil, false
         end
-        return ls.vm.evaluateTypeField(vm, base, key)
+        return ls.vm.evaluateTypeField(vm, base, key, uri)
     end)
 end
 
@@ -2136,10 +2191,11 @@ end
 ---@param vm VM
 ---@param base? VM.Value
 ---@param key? VM.Value
+---@param uri? Uri
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-function ls.vm.evaluateTypeField(vm, base, key)
+function ls.vm.evaluateTypeField(vm, base, key, uri)
     local expanded, complete = ls.vm.expandAliases(base)
     if not complete then
         return nil, false, 'unknown'
@@ -2149,11 +2205,7 @@ function ls.vm.evaluateTypeField(vm, base, key)
         local values = ls.vm.createUnion()
         local found = false
         for _, member in union:each() do
-            local abstract = ls.vm.asType(member)
-            if not abstract then
-                return nil, false, 'unknown'
-            end
-            local value, memberComplete, status = evaluateAbstractField(vm, abstract, key)
+            local value, memberComplete, status = evaluateValueField(vm, uri, member, key)
             if status == 'missing' then
                 values:add(nil)
             elseif not memberComplete then
@@ -2165,11 +2217,7 @@ function ls.vm.evaluateTypeField(vm, base, key)
         end
         return values:result(), true, found and 'found' or 'missing'
     end
-    local abstract = ls.vm.asType(expanded)
-    if not abstract then
-        return nil, false, 'unknown'
-    end
-    return evaluateAbstractField(vm, abstract, key)
+    return evaluateValueField(vm, uri, expanded, key)
 end
 
 ---@param context VM.Evaluation
@@ -2184,7 +2232,7 @@ end
 ---@return VM.FieldStatus status
 local function evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
     if type(base) ~= 'table' then
-        return nil, false, 'unknown'
+        return evaluateValueField(context.vm, uri, base, key, queryStatus)
     end
     local union = ls.vm.asUnion(base)
     if union then
@@ -2215,7 +2263,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
     end
     local abstract = ls.vm.asType(base)
     if abstract then
-        local value, complete, status = evaluateAbstractField(context.vm, abstract, key, queryStatus)
+        local value, complete, status = evaluateAbstractField(context.vm, abstract, key, queryStatus, uri)
         if not queryStatus and complete then
             local graph = context.vm:getGraph(uri)
             local castValues = ls.vm.createUnion()
@@ -2348,7 +2396,25 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
         value, complete = ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
         return value, complete, 'unknown'
     end
-    return evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+    if ls.vm.isFunctionSignature(base) then
+        return evaluateValueField(context.vm, uri, base, key, queryStatus)
+    end
+    local value, complete, status = evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus)
+    local rawStatus = status
+    if not queryStatus and complete and value == nil then
+        local _, _, checkedStatus = evaluateRawField(context, uri, ast, nodeId, base, key, true)
+        rawStatus = checkedStatus
+    end
+    if rawStatus == 'missing' then
+        local classes = basicTypeClasses(context.vm, uri, base)
+        if classes then
+            local declared, resolved, declaredStatus = evaluateClassField(context.vm, classes, key, queryStatus)
+            if declaredStatus ~= 'missing' then
+                return declared, resolved, declaredStatus
+            end
+        end
+    end
+    return value, complete, status
 end
 
 --- 查询重绑环境的裸字段读点。
@@ -2442,7 +2508,7 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
             base, complete = ls.vm.expandAliases(base)
         end
     end
-    if not complete or type(base) ~= 'table' then
+    if not complete then
         return nil, false, 'unknown'
     end
     local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
@@ -2692,7 +2758,7 @@ function M:getFieldDefinitions(uri, nodeId)
         local ast = assert(self.files[uri])
         local receiver = ast.first[nodeId]
         local base, complete = ls.vm.evaluateNode(context, uri, receiver)
-        if not complete or type(base) ~= 'table' then
+        if not complete then
             return nil
         end
         local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
@@ -2710,10 +2776,16 @@ function M:getFieldDefinitions(uri, nodeId)
             end
         end
         local kind = type(key)
-        if self.tableSources[base]?.uri == uri and (kind == 'string' or kind == 'number' or kind == 'boolean') then
+        if type(base) == 'table' and self.tableSources[base]?.uri == uri
+        and (kind == 'string' or kind == 'number' or kind == 'boolean') then
             local definitions = {}
             local _, resolved = evaluateRawField(context, uri, ast, nodeId, base, key, nil, definitions)
-            return resolved and definitions or nil
+            if not resolved then
+                return nil
+            end
+            if next(definitions) then
+                return definitions
+            end
         end
         if kind ~= 'string' and kind ~= 'number' and kind ~= 'boolean' then
             return nil
@@ -2726,7 +2798,7 @@ function M:getFieldDefinitions(uri, nodeId)
         local definitions
         for index = 1, members.n do
             local abstract = ls.vm.asType(members[index])
-            local classes = abstract?.classes
+            local classes = abstract?.classes or basicTypeClasses(self, uri, members[index])
             if classes then
                 evaluateClassField(self, classes, key, true, abstract?.arguments, function (locations)
                     definitions = ls.vm.mergeFieldSources(definitions, locations)
@@ -2772,29 +2844,28 @@ end
 --- 列出类型可解析的补全字段及类绑定写入。
 ---@param vm VM
 ---@param value? VM.Value
+---@param uri? Uri
 ---@return table<string, true>
-function ls.vm.getTypeFieldCompletionNames(vm, value)
+function ls.vm.getTypeFieldCompletionNames(vm, value, uri)
     local names = {}
     local expanded, complete = ls.vm.expandAliases(value)
     if not complete then
         return names
     end
     local abstract = ls.vm.asType(expanded)
-    if not abstract then
-        return names
-    end
-    for _, field in ipairs(abstract.fields or {}) do
+    for _, field in ipairs(abstract?.fields or {}) do
         names[field.name] = true
     end
-    if abstract.classes then
-        for _, name in ipairs(classFieldNames(vm, abstract.classes, abstract.arguments) or {}) do
+    local classes = abstract?.classes or basicTypeClasses(vm, uri, expanded)
+    if classes then
+        for _, name in ipairs(classFieldNames(vm, classes, abstract?.arguments) or {}) do
             names[name] = true
         end
         for key in pairs(vm.declarations) do
             local prefix = 'field-write:'
             if key:sub(1, #prefix) == prefix then
                 local name = key:sub(#prefix + 1)
-                local _, resolved, status = evaluateClassField(vm, abstract.classes, name, false, abstract.arguments)
+                local _, resolved, status = evaluateClassField(vm, classes, name, false, abstract?.arguments)
                 if resolved and status == 'found' then
                     names[name] = true
                 end
@@ -2836,7 +2907,7 @@ function M:getEnvironmentNameDeclarationStatus(uri, nodeId)
             if not complete then
                 return 'unknown'
             end
-            local _, _, status = ls.vm.evaluateTypeField(self, value, name)
+            local _, _, status = ls.vm.evaluateTypeField(self, value, name, uri)
             if status ~= 'missing' then
                 return status
             end
@@ -2872,7 +2943,7 @@ function M:getEnvironmentNameDeclarationStatus(uri, nodeId)
             end
             local abstract = ls.vm.asType(base)
             if abstract then
-                local _, _, status = ls.vm.evaluateTypeField(self, base, name)
+                local _, _, status = ls.vm.evaluateTypeField(self, base, name, uri)
                 if status == 'unknown' then
                     return 'unknown'
                 end
@@ -3018,62 +3089,93 @@ local function findTableArgument(ast, nodeId)
     end
 end
 
+---@param context VM.Evaluation
+---@param uri Uri
+---@param tableNode integer
+---@param offset integer
+---@return table<string, true>
+---@return table<string, boolean> optional
+---@return boolean recordOnly
+local function getTableArgumentCompletionNames(context, uri, tableNode, offset)
+    local vm = context.vm
+    local ast = assert(vm.files[uri])
+    local names = {}
+    local optional = {}
+    local call, index = findTableArgument(ast, tableNode)
+    if not call or not index then
+        return names, optional, false
+    end
+    local values, complete = signatureOverload.evaluateCallParameterValues(context, uri, ast, call, index, index)
+    if not complete or not values then
+        return names, optional, false
+    end
+    local recordOnly = values.n > 0
+    local function collect(value)
+        local expanded, resolved = ls.vm.expandAliases(value)
+        if not resolved then
+            recordOnly = false
+            return
+        end
+        local union = ls.vm.asUnion(expanded)
+        if union then
+            for _, member in union:each() do
+                collect(member)
+            end
+        else
+            local fields = ls.vm.getNamedRecordFields(vm, expanded)
+            if not fields then
+                recordOnly = false
+                return
+            end
+            for _, field in ipairs(fields) do
+                names[field.name] = true
+                optional[field.name] = field.optional == true and optional[field.name] ~= false
+            end
+        end
+    end
+    for position = 1, values.n do
+        collect(values[position])
+    end
+    local field = ast.first[tableNode]
+    while field do
+        local start, finish = guide.getRange(ast, field)
+        if start <= offset and offset <= finish then
+            field = ast.next[field]
+            goto continueField
+        end
+        if ast.kind[field] == 'table-name' then
+            names[ast.data[field]] = nil
+        elseif ast.kind[field] == 'table-index' then
+            local key = ast.first[field]
+            if ast.kind[key] == 'string' then
+                names[ast.data[key]] = nil
+            end
+        end
+        field = ast.next[field]
+        ::continueField::
+    end
+    return names, optional, recordOnly
+end
+
 --- 查询调用实参表的具名字段候选。
 ---@param uri Uri
 ---@param tableNode integer
 ---@param offset integer
 ---@return table<string, true>
 function M:getTableArgumentCompletionNames(uri, tableNode, offset)
-    return self:withEvaluation(function (context)
-        local ast = assert(self.files[uri])
-        local names = {}
-        local call, index = findTableArgument(ast, tableNode)
-        if not call or not index then
-            return names
-        end
-        local values, complete = signatureOverload.evaluateCallParameterValues(context, uri, ast, call, index, index)
-        if not complete or not values then
-            return names
-        end
-        local function collect(value)
-            local expanded, resolved = ls.vm.expandAliases(value)
-            if not resolved then
-                return
-            end
-            local union = ls.vm.asUnion(expanded)
-            if union then
-                for _, member in union:each() do
-                    collect(member)
-                end
-            else
-                for _, field in ipairs(ls.vm.getNamedRecordFields(self, expanded) or {}) do
-                    names[field.name] = true
-                end
-            end
-        end
-        for position = 1, values.n do
-            collect(values[position])
-        end
-        local field = ast.first[tableNode]
-        while field do
-            local start, finish = guide.getRange(ast, field)
-            if start <= offset and offset <= finish then
-                field = ast.next[field]
-                goto continueField
-            end
-            if ast.kind[field] == 'table-name' then
-                names[ast.data[field]] = nil
-            elseif ast.kind[field] == 'table-index' then
-                local key = ast.first[field]
-                if ast.kind[key] == 'string' then
-                    names[ast.data[key]] = nil
-                end
-            end
-            field = ast.next[field]
-            ::continueField::
-        end
-        return names
-    end)
+    local names = self:withEvaluation(getTableArgumentCompletionNames, uri, tableNode, offset)
+    return names
+end
+
+--- 查询调用实参表的字段候选及可选标记。
+---@param uri Uri
+---@param tableNode integer
+---@param offset integer
+---@return table<string, true> names
+---@return table<string, boolean> optional
+---@return boolean recordOnly
+function M:getTableArgumentCompletionFields(uri, tableNode, offset)
+    return self:withEvaluation(getTableArgumentCompletionNames, uri, tableNode, offset)
 end
 
 --- 查询作为调用实参的表构造键所对应的字段定义。
@@ -3334,15 +3436,19 @@ local function getFieldCompletionNames(context, uri, receiverId)
 
     local value, complete = ls.vm.evaluateNode(context, uri, receiverId)
     local classUri, classNode = vm:getClassTypeDeclaration(uri, receiverId)
+    local classValue
     if classUri and classNode then
         local classAst = vm.files[classUri]
         local className = classAst?.data[classNode]
         if type(className) == 'string' then
-            local classValue, classComplete = ls.vm.evaluateNamedType(vm, classUri, className)
+            local classComplete
+            classValue, classComplete = ls.vm.evaluateNamedType(vm, classUri, className)
             if classComplete then
                 for _, field in ipairs(ls.vm.getNamedRecordFields(vm, classValue) or {}) do
                     addRecord(field)
                 end
+            else
+                classValue = nil
             end
         end
     end
@@ -3360,13 +3466,36 @@ local function getFieldCompletionNames(context, uri, receiverId)
                 end
             else
                 if type(member) == 'table' and getmetatable(member) == nil then
-                    for key in pairs(member) do
+                    for key, fieldValue in pairs(member) do
                         if type(key) == 'string' then
-                            names[key] = true
+                            if not records[key] and ls.vm.isFunctionSignature(fieldValue) then
+                                addRecord { name = key, value = fieldValue }
+                            else
+                                names[key] = true
+                            end
                         end
                     end
                 end
                 local abstract = ls.vm.asType(member)
+                local classes = abstract?.classes or basicTypeClasses(vm, uri, member)
+                if classes then
+                    for name in pairs(ls.vm.getTypeFieldCompletionNames(vm, member, uri)) do
+                        local sources, optional
+                        local fieldValue, resolved = evaluateClassField(
+                            vm, classes, name, false, abstract?.arguments,
+                            function (locations)
+                                sources = locations
+                            end, nil, function (isOptional)
+                                optional = isOptional or nil
+                            end
+                        )
+                        if resolved then
+                            addRecord { name = name, value = fieldValue, optional = optional, sources = sources }
+                        else
+                            names[name] = true
+                        end
+                    end
+                end
                 local fields = abstract?.fields
                 if fields then
                     for _, field in ipairs(fields) do
@@ -3377,6 +3506,37 @@ local function getFieldCompletionNames(context, uri, receiverId)
                 end
             end
             ::NEXT_FIELD_MEMBER::
+        end
+    end
+
+    local abstract = ls.vm.asType(classValue)
+    local classes = abstract?.classes
+    if classes then
+        for name in pairs(ls.vm.getTypeFieldCompletionNames(vm, classValue, uri)) do
+            local fields = records[name]
+            local conflicting
+            local hasSignature
+            for _, field in ipairs(fields or {}) do
+                conflicting = conflicting or ls.vm.canCast(ls.vm.typeValue('function'), field.value) == false
+                hasSignature = hasSignature or ls.vm.isFunctionSignature(field.value)
+            end
+            if not fields or conflicting and not hasSignature
+            and not vm:isFieldCompletionFunction(uri, receiverId, name) then
+                local sources, optional
+                local fieldValue, resolved = evaluateClassField(
+                    vm, classes, name, false, abstract?.arguments,
+                    function (locations)
+                        sources = locations
+                    end, nil, function (isOptional)
+                        optional = isOptional or nil
+                    end, nil, fields ~= nil
+                )
+                if resolved and (not fields or ls.vm.isFunctionSignature(fieldValue)) then
+                    addRecord { name = name, value = fieldValue, optional = optional, sources = sources }
+                else
+                    names[name] = true
+                end
+            end
         end
     end
 
@@ -3419,7 +3579,18 @@ local function getFieldCompletionNames(context, uri, receiverId)
         if sameReceiver and nameNode then
             local name = ast.data[nameNode]
             if type(name) == 'string' then
-                names[name] = true
+                if not records[name] and type(write.initializer) == 'number' then
+                    local initializer = write.initializer
+                    ---@cast initializer integer
+                    local writeValue, writeComplete = ls.vm.evaluateNode(context, uri, initializer)
+                    if writeComplete and ls.vm.isFunctionSignature(writeValue) then
+                        addRecord { name = name, value = writeValue, sources = { [uri] = { target } } }
+                    else
+                        names[name] = true
+                    end
+                else
+                    names[name] = true
+                end
             end
         end
         ::NEXT_FIELD_WRITE::

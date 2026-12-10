@@ -55,6 +55,94 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expectReturnType([[
+---@class string: StringMembers
+---@class StringMembers
+---@field size integer
+---@type string
+local value
+return value.size
+]], 'integer')
+
+expectReturnType([[
+---@class string: StringMembers
+---@class StringMembers
+local members = {}
+---@return integer
+function members:measure() end
+return ('text'):measure()
+]], 'integer')
+
+expectReturnType([[
+---@class integer: number
+---@class number
+---@field marker boolean
+return (1).marker
+]], 'boolean')
+
+expectReturnType([[
+---@class boolean
+---@field marker integer
+return (true).marker
+]], 'integer')
+
+expectReturnType([[
+---@class table
+---@field marker integer
+---@type table
+local value
+return value.marker
+]], 'integer')
+
+expectReturnType([[
+---@class table
+---@field marker integer
+local value = {}
+return value.marker
+]], 'integer')
+
+expectReturn([[
+---@class table
+---@field marker integer
+local value = { marker = true }
+return value.marker
+]], true)
+
+expectReturn([[
+---@class table
+---@field marker integer
+local value = {}
+return value.other
+]], nil)
+
+expectIncomplete([[
+---@class table: UnknownTableParent
+local value = {}
+return value.marker
+]])
+
+expectReturnType([[
+---@class function
+---@field marker integer
+local function value() end
+return value.marker
+]], 'integer')
+
+expectIncomplete([[
+---@type string
+local value
+return value.marker
+]])
+
+expectReturnType([[
+---@class string: StringMembers
+---@class StringMembers
+---@field size integer
+---@type string
+local value
+return value
+]], 'string')
+
 expectReturn([[
 ---@class EventSink
 ---@field on fun(event: 'start'): integer
@@ -6543,3 +6631,60 @@ expectReturnType([[
 function require(name) end
 return require 'model'
 ]], 'integer')
+
+-- 类声明上的 @overload（含父类继承、泛型类与可选调用）
+expectReturnType([[
+---@class CallableClass
+---@overload fun(x: { id: string }): integer
+---@type CallableClass
+local callable
+return callable { id = 'ok' }
+]], 'integer')
+
+expectReturnType([[
+---@class CallableBase
+---@overload fun(x: string): number
+---@class CallableSub : CallableBase
+---@overload fun(x: integer): boolean
+---@type CallableSub
+local sub
+return sub('a'), sub(1)
+]], 'number')
+
+expectReturnType([[
+---@class CallableBase
+---@overload fun(x: string): number
+---@class CallableSub : CallableBase
+---@overload fun(x: integer): boolean
+---@type CallableSub
+local sub
+return sub(1)
+]], 'boolean')
+
+expectReturnType([[
+---@class CallableBox<T>
+---@overload fun(x: T): T
+---@type CallableBox<string>
+local box
+return box('v')
+]], 'string')
+
+expectReturnType([[
+---@class CallableOptional
+---@overload fun(): integer
+---@type CallableOptional?
+local maybe
+return maybe?()
+]], 'integer | nil', { nonestandardSymbols = { '?(' } })
+
+expectReturnType([[
+---@class CallableTarget
+---@overload fun(x: { id: string }): boolean
+
+---@generic T
+---@param t `T`
+---@return T
+local function new(t) end
+
+return new 'CallableTarget' { id = 'ok' }
+]], 'boolean')

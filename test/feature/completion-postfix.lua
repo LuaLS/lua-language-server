@@ -82,3 +82,30 @@ for _, code in ipairs {
         assert(found, code)
     end)
 end
+
+TEST_FRAME([[
+fff(function ()
+    xx@xpcall<??>
+end)
+]], function (marks, uri)
+    local offset = marks['?'][1][1]
+    local items = ls.feature.completion(uri, offset)
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1], {
+        label = 'xpcall',
+        kind = ls.spec.CompletionItemKind.Snippet,
+        insertTextFormat = 2,
+        textEdit = {
+            start = 22,
+            finish = offset,
+            newText = 'xpcall(xx, ${1:debug.traceback}$2)$0',
+        },
+        additionalTextEdits = {
+            {
+                start = 20,
+                finish = 22,
+                newText = '',
+            },
+        },
+    })
+end)

@@ -622,7 +622,7 @@ ls.feature.provider.completion(function (param, action)
         if typeName and typeNames[typeName] then
             local value, complete = ls.vm.evaluateNamedType(param.vm, param.uri, typeName)
             if complete then
-                for name in pairs(ls.vm.getTypeFieldCompletionNames(param.vm, value)) do
+                for name in pairs(ls.vm.getTypeFieldCompletionNames(param.vm, value, param.uri)) do
                     if name:sub(1, #fieldPrefix) == fieldPrefix then
                         action.push {
                             label = name,
@@ -732,7 +732,7 @@ ls.feature.provider.completion(function (param, action)
             end
         end
         if complete then
-            for name in pairs(ls.vm.getTypeFieldCompletionNames(param.vm, value)) do
+            for name in pairs(ls.vm.getTypeFieldCompletionNames(param.vm, value, param.uri)) do
                 globalNames[name] = true
             end
             local graph = param.vm:getGraph(param.uri)
@@ -863,6 +863,9 @@ ls.feature.provider.completion(function (param, action)
         finish = finish + 1
     end
     local names = param.vm:getFunctionAnnotationParameterNames(param.uri, functionNode)
+    if prefix == '' and #names > 0 then
+        action.skip()
+    end
     if #names > 1 then
         action.push {
             label = table.concat(names, ', '),
@@ -916,6 +919,8 @@ ls.feature.provider.completion(function (param, action)
     end
     local seen = {}
     local functionSnippetSeen = false
+    local tableNode
+    local path = {}
     local codePrefix, codeStart = param.scanner:getWordBack()
     if not stringNode then
         local codeEnd = param.offset
@@ -979,7 +984,8 @@ ls.feature.provider.completion(function (param, action)
             end
             if not seen[label] then
                 seen[label] = true
-                if fromFieldOverload then
+                local namedTableField = tableNode and type(path[#path]) == 'string'
+                if fromFieldOverload or namedTableField then
                     action.skip()
                 end
                 local documentation = '```lua\nfunction ({})\n{}\nend\n```'
@@ -995,7 +1001,7 @@ ls.feature.provider.completion(function (param, action)
                     },
                     documentation = documentation,
                 }
-                if not fromFieldOverload and not functionSnippetSeen then
+                if not fromFieldOverload and not namedTableField and not functionSnippetSeen then
                     functionSnippetSeen = true
                     action.push {
                         label = 'function ()',
@@ -1046,8 +1052,6 @@ ls.feature.provider.completion(function (param, action)
             collect(value)
         end
     end
-    local tableNode
-    local path = {}
     local tableSources = stringNode and sources or ls.feature.helper.collectSources(ast, param.offset)
     for _, source in ipairs(tableSources) do
         if ast.kind[source] == 'table' then
@@ -1107,7 +1111,10 @@ ls.feature.provider.completion(function (param, action)
                         end
                     end
                 end
-                if value and (value == stringNode or value == tableNode) then
+                if value and (value == stringNode or value == tableNode
+                    or not stringNode and codePrefix ~= ''
+                    and (ast.kind[value] == 'read' or ast.kind[value] == 'field')
+                    and guide.getRange(ast, value) == codeStart - 1) then
                     table.insert(path, 1, key)
                     tableNode = source
                     break
@@ -1161,7 +1168,7 @@ ls.feature.provider.completion(function (param, action)
                             if not complete then
                                 break
                             end
-                            value, complete = ls.vm.evaluateTypeField(param.vm, value, key)
+                            value, complete = ls.vm.evaluateTypeField(param.vm, value, key, param.uri)
                         end
                     end
                     if complete then
@@ -1231,7 +1238,7 @@ ls.feature.provider.completion(function (param, action)
                             node = classNode,
                             filename = classUri:match('[^/\\]+$') or classUri,
                         } })
-                        local fieldCallable, resolved = ls.vm.evaluateTypeField(param.vm, classValue, ast.data[key])
+                        local fieldCallable, resolved = ls.vm.evaluateTypeField(param.vm, classValue, ast.data[key], param.uri)
                         if resolved then
                             completionCallable = fieldCallable
                             fromFieldOverload = fromFieldOverload or index >= 2
@@ -1253,7 +1260,7 @@ ls.feature.provider.completion(function (param, action)
                     local value, resolved = values[position], true
                     if tableNode then
                         for _, key in ipairs(path) do
-                            value, resolved = ls.vm.evaluateTypeField(param.vm, value, key)
+                            value, resolved = ls.vm.evaluateTypeField(param.vm, value, key, param.uri)
                             if not resolved then
                                 break
                             end
@@ -1303,19 +1310,59 @@ ls.feature.provider.completion(function (param, action)
     local tableStart = guide.getRange(param.snapshot, tableNode)
     local before = param.document.text:sub(tableStart + 2, start - 1)
     if not (before:match('^%s*$') or before:match('[,;]%s*$')) then
+        if word == '' then
+            local field = param.snapshot.first[tableNode]
+            while field do
+                local _, fieldFinish = guide.getRange(param.snapshot, field)
+                if param.snapshot.kind[field] == 'table-item'
+                and param.snapshot.kind[param.snapshot.first[field]] == 'read'
+                and fieldFinish < param.offset
+                and param.document.text:sub(fieldFinish + 1, param.offset):match('^%s+$') then
+                    local _, _, recordOnly = param.vm:getTableArgumentCompletionFields(param.uri, tableNode, param.offset)
+                    if recordOnly then
+                        action.skip()
+                    end
+                    break
+                end
+                field = param.snapshot.next[field]
+            end
+        end
         return
     end
     local finish = param.offset
     while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
         finish = finish + 1
     end
-    local names = param.vm:getTableArgumentCompletionNames(param.uri, tableNode, param.offset)
+    local names, optional, recordOnly = param.vm:getTableArgumentCompletionFields(param.uri, tableNode, param.offset)
+    if recordOnly then
+        action.skip()
+    end
     local ast = param.snapshot
     local sources = ls.feature.helper.collectSources(ast, param.offset)
+    if not recordOnly then
+        for _, parent in ipairs(sources) do
+            if ast.kind[parent] == 'table' and parent ~= tableNode then
+                local field = ast.first[parent]
+                while field do
+                    if ast.kind[field] == 'table-item' and ast.first[field] == tableNode then
+                        local _, _, parentRecordOnly = param.vm:getTableArgumentCompletionFields(
+                            param.uri, parent, param.offset
+                        )
+                        if parentRecordOnly then
+                            action.skip()
+                        end
+                        break
+                    end
+                    field = ast.next[field]
+                end
+            end
+        end
+    end
     local expected, complete = ls.feature.helper.getTableAssignmentType(param.vm, param.uri, ast, sources, tableNode)
     if complete then
         for _, field in ipairs(ls.vm.getNamedRecordFields(param.vm, expected) or {}) do
             names[field.name] = true
+            optional[field.name] = field.optional == true and optional[field.name] ~= false
         end
     end
     local field = ast.first[tableNode]
@@ -1336,7 +1383,7 @@ ls.feature.provider.completion(function (param, action)
     for name in pairs(names) do
         if name:sub(1, #word) == word then
             action.push {
-                label = name,
+                label = optional[name] and name .. '?' or name,
                 kind = ls.spec.CompletionItemKind.Property,
                 textEdit = { start = start - 1, finish = finish, newText = name },
             }
@@ -1368,6 +1415,15 @@ ls.feature.provider.completion(function (param, action)
                       or param.document:findSnapshotNode(receiverOffset, 'method')
                       or param.document:findSnapshotNode(receiverOffset, 'safe-field')
                       or param.document:findSnapshotNode(receiverOffset, 'safe-method')
+            if not receiverId then
+                local parenthesized = param.document:findSnapshotNode(receiverOffset, 'paren')
+                if parenthesized then
+                    local _, finish = guide.getRange(param.snapshot, parenthesized)
+                    if finish == objEnd then
+                        receiverId = parenthesized
+                    end
+                end
+            end
             if receiverId then
                 break
             end
@@ -1409,6 +1465,47 @@ ls.feature.provider.completion(function (param, action)
                         goto NEXT_COMPLETION_FIELD
                     end
                     local detail, documentation = getFieldCompletionMetadata(param.scope, records[name])
+                    local signatures = {}
+                    for _, field in ipairs(records[name] or {}) do
+                        if ls.vm.isSignature(field.value) then
+                            signatures[#signatures+1] = field.value
+                        elseif ls.vm.isOverloadSet(field.value) then
+                            for _, signature in ipairs(field.value.signatures) do
+                                signatures[#signatures+1] = signature
+                            end
+                        end
+                    end
+                    local isFunction = not quotedField
+                                   and (#signatures > 0
+                                     or param.vm:isFieldCompletionFunction(param.uri, receiverId, name))
+                    local declaredFunctionField = trigger == ':'
+                                              and #signatures > 0
+                                              and param.vm:getClassTypeDeclaration(param.uri, receiverId) ~= nil
+                                              and not param.vm:isFieldCompletionFunction(param.uri, receiverId, name)
+                    if declaredFunctionField then
+                        for _, signature in ipairs(signatures) do
+                            local ast = signature.uri and param.vm.files[signature.uri]
+                            if ast?.kind[signature.node] ~= 'cat-function'
+                            or ls.vm.isMethodSignature(param.vm, signature) then
+                                declaredFunctionField = false
+                                break
+                            end
+                        end
+                    end
+                    if trigger == '.' and not quotedField and isFunction then
+                        for _, field in ipairs(records[name] or {}) do
+                            if ls.vm.canCast(ls.vm.typeValue('function'), field.value) == false then
+                                action.push {
+                                    label = name,
+                                    kind = ls.spec.CompletionItemKind.Field,
+                                    textEdit = { start = param.offset - #word, finish = finish, newText = name },
+                                    detail = detail,
+                                    documentation = documentation,
+                                }
+                                break
+                            end
+                        end
+                    end
                     if quotedField then
                         local dot = param.document.text:find('%.', objEnd + 1)
                         assert(dot)
@@ -1433,19 +1530,99 @@ ls.feature.provider.completion(function (param, action)
                             detail = detail,
                             documentation = documentation,
                         }
-                    elseif param.vm:isFieldCompletionFunction(param.uri, receiverId, name) then
+                    elseif declaredFunctionField then
                         action.push {
-                            label = name .. '()',
-                            kind = trigger == ':' and ls.spec.CompletionItemKind.Method
-                                or ls.spec.CompletionItemKind.Function,
-                            textEdit = {
-                                start = param.offset - #word,
-                                finish = finish,
-                                newText = name,
-                            },
+                            label = name,
+                            kind = ls.spec.CompletionItemKind.Field,
+                            textEdit = { start = param.offset - #word, finish = finish, newText = name },
                             detail = detail,
                             documentation = documentation,
                         }
+                    elseif #signatures > 0 then
+                        local mode = param.scope.config:get(param.uri, 'Lua.completion.callSnippet')
+                        for _, signature in ipairs(signatures) do
+                            local method = ls.vm.isMethodSignature(param.vm, signature)
+                            local parameters, placeholders = {}, {}
+                            if method and trigger == '.' then
+                                parameters[#parameters+1] = 'self'
+                                placeholders[#placeholders+1] = '${1:self}'
+                            end
+                            for index, entry in ipairs(signature.parameters) do
+                                if method or trigger == '.' or index > 1 then
+                                    local parameter = entry.name or ('arg{}' % { index })
+                                    parameters[#parameters+1] = parameter
+                                    placeholders[#placeholders+1] = '${'
+                                        .. (#placeholders + 1)
+                                        .. ':'
+                                        .. parameter
+                                        .. (entry.optional and '?' or '')
+                                        .. '}'
+                                end
+                            end
+                            if signature.variadic then
+                                parameters[#parameters+1] = '...'
+                                placeholders[#placeholders+1] = '${' .. (#placeholders + 1) .. ':...}'
+                            end
+                            local label = '{}({})' % { name, table.concat(parameters, ', ') }
+                            if mode ~= 'Replace' then
+                                action.push {
+                                    label = label,
+                                    kind = method and ls.spec.CompletionItemKind.Method
+                                        or ls.spec.CompletionItemKind.Function,
+                                    insertText = name,
+                                    textEdit = { start = param.offset - #word, finish = finish, newText = name },
+                                    detail = detail,
+                                    documentation = documentation,
+                                }
+                            end
+                            if mode == 'Both' or mode == 'Replace' then
+                                local snippet = '{}({})' % { name, table.concat(placeholders, ', ') }
+                                action.push {
+                                    label = label,
+                                    kind = ls.spec.CompletionItemKind.Snippet,
+                                    insertText = snippet,
+                                    insertTextFormat = 2,
+                                    textEdit = { start = param.offset - #word, finish = finish, newText = snippet },
+                                    detail = detail,
+                                    documentation = documentation,
+                                }
+                            end
+                        end
+                    elseif isFunction then
+                        local mode = param.scope.config:get(param.uri, 'Lua.completion.callSnippet')
+                        if mode ~= 'Replace' then
+                            action.push {
+                                label = name .. '()',
+                                kind = trigger == ':' and ls.spec.CompletionItemKind.Method
+                                    or ls.spec.CompletionItemKind.Function,
+                                insertText = name,
+                                textEdit = {
+                                    start = param.offset - #word,
+                                    finish = finish,
+                                    newText = name,
+                                },
+                                detail = detail,
+                                documentation = documentation,
+                            }
+                        end
+                        if mode == 'Both' or mode == 'Replace' then
+                            local snippet = name .. '()'
+                            action.push {
+                                label = snippet,
+                                kind = ls.spec.CompletionItemKind.Snippet,
+                                insertText = snippet,
+                                insertTextFormat = 2,
+                                textEdit = {
+                                    start = param.offset - #word,
+                                    finish = finish,
+                                    newText = snippet,
+                                },
+                                detail = detail,
+                                documentation = documentation,
+                            }
+                        end
+                    elseif trigger == ':' and records[name] then
+                        goto NEXT_COMPLETION_FIELD
                     else
                         action.push {
                             label = name,
@@ -1564,6 +1741,7 @@ ls.feature.provider.completion(function (param, action)
                 action.push {
                     label = name .. '()',
                     kind = ls.spec.CompletionItemKind.Function,
+                    insertText = name,
                     textEdit = {
                         start = start - 1,
                         finish = finish,

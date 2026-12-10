@@ -31,7 +31,7 @@ local function genericAliasBody(ast, node)
 end
 
 ---@param vm VM
----@param uri Uri
+---@param uri? Uri
 ---@param name string
 ---@return VM.TypeDeclaration[] declarations
 ---@return boolean isClass
@@ -47,7 +47,9 @@ local function typeDeclarations(vm, uri, name)
             declarations[#declarations+1] = { uri = source, node = node, filename = filename }
         end
     end
-    collect(uri, vm:getGraph(uri)?.localTypes?[name] or {})
+    if uri then
+        collect(uri, vm:getGraph(uri)?.localTypes?[name] or {})
+    end
     for source, nodes in pairs(vm:getClassDeclarations(name) or {}) do
         collect(source, nodes)
     end
@@ -896,7 +898,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         if not keyComplete then
             return nil, false
         end
-        local fieldValue, fieldComplete = ls.vm.evaluateTypeField(vm, base, key)
+        local fieldValue, fieldComplete = ls.vm.evaluateTypeField(vm, base, key, uri)
         return fieldValue, fieldComplete
     end
 
@@ -1317,6 +1319,7 @@ end
 
 ---@class VM.AnnotationHelpers
 ---@field declarationBody fun(ast: LuaParser.Ast, node: integer): integer?
+---@field typeDeclarations fun(vm: VM, uri: Uri?, name: string): VM.TypeDeclaration[], boolean
 ---@field genericAliasBody fun(ast: LuaParser.Ast, node: integer): integer?, integer?
 ---@field genericClassDeclaration fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?
 ---@field genericParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
@@ -1325,6 +1328,7 @@ end
 ---@field genericAliasParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?
 return {
     declarationBody = declarationBody,
+    typeDeclarations = typeDeclarations,
     genericAliasBody = genericAliasBody,
     genericClassDeclaration = genericClassDeclaration,
     genericParameters = genericParameters,

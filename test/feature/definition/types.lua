@@ -256,6 +256,27 @@ resolve('Foo'):<?bar?>()
 ]]
 
 TEST_DEF [[
+---@class string: StringMembers
+---@class StringMembers
+---@field <!measure!> <!fun(self: string): integer!>
+return ('text'):<?measure?>()
+]]
+
+TEST_DEF [[
+---@class table
+---@field <!marker!> integer
+local value = {}
+return value.<?marker?>
+]]
+
+TEST_DEF [[
+---@class table
+---@field marker integer
+local value = { <!marker!> = true }
+return value.<?marker?>
+]]
+
+TEST_DEF [[
 ---@class Parent
 local Parent = {}
 function Parent:<!run!>() end

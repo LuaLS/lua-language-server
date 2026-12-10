@@ -523,7 +523,7 @@ local function evaluateInitializer(context, uri, nodeId)
             if annotation then
                 local declared, resolved = ls.vm.evaluateType(vm, uri, annotation)
                 if resolved then
-                    local value, fieldComplete, status = ls.vm.evaluateTypeField(vm, declared, name)
+                    local value, fieldComplete, status = ls.vm.evaluateTypeField(vm, declared, name, uri)
                     if status == 'found' then
                         return value, fieldComplete
                     end
@@ -557,7 +557,7 @@ local function evaluateInitializer(context, uri, nodeId)
                     declared, resolved = ls.vm.evaluateType(vm, uri, annotation)
                     if resolved then
                         local status
-                        value, resolved, status = ls.vm.evaluateTypeField(vm, declared, name)
+                        value, resolved, status = ls.vm.evaluateTypeField(vm, declared, name, uri)
                         if status ~= 'found' then
                             resolved = nil
                         end
@@ -675,7 +675,7 @@ local function evaluateInitializer(context, uri, nodeId)
         if annotation then
             local declared, resolved = ls.vm.evaluateType(vm, uri, annotation)
             if resolved then
-                local value, fieldComplete, status = ls.vm.evaluateTypeField(vm, declared, name)
+                local value, fieldComplete, status = ls.vm.evaluateTypeField(vm, declared, name, uri)
                 if status == 'found' then
                     return value, fieldComplete
                 end

@@ -994,7 +994,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 local name = ast.data[child]
                 local valueNode = value or not tailCall
                 local slot
-                if value and not ast.next[value] and ls.vm.isCall(ast.kind[value]) then
+                local valueKind = ast.kind[value]
+                if value and not ast.next[value] and (ls.vm.isCall(valueKind) or valueKind == 'varargs') then
                     slot = { call = value, index = 1 }
                 elseif not value and tailCall then
                     slot = { call = tailCall, index = tailIndex }

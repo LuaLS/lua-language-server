@@ -1469,6 +1469,22 @@ function new(...)
 	print(<?z?>)
 ]], 'local z: number | nil')
 
+expectLua55Hover([[
+---@overload fun(x: number, ...)
+function new(...)
+    local a, b = ...
+    print(<?a?>)
+end
+]], 'local a: number')
+
+expectLua55Hover([[
+---@overload fun(x: number, ...)
+function new(...)
+    local a, b = ...
+    print(<?b?>)
+end
+]], 'local b: any | nil')
+
 TEST_HOVER([[
 --!include tableremove
 local <?v?> = table.remove({ 1, 2, 3 })

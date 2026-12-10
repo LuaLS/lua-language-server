@@ -6688,3 +6688,34 @@ local function new(t) end
 
 return new 'CallableTarget' { id = 'ok' }
 ]], 'boolean')
+
+for _, case in ipairs {
+    { [[
+---@overload fun(x: number, ...)
+local function f(...)
+    local a, b = ...
+    return a
+end
+]], 'number' },
+    { [[
+---@overload fun(x: number, ...)
+local function f(...)
+    local a, b = ...
+    return b
+end
+]], 'any | nil' },
+} do
+    local vm = newVM()
+    local ast = publishCode(vm, 'test.lua', case[1])
+    local expr
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'return' then
+            expr = assert(ast.first[node])
+            break
+        end
+    end
+    assert(expr)
+    local value, complete = vm:evaluate('test.lua', expr)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), case[2])
+end

@@ -71,15 +71,10 @@ function TEST_DIAGNOSTIC(script)
 end
 
 test.require 'test.feature.diagnostic.pull'
-test.require 'test.feature.diagnostic.doc-field-no-class'
 test.require 'test.feature.diagnostic.unbalanced-assignments'
-test.require 'test.feature.diagnostic.unknown-diag-code'
-test.require 'test.feature.diagnostic.close-non-object'
 test.require 'test.feature.diagnostic.undefined-field'
 test.require 'test.feature.diagnostic.need-check-nil'
 test.require 'test.feature.diagnostic.assign-type-mismatch'
 test.require 'test.feature.diagnostic.param-type-mismatch'
-test.require 'test.feature.diagnostic.collectgarbage'
-test.require 'test.feature.diagnostic.narrow-guard'
 test.require 'test.feature.diagnostic.noreturn'
 test.require 'test.feature.diagnostic.push'

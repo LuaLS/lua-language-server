@@ -1633,36 +1633,58 @@ function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
         ---@cast signature VM.OverloadSet
         local values = ls.vm.createUnion()
         if index then
-            local fixedArity = true
-            for _, member in ipairs(signature.signatures) do
-                if member.variadic or member.variadicType or member.variadicValue then
-                    fixedArity = false
-                    break
+            local prefixCount = 0
+            local parameters = ast.first[functionNode]
+            local param = ast.kind[parameters] == 'parameters' and ast.first[parameters]
+            while param do
+                if ast.kind[param] == 'param' then
+                    prefixCount = prefixCount + 1
                 end
+                param = ast.next[param]
+            end
+            local slot = prefixCount + index
+            for _, member in ipairs(signature.signatures) do
+                local fixed = {}
+                local variadicEntry
                 for _, parameter in ipairs(member.parameters) do
                     if parameter.variadic or parameter.spread then
-                        fixedArity = false
+                        variadicEntry = parameter
                         break
                     end
+                    fixed[#fixed+1] = parameter
                 end
-                if not fixedArity then
-                    break
-                end
-            end
-            if fixedArity then
-                for _, member in ipairs(signature.signatures) do
-                    local parameter = member.parameters[index]
-                    if parameter then
-                        values:add(ls.vm.typeValue(parameter.type))
-                        if parameter.optional then
+                if slot <= #fixed then
+                    local parameter = fixed[slot]
+                    values:add(parameter.value ~= nil and parameter.value or ls.vm.typeValue(parameter.type or 'any'))
+                    if parameter.optional then
+                        values:add(ls.vm.typeValue('nil'))
+                    end
+                else
+                    local hasVariadic = variadicEntry ~= nil
+                                     or member.variadic
+                                     or member.variadicType ~= nil
+                                     or member.variadicValue ~= nil
+                    if hasVariadic then
+                        local variadicValue
+                        if variadicEntry and variadicEntry.value ~= nil then
+                            variadicValue = variadicEntry.value
+                        elseif variadicEntry and variadicEntry.type then
+                            variadicValue = ls.vm.typeValue(variadicEntry.type)
+                        elseif member.variadicValue ~= nil then
+                            variadicValue = member.variadicValue
+                        else
+                            variadicValue = ls.vm.typeValue(member.variadicType or 'any')
+                        end
+                        values:add(variadicValue)
+                        if #fixed > 0 or slot > 1 then
                             values:add(ls.vm.typeValue('nil'))
                         end
                     else
                         values:add(ls.vm.typeValue('nil'))
                     end
                 end
-                return values:result(), true
             end
+            return values:result(), true
         end
         for _, member in ipairs(signature.signatures) do
             if member.variadicValue == nil then

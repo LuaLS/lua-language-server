@@ -199,6 +199,36 @@ return m.x
     scope.vm:publish(alternate, nil)
     scope.config:set(caller, 'Lua.runtime.pathStrict', nil)
 
+    local uniqueTarget = workspace.uri / 'unique_mod.lua'
+    local uniqueFile <close> = ls.file.setServerText(uniqueTarget, 'local x = 1\nreturn x\n')
+    workspace.uriSet[uniqueTarget] = true
+    assert(scope:awaitSnapshot(uniqueTarget))
+    local multiCaller = workspace.uri / 'multi-caller.lua'
+    local multiCode = "-- line1\n-- line2\nrequire 'unique_mod'\nrequire 'not-exists'\n"
+    local multiFile <close> = ls.file.setServerText(multiCaller, multiCode)
+    workspace.uriSet[multiCaller] = true
+    assert(scope:awaitSnapshot(multiCaller))
+    local modStart = assert(multiCode:find("'unique_mod'", 1, true)) - 1
+    local modFinish = modStart + #"'unique_mod'"
+    local multiResults = ls.feature.definition(multiCaller, modStart + 2)
+    lt.assertEquals(#multiResults, 1)
+    lt.assertEquals(multiResults[1].uri, uniqueTarget)
+    lt.assertEquals(multiResults[1].range, { 0, 0 })
+    lt.assertEquals(multiResults[1].originUri, multiCaller)
+    lt.assertEquals(multiResults[1].originRange, { modStart, modFinish })
+    local link = assert(scope:makeLSPConverter('utf-16'):locationLink(multiResults[1]))
+    lt.assertEquals(link.targetUri, uniqueTarget)
+    lt.assertEquals(link.originSelectionRange, {
+        start = { line = 2, character = 8 },
+        ['end'] = { line = 2, character = 20 },
+    })
+    local missingOffset = assert(multiCode:find("'not-exists'", 1, true)) + 2
+    lt.assertEquals(#ls.feature.definition(multiCaller, missingOffset), 0)
+    workspace.uriSet[multiCaller] = nil
+    workspace.uriSet[uniqueTarget] = nil
+    scope.vm:publish(multiCaller, nil)
+    scope.vm:publish(uniqueTarget, nil)
+
     for _, case in ipairs {
         { code = [[
 if true then return { x = 1 } end

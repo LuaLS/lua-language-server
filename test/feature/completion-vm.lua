@@ -422,6 +422,34 @@ object['choice'] = <??>
 end)
 
 TEST_FRAME([[
+---@type table<'foo' | 'bar', 'red' | 'blue'>
+local object
+object.foo = <??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            found[item.label] = true
+        end
+    end
+    assert(found['"red"'] and found['"blue"'])
+end)
+
+TEST_FRAME([[
+---@type table<'foo' | 'bar', 'red' | 'blue'>
+local object
+object['foo'] = <??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            found[item.label] = true
+        end
+    end
+    assert(found['"red"'] and found['"blue"'])
+end)
+
+TEST_FRAME([[
 ---@type 'alpha' | 'beta'
 local first
 ---@type 'other'
@@ -1497,6 +1525,52 @@ TEST_FRAME([[
         start = marks['?'][1][1] - 3,
         finish = marks['?'][1][1] + 6,
         newText = 'Candidate',
+    })
+end)
+
+TEST_FRAME([[
+---@class TypeClass
+---@alias TypeAlias string
+---@type Type<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.kind == ls.spec.CompletionItemKind.Class then
+            found[item.label] = true
+        end
+    end
+    assert(found.TypeClass and found.TypeAlias)
+end)
+
+TEST_FRAME([[
+---@class Package.Type
+---@type Package.<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found['Package.Type'])
+    lt.assertEquals(found['Package.Type'].textEdit, {
+        start = marks['?'][1][1] - #'Package.',
+        finish = marks['?'][1][1],
+        newText = 'Package.Type',
+    })
+end)
+
+TEST_FRAME([[
+---@class ZedType
+---@type MissingType | Ze<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.ZedType)
+    lt.assertEquals(found.ZedType.textEdit, {
+        start = marks['?'][1][1] - 2,
+        finish = marks['?'][1][1],
+        newText = 'ZedType',
     })
 end)
 

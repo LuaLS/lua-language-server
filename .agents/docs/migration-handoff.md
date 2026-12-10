@@ -4,6 +4,10 @@
 
 - 多路径别名条件重绑已按主人确认的精度修复；读回归结果为 `string | 1`，并验证普通字段写入、同一对象重新引入和多目标赋值顺序。范围见[重构设计](../../openspec/changes/rewrite-ast-vm/design.md)及 [casts 事实 F7](../skills/luals-server-dev/references/facts/casts.md)。
 - 继续按[迁移阻碍台账](migration-blockers.md)和[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md)逐例对账。回调骨架特殊签名、cast 目标、枚举、LuaDoc、definition 和 diagnostic 剩余旧例不因本项完成而视为迁完。
+- 字符串枚举补全新增字面量联合索引键在点号/方括号赋值中的回归，`feature.completion-vm` 通过；测试夹具拆分为独立快照后原 provider 即通过，无生产逻辑改动。枚举其余上下文仍待逐例核对。
+- LuaDoc 补全新增 `@type` 类名与别名名前缀回归，`feature.completion-vm` 通过；LuaDoc 字段名及其他上下文仍未逐例迁完。
+- 又补点号限定 `@type` 类名候选和替换范围回归，`feature.completion-vm` 通过。
+- 再补 `@type` 联合注解末段的前缀与替换范围回归，`feature.completion-vm` 通过。
 
 ## 上一轮交接（2026-12-08，仅供对照）
 

@@ -5865,6 +5865,38 @@ missing = 1
 local _ = missing
 ]], {}, nil, 'undefined-env-child')
 
+TEST_FRAME([[
+local _ = <?SharedFromOtherFile?>
+local _ = <?LeakedFromOtherFile?>
+]], function (catched, uri, scope)
+    local otherUri = scope.uri / 'diagnostic-environment.lua'
+    local otherFile <close> = ls.file.setServerText(otherUri, [[
+SharedFromOtherFile = nil
+do
+    local _ENV = {}
+    LeakedFromOtherFile = 1
+end
+]])
+    assert(scope:awaitSnapshot(otherUri))
+    local file = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    assert(scope:awaitSnapshot(uri))
+
+    local diagnostics = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'undefined-global' then
+            diagnostics[#diagnostics+1] = diag
+        end
+    end
+    lt.assertEquals(#diagnostics, 1)
+    local mark = assert(catched['?'][2])
+    lt.assertEquals(diagnostics[1].start, mark[1])
+    lt.assertEquals(diagnostics[1].finish, mark[2])
+
+    scope.vm:publish(otherUri, nil)
+    scope.vm:flushPublications()
+end)
+
 expectDiagnostics([[
 local _ = AllowedGlobal
 ]], {}, { ['Lua.diagnostics.globals'] = { 'AllowedGlobal' } })

@@ -1225,6 +1225,23 @@ local localCandidate = 2
 end)
 
 TEST_FRAME([[
+local function cast(parameterCandidate)
+    ---@cast param<??>eterCandidate integer
+end
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = item
+    end
+    assert(found.parameterCandidate)
+    lt.assertEquals(found.parameterCandidate.textEdit, {
+        start = marks['?'][1][1] - 5,
+        finish = marks['?'][1][1] + 13,
+        newText = 'parameterCandidate',
+    })
+end)
+
+TEST_FRAME([[
 GlobalCandidate = 1
 local localCandidate = 2
 ---@cast <??>
@@ -1333,6 +1350,18 @@ local obj = { nested = { alpha = 1, beta = 2 } }
     local found = {}
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
         found[item.label] = item
+    end
+    assert(found.alpha and not found.beta)
+end)
+
+TEST_FRAME([[
+local target = { nested = { alpha = 1 } }
+local other = { nested = { beta = 2 } }
+---@cast target.nested.<??> integer
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        found[item.label] = true
     end
     assert(found.alpha and not found.beta)
 end)

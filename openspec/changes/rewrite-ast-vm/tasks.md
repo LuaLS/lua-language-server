@@ -195,11 +195,16 @@
 	- [ ] 7.4 待迁移：`test/feature`。新 harness 已并入 `test/feature/init.lua`（`ls.scope.create`、`awaitSnapshot` 与 `ls.feature.*`），由 `test.lua` 加载 `test.feature`。
 		- [x] 7.4a hover 前置能力（用户确认直接替换旧实现，并去掉 `snapshot` 并行命名）：新实现按能力落到 `script/feature/hover.lua`、`completion.lua`、`definition.lua`，共用 `ls.feature.helper.awaitSnapshot`；旧 `script/feature/hover/`、`script/feature/completion/` 与 `script/feature/definition.lua` 的 provider 实现已删除。hover 按最内层节点（`read`/`name`/`field-name`/`table-name`/`param`/`vararg-param`/`varargs`/`function`）输出 `local x: 1`、`global t.x: 1`、`(field)`、`(method)`、`(parameter)` 条目，并返回 `items` 与 markdown `value`。`VM` 补 `evaluateDeclaration`（局部名、形参、全局赋值目标）、`evaluateFieldWrite`（字段写入目标）与 `viewSignature`（参数与可选标记、泛型 `<T>`、`...: T`、命名与推断返回行）；函数声明名记录在 `graph.functionNames`。vararg：`---@param ... T` 与 `---@vararg T` 进入签名 `variadicType`/`variadicValue`，`...` 表达式按其元素类型求值，`{...}` 得元素数组，`local a, b = ...` 走多值槽位，hover `...` 显示 `...: T`。旧用例改为 `test/feature/hover-legacy/` 保留作对照，新用例在 `test/feature/hover.lua`。
 		- hover 迁移续：迁入未知解包调用和表值写入全局字段的悬浮旧例，清理相同上下文及预期已由新入口覆盖的基础旧例；全局表函数读取和未知调用返回签名不符合旧预期，保留原例。
+		- hover 基础旧例续：补齐未初始化局部的声明与调用、浮点重写、全局函数字面量返回、共享环境函数字段和连续 `return` 声明悬浮；去重已覆盖的类绑定、联合、别名和基础类型显示。
+		- hover 行尾类型：迁入下一条局部声明的旧例并修复注解重复绑定；验证独立局部不受影响、下一条函数不继承行尾签名。
+		- hover 返回签名：主人确认无法推断尾调用返回时省略返回槽；迁入精确回归，并对账已知尾调用和固定返回前缀。
+		- [x] hover 注解数组未知下标：恢复默认共享环境无声明下标的元素类型和类视图；显式 `nil`、已声明的名字、重绑环境和普通表不回退，保留未定义全局诊断。
 		- hover 迁移续：迁入返回注解、可选参数、异步签名、调用参数与表键等 14 条旧例，清理已由新入口完整覆盖的签名、类型及类展示旧例；字符串字面量拼接旧例实测为宽类型，保留原例。
 		- hover 迁移续：迁入类返回值与数组索引、回调及异步签名、类与枚举声明、具名返回、整数除法和可选函数类型 10 条旧例；动态键表内空表展示、函数类型的多个具名返回槽及连续返回推断不符合旧预期，保留原例。
 		- hover 迁移续：迁入类类型变参的解构、表构造与下标读取，以及 `nil` 接收者字段悬浮，共 8 条；清理两个已覆盖的字段与方法旧例。实参匿名函数的异步标记、嵌套全局函数字段标签与旧预期不同，保留旧例。
 		- hover 迁移续：迁入 `select` 与 `tonumber` 夹具的 3 条重载悬浮旧例；`table.remove`、`table.move`、`math.max`、`os.date` 的 6 条旧例实测均为 `any`，4 条变参返回签名旧例也未复现，保留原例。
 		- hover 迁移续：迁入局部和全局字段重载、类泛型返回、类声明私有字段展示、变量别名、词尾悬浮和表构造共 7 条旧例，并核对清理两条保持原空行上下文的既有回归；未知下标的类数组元素与类实例私有字段隐藏未复现旧预期，保留原例。
+		- hover 迁移续：恢复局部子类声明悬浮的私有字段边界，迁入两条继承旧例，并验证多个父类的同名字段按可见声明展示；实例悬浮和普通字段查询保持不变。
 		- [x] 7.4-HOVER-RECORD：按用户确认，表结构悬浮空表和单字段单行、两个及以上字段多行；迁入三字段元表对象旧例，覆盖普通表、注解记录、索引字段、联合和 Lua 5.5 命名变参。显式 `table<K, V>` 注解仍保留原拼写，VM 默认值展示不变。
 		- hover 迁移续：迁入全局字段写入、联合类型词尾及子类覆盖字段共 3 条旧例；未初始化全局表、元表方法、记录展示格式及字面量悬浮差异记录在迁移阻碍中。
 		- hover 迁移续：新增类型悬浮子套件并接入原有筛选器，迁入类联合及假值重载两条旧例；大表及继承字段排序、具名变参、`truly` 泛型重载差异保留原例并记录。

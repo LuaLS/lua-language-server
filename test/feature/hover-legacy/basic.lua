@@ -1,42 +1,8 @@
 local config = test.scope.config
 
-TEST_HOVER [[
-function obj.xxx()
-end
+-- [MIGRATED] 共享环境函数字段、未初始化局部参数和全局调用的字面量返回见 hover.lua。
 
-obj.<?xxx?>()
-]] {
-    'global obj.xxx: function',
-    'function obj.xxx()',
-}
-
-TEST_HOVER [[
-local <?n?>
-table.pack(n)
-]] 'local n: any'
-
-TEST_HOVER [[
-function a(v)
-    return 'a'
-end
-local <?r?> = a(1)
-]] [[
-local r: 'a'
-]]
-
-TEST_HOVER [[
-local function x()
-    return y()
-end
-
-<?x?>()
-]] {
-    'local x: function',
-    [[
-function x()
-  -> any
-]],
-}
+-- [MIGRATED] 未知尾调用的返回槽不展示，见 hover.lua。
 
 if false then
     TEST_HOVER [[
@@ -53,169 +19,14 @@ end
     }
 end
 
-TEST_HOVER [[
-local mt = {}
-mt.__index = {}
+-- [MIGRATED] self 方法、连续 return 的声明签名、三元素表与浮点重写见 hover.lua。
+-- [MIGRATED] 全局及表字段类绑定、显式表类型、联合和别名、全局类接收者及行尾注解见 hover.lua。
 
-function mt:test(a, b)
-    self:<?test?>()
-end
-]] {
-    '(method) mt.test: function',
-    'function mt:test(a: any, b: any)',
-}
+-- [MIGRATED] 行尾类型注解不影响下一条声明；未初始化局部现在展示 nil。
 
-TEST_HOVER [[
-local function <?f?>()
-    return 1
-    return nil
-end
-]] {
-    'local f: function',
-    'function f()\n  -> 1 | nil',
-}
+-- [MIGRATED] 共享环境无声明的下标读取注解数组时保留元素类，见 hover.lua。
 
-TEST_HOVER [[
-local <?t?> = {
-    'aaa',
-    'bbb',
-    'ccc',
-}
-]] [[
-local t: {
-    [1]: 'aaa',
-    [2]: 'bbb',
-    [3]: 'ccc',
-}
-]]
-
-TEST_HOVER [[
-local x
-x = 1
-x = 1.0
-
-print(<?x?>)
-]] [[
-local x: 1
-]]
-
-TEST_HOVER [[
----@class Class
-<?x?> = class()
-]] [[
-global x: Class
-]]
-
-TEST_HOVER [[
-local t = {
-    ---@class Class
-    <?x?> = class()
-}
-]] [[
-(field) x: Class
-]]
-
--- table<K,V> annotation
-TEST_HOVER [[
----@type table<ClassA, ClassB>
-local <?x?>
-]] [[
-local x: table<ClassA, ClassB>
-]]
-
--- string | enum literal union
-TEST_HOVER [[
----@type string | 'enum1' | 'enum2'
-local <?t?>
-]] [[local t: 'enum1' | 'enum2' | string]]
-
-TEST_HOVER [[
----@alias A string | 'enum1' | 'enum2'
-
----@type <?A?>
-]] [[
-(alias) A 展开为 'enum1' | 'enum2' | string
-]]
-
--- multiline union annotation
-TEST_HOVER [[
----@type string
----| 'enum1'
----| 'enum2'
-local <?t?>
-]] [[
-local t: 'enum1' | 'enum2' | string
-]]
-
--- @class c + @overload global table hover
-TEST_HOVER [[
----@class c
-t = {}
-
----@overload fun()
-function <?t?>.f() end
-]] {
-    'global t: c',
-    [[
-(class) c {
-    f: function,
-}
-    ]],
-}
-
--- trailing-annotation local
-TEST_HOVER [[
-local <?x?> --- @type boolean
-]] [[
-local x: boolean
-]]
-
--- trailing-annotation with second local undefined
-TEST_HOVER [[
-local x --- @type boolean
-local <?y?>
-]] [[
-local y: any
-]]
-
--- @class Object @field a / @type Object[] t[i]
-TEST_HOVER [[
----@class Object
----@field a string
-
----@type Object[]
-local t
-
-local <?v?> = t[i]
-
-print(v.a)
-]]
-{
-    'local v: Object',
-    [[
-(class) Object {
-    a: string,
-}
-    ]],
-}
-
-TEST_HOVER [[
-local <?x?>--测试
-]] 'local x: any'
-
-TEST_HOVER [[
-local f
-
-<?f?>()
-]] [[
-local f: any
-]]
-
-TEST_HOVER [[
-local <?x?> = '1' .. '2'
-]] [[
-local x: "12"
-]]
+-- [MIGRATED] 注释紧贴局部声明、未初始化局部调用及字符串拼接见 hover.lua。
 
 -- TEST_HOVER [[
 -- ---@enum <?A?>
@@ -239,21 +50,7 @@ TEST_HOVER [[
     ]]
 }
 
-TEST_HOVER [[
----@class A
----@field private x number
----@field y number
-
----@type A
-local <?t?>
-]] {
-    'local t: A',
-    [[
-(class) A {
-    y: number,
-}
-    ]]
-}
+-- [MIGRATED] 显式类型绑定的局部和全局变量均隐藏私有字段，见 hover.lua。
 
 TEST_HOVER [[
 ---@class A
@@ -265,22 +62,6 @@ TEST_HOVER [[
     [[
 (class) A {
     x: number,
-    y: number,
-}
-    ]],
-}
-
-TEST_HOVER [[
----@class A
----@field private x number
----@field y number
-
----@type A
-<?t?> = {}
-]] {
-    'global t: A',
-    [[
-(class) A {
     y: number,
 }
     ]],
@@ -449,35 +230,7 @@ TEST_HOVER [[
 (field) A.x: number
 ]]
 
-TEST_HOVER [[
-local t = {
-    ['x'] = 1,
-    ['y'] = 2,
-}
-
-print(t.x, <?t?>.y)
-]] [[
-local t: {
-    ['x']: 1,
-    ['y']: 2,
-}
-]]
-
-TEST_HOVER [[
-local enum = { a = 1, b = 2 }
-
-local <?t?> = {
-    [enum.a] = true,
-    [enum.b] = 2,
-    [3] = {}
-}
-]] [[
-local t: {
-    [1]: true,
-    [2]: 2,
-    [3]: {},
-}
-]]
+-- [MIGRATED] 读点的字符串键、常量表达式键见 hover.lua。
 
 TEST_HOVER [[
 ---@param a number
@@ -490,45 +243,7 @@ end
     'function f(a: number, b: string, ...args: boolean)',
 }
 
--- @class A @field private x @field protected y @field z / @class B: A local t
-TEST_HOVER [[
----@class A
----@field private x number
----@field protected y number
----@field z number
-
----@class B: A
-local <?t?>
-]] {
-    'local t: B',
-    [[
-(class) B {
-    y: number,
-    z: number,
-}
-    ]],
-}
-
--- @class A @field private x @field protected y @field z / @class B: A @field private a local t
-TEST_HOVER [[
----@class A
----@field private x number
----@field protected y number
----@field z number
-
----@class B: A
----@field private a number
-local <?t?>
-]] {
-    'local t: B',
-    [[
-(class) B {
-    a: number,
-    y: number,
-    z: number,
-}
-    ]],
-}
+-- [MIGRATED] 局部子类声明保留自身字段，隐藏继承的私有字段，见 hover.lua。
 
 -- @class A ... @class B: A @field private a @type B local t (private hidden)
 TEST_HOVER [[
@@ -603,17 +318,7 @@ local <?t?>
     ]],
 }
 
-TEST_HOVER [[
----@param ... boolean
----@return number ...
-local function <?f?>(...) end
-]] {
-    'local f: function',
-    [[
-function f(...: boolean)
-  -> ...: number
-]],
-}
+-- [MIGRATED] 变参参数后的固定返回前缀见 hover.lua。
 
 TEST_HOVER [[
 ---@param ... boolean
@@ -743,107 +448,7 @@ local t: {
 ]],
 }
 
-TEST_HOVER [[
---!include tablepack
---!include tableunpack
-
-local t = table.pack(1, 2, 3)
-local x, y, z = table.unpack(t)
-print(x<??>)
-]] 'local x: 1'
-
-TEST_HOVER [[
---!include tablepack
---!include tableunpack
-
-local t = table.pack(1, 2, 3)
-local x, y, z = table.unpack(t)
-print(y<??>)
-]] 'local y: 2'
-
-TEST_HOVER [[
---!include tablepack
---!include tableunpack
-
-local t = table.pack(1, 2, 3)
-local x, y, z = table.unpack(t)
-print(z<??>)
-]] 'local z: 3'
-
-TEST_HOVER [[
---!include tablepack
---!include tableunpack
-
-local t = table.pack(1, 2, 3)
-local x, y, z = table.unpack { 1, 2, 3 }
-print(x<??>)
-]] 'local x: 1'
-
-TEST_HOVER [[
---!include tablepack
---!include tableunpack
-
-local t = table.pack(1, 2, 3)
-local x, y, z = table.unpack({ 1, 2, 3 })
-print(y<??>)
-]] 'local y: 2'
-
-TEST_HOVER [[
----@overload fun<T: truly>(v: T): T
----@overload fun(v: falsy): never
-local function f(v) end
-local <?x?> = f(true)
-]] 'local x: true'
-
-TEST_HOVER [[
----@overload fun<T: truly>(v: T): T
----@overload fun(v: falsy): never
-local function f(v) end
----@type boolean
-local v
-local <?x?> = f(v)
-]] 'local x: true'
-
-TEST_HOVER [[
----@type integer|string|nil
-local v
----@overload fun<T: truly>(v: T): T
----@overload fun(v: falsy): never
-local function f(v) end
-local <?x?> = f(v)
-]] 'local x: integer | string'
-
-TEST_HOVER [[
----@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
----@overload fun(v: falsy, msg: any, ...): never
-local function assert_(v, ...) end
-
-local <?x?>, y, z = assert_(true, 1, 'a')
-]] 'local x: true'
-
-TEST_HOVER [[
----@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
----@overload fun(v: falsy, msg: any, ...): never
-local function assert_(v, ...) end
-
-local x, <?y?>, z = assert_(true, 1, 'a')
-]] 'local y: 1'
-
-TEST_HOVER [[
----@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
----@overload fun(v: falsy, msg: any, ...): never
-local function assert_(v, ...) end
-
-local x, y, <?z?> = assert_(true, 1, 'a')
-]] 'local z: \'a\''
-
-TEST_HOVER [[
----@overload fun<T: truly, R: any[]>(v: T, ...R): T, ...R
----@overload fun(v: falsy, msg: any, ...): never
-local function assert_(v, ...) end
-
-local <?x?> = assert_(nil)
-]] 'local x: never'
+-- [MIGRATED] 表解包返回槽、真值重载和变参返回槽见 hover.lua。
 
 if false then
     TEST_HOVER [[
@@ -966,68 +571,7 @@ function (...: boolean)
     ]],
 }
 
-TEST_HOVER [[
----@type fun():x: number, y: boolean
-local <?f?>
-]] {
-    'local f: function',
-    [[
-function ()
-  -> x: number
-  2. y: boolean
-    ]],
-}
-
-TEST_HOVER [[
----@overload fun(x: number, y: number):string
----@overload fun(x: number):number
----@return boolean
-local function f() end
-
-local n1 = <?f?>()
-local n2 = f(0)
-local n3 = f(0, 0)
-]] {
-    'local f: function',
-    [[
-function f()
-  -> boolean
-]],
-}
-
-TEST_HOVER [[
----@overload fun(x: number, y: number):string
----@overload fun(x: number):number
----@return boolean
-local function f() end
-
-local n1 = f()
-local n2 = <?f?>(0)
-local n3 = f(0, 0)
-]] {
-    'local f: function',
-    [[
-function f(x: number)
-  -> number
-]],
-}
-
-TEST_HOVER [[
----@overload fun(x: number, y: number):string
----@overload fun(x: number):number
----@return boolean
-local function f() end
-
-local n1 = f()
-local n2 = f(0)
-local n3 = <?f?>(0, 0)
-]] {
-    'local f: function',
-    [[
-function f(x: number, y: number)
-  -> string
-]],
-}
+-- [MIGRATED] 两个具名返回槽及零、一、两个实参处的重载签名见 hover.lua。
 
 TEST_HOVER [[
 ---@class MyClass
@@ -1048,38 +592,9 @@ end
     ]],
 }
 
-TEST_HOVER [[
-local function test1()
-    return 1, 2, 3
-end
+-- [MIGRATED] 已知尾调用的三个字面量返回槽见 hover.lua。
 
-local function <?test2?>()
-    return test1()
-end
-]] {
-    'local test2: function',
-    [[
-function test2()
-  -> 1
-  2. 2
-  3. 3
-]],
-}
-
-TEST_HOVER [[
----@param x number
----@return boolean
-local function <?f?>(
-    x
-)
-end
-]] {
-    'local f: function',
-    [[
-function f(x: any)
-  -> boolean
-]],
-}
+-- [MIGRATED] 多行函数声明按主人确认的 number 参数类型验证，见 hover.lua。
 
 TEST_HOVER [[
 ---@class A
@@ -1130,41 +645,9 @@ local <?x?> = t[#t]
 local x: 'x'
 ]]
 
-TEST_HOVER [[
-local x = {
-    a = 1,
-    b = 2,
-    [1] = 10,
-}
+-- [MIGRATED] 嵌套表中读取含数字和字符串键的局部表见 hover.lua。
 
-local y = {
-    _   = x.a,
-    _   = x.b,
-    [1] = <?x?>,
-}
-]] [[
-local x: {
-    a: 1,
-    b: 2,
-    [1]: 10,
-}
-]]
-
-TEST_HOVER [[
-local <?x?> = {
-    _x = '',
-    _y = '',
-    x  = '',
-    y  = '',
-}
-]] [[
-local x: {
-    x: '',
-    y: '',
-    _x: '',
-    _y: '',
-}
-]]
+-- [MIGRATED] 具名表字段按已确认的名称顺序展示，见 hover.lua。
 
 TEST_HOVER [[
 ---@async
@@ -1293,18 +776,7 @@ end
     ]],
 }
 
-TEST_HOVER [[
----@type { x: string, y: number, z: boolean }
-local <?t?>
-]] {
-    [[
-local t: {
-    x: string,
-    y: number,
-    z: boolean,
-}
-]]
-}
+-- [MIGRATED] 三字段显式记录的悬浮见 hover.lua。
 
 TEST_HOVER [[
 function f1.f2.<?f3?>() end
@@ -1313,26 +785,7 @@ function f1.f2.<?f3?>() end
     'function f1.f2.f3()',
 }
 
-TEST_HOVER [[
-local <?t?> = {
-    'a', 'b', 'c',
-    [10]  = 'd',
-    x     = 'e',
-    y     = 'f',
-    ['z'] = 'g',
-    [3]   = 'h',
-}
-]] [[
-local t: {
-    [1]: 'a',
-    [2]: 'b',
-    [3]: 'h',
-    [10]: 'd',
-    x: 'e',
-    y: 'f',
-    ['z']: 'g',
-}
-]]
+-- [MIGRATED] 列表项、显式数字键覆盖和字符串键混合的表形状见 hover.lua。
 
 TEST_HOVER [[
 local type
@@ -1351,19 +804,7 @@ a.<?b?>.c = 1 * 1
 global a.b: { c: 1 }
 ]]
 
-TEST_HOVER [[
---!include setmetatable
-local mt = {}
-mt.a = 1
-mt.b = 2
-mt.c = 3
-local <?obj?> = setmetatable({}, {__index = mt})
-]] [[
-local obj: {
-    a: 1,
-    b: 2,
-    c: 3,
-}]]
+-- [MIGRATED] 三字段元表对象的悬浮见 hover.lua。
 
 TEST_HOVER [[
 --!include setmetatable

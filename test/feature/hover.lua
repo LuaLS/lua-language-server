@@ -136,6 +136,66 @@ print(<?value?>)
 ]], 'local value: 1')
 
 TEST_HOVER([[
+--!include tablepack
+local <?n?>
+table.pack(n)
+]], { 'local n: nil' })
+
+TEST_FRAME([[
+--!include tablepack
+--!include tableunpack
+
+local t = table.pack(1, 2, 3)
+local x, y, z = table.unpack(t)
+return <?x?>, <?y?>, <?z?>
+]], function (catched, uri)
+    for index, expected in ipairs { 'local x: 1', 'local y: 2', 'local z: 3' } do
+        local hover = ls.feature.hover(uri, catched['?'][index][1])
+        lt.assertEquals(hover?.items?[1]?.label, expected)
+    end
+end)
+
+TEST_HOVER([[
+--!include tablepack
+--!include tableunpack
+
+local x, y, z = table.unpack { 1, 2, 3 }
+return <?x?>
+]], 'local x: 1')
+
+TEST_HOVER([[
+--!include tablepack
+--!include tableunpack
+
+local x, y, z = table.unpack({ 1, 2, 3 })
+return <?y?>
+]], 'local y: 2')
+
+TEST_HOVER([[
+local <?x?>--测试
+]], { 'local x: nil' })
+
+TEST_HOVER([[
+local f
+<?f?>()
+]], { 'local f: nil' })
+
+TEST_HOVER([[
+--!include print
+local x
+x = 1
+x = 1.0
+print(<?x?>)
+]], { 'local x: 1.0' })
+
+TEST_HOVER([[
+function literal(value)
+    return 'a'
+end
+local <?result?> = literal(1)
+]], { 'local result: \'a\'' })
+
+TEST_HOVER([[
 local <?items?> = {
     'aaa',
     'bbb',
@@ -220,6 +280,17 @@ end
 ]], {
     'local x: function',
     'function x(a: any, b: any)',
+})
+
+TEST_HOVER([[
+local function wrap()
+    return unresolved()
+end
+
+<?wrap?>()
+]], {
+    'local wrap: function',
+    'function wrap()',
 })
 
 TEST_HOVER([[
@@ -350,11 +421,12 @@ end
 ]], '...: boolean')
 
 TEST_HOVER([[
+---@param ... boolean
 ---@return number ...
-local function <?f?>() end
+local function <?f?>(...) end
 ]], {
     'local f: function',
-    'function f()\n  -> number',
+    'function f(...: boolean)\n  -> number',
 })
 
 TEST_HOVER([[
@@ -460,6 +532,16 @@ local <?r?> = f()
 TEST_HOVER([[
 obj.<?xxx?>()
 ]], 'global obj.xxx: any')
+
+TEST_HOVER([[
+function obj.xxx()
+end
+
+obj.<?xxx?>()
+]], {
+    'global obj.xxx: function',
+    'function obj.xxx()',
+})
 
 TEST_HOVER([[
 ---@class Class
@@ -624,6 +706,7 @@ end
 
 TEST_HOVER([[
 local mt = {}
+mt.__index = {}
 
 function mt:test(a, b)
     self:<?test?>()
@@ -950,6 +1033,58 @@ print(v.a)
     'local v: Object',
     '(class) Object {\n    a: string,\n}',
 })
+
+TEST_HOVER([[
+---@class Object
+---@field a string
+
+---@type Object[]
+local t
+
+local <?v?> = t[i]
+]], {
+    'local v: Object',
+    '(class) Object {\n    a: string,\n}',
+})
+
+TEST_HOVER([[
+---@type string[]
+local t
+local <?v?> = t[nil]
+]], { 'local v: nil' })
+
+TEST_HOVER([[
+---@type string[]
+local t
+i = nil
+local <?v?> = t[i]
+]], { 'local v: nil' })
+
+TEST_HOVER([[
+---@type string[]
+local t
+local <?v?> = t[i]
+i = nil
+]], { 'local v: nil' })
+
+TEST_HOVER([[
+---@type string[]
+local t
+local i
+local <?v?> = t[i]
+]], { 'local v: nil' })
+
+TEST_HOVER([[
+---@type string[]
+local t
+local _ENV = {}
+local <?v?> = t[i]
+]], { 'local v: nil' })
+
+TEST_HOVER([[
+local t = { 1 }
+local <?v?> = t[i]
+]], { 'local v: nil' })
 
 TEST_HOVER([[
 ---@class Class
@@ -1364,6 +1499,26 @@ a.<?b?> = 10 * 60
 ]], 'global a.b: 600')
 
 TEST_HOVER([[
+---@type { x: string, y: number, z: boolean }
+local <?t?>
+]], 'local t: {\n    x: string,\n    y: number,\n    z: boolean,\n}')
+
+TEST_HOVER([[
+local <?x?> = {
+    x = '',
+    _y = '',
+    y = '',
+    _x = '',
+}
+]], [[
+local x: {
+    _x: '',
+    _y: '',
+    x: '',
+    y: '',
+}]])
+
+TEST_HOVER([[
 ---@type string|integer
 local x
 print(x<??>)
@@ -1566,6 +1721,16 @@ local <?x?> = f()
 ]], 'local x: 1')
 
 TEST_HOVER([[
+local function <?f?>()
+    return 1
+    return nil
+end
+]], {
+    'local f: function',
+    'function f()\n  -> 1',
+})
+
+TEST_HOVER([[
 local <?x?> = '1' .. '2'
 ]], 'local x: string')
 
@@ -1690,6 +1855,30 @@ local <?t?>
 })
 
 TEST_HOVER([[
+---@class A
+---@field private x number
+---@field y number
+
+---@type A
+local <?t?>
+]], {
+    'local t: A',
+    '(class) A {\n    y: number,\n}',
+})
+
+TEST_HOVER([[
+---@class A
+---@field private x number
+---@field y number
+
+---@type A
+<?t?> = {}
+]], {
+    'global t: A',
+    '(class) A {\n    y: number,\n}',
+})
+
+TEST_HOVER([[
 local <?x?>
 ]], 'local x: nil')
 
@@ -1764,6 +1953,29 @@ local <?t?> = {
 ]], 'local t: {\n    [1]: true,\n    [2]: 2,\n    [3]: {},\n}')
 
 TEST_HOVER([[
+local t = {
+    ['x'] = 1,
+    ['y'] = 2,
+}
+
+local x, y = t.x, <?t?>.y
+]], 'local t: {\n    x: 1,\n    y: 2,\n}')
+
+TEST_HOVER([[
+local x = {
+    a = 1,
+    b = 2,
+    [1] = 10,
+}
+
+local y = {
+    a = x.a,
+    b = x.b,
+    [1] = <?x?>,
+}
+]], 'local x: {\n    [1]: 10,\n    a: 1,\n    b: 2,\n}')
+
+TEST_HOVER([[
 ---@param a number
 ---@param b string
 ---@param ... boolean
@@ -1779,11 +1991,40 @@ TEST_HOVER([[
 ---@field private x number
 ---@field protected y number
 ---@field z number
+
 ---@class B: A
 local <?t?>
 ]], {
     'local t: B',
-    '(class) B {\n    x: number,\n    y: number,\n    z: number,\n}',
+    '(class) B {\n    y: number,\n    z: number,\n}',
+})
+
+TEST_HOVER([[
+---@class A
+---@field private x number
+---@field protected y number
+---@field z number
+
+---@class B: A
+---@field private a number
+local <?t?>
+]], {
+    'local t: B',
+    '(class) B {\n    a: number,\n    y: number,\n    z: number,\n}',
+})
+
+TEST_HOVER([[
+---@class Left
+---@field private value number
+
+---@class Right
+---@field value string
+
+---@class Child: Left, Right
+local <?obj?>
+]], {
+    'local obj: Child',
+    '(class) Child {\n    value: string,\n}',
 })
 
 TEST_HOVER([[
@@ -1845,7 +2086,15 @@ local <?x?> --- @type boolean
 TEST_HOVER([[
 local x --- @type boolean
 local <?y?>
-]], 'local y: boolean')
+]], { 'local y: nil' })
+
+TEST_HOVER([[
+local callback --- @type fun(): boolean
+local function nextValue()
+    return 1
+end
+local <?result?> = nextValue()
+]], { 'local result: 1' })
 
 TEST_HOVER([[local <?x?> = 0]], 'local x: 0')
 TEST_HOVER([[local <?x?> = 1.25]], 'local x: 1.25')

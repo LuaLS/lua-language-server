@@ -415,7 +415,8 @@ end
 ---@param classNode integer
 ---@param value? VM.Value
 ---@param includeWrites? boolean
-local function pushDeclaredClassView(items, vm, ast, classNode, value, includeWrites)
+---@param localClassBinding? boolean
+local function pushDeclaredClassView(items, vm, ast, classNode, value, includeWrites, localClassBinding)
     local className = ast.data[classNode]
     if not className then
         return
@@ -429,7 +430,7 @@ local function pushDeclaredClassView(items, vm, ast, classNode, value, includeWr
     if #declarations == 0 then
         return
     end
-    local views = vm:getClassFieldViews(declarations, nil, includeWrites) or {}
+    local views = vm:getClassFieldViews(declarations, nil, includeWrites, localClassBinding) or {}
     if type(value) == 'table' and getmetatable(value) == nil then
         local existing = {}
         for _, field in ipairs(views) do
@@ -678,7 +679,7 @@ local function hoverItems(param, nodeId)
         pushSignatures(items, value, param, nodeId)
     end
     if classNode then
-        pushDeclaredClassView(items, vm, ast, classNode, value)
+        pushDeclaredClassView(items, vm, ast, classNode, value, nil, kind == 'name')
     else
         pushClassView(items, vm, value)
     end

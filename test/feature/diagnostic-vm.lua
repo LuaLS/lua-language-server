@@ -5714,6 +5714,12 @@ local _ = <?MissingSharedName?>
 ]], { 'undefined-global' }, nil, 'undefined-global', true)
 
 expectDiagnostics([[
+---@type string[]
+local values
+local _ = values[<?missingIndex?>]
+]], { 'undefined-global' }, nil, 'undefined-global', true)
+
+expectDiagnostics([[
 local original = _ENV
 local _ENV = original
 _ENV = {}

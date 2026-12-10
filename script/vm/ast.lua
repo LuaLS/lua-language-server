@@ -1231,14 +1231,14 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 node = ast.next[node]
             end
         end
-        local annotation = kind == 'cat-type' and firstLocalName(ast, statement) or nil
+        local trailingTarget = ast.trailingAnnotations[statement]
+        local annotation = kind == 'cat-type' and not trailingTarget and firstLocalName(ast, statement) or nil
         signature = ast.kind[annotation] == 'cat-function' and annotation or nil
         declaredType = (
             declaredTypeKinds[ast.kind[annotation]]
             or ls.vm.indexTableFieldNodes(ast, annotation)
             or ls.vm.recordFieldNodes(ast, annotation)
         ) and annotation or nil
-        local trailingTarget = ast.trailingAnnotations[statement]
         if kind == 'cat-type' and trailingTarget then
             local target = firstLocalName(ast, trailingTarget)
             if target then
@@ -1821,7 +1821,7 @@ end
 
 ---@param vm VM
 ---@param uri Uri
----@param offset integer
+---@param offset? integer
 ---@param name string
 ---@return table<Uri, integer[]>?
 local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
@@ -1850,7 +1850,7 @@ local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
             end
             local finish = write and write.finish or fieldWrite and fieldWrite.finish
             if  finish
-            and (source ~= uri or finish <= offset) then
+            and (not offset or source ~= uri or finish <= offset) then
                 writes[source] = writes[source] or {}
                 writes[source][#writes[source]+1] = target
             end
@@ -1859,13 +1859,22 @@ local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
     for source, nodes in pairs(fields) do
         for _, target in ipairs(nodes) do
             local write = vm:getSharedEnvironmentDirectWrite(source, target)
-            if write and (source ~= uri or write.finish <= offset) then
+            if write and (not offset or source ~= uri or write.finish <= offset) then
                 writes[source] = writes[source] or {}
                 writes[source][#writes[source]+1] = target
             end
         end
     end
     return writes
+end
+
+--- 判断全局名是否有共享环境中的声明来源，不受当前读点限制。
+---@param uri Uri
+---@param name string
+---@return boolean
+function VM:hasSharedEnvironmentDeclaration(uri, name)
+    local writes = collectSharedEnvironmentWritesAt(self, uri, nil, name)
+    return writes ~= nil and next(writes) ~= nil
 end
 
 ---@param vm VM

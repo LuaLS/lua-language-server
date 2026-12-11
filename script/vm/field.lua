@@ -907,18 +907,46 @@ end
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param base table
+---@return Uri? origin
+---@return integer[]? returns
+local function returnedTablePoints(context, uri, ast, nodeId, base)
+    local source = context.vm.tableSources[base]
+    local returns = source?.returns
+    if not source or not returns then
+        return nil
+    end
+    if source.uri == uri then
+        local graph = assert(context.vm:getGraph(uri))
+        local origin = graph.fieldReadScopes[returns[1]]
+        local scope = graph.fieldReadScopes[nodeId] or ast.root
+        while scope do
+            if scope == origin then
+                return nil
+            end
+            scope = graph.fieldScopeParents[scope]
+        end
+    end
+    return source.uri, returns
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param base table
 ---@param key? VM.Value
 ---@param queryStatus? boolean
 ---@param definitions? VM.Declarations
 ---@param includeNilWrites? boolean
+---@param atReturn? boolean
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus, definitions, includeNilWrites)
+local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatus, definitions, includeNilWrites, atReturn)
     local union = ls.vm.asUnion(key)
     if union then
         return evaluateFieldKeyUnion(union, queryStatus, function (member)
-            return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus, nil, includeNilWrites)
+            return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus, nil, includeNilWrites, atReturn)
         end)
     end
     local dynamic = isDynamicFieldKey(key)
@@ -961,7 +989,12 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         local matching = {}
         local cover
         for _, write in ipairs(writes) do
-            local matched = canMatch(candidate, write.key)
+            local matched
+            if atReturn then
+                matched = not write.write.castActions and rawequal(candidate, write.key)
+            else
+                matched = canMatch(candidate, write.key)
+            end
             if matched == nil then
                 return nil, false, true, false
             end
@@ -1010,7 +1043,10 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                     local complete
                     value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
                     if not complete then
-                        return nil, false, true, false
+                        if not atReturn then
+                            return nil, false, true, false
+                        end
+                        value = ls.vm.createType('unknown')
                     end
                 end
                 values:add(value)
@@ -1025,6 +1061,28 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             local value = rawget(base, candidate)
             values:add(value)
             written = value ~= nil
+            if queryStatus and not atReturn and not written and not uncertain and type(candidate) == 'string' then
+                local origin, returns = returnedTablePoints(context, uri, ast, nodeId, base)
+                if origin and returns then
+                    local originAst = assert(context.vm.files[origin])
+                    for _, node in ipairs(returns) do
+                        local locations = definitions and {}
+                        local returned, complete = evaluateRawField(
+                            context, origin, originAst, node, base, candidate, true, locations, nil, true
+                        )
+                        if complete and returned ~= nil then
+                            uncertain = true
+                            if not definitions or not locations then
+                                break
+                            end
+                            local merged = assert(ls.vm.mergeFieldSources(definitions, locations))
+                            for originUri, originNodes in pairs(merged) do
+                                definitions[originUri] = originNodes
+                            end
+                        end
+                    end
+                end
+            end
             if definitions and nodes then
                 local source = context.vm.tableSources[base]
                 local target = source?.fields[candidate]
@@ -1051,7 +1109,10 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 local complete
                 value, complete = ls.vm.evaluateNode(context, uri, cover.initializer, cover.returnIndex)
                 if not complete then
-                    return nil, false, true, false
+                    if not atReturn then
+                        return nil, false, true, false
+                    end
+                    value = ls.vm.createType('unknown')
                 end
             end
             values:add(value)
@@ -1062,7 +1123,9 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
         end
         if definitions and nodes and #nodes > 0 then
-            definitions[uri] = nodes
+            local previous = definitions[uri]
+            definitions[uri] = previous and assert(ls.vm.mergeFieldSources({ [uri] = previous }, { [uri] = nodes }))[uri]
+                             or nodes
         end
         return values:result(), true, uncertain, written
     end
@@ -2042,9 +2105,9 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                             local declared = viewWrites == 'all' and vm:getGraph(source)?.fieldWritesByNode[node]?.declaredType
                             local value, resolved
                             if declared then
-                                value, resolved = ls.vm.evaluateType(vm, source, declared)
+                                value, resolved = ls.vm.evaluateType(vm, source, declared, nil, target.bindings)
                             else
-                                value, resolved = vm:evaluateFieldWrite(source, node)
+                                value, resolved = vm:evaluateFieldWrite(source, node, target.bindings)
                             end
                             if not resolved then
                                 return nil, false, 'found'
@@ -2607,6 +2670,37 @@ local function globalReceiverClasses(context, uri, ast, receiver)
     }
 end
 
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver? integer
+---@param base? VM.Value
+---@return VM.TypeDeclaration[]?
+---@return boolean? stable
+local function localReceiverClasses(context, uri, ast, receiver, base)
+    if not receiver or ast.kind[receiver] ~= 'read' or type(base) ~= 'table' then
+        return nil
+    end
+    local graph = context.vm:getGraph(uri)
+    local binding = graph?.definitions[receiver]
+    if not graph or not binding then
+        return nil
+    end
+    local class = graph.classTypes[binding]
+    local initializer = graph.declaredInitializers[binding]
+    if not class then
+        return nil
+    end
+    if ast.kind[initializer] ~= 'table' and context.vm.tableSources[base]?.uri ~= uri then
+        return nil
+    end
+    local original, complete = ls.vm.evaluateLocalSource(context, uri, graph, binding)
+    if complete and rawequal(base, original) then
+        return { { uri = uri, node = class, filename = uri:match('[^/\\]+$') or uri } },
+               not graph.reassignedLocals[binding]
+    end
+end
+
 --- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -2653,6 +2747,17 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
             key = ls.vm.typeValue('integer')
         end
         value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+    end
+    if status == 'missing' then
+        local localClasses, stable = localReceiverClasses(context, uri, ast, receiver, base)
+        if localClasses then
+            local member, memberComplete, memberStatus = evaluateClassField(
+                context.vm, localClasses, key, queryStatus, nil, nil, nil, nil, not (queryStatus and stable)
+            )
+            if memberStatus == 'found' then
+                value, resolved, status = member, memberComplete, memberStatus
+            end
+        end
     end
     if status == 'unknown' and not resolved and ls.vm.asType(base)?.type == 'any' then
         local vm = context.vm
@@ -2934,22 +3039,15 @@ function M:getFieldDefinitions(uri, nodeId)
             if next(definitions) then
                 return definitions
             end
-            if status == 'missing' and receiver and ast.kind[receiver] == 'read' then
-                local graph = assert(self:getGraph(uri))
-                local binding = graph.definitions[receiver]
-                local class = binding and graph.classTypes[binding]
-                local initializer = binding and graph.declaredInitializers[binding]
-                if class and initializer and ast.kind[initializer] == 'table' then
-                    local original, complete = ls.vm.evaluateNode(context, uri, initializer)
-                    if complete and rawequal(base, original) then
-                        local classes = { { uri = uri, node = class, filename = uri:match('[^/\\]+$') or uri } }
-                        local classDefinitions
-                        evaluateClassField(self, classes, key, true, nil, function (locations)
-                            classDefinitions = ls.vm.mergeFieldSources(classDefinitions, locations)
-                        end, nil, nil, true)
-                        if classDefinitions then
-                            return classDefinitions
-                        end
+            if status == 'missing' then
+                local localClasses, stable = localReceiverClasses(context, uri, ast, receiver, base)
+                if localClasses then
+                    local classDefinitions
+                    evaluateClassField(self, localClasses, key, true, nil, function (locations)
+                        classDefinitions = ls.vm.mergeFieldSources(classDefinitions, locations)
+                    end, nil, nil, not stable)
+                    if classDefinitions then
+                        return classDefinitions
                     end
                 end
             end

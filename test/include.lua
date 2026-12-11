@@ -85,11 +85,11 @@ function math.min(x, ...) end
 ]]
 
 test.includeCodes['pcall'] = [[
----@overload fun<R: any[]>(f: async fun(...):(...R), ...any):true, ...R
+---@overload fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
 ---@overload fun(f: async fun(), ...any):false, string
 function pcall(...) end
 
----@overload fun<R: any[]>(f: async fun(...):(...R), msgh: function, ...any):true, ...R
+---@overload fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
 ---@overload fun(f: async fun(), msgh: function, ...any):false, string
 function xpcall(...) end
 ]]
@@ -104,9 +104,9 @@ function tonumber(e) end
 test.includeCodes['cowrap'] = [[
 coroutine = {}
 
----@generic R: any[]
----@param f async fun(...):...R
----@return async fun(...):...R
+---@generic ...R
+---@param f async fun(...): (...R)
+---@return async fun(...): (...R)
 ---@nodiscard
 function coroutine.wrap(f) end
 ]]

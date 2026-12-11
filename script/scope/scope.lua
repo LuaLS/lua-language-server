@@ -147,13 +147,9 @@ end
 ---@param uri Uri
 ---@return 'workspace' | 'include' | nil
 function M:testUri(uri)
-    for _, root in ipairs(self.roots) do
-        if root.uri == uri or ls.uri.relativePath(uri, root.uri) then
-            if root.kind == 'workspace' then
-                return 'workspace'
-            end
-            return 'include'
-        end
+    local root = self:findRoot(uri)
+    if root then
+        return root.kind == 'workspace' and 'workspace' or 'include'
     end
     if self.uri then
         if self.uri == uri or ls.uri.relativePath(uri, self.uri) then
@@ -254,15 +250,18 @@ function M:makeCompileOptions(uri)
     return options
 end
 
+--- 返回包含该文件的最具体根目录。
 ---@param uri Uri
 ---@return Scope.Root?
 function M:findRoot(uri)
+    local owner
     for _, root in ipairs(self.roots) do
-        if root.uri == uri or ls.uri.relativePath(uri, root.uri) then
-            return root
+        if (not owner or #root.uri > #owner.uri)
+        and (root.uri == uri or ls.uri.relativePath(uri, root.uri)) then
+            owner = root
         end
     end
-    return nil
+    return owner
 end
 
 ---@async
@@ -270,6 +269,12 @@ end
 ---@return boolean
 function M:isIgnored(uri)
     local root = self:findRoot(uri)
+    if root?.kind == 'meta' then
+        local workspace = self.roots[1]
+        if workspace?.kind == 'workspace' and ls.uri.relativePath(uri, workspace.uri) then
+            root = workspace
+        end
+    end
     if not root or not root.glob then
         return false
     end

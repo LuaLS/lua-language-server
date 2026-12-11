@@ -16,6 +16,9 @@ local function unknownCastVariableProvider(param, callback)
             end
             if target and ast.kind[target] == 'read' then
                 local name = ast.data[target]
+                if name == '_ENV' or graph?.definitions[target] then
+                    goto continue
+                end
                 local vm = param.scope.vm
                 local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, target)
                 if not complete then
@@ -27,9 +30,7 @@ local function unknownCastVariableProvider(param, callback)
                 elseif vm:getEnvironmentNameDeclarationStatus(param.uri, target) ~= 'missing' then
                     goto continue
                 end
-                if  name ~= '_ENV'
-                and not (graph and graph.definitions[target])
-                and not next(writes or {})
+                if  not next(writes or {})
                 and globalScope.isNewGlobal(ast, scope, graph?.definitions, target, name) then
                     local start, finish = guide.getRange(ast, target)
                     callback {

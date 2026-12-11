@@ -7,13 +7,11 @@ local function createRoot(scope, uri, fs)
 end
 
 do
-    local scope <close> = ls.scope.create('ignore-test', 'file:///ignore-root')
-
     local files = {
         ['file:///ignore-root/root.lua']         = '',
-        ['file:///ignore-root/meta/x.lua']        = '',
+        ['file:///ignore-root/meta/x.lua']        = '---@class IgnoredLibraryType',
         ['file:///ignore-root/script/y.lua']      = '',
-        ['file:///ignore-root/script/meta/x.lua'] = '',
+        ['file:///ignore-root/script/meta/x.lua'] = '---@class VisibleLibraryType',
     }
     local dirs = {
         ['file:///ignore-root']             = { 'file:///ignore-root/root.lua', 'file:///ignore-root/meta', 'file:///ignore-root/script' },
@@ -35,6 +33,7 @@ do
         return files[uri]
     end
 
+    local scope <close> = ls.scope.create('ignore-test', 'file:///ignore-root', fs)
     scope.config:set('file:///ignore-root', 'Lua.workspace.ignoreDir', { '/meta' })
 
     local root = createRoot(scope, 'file:///ignore-root', fs)
@@ -70,5 +69,40 @@ do
         'file:///ignore-root/script/y.lua',
     })
 
-    scope.config:set('file:///ignore-root', 'Lua.workspace.ignoreDir', nil)
+    scope.config:set('file:///ignore-root', 'Lua.workspace.ignoreDir', { '/meta' })
+    scope.config:set('file:///ignore-root', 'Lua.workspace.library', { 'meta', 'script/meta', 'meta', '.' })
+    scope:buildRoots({})
+
+    local foundByKind = { workspace = {}, library = {} }
+    for _, configured in ipairs(scope.roots) do
+        local foundInRoot = foundByKind[configured.kind]
+        if foundInRoot then
+            configured:load(configured.uri, {}, function (event, _, uri)
+                if event == 'finding' then
+                    foundInRoot[#foundInRoot+1] = uri
+                end
+            end)
+        end
+    end
+    table.sort(foundByKind.workspace)
+    table.sort(foundByKind.library)
+    lt.assertEquals(foundByKind.workspace, {
+        'file:///ignore-root/root.lua',
+        'file:///ignore-root/script/y.lua',
+    })
+    lt.assertEquals(foundByKind.library, {
+        'file:///ignore-root/meta/x.lua',
+        'file:///ignore-root/script/meta/x.lua',
+    })
+    for _, uri in ipairs(foundByKind.library) do
+        lt.assertEquals(scope:testUri(uri), 'include')
+        lt.assertEquals(scope:isIgnored(uri), false)
+    end
+    assert(scope.vm:getClassDeclarations('IgnoredLibraryType'))
+    assert(scope.vm:getClassDeclarations('VisibleLibraryType'))
+
+    local generated = New 'Scope.Root' (scope, 'meta', scope.uri / 'meta' / 'generated', fs, scope.config)
+    scope.roots[#scope.roots+1] = generated
+    generated:initGlob({})
+    lt.assertEquals(scope:isIgnored(generated.uri / 'basic.lua'), true)
 end

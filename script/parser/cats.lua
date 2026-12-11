@@ -128,6 +128,11 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             name = name .. '.' .. part
             finish = partStart + #part
         end
+        if kind == 'cat-name' and text:sub(finish + 1, finish + 1) == '*' then
+            name = name .. '*'
+            finish = finish + 1
+            tokens:fastForward(finish)
+        end
         return add(kind, offset + position, offset + finish, name)
     end
 
@@ -135,7 +140,8 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     ---@param previous? integer
     ---@param finish integer
     ---@param parseItem? fun(): integer?
-    ---@return integer
+    ---@return integer finish
+    ---@return integer? last
     local function list(parent, previous, finish, parseItem)
         while true do
             local item
@@ -145,7 +151,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 item = expression(1, true)
             end
             if not item then
-                return finish
+                return finish, previous
             end
             append(parent, previous, item)
             previous = item
@@ -153,7 +159,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             finish = itemFinish
             local comma = consume(',')
             if not comma then
-                return finish
+                return finish, previous
             end
             finish = comma
         end
@@ -508,12 +514,13 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     local finish = start + #tag
     local attributes
     local following, _, followingStart = tokens:peek()
-    if following == '(' and offset + followingStart == finish then
+    if following == '(' and (offset + followingStart == finish or tag == 'enum') then
         tokens:next()
-        attributes = add('cat-attributes', finish, finish + 1)
-        local ending = list(attributes, nil, finish + 1, function () return identifier('cat-attribute') end)
+        local opening = offset + followingStart
+        attributes = add('cat-attributes', opening, opening + 1)
+        local ending = list(attributes, nil, opening + 1, function () return identifier('cat-attribute') end)
         ending = expect(')', 'expected-cat-attribute-end', ending)
-        guide.setRange(ast, attributes, finish, ending)
+        guide.setRange(ast, attributes, opening, ending)
         finish = ending
     end
     local annotation
@@ -679,7 +686,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         local child = entry(tag == 'param' and 'cat-param-entry' or 'cat-field-entry', true, true)
         addChild(child)
     elseif tag == 'return' then
-        finish = list(annotation, previous, finish, function () return entry('cat-return-entry', false) end)
+        finish, previous = list(annotation, previous, finish, function () return entry('cat-return-entry', false) end)
     elseif tag == 'generic' then
         finish = list(annotation, previous, finish, function () return entry('cat-type-parameter', true) end)
     elseif tag == 'overload' or tag == 'as' then

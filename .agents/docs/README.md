@@ -6,6 +6,7 @@
 
 - [协作指南](../../AGENTS.md)：当前项目状态、开发流程、代码约定与验证要求。
 - [诊断工作流程](./diagnostic-workflow.md)：当前问题面板诊断处理步骤；文件中明确标为历史的外部扫描流程仅供查阅。
+- [工作区诊断交接](./workspace-diagnostic-handoff.md)：当前实测基线、复现命令、已落地修复和待分诊入口。
 - [luals-server-dev](../skills/luals-server-dev/SKILL.md)：server 代码、测试入口和模块参考。
 - [迁移阻碍台账](./migration-blockers.md)：待解决的迁移差异。
 - [迁移交接](./migration-handoff.md)：最近迁移阶段的交接及历史阶段记录。

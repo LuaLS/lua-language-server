@@ -6,7 +6,7 @@ local converter = require 'feature.diagnostic.converter'
 ---@field contributions Feature.Diagnostic[]
 ---@field lastResults Feature.Diagnostic[]?
 ---@field version integer
----@field calculated boolean
+---@field generation integer
 ---@field refreshTask Task?
 ---@field pushTimer Timer?
 local M = Class 'Feature.Diagnostic.File'
@@ -21,8 +21,11 @@ M.contributions = nil
 M.lastResults = nil
 ---@type integer
 M.version = -1
----@type boolean
-M.calculated = false
+---@type integer
+M.generation = -1
+---@private
+---@type Feature.Diagnostic[]?
+M.pullResults = nil
 
 ---@param scope Scope
 ---@param uri Uri
@@ -78,23 +81,28 @@ function M:refreshNow(callback)
                 task:resolve({})
                 return
             end
-            local snapshot, scope = ls.feature.helper.awaitSnapshot(uri)
+            local snapshot, _, scope = ls.feature.helper.awaitSnapshot(uri)
             if not snapshot or not scope then
                 task:resolve({})
                 return
             end
-            if self.calculated and self.version == document.version then
-                task:resolve(self.lastResults or {})
+            local generation = scope.vm.generation
+            local version = document.version
+            if  self.pullResults
+            and self.version == version
+            and self.generation == generation then
+                task:resolve(self.pullResults)
                 return
             end
             self:stop()
             self.contributions = {}
-            self.calculated = true
-            self.version = document.version
             local results = ls.feature.diagnostic(uri, function (item)
                 self:contribute(item)
             end)
 
+            self.pullResults = results
+            self.version = version
+            self.generation = generation
             task:resolve(results)
         end)
         : onResolved(function (result)

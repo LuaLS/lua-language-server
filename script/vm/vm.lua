@@ -1,5 +1,6 @@
 ---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
 ---@alias VM.Declarations table<Uri, integer[]>
+---@alias VM.TableSource { uri: Uri, fields: table<any, integer>, returns?: integer[] }
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
 ---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true> }
 
@@ -52,7 +53,7 @@ function M:__init(enableCustomAliases, resolveModule)
     self.generation = 0
     self.graphs = {}
     self.values = {}
-    self.tableSources = setmetatable({}, { __mode = 'k' }) ---@type table<table, { uri: Uri, fields: table<any, integer> }>
+    self.tableSources = setmetatable({}, { __mode = 'k' }) ---@type table<table, VM.TableSource>
     self.pending = {}
     self.parseRequests = {}
     self.parseStates = {}

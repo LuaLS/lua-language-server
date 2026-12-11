@@ -166,7 +166,7 @@ function Root:loadFiles(targetUri, callback, status)
     local function collect(uri)
         status.scanned = status.scanned + 1
         xpcall(callback, log.error, 'scanning', status, uri)
-        if self.scope:isValidUri(uri) then
+        if self.scope:isValidUri(uri) and self.scope:findRoot(uri)?.uri == self.uri then
             status.uris[#status.uris+1] = uri
             self.uriSet[uri] = true
             status.found = status.found + 1
@@ -267,6 +267,9 @@ end
 ---@param nativePath string
 function Root:_onWatchEvent(eventType, nativePath)
     local uri = ls.uri.encode(nativePath)
+    if self.scope:findRoot(uri) ~= self then
+        return
+    end
 
     if ls.util.stringEndWith(uri, '/.luarc.json') then
         self:_onRCEvent(eventType, nativePath, uri)
@@ -346,7 +349,7 @@ function Root:_expandDirCreate(dirUri)
         return
     end
     self.glob:scan(dirUri, function (uri)
-        if self.scope:isValidUri(uri) and not self.uriSet[uri] then
+        if self.scope:isValidUri(uri) and not self.uriSet[uri] and self.scope:findRoot(uri) == self then
             self:_onFileCreate(uri)
         end
     end)
@@ -429,19 +432,18 @@ function Scope:buildRoots(options)
 
     local libraries = self.config:get(self.uri, 'Lua.workspace.library')
 
-    local seen = {}
+    local seen = ls.fs.newMap()
+    for _, root in ipairs(self.roots) do
+        seen[root.uri] = true
+    end
 
     for _, path in ipairs(libraries) do
         if type(path) == 'string' then
             local libUri = self:resolveLibraryUri(path)
-            if libUri
-            and (not self.uri or not ls.uri.relativePath(libUri, self.uri)) then
-                if seen[libUri] then
-                    goto CONTINUE
-                end
+            if libUri and not seen[libUri] then
+                seen[libUri] = true
                 local ftype = self.fs.getType(libUri)
                 if ftype == 'directory' then
-                    seen[libUri] = true
                     self.roots[#self.roots+1] = New 'Scope.Root' (self, 'library', libUri, self.fs, self.config)
                     self.includeUris[#self.includeUris+1] = libUri
                 else
@@ -449,7 +451,6 @@ function Scope:buildRoots(options)
                 end
             end
         end
-        ::CONTINUE::
     end
 end
 

@@ -70,7 +70,12 @@ function M:refreshNow()
                         diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
                         document.diagnostic = diagnostic
                     end
-                    results[uri] = diagnostic:refreshNow():await()
+                    local fileResults, err = diagnostic:refreshNow():await()
+                    if err then
+                        task:reject(err)
+                        return
+                    end
+                    results[uri] = fileResults
                 end
 
                 prog:setMessage(('%d/%d'):format(i, total))

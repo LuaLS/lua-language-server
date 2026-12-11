@@ -34,7 +34,7 @@ break
         file = New 'Feature.Diagnostic.File' (scope, uri)
         document.diagnostic = file
     end
-    file.calculated = false
+    file.lastResults = nil
 
     local notifications = withMockServer(function ()
         ---@diagnostic disable-next-line: await-in-sync

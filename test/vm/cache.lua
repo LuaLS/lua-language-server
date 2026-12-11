@@ -27,6 +27,29 @@ end
 
 do
     local vm = newVM()
+    local lines = { 'local object = { child = {} }' }
+    for index = 1, 12 do
+        lines[#lines+1] = 'object.child.key{} = {}' % { index, index }
+    end
+    lines[#lines+1] = 'return object.child.key12'
+    local _, read = publishCode(vm, 'nested.lua', table.concat(lines, '\n'))
+    local evaluateField = ls.vm.evaluateField
+    local calls = 0
+    ---@diagnostic disable-next-line: duplicate-set-field
+    ls.vm.evaluateField = function (...)
+        calls = calls + 1
+        return evaluateField(...)
+    end
+    local ok, value, complete = pcall(vm.evaluate, vm, 'nested.lua', read)
+    ls.vm.evaluateField = evaluateField
+    lt.assertEquals(ok, true)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), '12')
+    assert(calls < 100, 'nested field reads repeated {} evaluations' % { calls })
+end
+
+do
+    local vm = newVM()
     publishCode(vm, 'members.lua', '---@class string\n---@field marker integer\nreturn nil')
     local _, read = publishCode(vm, 'usage.lua', "return ('text').marker")
     expectType(vm, 'usage.lua', read, 'integer')

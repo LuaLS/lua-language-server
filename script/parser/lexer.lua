@@ -48,9 +48,10 @@ function Lexer:scanShortString(text, start, quote, minor, report)
             value = ''
         elseif escape == 'x' then
             local digits = text:match('^%x%x', cursor)
-            if digits then
-                cursor = cursor + #digits
-                value = string.char(tonumber(digits, 16))
+            local byte = digits and tonumber(digits, 16)
+            if byte then
+                cursor = cursor + 2
+                value = string.char(byte)
                 minimum = 2
             end
         elseif escape == 'u' then

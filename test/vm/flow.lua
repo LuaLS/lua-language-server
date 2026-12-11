@@ -78,7 +78,7 @@ do
     local graph = { definitions = {}, fieldReadWrites = {} }
     local build = { ast = { kind = { 'field' }, first = {} }, graph = graph }
     ---@cast build VM.FlowBuild
-    ls.vm.readFieldWrites(build, entry, points, predecessors)
+    ls.vm.readFieldWrites(build, entry, points, predecessors, {})
     local writes = graph.fieldReadWrites[1]
     lt.assertEquals(#writes, 2)
     lt.assertEquals(writes[1].write, earlier)
@@ -88,7 +88,7 @@ do
 
     predecessors[read] = { exit, first }
     graph.fieldReadWrites = {}
-    ls.vm.readFieldWrites(build, entry, points, predecessors)
+    ls.vm.readFieldWrites(build, entry, points, predecessors, {})
     writes = graph.fieldReadWrites[1]
     lt.assertEquals(#writes, 2)
     lt.assertEquals(writes[1].coveredBy, nil)

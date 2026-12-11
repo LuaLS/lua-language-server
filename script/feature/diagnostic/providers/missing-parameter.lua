@@ -15,7 +15,7 @@ local function missingParameterProvider(param, callback)
             local minParameters
             local found = info.each(value, function (signature)
                 local min = info.minParameters(signature)
-                if method and min > 0 then
+                if method and min > 0 and not info.hasDeclaredReceiverParameter(vm, signature) then
                     min = min + 1
                 end
                 if not minParameters or min < minParameters then

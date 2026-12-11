@@ -97,7 +97,7 @@ local function missingReturnProvider(param, callback)
             if body and flow and flow.fallsThrough
             and not (root and root.kind == 'meta' and not ast.first[body]) then
                 local required = requiredReturns(vm, uri, ast, node, flow)
-                if required and required > 0 then
+                if required and required > 0 and vm:canFallThrough(uri, node) then
                     local position = reportPosition(ast, node, body, text)
                     callback {
                         code    = 'missing-return',

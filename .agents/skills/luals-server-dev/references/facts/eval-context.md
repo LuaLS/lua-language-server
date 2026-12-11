@@ -139,10 +139,10 @@
 
 ## S19 泛型 for 的元素类型
 
-- 断言：`for x, y in next do` 与 `for x, y in pairs() do` 的循环变量取迭代函数返回的对应位置（`1`、`2`）；迭代值不是签名时保持未知。
-- 证据：`test/vm/coder.lua`。修复前循环变量读值为 `nil`。
-- 代码：`script/vm/ast.lua` 的 `bindFor` 记录 `loopVariables`（变量→迭代表达式与位置），`script/vm/signature.lua` 的 `evaluateLoopVariable` 求值。
-- 状态：成立。
+- 断言：`for x, y in next do` 与 `for x, y in pairs() do` 的循环变量取迭代函数返回的对应位置（`1`、`2`）；迭代值不是签名时保持未知。循环体内首槽排除停止迭代的 `nil`，保留 `false`；不以此收窄其他槽。
+- 证据：`test/vm/coder.lua`（原行为修复前循环变量读值为 `nil`）；`test/vm/evaluation.lua` 断言首槽 `false | nil` 得到 `false`；`test/feature/diagnostic-vm.lua` 断言只报告可空的第二槽。
+- 代码：`script/vm/ast.lua` 的 `bindFor` 记录 `loopVariables`（变量→迭代表达式与位置），`script/vm/signature-overload.lua` 的 `evaluateLoopVariable` 求值。
+- 状态：成立；首槽修复后无探针项目报告 342 → 339。
 
 ## S20 `---@type` 作用于全局赋值目标
 

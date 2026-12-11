@@ -1,5 +1,36 @@
 local M = {}
 
+---@type table<LuaParser.Ast, table<integer, true>>
+local receiverParametersBySnapshot = setmetatable({}, { __mode = 'k' })
+
+--- 判断点号字段声明的签名是否包含显式接收者槽位。
+---@param vm VM
+---@param signature VM.Signature
+---@return boolean
+function M.hasDeclaredReceiverParameter(vm, signature)
+    local uri, node = signature.uri, signature.node
+    local sourceAst = uri and vm.files[uri]
+    if not sourceAst then
+        return false
+    end
+    local functions = receiverParametersBySnapshot[sourceAst]
+    if not functions then
+        functions = {}
+        for declaration, kind in ipairs(sourceAst.kind) do
+            if kind == 'function-declaration' or kind == 'global-function' then
+                local target = sourceAst.first[declaration]
+                local functionNode = target and sourceAst.next[target]
+                local targetKind = target and sourceAst.kind[target]
+                if functionNode and (targetKind == 'field' or targetKind == 'safe-field') then
+                    functions[functionNode] = true
+                end
+            end
+        end
+        receiverParametersBySnapshot[sourceAst] = functions
+    end
+    return functions[node] == true
+end
+
 --- 遍历值中的全部函数签名。
 ---@param value? VM.Value
 ---@param callback fun(signature: VM.Signature)

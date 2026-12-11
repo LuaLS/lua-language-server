@@ -20,6 +20,7 @@
 ---@field callUri? Uri
 ---@field real? number
 ---@field imag? number
+---@field truthyOrigin? 'any' | 'unknown'
 local M = Class 'VM.Type'
 
 --- 初始化抽象类型及其可选的类声明。
@@ -379,6 +380,9 @@ end
 ---@param seen table<VM.Type, table<VM.Type, true>>
 ---@return boolean
 local function sameAbstractType(leftType, rightType, seen)
+    if leftType.truthyOrigin ~= rightType.truthyOrigin then
+        return false
+    end
     if leftType.type == 'imaginary' then
         return leftType.real == rightType.real and leftType.imag == rightType.imag
     end
@@ -589,6 +593,36 @@ local function recordFields(value, abstract, asSource)
 end
 
 local canCast
+local CAST_CLASS_TOKENS = {}
+
+---@param parent table<any, any>
+---@param key any
+---@return table<any, any>
+local function childMap(parent, key)
+    local child = parent[key]
+    if not child then
+        child = {}
+        parent[key] = child
+    end
+    return child
+end
+
+---@param value? VM.Value
+---@param seen table<any, any>
+---@return any
+local function comparisonKey(value, seen)
+    local abstract = ls.vm.asType(value)
+    local classes = abstract?.classes
+    if not classes or #classes ~= 1 or abstract?.arguments then
+        return value
+    end
+    local declaration = classes[1]
+    local tokens = childMap(seen, CAST_CLASS_TOKENS)
+    local ownerTokens = childMap(tokens, abstract?.owner or false)
+    local generationTokens = childMap(ownerTokens, abstract?.generation or false)
+    local uriTokens = childMap(generationTokens, declaration.uri)
+    return childMap(uriTokens, declaration.node)
+end
 
 ---@param source? VM.Value
 ---@param sourceFields VM.RecordField[]
@@ -597,12 +631,12 @@ local canCast
 ---@param strict boolean
 ---@param partialClass boolean
 ---@param emptyClassValue boolean
----@param seen table<table, table<table, true>>
+---@param seen table<any, any>
 ---@param depth integer
 ---@return boolean?
 local function compareRecordFields(source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth)
-    local sourceKey = assert(source)
-    local targetKey = assert(target)
+    local sourceKey = comparisonKey(source, seen)
+    local targetKey = comparisonKey(target, seen)
     local targets = seen[sourceKey]
     if targets and targets[targetKey] then
         return true
@@ -764,7 +798,7 @@ local compareTypes
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@param strict boolean
----@param seen? table<table, table<table, true>>
+---@param seen? table<any, any>
 ---@param depth? integer
 ---@return boolean?
 canCast = function (source, target, strict, seen, depth)
@@ -830,6 +864,16 @@ canCast = function (source, target, strict, seen, depth)
             return true
         end
         return nil
+    end
+
+    local truthyOrigin = sourceType?.truthyOrigin
+    if truthyOrigin and not strict then
+        if target == nil or target == false or targetType?.type == 'nil'
+        or targetType?.type == 'falsy' or targetType?.type == 'never' then
+            return false
+        end
+        source = ls.vm.typeValue(truthyOrigin)
+        sourceType = ls.vm.asType(source)
     end
 
     local sourceArray, targetArray = sourceType?.array, targetType?.array
@@ -1069,7 +1113,7 @@ canCast = function (source, target, strict, seen, depth)
         if ls.vm.isFunctionSignature(source) and ls.vm.isFunctionSignature(target) then
             ---@cast source VM.Signature|VM.OverloadSet
             ---@cast target VM.Signature|VM.OverloadSet
-            return ls.vm.signatureCanCast(source, target, strict)
+            return ls.vm.signatureCanCast(source, target, strict, seen, depth)
         end
         return true
     end
@@ -1091,10 +1135,13 @@ end
 ---@param source? VM.Value
 ---@param target? VM.Value
 ---@param strict boolean
----@param seen? table<table, table<table, true>>
+---@param seen? table<any, any>
 ---@param depth? integer
 ---@return boolean?
 compareTypes = function (source, target, strict, seen, depth)
+    if depth and depth >= CAST_DEPTH_LIMIT then
+        return true
+    end
     local sourceComplete, targetComplete
     source, sourceComplete = ls.vm.expandAliases(source)
     target, targetComplete = ls.vm.expandAliases(target)
@@ -1107,15 +1154,19 @@ end
 --- 判断源类型能否转到目标类型，必要时展开别名。
 ---@param source? VM.Value
 ---@param target? VM.Value
+---@param seen? table<any, any>
+---@param depth? integer
 ---@return boolean?
-function ls.vm.canCast(source, target)
-    return compareTypes(source, target, false)
+function ls.vm.canCast(source, target, seen, depth)
+    return compareTypes(source, target, false, seen, depth)
 end
 
 --- 按类型包含关系判断源类型，必要时展开别名。
 ---@param source? VM.Value
 ---@param target? VM.Value
+---@param seen? table<any, any>
+---@param depth? integer
 ---@return boolean?
-function ls.vm.isSubtype(source, target)
-    return compareTypes(source, target, true)
+function ls.vm.isSubtype(source, target, seen, depth)
+    return compareTypes(source, target, true, seen, depth)
 end

@@ -17,6 +17,9 @@ if type() == <??> then end
 local xpcal
 xpcal<??>
 local utf8Pattern = utf8.charpat<??>
+local reassigned = type(false)
+reassigned = 'changed'
+if reassigned == <??> then end
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local metaRoot
@@ -85,6 +88,14 @@ local utf8Pattern = utf8.charpat<??>
     assert(type(charpatternDocumentation) == 'string'
         and charpatternDocumentation:find('---utf8.charpattern', 1, true)
         and charpatternDocumentation:find('---@field charpattern string', 1, true))
+    local changed
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][15][1])) do
+        if item.kind == ls.spec.CompletionItemKind.EnumMember then
+            assert(item.label == '"changed"')
+            changed = true
+        end
+    end
+    assert(changed)
     for _, file in ipairs(metaFiles) do
         scope.vm:publish(file.uri, nil)
         metaRoot.uriSet[file.uri] = nil

@@ -9,8 +9,8 @@
 1. 修改前先查看 VS Code「问题」面板的 error、warning 和 information，确认本轮相关项；不处理 hint。
 2. 先核对源码、注解和当前 VM/feature 契约，再判断诊断是代码问题还是实现问题。
 3. 修复诊断行为时，在 `test/feature/diagnostic-vm.lua` 或对应的现行套件添加回归；运行最小相关测试及 `bin\lua-language-server.exe --test tools.facts`。
-4. 修改收尾时重新查看问题面板，按本轮范围复查并如实记录仍未解决的项。
-5. 不运行已移除的外部诊断扫描或探针。`project.snapshot` 只验证快照加载和求值，不代表完整的目标工程诊断基线。
+4. 修改收尾时重新查看问题面板，按本轮范围复查并如实记录仍未解决的项。若重启 LuaLS，先按 [VS Code 问题面板与 LuaLS 日志](../skills/luals-server-dev/references/workflow-and-style.md#vs-code-问题面板与-luals-日志) 核对全局诊断是否完成，不以重启后瞬间的面板结果为准。
+5. 不运行已移除的外部诊断扫描或探针。用 `bin\lua-language-server.exe --test project.snapshot --test-project=<实际路径> --mem-limit=2` 串行测量指定项目：加载项目、配置库及生成的标准库后，运行当前工作区诊断聚合，分别记录诊断数量、耗时和 GC 后堆内存。这是测试模式的测量入口，不替代 VS Code「问题」面板，也不代表尚未接入的诊断已覆盖。对照 v3 前须统一文件范围、配置和诊断覆盖。
 
 ## 历史记录：外部目标工程诊断流程（2026-09）
 
@@ -89,7 +89,7 @@
 - 用户说「**继续**」时的默认动作：扫**目标工程**（不是本仓库自扫）→ 挑一个「确认是我们实现 bug
   且比较好修」的误报 → 修掉并补回归测试 → 再读**本仓库问题面板**（`vscodeOperator_readProblems`，
   `minSeverity=information`）确认警告没有新增（目标：0）。
-- 本仓库自扫（`--test project.external-diagnostic --test-project=<本仓库>`）**一律不跑**
+- 旧引擎自扫（`--test project.external-diagnostic --test-project=<本仓库>`）**一律不跑**
   （2026-09-24 用户明确：规则集不同、结果对不上，纯浪费时间）；本仓库只看**问题面板**。
 - 临时文件一律放本仓库 `tmp/`；**不要**在目标工程里留下文件。
 - 删除文件用 git 命令（`git rm` / `git clean -fdx -- <路径>`），不要用 `del`。

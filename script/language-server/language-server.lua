@@ -47,7 +47,7 @@ end
 ---@private
 ---@param task Task
 function M:resolveTask(task)
-    task:execute(function ()
+    task:execute(function () ---@async
         local _ <close> = task
         local method = task.context.method
         local registered = ls.capability.registered[method]

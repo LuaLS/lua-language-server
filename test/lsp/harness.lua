@@ -13,7 +13,8 @@ local API = {}
 ---@param encoding Encoder.Encoding
 ---@return any
 function API.invoke(method, params, encoding)
-    local registered = assert(ls.capability.registered[method], '未注册 LSP 方法: ' .. method)
+    local registered = ls.capability.registered[method]
+    assert(registered, '未注册 LSP 方法: ' .. method)
     local server = {
         positionEncoding = encoding,
         client = { capabilities = {} },

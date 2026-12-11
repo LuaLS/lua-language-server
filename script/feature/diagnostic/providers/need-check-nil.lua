@@ -60,13 +60,12 @@ local function needCheckNilProvider(param, callback)
     end
 
     for node, kind in ipairs(ast.kind) do
-        if kind == 'call' or kind == 'safe-call' then
+        if kind == 'call' then
             local callee = ast.first[node]
             if callee then
                 check(callee)
             end
-        elseif kind == 'field' or kind == 'method'
-        or kind == 'safe-field' or kind == 'safe-method' then
+        elseif kind == 'field' or kind == 'method' then
             local receiver = ast.first[node]
             if receiver then
                 check(receiver)

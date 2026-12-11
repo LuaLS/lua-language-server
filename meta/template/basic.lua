@@ -5,8 +5,8 @@
 arg = {}
 
 ---#DES 'assert'
----@overload fun<T: truthy, R: any[]>(v: T, ...R): T, ...R
----@overload fun(v: falsy, msg: any, ...): never
+---@overload fun<T: truly, ...R>(v: T, ...R): (T, ...R)
+---@overload fun(v: falsy, msg?: any, ...): never
 ---@narrow v
 function assert(v, ...) end
 
@@ -74,7 +74,7 @@ function getmetatable(object) end
 ---#DES 'ipairs'
 ---@generic T: table, V
 ---@param t T
----@return fun<V>(table: V[], i?: integer):integer, V - nil
+---@return fun<V>(table: V[], i?: integer): (integer, V - nil)
 ---@return T
 ---@return integer i
 function ipairs(t) end
@@ -155,13 +155,13 @@ function next(table, index) end
 ---#DES 'pairs'
 ---@generic T: table
 ---@param t T
----@return fun<K, V>(table: table<K, V>, index?: K):K, V - nil
+---@return fun<K, V>(table: table<K, V>, index?: K): (K, V - nil)
 ---@return T
 function pairs(t) end
 
 ---#DES 'pcall'
 ---#if VERSION == 5.1 and not JIT then
----@overload fun<R: any[]>(f: fun(...):...R):true, ...R
+---@overload fun<...R>(f: fun(...): (...R)): (true, ...R)
 ---@overload fun(f: fun()):false, string
 ---@param f function
 ---@return boolean success
@@ -169,7 +169,7 @@ function pairs(t) end
 ---@return ... any
 function pcall(f) end
 ---#else
----@overload fun<R: any[]>(f: async fun(...):...R, ...any):true, ...R
+---@overload fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
 ---@overload fun(f: async fun(), ...any):false, string
 ---@param f     async fun(...):...
 ---@param arg1? any
@@ -270,10 +270,10 @@ function setfenv(f, table) end
 
 ---#DES 'setmetatable'
 ---@generic T: table, MT: table|nil, V
+---@overload fun(table: T, metatable: { __index: fun(self: T, key: any): V }): T & { [any]: V }
 ---@param table      T
----@param metatable? MT
+---@param metatable  MT
 ---@return T & MT['__index']
----@overload fun(table: T, metatable: { __index: fun(self: T, key: any): V }): T & { [any]: any }
 function setmetatable(table, metatable) end
 
 ---#DES 'tonumber'
@@ -303,8 +303,19 @@ function tostring(v) end
 ---#end
 
 ---#DES 'type'
+---#if VERSION == JIT then
 ---@param v any
 ---@return type type
+---#else
+---@overload fun(v: nil): 'nil'
+---@overload fun(v: boolean): 'boolean'
+---@overload fun(v: number): 'number'
+---@overload fun(v: string): 'string'
+---@overload fun(v: table): 'table'
+---@overload fun(v: function): 'function'
+---@overload fun(v: thread): 'thread'
+---@overload fun(v: userdata): 'userdata'
+---#end
 ---@nodiscard
 function type(v) end
 
@@ -329,7 +340,7 @@ function warn(message, ...) end
 
 ---#if VERSION == 5.1 and not JIT then
 ---#DES 'xpcall=5.1'
----@overload fun<R: any[]>(f: fun(...):...R, err: function):true, ...R
+---@overload fun<...R>(f: fun(...): (...R), err: function): (true, ...R)
 ---@overload fun(f: fun(), err: function):false, string
 ---@param f   function
 ---@param err function
@@ -339,7 +350,7 @@ function warn(message, ...) end
 function xpcall(f, err) end
 ---#else
 ---#DES 'xpcall>5.2'
----@overload fun<R: any[]>(f: async fun(...):...R, msgh: function, ...any):true, ...R
+---@overload fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
 ---@overload fun(f: async fun(), msgh: function, ...any):false, string
 ---@param f     async fun(...):...
 ---@param msgh  function

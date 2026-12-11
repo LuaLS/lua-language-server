@@ -13,6 +13,15 @@ table = {}
 ---@nodiscard
 function table.concat(list, sep, i, j) end
 
+---#if VERSION >= 5.5 then
+--- 创建带预分配容量的空表。
+---@param nseq integer
+---@param nrec? integer
+---@return table
+---@nodiscard
+function table.create(nseq, nrec) end
+---#end
+
 ---#DES 'table.insert'
 ---@generic T
 ---@overload fun(list: T[], value: T)

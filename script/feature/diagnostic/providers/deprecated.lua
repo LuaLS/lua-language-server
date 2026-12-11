@@ -3,6 +3,45 @@ local blockScope = require 'feature.diagnostic.block-scope'
 
 local TAG_DEPRECATED = ls.spec.DiagnosticTag.Deprecated
 
+---@type table<LuaParser.Ast, table<string, table<string, true>>>
+local methodsBySnapshot = setmetatable({}, { __mode = 'k' })
+
+---@param ast LuaParser.Ast
+---@return table<string, table<string, true>>
+local function getDeprecatedMethods(ast)
+    local methods = methodsBySnapshot[ast]
+    if methods then
+        return methods
+    end
+    methods = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'cat-deprecated' then
+            local statement = ast.next[node]
+            local statementKind = statement and ast.kind[statement]
+            if statementKind == 'function-declaration' or statementKind == 'global-function' then
+                local target = ast.first[statement]
+                local targetKind = target and ast.kind[target]
+                if targetKind == 'field' or targetKind == 'method' then
+                    local receiver = ast.first[target]
+                    local key = receiver and ast.next[receiver]
+                    local rootName = receiver and ast.data[receiver]
+                    local keyName = key and ast.data[key]
+                    if type(rootName) == 'string' and type(keyName) == 'string' then
+                        local keys = methods[rootName]
+                        if not keys then
+                            keys = {}
+                            methods[rootName] = keys
+                        end
+                        keys[keyName] = true
+                    end
+                end
+            end
+        end
+    end
+    methodsBySnapshot[ast] = methods
+    return methods
+end
+
 --- 判断语句是否为注解。
 ---@param kind string
 ---@return boolean
@@ -134,11 +173,21 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function deprecatedProvider(param, callback)
     local ast = param.ast
-    local graph = param.scope.vm:getGraph(param.uri)
+    local vm = param.scope.vm
+    local graph = vm:getGraph(param.uri)
     local blocks = blockScope.build(ast)
     local locals, globals, fields = collectDeprecated(ast, blocks)
     local targets = writeTargets(ast)
     local deprecatedFieldsBySource = {}
+    local deprecatedMethods = {}
+    for source, sourceAst in pairs(vm.files) do
+        if source ~= param.uri then
+            local methods = getDeprecatedMethods(sourceAst)
+            if next(methods) then
+                deprecatedMethods[#deprecatedMethods+1] = methods
+            end
+        end
+    end
     for node, kind in ipairs(ast.kind) do
         if (kind == 'read' or kind == 'field' or kind == 'method') and not targets[node] then
             local declaration = graph?.definitions?[node]
@@ -149,7 +198,7 @@ local function deprecatedProvider(param, callback)
                 deprecated = globals[ast.data[node]]
             end
             if not deprecated and kind ~= 'read' then
-                local definitions = param.scope.vm:getFieldDefinitions(param.uri, node)
+                local definitions = vm:getFieldDefinitions(param.uri, node)
                 if definitions then
                     for source, nodes in pairs(definitions) do
                         for _, definition in ipairs(nodes) do
@@ -158,7 +207,7 @@ local function deprecatedProvider(param, callback)
                                 break
                             end
                             if source ~= param.uri then
-                                local sourceAst = param.scope.vm.files[source]
+                                local sourceAst = vm.files[source]
                                 if sourceAst then
                                     local sourceFields = deprecatedFieldsBySource[source]
                                     if not sourceFields then
@@ -180,39 +229,16 @@ local function deprecatedProvider(param, callback)
                         end
                     end
                 end
-                if not deprecated then
+                if not deprecated and #deprecatedMethods > 0 then
                     local receiver = ast.first[node]
                     local key = receiver and ast.next[receiver]
-                    local root, path = ls.vm.fieldPathRoot(ast, node)
+                    local root = ls.vm.fieldPathRoot(ast, node)
                     local rootName = root and ast.data[root]
                     local keyName = key and ast.data[key]
                     if rootName and keyName then
-                        for source, sourceAst in pairs(param.scope.vm.files) do
-                            if source ~= param.uri then
-                                for sourceNode, sourceKind in ipairs(sourceAst.kind) do
-                                    if sourceKind == 'function-declaration'
-                                    or sourceKind == 'global-function' then
-                                        local target = sourceAst.first[sourceNode]
-                                        if target and (sourceAst.kind[target] == 'field' or sourceAst.kind[target] == 'method') then
-                                            local methodReceiver = sourceAst.first[target]
-                                            local name = methodReceiver and sourceAst.next[methodReceiver]
-                                            if name and sourceAst.data[name] == keyName then
-                                                local methodRoot = sourceAst.data[methodReceiver]
-                                                if methodRoot == rootName then
-                                                    for previous, previousKind in ipairs(sourceAst.kind) do
-                                                        if previousKind == 'cat-deprecated'
-                                                        and sourceAst.next[previous] == sourceNode then
-                                                            deprecated = true
-                                                            break
-                                                        end
-                                                    end
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
-                            end
-                            if deprecated then
+                        for _, methods in ipairs(deprecatedMethods) do
+                            if methods[rootName]?[keyName] then
+                                deprecated = true
                                 break
                             end
                         end

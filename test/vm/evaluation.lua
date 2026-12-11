@@ -1518,7 +1518,8 @@ do
             lt.assertEquals(complete, true, expected)
             assert(type(value) == 'table')
             lt.assertEquals(ls.vm.viewValue(value), expected)
-            read = assert(ast.next[read])
+            read = ast.next[read]
+            assert(read)
         end
         local missing, complete = vm:evaluate('usage.lua', read)
         lt.assertEquals(missing, nil)
@@ -2707,7 +2708,8 @@ do
         local value, complete = vm:evaluate(uri, read)
         lt.assertEquals(complete, true, expected)
         lt.assertEquals(ls.vm.viewValue(value), expected)
-        read = assert(ast.next[read])
+        read = ast.next[read]
+        assert(read)
     end
     local signature, complete = vm:evaluate(uri, read)
     assert(complete and type(signature) == 'table')
@@ -5252,7 +5254,8 @@ for _, assignment in ipairs {
     local read = returnRead(ast)
     local expected = table.pack(1, false, nil, 'last', nil)
     for index = 1, expected.n do
-        local value, complete = vm:evaluate('test.lua', assert(read))
+        assert(read)
+        local value, complete = vm:evaluate('test.lua', read)
         lt.assertEquals(complete, true, index)
         lt.assertEquals(value, expected[index], index)
         read = ast.next[read]
@@ -5293,7 +5296,8 @@ for _, case in ipairs {
     local read = returnRead(ast)
     local expected = case[4] or table.pack(1, false, nil, 'last', nil)
     for index = 1, expected.n do
-        local value, complete = vm:evaluate('test.lua', assert(read))
+        assert(read)
+        local value, complete = vm:evaluate('test.lua', read)
         lt.assertEquals(complete, true, code)
         lt.assertEquals(value, expected[index], code)
         read = ast.next[read]
@@ -5796,15 +5800,17 @@ local function checkConstrained(constrained) end
     for nodeId in pairs(graph.parameters) do
         parameters[ast.data[nodeId]] = nodeId
     end
-    local value, complete = vm:evaluateDeclaration('test.lua', assert(parameters.map))
+    local map = parameters.map
+    assert(map)
+    local value, complete = vm:evaluateDeclaration('test.lua', map)
     lt.assertEquals(complete, true)
     local abstract = assert(ls.vm.asType(value))
     local indexer = assert(abstract.indexer)
     lt.assertEquals(ls.vm.viewValue(indexer[1]), 'any')
     lt.assertEquals(ls.vm.viewValue(indexer[2]), 'number')
-    local constrainedValue, constrainedComplete = vm:evaluateDeclaration(
-        'test.lua', assert(parameters.constrained)
-    )
+    local constrained = parameters.constrained
+    assert(constrained)
+    local constrainedValue, constrainedComplete = vm:evaluateDeclaration('test.lua', constrained)
     lt.assertEquals(constrainedComplete, true)
     local constrainedType = assert(ls.vm.asType(constrainedValue))
     local constrainedIndexer = assert(constrainedType.indexer)
@@ -5833,6 +5839,20 @@ for key, value in iterate(entries) do end
         lt.assertEquals(complete, true, ast.data[nodeId])
         lt.assertEquals(ls.vm.viewValue(value), expected[slot.index], ast.data[nodeId])
     end
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'test.lua', [[
+---@type fun(): (false|nil)
+local iterate
+for flag in iterate do end
+]])
+    local graph = assert(vm:getGraph('test.lua'))
+    local flag = assert(next(graph.loopVariables))
+    local value, complete = vm:evaluateDeclaration('test.lua', flag)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, false)
 end
 
 do
@@ -6038,7 +6058,8 @@ do
             break
         end
     end
-    local value, complete = vm:evaluate('test.lua', assert(read))
+    assert(read)
+    local value, complete = vm:evaluate('test.lua', read)
     lt.assertEquals(complete, true)
     assertMembers(value, table.pack(100, 300), code)
 end
@@ -6125,7 +6146,8 @@ do
             break
         end
     end
-    local value, complete = vm:evaluate('test.lua', assert(read))
+    assert(read)
+    local value, complete = vm:evaluate('test.lua', read)
     lt.assertEquals(complete, true)
     assertMembers(value, table.pack(100, 300), code)
 end

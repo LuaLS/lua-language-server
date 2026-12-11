@@ -27,12 +27,15 @@ local disable = require 'feature.diagnostic.disable'
 
 ---@alias Feature.Diagnostic.Provider async fun(param: Feature.Diagnostic.Param, callback: fun(diag: Feature.Diagnostic))
 
----@type Feature.Diagnostic.Provider[]
+---@type { callback: Feature.Diagnostic.Provider, source: string }[]
 local providers = {}
 
----@param callback async Feature.Diagnostic.Provider
+---@param callback Feature.Diagnostic.Provider
 function ls.feature.provider.diagnostic(callback)
-    providers[#providers+1] = callback
+    providers[#providers+1] = {
+        callback = callback,
+        source = debug.getinfo(2, 'S').short_src,
+    }
 end
 
 ---@param scope Scope
@@ -133,7 +136,16 @@ function ls.feature.diagnostic(uri, partialPush)
     end
 
     for _, provider in ipairs(providers) do
-        provider(param, accept)
+        local started = os.clock()
+        provider.callback(param, accept)
+        local elapsed = os.clock() - started
+        if elapsed > 0.1 then
+            log.warn('诊断耗时 {%.3f}s：{}，{}' % {
+                elapsed,
+                provider.source,
+                uri,
+            })
+        end
     end
 
     return results

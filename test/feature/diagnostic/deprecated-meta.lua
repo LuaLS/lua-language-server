@@ -3,7 +3,159 @@
 TEST_FRAME([[
 print('hello')
 MissingFromStandardLibrary()
-]], function (_, uri, scope)
+---@param value string?
+---@param flag boolean
+local function check(value, flag)
+    assert(value)
+    assert(flag)
+end
+
+---@param value string?
+---@return string
+local function read(value)
+    if value then
+        return value
+    end
+    error('missing value')
+end
+
+local function abort()
+    error('missing value')
+end
+local function relay()
+    abort()
+end
+---@param value string?
+---@return string
+local function wrapped(value)
+    if value then
+        return value
+    end
+    relay()
+end
+
+---@param value string?
+---@param fail boolean
+---@return string
+local function maybeRead(value, fail)
+    if value then
+        return value
+    end
+    if fail then
+        error('missing value')
+    end<??>
+end
+
+local function error(_) end
+---@param value string?
+---@return string
+local function shadowed(value)
+    if value then
+        return value
+    end
+    error('missing value')<??>
+end
+
+local function mayReturn(fail)
+    if not fail then
+        return
+    end
+    abort()
+end
+---@param value string?
+---@param fail boolean
+---@return string
+local function returningWrapper(value, fail)
+    if value then
+        return value
+    end
+    mayReturn(fail)<??>
+end
+
+local function recursive()
+    recursive()
+end
+---@param value string?
+---@return string
+local function unresolvedWrapper(value)
+    if value then
+        return value
+    end
+    recursive()<??>
+end
+
+---@param value string
+local function text(value) end
+---@param value integer
+local function number(value) end
+---@param value table
+local function tableValue(value) end
+
+local inspectType = type
+---@param value string|table
+local function checkType(value)
+    if inspectType(value) ~= 'table' then
+        text(value)
+        return
+    end
+    tableValue(value)
+end
+
+---@param list string[]
+---@param dictionary table<string, integer>
+---@param optional table<string, integer>?
+local function iterate(list, dictionary, optional)
+    for index, item in ipairs(list) do
+        number(index)
+        text(item)
+        number(<?item?>)
+    end
+    for key, value in pairs(dictionary) do
+        text(key)
+        number(<?key?>)
+        number(value)
+        text(<?value?>)
+    end
+    for key, value in pairs(optional or {}) do
+        text(key)
+        number(value)
+    end
+end
+
+local ensure = assert
+---@param left string?
+---@param right table?
+local function both(left, right)
+    ensure(left and right)
+    text(left)
+    tableValue(right)
+    left = nil
+    text(<?left?>)
+end
+
+---@param flag boolean
+---@param value string?
+local function notAlways(flag, value)
+    if flag then
+        ensure(value)
+    end
+    text(<?value?>)
+end
+
+local inspect = type
+---@param value string?
+local function noAssertion(value)
+    inspect(value)
+    text(<?value?>)
+end
+
+---@param left string?
+---@param right table?
+local function either(left, right)
+    ensure(left or right)
+    text(<?left?>)
+end
+]], function (catched, uri, scope)
     scope:buildRoots({})
     local metaRoot
     for _, root in ipairs(scope.roots) do
@@ -17,14 +169,25 @@ MissingFromStandardLibrary()
     local metaFile <close> = ls.file.setServerText(baseUri, content)
     metaRoot.uriSet[baseUri] = true
     assert(scope:awaitSnapshot(baseUri))
+    local file = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
     assert(scope:awaitSnapshot(uri))
     local errors = {}
+    local missing = {}
+    local mismatches = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         if diag.code == 'undefined-global' then
             errors[#errors+1] = diag.message
+        elseif diag.code == 'missing-return' then
+            missing[#missing+1] = { diag.start, diag.finish }
+        elseif diag.code == 'param-type-mismatch' then
+            mismatches[#mismatches+1] = { diag.start, diag.finish }
         end
     end
     lt.assertEquals(errors, { 'Undefined global `MissingFromStandardLibrary`.' })
+    local marks = catched['?']
+    lt.assertEquals(missing, { marks[1], marks[2], marks[3], marks[4] })
+    lt.assertEquals(mismatches, { marks[5], marks[6], marks[7], marks[8], marks[9], marks[10], marks[11] })
     scope.vm:publish(baseUri, nil)
     metaRoot.uriSet[baseUri] = nil
     scope.roots = {}
@@ -73,6 +236,53 @@ DeprecatedShell = {}
     scope.config:set(scope.uri, 'Lua.runtime.version', nil)
     scope.roots = {}
 end)
+
+for _, version in ipairs { 'Lua 5.4', 'Lua 5.5' } do
+    TEST_FRAME([[
+local values = table.<?create?>(8)
+return values, table.<?create?>(<?'invalid'?>, 2)
+]], function (catched, uri, scope)
+        scope.config:set(scope.uri, 'Lua.runtime.version', version)
+        scope:buildRoots({})
+        local metaRoot
+        for _, root in ipairs(scope.roots) do
+            if root.kind == 'meta' then
+                metaRoot = root
+            end
+        end
+        assert(metaRoot, 'meta root not built')
+
+        local tableUri = metaRoot.uri / 'table.lua'
+        local metaFile <close> = ls.file.setServerText(tableUri, assert(ls.afs.read(tableUri)))
+        metaRoot.uriSet[tableUri] = true
+        assert(scope:awaitSnapshot(tableUri))
+        local file = assert(ls.file.get(uri))
+        ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+        assert(scope:awaitSnapshot(uri))
+
+        local missing, mismatches = {}, {}
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'undefined-field' then
+                missing[#missing+1] = { diag.start, diag.finish }
+            elseif diag.code == 'param-type-mismatch' then
+                mismatches[#mismatches+1] = { diag.start, diag.finish }
+            end
+        end
+        local marks = catched['?']
+        if version == 'Lua 5.5' then
+            lt.assertEquals(missing, {})
+            lt.assertEquals(mismatches, { marks[3] })
+        else
+            lt.assertEquals(missing, { marks[1], marks[2] })
+            lt.assertEquals(mismatches, {})
+        end
+
+        scope.vm:publish(tableUri, nil)
+        metaRoot.uriSet[tableUri] = nil
+        scope.config:set(scope.uri, 'Lua.runtime.version', nil)
+        scope.roots = {}
+    end)
+end
 
 TEST_FRAME([[
 collectgarbage('param', 'pause', 200)

@@ -1,6 +1,54 @@
 ---@diagnostic disable: await-in-sync
 
 TEST_DEF [[
+---@class Box
+local Box = {}
+
+function Box:init()
+    self.<!item!> = 1
+end
+
+function Box:read()
+    return self.<?item?>
+end
+]]
+
+TEST_DEF [[
+---@generic T
+---@param value T
+---@return T
+local function wrap(value) return value end
+
+---@class Box
+local box = wrap {}
+
+function box.init()
+    box.<!item!> = 1
+end
+
+function box.read()
+    return box.<?item?>
+end
+]]
+
+TEST_DEF [[
+---@param flag boolean
+local function build(flag)
+    local options = {}
+    if flag then
+        return options
+    end
+    options.<!enabled!> = true
+    return options
+end
+
+---@type boolean
+local flag
+local options = build(flag)
+Consume(options.<?enabled?>)
+]]
+
+TEST_DEF [[
 ---@class NestedPrototype
 local prototype = { nested = {} }
 function prototype.nested.<!run!>() end

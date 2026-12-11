@@ -1,28 +1,6 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
 
---- 取得实参对应的签名槽位。
----@param signature VM.Signature
----@param index integer
----@return VM.SignatureEntry?
-local function parameterEntry(signature, index)
-    local parameters = signature.parameters
-    local entry = parameters[index]
-    if entry then
-        return entry
-    end
-    local last = parameters[#parameters]
-    if last and (last.variadic or last.spread) then
-        return last
-    end
-    if signature.variadic then
-        return {
-            type  = signature.variadicType or 'any',
-            value = signature.variadicValue,
-        }
-    end
-end
-
 ---@param vm VM
 ---@param uri Uri
 ---@param signature VM.Signature
@@ -65,8 +43,8 @@ end
 ---@return boolean accepted
 ---@return string? expectedView
 local function accepts(vm, uri, signature, index, actual)
-    local entry = parameterEntry(signature, index)
-    if not entry then
+    local entry = ls.vm.signatureParameterAt(signature, index)
+    if not entry or (actual == nil and entry.optional) then
         return true
     end
     local expect, view, hasExpected = expectedParameter(vm, uri, signature, entry)
@@ -84,36 +62,63 @@ end
 ---@param signatures VM.Signature[]
 ---@param index integer
 ---@param actual VM.Value?
+---@param methodCall boolean
 ---@return boolean accepted
 ---@return string? expectedView
-local function acceptsAcrossSignatures(vm, uri, signatures, index, actual)
-    local expectedView
-    for _, signature in ipairs(signatures) do
-        local accepted, view = accepts(vm, uri, signature, index, actual)
-        if accepted then
-            return true
+local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall)
+    local function acceptsSignature(signature, actualValue)
+        local parameterIndex = index
+        if methodCall and info.hasDeclaredReceiverParameter(vm, signature) then
+            parameterIndex = parameterIndex + 1
         end
-        expectedView = expectedView or view
+        return accepts(vm, uri, signature, parameterIndex, actualValue)
     end
-    local members = ls.vm.asUnion(actual)
-    if not members then
+    ---@param value? VM.Value
+    ---@return boolean accepted
+    ---@return string? expectedView
+    local function acceptsWhole(value)
+        local expectedView
+        for _, signature in ipairs(signatures) do
+            local accepted, view = acceptsSignature(signature, value)
+            if accepted then
+                return true
+            end
+            expectedView = expectedView or view
+        end
         return false, expectedView
     end
-    local count = members.n
-    for memberIndex = 1, count do
-        local member = members[memberIndex]
-        local accepted = false
-        local memberExpectedView
-        for _, signature in ipairs(signatures) do
-            local memberAccepted, view = accepts(vm, uri, signature, index, member)
-            if memberAccepted then
-                accepted = true
-                break
+
+    local accepted, expectedView = acceptsWhole(actual)
+    if accepted then
+        return true
+    end
+
+    ---@param member? VM.Value
+    ---@return boolean accepted
+    ---@return string? expectedView
+    local function acceptsMember(member)
+        if ls.vm.asType(member)?.type == 'boolean' then
+            local acceptsFalse, falseView = acceptsWhole(false)
+            if not acceptsFalse then
+                return false, falseView
             end
-            memberExpectedView = memberExpectedView or view
+            return acceptsWhole(true)
         end
-        if not accepted then
-            return false, memberExpectedView or expectedView
+        return acceptsWhole(member)
+    end
+
+    local expanded, complete = ls.vm.expandAliases(actual)
+    local members = complete and ls.vm.asUnion(expanded)
+    if not members then
+        if complete and ls.vm.asType(expanded)?.type == 'boolean' then
+            return acceptsMember(expanded)
+        end
+        return false, expectedView
+    end
+    for memberIndex = 1, members.n do
+        local memberAccepted, view = acceptsMember(members[memberIndex])
+        if not memberAccepted then
+            return false, view or expectedView
         end
     end
     return true
@@ -157,6 +162,7 @@ local function paramTypeMismatchProvider(param, callback)
             local arguments = info.arguments(ast, node)
             if arguments[1] then
                 local callee = ast.first[node]
+                local methodCall = info.isMethodCall(ast, node)
                 local value = callee and vm:evaluate(uri, callee)
                 local signatures = {}
                 info.each(value, function (signature)
@@ -171,7 +177,8 @@ local function paramTypeMismatchProvider(param, callback)
                                 uri,
                                 signatures,
                                 index,
-                                slot.value
+                                slot.value,
+                                methodCall
                             )
                             if not accepted and expectedView then
                                 local start, finish = guide.getRange(ast, slot.node)

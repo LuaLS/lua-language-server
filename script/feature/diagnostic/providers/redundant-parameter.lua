@@ -19,7 +19,7 @@ local function redundantParameterProvider(param, callback)
                 local found = info.each(value, function (signature)
                     local max = info.maxParameters(signature)
                     if max then
-                        if method then
+                        if method and not info.hasDeclaredReceiverParameter(vm, signature) then
                             max = max + 1
                         end
                         if not maxParameters or max > maxParameters then

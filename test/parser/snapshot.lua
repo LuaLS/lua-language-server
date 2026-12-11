@@ -1086,6 +1086,33 @@ TEST [[
     } },
 }
 
+TEST [[
+---@return string first, integer second # return description
+]] {
+    tree = { kind = 'chunk', { kind = 'cat-return',
+        { kind = 'cat-return-entry', { kind = 'cat-entry-name', data = 'first' }, { kind = 'cat-name', data = 'string' } },
+        { kind = 'cat-return-entry', { kind = 'cat-entry-name', data = 'second' }, { kind = 'cat-name', data = 'integer' } },
+        { kind = 'cat-tail', data = 'return description' },
+    } },
+}
+
+do
+    local ast = snapshot.parse [[
+local task = create()
+    ---@async
+    :execute(function () end)
+]]
+    assert(#ast.errors == 0)
+    local name = ast.first[ast.first[ast.root]]
+    local call = ast.next[name]
+    assert(ast.kind[call] == 'call')
+    local method = ast.first[call]
+    assert(ast.kind[method] == 'method')
+    assert(ast.data[ast.next[ast.first[method]]] == 'execute')
+    local annotation = next(ast.annotationComments)
+    assert(ast.kind[annotation] == 'cat-async')
+end
+
 TEST [[---@alias Status -2 | 0]] {
     tree = { kind = 'chunk', { kind = 'cat-alias',
         { kind = 'cat-entry-name', data = 'Status' },

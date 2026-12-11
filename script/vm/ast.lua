@@ -40,6 +40,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field castTargets table<integer, true?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
+---@field localWriteTargets table<integer, true>
 ---@field outerLocals? table<string, integer|false>
 ---@field localOwners table<integer, integer>
 ---@field readOwners table<integer, integer>
@@ -56,7 +57,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field fieldWrites? VM.FieldWrite[]
 ---@field fieldWritesByNode table<integer, VM.FieldWrite>
 ---@field fieldReadWrites table<integer, VM.FlowReadWrite[]>
----@field returnFlows table<integer, { returns: integer[], fallsThrough: boolean }?>
+---@field returnFlows table<integer, VM.ReturnFlow?>
 ---@field functionNames table<integer, string?>
 ---@field functionDeclarations table<integer, integer[]>
 ---@field varargs table<integer, integer?>
@@ -783,7 +784,7 @@ local function bindAssignment(ast, statement, locals, graph, declaredType)
                 graph.returnSlots[target] = slot
                 graph.declaredInitializers[target] = localInitializer
                 graph.declaredReturnSlots[target] = slot
-                ls.vm.recordLocalWrite(graph, declaration, ast.data[target])
+                ls.vm.recordLocalWrite(graph, declaration, target, ast.data[target])
             elseif ast.data[target] == '_ENV' then
                 graph.implicitEnvironmentWrites[target] = true
                 graph.declaredInitializers[target] = initializer ~= true and initializer or nil
@@ -1085,7 +1086,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     else
                         graph.functionDeclarations[declaration] = { statement }
                     end
-                    ls.vm.recordLocalWrite(graph, declaration, ast.data[child])
+                    ls.vm.recordLocalWrite(graph, declaration, child, ast.data[child])
                 elseif graph.globalWrites
                 and    name
                 and    name ~= '_ENV'
@@ -1322,6 +1323,7 @@ function Graph:__init(ast, parent)
         self.flowReads            = parent.flowReads
         self.capturedWrites       = parent.capturedWrites
         self.reassignedLocals     = parent.reassignedLocals
+        self.localWriteTargets    = parent.localWriteTargets
         self.outerLocals          = parent.outerLocals
         self.localOwners          = parent.localOwners
         self.readOwners           = parent.readOwners
@@ -1406,6 +1408,7 @@ function Graph:__init(ast, parent)
     self.flowReads            = {}
     self.capturedWrites       = {}
     self.reassignedLocals     = {}
+    self.localWriteTargets    = {}
     self.readOwners           = {}
     self.functionOwner        = ast.root
     self.localTypes           = localTypes

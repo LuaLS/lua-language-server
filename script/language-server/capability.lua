@@ -21,10 +21,13 @@ ls.capability.registerCapability = setmetatable({}, {
     end
 })
 
+---@alias Capability.Callback async fun(server: LanguageServer, params: table, task: Task)
+
+---@type table<string, { callback: Capability.Callback, options: Capability.Options }?>
 ls.capability.registered = {}
 
 ---@param method string
----@param callback async fun(server: LanguageServer, params: table, task: Task)
+---@param callback Capability.Callback
 ---@param options? Capability.Options
 function ls.capability.register(method, callback, options)
     ls.capability.registered[method] = {

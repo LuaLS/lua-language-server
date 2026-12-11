@@ -61,6 +61,13 @@ return object.value
 ]], 'string')
 
 expectFieldReturnType([[
+---@type { value: string? }
+local object
+---@cast object.value -nil
+return object.value
+]], 'string')
+
+expectFieldReturnType([[
 local first = { value = 1 }
 local second = { value = 2 }
 local alias = first
@@ -1299,7 +1306,7 @@ if value ~= nil then
     end
     use(value)
 end
-]], { 'boolean | nil', 'boolean', 'boolean | nil', 'boolean | nil', 'boolean | nil', 'boolean' })
+]], { 'boolean | nil', 'boolean', 'boolean', 'boolean | nil', 'boolean | nil', 'boolean' })
 
 expectReadTypes([[
 ---@alias Maybe string
@@ -1787,6 +1794,18 @@ if ok then
     use(err)
 end
 ]], { 'nil | string' }, nil, 'err')
+
+expectReadTypes([[
+---@return boolean, string
+local function pair()
+    return true, 'value'
+end
+local ok, value = pair()
+local box = { ready = true }
+if box.ready then
+    use(value)
+end
+]], { 'string' }, nil, 'value')
 
 expectReadTypes(maybeString .. [[
 if value == nil then goto done end

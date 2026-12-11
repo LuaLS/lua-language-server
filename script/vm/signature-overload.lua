@@ -171,9 +171,10 @@ end
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param annotation integer
+---@param bindings? table<string, VM.ValuePack?>
 ---@return VM.OverloadSet? signatures
 ---@return boolean complete
-function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
+function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation, bindings)
     local group = ast.annotationGroups[annotation]
     local generics, genericPacks = ls.vm.collectSignatureGenerics(ast, annotation)
     local signatures = {}
@@ -182,7 +183,7 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
     while current and ast.annotationGroups[current] == group do
         local kind = ast.kind[current]
         if kind == 'cat-overload' then
-            local signature, complete = ls.vm.evaluateFunctionType(vm, uri, ast.first[current], nil, nil, generics, genericPacks)
+            local signature, complete = ls.vm.evaluateFunctionType(vm, uri, ast.first[current], nil, bindings, generics, genericPacks)
             if not complete or not signature then
                 return nil, false
             end
@@ -223,7 +224,7 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
         end
     end
     if hasBaseSignature then
-        local signature, complete = ls.vm.evaluateDeclaredSignature(vm, uri, ast, nodeId, annotation)
+        local signature, complete = ls.vm.evaluateDeclaredSignature(vm, uri, ast, nodeId, annotation, bindings)
         if not complete or not signature then
             return nil, false
         end
@@ -298,6 +299,102 @@ local function signaturePack(signature, side)
     return pack
 end
 
+---@param callee? VM.Value
+---@param visit fun(parameter: VM.Value?, result: VM.Value?)
+---@return boolean
+local function eachLiteralOverload(callee, visit)
+    if not ls.vm.isOverloadSet(callee) then
+        return false
+    end
+    ---@cast callee VM.OverloadSet
+    if #callee.signatures < 2 then
+        return false
+    end
+    for _, signature in ipairs(callee.signatures) do
+        local parameters = signaturePack(signature, 'parameters')
+        local returns = signaturePack(signature, 'returns')
+        if  not parameters or parameters.n ~= 1 or parameters.variadic
+        or  not returns or returns.n ~= 1 or returns.variadic then
+            return false
+        end
+        local parameter = parameters[1]
+        local name = ls.vm.valueType(parameter)
+        if not ls.vm.isBasicType(name) or not ls.vm.sameTypeMember(parameter, ls.vm.typeValue(name)) then
+            return false
+        end
+        local result = returns[1]
+        if type(result) == 'table' then
+            return false
+        end
+        visit(parameter, result)
+    end
+    return true
+end
+
+--- 从单实参的字面量返回重载中取得比较允许的参数类型。
+---@param callee? VM.Value
+---@param argument? VM.Value
+---@param literal VM.FlowKey
+---@param equal boolean
+---@return VM.Value? constraint
+---@return boolean complete
+function ls.vm.comparedCallParameter(callee, argument, literal, equal)
+    local allowed, matched = ls.vm.createUnion(), ls.vm.createUnion()
+    local complete = eachLiteralOverload(callee, function (parameter, result)
+        allowed:add(parameter)
+        if (result == literal) == equal then
+            matched:add(parameter)
+        end
+    end)
+    if not complete or matched.n == 0 or ls.vm.isSubtype(argument, allowed:result()) ~= true then
+        return nil, false
+    end
+    return matched:result(), true
+end
+
+--- 获取比较补全所需的完整字面量返回集合，不受当前实参限制。
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.comparedCallResults(vm, uri, node)
+    local ast = vm.files[uri]
+    if not ast then
+        return nil, false
+    end
+    while ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
+    if ast.kind[node] == 'read' then
+        local graph = vm:getGraph(uri)
+        local declaration = graph?.definitions[node]
+        if not graph or not declaration or graph.reassignedLocals[declaration]
+        or graph.castTargets[declaration] or graph.declaredTypes[declaration] then
+            return nil, false
+        end
+        local slot = graph.declaredReturnSlots[declaration]
+        if not slot or slot.index ~= 1 then
+            return nil, false
+        end
+        node = slot.call
+    end
+    if ast.kind[node] ~= 'call' or ls.vm.hasSafeChain(ast, node) then
+        return nil, false
+    end
+    local callee, complete = vm:evaluate(uri, assert(ast.first[node]))
+    if not complete then
+        return nil, false
+    end
+    local members = ls.vm.createUnion()
+    if not eachLiteralOverload(callee, function (_, result)
+        members:add(result)
+    end) then
+        return nil, false
+    end
+    return members:result(), true
+end
+
 ---@param pack VM.SignaturePack
 ---@param index integer
 ---@return VM.Value?
@@ -326,8 +423,10 @@ end
 ---@param source VM.SignaturePack
 ---@param target VM.SignaturePack
 ---@param strict boolean
+---@param seen? table<any, any>
+---@param depth? integer
 ---@return boolean?
-local function packCanCast(source, target, strict)
+local function packCanCast(source, target, strict, seen, depth)
     local complete = true
     for index = 1, math.max(source.n, target.n) do
         if not target.variadic and index > target.n then
@@ -341,9 +440,19 @@ local function packCanCast(source, target, strict)
         end
         local compatible
         if strict then
-            compatible = ls.vm.isSubtype(packValue(source, index), packValue(target, index))
+            compatible = ls.vm.isSubtype(
+                packValue(source, index),
+                packValue(target, index),
+                seen,
+                (depth or 0) + 1
+            )
         else
-            compatible = ls.vm.canCast(packValue(source, index), packValue(target, index))
+            compatible = ls.vm.canCast(
+                packValue(source, index),
+                packValue(target, index),
+                seen,
+                (depth or 0) + 1
+            )
         end
         if compatible == false then
             return false
@@ -358,8 +467,10 @@ end
 ---@param source VM.Signature
 ---@param target VM.Signature
 ---@param strict boolean
+---@param seen? table<any, any>
+---@param depth? integer
 ---@return boolean?
-local function signatureCanCast(source, target, strict)
+local function signatureCanCast(source, target, strict, seen, depth)
     local sourceParameters = signaturePack(source, 'parameters')
     local targetParameters = signaturePack(target, 'parameters')
     local sourceReturns = signaturePack(source, 'returns')
@@ -370,11 +481,11 @@ local function signatureCanCast(source, target, strict)
     or not targetReturns then
         return nil
     end
-    local parameters = packCanCast(targetParameters, sourceParameters, strict)
+    local parameters = packCanCast(targetParameters, sourceParameters, strict, seen, depth)
     if parameters == false then
         return false
     end
-    local returns = packCanCast(sourceReturns, targetReturns, strict)
+    local returns = packCanCast(sourceReturns, targetReturns, strict, seen, depth)
     if returns == false then
         return false
     end
@@ -399,8 +510,10 @@ end
 ---@param source VM.Signature|VM.OverloadSet
 ---@param target VM.Signature|VM.OverloadSet
 ---@param strict? boolean
+---@param seen? table<any, any>
+---@param depth? integer
 ---@return boolean?
-function ls.vm.signatureCanCast(source, target, strict)
+function ls.vm.signatureCanCast(source, target, strict, seen, depth)
     local sources = signatureList(source)
     local targets = signatureList(target)
     local complete = true
@@ -408,7 +521,13 @@ function ls.vm.signatureCanCast(source, target, strict)
         local matched = false
         local uncertain = false
         for _, sourceSignature in ipairs(sources) do
-            local compatible = signatureCanCast(sourceSignature, targetSignature, strict == true)
+            local compatible = signatureCanCast(
+                sourceSignature,
+                targetSignature,
+                strict == true,
+                seen,
+                depth
+            )
             if compatible then
                 matched = true
                 break
@@ -550,23 +669,6 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
 end
 
 ---@param signature VM.Signature
----@param index integer
----@return VM.SignatureEntry?
-local function parameterAt(signature, index)
-    local parameter = signature.parameters[index]
-    if parameter then
-        return parameter
-    end
-    local last = signature.parameters[#signature.parameters]
-    if last?.variadic or last?.spread then
-        return last
-    end
-    if signature.variadic then
-        return { type = signature.variadicType or 'any', value = signature.variadicValue }
-    end
-end
-
----@param signature VM.Signature
 ---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
 ---@return integer min
@@ -617,7 +719,7 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
     end
     for index = 1, count do
         local actual = ls.vm.selectPackValue(arguments, index)
-        local parameter = parameterAt(signature, index)
+        local parameter = ls.vm.signatureParameterAt(signature, index)
         if not parameter then
             if arguments.variadic and index >= arguments.n then
                 break
@@ -687,7 +789,7 @@ local function compareSignatures(left, right, arguments, leftSpecial, rightSpeci
     end
     for index = 1, arguments.n do
         if type(arguments[index]) ~= 'table' then
-            local moreExact = isMoreExact(parameterAt(left, index), parameterAt(right, index))
+            local moreExact = isMoreExact(ls.vm.signatureParameterAt(left, index), ls.vm.signatureParameterAt(right, index))
             if moreExact ~= nil then
                 return moreExact
             end
@@ -699,8 +801,8 @@ local function compareSignatures(left, right, arguments, leftSpecial, rightSpeci
     local preferred
     for index = 1, arguments.n do
         if type(arguments[index]) == 'table' then
-            local leftParameter = parameterAt(left, index)
-            local rightParameter = parameterAt(right, index)
+            local leftParameter = ls.vm.signatureParameterAt(left, index)
+            local rightParameter = ls.vm.signatureParameterAt(right, index)
             if not leftParameter or not rightParameter then
                 return nil
             end
@@ -1013,7 +1115,7 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
                 and ls.vm.isMethodSignature(context.vm, signature) then
                     parameterIndex = parameterIndex - 1
                 end
-                local entry = parameterAt(signature, parameterIndex)
+                local entry = ls.vm.signatureParameterAt(signature, parameterIndex)
                 if entry then
                     local value = entryValue(entry)
                     local constraint = entry.generic and signature.generics[entry.type]
@@ -1320,7 +1422,17 @@ function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
         return nil, false
     end
     local results = #packs == 1 and packs[1] or ls.vm.mergeReturnPacks(packs)
-    return results[slot.index], true
+    local value = results[slot.index]
+    if slot.index == 1 then
+        local nonNil, hasValue, hasNil, complete = ls.vm.splitNil(value)
+        if complete and hasNil then
+            if hasValue then
+                return nonNil, true
+            end
+            return ls.vm.typeValue('never'), true
+        end
+    end
+    return value, true
 end
 
 --- 按同一重载调用的兄弟返回槽收窄当前读值。

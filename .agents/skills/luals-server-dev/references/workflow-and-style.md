@@ -38,9 +38,23 @@ bin\lua-language-server.exe --test feature.completion-postfix
 - **新增文件可以，但尽量不要删除文件**（`del`/`rm` 会被拦截，需用户手动确认）；尽量复用已有文件或就地修改。
 - 如果使用 debugger，启动新会话前先停掉旧会话，用完后及时断开。
 
+## VS Code 问题面板与 LuaLS 日志
+
+1. 用 VS Code Operator MCP 的 `vscodeOperator_readProblems` 读取「问题」面板。`workspacePath` 填当前工作区绝对路径，`minSeverity` 传 `information`（含 error、warning、information，不含 hint）。修复前后都用同一工作区复查。若多个 VS Code 窗口打开同一路径，`workspacePath` 无法区分窗口；不要混用结果。
+2. 怀疑 LuaLS 缓存陈旧时，用 `vscodeOperator_executeCommand` 在同一个 `workspacePath` 执行 `lua.startServer`。命令成功只表示重启命令已执行；刚重启时面板暂时为 0，不代表全局诊断完成。
+3. 从 VS Code「输出」→「Lua」找日志路径，或直接读取本机日志。没有验证过用 MCP 读取「Lua」输出通道的办法。以当前扩展实际启动的 LuaLS 为准：默认主日志是服务端根目录下的 `log\service.log`，有 `--logpath` 时用指定目录，v4 也可用 `--logfile` 指定主日志。用启动时间、版本和初始化参数里的工作区 URI 确认是本轮日志，不读其他窗口的日志或测试用的 `test.log`。
+4. **v3**：主日志初始化时的 `Log path:` 会指向工作区专用日志。找到本轮同一 URI 的 `Diagnostics scope [...], files count:[...]` 和随后的 `Diagnostics scope [...] finished, takes [...] sec.`，确认期间没有 `Cancel workspace diagnostics` 或 `Break workspace diagnostics`（取消也可能写 `finished`）。`Preload finish` 只表示预加载完成。**当前 v4**：`[Scope] Finished loading` 只表示加载和索引完成，诊断任务没有 v3 的 `finished` 日志；不能把两者当成同一个标记。没有独立完成证据时，要说明未确认完成。
+5. 确认诊断完成后再用 `vscodeOperator_readProblems` 复查。命令行 `project.snapshot` 是独立测量，不替代这一步。
+
 ## 批量扫描与内存护栏
 
-命令行快照扫描（`--test project.snapshot --test-project=<path>`）跑在测试模式，不输出语义诊断。
+命令行快照扫描（`--test project.snapshot --test-project=<path> --mem-limit=2`）在测试模式运行已接入的工作区诊断。
+扫描复用工作区根的忽略规则和解析配置，用正式 builder 生成并加载标准库，再加载配置库并同步解析、发布项目快照；三类根使用同一 Scope VM，不启动 LSP 传输。标准库的文件数、字节数、语法错误和含生成的墙钟耗时单独列出，错误位置写入测试日志；生成和加载计入总加载耗时。诊断按需求值，按根类别分别统计数量，并输出诊断 CPU 和墙钟耗时、各阶段 GC 后堆内存。只有默认夹具额外做逐节点求值并断言跨文件返回值。与 v3 比较前必须统一文件集合、配置及诊断覆盖。
+
+单个文件的单个诊断 provider 耗时超过 0.1 秒时，记录 `warn` 日志，包含耗时、provider 来源和文件 URI；不打印终端计时明细。2026-12-11 用户确认保留这类阈值日志，工作区诊断 30.761 秒暂可接受，先处理高性价比的诊断问题；最终性能目标仍保留在 OpenSpec 中。
+
+当前 builder 的 `DISABLE()` 还是空操作。非 LuaJIT 配置也会生成 `ffi.lua` 和 `string.buffer.lua`，其中带 `*` 后缀的类型名各触发一处 LuaCats 语法错误；扫描会报告并计入标准库语法错误数。
+
 旧引擎扫描器已退役，下文涉及旧引擎的测量为历史记录。
 Lua 堆上限由 `ls.args.MEM_LIMIT`（默认 10GB）控制，护栏实现是 `script/tools/mem-guard.lua`：
 

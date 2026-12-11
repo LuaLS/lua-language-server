@@ -1069,6 +1069,123 @@ global x
 })
 
 expectDiagnostics([[
+---@param value integer
+local function number(value) end
+
+---@param value integer?
+local function check(value)
+    number(<?value?>)
+    ---@cast value -nil
+    number(value)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param flag boolean
+---@return string, boolean, string
+local function lookup(flag)
+    local value, resolved, status
+    if flag then
+        value, resolved, status = 'hit', true, 'found'
+    end
+    if status ~= 'found' then
+        value, resolved, status = 'miss', false, 'missing'
+    end
+    return value, resolved, status
+end
+
+---@param flag boolean
+---@return string
+local function separate(flag)
+    local value, status
+    if flag then
+        status = 'found'
+    end
+    if status ~= 'found' then
+        value = 'miss'
+    end
+    return <?value?>
+end
+]], { 'return-type-mismatch' }, nil, 'return-type-mismatch', true)
+
+expectDiagnostics([[
+---@return boolean, integer?
+local function locate() end
+
+---@param value integer
+local function number(value) end
+
+---@param fallback integer
+---@param optional integer?
+---@param flag boolean
+local function check(fallback, optional, flag)
+    local _, finish = locate()
+    if not finish then
+        finish = fallback
+    end
+    number(finish)
+
+    local _, bypass = locate()
+    if not bypass and flag then
+        bypass = fallback
+    end
+    number(<?bypass?>)
+
+    local _, nullable = locate()
+    if nullable == nil then
+        nullable = optional
+    end
+    number(<?nullable?>)
+end
+]], { 'param-type-mismatch', 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@overload fun(value: string): 'text'
+---@overload fun(value: table): 'record'
+local function classify(value) end
+local kind = classify
+
+---@param value string
+local function text(value) end
+---@param value table
+local function record(value) end
+---@param value string|table
+local function check(value)
+    if kind(value) == 'record' then
+        Consume()
+        record(value)
+        text(<?value?>)
+    else
+        text(value)
+        record(<?value?>)
+    end
+    text(<?value?>)
+    if kind(value) == 'record' then
+        value = ''
+        record(<?value?>)
+    end
+end
+
+---@param value string|table|boolean
+local function incompleteCoverage(value)
+    if kind(<?value?>) == 'record' then
+        record(<?value?>)
+    end
+end
+
+local function kind(value) return 'record' end
+---@param value string|table
+local function shadowed(value)
+    if kind(value) == 'record' then
+        record(<?value?>)
+    end
+end
+]], {
+    'param-type-mismatch', 'param-type-mismatch', 'param-type-mismatch',
+    'param-type-mismatch', 'param-type-mismatch', 'param-type-mismatch', 'param-type-mismatch',
+}, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
 local function f(x)
     return { y = 1 }
 end
@@ -1745,6 +1862,17 @@ expectDiagnostics(nilFieldOldCase, {}, nil, 'undefined-field')
 expectDiagnostics(nilFieldOldCase, { 'need-check-nil' }, nil, 'need-check-nil')
 
 expectDiagnostics([[
+---@class Entry
+---@field name string
+
+---@type fun(): (Entry?, Entry?)
+local iterate
+for first, second in iterate do
+    Consume(first.name, <?second?>.name)
+end
+]], { 'need-check-nil' }, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
 --!include pairslib
 ---@param mark table
 ---@param key string
@@ -1829,6 +1957,36 @@ local t = f()
 t.foo = 1
 print(t.foo)
 ]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+---@param flag boolean
+---@param key string
+local function build(flag, key)
+    local options = {}
+    Consume(options.<?enabled?>)
+    if flag then
+        options.enabled = true
+        options.empty = nil
+        options.external = Fetch()
+    end
+    options.removed = true
+    options.removed = nil
+    options[#options + 1] = 1
+    options[key] = 1
+    return options
+end
+
+---@type boolean
+local flag
+---@type string
+local key
+local options = build(flag, key)
+Consume(options.enabled, options.external, options.<?enabeld?>, options.<?removed?>, options.<?empty?>)
+options.enabled = nil
+Consume(options.<?enabled?>)
+]], {
+    'undefined-field', 'undefined-field', 'undefined-field', 'undefined-field', 'undefined-field',
+}, nil, 'undefined-field', true)
 
 expectDiagnostics([[
 --!include print
@@ -1916,6 +2074,62 @@ print(c.age)
 ]], { 'undefined-field' }, nil, 'undefined-field')
 
 expectDiagnostics([[
+---@class Box<T>
+---@field package items table
+local Box = {}
+
+function Box:read()
+    return self.items, self.<?itmes?>
+end
+]], { 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
+---@class Box
+local Box = {}
+
+function Box:init()
+    self.item = 1
+end
+
+function Box:read()
+    return self.item, self.<?itme?>
+end
+]], { 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
+---@generic T
+---@param value T
+---@return T
+local function wrap(value) return value end
+
+---@class Box
+local box = wrap {}
+box.item = nil
+
+---@class Box
+local other = wrap {}
+other.extra = true
+
+function box.read()
+    return box.item, box.<?itme?>, box.<?extra?>
+end
+
+function box.init()
+    box.item = 1
+end
+]], { 'undefined-field', 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
+---@class Box
+---@field items table
+local box = {}
+Consume(box.<?other?>)
+box = {}
+box.other = 2
+return box.<?items?>
+]], { 'undefined-field', 'undefined-field' }, nil, 'undefined-field', true)
+
+expectDiagnostics([[
 --!include print
 local function g()
     return 1
@@ -1924,6 +2138,78 @@ end
 local i, j = g()
 print(j.y)
 ]], {}, nil, 'undefined-field')
+
+expectDiagnostics([[
+---@generic T: number
+---@param first T
+---@param ... T
+local function consume(first, ...) end
+
+consume(1, 2)
+consume(1, <?'bad'?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@class Box<T>
+local Box = {}
+
+---@param item T
+---@return T
+function Box:accept(item)
+    return item
+end
+
+---@generic T: number
+---@param item T
+function Box:independent(item) end
+
+---@overload fun(item: T): T
+function Box:overloaded(item) end
+
+---@param item string
+local function stringOnly(item) end
+
+---@type Box<string>
+local strings
+---@type Box<integer>
+local integers
+stringOnly(strings:accept('ok'))
+integers:accept(1)
+strings:accept(<?1?>)
+integers:accept(<?'wrong'?>)
+stringOnly(<?integers:accept(1)?>)
+strings:independent(2)
+strings:independent(<?'wrong'?>)
+stringOnly(strings:overloaded('ok'))
+strings:overloaded(<?1?>)
+]], {
+    'param-type-mismatch',
+    'param-type-mismatch',
+    'param-type-mismatch',
+    'param-type-mismatch',
+    'param-type-mismatch',
+}, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@class Handle*
+---@field name string
+local Handle = {}
+
+---@type Handle*?
+local handle
+---@type <?Handle?>
+local wrong
+]], { 'undefined-doc-name' }, nil, 'undefined-doc-name', true)
+
+expectDiagnostics([[
+local config = {}
+---@type Settings.Mode
+config.mode = 'fast'
+---@enum (key) Settings.Mode
+config.modes = { fast = 1 }
+---@type <?Settings.Mdoe?>
+local wrong
+]], { 'undefined-doc-name' }, nil, 'undefined-doc-name', true)
 
 expectDiagnostics([[
 ---@param key string?
@@ -1952,6 +2238,213 @@ local function check(x)
     return <?x?>.finish
 end
 ]], { 'need-check-nil' }, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
+---@param object { read: fun() }?
+---@param callback (fun())?
+local function check(object, callback)
+    Consume(object?.read, object?['read'])
+    object?:read()
+    callback?()
+    return <?object?>.read
+end
+]], { 'need-check-nil' }, {
+    ['Lua.runtime.nonstandardSymbol'] = { '?.', '?:', '?(', '?[' },
+}, 'need-check-nil', true)
+
+expectDiagnostics([[
+---@param object { id: integer }?
+local function guarded(object)
+    if not object then return end
+    Consume(function ()
+        return object.id
+    end)
+    return function ()
+        return function ()
+            return object.id
+        end
+    end
+end
+
+---@param object { id: integer }?
+local function early(object)
+    local read = function ()
+        return <?object?>.id
+    end
+    if not object then return end
+    return read
+end
+
+---@param object { id: integer }?
+local function mutable(object)
+    if not object then return end
+    local read = function ()
+        return <?object?>.id
+    end
+    object = nil
+    return read
+end
+
+---@param object { id: integer }?
+local function casted(object)
+    if not object then return end
+    return function ()
+        ---@cast object +nil
+        return <?object?>.id
+    end
+end
+]], {
+    'need-check-nil', 'need-check-nil', 'need-check-nil',
+}, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
+local recurse
+recurse = function (stop)
+    if not stop then
+        recurse(true)
+    end
+end
+recurse(false)
+
+local replaceable
+replaceable = function ()
+    <?replaceable?>()
+end
+local callback = replaceable
+local other
+other, replaceable = true
+callback()
+
+local later
+local function early()
+    <?later?>()
+end
+early()
+later = function () end
+]], { 'need-check-nil', 'need-check-nil' }, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
+local relay
+local callback
+local function read()
+    callback()
+end
+relay = function()
+    read()
+end
+callback = function () end
+Consume(relay)
+
+local early
+local function escaped()
+    <?early?>()
+end
+Consume(escaped)
+early = function () end
+
+local maybe
+local function conditional()
+    <?maybe?>()
+end
+if Flag then
+    maybe = function () end
+end
+conditional()
+
+local cleared
+local function delayed()
+    <?cleared?>()
+end
+cleared = function () end
+Consume(delayed)
+cleared = nil
+
+local unknown
+local function untracked()
+    <?unknown?>()
+end
+local methods = {}
+function methods.run()
+    untracked()
+end
+methods.run()
+unknown = function () end
+untracked()
+
+local exported
+local function helper()
+    exported()
+end
+exported = function () end
+function methods.ready()
+    helper()
+end
+methods.ready()
+
+local direct
+direct = function () end
+Consume(function()
+    direct()
+end)
+
+local nested
+local function make()
+    return function()
+        <?nested?>()
+    end
+end
+make()()
+nested = function () end
+
+local saved
+for i = 1, 2 do
+    local current
+    if i == 1 then
+        saved = function()
+            <?current?>()
+        end
+    else
+        current = function () end
+        if saved then
+            saved()
+        end
+    end
+end
+
+local previous
+::again::
+local fresh
+if not previous then
+    previous = function()
+        <?fresh?>()
+    end
+    goto again
+end
+fresh = function () end
+previous()
+]], {
+    'need-check-nil', 'need-check-nil', 'need-check-nil', 'need-check-nil', 'need-check-nil', 'need-check-nil',
+    'need-check-nil',
+}, nil, 'need-check-nil', true)
+
+expectDiagnostics([[
+---@param value string
+local function text(value) end
+
+---@param object { value?: string }?
+local function check(object)
+    if object?.value then
+        text(object.value)
+        object.value = nil
+        text(<?object.value?>)
+    else
+        Consume(<?object?>.value)
+    end
+end
+check { value = 'ok' }
+]], { 'need-check-nil', 'param-type-mismatch' }, {
+    ['Lua.runtime.nonstandardSymbol'] = { '?.' },
+}, nil, true)
 
 expectDiagnostics([[
 --!include print
@@ -2704,6 +3197,34 @@ expectDiagnostics([[
 ---@param s string
 local function needString(s) end
 
+---@param s? string
+local function optionalString(s) end
+
+---@type string?
+local maybeString
+optionalString(nil)
+optionalString(maybeString)
+optionalString(<?42?>)
+needString(<?nil?>)
+]], { 'param-type-mismatch', 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@alias MaybeText string | nil
+---@alias MaybeCount integer | nil
+---@param s? string
+local function optionalString(s) end
+---@param text MaybeText
+---@param count MaybeCount
+local function check(text, count)
+    optionalString(text)
+    optionalString(<?count?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
+---@param s string
+local function needString(s) end
+
 ---@type integer
 local a
 needString(a .. 'x')
@@ -2731,6 +3252,24 @@ local function f(v)
     X = len(v)
 end
 ]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@param value integer
+local function number(value) end
+
+---@param a any
+---@param u unknown
+---@param t truly
+local function test(a, u, t)
+    if a then
+        number(a)
+    end
+    if u then
+        number(u)
+    end
+    number(<?t?>)
+end
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
 --!include print
@@ -3000,6 +3539,18 @@ take(v)
 ]], {}, nil, 'param-type-mismatch')
 
 expectDiagnostics([[
+---@class Recursive
+---@field callback fun(value: Recursive): Recursive
+
+---@param value Recursive
+local function consume(value) end
+
+---@type Recursive
+local value
+consume(value)
+]], {}, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
 --!include print
 ---@alias uri string
 
@@ -3140,9 +3691,9 @@ if not buf then
     return
 end
 local suc, res = pcall(function ()
-    return load(<?buf?>, 'name', 't')
+    return load(buf, 'name', 't')
 end)
-]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+]], {}, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
 ---@param chunk string | function
@@ -3157,10 +3708,10 @@ if not buf then
 end
 local outer = function ()
     return function ()
-        return load(<?buf?>, 'name', 't')
+        return load(buf, 'name', 't')
     end
 end
-]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+]], {}, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
 ---@generic K
@@ -4532,6 +5083,14 @@ print(x)
 ]], {})
 
 expectDiagnostics([[
+local value = {}
+---@param self string
+---@param start integer
+function value.sub(self, start) end
+value:sub(<?'wrong'?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+expectDiagnostics([[
 local _ENV = nil
 Consume(1)
 ]], { 'global-in-nil-env' })
@@ -4582,6 +5141,41 @@ expectDiagnostics([[
 local value
 value.<?old?>()
 ]], { 'deprecated' }, nil, nil, true)
+
+TEST_FRAME([[
+Legacy.<?old?>()
+Legacy.current()
+Other.old()
+]], function (catched, uri, scope)
+    local source = scope.uri / 'legacy-methods.lua'
+    local sourceFile <close> = ls.file.setServerText(source, [[
+local Legacy = {}
+---@deprecated
+function Legacy.old() end
+function Legacy.current() end
+]])
+    assert(scope:awaitSnapshot(source))
+    local function deprecatedDiagnostics()
+        local results = {}
+        for _, item in ipairs(ls.feature.diagnostic(uri)) do
+            if item.code == 'deprecated' then
+                results[#results+1] = item
+            end
+        end
+        return results
+    end
+    local results = deprecatedDiagnostics()
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].start, catched['?'][1][1])
+    lt.assertEquals(results[1].finish, catched['?'][1][2])
+
+    ls.file.setServerText(source, [[
+local Legacy = {}
+function Legacy.old() end
+]])
+    assert(scope:awaitSnapshot(source))
+    lt.assertEquals(#deprecatedDiagnostics(), 0)
+end)
 
 expectDiagnostics([[
 ---@class DeprecatedField
@@ -4768,6 +5362,23 @@ local function f(x, y)
 end
 f(1)
 ]], {})
+
+expectDiagnostics([[
+local t = {}
+---@param self table
+---@param value string
+---@param count? integer
+function t.send(self, value, count) end
+t:send('ok')
+<?t:send()?>
+]], { 'missing-parameter' }, nil, 'missing-parameter', true)
+
+expectDiagnostics([[
+local t = {}
+function t.send(self, value) end
+t:send('ok')
+t:send('ok', <?2?>)
+]], { 'redundant-parameter' }, nil, 'redundant-parameter', true)
 
 expectDiagnostics([[
 ---@param a any

@@ -265,6 +265,15 @@ ls.feature.provider.completion(function (param, action)
             collect(value)
         end
     end
+    local function collectCompared(node)
+        local value, complete = ls.vm.comparedCallResults(param.vm, param.uri, node)
+        if not complete then
+            value, complete = param.vm:evaluate(param.uri, node)
+        end
+        if complete then
+            collect(value)
+        end
+    end
     local tableSources = stringNode and sources or ls.feature.helper.collectSources(ast, param.offset)
     for _, source in ipairs(tableSources) do
         if ast.kind[source] == 'table' then
@@ -347,17 +356,11 @@ ls.feature.provider.completion(function (param, action)
             if left and (right == stringNode and stringNode or atMissingRight
                 or not stringNode and right and (ast.kind[right] == 'read' or ast.kind[right] == 'field')
                 and guide.getRange(ast, right) == codeStart - 1) then
-                local value, complete = param.vm:evaluate(param.uri, left)
-                if complete then
-                    collect(value)
-                end
+                collectCompared(left)
                 return
             end
             if stringNode and left == stringNode and right then
-                local value, complete = param.vm:evaluate(param.uri, right)
-                if complete then
-                    collect(value)
-                end
+                collectCompared(right)
                 return
             end
         elseif ast.kind[source] == 'assign' or ast.kind[source] == 'local' then

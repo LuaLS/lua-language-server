@@ -366,7 +366,8 @@ end
             break
         end
     end
-    ls.feature.helper.customAlias(ast, assert(declaration))
+    assert(declaration)
+    ls.feature.helper.customAlias(ast, declaration)
         : onDefinition(function (c)
             local match = c.findModules(c.text)[1]
             return match and { uri = match.uri, range = { 0, 0 } }

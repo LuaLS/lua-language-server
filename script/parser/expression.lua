@@ -427,6 +427,25 @@ local function create(context)
         return nodeId
     end
 
+    ---@param position integer
+    ---@return boolean
+    local function annotationBeforeFieldSuffix(position)
+        local cursor = position + 1
+        while text:find('^%-%-%-[ \t]*@', cursor) do
+            local _, finish = text:find('^[^\r\n]*[\r\n]+[ \t\v\f]*', cursor)
+            if not finish then
+                return false
+            end
+            local following = finish + 1
+            if text:find('^%.%s*[%a_\128-\255]', following)
+            or text:find('^:%s*[%a_\128-\255]', following) then
+                return true
+            end
+            cursor = following
+        end
+        return false
+    end
+
     ---@param callee integer
     ---@param allowsSuffix boolean
     ---@return integer
@@ -453,6 +472,10 @@ local function create(context)
                 ---@cast position -nil
                 local annotated = inlineCast(callee, start, position)
                 if not annotated then
+                    if allowsSuffix and not method and annotationBeforeFieldSuffix(position) then
+                        context.parseComment(position, token)
+                        goto continue
+                    end
                     return callee
                 end
                 callee = annotated

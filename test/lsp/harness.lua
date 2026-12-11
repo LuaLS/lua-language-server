@@ -14,7 +14,10 @@ local API = {}
 ---@return any
 function API.invoke(method, params, encoding)
     local registered = assert(ls.capability.registered[method], '未注册 LSP 方法: ' .. method)
-    local server = { positionEncoding = encoding }
+    local server = {
+        positionEncoding = encoding,
+        client = { capabilities = {} },
+    }
     ---@cast server LanguageServer
     local task <close> = ls.task.create({ method = method, params = params })
     registered.callback(server, params, task)

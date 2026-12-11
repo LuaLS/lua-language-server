@@ -81,8 +81,11 @@ end
 
 ## Language Features
 - `script/feature/`：高层语言特性。
-- `script/feature/completion/init.lua`：加载 completion providers。
-- 当前 completion provider 包括 luacats、word、field、string、postfix、text、custom。
+- `script/feature/hover.lua`：悬浮选点、provider 注册与 Markdown 渲染；内置查询在 `script/feature/hover/providers.lua`。
+- `script/feature/completion.lua`：补全查询入口、provider 注册及代码候选，按原优先级顺序加载内置 provider。
+- `script/feature/completion/comment.lua`：注释区域标记、LuaDoc 标签、类型、`@cast` 目标和参数名。
+- `script/feature/completion/string.lua`：根据赋值、字段与调用上下文补全字符串枚举。
+- `script/feature/completion/metadata.lua`：从候选的语义值与来源汇总说明和文档。
 - `script/feature/helper.lua` 的 `providers()` 已提供优先级及查询控制；按具体 feature 的公开注册入口扩展，不另建分发表。
 - `script/feature/text-scanner.lua`：为 completion 做光标上下文扫描。
 

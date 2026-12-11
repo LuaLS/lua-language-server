@@ -275,7 +275,7 @@ function Lexer:splitCustomAlias(body)
     local function ignoreError() end
     while true do
         local token, _, start = tokens:peek()
-        if not start then
+        if not token or not start then
             break
         end
         if token == '--' then

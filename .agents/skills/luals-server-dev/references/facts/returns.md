@@ -12,14 +12,16 @@
 ## VM：可选链精确推导与返回路径
 
 - 断言：接收者确定非 `nil` 时安全字段不额外加 `nil`；可能为 `nil` 时加缺值分支。可选调用的各返回槽、泛型与重载调用的末位开放实参保留正常路径和短路路径。
-- 证据：`test/vm/evaluation.lua`。改前 `value?.name` 求值未完成；旧行为见 `test/coder/optchain.lua` 和 `test/node/fcall.lua`。
+- 证据：`test/vm/evaluation.lua`。改前 `value?.name` 求值未完成。
+- 旧引擎证据（Git `e9e6ab8fc`）：`test/coder/optchain.lua` 和 `test/node/fcall.lua`。
 - 代码：`script/vm/field.lua`、`script/vm/signature.lua`、`script/vm/signature-overload.lua` 和 `script/vm/semantic.lua`。
 - 状态：成立；类索引字段读取见下。目标工程语义诊断入口未恢复，基线不可测。
 
 ## VM：类的数字索引字段读取
 
 - 断言：`---@field [number] string` 的普通和安全数字下标读取为 `string`；安全读取的接收者可为 `nil` 时结果为 `string | nil`。可选索引包含 `nil`；字面量键选择最窄匹配，动态键合并匹配结果。未解析的索引或值保持未完成。
-- 证据：`test/vm/evaluation.lua`；改前 `box[1]` 求值未完成，历史用例见 `test/coder/optchain.lua`。类数字索引阶段后，多个宽索引同时匹配的读值仍未完成。
+- 证据：`test/vm/evaluation.lua`；改前 `box[1]` 求值未完成。类数字索引阶段后，多个宽索引同时匹配的读值仍未完成。
+- 旧引擎证据（Git `e9e6ab8fc`）：`test/coder/optchain.lua`。
 - 代码：`script/vm/field.lua`、`script/vm/type.lua`。
 - 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
 
@@ -33,7 +35,8 @@
 ## VM：同名泛型别名与普通索引表
 
 - 断言：同名别名按实参数量选择，普通别名与多个泛型别名可共存；匹配结果支持展开、字段读取、调用反推和跨文件换代。普通索引表的字面量键优先精确及最窄匹配，动态键合并可能命中的值，缺失键为 `nil`；未解析或冲突的匹配保持未完成。
-- 证据：`test/vm/evaluation.lua`；改前 `---@type { [string]: boolean }` 的字段读取未完成，改后 `value.x` 为 `boolean`；旧行为见 `test/node/generic.lua`、`test/node/get.lua`。
+- 证据：`test/vm/evaluation.lua`；改前 `---@type { [string]: boolean }` 的字段读取未完成，改后 `value.x` 为 `boolean`。
+- 旧引擎证据（Git `e9e6ab8fc`）：`test/node/generic.lua`、`test/node/get.lua`。
 - 代码：`script/vm/annotation.lua`、`script/vm/signature-alias.lua`、`script/vm/field.lua`。
 - 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
 
@@ -68,7 +71,8 @@
 ## VM：泛型类字段与继承实例
 
 - 断言：泛型类实参代入具名字段、索引字段、嵌套类型和函数签名；泛型子类向父类传参，同一泛型父类以不同实参继承时分别参加索引匹配。泛型类的结构化和别名基类可读取字段，未解析实参保持未完成。
-- 证据：`test/vm/evaluation.lua`；改前 `Box<string>.item` 和 `Map<string, number>` 的字段读取未完成，改后分别得到 `string` 和 `number`；旧行为见 `test/node/generic.lua`。
+- 证据：`test/vm/evaluation.lua`；改前 `Box<string>.item` 和 `Map<string, number>` 的字段读取未完成，改后分别得到 `string` 和 `number`。
+- 旧引擎证据（Git `e9e6ab8fc`）：`test/node/generic.lua`。
 - 代码：`script/vm/annotation.lua`、`script/vm/field.lua`、`script/vm/signature.lua`。
 - 状态：成立；目标工程语义诊断入口未恢复，基线不可测。
 
@@ -135,7 +139,7 @@
   「无界单元素 list（vararg 语义）：视所有位置均存在，不加可选 | NIL」
 - 断言（多值无界）：有多个值且无上界时，超出 `min` 的位置仍带 `| NIL`（`min` = 保证返回的个数，
   只有 `i == min` 不加）
-- 证据：test/node/vararg.lua（`list({INTEGER}, 0, false)` → `integer?...`、`select(2)/(100)` = `integer`；
+- 旧引擎证据（Git `e9e6ab8fc`）：test/node/vararg.lua（`list({INTEGER}, 0, false)` → `integer?...`、`select(2)/(100)` = `integer`；
   `list({1,2}, 1, false)` → `select(1)=1`、`select(2)=2 | nil`）；
   test/node/fcall.lua（`return ...` 的函数，调用结果 `select(2)` = `unknown`）
 - 代码：`script/node/list.lua`（`select` / `makeViews`）、`script/node/fcall.lua`（`FCall.returns`）

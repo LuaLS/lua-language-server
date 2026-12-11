@@ -1,4 +1,20 @@
-# 项目实践：清理目标工程的诊断
+# 项目实践：诊断工作流程
+
+当前分支已移除旧引擎的 `project.external`、`project.external-diagnostic` 和 `project.probe`。
+下文相关命令仅供历史对照（Git `e9e6ab8fc`），不作为当前分支的操作步骤。
+常规 LSP 已启动并接入部分新 feature；诊断功能和历史诊断迁移仍需逐项核实。
+
+## 当前流程
+
+1. 修改前先查看 VS Code「问题」面板的 error、warning 和 information，确认本轮相关项；不处理 hint。
+2. 先核对源码、注解和当前 VM/feature 契约，再判断诊断是代码问题还是实现问题。
+3. 修复诊断行为时，在 `test/feature/diagnostic-vm.lua` 或对应的现行套件添加回归；运行最小相关测试及 `bin\lua-language-server.exe --test tools.facts`。
+4. 修改收尾时重新查看问题面板，按本轮范围复查并如实记录仍未解决的项。
+5. 不运行已移除的外部诊断扫描或探针。`project.snapshot` 只验证快照加载和求值，不代表完整的目标工程诊断基线。
+
+## 历史记录：外部目标工程诊断流程（2026-09）
+
+以下内容保留旧阶段的上下文和经验，不是当前执行步骤。旧扫描命令已经从当前分支移除。
 
 ## 上下文
 

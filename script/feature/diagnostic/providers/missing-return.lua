@@ -62,8 +62,10 @@ end
 local function reportPosition(ast, node, body, text)
     local last = ast.first[body]
     if last then
-        while ast.next[last] do
-            last = ast.next[last]
+        local child = ast.next[last]
+        while child do
+            last = child
+            child = ast.next[last]
         end
         local _, finish = guide.getRange(ast, last)
         return finish

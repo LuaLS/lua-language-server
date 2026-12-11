@@ -8,9 +8,22 @@ local guide = require 'parser.guide'
 ---@field snapshot LuaParser.Ast
 ---@field document Document
 ---@field sources integer[] # 覆盖位置的快照节点，内层在前
+---@field customOrder table<Location, integer>
+---@field lexicalNode? integer
+---@field classMemberWithImplementation? integer
 
 ---@type Feature.Provider<Feature.Definition.Param>
 local providers = ls.feature.helper.providers()
+
+---@type fun(param: Feature.Definition.Param): integer?
+local findLexicalNode
+
+local classMemberKinds = {
+    ['field'] = true,
+    ['safe-field'] = true,
+    ['method'] = true,
+    ['safe-method'] = true,
+}
 
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
@@ -291,24 +304,11 @@ function ls.feature.definition(uri, offset)
         snapshot = snapshot,
         document = document,
         sources = ls.feature.helper.collectSources(snapshot, offset),
+        customOrder = {},
     }
-    local node, callback = ls.feature.helper.customArgument(scope, uri, snapshot, param.sources, offset, 'definition')
-    if node and callback then
-        local result = callback(ls.feature.helper.customArgumentContext(scope, uri, snapshot.data[node]))
-        if result then
-            local locations = result.uri and { result } or result
-            if #locations > 0 then
-                local start, finish = guide.getRange(snapshot, node)
-                for _, location in ipairs(locations) do
-                    location.originUri = uri
-                    location.originRange = { start, finish }
-                end
-                return locations
-            end
-        end
-    end
+    param.lexicalNode = findLexicalNode(param)
     local results = providers.runner(param)
-    return ls.feature.helper.organizeResultsByRange(results)
+    return ls.feature.helper.organizeResultsByRange(results, param.customOrder)
 end
 
 ---@param callback fun(param: Feature.Definition.Param, action: Feature.ProviderActions<Location>)
@@ -321,38 +321,67 @@ function ls.feature.provider.definition(callback, priority)
     end
 end
 
---- 内置词法定义跳转。
 ls.feature.provider.definition(function (param, action)
-    local nodeId = param.document:findSnapshotNode(param.offset, 'read')
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'name')
+    local node, callback = ls.feature.helper.customArgument(
+        param.scope, param.uri, param.snapshot, param.sources, param.offset, 'definition'
+    )
+    local text
+    local aliasUri, aliasNode
+    if node and callback then
+        text = param.snapshot.data[node]
+    else
+        node = param.document:findSnapshotNode(param.offset, 'read')
+        if node then
+            text, callback, aliasUri, aliasNode = ls.feature.helper.customLocalDefinition(param.vm, param.uri, node)
+        end
     end
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'field')
+    if not node or not callback then
+        return
     end
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'safe-field')
+    local start, finish = guide.getRange(param.snapshot, node)
+    if aliasUri and aliasNode then
+        local ast = assert(param.vm.files[aliasUri])
+        local name = ast.first[aliasNode]
+        if ast.kind[name] == 'cat-attributes' then
+            name = ast.next[name]
+        end
+        if name then
+            local targetStart, targetFinish = guide.getRange(ast, name)
+            action.push {
+                uri = aliasUri,
+                range = { targetStart, targetFinish },
+                originUri = param.uri,
+                originRange = { start, finish },
+            }
+        end
     end
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'method')
+    if type(text) ~= 'string' then
+        return
     end
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'safe-method')
+    local result = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, text))
+    if not result then
+        return
     end
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'label-name')
+    for index, location in ipairs(result.uri and { result } or result) do
+        location.originUri = param.uri
+        location.originRange = { start, finish }
+        param.customOrder[location] = index
+        action.push(location)
     end
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'cat-name')
-    end
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'cat-see-name')
-    end
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'param')
-    end
-    if not nodeId then
-        nodeId = param.document:findSnapshotNode(param.offset, 'vararg-param')
+end)
+
+local lexicalKinds = {
+    'read', 'name', 'field', 'safe-field', 'method', 'safe-method', 'label-name',
+    'cat-name', 'cat-see-name', 'param', 'vararg-param',
+}
+
+findLexicalNode = function (param)
+    local nodeId
+    for _, kind in ipairs(lexicalKinds) do
+        nodeId = param.document:findSnapshotNode(param.offset, kind)
+        if nodeId then
+            return nodeId
+        end
     end
     if not nodeId then
         local classNode = param.document:findSnapshotNode(param.offset, 'class')
@@ -379,15 +408,63 @@ ls.feature.provider.definition(function (param, action)
             end
         end
     end
+    return nodeId
+end
+
+local typeKinds = {
+    ['cat-name'] = true,
+    ['cat-see-name'] = true,
+    ['class'] = true,
+    ['cat-entry-name'] = true,
+}
+
+--- 查询类成员的注解声明位置。
+---@async
+---@param uri Uri
+---@param offset integer
+---@return Location[]
+function ls.feature.declaration(uri, offset)
+    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    if not snapshot or not document or not scope then
+        return {}
+    end
+    for _, kind in ipairs { 'field', 'safe-field', 'method', 'safe-method' } do
+        local node = document:findSnapshotNode(offset, kind)
+        if node then
+            local declarations = scope.vm:getClassFieldNavigation(uri, node)
+            local results = {}
+            ls.feature.helper.pushNavigationSources(scope.vm, uri, node, declarations, function (location)
+                results[#results+1] = location
+            end)
+            return ls.feature.helper.organizeResultsByRange(results)
+        end
+    end
+    return {}
+end
+
+ls.feature.provider.definition(function (param, action)
+    local node = param.lexicalNode
+    if not node or not classMemberKinds[param.snapshot.kind[node]] then
+        return
+    end
+    local declarations, implementations = param.vm:getClassFieldNavigation(param.uri, node)
+    if declarations and implementations then
+        param.classMemberWithImplementation = node
+    end
+    ls.feature.helper.pushNavigationSources(param.vm, param.uri, node, declarations, action.push)
+    ls.feature.helper.pushNavigationSources(param.vm, param.uri, node, implementations, action.push)
+end)
+
+ls.feature.provider.definition(function (param, action)
+    local nodeId = param.lexicalNode
     if not nodeId then
         return
     end
     local kind = param.snapshot.kind[nodeId]
-    if kind == 'vararg-param' then
+    if not typeKinds[kind] then
         return
     end
-    if kind == 'cat-name' or kind == 'cat-see-name'
-    or kind == 'class' or kind == 'cat-entry-name' then
+    do
         local name = param.snapshot.data[nodeId]
         local definitions = typeDefinitions(param, name, nodeId)
         for _, location in ipairs(definitions) do
@@ -436,6 +513,17 @@ ls.feature.provider.definition(function (param, action)
                 end
             end
         end
+        return
+    end
+end)
+
+ls.feature.provider.definition(function (param, action)
+    local nodeId = param.lexicalNode
+    if not nodeId then
+        return
+    end
+    local kind = param.snapshot.kind[nodeId]
+    if kind == 'vararg-param' or typeKinds[kind] then
         return
     end
     if kind == 'name' or kind == 'param' then
@@ -607,6 +695,9 @@ ls.feature.provider.definition(function (param, action)
     eachValueSource(value, kind == 'read' or declarationKinds[kind] == true, function (uri, source)
         local ast = param.vm.files[uri]
         if not ast then
+            return
+        end
+        if param.classMemberWithImplementation == nodeId and ast.kind[source] == 'cat-function' then
             return
         end
         local start, finish = guide.getRange(ast, source)

@@ -6,8 +6,8 @@
 ```powershell
 bin\lua-language-server.exe --test
 bin\lua-language-server.exe --test parser
-bin\lua-language-server.exe --test node
-bin\lua-language-server.exe --test coder
+bin\lua-language-server.exe --test vm
+bin\lua-language-server.exe --test vm.coder
 bin\lua-language-server.exe --test feature.completion-vm
 bin\lua-language-server.exe --test feature.completion-postfix
 ```
@@ -19,15 +19,15 @@ bin\lua-language-server.exe --test feature.completion-postfix
 - **测试按依赖顺序接入和注册**：从 AST 到类型系统与基础求值，再到流分析与收窄；从 feature 测试起不强制这个顺序。旧用例按原入口逐项对照，可以分批导入；遇到不过的断言，先判断是否属于本阶段。本阶段缺少的行为边测边补，依赖后续能力的断言移到对应阶段并记录去向，不为通过测试恢复旧内部接口。
 - 测试尽可能简洁，每条用例只验证目标行为。测试功能时直接调用对应接口（如 `ls.feature.hover`），能同步准备数据就不用 worker、协程或 LSP 请求。多线程和 LSP 协议各自独立测试，只有明确要验证跨层交互时才组合。
 - 优先沿用相邻用例风格，用小型 helper 封装重复准备和底层断言，让输入源码与预期并列。多行 Lua 源码用长字符串，只有验证换行字节时才显式构造 CRLF。必要时可用简短中文注释示意抽象内存结构。
-- 参考 [旧多返回值测试](../../../../test/coder/multi-return.lua)：按行为分组，多语句样例每行一条语句，不压成分号串。简单用例让源码和预期直接出现在同一调用里；需要额外准备的用 `do` 隔离，按准备、执行、断言的顺序写。共用状态只留给本来就要验证更新、缓存等时序的用例。
+- 参考 [VM coder 回归](../../../../test/vm/coder.lua)：按行为分组，多语句样例每行一条语句，不压成分号串。简单用例让源码和预期直接出现在同一调用里；需要额外准备的用 `do` 隔离，按准备、执行、断言的顺序写。共用状态只留给本来就要验证更新、缓存等时序的用例。
 - 让断言直接写出要区分的结果（如求值得到 `nil` 和未完成求值），避免用一个组合 `assert` 混在一起。确需检查内部结构时，用有语义的名字逐步定位，不嵌套多层索引；整理涉及源码位置的用例时，保留原来的光标或节点边界。
 - **诊断测试采用显式白名单**：每个关注的诊断码都要明确断言是否出现；应出现的码还要绑定到预期源码位置，应排除的码要明确列出。未指定的诊断码一律忽略，不把“没有其他诊断”作为默认要求。
 - 能本地验证就不发真实网络请求。新增回归用例时，在不覆盖用户更改的前提下，确认它在未修复状态确实失败。
 - 常驻测试只保留简化、抽象的用例。真实项目片段先缩成能独立触发同一语义的最小例子，再加入套件；去掉业务名称、无关分支和依赖。多个独立语义拆开验证，不直接搬入项目代码。
 - parser 改动优先在 `test/parser/` 增加测试。
-- node 或 tracer 改动根据归属放到 `test/node/` 或 `test/coder/`。
+- 语义值、求值和流收窄回归根据归属放到 `test/vm/`。
 - 面向 LSP 行为的改动，优先在 `test/feature/` 补测试。
-- 活动 completion 测试使用 `test/feature/init.lua` 的 `TEST_FRAME`；`test/feature/completion/init.lua` 只保留为旧例对照。测试过滤器必须实际匹配已注册的套件，仅加载父入口不算命中。
+- 活动 completion 测试使用 `test/feature/init.lua` 的 `TEST_FRAME`。测试过滤器必须实际匹配已注册的套件，仅加载父入口不算命中。
 - **测试环境没有标准库**：`TEST_INDEX`（`test/coder/init.lua`）、`TEST_COMPLETION` 等 harness 运行在裸 `rt` 环境，`string`/`table`/`math`/`ipairs`/`select` 等标准库函数不可用。若用例需要某个标准库函数，用 `--!include <name>` 宏手动导入，或直接用 `test.includeCodes[name]` 中已有的片段（见 `test/include.lua`），再或者在用例里自行定义。测试用例也应尽量用抽象、通用代码，避免依赖具体标准库实现。
 
 ## 调试工作流
@@ -40,7 +40,8 @@ bin\lua-language-server.exe --test feature.completion-postfix
 
 ## 批量扫描与内存护栏
 
-命令行项目扫描（`--test project.external[-diagnostic] --test-project=<path>`）跑在测试模式，
+命令行快照扫描（`--test project.snapshot --test-project=<path>`）跑在测试模式，不输出语义诊断。
+旧引擎扫描器已退役，下文涉及旧引擎的测量为历史记录。
 Lua 堆上限由 `ls.args.MEM_LIMIT`（默认 10GB）控制，护栏实现是 `script/tools/mem-guard.lua`：
 
 - `mem-guard.enable(memLimitGB)`：已有钩子（如调试器）或已启用则直接返回 `false`，不抢占；
@@ -62,6 +63,7 @@ Lua 堆上限由 `ls.args.MEM_LIMIT`（默认 10GB）控制，护栏实现是 `s
 - **批量扫描一律显式传 `--mem-limit=2`**：默认 10GB 远超机器承受范围，加载型爆炸会先吃光机器才触发。
 - **不要并发跑多个扫描/测试进程**：上限叠加（2026-09-18 实测两个 meta 扫描并发 → 机器内存耗尽）；
   重试前先用 `Get-CimInstance Win32_Process -Filter "Name='lua-language-server.exe'"` 确认没有残留 `--test` 进程。
+- 以下旧引擎扫描命令仅供历史资料对照，当前分支没有对应测试入口，不要执行：
 - 需要观察峰值时用看门狗：启动扫描进程后轮询其 WorkingSet，超阈值自动 kill 并打印峰值。
   本仓库 `tmp/` 下留有这轮用的脚本（`scan-guard.ps1` / `variant-scan.ps1` / `prefix-sweep.ps1` / `cs-shrink.ps1`），
   但 `tmp/` 不入库，脚本被清掉时按下面对应做法重建。
@@ -78,7 +80,7 @@ Lua 堆上限由 `ls.args.MEM_LIMIT`（默认 10GB）控制，护栏实现是 `s
 
 ```powershell
 $p = Start-Process -FilePath 'bin\lua-language-server.exe' -PassThru -NoNewWindow `
-     -ArgumentList @('--test', 'project.external', "--test-project=$Project", '--mem-limit=2')
+     -ArgumentList @('--test', 'project.snapshot', "--test-project=$Project", '--mem-limit=2')
 $peak = 0
 while (-not $p.HasExited) {
     $ws = (Get-Process -Id $p.Id).WorkingSet64 / 1MB

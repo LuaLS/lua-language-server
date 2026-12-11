@@ -1289,6 +1289,36 @@ do
 end
 
 do
+    local ast = snapshot.parse('---@async\nx({}, function () end)')
+    assert(#ast.errors == 0)
+    local functionNode
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function' then
+            functionNode = node
+        end
+    end
+    assert(functionNode and ast.asyncFunctions[functionNode])
+end
+
+do
+    local ast = snapshot.parse('---@async\nx(function () end, function () end)')
+    assert(#ast.errors == 0)
+    local functions = 0
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function' then
+            functions = functions + 1
+            assert(not ast.asyncFunctions[node])
+        end
+    end
+    assert(functions == 2)
+end
+
+do
+    local ast = snapshot.parse('---@async\nlocal value = 1\nlocal callback = function () end')
+    assert(#ast.errors == 0 and next(ast.asyncFunctions) == nil)
+end
+
+do
     local ast = snapshot.parse('---@param item string @ details  \r\nlocal item')
     local annotation = ast.first[ast.root]
     local tail = ast.next[ast.first[annotation]]

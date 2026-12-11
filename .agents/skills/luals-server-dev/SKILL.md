@@ -28,7 +28,7 @@ argument-hint: '请描述你要修改的子系统或功能，例如 parser 语�
 - 正常功能开发不要运行 `PreCompile` 或 `Compile` 任务。
 - 改动保持小而聚焦，避免无关重构和整仓格式化。
 - 临时调试输出统一放到 `tmp/`。
-- 批量扫描（`--test project.external[-diagnostic]`）必须带 `--mem-limit=2`，且不要并发跑多个扫描进程；
+- 批量快照扫描（`--test project.snapshot --test-project=<path>`）必须带 `--mem-limit=2`，且不要并发跑多个扫描进程；
   峰值观察与复现脚本见 [workflow and style](./references/workflow-and-style.md) 的「批量扫描与内存护栏」。
 - **新增文件可以，但尽量不要删除文件**：`del`/`rm` 等删除操作会被拦截，需用户手动确认。尽量复用已有文件或就地修改；确需清理时先征询用户。
 - `explore/coder-flow-graph` 已移除旧 tracer，替代流图尚未落地。先区分普通类型运算和跨语句收窄，不能把已删除的机制当作扩展入口。

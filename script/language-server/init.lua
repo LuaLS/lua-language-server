@@ -1,9 +1,7 @@
 require 'scope'
 require 'config'
 require 'filesystem'
-require 'node'
 require 'vm'
-require 'custom'
 require 'file'
 require 'feature'
 
@@ -26,6 +24,7 @@ require 'language-server.capability.workspace.did-change-configuration'
 require 'language-server.capability.workspace.work-done-progress-cancel'
 
 require 'language-server.capability.language-features.go-to-definition'
+require 'language-server.capability.language-features.go-to-declaration'
 require 'language-server.capability.language-features.go-to-implementation'
 require 'language-server.capability.language-features.go-to-references'
 require 'language-server.capability.language-features.hover'

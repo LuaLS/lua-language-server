@@ -231,19 +231,9 @@ function Scope:getVisiblePath(uri, suri)
     return results
 end
 
---- 反向推导缓存：记录上次配置指纹与对应结果。
---- 注册为 __getter，scope:flushCache()（文件集变更）时自动清除；
---- 配置指纹变化时整体重建（只保留一份）
----@type {fingerprint: string?, data: table<Uri, {name: string, searcher: string}[]>}
-Scope.visiblePathCache = nil
-
 --- 清除可见模块路径的缓存，使下次查询重新构建。
 function Scope:invalidateVisiblePaths()
     self.visiblePathCache = nil
-end
-
-Scope.__getter.visiblePathCache = function (self)
-    return { data = {} }, true
 end
 
 --- 根据已输入的部分 require 名，找出所有匹配的文件路径及命中搜索器。

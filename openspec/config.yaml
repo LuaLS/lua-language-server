@@ -5,28 +5,27 @@ context: |
   All artifacts must be written in zh-CN.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
 
-  本仓库是 4.0.0 重构分支，当前阶段用本仓库的 LS 清理目标工程
-  D:\github\vscode-lua\server 的诊断（见 .agents/docs/diagnostic-workflow.md）。
-  判断只基于本仓库自己的语义、测试与目标工程代码，不要拿上游 master 的输出当判据。
-  改收窄 / 诊断前先读事实台账：.agents/skills/luals-server-dev/references/facts/<能力>.md
-  （每轮结论上提成一条 fact，--test tools.facts 校验其中引用的 test/ 路径）。
+  本仓库是 4.0.0 重构分支，常规 LSP 已启动并接入部分新 feature；功能迁移仍在进行。
+  以当前源码、现行测试与用户确认的语义为准，不以旧引擎输出替代新引擎验收。
+  改收窄 / 诊断前先读事实台账：.agents/skills/luals-server-dev/references/facts/<能力>.md。
+  本轮实测结论应更新对应台账，并通过 --test tools.facts 校验其中引用的 test/ 路径。
 
 rules:
   proposal:
-    - 必须写明目标工程诊断基线数字：改前 → 改后（移除 N / 新增 M）
-    - 必须写明「试过但未采用」的方案与实测数字（避免重走）
-    - 必须写明语义依据（本仓库自己的语义 / 参照语言的实测行为）
+    - 说明目标行为、当前证据和语义依据；目标工程基线不可测时明确注明，不编造数字。
+    - 记录影响决策的「试过但未采用」方案与实测结果，避免重走。
+    - 区分当前实现、历史对照和未验收范围。
   tasks:
-    - 必须包含「bin\lua-language-server.exe --test 全量绿」
-    - 必须包含「目标工程基线比对：--test project.external-diagnostic --test-project=... --mem-limit=2」
-    - 必须包含「把结论上提成一条 fact 并跑 --test tools.facts」
+    - 包含与变更范围相符的定向测试；功能变更需包含 bin\lua-language-server.exe --test 全量验证。
+    - 涉及收窄或诊断事实时，更新对应 fact 并运行 bin\lua-language-server.exe --test tools.facts。
+    - 仅在当前受支持且获准的流程可测时要求目标工程基线；否则记录不可测原因。
 
 operations:
   apply:
     guidance:
-      - 每步先量后改：先存基线（--save），改完再比对（--baseline），用数字决定去留
-      - 临时调试输出只放 tmp\，不要留在引擎代码里
+      - 先收集可重复的当前基线，再实施最小变更并验证；诊断数量不能代替逐项语义判断。
+      - 临时调试输出只放 tmp\，不要留在引擎代码里。
   archive:
     guidance:
-      - 归档时把 spec 增量合并进主 spec，并保留「试过但未采用」的记录
-      - 同步更新 .agents/docs/diagnostic-history.md 的对应轮次（时间线仍以该文件为准，直到完成台账迁移）
+      - 归档时按 OpenSpec 流程同步主规格，并保留影响决策的历史记录。
+      - 仅在确有新诊断事实或时间线结论时更新 .agents/docs/diagnostic-history.md。

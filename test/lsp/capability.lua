@@ -4,6 +4,9 @@ require 'language-server.capability.workspace.did-change-configuration'
 require 'language-server.capability.document-synchronization.did-open-text-document'
 require 'language-server.capability.document-synchronization.did-close-text-document'
 require 'language-server.capability.language-features.completion'
+require 'language-server.capability.language-features.go-to-definition'
+require 'language-server.capability.language-features.go-to-declaration'
+require 'language-server.capability.language-features.go-to-implementation'
 
 -- LSP 协议回归：能力注册与服务器入口与功能语义无关，独立于 feature 测试保留
 assert(harness.invoke ~= nil)
@@ -45,3 +48,36 @@ lt.assertEquals(items[1].additionalTextEdits, {
 })
 
 harness.invoke('textDocument/didClose', { textDocument = { uri = uri } }, encoding)
+
+assert(ls.capability.serverCapabilities.declarationProvider)
+local navigationUri = root / 'navigation.lua'
+local text, marks = test.catch([[
+---@class A
+---@field <!f!> fun()
+local M = {}
+function M.<!f!>() end
+
+---@class Other
+local N = {}
+function N.f() end
+
+---@type A
+local m
+print(m.<?f?>)
+]], '!?')
+harness.invoke('textDocument/didOpen', {
+    textDocument = { uri = navigationUri, languageId = 'lua', version = 1, text = text },
+}, encoding)
+assert(scope:awaitSnapshot(navigationUri))
+local document = assert(scope:getDocument(navigationUri))
+local converter = document:makeLSPConverter(encoding)
+local params = {
+    textDocument = { uri = navigationUri },
+    position = converter:position(marks['?'][1][1]),
+}
+local annotated = { uri = navigationUri, range = converter:range(marks['!'][1]) }
+local implemented = { uri = navigationUri, range = converter:range(marks['!'][2]) }
+lt.assertEquals(harness.invoke('textDocument/definition', params, encoding), { annotated, implemented })
+lt.assertEquals(harness.invoke('textDocument/declaration', params, encoding), { annotated })
+lt.assertEquals(harness.invoke('textDocument/implementation', params, encoding), { implemented })
+harness.invoke('textDocument/didClose', { textDocument = { uri = navigationUri } }, encoding)

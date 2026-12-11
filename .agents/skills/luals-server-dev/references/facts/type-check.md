@@ -109,7 +109,7 @@
 
 - 断言：T[] 到 table<integer, V> 应遵循解析后结构表的元素兼容规则；元素不兼容仍失败。
 - 语义依据：本仓库 T[] 等价整数索引表；目标 utility.lua:713 的 any[] 调用 revertMap(table<K,V>) 合法。
-- 证据：test/feature/diagnostic/param-type-mismatch.lua 首 3 例（any[] 兼容、number[] → string 值失败、非整数键域失败）；test/node/cast_table.lua（裸整数索引结构正负向）；test/node/call.lua（泛型别名目标正负向）。
+- 旧引擎证据（Git `e9e6ab8fc`）：test/feature/diagnostic/param-type-mismatch.lua 首 3 例（any[] 兼容、number[] → string 值失败、非整数键域失败）；test/node/cast_table.lua（裸整数索引结构正负向）；test/node/call.lua（泛型别名目标正负向）。
 - 根因：Array 到裸 Table 已可转换；泛型实例 Node.Call 只有 onCanCast，没有目标侧 onCanBeCast，结构转换链未展开目标。
 - 代码：script/node/call.lua 的 onCanBeCast，复杂实例委托 other:canCast(self.value)，非复杂未定义类型不新增放宽。
 - 数字：98 → 97（移除 utility.lua:713 一条 / 新增 0）；全量 --test 绿、求值溢出 0。
@@ -161,7 +161,8 @@
 ## T12 比较分支与泛型迭代器的判空诊断
 
 - 断言：字符串解析循环在 `>` 比较分支与循环退出后不产生伪 `need-check-nil`；泛型 `for-in` 迭代器从 `V[]` 形参返回元素 `V` 时，具名字段读取不应因循环变量误含 `nil` 而报告判空。
-- 证据：`test/feature/diagnostic-vm.lua` 的比较条件循环与泛型迭代器两条例子；对照旧 `test/feature/diagnostic/need-check-nil.lua` 中启用的同形用例。
+- 证据：`test/feature/diagnostic-vm.lua` 的比较条件循环与泛型迭代器两条例子。
+- 旧引擎证据（Git `e9e6ab8fc`）：`test/feature/diagnostic/need-check-nil.lua` 中启用的同形用例。
 - 代码：`script/vm/semantic.lua` 的循环变量求值消费 `VM.Graph.loopVariables` 与迭代器返回槽；`script/feature/diagnostic/providers/need-check-nil.lua` 仅在读点值显式包含 `nil` 时报告。
 - 边界：旧文件中 `if false then` 下的行尾探针不属于当前启用回归；闭包写入与闭包内判空是不同能力，本事实不证明闭包赋值传播。
 - 状态：成立（2026-12-03）；仅迁移两条测试，诊断套件和全量测试通过，未跑外部基线。

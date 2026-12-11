@@ -22,7 +22,7 @@ function ls.vm.classCallOverloads(vm, value)
         return nil, false
     end
     local abstract = ls.vm.asType(expanded)
-    if not abstract?.classes then
+    if not abstract or not abstract.classes then
         return nil, true
     end
     local signatures = {}

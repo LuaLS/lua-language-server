@@ -99,7 +99,6 @@ function TEST_FRAME(script, callback, config)
     return result, catched
 end
 
--- 旧引擎用例保留在 test/feature/*-legacy，供迁移对照，不在此加载。
 test.require 'test.feature.hover'
 test.require 'test.feature.definition'
 test.require 'test.feature.completion-vm'

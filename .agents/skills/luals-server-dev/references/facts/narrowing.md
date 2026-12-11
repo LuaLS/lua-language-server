@@ -168,14 +168,14 @@
 
 ## F1 跳转结尾的分支不参与 fall-through 合并
 - 断言：`if not x then goto L end`（`break`、`continue` 同理）之后，x 的收窄保留，读值不含 nil
-- 证据：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例
+- 旧引擎证据（Git `e9e6ab8fc`）：test/coder/goto-narrow.lua（5 例）；test/feature/diagnostic/param-type-mismatch.lua 末 2 例
 - 代码：parser `block.exits` → coder if 分支 `'exit'` 标记 → `W:traceIfChild` 认作 terminated
 - 状态：成立（2026-09-22，4c47fb0ff）
 
 ## F2 反推（返回值相等 / 谓词真值）不得比实参自己的类型更宽
 - 断言：`traceCallEqual` 写入实参的值必须能 cast 到实参自己的类型（`getExpectValue`）；
   实参确定非 nil 时按同名去掉反推结果里的 nil
-- 证据：test/coder/narrow-branch.lua（2 例）；目标工程 provider/diagnostic.lua:257/267 等 8 处误报消失
+- 旧引擎证据（Git `e9e6ab8fc`）：test/coder/narrow-branch.lua（2 例）；目标工程 provider/diagnostic.lua:257/267 等 8 处误报消失
 - 代码：`script/node/tracer.lua` `W:traceCallEqual`
 - 状态：成立（2026-09-21，3054c26b0）
 - **补充（2026-09-23）**：实参**没有声明类型**时（for-in 循环变量、未注解局部）原过滤器没有基准，
@@ -262,7 +262,7 @@
 - **2026-10-10（变体 C，基础值部分落地，change `short-circuit-variable-narrowing`）**：新增按 masterVariable/变量身份键的独立临时环境，仅限右操作数；直接 ref 与 not、and 真方向、or 假方向收集可靠事实。复用左侧 traceRef 返回值快照，不再次读取或向 parentMap 上行。
   - 完整类/表方案：103 → 99（移除 5 / 新增 1），新增 `parser/compile.lua:3697:34` 的 need-check-nil；去掉普通临时栈、跳过无变化结果、同步临时 id、避免重复 traceRef 均未改变该数字，未采用。
   - 落地范围：仅可转为 string/number/boolean/nil 的基础值收窄（含 uri 别名），103 → 100（移除 3 / 新增 0）：`workspace/require-path.lua:81`、`workspace/workspace.lua:196`、`provider/provider.lua:1565`。
-  - 证据：test/feature/diagnostic/param-type-mismatch.lua（8 个短路用例：直接变量、not/or、嵌套合取、字段、外泄及真实不匹配）。
+  - 旧引擎证据（Git `e9e6ab8fc`）：test/feature/diagnostic/param-type-mismatch.lua（8 个短路用例：直接变量、not/or、嵌套合取、字段、外泄及真实不匹配）。
   - 历史证据（旧 tracer）：`test/node/tracer.lua`（不同 read-site id 的 and/or 与表达式之后恢复）；当时全量通过。
   - 边界：类/表与动态键收窄仍未新增支持；基础值通道已成立。动态键诊断 harness 的可选表索引用例未报，不能据此建立防回归断言，未保留该用例。
 - **2026-10-10（重新分诊 C）**：完整方案相对基础值方案 100 → 99（移除 2 / 新增 1）。新增 `parser/compile.lua:3697:34` 已确认误报：该读点是受 `lastValue and` 保护的 `lastValue.finish`，不是无保护的 lastVar；parseVarTails 的 rest 只含成功解析的非 nil 节点，lastVar 初始化于已校验的 n1，随后只赋 n2/n。
@@ -272,7 +272,7 @@
   - 保持基础值实现并保留 test/feature/diagnostic/need-check-nil.lua 的无守卫类访问正向断言；完整方案与抽取通过用例本轮仅实验。不能仅以新增数判断方案，但本例已确认新增误报，完整方案暂未落地。
 - **2026-10-10（C 完整落地：临时联合体成员快照）**：collect/apply 取证时收窄值均不含 nil；结果联合体仍携带变量包装 rawNodes，后续重新展开受源变量变化污染。收集器最小回归（人工设置 truthy 返回含包装的联合体）证明：源变量 string → nil 并 flush 后，无快照 `string | truthy` → `truthy | nil`，复制已解析 values 重建则保持 `string | truthy`。
   - 代码：`W:collectLogicValues` 联合体结果通过 `rt.union { table.unpack(narrowed.values) }` 固定当次成员；去掉基础值 canCast 限制，恢复类/表通道。不改 Union 全局语义。
-  - 证据：test/feature/diagnostic/need-check-nil.lua（循环赋值后短路字段、可选类受保护读取、无守卫访问仍报）；目标工程 parser/compile.lua:3697 的误报消失。
+  - 旧引擎证据（Git `e9e6ab8fc`）：test/feature/diagnostic/need-check-nil.lua（循环赋值后短路字段、可选类受保护读取、无守卫访问仍报）；目标工程 parser/compile.lua:3697 的误报消失。
   - 历史证据（旧 tracer）：`test/node/tracer.lua` 首例（修复前失败、修复后通过的快照回归）。
   - 数字：基础值 100 → 98（移除 2 / 新增 0）；原始 103 → 98（移除 5 / 新增 0）。两个额外移除点仍是受守卫的 rtn/lstate，不用 any/never 掩盖。动态键仍不新增支持。
 - 状态：成立（基础值、类/表短路右侧支持；动态键不在本条新增范围）
@@ -309,13 +309,13 @@
 
 ## F6 `type(x) == 'string'` 一族的收窄依赖 F2 的反推，不能一刀切
 - 断言：实参自己**没有**类型（`any`/`unknown`）时，反推是该族收窄的唯一来源，必须保留
-- 证据：test/coder/flow.lua（`--!include type` 的两组用例：未注解 `local x`、`string|number|boolean`）
+- 旧引擎证据（Git `e9e6ab8fc`）：test/coder/flow.lua（`--!include type` 的两组用例：未注解 `local x`、`string|number|boolean`）
 - 状态：成立（作为 F2 的边界条件；2026-09-21 实测：全局弃用反推会挂测试）
 
 ## F7 判等收窄只在单值比较上成立（多值比较不产生 `never`）
 - 断言：比较值是单值类型（字面量、`nil`、`never`）时判等才收窄；比较值是**多值**类型
   （`any`、`unknown`、同类型变量、类/表/基础类型）时，两个分支都保持原类型
-- 证据：test/node/narrow.lua（4 例：`any == any`、`string == any`、`string == unknown`、`string == string`、
+- 旧引擎证据（Git `e9e6ab8fc`）：test/node/narrow.lua（4 例：`any == any`、`string == any`、`string == unknown`、`string == string`、
   `value(1) == number`、联合体）；test/coder/flow.lua（`字段 == any` 的 auto-require 形状 + 6 例多值比较）；
   目标工程 `script/core/completion/auto-require.lua:106` 的 `Undefined field 'match'` 消失
 - 代码：`Node:isMultiValue`（`script/node/node.lua`）；`script/node/{type,value,union}.lua` 的 `narrowEqual`；
@@ -335,7 +335,7 @@
 - 断言：`x.key == 字面量/nil` 时，若字段的取值域只是**包含**该值（`字段: string` 对 `'x'`）
   或字段值**不可知**（`字段: any`），则两侧都保持原样；只有字段域被该值覆盖（`字段: 'x'` 对 `'x'`）
   或字段域与该值不相交时才做二选一
-- 证据：test/node/narrow.lua（宽字段 → 两侧 self；`any` 字段 → 两侧 self；同值 → `(self, NEVER)`；
+- 旧引擎证据（Git `e9e6ab8fc`）：test/node/narrow.lua（宽字段 → 两侧 self；`any` 字段 → 两侧 self；同值 → `(self, NEVER)`；
   不相交 → `(NEVER, self)`；联合体成员拆分）；test/coder/flow.lua（`{ type: string }` 基值在相等一侧保持）；
   目标工程 `vm/compiler.lua:174/181/945/956`、`vm/node.lua:309/351`、`vm/compiler.lua:1687` 的误报消失
 - 代码：`script/node/node.lua` `M:narrowByField`（新增「单值域内」「字段为多值」两条判据）；
@@ -359,7 +359,7 @@
 - 断言：`t[expr]`（键解析不出字面量）的读值按**基值**求未知键：Array → 元素、List → rest 元素、
   其它 → `get(unknownkey)`；不再采用共用槽位（`t[unknown]`）上被别的动态键读写/真值收窄污染过的流值。
   槽位上有本文件的动态键写入（`t[expr] = v` / `t[expr].f = v`）时仍以写入为准（`test/coder/common.lua` 钉着）
-- 证据：test/coder/flow.lua（`arr[i]` → `integer`、`arr[1]` → `integer`、`optArr[i]` → `integer | nil`、
+- 旧引擎证据（Git `e9e6ab8fc`）：test/coder/flow.lua（`arr[i]` → `integer`、`arr[1]` → `integer`、`optArr[i]` → `integer | nil`、
   类字段链 `lines[i]` → `integer`）；目标工程 376 → 359（移除 29 / 新增 12），
   `parser/compile.lua:712/715/718/2556/2863/2886/2921/3960/3961/4113/4583/4703/4785/4820`
   的 `getPosition(Tokens[Index], 'left'/'right')` 一族误报消失
@@ -376,7 +376,7 @@
 ## F10 动态键写入只标记「开放结构」，不用写入值做读取推断
 - 断言：`Table:get(unknownkey)` 返回 `any`（不做值推断）；写入记录仍保留 →
   `hasDynamicKey` 为真、具名字段读取仍不报未定义字段；`T[XXX] = 1` 不再让 `T[YYY]` 读到 `1`
-- 证据：test/coder/flow.lua（`T[x] = 1; T[y]` → `any`）；test/node/get.lua、test/coder/common.lua
+- 旧引擎证据（Git `e9e6ab8fc`）：test/coder/flow.lua（`T[x] = 1; T[y]` → `any`）；test/node/get.lua、test/coder/common.lua
   （结构视图 `{ [unknownkey]: ... }` 与变量链读取不受影响）；目标工程 376 → **342**（移除 44 / 新增 10）
 - 代码：`script/node/table.lua` `M:get` 的 `unknownkey` 分支
 - 试过（未采用）：
@@ -413,7 +413,7 @@
 ## F12 动态键读取的 tracer 值也按基值求（不取共用槽位的流值）
 - 断言：`t[expr]` 读取在 tracer 里的值 = `Node.Variable:getDynamicKeyValue()` 的结果
   （Array → 元素、List → rest 元素、其它 → `get(unknownkey)`），不再采用共用槽位上的流值
-- 证据：test/coder/flow.lua（`if arr[i] then X = arr[i] end` → `integer`，此前是 `integer | truthy`；
+- 旧引擎证据（Git `e9e6ab8fc`）：test/coder/flow.lua（`if arr[i] then X = arr[i] end` → `integer`，此前是 `integer | truthy`；
   `arr[i]` → `integer`；`op.*` 仍可 cast 到 integer/number）
 - 代码：`script/node/tracer.lua` `W:traceRef` 的 `isDynamicKeyRef` 分支
 - 数字：目标工程 342 不变（收益体现在读值不再被其它动态键的真值收窄污染）
@@ -533,7 +533,7 @@
   联合体 `'generic' | string` 与 `'doc.field'` 判等，相等侧是 `'doc.field'`、不等侧保留
   `'generic' | string`（多值成员去掉一个字面量后还有别的取值，不能整块排除）。
   另外 `x.key ~= 值` 的**不等于**方向不得按字段把 `x` 收窄成「缺 `key` 的成员」
-- 证据：test/node/narrow.lua（多值类型与单值比较 3 组：`string` 对字面量、不相容、
+- 旧引擎证据（Git `e9e6ab8fc`）：test/node/narrow.lua（多值类型与单值比较 3 组：`string` 对字面量、不相容、
   联合体不等侧）；test/node/tracer.lua（成员缺字段时 `~=` 反推不写回：去掉判断即退回 `never`）；
   目标工程 `vm/vm.lua:75:41` 的 `parser.object | nil` 实参误报消失，
   `vm/compiler.lua:346` 返回表里的 `type: never` 变成 `type: string`
@@ -652,7 +652,7 @@
 ## F20 动态键标记（`unknownkey`）作为读值时字段读取恒 `any`
 - 断言：读值恰为 `unknownkey` 时，字段读取按 `any` 处理（不报「未定义字段」）。
   典型来源：`for k in pairs(t)` 的键——表被动态键写过（`t[expr] = v`）时，键的类型就是 `unknownkey`
-- 证据：test/node/get.lua（`rt.UNKNOWNKEY:get('anyField')` = `any`；去掉修复立刻退回 `never`）；
+- 旧引擎证据（Git `e9e6ab8fc`）：test/node/get.lua（`rt.UNKNOWNKEY:get('anyField')` = `any`；去掉修复立刻退回 `never`）；
   目标工程 `service/service.lua:104`（`for cache in pairs(vm.cacheTracker) … cache.dead`）、
   `test/parser_test/perform/init.lua:42`（`path:string()`）两条误报消失
 - 代码：`script/node/runtime.lua` 里给 `UNKNOWNKEY` 挂 `anykv`（「任意字段 → any」的类，
@@ -700,7 +700,7 @@
 - 新VM 对照（2026-12-01）：`test/vm/narrowing.lua` 验收了普通布尔分支和字段守卫分支；
   两种情形下，块外读取都合并了未执行分支的原值与分支赋值。新实现用 CFG 可达前驱收集写入源，
   不复用旧 tracer 的 `otherSide` 合并方案。
-- 状态：新VM 等价场景成立；旧目标工程的 LSP 端到端行为未测，新 LSP 诊断尚未接入。
+- 状态：新 VM 等价场景成立；旧目标工程的 LSP 端到端行为未测。本条只验证 VM 收窄，不代表当前 LSP feature 诊断通道整体未接入。
 
 ## F22 动态键读取（`t[expr]`）的元素推导不掺基值里的「恒假」成员
 

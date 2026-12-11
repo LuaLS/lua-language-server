@@ -5,9 +5,9 @@ require 'language-server.capability.language-features.diagnostic'
 
 lt.assertEquals(ls.capability.serverCapabilities.diagnosticProvider, nil)
 
-TEST_FRAME([[
-break
-]], function (_, uri)
+---@async
+---@param uri Uri
+local function checkDocument(_, uri)
     local report = harness.invoke('textDocument/diagnostic', {
         textDocument = { uri = uri },
     }, 'utf-8')
@@ -15,11 +15,11 @@ break
         kind = ls.spec.DocumentDiagnosticReportKind.Unchanged,
         resultId = uri,
     })
-end)
+end
 
-TEST_FRAME([[
-break
-]], function (_, uri)
+---@async
+---@param uri Uri
+local function checkWorkspace(_, uri)
     local resolved = harness.invoke('workspace/diagnostic', { previousResultIds = {} }, 'utf-8')
     local report
     for _, item in ipairs(resolved.items) do
@@ -36,4 +36,7 @@ break
         start = { line = 0, character = 0 },
         ['end'] = { line = 0, character = 5 },
     })
-end)
+end
+
+TEST_FRAME('break', checkDocument)
+TEST_FRAME('break', checkWorkspace)

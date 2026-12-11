@@ -61,9 +61,150 @@ choose('collect<??>')
     ls.feature.helper.customAlias(ast, declaration):onHover(function (context)
         return { label = 'Option', description = 'Option: ' .. context.text }
     end)
+    local removeFirst = ls.feature.provider.hover(function (_, action)
+        action.push { label = 'first' }
+    end, 1)
+    local removeLast = ls.feature.provider.hover(function (_, action)
+        action.push { label = 'last' }
+    end)
     local hover = ls.feature.hover(uri, catched['?'][1][1])
-    lt.assertEquals(hover?.items?[1]?.label, 'Option')
-    lt.assertEquals(hover?.items?[1]?.description, 'Option: collect')
+    removeLast()
+    removeFirst()
+    assert(hover)
+    lt.assertEquals(hover.items, {
+        { label = 'first' },
+        { label = '7 个字节' },
+        { label = 'Option', description = 'Option: collect' },
+        { label = 'last' },
+    })
+    local description = assert(hover.value:find('Option: collect', 1, true))
+    assert(assert(hover.value:find('7 个字节', 1, true)) < description)
+    assert(description < assert(hover.value:find('last', description, true)))
+end)
+
+TEST_FRAME('', function (_, _, scope)
+    scope:buildRoots({})
+    local workspace, meta = scope.roots[1], scope.roots[2]
+    local packageUri = meta.uri / 'package.lua'
+    local moduleUri = workspace.uri / 'test.lua'
+    local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
+    local moduleFile <close> = ls.file.setServerText(moduleUri, 'return 1')
+    workspace.uriSet[moduleUri] = true
+    assert(scope:awaitSnapshot(packageUri))
+    assert(scope:awaitSnapshot(moduleUri))
+
+    local results = {}
+    for index, script in ipairs {
+        [[
+require = function () end
+local x = require 'te<??>st'
+]],
+        [[
+local originRequire = require
+require = function (n)
+    local v, p = originRequire(n)
+    if p and p:find 'test/' then
+        package.loaded[n] = nil
+    end
+    return v, p
+end
+require 'te<??>st'
+require = originRequire
+]],
+        [[
+local require = function () end
+require 'te<??>st'
+]],
+    } do
+        local uri = workspace.uri / ('hover-require-{}.lua' % { index })
+        local text, marks = test.catch(script, '!?')
+        local file <close> = ls.file.setServerText(uri, text)
+        workspace.uriSet[uri] = true
+        assert(scope:awaitSnapshot(uri))
+        results[index] = assert(ls.feature.hover(uri, marks['?'][1][1])).items
+        scope.vm:publish(uri, nil)
+    end
+    scope.vm:publish(packageUri, nil)
+    scope.vm:publish(moduleUri, nil)
+    scope.vm:flushPublications()
+    scope.roots = {}
+
+    local literal = { label = '4 个字节' }
+    local expected = {
+        literal,
+        { label = '模块', description = '* [test.lua]({}) （搜索路径：`?.lua`）' % { moduleUri } },
+    }
+    lt.assertEquals(results, { expected, expected, { literal } })
+end, {
+    ['Lua.runtime.path'] = { '?.lua' },
+    ['Lua.runtime.pathStrict'] = true,
+})
+
+TEST_FRAME([=[
+--[[@@@ alias Option string
+@hover
+return { label = 'Option', description = c.text }
+]]
+--[[@@@ alias Count integer
+@hover
+return { label = 'Count', description = c.text }
+]]
+local <?untyped?> = 'hello<??>'
+---@type string, Option
+local plain, <?option?> = 'plain<??>', 'collect<??>'
+---@type Count
+local count = 4<?2?>
+---@type Count
+local floating = 4.<?2?>
+---@type Count
+local hex = 0x<?2a?>
+option = 'stop<??>'
+---@type Option
+local assigned
+assigned = 'later<??>'
+---@type Option, Option
+local first, second
+first, second = 'first', 'two<??>'
+local holder = {}
+holder.field = 'outside<??>'
+]=], function (catched, uri)
+    local positions = catched['?']
+    lt.assertEquals(#(ls.feature.hover(uri, positions[1][1])?.items or {}), 1)
+    lt.assertEquals(ls.feature.hover(uri, positions[2][1])?.items, { { label = '5 个字节' } })
+    local variableHover = ls.feature.hover(uri, positions[3][1])
+    assert(variableHover)
+    lt.assertEquals(variableHover.items, {
+        { label = 'local option: Option' },
+        { label = 'Option', description = 'option' },
+    })
+    lt.assertEquals(ls.feature.hover(uri, positions[4][1])?.items, { { label = '5 个字节' } })
+    lt.assertEquals(ls.feature.hover(uri, positions[5][1])?.items, {
+        { label = '7 个字节' },
+        { label = 'Option', description = 'collect' },
+    })
+    lt.assertEquals(ls.feature.hover(uri, positions[6][1])?.items, {
+        { label = 'Count', description = '42' },
+    })
+    lt.assertEquals(ls.feature.hover(uri, positions[7][1])?.items, {
+        { label = 'Count', description = '4.2' },
+    })
+    lt.assertEquals(ls.feature.hover(uri, positions[8][1])?.items, {
+        { label = '42' },
+        { label = 'Count', description = '42' },
+    })
+    lt.assertEquals(ls.feature.hover(uri, positions[9][1])?.items, {
+        { label = '4 个字节' },
+        { label = 'Option', description = 'stop' },
+    })
+    lt.assertEquals(ls.feature.hover(uri, positions[10][1])?.items, {
+        { label = '5 个字节' },
+        { label = 'Option', description = 'later' },
+    })
+    lt.assertEquals(ls.feature.hover(uri, positions[11][1])?.items, {
+        { label = '3 个字节' },
+        { label = 'Option', description = 'two' },
+    })
+    lt.assertEquals(ls.feature.hover(uri, positions[12][1])?.items, { { label = '7 个字节' } })
 end)
 
 TEST_FRAME('', function (_, uri, scope)
@@ -82,6 +223,43 @@ M.<?xxx?> = 1
     assert(scope:awaitSnapshot(usage))
     local hover = ls.feature.hover(usage, usageMarks['?'][1][1])
     lt.assertEquals(hover?.items?[1]?.label, '(field) M.xxx: 1')
+end)
+
+TEST_FRAME([[
+---@class CrossFilePrototype
+local M = ...
+---@class(local) FileLocalPrototype
+local N = ...
+return M.<?xxx?>, N.<?xxx?>
+]], function (catched, uri, scope)
+    local other = scope.uri / 'cross-file-prototype.lua'
+    local file <close> = ls.file.setServerText(other, [[
+---@class CrossFilePrototype
+local M
+M.xxx = 1
+---@class(local) FileLocalPrototype
+local N
+N.xxx = 1
+]])
+    assert(scope:awaitSnapshot(other))
+    local hover = assert(ls.feature.hover(uri, catched['?'][1][1]))
+    lt.assertEquals(hover.items[1]?.label, '(field) M.xxx: 1')
+    local localHover = assert(ls.feature.hover(uri, catched['?'][2][1]))
+    lt.assertEquals(localHover.items[1]?.label, '(field) N.xxx: any')
+end)
+
+TEST_FRAME('return <?BoundGeneric?>', function (catched, uri, scope)
+    local other = scope.uri / 'generic-signature.lua'
+    local file <close> = ls.file.setServerText(other, [[
+---@generic T: number, U
+---@param a T
+---@param b U
+---@return U
+function BoundGeneric(a, b) end
+]])
+    assert(scope:awaitSnapshot(other))
+    local hover = assert(ls.feature.hover(uri, catched['?'][1][1]))
+    lt.assertEquals(hover.items[2]?.label, 'function BoundGeneric<T: number, U>(a: T, b: U)\n  -> U')
 end)
 
 TEST_HOVER([[
@@ -140,6 +318,74 @@ TEST_HOVER([[
 local <?n?>
 table.pack(n)
 ]], { 'local n: nil' })
+
+TEST_HOVER([[
+--!include tablepack
+
+local <?t?> = table.pack(1, 2, 3)
+]], [[
+local t: {
+    [1]: 1,
+    [2]: 2,
+    [3]: 3,
+    n: integer,
+}]])
+
+TEST_HOVER([[
+---@generic T: any[]
+---@param ...T any
+---@return T & { n: integer }
+local function pack(...) end
+local <?t?> = pack(1, 'a')
+]], [[
+local t: {
+    [1]: 1,
+    [2]: 'a',
+    n: integer,
+}]])
+
+TEST_HOVER([[
+---@generic T: any[]
+---@param ...T any
+---@return T & { n: integer }
+local function <?pack?>(...) end
+]], {
+    'local pack: function',
+    'function pack<T:any[]>(...T: any)\n  -> { n: integer } & T',
+})
+
+TEST_HOVER([[
+---@param ...T any
+---@return T & { n: integer }
+local function <?pack?>(...) end
+]], {
+    'local pack: function',
+    'function pack(...T: any)\n  -> { n: integer } & T',
+})
+
+TEST_HOVER([[
+---@param ...T any
+---@return T & { n: integer }
+local function pack(...) end
+local <?t?> = pack(1, 'a')
+]], [[
+local t: {
+    [1]: 1,
+    [2]: 'a',
+    n: integer,
+}]])
+
+TEST_HOVER([[
+---@type [number, string]
+local <?t?>
+]], 'local t: [number, string]')
+
+TEST_HOVER([[
+---@class Left
+---@class Right
+---@type Left & Right
+local <?t?>
+]], 'local t: Left & Right')
 
 TEST_FRAME([[
 --!include tablepack
@@ -229,6 +475,39 @@ local obj: {
     a: 1,
     b: 2,
     c: 3,
+}]])
+
+TEST_HOVER([[
+--!include setmetatable
+local mt = {}
+mt.__index = mt
+mt.__name = 'obj'
+
+function mt:remove()
+end
+
+local <?self?> = setmetatable({
+    id = 1,
+}, mt)
+]], [[
+local self: {
+    id: 1,
+    remove: function,
+    __index: { ... },
+    __name: 'obj',
+}]])
+
+TEST_HOVER([[
+--!include setmetatable
+local shared = { x = 1 }
+local distinct = { x = 1 }
+local mt = { a = shared, b = shared, c = distinct }
+local <?obj?> = setmetatable({}, { __index = mt })
+]], [[
+local obj: {
+    a: { x: 1 },
+    b: { ... },
+    c: { x: 1 },
 }]])
 
 TEST_HOVER([[
@@ -339,6 +618,14 @@ print(<?GlobalConfig.section?>)
 ]], 'global GlobalConfig.section: { value: 1 }')
 
 TEST_HOVER([[
+<?a?>.b = 10 * 60
+]], 'global a: { b: 600 }')
+
+TEST_HOVER([[
+a.<?b?>.c = 1 * 1
+]], 'global a.b: { c: 1 }')
+
+TEST_HOVER([[
 M = {}
 function M.<?run?>() end
 ]], {
@@ -435,6 +722,40 @@ local function <?f?>() end
 ]], {
     'local f: function',
     'function f()\n  -> string\n  2. integer',
+})
+
+TEST_HOVER([[
+---@param ... boolean
+---@return ... number
+local function <?f?>(...) end
+]], {
+    'local f: function',
+    'function f(...: boolean)\n  -> ...: number',
+})
+
+TEST_HOVER([[
+---@param ... boolean
+---@return ...
+local function <?f?>(...) end
+]], {
+    'local f: function',
+    'function f(...: boolean)\n  -> ...: any',
+})
+
+TEST_HOVER([[
+---@return ... any
+local function <?f?>() end
+]], {
+    'local f: function',
+    'function f()\n  -> ...: any',
+})
+
+TEST_HOVER([[
+---@type fun(...: boolean):...: number
+local <?f?>
+]], {
+    'local f: function',
+    'function (...: boolean)\n  -> ...: number',
 })
 
 TEST_HOVER([[
@@ -726,7 +1047,7 @@ function t:test()
 end
 ]], {
     'local self: A',
-    '(class) A {\n    x: integer,\n}',
+    '(class) A {\n    x: integer,\n    test: function,\n}',
 })
 
 TEST_HOVER([[
@@ -1282,6 +1603,11 @@ consume(---@async
 ]], {
     'async function ()',
 })
+
+TEST_HOVER([[
+---@async
+x({}, <?function?> () end)
+]], 'async function ()')
 
 TEST_HOVER([[
 ---@class A
@@ -1854,6 +2180,93 @@ local <?t?>
     '(class) Visible {\n    guarded: string,\n    visible: boolean,\n}',
 })
 
+TEST_FRAME([[
+---@class Base
+local mt = {}
+
+---@private
+function mt:init() end
+
+---@protected
+function mt:update() end
+
+function mt:get() end
+
+---@class PlainChild: Base
+local <?plain?>
+
+---@class Child: Base
+---@field private own number
+local <?class?>
+
+---@type Base
+local <?instance?>
+
+---@type Child
+local <?derived?>
+
+print(<?mt?>)
+]], function (catched, uri)
+    local expected = {
+        { 'local plain: PlainChild', '(class) PlainChild {\n    get: function,\n    update: function,\n}' },
+        { 'local class: Child', '(class) Child {\n    own: number,\n    get: function,\n    update: function,\n}' },
+        { 'local instance: Base', '(class) Base {\n    get: function,\n}' },
+        { 'local derived: Child', '(class) Child {\n    get: function,\n}' },
+        { 'local mt: Base', '(class) Base {\n    get: function,\n    init: function,\n    update: function,\n}' },
+    }
+    for index, mark in ipairs(catched['?']) do
+        local hover = assert(ls.feature.hover(uri, mark[1]))
+        lt.assertEquals(#hover.items, #expected[index])
+        for i, label in ipairs(expected[index]) do
+            lt.assertEquals(hover.items[i].label, label)
+        end
+    end
+end)
+
+TEST_HOVER([[
+---@class MyClass
+local MyClass = {
+    a = 1,
+}
+
+function MyClass:Test()
+    return <?self?>
+end
+]], {
+    'local self: MyClass',
+    '(class) MyClass {\n    Test: function,\n    a: 1,\n}',
+})
+
+TEST_HOVER([[
+---@class A
+---@class B: A
+---@class C: B
+---@class D: C
+---@class E: D
+local m
+
+function m:f()
+    return <?self?>
+end
+]], {
+    'local self: E',
+    '(class) E {\n    f: function,\n}',
+})
+
+TEST_HOVER([[
+---@class A
+---@field x string
+
+---@class B: A
+---@field y string
+
+---@type B
+local <?t?>
+]], {
+    'local t: B',
+    '(class) B {\n    y: string,\n    x: string,\n}',
+})
+
 TEST_HOVER([[
 ---@class A
 ---@field private x number
@@ -1869,6 +2282,71 @@ local <?t?>
 TEST_HOVER([[
 ---@class A
 ---@field private x number
+---@field protected y number
+---@field z number
+
+---@type A
+local <?t?>
+]], {
+    'local t: A',
+    '(class) A {\n    z: number,\n}',
+})
+
+TEST_HOVER([[
+---@class A
+---@field private x number
+---@field y number
+
+---@type <?A?>
+]], {
+    '(class) A {\n    y: number,\n}',
+})
+
+TEST_HOVER([[
+---@class A
+---@field protected y number
+
+---@type <?A?>
+local t
+]], {
+    '(class) A {\n    y: number,\n}',
+})
+
+TEST_HOVER([[
+---@class Base
+---@field protected hidden number
+---@field protected exposed number
+---@field visible boolean
+
+---@class Child: Base
+---@field public exposed string
+
+---@type Child
+local <?t?>
+]], {
+    'local t: Child',
+    '(class) Child {\n    exposed: string,\n    visible: boolean,\n}',
+})
+
+TEST_HOVER([[
+---@class A
+---@field private x number
+---@field protected y number
+---@field z number
+
+---@class B: A
+---@field private a number
+
+---@type B
+local <?t?>
+]], {
+    'local t: B',
+    '(class) B {\n    z: number,\n}',
+})
+
+TEST_HOVER([[
+---@class A
+---@field private x number
 ---@field y number
 
 ---@type A
@@ -1879,12 +2357,65 @@ TEST_HOVER([[
 })
 
 TEST_HOVER([[
+---@class Base
+---@field private inherited boolean
+---@field protected shared string
+
+---@class A: Base
+---@field private x number
+---@field y number
+<?t?> = {}
+]], {
+    'global t: A',
+    '(class) A {\n    x: number,\n    y: number,\n    shared: string,\n}',
+})
+
+TEST_HOVER([[
+---@class A
+---@field private x number
+---@field y number
+<?t?> = {}
+]], {
+    'global t: A',
+    '(class) A {\n    x: number,\n    y: number,\n}',
+})
+
+TEST_HOVER([[
 local <?x?>
 ]], 'local x: nil')
+
+TEST_FRAME([[
+local <?x?>
+local function f()
+    return <?x?>
+end
+]], function (catched, uri)
+    for _, mark in ipairs(catched['?']) do
+        local hover = ls.feature.hover(uri, mark[1])
+        lt.assertEquals(hover?.items?[1]?.label, 'local x: nil')
+    end
+end)
+
+TEST_HOVER([[
+local type
+w2l:get_default()[<?type?>]
+]], 'local type: nil')
 
 TEST_HOVER([[
 local <?x?> = {}
 ]], 'local x: {}')
+
+TEST_FRAME([[
+local <?t?> = {}
+t.a = 1
+t.a = true
+return <?t?>
+]], function (catched, uri)
+    for index, expected in ipairs { 'local t: {}', 'local t: { a: true }' } do
+        local hover = ls.feature.hover(uri, catched['?'][index][1])
+        lt.assertEquals(hover?.items?[1]?.label, expected)
+    end
+end)
 
 TEST_HOVER([[
 local <?x?> = {
@@ -1893,12 +2424,44 @@ local <?x?> = {
 ]], 'local x: { a: 1 }')
 
 TEST_HOVER([[
+local <?t?> = {
+    a = 1,
+    [1] = 1,
+    [true] = 1,
+    [5.5] = 1,
+    [{}] = 1,
+    [function () end] = 1,
+    ["b"] = 1,
+    ["012"] = 1,
+}
+]], [[
+local t: {
+    [1]: 1,
+    [5.5]: 1,
+    ['012']: 1,
+    a: 1,
+    b: 1,
+    [true]: 1,
+    [function]: 1,
+    [table]: 1,
+}]])
+
+TEST_HOVER([[
 local <?n?> = 0xff
 ]], 'local n: 255')
 
 TEST_HOVER([[
 local <?s?> = 'abc中文'
 ]], 'local s: \'abc中文\'')
+TEST_HOVER([[local s = <?'abc中文'?>]], { '9 个字节，5 个字符' })
+TEST_HOVER([[local s = <?'\n'?>]], { '1 个字节' })
+TEST_HOVER([[local n = <?0xff?>]], { '255' })
+TEST_HOVER([[local n = <?255?>]], {})
+TEST_HOVER([[local <?x?> = '\a']], "local x: '\\7'")
+TEST_HOVER([[function f1.f2.<?f3?>() end]], {
+    'global f1.f2.f3: function',
+    'function f1.f2.f3()',
+})
 TEST_HOVER([[
 local <?s?> = 'it\'s "quoted"'
 ]], [[local s: 'it\'s "quoted"']])
@@ -1939,9 +2502,69 @@ local <?x?>
 ]], 'local x: A')
 
 TEST_HOVER([[
+---@type 'a'
+local <?s?>
+]], "local s: 'a'")
+
+TEST_HOVER([[
+---@class A
+---@field x number
+
+---@see <?A.x?>
+]], { '(field) A.x: number' })
+
+TEST_HOVER([[
+---@class A
+---@field x number
+
+---@see <?A.missing?>
+]], {})
+
+TEST_HOVER([[
 ---@type string|integer
 local <?x?>
 ]], 'local x: string | integer')
+
+TEST_HOVER([[
+---@generic K, V
+---@param t table<K, V>
+---@return K
+---@return V
+local function next(t) end
+
+---@type table<string, boolean>
+local t
+local k, v = next(<?t?>)
+]], 'local t: table<string, boolean>')
+
+TEST_HOVER([[
+local <?t?> = {
+    b = 1,
+    c = 2,
+    d = 3,
+    a = 4,
+    s = 5,
+    y = 6,
+    z = 7,
+    q = 8,
+    g = 9,
+    p = 10,
+    l = 11,
+}
+]], [[
+local t: {
+    a: 4,
+    b: 1,
+    c: 2,
+    d: 3,
+    g: 9,
+    l: 11,
+    p: 10,
+    q: 8,
+    s: 5,
+    y: 6,
+    z: 7,
+}]])
 
 TEST_HOVER([[
 local enum = { a = 1, b = 2 }
@@ -2709,3 +3332,22 @@ end
 })
 
 test.require 'test.feature.hover.types'
+test.require 'test.feature.hover.stdlib'
+TEST_HOVER([[
+---@class PrototypeFields
+local mt
+
+---@type integer
+mt.x = 1
+mt.y = true
+
+---@type PrototypeFields
+local other = {}
+other.extra = false
+
+---@type PrototypeFields
+local <?t?>
+]], {
+    'local t: PrototypeFields',
+    '(class) PrototypeFields {\n    x: integer,\n    y: true,\n}',
+})

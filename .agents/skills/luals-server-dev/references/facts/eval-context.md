@@ -260,7 +260,7 @@
 - 断言：一次求值（值推导 / 遍历）从进入到结束期间**不生效任何缓存失效**；失效被推迟到该次求值结束
   （最外层 `exitEval` → `unlockCache` 锁归零）后**批量**生效。失效与求值交错会让节点换身份，
   基于身份的环保护随之失效（先例见 `classes.md` F25 的爆栈）。
-- 证据：`test/node/eval-context.lua`（①嵌套求值共享可见、出栈回外层；②`withEval` 内抛异常后 ctx 栈清空；
+- 旧引擎证据（Git `e9e6ab8fc`）：`test/node/eval-context.lua`（①嵌套求值共享可见、出栈回外层；②`withEval` 内抛异常后 ctx 栈清空；
   ③求值期内 `flushCache` 被推迟：期间缓存值不变、出栈后失效生效）
 - 代码：`script/node/runtime.lua` 的 `enterEval/exitEval/evalContext/withEval`
   （ctx 栈**按协程隔离**：以 `coroutine.running()` 为键的弱键表 —— LS 的 task 会交错，单一栈会弹错协程的 ctx）；
@@ -287,7 +287,7 @@
     `Node.Intersection.EvalState`）。
 - 断言（结构键）：`intersection` 的环保护键是 `rawSignature(rawNodes)`，**节点被重建后依然有效**，
   SHALL NOT 换成身份键（身份会随重建失效，是本轮 147k 爆栈的诱因之一）。
-- 证据：`test/node/eval-context.lua`；`intersection.lua` 的 `evalState`（有 ctx 用 ctx、无 ctx 退回模块级）；
+- 旧引擎证据（Git `e9e6ab8fc`）：`test/node/eval-context.lua`；`intersection.lua` 的 `evalState`（有 ctx 用 ctx、无 ctx 退回模块级）；
   数字：目标工程 `[Intersection] values cycle detected` 日志数 2 → 2（未增）
 - 代码：`script/node/node.lua`（`Node.ResolveContext` 增 `inProgress` / `intersection`）、
   `script/node/intersection.lua`（`Node.Intersection.EvalState` + `evalState`）
@@ -314,7 +314,7 @@
 ## E5 外部诊断批扫必须与真实诊断调用点使用相同求值边界
 
 - 断言：批扫按文件调用 ls.feature.diagnostic 时也需 withEval，避免求值中 currentValue 被 flush；边界放调用点，不下沉 feature。
-- 证据：test/project/external-diagnostic.lua；test/feature/diagnostic/need-check-nil.lua 首两例（赋值键守卫/无守卫）；目标 main.lua:41，独立 probe string，但无边界批扫读 string | nil，currentValue 为空，重走后 string。
+- 旧引擎证据（Git `e9e6ab8fc`）：test/project/external-diagnostic.lua；test/feature/diagnostic/need-check-nil.lua 首两例（赋值键守卫/无守卫）；目标 main.lua:41，独立 probe string，但无边界批扫读 string | nil，currentValue 为空，重走后 string。
 - 代码：批扫调用点 scope.rt:withEval；真实入口 feature/diagnostic/file.lua:refreshNow 既有同形包装。
 - 实测：97 → 127 条，位置/code 差分打印移除 3 / 新增 17；main.lua:41、luadoc.lua:1080、library.lua:323 移除。总数与差分不一致尚需核实重复 key；新增中 completion.lua:848 有 func 真值守卫仍报 nil，parser/compile.lua:3411/3417 的 exp 由非 nil 构造或已守卫返回分支保证，属于候选引擎误报，不能归为合理真实新增。
 - 新增 global.lua:276 的 name 确可 nil（getfield 分支缺少 setfield 分支既有的 if not name then return end），是合理暴露；vm/tracer.lua:188-194 的 obj 来自必有 base 或 assign，自身注解不含 nil，仍待求值取证。

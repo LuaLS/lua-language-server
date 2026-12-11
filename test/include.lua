@@ -118,9 +118,9 @@ os = {}
 ---@field year  integer|string
 
 ---@overload fun(format: "*t", time?: integer):osdate
----@overload fun(format?: string, time?: integer):string
 ---@param format? string
 ---@param time?   integer
+---@return string?
 ---@nodiscard
 function os.date(format, time) end
 ]]

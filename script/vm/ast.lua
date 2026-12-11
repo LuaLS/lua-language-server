@@ -21,7 +21,7 @@ local MAX_ACTIVE_LOCALS = 200
 
 ---@alias VM.GlobalFieldWrite { target: integer, name: string, path: (string|number|boolean)[], finish: integer, initializer: integer|boolean, returnIndex?: integer }
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
----@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[] }
+---@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[], methodVisibility?: 'public'|'private'|'protected', declaredType?: integer }
 
 ---@class VM.Graph
 ---@field initializers table<integer, integer|false|nil>
@@ -711,7 +711,8 @@ end
 ---@param statement integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
-local function bindAssignment(ast, statement, locals, graph)
+---@param declaredType? integer
+local function bindAssignment(ast, statement, locals, graph, declaredType)
     local first = ast.first[statement]
     local count = ast.data[statement]
     local target = first
@@ -848,6 +849,7 @@ local function bindAssignment(ast, statement, locals, graph)
                 scope = graph.fieldWriteScope,
                 conditional = graph.fieldWriteConditional,
                 loop = graph.fieldWriteLoop,
+                declaredType = declaredType,
             }
             graph.fieldWrites[#graph.fieldWrites+1] = write
             graph.fieldWritesByNode[target] = write
@@ -863,6 +865,7 @@ local function bindAssignment(ast, statement, locals, graph)
             tailIndex = tailIndex + 1
         end
         target = ast.next[target]
+        declaredType = declaredType and ast.next[declaredType]
     end
 end
 
@@ -941,6 +944,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
     local signatureGroup
     local behaviorGroup
     local noReturn
+    ---@type 'public'|'private'|'protected'?
+    local methodVisibility
     ---@type table<string, VM.NarrowArgument>?
     local narrowNames
     ---@type table<string, integer>?
@@ -1093,6 +1098,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                         target = child, finish = finish, initializer = functionNode,
                         scope = graph.fieldWriteScope, conditional = graph.fieldWriteConditional,
                         loop = graph.fieldWriteLoop,
+                        methodVisibility = methodVisibility or 'public',
                     }
                     graph.fieldWrites[#graph.fieldWrites+1] = write
                     graph.fieldWritesByNode[child] = write
@@ -1216,7 +1222,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     value = ast.next[value]
                 end
             end
-            bindAssignment(ast, statement, locals, graph)
+            bindAssignment(ast, statement, locals, graph, declaredType)
             local target = ast.first[statement]
             if classDeclared and target
             and not graph.definitions[target]
@@ -1251,12 +1257,19 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             noReturn = nil
             narrowNames = nil
             classDeclared = nil
+            methodVisibility = nil
         end
         if group and not ast.trailingAnnotations[statement] then
             if kind == 'class' then
                 classDeclared = statement
             elseif kind == 'cat-noreturn' then
                 noReturn = true
+            elseif kind == 'cat-private' then
+                methodVisibility = 'private'
+            elseif kind == 'cat-protected' then
+                methodVisibility = 'protected'
+            elseif kind == 'cat-public' then
+                methodVisibility = 'public'
             elseif kind == 'cat-narrow' then
                 narrowNames = narrowNames or {}
                 bindNarrowAnnotation(ast, narrowNames, statement)
@@ -1894,9 +1907,15 @@ end
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
+---@param offset? integer
 ---@return table<Uri, integer?>?
-function VM:getSharedEnvironmentWrites(uri, nodeId, name)
-    local candidates = collectSharedEnvironmentWrites(self, uri, nodeId, name)
+function VM:getSharedEnvironmentWrites(uri, nodeId, name, offset)
+    local candidates
+    if offset then
+        candidates = collectSharedEnvironmentWritesAt(self, uri, offset, name)
+    else
+        candidates = collectSharedEnvironmentWrites(self, uri, nodeId, name)
+    end
     if not candidates then
         return nil
     end

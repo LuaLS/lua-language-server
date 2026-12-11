@@ -2,7 +2,7 @@ local time = require 'bee.time'
 local metaBuilder = require 'scope.meta-builder'
 require 'file'
 
----@class Scope: GCHost
+---@class Scope: Class.Base, GCHost
 local M = Class 'Scope'
 
 Extends('Scope', 'GCHost')
@@ -16,6 +16,19 @@ M.ready = false
 
 ---@type Feature.Diagnostic.Scope?
 M.diagnostic = nil
+
+---@alias Scope.VisiblePathCache {fingerprint: string?, data: table<Uri, {name: string, searcher: string}[]>}
+
+--- 反向模块路径缓存，文件集变更时随 scope 缓存清除。
+---@type Scope.VisiblePathCache
+M.visiblePathCache = nil
+
+---@param self Scope
+---@return Scope.VisiblePathCache
+---@return boolean cache
+M.__getter.visiblePathCache = function (self)
+    return { data = {} }, true
+end
 
 ---@param name string
 ---@param uri Uri
@@ -212,17 +225,6 @@ function M:awaitSnapshot(uri)
     return self.vm:getCurrentSnapshot(uri)
 end
 
---- 文件根 return 的第一个返回值
----@param uri Uri
----@return Node?
-function M:getMainReturn(uri)
-    local vfile = self.vm:indexFile(uri)
-    if not vfile then
-        return nil
-    end
-    return vfile:getMainReturn()
-end
-
 --- 根据配置构建 parser 编译选项
 ---@param uri Uri
 ---@return LuaParser.CompileOptions?
@@ -317,16 +319,6 @@ function ls.scope.find(uri)
     return nil
 end
 
----@param uri Uri
----@return VM.Vfile?
-function ls.scope.findVfile(uri)
-    local scope = ls.scope.find(uri)
-    if not scope then
-        return nil
-    end
-    return scope.vm:getFile(uri)
-end
-
 ---@async
 ---@param uri Uri
 function ls.scope.waitReady(uri)
@@ -355,28 +347,6 @@ function ls.scope.findDocument(uri)
         return nil
     end
     return doc, scope
-end
-
----@param uri Uri
----@param offset integer
----@param accepts? table<string, true>
----@return LuaParser.Node.Base[]?
----@return Scope?
----@return Document?
-function ls.scope.findSources(uri, offset, accepts)
-    local scope = ls.scope.find(uri)
-    if not scope then
-        return nil
-    end
-    local doc = scope:getDocument(uri)
-    if not doc then
-        return nil
-    end
-    local sources = doc:findSources(offset, accepts)
-    if #sources == 0 then
-        return nil
-    end
-    return sources, scope, doc
 end
 
 function ls.scope.watchFiles()

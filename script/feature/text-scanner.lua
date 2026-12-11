@@ -85,7 +85,7 @@ end
 ---
 --- 返回值：
 ---   trigger  — '.' | ':' | nil（nil 表示不是字段访问）
----   objEnd   — 对象表达式末尾字符的位置（1-based，inclusive），可传给 findSources
+---   objEnd   — 对象表达式末尾字符的位置（1-based，inclusive）
 ---
 --- 示例（"a.b.c"）：
 ---   offset=3 -> 非字段触发（trigger=nil）

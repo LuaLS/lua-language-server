@@ -1635,7 +1635,7 @@ function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
         if index then
             local prefixCount = 0
             local parameters = ast.first[functionNode]
-            local param = ast.kind[parameters] == 'parameters' and ast.first[parameters]
+            local param = ast.kind[parameters] == 'parameters' and ast.first[parameters] or nil
             while param do
                 if ast.kind[param] == 'param' then
                     prefixCount = prefixCount + 1
@@ -1904,25 +1904,54 @@ end
 --- 展示函数签名，参数按声明顺序排列，返回注解另起一行。
 ---@param signature VM.Signature
 ---@param singleQuoted? boolean
+---@param showEmptyTable? boolean
+---@param viewConstraint? fun(node: integer): string?
 ---@return string
-function ls.vm.viewSignature(signature, singleQuoted)
+function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstraint)
+    local genericPacks = {}
+    for name in pairs(signature.genericPacks or {}) do
+        genericPacks[name] = true
+    end
+    for _, entry in ipairs(signature.parameters) do
+        if entry.genericPack then
+            genericPacks[entry.type] = true
+        end
+    end
     local parameters = {}
     for _, entry in ipairs(signature.parameters) do
         local name = entry.name or ''
+        local typeName = entry.type
+        if entry.genericPack then
+            name = name .. typeName
+            typeName = signature.variadicType or 'any'
+        end
         if entry.optional then
             name = name .. '?'
         end
-        parameters[#parameters+1] = '{}: {}' % { name, entry.type }
+        parameters[#parameters+1] = '{}: {}' % { name, typeName }
     end
     if signature.variadic then
         local name = signature.variadicName and '...' .. signature.variadicName or '...'
         parameters[#parameters+1] = '{}: {}' % { name, signature.variadicType or 'any' }
     end
     local genericNames = {}
-    for name in pairs(signature.generics) do
-        genericNames[#genericNames+1] = name
+    for name, constraint in pairs(signature.generics) do
+        if not (genericPacks[name] and constraint == true and not signature.genericPacks?[name]) then
+            genericNames[#genericNames+1] = name
+        end
     end
     table.sort(genericNames)
+    if viewConstraint then
+        for index, name in ipairs(genericNames) do
+            local constraint = signature.generics[name]
+            local text = type(constraint) == 'number' and viewConstraint(constraint)
+            if text then
+                genericNames[index] = genericPacks[name]
+                    and '{}:{}' % { name, text }
+                    or '{}: {}' % { name, text }
+            end
+        end
+    end
     local generics = #genericNames > 0 and '<' .. table.concat(genericNames, ', ') .. '>' or ''
     local lines = {
         '{}function {}{}({})' % {
@@ -1939,7 +1968,13 @@ function ls.vm.viewSignature(signature, singleQuoted)
         local prefix = index == 1 and '  -> '
             or index < 10 and '  {}. ' % { index }
             or '  {} ' % { index }
-        local typeText = entry.value ~= nil and ls.vm.viewValue(entry.value, singleQuoted) or entry.type
+        local value = entry.value
+        local empty = showEmptyTable and type(value) == 'table' and getmetatable(value) == nil and next(value) == nil
+        local expression = entry.expression and viewConstraint and viewConstraint(entry.expression)
+        local typeText = empty and '{}'
+            or value ~= nil and ls.vm.viewValue(value, singleQuoted)
+            or expression
+            or entry.type
         local label = entry.name and '{}: {}' % { entry.name, typeText } or typeText
         lines[#lines+1] = prefix .. label
     end

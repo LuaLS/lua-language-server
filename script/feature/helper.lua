@@ -279,10 +279,42 @@ local function customDefinition(body)
 end
 
 ---@param vm VM
+---@param value? VM.Value
+---@param event 'definition'|'hover'|'completion'
+---@return Feature.CustomCallback?
+---@return Uri? aliasUri
+---@return integer? aliasNode
+local function aliasCallback(vm, value, event)
+    local alias = ls.vm.asType(value)
+    for _, declaration in ipairs(alias?.aliases or {}) do
+        local ast = vm:getCurrentSnapshot(declaration.uri)
+        if ast then
+            local body = ast.customSections[declaration.node]?[event]
+            if body then
+                if vm.enableCustomAliases or vm.trustedCustomSnapshots[ast] then
+                    if event == 'definition' then
+                        return customDefinition(body), declaration.uri, declaration.node
+                    end
+                    return customEditor(body, event == 'hover' and 'hover' or 'completion'),
+                           declaration.uri, declaration.node
+                end
+                return nil
+            end
+            local callback = customAliases[ast]?[declaration.node]?[event]
+            if callback then
+                return callback, declaration.uri, declaration.node
+            end
+        end
+    end
+end
+
+---@param vm VM
 ---@param signature VM.Signature
 ---@param index integer
 ---@param event 'definition'|'hover'|'completion'
 ---@return Feature.CustomCallback?
+---@return Uri? aliasUri
+---@return integer? aliasNode
 local function argumentCallback(vm, signature, index, event)
     local slot = signature.parameters[index]
     local uri = signature.uri
@@ -297,26 +329,73 @@ local function argumentCallback(vm, signature, index, event)
         end
         value = ls.vm.evaluateType(vm, uri, constraint)
     end
-    local alias = ls.vm.asType(value)
-    for _, declaration in ipairs(alias?.aliases or {}) do
-        local ast = vm:getCurrentSnapshot(declaration.uri)
-        if ast then
-            local body = ast.customSections[declaration.node]?[event]
-            if body then
-                if vm.enableCustomAliases or vm.trustedCustomSnapshots[ast] then
-                    if event == 'definition' then
-                        return customDefinition(body)
-                    end
-                    return customEditor(body, event == 'hover' and 'hover' or 'completion')
-                end
+    return aliasCallback(vm, value, event)
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param index integer
+---@return Feature.CustomCallback?
+local function globalArgumentHover(context, uri, ast, callee, index)
+    local vm = context.vm
+    local graph = vm:getGraph(uri)
+    local name = graph and ls.vm.sharedGlobalName(graph, ast, callee)
+    if not name then
+        return nil
+    end
+    local environment, complete = ls.vm.evaluateReadEnvironment(context, uri, callee)
+    if not complete or environment ~= vm.environment then
+        return nil
+    end
+    local offset = guide.getRange(ast, callee)
+    local callback, aliasUri, aliasNode
+    for _, signature in ipairs(vm:getGlobalCompletionSignatures(uri, offset, name)) do
+        local candidate, source, node = argumentCallback(vm, signature, index, 'hover')
+        if candidate then
+            if callback and (aliasUri ~= source or aliasNode ~= node) then
                 return nil
             end
-            local callback = customAliases[ast]?[declaration.node]?[event]
-            if callback then
-                return callback
+            callback, aliasUri, aliasNode = candidate, source, node
+        end
+    end
+    return callback
+end
+
+---@param ast LuaParser.Ast
+---@param sources integer[]
+---@param offset integer
+---@param kinds table<string, true>
+---@param includeStart? boolean
+---@return integer?
+local function sourceAt(ast, sources, offset, kinds, includeStart)
+    for _, source in ipairs(sources) do
+        if kinds[ast.kind[source]] then
+            local start, finish = guide.getRange(ast, source)
+            if (start < offset or includeStart and start == offset) and offset <= finish then
+                return source
             end
         end
     end
+end
+
+---@param ast LuaParser.Ast
+---@param sources integer[]
+---@param offset integer
+---@return integer?
+local function stringSource(ast, sources, offset)
+    return sourceAt(ast, sources, offset, { string = true })
+end
+
+---@param ast LuaParser.Ast
+---@param node? integer
+---@return integer?
+local function unwrapParens(ast, node)
+    while ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
+    return node
 end
 
 --- 获取光标处字符串实参对应的可信别名回调。
@@ -329,16 +408,7 @@ end
 ---@return integer? node
 ---@return Feature.CustomCallback? callback
 function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, event)
-    local node
-    for _, source in ipairs(sources) do
-        if ast.kind[source] == 'string' then
-            local start, finish = guide.getRange(ast, source)
-            if start < offset and offset <= finish then
-                node = source
-                break
-            end
-        end
-    end
+    local node = stringSource(ast, sources, offset)
     if not node then
         return nil
     end
@@ -349,22 +419,20 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
             local index = (kind == 'method' or kind == 'safe-method') and 2 or 1
             local argument = ast.next[callee]
             while argument do
-                local expression = argument
-                while ast.kind[expression] == 'paren' do
-                    expression = ast.first[expression]
-                end
-                if expression == node then
+                if unwrapParens(ast, argument) == node then
                     return scope.vm:withEvaluation(function (context)
                         local value, complete = ls.vm.evaluateNode(context, uri, callee)
                         if not complete then
                             return nil
                         end
+
                         if ls.vm.isSignature(value) then
                             ---@cast value VM.Signature
                             local callback = argumentCallback(scope.vm, value, index, event)
-                            return callback and node or nil, callback
-                        end
-                        if ls.vm.isOverloadSet(value) then
+                            if callback then
+                                return node, callback
+                            end
+                        elseif ls.vm.isOverloadSet(value) then
                             ---@cast value VM.OverloadSet
                             local args = ls.vm.evaluateCallArguments(context, uri, ast, callee)
                             local signatures = args and ls.vm.selectCallOverloadSignatures(
@@ -377,6 +445,12 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
                                     return node, callback
                                 end
                             end
+                        else
+                            return nil
+                        end
+                        if event == 'hover' and callee then
+                            local callback = globalArgumentHover(context, uri, ast, callee, index)
+                            return callback and node or nil, callback
                         end
                         return nil
                     end)
@@ -386,6 +460,112 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
             end
         end
     end
+end
+
+--- 获取局部变量名或字面量初值的显式类型注解所绑定的悬浮回调。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param sources integer[]
+---@param offset integer
+---@return integer? node
+---@return Feature.CustomCallback? callback
+function ls.feature.helper.customLocalHover(vm, uri, ast, sources, offset)
+    local node = sourceAt(ast, sources, offset, {
+        string = true,
+        integer = true,
+        float = true,
+        name = true,
+    }, true)
+    if not node then
+        return nil
+    end
+    local graph = assert(vm:getGraph(uri))
+    for _, source in ipairs(sources) do
+        if ast.kind[source] == 'local' then
+            local name = ast.first[source]
+            while ast.kind[name] == 'name' do
+                if name == node or unwrapParens(ast, graph.declaredInitializers[name]) == node then
+                    local declared = graph.declaredTypes[name]
+                    if not declared then
+                        return nil
+                    end
+                    local value = ls.vm.evaluateType(vm, uri, declared)
+                    return node, aliasCallback(vm, value, 'hover')
+                end
+                name = ast.next[name]
+            end
+        end
+    end
+    for _, source in ipairs(sources) do
+        if ast.kind[source] == 'assign' then
+            local value = ast.first[source]
+            for _ = 1, ast.data[source] do
+                value = ast.next[value]
+            end
+            local valueIndex = 0
+            while value do
+                valueIndex = valueIndex + 1
+                if unwrapParens(ast, value) == node then
+                    local target = ast.first[source]
+                    for _ = 2, valueIndex do
+                        target = ast.next[target]
+                    end
+                    if ast.kind[target] == 'read' then
+                        local binding = graph.definitions[target]
+                        local declared = binding and graph.declaredTypes[binding]
+                        if declared then
+                            local valueType = ls.vm.evaluateType(vm, uri, declared)
+                            return node, aliasCallback(vm, valueType, 'hover')
+                        end
+                    end
+                    return nil
+                end
+                value = ast.next[value]
+            end
+        end
+    end
+end
+
+--- 获取局部变量读点的确定字符串值及其声明类型绑定的自定义定义回调。
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return string? text
+---@return Feature.CustomCallback? callback
+---@return Uri? aliasUri
+---@return integer? aliasNode
+function ls.feature.helper.customLocalDefinition(vm, uri, node)
+    local graph = vm:getGraph(uri)
+    local binding = graph?.definitions[node]
+    local declared = binding and graph?.declaredTypes[binding]
+    if not graph or not declared then
+        return nil
+    end
+    local declaredType = ls.vm.evaluateType(vm, uri, declared)
+    local callback, aliasUri, aliasNode = aliasCallback(vm, declaredType, 'definition')
+    if not callback then
+        return nil
+    end
+    local sources = graph.valueReads[node]
+    if sources == nil and not graph.reassignedLocals[binding] and not graph.capturedWrites[binding] then
+        sources = { binding }
+    end
+    if not sources then
+        return nil, callback, aliasUri, aliasNode
+    end
+    local text = vm:withEvaluation(function (context)
+        local known
+        for _, source in ipairs(sources) do
+            local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
+            if not complete or type(value) ~= 'string' or known ~= nil and known ~= value then
+                return nil
+            end
+            known = value
+        end
+        return known
+    end)
+    return text, callback, aliasUri, aliasNode
 end
 
 --- 构造别名回调所需的文本和只读模块查询。
@@ -459,52 +639,70 @@ function ls.feature.helper.moduleNamePrefix(ast, node, text, offset)
     end
 end
 
+--- 将 VM 源码位置转换为带光标来源范围的 feature 跳转目标。
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param sources? VM.Declarations
+---@param push fun(location: Location)
+function ls.feature.helper.pushNavigationSources(vm, uri, node, sources, push)
+    if not sources then
+        return
+    end
+    local start, finish = guide.getRange(assert(vm.files[uri]), node)
+    local originRange = { start, finish }
+    for source, nodes in pairs(sources) do
+        local ast = assert(vm.files[source])
+        for _, target in ipairs(nodes) do
+            local targetStart, targetFinish = guide.getRange(ast, target)
+            push {
+                uri = source,
+                range = { targetStart, targetFinish },
+                originRange = originRange,
+            }
+        end
+    end
+end
+
 ---@param results Location[]
+---@param first? table<Location, integer>
 ---@return Location[]
-function ls.feature.helper.organizeResultsByRange(results)
+function ls.feature.helper.organizeResultsByRange(results, first)
     table.sort(results, function (a, b)
         return a.range[1] < b.range[1]
     end)
     local organizedResults = {}
 
     -- 不同文件的结果互不影响去重（如全局变量在多个文件都有定义）
-    local lastUri = nil
-    local lastFinish = 0
+    local lastByUri = {}
     for _, result in ipairs(results) do
         local uri = result.uri
-        if uri ~= lastUri then
-            lastUri = uri
-            lastFinish = -math.huge
-        end
+        local lastIndex = lastByUri[uri]
+        local last = lastIndex and organizedResults[lastIndex]
         local start = result.range[1]
-        if start >= lastFinish then
+        if not last or start >= last.range[2]
+        and (start ~= last.range[1] or result.range[2] ~= last.range[2]) then
             organizedResults[#organizedResults+1] = result
-            lastFinish = result.range[2]
+            lastByUri[uri] = #organizedResults
         else
             -- 如果有重叠的范围，取最小的范围
-            if result.range[2] < lastFinish then
-                organizedResults[#organizedResults] = result
-                lastFinish = result.range[2]
+            if result.range[2] < last.range[2]
+            or first and result.range[2] == last.range[2] and start == last.range[1]
+                and (first[result] or math.huge) < (first[last] or math.huge) then
+                organizedResults[lastIndex] = result
             end
         end
     end
-
-    return organizedResults
-end
-
----@param loc Node.Location
----@param source? LuaParser.Node.Base
----@return Location
-function ls.feature.helper.convertLocation(loc, source)
-    local location = {
-        uri = loc.uri,
-        range = { loc.offset, loc.offset + loc.length },
-    }
-    if source then
-        location.originRange = { source.start, source.finish }
-        location.originUri = source.ast.source
+    if first and next(first) then
+        local order = {}
+        for index, result in ipairs(organizedResults) do
+            order[result] = first[result] or #results + index
+        end
+        table.sort(organizedResults, function (a, b)
+            return order[a] < order[b]
+        end)
     end
-    return location
+    return organizedResults
 end
 
 ---@class Feature.Provider<P>

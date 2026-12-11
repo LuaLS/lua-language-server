@@ -10,9 +10,13 @@ local annotation = require 'vm.annotation'
 ---@field snapshot LuaParser.Ast
 ---@field document Document
 ---@field sources integer[] # 覆盖位置的快照节点，内层在前
+---@field implementationNode? integer
 
 ---@type Feature.Provider<Feature.Implementation.Param>
 local providers = ls.feature.helper.providers()
+
+---@type fun(param: Feature.Implementation.Param): integer?
+local findSymbolNode
 
 ---@async
 ---@param uri Uri
@@ -33,6 +37,7 @@ function ls.feature.implementation(uri, offset)
         document = document,
         sources = ls.feature.helper.collectSources(snapshot, offset),
     }
+    param.implementationNode = findSymbolNode(param)
     local results = providers.runner(param)
     return ls.feature.helper.organizeResultsByRange(results)
 end
@@ -68,7 +73,7 @@ local symbolKinds = {
 --- 查找光标处最内层的符号节点。
 ---@param param Feature.Implementation.Param
 ---@return integer?
-local function findSymbolNode(param)
+findSymbolNode = function (param)
     for _, kind in ipairs(symbolKinds) do
         local nodeId = param.document:findSnapshotNode(param.offset, kind)
         if nodeId then
@@ -208,27 +213,33 @@ local function enclosingClass(ast, nodeId)
 end
 
 --- 内置实现位置：变量的声明与写入、同接收者字段/方法的写入。
-ls.feature.provider.implementation(function (param, action)
-    local nodeId = findSymbolNode(param)
-    if not nodeId then
-        return
-    end
+---@param param Feature.Implementation.Param
+---@param nodeId integer
+---@param action Feature.ProviderActions<Location>
+---@return fun(start: integer, finish: integer)
+---@return integer start
+---@return integer finish
+local function localLocations(param, nodeId, action)
     local ast = param.snapshot
-    local kind = ast.kind[nodeId]
-    local graph = param.vm:getGraph(param.uri)
     local originStart, originFinish = guide.getRange(ast, nodeId)
     local originRange = { originStart, originFinish }
-    local targets = writeTargets(ast)
-
-    ---@param start integer
-    ---@param finish integer
-    local function push(start, finish)
+    return function (start, finish)
         action.push {
             uri = param.uri,
             range = { start, finish },
             originRange = originRange,
         }
-    end
+    end, originStart, originFinish
+end
+
+---@param param Feature.Implementation.Param
+---@param push fun(start: integer, finish: integer)
+---@return fun(key: VM.Value, receiverDeclaration?: integer, receiverName?: string, withValue?: boolean, receiverPath?: (string|number|boolean)[])
+---@return fun(receiver: integer): integer?, (string|number|boolean)[]?
+local function fieldCollector(param, push)
+    local ast = param.snapshot
+    local graph = param.vm:getGraph(param.uri)
+    local targets = writeTargets(ast)
 
     ---@param receiver integer
     ---@return integer? declaration
@@ -335,13 +346,30 @@ ls.feature.provider.implementation(function (param, action)
         end
     end
 
-    local annotationSymbol
-    if kind == 'cat-entry-name' then
-        annotationSymbol = classFieldOwner(ast, nodeId)
-    elseif kind == 'cat-name' then
-        annotationSymbol = enclosingClass(ast, nodeId)
+    return collectFields, resolveDeclaration
+end
+
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return integer?
+local function findAnnotationSymbol(ast, nodeId)
+    if ast.kind[nodeId] == 'cat-entry-name' then
+        return classFieldOwner(ast, nodeId)
+    elseif ast.kind[nodeId] == 'cat-name' then
+        return enclosingClass(ast, nodeId)
     end
-    if annotationSymbol then
+end
+
+ls.feature.provider.implementation(function (param, action)
+    local nodeId = param.implementationNode
+    local ast = param.snapshot
+    local annotationSymbol = nodeId and findAnnotationSymbol(ast, nodeId)
+    if not nodeId or not annotationSymbol then
+        return
+    end
+    local kind = ast.kind[nodeId]
+    local push = localLocations(param, nodeId, action)
+    do
         local classesByName = {}
         for node, nodeKind in ipairs(ast.kind) do
             if nodeKind == 'class' then
@@ -386,6 +414,8 @@ ls.feature.provider.implementation(function (param, action)
             end
             return
         end
+        local collectFields = fieldCollector(param, push)
+        local graph = param.vm:getGraph(param.uri)
         local classValues = {}
         if graph then
             for declaration, classNode in pairs(graph.classTypes or {}) do
@@ -417,7 +447,22 @@ ls.feature.provider.implementation(function (param, action)
         end
         return
     end
+end)
 
+ls.feature.provider.implementation(function (param, action)
+    local nodeId = param.implementationNode
+    if not nodeId then
+        return
+    end
+    local ast = param.snapshot
+    local kind = ast.kind[nodeId]
+    if kind ~= 'table-name' and not fieldKinds[kind] then
+        return
+    end
+    local graph = param.vm:getGraph(param.uri)
+    local push, originStart, originFinish = localLocations(param, nodeId, action)
+    local originRange = { originStart, originFinish }
+    local collectFields, resolveDeclaration = fieldCollector(param, push)
     if kind == 'table-name' then
         local key = ast.data[nodeId]
         local tableNode = enclosingTable(ast, originStart)
@@ -441,6 +486,8 @@ ls.feature.provider.implementation(function (param, action)
         if type(receiver) ~= 'number' then
             return
         end
+        local _, implementations = param.vm:getClassFieldNavigation(param.uri, nodeId)
+        ls.feature.helper.pushNavigationSources(param.vm, param.uri, nodeId, implementations, action.push)
         local receiverDeclaration, receiverPath = resolveDeclaration(receiver)
         local receiverName = receiver and ast.kind[receiver] == 'read' and ast.data[receiver] or nil
         collectFields(key, receiverDeclaration, receiverName, true, receiverPath)
@@ -536,6 +583,21 @@ ls.feature.provider.implementation(function (param, action)
         return
     end
 
+end)
+
+ls.feature.provider.implementation(function (param, action)
+    local nodeId = param.implementationNode
+    if not nodeId then
+        return
+    end
+    local ast = param.snapshot
+    local kind = ast.kind[nodeId]
+    if kind == 'table-name' or fieldKinds[kind] or findAnnotationSymbol(ast, nodeId) then
+        return
+    end
+    local graph = param.vm:getGraph(param.uri)
+    local targets = writeTargets(ast)
+    local push = localLocations(param, nodeId, action)
     local declaration = declarationKinds[kind] and nodeId or graph?.definitions?[nodeId]
     if declaration then
         local alias = graph?.receiverAliases?[declaration]

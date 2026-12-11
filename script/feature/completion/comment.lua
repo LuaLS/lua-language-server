@@ -1,0 +1,319 @@
+local guide = require 'parser.guide'
+local word = require 'feature.completion.word'
+local isIdentChar = word.isIdentChar
+local matchesWord = word.matchesWord
+local metadata = require 'feature.completion.metadata'
+
+ls.feature.provider.completion(function (param, action)
+    if not param.inComment or param.inLuaDoc then
+        return
+    end
+    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local prefix = line:match('^%s*%-%-([#%a]*)$')
+    if not prefix then
+        return
+    end
+    local lineComment
+    for _, source in ipairs(param.sources) do
+        if param.snapshot.kind[source] == 'comment' and param.snapshot.data[source] == 'line' then
+            lineComment = true
+            break
+        end
+    end
+    if not lineComment then
+        return
+    end
+    local finish = param.offset
+    while param.document.text:sub(finish + 1, finish + 1):match('[#%a]') do
+        finish = finish + 1
+    end
+    for _, marker in ipairs { '#region', '#endregion' } do
+        if marker:sub(1, #prefix) == prefix then
+            action.push {
+                label = marker,
+                kind = ls.spec.CompletionItemKind.Snippet,
+                textEdit = { start = param.offset - #prefix, finish = finish, newText = marker },
+            }
+        end
+    end
+end)
+
+ls.feature.provider.completion(function (param, action)
+    if not param.inLuaDoc then
+        return
+    end
+    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local prefix = line:match('^%s*%-%-%-@([%a%-]*)$')
+    if not prefix then
+        return
+    end
+    local finish = param.offset
+    while param.document.text:sub(finish + 1, finish + 1):match('[%a%-]') do
+        finish = finish + 1
+    end
+    local tags = {
+        'alias', 'as', 'async', 'cast', 'class', 'deprecated', 'diagnostic',
+        'enum', 'field', 'generic', 'meta', 'module', 'nodiscard', 'noreturn',
+        'overload', 'param', 'return', 'see', 'type', 'vararg', 'version',
+    }
+    for _, tag in ipairs(tags) do
+        if tag:sub(1, #prefix) == prefix then
+            action.push {
+                label = tag,
+                kind = ls.spec.CompletionItemKind.Event,
+                textEdit = {
+                    start = param.offset - #prefix,
+                    finish = finish,
+                    newText = tag,
+                },
+            }
+        end
+    end
+end)
+
+--- 补全 LuaDoc 中的类名和别名。
+ls.feature.provider.completion(function (param, action)
+    if not param.inLuaDoc then
+        return
+    end
+    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local owner, expression = line:match('^%s*%-%-%-@class%s+([%w_%.]+)%s*:%s*(.*)$')
+    local seeExpression = line:match('^%s*%-%-%-@see%s+([%w_%.]*)$')
+    if not expression then
+        expression = line:match('^%s*%-%-%-@type%s+(.*)$')
+                  or line:match('^%s*%-%-%-@param%s+[%w_%.]+%??%s+(.*)$')
+                  or seeExpression
+    end
+    local lastSegment = expression and (expression:match('([^|,<>]*)$') or expression)
+    local prefix = lastSegment and not expression:find('#', 1, true)
+               and not lastSegment:find('[\'"`]') and lastSegment:match('([%w_%.]*)$')
+    if not prefix then
+        return
+    end
+    local finish = param.offset
+    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
+    end
+    local typeNames = param.vm:getTypeCompletionNames(param.uri)
+    for name in pairs(typeNames) do
+        if name ~= owner and name:sub(1, #prefix) == prefix then
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Class,
+                textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
+            }
+        end
+    end
+    if seeExpression then
+        local typeName, fieldPrefix = seeExpression:match('^(.*)%.([%w_]*)$')
+        if typeName and typeNames[typeName] then
+            local value, complete = ls.vm.evaluateNamedType(param.vm, param.uri, typeName)
+            if complete then
+                for name in pairs(ls.vm.getTypeFieldCompletionNames(param.vm, value, param.uri)) do
+                    if name:sub(1, #fieldPrefix) == fieldPrefix then
+                        action.push {
+                            label = name,
+                            kind = ls.spec.CompletionItemKind.Field,
+                            textEdit = {
+                                start = param.offset - #fieldPrefix,
+                                finish = finish,
+                                newText = name,
+                            },
+                        }
+                    end
+                end
+            end
+        end
+    end
+end)
+
+--- 补全 cast 注解的变量与字段目标。
+ls.feature.provider.completion(function (param, action)
+    if not param.inLuaDoc then
+        return
+    end
+    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local indexedReceiver, indexedPrefix = line:match("^%s*%-%-%-@cast%s+(.+)%[['\"]([%w_]*)$")
+    if indexedReceiver then
+        local receiverOffset = param.offset - #indexedPrefix - 3
+        local receiverId
+        for node, kind in ipairs(param.snapshot.kind) do
+            if kind == 'read' or kind == 'field' or kind == 'index' then
+                local _, nodeFinish = guide.getRange(param.snapshot, node)
+                if nodeFinish == receiverOffset + 1 then
+                    receiverId = node
+                end
+            end
+        end
+        local finish = param.offset
+        while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+            finish = finish + 1
+        end
+        if receiverId then
+            local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
+            for name in pairs(names) do
+                if name:sub(1, #indexedPrefix) == indexedPrefix then
+                    local detail, documentation = metadata.getFieldCompletionMetadata(param.scope, records[name])
+                    action.push {
+                        label = name,
+                        kind = ls.spec.CompletionItemKind.Field,
+                        textEdit = { start = param.offset - #indexedPrefix, finish = finish, newText = name },
+                        detail = detail,
+                        documentation = documentation,
+                    }
+                end
+            end
+        end
+        return
+    end
+    local target = line:match('^%s*%-%-%-@cast%s+(.-)$')
+    if not target then
+        return
+    end
+    local finish = param.offset
+    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
+    end
+    local receiver, prefix = target:match('^(.*)%.([%w_]*)$')
+    if receiver then
+        local receiverOffset = param.offset - #prefix - 1
+        local receiverId = param.document:findSnapshotNode(receiverOffset, 'field')
+                        or param.document:findSnapshotNode(receiverOffset, 'index')
+                        or param.document:findSnapshotNode(receiverOffset, 'read')
+        if receiverId then
+            local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
+            for name in pairs(names) do
+                if name:sub(1, #prefix) == prefix then
+                    local detail, documentation = metadata.getFieldCompletionMetadata(param.scope, records[name])
+                    action.push {
+                        label = name,
+                        kind = ls.spec.CompletionItemKind.Field,
+                        textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
+                        detail = detail,
+                        documentation = documentation,
+                    }
+                end
+            end
+        end
+        return
+    end
+    local locals = param.vm:getVisibleLocals(param.uri, param.offset)
+    for name in pairs(locals) do
+        if matchesWord(name, target) then
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Variable,
+                textEdit = { start = param.offset - #target, finish = finish, newText = name },
+            }
+        end
+    end
+    local globalNames
+    if locals._ENV then
+        local value, complete = param.vm:evaluateDeclaration(param.uri, locals._ENV)
+        globalNames = {}
+        if complete and type(value) == 'table' and getmetatable(value) == nil then
+            for name in pairs(value) do
+                if type(name) == 'string' then
+                    globalNames[name] = true
+                end
+            end
+        end
+        if complete then
+            for name in pairs(ls.vm.getTypeFieldCompletionNames(param.vm, value, param.uri)) do
+                globalNames[name] = true
+            end
+            local graph = param.vm:getGraph(param.uri)
+            for _, write in ipairs(graph?.fieldWrites or {}) do
+                if param.snapshot.kind[write.target] == 'read'
+                and graph?.environmentBindings[write.target] == locals._ENV
+                and write.finish <= param.offset then
+                    local environment = graph?.environments[write.target]
+                    if type(environment) == 'number' then
+                        local writtenBase, resolved = param.vm:evaluate(param.uri, environment)
+                        if resolved and rawequal(writtenBase, value) then
+                            globalNames[param.snapshot.data[write.target]] = true
+                        end
+                    end
+                end
+            end
+        end
+    else
+        globalNames = param.vm:getGlobalCompletionNames()
+    end
+    for name in pairs(globalNames) do
+        if not locals[name] and matchesWord(name, target) then
+            local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
+            local detail, documentation = metadata.getGlobalCompletionMetadata(param.scope, candidates)
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Variable,
+                textEdit = { start = param.offset - #target, finish = finish, newText = name },
+                detail = detail,
+                documentation = documentation,
+            }
+        end
+    end
+end)
+
+--- 补全 LuaDoc 参数名。
+ls.feature.provider.completion(function (param, action)
+    if not param.inLuaDoc then
+        return
+    end
+    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local prefix = line:match('^%s*%-%-%-@param%s+([%w_%.]*)$')
+    if not prefix then
+        return
+    end
+    local annotation
+    for node, kind in ipairs(param.snapshot.kind) do
+        if kind == 'cat-param' then
+            local start, finish = guide.getRange(param.snapshot, node)
+            if start <= param.offset and finish <= param.offset
+            and param.document.text:sub(finish + 1, param.offset):match('^%s*$') then
+                annotation = node
+            elseif start <= param.offset and param.offset <= finish then
+                annotation = node
+            end
+        end
+    end
+    if not annotation then
+        return
+    end
+    local finish = param.offset
+    while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
+    end
+    local names, hasSelf = param.vm:getAnnotationParameterNames(param.uri, annotation)
+    if hasSelf and ('self'):sub(1, #prefix) == prefix then
+        action.push {
+            label = 'self',
+            kind = ls.spec.CompletionItemKind.Interface,
+            textEdit = { start = param.offset - #prefix, finish = finish, newText = 'self' },
+        }
+    end
+    if prefix == '' and #names > 0 then
+        local lines = {}
+        for index, name in ipairs(names) do
+            lines[index] = name .. ' ${' .. index .. ':any}'
+            if index > 1 then
+                lines[index] = '---@param ' .. lines[index]
+            end
+        end
+        action.push {
+            label = table.concat(names, ', '),
+            kind = ls.spec.CompletionItemKind.Snippet,
+            insertText = table.concat(lines, '\n'),
+            insertTextFormat = 2,
+        }
+    end
+    for _, name in ipairs(names) do
+        if name:sub(1, #prefix) == prefix then
+            action.push {
+                label = name,
+                kind = ls.spec.CompletionItemKind.Interface,
+                textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
+            }
+        end
+    end
+end)

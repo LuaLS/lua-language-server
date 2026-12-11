@@ -1,5 +1,11 @@
 # LuaLS 4.0 迁移交接
 
+## 当前状态（2026-12-11）
+
+- 常规 LSP 已启动，部分补全、悬浮、跳转和诊断 feature 已接入；当前协议回归见 `test/lsp`。该套件尚未覆盖完整诊断发布流程。
+- `Feature.Diagnostic` 已有诊断 provider 与 `textDocument/publishDiagnostics` 通道；`VM.Graph.bindingDiagnostics` 尚未接入 feature 诊断消费。
+- 迁移进度以[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md)及[迁移阻碍台账](migration-blockers.md)为准。下方带日期的交接描述保留其记录时点，不作为当前状态。
+
 ## 最新交接
 
 - 当前分支 `rewrite-ast-vm` 的 LuaDoc 补全旧例已完成对账。连续调用中的普通和限定类型名已由现行套件精确验证唯一 `id` Property；顶层隐式变参候选的差异也已按确认方案迁移。含内层引号的重载已验证枚举插入保留原值，普通字段、冒号和显式 `self` 调用分别只提供匹配的回调候选。

@@ -86,12 +86,13 @@ end
 ---@param nodeId integer
 ---@param name string
 ---@param writes? table<Uri, integer?> 各文件在该读取点可见的共享环境写入
+---@param offset? integer
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateGlobalFieldTable(context, uri, nodeId, name, writes)
+local function evaluateGlobalFieldTable(context, uri, nodeId, name, writes, offset)
     local vm = context.vm
     local ast = assert(vm.files[uri])
-    local offset = guide.getRange(ast, nodeId)
+    offset = offset or guide.getRange(ast, nodeId)
     local declarations = vm:getDeclarations('global:' .. name) or {}
     local sources = {}
     for source in pairs(writes or { [uri] = true }) do
@@ -223,17 +224,18 @@ end
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
+---@param offset? integer
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset)
     local vm = context.vm
-    local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name)
+    local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name, offset)
     if not writes then
-        return evaluateGlobalFieldTable(context, uri, nodeId, name)
+        return evaluateGlobalFieldTable(context, uri, nodeId, name, nil, offset)
     end
     local hasFieldWrite = false
     local ast = assert(vm.files[uri])
-    local offset = guide.getRange(ast, nodeId)
+    offset = offset or guide.getRange(ast, nodeId)
     for source, target in pairs(writes) do
         local sourceGraph = vm:getGraph(source)
         local fieldWrite = sourceGraph?.globalFieldWritesByNode?[target]
@@ -254,7 +256,7 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
         end
     end
     if hasFieldWrite then
-        return evaluateGlobalFieldTable(context, uri, nodeId, name, writes)
+        return evaluateGlobalFieldTable(context, uri, nodeId, name, writes, offset)
     end
     local targetUri, target = uri, writes[uri]
     if not target then
@@ -1301,8 +1303,9 @@ end
 ---@param ast LuaParser.Ast
 ---@param classNode integer
 ---@param hidePrivate? boolean
+---@param nonPublicEntries? table<integer, true>
 ---@return integer[]
-local function fieldEntries(ast, classNode, hidePrivate)
+local function fieldEntries(ast, classNode, hidePrivate, nonPublicEntries)
     local entries = {}
     if ast.kind[classNode] == 'cat-table' then
         local entry = ast.first[classNode]
@@ -1317,10 +1320,14 @@ local function fieldEntries(ast, classNode, hidePrivate)
         if ast.kind[annotation] == 'cat-field' then
             local entry = ast.first[annotation]
             if ast.kind[entry] == 'cat-visibility' then
-                if hidePrivate and ast.data[entry] == 'private' then
+                local visibility = ast.data[entry]
+                if hidePrivate and visibility == 'private' then
                     entry = nil
                 else
                     entry = ast.next[entry]
+                end
+                if nonPublicEntries and entry and (visibility == 'private' or visibility == 'protected') then
+                    nonPublicEntries[entry] = true
                 end
             end
             if entry then
@@ -1336,18 +1343,22 @@ end
 ---@param classNode integer
 ---@param key string
 ---@param hidePrivate? boolean
+---@param trackNonPublic? boolean
 ---@return integer|false|nil
 ---@return boolean? optional
 ---@return integer? nameNode
 ---@return integer[]? overloads
-local function declaredField(ast, classNode, key, hidePrivate)
-    local field, optional, nameNode, overloads
-    for _, entry in ipairs(fieldEntries(ast, classNode, hidePrivate)) do
+---@return true? nonPublic
+local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic)
+    local nonPublicEntries = trackNonPublic and {} or nil
+    local field, optional, nameNode, overloads, nonPublic
+    for _, entry in ipairs(fieldEntries(ast, classNode, hidePrivate, nonPublicEntries)) do
         local name = ast.first[entry]
         if ast.kind[name] == 'cat-entry-name' and ast.data[name] == key then
             local value = ast.next[name] or false
             if field == nil then
                 field, optional, nameNode = value, ast.data[entry] == 'optional', name
+                nonPublic = nonPublicEntries?[entry]
             end
             if ast.kind[field] == 'cat-function' and ast.kind[value] == 'cat-function' then
                 overloads = overloads or {}
@@ -1355,7 +1366,7 @@ local function declaredField(ast, classNode, key, hidePrivate)
             end
         end
     end
-    return field, optional, nameNode, overloads
+    return field, optional, nameNode, overloads, nonPublic
 end
 
 ---@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type }
@@ -1515,12 +1526,38 @@ local function basicTypeClasses(vm, uri, value)
 end
 
 --- 列出类声明链上的具名记录字段，按声明顺序去重。
+---@alias VM.ClassViewWrites 'methods' | 'global-and-methods' | 'all'
+
+---@param vm VM
+---@param source Uri
+---@param node integer
+---@param mode VM.ClassViewWrites
+---@return ('public'|'private'|'protected')?
+local function classViewWriteVisibility(vm, source, node, mode)
+    local graph = assert(vm:getGraph(source))
+    local visibility = graph.fieldWritesByNode[node]?.methodVisibility
+    if visibility then
+        return visibility
+    end
+    if mode == 'all' then
+        return 'public'
+    end
+    if mode == 'global-and-methods' then
+        local ast = assert(vm.files[source])
+        local receiver = ast.first[node]
+        if receiver and ast.kind[receiver] == 'read'
+        and not graph.definitions[receiver] and graph.environments[receiver] == true then
+            return 'public'
+        end
+    end
+end
+
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
 ---@param recordsOnly? boolean
 ---@param aliasVisits? table<Uri, table<integer, true?>>
----@param includeWrites? boolean
+---@param includeWrites? VM.ClassViewWrites
 ---@param hideInheritedPrivate? boolean
 ---@return string[]?
 local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits, includeWrites, hideInheritedPrivate)
@@ -1585,25 +1622,19 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                             local name = key:sub(#prefix + 1)
                             if not seen[name] then
                                 local writes = vm:getClassFieldWrites(declaration, name)
-                                local globalWrite = false
+                                local viewWrite = false
                                 for source, targets in pairs(writes or {}) do
-                                    local sourceAst = assert(vm.files[source])
-                                    local graph = assert(vm:getGraph(source))
                                     for _, target in ipairs(targets) do
-                                        local receiver = sourceAst.first[target]
-                                        if receiver
-                                        and sourceAst.kind[receiver] == 'read'
-                                        and not graph.definitions[receiver]
-                                        and graph.environments[receiver] == true then
-                                            globalWrite = true
+                                        if classViewWriteVisibility(vm, source, target, includeWrites) then
+                                            viewWrite = true
                                             break
                                         end
                                     end
-                                    if globalWrite then
+                                    if viewWrite then
                                         break
                                     end
                                 end
-                                if globalWrite then
+                                if viewWrite then
                                     writeNames[#writeNames+1] = name
                                 end
                             end
@@ -1677,13 +1708,14 @@ end
 ---@param context VM.Evaluation
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
----@param includeWrites? boolean
----@param localClassBinding? boolean
+---@param includeWrites? VM.ClassViewWrites
+---@param classBinding? 'local'|'global'
+---@param hideNonPublic? boolean
 ---@return { name: string, view: string }[]?
-local function getClassFieldViews(context, classes, arguments, includeWrites, localClassBinding)
+local function getClassFieldViews(context, classes, arguments, includeWrites, classBinding, hideNonPublic)
     local vm = context.vm
-    local inheritedView = false
-    if localClassBinding then
+    local inheritedView = classBinding == 'global'
+    if classBinding == 'local' then
         for _, declaration in ipairs(classes) do
             local ast = assert(vm.files[declaration.uri])
             local base = annotation.declarationBody(ast, declaration.node)
@@ -1736,9 +1768,12 @@ local function getClassFieldViews(context, classes, arguments, includeWrites, lo
         if privateField then
             goto NEXT_CLASS_FIELD_VIEW
         end
-        local value, complete = evaluateClassField(
-            vm, classes, name, false, arguments, nil, nil, nil, nil, nil, inheritedView
+        local value, complete, status, hidden = evaluateClassField(
+            vm, classes, name, false, arguments, nil, nil, nil, nil, nil, inheritedView, hideNonPublic, includeWrites
         )
+        if hidden or includeWrites and status == 'missing' then
+            goto NEXT_CLASS_FIELD_VIEW
+        end
         if not complete then
             return nil
         end
@@ -1763,10 +1798,13 @@ end
 ---@param declaredOnly? boolean
 ---@param writesOnly? boolean
 ---@param hideInheritedPrivate? boolean
+---@param hideNonPublic? boolean
+---@param viewWrites? VM.ClassViewWrites
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions, aliasVisits, onOptional, declaredOnly, writesOnly, hideInheritedPrivate)
+---@return true? hidden
+function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions, aliasVisits, onOptional, declaredOnly, writesOnly, hideInheritedPrivate, hideNonPublic, viewWrites)
     local union = ls.vm.asUnion(key)
     if union then
         local members = ls.vm.createUnion()
@@ -1857,7 +1895,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
             local declaration = target.declaration
             local source = declaration.uri
             local ast = assert(vm.files[source])
-            local field, optional, nameNode, overloads
+            local field, optional, nameNode, overloads, nonPublic
             local shapeField
             pendingIndexes[#pendingIndexes+1] = target
             if type(key) == 'string' then
@@ -1869,14 +1907,17 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                         end
                     end
                 else
-                    field, optional, nameNode, overloads = declaredField(
-                        ast, declaration.node, key, hideInheritedPrivate and target.parent ~= nil
+                    field, optional, nameNode, overloads, nonPublic = declaredField(
+                        ast, declaration.node, key, hideInheritedPrivate and target.parent ~= nil, hideNonPublic
                     )
                 end
             end
             if not writesOnly and (field ~= nil or shapeField) then
                 if unresolvedBase and (not queryStatus or onDefinitions) then
                     return nil, false, 'unknown'
+                end
+                if nonPublic then
+                    return nil, false, 'found', true
                 end
                 if onDefinitions then
                     if nameNode then
@@ -1956,8 +1997,29 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
         end
         for _, target in ipairs(pendingIndexes) do
             local declaration = target and target.declaration
-            if declaration and vm.files[declaration.uri]?.kind[declaration.node] == 'class' then
+            if target and declaration and vm.files[declaration.uri]?.kind[declaration.node] == 'class' then
                 local writes = vm:getClassFieldWrites(declaration, key)
+                if writes and viewWrites then
+                    local visible = {}
+                    local hidden = false
+                    for source, nodes in pairs(writes) do
+                        for _, node in ipairs(nodes) do
+                            local visibility = classViewWriteVisibility(vm, source, node, viewWrites)
+                            if visibility then
+                                if hideNonPublic and visibility ~= 'public' then
+                                    hidden = true
+                                elseif not (hideInheritedPrivate and target.parent and visibility == 'private') then
+                                    visible[source] = visible[source] or {}
+                                    visible[source][#visible[source]+1] = node
+                                end
+                            end
+                        end
+                    end
+                    if not next(visible) and hidden then
+                        return nil, false, 'found', true
+                    end
+                    writes = next(visible) and visible or nil
+                end
                 if writes then
                     if onDefinitions then
                         local locations = {}
@@ -1977,7 +2039,13 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                     local inferred = ls.vm.createUnion()
                     for source, nodes in pairs(writes) do
                         for _, node in ipairs(nodes) do
-                            local value, resolved = vm:evaluateFieldWrite(source, node)
+                            local declared = viewWrites == 'all' and vm:getGraph(source)?.fieldWritesByNode[node]?.declaredType
+                            local value, resolved
+                            if declared then
+                                value, resolved = ls.vm.evaluateType(vm, source, declared)
+                            else
+                                value, resolved = vm:evaluateFieldWrite(source, node)
+                            end
                             if not resolved then
                                 return nil, false, 'found'
                             end
@@ -2586,6 +2654,23 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
         end
         value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
     end
+    if status == 'unknown' and not resolved and ls.vm.asType(base)?.type == 'any' then
+        local vm = context.vm
+        local graph = vm:getGraph(uri)
+        local binding = graph?.definitions[receiver]
+        local class = binding and graph?.classTypes[binding]
+        local name = class and ast.data[class]
+        if type(name) == 'string' then
+            local classValue = ls.vm.evaluateNamedType(vm, uri, name)
+            local abstract = ls.vm.asType(classValue)
+            if abstract and abstract.classes then
+                local member, memberComplete, memberStatus = evaluateAbstractField(vm, abstract, key, queryStatus, uri)
+                if memberStatus == 'found' then
+                    value, resolved, status = member, memberComplete, memberStatus
+                end
+            end
+        end
+    end
     if resolved and hasNil and not queryStatus then
         local members = ls.vm.createUnion()
         members:add(value)
@@ -2912,6 +2997,46 @@ function M:getFieldDefinitions(uri, nodeId)
             end
         end
         return definitions
+    end)
+end
+
+--- 分别查询具名类字段的注解声明与原型方法，不改变字段求值的优先级。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Declarations? declarations
+---@return VM.Declarations? implementations
+function M:getClassFieldNavigation(uri, nodeId)
+    return self:withEvaluation(function (context)
+        local ast = assert(self.files[uri])
+        local receiver = ast.first[nodeId]
+        local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
+        if not keyComplete or type(key) ~= 'string' then
+            return nil, nil
+        end
+        local base, complete = ls.vm.evaluateNode(context, uri, receiver)
+        if not complete then
+            return nil, nil
+        end
+        local expanded, expandedComplete = ls.vm.expandAliases(base)
+        if not expandedComplete then
+            return nil, nil
+        end
+        local declarations, implementations
+        local members = ls.vm.asUnion(expanded) or { expanded, n = 1 }
+        for index = 1, members.n do
+            local abstract = ls.vm.asType(members[index])
+            local classes = abstract?.classes
+            if classes then
+                local arguments = abstract?.arguments
+                evaluateClassField(self, classes, key, true, arguments, function (locations)
+                    declarations = ls.vm.mergeFieldSources(declarations, locations)
+                end, nil, nil, true)
+                evaluateClassField(self, classes, key, true, arguments, function (locations)
+                    implementations = ls.vm.mergeFieldSources(implementations, locations)
+                end, nil, nil, nil, true, nil, nil, 'methods')
+            end
+        end
+        return declarations, implementations
     end)
 end
 
@@ -3321,11 +3446,12 @@ end
 --- 查询类实例的具名字段与展示，供悬浮使用；无法完整枚举时返回 nil。
 ---@param classes VM.TypeDeclaration[]
 ---@param arguments? VM.ValuePack
----@param includeWrites? boolean
----@param localClassBinding? boolean
+---@param includeWrites? VM.ClassViewWrites
+---@param classBinding? 'local'|'global'
+---@param hideNonPublic? boolean
 ---@return { name: string, view: string }[]?
-function M:getClassFieldViews(classes, arguments, includeWrites, localClassBinding)
-    return self:withEvaluation(getClassFieldViews, classes, arguments, includeWrites, localClassBinding)
+function M:getClassFieldViews(classes, arguments, includeWrites, classBinding, hideNonPublic)
+    return self:withEvaluation(getClassFieldViews, classes, arguments, includeWrites, classBinding, hideNonPublic)
 end
 
 ---@param ast LuaParser.Ast

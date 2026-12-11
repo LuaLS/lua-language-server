@@ -105,7 +105,7 @@ ls.await.call(function ()
         test.require 'test.parser.snapshot'
         test.require 'test.parser.snapshot-grammar'
         test.require 'test.vm'
-        test.require 'test.project.snapshot'
+        test.require 'test.project'
         test.require 'test.file'
         test.require 'test.config'
         test.require 'test.lsp.capability'

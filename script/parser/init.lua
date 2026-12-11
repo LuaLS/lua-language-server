@@ -888,9 +888,33 @@ local function parse(text, options, termOnly)
         return kind == 'Word' or following == '*' or following == '<'
     end
 
+    ---@param root integer
+    ---@return integer? functionNode
+    local function findUniqueFunction(root)
+        local pending = { root }
+        local functionNode
+        while #pending > 0 do
+            local node = pending[#pending]
+            pending[#pending] = nil
+            if ast.kind[node] == 'function' then
+                if functionNode then
+                    return nil
+                end
+                functionNode = node
+            end
+            local child = ast.first[node]
+            while child do
+                pending[#pending+1] = child
+                child = ast.next[child]
+            end
+        end
+        return functionNode
+    end
+
     function block(parent, stopAtBlockEnd)
         local previous
         local previousStatement
+        local pendingAsyncGroup
         local enumBodies = {}
         local returned = false
         while true do
@@ -915,6 +939,7 @@ local function parse(text, options, termOnly)
             if isComment then
                 statement = parseComment(start, token)
                 if not statement then
+                    pendingAsyncGroup = nil
                     goto continue
                 end
                 if previousStatement then
@@ -924,6 +949,17 @@ local function parse(text, options, termOnly)
                     end
                 end
                 attachTrailingAsync(statement, start)
+                if ast.trailingAnnotations[statement] then
+                    pendingAsyncGroup = nil
+                else
+                    local group = ast.annotationGroups[statement]
+                    if pendingAsyncGroup ~= group then
+                        pendingAsyncGroup = nil
+                    end
+                    if ast.kind[statement] == 'cat-async' then
+                        pendingAsyncGroup = group
+                    end
+                end
             elseif token == 'local' or startsGlobalDeclaration(token) then
                 statement = declaration(token, start)
                 if not statement then
@@ -985,6 +1021,18 @@ local function parse(text, options, termOnly)
                 tokens:next()
                 recover(stopAtBlockEnd)
                 goto continue
+            end
+
+            if not isComment then
+                if pendingAsyncGroup and statement
+                and ast.kind[statement] ~= 'function-declaration'
+                and ast.kind[statement] ~= 'local-function' then
+                    local functionNode = findUniqueFunction(statement)
+                    if functionNode then
+                        ast.asyncFunctions[functionNode] = true
+                    end
+                end
+                pendingAsyncGroup = nil
             end
 
             if isComment and not ast.trailingAnnotations[statement] and ast.kind[statement] == 'cat-alias' then

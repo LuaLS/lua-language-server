@@ -9,9 +9,13 @@ local guide = require 'parser.guide'
 ---@field document Document
 ---@field sources integer[] # 覆盖位置的快照节点，内层在前
 ---@field includeDeclaration boolean
+---@field referenceNode? integer
 
 ---@type Feature.Provider<Feature.References.Param>
 local providers = ls.feature.helper.providers()
+
+---@type fun(param: Feature.References.Param): integer?
+local findReferenceNode
 
 ---@async
 ---@param uri Uri
@@ -34,6 +38,7 @@ function ls.feature.references(uri, offset, includeDeclaration)
         sources = ls.feature.helper.collectSources(snapshot, offset),
         includeDeclaration = includeDeclaration ~= false,
     }
+    param.referenceNode = findReferenceNode(param)
     local results = providers.runner(param)
     return ls.feature.helper.organizeResultsByRange(results)
 end
@@ -279,7 +284,7 @@ local function sharedGlobalFieldPath(vm, uri, ast, graph, receiver)
 end
 
 --- 内置词法引用：局部、形参、全局与同接收者的字段/方法。
-ls.feature.provider.references(function (param, action)
+findReferenceNode = function (param)
     local nodeId = findSymbolNode(param)
     local ast = param.snapshot
     if not nodeId then
@@ -311,10 +316,33 @@ ls.feature.provider.references(function (param, action)
             end
         end
     end
+    return nodeId
+end
+
+---@param param Feature.References.Param
+---@param nodeId integer
+---@param action Feature.ProviderActions<Location>
+---@return fun(start: integer, finish: integer)
+---@return integer start
+---@return integer finish
+local function localLocations(param, nodeId, action)
+    local start, finish = guide.getRange(param.snapshot, nodeId)
+    local originRange = { start, finish }
+    return function (targetStart, targetFinish)
+        action.push {
+            uri = param.uri,
+            range = { targetStart, targetFinish },
+            originRange = originRange,
+        }
+    end, start, finish
+end
+
+ls.feature.provider.references(function (param, action)
+    local nodeId = param.referenceNode
     if not nodeId then
         return
     end
-    local kind = ast.kind[nodeId]
+    local ast = param.snapshot
     local graph = param.vm:getGraph(param.uri)
     local originStart, originFinish = guide.getRange(ast, nodeId)
     local originRange = { originStart, originFinish }
@@ -333,20 +361,19 @@ ls.feature.provider.references(function (param, action)
                 end
             end
         end
+    end
+end)
+
+ls.feature.provider.references(function (param, action)
+    local nodeId = param.referenceNode
+    local ast = param.snapshot
+    local kind = nodeId and ast.kind[nodeId]
+    if not nodeId or kind ~= 'table-name' and not fieldKinds[kind] then
         return
     end
-
+    local graph = param.vm:getGraph(param.uri)
+    local push, originStart, originFinish = localLocations(param, nodeId, action)
     local targets = writeTargets(ast)
-
-    ---@param start integer
-    ---@param finish integer
-    local function push(start, finish)
-        action.push {
-            uri = param.uri,
-            range = { start, finish },
-            originRange = originRange,
-        }
-    end
 
     ---@param receiver integer
     ---@return integer? declaration
@@ -552,7 +579,16 @@ ls.feature.provider.references(function (param, action)
         return
     end
 
-    if kind == 'function' then
+end)
+
+ls.feature.provider.references(function (param, action)
+    local nodeId = param.referenceNode
+    local ast = param.snapshot
+    if not nodeId or ast.kind[nodeId] ~= 'function' then
+        return
+    end
+    local push = localLocations(param, nodeId, action)
+    do
         ---@param value? VM.Value
         ---@return boolean
         local function matches(value)
@@ -591,9 +627,24 @@ ls.feature.provider.references(function (param, action)
                 end
             end
         end
+    end
+end)
+
+ls.feature.provider.references(function (param, action)
+    local nodeId = param.referenceNode
+    if not nodeId then
         return
     end
-
+    local ast = param.snapshot
+    local kind = ast.kind[nodeId]
+    if kind == 'table-name' or fieldKinds[kind] or kind == 'function' then
+        return
+    end
+    local graph = param.vm:getGraph(param.uri)
+    if graph and ls.vm.sharedGlobalName(graph, ast, nodeId) then
+        return
+    end
+    local push = localLocations(param, nodeId, action)
     local declaration = declarationKinds[kind] and nodeId or graph?.definitions?[nodeId]
     if declaration then
         local selfDeclaration = declaration
@@ -626,6 +677,7 @@ ls.feature.provider.references(function (param, action)
         return
     end
     local environment = graph?.environments?[nodeId]
+    local targets = writeTargets(ast)
     for node, nodeKind in ipairs(ast.kind) do
         if nodeKind == 'read'
         and ast.data[node] == name

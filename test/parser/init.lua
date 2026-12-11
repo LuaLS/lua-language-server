@@ -1,7 +1,0 @@
-test.require 'test.parser.ast'
-test.require 'test.parser.grammar'
-test.require 'test.parser.guide'
-test.require 'test.parser.lua55'
-test.require 'test.parser.syntax_check'
-test.require 'test.parser.snapshot'
---require 'test.parser.perform'

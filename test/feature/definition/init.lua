@@ -176,10 +176,14 @@ return m.x
     lt.assertEquals(results[1].uri, target)
     lt.assertEquals(results[2].uri, alternate)
     local hover = assert(ls.feature.hover(caller, moduleOffset))
-    lt.assertEquals(hover.items[1].label, '模块')
     local line = '* [{}]({}) （搜索路径：`?/init.lua`）'
-    lt.assertEquals(hover.value, (line % { 'sample/init.lua', target }) .. '\n'
-                              .. (line % { 'other/sample/init.lua', alternate }))
+    local description = (line % { 'sample/init.lua', target }) .. '\n'
+                     .. (line % { 'other/sample/init.lua', alternate })
+    lt.assertEquals(hover.items, {
+        { label = '6 个字节' },
+        { label = '模块', description = description },
+    })
+    assert(hover.value:find(description, 1, true))
     local items = ls.feature.completion(caller, moduleOffset)
     lt.assertEquals(items[1].label, 'sample')
     lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Module)
@@ -294,7 +298,7 @@ if flag then return { x = 1 } end
     lt.assertEquals(#results, 1)
     lt.assertEquals(results[1].uri, leaf)
     lt.assertEquals(#ls.feature.definition(caller, moduleOffset), 1)
-    lt.assertEquals(ls.feature.hover(caller, moduleOffset)?.items[1]?.label, '模块')
+    lt.assertEquals(ls.feature.hover(caller, moduleOffset)?.items[2]?.label, '模块')
     lt.assertEquals(ls.feature.completion(caller, moduleOffset)[1]?.kind, ls.spec.CompletionItemKind.Module)
     value, complete = scope.vm:getMainReturn(caller)
     lt.assertEquals(complete, true)
@@ -399,9 +403,14 @@ end
     lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Module)
     lt.assertEquals(items[1].detail, 'sample/init.lua')
     lt.assertEquals(items[1].textEdit, { start = partial, finish = partial + 5, newText = 'sample' })
+    local function expectBuiltinHover(offset)
+        local result = assert(ls.feature.hover(caller, offset))
+        lt.assertEquals(#result.items, 1)
+        lt.assertEquals(result.items[1].label, '6 个字节')
+    end
     local shadowed = assert(text:find("'sample'", start + 8, true)) + 2
     lt.assertEquals(#ls.feature.definition(caller, shadowed), 0)
-    lt.assertEquals(ls.feature.hover(caller, shadowed), nil)
+    expectBuiltinHover(shadowed)
 
     local selfName = assert(caller:match('/([^/]+)%.lua$'))
     local selfPrefix = assert(text:find("'case'", 1, true)) + 4
@@ -413,7 +422,7 @@ end
     assert(scope:awaitSnapshot(caller))
     local replaced = assert(callerFile:getText():find("'sample'", 1, true)) + 2
     lt.assertEquals(#ls.feature.definition(caller, replaced), 0)
-    lt.assertEquals(ls.feature.hover(caller, replaced), nil)
+    expectBuiltinHover(replaced)
 
     scope.config:set(caller, 'Lua.runtime.path', nil)
     scope.config:set(scope.uri, 'Lua.runtime.path', nil)
@@ -451,18 +460,65 @@ return c.findModules(c.text):map(c.definition)
 @hover
 return { label = 'Destination', description = c.text }
 @completion
-return { { label = c.prefix .. 'selected', kind = c.kind.Keyword } }
+return {
+    { label = c.prefix .. 'selected', kind = c.kind.Keyword },
+    { label = c.prefix .. 'reset', kind = c.kind.Value },
+}
 ]])
     local hover = assert(ls.feature.hover(caller, offset))
-    lt.assertEquals(hover.items[1], { label = 'Destination', description = 'target' })
+    lt.assertEquals(hover.items, {
+        { label = '6 个字节' },
+        { label = 'Destination', description = 'target' },
+    })
+    local remove = ls.feature.provider.completion(function (_, action)
+        action.push { label = 'other-provider', kind = ls.spec.CompletionItemKind.Value }
+    end)
     local items = ls.feature.completion(caller, offset)
-    lt.assertEquals(#items, 1)
+    remove()
+    lt.assertEquals(#items, 3)
     lt.assertEquals(items[1].label, 'selected')
     lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Keyword)
     lt.assertEquals(items[1].textEdit.newText, 'selected')
+    lt.assertEquals(items[2].label, 'reset')
+    lt.assertEquals(items[2].kind, ls.spec.CompletionItemKind.Value)
+    lt.assertEquals(items[3].label, 'other-provider')
     local results = ls.feature.definition(caller, offset)
     lt.assertEquals(#results, 1)
     lt.assertEquals(results[1].uri, target)
+
+    local function expectLocal(initializer, writes, expectedTarget)
+        local text = [=[
+--[[@@@ alias(local) LocalDestination string
+@definition
+return c.findModules(c.text):map(c.definition)
+]]
+---@type LocalDestination
+local path = {}
+{}
+open(path)
+]=]
+        text = text % { initializer, writes }
+        callerFile:setServerText(text)
+        assert(scope:awaitSnapshot(caller))
+        local locations = ls.feature.definition(caller, assert(text:find('open(path)', 1, true)) + 4)
+        local ranges = {}
+        local targets = {}
+        for _, location in ipairs(locations) do
+            if location.uri == caller then
+                ranges[#ranges+1] = text:sub(location.range[1] + 1, location.range[2])
+            else
+                targets[#targets+1] = location.uri
+            end
+        end
+        lt.assertEquals(ranges, { 'LocalDestination', 'path' })
+        lt.assertEquals(targets, expectedTarget and { target } or {})
+    end
+    expectLocal("'target'", '', true)
+    expectLocal("'other'", "path = 'target'", true)
+    expectLocal("'target'", "if flag then path = 'other' end", false)
+    callerFile:setServerText(code)
+    assert(scope:awaitSnapshot(caller))
+
     for _, body in ipairs {
         'return {}',
         'return c.findModules(c.text):map(function (module) c.definition(module); error() end)',
@@ -479,7 +535,7 @@ return { label = 'Invalid', description = false }
 @completion
 return { { label = 'partial' }, { label = false } }
 ]])
-    assert(ls.feature.hover(caller, offset)?.items[1]?.label ~= 'Invalid')
+    lt.assertEquals(ls.feature.hover(caller, offset)?.items, { { label = '6 个字节' } })
     for _, item in ipairs(ls.feature.completion(caller, offset)) do
         assert(item.label ~= 'partial')
     end

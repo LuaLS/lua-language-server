@@ -98,6 +98,8 @@ TEST_FRAME([[
 require '<??>'
 require('pack<??>Old')
 require 'other<??>'
+require('<??>')
+require 'p<??>'
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
@@ -107,11 +109,14 @@ require 'other<??>'
     local direct = workspace.uri / 'pack.lua'
     local nested = workspace.uri / 'pack' / 'util.lua'
     local unrelated = workspace.uri / 'plain.lua'
+    local unrelatedFile <close> = ls.file.setServerText(unrelated, "local value = ''")
     for _, moduleUri in ipairs { uri, direct, nested, unrelated } do
         workspace.uriSet[moduleUri] = true
     end
+    assert(scope:awaitSnapshot(unrelated))
 
-    for index, expected in ipairs { { 'pack', 'pack.util', 'plain' }, { 'pack', 'pack.util' }, {} } do
+    local all = { 'pack', 'pack.util', 'plain' }
+    for index, expected in ipairs { all, { 'pack', 'pack.util' }, {}, all, all } do
         local offset = marks['?'][index][1]
         local items = ls.feature.completion(uri, offset)
         local labels = {}
@@ -129,12 +134,58 @@ require 'other<??>'
             lt.assertEquals(items[1].textEdit, { start = offset - #'pack', finish = offset + #'Old', newText = 'pack' })
         end
     end
+    scope.config:set(scope.uri, 'Lua.runtime.pathStrict', false)
+    local labels = {}
+    for index, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        labels[index] = item.label
+    end
+    lt.assertEquals(labels, { 'pack', 'pack.util', 'plain', 'util' })
     scope.vm:publish(packageUri, nil)
+    scope.vm:publish(unrelated, nil)
     scope.roots = {}
 end, {
     ['Lua.runtime.path'] = { '?.lua' },
     ['Lua.runtime.pathStrict'] = true,
 })
+
+TEST_FRAME([[
+GGG = 1
+GGG = function () end
+GGG<??>
+]], function (marks, uri)
+    local candidates = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        if item.label == 'GGG' or item.label == 'GGG()' then
+            candidates[#candidates+1] = {
+                label = item.label,
+                kind = item.kind,
+                text = item.insertText or item.textEdit?.newText,
+            }
+        end
+    end
+    lt.assertEquals(candidates, {
+        { label = 'GGG', kind = ls.spec.CompletionItemKind.Field, text = 'GGG' },
+        { label = 'GGG()', kind = ls.spec.CompletionItemKind.Function, text = 'GGG' },
+    })
+end, { ['Lua.completion.callSnippet'] = 'Disable' })
+
+TEST_FRAME([[
+myGlobal = 1
+local value = 'm<??>'
+foo 'm<??>'
+m<??>
+]], function (marks, uri)
+    for index = 1, 2 do
+        lt.assertEquals(#ls.feature.completion(uri, marks['?'][index][1]), 0)
+    end
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][3][1])) do
+        if item.label == 'myGlobal' then
+            lt.assertEquals(item.kind, ls.spec.CompletionItemKind.Field)
+            return
+        end
+    end
+    error('missing myGlobal outside the string')
+end)
 
 TEST_FRAME([[
 ---@param x string

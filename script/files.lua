@@ -29,9 +29,12 @@ local pub      = require 'pub'
 ---@field diffInfo?     table[]
 ---@field cache?        table
 ---@field id            integer
----@field state?        parser.state
+---@field state?        parser.file.state
 ---@field compileCount? integer
 ---@field words?        table
+
+---@class parser.file.state : parser.state
+---@field ast parser.object
 
 ---@class files
 ---@field lazyCache?   lazy-cacher
@@ -49,7 +52,7 @@ function m.reset()
     m.visible        = {}
     m.globalVersion  = 0
     m.fileCount      = 0
-    ---@type table<uri, parser.state>
+    ---@type table<uri, parser.file.state>
     m.stateMap       = setmetatable({}, util.MODE_V)
     ---@type table<parser.state, true>
     m.stateTrace     = setmetatable({}, util.MODE_K)
@@ -509,7 +512,7 @@ function m.getLazyCache()
     return m.lazyCache
 end
 
----@param state parser.state
+---@param state parser.file.state
 ---@param file file
 function m.compileStateThen(state, file)
     m.stateTrace[state] = true
@@ -584,7 +587,7 @@ function m.checkPreload(uri)
 end
 
 ---@param uri uri
----@param callback fun(state: parser.state?)
+---@param callback fun(state: parser.file.state?)
 function m.compileStateAsync(uri, callback)
     local file = m.fileMap[uri]
     if not file then
@@ -626,6 +629,8 @@ function m.compileStateAsync(uri, callback)
     end)
 end
 
+---@param state parser.file.state
+---@return parser.file.state
 local function pluginOnTransformAst(uri, state)
     local plugin   = require 'plugin'
     ---TODO: maybe deepcopy astNode
@@ -638,7 +643,7 @@ local function pluginOnTransformAst(uri, state)
 end
 
 ---@param uri uri
----@return parser.state?
+---@return parser.file.state?
 function m.compileState(uri)
     local file = m.fileMap[uri]
     if not file then
@@ -683,6 +688,7 @@ function m.compileState(uri)
         return nil
     end
 
+    ---@cast state parser.file.state
     state = pluginOnTransformAst(uri, state)
     if not state then
         log.error('pluginOnTransformAst failed! discard the file state')
@@ -702,7 +708,7 @@ end
 
 --- 获取文件语法树
 ---@param uri uri
----@return parser.state? state
+---@return parser.file.state? state
 function m.getState(uri)
     local file = m.fileMap[uri]
     if not file then
@@ -713,7 +719,7 @@ function m.getState(uri)
 end
 
 ---@param uri uri
----@return parser.state?
+---@return parser.file.state?
 function m.getLastState(uri)
     return m.stateMap[uri]
 end
@@ -905,7 +911,9 @@ end
 ---@param path string
 ---@return string resolvedPath
 function m.resolvePathPlaceholders(path)
-    path = path:gsub("%$%{(.-)%}", function(key)
+    path = path:gsub("%$%{(.-)%}",
+    ---@return string?
+    function(key)
         if key == "3rd" then
             return (ROOT / "meta" / "3rd"):string()
         elseif key == "addons" then

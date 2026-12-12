@@ -53,8 +53,16 @@ local function close(self)
 end
 
 local stream_mt = {}
+---@class net.stream
+---@field _writebuf string
+---@field public _event table<string, function>
+---@field on_data? fun(self: net.stream, data: string)
+---@field on_error? fun(self: net.stream, message: string)
+---@field shutdown_r boolean
+---@field shutdown_w boolean
 local stream = {}
 stream_mt.__index = stream
+---@param self net.stream
 function stream_mt:__newindex(name, func)
     if name:sub(1, 3) == "on_" then
         self._event[name:sub(4)] = func
@@ -118,8 +126,14 @@ local function update_stream(s, event)
 end
 
 local listen_mt = {}
+---@class net.listener
+---@field public _event table<string, function>
+---@field on_accepted? fun(self: net.listener, stream: net.stream): boolean?
+---@field on_error? fun(self: net.listener, message: string)
+---@field shutdown_r boolean
 local listen = {}
 listen_mt.__index = listen
+---@param self net.listener
 function listen_mt:__newindex(name, func)
     if name:sub(1, 3) == "on_" then
         self._event[name:sub(4)] = func
@@ -134,8 +148,15 @@ function listen:close()
 end
 
 local connect_mt = {}
+---@class net.connecting
+---@field _writebuf string
+---@field public _event table<string, function>
+---@field on_data? fun(self: net.stream, data: string)
+---@field on_error? fun(self: net.connecting|net.stream, message: string)
+---@field shutdown_w boolean
 local connect = {}
 connect_mt.__index = connect
+---@param self net.connecting
 function connect_mt:__newindex(name, func)
     if name:sub(1, 3) == "on_" then
         self._event[name:sub(4)] = func

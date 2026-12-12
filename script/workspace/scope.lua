@@ -157,7 +157,7 @@ function mt:remove()
         return
     end
     self._removed = true
-    for i, scp in ipairs(m.folders) do
+    for i, scp in ipairs(m.folders --[=[@as scope[]]=]) do
         if scp == self then
             table.remove(m.folders, i)
             break

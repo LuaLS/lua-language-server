@@ -50,7 +50,9 @@ local viewNodeSwitch;viewNodeSwitch = util.switch()
         return source.type
     end)
     : case 'table'
-    : call(function (source, infer, uri)
+    : call(
+    ---@return string?
+    function (source, infer, uri)
         local docs = source.bindDocs
         if docs then
             for _, doc in ipairs(docs) do
@@ -84,7 +86,9 @@ local viewNodeSwitch;viewNodeSwitch = util.switch()
         end
     end)
     : case 'global'
-    : call(function (source, infer)
+    : call(
+    ---@return string?
+    function (source, infer)
         if source.cate == 'type' then
             if not guide.isBasicType(source.name) then
                 infer._hasClass = true

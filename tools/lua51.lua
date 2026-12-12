@@ -26,6 +26,19 @@ local EXP = math.exp(1)
 local PI = math.pi
 local RAD = PI / 180.0
 
+---@class lua51.package
+---@field config string
+---@field cpath string
+---@field loaded table<string, any>
+---@field loaders function[]
+---@field loadlib fun(libname: string, funcname: string): function|true|nil, string?, string?
+---@field path string
+---@field preload table<string, function>
+---@field seeall fun(mod: table)
+
+---@class lua51.environment
+---@field _G lua51.environment
+---@field ['package'] lua51.package
 local lua51 = {}
 
 local FenvCache = setmetatable({}, { __mode = 'kv' })
@@ -62,6 +75,7 @@ end
 
 local function findTable(name)
     local pg = {}
+    ---@type table
     local current = lua51._G
     for idVal in stringGmatch(name, '[^%.]+') do
         local id = idVal

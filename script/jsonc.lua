@@ -90,6 +90,7 @@ local function get_word()
     return string_match(statusBuf, "^[^ \t\r\n%]},]*", statusPos)
 end
 
+---@return true? # Whether a comment was consumed.
 local function skip_comment(b)
     if b ~= 47 --[[ '/' ]] then
         return

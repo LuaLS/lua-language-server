@@ -488,6 +488,7 @@ local function resolveLongString(finishMark)
     return stringResult, getPosition(finishOffset + #finishMark - 1, 'right')
 end
 
+---@return parser.object?
 local function parseLongString()
     local start, finish, mark = sfind(Lua, '^(%[%=*%[)', Tokens[Index])
     if not start then
@@ -758,6 +759,7 @@ end
 local function checkDeclareConst(obj)
     for i = #Chunk, 1, -1 do
         local chunk  = Chunk[i]
+        ---@cast chunk -nil
         local locals = chunk.locals
         if locals then
             for n = 1, #locals do
@@ -814,9 +816,11 @@ local function createLocal(obj, attrs)
     return obj
 end
 
+---@return parser.object?
 local function getLocal(name, pos)
     for i = #Chunk, 1, -1 do
         local chunk  = Chunk[i]
+        ---@cast chunk -nil
         local locals = chunk.locals
         if locals then
             local res
@@ -841,6 +845,7 @@ end
 local function getVariable(name, pos)
     for i = #Chunk, 1, -1 do
         local chunk = Chunk[i]
+        ---@cast chunk -nil
         local resLocal
         local resGlobal
 
@@ -895,6 +900,7 @@ local function getVariable(name, pos)
     -- If not found, look for global *
     for i = #Chunk, 1, -1 do
         local chunk = Chunk[i]
+        ---@cast chunk -nil
         local globals = chunk.globals
         if globals then
             for n = #globals, 1, -1 do
@@ -916,6 +922,7 @@ local function linkGlobalToEnv(node, var)
         local hasAnyGlobal = false
         for i = #Chunk, 1, -1 do
             local chunk = Chunk[i]
+            ---@cast chunk -nil
             if chunk.globals and #chunk.globals > 0 then
                 hasAnyGlobal = true
                 break
@@ -1074,6 +1081,7 @@ local function checkLocalCloseList(n1, n2, nrest)
 
     if #closeList > 1 then
         local second = closeList[2]
+        ---@cast second -nil
         pushError {
             type   = 'MULTI_CLOSE',
             start  = second.start,
@@ -1163,6 +1171,7 @@ end
 
 local function popChunk()
     local chunk = Chunk[#Chunk]
+    ---@cast chunk -nil
     if chunk.gotos then
         resolveGoTo(chunk.gotos)
         chunk.gotos = nil
@@ -2511,6 +2520,7 @@ local function parseVarargs()
     Index = Index + 2
     for i = #Chunk, 1, -1 do
         local chunk = Chunk[i]
+        ---@cast chunk -nil
         if chunk.vararg then
             if not chunk.vararg.ref then
                 chunk.vararg.ref = {}
@@ -2901,6 +2911,7 @@ end
 local function parseLambdaDoBlock(lambda)
     local doLeft  = getPosition(Tokens[Index], 'left')
     local doRight = getPosition(Tokens[Index] + 1, 'right')
+    ---@type parser.partial
     local body = {
         type   = 'do',
         start  = doLeft,
@@ -3758,6 +3769,7 @@ local function compileExpAsAction(exp)
         if exp.hasExit then
             for i = #Chunk, 1, -1 do
                 local block = Chunk[i]
+                ---@cast block -nil
                 if block.type == 'ifblock'
                 or block.type == 'elseifblock'
                 or block.type == 'elseblock'
@@ -3966,6 +3978,7 @@ local function parseGlobal()
             attrs.parent = action
             for i = 1, #attrs do
                 local a = attrs[i]
+                ---@cast a -nil
                 if a[1] == 'close' then
                     pushError {
                         type   = 'GLOBAL_CLOSE_ATTRIBUTE',
@@ -4092,6 +4105,7 @@ end
 local function parseDo()
     local doLeft  = getPosition(Tokens[Index], 'left')
     local doRight = getPosition(Tokens[Index] + 1, 'right')
+    ---@type parser.partial
     local obj = {
         type   = 'do',
         start  = doLeft,
@@ -4142,6 +4156,7 @@ local function parseReturn()
     pushActionIntoCurrentChunk(rtn)
     for i = #Chunk, 1, -1 do
         local block = Chunk[i]
+        ---@cast block -nil
         if block.type == 'function'
         or block.type == 'main' then
             if not block.returns then
@@ -4249,6 +4264,7 @@ local function parseGoTo()
 
     for i = #Chunk, 1, -1 do
         local chunk = Chunk[i]
+        ---@cast chunk -nil
         if chunk.type == 'function'
         or chunk.type == 'main' then
             if not chunk.gotos then
@@ -4276,6 +4292,7 @@ local function parseIfBlock(parent)
     local ifLeft  = getPosition(Tokens[Index], 'left')
     local ifRight = getPosition(Tokens[Index] + 1, 'right')
     Index = Index + 2
+    ---@type parser.partial
     local ifblock = {
         type    = 'ifblock',
         parent  = parent,
@@ -4338,6 +4355,7 @@ end
 local function parseElseIfBlock(parent)
     local ifLeft  = getPosition(Tokens[Index], 'left')
     local ifRight = getPosition(Tokens[Index] + 5, 'right')
+    ---@type parser.partial
     local elseifblock = {
         type    = 'elseifblock',
         parent  = parent,
@@ -4401,6 +4419,7 @@ end
 local function parseElseBlock(parent)
     local ifLeft  = getPosition(Tokens[Index], 'left')
     local ifRight = getPosition(Tokens[Index] + 3, 'right')
+    ---@type parser.partial
     local elseblock = {
         type    = 'elseblock',
         parent  = parent,
@@ -4477,6 +4496,7 @@ local function parseIf()
 end
 
 local function parseFor()
+    ---@type parser.partial
     local action = {
         type    = 'for',
         start   = getPosition(Tokens[Index], 'left'),
@@ -4718,6 +4738,7 @@ local function parseFor()
 end
 
 local function parseWhile()
+    ---@type parser.partial
     local action = {
         type    = 'while',
         start   = getPosition(Tokens[Index], 'left'),
@@ -4797,6 +4818,7 @@ local function parseWhile()
 end
 
 local function parseRepeat()
+    ---@type parser.partial
     local action = {
         type    = 'repeat',
         start   = getPosition(Tokens[Index], 'left'),
@@ -4860,6 +4882,7 @@ local function parseBreak()
     local ok
     for i = #Chunk, 1, -1 do
         local chunk = Chunk[i]
+        ---@cast chunk -nil
         if chunk.type == 'function' then
             break
         end
@@ -5081,6 +5104,9 @@ local function initState(lua, version, options)
     ---@class parser.state
     ---@field uri uri
     ---@field lines integer[]
+    ---@field ENVMode '@fenv'|'_ENV'
+    ---@field luaJITExtensions? true
+    ---@field specials? table<string, parser.object[]>
     local state = {
         version = version,
         lua     = lua,

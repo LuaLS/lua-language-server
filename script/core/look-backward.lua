@@ -47,6 +47,8 @@ function m.findWord(text, offset)
     return text:sub(1, offset), 1
 end
 
+---@return string? symbol
+---@return integer? position
 function m.findSymbol(text, offset)
     for i = offset, 1, -1 do
         local char = text:sub(i, i)
@@ -68,6 +70,7 @@ function m.findSymbol(text, offset)
     end
 end
 
+---@return integer? position
 function m.findTargetSymbol(text, offset, symbol)
     offset = m.skipSpace(text, offset)
     for i = offset, 1, -1 do

@@ -92,15 +92,25 @@ function export.visualizeAst(code, writer)
 end
 
 function export.runCLI()
-	lang(LOCALE)
+	---@type unknown
 	local file = _G['VISUALIZE']
+	if type(file) ~= 'string' or file == '' then
+		io.stderr:write('expected a file path after --visualize\n')
+		return 1
+	end
+	lang(LOCALE)
 	local code, err = io.open(file)
 	if not code then
 		io.stderr:write('failed to open ' .. file .. ': ' .. err)
 		return 1
 	end
-	code = code:read('a')
-	return export.visualizeAst(code, io.stdout)
+	local text, readError = code:read('a')
+	code:close()
+	if not text then
+		io.stderr:write('failed to read ' .. file .. ': ' .. readError .. '\n')
+		return 1
+	end
+	return export.visualizeAst(text, io.stdout)
 end
 
 return export

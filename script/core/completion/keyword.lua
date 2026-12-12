@@ -26,15 +26,17 @@ end",
         end
         return true
     end, function(info)
-        return guide.eachSourceContain(info.state.ast, info.start, function(source)
-            if source.type == 'while'
-            or source.type == 'in'
-            or source.type == 'loop' then
-                if source.finish - info.start <= 2 then
-                    return true
+        return guide.eachSourceContain(info.state.ast, info.start,
+            ---@return true?
+            function(source)
+                if source.type == 'while'
+                or source.type == 'in'
+                or source.type == 'loop' then
+                    if source.finish - info.start <= 2 then
+                        return true
+                    end
                 end
-            end
-        end)
+            end)
     end },
     { 'and' },
     { 'break' },
@@ -383,11 +385,13 @@ end"
             }
         end
 
-        local hasContinue = guide.eachSourceType(mostInsideBlock, 'label', function (src)
-            if src[1] == 'continue' then
-                return true
-            end
-        end)
+        local hasContinue = guide.eachSourceType(mostInsideBlock, 'label',
+            ---@return true?
+            function (src)
+                if src[1] == 'continue' then
+                    return true
+                end
+            end)
 
         if not hasContinue then
             additional[#additional+1] = {

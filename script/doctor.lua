@@ -153,6 +153,7 @@ local _private = {}
 ---@generic T
 ---@param o T
 ---@return T
+---@overload fun(o: nil|false): nil
 local function private(o)
     if not o then
         return nil
@@ -161,6 +162,10 @@ local function private(o)
     return o
 end
 
+---@class doctor
+---@field _lastCache? table
+---@field _exclude? any[]
+---@field _cache? boolean
 local m = private {}
 
 m._ignoreMainThread = true
@@ -182,6 +187,7 @@ m.snapshot = private(function ()
     ---@generic T
     ---@param o T
     ---@return T
+    ---@overload fun(o: nil|false): nil
     local function private0(o)
         if not o then
             return nil

@@ -44,7 +44,7 @@ return function (uri, callback)
     local definedGlobalRegex = config.get(uri, 'Lua.diagnostics.globalsRegex')
 
     guide.eachSourceType(ast.ast, 'setglobal', function (source)
-        local name = guide.getKeyName(source)
+        local name = source[1]
         if not name or definedGlobal[name] then
             return
         end

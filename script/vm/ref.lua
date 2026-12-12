@@ -89,7 +89,7 @@ local function searchWord(source, pushResult, defMap, fileNotify)
         if not text then
             return
         end
-        if not text:find(key, 1, true) then
+        if not text:find(tostring(key), 1, true) then
             return
         end
         local state = files.getState(uri)
@@ -168,6 +168,7 @@ local nodeSwitch = util.switch()
     : case 'method'
     ---@async
     : call(function (source, pushResult, defMap, fileNotify)
+        ---@cast searchByParentNode -nil
         searchByParentNode(source.parent, pushResult, defMap, fileNotify)
     end)
     : case 'getfield'

@@ -10,6 +10,7 @@ local function getReturnDocs(source)
     if docs then
         for _, doc in ipairs(docs) do
             if doc.type == 'doc.return' then
+                ---@cast doc parser.doc.return
                 for _, rtn in ipairs(doc.returns) do
                     returns[rtn.returnIndex] = rtn
                 end
@@ -74,6 +75,7 @@ local function asDocFunction(source)
     return table.concat(returns, '\n')
 end
 
+---@return string?
 return function (source)
     if source.type == 'function' then
         return asFunction(source)

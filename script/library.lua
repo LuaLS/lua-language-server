@@ -20,6 +20,7 @@ local m = {}
 
 m.metaPaths = {}
 
+---@return string?
 local function getDocFormater(uri)
     local version = config.get(uri, 'Lua.runtime.version')
     if client.getOption('viewDocument') then
@@ -474,6 +475,7 @@ end
 
 local hasAsked = {}
 ---@async
+---@return nil
 local function askFor3rd(uri, cfg, checkThirdParty)
     if hasAsked[cfg.name] then
         return nil

@@ -253,6 +253,7 @@ function m.event(uri, key, value, oldValue)
     if not m.changes then
         m.changes = {}
         timer.wait(0, function ()
+            ---@type table[]
             local delay = m.changes
             m.changes = nil
             for _, info in ipairs(delay) do

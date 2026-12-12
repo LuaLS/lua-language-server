@@ -40,7 +40,7 @@ function m.loadFile(path, keepBom)
 end
 
 --- 写入文件
----@param path any
+---@param path string|fs.path
 ---@param content string
 function m.saveFile(path, content)
     if type(path) ~= 'string' then
@@ -114,6 +114,7 @@ function dfs:__tostring()
     return 'dummy:' .. tostring(self.path)
 end
 
+---@param filename string|fs.path|dummyfs
 function dfs:__div(filename)
     if type(filename) ~= 'string' then
         filename = filename:string()
@@ -205,10 +206,11 @@ end
 function dfs:remove()
     local dir = self:_open(-2)
     local filename = self:_filename()
-    if not filename then
-        return
+    if type(dir) ~= 'table' or not filename or dir[filename] == nil then
+        return false
     end
     dir[filename] = nil
+    return true
 end
 
 function dfs:exists()
@@ -325,8 +327,9 @@ local function fsRemove(path, option)
     local suc, res = pcall(fs.remove, path)
     if not suc then
         option.err[#option.err+1] = res
+        return false
     end
-    option.del[#option.del+1] = path:string()
+    return res
 end
 
 local function fsExists(path, option)
@@ -365,6 +368,7 @@ local function fsSave(path, text, option)
             return false
         end
         dir[filename] = text
+        return true
     else
         local suc, err = m.saveFile(path, text)
         if suc then

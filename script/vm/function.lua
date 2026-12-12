@@ -156,6 +156,7 @@ function vm.countReturnsOfFunction(func, onlyDoc, mark)
             for _, doc in ipairs(func.bindDocs) do
                 if doc.type == 'doc.return' then
                     hasDocReturn = true
+                    ---@cast doc parser.doc.return
                     for _, ret in ipairs(doc.returns) do
                         n = n + 1
                         lastReturn = ret

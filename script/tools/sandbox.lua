@@ -136,6 +136,9 @@ function M:make_env()
     return env
 end
 
+---@param str string
+---@param sep string
+---@return string[]
 local function split(str, sep)
     local result = {}
     for part in string.gmatch(str, '([^' .. sep .. ']+)') do
@@ -171,8 +174,13 @@ end
 ---@private
 function M:make_require(searchers, loaded)
     local env = self.env
-    searchers = searchers or env.package.searchers
-    loaded = loaded or env.package.loaded
+    if searchers and searchers.package then
+        env = searchers
+        loaded = loaded or searchers.package.loaded
+        searchers = searchers.package.searchers
+    end
+    searchers = searchers or self.env.package.searchers
+    loaded = loaded or self.env.package.loaded
     local function search_loader(name)
         local msg = ''
         for _, searcher in ipairs(searchers) do

@@ -203,6 +203,7 @@ M.register {
 
 M.register {
     'missing-return',
+    'implicit-return',
     'missing-fields',
 } {
     group    = 'unbalanced',

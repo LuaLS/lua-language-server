@@ -82,7 +82,7 @@ function M:applyClientChanges(changes, version, encoding)
     end
     self.clientVersion = version
     local merger = self.merger
-    if merger?:getText() ~= self.clientText then
+    if not merger or merger:getText() ~= self.clientText then
         merger = tmerger.create(self.clientText, encoding or 'utf-16')
         self.merger = merger
     end

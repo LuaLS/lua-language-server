@@ -1,20 +1,24 @@
 local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 local TAG_DEPRECATED = ls.spec.DiagnosticTag.Deprecated
 
 ---@type table<LuaParser.Ast, table<string, table<string, true>>>
 local methodsBySnapshot = setmetatable({}, { __mode = 'k' })
 
+---@async
 ---@param ast LuaParser.Ast
+---@param checkpoint async fun()
 ---@return table<string, table<string, true>>
-local function getDeprecatedMethods(ast)
+local function getDeprecatedMethods(ast, checkpoint)
     local methods = methodsBySnapshot[ast]
     if methods then
         return methods
     end
     methods = {}
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'cat-deprecated' then
             local statement = ast.next[node]
             local statementKind = statement and ast.kind[statement]
@@ -50,16 +54,19 @@ local function isAnnotation(kind)
 end
 
 --- 收集标记了 `deprecated` 的声明名。
+---@async
 ---@param ast LuaParser.Ast
 ---@param blocks Feature.Diagnostic.BlockScope
 ---@return table<integer, true> locals
 ---@return table<string, true> globals
 ---@return table<integer, true> fields
 local function collectDeprecated(ast, blocks)
+    local checkpoint = newCheckpoint(500)
     local locals = {}
     local globals = {}
     local fields = {}
 
+    ---@async
     ---@param statement integer
     local function mark(statement)
         local kind = ast.kind[statement]
@@ -75,6 +82,7 @@ local function collectDeprecated(ast, blocks)
                 name = ast.next[name]
             end
             while name and ast.kind[name] == 'name' do
+                checkpoint()
                 if kind == 'local' then
                     locals[name] = true
                 else
@@ -99,6 +107,7 @@ local function collectDeprecated(ast, blocks)
         elseif kind == 'assign' then
             local target = ast.first[statement]
             for _ = 1, ast.data[statement] do
+                checkpoint()
                 if not target then
                     break
                 end
@@ -111,9 +120,11 @@ local function collectDeprecated(ast, blocks)
     end
 
     for _, info in ipairs(blocks.list) do
+        checkpoint()
         local statement = ast.first[info.node]
         local group, deprecated
         while statement do
+            checkpoint()
             local kind = ast.kind[statement]
             local statementGroup = ast.annotationGroups[statement]
             if isAnnotation(kind) then
@@ -141,14 +152,18 @@ local function collectDeprecated(ast, blocks)
 end
 
 --- 收集赋值目标，写点不算引用。
+---@async
 ---@param ast LuaParser.Ast
 ---@return table<integer, true>
 local function writeTargets(ast)
+    local checkpoint = newCheckpoint(500)
     local targets = {}
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'assign' then
             local target = ast.first[node]
             for _ = 1, ast.data[node] do
+                checkpoint()
                 if not target then
                     break
                 end
@@ -180,15 +195,23 @@ local function deprecatedProvider(param, callback)
     local targets = writeTargets(ast)
     local deprecatedFieldsBySource = {}
     local deprecatedMethods = {}
+    local checkpoint = newCheckpoint(500)
+    local beforeQuery = newCheckpoint(1)
+    local snapshots = {}
     for source, sourceAst in pairs(vm.files) do
         if source ~= param.uri then
-            local methods = getDeprecatedMethods(sourceAst)
-            if next(methods) then
-                deprecatedMethods[#deprecatedMethods+1] = methods
-            end
+            snapshots[#snapshots+1] = sourceAst
+        end
+    end
+    for _, sourceAst in ipairs(snapshots) do
+        checkpoint()
+        local methods = getDeprecatedMethods(sourceAst, checkpoint)
+        if next(methods) then
+            deprecatedMethods[#deprecatedMethods+1] = methods
         end
     end
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if (kind == 'read' or kind == 'field' or kind == 'method') and not targets[node] then
             local declaration = graph?.definitions?[node]
             local deprecated
@@ -198,10 +221,17 @@ local function deprecatedProvider(param, callback)
                 deprecated = globals[ast.data[node]]
             end
             if not deprecated and kind ~= 'read' then
+                beforeQuery()
                 local definitions = vm:getFieldDefinitions(param.uri, node)
                 if definitions then
-                    for source, nodes in pairs(definitions) do
+                    local sources = {}
+                    for source in pairs(definitions) do
+                        sources[#sources+1] = source
+                    end
+                    for _, source in ipairs(sources) do
+                        local nodes = definitions[source]
                         for _, definition in ipairs(nodes) do
+                            checkpoint()
                             if fields[definition] then
                                 deprecated = true
                                 break
@@ -237,6 +267,7 @@ local function deprecatedProvider(param, callback)
                     local keyName = key and ast.data[key]
                     if rootName and keyName then
                         for _, methods in ipairs(deprecatedMethods) do
+                            checkpoint()
                             if methods[rootName]?[keyName] then
                                 deprecated = true
                                 break

@@ -1,20 +1,21 @@
 # 模块分工
 
 ## Parser
-- `script/parser/compile.lua`：parser 公共入口，构建 `LuaParser.Ast`，并处理 goto/const 相关收尾逻辑。
-- `script/parser/ast/`：AST 节点定义。
-- `script/parser/ast/cats/`：LuaCats 专用语法与节点形式。
+- `script/parser/init.lua`：Lua 解析入口，构造带节点和错误范围的 AST 快照。
+- `script/parser/lexer.lua`、`script/parser/expression.lua`：分词、字面量和表达式解析。
+- `script/parser/cats.lua`：LuaCats 解析；`script/parser/guide.lua`：访问快照节点与位置。
+- `script/parser/worker.lua`：子线程解析入口。绑定阶段的诊断在 VM 中生成，不属于解析错误。
 
 适用场景：
 - 新语法支持。
 - LuaCats 注解语法。
 - parser 错误恢复、name/token 规则调整。
 
-## Node Runtime
+## 旧 Node Runtime（历史参考）
 - `script/node/init.lua`：加载所有 node kind 和 runtime helper。
 - 代表性节点包括 alias、class、union、intersection、function、variable、field、narrow、ternary。
 
-规则：
+旧实现的约定（不适用于当前 VM）：
 - 新 node 模块必须在 `script/node/init.lua` 注册。
 - 优先使用公开 Node API，如 `findValue`、`each`、variable child accessors。
 - runtime 已有类型信息时，不要在 feature 层重复扫描原始 LuaDoc 文本。
@@ -27,18 +28,18 @@
 - `script/vm/flow-read.lua`：按流图的可达前驱收集读点可见的局部与字段写入；`flow.lua` 构建流图与读取事件，本模块只消费。
 - `script/vm/field.lua`：查询普通表和类的已知键与定义来源；`VM:getClassFieldDefinitions` 按类声明和继承链查询具名成员来源，`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。
 
-## 旧 VM And Coder（历史参考）
+## 旧 VM 与 Coder（历史参考）
 - `script/vm/init.lua`：加载 VM 核心模块。
 - `script/vm/virtual_file.lua`：文件级语义容器。
 - `script/vm/coder/`：按 AST kind 注册 provider，用 `getKey`/`makeVarKey` 定位节点或变量；`addDisposer` 与正向登记配对，文件重编译时清除旧贡献。
 
-规则：
+旧实现的调试与查询约定：
 - 先用 `vm:getNode(source)` / `vm:getVariable(source)` 走已有源码节点映射。要调试生成逻辑，查看 `coder.code` 或失败时的 `tmp/LAST_CODE`，不要在 feature 层解析中间代码。
 - `Variable:getChild` / `getChilds` 查询字段变量，`get` 查询值字段，`getExpect` 查询预期字段。区分 `getExpectValue`、`getGuessValue` 与 `value`，不要另做一套变量或字段索引。
 - `addAssign` / `eachAssign` 管理共享赋值记录；`shadow(value)` 共享 master 的声明与赋值记录，也可有自己的 `assignValue`。它不是跨分支状态快照。
 - 参数与返回位置优先复用 `Node.FCall`、`Node.List` 和 `select`；不要把多返回当成普通数组再猜边界。
 
-## Variable 与类型绑定关系
+## 旧 Variable 与类型绑定关系（历史参考）
 
 `Node.Variable` 上有两个关键集合，在 feature 层经常需要用来判断变量的绑定来源：
 
@@ -92,7 +93,7 @@ end
 适用场景：
 - completion 路由与 provider 行为。
 - definition、hover、reference 等 feature 逻辑。
-- 位于 VM/Node 之上的特性层 helper。
+- 位于快照 AST 和 VM 之上的特性层 helper。
 
 ## Language Server
 - `script/language-server/language-server.lua`：生命周期、transport loop、request resolution。
@@ -117,11 +118,11 @@ end
 ## Tests
 - `test.lua`：测试启动与 filter 支持。
 - `test/parser/`：parser 覆盖。
-- `test/node/`：node runtime 覆盖。
-- `test/coder/`：coder 与 flow 覆盖。
+- `test/vm/`：VM 绑定、类型、求值、流分析和缓存回归；`test/vm/coder.lua` 是现行套件中的迁移回归文件，不依赖旧 Coder。
 - `test/feature/`：面向最终行为的 feature 测试。
-- `test/feature/completion/init.lua`：completion 测试 harness 和 provider 导入。
+- `test/feature/init.lua`：活动 feature 套件的注册及 `TEST_FRAME` 等夹具；现行补全入口为 `feature.completion-vm`、`feature.completion-postfix`。
+- `test/lsp/`：直接调用注册 handler 的进程内协议回归。
 
 适用场景：
 - 让测试尽量贴近你实际修改的子系统。
-- 复用 `TEST_COMPLETION` 这类 helper，而不是手写零散断言。
+- 复用活动套件的 `TEST_FRAME` 等 helper，而不是手写零散断言。

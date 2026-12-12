@@ -362,6 +362,15 @@ do
     check('func()', call(func))
     check('a.b.c()', call(field(field(a, 'b'), 'c')))
     check('1 or 2', binary('or', one, two))
+    check([[
+x == y
+---@cast x integer
+-- another comment
+---@cast y integer
+and z
+]], node('binary', 'and', binary('==', x, y), z,
+        node('cat-cast', nil, x, node('cat-cast-item', nil, node('cat-name', 'integer'))),
+        node('cat-cast', nil, y, node('cat-cast-item', nil, node('cat-name', 'integer')))))
     check('1 < 2', binary('<', one, two))
     check('- 1', unary('-', one))
     check('- x', unary('-', x))

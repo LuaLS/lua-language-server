@@ -3,6 +3,7 @@ local metaBuilder = require 'scope.meta-builder'
 require 'file'
 
 ---@class Scope: Class.Base, GCHost
+---@field visiblePathCache Scope.VisiblePathCache
 local M = Class 'Scope'
 
 Extends('Scope', 'GCHost')
@@ -17,7 +18,7 @@ M.ready = false
 ---@type Feature.Diagnostic.Scope?
 M.diagnostic = nil
 
----@alias Scope.VisiblePathCache {fingerprint: string?, data: table<Uri, {name: string, searcher: string}[]>}
+---@alias Scope.VisiblePathCache {fingerprint?: string, data: table<Uri, {name: string, searcher: string}[]>}
 
 --- 反向模块路径缓存，文件集变更时随 scope 缓存清除。
 ---@type Scope.VisiblePathCache
@@ -271,8 +272,11 @@ function M:isIgnored(uri)
     local root = self:findRoot(uri)
     if root?.kind == 'meta' then
         local workspace = self.roots[1]
-        if workspace?.kind == 'workspace' and ls.uri.relativePath(uri, workspace.uri) then
-            root = workspace
+        if workspace?.kind == 'workspace' then
+            ---@cast workspace Scope.Root
+            if ls.uri.relativePath(uri, workspace.uri) then
+                root = workspace
+            end
         end
     end
     if not root or not root.glob then

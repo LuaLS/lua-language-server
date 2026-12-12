@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 local TAG_UNNECESSARY = ls.spec.DiagnosticTag.Unnecessary
 
@@ -18,7 +19,9 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function duplicateIndexProvider(param, callback)
     local ast = param.ast
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'table' then
             ---@type table<string|number|boolean, { start: integer, finish: integer }[]>
             local keys = {}
@@ -26,6 +29,7 @@ local function duplicateIndexProvider(param, callback)
             local position = 0
             local field = ast.first[node]
             while field do
+                checkpoint()
                 local fieldKind = ast.kind[field]
                 local key, start, finish
                 if fieldKind == 'table-name' then
@@ -61,10 +65,12 @@ local function duplicateIndexProvider(param, callback)
                 field = ast.next[field]
             end
             for _, key in ipairs(order) do
+                checkpoint()
                 local defs = keys[key]
                 if #defs > 1 then
                     local related = {}
                     for index, def in ipairs(defs) do
+                        checkpoint()
                         related[index] = {
                             uri     = param.uri,
                             start   = def.start,
@@ -74,6 +80,7 @@ local function duplicateIndexProvider(param, callback)
                     end
                     local message = 'Duplicate index `{}`.' % { tostring(key) }
                     for index = 1, #defs - 1 do
+                        checkpoint()
                         local def = defs[index]
                         callback {
                             code    = 'duplicate-index',

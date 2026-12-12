@@ -27,10 +27,13 @@ function M:isValidNode(node)
     return true
 end
 
+---@private
+---@generic T
+---@param self LinkedTable<T>
 ---@param node T
----@param afterWho T
+---@param afterWho T|table
 ---@return boolean
-function M:pushAfter(node, afterWho)
+function M._pushAfter(self, node, afterWho)
     if not self:isValidNode(node) then
         return false
     end
@@ -51,9 +54,19 @@ function M:pushAfter(node, afterWho)
 end
 
 ---@param node T
----@param beforeWho T
+---@param afterWho T
 ---@return boolean
-function M:pushBefore(node, beforeWho)
+function M:pushAfter(node, afterWho)
+    return self:_pushAfter(node, afterWho)
+end
+
+---@private
+---@generic T
+---@param self LinkedTable<T>
+---@param node T
+---@param beforeWho T|table
+---@return boolean
+function M._pushBefore(self, node, beforeWho)
     if node == nil then
         return false
     end
@@ -61,7 +74,14 @@ function M:pushBefore(node, beforeWho)
     if not left then
         return false
     end
-    return self:pushAfter(node, left)
+    return self:_pushAfter(node, left)
+end
+
+---@param node T
+---@param beforeWho T
+---@return boolean
+function M:pushBefore(node, beforeWho)
+    return self:_pushBefore(node, beforeWho)
 end
 
 ---@param node T?
@@ -89,16 +109,16 @@ end
 ---@param node T
 ---@return boolean
 function M:pushHead(node)
-    return self:pushAfter(node, HEAD)
+    return self:_pushAfter(node, HEAD)
 end
 
 ---@param node T
 ---@return boolean
 function M:pushTail(node)
-    return self:pushBefore(node, TAIL)
+    return self:_pushBefore(node, TAIL)
 end
 
----@param node T
+---@param node? T
 ---@return T?
 function M:getAfter(node)
     if node == nil then
@@ -113,10 +133,10 @@ end
 
 ---@return T?
 function M:getHead()
-    return self:getAfter(HEAD)
+    return self:getAfter()
 end
 
----@param node T
+---@param node? T
 ---@return T?
 function M:getBefore(node)
     if node == nil then
@@ -131,7 +151,7 @@ end
 
 ---@return T?
 function M:getTail()
-    return self:getBefore(TAIL)
+    return self:getBefore()
 end
 
 ---@return boolean

@@ -1,6 +1,8 @@
 # 迁移阻碍报告
 
-目标：`test/feature` 旧用例迁移到新快照 AST + `ls.vm` 引擎（[任务清单 7.4](../../openspec/changes/rewrite-ast-vm/tasks.md)）。本记录最初建立于 2026-12-03；下文保留历史观察，不代表所有旧例都在同一轮重新运行。
+> 旧测试迁移已收尾。本报告保留各轮实测与对账结果，未勾选条目不代表当前阻塞；现行能力缺口见[重构任务清单](../../../openspec/changes/rewrite-ast-vm/tasks.md)和 [LSP 恢复待办](../lsp-restoration-tasklist.md)。
+
+目标：`test/feature` 旧用例迁移到新快照 AST + `ls.vm` 引擎（[任务清单 7.4](../../../openspec/changes/rewrite-ast-vm/tasks.md)）。本记录最初建立于 2026-12-03；下文保留历史观察，不代表所有旧例都在同一轮重新运行。
 
 ### 迁移收尾（2026-12-11）
 

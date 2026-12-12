@@ -25,7 +25,7 @@ local function loadLocaleFile(filePath)
     local inLongString
     for currentLine, lineCount in util.eachLine(fileContent) do
         local line = currentLine
-        if inLongString then
+        if inLongString and current then
             current.content[#current.content+1] = line
             if isLongStringFinish(line, inLongString) then
                 inLongString = nil

@@ -71,6 +71,8 @@
         ]
     },
     "diagnostics.globals": [
-        "jit"
+        "jit",
+        "ls",
+        "test"
     ]
 }

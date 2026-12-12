@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local globalScope = require 'feature.diagnostic.global-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -17,10 +18,13 @@ local function globalElementProvider(param, callback)
 
     local graph = vm:getGraph(uri)
     local globals = globalScope.build(ast)
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'assign' then
             local target = ast.first[node]
             for _ = 1, ast.data[node] do
+                checkpoint()
                 if not target then
                     break
                 end

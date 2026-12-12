@@ -6158,3 +6158,44 @@ GG.<??>
     lt.assertEquals(results[1].kind, ls.spec.CompletionItemKind.Function)
     lt.assertEquals(results[1].insertText, 'ff')
 end)
+
+TEST_FRAME('', function (_, _, scope)
+    scope:buildRoots({})
+    local workspace, meta = scope.roots[1], scope.roots[2]
+    local packageUri = meta.uri / 'package.lua'
+    local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
+    assert(scope:awaitSnapshot(packageUri))
+    local target = workspace.uri / 'modadd.lua'
+    local targetFile <close> = ls.file.setServerText(target, [[
+local M = {}
+
+---@param x integer
+function M.add(x)
+    return x + 1
+end
+
+return M
+]])
+    workspace.uriSet[target] = true
+    assert(scope:awaitSnapshot(target))
+    local caller = workspace.uri / 'modadd-caller.lua'
+    local callerCode = 'local a = require "modadd"\na.add(1)\na.\n'
+    local callerFile <close> = ls.file.setServerText(caller, callerCode)
+    workspace.uriSet[caller] = true
+    assert(scope:awaitSnapshot(caller))
+    for _, offset in ipairs {
+        assert(callerCode:find('a.add', 1, true)) + 1,
+        assert(callerCode:find('a.\n', 1, true)) + 1,
+    } do
+        local items = ls.feature.completion(caller, offset)
+        lt.assertEquals(#items, 1)
+        lt.assertEquals(items[1].label, 'add(x)')
+        lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Function)
+    end
+    workspace.uriSet[target] = nil
+    workspace.uriSet[caller] = nil
+    for _, published in ipairs { packageUri, target, caller } do
+        scope.vm:publish(published, nil)
+    end
+    scope.roots = {}
+end)

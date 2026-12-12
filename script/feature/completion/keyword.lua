@@ -28,6 +28,9 @@ local function closesOuterBlock(param, ifStart, ifFinish, indent)
     return false
 end
 
+---@param param Feature.Completion.Param
+---@param finish integer
+---@return string?
 local function thenSnippet(param, finish)
     local ast, text = param.snapshot, param.document.text
     for _, source in ipairs(param.sources) do
@@ -60,6 +63,10 @@ local declarations = {
     ['global-function'] = true,
 }
 
+---@param param Feature.Completion.Param
+---@param start integer
+---@param finish integer
+---@return string?
 local function functionSnippet(param, start, finish)
     local ast, text = param.snapshot, param.document.text
     for _, source in ipairs(param.sources) do

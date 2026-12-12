@@ -144,11 +144,15 @@ end
 ---@param signature VM.Signature
 ---@return boolean
 function ls.vm.isMethodSignature(vm, signature)
-    local ast = signature.uri and vm.files[signature.uri]
+    local uri = signature.uri
+    if not uri then
+        return false
+    end
+    local ast = vm.files[uri]
     if not ast then
         return false
     end
-    local graph = vm:getGraph(signature.uri)
+    local graph = vm:getGraph(uri)
     for statement, kind in ipairs(ast.kind) do
         if kind == 'function-declaration' or kind == 'global-function' then
             local target = ast.first[statement]
@@ -410,11 +414,12 @@ end
 ---@param index integer
 ---@return VM.Value?
 function ls.vm.selectPackValue(pack, index)
-    if not pack.alternatives then
+    local alternatives = pack.alternatives
+    if not alternatives then
         return packValue(pack, index)
     end
     local values = ls.vm.createUnion()
-    for _, alternative in ipairs(pack.alternatives) do
+    for _, alternative in ipairs(alternatives) do
         values:add(packValue(alternative, index))
     end
     return values:result()

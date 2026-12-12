@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@param vm VM
 ---@param uri Uri
@@ -57,15 +58,18 @@ local function accepts(vm, uri, signature, index, actual)
     return true
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param signatures VM.Signature[]
 ---@param index integer
 ---@param actual VM.Value?
 ---@param methodCall boolean
+---@param checkpoint async fun()
 ---@return boolean accepted
 ---@return string? expectedView
-local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall)
+local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, checkpoint)
+    ---@async
     local function acceptsSignature(signature, actualValue)
         local parameterIndex = index
         if methodCall and info.hasDeclaredReceiverParameter(vm, signature) then
@@ -73,12 +77,14 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
         end
         return accepts(vm, uri, signature, parameterIndex, actualValue)
     end
+    ---@async
     ---@param value? VM.Value
     ---@return boolean accepted
     ---@return string? expectedView
     local function acceptsWhole(value)
         local expectedView
         for _, signature in ipairs(signatures) do
+            checkpoint()
             local accepted, view = acceptsSignature(signature, value)
             if accepted then
                 return true
@@ -93,6 +99,7 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
         return true
     end
 
+    ---@async
     ---@param member? VM.Value
     ---@return boolean accepted
     ---@return string? expectedView
@@ -125,18 +132,22 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
 end
 
 --- 收集实参求值后的槽位；末位调用按返回值展开。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param arguments integer[]
+---@param checkpoint async fun()
 ---@return { node: integer, value: VM.Value?, complete: boolean }[]
-local function argumentSlots(vm, uri, ast, arguments)
+local function argumentSlots(vm, uri, ast, arguments, checkpoint)
     local slots = {}
     for index, argument in ipairs(arguments) do
+        checkpoint()
         if index == #arguments and ls.vm.isCall(ast.kind[argument]) then
             local pack = info.returnPack(vm, uri, argument)
             if pack then
                 for slotIndex = 1, pack.n do
+                    checkpoint()
                     local value, exists = info.packSlot(pack, slotIndex)
                     slots[#slots+1] = { node = argument, value = value, complete = exists }
                 end
@@ -157,20 +168,25 @@ end
 local function paramTypeMismatchProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
+    local checkpoint = newCheckpoint(500)
+    local beforeQuery = newCheckpoint(1)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'call' or kind == 'safe-call' then
             local arguments = info.arguments(ast, node)
             if arguments[1] then
                 local callee = ast.first[node]
                 local methodCall = info.isMethodCall(ast, node)
+                beforeQuery()
                 local value = callee and vm:evaluate(uri, callee)
                 local signatures = {}
                 info.each(value, function (signature)
                     signatures[#signatures+1] = signature
                 end)
                 if #signatures > 0 then
-                    local slots = argumentSlots(vm, uri, ast, arguments)
+                    local slots = argumentSlots(vm, uri, ast, arguments, checkpoint)
                     for index, slot in ipairs(slots) do
+                        checkpoint()
                         if slot.complete then
                             local accepted, expectedView = acceptsAcrossSignatures(
                                 vm,
@@ -178,7 +194,8 @@ local function paramTypeMismatchProvider(param, callback)
                                 signatures,
                                 index,
                                 slot.value,
-                                methodCall
+                                methodCall,
+                                checkpoint
                             )
                             if not accepted and expectedView then
                                 local start, finish = guide.getRange(ast, slot.node)

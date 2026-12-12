@@ -2,6 +2,13 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 类字段写入的类型注解
+
+- 断言：类实例读到带显式类型的类字段写入时，按注解求值。初始化为 nil 的惰性字段仍保留声明的读取类型。
+- 证据：`test/feature/diagnostic-vm.lua` 的 LazyFields 用例，以及项目扫描中的 Document.words 和 Document.positionConverter。
+- 代码：`script/vm/field.lua` 的类字段写入求值。
+- 状态：成立（2026-12-12）。
+
 ## VM 类字段枚举（悬浮用）
 
 - 断言：`VM:getClassFieldViews` 按类声明顺序列出具名字段，合并 `---@field`、`---@class X: { ... }` 基表与继承链，泛型实参按声明绑定；任一声明无法枚举时返回 nil，调用方不再展示类条目。注解类型名与类值悬浮据此追加 `(class) Name { field: type, }` 条目。
@@ -33,7 +40,7 @@
      由绑定值推断出来的字段**不是**赋值要求 —— 否则「同名类多次声明、各自绑定部分字段」的
      装配写法会互相要求对方缺的字段。
 - 证据：
-  - `test/project/repro/class-table-fields.lua` —— 目标工程 `plugins/ffi/init.lua` 的形状
+  - 历史基线 `688e8c889` 的 `test/project/repro/class-table-fields.lua` —— 目标工程 `plugins/ffi/init.lua` 的形状
     （同名 `---@class` 两次 + 第二次经 `setmetatable({...}, { __index = builder })`），修前
     `self.globalAsts` / `b.globalAsts` / `b.cacheEnums` 误报未定义字段，且两次绑定互相报
     `assign-type-mismatch`；现在整个文件 0 诊断
@@ -70,6 +77,7 @@
   - `---@class` + 字面量缺 `---@field` 字段**不报**（`{ y = 1 }` vs `---@field x integer`）：
     `Table:onCanBeCast` 对空表/开放字面量本就不判；本轮只把「推断字段」从要求里去掉，没放宽声明字段
 - 状态：成立（2026-09-28）
+- 当前 v4 边界：原型方法的隐式接收者不借用同名类其他实例的字段。当前工作区的复现用显式实例接收者表明该方法的调用契约；`test/feature/diagnostic-vm.lua` 保留直接访问原型缺失字段的反例。
 
 ## F2 `setmetatable(t, { __index = X })` 的 `__index` 分量没进返回值（未满足）
 
@@ -100,6 +108,17 @@
 - 代码：`script/vm/field.lua` 的字段求值和定义查询共用初始表身份检查。
 - 状态：成立（2026-12-11）。
 
+2026-12-12 补充：绑定器区分实际引用隐式接收者的 `self` 与普通变量。隐式接收者的记录字段求值在确认原始表缺失字段后可用声明字段取值，且不影响原始类表的普通访问。`test/feature/diagnostic-vm.lua` 覆盖声明字段满足方法返回契约、未声明字段仍报错；`test/vm/evaluation.lua` 的原始原型表未实现重载方法的反例保持未完成。外部目标 `a58fc7b01` 的 `workspace/scope.lua` 三条相关返回和参数误报消失。
+
+## 原始局部类表的别名字段
+
+- 断言：同文件的局部别名仍指向用于初始化类绑定的表构造时，可读到该类显式声明的字段并跳到声明处。拼错字段、把别名重绑到另一张表，以及从无关联的类绑定借用字段不成立。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/feature/definition/types.lua`；目标 `script/parser/compile.lua:941、960` 的 `State.ENVMode` 误报移除。
+- 代码：`script/vm/table.lua` 保留表构造节点，`script/vm/field.lua` 用节点匹配原类绑定，只查询声明字段，不借用跨方法写入。
+- 状态：成立。目标的 `parser.state` 需声明 `ENVMode`；初始化后的取值只可能为 `@fenv` 或 `_ENV`。
+
+补充：从表字段读回同文件的原始类表时，存在性和定义也可沿原构造找到显式字段声明。`test/feature/diagnostic-vm.lua` 验证自引用、读点早于写入和重绑到另一张表；`test/feature/definition/types.lua` 验证跳转到 LuaDoc。普通求值不凭声明假定后续写入已执行。目标 `tools/lua51.lua` 将 `package` 写成字面键后，同一源码有无此修复对账为 220 → 219，只移除一个 `undefined-field`。
+
 ## 具名方法使用所属类的实际泛型参数
 
 - 断言：在类实例上取得由字段写入定义的方法时，参数、返回和重载签名都使用该实例的泛型实参。方法自己声明的同名泛型仍按方法的约束求值；实例间不互相污染。
@@ -120,3 +139,11 @@
 - 证据：`test/feature/diagnostic-vm.lua` 的泛型包装、拼写及同名类反例；`test/feature/definition/types.lua` 的原绑定写入跳转。诊断改前多出一条 `item`。
 - 代码：`script/vm/field.lua` 用 `evaluateLocalSource` 统一处理字面量与调用返回槽位，再验证原始表来源和身份。
 - 状态：成立；当前项目诊断 356 → 352 条。
+
+## 显式实例接收者不扩充原型字段
+
+- 断言：原型方法可以为显式 `self` 形参声明独立的实例类型。方法体读取该实例的声明字段，原型自身不能读取实例字段；显式原型类实参与不相容的实例形参仍报告参数类型错误。
+- 证据：`test/feature/diagnostic-vm.lua` 覆盖实例调用、实例字段拼写错误、明确标注的原型实参和原型缺字段；`script/tools/glob.lua` 的实例字段报告 28 → 0，原有两条重定义报告不变。
+- 状态：成立。该契约不改变未标注的隐式 `self` 或开放表的相容性。
+
+2026-12-12 补充：冒号定义的 `@param self` 也能给方法体中的隐式接收者单独声明实例类型，不扩充原型字段，也不把 `self` 加入显式参数槽。绑定锚点为注解参数名。`test/feature/diagnostic-vm.lua` 验证实例字段写入、拼错字段、原型隔离及普通实参的错误范围；修复前实例字段多报一条，修复后只保留反例。

@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -9,7 +10,9 @@ local function globalInNilEnvProvider(param, callback)
     if not graph then
         return
     end
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'read' and not graph.definitions[node] then
             local environment = graph.environments[node]
             if type(environment) == 'number' and ast.kind[environment] == 'nil' then

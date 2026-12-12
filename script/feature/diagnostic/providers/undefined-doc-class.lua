@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local docType = require 'feature.diagnostic.doc-type'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 --- 去掉括号，返回基础类型表达式。
 ---@param ast LuaParser.Ast
@@ -23,9 +24,12 @@ local function undefinedDocClassProvider(param, callback)
     local ast = param.ast
     local vm, uri = param.scope.vm, param.uri
     local types = docType.fileTypes(ast)
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'class' then
             for _, base in ipairs(docType.classBases(ast, node)) do
+                checkpoint()
                 local target = unwrapParen(ast, base)
                 if ast.kind[target] == 'cat-name' then
                     local name = ast.data[target]

@@ -4,6 +4,12 @@ local guide = require 'parser.guide'
 local M = {}
 
 local codeMap = {
+    LOCAL_LIMIT          = 'local-limit',
+    REDEFINED_LABEL      = 'redefined-label',
+    NO_VISIBLE_LABEL     = 'no-visible-label',
+    JUMP_LOCAL_SCOPE     = 'jump-local-scope',
+    SET_CONST            = 'set-const',
+    GLOBAL_NOT_DECLARED  = 'global-not-declared',
     ['break-outside-loop']    = 'break-outside',
     ['expected-expression']   = 'miss-exp',
     ['expected-end']          = 'miss-end',
@@ -69,6 +75,12 @@ local parserCodes = {
 }
 
 local messages = {
+    ['local-limit']            = 'More than 200 local variables are active in this function.',
+    ['redefined-label']        = 'A label with this name is already visible.',
+    ['no-visible-label']       = 'No label with this name is visible here.',
+    ['jump-local-scope']       = 'This jump enters the scope of a local variable.',
+    ['set-const']              = 'Cannot assign to a constant variable.',
+    ['global-not-declared']    = 'This global variable has not been declared.',
     ['break-outside']          = '<break> not inside a loop.',
     ['miss-exp']               = '<exp> expected.',
     ['miss-end']               = 'Miss corresponding `end`.',
@@ -102,7 +114,7 @@ for _, code in ipairs(parserCodes) do
     M.validCodes[codeMap[code] or code] = true
 end
 
---- 把快照错误码映射为对外诊断码与消息。
+--- 把解析或绑定错误码映射为对外诊断码与消息。
 ---@param code string
 ---@return string public
 ---@return string message
@@ -111,9 +123,10 @@ function M.describe(code)
     local message = messages[public]
         or messages[code]
         or 'Unknown syntax error.'
-    return public, message
+    return public, ls.locale.get(message) or message
 end
 
+--- 按编译错误的级别与禁用规则输出诊断。
 ---@param callback fun(diag: Feature.Diagnostic)
 ---@param code string
 ---@param start integer

@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 --- 判断值是否为标记了 `async` 的函数签名。
 ---@param value? VM.Value
@@ -52,9 +53,21 @@ end
 local function awaitInSyncProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
+    local checkpoint = newCheckpoint(500)
+    local beforeQuery = newCheckpoint(1)
+
+    ---@async
+    ---@param node integer
+    ---@return VM.Value?
+    local function evaluate(node)
+        beforeQuery()
+        local value = vm:evaluate(uri, node)
+        return value
+    end
 
     local functions = {}
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'function' then
             local start, finish = guide.getRange(ast, node)
             functions[#functions+1] = {
@@ -66,11 +79,13 @@ local function awaitInSyncProvider(param, callback)
     end
 
     --- 返回包含指定位置的最内层函数。
+    ---@async
     ---@param offset integer
     ---@return integer?
     local function enclosingFunction(offset)
         local selected, selectedWidth
         for _, info in ipairs(functions) do
+            checkpoint()
             if info.start <= offset and offset < info.finish then
                 local width = info.finish - info.start
                 if not selectedWidth or width < selectedWidth then
@@ -84,11 +99,13 @@ local function awaitInSyncProvider(param, callback)
     ---@type table<integer, { call: integer, index: integer }>
     local argumentFunctions = {}
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'call' or kind == 'safe-call' then
             local callee = ast.first[node]
             local argument = callee and ast.next[callee]
             local index = 0
             while argument do
+                checkpoint()
                 if ast.kind[argument] == 'function' and not argumentFunctions[argument] then
                     argumentFunctions[argument] = {
                         call  = node,
@@ -108,23 +125,24 @@ local function awaitInSyncProvider(param, callback)
         if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
             index = index + 1
         end
-        local value = callee and vm:evaluate(uri, callee)
+        local value = callee and evaluate(callee)
         if isAsyncParameter(value, index + 1) then
             asyncArguments[functionNode] = true
         end
     end
 
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'call' or kind == 'safe-call' then
             local start = guide.getRange(ast, node)
             local functionNode = enclosingFunction(start)
             if functionNode then
                 local asyncContext = asyncArguments[functionNode]
-                                   or isAsyncValue(vm:evaluate(uri, functionNode))
+                                   or isAsyncValue(evaluate(functionNode))
                 local callee = ast.first[node]
                 if  not asyncContext
                 and callee
-                and isAsyncValue(vm:evaluate(uri, callee)) then
+                and isAsyncValue(evaluate(callee)) then
                     local calleeStart, calleeFinish = guide.getRange(ast, callee)
                     callback {
                         code    = 'await-in-sync',

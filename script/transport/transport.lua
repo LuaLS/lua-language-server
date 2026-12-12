@@ -10,6 +10,28 @@ function M:__init()
     self.requestMap = {}
     ---@type table<integer|string, Task>
     self.pendingMap = {}
+    ---@type table<Task, true>
+    self.clientCanceled = ls.util.weakKTable()
+    ---@type table<Task, table>
+    self.serverCancelData = ls.util.weakKTable()
+end
+
+--- 按客户端的 $/cancelRequest 取消等待中的请求。
+---@param id integer|string
+function M:cancelByClient(id)
+    local task = self.pendingMap[id]
+    if not task then
+        return
+    end
+    self.clientCanceled[task] = true
+    task:cancel()
+end
+
+--- 声明请求可由服务端取消，服务端取消时以 ServerCancelled 携带 data 响应。
+---@param task Task
+---@param data table
+function M:allowServerCancel(task, data)
+    self.serverCancelData[task] = data
 end
 
 function M:write(data)
@@ -81,7 +103,8 @@ function M:next()
                 return true
             end
 
-            local task = ls.task.create(data)
+            local task
+            task = ls.task.create(data)
                 : onResolved(function (result)
                     if not handlePending() then
                         return
@@ -99,12 +122,13 @@ function M:next()
                         return
                     end
 
-                    local function pushError(code, message)
+                    local function pushError(code, message, errData)
                         self:write {
                             id    = data.id,
                             error = {
                                 code    = code,
                                 message = message,
+                                data    = errData,
                             },
                         }
                     end
@@ -113,12 +137,17 @@ function M:next()
                         return
                     end
                     if err == ls.task.REJECT_CANCELED then
+                        local serverCancelData = not self.clientCanceled[task] and self.serverCancelData[task]
+                        if serverCancelData then
+                            pushError(ls.spec.ErrorCodes.ServerCancelled, 'Request `{method}` was cancelled by server.' % data, serverCancelData)
+                            return
+                        end
                         pushError(ls.spec.ErrorCodes.RequestCancelled, 'Request `{method}` was cancelled.' % data)
                         return
                     end
                     if type(err) == 'table' then
                         xpcall(function ()
-                            pushError(err.code, err.message)
+                            pushError(err.code, err.message, err.data)
                         end, function (...)
                             local msg = log.error(...)
                             pushError(ls.spec.ErrorCodes.InternalError, msg)
@@ -150,16 +179,15 @@ function M:next()
 end
 
 ---@async
----@return (fun(): Task), nil, nil, fun(err: string)
+---@return (async fun(): Task), nil, nil, fun(err?: string)
 function M:listen()
     ---@async
-    return function ()
-        local task = self:next()
-
-        return task
-    end, nil, nil, function (err)
+    local function nextTask()
+        return self:next()
+    end
+    return nextTask, nil, nil, function (err)
         for _, task in pairs(self.pendingMap) do
-            task:reject(err)
+            task:cancel(err or ls.task.CLOSED)
         end
     end
 end

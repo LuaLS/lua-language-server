@@ -217,7 +217,32 @@ function ls.vm.mergeFieldSources(left, right)
     return result
 end
 
-local sameSlot
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen? table<VM.Type, table<VM.Type, true>>
+---@return boolean
+local function sameSlot(left, right, seen)
+    local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
+    if not leftUnion and not rightUnion then
+        return ls.vm.sameTypeMember(left, right, seen)
+    end
+    if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
+        return false
+    end
+    for _, member in leftUnion:each() do
+        local found = false
+        for _, other in rightUnion:each() do
+            if ls.vm.sameTypeMember(member, other, seen) then
+                found = true
+                break
+            end
+        end
+        if not found then
+            return false
+        end
+    end
+    return true
+end
 
 ---@param left? VM.Value
 ---@param right? VM.Value
@@ -346,33 +371,6 @@ function ls.vm.asType(value)
         ---@cast value VM.Type
         return value
     end
-end
-
----@param left? VM.Value
----@param right? VM.Value
----@param seen? table<VM.Type, table<VM.Type, true>>
----@return boolean
-sameSlot = function (left, right, seen)
-    local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
-    if not leftUnion and not rightUnion then
-        return ls.vm.sameTypeMember(left, right, seen)
-    end
-    if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
-        return false
-    end
-    for _, member in leftUnion:each() do
-        local found = false
-        for _, other in rightUnion:each() do
-            if ls.vm.sameTypeMember(member, other, seen) then
-                found = true
-                break
-            end
-        end
-        if not found then
-            return false
-        end
-    end
-    return true
 end
 
 ---@param leftType VM.Type
@@ -670,7 +668,14 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
             if sourceField.optional and not targetField.optional then
                 return finish(false)
             end
-            local compatible = canCast(sourceField.value, targetField.value, strict, seen, depth + 1)
+            local expected = targetField.value
+            if targetField.optional then
+                local values = ls.vm.createUnion()
+                values:add(expected)
+                values:add(nil)
+                expected = values:result()
+            end
+            local compatible = canCast(sourceField.value, expected, strict, seen, depth + 1)
             if compatible == false then
                 return finish(false)
             end
@@ -700,7 +705,7 @@ local function missesRequiredFieldDueToDynamicStringKey(source, targetFields)
     for key in pairs(source) do
         if type(key) == 'string' then
             fields[key] = true
-        elseif basicKind(key, ls.vm.asType(key)) == 'string' then
+        elseif type(key) == 'table' and basicKind(key, ls.vm.asType(key)) == 'string' then
             hasDynamicStringKey = true
         end
     end

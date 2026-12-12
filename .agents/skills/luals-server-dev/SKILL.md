@@ -1,7 +1,7 @@
 ---
 name: luals-server-dev
-description: '用于开发 lua-language-server server 仓库的项目 skill。适用于修改 parser、LuaCats、Node runtime、VM/coder、tracer narrowing、language-server/LSP、workspace scope、configuration 或 tests。也适用于 completion（补全）相关的一切：字段/成员补全、word 与关键字补全、字符串枚举补全、luadoc 补全、setmetatable/metatable/__index 推导、workspaceWord/showWord 词补全、postfix、definition、hover 等 feature 行为。包含项目架构、模块分工、代码风格、调试流程与验证命令。'
-argument-hint: '请描述你要修改的子系统或功能，例如 parser 语法、tracer narrowing、completion 补全（字段/word/metatable/luadoc/字符串枚举）、LSP 请求处理。'
+description: '用于开发 lua-language-server server 仓库的项目 skill。适用于修改 parser、LuaCats、快照 AST、VM 求值与流收窄、language-server/LSP、workspace scope、configuration 或 tests。也适用于 completion（补全）相关的一切：字段/成员补全、word 与关键字补全、字符串枚举补全、luadoc 补全、setmetatable/metatable/__index 推导、workspaceWord/showWord 词补全、postfix、definition、hover 等 feature 行为。包含项目架构、模块分工、代码风格、调试流程与验证命令。'
+argument-hint: '请描述你要修改的子系统或功能，例如 parser 语法、VM 流收窄、completion 补全（字段/word/metatable/luadoc/字符串枚举）、LSP 请求处理。'
 ---
 
 # LuaLS Server 开发
@@ -10,12 +10,12 @@ argument-hint: '请描述你要修改的子系统或功能，例如 parser 语�
 
 ## 何时使用
 - 需要新增或修改 parser、AST、LuaCats 相关行为。
-- 需要新增或修改 Node runtime 类型、类型推断或 narrowing。
-- 需要排查 VM coder 输出、tracer narrowing、flow 相关问题。
+- 需要新增或修改 VM 类型、类型推断或收窄。
+- 需要排查 AST 绑定、VM 求值或读点可达性。
 - 需要实现或调整 completion 补全：字段补全、word/关键字补全、字符串枚举、luadoc 补全、
   setmetatable/metatable/__index 推导、workspaceWord/showWord 词补全、postfix 等。
 - 需要实现或调整 language-server、feature 下的其他 LSP 功能（definition、hover 等）。
-- 需要在 test/parser、test/node、test/coder、test/feature 中新增、迁移或修复测试。
+- 需要在 `test/parser`、`test/vm`、`test/feature`、`test/lsp` 中新增或修复测试。
 - 在动手编辑前，需要快速了解仓库约束、代码风格和验证命令。
 
 ## 仓库入口
@@ -23,19 +23,25 @@ argument-hint: '请描述你要修改的子系统或功能，例如 parser 语�
 - 测试启动链路：`main.lua` 在 `ls.args.TEST` 模式下进入 `test.lua`。
 - 全局启动对象：`script/luals.lua` 中初始化的 `ls`。
 
+## 当前实机诊断环境（2026-12-12）
+用户同时在 VS Code 和 VS Code Insiders 中打开本项目，两个窗口分别运行 v3、v4。VS Code Operator MCP 目前只能访问 v3 窗口，其问题面板为 0 不能证明 v4 已清零。用户计划在 v4 大体完善后切换到 v4 自举，切换后重新确认窗口和版本。
+当前 v4 实机结果以 D:\Github\vscode-lua-new\server\log\service.log 的 verb 日志为准。核对进程、初始化工作区和诊断进度，按 URI 取最后一次 publishDiagnostics（空数组清除旧结果）。用下述 test-project 串行复现并对照诊断明细，先排查文件范围、配置和 require 可见性差异。
+
 ## 开发规则
-- 从 server 根目录运行测试：`bin\\lua-language-server.exe --test <suite-or-file>`。
+- 从 server 根目录运行测试：`bin\lua-language-server.exe --test <suite-or-file>`。
 - 正常功能开发不要运行 `PreCompile` 或 `Compile` 任务。
 - 改动保持小而聚焦，避免无关重构和整仓格式化。
 - 临时调试输出统一放到 `tmp/`。
 - 批量快照扫描（`--test project.snapshot --test-project=<path>`）必须带 `--mem-limit=2`，且不要并发跑多个扫描进程；
-  峰值观察与复现脚本见 [workflow and style](./references/workflow-and-style.md) 的「批量扫描与内存护栏」。
+  需要逐文件诊断明细时，在同一命令加 `--loglevel=verb` 并读取 `log/test.log`，不改扫描代码、不另启 LSP。
+  完整命令、日志位置与内存护栏见 [workflow and style](./references/workflow-and-style.md#批量扫描与内存护栏)。
 - **新增文件可以，但尽量不要删除文件**：`del`/`rm` 等删除操作会被拦截，需用户手动确认。尽量复用已有文件或就地修改；确需清理时先征询用户。
-- `explore/coder-flow-graph` 已移除旧 tracer，替代流图尚未落地。先区分普通类型运算和跨语句收窄，不能把已删除的机制当作扩展入口。
+- 当前收窄和读点可达性由 `script/vm/flow.lua` 和 `script/vm/flow-read.lua` 负责；旧 Node、Coder 和 tracer 已退役，只作历史对照。
 - 新增能力前先查 [模块复用入口](./references/module-map.md)：明确谁生产数据、谁拥有状态、谁消费结果，再决定是否需要新抽象。
 - 查看 VS Code「问题」面板、重启 LuaLS 和验证全局诊断完成，按 [VS Code 问题面板与 LuaLS 日志](./references/workflow-and-style.md#vs-code-问题面板与-luals-日志) 操作。命令行扫描不能代替问题面板。
+- 之前能调用的 MCP 突然失联时，停止当前任务，提醒用户新建并切换会话，生成交接文件后等待；不反复重试或绕过。背景与交接要求见 [MCP 会话失联](./references/workflow-and-style.md#mcp-会话失联)。
 - Windows PowerShell 写入文件必须指定 `-Encoding UTF8`（默认 GBK/UTF-16 LE 会破坏源码）；项目源码统一 UTF-8 无 BOM。
-- 测试 harness（`TEST_INDEX` / `TEST_COMPLETION`）运行在**裸环境，无标准库**。用例若需 `string`/`table`/`ipairs`/`select` 等标准库函数，用 `--!include <name>` 宏手动导入（见 `test/include.lua` 的 `test.includeCodes`），或自行定义。用例尽量写抽象通用代码。
+- `test/feature/init.lua` 的 `TEST_FRAME` 默认不加载标准库。用例若需 `string`/`table`/`ipairs`/`select` 等标准库函数，用 `--!include <name>` 导入夹具（见 `test/include.lua`），或自行定义。用例尽量写抽象通用代码。
 
 ## 使用步骤
 1. 先看 [architecture](./references/architecture.md)，确认你要改的能力属于哪个子系统。
@@ -51,7 +57,7 @@ argument-hint: '请描述你要修改的子系统或功能，例如 parser 语�
 
 > 注：已搁置方向的调研结论见 [tree-sitter 预研记录](./references/tree-sitter-pre-research.md)（已暂停，重启前先读该文档第 5 节与第 8 节）。
 >
-> 注：已知问题见 [known-issues](./references/known-issues.md)。
+> 注：旧引擎问题排查记录见 [known-issues](./references/known-issues.md)（历史参考）。
 >
 > 注：assert 签名注解收窄规划见 [assert-narrow-plan](./references/assert-narrow-plan.md)。
 >
@@ -59,8 +65,7 @@ argument-hint: '请描述你要修改的子系统或功能，例如 parser 语�
 
 ## 快速路由
 - 改 parser 或语法：先看 [architecture](./references/architecture.md) 和 `script/parser/`。
-- 改类型节点或 runtime：先看 [module map](./references/module-map.md) 和 `script/node/`。
-- 改 VM、coder、tracing、flow：先看 [module map](./references/module-map.md) 和 `script/vm/`。
+- 改 VM 值、类型、绑定、求值或流收窄：先看 [module map](./references/module-map.md) 和 `script/vm/`。
 - 改 LSP 请求处理：重点看 `script/language-server/` 和 `script/feature/`。
 - 改长耗时任务的让出点、取消逻辑或进度条：先看 [task-await-progress](./references/task-await-progress.md)。
 - 改 completion：重点看 `script/feature/completion/`、`script/feature/text-scanner.lua` 和 completion tests。
@@ -69,9 +74,9 @@ argument-hint: '请描述你要修改的子系统或功能，例如 parser 语�
 ## 高价值触发词
 - "修改 parser"
 - "新增 LuaCats 语法"
-- "增加 node type"
-- "排查 tracer narrowing"
-- "检查 middle code"
+- "修改 VM 类型"
+- "排查读点收窄"
+- "检查 AST 绑定"
 - "修复 completion provider"
 - "实现 LSP feature"
 - "增加 feature test"

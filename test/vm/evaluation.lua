@@ -216,6 +216,27 @@ return value
 ]], 'boolean')
 
 expectReturnType([[
+---@alias legacy-result.item integer
+---@type legacy-result.item[]?
+local value
+return value
+]], 'legacy-result.item[] | nil')
+
+expectReturnType([[
+---@alias legacy-result.item integer
+---@type legacy-result.item[]
+local value
+return value[1]
+]], 'integer')
+
+expectReturnType([[
+---@alias integer-integer boolean
+---@type integer-integer
+local value
+return value
+]], 'never')
+
+expectReturnType([[
 ---@alias Identity<T> `T`
 ---@type Identity<42>
 local value
@@ -5550,6 +5571,15 @@ expectReturnType([[
 local value
 return value or false
 ]], 'string | false')
+
+expectReturnType([[
+local function save(flag)
+    if flag then
+        return true
+    end
+end
+return save(true)
+]], 'true | nil')
 
 expectReturnType([[
 ---@type any

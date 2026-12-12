@@ -21,9 +21,13 @@ else
     math_type = math.type
 end
 
+---@type table<table, true?>
 local statusVisited
+---@type string[]
 local statusBuilder
+---@type integer
 local statusDep
+---@type { newline: string, indent: string, depth: integer }
 local statusOpt
 
 local defaultOpt = {

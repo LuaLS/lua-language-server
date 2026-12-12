@@ -4,11 +4,11 @@
 
 本仓库在 4.0.0 重构分支，按 [rewrite-ast-vm](openspec/changes/rewrite-ast-vm/design.md) 建设新语义引擎。子线程生成可序列化的 AST 快照，主线程通过 `ls.vm` 按需绑定和求值。快照变化时同时失效绑定图和求值缓存；声明索引只更新变更文件的贡献。
 
-[main.lua](main.lua) 已启动常规 LSP；[script/language-server/init.lua](script/language-server/init.lua) 注册补全、悬浮、跳转和诊断请求，并由 `script/feature/` 消费新 AST 与 VM。功能迁移仍未全部完成，尤其是绑定阶段诊断尚未接入 LSP。`test.lua` 加载当前启用的基础、快照、VM、项目、文件、配置、LSP 协议和 feature 测试。旧 AST、Coder、Node、tracer 和 VM 的实现说明只用于历史对照，不是当前开发入口。
+[main.lua](main.lua) 已启动常规 LSP；[script/language-server/init.lua](script/language-server/init.lua) 注册补全、悬浮、跳转和诊断请求，并由 `script/feature/` 消费新 AST 与 VM。绑定阶段诊断已接入 LSP，其他功能仍在迁移。`test.lua` 加载当前启用的基础、快照、VM、项目、文件、配置、LSP 协议和 feature 测试。旧 AST、Coder、Node、tracer 和 VM 的实现说明只用于历史对照，不是当前开发入口。
 
 文档入口与归档边界见[文档地图](.agents/docs/README.md)。
 
-- **当前优先事项（2026-12-02 用户确认）**：把 `test/parser`、`test/coder`、`test/node`、`test/feature` 里的旧测试依次迁移到新测试。这四个目录迁移完成之前，不做其他开发或迁移工作，也不推进其他 OpenSpec 任务。迁移阶段允许自行迭代（2026-12-03 用户确认）：遇到设计问题或高难度取舍时询问用户，其余情况持续自行推进并汇报。
+- `test/parser`、`test/coder`、`test/node`、`test/feature` 的旧测试已完成迁移或按确认的范围对账。当前套件从 [test.lua](test.lua) 注册；迁移证据和后续功能待办分别见[重构任务清单](openspec/changes/rewrite-ast-vm/tasks.md)与[文档地图](.agents/docs/README.md)。保留的禁用探针不是活动测试。
 
 ## 项目实践
 
@@ -44,13 +44,13 @@
 1. 修改解析器、VM 或语言功能前，先读[诊断工作流程](.agents/docs/diagnostic-workflow.md)和 [luals-server-dev](.agents/skills/luals-server-dev/SKILL.md) 及其相关参考资料。引用旧引擎或旧测试入口的段落只作历史参考，以当前源码和测试入口为准。
 2. 改收窄或诊断前先读相关[事实台账](.agents/skills/luals-server-dev/references/facts)。先判断源码和注解是否合理，再排查误报。不要用上游 master 的二进制或输出作为判据。台账只记实测事实与反例，轮次摘要写入[诊断实践纪要](.agents/docs/diagnostic-history.md)。
 3. 功能变更按 [OpenSpec 配置](openspec/config.yaml)规划、验证和归档；若新引擎尚无目标工程诊断入口，明确记录基线不可测，不拿旧引擎结果替代。
-4. 代码改动收尾前，查看当前工作区的 VS Code「问题」面板，按本轮范围核对并尝试修复 error、warning、information，再复查；不处理 hint，不以扫描本仓库替代面板。无法复查或仍有未解决项时如实说明。
+4. 代码改动收尾前，查看当前工作区的 VS Code「问题」面板，按本轮范围核对并尝试修复 Error、Warning 和不带 `Unnecessary` 标签的 Information，再复查；不处理 Hint，不以扫描本仓库替代面板。无法复查或仍有未解决项时如实说明。
 
 ## 当前模块与测试入口
 
 - 解析：[init.lua](script/parser/init.lua) 是 Lua 解析入口；[expression.lua](script/parser/expression.lua) 负责表达式，[lexer.lua](script/parser/lexer.lua) 负责分词、注释和字面量扫描，[cats.lua](script/parser/cats.lua) 负责 LuaCats。[guide.lua](script/parser/guide.lua) 负责快照位置访问，[worker.lua](script/parser/worker.lua) 负责子线程解析。线程通道只传字符串、数字、布尔值及由这些值构成的普通表，不传函数、userdata、协程或带元行为的对象。
 - VM：[init.lua](script/vm/init.lua) 声明 `ls.vm` 并统一加载模块；[vm.lua](script/vm/vm.lua) 管理发布、声明索引及缓存，[ast.lua](script/vm/ast.lua) 负责绑定，[semantic.lua](script/vm/semantic.lua) 负责基础求值，[field.lua](script/vm/field.lua) 负责字段查找，[flow.lua](script/vm/flow.lua) 负责当前的局部判空收窄，[flow-read.lua](script/vm/flow-read.lua) 负责读点可达的局部与字段写入，[type.lua](script/vm/type.lua) 负责抽象类型。
-- LSP 迁移以[重构任务清单](openspec/changes/rewrite-ast-vm/tasks.md)为准。迁移旧回归时可参考历史预期；若与新设计冲突，先讨论，不照搬旧行为。语义功能应复用 VM 查询，不自行扫描文本推断语义。
+- 尚未恢复的 LSP 功能见[LSP 恢复待办](.agents/docs/lsp-restoration-tasklist.md)和[重构任务清单](openspec/changes/rewrite-ast-vm/tasks.md)。历史预期仅供对照；若与现行设计冲突，先讨论，不照搬旧行为。语义功能应复用 VM 查询，不自行扫描文本推断语义。
 - 新机器执行 [make.bat](make.bat) 所示步骤构建仓库自带的宿主。宿主支持本分支的 Lua 扩展，不用上游发布版替代；只改 Lua 脚本不用重编译，不运行 `PreCompile` 或 `Compile` 任务。
 - 在 `server` 根目录运行 `bin\lua-language-server.exe --test <suite>`；不带筛选器会运行当前启用的全部套件。AST、基础语义、流分析分别验收；事实台账引用用 `--test tools.facts` 校验。
 - 目录夹具用 `bin\lua-language-server.exe --test project.snapshot --mem-limit=2`。经授权测试其他目录时，传 `--test-project=<实际路径>`，不要并发运行多个扫描进程。目录求值完成数不等于诊断数。

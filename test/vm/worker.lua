@@ -7,7 +7,7 @@ do
     local worker = require 'parser.worker'
     ---@type fun(method: string, input: VM.ParseInput): LuaParser.Ast?
     local resolve = worker.resolve
-    local result = resolve('unknown', { text = '' })
+    local result = resolve('unknown', { text = '', version = 1, configRevision = 1 })
     lt.assertEquals(result, nil)
 end
 

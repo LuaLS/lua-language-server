@@ -39,16 +39,19 @@ local function testRequire(modname)
     local path, err = package.searchpath(modname, package.path)
     if not path then
         error('module not found: ' .. modname .. '\n' .. (err or ''), 2)
+        return
     end
     local f, ferr = io.open(path, 'r')
     if not f then
         error('cannot open: ' .. path .. '\n' .. (ferr or ''), 2)
+        return
     end
     local src = f:read('*a')
     f:close()
     local chunk, lerr = load(src, '@' .. path, 't')
     if not chunk then
         error(lerr, 2)
+        return
     end
     package.loaded[modname] = false
     package.loaded[modname] = chunk()

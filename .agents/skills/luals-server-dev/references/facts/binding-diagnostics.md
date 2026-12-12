@@ -1,8 +1,11 @@
 # 事实台账：绑定阶段诊断
 
-## 当前 LSP 接入边界（2026-12-11）
+## F14 绑定错误与语义诊断独立输出（2026-12-12）
 
-常规 LSP 已接入部分 `Feature.Diagnostic` 诊断；`VM.Graph.bindingDiagnostics` 目前仍未由 feature 诊断层消费。下方 F1/F2 的“LSP 消费者尚未接入”仅指绑定阶段诊断，不代表整个 LSP 诊断通道未接入。
+- 断言：六类绑定错误保持编译错误级别和同文件关联位置；只接受显式点名禁用。语义报告按码与起点保留首条，不覆盖同范围的绑定错误。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/feature/diagnostic/pull.lua`、`test/feature/diagnostic/push.lua` 覆盖绑定规则、禁用、UTF-8/16、冷热缓存及同范围三条报告。跳转找不到标签时标记标签名，不包含跳转关键字。
+- 代码：`script/feature/diagnostic/providers/binding.lua` 消费当前图，`script/feature/diagnostic/init.lua` 先过滤后去重。下方未接入说明为历史状态。
+- 状态：成立。换代时挂起的工作区和文件任务取消，未发布贡献和定时器清空；触发换代的任务自身也不再继续。无报告的块扫描同样可以让出和取消。
 
 ## F13 局部环境重绑的多路径注解
 

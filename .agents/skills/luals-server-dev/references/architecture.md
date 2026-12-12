@@ -7,9 +7,8 @@
 - `script/language-server/language-server.lua` 负责创建 server、启动 transport、分发任务并维护生命周期状态。
 
 ## 主要分层
-- `script/parser/`：lexer、parser、AST 构建。语法和 LuaCats 解析改动通常放这里。
-- `script/node/`：语义类型节点系统与 runtime helper。新增 node 模块必须在 `script/node/init.lua` 注册。
-- `script/vm/`：virtual file、coder pipeline、contribute 系统以及类型执行相关逻辑。
+- `script/parser/`：词法、语法、LuaCats 解析和可序列化 AST 快照构建。
+- `script/vm/`：快照发布、声明索引、语义绑定、求值与流分析。
 - `script/scope/`：workspace/document 的归属、reload 生命周期和 scope 级服务。
 - `script/feature/`：面向用户的语言特性，如 completion、definition 等 LSP 功能。
 - `script/language-server/`：LSP transport 接入、client capability 协商、请求分发。
@@ -17,23 +16,20 @@
 - `script/file/`、`script/filesystem/`、`script/runtime/`、`script/tools/`：底层平台、运行时与工具基础设施。
 
 ## 数据流
-1. 文件内容先由 scope/document 管理层追踪。
-2. parser 将源码编译成 AST。
-3. `VirtualFile` 用文档 AST 调 `Coder:makeFromAst`，或经 `Coder:makeFromFile` 交给 worker 解析并生成 middle code。worker 只返回代码和错误，不传 AST 或 Node 实例。
-4. `Coder:run(vfile)` 在主线程以该 scope 的 runtime 执行 middle code，填充节点映射，登记赋值、引用与清理动作。feature 通过 VM/VirtualFile 查询语义节点，而不是解释生成代码。
-5. Node 负责类型和取值运算；失效通过 `Node.RefModule` 传给 runtime。`withEval` 管理协程内求值上下文，外层锁退出时批量刷新，不能在锁内旁路清缓存。
-6. feature 消费 VM/Node；LSP capability 适配请求、坐标与协议结果。
+1. 文件层管理文本和版本，scope 管理文档归属与快照。
+2. parser worker 将源码转换成可序列化的 AST 快照；主线程只发布当前文档状态对应的结果。
+3. VM 发布或撤销快照时更新该文件的声明索引贡献，并同时失效绑定图与求值缓存。
+4. VM 按需绑定节点和求值，读点查询结合流图上的可达写入。feature 查询快照和 VM，LSP capability 负责协议和坐标转换。
 
 ## 重要边界
 - parser 改动应停留在 parser/AST 模块，不要把语法逻辑塞进 feature。
-- 新的语义值类型应放在 `script/node/`，并通过公开的 Node 接口暴露能力。
-- 当前实验分支已无 tracer/flow metadata，也无 `Variable.staticValue`。赋值记录和 `assignValue` 不是按读点计算的流值；`Node.Narrow` / `Node.Ternary` 仍能做普通类型运算，不等于跨语句收窄。
-- 流式 `@cast`、分支可达性、尾调用 `noreturn` 等历史实现可查 facts 和版本历史；显式 `@noreturn` 仍可用。规划中的流图由 coder 提供绑定、读写和控制流信息，复用 Node 值运算；它尚不是可调用 API。
+- 语义值与类型运算属于 VM；局部收窄和读点可达性分别见 `flow.lua`、`flow-read.lua`。不要从赋值列表直接推断读点处的值，也不要在 feature 层重复推断。
+- 旧 `VirtualFile`、Coder、Node 和 tracer 已退役。当前语义边界见[重构设计](../../../../openspec/changes/rewrite-ast-vm/design.md)与[事实台账](./facts/)。
 - LSP 协议路由属于 `script/language-server/`，具体功能行为属于 `script/feature/`。
 
-## 类型语义约定
+## 旧引擎类型语义与实现记录（历史参考）
 
-下文带旧 tracer、walker、`traceCallEqual` 或 `appendRef` 的链路是删除前的历史记录，用于复用语义约束和反例，不是当前实现入口。内联 `@as` 的解析与当次读取覆盖也要分别验证，不能由 AST 存在推定语义已接通。
+以下记录保留旧引擎的语义反例和实现取舍。文中的路径、测试结果及待修事项以当时版本为准；现行行为以当前测试、重构设计和事实台账为准。
 - **数组默认无 nil 元素**：`T[]` 等价于 `{ [integer]: T }`——用整数下标取值得到 `T`（不是 `T | nil`），
   只有显式写成 `T?[]`（元素类型是 `T?`）才需要 nil 检查。`Node.Array:get` 返回 `head` 即是此约定，
   不要在数组下标路径上补 nil。
@@ -90,7 +86,6 @@
 - `script/luals.lua`
 - `script/master.lua`
 - `script/language-server/language-server.lua`
-- `script/parser/compile.lua`
-- `script/node/init.lua`
+- `script/parser/init.lua`
 - `script/vm/init.lua`
 - `test.lua`

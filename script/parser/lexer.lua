@@ -272,7 +272,8 @@ function Lexer:splitCustomAlias(body)
     local tokens = self:parse(body)
     local sections = {}
     local allowed = { value = true, definition = true, hover = true, completion = true }
-    local section, contentStart
+    ---@type { name: string, start: integer }?
+    local section
     local function ignoreError() end
     while true do
         local token, _, start = tokens:peek()
@@ -287,7 +288,7 @@ function Lexer:splitCustomAlias(body)
                 if not name then
                     name, nextLine = body:match('^@([%a_][%w_]*)[ \t]*()$', start + 1)
                 end
-                if name and nextLine then
+                if name and type(nextLine) == 'number' then
                     local lineStart = start + 1
                     while lineStart > 1 and body:sub(lineStart - 1, lineStart - 1):match('[ \t]') do
                         lineStart = lineStart - 1
@@ -295,15 +296,18 @@ function Lexer:splitCustomAlias(body)
                     local previous = body:sub(lineStart - 1, lineStart - 1)
                     if lineStart == 1 or previous == '\n' or previous == '\r' then
                         if section then
-                            sections[section] = body:sub(contentStart, lineStart - 1)
+                            sections[section.name] = body:sub(section.start, lineStart - 1)
                         elseif body:sub(1, lineStart - 1):find('%S') then
                             return nil, start
                         end
                         if not allowed[name] or sections[name] then
                             return nil, start
                         end
-                        section = name
-                        contentStart = body:match('^\r\n()', nextLine) or body:match('^[\r\n]()', nextLine) or nextLine
+                        local _, newlineEnd = body:find('^\r\n', nextLine)
+                        if not newlineEnd then
+                            _, newlineEnd = body:find('^[\r\n]', nextLine)
+                        end
+                        section = { name = name, start = newlineEnd and newlineEnd + 1 or nextLine }
                     end
                 end
             end
@@ -311,7 +315,7 @@ function Lexer:splitCustomAlias(body)
         end
     end
     if section then
-        sections[section] = body:sub(contentStart)
+        sections[section.name] = body:sub(section.start)
     elseif body:find('%S') then
         sections.value = body
     end

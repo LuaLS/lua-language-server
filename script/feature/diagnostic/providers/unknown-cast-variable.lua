@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local globalScope = require 'feature.diagnostic.global-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -8,7 +9,9 @@ local function unknownCastVariableProvider(param, callback)
     local ast = param.ast
     local graph = param.scope.vm:getGraph(param.uri)
     local scope = globalScope.build(ast)
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'cat-cast' then
             local target = ast.first[node]
             while ast.kind[target] == 'field' or ast.kind[target] == 'paren' do

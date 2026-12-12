@@ -1,3 +1,5 @@
+local track = require 'feature.diagnostic.generation'
+
 ---@class Feature.Diagnostic.Scope: Class.Base
 ---@field scope Scope
 local M = Class 'Feature.Diagnostic.Scope'
@@ -10,6 +12,12 @@ M.task = nil
 ---@param scope Scope
 function M:__init(scope)
     self.scope = scope
+    scope:bindGC(self)
+end
+
+function M:__del()
+    self.refreshTimer?:remove()
+    self.task?:cancel()
 end
 
 ---@package
@@ -27,16 +35,18 @@ end
 ---@return Task
 function M:refreshNow()
     self.refreshTimer?:remove()
-    self.task?:reject(ls.task.REJECT_CANCELED)
+    self.task?:cancel()
 
     local scope = self.scope
-    self.task = ls.task.create()
+    local refresh = ls.task.create()
+    self.task = refresh
+    refresh
         ---@async
-        : execute(function (task)
+        : executeSync(function (task)
             ls.scope.waitReady(scope.uri)
             local prog <close> = ls.progress.create(scope.uri, ('正在诊断工作区: %s'):format(scope.name), 0.1)
             prog:onCancel(function ()
-                task:reject(ls.task.REJECT_CANCELED)
+                task:cancel()
             end)
 
             local uris = {}
@@ -56,6 +66,13 @@ function M:refreshNow()
                 end
             end
             table.sort(uris)
+            for _, uri in ipairs(uris) do
+                if scope:getDocument(uri) and not scope:awaitSnapshot(uri) then
+                    task:cancel()
+                    return
+                end
+            end
+            track(scope.vm, task)
             local total = #uris
             prog:setMessage('%d/%d' % { 0, total })
 
@@ -70,7 +87,7 @@ function M:refreshNow()
                         diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
                         document.diagnostic = diagnostic
                     end
-                    local fileResults, err = diagnostic:refreshNow():await()
+                    local fileResults, err = diagnostic:refreshNow():awaitChild()
                     if err then
                         task:reject(err)
                         return
@@ -86,5 +103,5 @@ function M:refreshNow()
             task:resolve(results)
         end)
 
-    return self.task
+    return refresh
 end

@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 local assignment = require 'feature.diagnostic.assignment'
 
 --- 判断声明的第 `index` 个名字是否能取到值。
@@ -18,12 +19,15 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function closeNonObjectProvider(param, callback)
     local ast = param.ast
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'local' then
             local _, values = assignment.split(ast, node)
             local name = ast.first[node]
             local index = 0
             while name and ast.kind[name] == 'name' do
+                checkpoint()
                 index = index + 1
                 local attribute = ast.first[name]
                 if  ast.kind[attribute] == 'attribute'

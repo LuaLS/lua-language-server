@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 --- 读取字面量数字值。
 ---@param ast LuaParser.Ast
@@ -16,7 +17,9 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function countDownLoopProvider(param, callback)
     local ast, text = param.ast, param.text
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'for-numeric' then
             local name = ast.first[node]
             local init = name and ast.next[name]

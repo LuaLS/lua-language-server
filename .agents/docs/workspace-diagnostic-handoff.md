@@ -2,29 +2,57 @@
 
 ## 接手摘要
 
-- **分支：`rewrite-ast-vm`。** 已接通 `project.snapshot` 和 LSP pull。真实项目报告从本阶段的 2025 条降到 328 条；剩余报告还没逐项分诊，不能全部算作误报。
-- **v4 项目扫描（2026-12-11 交接复跑）：** 项目 294 个文件、标准库 20 个、配置库 16 个，三组均无语法错误；诊断分别为 **328 / 0 / 0 条**，诊断墙钟 **30.088 秒**，诊断后堆 **139.41 MiB**。
+- **分支：`rewrite-ast-vm`。** 已接通 `project.snapshot` 和 LSP push/pull；已接入六类绑定错误。当前工作区改前 297 文件、68 条 Hint，诊断 32.671 秒、GC 后堆 144.55 MiB；改后 301 文件、70 条 Hint，38.741 秒、146.69 MiB。新增两条来自 LSP 用例的 `redefined-local`，无 Error、Warning 或 Information。
+- **目标工程（2026-12-12）：** v4 前后各扫描 438 个文件，均为 110 条 Hint，URI、诊断码和字节范围一致。诊断墙钟 9.476 → 12.245 秒，GC 后堆 157.73 → 157.99 MiB；标准库诊断为 0。
+- **v4 项目扫描（2026-12-11，当前工作区）：** 项目 296 个文件、标准库 20 个、配置库 16 个，三组均无语法错误；诊断分别为 **66 / 0 / 0 条**。`param-type-mismatch`、`return-type-mismatch`、`unused-vararg`、`lowercase-global` 与 `deprecated` 均已清零。拆分返回诊断后曾报 8 条 `implicit-return`，包括原 `missing-return` 的 3 条，核对并修补后两码均为 0。未关闭诊断规则，其他诊断码计数不变。
 - **VS Code 问题面板（最近一次已确认的结果）：** 编辑器实际运行的 v3.19.2 在当前工作区完成 321 个文件的全局诊断，日志耗时 14.660 秒、无取消；随后通过 MCP 读取为 0 条（不计 hint）。面板与 v4 扫描的版本、文件范围和诊断覆盖不同，不互相替代。
-- **验收边界：** 正确性优先，约 31 秒的诊断耗时暂可接受。未统一 v3/v4 的文件范围、配置及诊断覆盖，[OpenSpec 任务 4.4](../../openspec/changes/rewrite-ast-vm/tasks.md) 仍不勾选；`VM.Graph.bindingDiagnostics` 也尚未接入 `Feature.Diagnostic`。
+- **验收边界：** 本轮验证协作让出与换代取消，不承诺单次同步 VM 查询延迟；上述耗时不是 v3/v4 同口径比较。[OpenSpec 任务 4.4](../../openspec/changes/rewrite-ast-vm/tasks.md) 仍不勾选。收尾问题面板无 Information 及以上报告。
+
+## 外部目标当前状态
+
+目标 `D:\Github\vscode-lua\server`（`a58fc7b01` 加未暂存改动）最新复扫 438 个项目文件，**0 Error、0 Warning、0 Information、110 Hint**，语法错误和标准库报告均为 0。验收计 Error、Warning 和不带 `Unnecessary` 的 Information，不计 Hint。目标已获授权修复与告警直接相关的运行逻辑，改动保持未暂存、未提交。
+
+```powershell
+bin\lua-language-server.exe --test project.snapshot --test-project=D:\Github\vscode-lua\server --mem-limit=2 --loglevel=verb
+```
+
+LuaDoc 插件、JSON 编码、日志路径、文件操作、协程关闭队列和可视化入口均通过目标运行验证。已知 FFI 错误传播和声明比较缺陷不属于这次清零后的报告，仍只记录、未修改；详见[诊断实践纪要](diagnostic-history.md)。
+
+### v3/v4 对照续修（2026-12-12）
+
+- 目标窗口的 v3 面板从 65 条 Warning 降至 0。最终重启后，日志确认同一 URI 的 449 个文件诊断完成、耗时 11.217 秒且无取消，再读取面板为 0；不以重启瞬间的空面板验收。
+- v4 修复分支、循环和嵌套块内 `return-type-mismatch` 漏报，复用 `return-visitor` 的函数边界。目标补准确声明，并修复拼写建议失败、FFI 缺声明/空引用、文档构建依赖 CLI 全局参数、非字符串键误入全局名字索引等真实问题。
+- 目标最终 v4 复扫仍为 438 个文件、110 条 Hint，无语法错误或标准库报告，诊断墙钟 9.512 秒。本仓自扫 297 个项目文件、68 条 Hint，标准库与配置库报告为零；全量测试和当前面板复查通过。
+- 目标十二个相关套件通过；带点号套件名的筛选器使用 Lua 模式，如 `--name=^plugins%.test$`，确认实际输出了套件运行记录。目标仍不暂存、不提交。
+- 具体分类、回归证据和未扩大的语义边界见[本轮纪要](diagnostic-history.md#vm-重写)与[返回事实台账](../skills/luals-server-dev/references/facts/returns.md#诊断分支和循环中的返回类型)。清零不代表 v3/v4 覆盖完全一致。
 
 ## 接手步骤
 
 在 server 根目录运行。同一时间只跑一个测试或项目扫描进程：
 
 ```powershell
-bin\lua-language-server.exe --test project.snapshot --test-project=D:\github\vscode-lua-4\server --mem-limit=2
+bin\lua-language-server.exe --test project.snapshot --test-project=D:\Github\vscode-lua-new\server --mem-limit=2
 bin\lua-language-server.exe --test feature.diagnostic-vm --mem-limit=2
 bin\lua-language-server.exe --test --mem-limit=2
 ```
 
 换工作区时替换 `--test-project` 的路径。要复查 VS Code，按 [VS Code 问题面板与 LuaLS 日志](../skills/luals-server-dev/references/workflow-and-style.md#vs-code-问题面板与-luals-日志) 操作。必要时执行 `lua.startServer`，确认当前工作区全局诊断跑完才读面板；刚重启时的 0 条不是完成证据。若同一路径在多个窗口打开，仅凭 MCP 的工作区路径无法区分它们。
 
-1. 从 328 条基线重新按文件和诊断码取明细，先判断源码和注解是否合理，再为确认的误报补最小反例。上一轮临时明细导出与探针已移除，不要复用旧计数或历史扫描入口。
-2. 先看 [glob.lua](../../script/tools/glob.lua) 的 `options` 和 `patternMap`：它们在实例上初始化，不属于原型表。以“实例调用成立、原型直接调用仍报告”为反例，不能把实例字段合并进原型。其他待核对方向包括跨函数共享状态和多返回值相关收窄；先从新明细确认，不预判成因。
+1. 每个目标从各自最近核实的明细对账，区分新误报和真实问题；不要以诊断总数为唯一验收指标。需明细时在同一快照扫描命令加 `--loglevel=verb`，从 `log/test.log` 查看按文件记录的完整报告。
+2. [glob.lua](../../script/tools/glob.lua) 通过实例接收者契约保留 `options`、`patternMap` 和 `interface` 的实例身份，没有将它们并入原型。反例验证已明确标注为原型类的实参以及直接访问原型缺失字段时仍报告；未改变原始开放表的相容性或未标注冒号调用的接收者规则。其他待核对方向包括跨函数共享状态和多返回值相关收窄。
 3. 追踪时按职责进入 [ast.lua](../../script/vm/ast.lua)（绑定与接收者身份）、[flow.lua](../../script/vm/flow.lua) / [flow-read.lua](../../script/vm/flow-read.lua)（路径事实和可达写入）或 [field.lua](../../script/vm/field.lua)（字段求值与存在性）。动手前查对应的[事实台账](../skills/luals-server-dev/references/facts)；修复后同时验证误报消失、真实报告保留，再复扫项目。
-4. 保留现有语义边界：嵌套函数重绑或无法证明观测顺序时，不丢弃局部初值；跨快照 `@noreturn` 当前只用于 `missing-return` 的正常出口复核；真值断言不证明析取式的单个操作数，也不从长度比较推出索引存在。
+4. 保留现有语义边界：嵌套函数重绑或无法证明观测顺序时，不丢弃局部初值；两条返回诊断复用跨快照 `@noreturn` 的正常出口复核；真值断言不证明析取式的单个操作数，也不从长度比较推出索引存在。
 
 性能先看 `log\test.log` 的 provider 慢日志（单文件单 provider 超过 0.1 秒记 `warn`）。此前热点为 `param-type-mismatch` 在 [ast.lua](../../script/vm/ast.lua) 上的两次 3.00 / 3.07 秒；试过按代次缓存类字段展开，未见明显收益，已撤下。若无严重回退，先分诊正确性。
+
+## 2026-12-11 本仓保留的 66 条报告
+
+| 诊断码 | 条数 | 保留原因 |
+| --- | ---: | --- |
+| `redefined-local` | 55 | 同一块重复声明：47 条是 `_` 占位符，其余为 `err`、`s`、`e`、`declarations`、`receiverPath`、`receiverRoot`、`nameNode`、`typeName` 各一条。`_` 合法且经常是有意的，但仍是实际重复声明，历史规则也报告。 |
+| `unused-local` | 11 | 没有读取的绑定：`text-scanner.wordStart`、`catch.lineOffset`、`signature-overload.ignored`、`textmerger.t1`、`flow.ast`、`uri.authority`、`await.M`、`expression.kind`、`diagnostic/push.File`、`field.root`、`signature-index.ast`。未使用绑定不意味着其初始化表达式没有副作用。 |
+
+这 66 条 `redefined-local` 与 `unused-local` 均为 Hint，不在处理范围内。`Lua.diagnostics.globals` 已显式声明 `ls` 和 `test`；`lowercase-global` Information 已清零。Warning 与 Information 均为 0。
 
 ## 关键提交
 

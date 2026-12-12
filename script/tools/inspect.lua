@@ -234,6 +234,7 @@ end
 
 
 
+---@class Inspect.Prototype
 local Inspector = {}
 
 
@@ -251,7 +252,10 @@ local function tabify(inspector)
    puts(inspector.buf, inspector.newline .. rep(inspector.indent, inspector.level))
 end
 
-function Inspector:getId(v)
+---@param self Inspect.Instance
+---@param v any
+---@return string
+function Inspector.getId(self, v)
    local id = self.ids[v]
    local ids = self.ids
    if not id then
@@ -262,7 +266,9 @@ function Inspector:getId(v)
    return tostring(id)
 end
 
-function Inspector:putValue(v)
+---@param self Inspect.Instance
+---@param v any
+function Inspector.putValue(self, v)
    local buf = self.buf
    local tv = type(v)
    if tv == 'string' then
@@ -347,6 +353,14 @@ function inspect.inspect(root, options)
    local cycles = {}
    countCycles(root, cycles)
 
+   ---@class Inspect.Instance: Inspect.Prototype
+   ---@field buf { n: integer, [integer]: string }
+   ---@field ids table<any, integer?>
+   ---@field cycles table<table, integer>
+   ---@field depth number
+   ---@field level integer
+   ---@field newline string
+   ---@field indent string
    local inspector = setmetatable({
       buf = { n = 0 },
       ids = {},

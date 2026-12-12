@@ -22,15 +22,17 @@ local API = {}
 ---@async
 ---@param time number
 function API.sleep(time)
-    if not waker then
+    local sleepWaker = waker
+    if not sleepWaker then
         error('需要先试用 setSleepWaker 设置唤醒器')
+        return
     end
     if not coroutine.isyieldable() then
         errorHandler(debug.traceback('当前协程无法让出！'))
         return
     end
     local co = coroutine.running()
-    waker(time, function ()
+    sleepWaker(time, function ()
         if coroutine.status(co) ~= 'suspended' then
             return
         end

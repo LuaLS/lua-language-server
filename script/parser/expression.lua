@@ -42,6 +42,7 @@ local rightAssociative = { ['..'] = true, ['^'] = true }
 ---@field list fun(previous?: integer, finish: integer): (integer?, integer) # 解析并链接逗号分隔的表达式。
 ---@field fieldAccess fun(base: integer, token: string, position: integer, start: integer, safe?: boolean): integer # 解析字段或方法访问。
 ---@field term fun(): integer? # 仅解析一个表达式项及其后缀。
+---@field uniqueFunctionArgument fun(callee: integer): integer? # 查找唯一的直接函数字面量参数。
 
 --- 为当前快照创建共用游标的表达式解析器。
 ---@param context LuaParser.SnapshotExpressionContext
@@ -53,6 +54,23 @@ local function create(context)
     local peek, expressionPeek = context.peek, context.expressionPeek
     local add, report = context.add, context.report
     local requireVersion, isReserved = context.requireVersion, context.isReserved
+
+    ---@param callee integer
+    ---@return integer?
+    local function uniqueFunctionArgument(callee)
+        local argument = ast.next[callee]
+        local functionNode
+        while argument do
+            if ast.kind[argument] == 'function' then
+                if functionNode then
+                    return nil
+                end
+                functionNode = argument
+            end
+            argument = ast.next[argument]
+        end
+        return functionNode
+    end
 
     ---@param start integer
     ---@return integer?
@@ -302,11 +320,13 @@ local function create(context)
 
     ---@param previous? integer
     ---@param finish integer
+    ---@param inCall? boolean
     ---@return integer? first
     ---@return integer finish
-    local function expressionList(previous, finish)
+    local function expressionList(previous, finish, inCall)
         local first
         local pendingAsync
+        local returnAnnotations, annotationGroup, annotationRow
         while true do
             ::continue::
             local token, kind, position = expressionPeek()
@@ -322,6 +342,20 @@ local function create(context)
                     if not ast.trailingAnnotations[annotation] and ast.kind[annotation] == 'cat-async' then
                         pendingAsync = true
                     end
+                    if  inCall and position and not ast.trailingAnnotations[annotation]
+                    and tokens:rowcol(position) > tokens:rowcol(finish) then
+                        local group = ast.annotationGroups[annotation]
+                        if group ~= annotationGroup then
+                            annotationGroup = group
+                            returnAnnotations = nil
+                        end
+                        if ast.kind[annotation] == 'cat-return' then
+                            returnAnnotations = returnAnnotations or {}
+                            returnAnnotations[#returnAnnotations+1] = annotation
+                        end
+                        local _, annotationFinish = guide.getRange(ast, annotation)
+                        annotationRow = tokens:rowcol(annotationFinish)
+                    end
                 end
                 goto continue
             end
@@ -329,6 +363,14 @@ local function create(context)
             if not item then
                 return first, finish
             end
+            if  returnAnnotations and ast.kind[item] == 'function' and position and annotationRow
+            and tokens:rowcol(position) == annotationRow + 1 then
+                for index = 2, #returnAnnotations do
+                    ast.next[returnAnnotations[index-1]] = returnAnnotations[index]
+                end
+                ast.argumentReturns[item] = returnAnnotations[1]
+            end
+            returnAnnotations, annotationGroup, annotationRow = nil, nil, nil
             if pendingAsync then
                 local functionNode = item
                 while functionNode do
@@ -451,6 +493,7 @@ local function create(context)
     ---@return integer
     local function suffixes(callee, allowsSuffix)
         local start = guide.getRange(ast, callee)
+        local pendingAsync
         while true do
             local token, _, position = expressionPeek()
             local finish
@@ -473,7 +516,10 @@ local function create(context)
                 local annotated = inlineCast(callee, start, position)
                 if not annotated then
                     if allowsSuffix and not method and annotationBeforeFieldSuffix(position) then
-                        context.parseComment(position, token)
+                        local annotation = context.parseComment(position, token)
+                        if ast.kind[annotation] == 'cat-async' then
+                            pendingAsync = true
+                        end
                         goto continue
                     end
                     return callee
@@ -487,12 +533,13 @@ local function create(context)
                  or (token == '[' and (safe or not text:find('^%[=*%[', position + 1)))) then
                 ---@cast position -nil
                 callee = fieldAccess(callee, token, position, start, safe)
+                pendingAsync = pendingAsync and token == ':'
                 goto continue
             elseif token == '(' then
                 tokens:next()
                 finish = position + 1
                 if expressionPeek() ~= ')' then
-                    local _, argumentsFinish = expressionList(callee, finish)
+                    local _, argumentsFinish = expressionList(callee, finish, true)
                     finish = argumentsFinish
                 end
                 local closing, _, closeStart = expressionPeek()
@@ -532,6 +579,13 @@ local function create(context)
             end
             local call = add(safe and 'safe-call' or 'call', start, finish)
             ast.first[call] = callee
+            if pendingAsync then
+                local functionNode = uniqueFunctionArgument(callee)
+                if functionNode then
+                    ast.asyncFunctions[functionNode] = true
+                end
+                pendingAsync = nil
+            end
             callee = call
             ::continue::
         end
@@ -543,6 +597,31 @@ local function create(context)
         if value then
             return suffixes(value, ast.kind[value] == 'read' or ast.kind[value] == 'paren')
         end
+    end
+
+    ---@param position integer
+    ---@return integer?
+    local function castContinuationLevel(position)
+        local cursor = position + 1
+        if not text:find('^%-%-%-[ \t]*@cast[ \t]', cursor) then
+            return nil
+        end
+        while text:find('^%-%-', cursor) do
+            if text:find('^%-%-%[=*%[', cursor)
+            or text:find('^%-%-%-[ \t]*@', cursor) and not text:find('^%-%-%-[ \t]*@cast[ \t]', cursor) then
+                return nil
+            end
+            local _, finish = text:find('^[^\r\n]*[\r\n]%s*', cursor)
+            if not finish then
+                return nil
+            end
+            cursor = finish + 1
+        end
+        local operator = text:match('^([%w_\128-\255]+)', cursor)
+        if operator == 'and' or operator == 'or' then
+            return binaryLevel[operator]
+        end
+        return nil
     end
 
     function expression(minimum)
@@ -573,6 +652,24 @@ local function create(context)
         local leftStart, leftFinish = guide.getRange(ast, left)
         while true do
             local operator, _, operatorStart = expressionPeek()
+            local firstCast, lastCast
+            if operator == '--' and operatorStart then
+                local continuationLevel = castContinuationLevel(operatorStart)
+                if continuationLevel and continuationLevel >= (minimum or 1) then
+                    repeat
+                        local annotation = context.parseComment(operatorStart, operator)
+                        if annotation then
+                            if lastCast then
+                                ast.next[lastCast] = annotation
+                            else
+                                firstCast = annotation
+                            end
+                            lastCast = annotation
+                        end
+                        operator, _, operatorStart = expressionPeek()
+                    until operator ~= '--' or not operatorStart
+                end
+            end
             if context.assignmentOperator(operator, operatorStart) then
                 return left
             end
@@ -609,6 +706,9 @@ local function create(context)
             local binary = add('binary', leftStart, math.max(leftFinish, finish), operator)
             ast.first[binary] = left
             ast.next[left] = right
+            if right and firstCast then
+                ast.next[right] = firstCast
+            end
             left, leftFinish = binary, finish
             if not right then
                 return left
@@ -617,10 +717,11 @@ local function create(context)
     end
 
     return {
-        parse       = expression,
-        list        = expressionList,
-        fieldAccess = fieldAccess,
-        term        = term,
+        parse                  = expression,
+        list                   = expressionList,
+        fieldAccess            = fieldAccess,
+        term                   = term,
+        uniqueFunctionArgument = uniqueFunctionArgument,
     }
 end
 

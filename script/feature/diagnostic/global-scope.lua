@@ -1,19 +1,24 @@
 local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@class Feature.Diagnostic.GlobalScope
 ---@field blocks Feature.Diagnostic.BlockScope
 ---@field declarations table<integer, { name: string, start: integer }[]>
+---@field checkpoint async fun()
 
 local M = {}
 
 --- 收集块内显式 `global` 声明。
+---@async
 ---@param ast LuaParser.Ast
 ---@param block integer
 ---@param declarations table<integer, { name: string, start: integer }[]>
-local function collectBlockDeclarations(ast, block, declarations)
+---@param checkpoint async fun()
+local function collectBlockDeclarations(ast, block, declarations, checkpoint)
     local statement = ast.first[block]
     while statement do
+        checkpoint()
         local kind = ast.kind[statement]
         local name
         if kind == 'global' then
@@ -22,6 +27,7 @@ local function collectBlockDeclarations(ast, block, declarations)
                 name = ast.next[name]
             end
             while name do
+                checkpoint()
                 if ast.kind[name] ~= 'name' then
                     break
                 end
@@ -55,29 +61,37 @@ local function collectBlockDeclarations(ast, block, declarations)
 end
 
 --- 收集文件中显式全局声明及其词法块。
+---@async
 ---@param ast LuaParser.Ast
 ---@return Feature.Diagnostic.GlobalScope
 function M.build(ast)
+    local checkpoint = newCheckpoint(500)
     local blocks = blockScope.build(ast)
     local declarations = {}
     for _, info in ipairs(blocks.list) do
-        collectBlockDeclarations(ast, info.node, declarations)
+        checkpoint()
+        collectBlockDeclarations(ast, info.node, declarations, checkpoint)
     end
     return {
         blocks       = blocks,
         declarations = declarations,
+        checkpoint   = checkpoint,
     }
 end
 
 --- 判断名字在指定位置之前是否已被显式声明为全局。
+---@async
 ---@param scope Feature.Diagnostic.GlobalScope
 ---@param block? integer
 ---@param name string
 ---@param offset integer
 ---@return boolean
 function M.isDeclared(scope, block, name, offset)
+    local checkpoint = scope.checkpoint
     while block do
+        checkpoint()
         for _, declaration in ipairs(scope.declarations[block] or {}) do
+            checkpoint()
             if declaration.name == name and declaration.start < offset then
                 return true
             end
@@ -88,6 +102,7 @@ function M.isDeclared(scope, block, name, offset)
 end
 
 --- 判断读取节点是否指向未声明的全局名。
+---@async
 ---@param ast LuaParser.Ast
 ---@param scope Feature.Diagnostic.GlobalScope
 ---@param definitions table<integer, integer?>?

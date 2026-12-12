@@ -48,8 +48,8 @@ M._errorHandler = error
 ---@field public  __setter table
 ---@field package __getterKeys? any[]
 ---@field package __preset__?  table<any, true>
----@field package __keyMap?    table<any, integer>
----@field package __keyMapRev? table<integer, any>
+---@field package __keyMap?    table<any, integer|false>
+---@field package __keyMapRev? table<integer, string>
 ---@field package __buildKeyMap? fun()
 ---@field public  __super  Class.Base
 ---@field package __config Class.Config
@@ -72,23 +72,23 @@ M._errorHandler = error
 ---@field private mergedCompress? string[]
 local Config = {}
 
----@param name string | table
+---@param name string | { __name: string }
 ---@return Class.Config
 function M.getConfig(name)
-    if type(name) == 'table' then
-        name = name.__name
-    end
-    if not M._classConfig[name] then
-        M._classConfig[name] = setmetatable({
-            name         = name,
+    local className = type(name) == 'string' and name or name.__name
+    local config = M._classConfig[className]
+    if not config then
+        config = setmetatable({
+            name         = className,
             extendsMap   = {},
             extendsList  = {},
             extendsRev   = {},
             superCache   = {},
             compress     = {},
         }, { __index = Config })
+        M._classConfig[className] = config
     end
-    return M._classConfig[name]
+    return config
 end
 
 --- 取字段的实际存储键（压缩字段为整数槽位）
@@ -123,8 +123,8 @@ local function getterKeys(class)
 end
 
 -- 定义一个类
----@generic T: string
----@generic Super: string
+---@generic T
+---@generic Super
 ---@param name  `T`
 ---@param super? `Super`
 ---@param superInit? fun(self: Class, super: Super, ...)
@@ -132,15 +132,18 @@ end
 ---@return Class.Config
 function M.declare(name, super, superInit)
     local config = M.getConfig(name)
-    if M._classes[name] then
+    local existing = M._classes[name]
+    if existing then
         config:reset()
-        return M._classes[name], config
+        return existing, config
     end
     local class  = {}
     local getter = {}
     local setter = {}
+    ---@type table<any, integer|false>?
     local keyMap
-    local keyMapRev -- integer slot -> 原始 key，仅用于 __pairs
+    ---@type table<integer, string>?
+    local keyMapRev
     class.__name        = name
     class.__getter      = getter
     class.__setter      = setter
@@ -150,18 +153,22 @@ function M.declare(name, super, superInit)
         if keyMap then
             return
         end
-        keyMap = {}
-        keyMapRev = {}
+        ---@type table<any, integer|false>
+        local slots = {}
+        ---@type table<integer, string>
+        local keys = {}
+        keyMap = slots
+        keyMapRev = keys
         for i, k in ipairs(config:getCompress()) do
-            keyMap[k] = i
-            keyMapRev[i] = k
+            slots[k] = i
+            keys[i] = k
         end
-        setmetatable(keyMap, { __index = function (t, k)
+        setmetatable(slots, { __index = function (t, k)
             t[k] = false
             return false
         end })
-        class.__keyMap    = keyMap
-        class.__keyMapRev = keyMapRev
+        class.__keyMap    = slots
+        class.__keyMapRev = keys
     end
     class.__buildKeyMap = buildKeyMap
 
@@ -176,7 +183,7 @@ function M.declare(name, super, superInit)
     ---@param k any
     ---@return any
     local function getterFuncWithCompress(self, k)
-        local ik = keyMap[k]
+        local ik = assert(keyMap)[k]
         if ik then
             local v = rawget(self, ik)
             if v ~= nil then
@@ -222,9 +229,8 @@ function M.declare(name, super, superInit)
     ---@param self any
     ---@param k any
     ---@param v any
-    ---@return any
     local function setterFuncWithCompress(self, k, v)
-        local ik = keyMap[k]
+        local ik = assert(keyMap)[k]
         if ik then
             if rawget(self, ik) ~= nil then
                 rawset(self, ik, v)
@@ -245,7 +251,6 @@ function M.declare(name, super, superInit)
     ---@param self any
     ---@param k any
     ---@param v any
-    ---@return any
     local function setterFunc(self, k, v)
         local f = setter[k]
         if f then
@@ -306,7 +311,7 @@ function M.declare(name, super, superInit)
                 if #compress > 0 then
                     buildKeyMap()
                     class.__newindex = setterFuncWithCompress
-                    return setterFuncWithCompress(self, k, v)
+                    setterFuncWithCompress(self, k, v)
                 else
                     class.__newindex = setterFunc
                     setterFunc(self, k, v)
@@ -323,21 +328,22 @@ function M.declare(name, super, superInit)
                 return next, self, nil
             end
             buildKeyMap()
-            ---@cast keyMap -?
-            ---@cast keyMapRev -?
             return function (_, k)
                 local ik
                 if k == nil then
                     ik = nil
-                elseif type(k) == 'string' and keyMap[k] then
+                elseif type(k) == 'string' then
                     -- 上一次返回的是原始压缩 key，需要换回 integer slot
-                    ik = keyMap[k]
+                    ik = assert(keyMap)[k] or k
                 else
                     ik = k
                 end
                 local nk, nv = next(self, ik)
-                if type(nk) == 'number' and keyMapRev[nk] then
-                    return keyMapRev[nk], nv
+                if type(nk) == 'number' then
+                    local key = assert(keyMapRev)[nk]
+                    if key then
+                        return key, nv
+                    end
                 end
                 return nk, nv
             end, self, nil
@@ -378,9 +384,10 @@ function M.declare(name, super, superInit)
 end
 
 -- 获取一个类
----@generic T: string
+--- 获取已注册的类，不存在时返回 nil。
+---@generic T
 ---@param name `T`
----@return T
+---@return T?
 function M.get(name)
     return M._classes[name]
 end
@@ -393,7 +400,7 @@ function M.alias(name, creator)
 end
 
 -- 实例化一个类
----@generic T: string
+---@generic T
 ---@param name `T`
 ---@param tbl? table
 ---@return T | fun(...):T
@@ -485,8 +492,8 @@ end
 ---@field name string
 ---@field init? fun(self: any, super: (fun(...): Class.Base), ...)
 
----@generic Class: string
----@generic Extends: string
+---@generic Class
+---@generic Extends
 ---@param name `Class` | table
 ---@param extendsName `Extends`
 ---@param init? fun(self: Class, super: Extends, ...)
@@ -526,7 +533,7 @@ function Config:super(name)
     return self.superCache[name]
 end
 
----@generic Extends: string
+---@generic Extends
 ---@param extendsName `Extends`
 ---@param init? fun(self: self, super: Extends, ...)
 function Config:extends(extendsName, init)
@@ -621,7 +628,7 @@ function Config:buildInitPlan()
             -- 父类链整条都被去重了（菱形）→ super() 必报错
             initCalls[#initCalls+1] = function (obj, ...)
                 local superCount = 0
-                local function super(...)
+                local function super()
                     superCount = superCount + 1
                     if superCount > 1 then
                         M._errorHandler(('super can only be called once in extends of class %q'):format(selfName))
@@ -705,7 +712,8 @@ function Config:getInitOrder()
 end
 
 ---@package
-function Config:init()
+---@param self Class.Config
+function Config.init(self)
     if self.inited then
         return
     end

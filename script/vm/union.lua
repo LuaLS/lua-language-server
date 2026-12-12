@@ -36,7 +36,7 @@ local function nextMember(union, index)
 end
 
 --- 按顺序迭代成员，以索引区分 nil 成员和结束。
----@return fun(union: VM.Union, index: integer): integer?, VM.Value?
+---@return fun(union: VM.Union, index: integer): (integer?, VM.Value?)
 ---@return VM.Union
 ---@return integer
 function M:each()

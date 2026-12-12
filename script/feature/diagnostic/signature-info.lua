@@ -1,9 +1,12 @@
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
+
 local M = {}
 
 ---@type table<LuaParser.Ast, table<integer, true>>
 local receiverParametersBySnapshot = setmetatable({}, { __mode = 'k' })
 
---- 判断点号字段声明的签名是否包含显式接收者槽位。
+--- 判断签名是否包含显式接收者槽位。
+---@async
 ---@param vm VM
 ---@param signature VM.Signature
 ---@return boolean
@@ -13,10 +16,15 @@ function M.hasDeclaredReceiverParameter(vm, signature)
     if not sourceAst then
         return false
     end
+    if ls.vm.hasExplicitReceiver(sourceAst, signature) then
+        return true
+    end
     local functions = receiverParametersBySnapshot[sourceAst]
     if not functions then
         functions = {}
+        local checkpoint = newCheckpoint(500)
         for declaration, kind in ipairs(sourceAst.kind) do
+            checkpoint()
             if kind == 'function-declaration' or kind == 'global-function' then
                 local target = sourceAst.first[declaration]
                 local functionNode = target and sourceAst.next[target]
@@ -32,8 +40,9 @@ function M.hasDeclaredReceiverParameter(vm, signature)
 end
 
 --- 遍历值中的全部函数签名。
+---@async
 ---@param value? VM.Value
----@param callback fun(signature: VM.Signature)
+---@param callback async fun(signature: VM.Signature)
 ---@return boolean found
 function M.each(value, callback)
     if ls.vm.isSignature(value) then
@@ -43,7 +52,9 @@ function M.each(value, callback)
     end
     if ls.vm.isOverloadSet(value) then
         ---@cast value VM.OverloadSet
+        local checkpoint = newCheckpoint(500)
         for _, signature in ipairs(value.signatures) do
+            checkpoint()
             callback(signature)
         end
         return #value.signatures > 0
@@ -169,14 +180,17 @@ function M.requiredReturns(signature)
 end
 
 --- 收集调用的实参节点。
+---@async
 ---@param ast LuaParser.Ast
 ---@param call integer
 ---@return integer[]
 function M.arguments(ast, call)
+    local checkpoint = newCheckpoint(500)
     local arguments = {}
     local callee = ast.first[call]
     local argument = callee and ast.next[callee]
     while argument do
+        checkpoint()
         arguments[#arguments+1] = argument
         argument = ast.next[argument]
     end
@@ -193,7 +207,24 @@ function M.isMethodCall(ast, call)
     return kind == 'method' or kind == 'safe-method'
 end
 
+--- 求调用展开后的返回值包；无法确定时为 `nil`。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return VM.ValuePack?
+function M.returnPack(vm, uri, node)
+    local beforeQuery = newCheckpoint(1)
+    beforeQuery()
+    local pack, complete = vm:evaluateReturns(uri, node)
+    if not complete or type(pack) ~= 'table' or not pack.n then
+        return nil
+    end
+    return pack
+end
+
 --- 计算实参可展开的数量，无法确定时返回 `nil`。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -209,7 +240,9 @@ function M.expandedReturns(vm, uri, ast, argument)
         return nil
     end
     local count
+    local checkpoint = newCheckpoint(500)
     for _, alternative in ipairs(pack.alternatives or { pack }) do
+        checkpoint()
         if alternative.variadic then
             return nil
         end
@@ -231,19 +264,6 @@ function M.expandedReturns(vm, uri, ast, argument)
         end
     end
     return count
-end
-
---- 求调用展开后的返回值包；无法确定时为 `nil`。
----@param vm VM
----@param uri Uri
----@param node integer
----@return VM.ValuePack?
-function M.returnPack(vm, uri, node)
-    local pack, complete = vm:evaluateReturns(uri, node)
-    if not complete or type(pack) ~= 'table' or not pack.n then
-        return nil
-    end
-    return pack
 end
 
 --- 取得值包在指定槽位的值；该槽并非所有返回路径都有时为 `nil, false`。
@@ -270,13 +290,16 @@ function M.packSlot(pack, index)
 end
 
 --- 收集 `return` 语句的值节点。
+---@async
 ---@param ast LuaParser.Ast
 ---@param statement integer
 ---@return integer[]
 function M.returnValues(ast, statement)
+    local checkpoint = newCheckpoint(500)
     local values = {}
     local value = ast.first[statement]
     while value do
+        checkpoint()
         values[#values+1] = value
         value = ast.next[value]
     end

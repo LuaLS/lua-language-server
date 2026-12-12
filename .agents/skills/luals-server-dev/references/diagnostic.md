@@ -1,6 +1,6 @@
 # Diagnostic Feature 详情
 
-> 本文档是 `AGENTS.md` 第 13 节的展开。诊断改动的完整实现约束在这里；AGENTS.md 只保留入口摘要。
+> 历史参考：下文记录旧 AST、VirtualFile 与 Coder 的诊断实现，不是现行开发入口。当前流程见[诊断工作流程](../../../docs/diagnostic-workflow.md)，现行语义边界见[事实台账](./facts/)，代码入口为 `script/feature/diagnostic/init.lua`。
 
 ## 里程碑
 

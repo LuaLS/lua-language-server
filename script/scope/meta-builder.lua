@@ -10,6 +10,8 @@ function M:__init(version, language, encoding)
     self.encoding = encoding
 end
 
+--- 获取当前 Lua 版本的文档链接格式键。
+---@return string?
 function M:getDocFormater()
     if not ls.server then
         return nil
@@ -96,6 +98,7 @@ function M:compileFile(script)
 
     local last = 1
     for start, lua, finish in script:gmatch '()%-%-%-%#([^\n\r]*)()' do
+        ---@cast finish integer
         middleBuf[#middleBuf+1] = ('PUSH [===[%s]===]'):format(script:sub(last, start - 1))
         middleBuf[#middleBuf+1] = lua
         last = finish

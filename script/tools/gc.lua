@@ -15,8 +15,9 @@ end
 -- 则会立即移除该对象并返回 `nil`，
 -- 否则会返回该对象。
 ---@generic T: table
----@param obj T | function
----@return T
+---@param obj T
+---@return T?
+---@overload fun(self: GCHost, obj: function): GCNode?
 function GCHost:bindGC(obj)
     if not self._gccontainer then
         if not IsValid(self) then
@@ -61,10 +62,8 @@ end
 
 ---@generic T: table
 ---@param obj T
----@return T
+---@return T?
 function GC:add(obj)
-    -- TODO 插件BUG
-    ---@cast obj table
     if not IsValid(obj) or not IsValid(self) then
         Delete(obj)
         return nil

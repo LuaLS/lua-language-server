@@ -1,6 +1,7 @@
 local guide = require 'parser.guide'
 local textUtil = require 'feature.diagnostic.text'
 local annotationScope = require 'feature.diagnostic.annotation-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -8,7 +9,9 @@ local annotationScope = require 'feature.diagnostic.annotation-scope'
 local function incompleteSignatureDocProvider(param, callback)
     local ast, text = param.ast, param.text
     local annotations = annotationScope.build(ast, text)
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'function' then
             local parameters = ast.first[node]
             local start = guide.getRange(ast, node)
@@ -19,6 +22,7 @@ local function incompleteSignatureDocProvider(param, callback)
                 local returnCount = 0
                 local hasSignature = false
                 for _, annotation in ipairs(annotations.groups[group]) do
+                    checkpoint()
                     local annotationKind = ast.kind[annotation]
                     if annotationKind == 'cat-param' then
                         local entry = ast.first[annotation]
@@ -30,6 +34,7 @@ local function incompleteSignatureDocProvider(param, callback)
                     elseif annotationKind == 'cat-return' then
                         local entry = ast.first[annotation]
                         while entry do
+                            checkpoint()
                             if ast.kind[entry] == 'cat-return-entry' then
                                 returnCount = returnCount + 1
                             end
@@ -41,6 +46,7 @@ local function incompleteSignatureDocProvider(param, callback)
                 if hasSignature then
                     local parameter = ast.first[parameters]
                     while parameter do
+                        checkpoint()
                         local nameNode = ast.kind[parameter] == 'param' and parameter
                                       or ast.first[parameter]
                         if nameNode then
@@ -70,10 +76,12 @@ local function incompleteSignatureDocProvider(param, callback)
                     local body = ast.next[parameters]
                     local statement = body and ast.first[body]
                     while statement do
+                        checkpoint()
                         if ast.kind[statement] == 'return' then
                             local value = ast.first[statement]
                             local index = 0
                             while value do
+                                checkpoint()
                                 index = index + 1
                                 if index > returnCount then
                                     local valueStart, valueFinish = guide.getRange(ast, value)

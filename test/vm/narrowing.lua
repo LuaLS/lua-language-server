@@ -102,6 +102,51 @@ return value
 ]], 'string')
 
 expectFieldReturnType([[
+---@type string[]?
+local state
+local function reset()
+    state = {}
+end
+if condition then
+    reset()
+end
+---@cast state -nil
+return state
+]], 'string[]')
+
+expectFieldReturnType([[
+local value = 1
+return true
+    ---@cast value string
+    and value
+]], 'string')
+
+expectFieldReturnType([[
+local value = 1
+local ignored = false
+    ---@cast value string
+    and value
+return value
+]], '1')
+
+expectFieldReturnType([[
+local value = 1
+if not (condition == true
+    ---@cast value string
+    and condition) then
+    return
+end
+return value
+]], 'string')
+
+expectFieldReturnType([[
+local object = { value = 1 }
+return false
+    ---@cast object.value string
+    or object.value
+]], 'string')
+
+expectFieldReturnType([[
 local _ENV = { value = 1 }
 ---@cast value string
 value = 2

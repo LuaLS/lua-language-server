@@ -5,7 +5,7 @@
 - 核对日期：2026-12-11；当前代码基线：`037d52388`。
 - v3 对照：本仓库本地标签 `3.19.2`（提交 `b144c872f`）。以下 v3 链接便于定位，核对使用本地 Git 对象，没有运行上游二进制或读取其他工作区。
 - 重构前对照：`688e8c889`。该版本已经采用部分新 LSP 外壳，不等于完整 v3；因此不能只比较这个基线来判断 v3 功能是否恢复。
-- 本文是源码核对和待办，不是新的语义设计决议或实施授权。不改变[旧测试迁移优先事项](../../AGENTS.md)；复杂语义差异、兼容策略和显著成本取舍仍需先确认。
+- 本文是源码核对和待办，不是新的语义设计决议或实施授权。旧测试迁移已完成，证据见[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md#7-旧测试迁移已完成)；复杂语义差异、兼容策略和显著成本取舍仍需先确认。
 - 优先级为建议：P0 修通现有链路；P1 恢复日常编辑功能；P2 恢复扩展集成及可选能力。无明确依赖的任务不必串行。
 
 **结论：常规 stdio 启动、文档增量同步、主要查询和部分诊断已接线，但尚未恢复到 v3 的完整编辑体验，也未完成真实客户端端到端验收。**
@@ -43,6 +43,7 @@
 - [ ] **LSP-01 — 恢复 rootUri 与无工作区文件模式。** 当前 `LanguageServer:initialized` 只遍历 workspaceFolders；scope 查找没有 fallback，范围外 didOpen 只创建 File，feature 找不到 Scope。对照 v3 [initialize](https://github.com/LuaLS/lua-language-server/blob/3.19.2/script/provider/provider.lua#L111) 和 `script/workspace/scope.lua`。验收：workspaceFolders、仅 rootUri、无根目录、工作区外文件及 untitled 分别打开后可查询、关闭后正确释放；fallback 的范围与隔离方案先确认。入口：[server](../../script/language-server/language-server.lua)、[scope](../../script/scope/scope.lua)。
 
 - [ ] **LSP-02 — 修复坐标编码协商的一致性。** 当前 server 可选择 UTF-8，但 initialize 直接返回静态 capabilities，没有声明选中的 `positionEncoding`；客户端可能仍按默认 UTF-16 解释。v3 通过 [capability](https://github.com/LuaLS/lua-language-server/blob/3.19.2/script/provider/capability.lua#L48) 返回旧扩展 `offsetEncoding`。验收：默认 UTF-16、声明支持 UTF-8 的客户端在握手、编辑、补全、悬浮、跳转和诊断上使用同一种编码，覆盖中文及非 BMP 字符；是否兼容旧 offsetEncoding 扩展先确认。入口：[initialize](../../script/language-server/capability/lifecycle-messages/initialize.lua)、[编码 getter](../../script/language-server/language-server.lua)。
+  - 进展：initialize 已返回协商出的 `positionEncoding`，[capability 测试](../../test/lsp/capability.lua)覆盖 UTF-8/UTF-16 两种客户端；旧 offsetEncoding 兼容与全功能编码验收未做。
 
 - [ ] **LSP-03 — 恢复客户端配置能力协商及本地配置入口。** 当前不检查 `workspace.configuration` 就发送请求；didChangeConfiguration 忽略 settings，固定重新请求；没有 v3 的动态注册。当前加载与监听 `.luarc.json`，虽然解析器支持 JSONC 内容，但没有同等的 `.luarc.jsonc` 文件发现链路。对照 v3 [updateConfig](https://github.com/LuaLS/lua-language-server/blob/3.19.2/script/provider/provider.lua#L29)。验收：支持/不支持 configuration、动态通知注册、配置请求失败、JSON/JSONC 修改及删除、v3 指定配置路径和配置优先级；旧 CLI 兼容范围先确认。入口：[server](../../script/language-server/language-server.lua)、[配置 handler](../../script/language-server/capability/workspace/did-change-configuration.lua)、[配置加载](../../script/config/config.lua)。
 
@@ -56,19 +57,20 @@
 
 ### 诊断链路
 
-- [ ] **LSP-08 — 接入绑定阶段诊断。** `VM.Graph.bindingDiagnostics` 由 VM 生成，但当前 feature 只把 snapshot.errors 交给语法 provider，没有绑定诊断消费者。验收：LOCAL_LIMIT、标签跳转、常量写入、显式全局规则在客户端出现正确 code、severity、范围及关联位置，并遵守禁用规则。入口：[绑定诊断](../../script/vm/binding-diagnostics.lua)、[诊断入口](../../script/feature/diagnostic/init.lua)；语义依据：[事实台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md)。复用现有 VM 回归，不重新定义规则。
+- [x] **LSP-08 — 接入绑定阶段诊断。** [绑定 provider](../../script/feature/diagnostic/providers/binding.lua) 消费六类绑定错误，覆盖禁用、关联位置、UTF-8/16 以及 push/pull。见[事实台账](../skills/luals-server-dev/references/facts/binding-diagnostics.md)。
 
 - [ ] **LSP-09 — 恢复诊断依赖失效和工作区调度配置。** 当前文件缓存只检查本文件 document.version；文件变更只刷新自身，配置重载也可能命中未改文本的诊断缓存。`workspaceEvent`、`workspaceDelay`、`workspaceRate` 虽有配置定义，当前诊断调度没有消费。v3 [事件调度](https://github.com/LuaLS/lua-language-server/blob/3.19.2/script/provider/diagnostic.lua#L427) 在更新、保存、增删、配置变化时调度。验收：A 修改全局/类/模块后 B 无须编辑即可更新诊断；配置开关、严重度、白名单变化立即生效；OnSave/OnChange/None、负延迟、节流和取消按配置工作。依赖 LSP-03/06/07；缓存/依赖机制需先设计确认。
 
 - [ ] **LSP-10 — 完成 push 的版本、删除和取消清理。** 当前发布不带文档客户端 version；`Feature.Diagnostic.File.__del` 没有移除 refreshTimer，Document 也没有显式诊断销毁链路。以上为静态风险，需先复现。验收：快速连续编辑时旧结果不覆盖新结果；删文件、关临时文档、关工作区、取消未完成诊断后不残留问题或迟到推送；合法关闭仍保留的磁盘文件遵守诊断配置。依赖 LSP-04/05/09。入口：[文件诊断](../../script/feature/diagnostic/file.lua)、[Document](../../script/scope/document.lua)。
 
-- [ ] **LSP-11 — 核对诊断输出转换和去重契约。** 当前按相同 start/finish 合并，只保留一项；relatedInformation 即使指向别的 URI，也使用当前文件的坐标转换器。验收：同范围不同诊断是否保留先确认；关联位置按其所属文档转换，覆盖跨文件、UTF-8/16、tags、禁用、消息本地化。入口：[organize](../../script/feature/diagnostic/file.lua)、[converter](../../script/feature/diagnostic/converter.lua)。
+- [ ] **LSP-11 — 核对诊断输出转换和去重契约。** 已按语义码与起点去重，同范围不同码与编译错误并存。仍需按关联位置所属文档转换，覆盖跨文件、UTF-8/16、tags、禁用、消息本地化。入口：[organize](../../script/feature/diagnostic/file.lua)、[converter](../../script/feature/diagnostic/converter.lua)。
 
 - [ ] **LSP-12 — 确认 pull 诊断的支持目标，再实现对应协议。** 当前不宣告 diagnosticProvider；文档请求触发刷新后固定返回 unchanged，workspace 请求不使用 previousResultIds/partialResultToken。v3 [文档入口](https://github.com/LuaLS/lua-language-server/blob/3.19.2/script/provider/provider.lua#L1468) 同样是 preview/过渡实现，[workspace 入口](https://github.com/LuaLS/lua-language-server/blob/3.19.2/script/provider/provider.lua#L1509) 则支持分批结果。先决定维持 push-only 兼容还是完成标准 pull，不把标准化当作已经确认的 v3 恢复任务。若支持 pull，验收首次 full、稳定 resultId、unchanged、依赖失效、partial result、取消和 capability 一致性。依赖 LSP-09/10/11。
 
 ### 传输、取消与状态栏
 
 - [ ] **LSP-13 — 修复状态栏旧引擎残留并恢复配置门控。** 当前 [status](../../script/language-server/status.lua) 仍 require 已删除的 `vm.virtual_file`；读取 initializationOptions.statusBar 时也没有处理缺失 initializationOptions。v3 [状态栏](https://github.com/LuaLS/lua-language-server/blob/3.19.2/script/provider/provider.lua#L1629) 按初始化选项和 Lua.window.statusBar 控制 show/hide。验收：刷新不加载旧 VM；开启、关闭、缺初始化选项、重复刷新和 shutdown 都不报错或遗留 timer；统计改用新引擎数据。
+  - 进展：已移除 `vm.virtual_file` 引用，缺 initializationOptions 时不再报错，实机冒烟中刷新循环无日志错误；Lua.window.statusBar 门控、shutdown 后 timer 清理未做。
 
 - [ ] **LSP-14 — 验收并补齐生命周期、取消与断连清理。** handlers 和 Task 取消已有实现，不重做；当前 shutdown 只设置状态，传输出错/EOF 后的 scope、worker、pending request、诊断和进度清理尚无真实进程回归。验收：初始化前请求、重复初始化、未知方法、通知无响应、shutdown 后请求、正常/异常 exit、EOF、请求异常、取消未知/已完成/等待中请求；每个请求至多响应一次，取消不影响其他请求。入口：[server](../../script/language-server/language-server.lua)、[transport](../../script/transport/transport.lua)、[Task](../../script/language-server/task.lua)。v3 的文件更新 ContentModified 关闭调用本来就被注释，不能声称要恢复它；本次另验收新快照的迟到结果防护。
 
@@ -102,8 +104,8 @@
   - no-unknown、not-yieldable、unknown-operator、unnecessary-assert、unreachable-code；
   - codestyle-check、name-style-check、spell-check。
   - 这只是待核对候选，不是已确认全部必须照搬：逐码检查新语义是否已由其他诊断承接、已有暂缓决定、旧行为是否仍合理；确认后再补正反例、白名单及范围断言。源码风格/拼写检查也需核对外部依赖和配置。
-  - `undefined-env-child` 已由 `undefined-global.lua` 产出，不能因没有同名文件重复列为缺失。已有 `Feature.Diagnostic` provider 也仍须按[迁移阻碍台账](./migration-blockers.md)核对覆盖边界。
-  - 对外恢复依赖 LSP-08/09/11；纯语义旧例迁移仍按原有任务执行，不与本文重复记完成。
+  - `undefined-env-child` 已由 `undefined-global.lua` 产出，不能因没有同名文件重复列为缺失。复核已有规则的覆盖边界以[诊断事实台账](../skills/luals-server-dev/references/facts/)和现行测试为准；旧例对照见[迁移阻碍报告](./archive/migration-blockers.md)。
+  - 对外恢复依赖 LSP-08/09/11；旧例对账完成不代表这里的协议和诊断覆盖验收已完成。
 
 ## P2：传输选项及扩展集成
 
@@ -114,6 +116,7 @@
 ## 最终验收
 
 - [ ] **LSP-32 — 增加真实 stdio 生命周期集成验收。** 用本仓库宿主启动隔离的小型工作区客户端夹具，走 initialize → initialized → 配置响应 → 加载 → open/change/save/close → shutdown → exit；测试 JSON-RPC 帧、请求/响应/通知、编码、取消、EOF，限定超时并清理本次进程。不得以直接 callback harness 或编辑器当前运行的其他版本替代。依赖 LSP-01 至 LSP-15 的相应路径修复；无需等待所有新增编辑功能，后者逐项扩充夹具。
+  - 首轮 stdio 冒烟（临时驱动，未入库）：握手、didOpen/didChange/didClose、诊断推送、hover、definition、completion、状态栏、shutdown/exit 走通。已修：跨文件 `require` 模块的字段补全为空（`Module<T>` 别名未展开、未收集来源文件 return 表的字段写入）。待办：服务端不规范化客户端 URI，`file:///C:/...` 形式（非 VS Code 客户端）与内部 `file:///c%3A/...` 不一致，导致工作区找不到文件；打开时会给标准库 meta 文件推送空诊断。
 - [ ] **LSP-33 — 完整编辑会话与性能验收。** 当前主查询和每项恢复的 feature 都走真实客户端一次；记录冷启动、首次查询、编辑后首次补全、诊断刷新、取消响应和多次重载后的资源量。时间阈值及工作区规模先确认，不以本轮全量单测 13.22 秒充当 LSP 延迟基线。覆盖多根、只给 rootUri、无工作区、UTF-8/16、不支持可选能力的客户端。功能变更跑定向与全量测试，收尾读取问题面板；按批次更新本表状态、测试证据和未解决项。
 
 ## 不应误列的“恢复任务”

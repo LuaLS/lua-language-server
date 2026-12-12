@@ -1,4 +1,5 @@
 local converter = require 'feature.diagnostic.converter'
+local track = require 'feature.diagnostic.generation'
 
 ---@class Feature.Diagnostic.File: Class.Base
 ---@field uri Uri
@@ -33,10 +34,12 @@ function M:__init(scope, uri)
     self.scope = scope
     self.uri = uri
     self.contributions = {}
+    scope:getDocument(uri)?:bindGC(self)
 end
 
 function M:__del()
-    self.refreshTask?:reject(ls.task.REJECT_CANCELED)
+    self.refreshTimer?:remove()
+    self.refreshTask?:cancel()
     self:stop()
     self.contributions = {}
     self:pushNow()
@@ -59,6 +62,7 @@ M.refreshTimer = nil
 
 ---@param delay number
 function M:refreshThrottle(delay)
+    self.refreshTask?:cancel()
     if self.refreshTimer then
         return
     end
@@ -71,26 +75,40 @@ end
 ---@param callback? fun(results: Feature.Diagnostic[])
 ---@return Task
 function M:refreshNow(callback)
-    self.refreshTask?:reject(ls.task.REJECT_CANCELED)
-    self.refreshTask = ls.task.create()
+    self.refreshTimer?:remove()
+    self.refreshTimer = nil
+    self.refreshTask?:cancel()
+    local refresh = ls.task.create()
+    self.refreshTask = refresh
+    refresh
+        : onRejected(function ()
+            self:stop()
+            self.contributions = {}
+        end)
+        : onResolved(function (result)
+            self:pushNow()
+            callback?(result)
+        end)
         ---@async
-        : execute(function (task)
+        : executeSync(function (task)
             local uri = self.uri
             local document = self.scope:getDocument(uri)
             if not document then
-                task:resolve({})
+                task:cancel()
                 return
             end
             local snapshot, _, scope = ls.feature.helper.awaitSnapshot(uri)
             if not snapshot or not scope then
-                task:resolve({})
+                task:cancel()
                 return
             end
             local generation = scope.vm.generation
+            track(scope.vm, task)
             local version = document.version
             if  self.pullResults
             and self.version == version
             and self.generation == generation then
+                self.contributions = table.move(self.pullResults, 1, #self.pullResults, 1, {})
                 task:resolve(self.pullResults)
                 return
             end
@@ -105,18 +123,17 @@ function M:refreshNow(callback)
             self.generation = generation
             task:resolve(results)
         end)
-        : onResolved(function (result)
-            self:pushNow()
-            callback?(result)
-        end)
 
-    return self.refreshTask
+    return refresh
 end
 
 ---@package
 M.pushTimer = nil
 
 function M:schedulePush()
+    if ls.server?.pullDiagnostics then
+        return
+    end
     if self.pushTimer then
         return
     end
@@ -126,36 +143,27 @@ function M:schedulePush()
     end)
 end
 
----@param results Feature.Diagnostic[]
+---@param contributions Feature.Diagnostic[]
 ---@return Feature.Diagnostic[]
-local function organize(results)
+local function organize(contributions)
+    local results = table.move(contributions, 1, #contributions, 1, {})
     table.sort(results, function (a, b)
         if a.start == b.start then
+            if a.finish == b.finish then
+                return a.code < b.code
+            end
             return a.finish < b.finish
         end
         return a.start < b.start
     end)
 
-    local deduped = {}
-    local i = 1
-    while i <= #results do
-        local best = results[i]
-        local j = i + 1
-        while j <= #results
-        and results[j].start == best.start
-        and results[j].finish == best.finish do
-            if results[j].level < best.level then
-                best = results[j]
-            end
-            j = j + 1
-        end
-        deduped[#deduped+1] = best
-        i = j
-    end
-    return deduped
+    return results
 end
 
 function M:pushNow()
+    if ls.server?.pullDiagnostics then
+        return
+    end
     self.pushTimer?:remove()
     self.pushTimer = nil
     local results = organize(self.contributions)

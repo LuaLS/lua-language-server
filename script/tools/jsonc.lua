@@ -92,7 +92,7 @@ end
 
 local function skip_comment(b)
     if b ~= 47 --[[ '/' ]] then
-        return
+        return false
     end
     local c = string_byte(statusBuf, statusPos + 1)
     if c == 42 --[[ '*' ]] then
@@ -114,6 +114,7 @@ local function skip_comment(b)
         end
         return true
     end
+    return false
 end
 
 local function next_byte()

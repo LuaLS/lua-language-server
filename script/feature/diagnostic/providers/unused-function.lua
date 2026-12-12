@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -6,6 +7,7 @@ local guide = require 'parser.guide'
 local function unusedFunctionProvider(param, callback)
     local ast = param.ast
     local graph = param.scope.vm:getGraph(param.uri)
+    local checkpoint = newCheckpoint(500)
     local used = {}
     if graph then
         for _, declaration in pairs(graph.definitions) do
@@ -13,6 +15,7 @@ local function unusedFunctionProvider(param, callback)
         end
     end
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'local-function' then
             local name = ast.first[node]
             if  name

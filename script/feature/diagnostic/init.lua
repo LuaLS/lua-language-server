@@ -1,5 +1,6 @@
 local define  = require 'feature.diagnostic.define'
 local disable = require 'feature.diagnostic.disable'
+local track = require 'feature.diagnostic.generation'
 
 ---@class Feature.Diagnostic.Related
 ---@field uri Uri
@@ -120,7 +121,12 @@ function ls.feature.diagnostic(uri, partialPush)
         return disable.isDisabled(disableRanges, row, diag.code, isSyntax)
     end
 
+    local task = ls.task.getCurrentTask()
+    if task then
+        track(scope.vm, task)
+    end
     local results = {}
+    local accepted = {}
     local function accept(diag)
         local isSyntax = diag.data == 'syntax'
         if isDisabled(diag, isSyntax) then
@@ -130,12 +136,22 @@ function ls.feature.diagnostic(uri, partialPush)
             if not acceptSemantic(scope, uri, diag, opened) then
                 return
             end
+            local starts = accepted[diag.code]
+            if not starts then
+                starts = {}
+                accepted[diag.code] = starts
+            end
+            if starts[diag.start] then
+                return
+            end
+            starts[diag.start] = true
         end
         results[#results+1] = diag
         partialPush?(diag)
     end
 
     for _, provider in ipairs(providers) do
+        task?:delay()
         local started = os.clock()
         provider.callback(param, accept)
         local elapsed = os.clock() - started
@@ -152,6 +168,9 @@ function ls.feature.diagnostic(uri, partialPush)
 end
 
 ls.file.onDidChange:on(function (uri)
+    if ls.server?.pullDiagnostics then
+        return
+    end
     local scope = ls.scope.find(uri)
     if scope?.ready then
         ---@cast scope -?
@@ -169,6 +188,9 @@ end)
 
 ---@param scope Scope
 ls.scope.onDidLoad:on(function (scope)
+    if ls.server?.pullDiagnostics then
+        return
+    end
     if not scope.diagnostic then
         scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
     end
@@ -181,6 +203,7 @@ require 'feature.diagnostic.scope'
 
 -- 已迁移到新 VM 快照入口的诊断
 require 'feature.diagnostic.providers.syntax'
+require 'feature.diagnostic.providers.binding'
 require 'feature.diagnostic.providers.empty-block'
 require 'feature.diagnostic.providers.trailing-space'
 require 'feature.diagnostic.providers.redundant-return'

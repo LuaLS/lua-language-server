@@ -1,7 +1,10 @@
 local stringify; do
     local level
+    ---@type string[]
     local buffer
+    ---@type table<table, true?>
     local visited
+    ---@type fun(v: any)
     local putValue
 
     local escape_char = {
@@ -826,7 +829,8 @@ local coverage = {}; do
             source = f:read "a"
             f:close()
         end
-        local cl, version = undump(string.dump(assert(load(source))))
+        local chunk = assert(load(source))
+        local cl, version = undump(string.dump(chunk))
         local actives = {}
         if version >= 0x55 then
             calc_actives_55(cl.f, actives)
@@ -1074,7 +1078,17 @@ for _, name in ipairs { "Nil", "Number", "String", "Table", "Boolean", "Function
     end
 end
 
+---@class LTest.Options
+---@field [integer] string
+---@field verbosity? boolean
+---@field shuffle? boolean
+---@field coverage? boolean
+---@field list? boolean
+---@field touch? string
+---@field shell? string
+
 local function parseCmdLine(cmdLine)
+    ---@type LTest.Options
     local result = {}
     local i = 1
     while i <= #cmdLine do
@@ -1216,9 +1230,13 @@ local function execFunction(failures, name, classInstance, methodInstance, mark)
         end
         failures[#failures+1] = err
         printTestFailed(err.msg)
+        return false
     end
 end
 
+---@param expr string
+---@param patterns string[]
+---@return boolean?
 local function matchPattern(expr, patterns)
     for _, pattern in ipairs(patterns) do
         if expr:find(pattern) then

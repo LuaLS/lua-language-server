@@ -144,9 +144,10 @@ function Root:load(uri, options, callback)
     xpcall(callback, log.error, 'start', status)
 
     ---@async
-    ls.util.withDuration(function ()
+    local function load()
         self:loadFiles(uri, callback, status)
-    end, function (duration)
+    end
+    ls.util.withDuration(load, function (duration)
         log.info('Load files for "{}:{}" in {%.2f} seconds.' % { self.scope.name, self.kind, duration })
     end)
 

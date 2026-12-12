@@ -1,7 +1,6 @@
 local fs = require 'bee.filesystem'
 local time = require 'bee.time'
 require 'feature'
-require 'language-server.task'
 require 'language-server.progress'
 
 local function heapMiB()
@@ -21,8 +20,10 @@ local function loadDirectory(scope, scanRoot)
     scanRoot.glob:scan(scanRoot.uri, function (uri)
         if scope:isValidUri(uri) and scope:findRoot(uri) == scanRoot then
             uris[#uris+1] = uri
+            scanRoot.uriSet[uri] = true
         end
     end)
+    scope:invalidateVisiblePaths()
     table.sort(uris)
     local bytes, errors = 0, 0
     for _, uri in ipairs(uris) do
@@ -140,6 +141,9 @@ local diagnosed = heapMiB()
 local workspaceDiagnosticCount, metaDiagnosticCount, libraryDiagnosticCount = 0, 0, 0
 for uri, fileDiagnostics in pairs(diagnostics) do
     local count = #fileDiagnostics
+    if ls.args.LOGLEVEL == 'verb' and count > 0 then
+        log.verb('工作区诊断明细：', uri, ls.inspect(fileDiagnostics))
+    end
     local kind = scope:findRoot(uri)?.kind
     if kind == 'meta' then
         metaDiagnosticCount = metaDiagnosticCount + count

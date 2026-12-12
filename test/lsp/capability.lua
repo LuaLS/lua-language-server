@@ -15,6 +15,76 @@ assert(ls.capability.registered['workspace/didChangeConfiguration'] ~= nil)
 local languageServer = require 'language-server.language-server'
 assert(type(languageServer.create) == 'function')
 
+require 'language-server.capability.lifecycle-messages.cancel-request'
+do
+    local server = languageServer.create()
+    server.transport = require 'transport'.create()
+    local delivered = 0
+    local function reject(err)
+        assert(err == ls.task.CANCELED or err == ls.task.CLOSED)
+        delivered = delivered + 1
+    end
+    local function run()
+        delivered = delivered + 100
+    end
+    local pending = server.transport.pendingMap
+    pending[1] = ls.task.create():onRejected(reject):executeAsync(run)
+    pending[2] = ls.task.create():onRejected(reject):executeAsync(run)
+    ls.capability.registered['$/cancelRequest'].callback(server, { id = 1 }, ls.task.create())
+    assert(pending[1].err == ls.task.CANCELED and delivered == 1)
+    local _, _, _, close = server.transport:listen()
+    close()
+    ls.await.sleep(0)
+    assert(pending[2].err == ls.task.CLOSED and delivered == 2)
+end
+
+do
+    local transport = require 'transport'.create()
+    local input = ''
+    local written = {}
+    for id = 1, 2 do
+        input = input .. require 'transport.jsonrpc'.encode { id = id, method = 'workspace/diagnostic', params = {} }
+    end
+    transport.io = {
+        read = function (_, len)
+            local chunk
+            if len == 'L' then
+                chunk = input:match '^[^\n]*\n'
+            else
+                chunk = input:sub(1, len)
+            end
+            input = input:sub(#chunk + 1)
+            return chunk
+        end,
+        write = function (_, text)
+            written[#written+1] = ls.json.decode(text:match '\r\n\r\n(.*)$')
+        end,
+    }
+    local clientTask = transport:next()
+    local serverTask = transport:next()
+    for _, task in ipairs { clientTask, serverTask } do
+        transport:allowServerCancel(task, { retriggerRequest = true })
+    end
+    transport:cancelByClient(1)
+    serverTask:cancel()
+    ls.await.sleep(0)
+    lt.assertEquals(written[1].error.code, ls.spec.ErrorCodes.RequestCancelled)
+    lt.assertEquals(written[2].error.code, ls.spec.ErrorCodes.ServerCancelled)
+    lt.assertEquals(written[2].error.data, { retriggerRequest = true })
+end
+
+require 'language-server.capability.lifecycle-messages.initialize'
+for _, case in ipairs {
+    { { general = { positionEncodings = { 'utf-16', 'utf-8' } } }, 'utf-8' },
+    { {}, 'utf-16' },
+} do
+    local server = languageServer.create()
+    local task <close> = ls.task.create()
+    ls.capability.registered['initialize'].callback(server, { capabilities = case[1] }, task)
+    lt.assertEquals(task:await().capabilities.positionEncoding, case[2])
+    lt.assertEquals(ls.capability.serverCapabilities.positionEncoding, nil)
+end
+
 local root = test.rootUri / 'lsp-completion'
 local uri = root / 'usage.lua'
 local scope <close> = ls.scope.create('lsp-completion-test', root)
@@ -46,6 +116,66 @@ lt.assertEquals(items[1].additionalTextEdits, {
         newText = '',
     },
 })
+
+local byteConverter = assert(scope:getDocument(uri)):makeLSPConverter('utf-8')
+lt.assertEquals(byteConverter:at { line = 1, character = 16 }, 44)
+do
+    local converter = scope:makeLSPConverter('utf-8')
+    ---@type Range
+    local offsets = { 0, 5 }
+    local range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 5 } }
+    lt.assertEquals(byteConverter:range(0, 5), range)
+    lt.assertEquals(byteConverter:range(offsets), range)
+    lt.assertEquals(byteConverter:range(range), range)
+    local location = { uri = uri, range = offsets, originRange = offsets }
+    lt.assertEquals(converter:location(location), { uri = uri, range = range })
+    lt.assertEquals(converter:location(uri, offsets), { uri = uri, range = range })
+    local link = {
+        targetUri = uri,
+        targetRange = range,
+        targetSelectionRange = range,
+        originSelectionRange = range,
+    }
+    lt.assertEquals(converter:locationLink(location), link)
+    lt.assertEquals(converter:locationLink(uri, offsets, offsets, offsets), link)
+end
+local byteItems = harness.invoke('textDocument/completion', {
+    textDocument = { uri = uri },
+    position = { line = 1, character = 17 },
+}, 'utf-8')
+lt.assertEquals(#byteItems, 1)
+lt.assertEquals(byteItems[1].label, "'a.b.c'")
+lt.assertEquals(byteItems[1].textEdit.range, {
+    start = { line = 1, character = 17 }, ['end'] = { line = 1, character = 17 },
+})
+lt.assertEquals(byteItems[1].additionalTextEdits[1].range, {
+    start = { line = 1, character = 16 }, ['end'] = { line = 1, character = 17 },
+})
+
+---@type CompletionItem
+local legacyDeprecatedItem = {
+    label = 'legacy-deprecated',
+    tags = { ls.spec.CompletionItemTag.Deprecated },
+}
+rawset(legacyDeprecatedItem, 'deprecated', true)
+local removeDeprecatedProvider = ls.feature.provider.completion(function (_, action)
+    action.push(legacyDeprecatedItem)
+end)
+local taggedItems = harness.invoke('textDocument/completion', {
+    textDocument = { uri = uri },
+    position = { line = 1, character = 15 },
+}, encoding)
+removeDeprecatedProvider()
+local forwarded
+for _, item in ipairs(taggedItems) do
+    if item.label == legacyDeprecatedItem.label then
+        forwarded = item
+        break
+    end
+end
+assert(forwarded)
+lt.assertEquals(forwarded.tags, { ls.spec.CompletionItemTag.Deprecated })
+assert(rawget(forwarded, 'deprecated') == nil)
 
 harness.invoke('textDocument/didClose', { textDocument = { uri = uri } }, encoding)
 

@@ -1,5 +1,7 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
+local returnVisitor = require 'feature.diagnostic.return-visitor'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 --- 判断签名是否接受该返回槽的值。
 ---@param signature VM.Signature
@@ -26,20 +28,24 @@ local function accepts(signature, index, actual)
 end
 
 --- 收集 `return` 语句贡献的槽位；末位调用按返回值展开。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param statement integer
+---@param checkpoint async fun()
 ---@return { node: integer, value: VM.Value?, complete: boolean }[]
-local function returnSlots(vm, uri, ast, statement)
+local function returnSlots(vm, uri, ast, statement, checkpoint)
     local values = info.returnValues(ast, statement)
     local slots = {}
     for index, expression in ipairs(values) do
+        checkpoint()
         local kind = ast.kind[expression]
         if index == #values and ls.vm.isCall(kind) then
             local pack = info.returnPack(vm, uri, expression)
             if pack then
                 for slotIndex = 1, pack.n do
+                    checkpoint()
                     local value, exists = info.packSlot(pack, slotIndex)
                     slots[#slots+1] = { node = expression, value = value, complete = exists }
                 end
@@ -78,8 +84,12 @@ end
 local function returnTypeMismatchProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
+    local checkpoint = newCheckpoint(500)
+    local beforeQuery = newCheckpoint(1)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'function' then
+            beforeQuery()
             local value = vm:evaluate(uri, node)
             local signatures = {}
             info.each(value, function (signature)
@@ -88,15 +98,18 @@ local function returnTypeMismatchProvider(param, callback)
             if #signatures > 0 then
                 local parameters = ast.first[node]
                 local body = parameters and ast.next[parameters]
-                local statement = body and ast.first[body]
-                while statement do
-                    if ast.kind[statement] == 'return' then
-                        local slots = returnSlots(vm, uri, ast, statement)
+                if body then
+                    ---@async
+                    ---@param statement integer
+                    local function checkReturn(statement)
+                        local slots = returnSlots(vm, uri, ast, statement, checkpoint)
                         for index, slot in ipairs(slots) do
+                            checkpoint()
                             if slot.complete then
                                 local rejected = true
                                 local expectedView
                                 for _, signature in ipairs(signatures) do
+                                    checkpoint()
                                     local accepted, view = accepts(signature, index, slot.value)
                                     if accepted then
                                         rejected = false
@@ -118,7 +131,7 @@ local function returnTypeMismatchProvider(param, callback)
                             end
                         end
                     end
-                    statement = ast.next[statement]
+                    returnVisitor.each(ast, body, checkReturn)
                 end
             end
         end

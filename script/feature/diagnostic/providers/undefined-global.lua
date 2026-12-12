@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local globalScope = require 'feature.diagnostic.global-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@param vm VM
 ---@param name string
@@ -30,7 +31,7 @@ end
 ---@param uri Uri
 ---@param graph VM.Graph
 ---@param node integer
----@return boolean
+---@return boolean?
 local function isSharedAtRead(vm, uri, graph, node)
     local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, uri, node)
     return complete and environment == vm.environment
@@ -50,12 +51,15 @@ local function undefinedGlobalProvider(param, callback)
     local allowed = ls.util.arrayToHash(param.scope.config:get(param.uri, 'Lua.diagnostics.globals') or {})
     local patterns = param.scope.config:get(param.uri, 'Lua.diagnostics.globalsRegex') or {}
     local castTargets = {}
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'cat-cast' and ast.first[node] then
             castTargets[ast.first[node]] = true
         end
     end
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind ~= 'read'
         or not isSharedAtRead(vm, param.uri, graph, node)
         or graph.globalWrites[node]
@@ -98,10 +102,14 @@ local function undefinedEnvChildProvider(param, callback)
         return
     end
     local targets = {}
+    local checkpoint = newCheckpoint(500)
+    local beforeQuery = newCheckpoint(1)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'assign' then
             local target = ast.first[node]
             for _ = 1, ast.data[node] do
+                checkpoint()
                 if not target then
                     break
                 end
@@ -116,6 +124,7 @@ local function undefinedEnvChildProvider(param, callback)
         end
     end
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         local binding = graph.environmentBindings[node]
         local annotation = binding and (graph.declaredTypes[binding] or graph.classTypes[binding])
         local sources = binding and graph.valueReads[node] or nil
@@ -135,6 +144,7 @@ local function undefinedEnvChildProvider(param, callback)
                     break
                 end
                 firstAnnotation = firstAnnotation or annotationNode
+                beforeQuery()
                 local declared, resolved = ls.vm.evaluateType(vm, param.uri, annotationNode)
                 local _, _, status = ls.vm.evaluateTypeField(vm, declared, ast.data[node], param.uri)
                 if not resolved or status ~= 'missing' then
@@ -145,6 +155,7 @@ local function undefinedEnvChildProvider(param, callback)
             annotation = missing and firstAnnotation or nil
         end
         if kind == 'read' and annotation and not targets[node] then
+            beforeQuery()
             local base, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, node)
             if complete and base ~= vm.environment then
                 local value, resolved = ls.vm.evaluateType(vm, param.uri, annotation)

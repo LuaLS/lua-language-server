@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local assignment = require 'feature.diagnostic.assignment'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 --- 比较一次赋值的实际值与声明类型。
 ---@param param Feature.Diagnostic.Param
@@ -44,13 +45,18 @@ local function assignTypeMismatchProvider(param, callback)
     if not graph then
         return
     end
+    local checkpoint = newCheckpoint(500)
+    local beforeQuery = newCheckpoint(1)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'local' then
             local targets, values = assignment.split(ast, node)
             for index, target in ipairs(targets) do
+                checkpoint()
                 local declared = graph.declaredTypes[target] or graph.classTypes[target]
                 local value = values[index]
                 if declared and value then
+                    beforeQuery()
                     checkAssignment(param, callback, target, value, declared)
                 end
             end
@@ -58,6 +64,7 @@ local function assignTypeMismatchProvider(param, callback)
             local target = ast.first[node]
             local targets = {}
             for _ = 1, ast.data[node] do
+                checkpoint()
                 if not target then
                     break
                 end
@@ -66,6 +73,7 @@ local function assignTypeMismatchProvider(param, callback)
             end
             local value = target
             for _, current in ipairs(targets) do
+                checkpoint()
                 local declared = graph.declaredTypes[current]
                 if not declared and ast.kind[current] == 'read' then
                     local declaration = graph.definitions[current]
@@ -74,6 +82,7 @@ local function assignTypeMismatchProvider(param, callback)
                     end
                 end
                 if declared and value then
+                    beforeQuery()
                     checkAssignment(param, callback, current, value, declared)
                 end
                 value = value and ast.next[value]

@@ -52,7 +52,6 @@ ls.capability.register('textDocument/completion', function (server, params, task
             tags                = item.tags,
             detail              = item.detail,
             documentation       = item.documentation,
-            deprecated          = item.deprecated,
             preselect           = item.preselect,
             sortText            = item.sortText,
             filterText          = item.filterText,

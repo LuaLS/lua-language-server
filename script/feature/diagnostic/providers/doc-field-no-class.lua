@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local annotationScope = require 'feature.diagnostic.annotation-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -7,12 +8,15 @@ local annotationScope = require 'feature.diagnostic.annotation-scope'
 local function docFieldNoClassProvider(param, callback)
     local ast = param.ast
     local annotations = annotationScope.build(ast, param.text)
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'cat-field' then
             local group = ast.annotationGroups[node]
             local hasClass = false
             if group then
                 for _, annotation in ipairs(annotations.groups[group] or {}) do
+                    checkpoint()
                     if ast.kind[annotation] == 'class' then
                         hasClass = true
                         break

@@ -1,14 +1,19 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 --- 收集赋值目标读点，纯写入不算使用。
+---@async
 ---@param ast LuaParser.Ast
 ---@return table<integer, true>
 local function writeTargets(ast)
+    local checkpoint = newCheckpoint(500)
     local targets = {}
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'assign' then
             local target = ast.first[node]
             for _ = 1, ast.data[node] do
+                checkpoint()
                 if not target then
                     break
                 end
@@ -37,7 +42,9 @@ local function unusedLocalProvider(param, callback)
     local graph = param.scope.vm:getGraph(param.uri)
     local targets = writeTargets(ast)
     local used = {}
+    local checkpoint = newCheckpoint(500)
     for read, readKind in ipairs(ast.kind) do
+        checkpoint()
         if readKind == 'read' and not targets[read] then
             local declaration = graph?.definitions?[read]
             if declaration then
@@ -46,9 +53,11 @@ local function unusedLocalProvider(param, callback)
         end
     end
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'local' then
             local name = ast.first[node]
             while name and ast.kind[name] == 'name' do
+                checkpoint()
                 if  ast.data[name] ~= '_'
                 and ast.data[name] ~= '_ENV'
                 and not used[name]

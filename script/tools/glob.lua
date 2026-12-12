@@ -2,6 +2,12 @@
 local M = {}
 M.__index = M
 
+---@alias Glob.Instance Glob & {
+---    patternMap: table<string, table[]?>,
+---    options: Glob.Options,
+---    interface: Glob.Interface,
+---}
+
 ---@class Glob.Options
 ---@field ignoreCase? boolean
 ---@field asGitIgnore? boolean
@@ -135,10 +141,11 @@ function M:parsePatternOr(pat)
 end
 
 ---@private
+---@param self Glob.Instance
 ---@param a string
 ---@param b string
 ---@return boolean
-function M:pathEqual(a, b)
+function M.pathEqual(self, a, b)
     if self.options.ignoreCase then
         return a:lower() == b:lower()
     end
@@ -215,9 +222,10 @@ function M:parsePattern(pat)
     end
 end
 
+---@param self Glob.Instance
 ---@param pat string
 ---@param base? string
-function M:addPattern(pat, base)
+function M.addPattern(self, pat, base)
     base = base or ''
     if self.options.ignoreCase then
         base = base:lower()
@@ -229,27 +237,34 @@ function M:addPattern(pat, base)
     table.insert(self.patternMap[base], pattern)
 end
 
+---@param self Glob.Instance
 ---@param op string
 ---@param val any
-function M:setOption(op, val)
+function M.setOption(self, op, val)
     if val == nil then
         val = true
     end
     self.options[op] = val
 end
 
----@overload fun(self: Glob, key: 'type', func: fun(path: string):('file'|'directory'|nil))
----@overload fun(self: Glob, key: 'list', func: fun(path: string):string[]?)
----@overload fun(self: Glob, key: 'patterns', func: fun(path: string):string[]?)
+---@overload fun(self: Glob.Instance, key: 'type', func: fun(path: string):('file'|'directory'|nil))
+---@overload fun(self: Glob.Instance, key: 'list', func: fun(path: string):string[]?)
+---@overload fun(self: Glob.Instance, key: 'patterns', func: fun(path: string):string[]?)
 function M:setInterface(key, func)
     if type(func) ~= 'function' then
         return
     end
-    self.interface[key] = func
+    local instance = self --[[@as Glob.Instance]]
+    instance.interface[key] = func
 end
 
 ---@private
-function M:checkPatternByBrace(path, pat)
+---@param self Glob.Instance
+---@param path string
+---@param pat table
+---@return boolean?
+---@return string?
+function M.checkPatternByBrace(self, path, pat)
     if pat.singles then
         for _, single in ipairs(pat.singles) do
             if self:pathEqual(path:sub(1, #single), single) then
@@ -285,7 +300,12 @@ function M:checkPatternByBrace(path, pat)
 end
 
 ---@private
-function M:checkPatternByRange(path, pat)
+---@param self Glob.Instance
+---@param path string
+---@param pat table
+---@return boolean
+---@return string?
+function M.checkPatternByRange(self, path, pat)
     local ignoreCase = self.options.ignoreCase
     local char = path:sub(1, 1)
     for _, range in ipairs(pat.ranges) do
@@ -372,12 +392,13 @@ function M:checkPatternWord(path, pattern, patIndex)
 end
 
 ---@private
+---@param self Glob.Instance
 ---@param paths string[]
 ---@param pathIndex integer
 ---@param pattern table
 ---@param patIndex integer
 ---@return boolean
-function M:checkPatternSlice(paths, pathIndex, pattern, patIndex)
+function M.checkPatternSlice(self, paths, pathIndex, pattern, patIndex)
     local path = paths[pathIndex]
     local pat  = pattern.symbols[patIndex]
     if pat == nil then
@@ -448,19 +469,21 @@ function M:checkPattern(paths, pattern, start)
     return false
 end
 
+---@param self Glob.Instance
 ---@param paths string[]
 ---@return 'accepted'|'refused'|'unknown'
-function M:status(paths)
+function M.status(self, paths)
     local status = 'unknown'
+    local checkPattern = self.checkPattern
 
     local function statusWithPatterns(patterns, start)
         for _, pattern in ipairs(patterns) do
             if status ~= 'refused' and pattern.refused then
-                if self:checkPattern(paths, pattern, start) then
+                if checkPattern(self, paths, pattern, start) then
                     status = 'refused'
                 end
             elseif status ~= 'accepted' and not pattern.refused then
-                if self:checkPattern(paths, pattern, start) then
+                if checkPattern(self, paths, pattern, start) then
                     status = 'accepted'
                 end
             end
@@ -502,9 +525,10 @@ function M:status(paths)
     return status
 end
 
+---@param self Glob.Instance
 ---@param path string
 ---@return boolean
-function M:check(path)
+function M.check(self, path)
     local root = self.options.root
     if root then
         if self:pathEqual(path:sub(1, #root), root) then
@@ -537,9 +561,10 @@ function M:check(path)
 end
 
 ---@private
+---@param self Glob.Instance
 ---@param path string
 ---@return string[]
-function M:toPaths(path)
+function M.toPaths(self, path)
     local root = self.options.root
     if root then
         if self:pathEqual(path:sub(1, #root), root) then
@@ -556,11 +581,13 @@ function M:toPaths(path)
     return paths
 end
 
+---@param self Glob.Instance
 ---@param root? string
 ---@param callback? fun(path: string)
-function M:scan(root, callback)
+function M.scan(self, root, callback)
     root = root or ''
     local checked = {}
+    local toPaths = self.toPaths
 
     local function check(path)
         local checkedPath = path
@@ -571,7 +598,7 @@ function M:scan(root, callback)
             return
         end
         checked[checkedPath] = true
-        if #path ~= root and self:status(self:toPaths(path)) == 'accepted' then
+        if #path ~= root and self:status(toPaths(self, path)) == 'accepted' then
             return
         end
         local ftype

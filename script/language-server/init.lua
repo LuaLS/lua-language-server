@@ -5,7 +5,6 @@ require 'vm'
 require 'file'
 require 'feature'
 
-require 'language-server.task'
 require 'language-server.capability'
 require 'language-server.progress'
 require 'language-server.status'

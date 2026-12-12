@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -7,13 +8,19 @@ local info = require 'feature.diagnostic.signature-info'
 local function missingParameterProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
+    local checkpoint = newCheckpoint(500)
+    local beforeQuery = newCheckpoint(1)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'call' or kind == 'safe-call' then
+            beforeQuery()
             local callee = ast.first[node]
             local value = callee and vm:evaluate(uri, callee)
             local method = info.isMethodCall(ast, node)
             local minParameters
-            local found = info.each(value, function (signature)
+            ---@async
+            ---@param signature VM.Signature
+            local function collectMinimum(signature)
                 local min = info.minParameters(signature)
                 if method and min > 0 and not info.hasDeclaredReceiverParameter(vm, signature) then
                     min = min + 1
@@ -21,7 +28,8 @@ local function missingParameterProvider(param, callback)
                 if not minParameters or min < minParameters then
                     minParameters = min
                 end
-            end)
+            end
+            local found = info.each(value, collectMinimum)
             if found and minParameters and minParameters > 0 then
                 local arguments = info.arguments(ast, node)
                 local callArgs = #arguments

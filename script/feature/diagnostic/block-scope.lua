@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@class Feature.Diagnostic.BlockInfo
 ---@field node integer
@@ -13,11 +14,14 @@ local guide = require 'parser.guide'
 local M = {}
 
 --- 按嵌套关系收集块、外层块与函数边界。
+---@async
 ---@param ast LuaParser.Ast
 ---@return Feature.Diagnostic.BlockScope
 function M.build(ast)
+    local checkpoint = newCheckpoint(500)
     local list = {}
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'block' or kind == 'do' then
             local start, finish = guide.getRange(ast, node)
             list[#list+1] = {
@@ -42,6 +46,7 @@ function M.build(ast)
     local parent = {}
     local stack = {}
     for _, info in ipairs(list) do
+        checkpoint()
         while #stack > 0 do
             local top = stack[#stack]
             if top.start <= info.start and info.finish <= top.finish then
@@ -54,6 +59,7 @@ function M.build(ast)
     end
     local boundary = { [ast.root] = true }
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'function' then
             local parameters = ast.first[node]
             local body = parameters and ast.next[parameters]

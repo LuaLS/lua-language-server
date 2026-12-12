@@ -68,14 +68,15 @@ end
 ---@param right VM.FlowComparisonRestriction
 ---@return VM.FlowComparisonRestriction
 local function mergeRestrictions(left, right)
-    if left.included and right.included then
-        local included = copySet(left.included)
-        for value in pairs(right.included) do
+    local leftIncluded, rightIncluded = left.included, right.included
+    if leftIncluded and rightIncluded then
+        local included = copySet(leftIncluded)
+        for value in pairs(rightIncluded) do
             included[value] = true
         end
         return { included = included, excluded = {} }
     end
-    if not left.included and not right.included then
+    if not leftIncluded and not rightIncluded then
         local excluded = {}
         for value in pairs(left.excluded) do
             if right.excluded[value] then
@@ -84,8 +85,8 @@ local function mergeRestrictions(left, right)
         end
         return { excluded = excluded }
     end
-    local wide = left.included and right or left
-    local included = assert(left.included or right.included)
+    local wide = leftIncluded and right or left
+    local included = assert(leftIncluded or rightIncluded)
     local excluded = copySet(wide.excluded)
     for value in pairs(included) do
         excluded[value] = nil

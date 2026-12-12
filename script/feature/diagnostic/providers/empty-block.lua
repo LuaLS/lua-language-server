@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@class Feature.Diagnostic.EmptyBlock
 local M = {}
@@ -54,7 +55,9 @@ end
 local function emptyBlockProvider(param, callback)
     local ast = param.ast
     local loopKinds = { ['while'] = true, ['repeat'] = true, ['for-numeric'] = true, ['for-in'] = true }
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if loopKinds[kind] then
             local block = M.blockOf(ast, node)
             if block and not M.hasStatements(ast, block) then
@@ -64,6 +67,7 @@ local function emptyBlockProvider(param, callback)
             local allEmpty = true
             local branch = ast.first[node]
             while branch do
+                checkpoint()
                 if ast.kind[branch] == 'branch' then
                     local block = M.blockOf(ast, branch)
                     if block and M.hasStatements(ast, block) then

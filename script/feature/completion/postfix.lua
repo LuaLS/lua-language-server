@@ -1,3 +1,12 @@
+---@param expr string
+---@return string?
+local function methodSnippet(expr)
+    local owner, method = expr:match('^([%w_.]+)[.:]([%w_]+)$')
+    if owner then
+        return 'function ' .. owner .. ':' .. method .. '($1)\n\t$0\nend'
+    end
+end
+
 local templates = {
     ['function'] = function (expr)
         return 'function ' .. expr .. '($1)\n\t$0\nend'
@@ -42,12 +51,7 @@ local templates = {
         fn, args = fn or expr, args or '$1'
         return 'if ' .. fn .. ' then ' .. fn .. '(' .. args .. ') end$0'
     end,
-    ['method'] = function (expr)
-        local owner, method = expr:match('^([%w_.]+)[.:]([%w_]+)$')
-        if owner then
-            return 'function ' .. owner .. ':' .. method .. '($1)\n\t$0\nend'
-        end
-    end,
+    ['method'] = methodSnippet,
 }
 
 ls.feature.provider.completion(function (param, action)

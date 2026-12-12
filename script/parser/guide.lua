@@ -4,8 +4,8 @@ local maxOffset = 0xFFFFFFFF
 --- 保存节点的零基字节范围，左闭右开。
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
----@param start integer
----@param finish integer
+---@param start number # 非整数返回 false
+---@param finish number # 非整数返回 false
 ---@return boolean success
 function guide.setRange(ast, nodeId, start, finish)
     if  math.type(start) ~= 'integer'

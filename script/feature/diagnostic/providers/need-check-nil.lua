@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 --- 判断值是否显式包含 `nil` 成员。
 ---@param value? VM.Value
@@ -59,7 +60,9 @@ local function needCheckNilProvider(param, callback)
         end
     end
 
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'call' then
             local callee = ast.first[node]
             if callee then

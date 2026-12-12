@@ -1,8 +1,11 @@
 local lexer = require 'parser.lexer'.new()
 local guide = require 'parser.guide'
 
-local precedence = { ['|'] = 1, ['&'] = 2, ['-'] = 3 }
-local operators  = { ['|'] = 'cat-union', ['&'] = 'cat-intersection', ['-'] = 'cat-subtract' }
+local operators = {
+    ['|'] = { level = 1, kind = 'cat-union' },
+    ['&'] = { level = 2, kind = 'cat-intersection' },
+    ['-'] = { level = 3, kind = 'cat-subtract' },
+}
 local builtinTypes = {
     any          = true,
     boolean      = true,
@@ -32,6 +35,7 @@ local builtinTypes = {
 ---@return integer? nodeId
 local function parse(text, offset, ast, add, report, minor, castTarget, customBody)
     local tokens = lexer:parse(text)
+    ---@type fun(minimum: integer, inList?: boolean): integer?
     local expression
     local nesting = 0
 
@@ -51,7 +55,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     ---@return integer? position
     local function operatorPeek()
         local token, kind, position = peek()
-        if kind == 'NL' and precedence[tokens:peek(1)] then
+        if kind == 'NL' and operators[tokens:peek(1)] then
             return tokens:next()
         end
         return token, kind, position
@@ -91,11 +95,14 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     end
 
     ---@param kind string
+    ---@param aliasDeclaration? boolean
     ---@return integer?
-    local function identifier(kind)
+    local function identifier(kind, aliasDeclaration)
         local name, tokenKind, position = peek()
-        if position and kind == 'class' then
-            local spelling = text:match('^[%a_\128-\255][%w_\128-\255%.%*%-]*', position + 1)
+        if position and (kind == 'class' or aliasDeclaration) then
+            local pattern = aliasDeclaration and '^[%a_\128-\255][%w_\128-\255%.%-]*'
+                                          or '^[%a_\128-\255][%w_\128-\255%.%*%-]*'
+            local spelling = text:match(pattern, position + 1)
             if spelling then
                 local finish = position + #spelling
                 tokens:fastForward(finish)
@@ -482,15 +489,15 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 tokens:fastForward(ending - 1)
             end
             local operator, _, position = operatorPeek()
-            local level = operator and precedence[operator]
-            if not level or level < minimum then
+            local info = operator and operators[operator]
+            if not info or info.level < minimum then
                 return left
             end
             tokens:next()
             while select(2, tokens:peek()) == 'NL' do
                 tokens:next()
             end
-            local right = expression(level + 1, inList)
+            local right = expression(info.level + 1, inList)
             if right then
                 local _, rightFinish = guide.getRange(ast, right)
                 finish = rightFinish
@@ -498,7 +505,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 finish = offset + position + #operator
                 report('expected-cat-type', nil, finish)
             end
-            local nodeId = add(operators[operator], start, finish)
+            local nodeId = add(info.kind, start, finish)
             ast.first[nodeId] = left
             ast.next[left] = right
             left = nodeId
@@ -523,16 +530,16 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         guide.setRange(ast, attributes, opening, ending)
         finish = ending
     end
-    local annotation
+    local classAnnotation
     local previous
     if tag == 'class' then
-        annotation = identifier('class')
-        if annotation then
-            local _, nameFinish = guide.getRange(ast, annotation)
+        classAnnotation = identifier('class')
+        if classAnnotation then
+            local _, nameFinish = guide.getRange(ast, classAnnotation)
             finish = nameFinish
         end
     end
-    annotation = annotation or add(tag == 'enum' and 'cat-alias' or 'cat-' .. tag, start, finish)
+    local annotation = classAnnotation or add(tag == 'enum' and 'cat-alias' or 'cat-' .. tag, start, finish)
 
     ---@param child? integer
     local function addChild(child)
@@ -654,7 +661,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
     elseif tag == 'class' or tag == 'alias' then
         if tag == 'alias' then
-            addChild(identifier('cat-entry-name'))
+            addChild(identifier('cat-entry-name', true))
         end
         generics()
         if tag == 'alias' then

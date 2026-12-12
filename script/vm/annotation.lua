@@ -1,3 +1,5 @@
+local guide = require 'parser.guide'
+
 --- 取得跳过属性后的类型声明内容。
 ---@param ast LuaParser.Ast
 ---@param node integer
@@ -73,6 +75,76 @@ local function typeDeclarations(vm, uri, name)
     end
     table.sort(declarations, comesBefore)
     return declarations, #classes > 0
+end
+
+--- 当紧凑差集含未定义的操作数时，尝试查找同名的旧式连字符类型。
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param isGeneric? fun(name: string, node: integer): boolean
+---@return string? name
+---@return integer[]? parts
+---@return string[]? suffixes
+function ls.vm.resolveCompactTypeName(vm, uri, node, isGeneric)
+    local ast = assert(vm.files[uri])
+    if ast.kind[node] ~= 'cat-subtract' then
+        return nil
+    end
+    local left = ast.first[node]
+    local right = ast.next[left]
+    local suffixes = {}
+    while ast.kind[right] == 'cat-array' or ast.kind[right] == 'cat-optional'
+    or ast.kind[right] == 'cat-described' do
+        suffixes[#suffixes+1] = ast.kind[right]
+        right = ast.first[right]
+    end
+    if not right or ast.kind[right] ~= 'cat-name' then
+        return nil
+    end
+    local parts = { right }
+    while ast.kind[left] == 'cat-subtract' do
+        local operand = ast.first[left]
+        local part = ast.next[operand]
+        if not part or ast.kind[part] ~= 'cat-name' then
+            return nil
+        end
+        parts[#parts+1] = part
+        left = operand
+    end
+    if not left or ast.kind[left] ~= 'cat-name' then
+        return nil
+    end
+    parts[#parts+1] = left
+    local names = {}
+    local previousFinish
+    for index = #parts, 1, -1 do
+        local part = parts[index]
+        local start, finish = guide.getRange(ast, part)
+        local name = ast.data[part]
+        if finish - start ~= #name or previousFinish and start ~= previousFinish + 1 then
+            return nil
+        end
+        names[#names+1] = name
+        previousFinish = finish
+    end
+    local name = table.concat(names, '-')
+    if #typeDeclarations(vm, uri, name) == 0 then
+        return nil
+    end
+    local unresolved = false
+    for index, part in ipairs(parts) do
+        local name = names[#parts - index + 1]
+        if isGeneric?(name, part) then
+            return nil
+        end
+        if not ls.vm.isBasicType(name) and #typeDeclarations(vm, uri, name) == 0 then
+            unresolved = true
+        end
+    end
+    if unresolved then
+        return name, parts, suffixes
+    end
+    return nil
 end
 
 ---@param ast LuaParser.Ast
@@ -1001,6 +1073,29 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
     end
     if kind == 'cat-union' or kind == 'cat-optional'
     or kind == 'cat-intersection' or kind == 'cat-subtract' then
+        if kind == 'cat-subtract' and nodeId then
+            local name, _, suffixes = ls.vm.resolveCompactTypeName(vm, uri, nodeId, function (name)
+                return bindings?[name] ~= nil or generics?[name] ~= nil
+            end)
+            if name and suffixes then
+                local value, complete = ls.vm.evaluateNamedType(vm, uri, name, callUri)
+                if not complete then
+                    return nil, false
+                end
+                for index = #suffixes, 1, -1 do
+                    local suffix = suffixes[index]
+                    if suffix == 'cat-array' then
+                        value = ls.vm.createArray(value)
+                    elseif suffix == 'cat-optional' then
+                        local members = ls.vm.createUnion()
+                        members:add(value)
+                        members:add(nil)
+                        value = members:result()
+                    end
+                end
+                return value, true
+            end
+        end
         local child = ast.first[nodeId]
         local left, leftComplete = ls.vm.evaluateType(vm, uri, child, seen, bindings, callUri, generics)
         if not leftComplete then
@@ -1193,7 +1288,8 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
                 return function () end
             end
             local index = 0
-            return function ()
+            ---@return table?
+            local function nextField()
                 index = index + 1
                 local field = fields[index]
                 if field then
@@ -1202,6 +1298,7 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
                     return handle
                 end
             end
+            return nextField
         end,
         optional = function (handle)
             local field = assert(handles[handle])

@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -7,15 +8,18 @@ local blockScope = require 'feature.diagnostic.block-scope'
 local function unusedLabelProvider(param, callback)
     local ast = param.ast
     local blocks = blockScope.build(ast)
+    local checkpoint = newCheckpoint(500)
 
     local labelMap = {}
     local labelStatements = {}
     local gotos = {}
 
+    ---@async
     ---@param block integer
     local function scanBlock(block)
         local statement = ast.first[block]
         while statement do
+            checkpoint()
             local kind = ast.kind[statement]
             if kind == 'label' then
                 local nameNode = ast.first[statement]
@@ -43,6 +47,7 @@ local function unusedLabelProvider(param, callback)
     end
 
     for _, info in ipairs(blocks.list) do
+        checkpoint()
         scanBlock(info.node)
     end
 
@@ -50,6 +55,7 @@ local function unusedLabelProvider(param, callback)
     for _, jump in ipairs(gotos) do
         local block = jump.block
         while block do
+            checkpoint()
             local map = labelMap[block]
             local label = map and map[jump.name]
             if label then
@@ -64,6 +70,7 @@ local function unusedLabelProvider(param, callback)
     end
 
     for _, label in ipairs(labelStatements) do
+        checkpoint()
         if not used[label] then
             local start, finish = guide.getRange(ast, label)
             callback {

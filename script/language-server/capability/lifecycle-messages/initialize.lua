@@ -4,8 +4,16 @@ ls.capability.register('initialize', function (server, params, task)
     log.info('Initializing, client params: {}' % { ls.inspect(params) })
     server:initializing(params)
 
+    local capabilities = ls.util.tableMerge({}, ls.capability.serverCapabilities)
+    capabilities.positionEncoding = server.positionEncoding
+    if server.pullDiagnostics then
+        capabilities.diagnosticProvider = {
+            interFileDependencies = true,
+            workspaceDiagnostics = true,
+        }
+    end
     local serverParams = {
-        capabilities = ls.capability.serverCapabilities,
+        capabilities = capabilities,
         serverInfo = {
             name    = 'lua-language-server',
             version = ls.env.version,

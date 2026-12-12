@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@class Feature.Diagnostic.DuplicateDocField
 local M = {}
@@ -27,11 +28,13 @@ function M.keyOf(ast, entry)
     end
 end
 
+---@async
 ---@param ast LuaParser.Ast
 ---@param left integer
 ---@param right integer
+---@param checkpoint async fun()
 ---@return boolean
-local function sameFunctionType(ast, left, right)
+local function sameFunctionType(ast, left, right, checkpoint)
     local pending = { {
         left   = left,
         right  = right,
@@ -39,6 +42,7 @@ local function sameFunctionType(ast, left, right)
     } }
     local index = 1
     while index <= #pending do
+        checkpoint()
         local pair = pending[index]
         index = index + 1
         local leftKind = ast.kind[pair.left]
@@ -56,6 +60,7 @@ local function sameFunctionType(ast, left, right)
         local leftChild = ast.first[pair.left]
         local rightChild = ast.first[pair.right]
         while leftChild and rightChild do
+            checkpoint()
             pending[#pending+1] = {
                 left   = leftChild,
                 right  = rightChild,
@@ -77,7 +82,9 @@ end
 local function duplicateDocFieldProvider(param, callback)
     local ast = param.ast
     local reported = {}
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'class' then
             local group = ast.annotationGroups[node]
             ---@type table<string, { key: integer, start: integer, finish: integer, functionType?: integer }[]>
@@ -86,6 +93,7 @@ local function duplicateDocFieldProvider(param, callback)
             while group and annotation and ast.annotationGroups[annotation] == group
             and ast.kind[annotation] ~= 'class'
             do
+                checkpoint()
                 if ast.kind[annotation] == 'cat-field' then
                     local entry = ast.first[annotation]
                     if entry then
@@ -112,16 +120,18 @@ local function duplicateDocFieldProvider(param, callback)
                 annotation = ast.next[annotation]
             end
             for keyText, list in pairs(groups) do
+                checkpoint()
                 if #list >= 2 then
                     for index, item in ipairs(list) do
                         local other
                         for otherIndex, candidate in ipairs(list) do
+                            checkpoint()
                             if index ~= otherIndex then
                                 local itemFunctionType = item.functionType
                                 local candidateFunctionType = candidate.functionType
                                 if itemFunctionType then
                                     if candidateFunctionType then
-                                        if sameFunctionType(ast, itemFunctionType, candidateFunctionType) then
+                                        if sameFunctionType(ast, itemFunctionType, candidateFunctionType, checkpoint) then
                                             other = candidate
                                             break
                                         end

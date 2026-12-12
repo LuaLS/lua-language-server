@@ -8,13 +8,11 @@ local lastTimer
 
 local function makeToolTips()
     local document = require 'scope.document'
-    local vfile = require 'vm.virtual_file'
     local lines = {}
     lines[#lines+1] = '内存占用：{%.f}MB' % { collectgarbage('count') / 1024 }
     lines[#lines+1] = '文件数量：{}/{}' % { ls.util.countTable(ls.file.all), ls.util.countTable(ls.file.traceMap) }
     lines[#lines+1] = '文档数量：{}' % { ls.util.countTable(document.traceDocumentMap) }
     lines[#lines+1] = '语法树数量：{}' % { ls.util.countTable(document.traceAstMap) }
-    lines[#lines+1] = '虚拟文件数量：{}' % { ls.util.countTable(vfile.traceMap) }
 
     lines[#lines+1] = '工作区：'
     for i, scope in ipairs(ls.scope.all) do
@@ -46,15 +44,13 @@ local function makeReporting()
 end
 
 function M:refreshStatusReporting()
-    if not self.client.params.initializationOptions.statusBar then
+    if not self.client.params.initializationOptions?.statusBar then
         return
     end
 
     self.client:notify('$/status/show', {})
 
-    if lastTimer then
-        lastTimer:remove()
-    end
+    lastTimer?:remove()
 
     lastTimer = nil
     lastReporting = nil

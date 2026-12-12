@@ -22,6 +22,7 @@ end
 ---@param callback fun(...)
 ---@return function unsubscribe
 function M:once(callback)
+    ---@type function
     local unsubscribe
     unsubscribe = self:on(function (...)
         unsubscribe()

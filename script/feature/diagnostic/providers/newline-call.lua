@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 local textUtil = require 'feature.diagnostic.text'
 
 --- 判断节点种类是否为字段访问。
@@ -15,7 +16,9 @@ end
 local function newlineCallProvider(param, callback)
     local ast, text = param.ast, param.text
     local accessBases = {}
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if isAccess(kind) then
             local base = ast.first[node]
             if base then
@@ -24,6 +27,7 @@ local function newlineCallProvider(param, callback)
         end
     end
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if (kind == 'call' or kind == 'safe-call') and accessBases[node] then
             local callee = ast.first[node]
             local argument = callee and ast.next[callee]

@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 local textUtil = require 'feature.diagnostic.text'
 
 ---@async
@@ -6,10 +7,13 @@ local textUtil = require 'feature.diagnostic.text'
 ---@param callback fun(diag: Feature.Diagnostic)
 local function newfieldCallProvider(param, callback)
     local ast, text = param.ast, param.text
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'table' then
             local field = ast.first[node]
             while field do
+                checkpoint()
                 if ast.kind[field] == 'table-item' then
                     local value = ast.first[field]
                     local valueKind = value and ast.kind[value]

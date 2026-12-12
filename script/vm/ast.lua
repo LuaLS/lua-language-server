@@ -10,6 +10,7 @@ local declaredTypeKinds = {
     ['cat-described'] = true,
     ['cat-union'] = true,
     ['cat-intersection'] = true,
+    ['cat-subtract'] = true,
     ['cat-array'] = true,
     ['cat-index'] = true,
     ['cat-tuple'] = true,
@@ -20,13 +21,16 @@ local declaredTypeKinds = {
 local MAX_ACTIVE_LOCALS = 200
 
 ---@alias VM.GlobalFieldWrite { target: integer, name: string, path: (string|number|boolean)[], finish: integer, initializer: integer|boolean, returnIndex?: integer }
+---@alias VM.GlobalWrite { initializer: integer|boolean, finish: integer, returnIndex?: integer, conditional?: boolean }
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
----@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[], methodVisibility?: 'public'|'private'|'protected', declaredType?: integer }
+---@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[], methodVisibility?: 'public'|'private'|'protected', declaredType?: integer, opaqueTable?: true }
 
 ---@class VM.Graph
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
 ---@field receiverAliases table<integer, integer>
+---@field implicitMethodReceiver? integer
+---@field implicitMethodReads table<integer, true>
 ---@field declaredTypes table<integer, integer?>
 ---@field classTypes table<integer, integer>
 ---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer }>
@@ -44,6 +48,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field outerLocals? table<string, integer|false>
 ---@field localOwners table<integer, integer>
 ---@field readOwners table<integer, integer>
+---@field functionParents table<integer, integer>
 ---@field functionOwner integer
 ---@field crossFunctionWriteSources? table<integer, integer[]>
 ---@field localTypes? table<string, integer[]?>
@@ -57,6 +62,8 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field fieldWrites? VM.FieldWrite[]
 ---@field fieldWritesByNode table<integer, VM.FieldWrite>
 ---@field fieldReadWrites table<integer, VM.FlowReadWrite[]>
+---@field rootFieldCallWrites? VM.FieldWrite[]
+---@field deferredRootFieldWrites? table<integer, VM.FieldWrite>
 ---@field returnFlows table<integer, VM.ReturnFlow?>
 ---@field functionNames table<integer, string?>
 ---@field functionDeclarations table<integer, integer[]>
@@ -67,7 +74,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field implicitEnvironment? integer|false
 ---@field implicitEnvironmentReads table<integer, integer[]|false?>
 ---@field implicitEnvironmentWrites table<integer, true?>
----@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer, conditional?: boolean }>
+---@field globalWrites? table<integer, VM.GlobalWrite>
 ---@field globalFieldWrites? VM.GlobalFieldWrite[]
 ---@field globalFieldWritesByNode? table<integer, VM.GlobalFieldWrite>
 ---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
@@ -550,11 +557,14 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
     local localCounter = {}
     local localCount = 0
     local bindings = New 'VM.Graph' (ast, graph)
+    graph.functionParents[nodeId] = graph.functionOwner
     bindings.functionOwner = nodeId
     if implicitSelf then
         functionLocals.self = implicitSelf
+        bindings.implicitMethodReceiver = implicitSelf
     end
     local parameterTypes = {}
+    local receiverName
     local varargType
     local signature = graph.signatures[nodeId]
     local signatureGroup = signature and ast.annotationGroups[signature]
@@ -574,6 +584,9 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
                         varargType = typeNode
                     else
                         parameterTypes[name] = typeNode
+                        if name == 'self' then
+                            receiverName = nameNode
+                        end
                     end
                 end
                 entry = ast.next[entry]
@@ -611,6 +624,11 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
         end
         parameter = ast.next[parameter]
     end
+    if implicitSelf and functionLocals.self == implicitSelf and receiverName then
+        functionLocals.self = receiverName
+        bindings.localOwners[receiverName] = nodeId
+        bindings.declaredTypes[receiverName] = parameterTypes.self
+    end
     bindings.outerLocals = locals
     bindings.fieldScopeParents[nodeId] = graph.fieldWriteScope
     bindings.fieldWriteScope = nodeId
@@ -632,6 +650,9 @@ local function bindEnvironment(locals, graph)
     end
     return true
 end
+
+---@type fun(ast: LuaParser.Ast, nodeId: integer, locals: table<string, integer|false>, graph: VM.Graph, conditional?: boolean)
+local bindCast
 
 ---@param ast LuaParser.Ast
 ---@param nodeId? integer
@@ -662,6 +683,7 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         return
     end
     if ast.kind[nodeId] == 'function' then
+        graph.signatures[nodeId] = graph.signatures[nodeId] or ast.argumentReturns[nodeId]
         bindFunction(ast, nodeId, locals, graph, implicitSelf)
         return
     end
@@ -672,6 +694,9 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         local declaration = locals[name]
         if declaration then
             graph.definitions[nodeId] = declaration
+            if name == 'self' and graph.implicitMethodReceiver == declaration then
+                graph.implicitMethodReads[nodeId] = true
+            end
             local declaredInitializer = name ~= '_ENV' and graph.declaredInitializers[declaration]
             local declaredSlot = name ~= '_ENV' and graph.declaredReturnSlots[declaration]
             if declaredInitializer or declaredSlot then
@@ -703,8 +728,37 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
     end
     local child = ast.first[nodeId]
     while child do
+        if ast.kind[child] == 'cat-cast' then
+            bindCast(ast, child, locals, graph, true)
+        else
+            bindExpression(ast, child, locals, graph)
+        end
+        child = ast.next[child]
+    end
+end
+
+function bindCast(ast, nodeId, locals, graph, conditional)
+    local target = ast.first[nodeId]
+    local child = target
+    while child do
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
+    end
+    local declaration = graph.definitions[target]
+    if declaration then
+        graph.castTargets[declaration] = true
+    elseif target and (ast.kind[target] == 'field'
+        or ast.kind[target] == 'read' and ast.data[target] ~= '_ENV') then
+        local write = {
+            target = target,
+            finish = select(2, guide.getRange(ast, nodeId)),
+            initializer = true,
+            scope = assert(graph.fieldWriteScope),
+            conditional = conditional or graph.fieldWriteConditional,
+            loop = graph.fieldWriteLoop,
+        }
+        graph.fieldWrites[#graph.fieldWrites+1] = write
+        graph.fieldWritesByNode[target] = write
     end
 end
 
@@ -1131,6 +1185,11 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 bindExpression(ast, functionNode, locals, graph, implicitSelf)
             end
         elseif ast.kind[statement] == 'return' then
+            local functionNode = child and not ast.next[child] and functionLiteral(ast, child)
+            if functionNode then
+                graph.signatures[functionNode] = signature or signatureGroup
+                bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
+            end
             while child do
                 bindExpression(ast, child, locals, graph)
                 child = ast.next[child]
@@ -1167,27 +1226,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 localCount, localCounter, pendingParams
             )
         elseif kind == 'cat-cast' then
-            local target = child
-            while child do
-                bindExpression(ast, child, locals, graph)
-                child = ast.next[child]
-            end
-            local declaration = graph.definitions[target]
-            if declaration then
-                graph.castTargets[declaration] = true
-            elseif target and (ast.kind[target] == 'field'
-                or ast.kind[target] == 'read' and ast.data[target] ~= '_ENV') then
-                local write = {
-                    target = target,
-                    finish = select(2, guide.getRange(ast, statement)),
-                    initializer = true,
-                    scope = assert(graph.fieldWriteScope),
-                    conditional = graph.fieldWriteConditional,
-                    loop = graph.fieldWriteLoop,
-                }
-                graph.fieldWrites[#graph.fieldWrites+1] = write
-                graph.fieldWritesByNode[target] = write
-            end
+            bindCast(ast, statement, locals, graph)
         elseif kind == 'read' or kind == 'field' or kind == 'safe-field' or kind == 'index'
         or kind == 'method' or kind == 'safe-method' then
             bindExpression(ast, statement, locals, graph)
@@ -1272,8 +1311,10 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             elseif kind == 'cat-public' then
                 methodVisibility = 'public'
             elseif kind == 'cat-narrow' then
-                narrowNames = narrowNames or {}
-                bindNarrowAnnotation(ast, narrowNames, statement)
+                ---@type table<string, VM.NarrowArgument>
+                local names = narrowNames or {}
+                bindNarrowAnnotation(ast, names, statement)
+                narrowNames = names
             elseif kind == 'cat-param' then
                 local nameNode = ast.first[ast.first[statement]]
                 if nameNode and ast.kind[nameNode] == 'cat-entry-name' then
@@ -1284,8 +1325,10 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                             pendingParams = nil
                             pendingParamsGroup = group
                         end
-                        pendingParams = pendingParams or {}
-                        pendingParams[name] = typeNode
+                        ---@type table<string, integer>
+                        local params = pendingParams or {}
+                        params[name] = typeNode
+                        pendingParams = params
                     end
                 end
             end
@@ -1315,6 +1358,8 @@ function Graph:__init(ast, parent)
     if parent then
         self.definitions          = parent.definitions
         self.receiverAliases      = parent.receiverAliases
+        self.implicitMethodReceiver = parent.implicitMethodReceiver
+        self.implicitMethodReads  = parent.implicitMethodReads
         self.declaredTypes        = parent.declaredTypes
         self.classTypes           = parent.classTypes
         self.parameters           = parent.parameters
@@ -1327,6 +1372,7 @@ function Graph:__init(ast, parent)
         self.outerLocals          = parent.outerLocals
         self.localOwners          = parent.localOwners
         self.readOwners           = parent.readOwners
+        self.functionParents      = parent.functionParents
         self.functionOwner        = parent.functionOwner
         self.environments         = parent.environments
         self.environmentBindings  = parent.environmentBindings
@@ -1368,6 +1414,7 @@ function Graph:__init(ast, parent)
     local localTypes = {}
     self.definitions          = {}
     self.receiverAliases      = {}
+    self.implicitMethodReads  = {}
     self.environments         = {}
     self.environmentBindings  = {}
     self.implicitEnvironmentReads = {}
@@ -1410,6 +1457,7 @@ function Graph:__init(ast, parent)
     self.reassignedLocals     = {}
     self.localWriteTargets    = {}
     self.readOwners           = {}
+    self.functionParents      = {}
     self.functionOwner        = ast.root
     self.localTypes           = localTypes
     self.bindingDiagnostics  = {}
@@ -1851,6 +1899,7 @@ local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
         local sourceAst = assert(vm.files[source])
         local graph = assert(vm:getGraph(source))
         for _, target in ipairs(nodes) do
+            ---@type VM.GlobalWrite|VM.FieldWrite|nil
             local write = graph.globalWrites?[target]
             local fieldWrite = graph.globalFieldWritesByNode?[target]
             local environmentWrite = graph.fieldWritesByNode[target]
@@ -1986,6 +2035,7 @@ function VM:isSharedEnvironmentGlobal(uri, offset, name)
         for _, target in ipairs(targets) do
             if not seen[target] then
                 seen[target] = true
+                ---@type VM.GlobalWrite|VM.FieldWrite|nil
                 local write = graph.globalWrites?[target]
                 local receiver = ast.first[target]
                 if not write and receiver and ast.data[ast.next[receiver]] == name then
@@ -2587,6 +2637,7 @@ function VM:getGlobalCompletionSignatures(uri, offset, name)
     for _, candidate in ipairs(self:getGlobalCompletionInfo(uri, offset, name)) do
         local value = candidate.value
         if value and ls.vm.isOverloadSet(value) then
+            ---@cast value VM.OverloadSet
             for _, signature in ipairs(value.signatures) do
                 if not seen[signature] then
                     seen[signature] = true

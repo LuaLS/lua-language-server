@@ -58,8 +58,9 @@ end
 ---@class config.master
 ---@field [string] config.unit
 local Type = setmetatable({}, { __index = function (_, name)
+    local definition = assert(units[name], '未知配置类型：' .. name)
     local unit = {}
-    for k, v in pairs(units[name]) do
+    for k, v in pairs(definition) do
         unit[k] = v
     end
     return setmetatable(unit, mt)
@@ -136,6 +137,7 @@ register('Hash', {}, function (self, value)
         return  self.subkey:checker('')
             and self.subvalue:checker(true)
     end
+    return false
 end, function (self, value)
     if type(value) == 'table' then
         local t = {}
@@ -157,6 +159,7 @@ end, function (self, value)
         end
         return t
     end
+    return
 end, function (self, subkey, subvalue, sep)
     self.subkey   = subkey
     self.subvalue = subvalue

@@ -25,6 +25,7 @@ do
     local severity = template['Lua.diagnostics.severity']
     assert(severity:checker { ['unused-local'] = 'Error' })
     assert(not severity:checker { ['unused-local'] = 'Fatal' })
+    assert(severity:checker(42) == false)
     assert(severity:loader { ['unused-local'] = 'Warning!' }['unused-local'] == 'Warning!')
 
     assert(template['Lua.diagnostics.groupSeverity']:checker { unused = 'Fallback' })

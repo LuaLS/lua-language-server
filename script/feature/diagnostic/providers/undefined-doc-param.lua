@@ -1,13 +1,17 @@
 local guide = require 'parser.guide'
 local textUtil = require 'feature.diagnostic.text'
 local annotationScope = require 'feature.diagnostic.annotation-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 --- 收集方法声明对应的函数节点。
+---@async
 ---@param ast LuaParser.Ast
 ---@return table<integer, true>
 local function collectMethodFunctions(ast)
     local methods = {}
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'function-declaration' then
             local target = ast.first[node]
             local value = target and ast.next[target]
@@ -29,7 +33,9 @@ local function undefinedDocParamProvider(param, callback)
     local ast, text = param.ast, param.text
     local annotations = annotationScope.build(ast, text)
     local methods = collectMethodFunctions(ast)
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'function' then
             local parameters = ast.first[node]
             local start = guide.getRange(ast, node)
@@ -42,6 +48,7 @@ local function undefinedDocParamProvider(param, callback)
                 end
                 local parameter = ast.first[parameters]
                 while parameter do
+                    checkpoint()
                     local name
                     if ast.kind[parameter] == 'vararg-param' then
                         paramSet['...'] = true
@@ -54,6 +61,7 @@ local function undefinedDocParamProvider(param, callback)
                     parameter = ast.next[parameter]
                 end
                 for _, annotation in ipairs(annotations.groups[group]) do
+                    checkpoint()
                     if ast.kind[annotation] == 'cat-param' then
                         local entry = ast.first[annotation]
                         local keyNode = entry and ast.first[entry]

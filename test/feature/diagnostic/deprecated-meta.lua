@@ -22,6 +22,7 @@ end
 local function abort()
     error('missing value')
 end
+local stop = error
 local function relay()
     abort()
 end
@@ -155,6 +156,53 @@ local function either(left, right)
     ensure(left or right)
     text(<?left?>)
 end
+
+---@param value string?
+---@param failed boolean
+local function guard(value, failed)
+    if failed or not value then
+        stop('missing value')
+    end
+    text(value)
+end
+
+---@param value string?
+local function returnsNormally(value)
+    if not value then
+        error('missing value')
+    end
+    text(<?value?>)
+end
+
+---@param value string?
+local function reassignedAfterGuard(value)
+    if not value then
+        stop('missing value')
+    end
+    value = nil
+    text(<?value?>)
+end
+
+---@param value string?
+---@param abort (fun(message: string))?
+local function optionalCall(value, abort)
+    if not value then
+        abort?('missing value')
+    end
+    text(<?value?>)
+end
+
+---@param value string|false
+local function textOrFalse(value) end
+
+---@param value string|false|nil
+local function nilGuard(value)
+    if value == nil then
+        stop('missing value')
+    end
+    textOrFalse(value)
+    text(<?value?>)
+end
 ]], function (catched, uri, scope)
     scope:buildRoots({})
     local metaRoot
@@ -187,7 +235,10 @@ end
     lt.assertEquals(errors, { 'Undefined global `MissingFromStandardLibrary`.' })
     local marks = catched['?']
     lt.assertEquals(missing, { marks[1], marks[2], marks[3], marks[4] })
-    lt.assertEquals(mismatches, { marks[5], marks[6], marks[7], marks[8], marks[9], marks[10], marks[11] })
+    lt.assertEquals(mismatches, {
+        marks[5], marks[6], marks[7], marks[8], marks[9], marks[10], marks[11],
+        marks[12], marks[13], marks[14], marks[15],
+    })
     scope.vm:publish(baseUri, nil)
     metaRoot.uriSet[baseUri] = nil
     scope.roots = {}

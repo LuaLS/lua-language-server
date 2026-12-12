@@ -1,6 +1,7 @@
 local guide = require 'parser.guide'
 local define = require 'feature.diagnostic.define'
 local syntax = require 'feature.diagnostic.providers.syntax'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 local validCodes = {}
 for name in pairs(define.diagnosticDatas) do
@@ -15,11 +16,14 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unknownDiagCodeProvider(param, callback)
     local ast = param.ast
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'cat-diagnostic' then
             local modeNode = ast.first[node]
             local child = modeNode and ast.next[modeNode]
             while child do
+                checkpoint()
                 if ast.kind[child] == 'cat-diagnostic-name' then
                     local name = ast.data[child]
                     if name and not validCodes[name] then

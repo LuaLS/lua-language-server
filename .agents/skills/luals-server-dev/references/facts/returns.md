@@ -2,6 +2,20 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 诊断：分支和循环中的返回类型
+
+- 断言：`return-type-mismatch` 检查所属函数内分支、循环及嵌套块的返回语句，不把内层函数的返回归到外层签名；末位调用的联合返回槽仍按原契约检查。
+- 证据：`test/feature/diagnostic-vm.lua` 的分支、`do`、`while`、内层函数隔离及联合返回包装用例。修复前分支用例应有两条报告，实际为零；修复后精确位置断言通过。
+- 代码：`script/feature/diagnostic/providers/return-type-mismatch.lua` 复用 `script/feature/diagnostic/return-visitor.lua`，与返回数量诊断共享遍历边界。
+- 状态：成立。目标扫描新发现 `doctor` 两个泛型助手允许空返回的签名问题；另一个 `lazytable` 动态键守卫报告通过等价的局部变量写法规避，不据此声称动态键字段收窄已补齐。
+
+## 诊断：元文件中的空声明桩
+
+- 断言：生成标准库根下或顶层带 `---@meta` 的文件中，不对空函数体报告 `missing-return`；元文件中有实现的函数和普通文件中的空函数仍按返回契约检查。
+- 证据：`test/feature/diagnostic-vm.lua` 的元文件空桩与非空包装函数对照。目标工程 `a58fc7b01` 复扫只移除 Bee 元文件的 47 条 `missing-return`。
+- 代码：`script/feature/diagnostic/providers/missing-return.lua`。
+- 状态：成立。
+
 ## VM：固定返回槽保留基础组合类型
 
 - 断言：直接 `---@return` 的可选、联合、交集及字面量进入固定返回槽；明确的 `nil` 和 `false` 是完整结果，未解析的联合成员使调用结果未完成。
@@ -451,12 +465,12 @@
 - 边界：变参返回的调用按一个 `any` 槽参与类型检查；展开数量未知的实参不参与缺少参数判断，即使旧版会将无匹配签名的调用按一个实参计数。
 - 状态：成立（2026-12-05）。
 
-## 诊断：函数可能自然落尾时缺少必需返回
+## 诊断：函数自然落尾区分返回契约与显式退出
 
-- 断言：`missing-return` 只在 VM `returnFlows[node].fallsThrough` 为真且函数保证至少返回一个槽时报告。显式签名使用 `signature-info.requiredReturns`；未注解函数按可达 `return` 语句的最低保证数量判断，裸 `return` 或无法确定的末位调用使最低数为 0，没有可达 `return` 时不从空体推断返回要求。可空签名槽不要求显式返回；meta 根中的空函数体不报告。循环可零次执行而导致自然落尾时报告；确定不落尾的循环与已知 `noreturn` 调用不报告。
-- 证据：`test/feature/diagnostic-vm.lua`（空函数必需签名、条件分支落尾与完整分支、可能零次执行的循环、确定不退出的循环、显式 `noreturn`、可空返回槽、未注解函数及裸 `return` 的最低保证数；循环迭代器返回例同时精确断言空 stub 与循环后落尾位置）。
-- 代码：`script/feature/diagnostic/providers/missing-return.lua`；`script/vm/flow.lua` 的 `returnFlows`。
-- 状态：成立（2026-12-05）；`bin\\lua-language-server.exe --test feature.diagnostic-vm` 通过。按已确认的 flow 落尾语义，循环可能跳过时报告，即使旧版对循环体各分支均返回的例子不报告。
+- 断言：两条诊断只报告正常可达的自然落尾。显式签名要求必需返回时报告 `missing-return`；可空签名不要求显式返回。未声明返回契约时，任一可达出口带值且另有路径自然落尾，报告 `implicit-return`（默认 Warning，可单独关闭）。裸 `return` 与 `return nil` 的出口不报告；裸返回不掩盖其他自然落尾。只有零值或未知返回数量的调用、不可达返回及内层函数的返回不作带值证据。确定不落尾的循环与已知 `noreturn` 不报告。对用于明确无值出口的尾部裸 `return` 不同时报告 `redundant-return`。
+- 证据：`test/feature/diagnostic-vm.lua`（两码区分与精确范围、级别、独立关闭、可空返回契约、裸或显式 nil 与自然落尾共存、零值或未知调用、不可达分支、嵌套函数和 `noreturn`）；`test/vm/evaluation.lua`（自然落尾的返回推断仍保留 `nil`）。
+- 代码：`script/feature/diagnostic/return-visitor.lua`、`script/feature/diagnostic/providers/missing-return.lua`、`script/feature/diagnostic/providers/redundant-return.lua`；复用 `script/vm/flow.lua` 的 `returnFlows` 和正常出口复核。
+- 状态：成立（2026-12-11）；全量启用测试通过。
 
 ## 诊断：返回的局部新表保留固定键写入证据
 

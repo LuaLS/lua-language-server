@@ -1,6 +1,7 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
 local returnVisitor = require 'feature.diagnostic.return-visitor'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -8,8 +9,12 @@ local returnVisitor = require 'feature.diagnostic.return-visitor'
 local function missingReturnValueProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
+    local checkpoint = newCheckpoint(500)
+    local beforeQuery = newCheckpoint(1)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'function' then
+            beforeQuery()
             local required
             local uncertain = false
             local found = info.each(vm:evaluate(uri, node), function (signature)
@@ -26,7 +31,9 @@ local function missingReturnValueProvider(param, callback)
                 local parameters = ast.first[node]
                 local body = parameters and ast.next[parameters]
                 if body then
-                    returnVisitor.each(ast, body, function (statement)
+                    ---@async
+                    ---@param statement integer
+                    local function checkReturn(statement)
                         local values = info.returnValues(ast, statement)
                         local returned
                         if #values == 0 then
@@ -48,7 +55,8 @@ local function missingReturnValueProvider(param, callback)
                                     % { required, returned },
                             }
                         end
-                    end)
+                    end
+                    returnVisitor.each(ast, body, checkReturn)
                 end
             end
         end

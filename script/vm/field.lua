@@ -871,9 +871,11 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
             end
         end
     end
+    ---@type VM.FieldWrite[]
     local fieldWrites = graph.fieldWrites or {}
-    for index = #fieldWrites, 1, -1 do
-        local write = fieldWrites[index]
+    local callWrites = graph.rootFieldCallWrites or {}
+    for index = #fieldWrites + #callWrites, 1, -1 do
+        local write = index > #fieldWrites and callWrites[index - #fieldWrites] or fieldWrites[index]
         if  scopes[write.scope]
         and (not reachable or write.scope ~= readScope) then
             local inLoop = false
@@ -890,6 +892,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base)
             if  write.finish <= offset
             or  inLoop
             or  inInitializer
+            or  graph.deferredRootFieldWrites?[nodeId] == write
             or  graph.fieldScopeHasJumps[write.scope]
             then
                 local conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope]
@@ -927,6 +930,19 @@ local function returnedTablePoints(context, uri, ast, nodeId, base)
         end
     end
     return source.uri, returns
+end
+
+---@param vm VM
+---@param uri Uri
+---@param write VM.FieldWrite
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateOpaqueFieldWrite(vm, uri, write)
+    if write.declaredType then
+        return ls.vm.evaluateType(vm, uri, write.declaredType)
+    end
+    local any = ls.vm.typeValue('any')
+    return ls.vm.createIndexTable(any, any), true
 end
 
 ---@param context VM.Evaluation
@@ -1039,6 +1055,12 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                     if not complete then
                         return nil, false, true, false
                     end
+                elseif write.write.opaqueTable then
+                    local complete
+                    value, complete = evaluateOpaqueFieldWrite(context.vm, uri, write.write)
+                    if not complete then
+                        return nil, false, true, false
+                    end
                 elseif type(write.initializer) == 'number' then
                     local complete
                     value, complete = ls.vm.evaluateNode(context, uri, write.initializer, write.returnIndex)
@@ -1102,6 +1124,12 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                     return nil, false, true, false
                 end
                 value, complete = ls.vm.applyCastSequence(context.vm, uri, ast, current, cover.write.castActions)
+                if not complete then
+                    return nil, false, true, false
+                end
+            elseif cover.write.opaqueTable then
+                local complete
+                value, complete = evaluateOpaqueFieldWrite(context.vm, uri, cover.write)
                 if not complete then
                     return nil, false, true, false
                 end
@@ -1564,8 +1592,6 @@ local function declaredDynamicFields(vm, target, key, queryStatus)
     return members:result(), true, found, keys
 end
 
-local evaluateClassField
-
 ---@param vm VM
 ---@param uri? Uri
 ---@param value? VM.Value
@@ -1768,88 +1794,6 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
     return names
 end
 
----@param context VM.Evaluation
----@param classes VM.TypeDeclaration[]
----@param arguments? VM.ValuePack
----@param includeWrites? VM.ClassViewWrites
----@param classBinding? 'local'|'global'
----@param hideNonPublic? boolean
----@return { name: string, view: string }[]?
-local function getClassFieldViews(context, classes, arguments, includeWrites, classBinding, hideNonPublic)
-    local vm = context.vm
-    local inheritedView = classBinding == 'global'
-    if classBinding == 'local' then
-        for _, declaration in ipairs(classes) do
-            local ast = assert(vm.files[declaration.uri])
-            local base = annotation.declarationBody(ast, declaration.node)
-            while base do
-                local kind = ast.kind[base]
-                if kind == 'cat-name' or kind == 'cat-generic' then
-                    inheritedView = true
-                    break
-                end
-                base = ast.next[base]
-            end
-            if inheritedView then
-                break
-            end
-        end
-    end
-    local names = classFieldNames(vm, classes, arguments, nil, nil, includeWrites, inheritedView)
-    if not names then
-        return nil
-    end
-    local views = {}
-    for _, name in ipairs(names) do
-        local privateField = false
-        for _, target in ipairs(inheritedView and {} or classes) do
-            local ast = vm.files[target.uri]
-            if ast then
-                local group = ast.annotationGroups[target.node]
-                local annotation = ast.next[target.node]
-                while group and annotation and ast.annotationGroups[annotation] == group do
-                    if ast.kind[annotation] == 'cat-field' then
-                        local entry = ast.first[annotation]
-                        if ast.kind[entry] == 'cat-visibility'
-                        and ast.data[entry] == 'private' then
-                            local keyEntry = ast.next[entry]
-                            local key = keyEntry and ast.first[keyEntry]
-                            if ast.kind[key] == 'cat-entry-name'
-                            and ast.data[key] == name then
-                                privateField = true
-                                break
-                            end
-                        end
-                    end
-                    annotation = ast.next[annotation]
-                end
-            end
-            if privateField then
-                break
-            end
-        end
-        if privateField then
-            goto NEXT_CLASS_FIELD_VIEW
-        end
-        local value, complete, status, hidden = evaluateClassField(
-            vm, classes, name, false, arguments, nil, nil, nil, nil, nil, inheritedView, hideNonPublic, includeWrites
-        )
-        if hidden or includeWrites and status == 'missing' then
-            goto NEXT_CLASS_FIELD_VIEW
-        end
-        if not complete then
-            return nil
-        end
-        local expanded, expandedComplete = ls.vm.expandAliases(value)
-        if not expandedComplete then
-            return nil
-        end
-        views[#views+1] = { name = name, view = ls.vm.viewValue(expanded) }
-        ::NEXT_CLASS_FIELD_VIEW::
-    end
-    return views
-end
-
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
 ---@param key? VM.Value
@@ -1867,7 +1811,7 @@ end
 ---@return boolean complete
 ---@return VM.FieldStatus status
 ---@return true? hidden
-function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions, aliasVisits, onOptional, declaredOnly, writesOnly, hideInheritedPrivate, hideNonPublic, viewWrites)
+local function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefinitions, aliasVisits, onOptional, declaredOnly, writesOnly, hideInheritedPrivate, hideNonPublic, viewWrites)
     local union = ls.vm.asUnion(key)
     if union then
         local members = ls.vm.createUnion()
@@ -2102,7 +2046,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
                     local inferred = ls.vm.createUnion()
                     for source, nodes in pairs(writes) do
                         for _, node in ipairs(nodes) do
-                            local declared = viewWrites == 'all' and vm:getGraph(source)?.fieldWritesByNode[node]?.declaredType
+                            local declared = vm:getGraph(source)?.fieldWritesByNode[node]?.declaredType
                             local value, resolved
                             if declared then
                                 value, resolved = ls.vm.evaluateType(vm, source, declared, nil, target.bindings)
@@ -2242,6 +2186,7 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
             end
             return nil, false, unresolvedBase and 'unknown' or 'missing'
         end
+
         local sources = selected?.sources
         if onDefinitions and sources then
             onDefinitions(sources)
@@ -2267,6 +2212,88 @@ function evaluateClassField(vm, classes, key, queryStatus, arguments, onDefiniti
         return value, resolved, 'found'
     end
     return nil, false, unresolvedBase and 'unknown' or 'missing'
+end
+
+---@param context VM.Evaluation
+---@param classes VM.TypeDeclaration[]
+---@param arguments? VM.ValuePack
+---@param includeWrites? VM.ClassViewWrites
+---@param classBinding? 'local'|'global'
+---@param hideNonPublic? boolean
+---@return { name: string, view: string }[]?
+local function getClassFieldViews(context, classes, arguments, includeWrites, classBinding, hideNonPublic)
+    local vm = context.vm
+    local inheritedView = classBinding == 'global'
+    if classBinding == 'local' then
+        for _, declaration in ipairs(classes) do
+            local ast = assert(vm.files[declaration.uri])
+            local base = annotation.declarationBody(ast, declaration.node)
+            while base do
+                local kind = ast.kind[base]
+                if kind == 'cat-name' or kind == 'cat-generic' then
+                    inheritedView = true
+                    break
+                end
+                base = ast.next[base]
+            end
+            if inheritedView then
+                break
+            end
+        end
+    end
+    local names = classFieldNames(vm, classes, arguments, nil, nil, includeWrites, inheritedView)
+    if not names then
+        return nil
+    end
+    local views = {}
+    for _, name in ipairs(names) do
+        local privateField = false
+        for _, target in ipairs(inheritedView and {} or classes) do
+            local ast = vm.files[target.uri]
+            if ast then
+                local group = ast.annotationGroups[target.node]
+                local annotation = ast.next[target.node]
+                while group and annotation and ast.annotationGroups[annotation] == group do
+                    if ast.kind[annotation] == 'cat-field' then
+                        local entry = ast.first[annotation]
+                        if ast.kind[entry] == 'cat-visibility'
+                        and ast.data[entry] == 'private' then
+                            local keyEntry = ast.next[entry]
+                            local key = keyEntry and ast.first[keyEntry]
+                            if ast.kind[key] == 'cat-entry-name'
+                            and ast.data[key] == name then
+                                privateField = true
+                                break
+                            end
+                        end
+                    end
+                    annotation = ast.next[annotation]
+                end
+            end
+            if privateField then
+                break
+            end
+        end
+        if privateField then
+            goto NEXT_CLASS_FIELD_VIEW
+        end
+        local value, complete, status, hidden = evaluateClassField(
+            vm, classes, name, false, arguments, nil, nil, nil, nil, nil, inheritedView, hideNonPublic, includeWrites
+        )
+        if hidden or includeWrites and status == 'missing' then
+            goto NEXT_CLASS_FIELD_VIEW
+        end
+        if not complete then
+            return nil
+        end
+        local expanded, expandedComplete = ls.vm.expandAliases(value)
+        if not expandedComplete then
+            return nil
+        end
+        views[#views+1] = { name = name, view = ls.vm.viewValue(expanded) }
+        ::NEXT_CLASS_FIELD_VIEW::
+    end
+    return views
 end
 
 ---@param abstract VM.Type
@@ -2601,6 +2628,9 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
                 return declared, resolved, declaredStatus
             end
         end
+        if context.vm:getGraph(uri)?.implicitMethodReads[ast.first[nodeId]] then
+            return value, complete, rawStatus
+        end
     end
     return value, complete, status
 end
@@ -2678,26 +2708,34 @@ end
 ---@return VM.TypeDeclaration[]?
 ---@return boolean? stable
 local function localReceiverClasses(context, uri, ast, receiver, base)
-    if not receiver or ast.kind[receiver] ~= 'read' or type(base) ~= 'table' then
+    if not receiver or type(base) ~= 'table' then
         return nil
     end
     local graph = context.vm:getGraph(uri)
-    local binding = graph?.definitions[receiver]
-    if not graph or not binding then
+    if not graph then
         return nil
     end
-    local class = graph.classTypes[binding]
-    local initializer = graph.declaredInitializers[binding]
-    if not class then
+    local binding = ast.kind[receiver] == 'read' and graph.definitions[receiver]
+    local source = context.vm.tableSources[base]
+    if binding then
+        local class = graph.classTypes[binding]
+        local initializer = graph.declaredInitializers[binding]
+        if class and (ast.kind[initializer] == 'table' or source?.uri == uri) then
+            local original, complete = ls.vm.evaluateLocalSource(context, uri, graph, binding)
+            if complete and rawequal(base, original) then
+                return { { uri = uri, node = class, filename = uri:match('[^/\\]+$') or uri } },
+                       not graph.reassignedLocals[binding]
+            end
+        end
+    end
+    if not source or source.uri ~= uri then
         return nil
     end
-    if ast.kind[initializer] ~= 'table' and context.vm.tableSources[base]?.uri ~= uri then
-        return nil
-    end
-    local original, complete = ls.vm.evaluateLocalSource(context, uri, graph, binding)
-    if complete and rawequal(base, original) then
-        return { { uri = uri, node = class, filename = uri:match('[^/\\]+$') or uri } },
-               not graph.reassignedLocals[binding]
+    for origin, classNode in pairs(graph.classTypes) do
+        if origin ~= binding and graph.localOwners[origin]
+        and graph.declaredInitializers[origin] == source.node then
+            return { { uri = uri, node = classNode, filename = uri:match('[^/\\]+$') or uri } }, false
+        end
     end
 end
 
@@ -3083,7 +3121,7 @@ function M:getFieldDefinitions(uri, nodeId)
                 end
             end
         end
-        if not definitions and kind == 'string' then
+        if not definitions and type(key) == 'string' then
             for index = 1, members.n do
                 local classes = ls.vm.asType(members[index])?.classes
                 if classes then
@@ -3766,6 +3804,13 @@ local function getFieldCompletionNames(context, uri, receiverId)
             if not member then
                 goto NEXT_FIELD_MEMBER
             end
+            do
+                local expanded, resolved = ls.vm.expandAliases(member)
+                if resolved and not rawequal(expanded, member) then
+                    stack[#stack+1] = expanded
+                    goto NEXT_FIELD_MEMBER
+                end
+            end
             local union = ls.vm.asUnion(member)
             if union then
                 for _, item in union:each() do
@@ -3779,6 +3824,30 @@ local function getFieldCompletionNames(context, uri, receiverId)
                                 addRecord { name = key, value = fieldValue }
                             else
                                 names[key] = true
+                            end
+                        end
+                    end
+                    local origin, returns = returnedTablePoints(context, uri, ast, receiverId, member)
+                    local originAst = origin and vm.files[origin]
+                    if origin and originAst and returns then
+                        for _, returnNode in ipairs(returns) do
+                            local writes = relevantFieldWrites(context, origin, originAst, returnNode, member)
+                            for _, write in ipairs(writes or {}) do
+                                local key = write.key
+                                if type(key) ~= 'string' or write.unknownBase or records[key] then
+                                    goto NEXT_RETURNED_WRITE
+                                end
+                                if type(write.initializer) == 'number' then
+                                    local writeValue, writeComplete = ls.vm.evaluateNode(
+                                        context, origin, write.initializer, write.returnIndex
+                                    )
+                                    if writeComplete and ls.vm.isFunctionSignature(writeValue) then
+                                        addRecord { name = key, value = writeValue, sources = { [origin] = { write.write.target } } }
+                                        goto NEXT_RETURNED_WRITE
+                                    end
+                                end
+                                names[key] = true
+                                ::NEXT_RETURNED_WRITE::
                             end
                         end
                     end

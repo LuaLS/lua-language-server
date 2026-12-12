@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -6,7 +7,9 @@ local guide = require 'parser.guide'
 local function duplicateDocParamProvider(param, callback)
     local ast = param.ast
     local seen = {}
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'cat-param' then
             local group = ast.annotationGroups[node]
             local entry = ast.first[node]

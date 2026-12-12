@@ -1,12 +1,14 @@
 # LuaLS 4.0 迁移交接
 
-## 当前状态（2026-12-11）
+> 旧测试迁移已收尾。本文保留各轮交接时的现场、验证与决定，不作为当前待办；现行入口见[文档地图](../README.md)。
+
+## 当时状态（2026-12-11）
 
 - 常规 LSP 已启动，部分补全、悬浮、跳转和诊断 feature 已接入；当前协议回归见 `test/lsp`。该套件尚未覆盖完整诊断发布流程。
 - `Feature.Diagnostic` 已有诊断 provider 与 `textDocument/publishDiagnostics` 通道；`VM.Graph.bindingDiagnostics` 尚未接入 feature 诊断消费。
-- 迁移进度以[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md)及[迁移阻碍台账](migration-blockers.md)为准。下方带日期的交接描述保留其记录时点，不作为当前状态。
+- 迁移进度以[重构任务清单](../../../openspec/changes/rewrite-ast-vm/tasks.md)及[迁移阻碍台账](migration-blockers.md)为准。下方带日期的交接描述保留其记录时点，不作为当前状态。
 
-## 最新交接
+## 最后一轮交接
 
 - 当前分支 `rewrite-ast-vm` 的 LuaDoc 补全旧例已完成对账。连续调用中的普通和限定类型名已由现行套件精确验证唯一 `id` Property；顶层隐式变参候选的差异也已按确认方案迁移。含内层引号的重载已验证枚举插入保留原值，普通字段、冒号和显式 `self` 调用分别只提供匹配的回调候选。
 - 下方的暂停点与旧计数仅供历史对照，不再作为继续迁移的入口。字符串补全的四条带内层引号旧例和三个 `@enum(key)` 旧例已迁入活动套件；后者复用普通联合别名，精确验证枚举成员及参数位置，按主人确认保留现行普通候选。
@@ -17,7 +19,7 @@
 
 - 主人要求尽可能完成 `test/parser`、`test/coder`、`test/node`、`test/feature` 的旧测试迁移；只在实质设计、语义冲突或成本明显超预期时询问，其余持续迁移、验证并分阶段提交。不推进其他 OpenSpec 任务，不把当前进度称为全部迁完。
 - 当前分支 `explore/coder-flow-graph`；编写交接前最新功能提交为 `07ec9abdb`，工作区干净。提交是否推送未核实。
-- 当前正在逐例对账 [旧 LuaDoc 补全测试](../../test/feature/completion/luadoc.lua)与[新补全测试](../../test/feature/completion-vm.lua)。前者仍有 20 个未标记迁移的活跃 `TEST_COMPLETION` 调用；这不是全部目录或全部迁移工作的剩余数量。
+- 当时正在逐例对账旧 LuaDoc 补全测试（可在 `f4e732ad7` 查阅 `test/feature/completion/luadoc.lua`）与[新补全测试](../../../test/feature/completion-vm.lua)。前者仍有 20 个未标记迁移的活跃 `TEST_COMPLETION` 调用；这不是全部目录或全部迁移工作的剩余数量。
 - 旧测试的普通期望列表是精确匹配；`include = true` 是包含，`care` 先按指定条件过滤，`(nil)` 是无候选，`(EXISTS)` 只要求存在。不要把过滤后的存在性断言扩大成未被旧例要求的行为。
 
 ### 恢复时先讨论：连续调用的旧候选
@@ -52,7 +54,7 @@ new 'A' { <??> }
 | `a01eb166b`、`bd1692371`、`599b20312`、`09cf35c8a` | 迁移表实参数量、公开字段、`@see`、局部及全局重载、字符串成员、类表构造与数字别名注释旧例。公开字段旧例不验证私有字段是否隐藏。 |
 | `07ec9abdb` | 按主人确认，类型化具名表字段值仅提供类型化回调骨架；覆盖空值、值前缀、字符串键与调用实参表。普通回调实参保留通用片段；为此前精确表构造测试隔离共享全局环境。 |
 
-设计决定及逐项进度记录在[重构设计](../../openspec/changes/rewrite-ast-vm/design.md)和[任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md)。用户确认决策后须主动写入 Git 管理的相关文档。
+设计决定及逐项进度记录在[重构设计](../../../openspec/changes/rewrite-ast-vm/design.md)和[任务清单](../../../openspec/changes/rewrite-ast-vm/tasks.md)。用户确认决策后须主动写入 Git 管理的相关文档。
 
 ### 验证与边界
 
@@ -65,8 +67,8 @@ new 'A' { <??> }
 
 ## 上一轮交接（2026-12-10）
 
-- 多路径别名条件重绑已按主人确认的精度修复；读回归结果为 `string | 1`，并验证普通字段写入、同一对象重新引入和多目标赋值顺序。范围见[重构设计](../../openspec/changes/rewrite-ast-vm/design.md)及 [casts 事实 F7](../skills/luals-server-dev/references/facts/casts.md)。
-- 继续按[迁移阻碍台账](migration-blockers.md)和[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md)逐例对账。回调骨架特殊签名、cast 目标、枚举、LuaDoc、definition 和 diagnostic 剩余旧例不因本项完成而视为迁完。
+- 多路径别名条件重绑已按主人确认的精度修复；读回归结果为 `string | 1`，并验证普通字段写入、同一对象重新引入和多目标赋值顺序。范围见[重构设计](../../../openspec/changes/rewrite-ast-vm/design.md)及 [casts 事实 F7](../../skills/luals-server-dev/references/facts/casts.md)。
+- 继续按[迁移阻碍台账](migration-blockers.md)和[重构任务清单](../../../openspec/changes/rewrite-ast-vm/tasks.md)逐例对账。回调骨架特殊签名、cast 目标、枚举、LuaDoc、definition 和 diagnostic 剩余旧例不因本项完成而视为迁完。
 - 字符串枚举补全新增字面量联合索引键在点号/方括号赋值中的回归，`feature.completion-vm` 通过；测试夹具拆分为独立快照后原 provider 即通过，无生产逻辑改动。枚举其余上下文仍待逐例核对。
 - 多行字面量别名的类方法重载枚举已由 `feature.completion-vm` 覆盖，替代旧 `luadoc.lua` 中已过时的跳过项。
 - LuaDoc 补全新增 `@type` 类名与别名名前缀回归，`feature.completion-vm` 通过；LuaDoc 字段名及其他上下文仍未逐例迁完。
@@ -92,8 +94,8 @@ new 'A' { <??> }
 ### 恢复入口
 
 - 分支 `explore/coder-flow-graph`；交接前最新功能和测试提交 `4a0e93cfa`。交接前 `git status --short` 为空；本地提交是否已推送未核实。
-- 主人要求“把阻碍全部解决，不懂的问我”，当前明确暂停到今天结束。恢复后继续迁移 `test/parser`、`test/coder`、`test/node`、`test/feature`，不推进其他 OpenSpec 工作；实质设计冲突或成本超预期先询问。具体状态以 [迁移阻碍台账](migration-blockers.md)、[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md) 和活动测试为准，不能宣称全部迁完或阻碍全解决。
-- 先读 [协作指南](../../AGENTS.md)、[诊断工作流程](diagnostic-workflow.md)和 [luals-server-dev](../skills/luals-server-dev/SKILL.md)；改收窄或诊断前读相应事实台账。常规 LSP 启动尚未接入新引擎，目标工程语义诊断基线不可测，不用旧引擎结果替代。
+- 主人要求“把阻碍全部解决，不懂的问我”，当前明确暂停到今天结束。恢复后继续迁移 `test/parser`、`test/coder`、`test/node`、`test/feature`，不推进其他 OpenSpec 工作；实质设计冲突或成本超预期先询问。具体状态以 [迁移阻碍台账](migration-blockers.md)、[重构任务清单](../../../openspec/changes/rewrite-ast-vm/tasks.md) 和活动测试为准，不能宣称全部迁完或阻碍全解决。
+- 先读 [协作指南](../../../AGENTS.md)、[诊断工作流程](../diagnostic-workflow.md)和 [luals-server-dev](../../skills/luals-server-dev/SKILL.md)；改收窄或诊断前读相应事实台账。常规 LSP 启动尚未接入新引擎，目标工程语义诊断基线不可测，不用旧引擎结果替代。
 
 ### 恢复时先处理：多路径别名条件重绑
 
@@ -111,7 +113,7 @@ return alias.value
 
 - `test/vm/narrowing.lua` 已记录实测：当前返回 `string | 1 | 2`；按路径关联，`2` 不可达，精确结果应为 `string | 1`。回归当前锁定实测值，不把它当作用户认可的最终语义。
 - 待主人选择：精确追踪路径与对象身份关联（涉及 VM 流分析，范围大、复杂度高，性能和回归风险较高），或保留保守联合（范围小、风险低，但类型过宽），或指定其他范围。用户问问题时正文先给最小 `lua` 示例，再用选择控件问一个问题并说明各选项成本。
-- `script/vm/field.lua` 的相关写入匹配、`script/vm/flow-read.lua` 的可达来源是排查入口；不要把已实现的相同来源必经转换误当成跨重绑路径关联。见 [casts 事实 F7](../skills/luals-server-dev/references/facts/casts.md) 和 [迁移阻碍台账](migration-blockers.md)。
+- `script/vm/field.lua` 的相关写入匹配、`script/vm/flow-read.lua` 的可达来源是排查入口；不要把已实现的相同来源必经转换误当成跨重绑路径关联。见 [casts 事实 F7](../../skills/luals-server-dev/references/facts/casts.md) 和 [迁移阻碍台账](migration-blockers.md)。
 
 ### 本轮完成
 
@@ -120,7 +122,7 @@ return alias.value
 - `4bc1e9ffb`、`5d3c9d742`、`1878e5d2b`：转换目标混合索引和普通索引接收者字段补全，含嵌套接收者回归。
 - `df29c70d7`、`8ea03f706`：特殊字段点号补全转方括号；主人确认冒号触发隐藏无法直接调用的字段，覆盖关键字、Lua 版本及 Unicode 配置。
 - `625deeb09`、`a6ae9ff5f`、`49e7db6ab`、`759f8dcf1`：共享全局词、空前缀、字段/关键字编辑范围及环境隔离回归。没有有效读点且存在隐式环境重绑时，保守跳过共享全局候选。
-- `53da80454`：局部环境多分支重绑保留赋值注解，逐条检查来源的 `undefined-env-child`；见 [绑定诊断事实 F13](../skills/luals-server-dev/references/facts/binding-diagnostics.md)。
+- `53da80454`：局部环境多分支重绑保留赋值注解，逐条检查来源的 `undefined-env-child`；见 [绑定诊断事实 F13](../../skills/luals-server-dev/references/facts/binding-diagnostics.md)。
 
 ### 剩余范围与验证
 
@@ -133,8 +135,8 @@ return alias.value
 ### 恢复入口
 
 - 当前分支 `explore/coder-flow-graph`；交接前最新功能提交 `5c6f605cb`。本地提交未确认推送，换机前需确保新机器能取得它们。
-- 主人要求“把阻碍全搞完，有问题问我”：持续推进 `test/parser`、`test/coder`、`test/node`、`test/feature` 旧测试迁移和阻碍项，不推进其他 OpenSpec 工作；遇到实质设计冲突或成本超预期再询问。具体进度以 [迁移阻碍台账](migration-blockers.md)、[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md) 和活动测试为准，未逐条对账完成，不能宣称全部迁完。
-- 先读 [协作指南](../../AGENTS.md)、[诊断工作流程](diagnostic-workflow.md)和 [luals-server-dev](../skills/luals-server-dev/SKILL.md)；修改收窄或诊断前读相应事实台账。当前常规 LSP 启动尚未接入新引擎，目标工程语义诊断基线不可测，不用旧引擎结果替代。
+- 主人要求“把阻碍全搞完，有问题问我”：持续推进 `test/parser`、`test/coder`、`test/node`、`test/feature` 旧测试迁移和阻碍项，不推进其他 OpenSpec 工作；遇到实质设计冲突或成本超预期再询问。具体进度以 [迁移阻碍台账](migration-blockers.md)、[重构任务清单](../../../openspec/changes/rewrite-ast-vm/tasks.md) 和活动测试为准，未逐条对账完成，不能宣称全部迁完。
+- 先读 [协作指南](../../../AGENTS.md)、[诊断工作流程](../diagnostic-workflow.md)和 [luals-server-dev](../../skills/luals-server-dev/SKILL.md)；修改收窄或诊断前读相应事实台账。当前常规 LSP 启动尚未接入新引擎，目标工程语义诊断基线不可测，不用旧引擎结果替代。
 
 ### 当前现场：类字段重载的回调补全
 
@@ -159,7 +161,7 @@ return alias.value
 
 ### 协作与验证边界
 
-- 语义值运算不得将输入对象原地改成结果；允许为同一身份补充惰性求值信息。相关决策见 [重构设计](../../openspec/changes/rewrite-ast-vm/design.md)。共享字段与局部表字段不跨路径合并的既有成本取舍仍有效。
+- 语义值运算不得将输入对象原地改成结果；允许为同一身份补充惰性求值信息。相关决策见 [重构设计](../../../openspec/changes/rewrite-ast-vm/design.md)。共享字段与局部表字段不跨路径合并的既有成本取舍仍有效。
 - 向主人提问一次只问一个问题；先在聊天正文展示最小 `lua` 围栏示例，再提问，不能只在提问控件里声称“上例”：主人此前多次反馈看不到示例。说明操作、预期、各选项的改动范围、复杂度和风险。
 - 已确认阶段完整验证后自行提交，不纳入无关改动；未经讨论不删除含未迁用例或探针的旧文件。文本 UTF-8 无 BOM、CRLF，非空文件末尾一个 CRLF。
 - 2026-12-08 已依次通过 `feature.completion-vm`、`vm.evaluation`、`feature`、`tools.facts` 和完整 `--test`。相关源码和测试的问题面板在 error、warning、information 范围为 0；只改 Lua 脚本不重编译。
@@ -177,7 +179,7 @@ bin\lua-language-server.exe --test tools.facts
 bin\lua-language-server.exe --test
 ```
 
-只改 Lua 脚本不用重编译；新机器按 [make.bat](../../make.bat) 构建本仓库宿主，不用上游发行版替代。
+只改 Lua 脚本不用重编译；新机器按 [make.bat](../../../make.bat) 构建本仓库宿主，不用上游发行版替代。
 
 ## 历史交接（2026-12-03，仅供对照）
 
@@ -186,8 +188,8 @@ bin\lua-language-server.exe --test
 ## 恢复工作
 
 - 分支：`explore/coder-flow-graph`。交接时所有工作区改动纳入本地提交；本次只提交，不推送。换机前需让新机器能取得这些提交，仅拉取尚未同步的远端分支不会包含本次工作。
-- 当前优先级：完成 `test/parser`、`test/coder`、`test/node`、`test/feature` 的旧测试迁移，不推进其他开发。活跃 OpenSpec 变更见 [rewrite-ast-vm](../../openspec/changes/rewrite-ast-vm/tasks.md)，最近核对为 142/151，`7.4g` 仍未完成。
-- 先读 [协作指南](../../AGENTS.md)、[诊断工作流程](diagnostic-workflow.md)与[诊断事实台账](../skills/luals-server-dev/references/facts/type-check.md)。[旧阻塞报告](migration-blockers.md)部分段落已过时，以本页、最新源码与 OpenSpec 中已确认的决策为准；任务清单的历史描述也不是当前注册状态。
+- 当前优先级：完成 `test/parser`、`test/coder`、`test/node`、`test/feature` 的旧测试迁移，不推进其他开发。活跃 OpenSpec 变更见 [rewrite-ast-vm](../../../openspec/changes/rewrite-ast-vm/tasks.md)，最近核对为 142/151，`7.4g` 仍未完成。
+- 先读 [协作指南](../../../AGENTS.md)、[诊断工作流程](../diagnostic-workflow.md)与[诊断事实台账](../../skills/luals-server-dev/references/facts/type-check.md)。[旧阻塞报告](migration-blockers.md)部分段落已过时，以本页、最新源码与 OpenSpec 中已确认的决策为准；任务清单的历史描述也不是当前注册状态。
 - 子代理按难度分工：高难语义由主代理负责；确需委派，先给方案、范围、反例和验收命令。低难且可独立验收的工作可委派，必要时给操作步骤。单次不超过 20 步，按交接点续跑。
 
 ## 本阶段已落地
@@ -206,7 +208,7 @@ bin\lua-language-server.exe --test
 | 本轮 | D4：迁入循环、嵌套 IIFE 与 `do`/`if`/`repeat` 中括号函数字面量的前置 `---@async` 回归；再补局部函数字面量和表构造回调函数字面量体内异步调用，诊断套件增至 313 例；旧文件 26 条活跃用例均已逐项对账。 |
 | 本轮 | D3：旧 `need-check-nil.lua` 的 14 条活跃用例均已在新套件找到对应；`if false` 中的探针保持未迁，闭包写入传播仍未验证。 |
 
-[审阅台账](code-review-log.md)与[审阅任务](code-review-tasks.md)另记 `CR-018` 至 `CR-020` 定向回归通过，并未推进审阅基线或扩大审阅覆盖。
+[审阅台账](../code-review-log.md)与[审阅任务](../code-review-tasks.md)另记 `CR-018` 至 `CR-020` 定向回归通过，并未推进审阅基线或扩大审阅覆盖。
 
 ## 7.4g 剩余工作
 
@@ -221,11 +223,11 @@ bin\lua-language-server.exe --test
 
 B2 是旧 `vfile` 的 LSP 诊断调度，独立处理，不阻塞 feature 迁移验收。D7 是已记录差异，不默认全是必修。不要因此勾选整个 `7.4g`。OpenSpec 变更严格校验曾报已有重复任务号 `6.3c`，本阶段未顺手修复。
 
-B1 的边界：只检查默认共享环境的自由名读取，重绑环境中的缺名与标准库/meta 的真实集成仍待独立验收；局部同名候选不会冒充共享全局，声明撤销与诊断白名单/禁用已有回归。相关实测见[绑定事实台账 F5](../skills/luals-server-dev/references/facts/binding-diagnostics.md)。
+B1 的边界：只检查默认共享环境的自由名读取，重绑环境中的缺名与标准库/meta 的真实集成仍待独立验收；局部同名候选不会冒充共享全局，声明撤销与诊断白名单/禁用已有回归。相关实测见[绑定事实台账 F5](../../skills/luals-server-dev/references/facts/binding-diagnostics.md)。
 
 ## 新机器验证
 
-按 [make.bat](../../make.bat) 构建本仓库宿主，不用上游发行版替代。之后从 `server` 根目录运行：
+按 [make.bat](../../../make.bat) 构建本仓库宿主，不用上游发行版替代。之后从 `server` 根目录运行：
 
 ```cmd
 bin\lua-language-server.exe main.lua --test feature.diagnostic-vm

@@ -40,6 +40,7 @@ ls.tools = {
 ls.uri           = require 'tools.uri'
 ls.timer         = require 'tools.timer'
 ls.await         = require 'tools.await'
+ls.task          = require 'tools.task'
 ls.eventLoop     = require 'tools.event-loop'
 ls.sevent        = require 'tools.simple-event'
 
@@ -50,10 +51,11 @@ ls.util.setMetaMethod('string', '__bnot', function (str)
     return ls.locale.get(str) or str
 end)
 
-ls.await.setErrorHandler(function (traceback)
+ls.task.setTimer(ls.timer.wait)
+ls.task.setErrorHandler(function (traceback)
     log.error(traceback)
 end)
-ls.await.setSleepWaker(function (time, callback)
+ls.task.setSleepWaker(function (time, callback)
     if time <= 0 then
         ls.eventLoop.addDelayQueue(callback)
     else

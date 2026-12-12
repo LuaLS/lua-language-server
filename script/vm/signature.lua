@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer, pack?: VM.ValuePack }
+---@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack }
 
 ---@class VM.Signature
 ---@field [table] boolean?
@@ -31,6 +31,16 @@ local annotation = require 'vm.annotation'
 local groupsBySnapshot = setmetatable({}, { __mode = 'k' })
 ---@class VM.SignatureInference
 local Inference = Class 'VM.SignatureInference'
+
+--- 判断函数类型注解是否显式列出方法接收者。
+---@param ast LuaParser.Ast
+---@param signature VM.Signature
+---@return boolean
+function ls.vm.hasExplicitReceiver(ast, signature)
+    local first = signature.parameters[1]
+    return ast.kind[signature.node] == 'cat-function'
+       and (first?.name == 'self' or first?.type == 'self')
+end
 
 --- 返回实参位置对应的固定或变参签名槽。
 ---@param signature VM.Signature
@@ -1154,7 +1164,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
 end
 
 ---@param actual? VM.Value
----@param constraint VM.Value
+---@param constraint? VM.Value
 ---@return VM.Value? candidate
 ---@return boolean? compatible
 local function constrainedCandidate(actual, constraint)
@@ -1703,8 +1713,11 @@ function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
                 end
                 param = ast.next[param]
             end
-            local slot = prefixCount + index
             for _, member in ipairs(signature.signatures) do
+                local slot = prefixCount + index
+                if ls.vm.hasExplicitReceiver(ast, member) and ls.vm.isMethodSignature(vm, member) then
+                    slot = slot + 1
+                end
                 local fixed = {}
                 local variadicEntry
                 for _, parameter in ipairs(member.parameters) do
@@ -1895,11 +1908,18 @@ end
 ---@param nodeId integer
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)    local slot = graph.parameters[nodeId]
+function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
+    local slot = graph.parameters[nodeId]
     if not slot then
         return nil, false
     end
-    local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, slot.functionNode)
+    local annotation = graph.signatures[slot.functionNode]
+    local signature, complete
+    if annotation and ls.vm.hasOverloads(ast, annotation) then
+        signature, complete = declaredSignature(vm, uri, ast, slot.functionNode, annotation)
+    else
+        signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, slot.functionNode)
+    end
     if not complete then
         return nil, false
     end
@@ -1911,7 +1931,7 @@ function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)    local slot = gr
         return nil, true
     end
     local value = entry.value
-    if value == nil and entry.expression then
+    if value == nil and (entry.expression or entry.generic and type(signature.generics[entry.type]) == 'number') then
         local signatureUri = assert(signature.uri)
         local bindings = {}
         for name, binding in pairs(signature.outerBindings or {}) do
@@ -1930,6 +1950,9 @@ function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)    local slot = gr
                 end
                 bindings[name] = { constrained, n = 1 }
             end
+        end
+        if entry.generic then
+            return bindings[entry.type][1], true
         end
         local complete
         value, complete = ls.vm.evaluateType(vm, signatureUri, entry.expression, nil, bindings)

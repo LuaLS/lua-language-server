@@ -34,6 +34,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field trailingAnnotations table<integer, integer?>
 ---@field tableAnnotations table<integer, integer[]?>
 ---@field tableFieldAnnotations table<integer, integer[]?>
+---@field argumentReturns table<integer, integer?>
 ---@field asyncFunctions table<integer, true?>
 ---@field customSections table<integer, table<string, string?>?>
 
@@ -76,6 +77,7 @@ local function parse(text, options, termOnly)
         trailingAnnotations = {},
         tableAnnotations = {},
         tableFieldAnnotations = {},
+        argumentReturns = {},
         asyncFunctions = {},
         customSections = {},
     }
@@ -891,6 +893,24 @@ local function parse(text, options, termOnly)
     ---@param root integer
     ---@return integer? functionNode
     local function findUniqueFunction(root)
+        if ast.kind[root] == 'call' or ast.kind[root] == 'safe-call' then
+            local callee = ast.first[root]
+            local argument = callee and expressions.uniqueFunctionArgument(callee)
+            if argument then
+                return argument
+            end
+        end
+        if ast.kind[root] == 'return' then
+            local value = ast.first[root]
+            if value and not ast.next[value] then
+                while ast.kind[value] == 'paren' do
+                    value = ast.first[value]
+                end
+                if ast.kind[value] == 'function' then
+                    return value
+                end
+            end
+        end
         local pending = { root }
         local functionNode
         while #pending > 0 do
@@ -911,6 +931,9 @@ local function parse(text, options, termOnly)
         return functionNode
     end
 
+    ---@param parent integer
+    ---@param stopAtBlockEnd? boolean
+    ---@return integer?
     function block(parent, stopAtBlockEnd)
         local previous
         local previousStatement

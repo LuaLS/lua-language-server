@@ -1,6 +1,7 @@
 local guide = require 'parser.guide'
 local textUtil = require 'feature.diagnostic.text'
 local annotationScope = require 'feature.diagnostic.annotation-scope'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -9,7 +10,9 @@ local function missingGlobalDocProvider(param, callback)
     local ast, text = param.ast, param.text
     local graph = param.scope.vm:getGraph(param.uri)
     local annotations = annotationScope.build(ast, text)
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'function-declaration' or kind == 'global-function' then
             local target = ast.first[node]
             local value = target and ast.next[target]
@@ -26,6 +29,7 @@ local function missingGlobalDocProvider(param, callback)
                 local hasDoc = false
                 if group then
                     for _, annotation in ipairs(annotations.groups[group]) do
+                        checkpoint()
                         local annotationKind = ast.kind[annotation]
                         if annotationKind == 'cat-param' then
                             local entry = ast.first[annotation]
@@ -37,6 +41,7 @@ local function missingGlobalDocProvider(param, callback)
                         elseif annotationKind == 'cat-return' then
                             local entry = ast.first[annotation]
                             while entry do
+                                checkpoint()
                                 if ast.kind[entry] == 'cat-return-entry' then
                                     returnCount = returnCount + 1
                                 end
@@ -52,6 +57,7 @@ local function missingGlobalDocProvider(param, callback)
                 local body = ast.next[parameters]
                 local statement = body and ast.first[body]
                 while statement do
+                    checkpoint()
                     if ast.kind[statement] == 'return' and ast.first[statement] then
                         hasReturn = true
                         break
@@ -72,6 +78,7 @@ local function missingGlobalDocProvider(param, callback)
                     if hasParam then
                         local parameter = ast.first[parameters]
                         while parameter do
+                            checkpoint()
                             local nameNode = ast.kind[parameter] == 'param' and parameter
                                           or ast.first[parameter]
                             if nameNode then
@@ -93,10 +100,12 @@ local function missingGlobalDocProvider(param, callback)
                     if hasReturn then
                         local value2 = body and ast.first[body]
                         while value2 do
+                            checkpoint()
                             if ast.kind[value2] == 'return' then
                                 local expression = ast.first[value2]
                                 local index = 0
                                 while expression do
+                                    checkpoint()
                                     index = index + 1
                                     if index > returnCount then
                                         local expressionStart, expressionFinish = guide.getRange(ast, expression)

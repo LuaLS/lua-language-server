@@ -207,10 +207,15 @@ function m.equal(valueA, valueB)
             return false
         end
         if tp1 == 'table' then
-            if hasChecked[a] then
+            local checked = hasChecked[a]
+            if checked and checked[b] then
                 return true
             end
-            hasChecked[a] = true
+            if not checked then
+                checked = {}
+                hasChecked[a] = checked
+            end
+            checked[b] = true
             local mark = {}
             for k, v in pairs(a) do
                 mark[k] = true
@@ -429,7 +434,7 @@ end
 
 --- 反序列化
 ---@param t table
----@return table
+---@return any
 function m.pack(t)
     local cache = {}
     local function pack(id)
@@ -470,7 +475,25 @@ local esc = {
     ['\n'] = '\\\n',
 }
 
+local function escapeInvalidUtf8(str)
+    local _, invalid = utf8Len(str)
+    if not invalid then
+        return str
+    end
+    local result = {}
+    local start = 1
+    while invalid do
+        result[#result+1] = str:sub(start, invalid - 1)
+        result[#result+1] = '\\' .. stringByte(str, invalid)
+        start = invalid + 1
+        _, invalid = utf8Len(str, start)
+    end
+    result[#result+1] = str:sub(start)
+    return tableConcat(result)
+end
+
 function m.viewString(str, quo)
+    str = escapeInvalidUtf8(str)
     if not quo then
         if str:find('[\r\n]') then
             quo = '[['
@@ -661,17 +684,21 @@ end
 ---@param tbl any[]
 ---@param callbacks SortByScoreCallback | SortByScoreCallback[]
 function m.sortByScore(tbl, callbacks)
-    if type(callbacks) ~= 'table' then
-        callbacks = { callbacks }
+    ---@type SortByScoreCallback[]
+    local scoreCallbacks
+    if type(callbacks) == 'table' then
+        scoreCallbacks = callbacks
+    else
+        scoreCallbacks = { callbacks }
     end
-    local size = #callbacks
+    local size = #scoreCallbacks
     local scoreCache = {}
     for i = 1, size do
         scoreCache[i] = {}
     end
     tableSort(tbl, function (a, b)
         for i = 1, size do
-            local callback = callbacks[i]
+            local callback = scoreCallbacks[i]
             local cache    = scoreCache[i]
             local sa       = cache[a] or callback(a)
             local sb       = cache[b] or callback(b)
@@ -785,20 +812,22 @@ end
 ---@class switch
 ---@field cachedCases string[]
 ---@field map table<string, function>
----@field _default fun(...):...
+---@field _default? fun(...):...
 local switchMT = {}
 switchMT.__index = switchMT
 
+---@param self switch
 ---@param name string
 ---@return switch
-function switchMT:case(name)
+function switchMT.case(self, name)
     self.cachedCases[#self.cachedCases+1] = name
     return self
 end
 
+---@param self switch
 ---@param callback async fun(...):...
 ---@return switch
-function switchMT:call(callback)
+function switchMT.call(self, callback)
     for i = 1, #self.cachedCases do
         local name = self.cachedCases[i]
         self.cachedCases[i] = nil
@@ -910,8 +939,16 @@ function m.defaultTable(default)
     end })
 end
 
+--- 按索引逐层创建子表，在末层使用指定的默认值或工厂。
+---@param max integer
+---@param default? any
+---@return table
 function m.multiTable(max, default)
     local mts = {}
+    if default and type(default) ~= 'function' then
+        local value = default
+        default = function (_) return value end
+    end
     for i = 1, max - 1 do
         if i < max - 1 then
             mts[i] = { __index = function (t, k)
@@ -1028,6 +1065,39 @@ function m.arrayDiff(total, part)
     return diff
 end
 
+--- 按首个数组的顺序返回所有数组的去重交集。
+---@generic T
+---@param lists T[][]
+---@return T[]
+function m.arrayIntersect(lists)
+    local result = {}
+    local first = lists[1]
+    if not first then
+        return result
+    end
+    local sets = {}
+    for i = 2, #lists do
+        sets[#sets+1] = m.arrayToHash(lists[i])
+    end
+    local seen = {}
+    for _, v in ipairs(first) do
+        if not seen[v] then
+            seen[v] = true
+            local inAll = true
+            for _, set in ipairs(sets) do
+                if not set[v] then
+                    inAll = false
+                    break
+                end
+            end
+            if inAll then
+                result[#result+1] = v
+            end
+        end
+    end
+    return result
+end
+
 m.MODE_K  = { __mode = 'k' }
 m.MODE_V  = { __mode = 'v' }
 m.MODE_KV = { __mode = 'kv' }
@@ -1050,9 +1120,9 @@ function m.weakVTable(t)
     return setmetatable(t or {}, m.MODE_V)
 end
 
----@generic T: fun(param: any):any
----@param func T
----@return T
+---@generic R
+---@param func fun(param: any): R
+---@return fun(param: any): R
 function m.cacheReturn(func)
     local cache = {}
     return function (param)
@@ -1439,6 +1509,42 @@ function m.asKey(str)
     return ('[%q]'):format(str)
 end
 
+--- 递归合并字段，按顺序追加数组元素。
+---@param ... table
+---@return table
+function m.mergeStruct(...)
+    local copied = {}
+    local function merge(target, source)
+        if type(source) ~= 'table' then
+            return source
+        end
+        if copied[source] then
+            return copied[source]
+        end
+        if type(target) ~= 'table' then
+            target = {}
+        end
+        copied[source] = target
+        local usedKeys = {}
+        for i, v in ipairs(source) do
+            target[#target+1] = v
+            usedKeys[i] = true
+        end
+        for k, v in pairs(source) do
+            if not usedKeys[k] then
+                target[k] = merge(target[k], v)
+            end
+        end
+        return target
+    end
+
+    local result = {}
+    for _, t in ipairs { ... } do
+        result = merge(result, t)
+    end
+    return result
+end
+
 ---@param job function
 ---@param finish fun(duration: number)
 ---@return any
@@ -1600,11 +1706,11 @@ function m.fillRanges(ranges, start, finish)
     return merged, filled
 end
 
----@generic T: function
----@param f T
+---@generic S, R
+---@param f fun(self: S, ...): R
 ---@param aliveTime number
 ---@param getClock? fun(): number
----@return T
+---@return fun(self: S, ...): R
 function m.methodCacher(f, aliveTime, getClock)
     getClock = getClock or clock
     local cache = m.weakKTable()
@@ -1630,6 +1736,36 @@ function m.setMetaMethod(obj, name, value)
     else
         setmetatable(obj, { [name] = value })
     end
+end
+
+--- 判断非空表是否只有从 1 开始的连续数组索引。
+---@param t table
+---@return boolean
+function m.isStrictList(t)
+    if t[1] == nil then
+        return false
+    end
+    local n = 0
+    for _ in pairs(t) do
+        n = n + 1
+    end
+    for i = 1, n do
+        if t[i] == nil then
+            return false
+        end
+    end
+    return true
+end
+
+--- 保留空表和数组，将其他值包装为单元素数组。
+---@generic T
+---@param value T|T[]
+---@return T[]
+function m.toList(value)
+    if type(value) == 'table' and (not next(value) or m.isStrictList(value)) then
+        return value
+    end
+    return { value }
 end
 
 return m

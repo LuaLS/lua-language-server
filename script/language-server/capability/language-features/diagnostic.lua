@@ -1,9 +1,20 @@
 local converter = require 'feature.diagnostic.converter'
+local track = require 'feature.diagnostic.generation'
 
-ls.capability.registerCapability.diagnosticProvider = {
-    interFileDependencies = true,
-    workspaceDiagnostics = true,
-}
+---@param server LanguageServer
+---@param task Task
+---@return boolean
+local function beginPull(server, task)
+    if not server.pullDiagnostics then
+        task:reject {
+            code = ls.spec.ErrorCodes.MethodNotFound,
+            message = 'Diagnostic pull is disabled.',
+        }
+        return false
+    end
+    server.transport?:allowServerCancel(task, { retriggerRequest = true })
+    return true
+end
 
 ---@param document Document
 ---@param scope Scope
@@ -16,8 +27,11 @@ end
 ---@async
 ls.capability.register('textDocument/diagnostic', function (server, params, task)
     ---@cast params LSP.DocumentDiagnosticParams
-
+    if not beginPull(server, task) then
+        return
+    end
     local uri = params.textDocument.uri
+    ls.scope.waitReady(uri)
     local scope = ls.scope.find(uri)
     if not scope then
         task:resolve {
@@ -41,7 +55,8 @@ ls.capability.register('textDocument/diagnostic', function (server, params, task
         diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
         document.diagnostic = diagnostic
     end
-    local results, err = diagnostic:refreshNow():await()
+    track(scope.vm, task)
+    local results, err = diagnostic:refreshNow():awaitChild()
     if err then
         task:reject(err)
         return
@@ -64,18 +79,25 @@ end)
 ---@async
 ls.capability.register('workspace/diagnostic', function (server, params, task)
     ---@cast params LSP.WorkspaceDiagnosticParams
-
+    if not beginPull(server, task) then
+        return
+    end
     local items = {}
     local previousResultIds = {}
     for _, previous in ipairs(params.previousResultIds) do
         previousResultIds[previous.uri] = previous.value
     end
-    for _, scope in ipairs(ls.scope.all) do
+    local scopes = table.move(ls.scope.all, 1, #ls.scope.all, 1, {})
+    for _, scope in ipairs(scopes) do
         if not scope.diagnostic then
             scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
         end
+        local refresh = scope.diagnostic:refreshNow()
+        refresh:onResolved(function ()
+            track(scope.vm, task)
+        end)
         ---@type table<Uri, Feature.Diagnostic[]>
-        local results, err = scope.diagnostic:refreshNow():await()
+        local results, err = refresh:awaitChild()
         if err then
             task:reject(err)
             return

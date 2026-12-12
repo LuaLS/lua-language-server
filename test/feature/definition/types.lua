@@ -32,6 +32,22 @@ end
 ]]
 
 TEST_DEF [[
+---@class AliasedState
+---@field <!environment!> string
+local state = {}
+local alias = state
+Consume(alias.<?environment?>)
+]]
+
+TEST_DEF [[
+---@class Environment
+---@field <!item!> integer
+local env = {}
+env.alias = env
+Consume(env.alias.<?item?>)
+]]
+
+TEST_DEF [[
 ---@param flag boolean
 local function build(flag)
     local options = {}

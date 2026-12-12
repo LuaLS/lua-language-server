@@ -223,6 +223,13 @@
 - 断言：Lua 5.5 的命名变参 `...args` 在 `---@param ... T` 或 `---@vararg T` 下，整数索引读取为 `T`，`args.n` 读取为 `integer`。
 - 证据：`test/feature/diagnostic-vm.lua` 的命名变参错配、兼容、长度字段与 `---@vararg` 用例；测试在首次快照前切换到 Lua 5.5，并只断言关注的诊断码。
 - 代码：`script/vm/ast.lua` 将命名变参名关联到所属函数；`script/vm/semantic.lua` 构造整数索引表并添加 `n: integer` 字段；`script/vm/signature.lua` 求变参元素类型；`script/vm/field.lua` 求字段值。
+
+### T14a 命名变参的读取计作使用
+
+- 断言：读取命名变参（包括在闭包中读取）不会报 `unused-vararg`；单独覆盖变参绑定、读取同名的另一个局部都不算使用。
+- 证据：`test/feature/diagnostic-vm.lua` 中 Lua 5.5 的变参闭包读取和只写加遮蔽用例。
+- 代码：`script/feature/diagnostic/providers/unused-vararg.lua` 按绑定图确认读点绑定到命名变参，并排除直接赋值目标。
+- 状态：成立。
 - 状态：成立（2026-12-03）；`feature.diagnostic-vm` 与全量测试通过，未跑外部基线。
 
 ## T15 LuaCats `-` 类型差集参与签名相容性
@@ -230,6 +237,8 @@
 - 断言：类型注解 `A - B` 从 A 的联合成员中排除可确认能转为 B 的成员；`any`、`unknown` 与未判定成员保留。`number - nil` 等价于 `number`，可用于返回签名的类型比较。
 - 证据：`test/vm/type-compatibility.lua` 覆盖 `number - nil`、联合成员差集、`any` 保留及函数类型签名；`test/parser/snapshot.lua` 覆盖差集语法；`test/feature/diagnostic-vm.lua` 覆盖 `number - nil` 返回 `1` 不报、返回 `'str'` 报错。
 - 代码：`script/vm/annotation.lua` 求值 `cat-subtract`；`script/vm/signature.lua` 将差集节点作为可求值的固定签名类型。
+
+2026-12-12 补充：旧连字符类型名不改变差集 AST。连续名称至少一段未定义、各段不是可见泛型且完整名称有可见声明时，普通类型求值和未定义名称诊断共享兼容回退。紧凑差集的各操作数均有声明、运算符周围有空白或完整名称没有声明时不回退。`test/vm/evaluation.lua` 验证旧别名的数组、可选后缀、元素读取以及同名别名不会覆盖内建差集；`test/feature/diagnostic-vm.lua` 验证真实未定义名称仍报。外部目标最后一条语法报告和九条同族名称报告消失。
 - 状态：成立（2026-12-04）；原 `~` 拼写已统一改为 `-`，VM 类型相容性、解析与诊断定向测试通过，未跑外部基线。
 
 ## T16 数组与整数索引表之间的类型相容
@@ -247,6 +256,13 @@
 - 代码：`script/vm/type.lua` 的 `canCast` 在基础类型比较前消费记录字段结构，识别动态字符串键、索引键域与宽字符串索引不能保证必需字段；诊断继续通过 `ls.vm.canCast` 查询，不在 provider 特判。
 - 边界：`any` 动态键保留未判定；类字段及记录与元组等其他复合形状仍需逐项确认；数组元素记录按本事实的字段规则递归比较。未来允许字符串索引表转换的选项尚未设计。
 - 状态：成立（2026-12-08 更新字符串索引表规则）；目标工程语义诊断入口尚未恢复，基线不可测。
+
+### T17a 可空表达式可初始化可选字段
+
+- 断言：目标字段标记为可选时，源表达式的 `nil` 成员可表示字段缺席；非 `nil` 成员仍须匹配字段类型。目标必需字段的检查不变。
+- 证据：`test/feature/diagnostic-vm.lua` 的可选整数字段接受可空整数、拒绝可空字符串，既有的必需整数字段反例仍报告。改前可空整数用例误报一条。
+- 历史依据：`688e8c889` 的 `script/node/field.lua` 在可选字段的值类型中包含 `nil`；表相容比较消费此类型。
+- 状态：成立；当前工作区诊断 125 → 122 条，明细无新增。
 
 ## T18 类、数组与元组的历史结构相容及返回读点物化
 

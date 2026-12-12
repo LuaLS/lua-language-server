@@ -176,7 +176,9 @@ local function customEditor(body, event)
     if not chunk then
         return nil
     end
-    return function (context)
+    ---@param context Feature.CustomContext
+    ---@return table?
+    local function provide(context)
         if event == 'hover' then
             local ok, result = pcall(chunk, { text = context.text, findModules = context.findModules })
             if ok and type(result) == 'table' and type(result.label) == 'string'
@@ -222,6 +224,7 @@ local function customEditor(body, event)
             return items
         end
     end
+    return provide
 end
 
 ---@param body string
@@ -231,7 +234,9 @@ local function customDefinition(body)
     if not chunk then
         return nil
     end
-    return function (context)
+    ---@param context Feature.CustomContext
+    ---@return table?
+    local function provide(context)
         local modules, locations = {}, {}
         local ok, result = pcall(chunk, {
             text = context.text,
@@ -276,6 +281,7 @@ local function customDefinition(body)
             return targets
         end
     end
+    return provide
 end
 
 ---@param vm VM
@@ -539,7 +545,7 @@ function ls.feature.helper.customLocalDefinition(vm, uri, node)
     local graph = vm:getGraph(uri)
     local binding = graph?.definitions[node]
     local declared = binding and graph?.declaredTypes[binding]
-    if not graph or not declared then
+    if not graph or not binding or not declared then
         return nil
     end
     local declaredType = ls.vm.evaluateType(vm, uri, declared)
@@ -549,14 +555,17 @@ function ls.feature.helper.customLocalDefinition(vm, uri, node)
     end
     local sources = graph.valueReads[node]
     if sources == nil and not graph.reassignedLocals[binding] and not graph.capturedWrites[binding] then
-        sources = { binding }
+        ---@type integer[]
+        local initialSources = { binding }
+        sources = initialSources
     end
-    if not sources then
+    if type(sources) ~= 'table' then
         return nil, callback, aliasUri, aliasNode
     end
+    local readSources = sources
     local text = vm:withEvaluation(function (context)
         local known
-        for _, source in ipairs(sources) do
+        for _, source in ipairs(readSources) do
             local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
             if not complete or type(value) ~= 'string' or known ~= nil and known ~= value then
                 return nil

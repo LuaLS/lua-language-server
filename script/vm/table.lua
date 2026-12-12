@@ -8,7 +8,7 @@
 function ls.vm.evaluateTable(context, uri, ast, nodeId)
     local result = {}
     local fields = {}
-    context.vm.tableSources[result] = { uri = uri, fields = fields }
+    context.vm.tableSources[result] = { uri = uri, node = nodeId, fields = fields }
     local index = 0
     local field = ast.first[nodeId]
     while field do

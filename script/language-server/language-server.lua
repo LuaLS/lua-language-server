@@ -6,6 +6,7 @@ local M = Class 'LanguageServer'
 
 ---@type 'starting' | 'initializing' | 'initialized' | 'shutdown'
 M.status = 'starting'
+M.pullDiagnostics = false
 
 ---@class LanguageServer.Options
 ---@field transport? 'stdio' | 'socket' # 通讯方式，默认为 'stdio'
@@ -47,8 +48,7 @@ end
 ---@private
 ---@param task Task
 function M:resolveTask(task)
-    task:execute(function () ---@async
-        local _ <close> = task
+    task:executeSync(function () ---@async
         local method = task.context.method
         local registered = ls.capability.registered[method]
         if not registered then
@@ -86,6 +86,9 @@ end
 function M:initializing(params)
     assert(self.status == 'starting', 'Invalid server state when initializing: ' .. self.status)
     self.client:initialize(params)
+    local document = self.client.capabilities.textDocument
+    self.pullDiagnostics = type(document?.diagnostic) == 'table'
+                       and not document?.publishDiagnostics
     self.status = 'initializing'
 end
 

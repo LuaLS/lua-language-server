@@ -30,4 +30,5 @@ return function (server, params, query, linkSupport)
     if #locations > 0 then
         return locations
     end
+    return
 end

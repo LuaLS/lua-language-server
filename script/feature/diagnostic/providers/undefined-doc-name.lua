@@ -1,17 +1,22 @@
 local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
 local docType = require 'feature.diagnostic.doc-type'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 --- 收集块内声明的泛型名。
+---@async
 ---@param ast LuaParser.Ast
 ---@param blocks Feature.Diagnostic.BlockScope
 ---@return table<integer, { name: string, start: integer }[]>
 local function collectGenerics(ast, blocks)
     local generics = {}
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'cat-generics' or kind == 'cat-generic' then
             local entry = ast.first[node]
             while entry do
+                checkpoint()
                 if ast.kind[entry] == 'cat-type-parameter' then
                     local nameNode = ast.first[entry]
                     if nameNode and ast.kind[nameNode] == 'cat-entry-name' then
@@ -78,9 +83,20 @@ local function undefinedDocNameProvider(param, callback)
     local types = docType.fileTypes(ast)
     local blocks = blockScope.build(ast)
     local generics = collectGenerics(ast, blocks)
+    local compactParts = {}
+
+    ---@param name string
+    ---@param node integer
+    ---@return boolean
+    local function isGeneric(name, node)
+        local start, finish = guide.getRange(ast, node)
+        return isGenericVisible(blocks, generics, blockScope.ownerOf(blocks, start, finish), name, start)
+    end
 
     local skipRanges = {}
+    local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'class' then
             for _, base in ipairs(docType.classBases(ast, node)) do
                 local start, finish = guide.getRange(ast, base)
@@ -89,11 +105,17 @@ local function undefinedDocNameProvider(param, callback)
         elseif kind == 'cat-field' then
             local start, finish = guide.getRange(ast, node)
             skipRanges[#skipRanges+1] = { start, finish }
+        elseif kind == 'cat-subtract' then
+            local _, parts = ls.vm.resolveCompactTypeName(vm, uri, node, isGeneric)
+            for _, part in ipairs(parts or {}) do
+                compactParts[part] = true
+            end
         end
     end
 
     for node, kind in ipairs(ast.kind) do
-        if kind == 'cat-name' then
+        checkpoint()
+        if kind == 'cat-name' and not compactParts[node] then
             local name = ast.data[node]
             if  name ~= '...'
             and name ~= '_'
@@ -102,8 +124,7 @@ local function undefinedDocNameProvider(param, callback)
             and not docType.isDefined(vm, uri, types, name) then
                 local start, finish = guide.getRange(ast, node)
                 if  not insideRanges(skipRanges, start, finish)
-                and not isGenericVisible(blocks, generics,
-                        blockScope.ownerOf(blocks, start, finish), name, start) then
+                and not isGeneric(name, node) then
                     callback {
                         code    = 'undefined-doc-name',
                         level   = 0,

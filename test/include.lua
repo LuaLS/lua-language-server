@@ -297,10 +297,13 @@ test.includeCodes['iolib'] = [[
 ---@field stderr any
 ]]
 
+---@alias Test.IncludeFields { uri: Uri, file: File, scope: Scope }
+
 local includeMethods = {}
 includeMethods.__index = includeMethods
 
-function includeMethods:close()
+---@param self Test.IncludeFields
+function includeMethods.close(self)
     self.scope.vm:publish(self.uri, nil)
     self.scope.vm:flushPublications()
     self.file:remove()

@@ -1,4 +1,5 @@
 ---@class PathTable
+---@field private root PathTable.Dir
 local M = {}
 M.__index = M
 
@@ -198,15 +199,16 @@ function M:_delete(t, path, index)
     return false
 end
 
-function M:clear()
-    ---@private
+---@param self PathTable
+function M.clear(self)
     self.root = createDir(self.weakMode)
 end
 
+---@param self PathTable
 ---@param path any[]
 ---@param value any
 ---@return PathTable
-function M:set(path, value)
+function M.set(self, path, value)
     if #path == 0 then
         error('path is empty')
     end
@@ -217,9 +219,10 @@ function M:set(path, value)
     return self
 end
 
+---@param self PathTable
 ---@param path any[]
 ---@return any
-function M:get(path)
+function M.get(self, path)
     if #path == 0 then
         error('path is empty')
     end
@@ -232,9 +235,10 @@ function M:has(path)
     return self:get(path) ~= nil
 end
 
+---@param self PathTable
 ---@param path any[]
 ---@return boolean
-function M:delete(path)
+function M.delete(self, path)
     if #path == 0 then
         error('path is empty')
     end
@@ -255,11 +259,10 @@ function API.create(weakKey, weakValue)
     if weakValue then
         weakMode = weakMode .. 'v'
     end
-    local pt = setmetatable({
+    return setmetatable({
         weakMode = weakMode,
+        root = createDir(weakMode),
     }, M)
-    pt:clear()
-    return pt
 end
 
 return API

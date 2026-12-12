@@ -36,6 +36,10 @@ ls.scope.watchFiles()
 
 local languageServer = require 'language-server'
 ls.server = languageServer.create()
-ls.server:start()
+if ls.args.SOCKET > 0 then
+    ls.server:start { transport = 'socket', port = ls.args.SOCKET }
+else
+    ls.server:start()
+end
 
 ls.eventLoop.start(nil, log.error)

@@ -1,0 +1,461 @@
+// Run from the server checkout with node test/lsp/stdio-restoration.mjs.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const binary = resolve('bin', process.platform === 'win32' ? 'lua-language-server.exe' : 'lua-language-server')
+const uriOf = path => pathToFileURL(path).href.replace(/^file:\/\/\/([A-Za-z]):/, (_, drive) => 'file:///' + drive.toLowerCase() + '%3A')
+const pos = (line, character) => ({ line, character })
+
+async function session(encoding, mode, scenario) {
+    const temp = mkdtempSync(join(tmpdir(), 'luals-session-'))
+    const root = join(temp, 'workspace')
+    mkdirSync(root)
+    const folder = uriOf(root)
+    const uri = folder + '/disk.lua'
+    const textDocument = { uri }
+    const disk = 'local x = "中文😀"; local answer = 42\r\nreturn answer\r\n'
+    writeFileSync(join(root, 'disk.lua'), disk)
+    writeFileSync(join(root, 'example.lua'), 'function SharedGlobal() end\nreturn {}\n')
+    mkdirSync(join(root, 'modules'))
+    writeFileSync(join(root, 'modules', 'util.lua'), 'return {}\n')
+    const second = join(temp, 'second')
+    const library = join(temp, 'library')
+    if (mode === 'multi') {
+        mkdirSync(second)
+        mkdirSync(library)
+        writeFileSync(join(second, 'consumer.lua'), 'return SharedLibrary()')
+        writeFileSync(join(library, 'shared.lua'), 'function SharedLibrary() return 123 end')
+        for (const dir of [root, second]) {
+            writeFileSync(join(dir, '.luarc.json'), JSON.stringify({ 'workspace.library': [library] }))
+        }
+    }
+    if (mode === 'watch') {
+        mkdirSync(join(root, 'nested'))
+        writeFileSync(join(root, 'nested', 'shared.lua'), 'function NestedSymbol() end')
+        writeFileSync(join(root, 'associated.luax'), 'function AssociatedSymbol() end')
+        writeFileSync(join(root, 'wide.lua'), Buffer.from('function WideSymbol() end', 'utf16le'))
+        writeFileSync(join(root, '.luarc.jsonc'), '{"runtime.fileEncoding":"utf16le"}')
+    }
+    const extended = mode === 'editing'
+    const args = ['--mem-limit=2', '--logpath=' + temp]
+    if (extended) {
+        writeFileSync(join(root, 'override.jsonc'), '{"Lua.runtime.unicodeName":true}')
+        writeFileSync(join(root, '.luarc.jsonc'), '{"runtime.unicodeName":false,"window.progressBar":false}')
+        args.push('--configpath=override.jsonc')
+    }
+    const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'inherit'] })
+    const closed = once(child, 'close')
+    const events = []
+    const pending = new Map()
+    let nextId = 0
+    let buffer = Buffer.alloc(0)
+    let timer
+    let wake
+    const send = message => {
+        const body = JSON.stringify({ jsonrpc: '2.0', ...message })
+        child.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body)
+    }
+    const notify = (method, params) => send({ method, params })
+    function request(method, params) {
+        const id = ++nextId
+        const result = new Promise((resolve, reject) => {
+            pending.set(id, { resolve, reject, method })
+            send({ method, params, id })
+        })
+        result.id = id
+        return result
+    }
+    const waitFor = (method, match) => new Promise(resolve => {
+        wake = () => {
+            const i = events.findIndex(e => e.method === method && match(e.params))
+            if (i < 0) return
+            wake = undefined
+            resolve(events.splice(i, 1)[0].params)
+        }
+        wake()
+    })
+    function receive(m) {
+        if (m.method) {
+            events.push(m)
+            if (m.method === 'workspace/configuration' && mode === 'failure') {
+                send({ id: m.id, error: { code: -32601, message: 'not available' } })
+                return
+            }
+            if (m.id != null) {
+                const result = m.method === 'workspace/configuration' ? [{}, { '*.luax': 'lua' }]
+                    : m.method === 'workspace/applyEdit' ? { applied: m.params.label !== 'lua.removeSpace' }
+                    : m.method === 'window/showMessageRequest' ? m.params.actions[0] : null
+                send({ id: m.id, result })
+            }
+            wake?.()
+            return
+        }
+        if (m.error && m.id === null) {
+            events.push({ method: 'rpcError', params: m.error })
+            wake?.()
+            return
+        }
+        const call = pending.get(m.id)
+        pending.delete(m.id)
+        if (m.error) call.reject(Object.assign(new Error(call.method + ' ' + JSON.stringify(m.error)), m.error))
+        else call.resolve(m.result)
+    }
+    const failed = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timeout ' + JSON.stringify([...pending.values()]) + JSON.stringify(events.slice(-2)).slice(0, 500))), 20000)
+        child.once('close', code => {
+            if (code !== 0 || pending.size) reject(new Error('Server exited early ' + code))
+        })
+        child.on('error', reject)
+        child.stdin.on('error', reject)
+        child.stdout.on('data', chunk => {
+            try {
+                buffer = Buffer.concat([buffer, chunk])
+                for (;;) {
+                    const end = buffer.indexOf('\r\n\r\n')
+                    if (end < 0) break
+                    const length = Number(buffer.toString('ascii', 0, end).match(/Content-Length: (\d+)/i)[1])
+                    if (buffer.length < end + 4 + length) break
+                    receive(JSON.parse(buffer.toString('utf8', end + 4, end + 4 + length)))
+                    buffer = buffer.subarray(end + 4 + length)
+                }
+            } catch (err) { reject(err) }
+        })
+    })
+    async function run() {
+        const start = performance.now()
+        if (mode === 'failure') {
+            child.stdin.write('content-length: 1\r\n\r\n{')
+            await waitFor('rpcError', error => error.code === -32700)
+        }
+        await assert.rejects(request('textDocument/hover', {}), { code: -32002 })
+        const rootUri = mode === 'single' ? null : mode === 'failure' ? pathToFileURL(root).href : folder
+        const capabilities = {
+            general: { positionEncodings: [encoding] },
+            workspace: {
+                workspaceEdit: { documentChanges: true }, applyEdit: true, configuration: mode === 'watch' || mode === 'failure',
+                didChangeConfiguration: { dynamicRegistration: extended },
+            },
+            textDocument: {
+                hover: { contentFormat: ['plaintext'] }, definition: { linkSupport: true },
+                documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+                ...(mode === 'pull' ? { diagnostic: {} } : {}),
+            },
+        }
+        const initializationOptions = extended ? { statusBar: true, languageConfiguration: true, fixIndents: true, useSemanticByRange: true, codeLensViewReferences: true } : undefined
+        const workspaceFolders = mode === 'multi' ? [{ uri: folder, name: 'first' }, { uri: uriOf(second), name: 'second' }] : undefined
+        const init = await request('initialize', { processId: process.pid, capabilities, rootUri, initializationOptions, workspaceFolders })
+        if (extended) {
+            assert.equal(init.capabilities.semanticTokensProvider.full, undefined)
+            assert.equal(init.capabilities.semanticTokensProvider.range, true)
+        }
+        assert.equal(init.capabilities.positionEncoding, encoding)
+        assert.equal(init.capabilities.workspace.workspaceFolders.supported, true)
+        notify('$/cancelRequest', { id: -99 })
+        notify('$/cancelRequest', { id: nextId })
+        await assert.rejects(request('initialize', {}), { code: -32600 })
+        notify('initialized', {})
+        await assert.rejects(request('missing/method', {}), { code: -32601 })
+        notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'lua', text: disk } })
+        const at = { textDocument, position: pos(1, 10) }
+        const hover = await request('textDocument/hover', at)
+        assert.equal(hover.contents.kind, 'plaintext')
+        assert.match(hover.contents.value, /42/)
+        const [link] = await request('textDocument/definition', at)
+        assert.equal(link.targetUri, uri)
+        const prefix = disk.slice(0, disk.indexOf('answer'))
+        assert.equal(link.targetSelectionRange.start.character, encoding === 'utf-8' ? Buffer.byteLength(prefix) : prefix.length)
+        assert.deepEqual(link.originSelectionRange.start, pos(1, 7))
+        console.log(mode, encoding, 'first hover + definition', Math.round(performance.now() - start), 'ms')
+        if (mode !== 'watch' && mode !== 'failure') assert.ok(!events.some(e => e.method === 'workspace/configuration'))
+        assert.ok(!events.some(e => e.method === 'window/workDoneProgress/create'))
+        if (!extended) assert.ok(!events.some(e => e.method === '$/status/show'))
+        const change = (text, version) => notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] })
+        await scenario({ request, notify, events, waitFor, change, uri, folder, textDocument, root, disk, second, library, pid: child.pid })
+        notify('textDocument/didClose', { textDocument })
+        if (mode === 'single') {
+            assert.equal(await request('textDocument/hover', at), null)
+            child.stdin.end()
+        } else {
+            await request('shutdown', null)
+            await assert.rejects(request('textDocument/hover', at), { code: -32600 })
+            notify('exit')
+        }
+        assert.equal((await closed)[0], 0)
+        for (const name of readdirSync(temp).filter(f => f.endsWith('.log'))) {
+            const errors = readFileSync(join(temp, name), 'utf8').split('\n').filter(line => line.includes('[error]'))
+            assert.deepEqual(errors.slice(0, 3), [], mode + ' ' + name + ' ' + errors[0])
+        }
+    }
+    try {
+        await Promise.race([run(), failed])
+    } finally {
+        clearTimeout(timer)
+        if (child.exitCode === null) child.kill()
+        await closed
+        rmSync(temp, { recursive: true, force: true })
+    }
+}
+
+await session('utf-8', 'single', async ({ change, waitFor, uri }) => {
+    change('local bad = )', 2)
+    await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && p.version === 2 && p.diagnostics.length)
+})
+await session('utf-16', 'pull', async ({ request, notify, events, textDocument, folder }) => {
+    const added = { uri: folder + '/nested', name: 'nested' }
+    const folders = (added, removed) => notify('workspace/didChangeWorkspaceFolders', { event: { added, removed } })
+    folders([added], [])
+    const start = performance.now()
+    const pending = request('workspace/diagnostic', { previousResultIds: [] })
+    notify('$/cancelRequest', { id: pending.id })
+    await assert.rejects(pending, { code: -32800 })
+    console.log('cancel', Math.round(performance.now() - start), 'ms')
+    folders([], [added])
+    const result = await request('textDocument/diagnostic', { textDocument })
+    assert.equal(result.kind, 'full')
+    const previousResultId = result.resultId
+    assert.equal((await request('textDocument/diagnostic', { textDocument, previousResultId })).kind, 'unchanged')
+    const partialResultToken = 'batch'
+    const report = await request('workspace/diagnostic', { previousResultIds: [], partialResultToken })
+    assert.deepEqual(report.items, [])
+    assert.ok(events.some(e => e.params?.token === partialResultToken && e.params.value.items.some(i => i.uri === textDocument.uri)))
+    assert.ok(!events.some(e => e.method === 'textDocument/publishDiagnostics'))
+})
+
+const source = "---@class Thing\n---@field field string\nlocal obj = { field = 'abc', color = '#AABBCC' }\n---@param value integer\nfunction obj:show(value, ...)\n    local answer = value\n    return answer\nend\nlocal function test(arg)\n    return obj:show(arg, 2)\nend\nlocal z = test(1)\nreturn obj.field\n"
+
+async function editing({ request, notify, change, uri, folder, textDocument, waitFor, root }) {
+    const doc = (method, params = {}) => request('textDocument/' + method, { textDocument, ...params })
+    const run = (command, arg = {}) => request('workspace/executeCommand', { command: 'lua.' + command, arguments: [{ uri, ...arg }] })
+    const all = { start: pos(0, 0), end: pos(13, 0) }
+    const at = (line, column) => ({ position: pos(line, column) })
+    const register = await waitFor('client/registerCapability', p => p.registrations[0]?.method === 'workspace/didChangeConfiguration')
+    assert.ok(register.registrations[0].id)
+    await waitFor('$/status/show', () => true)
+    await waitFor('$/languageConfiguration', p => p.id === 'lua' && p.configuration.onEnterRules.length > 3)
+    assert.equal(await run('getConfig', { key: 'Lua.runtime.unicodeName' }), true)
+    assert.equal(await run('getConfig', { key: 'Lua.window.progressBar' }), false)
+    notify('workspace/didChangeConfiguration', { settings: { Lua: {
+        hint: { enable: true, setType: true }, codeLens: { enable: true }, diagnostics: { workspaceDelay: 10 },
+    } } })
+    await request('workspace/symbol', { query: 'answer' })
+    change(source, 2)
+    const symbols = await doc('documentSymbol')
+    assert.ok(symbols.find(s => s.name === 'obj:show').children.some(s => s.name === 'answer'))
+    assert.equal((await request('workspace/symbol', { query: 'TEST' }))[0].name, 'test')
+    const folds = await doc('foldingRange')
+    assert.ok(folds.some(f => f.kind === 'comment'))
+    assert.ok(folds.some(f => f.startLine === 4 && f.endLine === 7))
+    const [color] = await doc('documentColor')
+    color.color.red = 1
+    const [presentation] = await doc('colorPresentation', color)
+    assert.deepEqual(presentation.textEdit, { newText: '#FFBBCC', range: color.range })
+    const full = (await doc('semanticTokens/full')).data
+    const partial = (await doc('semanticTokens/range', { range: { start: pos(4, 0), end: pos(5, 0) } })).data
+    assert.ok(full.length > partial.length && partial.length >= 15)
+    assert.equal(partial[0], 4)
+    for (let i = 0; i < full.length; i += 5) {
+        assert.ok(full[i] >= 0 && full[i+1] >= 0 && full[i+2] > 0)
+        if (i > 0 && !full[i]) assert.ok(full[i+1] >= full[i-3])
+    }
+    const help = await doc('signatureHelp', at(9, 24))
+    assert.equal(help.activeParameter, 1)
+    assert.match(help.signatures[0].label, /show\(value: integer, \.\.\./)
+    const hints = await doc('inlayHint', { range: all })
+    const parameter = hints.find(h => h.kind === 2 && h.position.line === 9)
+    assert.equal(parameter.label[0].value, 'value:')
+    assert.equal(parameter.label[0].location.uri, uri)
+    assert.deepEqual(await request('inlayHint/resolve', parameter), parameter)
+    assert.ok(hints.some(h => h.kind === 1 && h.label === ': integer'))
+    assert.ok((await request('$/requestHint', { textDocument, range: all })).some(h => h.text === 'value:'))
+    assert.equal((await request('$/psi/view', { uri })).data.name, 'chunk')
+    assert.equal((await request('$/psi/select', { uri, position: pos(1, 0) })).data, 16)
+    await request('$/status/click', {})
+    assert.equal((await doc('prepareRename', at(4, 21))).placeholder, 'value')
+    for (const [line, col, count] of [[4, 21, 3], [2, 15, 3], [4, 14, 2], [5, 11, 2]]) {
+        const [change] = (await doc('rename', { ...at(line, col), newName: 'changed' })).documentChanges
+        assert.equal(change.textDocument.version, 2)
+        assert.equal(change.edits.length, count)
+    }
+    await assert.rejects(doc('rename', { ...at(4, 14), newName: 'end' }), { code: -32602 })
+    await assert.rejects(doc('rename', { ...at(2, 15), newName: 'color' }), { code: -32602 })
+    assert.equal((await doc('references', { ...at(5, 11), context: { includeDeclaration: false } })).length, 1)
+    assert.ok((await doc('documentHighlight', at(5, 11))).length >= 2)
+    assert.equal((await doc('typeDefinition', at(2, 8)))[0].range.start.line, 0)
+    await doc('declaration', at(12, 12))
+    await doc('implementation', at(9, 17))
+    const lenses = await doc('codeLens')
+    const resolved = await request('codeLens/resolve', lenses[1])
+    assert.equal(resolved.command.arguments[2].length, 1)
+    assert.equal(resolved.command.command, 'lua.showReferences')
+    change('local x = 1  ', 3)
+    await assert.rejects(request('codeLens/resolve', lenses[1]), { code: -32801 })
+    const trailing = { start: pos(0, 11), end: pos(0, 13) }
+    const [quick] = await doc('codeAction', {
+        range: trailing, context: { only: ['quickfix'], diagnostics: [{ code: 'trailing-space', range: trailing }] },
+    })
+    assert.equal(quick.edit.documentChanges[0].edits[0].newText, '')
+    assert.equal((await run('removeSpace')).applied, false)
+    await assert.rejects(run('unknown'), { code: -32602 })
+    for (const [id, command, text, expected] of [
+        [4, 'solve', 'a + b or 0', '(b or 0)'], [5, 'jsonToLua', '{"x":123}', '{ x = 123 }'],
+    ]) {
+        change(text, id)
+        const range = { start: pos(0, 0), end: pos(0, text.length) }
+        const [action] = await doc('codeAction', { range, context: { only: ['refactor'], diagnostics: [] } })
+        assert.equal(action.edit.documentChanges[0].edits[0].newText, expected)
+        assert.equal((await run(command, { range })).applied, true)
+    }
+    assert.equal((await run('autoRequire', { name: 'example', target: folder + '/example.lua' })).applied, true)
+    change("local m=require 'example'\nlocal s='example'\nlocal function require(s) end\nrequire 'example'", 6)
+    notify('workspace/didRenameFiles', { files: [{ oldUri: folder + '/example.lua', newUri: folder + '/renamed.lua' }] })
+    const edit = await waitFor('workspace/applyEdit', p => p.label === '更新模块路径')
+    assert.deepEqual(edit.edit.documentChanges[0].edits, [{ newText: 'renamed', range: { start: pos(0, 17), end: pos(0, 24) } }])
+    const options = { tabSize: 4, insertSpaces: true }
+    change('local  中文=1\r\nlocal   a=2\r\n', 7)
+    assert.equal((await doc('formatting', { options }))[0].newText, 'local 中文 = 1\r\nlocal a = 2\r\n')
+    const range = { start: pos(1, 0), end: pos(2, 0) }
+    assert.deepEqual(await doc('rangeFormatting', { range, options }), [{ range, newText: 'local a = 2\r\n' }])
+    change('if true then\n', 8)
+    assert.equal((await doc('onTypeFormatting', { options, ch: '\n', ...at(1, 0) }))[0].newText, '    ')
+    change('local function add(a,b) end\nadd(add(1,2), ', 9)
+    assert.equal((await doc('signatureHelp', at(1, 14))).activeParameter, 1)
+    await request('$/api/report', { root: 'DemoApi', classes: [{ name: 'Item', fields: [{ name: 'count', typeName: 'integer' }] }] })
+    change('---@type Item\nlocal a\nreturn a.count', 10)
+    assert.match((await doc('hover', at(2, 11))).contents.value, /integer/)
+    await assert.rejects(request('$/api/report', { root: 'bad name', classes: [] }), { code: -32602 })
+    change('---@alias MyAlias string\n---@type MyAlias\nlocal x\n---@generic MyAlias\n---@param a MyAlias\nlocal function f(a) return a end', 11)
+    assert.equal((await doc('rename', { ...at(0, 12), newName: 'NewAlias' })).documentChanges[0].edits.length, 2)
+    change("local m=require 'modules.util'\nreturn SharedGlobal()", 12)
+    const references = (await doc('rename', { ...at(1, 10), newName: 'RenamedGlobal' })).documentChanges
+    assert.equal(references.length, 2)
+    assert.ok(references.some(change => change.textDocument.uri === folder + '/example.lua'))
+    notify('workspace/didRenameFiles', { files: [{ oldUri: folder + '/modules', newUri: folder + '/shared' }] })
+    const directory = await waitFor('workspace/applyEdit', p => p.label === '更新模块路径')
+    assert.equal(directory.edit.documentChanges[0].edits[0].newText, 'shared.util')
+    change('local t = {}\nfunction t.f(receiver, x) end\nt:f(1)', 13)
+    assert.equal((await doc('signatureHelp', at(2, 5))).signatures[0].parameters[0].label, 'x')
+    change('local t = {}\nfunction t:bar(a, b) end\nt.bar(t, 42, 1)', 14)
+    assert.equal((await doc('signatureHelp', at(2, 14))).activeParameter, 2)
+    change('if true then  end', 15)
+    const start = pos(0, 13)
+    notify('textDocument/didChange', {
+        textDocument: { uri, version: 16 },
+        contentChanges: [{ range: { start, end: start }, text: '\n    \n' }],
+    })
+    const indent = await waitFor('workspace/applyEdit', p => p.label === 'Fix Indent')
+    assert.equal(indent.edit.documentChanges[0].edits.length, 2)
+    await run('setConfig', { key: 'Lua.window.statusBar', value: false })
+    await waitFor('$/status/hide', () => true)
+    notify('textDocument/didSave', { textDocument })
+    console.log('editing and private protocols passed')
+}
+await session('utf-16', 'editing', editing)
+
+await session('utf-16', 'failure', async ({ request }) => {
+    assert.equal((await request('workspace/symbol', { query: 'SharedGlobal' })).length, 1)
+    await assert.rejects(request('textDocument/hover', {}), { code: -32602 })
+})
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+await session('utf-16', 'watch', async ({ request, notify, root, folder, uri, textDocument }) => {
+    const symbols = query => request('workspace/symbol', { query })
+    const run = async (name, n) => {
+        for (let i = 0; i < 60; ++i) {
+            const list = await symbols(name)
+            if (list.length === n) return list
+            await delay(30)
+        }
+        assert.fail('symbol mismatch for ' + name + ' expected ' + n + ' got ' + JSON.stringify(await symbols(name)))
+    }
+    await run('WideSymbol', 1)
+    unlinkSync(join(root, '.luarc.jsonc'))
+    await run('AssociatedSymbol', 1)
+    await run('NestedSymbol', 1)
+    const nested = { name: 'nested', uri: folder + '/nested' }
+    const folders = (added, removed) => notify('workspace/didChangeWorkspaceFolders', { event: { added, removed } })
+    folders([nested], [])
+    await run('NestedSymbol', 1)
+    writeFileSync(join(root, 'nested', 'shared.lua'), 'function ChangedNested() end')
+    await run('ChangedNested', 1)
+    folders([], [nested])
+    await run('ChangedNested', 1)
+    writeFileSync(join(root, 'fresh.lua'), 'function CreatedSymbol() end')
+    await run('CreatedSymbol', 1)
+    renameSync(join(root, 'fresh.lua'), join(root, 'moved.lua'))
+    await delay(130)
+    assert.equal((await run('CreatedSymbol', 1))[0].location.uri, folder + '/moved.lua')
+    unlinkSync(join(root, 'moved.lua'))
+    await run('CreatedSymbol', 0)
+    writeFileSync(join(root, '.luarc.json'), '{"workspace.ignoreDir":["nested"]}')
+    await run('ChangedNested', 0)
+    unlinkSync(join(root, '.luarc.json'))
+    await run('ChangedNested', 1)
+    writeFileSync(join(root, 'disk.lua'), 'local onlyOnDisk = 0')
+    await delay(100)
+    assert.match((await request('textDocument/hover', { textDocument, position: pos(1, 8) })).contents.value, /42/)
+    notify('textDocument/didClose', { textDocument })
+    await run('onlyOnDisk', 1)
+    console.log('watch, overlap, association, encoding and reload passed')
+})
+
+await session('utf-8', 'schedule', async ({ request, notify, change, uri, folder, textDocument, waitFor, events }) => {
+    const settings = mode => notify('workspace/didChangeConfiguration', {
+        settings: { Lua: { diagnostics: { workspaceEvent: mode, workspaceDelay: 30, workspaceRate: 80 } } },
+    })
+    settings('OnSave')
+    await request('workspace/symbol', { query: 'answer' })
+    const other = folder + '/consumer.lua'
+    const diagnostic = (target, check) => waitFor('textDocument/publishDiagnostics', p => p.uri === target && check(p))
+    const missing = p => p.diagnostics.some(d => d.code === 'undefined-global')
+    notify('textDocument/didOpen', { textDocument: { uri: other, version: 1, languageId: 'lua', text: 'return StageGlobal' } })
+    await diagnostic(other, missing)
+    change('StageGlobal = 7', 2)
+    await delay(420)
+    assert.ok(!events.some(e => e.params?.uri === other && e.params.diagnostics?.length === 0))
+    const saved = performance.now()
+    notify('textDocument/didSave', { textDocument })
+    await diagnostic(other, p => !p.diagnostics.length)
+    console.log('save to dependent clear', Math.round(performance.now() - saved), 'ms')
+    settings('OnChange')
+    await request('workspace/symbol', { query: 'StageGlobal' })
+    const start = performance.now()
+    change('local bad = )\nreturn MissingGlobal', 3)
+    await diagnostic(uri, p => p.version === 3 && p.diagnostics.length)
+    const syntax = performance.now()
+    await diagnostic(uri, p => p.version === 3 && missing(p))
+    const semantic = performance.now()
+    await diagnostic(other, missing)
+    console.log('syntax', Math.round(syntax - start), 'ms, complete with debounce', Math.round(semantic - start), 'ms')
+    settings('None')
+    await request('workspace/symbol', { query: 'answer' })
+    const completion = performance.now()
+    change('local t = { alpha = 42 }\nt.', 4)
+    const items = await request('textDocument/completion', { textDocument, position: pos(1, 2), context: { triggerKind: 2, triggerCharacter: '.' } })
+    assert.ok(items.some(i => i.label === 'alpha'))
+    console.log('completion', Math.round(performance.now() - completion), 'ms')
+    notify('textDocument/didClose', { textDocument: { uri: other } })
+    await diagnostic(other, p => p.diagnostics.length === 0)
+})
+
+await session('utf-16', 'multi', async ({ request, notify, folder, second, library, textDocument }) => {
+    const consumer = { uri: uriOf(second) + '/consumer.lua' }
+    const lookup = () => request('textDocument/definition', { textDocument: consumer, position: pos(0, 11) })
+    const waitReady = () => request('workspace/symbol', { query: 'SharedLibrary' })
+    await waitReady()
+    const target = uriOf(library) + '/shared.lua'
+    assert.equal((await lookup())[0].targetUri, target)
+    notify('workspace/didChangeWorkspaceFolders', { event: { added: [], removed: [{ name: 'first', uri: folder }] } })
+    await waitReady()
+    assert.equal((await lookup())[0].targetUri, target)
+    assert.match((await request('textDocument/hover', { textDocument, position: pos(1, 8) })).contents.value, /42/)
+    writeFileSync(join(second, '.luarc.json'), '{"workspace.library":[]}')
+    for (let i = 0; i < 50 && (await lookup())?.length; ++i) await delay(40)
+    assert.equal(await lookup(), null)
+    console.log('multiple roots, retained open file and shared library removal passed')
+})

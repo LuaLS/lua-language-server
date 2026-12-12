@@ -148,24 +148,9 @@ function ls.vm.isMethodSignature(vm, signature)
     if not uri then
         return false
     end
-    local ast = vm.files[uri]
-    if not ast then
-        return false
-    end
-    local graph = vm:getGraph(uri)
-    for statement, kind in ipairs(ast.kind) do
-        if kind == 'function-declaration' or kind == 'global-function' then
-            local target = ast.first[statement]
-            if ast.kind[target] == 'method' then
-                local functionNode = ast.next[target]
-                if functionNode == signature.node
-                or signature.name and graph?.functionNames[functionNode] == signature.name then
-                    return true
-                end
-            end
-        end
-    end
-    return false
+    -- 重载签名可能指向注解节点，通过声明名关联回原方法。
+    local methods = vm:getBindings(uri)?.methodSignatures
+    return methods?[signature.node] == true or methods?[signature.name] == true
 end
 
 --- 从 LuaCats 注解组构造独立的重载签名集合。

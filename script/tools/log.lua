@@ -1,5 +1,6 @@
 ---@class Log
 ---@field private file? file*
+---@field private startup? string[]
 ---@field private option Log.Option
 ---@field private logLevel table<Log.Level, integer>
 ---@field private needTraceBack table<Log.Level, boolean>
@@ -66,6 +67,7 @@ local function merge(a, b)
 end
 
 ---@class Log.Option
+---@field captureStartup? boolean # 保留本进程初始化前的日志，供工作区选定后迁移
 ---@field maxSize? integer # 日志文件的最大大小
 ---@field path? string # 日志文件的路径，与file二选一
 ---@field file? file* # 日志文件对象，与path二选一
@@ -105,6 +107,9 @@ function M:__init(option)
     self.clock = option.clock
     ---@private
     self.option = option
+    if option.captureStartup then
+        self.startup = {}
+    end
     if option.file then
         self.file = option.file
     else
@@ -213,6 +218,44 @@ function M:build(level, exStack, ...)
     return message, timeStamp
 end
 
+--- 切换前先打开目标文件，失败时保留原句柄。启动文件可能正被其他进程使用，
+--- 只复制本实例写出的内容，不回读共享文件。
+---@param path? string
+---@return boolean switched
+---@return string? errorMessage
+function M:finishStartup(path)
+    local startup = self.startup
+    self.startup = nil
+    if not startup or not path or path == self.option.path or not self.file then
+        return false
+    end
+    local file, err = ioOpen(path, 'w+b')
+    if not file then
+        return false, err
+    end
+    file:setvbuf 'no'
+    local history = table.concat(startup)
+    local written, message = file:write(history)
+    if not written or not file:flush() then
+        file:close()
+        return false, message or 'Cannot flush log file'
+    end
+    self.info('Log path: ', path)
+    self:close()
+    self.file = file
+    self.usedSize = #history
+    self.option.path = path
+    return true
+end
+
+function M:close()
+    if self.file then
+        self.file:close()
+        self.file = nil
+    end
+end
+
+---@param message string
 function M:write(message)
     if not self.file or not self.enable then
         return
@@ -220,9 +263,12 @@ function M:write(message)
     self.usedSize = self.usedSize + #message
     if self.usedSize > self.maxSize then
         self.file:write('[REACH MAX SIZE]!')
-        self.file:close()
-        self.file = nil
+        self:close()
     else
+        local startup = self.startup
+        if startup and self.usedSize <= 1024 * 1024 then
+            startup[#startup+1] = message
+        end
         self.file:write(message)
     end
 end

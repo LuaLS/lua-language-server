@@ -44,12 +44,32 @@ bin\lua-language-server.exe --test feature.completion-postfix
 - 停下时用仍可用的本地文件工具，在当前会话目录生成交接文件并提供链接。交接包含：目标工作区、用户目标与已确认范围、已完成改动及提交、未提交改动（区分用户已有改动）、验证结果与未验证项、失联工具及报错、下一步操作。不要写入凭据等敏感信息。
 - 交接完成后等待用户切换；若本地文件工具也不可用，明确说明无法落盘，并在回复中提供交接内容，不声称已生成文件。
 
+## Windows 本机 Tracy 性能采集
+
+默认关闭。需要当前 Windows x64 服务构建产生的 `build/bin/lua-language-server.lib` 和项目自带的 Lua 5.5 头文件。从 server 根目录执行以下命令。
+
+```powershell
+pwsh -NoProfile -File make/build-tracy.ps1
+node test/lsp/stdio-completion.mjs --tracy
+```
+
+脚本使用 MSVC，将 [Tracy v0.15.0](https://github.com/wolfpld/tracy/releases/tag/v0.15.0) 的固定版本取到 `tmp/tracy-src`，编译 `make/luatracy.cpp` 和上游客户端，生成 `bin/luatracy.dll`。源码副本和 DLL 不提交。重新编译前退出启用追踪的服务。
+
+给需要观察的一个服务添加 `--tracy` 启动参数。启动日志中应有 `Tracy enabled`，无法加载时记录警告并继续提供语言服务。仅监听本机，关闭广播和系统采样。使用相同版本的 Tracy Profiler 连接 127.0.0.1，也可以将官方 Windows 压缩包解压到 `tmp/tracy-win` 后运行命令行工具。
+
+```powershell
+tmp/tracy-win/tracy-capture.exe -a 127.0.0.1 -s 30 -o tmp/completion.tracy
+tmp/tracy-win/tracy-csvexport.exe tmp/completion.tracy
+```
+
+采集按需开启，先连接再复现。区分 `snapshot.request` 和已有任务的 `snapshot.wait`。检查解析线程的 `parser.parse`、主线程的 `snapshot.publish`、`vm.bind`、`vm.flow`、`completion.fields`、`completion.candidates`、`completion.response` 和诊断 provider。同步区间可能嵌套，耗时不能直接相加。协议往返时间由客户端单独测量。
+
 ## VS Code 问题面板与 LuaLS 日志
 
 1. 用 VS Code Operator MCP 的 `vscodeOperator_readProblems` 读取「问题」面板。`workspacePath` 填当前工作区绝对路径，`minSeverity` 传 `information`（含 error、warning、information，不含 hint）。修复前后都用同一工作区复查。若多个 VS Code 窗口打开同一路径，`workspacePath` 无法区分窗口；不要混用结果。
 2. 怀疑 LuaLS 缓存陈旧时，用 `vscodeOperator_executeCommand` 在同一个 `workspacePath` 执行 `lua.startServer`。命令成功只表示重启命令已执行；刚重启时面板暂时为 0，不代表全局诊断完成。
-3. 从 VS Code「输出」→「Lua」找日志路径，或直接读取本机日志。没有验证过用 MCP 读取「Lua」输出通道的办法。以当前扩展实际启动的 LuaLS 为准：默认主日志是服务端根目录下的 `log\service.log`，有 `--logpath` 时用指定目录，v4 也可用 `--logfile` 指定主日志。用启动时间、版本和初始化参数里的工作区 URI 确认是本轮日志，不读其他窗口的日志或测试用的 `test.log`。
-4. **v3**：主日志初始化时的 `Log path:` 会指向工作区专用日志。找到本轮同一 URI 的 `Diagnostics scope [...], files count:[...]` 和随后的 `Diagnostics scope [...] finished, takes [...] sec.`，确认期间没有 `Cancel workspace diagnostics` 或 `Break workspace diagnostics`（取消也可能写 `finished`）。`Preload finish` 只表示预加载完成。**当前 v4**：`[Scope] Finished loading` 只表示加载和索引完成，诊断任务没有 v3 的 `finished` 日志；不能把两者当成同一个标记。没有独立完成证据时，要说明未确认完成。
+3. 从 VS Code「输出」→「Lua」找日志路径，或直接读取本机日志。没有验证过用 MCP 读取「Lua」输出通道的办法。以当前扩展实际启动的 LuaLS 为准：默认从 `log\service.log` 启动，有 `--logpath` 时用指定目录。v4 初始化后按首个工作区 URI 切换文件，可从启动日志的 Log path 查看路径。并行窗口要直接核对各自工作区日志中的初始化消息。明确指定 `--logfile` 时不自动切换。用启动时间、版本和初始化参数里的工作区 URI 确认是本轮日志，不读其他窗口的日志或测试用的 `test.log`。
+4. **v3**：主日志初始化时的 `Log path:` 会指向工作区专用日志。找到本轮同一 URI 的 `Diagnostics scope [...], files count:[...]` 和随后的 `Diagnostics scope [...] finished, takes [...] sec.`，确认期间没有 `Cancel workspace diagnostics` 或 `Break workspace diagnostics`（取消也可能写 `finished`）。`Preload finish` 只表示预加载完成。**当前 v4**：`[Scope] Finished loading` 只表示加载和索引完成，诊断任务没有 v3 的 `finished` 日志；不能把两者当成同一个标记。冷启动的 push 模式可从本轮日志按 URI 去重统计 publishDiagnostics，包含空数组，和本轮工作区进度中的文件总数核对。任务被取消也会发送进度结束通知，不能单凭该通知或问题面板为零判断扫描完成。并行运行 test-project 时，若进度提前结束，检查标准库生成目录是否被其他进程改写，尤其是文档链接模式不同的情况。没有独立完成证据时，要说明未确认完成。
 5. 确认诊断完成后再用 `vscodeOperator_readProblems` 复查。命令行 `project.snapshot` 是独立测量，不替代这一步。
 
 ## 批量扫描与内存护栏

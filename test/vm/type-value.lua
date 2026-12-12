@@ -602,6 +602,50 @@ local value
 return value
 ]=], 'true', nil, true)
 
+-- 透明性只影响展示，普通别名仍保留名称，完整求值仍穿过它。
+do
+    local code = [=[
+---@alias UserId integer
+--[[@@@ alias(transparent, local) Identity<T>
+return c.args.T
+]]
+---@type Identity<UserId>
+local result
+return result
+]=]
+    local value, complete = evaluateReturn(code, nil, true)
+    assert(complete)
+    lt.assertEquals(ls.vm.valueType(value), 'Identity')
+    lt.assertEquals(ls.vm.viewValue(value), 'UserId')
+    lt.assertEquals(ls.vm.viewValue((ls.vm.expandAliases(value))), 'integer')
+    local disabled = evaluateReturn(code)
+    lt.assertEquals(ls.vm.viewValue(disabled), 'Identity<UserId>')
+    local ordinary = evaluateReturn((code:gsub('transparent, ', '')), nil, true)
+    lt.assertEquals(ls.vm.viewValue(ordinary), 'Identity<UserId>')
+
+    local vm = newVM(true)
+    local ast = publishCode(vm, code)
+    local stale = vm:evaluate('test.lua', returnRead(ast))
+    vm:publish('test.lua', nil)
+    lt.assertEquals(ls.vm.viewValue(stale), 'Identity<UserId>')
+end
+
+do
+    local function check(aliases, name, expected)
+        local value, complete = evaluateReturn(aliases .. '\n---@type ' .. name .. '\nlocal v\nreturn v')
+        assert(complete)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+    end
+    check('---@alias(transparent) A false', 'A', 'false')
+    check('---@alias(transparent) A nil', 'A', 'nil')
+    check('---@alias(transparent) A integer', 'A | string', 'integer | string')
+    check('---@alias(transparent) A integer', 'A | integer', 'integer')
+    check('---@alias(transparent) A integer | string', 'A[]', '(integer | string)[]')
+    check('---@alias(transparent) A B\n---@alias(transparent) B A', 'A', 'A')
+    check('---@alias(transparent) A { next: A }', 'A', '{ next: A }')
+    check('---@alias(transparent) A integer\n---@alias A string', 'A', 'A')
+end
+
 expectReturnView([=[
 --[[@@@ alias ExplicitNil
 return value(nil)

@@ -1,10 +1,33 @@
+local class = require 'class'
+
+ls.capability.registerCapability.workspace = {
+    workspaceFolders = { supported = true, changeNotifications = true },
+}
+
+ls.capability.register('workspace/didChangeWorkspaceFolders', function (server, params)
+    for _, folder in ipairs(params.event.removed) do
+        for i, scope in ipairs(server.scopes) do
+            if scope.uri == folder.uri and not scope.standalone then
+                table.remove(server.scopes, i)
+                scope:remove()
+                break
+            end
+        end
+    end
+    for _, folder in ipairs(params.event.added) do
+        server:addFolder(folder.uri, folder.name)
+    end
+    server:reconcileFolders()
+end)
+
 ---@async
 ls.capability.register('workspace/didChangeConfiguration', function (server, params)
-    ---@cast params LSP.DidChangeConfigurationParams
-    for _, scope in ipairs(server.scopes) do
-        server:loadClientConfig(scope)
+    if type(params.settings) == 'table' then
+        server.settings = params.settings.Lua or params.settings
     end
     for _, scope in ipairs(server.scopes) do
-        scope:reload({})
+        if server:loadClientConfig(scope) and class.isValid(scope) then
+            scope:reload({})
+        end
     end
 end)

@@ -8,7 +8,7 @@ ls.feature.provider.completion(function (param, action)
     if not param.inComment or param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local prefix = line:match('^%s*%-%-([#%a]*)$')
     if not prefix then
         return
@@ -42,7 +42,7 @@ ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local prefix = line:match('^%s*%-%-%-@([%a%-]*)$')
     if not prefix then
         return
@@ -76,7 +76,7 @@ ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local owner, expression = line:match('^%s*%-%-%-@class%s+([%w_%.]+)%s*:%s*(.*)$')
     local seeExpression = line:match('^%s*%-%-%-@see%s+([%w_%.]*)$')
     if not expression then
@@ -132,7 +132,7 @@ ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local indexedReceiver, indexedPrefix = line:match("^%s*%-%-%-@cast%s+(.+)%[['\"]([%w_]*)$")
     if indexedReceiver then
         local receiverOffset = param.offset - #indexedPrefix - 3
@@ -153,13 +153,12 @@ ls.feature.provider.completion(function (param, action)
             local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
             for name in pairs(names) do
                 if name:sub(1, #indexedPrefix) == indexedPrefix then
-                    local detail, documentation = metadata.getFieldCompletionMetadata(param.scope, records[name])
+                    local info = metadata.getFieldCompletionMetadata(records[name])
                     action.push {
                         label = name,
                         kind = ls.spec.CompletionItemKind.Field,
                         textEdit = { start = param.offset - #indexedPrefix, finish = finish, newText = name },
-                        detail = detail,
-                        documentation = documentation,
+                        metadata = info,
                     }
                 end
             end
@@ -184,13 +183,12 @@ ls.feature.provider.completion(function (param, action)
             local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
             for name in pairs(names) do
                 if name:sub(1, #prefix) == prefix then
-                    local detail, documentation = metadata.getFieldCompletionMetadata(param.scope, records[name])
+                    local info = metadata.getFieldCompletionMetadata(records[name])
                     action.push {
                         label = name,
                         kind = ls.spec.CompletionItemKind.Field,
                         textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
-                        detail = detail,
-                        documentation = documentation,
+                        metadata = info,
                     }
                 end
             end
@@ -243,13 +241,12 @@ ls.feature.provider.completion(function (param, action)
     for name in pairs(globalNames) do
         if not locals[name] and matchesWord(name, target) then
             local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
-            local detail, documentation = metadata.getGlobalCompletionMetadata(param.scope, candidates)
+            local info = metadata.getGlobalCompletionMetadata(candidates)
             action.push {
                 label = name,
                 kind = ls.spec.CompletionItemKind.Variable,
                 textEdit = { start = param.offset - #target, finish = finish, newText = name },
-                detail = detail,
-                documentation = documentation,
+                metadata = info,
             }
         end
     end
@@ -260,7 +257,7 @@ ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local prefix = line:match('^%s*%-%-%-@param%s+([%w_%.]*)$')
     if not prefix then
         return

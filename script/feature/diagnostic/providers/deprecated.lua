@@ -1,50 +1,9 @@
+local writeTargets = require 'feature.write-targets'
 local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
 local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
 local TAG_DEPRECATED = ls.spec.DiagnosticTag.Deprecated
-
----@type table<LuaParser.Ast, table<string, table<string, true>>>
-local methodsBySnapshot = setmetatable({}, { __mode = 'k' })
-
----@async
----@param ast LuaParser.Ast
----@param checkpoint async fun()
----@return table<string, table<string, true>>
-local function getDeprecatedMethods(ast, checkpoint)
-    local methods = methodsBySnapshot[ast]
-    if methods then
-        return methods
-    end
-    methods = {}
-    for node, kind in ipairs(ast.kind) do
-        checkpoint()
-        if kind == 'cat-deprecated' then
-            local statement = ast.next[node]
-            local statementKind = statement and ast.kind[statement]
-            if statementKind == 'function-declaration' or statementKind == 'global-function' then
-                local target = ast.first[statement]
-                local targetKind = target and ast.kind[target]
-                if targetKind == 'field' or targetKind == 'method' then
-                    local receiver = ast.first[target]
-                    local key = receiver and ast.next[receiver]
-                    local rootName = receiver and ast.data[receiver]
-                    local keyName = key and ast.data[key]
-                    if type(rootName) == 'string' and type(keyName) == 'string' then
-                        local keys = methods[rootName]
-                        if not keys then
-                            keys = {}
-                            methods[rootName] = keys
-                        end
-                        keys[keyName] = true
-                    end
-                end
-            end
-        end
-    end
-    methodsBySnapshot[ast] = methods
-    return methods
-end
 
 --- 判断语句是否为注解。
 ---@param kind string
@@ -151,36 +110,82 @@ local function collectDeprecated(ast, blocks)
     return locals, globals, fields
 end
 
---- 收集赋值目标，写点不算引用。
+---@alias Feature.DeprecatedIndex {
+---    locals: table<integer, true>,
+---    globals: table<string, true>,
+---    fields: table<integer, true>,
+---    methods: table<string, table<string, true>>,
+---}
+
+---@type table<LuaParser.Ast, Feature.DeprecatedIndex>
+local bySnapshot = setmetatable({}, { __mode = 'k' })
+
+--- 大部分文件没有弃用标记，只有含标记的快照需要构建块作用域。
 ---@async
 ---@param ast LuaParser.Ast
----@return table<integer, true>
-local function writeTargets(ast)
-    local checkpoint = newCheckpoint(500)
-    local targets = {}
+---@param checkpoint async fun()
+---@return Feature.DeprecatedIndex
+local function declarations(ast, checkpoint)
+    local cached = bySnapshot[ast]
+    if cached then
+        return cached
+    end
+    local methods = {}
+    local hasDeprecated = false
     for node, kind in ipairs(ast.kind) do
         checkpoint()
-        if kind == 'assign' then
-            local target = ast.first[node]
-            for _ = 1, ast.data[node] do
-                checkpoint()
-                if not target then
-                    break
+        if kind == 'cat-deprecated' then
+            hasDeprecated = true
+            local statement = ast.next[node]
+            local statementKind = statement and ast.kind[statement]
+            if statementKind == 'function-declaration' or statementKind == 'global-function' then
+                local target = ast.first[statement]
+                local targetKind = target and ast.kind[target]
+                if targetKind == 'field' or targetKind == 'method' then
+                    local receiver = ast.first[target]
+                    local key = receiver and ast.next[receiver]
+                    local rootName = receiver and ast.data[receiver]
+                    local keyName = key and ast.data[key]
+                    if type(rootName) == 'string' and type(keyName) == 'string' then
+                        local keys = methods[rootName]
+                        if not keys then
+                            keys = {}
+                            methods[rootName] = keys
+                        end
+                        keys[keyName] = true
+                    end
                 end
-                if ast.kind[target] ~= 'field' and ast.kind[target] ~= 'safe-field'
-                and ast.kind[target] ~= 'method' and ast.kind[target] ~= 'safe-method' then
-                    targets[target] = true
-                end
-                target = ast.next[target]
-            end
-        elseif kind == 'function-declaration' or kind == 'global-function' then
-            local target = ast.first[node]
-            if target then
-                targets[target] = true
             end
         end
     end
-    return targets
+    local locals, globals, fields = {}, {}, {}
+    if hasDeprecated then
+        locals, globals, fields = collectDeprecated(ast, blockScope.build(ast))
+    end
+    local index = { locals = locals, globals = globals, fields = fields, methods = methods }
+    bySnapshot[ast] = index
+    return index
+end
+
+--- 节点编号只在定义所属的 AST 内有效。
+---@async
+---@param definitions VM.Declarations
+---@param fieldsBySource table<Uri, table<integer, true>>
+---@param checkpoint async fun()
+---@return boolean
+local function hasDeprecatedField(definitions, fieldsBySource, checkpoint)
+    for source, nodes in pairs(definitions) do
+        local fields = fieldsBySource[source]
+        if fields then
+            for _, node in ipairs(nodes) do
+                checkpoint()
+                if fields[node] then
+                    return true
+                end
+            end
+        end
+    end
+    return false
 end
 
 ---@async
@@ -190,81 +195,64 @@ local function deprecatedProvider(param, callback)
     local ast = param.ast
     local vm = param.scope.vm
     local graph = vm:getGraph(param.uri)
-    local blocks = blockScope.build(ast)
-    local locals, globals, fields = collectDeprecated(ast, blocks)
-    local targets = writeTargets(ast)
-    local deprecatedFieldsBySource = {}
-    local deprecatedMethods = {}
     local checkpoint = newCheckpoint(500)
-    local beforeQuery = newCheckpoint(1)
+    local current = declarations(ast, checkpoint)
+    local deprecatedMethods = {}
+    local fieldsBySource = {}
+    local fieldNames = {}
+    -- 让出前复制快照引用，避免遍历期间 VM 发布或撤销文件。
     local snapshots = {}
     for source, sourceAst in pairs(vm.files) do
-        if source ~= param.uri then
-            snapshots[#snapshots+1] = sourceAst
-        end
+        snapshots[source] = sourceAst
     end
-    for _, sourceAst in ipairs(snapshots) do
+    for source, sourceAst in pairs(snapshots) do
         checkpoint()
-        local methods = getDeprecatedMethods(sourceAst, checkpoint)
-        if next(methods) then
-            deprecatedMethods[#deprecatedMethods+1] = methods
+        local index = declarations(sourceAst, checkpoint)
+        if next(index.fields) then
+            fieldsBySource[source] = index.fields
+            for node in pairs(index.fields) do
+                local name = sourceAst.data[node]
+                if type(name) == 'string' then
+                    fieldNames[name] = true
+                end
+            end
+        end
+        if source ~= param.uri and next(index.methods) then
+            deprecatedMethods[#deprecatedMethods+1] = index.methods
         end
     end
+    local hasFields = next(fieldsBySource) ~= nil
+    if not hasFields and #deprecatedMethods == 0 and not next(current.locals) and not next(current.globals) then
+        return
+    end
+    local targets = writeTargets.getAsync(ast, checkpoint)
+    local beforeQuery = newCheckpoint(1)
     for node, kind in ipairs(ast.kind) do
         checkpoint()
-        if (kind == 'read' or kind == 'field' or kind == 'method') and not targets[node] then
+        -- 弃用字段的赋值也需要报告，函数声明名和普通变量写入除外。
+        if  (kind == 'read' or kind == 'field' or kind == 'method')
+        and not targets.functions[node]
+        and not (kind == 'read' and targets.assignments[node]) then
             local declaration = graph?.definitions?[node]
             local deprecated
             if declaration then
-                deprecated = locals[declaration]
+                deprecated = current.locals[declaration]
             elseif kind == 'read' then
-                deprecated = globals[ast.data[node]]
+                deprecated = current.globals[ast.data[node]]
             end
             if not deprecated and kind ~= 'read' then
-                beforeQuery()
-                local definitions = vm:getFieldDefinitions(param.uri, node)
-                if definitions then
-                    local sources = {}
-                    for source in pairs(definitions) do
-                        sources[#sources+1] = source
-                    end
-                    for _, source in ipairs(sources) do
-                        local nodes = definitions[source]
-                        for _, definition in ipairs(nodes) do
-                            checkpoint()
-                            if fields[definition] then
-                                deprecated = true
-                                break
-                            end
-                            if source ~= param.uri then
-                                local sourceAst = vm.files[source]
-                                if sourceAst then
-                                    local sourceFields = deprecatedFieldsBySource[source]
-                                    if not sourceFields then
-                                        local _, _, collectedFields = collectDeprecated(
-                                            sourceAst, blockScope.build(sourceAst)
-                                        )
-                                        sourceFields = collectedFields
-                                        deprecatedFieldsBySource[source] = sourceFields
-                                    end
-                                    if sourceFields[definition] then
-                                        deprecated = true
-                                        break
-                                    end
-                                end
-                            end
-                        end
-                        if deprecated then
-                            break
-                        end
-                    end
+                local receiver = ast.first[node]
+                local key = receiver and ast.next[receiver]
+                local keyName = key and ast.data[key]
+                -- 仅排除不匹配的静态名称。下标表达式交给 VM 求值，重名仍需核对来源。
+                if hasFields and (ast.kind[key] ~= 'field-name' or fieldNames[keyName]) then
+                    beforeQuery()
+                    local definitions = vm:getFieldDefinitions(param.uri, node)
+                    deprecated = definitions and hasDeprecatedField(definitions, fieldsBySource, checkpoint)
                 end
                 if not deprecated and #deprecatedMethods > 0 then
-                    local receiver = ast.first[node]
-                    local key = receiver and ast.next[receiver]
                     local root = ls.vm.fieldPathRoot(ast, node)
                     local rootName = root and ast.data[root]
-                    local keyName = key and ast.data[key]
                     if rootName and keyName then
                         for _, methods in ipairs(deprecatedMethods) do
                             checkpoint()

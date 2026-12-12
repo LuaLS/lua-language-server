@@ -63,6 +63,8 @@ local all      = truthy | falsy
 ---@field assertions? table<VM.FlowSubject, integer>
 ---@field writeFacts? table<integer, integer?>
 ---@field firstCall? integer
+---@field firstWrite? integer 局部变量的首次写入
+---@field firstFieldWrite? integer 固定或动态字段的首次写入
 ---@field casts? table<VM.FlowSubject, VM.FlowCastAction[]>
 ---@field facts? table<VM.FlowSubject, integer?>
 
@@ -104,6 +106,10 @@ local function addEvent(point, event)
     events[#events+1] = event
     if event.kind == 'call' and not point.firstCall then
         point.firstCall = #events
+    elseif event.kind == 'write' and not point.firstWrite then
+        point.firstWrite = #events
+    elseif (event.kind == 'field-write' or event.kind == 'clear-fields') and not point.firstFieldWrite then
+        point.firstFieldWrite = #events
     end
 end
 
@@ -382,6 +388,7 @@ local function addTargetWrite(build, point, target)
                 scope = graph.fieldWriteScope,
                 conditional = global.conditional,
             }
+            global.flowWrite = write
         end
         local receiver = ast.first[target]
         local key = fieldKey(ast, receiver)
@@ -880,39 +887,43 @@ local function resolveJumps(jumps)
     end
 end
 
---- 判断事件是否会改变 subject 已证明的事实。
----@param event VM.FlowEvent
----@param subject VM.FlowSubject
----@return boolean
-local function mutates(event, subject)
-    if type(subject) == 'number' then
-        return event.kind == 'write' and event.declaration == subject
-    end
-    if subject.subject then
-        return mutates(event, subject.subject)
-    end
-    if subject.typeNode or subject.call then
-        return event.kind == 'write' and event.declaration == subject.root
-    end
-    return event.kind == 'call'
-        or event.kind == 'clear-fields' and (not event.isolatedRoot or event.isolatedRoot == subject.root)
-        or event.kind == 'write' and event.declaration == subject.root
-        or event.kind == 'field-write' and event.key == subject.key
-end
-
---- 判断读点之前（不含 limit 位置）是否有改变 subject 的事件。
+--- 只检查读点之前可能改变该事实的事件。比较条件沿用被比较对象。
 ---@param point VM.FlowPoint
 ---@param subject VM.FlowSubject
----@param limit? integer nil 琛ㄧず鏁寸偣
+---@param limit? integer 不含该序号，省略时检查整个流点
 ---@return boolean
 local function mutatesBefore(point, subject, limit)
-    local events = point.events
-    if not events then
+    if type(subject) == 'table' and subject.subject then
+        subject = subject.subject
+    end
+    ---@cast subject VM.FlowValueSubject
+    local root, key
+    if type(subject) == 'number' then
+        root = subject
+    else
+        root = subject.root
+        if not subject.typeNode and not subject.call then
+            if point.firstCall and (not limit or point.firstCall < limit) then
+                return true
+            end
+            key = subject.key
+        end
+    end
+    local first = point.firstWrite
+    if key ~= nil and point.firstFieldWrite and (not first or point.firstFieldWrite < first) then
+        first = point.firstFieldWrite
+    end
+    if not first or limit and first >= limit then
         return false
     end
-    local last = limit and math.min(limit - 1, #events) or #events
-    for index = 1, last do
-        if mutates(events[index], subject) then
+    local events = assert(point.events)
+    for index = first, limit and limit - 1 or #events do
+        local event = events[index]
+        if event.kind == 'write' and event.declaration == root then
+            return true
+        end
+        if key ~= nil and (event.kind == 'field-write' and event.key == key
+        or event.kind == 'clear-fields' and (not event.isolatedRoot or event.isolatedRoot == root)) then
             return true
         end
     end
@@ -1015,6 +1026,7 @@ local function solveFacts(graph, entry, exits)
     local pending = { entry }
     local reached = { entry }
     while #pending > 0 do
+        graph.flowCheckpoint?()
         local point = table.remove(pending)
         if exits?[point] then
             goto continuePoint
@@ -1089,17 +1101,21 @@ local function recordTerminalGuardFacts(build)
     end
 end
 
---- 按登记顺序列出读点事件及其中序号。
+--- 直接迭代事件，保留读点在写入和调用之间的原始序号。
 ---@param point VM.FlowPoint
----@return { node: integer, order: integer }[]
-function ls.vm.flowPointReads(point)
-    local reads = {}
-    for index, event in ipairs(point.events or {}) do
-        if event.kind == 'read' then
-            reads[#reads+1] = { node = assert(event.node), order = index }
+---@param order integer
+---@return integer? order
+---@return integer? node
+function ls.vm.nextFlowRead(point, order)
+    local events = point.events
+    if events then
+        for index = order + 1, #events do
+            local event = events[index]
+            if event.kind == 'read' then
+                return index, assert(event.node)
+            end
         end
     end
-    return reads
 end
 
 ---@param build VM.FlowBuild
@@ -1113,10 +1129,9 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
     local types = build.types
     local invalidReturnFacts = {}
     for _, point in ipairs(reached) do
-        for _, entry in ipairs(ls.vm.flowPointReads(point)) do
-            local read = entry.node
+        for order, read in ls.vm.nextFlowRead, point, 0 do
             local subject = subjectOf(build, read)
-            local ordered = subject == nil or not mutatesBefore(point, subject, entry.order)
+            local ordered = subject == nil or not mutatesBefore(point, subject, order)
             local flowRead = graph.flowReads[read] or {}
             if type(subject) == 'number' then
                 local known = types[subject]
@@ -1177,7 +1192,7 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
                 end
             end
             local fact = subject and ordered and point.facts?[subject]
-            if fact and callMayRebindLocal(graph, point, subject, entry.order) then
+            if fact and callMayRebindLocal(graph, point, subject, order) then
                 fact = nil
             end
             local canUseComparison = type(subject) == 'number' or ordered
@@ -1201,11 +1216,11 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
                     and keyedSubject.key ~= nil
                     then
                         local call, argument = keyedSubject.call, keyedSubject.argument
-                        if call and argument and not mutatesBefore(point, keyedSubject, entry.order) then
+                        if call and argument and not mutatesBefore(point, keyedSubject, order) then
                             local calls = flowRead.callAssertions or {}
                             calls[#calls+1] = { call = call, index = argument }
                             flowRead.callAssertions = calls
-                        elseif call and keyedSubject.noReturn and not mutatesBefore(point, keyedSubject, entry.order) then
+                        elseif call and keyedSubject.noReturn and not mutatesBefore(point, keyedSubject, order) then
                             local facts = flowRead.terminalFacts or {}
                             facts[#facts+1] = { call = call, fact = keyedFact }
                             flowRead.terminalFacts = facts
@@ -1484,8 +1499,7 @@ local function recordCastReads(build, reached, inputs)
     local graph = build.graph
     for _, point in ipairs(reached) do
         local state = inputs[point]
-        for _, entry in ipairs(ls.vm.flowPointReads(point)) do
-            local read = entry.node
+        for order, read in ls.vm.nextFlowRead, point, 0 do
             local subject = subjectOf(build, read)
             local alternatives = subject and state?[subject]
             local active = false
@@ -1495,7 +1509,7 @@ local function recordCastReads(build, reached, inputs)
             local declaration = type(subject) == 'number' and subject or subject?.root
             if active and declaration
             and (type(subject) == 'number' or not graph.capturedWrites[declaration])
-            and not callMayRebindLocal(graph, point, subject, entry.order) then
+            and not callMayRebindLocal(graph, point, subject, order) then
                 graph.castReads[read] = alternatives
             end
         end
@@ -1648,7 +1662,8 @@ end
 ---@param creationFacts VM.FlowCreationFacts
 ---@param callBlocks? table<integer, VM.FlowLocalCallBlock>
 ---@param fieldCalls? table<integer, integer>
-local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, callBlocks, fieldCalls)
+---@param restored? boolean
+local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, callBlocks, fieldCalls, restored)
     local jumps = {}
     ---@type VM.FlowBuild
     local build = {
@@ -1666,14 +1681,18 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     end
     resolveJumps(jumps)
     if build.hasIsolatedWrites then
-        ls.vm.restrictUnescapedFieldWrites(build, entry, owner)
+        ls.vm.restrictUnescapedFieldWrites(build, entry, owner, proofs)
     end
     recordTerminalGuardFacts(build)
     local reached = solveFacts(graph, entry)
     local returns = {}
     local exits = callBlocks and {} or nil
     local fallsThrough = false
+    local castPredecessors
     for _, point in ipairs(reached) do
+        if point.casts and not castPredecessors then
+            castPredecessors = {}
+        end
         if point == exit then
             fallsThrough = true
             if exits then
@@ -1688,7 +1707,6 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     end
     table.sort(returns)
     local predecessors = {}
-    local castPredecessors = {}
     local nonNilGuards = {}
     local callGuards = {}
     local clearsFacts = false
@@ -1698,9 +1716,11 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
                 local incoming = predecessors[edge.target] or {}
                 incoming[#incoming+1] = point
                 predecessors[edge.target] = incoming
-                local castIncoming = castPredecessors[edge.target] or {}
-                castIncoming[#castIncoming+1] = { point = point, edge = edge }
-                castPredecessors[edge.target] = castIncoming
+                if castPredecessors then
+                    local castIncoming = castPredecessors[edge.target] or {}
+                    castIncoming[#castIncoming+1] = { point = point, edge = edge }
+                    castPredecessors[edge.target] = castIncoming
+                end
                 clearsFacts = clearsFacts or edge.clear == true
                 local subject, fact = edge.subject, edge.fact
                 if  type(subject) == 'number' and fact and fact & nilBit == 0
@@ -1731,6 +1751,11 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
             end
         end
     end
+    if restored and callBlocks and exits then
+        -- 跨函数写入证明仍需要本轮的调用位置、可达性与前驱。
+        callBlocks[owner] = { entry = entry, reached = reached, predecessors = predecessors, exits = exits }
+        return
+    end
     local fallthroughCalls
     if fallsThrough and entry ~= exit then
         fallthroughCalls = {}
@@ -1748,16 +1773,18 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         fallthroughCalls = fallthroughCalls,
     }
 
-    local castInputs = solveCastStates(graph, entry, reached, castPredecessors)
     for _, known in pairs(build.comparisons) do
         table.sort(known, function (left, right)
             return left.order < right.order
         end)
     end
     local comparisonInputs = comparisonFlow.solve(
-        graph, entry, castPredecessors, build.comparisons, canFollow, invalidatesComparison
+        graph, entry, build.comparisons, canFollow, invalidatesComparison
     )
-    recordCastReads(build, reached, castInputs)
+    if castPredecessors then
+        local castInputs = solveCastStates(graph, entry, reached, castPredecessors)
+        recordCastReads(build, reached, castInputs)
+    end
     local castOverridden = {}
     for read in pairs(graph.castReads) do
         local declaration = graph.definitions[read]
@@ -1793,19 +1820,37 @@ end
 --- 按可达控制流为局部和固定字段读点计算收窄事实。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
-function ls.vm.analyzeFlow(ast, graph)
+---@param previous? VM.PreviousFlow
+function ls.vm.analyzeFlow(ast, graph, previous)
     local proofs = ls.vm.collectClosureReadProofs(ast, graph)
     local creationFacts = {}
     local fieldCalls = ls.vm.findRootFieldCalls(ast, graph)
     local localCalls = next(graph.capturedWrites) or next(proofs.singleDeclarations)
     local callBlocks = (localCalls or fieldCalls) and {} or nil
+    local eligible = previous and not fieldCalls and ls.vm.reusableFunctions(previous, graph)
     analyzeBlock(ast, graph, ast.root, ast.root, proofs, creationFacts, callBlocks, fieldCalls)
     for node, kind in ipairs(ast.kind) do
         if kind == 'function' then
+            graph.flowCheckpoint?()
             local parameters = ast.first[node]
             local body = ast.next[parameters]
             if body then
-                analyzeBlock(ast, graph, body, node, proofs, creationFacts, callBlocks, fieldCalls)
+                local reads = eligible and eligible[node]
+                local creation = creationFacts[node]
+                if graph.inheritedFlows?[graph.functionParents[node]]
+                or creation and (next(creation.truth) or next(creation.calls) or creation.initialCalls) then
+                    graph.inheritedFlows = graph.inheritedFlows or {}
+                    graph.inheritedFlows[node] = true
+                    reads = nil
+                end
+                if previous and reads then
+                    ls.vm.restoreFunctionFlow(previous.graph, graph, node, reads)
+                    if callBlocks and ls.vm.needsCallBlock(ast, graph, proofs, reads) then
+                        analyzeBlock(ast, graph, body, node, proofs, creationFacts, callBlocks, nil, true)
+                    end
+                else
+                    analyzeBlock(ast, graph, body, node, proofs, creationFacts, callBlocks, fieldCalls)
+                end
             end
         end
     end

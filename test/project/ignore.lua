@@ -6,6 +6,22 @@ local function createRoot(scope, uri, fs)
     return root
 end
 
+-- 关闭工作区后，轮询列表不应继续持有根目录。
+do
+    local roots = setmetatable({}, { __mode = 'v' })
+    local function openAndClose()
+        local uri = ls.env.ROOT_URI / 'test' / 'project'
+        local scope <close> = ls.scope.create('watch-lifetime', uri)
+        local root = createRoot(scope, uri, scope.fs)
+        root:startWatch()
+        roots[1] = root
+    end
+    openAndClose()
+    collectgarbage('collect')
+    collectgarbage('collect')
+    lt.assertEquals(roots[1], nil)
+end
+
 do
     local files = {
         ['file:///ignore-root/root.lua']         = '',

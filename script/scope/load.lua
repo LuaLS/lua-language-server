@@ -1,6 +1,25 @@
 local beefw       = require 'bee.filewatch'
 local bfs         = require 'bee.filesystem'
 local metaBuilder = require 'scope.meta-builder'
+local class       = require 'class'
+
+---@type table<string, Encoder.Encoding>
+local encodings = { ansi = 'ansi', utf16le = 'utf-16-le', utf16be = 'utf-16-be' }
+
+---@param root Scope.Root
+---@param uri Uri
+---@return string?
+local function readSource(root, uri)
+    local content = root.fs.read(uri)
+    if not content or root.kind == 'meta' then
+        return content
+    end
+    local encoding = encodings[root.config:get(uri, 'Lua.runtime.fileEncoding')]
+    if encoding then
+        return ls.encoder.decode(encoding, content)
+    end
+    return content
+end
 
 ---@class Scope
 local Scope = Class 'Scope'
@@ -22,6 +41,7 @@ function Root:__init(scope, kind, uri, fs, config)
     self.fs      = fs
     self.config  = config
     self.uriSet  = ls.fs.newMap()
+    self.reading = ls.fs.newMap()
     self._watcher = nil
 end
 
@@ -165,6 +185,9 @@ end
 function Root:loadFiles(targetUri, callback, status)
     ---@param uri Uri
     local function collect(uri)
+        if self.scope.loadCancelled or not class.isValid(self.scope) then
+            return
+        end
         status.scanned = status.scanned + 1
         xpcall(callback, log.error, 'scanning', status, uri)
         if self.scope:isValidUri(uri) and self.scope:findRoot(uri)?.uri == self.uri then
@@ -175,6 +198,9 @@ function Root:loadFiles(targetUri, callback, status)
         end
     end
     self.glob:scan(targetUri, collect)
+    if self.scope.loadCancelled or not class.isValid(self.scope) or self.scope:findRoot(self.uri) ~= self then
+        return
+    end
     -- 扫描完成后批量失效 require 缓存（扫描过程中 uriSet 逐渐完整）
     self.scope:invalidateVisiblePaths()
     xpcall(callback, log.error, 'found', status)
@@ -184,7 +210,10 @@ function Root:loadFiles(targetUri, callback, status)
     for _, uri in ipairs(status.uris) do
         ---@async
         loadTasks[#loadTasks+1] = function ()
-            local content = self.fs.read(uri)
+            local content = readSource(self, uri)
+            if self.scope.loadCancelled or not class.isValid(self.scope) or self.scope:findRoot(uri) ~= self then
+                return
+            end
             if content then
                 ls.file.setServerText(uri, content)
             end
@@ -198,6 +227,9 @@ function Root:loadFiles(targetUri, callback, status)
 
             ls.await.sleep(0)
 
+            if self.scope.loadCancelled or not class.isValid(self.scope) or self.scope:findRoot(uri) ~= self then
+                return
+            end
             self.scope:awaitSnapshot(uri)
             status.indexed = status.indexed + 1
 
@@ -250,14 +282,15 @@ function Root:pollWatch()
     if not self._watcher then
         return
     end
-    while true do
-        local eventType, nativePath = self._watcher:select()
-        if not eventType then
+    local watcher = self._watcher
+    while watcher and self._watcher == watcher do
+        local eventType, nativePath = watcher:select()
+        if not eventType or not nativePath then
             break
         end
-        ---@cast nativePath -?
-        ls.await.call(function ()
-            self:_onWatchEvent(eventType, nativePath)
+        local event, path = eventType, nativePath
+        ls.await.call(function () ---@async
+            self:_onWatchEvent(event, path)
         end)
     end
 end
@@ -266,23 +299,25 @@ end
 ---@package
 ---@param eventType string
 ---@param nativePath string
+---@async
 function Root:_onWatchEvent(eventType, nativePath)
     local uri = ls.uri.encode(nativePath)
-    if self.scope:findRoot(uri) ~= self then
+    if not class.isValid(self.scope) or self.scope:findRoot(uri) ~= self then
         return
     end
 
-    if ls.util.stringEndWith(uri, '/.luarc.json') then
+    if uri == self.scope.overrideUri then
+        self.scope:reload({})
+        return
+    end
+    if uri:match('/%.luarc%.jsonc?$') then
         self:_onRCEvent(eventType, nativePath, uri)
         return
     end
 
     if eventType == 'modify' then
         if self.uriSet[uri] then
-            local content = self.fs.read(uri)
-            if content then
-                ls.file.setServerText(uri, content)
-            end
+            self:refreshFile(uri)
         end
         return
     end
@@ -293,7 +328,9 @@ function Root:_onWatchEvent(eventType, nativePath)
         -- 出现了：目录 → 扫描新文件；文件 → 直接创建
         if bfs.is_directory(bPath) then
             self:_expandDirCreate(uri)
-        elseif not self.uriSet[uri] and self.scope:isValidUri(uri) then
+        elseif self.uriSet[uri] then
+            self:refreshFile(uri)
+        elseif self.scope:isValidUri(uri) and not self.scope:isIgnored(uri) then
             self:_onFileCreate(uri)
         end
     else
@@ -312,15 +349,12 @@ end
 ---@param nativePath string
 ---@param uri Uri
 function Root:_onRCEvent(eventType, nativePath, uri)
+    local json = uri:gsub('%.jsonc$', '.json')
     local changed
-    if eventType == 'modify' then
-        changed = self.config:loadRC(uri)
+    if ls.fs.getType(json) or ls.fs.getType(json .. 'c') then
+        changed = self.config:loadRC(json)
     else
-        if bfs.exists(bfs.path(nativePath)) then
-            changed = self.config:loadRC(uri)
-        else
-            changed = self.config:removeRC(uri)
-        end
+        changed = self.config:removeRC(json)
     end
     if changed then
         self.scope:reload({})
@@ -349,7 +383,7 @@ function Root:_expandDirCreate(dirUri)
     if not self.glob then
         return
     end
-    self.glob:scan(dirUri, function (uri)
+    self.glob:scan(dirUri, function (uri) ---@async
         if self.scope:isValidUri(uri) and not self.uriSet[uri] and self.scope:findRoot(uri) == self then
             self:_onFileCreate(uri)
         end
@@ -359,11 +393,25 @@ end
 ---文件出现：写入 ls.file 并记录到 uriSet
 ---@package
 ---@param uri Uri
+---@async
 function Root:_onFileCreate(uri)
     self.uriSet[uri] = true
     self.scope:invalidateVisiblePaths()
-    local content = self.fs.read(uri)
-    if content then
+    self:refreshFile(uri)
+end
+
+--- 只发布当前监听器对文件发起的最后一次读取结果。
+---@async
+---@param uri Uri
+function Root:refreshFile(uri)
+    local ticket = {}
+    self.reading[uri] = ticket
+    local content = readSource(self, uri)
+    if self.reading[uri] ~= ticket then
+        return
+    end
+    self.reading[uri] = nil
+    if content and self.uriSet[uri] and class.isValid(self.scope) and self.scope:findRoot(uri) == self then
         ls.file.setServerText(uri, content)
     end
 end
@@ -372,6 +420,7 @@ end
 ---@package
 ---@param uri Uri
 function Root:_onFileDelete(uri)
+    self.reading[uri] = nil
     self.uriSet[uri] = nil
     self.scope:invalidateVisiblePaths()
     local file = ls.file.get(uri)
@@ -411,17 +460,25 @@ function Scope:resolveLibraryUri(path)
     return ls.uri.normalize(self.uri / path)
 end
 
+--- 轮询列表强引用根目录，重建和关闭工作区时都必须注销。
+function Scope:stopWatchers()
+    for i = #watchRoots, 1, -1 do
+        local root = watchRoots[i]
+        if root.scope == self then
+            root:stopWatch()
+        end
+    end
+end
+
 --- 重建工作区、标准库和配置库的根目录列表。
 ---@async
 ---@param options Scope.Load.Options
 function Scope:buildRoots(options)
-    for _, root in ipairs(self.roots) do
-        root:stopWatch()
-    end
+    self:stopWatchers()
     self.roots = {}
     self.includeUris = {}
 
-    if self.uri then
+    if self.uri and not self.standalone then
         self.roots[#self.roots+1] = New 'Scope.Root' (self, 'workspace', self.uri, self.fs, self.config)
     end
 
@@ -497,8 +554,13 @@ function Scope:load(options, callback)
         xpcall(callback, log.error, event, status, uri)
     end
 
-    for _, root in ipairs(self.roots) do
+    local roots = self.roots
+    for _, root in ipairs(roots) do
         root:load(root.uri, options, onRootProgress)
+        -- 加载期间可能已关闭工作区或被下一轮扫描替换。
+        if self.loadCancelled or not class.isValid(self) or self.roots ~= roots then
+            break
+        end
         root:startWatch()
     end
 

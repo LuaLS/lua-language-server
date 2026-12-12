@@ -1,3 +1,5 @@
+local time = require 'bee.time'
+
 ---@class Await
 local M = {}
 
@@ -7,8 +9,22 @@ local errorHandler = function () end
 ---@type fun(time: number, callback: fun())?
 local waker
 
+local slowStepCount = 0
+
 local function presume(co, ...)
+    local previous = slowStepCount
+    local started = time.monotonic()
     local suc, err = coroutine.resume(co, ...)
+    local elapsed = time.monotonic() - started
+    if elapsed > 100 and previous == slowStepCount then
+        slowStepCount = slowStepCount + 1
+        local message = ('Coroutine ran for %.0f ms without yielding.'):format(elapsed)
+        if coroutine.status(co) == 'suspended' then
+            log.warn(debug.traceback(co, message, 0))
+        else
+            log.warn(debug.traceback(message, 2))
+        end
+    end
     if not suc then
         errorHandler(debug.traceback(co, err))
         coroutine.close(co)

@@ -1,5 +1,26 @@
 # 事实台账：绑定阶段诊断
 
+## 类表导出时的必填字段（2026-12-12）
+
+- 断言：主块直接导出局部类表或其具名字段时，按可达的实际值检查必填字段。允许初始化期间暂缺。可选、允许空值、条件写入、未知调用和重绑新表不报。元文件跳过，字典索引签名不要求每个键存在。
+- 证据：`test/feature/diagnostic-vm.lua` 的 Exported 覆盖精确范围、显式空值只报一次、别名、补写和放行场景。
+- 代码：`script/feature/diagnostic/providers/missing-fields.lua` 遍历主块返回点，`script/vm/field.lua` 的 getMissingExportFields 查询实际字段状态。
+- 状态：成立，全量测试通过。
+
+## 跨文件弃用与工作区诊断范围（2026-12-12）
+
+- 断言：字段定义由来源 URI 和该快照的节点号共同定位。当前快照中同号节点的弃用标记不能污染外部字段。声明替换后下一轮立即按新快照匹配。
+- 证据：`test/feature/diagnostic-vm.lua` 的 LocalRecord 和 OtherRecord 在修复前误报一次，修复后依次为 0、1、0，且命中外部字段读取位置。`test/feature/diagnostic/push.lua` 覆盖重复 URI、扫描与文档重叠、取消及换代。
+- 代码：`script/feature/diagnostic/providers/deprecated.lua` 按快照索引声明；`script/feature/diagnostic/scope.lua` 对 URI 求并集后排序。块作用域和显式全局声明按文件诊断复用。
+- 状态：成立，定向及全量测试通过。
+
+## 工作区诊断中的模块候选复用（2026-12-12）
+
+- 断言：同一模块的候选可共享。排除当前文件和按距离排序必须逐调用方执行。文件集、快照代次或搜索配置变化后，旧命中和空结果均失效。
+- 证据：`test/project/require-path.lua` 覆盖增删、不同调用文件及严格模式切换；`test/feature/definition/init.lua` 覆盖首次未找到后发布模块、增加同名候选及移除候选；`test/project/snapshot.lua` 验证完整扫描。
+- 代码：`script/scope/require-path.lua` 的 collectCandidates、pathCache 和 searchFiles。参考 v3 的 workspace/require-path.lua 中 findUrisByRequireName，按 v4 的配置指纹和快照代次失效。
+- 状态：成立。仅依赖 invalidateVisiblePaths 会在直接发布新快照时复用旧空结果，已有跳转定义回归可检出。
+
 ## F14 绑定错误与语义诊断独立输出（2026-12-12）
 
 - 断言：六类绑定错误保持编译错误级别和同文件关联位置；只接受显式点名禁用。语义报告按码与起点保留首条，不覆盖同范围的绑定错误。
@@ -102,3 +123,9 @@
 - 证据：`test/feature/diagnostic-vm.lua` 的弃用字段正反例及字段方法正例；`test/feature/diagnostic/deprecated-meta.lua` 验证真实 scope meta root 中只对弃用字段报告。
 - 代码：`script/feature/diagnostic/providers/deprecated.lua` 收集 `cat-field` 键节点并通过 `VM:getFieldDefinitions` 与读写点字段来源匹配；跨快照声明复用 `collectDeprecated`，保持字段级弃用范围；字段赋值目标不计入普通写点排除集合。
 - 状态：成立（2026-12-06）；`feature.diagnostic-vm` 与 `feature.diagnostic.deprecated-meta` 定向测试通过，真实 scope meta root 的字段范围已验收。
+
+## 跨文档关联位置和协议刷新（2026-12-13）
+
+- 同一字节偏移在不同文档中的行列不能共享。关联目标位于第二行的中文和非 BMP 字符之后时，UTF-8 列为 10，UTF-16 列为 4。目标已不存在则略过。
+- 修改全局声明后，在 OnSave 模式下，消费文件的旧诊断保留到保存后清空。OnChange 会按配置延迟重算。关闭临时文件发送空报告。仅声明 pull 的客户端不接收 publishDiagnostics。
+- 证据见 `test/lsp/related.lua`、`test/lsp/stdio-restoration.mjs`、`test/feature/diagnostic/pull.lua`。

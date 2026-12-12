@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack }
+---@alias VM.SignatureEntry { bound?: true, name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack }
 
 ---@class VM.Signature
 ---@field [table] boolean?
@@ -1426,11 +1426,13 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         [signatureKind] = true,
         uri = uri,
         node = signature.node,
+        name = signature.name,
         parameters = {},
         returns = {},
         generics = {},
         variadic = signature.variadic,
         variadicName = signature.variadicName,
+        variadicType = signature.variadicType,
         noReturn = signature.noReturn,
         inferredReturnCount = signature.inferredReturnCount,
         variadicReturns = signature.variadicReturns,
@@ -1460,6 +1462,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
                 slots[index] = {
                     name = entry.name,
                     type = ls.vm.valueType(value),
+                    bound = true,
                     value = value,
                     optional = entry.optional,
                     variadic = entry.variadic,
@@ -1816,10 +1819,13 @@ end
 ---@param signature VM.Signature
 function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
     local flow = graph.returnFlows[nodeId]
-    if not flow or graph.inferring[nodeId] or not signature.canInferReturns then
+    local inferring = context.inferring[uri]
+    if not flow or inferring?[nodeId] or not signature.canInferReturns then
         return
     end
-    graph.inferring[nodeId] = true
+    inferring = inferring or {}
+    context.inferring[uri] = inferring
+    inferring[nodeId] = true
     local packs = {}
     local returnedTables = {}
     local complete = true
@@ -1867,7 +1873,7 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
         end
         packs[#packs+1] = values
     end
-    graph.inferring[nodeId] = nil
+    inferring[nodeId] = nil
     if not complete then
         return
     end
@@ -2018,6 +2024,10 @@ function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstr
     for _, entry in ipairs(signature.parameters) do
         local name = entry.name or ''
         local typeName = entry.type
+        local displayed = ls.vm.displayValue(entry.value)
+        if entry.bound or not rawequal(displayed, entry.value) then
+            typeName = ls.vm.viewValue(displayed, singleQuoted)
+        end
         if entry.genericPack then
             name = name .. typeName
             typeName = signature.variadicType or 'any'

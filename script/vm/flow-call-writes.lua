@@ -5,6 +5,7 @@ local guide = require 'parser.guide'
 ---    reached: VM.FlowPoint[],
 ---    predecessors: table<VM.FlowPoint, VM.FlowPoint[]>,
 ---    exits: VM.FlowPoint[],
+---    possibleWrites?: table<integer, true>,
 ---    exitWrites?: table<VM.FieldWrite, true>,
 ---}
 
@@ -312,7 +313,7 @@ function ls.vm.applyRootFieldCallWrites(ast, graph, blocks, calls)
                         opaqueTable = opaqueTable or nil,
                     }
                     transferredWrites[#transferredWrites+1] = transferred
-                    table.insert(events, index + 1, { kind = 'field-write', write = transferred })
+                    table.insert(events, index + 1, { kind = 'field-write', key = writtenKey, write = transferred })
                 end
             end
             ::continue::
@@ -324,13 +325,19 @@ function ls.vm.applyRootFieldCallWrites(ast, graph, blocks, calls)
     end
 end
 
+---@alias VM.FlowOverwrite 'written'|'initial'|'entry'
+
 ---@param block VM.FlowLocalCallBlock
 ---@param declaration integer
 ---@param point VM.FlowPoint
 ---@param limit integer
 ---@param callWrites? fun(callee: integer, declaration: integer): boolean
----@return boolean? overwritten `nil` 表示仍有路径依赖函数入口。
+---@return VM.FlowOverwrite # entry 表示仍有路径依赖函数入口。
 local function overwrittenBefore(block, declaration, point, limit, callWrites)
+    -- 可达事件中没有对该声明的直接写入或可能写入的调用，结果只依赖入口。
+    if block.possibleWrites and not block.possibleWrites[declaration] then
+        return 'entry'
+    end
     local pending, visited = {}, {}
     local reachesEntry = false
 
@@ -363,19 +370,17 @@ local function overwrittenBefore(block, declaration, point, limit, callWrites)
     end
 
     if not visit(point, limit - 1) then
-        return false
+        return 'initial'
     end
     for _, previous in ipairs(pending) do
         if not visit(previous, #(previous.events or {})) then
-            return false
+            return 'initial'
         end
     end
-    if not reachesEntry then
-        return true
-    end
+    return reachesEntry and 'entry' or 'written'
 end
 
----@alias VM.FlowFunctionSite { owner: integer, point: VM.FlowPoint, order: integer }
+---@alias VM.FlowFunctionSite { owner: integer, point: VM.FlowPoint, order: integer, overwrites?: table<integer, VM.FlowOverwrite> }
 
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
@@ -428,9 +433,10 @@ end
 ---@param graph VM.Graph
 ---@param blocks table<integer, VM.FlowLocalCallBlock>
 ---@param functions table<integer, integer>
+---@param writers table<integer, table<integer, true>>
 ---@return table<integer, VM.FlowFunctionSite[]> observations
 ---@return table<integer, VM.FlowFunctionSite> creations
-local function collectFunctionSites(ast, graph, blocks, functions)
+local function collectFunctionSites(ast, graph, blocks, functions, writers)
     ---@type table<integer, VM.FlowFunctionSite[]>
     local observations = {}
     ---@type table<integer, VM.FlowFunctionSite>
@@ -457,9 +463,19 @@ local function collectFunctionSites(ast, graph, blocks, functions)
         end
     end
     for owner, block in pairs(blocks) do
+        local possible = {}
+        block.possibleWrites = possible
         for _, point in ipairs(block.reached) do
             for order, event in ipairs(point.events or {}) do
                 local node = event.node
+                if event.kind == 'write' and event.declaration then
+                    possible[event.declaration] = true
+                end
+                if event.callee and writers[event.callee] then
+                    for declaration in pairs(writers[event.callee]) do
+                        possible[declaration] = true
+                    end
+                end
                 local sites
                 if event.kind == 'call' then
                     local target = event.callee or directTargets[node]
@@ -515,7 +531,7 @@ function ls.vm.applyLocalCallWrites(ast, graph, blocks, proofs)
             if block and #block.exits > 0 then
                 writes = true
                 for _, exit in ipairs(block.exits) do
-                    if not overwrittenBefore(block, declaration, exit, 1) then
+                    if overwrittenBefore(block, declaration, exit, 1) ~= 'written' then
                         writes = false
                         break
                     end
@@ -526,7 +542,20 @@ function ls.vm.applyLocalCallWrites(ast, graph, blocks, proofs)
         return writes
     end
 
-    local observations, creations = collectFunctionSites(ast, graph, blocks, proofs.functions)
+    -- 多条调用链可能汇合到同一观察点。这里只记当前块内的结论，入口仍由调用链判定。
+    ---@param site VM.FlowFunctionSite
+    ---@param declaration integer
+    ---@return VM.FlowOverwrite
+    local function siteStatus(site, declaration)
+        local known = site.overwrites or {}
+        site.overwrites = known
+        if not known[declaration] then
+            known[declaration] = overwrittenBefore(blocks[site.owner], declaration, site.point, site.order, callWrites)
+        end
+        return known[declaration]
+    end
+
+    local observations, creations = collectFunctionSites(ast, graph, blocks, proofs.functions, writers)
     ---@type table<integer, table<integer, boolean>>
     local entries = {}
 
@@ -543,7 +572,7 @@ function ls.vm.applyLocalCallWrites(ast, graph, blocks, proofs)
         local foundWrite = false
         for _, callee in ipairs(pending) do
             local creation = creations[callee]
-            if creation and overwrittenBefore(blocks[creation.owner], declaration, creation.point, creation.order, callWrites) then
+            if creation and siteStatus(creation, declaration) == 'written' then
                 foundWrite = true
                 goto continue
             end
@@ -554,12 +583,12 @@ function ls.vm.applyLocalCallWrites(ast, graph, blocks, proofs)
             end
             for _, site in ipairs(sites) do
                 local caller = site.owner
-                local status = overwrittenBefore(blocks[caller], declaration, site.point, site.order, callWrites)
-                if status == false or status == nil and caller == ast.root then
+                local status = siteStatus(site, declaration)
+                if status == 'initial' or status == 'entry' and caller == ast.root then
                     known[owner] = false
                     return false
                 end
-                if status then
+                if status == 'written' then
                     foundWrite = true
                 elseif not visited[caller] then
                     visited[caller] = true
@@ -589,7 +618,7 @@ function ls.vm.applyLocalCallWrites(ast, graph, blocks, proofs)
                 and not graph.declaredTypes[declaration]
                 and not graph.castTargets[declaration] then
                     local status = overwrittenBefore(block, declaration, point, order, callWrites)
-                    if status or status == nil and graph.localOwners[declaration] == ast.root
+                    if status == 'written' or status == 'entry' and graph.localOwners[declaration] == ast.root
                     and entryIsOverwritten(owner, declaration) then
                         graph.valueReads[read] = { table.unpack(sources, 2) }
                     end

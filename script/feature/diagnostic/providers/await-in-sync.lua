@@ -51,107 +51,56 @@ end
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function awaitInSyncProvider(param, callback)
-    local ast, uri = param.ast, param.uri
-    local vm = param.scope.vm
+    local ast = param.ast
     local checkpoint = newCheckpoint(500)
-    local beforeQuery = newCheckpoint(1)
 
+    -- 沿树传递所属函数，避免每个调用重新扫描全部函数范围。
+    local owners = {}
+    local asyncArguments = {}
     ---@async
     ---@param node integer
-    ---@return VM.Value?
-    local function evaluate(node)
-        beforeQuery()
-        local value = vm:evaluate(uri, node)
-        return value
-    end
-
-    local functions = {}
-    for node, kind in ipairs(ast.kind) do
+    ---@param owner? integer
+    local function visit(node, owner)
         checkpoint()
+        local kind = ast.kind[node]
         if kind == 'function' then
-            local start, finish = guide.getRange(ast, node)
-            functions[#functions+1] = {
-                node   = node,
-                start  = start,
-                finish = finish,
-            }
-        end
-    end
-
-    --- 返回包含指定位置的最内层函数。
-    ---@async
-    ---@param offset integer
-    ---@return integer?
-    local function enclosingFunction(offset)
-        local selected, selectedWidth
-        for _, info in ipairs(functions) do
-            checkpoint()
-            if info.start <= offset and offset < info.finish then
-                local width = info.finish - info.start
-                if not selectedWidth or width < selectedWidth then
-                    selected, selectedWidth = info.node, width
-                end
-            end
-        end
-        return selected
-    end
-
-    ---@type table<integer, { call: integer, index: integer }>
-    local argumentFunctions = {}
-    for node, kind in ipairs(ast.kind) do
-        checkpoint()
-        if kind == 'call' or kind == 'safe-call' then
+            owner = node
+        elseif ls.vm.isCall(kind) then
+            owners[node] = owner
             local callee = ast.first[node]
             local argument = callee and ast.next[callee]
-            local index = 0
+            local index = (ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method') and 2 or 1
             while argument do
-                checkpoint()
-                if ast.kind[argument] == 'function' and not argumentFunctions[argument] then
-                    argumentFunctions[argument] = {
-                        call  = node,
-                        index = index,
-                    }
+                if callee and ast.kind[argument] == 'function'
+                and isAsyncParameter(param.getCallable(callee), index) then
+                    asyncArguments[argument] = true
                 end
                 index = index + 1
                 argument = ast.next[argument]
             end
         end
-    end
-
-    local asyncArguments = {}
-    for functionNode, info in pairs(argumentFunctions) do
-        local callee = ast.first[info.call]
-        local index = info.index
-        if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
-            index = index + 1
-        end
-        local value = callee and evaluate(callee)
-        if isAsyncParameter(value, index + 1) then
-            asyncArguments[functionNode] = true
+        local child = ast.first[node]
+        while child do
+            visit(child, owner)
+            child = ast.next[child]
         end
     end
+    visit(ast.root)
 
-    for node, kind in ipairs(ast.kind) do
+    for node in ipairs(ast.kind) do
         checkpoint()
-        if kind == 'call' or kind == 'safe-call' then
-            local start = guide.getRange(ast, node)
-            local functionNode = enclosingFunction(start)
-            if functionNode then
-                local asyncContext = asyncArguments[functionNode]
-                                   or isAsyncValue(evaluate(functionNode))
-                local callee = ast.first[node]
-                if  not asyncContext
-                and callee
-                and isAsyncValue(evaluate(callee)) then
-                    local calleeStart, calleeFinish = guide.getRange(ast, callee)
-                    callback {
-                        code    = 'await-in-sync',
-                        level   = 0,
-                        start   = calleeStart,
-                        finish  = calleeFinish,
-                        message = 'Async function can only be called in async function.',
-                    }
-                end
+        local owner = owners[node]
+        if owner and not asyncArguments[owner] and not isAsyncValue(param.getCallable(owner)) then
+            local callee = ast.first[node]
+            if callee and isAsyncValue(param.getCallable(callee)) then
+                local start, finish = guide.getRange(ast, callee)
+                callback {
+                    code    = 'await-in-sync',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = 'Async function can only be called in async function.',
+                }
             end
         end
     end

@@ -1,0 +1,286 @@
+local guide = require 'parser.guide'
+local identifier = require 'feature.identifier'
+local navigation = require 'feature.navigation'
+
+---@class Feature.Rename
+local M = {}
+ls.feature.rename = M
+
+local symbols = ls.util.arrayToHash { 'name', 'read', 'param', 'field-name', 'table-name', 'class', 'cat-name', 'cat-see-name' }
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@return boolean
+local function aliasName(ast, node)
+    if ast.kind[node] ~= 'cat-entry-name' then
+        return false
+    end
+    for id, kind in ipairs(ast.kind) do
+        if kind == 'cat-alias' then
+            local name = ast.first[id]
+            if ast.kind[name] == 'cat-attributes' then
+                name = ast.next[name]
+            end
+            if name == node then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+---@alias Feature.Rename.Target { node: integer, name: string, first: integer, last: integer, annotation: boolean, field: boolean }
+
+--- 确认光标在可编辑标识符内，排除运算符和接收者。
+---@param scope Scope
+---@param ast LuaParser.Ast
+---@param text string
+---@param offset integer
+---@return Feature.Rename.Target?
+function M.target(scope, ast, text, offset)
+    for _, node in ipairs(ls.feature.helper.collectSources(ast, offset)) do
+        local kind = ast.kind[node]
+        if symbols[kind] or aliasName(ast, node) then
+            local first, last = guide.getRange(ast, node)
+            if kind == 'table-name' or kind == 'class' then
+                last = first + #ast.data[node]
+            end
+            if first <= offset and offset <= last and first < last then
+                local name = text:sub(first + 1, last)
+                local annotation = kind == 'class' or kind:sub(1, 4) == 'cat-'
+                if annotation and not scope.vm:getClassDeclarations(name) and not scope.vm:getAliasDeclarations(name) then
+                    return nil
+                end
+                return {
+                    node = node, name = name, first = first, last = last, annotation = annotation,
+                    field = kind == 'field-name' or kind == 'table-name',
+                }
+            end
+        end
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param name string
+---@return table<integer, true>
+local function genericUses(ast, name)
+    local groups = {}
+    for node, group in pairs(ast.annotationGroups) do
+        if ast.kind[node] == 'cat-generic' then
+            local param = ast.first[node]
+            while param do
+                if ast.data[ast.first[param]] == name then
+                    groups[group] = true
+                end
+                param = ast.next[param]
+            end
+        end
+    end
+    local hidden = {}
+    local function visit(node)
+        hidden[node] = true
+        local child = ast.first[node]
+        while child do
+            visit(child)
+            child = ast.next[child]
+        end
+    end
+    for node, group in pairs(ast.annotationGroups) do
+        if groups[group] then
+            visit(node)
+        end
+    end
+    return hidden
+end
+
+---@param scope Scope
+---@param name string
+---@param task Task
+---@return Location[]
+---@async
+local function annotations(scope, name, task)
+    local results = {}
+    for uri, ast in pairs(scope.vm.files) do
+        local document = scope.documents[uri]
+        if document and document.text:find(name, 1, true) then
+            local hidden = genericUses(ast, name)
+            for node, kind in ipairs(ast.kind) do
+                if not hidden[node] and (kind == 'class' or kind == 'cat-name' or kind == 'cat-see-name' or kind == 'cat-entry-name') then
+                    local start, finish = guide.getRange(ast, node)
+                    if document.text:sub(start + 1, start + #name) == name
+                    and (kind == 'class' and ast.data[node] == name or finish == start + #name and kind ~= 'class')
+                    and (kind ~= 'cat-entry-name' or aliasName(ast, node)) then
+                        results[#results+1] = { uri = uri, range = { start, start + #name } }
+                    end
+                end
+            end
+        end
+        task:delay()
+    end
+    return results
+end
+
+---@param scope Scope
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param offset integer
+---@param name string
+---@return boolean
+local function hasField(scope, uri, ast, offset, name)
+    for _, node in ipairs(ls.feature.helper.collectSources(ast, offset)) do
+        local kind = ast.kind[node]
+        if navigation.fieldKinds[kind] then
+            local receiver = ast.first[node]
+            return receiver and scope.vm:getFieldCompletionNames(uri, receiver)[name] ~= nil or false
+        elseif kind == 'table' then
+            local field = ast.first[node]
+            while field do
+                if ast.kind[field] == 'table-name' and ast.data[field] == name then
+                    return true
+                end
+                field = ast.next[field]
+            end
+            return false
+        end
+    end
+    return false
+end
+
+---@param scope Scope
+---@param locations Location[]
+---@param name string
+---@param replacement string
+---@return boolean
+local function fieldDocs(scope, locations, name, replacement)
+    for _, loc in ipairs(locations) do
+        local uri = loc.uri
+        local ast = scope.vm:getCurrentSnapshot(uri)
+        local document = scope.documents[uri]
+        if not ast or not document or not document:findSnapshotNode(loc.range[1], 'table-name') then
+            goto continue
+        end
+        local graph = scope.vm:getBindings(uri)
+        local owner = navigation.tableOwner(ast, graph, loc.range[1])
+        local class = owner and graph?.classTypes?[owner]
+        local group = class and ast.annotationGroups[class]
+        if not group then
+            goto continue
+        end
+        for node, id in pairs(ast.annotationGroups) do
+            if group == id and ast.kind[node] == 'cat-field' then
+                local key = ast.first[ast.first[node]]
+                if key and ast.kind[key] == 'cat-entry-name' then
+                    if ast.data[key] == replacement then
+                        return false
+                    end
+                    if ast.data[key] == name then
+                        locations[#locations+1] = { uri = uri, range = { guide.getRange(ast, key) } }
+                    end
+                end
+            end
+        end
+        break
+        ::continue::
+    end
+    return true
+end
+
+---@param ast LuaParser.Ast
+---@param document Document
+---@param name string
+---@param locations Location[]
+local function parameterDocs(ast, document, name, locations)
+    local declaration
+    for _, loc in ipairs(locations) do
+        if loc.uri == document.file.uri then
+            declaration = document:findSnapshotNode(loc.range[1], 'param', ast)
+            if declaration then
+                break
+            end
+        end
+    end
+    if not declaration then
+        return
+    end
+    local at = guide.getRange(ast, declaration)
+    local converter = document.positionConverter
+    local row
+    for _, node in ipairs(ls.feature.helper.collectSources(ast, at)) do
+        if ast.kind[node] == 'function' then
+            row = converter:offsetToPosition((guide.getRange(ast, node)))
+            break
+        end
+    end
+    if not row then
+        return
+    end
+    local above = {}
+    for node, group in pairs(ast.annotationGroups) do
+        local _, finish = guide.getRange(ast, node)
+        if converter:offsetToPosition(finish) == row - 1 then
+            above[group] = true
+        end
+    end
+    for node, group in pairs(ast.annotationGroups) do
+        if above[group] and ast.kind[node] == 'cat-param' then
+            local key = ast.first[ast.first[node]]
+            if key and ast.data[key] == name then
+                locations[#locations+1] = { uri = document.file.uri, range = { guide.getRange(ast, key) } }
+            end
+        end
+    end
+end
+
+--- 收集相同绑定的编辑，遇到遮蔽、重名或过期快照时整体放弃。
+---@async
+---@param scope Scope
+---@param uri Uri
+---@param target Feature.Rename.Target
+---@param name string
+---@param task Task
+---@return Location[]?
+function M.locations(scope, uri, target, name, task)
+    if not identifier.valid(name, scope.config:get(uri, 'Lua.runtime.version'), scope.config:get(uri, 'Lua.runtime.unicodeName')) then
+        return nil
+    end
+    local locations
+    if target.annotation then
+        if scope.vm:getAliasDeclarations(name) or scope.vm:getClassDeclarations(name) then
+            return nil
+        end
+        locations = annotations(scope, target.name, task)
+    else
+        locations = ls.feature.references(uri, target.first, true)
+        local document = scope.documents[uri]
+        if target.field and not fieldDocs(scope, locations, target.name, name) then
+            return nil
+        end
+        if not target.field and document and document.ast then
+            parameterDocs(document.ast, document, target.name, locations)
+        end
+        if scope.vm:getDeclarations('global:' .. target.name) and scope.vm:getDeclarations('global:' .. name) then
+            return nil
+        end
+    end
+    local selected = false
+    for _, loc in ipairs(locations) do
+        if loc.uri == uri and loc.range[1] == target.first then
+            selected = true
+        end
+        local other = scope.documents[loc.uri]
+        local ast = scope.vm:getCurrentSnapshot(loc.uri)
+        local first, last = loc.range[1], loc.range[2]
+        if not other or not ast or scope:testUri(loc.uri) ~= 'workspace'
+        or other.text:sub(first + 1, last) ~= target.name then
+            return nil
+        end
+        if target.field then
+            if hasField(scope, loc.uri, ast, first, name) then
+                return nil
+            end
+        elseif not target.annotation and scope.vm:getVisibleLocals(loc.uri, first)[name] then
+            return nil
+        end
+    end
+    return selected and locations or nil
+end

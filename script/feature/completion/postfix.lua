@@ -54,12 +54,19 @@ local templates = {
     ['method'] = methodSnippet,
 }
 
-ls.feature.provider.completion(function (param, action)
-    if param.inComment or param.inString then
+---@param param Feature.Completion.Param
+---@param action Feature.ProviderActions<CompletionItem>
+return function (param, action)
+    if not param.snippetSupport or param.inComment or param.inString then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$')
-    local indent, expr, name = line:match('^([ \t]*)(.-)@([%w_]+)$')
+    local line = param.lineLeft
+    local postfix = param.scope.config:get(param.uri, 'Lua.completion.postfix')
+    local indent, expr, name
+    if postfix ~= '' then
+        local pattern = postfix:gsub('(%W)', '%%%1')
+        indent, expr, name = line:match('^([ \t]*)(.-)' .. pattern .. '([%w_]*)$')
+    end
     if not name then
         indent, expr = line:match('^([ \t]*)(.-)%+%+$')
         name = '++'
@@ -85,10 +92,17 @@ ls.feature.provider.completion(function (param, action)
         push('++?', escaped .. ' = (' .. escaped .. ' or 0) + 1')
         return
     end
-    local template = templates[name]
-    local snippet = template and template(escaped)
-    if snippet then
-        action.skip()
-        push(name, snippet)
+    local matched = false
+    for label, template in pairs(templates) do
+        if label:sub(1, #name) == name then
+            local snippet = template(escaped)
+            if snippet then
+                if not matched then
+                    action.skip()
+                    matched = true
+                end
+                push(label, snippet)
+            end
+        end
     end
-end, 25)
+end

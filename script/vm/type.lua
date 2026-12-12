@@ -10,13 +10,14 @@
 ---@field indexerSources? VM.Declarations
 ---@field indexers? VM.IndexField[]
 ---@field fields? VM.RecordField[]
+---@field exportRecord? VM.Type # 模块导出原表的额外成员，不参与类身份比较
 ---@field typeSources? VM.Declarations
 ---@field completionCode? string
 ---@field classes? VM.TypeDeclaration[]
 ---@field arguments? VM.ValuePack
 ---@field aliases? VM.TypeDeclaration[]
 ---@field owner? VM
----@field generation? integer
+---@field generation? integer # 创建此类型的 VM.valueGeneration
 ---@field callUri? Uri
 ---@field real? number
 ---@field imag? number
@@ -559,7 +560,7 @@ local function recordFields(value, abstract, asSource)
         end
         if abstract.classes then
             local owner = abstract.owner
-            if not owner or abstract.generation ~= owner.generation then
+            if not owner or abstract.generation ~= owner.valueGeneration then
                 return nil
             end
             return ls.vm.getNamedRecordFields(owner, value)
@@ -611,15 +612,37 @@ end
 local function comparisonKey(value, seen)
     local abstract = ls.vm.asType(value)
     local classes = abstract?.classes
-    if not classes or #classes ~= 1 or abstract?.arguments then
+    if not classes or #classes == 0 or abstract?.arguments then
         return value
     end
-    local declaration = classes[1]
     local tokens = childMap(seen, CAST_CLASS_TOKENS)
     local ownerTokens = childMap(tokens, abstract?.owner or false)
-    local generationTokens = childMap(ownerTokens, abstract?.generation or false)
-    local uriTokens = childMap(generationTokens, declaration.uri)
-    return childMap(uriTokens, declaration.node)
+    local token = childMap(ownerTokens, abstract?.generation or false)
+    -- 递归展开会创建新的类型对象。合并类由有序的全部声明共同标识。
+    token = childMap(token, #classes)
+    for _, declaration in ipairs(classes) do
+        token = childMap(childMap(token, declaration.uri), declaration.node)
+    end
+    return token
+end
+
+--- 同一次结构比较可能沿多个字段反复展开同一个类。
+--- 只在本轮递归标记中复用完整字段，泛型实例仍独立求值。
+---@param value? VM.Value
+---@param abstract? VM.Type
+---@param seen table<any, any>
+---@param asSource? boolean
+---@return VM.RecordField[]?
+local function comparisonFields(value, abstract, seen, asSource)
+    local classes = abstract?.classes
+    if not classes or #classes == 0 or abstract?.arguments then
+        return recordFields(value, abstract, asSource)
+    end
+    local token = comparisonKey(value, seen)
+    if not token.fields then
+        token.fields = recordFields(value, abstract, asSource)
+    end
+    return token.fields
 end
 
 ---@param source? VM.Value
@@ -981,11 +1004,11 @@ canCast = function (source, target, strict, seen, depth)
         if from and from ~= 'table' then
             return false
         end
-        local targetFields = recordFields(target, targetType)
+        local targetFields = comparisonFields(target, targetType, seen)
         if not targetFields then
             return nil
         end
-        local sourceFields = recordFields(source, sourceType, true)
+        local sourceFields = comparisonFields(source, sourceType, seen, true)
         if not sourceFields then
             if from == 'table' then
                 return nil
@@ -1016,7 +1039,7 @@ canCast = function (source, target, strict, seen, depth)
         if not targetFields then
             return nil
         end
-        local sourceFields = recordFields(source, sourceType, true)
+        local sourceFields = comparisonFields(source, sourceType, seen, true)
         if not sourceFields then
             local from = basicKind(source, sourceType)
             if from == 'any' or from == 'unknown' or from == 'never' then

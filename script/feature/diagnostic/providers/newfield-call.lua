@@ -23,7 +23,7 @@ local function newfieldCallProvider(param, callback)
                             local calleeStart, calleeFinish = guide.getRange(ast, callee)
                             local position = textUtil.nextCode(text, calleeFinish)
                             if  position
-                            and textUtil.rowOf(text, calleeFinish) ~= textUtil.rowOf(text, position) then
+                            and textUtil.rowOf(param, calleeFinish) ~= textUtil.rowOf(param, position) then
                                 local _, callFinish = guide.getRange(ast, value)
                                 callback {
                                     code    = 'newfield-call',

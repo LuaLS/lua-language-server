@@ -81,7 +81,7 @@ local function undefinedDocNameProvider(param, callback)
     local ast = param.ast
     local vm, uri = param.scope.vm, param.uri
     local types = docType.fileTypes(ast)
-    local blocks = blockScope.build(ast)
+    local blocks = blockScope.get(param)
     local generics = collectGenerics(ast, blocks)
     local compactParts = {}
 

@@ -29,12 +29,16 @@ local function needCheckNilProvider(param, callback)
     local vm = param.scope.vm
     local graph = vm:getGraph(uri)
 
+    -- 接收者求值远比枚举节点昂贵，单独限制连续求值次数。
+    local beforeQuery = newCheckpoint(16)
+    ---@async
     ---@param read integer
     local function check(read)
         if ast.kind[read] ~= 'read' or not (graph and graph.definitions[read]) then
             return
         end
         local declaration = graph.definitions[read]
+        beforeQuery()
         local value, valueComplete = vm:evaluate(uri, read)
         if not valueComplete then
             return
@@ -68,7 +72,7 @@ local function needCheckNilProvider(param, callback)
             if callee then
                 check(callee)
             end
-        elseif kind == 'field' or kind == 'method' then
+        elseif kind == 'field' or kind == 'method' or kind == 'index' then
             local receiver = ast.first[node]
             if receiver then
                 check(receiver)

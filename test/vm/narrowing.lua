@@ -1152,6 +1152,21 @@ if value ~= 'red' and value ~= 'blue' then
 end
 ]], { '"red" | "blue" | "green"', '"blue" | "green"', '"green"' })
 
+-- 分支共享外层比较事实，内层排除不能污染兄弟分支或合流点。
+expectReadTypes([[
+---@type 'red' | 'blue' | 'green'
+local value
+if value ~= 'red' then
+    if value ~= 'blue' then
+        use(value)
+    else
+        use(value)
+    end
+    use(value)
+end
+use(value)
+]], { '"red" | "blue" | "green"', '"blue" | "green"', '"green"', '"blue"', '"blue" | "green"', '"red" | "blue" | "green"' })
+
 expectReadTypes([[
 ---@type 'red' | 'blue'
 local value

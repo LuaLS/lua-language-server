@@ -1,3 +1,4 @@
+local writeTargets = require 'feature.write-targets'
 local guide = require 'parser.guide'
 local globalScope = require 'feature.diagnostic.global-scope'
 local newCheckpoint = require 'feature.diagnostic.checkpoint'
@@ -47,24 +48,18 @@ local function undefinedGlobalProvider(param, callback)
     if not graph then
         return
     end
-    local globals = globalScope.build(ast)
+    local globals = globalScope.get(param)
     local allowed = ls.util.arrayToHash(param.scope.config:get(param.uri, 'Lua.diagnostics.globals') or {})
     local patterns = param.scope.config:get(param.uri, 'Lua.diagnostics.globalsRegex') or {}
-    local castTargets = {}
     local checkpoint = newCheckpoint(500)
-    for node, kind in ipairs(ast.kind) do
-        checkpoint()
-        if kind == 'cat-cast' and ast.first[node] then
-            castTargets[ast.first[node]] = true
-        end
-    end
+    local targets = writeTargets.getAsync(ast, checkpoint)
     for node, kind in ipairs(ast.kind) do
         checkpoint()
         if kind ~= 'read'
         or not isSharedAtRead(vm, param.uri, graph, node)
         or graph.globalWrites[node]
         or graph.fieldWritesByNode[node]
-        or castTargets[node] then
+        or targets.casts[node] then
             goto continue
         end
         local name = ast.data[node]
@@ -101,28 +96,9 @@ local function undefinedEnvChildProvider(param, callback)
     if not graph then
         return
     end
-    local targets = {}
     local checkpoint = newCheckpoint(500)
+    local targets = writeTargets.getAsync(ast, checkpoint)
     local beforeQuery = newCheckpoint(1)
-    for node, kind in ipairs(ast.kind) do
-        checkpoint()
-        if kind == 'assign' then
-            local target = ast.first[node]
-            for _ = 1, ast.data[node] do
-                checkpoint()
-                if not target then
-                    break
-                end
-                targets[target] = true
-                target = ast.next[target]
-            end
-        elseif kind == 'function-declaration' or kind == 'global-function' or kind == 'cat-cast' then
-            local target = ast.first[node]
-            if target then
-                targets[target] = true
-            end
-        end
-    end
     for node, kind in ipairs(ast.kind) do
         checkpoint()
         local binding = graph.environmentBindings[node]
@@ -154,7 +130,8 @@ local function undefinedEnvChildProvider(param, callback)
             end
             annotation = missing and firstAnnotation or nil
         end
-        if kind == 'read' and annotation and not targets[node] then
+        if  kind == 'read' and annotation
+        and not targets.assignments[node] and not targets.functions[node] and not targets.casts[node] then
             beforeQuery()
             local base, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, node)
             if complete and base ~= vm.environment then

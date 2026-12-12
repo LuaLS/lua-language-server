@@ -2,9 +2,5 @@
 ---@param factor? integer
 ---@return async fun()
 return function (factor)
-    local counter = ls.task.newThrottledDelayer(factor or 500)
-    ---@async
-    return function ()
-        counter:delay()
-    end
+    return ls.task.newThrottledDelayer(factor or 500).delay
 end

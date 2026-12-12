@@ -216,6 +216,23 @@ choose(<??>)
 end)
 
 TEST_FRAME([[
+---@alias UserId integer
+---@alias(transparent) Resolved UserId
+---@type Resolved
+local currentId
+currentId<??>
+]], function (marks, uri)
+    local items = ls.feature.completion(uri, marks['?'][1][1])
+    local detail
+    for _, item in ipairs(items) do
+        if item.label == 'currentId' and item.kind == ls.spec.CompletionItemKind.Variable then
+            detail = item.detail
+        end
+    end
+    lt.assertEquals(detail, 'UserId')
+end)
+
+TEST_FRAME([[
 ---Type documentation.
 ---@class C
 local C = {}
@@ -2648,6 +2665,32 @@ child.<??>
     })
 end)
 
+-- 同一函数同时来自类方法与模块返回记录时只显示一次。
+TEST_FRAME([[
+local api = require 'demo'
+api.<??>
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local root, meta = scope.roots[1], scope.roots[2]
+    local packageUri = meta.uri / 'package.lua'
+    local moduleUri = root.uri / 'demo.lua'
+    root.uriSet[moduleUri] = true
+    local library <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
+    local file <close> = ls.file.setServerText(moduleUri, [[
+---@class Demo
+local api = {}
+function api.run(input) end
+return api
+]])
+    assert(scope:awaitSnapshot(packageUri))
+    assert(scope:awaitSnapshot(moduleUri))
+    local items = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].label, 'run(input)')
+    scope.vm:publish(moduleUri, nil)
+    scope.vm:publish(packageUri, nil)
+end)
+
 TEST_FRAME([[
 ---@class OverloadCompletionParent
 OverloadCompletionParent = {}
@@ -3821,6 +3864,22 @@ values.<??>
 end)
 
 TEST_FRAME([[
+---@class BoundIndexed
+---@field [1] string
+---@field size integer
+local values = {}
+values.<??>
+]], function (marks, uri)
+    local offset = marks['?'][1][1]
+    local edits = {}
+    for _, item in ipairs(ls.feature.completion(uri, offset)) do
+        edits[item.label] = item.textEdit
+    end
+    lt.assertEquals(edits['1'], { start = offset - 1, finish = offset, newText = '[1]' })
+    lt.assertEquals(edits.size, { start = offset, finish = offset, newText = 'size' })
+end)
+
+TEST_FRAME([[
 ---@class ParentIndexed
 ---@field [1] string
 ---@class ChildIndexed: ParentIndexed
@@ -4439,9 +4498,13 @@ local sink = {}
 function sink.on(event) end
 sink.on('start', <??>)
 ]], function (marks, uri)
+    local found = false
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
-        assert(item.label ~= 'fun(value: integer)')
+        if item.label == 'fun(value: integer)' then
+            found = true
+        end
     end
+    assert(found)
 end)
 
 TEST_FRAME([[
@@ -6192,9 +6255,37 @@ return M
         lt.assertEquals(items[1].label, 'add(x)')
         lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Function)
     end
+    -- 另一个文件给共享表添加无法求值的字段，保留来源唯一的模块成员。
+    targetFile:setServerText('---@class Arithmetic\n' .. targetFile.serverText)
+    assert(scope:awaitSnapshot(target))
+    local owner = workspace.uri / 'owner.lua'
+    local ownerFile <close> = ls.file.setServerText(owner, [[
+---@class Application
+app = {}
+app.math = require 'modadd'
+]])
+    workspace.uriSet[owner] = true
+    assert(scope:awaitSnapshot(owner))
+    local extension = workspace.uri / 'extension.lua'
+    local extensionFile <close> = ls.file.setServerText(extension, 'app.extra = unknown()')
+    workspace.uriSet[extension] = true
+    assert(scope:awaitSnapshot(extension))
+    for _, code in ipairs { 'app.math.add(1)', 'app.math.' } do
+        callerFile:setServerText(code)
+        assert(scope:awaitSnapshot(caller))
+        local items = ls.feature.completion(caller, #'app.math.')
+        lt.assertEquals(#items, 1, code)
+        lt.assertEquals(items[1].label, 'add(x)', code)
+    end
+    -- 相同路径有两个来源，不能选择其中一个模块。
+    extensionFile:setServerText('app.extra = unknown()\napp.math = {}')
+    assert(scope:awaitSnapshot(extension))
+    lt.assertEquals(#ls.feature.completion(caller, #'app.math.'), 0)
+    workspace.uriSet[extension] = nil
+    workspace.uriSet[owner] = nil
     workspace.uriSet[target] = nil
     workspace.uriSet[caller] = nil
-    for _, published in ipairs { packageUri, target, caller } do
+    for _, published in ipairs { packageUri, target, caller, owner, extension } do
         scope.vm:publish(published, nil)
     end
     scope.roots = {}

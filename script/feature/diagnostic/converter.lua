@@ -4,7 +4,9 @@ local M = {}
 ---@param diag Feature.Diagnostic
 ---@param converter Document.LSPConverter
 ---@return LSP.Diagnostic
-local function convertDiagnostic(diag, converter)
+---@param document Document
+---@param encoding? Encoder.Encoding
+local function convertDiagnostic(diag, converter, document, encoding)
     ---@type LSP.Diagnostic
     local result = {
         range    = converter:range(diag.start, diag.finish),
@@ -18,14 +20,23 @@ local function convertDiagnostic(diag, converter)
     end
     if diag.related then
         local relatedInformation = {}
-        for i, rel in ipairs(diag.related) do
-            relatedInformation[i] = {
+        for _, rel in ipairs(diag.related) do
+            local target = converter
+            if rel.uri ~= document.file.uri then
+                local other = document.scope?.documents?[rel.uri] or ls.scope.findDocument(rel.uri)
+                if not other then
+                    goto continue
+                end
+                target = other:makeLSPConverter(encoding)
+            end
+            relatedInformation[#relatedInformation+1] = {
                 location = {
                     uri   = rel.uri,
-                    range = converter:range(rel.start, rel.finish),
+                    range = target:range(rel.start, rel.finish),
                 },
                 message = rel.message,
             }
+            ::continue::
         end
         result.relatedInformation = relatedInformation
     end
@@ -40,7 +51,7 @@ function M.convert(document, diagnostics, encoding)
     local converter = document:makeLSPConverter(encoding)
     local results = {}
     for i, diag in ipairs(diagnostics) do
-        results[i] = convertDiagnostic(diag, converter)
+        results[i] = convertDiagnostic(diag, converter, document, encoding)
     end
     return results
 end

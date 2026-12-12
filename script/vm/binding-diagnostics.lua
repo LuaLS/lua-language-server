@@ -150,6 +150,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
             local child = ast.first[statement]
             if kind == 'label' and child then
                 local nameNode = child
+                graph.labelTargets[nameNode] = nameNode
                 local name = ast.data[nameNode]
                 local previous = scope.labels[name]
                 if previous then
@@ -422,6 +423,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
             local nameNode = assert(ast.first[jump.node])
             addDiagnostic(graph, 'NO_VISIBLE_LABEL', nameNode)
         else
+            graph.labelTargets[ast.first[jump.node]] = label.node
             local _, labelFinish = guide.getRange(ast, label.statement)
             local jumpLocals = {}
             for _, localNode in ipairs(jump.locals) do
@@ -452,6 +454,10 @@ end
 --- 收集绑定阶段的标签、常量与显式全局诊断。
 ---@param ast LuaParser.Ast
 function Graph:collectBindingDiagnostics(ast)
+    if self.labelTargets then
+        return
+    end
+    self.labelTargets = {}
     local globals = {
         names = {},
         constants = {},

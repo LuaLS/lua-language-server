@@ -39,6 +39,22 @@ for _, case in ipairs {
     end)
 end
 
+for _, trigger in ipairs { '@', '%', '!', '。' } do
+    for _, prefix in ipairs { '', 'pc' } do
+        TEST_FRAME('xx' .. trigger .. prefix .. '<??>', function (marks, uri)
+            local offset = marks['?'][1][1]
+            local items = ls.feature.completion(uri, offset)
+            for _, item in ipairs(items) do
+                if item.label == 'pcall' then
+                    lt.assertEquals(item.textEdit, { start = 2, finish = offset, newText = 'pcall(xx$1)$0' })
+                    return
+                end
+            end
+            error('missing pcall: ' .. trigger .. prefix)
+        end, { ['Lua.completion.postfix'] = trigger })
+    end
+end
+
 TEST_FRAME('xx++<??>', function (marks, uri)
     local items = ls.feature.completion(uri, marks['?'][1][1])
     lt.assertEquals(#items, 2)

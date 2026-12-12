@@ -36,7 +36,7 @@ local function newlineCallProvider(param, callback)
                 local position = textUtil.nextCode(text, calleeFinish)
                 if  position
                 and text:sub(position + 1, position + 1) == '('
-                and textUtil.rowOf(text, calleeFinish) ~= textUtil.rowOf(text, position) then
+                and textUtil.rowOf(param, calleeFinish) ~= textUtil.rowOf(param, position) then
                     local _, callFinish = guide.getRange(ast, node)
                     callback {
                         code    = 'newline-call',

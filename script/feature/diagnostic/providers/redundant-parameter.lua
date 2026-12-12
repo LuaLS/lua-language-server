@@ -6,18 +6,16 @@ local newCheckpoint = require 'feature.diagnostic.checkpoint'
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function redundantParameterProvider(param, callback)
-    local ast, uri = param.ast, param.uri
+    local ast = param.ast
     local vm = param.scope.vm
     local checkpoint = newCheckpoint(500)
-    local beforeQuery = newCheckpoint(1)
     for node, kind in ipairs(ast.kind) do
         checkpoint()
         if kind == 'call' or kind == 'safe-call' then
             local arguments = info.arguments(ast, node)
             if arguments[1] then
-                beforeQuery()
                 local callee = ast.first[node]
-                local value = callee and vm:evaluate(uri, callee)
+                local value = callee and param.getCallable(callee)
                 local method = info.isMethodCall(ast, node)
                 local maxParameters
                 local unbounded = false

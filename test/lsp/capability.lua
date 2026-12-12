@@ -12,6 +12,19 @@ require 'language-server.capability.language-features.go-to-implementation'
 assert(harness.invoke ~= nil)
 assert(ls.capability.registered['workspace/didChangeConfiguration'] ~= nil)
 
+do
+    local scope <close> = ls.scope.create('status-count', test.rootUri / 'status-count')
+    local uri = scope.uri / 'test.lua'
+    local parse = require 'parser'.parse
+    local before = ls.scope.countSnapshots()
+    scope.vm:publish(uri, parse('return 1'))
+    lt.assertEquals(ls.scope.countSnapshots(), before + 1)
+    scope.vm:publish(uri, parse('return 2'))
+    lt.assertEquals(ls.scope.countSnapshots(), before + 1)
+    scope.vm:publish(uri, nil)
+    lt.assertEquals(ls.scope.countSnapshots(), before)
+end
+
 local languageServer = require 'language-server.language-server'
 assert(type(languageServer.create) == 'function')
 
@@ -76,6 +89,8 @@ end
 require 'language-server.capability.lifecycle-messages.initialize'
 for _, case in ipairs {
     { { general = { positionEncodings = { 'utf-16', 'utf-8' } } }, 'utf-8' },
+    { { offsetEncoding = { 'utf-8' } }, 'utf-8' },
+    { { general = { positionEncodings = { 'utf-16' } }, offsetEncoding = { 'utf-8' } }, 'utf-16' },
     { {}, 'utf-16' },
 } do
     local server = languageServer.create()

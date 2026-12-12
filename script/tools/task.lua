@@ -286,28 +286,25 @@ function API.getCurrentTask()
 end
 
 ---@class Task.ThrottledDelayer
----@field package factor integer
----@field package calls integer
-local throttledDelayer = {}
-throttledDelayer.__index = throttledDelayer
+---@field delay async fun(self?: Task.ThrottledDelayer)
 
----@async
-function throttledDelayer:delay()
-    self.calls = self.calls + 1
-    if self.calls == self.factor then
-        self.calls = 0
-        yieldDelay()
-    end
-end
-
---- 创建独立的计数让出器。
+--- 创建独立的计数让出器。扫描循环可直接保存 delay 函数。
 ---@param factor integer
 ---@return Task.ThrottledDelayer
 function API.newThrottledDelayer(factor)
-    return setmetatable({
-        factor = factor,
-        calls  = 0,
-    }, throttledDelayer)
+    if factor == 1 then
+        return { delay = yieldDelay }
+    end
+    local remaining = factor
+    ---@async
+    local function delay()
+        remaining = remaining - 1
+        if remaining == 0 then
+            remaining = factor
+            yieldDelay()
+        end
+    end
+    return { delay = delay }
 end
 
 return API

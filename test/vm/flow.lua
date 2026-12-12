@@ -86,6 +86,20 @@ do
     lt.assertEquals(writes[2].write, later)
     lt.assertEquals(writes[2].coveredBy, nil)
 
+    -- 异名写入不保留覆盖关系。动态键在任意一侧都可能命中，false 也是固定键。
+    local function checkCoverage(firstKey, lastKey, expected)
+        first.events[1].key = firstKey
+        exit.events[1].key = lastKey
+        ls.vm.readFieldWrites(build, entry, points, predecessors, {})
+        local current = assert(graph.fieldReadWrites[1])
+        lt.assertEquals(current[1].coveredBy?[later], expected)
+    end
+    checkCoverage(false, 'x', nil)
+    checkCoverage(false, false, true)
+    checkCoverage(nil, 'x', true)
+    checkCoverage('x', nil, true)
+    checkCoverage('x', 'x', true)
+
     predecessors[read] = { exit, first }
     graph.fieldReadWrites = {}
     ls.vm.readFieldWrites(build, entry, points, predecessors, {})
@@ -93,6 +107,79 @@ do
     lt.assertEquals(#writes, 2)
     lt.assertEquals(writes[1].coveredBy, nil)
     lt.assertEquals(writes[2].conditional, true)
+    lt.assertEquals(writes[1].rank, 1)
+    lt.assertEquals(writes[2].rank, 1)
+
+    -- 唯一写入经回边到达读点。入口到读点还有一条不经过写入的路径。
+    entry.events = { { kind = 'read', node = 2 } }
+    build.ast.kind[2] = 'field'
+    first.events = {}
+    predecessors[loop] = { first, exit }
+    predecessors[read] = { loop }
+    ls.vm.readFieldWrites(build, entry, { entry, first, read, loop, exit }, predecessors, {})
+    lt.assertEquals(#assert(graph.fieldReadWrites[2]), 0)
+    local backedge = assert(graph.fieldReadWrites[1])
+    lt.assertEquals(#backedge, 1)
+    lt.assertEquals(backedge[1].write, later)
+    lt.assertEquals(backedge[1].rank, 2)
+    lt.assertEquals(backedge[1].conditional, true)
+end
+
+-- 调用转移到顶层的固定字段仍然是不同的键，覆盖关系不应取决于遍历顺序。
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+local api = {}
+function api.init()
+    api.x = 1
+    api.y = 2
+end
+api.init()
+return api.x, api.y
+]])
+    local graph = assert(vm:getGraph('test.lua'))
+    lt.assertEquals(#assert(graph.rootFieldCallWrites), 2)
+    local x = ast.first[graph.returnFlows[ast.root].returns[1]]
+    lt.assertEquals(vm:evaluate('test.lua', x), 1)
+    lt.assertEquals(vm:evaluate('test.lua', ast.next[x]), 2)
+    for _, candidate in ipairs(graph.fieldReadWrites[x]) do
+        assert(not candidate.coveredBy)
+    end
+end
+
+-- 两条调用链共用同一个读取点，仍需分别检查调用发生在初始化之前还是之后。
+do
+    local prefix = [[
+local value
+local function init() value = 1 end
+local function get() return value end
+local function a() return get() end
+local function b() return get() end
+]]
+    expectReadViews(prefix .. 'init() return a(), b()', { '1' })
+    expectReadViews(prefix .. 'a() init() return b()', { 'nil | 1' })
+end
+
+-- 同一点内可达写入在写入事件处分段。调用和普通读取不产生新的字段写入。
+do
+    local point = { events = {
+        { kind = 'read', node = 1 },
+        { kind = 'field-write', write = { finish = 2 } },
+        { kind = 'read', node = 3 },
+        { kind = 'call' },
+        { kind = 'read', node = 4 },
+        { kind = 'field-write', write = { finish = 5 } },
+        { kind = 'read', node = 6 },
+    } }
+    local graph = { definitions = {}, fieldReadWrites = {} }
+    local build = { ast = { kind = { 'field', 'field', 'field', 'safe-field', 'field', 'field' }, first = {} }, graph = graph }
+    ---@cast build VM.FlowBuild
+    ls.vm.readFieldWrites(build, point, { point }, {}, {})
+    local writes = graph.fieldReadWrites
+    lt.assertEquals(#writes[1], 0)
+    lt.assertEquals(#writes[3], 1)
+    assert(writes[3] == writes[4])
+    lt.assertEquals(#writes[6], 2)
 end
 
 expectReadViews([[

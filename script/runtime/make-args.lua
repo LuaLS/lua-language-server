@@ -9,11 +9,14 @@ ls.args = {
     -- 指定meta文件的生成目录，默认为 `./meta`
     METAPATH = '$ROOT_PATH/meta',
     -- 初始日志路径
-    LOGFILE = '$LOG_PATH/service.log',
+    ---@type string|false
+    LOGFILE = false,
     -- 是否为开发模式
     DEVELOP = false,
     -- 追踪RPC
     TRACE_RPC = false,
+    -- 可选的本机 Tracy 性能采集
+    TRACY = false,
     -- 调试器端口号，默认为 11411
     DBGPORT = 11411,
     -- 调试器地址，默认为 '127.0.0.1'

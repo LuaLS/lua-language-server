@@ -248,6 +248,17 @@ N.xxx = 1
     lt.assertEquals(localHover.items[1]?.label, '(field) N.xxx: any')
 end)
 
+TEST_HOVER([[
+---@generic T
+---@param x T
+---@return T
+local function identity(x) end
+return (<?identity?>)('hello')
+]], {
+    'local identity: function',
+    "function identity(x: 'hello')\n  -> 'hello'",
+})
+
 TEST_FRAME('return <?BoundGeneric?>', function (catched, uri, scope)
     local other = scope.uri / 'generic-signature.lua'
     local file <close> = ls.file.setServerText(other, [[
@@ -598,6 +609,11 @@ end
 
 -- 字段读取
 TEST_HOVER([[
+GlobalConfig.section.value = 1
+print(<?GlobalConfig?>.section)
+]], 'global GlobalConfig: { section: { value: 1 } }')
+
+TEST_HOVER([[
 local t = {}
 t.<?x?> = 1
 ]], '(field) t.x: 1')
@@ -614,7 +630,7 @@ print(<?GlobalConfig?>)
 
 TEST_HOVER([[
 GlobalConfig.section.value = 1
-print(<?GlobalConfig.section?>)
+print(GlobalConfig.<?section?>)
 ]], 'global GlobalConfig.section: { value: 1 }')
 
 TEST_HOVER([[
@@ -636,7 +652,7 @@ function M.<?run?>() end
 TEST_HOVER([[
 M = {}
 function M.run() end
-print(<?M.run?>())
+print(M.<?run?>())
 ]], {
     'global M.run: function',
     'function M.run()',
@@ -1268,6 +1284,29 @@ TEST_HOVER([[
 ---@type function
 local <?f?>
 ]], 'local f: function')
+
+TEST_HOVER([[
+---@alias UserId integer
+---@alias(transparent) Resolved UserId
+---@param id Resolved
+---@return Resolved
+local function <?find?>(id) end
+]], {
+    'local find: function',
+    'function find(id: UserId)\n  -> UserId',
+})
+
+TEST_HOVER([[
+---@alias UserId integer
+---@alias(transparent) Resolved UserId
+---@class User
+---@field id Resolved
+---@type User
+local <?user?>
+]], {
+    'local user: User',
+    '(class) User {\n    id: UserId,\n}',
+})
 
 TEST_HOVER([[
 ---@alias uri string

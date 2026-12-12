@@ -65,6 +65,30 @@ for index, case in ipairs {
     assert(document.ast == ast)
 end
 
+-- 编辑期间磁盘也被修改。关闭后恢复最新磁盘文本，重新打开允许从低版本开始。
+local disk <close> = ls.file.setServerText(modelUri, 'model = 42')
+expectHover('string | false | nil')
+harness.invoke('textDocument/didClose', { textDocument = { uri = modelUri } }, encoding)
+assert(scope:awaitSnapshot(modelUri))
+expectHover('42')
+harness.invoke('textDocument/didChange', {
+    textDocument = { uri = modelUri, version = 99 },
+    contentChanges = { { text = 'model = 99' } },
+}, encoding)
+assert(not disk:isOpenedByClient())
+open(modelUri, 'model = 55')
+assert(scope:awaitSnapshot(modelUri))
+expectHover('55')
+harness.invoke('textDocument/didChange', {
+    textDocument = { uri = modelUri, version = 2 },
+    contentChanges = { {
+        range = { start = { line = 0, character = 8 }, ['end'] = { line = 0, character = 10 } },
+        text = '63',
+    } },
+}, encoding)
+assert(scope:awaitSnapshot(modelUri))
+expectHover('63')
+
 for _, openedUri in ipairs { uri, modelUri } do
     harness.invoke('textDocument/didClose', { textDocument = { uri = openedUri } }, encoding)
 end

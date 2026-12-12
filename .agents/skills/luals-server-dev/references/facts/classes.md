@@ -2,30 +2,45 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 自举中的全局类导航（2026-12-12）
+
+- 断言：悬浮按光标所在的标识符展示。全局变量有直接声明时，成员写入不会成为根变量的定义。跨文件静态路径按根名和各级键匹配。同文件重写父表后，旧初始化项失效。同深度存在多个外部来源时不按遍历顺序猜测。局部遮蔽和非共享环境不借用全局结果。
+- 断言：导航可以查询唯一写入、表构造中单个具名字段的类型及其来源，再沿接收者的类或模块类型查询方法。部分初始化值只用于导航，不能写回普通求值缓存。全局类预览合并显式声明、初始化项及跨文件方法，单个未解析成员显示 any。多处直接赋值只有显式声明类型一致时才采用共同类型。同组诊断指令保留前置类型注解。
+- 证据：`test/feature/definition/init.lua` 的 Registry、Configuration、Service 和 Channel 用例覆盖定义范围、悬浮、重绑、遮蔽和类型冲突。`test/feature/hover.lua` 的 GlobalConfig 分别点选根和字段。实机从 `main.lua` 第 12 行三个标识符分别跳转到 `script/luals.lua` 第 12 行、`script/runtime/make-args.lua` 第 6 行和第 52 行。
+- 代码：`script/vm/ast.lua` 的 getGlobalFieldSource、getDefinitions 和 getClassTypeDeclaration，`script/vm/field.lua` 的 evaluateForNavigation，以及 `script/feature/hover/providers.lua` 的展示分派。
+- 状态：成立。自项目 308 份源码快照，test-project 诊断 22.012 秒，0 Error、0 Warning、0 Information、70 Hint。
+
+## 局部类表的字段读取与模块导出
+
+- 断言：原表和别名在绑定所在函数内按显式字段声明读取。闭包从声明类型开始，只用本函数内的条件和写入收窄。模块导出原表得到类类型，保留可解析的额外成员和来源。重绑新表不继承原声明。
+- 证据：`test/vm/cache.lua` 的 Bound、`test/feature/definition/init.lua` 的 ExportContract 和 `test/vm/evaluation.lua` 的 EventSink。
+- 代码：`script/vm/ast.lua` 索引初始化表，`script/vm/field.lua` 区分声明、原始字段和模块导出，`script/vm/semantic.lua` 在所属函数内跳过字段收窄。
+- 状态：成立（2026-12-12）。
+
 ## 类字段写入的类型注解
 
 - 断言：类实例读到带显式类型的类字段写入时，按注解求值。初始化为 nil 的惰性字段仍保留声明的读取类型。
 - 证据：`test/feature/diagnostic-vm.lua` 的 LazyFields 用例，以及项目扫描中的 Document.words 和 Document.positionConverter。
-- 代码：`script/vm/field.lua` 的类字段写入求值。
+- 代码：`script/vm/field.lua` 的字段分派和 `script/vm/class-field.lua` 的类字段写入求值。
 - 状态：成立（2026-12-12）。
 
 ## VM 类字段枚举（悬浮用）
 
 - 断言：`VM:getClassFieldViews` 按类声明顺序列出具名字段，合并 `---@field`、`---@class X: { ... }` 基表与继承链，泛型实参按声明绑定；任一声明无法枚举时返回 nil，调用方不再展示类条目。注解类型名与类值悬浮据此追加 `(class) Name { field: type, }` 条目。
 - 证据：`test/feature/hover.lua` 的 `(class) A`、`(class) C { field: any }` 与 `(class) Child { name, id }` 用例。
-- 代码：`script/vm/field.lua` 的 `classFieldNames`、`getClassFieldViews` 与 `VM:getClassFieldViews`；`script/feature/hover.lua` 的 `pushClassView` 与 `cat-name` 悬浮入口。
+- 代码：`script/vm/class-field.lua` 的 `classFieldNames`、`getClassFieldViews` 与 `script/vm/field.lua` 的 `VM:getClassFieldViews`；`script/feature/hover/providers.lua` 的 `pushClassView` 与 `cat-name` 悬浮入口。
 - 状态：成立；类值悬浮合并初始化表字段见下条，`(alias)` 条目由注解类型名悬浮提供。
 
 ## VM 无初值局部的 `---@class` 声明类型
 
-- 断言：`---@class C` 注解组紧跟的、没有初值的 `local x` 声明按类类型求值（`local x: C` 加 `(class)` 条目）；有初值的局部仍按初始化值求值，不走类声明。
+- 断言：`---@class C` 注解组紧跟的、没有初值的 `local x` 声明按类类型求值（`local x: C` 加 `(class)` 条目）；有初值的局部变量本身保留初始化值。显式字段读取和模块导出规则见上文。
 - 证据：`test/feature/hover.lua` 的 `---@class Class` + `---@field` + `local t` 用例；`test/vm/type-value.lua` 的类加字面量表用例保持通过。
 - 代码：`script/vm/ast.lua` 的 `bindBlock` 在注解组内记录 `class` 注解并写入 `graph.declaredTypes`；`script/vm/annotation.lua` 的 `evaluateType` 接受 `class` 节点。
 - 状态：成立（2026-12-03）。
 
 ## VM 带初值局部的 `---@class` 悬浮合并
 
-- 断言：`---@class C` 组内的带初值 `local x` 悬浮时类型显示为 `C`，`(class)` 条目先列类声明字段，再合并初始化表里的字面量字段（同名以类声明为准）；求值本身仍按初始化表，不受影响。
+- 断言：`---@class C` 组内的带初值 `local x` 悬浮时类型显示为 `C`，`(class)` 条目先列类声明字段，再合并初始化表里的字面量字段（同名以类声明为准）；内部仍保留原表身份。
 - 证据：`test/feature/hover.lua` 的 `local x = { b = 1 }` 与 `@field a number` 合并用例；`test/vm/type-value.lua` 类加字面量表用例保持通过。
 - 代码：`script/vm/ast.lua` 的 `graph.classTypes` 记录声明到类注解；`script/feature/hover.lua` 的 `pushDeclaredClassView`。
 - 状态：成立（2026-12-03）。

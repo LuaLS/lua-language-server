@@ -28,6 +28,16 @@
 - `script/vm/flow-read.lua`：按流图的可达前驱收集读点可见的局部与字段写入；`flow.lua` 构建流图与读取事件，本模块只消费。
 - `script/vm/field.lua`：查询普通表和类的已知键与定义来源；`VM:getClassFieldDefinitions` 按类声明和继承链查询具名成员来源，`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。
 
+- `script/vm/class-field.lua`：按快照索引类声明，处理继承、泛型实参、可见性和重载。查找来源可选声明、写入或默认顺序。字段记录单独保存可选性与定义来源。
+- `script/vm/environment-field.lua`：共享环境写入树、环境字段和环境类型转换。`script/vm/field-key.lua` 负责动态键分类与匹配。
+- `script/vm/table-argument.lua`：调用点的表实参补全和字段定义。公开入口由 `script/vm/init.lua` 加载。
+
+## 导航和诊断共享的数据
+
+- `script/feature/navigation.lua`：引用与实现共享的节点种类、表构造所属声明、当前位置与目标范围。初始表归属查绑定图的 declaredInitializers。
+- `script/feature/write-targets.lua`：按不可变 AST 弱缓存赋值、函数、局部函数和 cast 目标。导航同步读取，诊断分段构建，发布前取消不会留下半成品。
+- `script/feature/diagnostic/block-scope.lua`、`global-scope.lua`：块和全局声明只在同一份文件诊断参数内复用。跨文件定义的节点号必须回到所属快照查询。
+
 ## 旧 VM 与 Coder（历史参考）
 - `script/vm/init.lua`：加载 VM 核心模块。
 - `script/vm/virtual_file.lua`：文件级语义容器。

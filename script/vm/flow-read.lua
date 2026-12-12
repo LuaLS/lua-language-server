@@ -94,41 +94,46 @@ local function collectBypassPoints(point, blocked, predecessors)
     return visited
 end
 
---- 计算进入各流点前在所有路径上都已执行的字段写入。
+--- 同时求出所有路径都执行的字段写入，以及至少有一条路径能到达写入的流点。
 ---@param reached VM.FlowPoint[]
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param entry VM.FlowPoint
 ---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
+---@param hasWrites table<VM.FlowPoint, true> 包含本点写入，由调用方初始化
 ---@return table<VM.FlowPoint, table<VM.FieldWrite, true>?>
-local function solveDefiniteWrites(reached, predecessors, entry, pointWrites)
+local function solveFieldWrites(reached, predecessors, entry, pointWrites, hasWrites)
     local definite = { [entry] = {} }
     local changed = true
     while changed do
         changed = false
         for _, point in ipairs(reached) do
-            if point ~= entry then
-                local result
-                for _, previous in ipairs(predecessors[point] or {}) do
-                    local known = definite[previous]
-                    if known then
-                        local merged = {}
-                        for write in pairs(known) do
-                            merged[write] = true
-                        end
-                        for _, write in ipairs(pointWrites[previous] or {}) do
-                            merged[write] = true
-                        end
-                        if not result then
-                            result = merged
-                        else
-                            for write in pairs(result) do
-                                if not merged[write] then
-                                    result[write] = nil
-                                end
+            local result
+            for _, previous in ipairs(predecessors[point] or {}) do
+                if not hasWrites[point] and hasWrites[previous] then
+                    hasWrites[point] = true
+                    changed = true
+                end
+                local known = point ~= entry and definite[previous]
+                if known then
+                    local merged = {}
+                    for write in pairs(known) do
+                        merged[write] = true
+                    end
+                    for _, write in ipairs(pointWrites[previous] or {}) do
+                        merged[write] = true
+                    end
+                    if not result then
+                        result = merged
+                    else
+                        for write in pairs(result) do
+                            if not merged[write] then
+                                result[write] = nil
                             end
                         end
                     end
                 end
+            end
+            if point ~= entry then
                 result = result or {}
                 if not sameSet(result, definite[point]) then
                     definite[point] = result
@@ -140,6 +145,14 @@ local function solveDefiniteWrites(reached, predecessors, entry, pointWrites)
     return definite
 end
 
+--- 固定键只可能被同键或动态键覆盖。动态键在求值前仍需和所有写入比较。
+---@alias VM.FlowWriteIndex {
+---    all: VM.FieldWrite[],
+---    dynamic: VM.FieldWrite[],
+---    group: table<VM.FieldWrite, VM.FieldWrite[]>,
+---    hasWrites: table<VM.FlowPoint, true>,
+---}
+
 --- 收集读点可达的字段写入；无法证明必然执行时标记为条件写入。
 ---@param point VM.FlowPoint
 ---@param order integer 读事件在流点中的序号
@@ -147,8 +160,12 @@ end
 ---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
 ---@param definite table<VM.FlowPoint, table<VM.FieldWrite, true>?>
 ---@param entryPoint VM.FlowPoint
+---@param index VM.FlowWriteIndex
 ---@return VM.FlowReadWrite[]
-local function collectFieldWrites(point, order, predecessors, pointWrites, definite, entryPoint)
+local function collectFieldWrites(point, order, predecessors, pointWrites, definite, entryPoint, index)
+    if not index.hasWrites[point] then
+        return {}
+    end
     local collected = {}
     local ranks = {}
     local writePoints = {}
@@ -166,28 +183,35 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
     end
     local required = definite[point] or {}
     local visited = { [point] = true }
+    -- 每层只遍历入队时已经存在的节点，首次访问的层数就是最短距离。
     local pending = { point }
-    local distance = 0
-    while #pending > 0 do
+    local cursor, distance = 1, 0
+    while cursor <= #pending do
         distance = distance + 1
-        local following = {}
-        for _, current in ipairs(pending) do
-            for _, previous in ipairs(predecessors[current] or {}) do
-                if not visited[previous] then
+        local last = #pending
+        for i = cursor, last do
+            for _, previous in ipairs(predecessors[pending[i]] or {}) do
+                if index.hasWrites[previous] and not visited[previous] then
                     visited[previous] = true
-                    for offset, write in ipairs(pointWrites[previous] or {}) do
-                        if collected[write] == nil then
-                            collected[write] = not required[write] or write.loop ~= nil
-                            ranks[write] = distance
-                            writePoints[write] = previous
-                            writeOrders[write] = offset
+                    pending[#pending+1] = previous
+                    local writes = pointWrites[previous]
+                    if writes then
+                        for offset, write in ipairs(writes) do
+                            if collected[write] == nil then
+                                collected[write] = not required[write] or write.loop ~= nil
+                                ranks[write] = distance
+                                writePoints[write] = previous
+                                writeOrders[write] = offset
+                            end
                         end
                     end
-                    following[#following+1] = previous
                 end
             end
         end
-        pending = following
+        cursor = last + 1
+    end
+    if not next(collected) then
+        return {}
     end
     local bypassPoints = {}
     local coverage
@@ -222,19 +246,15 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
             end
         end
     end
-    local covers = {}
-    for write, conditional in pairs(collected) do
-        if not conditional then
-            covers[#covers+1] = write
-        end
-    end
-    local writes = {}
-    for write, conditional in pairs(collected) do
-        local coveredBy
+    ---@param write VM.FieldWrite
+    ---@param covers VM.FieldWrite[]
+    ---@param coveredBy? table<VM.FieldWrite, true>
+    ---@return table<VM.FieldWrite, true>?
+    local function collectCovers(write, covers, coveredBy)
         local writePoint = writePoints[write]
         local writeOrder = writeOrders[write]
         for _, cover in ipairs(covers) do
-            if cover ~= write then
+            if cover ~= write and collected[cover] == false then
                 local coverPoint = writePoints[cover]
                 local covered
                 if coverPoint == writePoint then
@@ -252,6 +272,15 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
                     coveredBy[cover] = true
                 end
             end
+        end
+        return coveredBy
+    end
+    local writes = {}
+    for write, conditional in pairs(collected) do
+        local group = index.group[write]
+        local coveredBy = collectCovers(write, group or index.all)
+        if group and #index.dynamic > 0 then
+            coveredBy = collectCovers(write, index.dynamic, coveredBy)
         end
         writes[#writes+1] = {
             write = write,
@@ -326,6 +355,7 @@ end
 ---    functions: table<integer, integer>,
 ---    reads: table<integer, VM.ClosureReadProof>,
 ---    sites: VM.ClosureProofSites,
+---    tableUses?: VM.FlowTableUses,
 ---    singleDeclarations: table<integer, boolean>,
 --- }
 
@@ -674,11 +704,40 @@ local function recordParameterCreationGuards(graph, owner, entry, reached, guard
     end
 end
 
+---@alias VM.FlowTableUses { captured: table<integer, true>, safeReads: table<integer, true> }
+
+--- 局部表的闭包捕获和读取方式只依赖绑定。所有函数共用本次分析的扫描结果。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@return VM.FlowTableUses
+local function collectTableUses(ast, graph)
+    local captured, safeReads = {}, {}
+    for parent, first in pairs(ast.first) do
+        local child = first
+        while child do
+            local root = graph.definitions[child]
+            if root and ast.kind[child] == 'read' and ast.kind[graph.declaredInitializers[root]] == 'table' then
+                if graph.readOwners[child] ~= graph.localOwners[root] then
+                    captured[root] = true
+                end
+                local kind = ast.kind[parent]
+                if (kind == 'field' or kind == 'safe-field') and first == child
+                or kind == 'unary' and ast.data[parent] == '#' then
+                    safeReads[child] = true
+                end
+            end
+            child = ast.next[child]
+        end
+    end
+    return { captured = captured, safeReads = safeReads }
+end
+
 --- 对可证明尚未逃逸的表，限制动态写入失效的字段事实范围。
 ---@param build VM.FlowBuild
 ---@param entry VM.FlowPoint
 ---@param owner integer
-function ls.vm.restrictUnescapedFieldWrites(build, entry, owner)
+---@param proofs VM.ClosureReadProofs
+function ls.vm.restrictUnescapedFieldWrites(build, entry, owner, proofs)
     local graph, ast = build.graph, build.ast
     local points, seen = { entry }, { [entry] = true }
     local candidates = {}
@@ -706,37 +765,20 @@ function ls.vm.restrictUnescapedFieldWrites(build, entry, owner)
     if not next(candidates) then
         return
     end
-    local parents, escaped = {}, {}
-    for parent, first in pairs(ast.first) do
-        local child = first
-        while child do
-            local root = graph.definitions[child]
-            if root and candidates[root] and ast.kind[child] == 'read' then
-                parents[child] = parent
-                if graph.readOwners[child] ~= owner then
-                    escaped[root] = true
-                end
-            end
-            child = ast.next[child]
-        end
-    end
+    local uses = proofs.tableUses or collectTableUses(ast, graph)
+    proofs.tableUses = uses
     for root in pairs(candidates) do
-        local pending = escaped[root] and { entry } or {}
-        local reached = escaped[root] and { [entry] = true } or {}
+        local pending = uses.captured[root] and { entry } or {}
+        local reached = uses.captured[root] and { [entry] = true } or {}
         for _, point in ipairs(points) do
             for _, event in ipairs(point.events or {}) do
                 local read = event.kind == 'read' and event.node
-                if read and graph.definitions[read] == root then
-                    local parent = parents[read]
-                    local kind = ast.kind[parent]
-                    if not ((kind == 'field' or kind == 'safe-field') and ast.first[parent] == read
-                        or kind == 'unary' and ast.data[parent] == '#') then
-                        if not reached[point] then
-                            pending[#pending+1] = point
-                            reached[point] = true
-                        end
-                        break
+                if read and graph.definitions[read] == root and not uses.safeReads[read] then
+                    if not reached[point] then
+                        pending[#pending+1] = point
+                        reached[point] = true
                     end
+                    break
                 end
             end
         end
@@ -810,8 +852,7 @@ function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proof
                 end
             end
         end
-        for _, entryRead in ipairs(ls.vm.flowPointReads(point)) do
-            local read = entryRead.node
+        for order, read in ls.vm.nextFlowRead, point, 0 do
             local declaration = graph.definitions[read] or graph.environmentBindings[read]
             local implicit = not declaration and graph.environments[read] ~= nil
             if implicit then
@@ -841,11 +882,11 @@ function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proof
                         writesCapturedHere[declaration] = writtenHere
                     end
                     if writtenHere then
-                        local direct = localSourcesAtRead(point, entryRead.order, entry, predecessors, declaration, true, false)
+                        local direct = localSourcesAtRead(point, order, entry, predecessors, declaration, true, false)
                         if direct and #direct > 0 then
                             sources = direct
                         else
-                            local initialized = localSourcesAtRead(point, entryRead.order, entry, predecessors, declaration, false, false)
+                            local initialized = localSourcesAtRead(point, order, entry, predecessors, declaration, false, false)
                             if initialized and #initialized > 0 then
                                 sources = { table.unpack(sources, 2) }
                             end
@@ -859,7 +900,7 @@ function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proof
                 goto continue
             end
             local sources, origin, origins = localSourcesAtRead(
-                point, entryRead.order, entry, predecessors, declaration,
+                point, order, entry, predecessors, declaration,
                 graph.capturedWrites[declaration] == true, implicit,
                 callGuards[declaration] ~= nil and graph.parameters[declaration] ~= nil
             )
@@ -956,40 +997,61 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
     local ast = build.ast
     local graph = build.graph
     local pointWrites = {}
-    local total = 0
+    ---@type VM.FlowWriteIndex
+    local writeIndex = { all = {}, dynamic = {}, group = {}, hasWrites = {} }
+    ---@type table<VM.FlowKey, VM.FieldWrite[]>
+    local groups = {}
     for _, point in ipairs(reached) do
         local writes
         for _, event in ipairs(point.events or {}) do
             if event.kind == 'field-write' and event.write then
                 writes = writes or {}
-                writes[#writes+1] = event.write
+                local write, key = event.write, event.key
+                writes[#writes+1] = write
+                writeIndex.all[#writeIndex.all+1] = write
+                if key == nil then
+                    writeIndex.dynamic[#writeIndex.dynamic+1] = write
+                else
+                    local group = groups[key] or {}
+                    groups[key] = group
+                    group[#group+1] = write
+                    writeIndex.group[write] = group
+                end
             end
         end
         if writes then
             pointWrites[point] = writes
-            total = total + #writes
+            writeIndex.hasWrites[point] = true
         end
     end
-    if total == 0 then
+    if #writeIndex.all == 0 then
         return
     end
-    local definite = solveDefiniteWrites(reached, predecessors, entry, pointWrites)
+    local definite = solveFieldWrites(reached, predecessors, entry, pointWrites, writeIndex.hasWrites)
     for _, point in ipairs(reached) do
+        -- 同一点内两次字段写入之间的可达写入相同。带接收者重绑定信息的列表不能共享。
+        graph.flowCheckpoint?()
+        local shared
         for index, event in ipairs(point.events or {}) do
-            if event.kind == 'read' then
+            if event.kind == 'field-write' then
+                shared = nil
+            elseif event.kind == 'read' then
                 local node = assert(event.node)
                 local kind = ast.kind[node]
                 if kind == 'field' or kind == 'safe-field'
                 or kind == 'read' and (not graph.definitions[node] or returnedTables[node]) then
-                    local writes = collectFieldWrites(
-                        point, index, predecessors, pointWrites, definite, entry
-                    )
-                    graph.fieldReadWrites[node] = writes
                     local receiver = ast.first[node]
                     local declaration = ast.kind[receiver] == 'read' and graph.definitions[receiver]
                     local sources = receiver and graph.valueReads[receiver]
-                    if declaration and sources and not graph.capturedWrites[declaration]
-                    and not graph.castReads[receiver] and not graph.declaredTypes[declaration] then
+                    local rebind = declaration and sources and not graph.capturedWrites[declaration]
+                        and not graph.castReads[receiver] and not graph.declaredTypes[declaration]
+                    local writes = not rebind and shared or collectFieldWrites(
+                        point, index, predecessors, pointWrites, definite, entry, writeIndex
+                    )
+                    graph.fieldReadWrites[node] = writes
+                    if not rebind then
+                        shared = writes
+                    else
                         for _, candidate in ipairs(writes) do
                             local target = ast.first[candidate.write.target]
                             local writeSources = target and graph.valueReads[target]

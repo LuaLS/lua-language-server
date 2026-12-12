@@ -1,4 +1,5 @@
-local converter = require 'feature.diagnostic.converter'
+local class = require 'class'
+local reports = require 'feature.diagnostic.reports'
 local track = require 'feature.diagnostic.generation'
 
 ---@param server LanguageServer
@@ -16,24 +17,25 @@ local function beginPull(server, task)
     return true
 end
 
----@param document Document
 ---@param scope Scope
----@return string
-local function makeResultId(document, scope)
-    local generation = document.diagnostic?.generation or scope.vm.generation
-    return ('{}:{}:{}' % { document.version, scope.configRevision, generation })
+---@param document Document
+---@return Feature.Diagnostic.File
+local function getFile(scope, document)
+    if not document.diagnostic then
+        document.diagnostic = New 'Feature.Diagnostic.File' (scope, document.file.uri)
+    end
+    return assert(document.diagnostic)
 end
 
----@async
-ls.capability.register('textDocument/diagnostic', function (server, params, task)
+ls.capability.register('textDocument/diagnostic', function (server, params, task) ---@async
     ---@cast params LSP.DocumentDiagnosticParams
     if not beginPull(server, task) then
         return
     end
     local uri = params.textDocument.uri
     ls.scope.waitReady(uri)
-    local scope = ls.scope.find(uri)
-    if not scope then
+    local document, scope = ls.scope.findDocument(uri)
+    if not document or not scope then
         task:resolve {
             kind     = ls.spec.DocumentDiagnosticReportKind.Full,
             resultId = uri,
@@ -41,93 +43,105 @@ ls.capability.register('textDocument/diagnostic', function (server, params, task
         }
         return
     end
-    local _, document = ls.feature.helper.awaitSnapshot(uri)
-    if not document then
-        task:resolve {
-            kind     = ls.spec.DocumentDiagnosticReportKind.Full,
-            resultId = uri,
-            items    = {},
-        }
-        return
+    local file = getFile(scope, document)
+    if not file:isCurrent(document) then
+        if reports.supportsRefresh(server) then
+            file:scheduleRefresh()
+        else
+            local _, err = file:ensureRefresh():await()
+            if err then
+                task:reject(err)
+                return
+            end
+        end
     end
-    local diagnostic = document.diagnostic
-    if not diagnostic then
-        diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
-        document.diagnostic = diagnostic
-    end
-    track(scope.vm, task)
-    local results, err = diagnostic:refreshNow():awaitChild()
-    if err then
-        task:reject(err)
-        return
-    end
-    local resultId = makeResultId(document, scope)
-    if params.previousResultId == resultId then
-        task:resolve {
-            kind     = ls.spec.DocumentDiagnosticReportKind.Unchanged,
-            resultId = resultId,
-        }
-        return
-    end
-    task:resolve {
-        kind     = ls.spec.DocumentDiagnosticReportKind.Full,
-        resultId = resultId,
-        items    = converter.convert(document, results, server.positionEncoding),
-    }
+    task:resolve(reports.read(server, document, file, params.previousResultId))
 end)
 
----@async
-ls.capability.register('workspace/diagnostic', function (server, params, task)
+---@param scope Scope
+---@param uris Uri[]
+---@return boolean
+local function needsRefresh(scope, uris)
+    for _, uri in ipairs(uris) do
+        local document = scope:getDocument(uri)
+        if document and not document.diagnostic?:isCurrent(document) then
+            return true
+        end
+    end
+    return false
+end
+
+ls.capability.register('workspace/diagnostic', function (server, params, task) ---@async
     ---@cast params LSP.WorkspaceDiagnosticParams
     if not beginPull(server, task) then
         return
     end
+    local progress <close> = ls.progress.request(task, nil, '读取工作区诊断', 0.5)
     local items = {}
     local previousResultIds = {}
+    local seen = {}
     for _, previous in ipairs(params.previousResultIds) do
         previousResultIds[previous.uri] = previous.value
     end
     local scopes = table.move(ls.scope.all, 1, #ls.scope.all, 1, {})
     for _, scope in ipairs(scopes) do
+        ls.scope.waitReady(scope.uri)
+        if not class.isValid(scope) then
+            task:cancel()
+            return
+        end
         if not scope.diagnostic then
             scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
         end
-        local refresh = scope.diagnostic:refreshNow()
-        refresh:onResolved(function ()
-            track(scope.vm, task)
-        end)
-        ---@type table<Uri, Feature.Diagnostic[]>
-        local results, err = refresh:awaitChild()
-        if err then
-            task:reject(err)
-            return
-        end
-        for uri, diagnostics in pairs(results) do
-            local document = scope:getDocument(uri)
-            if document then
-                local resultId = makeResultId(document, scope)
-                local item = {
-                    uri      = uri,
-                    resultId = resultId,
-                }
-                if document.file:isOpenedByClient() then
-                    item.version = document.version
+        local workspace = scope.diagnostic
+        local uris = workspace:collectUris()
+        if needsRefresh(scope, uris) then
+            local active = workspace.task
+            local pending = active and not active.resolved
+            if reports.supportsRefresh(server) then
+                workspace.awaitingReport = true
+                if not pending and not workspace.refreshTimer then
+                    workspace:refreshAfter(0.35)
                 end
-                if previousResultIds[uri] == resultId then
-                    item.kind = ls.spec.DocumentDiagnosticReportKind.Unchanged
-                else
-                    item.kind = ls.spec.DocumentDiagnosticReportKind.Full
-                    item.items = converter.convert(document, diagnostics, server.positionEncoding)
+            else
+                local refresh = pending and active or workspace:refreshNow()
+                local _, err = refresh:await()
+                if err then
+                    task:reject(err)
+                    return
+                end
+            end
+        end
+        track(scope.vm, task)
+        for _, uri in ipairs(uris) do
+            local document = scope:getDocument(uri)
+            if document and not seen[uri] and ls.scope.find(uri) == scope then
+                seen[uri] = true
+                local file = getFile(scope, document)
+                local item = reports.read(server, document, file, previousResultIds[uri])
+                item.uri = uri
+                if document.file:isOpenedByClient() and file.publishedVersion == document.version then
+                    item.version = document.file.clientVersion
                 end
                 items[#items+1] = item
             end
         end
     end
+    for uri in pairs(previousResultIds) do
+        if not seen[uri] then
+            items[#items+1] = { uri = uri, kind = 'full', items = {} }
+        end
+    end
     table.sort(items, function (left, right)
         return left.uri < right.uri
     end)
-
-    task:resolve {
-        items = items,
-    }
+    if params.partialResultToken then
+        for first = 1, #items, 64 do
+            local batch = table.move(items, first, math.min(first + 63, #items), 1, {})
+            server.client:notify('$/progress', { token = params.partialResultToken, value = { items = batch } })
+            task:delay()
+        end
+        items = {}
+    end
+    task:resolve { items = items }
 end)

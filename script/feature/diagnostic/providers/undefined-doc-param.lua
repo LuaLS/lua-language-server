@@ -30,8 +30,8 @@ end
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function undefinedDocParamProvider(param, callback)
-    local ast, text = param.ast, param.text
-    local annotations = annotationScope.build(ast, text)
+    local ast = param.ast
+    local annotations = annotationScope.get(param)
     local methods = collectMethodFunctions(ast)
     local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
@@ -39,7 +39,7 @@ local function undefinedDocParamProvider(param, callback)
         if kind == 'function' then
             local parameters = ast.first[node]
             local start = guide.getRange(ast, node)
-            local row = textUtil.rowOf(text, start)
+            local row = textUtil.rowOf(param, start)
             local group = annotationScope.groupAbove(annotations, row)
             if parameters and group then
                 local paramSet = {}

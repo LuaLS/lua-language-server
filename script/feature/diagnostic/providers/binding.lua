@@ -1,3 +1,4 @@
+local time = require 'bee.time'
 local guide = require 'parser.guide'
 local syntax = require 'feature.diagnostic.providers.syntax'
 
@@ -11,7 +12,24 @@ local relatedMessages = {
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function bindingProvider(param, callback)
-    local graph = param.scope.vm:getGraph(param.uri)
+    local vm = param.scope.vm
+    local task = ls.task.getCurrentTask()
+    local graph
+    if task and #param.ast.kind >= 4096 then
+        local deadline = time.monotonic() + 8
+        graph = vm:prepareGraph(param.uri, function () ---@async
+            if time.monotonic() < deadline then
+                return
+            end
+            task:delay()
+            while param.scope.activeCompletions > 0 do
+                ls.await.sleep(0.01)
+            end
+            deadline = time.monotonic() + 8
+        end)
+    else
+        graph = vm:getGraph(param.uri)
+    end
     if not graph then
         return
     end

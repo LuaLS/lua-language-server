@@ -133,7 +133,8 @@ end
 ---@param finish integer
 ---@param message string
 ---@param related? Feature.Diagnostic.Related[]
-function M.push(callback, code, start, finish, message, related)
+---@param fromParser? true
+function M.push(callback, code, start, finish, message, related, fromParser)
     ---@type Feature.Diagnostic
     local diagnostic = {
         code    = code,
@@ -142,6 +143,7 @@ function M.push(callback, code, start, finish, message, related)
         finish  = finish,
         message = message,
         data    = 'syntax',
+        fromParser = fromParser,
     }
     if related then
         diagnostic.related = related
@@ -172,28 +174,27 @@ function M.isInStringOrComment(ast, start, finish)
     return false
 end
 
----@async
----@param param Feature.Diagnostic.Param
+---@param uri Uri
+---@param ast LuaParser.Ast
 ---@param callback fun(diag: Feature.Diagnostic)
-local function syntaxProvider(param, callback)
-    if #param.errors == 0 then
-        return
-    end
-    for _, err in ipairs(param.errors) do
+function M.collect(uri, ast, callback)
+    for _, err in ipairs(ast.errors) do
         local code, message = M.describe(err.code)
         local related
         if err.related then
             related = {{
-                uri = param.uri,
+                uri = uri,
                 start = err.related.start,
                 finish = err.related.finish,
                 message = 'This block starts here.',
             }}
         end
-        M.push(callback, code, err.start, err.finish, message, related)
+        M.push(callback, code, err.start, err.finish, message, related, true)
     end
 end
 
-ls.feature.provider.diagnostic(syntaxProvider)
+ls.feature.provider.diagnostic(function (param, callback)
+    M.collect(param.uri, param.ast, callback)
+end)
 
 return M

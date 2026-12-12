@@ -820,6 +820,24 @@ return args[1] | args[2]
     } },
 }
 
+TEST [=[--[[@@@ alias(local, transparent) VisibleResult
+return c.value(false)
+]]]=] {
+    tree = { kind = 'chunk', { kind = 'cat-alias', data = '\nreturn c.value(false)\n',
+        { kind = 'cat-attributes',
+            { kind = 'cat-attribute', data = 'local' },
+            { kind = 'cat-attribute', data = 'transparent' },
+        },
+        { kind = 'cat-entry-name', data = 'VisibleResult' },
+    } },
+}
+
+TEST [=[--[[@@@ alias(unknown, transparent) Ignored
+return c.value(false)
+]]]=] {
+    tree = { kind = 'chunk', { kind = 'cat-block' } },
+}
+
 TEST [=[--[[@@@ alias(local) Hidden
 return args[1]
 ]]]=] {

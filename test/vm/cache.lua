@@ -27,6 +27,77 @@ end
 
 do
     local vm = newVM()
+    local code = [[
+---@class Library
+local lib = {}
+---@class Library.Options
+---@field overwrite integer
+lib.options = { overwrite = 1, extra = true }
+---@class Unrelated
+---@field next Unrelated
+
+lib.mode = ''
+---@class Replaced
+lib.entry = {}
+lib.entry = { changed = true }
+return lib
+]]
+    vm:setParseState('library.lua', 1, 1)
+    lt.assertEquals(vm:parseSnapshot({
+        awaitRequest = function () return snapshot.parse(code) end,
+    }, 'library.lua', { text = code, version = 1, configRevision = 1 }), true)
+    local lib, exported = vm:getModuleReturn('library.lua')
+    lt.assertEquals(exported, true)
+    local options, found = ls.vm.evaluateTypeField(vm, lib, 'options')
+    lt.assertEquals(found, true)
+    lt.assertEquals(ls.vm.viewValue(options), 'Library.Options')
+    lt.assertEquals(ls.vm.viewValue((ls.vm.evaluateTypeField(vm, options, 'overwrite'))), 'integer')
+    lt.assertEquals((ls.vm.evaluateTypeField(vm, options, 'extra')), true)
+    lt.assertEquals((ls.vm.evaluateTypeField(vm, lib, 'mode')), '')
+    local entry = ls.vm.evaluateTypeField(vm, lib, 'entry')
+    lt.assertEquals((ls.vm.evaluateTypeField(vm, entry, 'changed')), true)
+    local _, node = publishCode(vm, 'caller.lua', [[
+---@type Library
+local lib
+return lib.options.overwrite
+]])
+    expectType(vm, 'caller.lua', node, 'integer')
+end
+
+do
+    local vm = newVM()
+    local ast = snapshot.parse [[
+---@class Bound
+---@field x integer
+---@field y? string
+local t = {}
+t.x = 3
+if flag then
+    print(t.x)
+end
+if t.y then print(t.y) end
+local function read()
+    if t.y then print(t.y) end
+    print(t.x)
+    t.x = 7
+    print(t.x)
+end
+]]
+    vm:publish('contract.lua', ast)
+    local graph = assert(vm:getGraph('contract.lua'))
+    local views = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' and not graph.fieldWritesByNode[node] then
+            local value, complete = vm:evaluate('contract.lua', node)
+            lt.assertEquals(complete, true)
+            views[#views+1] = ls.vm.viewValue(value)
+        end
+    end
+    lt.assertEquals(views, { 'integer', 'string | nil', 'string | nil', 'string | nil', 'string', 'integer', '7' })
+end
+
+do
+    local vm = newVM()
     local lines = { 'local object = { child = {} }' }
     for index = 1, 12 do
         lines[#lines+1] = 'object.child.key{} = {}' % { index, index }
@@ -94,7 +165,219 @@ return value
     expectType(vm, 'caller.lua', read, 'integer')
 end
 
--- 重发同一份快照保留缓存；替换任一文件的快照使整代缓存失效。
+-- 其他文件共享每个来源的末次写入，来源文件自身仍按读点过滤。
+do
+    local vm = newVM()
+    local source = 'source.lua'
+    local ast = snapshot.parse('Shared = 1\nShared = 2')
+    vm:publish(source, ast)
+    local _, read = publishCode(vm, 'caller.lua', 'return Shared')
+    local other = select(2, publishCode(vm, 'other.lua', 'return Shared'))
+    local writes = assert(vm:getSharedEnvironmentWrites('caller.lua', read, 'Shared'))
+    assert(writes[source])
+    assert(rawequal(writes, vm:getSharedEnvironmentWrites('other.lua', other, 'Shared')))
+    local early = assert(vm:getSharedEnvironmentWrites(source, ast.root, 'Shared', 0))
+    assert(not early[source])
+    local middle = assert(vm:getSharedEnvironmentWrites(source, ast.root, 'Shared', #'Shared = 1'))
+    assert(middle[source] and middle[source] ~= writes[source])
+    lt.assertEquals(vm:evaluate('caller.lua', read), 2)
+
+    vm:publish(source, snapshot.parse('Shared = 3'))
+    lt.assertEquals(vm:evaluate('caller.lua', read), 3)
+    vm:publish(source, nil)
+    assert(not vm:getSharedEnvironmentWrites('caller.lua', read, 'Shared'))
+
+    vm:publish(source, snapshot.parse('local env = _ENV\nenv.Shared = 4'))
+    local direct = assert(vm:getSharedEnvironmentWrites('caller.lua', read, 'Shared'))
+    assert(direct[source] and not vm.latestGlobalWrites.Shared)
+end
+
+-- 局部表写入无需流分析。改写为共享环境后，必须按读点判断。
+do
+    local vm = newVM()
+    local uri = 'environment.lua'
+    vm:publish(uri, snapshot.parse('local t = {}\nt.extra = 1'))
+    assert(not vm:hasSharedEnvironmentDeclaration(uri, 'extra'))
+    assert(not assert(vm:getBindings(uri)).flowReady)
+    vm:publish(uri, snapshot.parse('local t = {}\nt = _ENV\nt.extra = 1'))
+    assert(vm:hasSharedEnvironmentDeclaration(uri, 'extra'))
+    assert(assert(vm:getBindings(uri)).flowReady)
+end
+
+-- 只有绑定能排除全部环境别名时，才跳过重赋值的流分析。
+do
+    local vm = newVM()
+    local uri = 'writes.lua'
+    vm:publish(uri, snapshot.parse('local t = {}\nt = make()\nt = {}\nt.extra = 1'))
+    assert(not vm:hasSharedEnvironmentDeclaration(uri, 'extra'))
+    assert(not assert(vm:getBindings(uri)).flowReady)
+    vm:publish(uri, snapshot.parse('local t, other = {}, {}\nt = (other)\nt.extra = 1'))
+    assert(not vm:hasSharedEnvironmentDeclaration(uri, 'extra'))
+    assert(not assert(vm:getBindings(uri)).flowReady)
+    vm:publish(uri, snapshot.parse('local t, other = {}, {}\nother = _ENV\nt = other\nt.extra = 1'))
+    assert(vm:hasSharedEnvironmentDeclaration(uri, 'extra'))
+    vm:publish(uri, snapshot.parse('local t = {}\nt = (_ENV)\nt.extra = 1'))
+    assert(vm:hasSharedEnvironmentDeclaration(uri, 'extra'))
+    assert(assert(vm:getBindings(uri)).flowReady)
+end
+
+-- 外部全局类的简单读取可直接枚举。强制建图后名称、声明和函数签名仍一致。
+do
+    local vm = newVM()
+    local uri = 'caller.lua'
+    vm:publish('lib.lua', snapshot.parse([[
+---@class Library
+---@field limit integer
+Library = {}
+function Library.run(x) end
+]]))
+    local _, read = publishCode(vm, uri, 'return Library')
+    assert(vm:getStableCompletionReceiver(uri, 0, 'Library') == read)
+    local keys = vm:getNumericFieldCompletionKeys(uri, read)
+    local names, records = vm:getFieldCompletionNames(uri, read)
+    assert(names.run and names.limit and records.run and records.limit)
+    assert(not vm:isFieldCompletionFunction(uri, read, 'limit'))
+    assert(not assert(vm:getBindings(uri)).flowReady)
+    assert(vm:getGraph(uri))
+    local fullNames, fullRecords = vm:getFieldCompletionNames(uri, read)
+    lt.assertEquals(names, fullNames)
+    lt.assertEquals(keys, vm:getNumericFieldCompletionKeys(uri, read))
+    lt.assertEquals(records.run[1].sources, fullRecords.run[1].sources)
+    lt.assertEquals(records.run[1].value, fullRecords.run[1].value)
+
+    local function fallback(code)
+        local _, node = publishCode(vm, uri, code .. '\nreturn Library')
+        assert(not vm:getStableCompletionReceiver(uri, #code + 1, 'Library'), code)
+        local fields = vm:getFieldCompletionNames(uri, node)
+        assert(assert(vm:getBindings(uri)).flowReady, code)
+        return fields
+    end
+    assert(fallback('local Library = { other = true }').other)
+    assert(fallback('Library.extra = true').extra)
+    fallback('Library[key] = true')
+    fallback('local _ENV = { Library = {} }')
+    fallback('_ENV = { Library = {} }')
+    fallback('---@cast Library table')
+    vm:publish('other.lua', snapshot.parse('Library = {}'))
+    fallback('')
+end
+
+-- 局部类的稳定接收者只靠声明和方法签名即可补全。无返回注解时仍需求解函数体。
+do
+    local vm = newVM()
+    local uri = 'api.lua'
+    local source = [[
+---@class Api
+---@field [1] string
+local api = {}
+---@param n integer
+---@return integer
+function api.run(n) return n end
+]]
+    vm:publish(uri, snapshot.parse(source))
+    local receiver = assert(vm:getStableCompletionReceiver(uri, #source, 'api'))
+    local keys = vm:getNumericFieldCompletionKeys(uri, receiver)
+    local names, records = vm:getFieldCompletionNames(uri, receiver)
+    assert(keys[1] and names.run)
+    lt.assertEquals(ls.vm.viewSignature(records.run[1].value), 'function api.run(n: integer)\n  -> integer')
+    assert(not assert(vm:getBindings(uri)).flowReady)
+    local combined = {}
+    local all = vm:getFieldCompletionNames(uri, receiver, combined)
+    lt.assertEquals(all, names)
+    lt.assertEquals(combined, keys)
+    assert(not assert(vm:getBindings(uri)).flowReady)
+
+    local untyped = source .. 'function api.count() return 42 end\n'
+    vm:publish(uri, snapshot.parse(untyped))
+    receiver = assert(vm:getStableCompletionReceiver(uri, #untyped, 'api'))
+    local _, updated = vm:getFieldCompletionNames(uri, receiver)
+    lt.assertEquals(ls.vm.viewSignature(updated.count[1].value), 'function api.count()\n  -> 42')
+    assert(assert(vm:getBindings(uri)).flowReady)
+end
+
+-- 方法节点与同名重载共享绑定索引，更新快照时撤销旧的冒号声明。
+do
+    local vm = newVM()
+    local uri = 'method.lua'
+    local ast = snapshot.parse('local api = {}\nfunction api:run() end')
+    vm:publish(uri, ast)
+    local graph = assert(vm:getBindings(uri))
+    local node, name = next(graph.functionNames)
+    assert(node and name)
+    assert(ls.vm.isMethodSignature(vm, { uri = uri, node = node }))
+    assert(ls.vm.isMethodSignature(vm, { uri = uri, node = ast.root, name = name }))
+    assert(not graph.flowReady)
+    vm:publish(uri, snapshot.parse('local api = {}\nfunction api.run() end'))
+    assert(not ls.vm.isMethodSignature(vm, { uri = uri, node = node, name = name }))
+end
+
+-- 局部类的写入只查声明文件。替换为全局绑定后另一个文件的写入可见。
+do
+    local vm = newVM()
+    local uri = 'owner.lua'
+    local function publishClass(binding)
+        vm:publish(uri, snapshot.parse('---@class Service\n' .. binding .. ' = {}\napi.localField = 1'))
+        local declarations = assert(vm:getClassDeclarations('Service'))
+        return { uri = uri, node = declarations[uri][1] }
+    end
+    vm:publish('extension.lua', snapshot.parse('api.extra = 2'))
+    local scoped = publishClass('local api')
+    assert(vm:getClassFieldWrites(scoped, 'localField'))
+    assert(not vm:getClassFieldWrites(scoped, 'extra'))
+    assert(not vm.graphs['extension.lua'])
+    vm:publish('unrelated.lua', snapshot.parse('other.extra = 3'))
+    vm:publish('shadow.lua', snapshot.parse('local api = {}\napi.extra = 4'))
+    local shared = publishClass('api')
+    local writes = assert(vm:getClassFieldWrites(shared, 'extra'))
+    lt.assertEquals(#writes['extension.lua'], 1)
+    assert(not writes['shadow.lua'] and not writes['unrelated.lua'])
+    assert(not vm.graphs['unrelated.lua'])
+end
+
+-- 合并类的补全记录要与完整字段查询选中相同的声明和写入。
+do
+    local vm = newVM()
+    local classField = require 'vm.class-field'
+    vm:publish('a.lua', snapshot.parse [[
+---@class Service
+local a = {}
+function a.open(x) end
+]])
+    vm:publish('b.lua', snapshot.parse [[
+---@class Service
+local b = {}
+function b.open(y) end
+function b.close() end
+]])
+    local function check()
+        local value = assert(ls.vm.evaluateNamedType(vm, 'a.lua', 'Service'))
+        local records = {}
+        local names = ls.vm.getTypeFieldCompletionNames(vm, value, 'a.lua', records)
+        for _, key in ipairs { 'open', 'close' } do
+            local full = assert(classField.record(vm, value.classes, key))
+            assert(names[key] and records[key])
+            lt.assertEquals(records[key].sources, full.sources)
+            lt.assertEquals(ls.vm.viewValue(records[key].value), ls.vm.viewValue(full.value))
+        end
+    end
+    check()
+    vm:publish('base.lua', snapshot.parse [[
+---@class Base
+local base = {}
+function base.close() end
+---@class Service: Base
+local extended = {}
+function extended.finish() end
+]])
+    check()
+    vm:publish('base.lua', snapshot.parse [[
+---@class Service
+---@field ['open'] integer
+]])
+    check()
+end
+
+-- 重发同一份快照保留缓存。替换文件时保留其他文件的绑定图，清除所有求值。
 do
     local vm = newVM()
     local first, firstRead = publishCode(vm, 'a.lua', [[
@@ -105,7 +388,11 @@ do
     local value = 'second'
     return value
     ]])
+    local bindings = assert(vm:getBindings('a.lua'))
+    assert(not bindings.flowReady)
+    assert(vm:getBindings('a.lua') == bindings)
     local firstValue = expectType(vm, 'a.lua', firstRead, '1')
+    assert(bindings.flowReady and vm:getGraph('a.lua') == bindings)
     local secondValue = expectType(vm, 'b.lua', secondRead, ls.vm.viewValue('second'))
 
     local firstGraph, secondGraph = vm.graphs['a.lua'], vm.graphs['b.lua']
@@ -133,12 +420,13 @@ do
     lt.assertEquals(remainingLocations['b.lua'], nil)
     local renamedLocations = assert(vm:getDeclarations('renamed'))
     lt.assertEquals(renamedLocations['b.lua'][1], firstLocalName(updated))
-    lt.assertEquals(next(vm.graphs), nil)
+    assert(vm.graphs['a.lua'] == firstGraph)
+    lt.assertEquals(vm.graphs['b.lua'], nil)
     lt.assertEquals(next(vm.values), nil)
 
     expectType(vm, 'a.lua', firstRead, '1')
     expectType(vm, 'b.lua', updatedRead, 'false')
-    assert(vm.graphs['a.lua'] ~= firstGraph)
+    assert(vm.graphs['a.lua'] == firstGraph)
     assert(vm.graphs['b.lua'] ~= secondGraph)
     assert(vm.values['a.lua'] ~= firstValues)
     assert(vm.values['b.lua'] ~= secondValues)

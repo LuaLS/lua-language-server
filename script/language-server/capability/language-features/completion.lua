@@ -1,26 +1,119 @@
-ls.capability.registerCapability.completionProvider = {
-    resolveProvider = true,
-    completionItem = {
-        labelDetailsSupport = true,
-    },
-    triggerCharacters = { '.', ':', ' ', '=', "'", '"', },
-}
+local view = require 'scope.completion-view'
+local resolve = require 'language-server.capability.language-features.completion-resolve'
+local options = require 'language-server.capability.language-features.completion-options'
+
+ls.capability.registerCapability.completionProvider = options.options()
+
+--- 只允许触发符后新增同一个名称的前缀。接收者、行尾及其他位置必须完全未变。
+---@param original string
+---@param current string
+---@param offset integer
+---@param trigger? string
+---@return integer?
+local function prefixGrowth(original, current, offset, trigger)
+    if (trigger ~= '.' and trigger ~= ':') or original:sub(offset, offset) ~= trigger then
+        return nil
+    end
+    local added = #current - #original
+    if added <= 0 or not current:sub(offset + 1, offset + added):match('^[%a_][%w_]*$')
+    or original:sub(1, offset) ~= current:sub(1, offset)
+    or original:sub(offset + 1) ~= current:sub(offset + added + 1) then
+        return nil
+    end
+    return added
+end
 
 ---@async
 ls.capability.register('textDocument/completion', function (server, params, task)
     ---@cast params LSP.CompletionParams
 
-    -- 防抖
-    ls.await.sleep(0)
-
     local uri = params.textDocument.uri
-    local document = ls.scope.findDocument(uri)
-    if not document then
+    local document, scope = ls.scope.findDocument(uri)
+    if not document or not scope or not scope.config:get(uri, 'Lua.completion.enable') then
         return
     end
 
+    local trigger = params.context?.triggerCharacter
+    if (trigger == '\n' or trigger == '{' or trigger == ',')
+    and scope.config:get(uri, 'editor.acceptSuggestionOnEnter') ~= 'off' then
+        return
+    end
+    local snippets = server.client.capabilities.textDocument?.completion?.completionItem?.snippetSupport == true
     local converter = document:makeLSPConverter(server.positionEncoding)
-    local items = ls.feature.completion(uri, converter:at(params.position))
+    local offset = converter:at(params.position)
+    local original = document.text
+    local version = document.version
+    local revision = scope.configRevision
+    local session = document.file.clientSession
+    local foreground <close> = scope:beginCompletion()
+    if ls.tracy then
+        ls.tracy.message('completion.request ' .. version)
+    end
+    -- 让已经排队的编辑和取消先到达，再取当前快照。
+    ls.await.sleep(0)
+    local added = 0
+    local function collect(stable)
+        local zone <close> = ls.tracy and ls.tracy.zone('completion.response')
+        return ls.feature.completion(uri, offset, {
+            context = params.context,
+            snippetSupport = snippets,
+            deferMetadata = true,
+            view = stable,
+        })
+    end
+    local items
+    while true do
+        if ls.scope.findDocument(uri) ~= document or scope.configRevision ~= revision
+        or document.file.clientSession ~= session then
+            return
+        end
+        if version ~= document.version then
+            local growth = prefixGrowth(original, document.text, offset, trigger)
+            if not growth or growth <= added then
+                return
+            end
+            added = growth
+            version = document.version
+        end
+        local stable = view.at(document, offset + added)
+        if stable then
+            items = collect(stable)
+            if #items > 0 then
+                if ls.tracy then
+                    ls.tracy.message('completion.reuse ' .. stable.version)
+                end
+                break
+            end
+        end
+        if scope:awaitSnapshot(uri) then
+            items = collect(nil)
+            break
+        end
+        if version == document.version then
+            return
+        end
+    end
+    if #items == 0 or ls.scope.findDocument(uri) ~= document or document.version ~= version
+    or document.file.clientSession ~= session or scope.configRevision ~= revision then
+        return
+    end
+    local batch = resolve.begin(server, document, scope, offset + added)
+
+    -- 客户端会自行跟踪输入中的前缀。编辑范围要投影回请求发出时的文本。
+    local function range(first, last)
+        if added == 0 or last <= offset then
+            return converter:range(first, last)
+        end
+        local start = converter:position(first)
+        local finish = converter:position(last)
+        if start.line == params.position.line and first > offset then
+            start.character = math.max(params.position.character, start.character - added)
+        end
+        if finish.line == params.position.line then
+            finish.character = math.max(params.position.character, finish.character - added)
+        end
+        return { start = start, ['end'] = finish }
+    end
 
     -- 将 CompletionItem[] 转换为 LSP.CompletionItem[]（用正确编码的 range 替换字节偏移）
     ---@param item CompletionItem
@@ -32,7 +125,7 @@ ls.capability.register('textDocument/completion', function (server, params, task
         ---@type LSP.TextEdit?
         local lspTE
         if te then
-            lspTE = { range = converter:range(te.start, te.finish), newText = te.newText }
+            lspTE = { range = range(te.start, te.finish), newText = te.newText }
         end
 
         ---@type LSP.TextEdit[]?
@@ -40,7 +133,7 @@ ls.capability.register('textDocument/completion', function (server, params, task
         if ates then
             lspAtes = {}
             for j, ate in ipairs(ates) do
-                lspAtes[j] = { range = converter:range(ate.start, ate.finish), newText = ate.newText }
+                lspAtes[j] = { range = range(ate.start, ate.finish), newText = ate.newText }
             end
         end
 
@@ -70,7 +163,12 @@ ls.capability.register('textDocument/completion', function (server, params, task
     ---@type LSP.CompletionItem[]
     local lspItems = {}
     for i, item in ipairs(items) do
-        lspItems[i] = toLSPItem(item)
+        if snippets or item.insertTextFormat ~= 2 then
+            local result = toLSPItem(item)
+            result.sortText = result.sortText or ('%06d'):format(i)
+            resolve.prepare(batch, result, i, item.metadata)
+            lspItems[#lspItems+1] = result
+        end
     end
 
     if #lspItems == 0 then
@@ -83,5 +181,6 @@ end)
 ls.capability.register('completionItem/resolve', function (server, params, task)
     ---@cast params LSP.CompletionItem
 
+    resolve.resolve(server, params)
     task:resolve(params)
 end)

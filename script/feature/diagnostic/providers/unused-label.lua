@@ -7,7 +7,7 @@ local newCheckpoint = require 'feature.diagnostic.checkpoint'
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unusedLabelProvider(param, callback)
     local ast = param.ast
-    local blocks = blockScope.build(ast)
+    local blocks = blockScope.get(param)
     local checkpoint = newCheckpoint(500)
 
     local labelMap = {}

@@ -43,7 +43,7 @@
 
 - 断言：可见的同名别名求值取联合，若同名类可见则只取类。类的直接字段优先于继承字段，跨文件普通同键按文件名和 URI 顺序取第一项，反转发布次序不改变结果。类贡献换代立即更新后续查询；别名有循环时不缓存部分联合。普通签名按声明文件解析类型，并保留固定返回中的 `nil` 空槽。
 - 证据：`test/vm/evaluation.lua`、`test/vm/cache.lua`。新用例分别在接入前失败于同名别名未完成、后续声明字段未完成、签名参数退回 `any`；接入后 `--test vm` 和当前启用的全量测试通过。内置目录仍为 2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。目标工程语义诊断改前、改后、移除和新增均不可测。
-- 代码：`script/vm/ast.lua` 的命名类型声明收集、`script/vm/semantic.lua` 的 `evaluateType`、`evaluateClassField` 与 `declaredSignature`。
+- 代码：`script/vm/ast.lua` 的命名类型声明收集、`script/vm/annotation.lua` 的 `evaluateType`、`script/vm/class-field.lua` 的 `evaluateClassField` 与 `script/vm/signature.lua` 的 `declaredSignature`。
 - 状态：成立。
 
 ## S6 内置类型经注解、别名和普通签名共享求值
@@ -148,7 +148,7 @@
 
 - 断言：`---@type fun(): (boolean, number)` 后 `F = xxx`，读取 `F` 得到该签名，`R1, R2 = F()` 按位置得 `boolean`、`number`；泛型函数类型按实参实例化（`fun<T>(x: T): T[]` → `1[]`）。多目标赋值时尾调用按显式右值个数偏移取返回位。
 - 证据：`test/vm/coder.lua`。修复前全局赋值目标不绑定声明类型，读取与调用均不完成。
-- 代码：`script/vm/ast.lua` 的 `bindBlock`（`declaredTypeKinds` 含 `cat-function`，赋值目标按位置绑定）与 `bindAssignment`（`position - valueCount + 1` 槽位），`script/vm/field.lua` 的 `evaluateEnvironmentField` 优先返回声明类型。
+- 代码：`script/vm/ast.lua` 的 `bindBlock`（`declaredTypeKinds` 含 `cat-function`，赋值目标按位置绑定）与 `bindAssignment`（`position - valueCount + 1` 槽位），`script/vm/environment-field.lua` 的 `evaluateEnvironmentField` 优先返回声明类型。
 - 状态：成立。
 
 ## S21 `---@generic` 声明式签名
@@ -333,3 +333,8 @@
   touch 该文件后消失；目标工程侧同一现象见[诊断实践纪要](../../../../docs/diagnostic-history.md)第二十四轮（缓存 30 条 vs 重算 63 条）
 - 代码：`script/feature/diagnostic/file.lua` 的 `refreshNow`（缓存判断在 task 体内）
 - 状态：成立（2026-09-30）
+
+## 静态全局写入的最近来源（2026-12-12）
+
+- 断言：相同 VM 代数内，没有该名候选写入的两个文件可共享各来源末次静态写入的节点。来源文件内部读点可能只能看见前一次写入，甚至看不到写入。通过环境别名的字段写入不能复用这份静态结果。
+- 证据：`test/vm/cache.lua` 对比两个调用方、首个写入之前及两次写入之间，继续验证替换、移除和通过局部环境别名重新写入。见 `script/vm/ast.lua` 与 `script/vm/vm.lua`。

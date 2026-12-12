@@ -1,29 +1,6 @@
+local writeTargets = require 'feature.write-targets'
 local guide = require 'parser.guide'
 local newCheckpoint = require 'feature.diagnostic.checkpoint'
-
---- 收集赋值目标读点，纯写入不算使用。
----@async
----@param ast LuaParser.Ast
----@return table<integer, true>
-local function writeTargets(ast)
-    local checkpoint = newCheckpoint(500)
-    local targets = {}
-    for node, kind in ipairs(ast.kind) do
-        checkpoint()
-        if kind == 'assign' then
-            local target = ast.first[node]
-            for _ = 1, ast.data[node] do
-                checkpoint()
-                if not target then
-                    break
-                end
-                targets[target] = true
-                target = ast.next[target]
-            end
-        end
-    end
-    return targets
-end
 
 --- 判断局部名是否带 `close` 属性。
 ---@param ast LuaParser.Ast
@@ -40,12 +17,12 @@ end
 local function unusedLocalProvider(param, callback)
     local ast = param.ast
     local graph = param.scope.vm:getGraph(param.uri)
-    local targets = writeTargets(ast)
-    local used = {}
     local checkpoint = newCheckpoint(500)
+    local targets = writeTargets.getAsync(ast, checkpoint)
+    local used = {}
     for read, readKind in ipairs(ast.kind) do
         checkpoint()
-        if readKind == 'read' and not targets[read] then
+        if readKind == 'read' and not targets.assignments[read] then
             local declaration = graph?.definitions?[read]
             if declaration then
                 used[declaration] = true

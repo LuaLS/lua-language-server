@@ -41,9 +41,10 @@ end
 ---@param signature VM.Signature
 ---@param index integer
 ---@param actual VM.Value?
+---@param comparisons table<any, any>
 ---@return boolean accepted
 ---@return string? expectedView
-local function accepts(vm, uri, signature, index, actual)
+local function accepts(vm, uri, signature, index, actual, comparisons)
     local entry = ls.vm.signatureParameterAt(signature, index)
     if not entry or (actual == nil and entry.optional) then
         return true
@@ -52,7 +53,7 @@ local function accepts(vm, uri, signature, index, actual)
     if not hasExpected then
         return true
     end
-    if ls.vm.canCast(actual, expect) == false then
+    if ls.vm.canCast(actual, expect, comparisons) == false then
         return false, view
     end
     return true
@@ -65,17 +66,18 @@ end
 ---@param index integer
 ---@param actual VM.Value?
 ---@param methodCall boolean
+---@param comparisons table<any, any>
 ---@param checkpoint async fun()
 ---@return boolean accepted
 ---@return string? expectedView
-local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, checkpoint)
+local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint)
     ---@async
     local function acceptsSignature(signature, actualValue)
         local parameterIndex = index
         if methodCall and info.hasDeclaredReceiverParameter(vm, signature) then
             parameterIndex = parameterIndex + 1
         end
-        return accepts(vm, uri, signature, parameterIndex, actualValue)
+        return accepts(vm, uri, signature, parameterIndex, actualValue, comparisons)
     end
     ---@async
     ---@param value? VM.Value
@@ -169,7 +171,8 @@ local function paramTypeMismatchProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
     local checkpoint = newCheckpoint(500)
-    local beforeQuery = newCheckpoint(1)
+    -- 只在本文件的本轮参数检查中复用非泛型类字段。递归标记在每次比较结束时清除。
+    local comparisons = {}
     for node, kind in ipairs(ast.kind) do
         checkpoint()
         if kind == 'call' or kind == 'safe-call' then
@@ -177,8 +180,7 @@ local function paramTypeMismatchProvider(param, callback)
             if arguments[1] then
                 local callee = ast.first[node]
                 local methodCall = info.isMethodCall(ast, node)
-                beforeQuery()
-                local value = callee and vm:evaluate(uri, callee)
+                local value = callee and param.getCallable(callee)
                 local signatures = {}
                 info.each(value, function (signature)
                     signatures[#signatures+1] = signature
@@ -195,6 +197,7 @@ local function paramTypeMismatchProvider(param, callback)
                                 index,
                                 slot.value,
                                 methodCall,
+                                comparisons,
                                 checkpoint
                             )
                             if not accepted and expectedView then

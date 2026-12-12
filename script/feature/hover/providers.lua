@@ -244,6 +244,51 @@ local function viewHoverSignature(param, signature)
         return document.text:sub(start + 1, finish)
     end)
 end
+--- 调用处只展示匹配的重载。无法确定实参时保留声明签名。
+---@param param Feature.Hover.Param
+---@param callee integer
+---@param signatures VM.Signature[]
+---@param overload boolean
+---@return VM.Signature[]?
+local function callSignatures(param, callee, signatures, overload)
+    local ast = param.snapshot
+    return param.vm:withEvaluation(function (context)
+        local call, complete = ls.vm.evaluateCallArguments(context, param.uri, ast, callee)
+        if not complete or not call then
+            return nil
+        end
+        local matches = {}
+        if overload then
+            for _, arguments in ipairs(call.arguments.alternatives or { call.arguments }) do
+                local candidates = ls.vm.selectCallOverloadSignatures(context, param.uri, ast, callee, signatures, {
+                    arguments = arguments,
+                    tableLiterals = call.tableLiterals,
+                    tableValueNodes = call.tableValueNodes,
+                })
+                if not candidates then
+                    return nil
+                end
+                for _, candidate in ipairs(candidates) do
+                    matches[candidate] = true
+                end
+            end
+        end
+        local result = {}
+        for _, signature in ipairs(signatures) do
+            if not overload or matches[signature] then
+                local instance
+                if next(signature.generics) then
+                    local pack, ok = ls.vm.evaluateSignatureCall(context, param.uri, ast, callee, signature, call)
+                    if ok then
+                        instance = pack?.signature
+                    end
+                end
+                result[#result+1] = instance or signature
+            end
+        end
+        return result
+    end)
+end
 
 --- 追加函数签名的展示行。
 ---@param items Feature.Hover.Item[]
@@ -251,56 +296,35 @@ end
 ---@param param Feature.Hover.Param
 ---@param target integer
 local function pushSignatures(items, value, param, target)
-    if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
-        items[#items+1] = { label = viewHoverSignature(param, value) }
-    elseif ls.vm.isOverloadSet(value) then
+    local signatures
+    local overload = ls.vm.isOverloadSet(value)
+    if overload then
         ---@cast value VM.OverloadSet
-        local signatures = value.signatures
+        signatures = value.signatures
+    elseif ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        signatures = { value }
+    else
+        return
+    end
+    if overload or next(signatures[1].generics) then
         local ast = param.snapshot
         for _, source in ipairs(param.sources) do
             if ls.vm.isCall(ast.kind[source]) then
-                local callee = ast.first[source]
+                local callee = assert(ast.first[source])
                 local unwrapped = callee
                 while ast.kind[unwrapped] == 'paren' do
                     unwrapped = ast.first[unwrapped]
                 end
                 if unwrapped == target then
-                    local selected = param.vm:withEvaluation(function (context)
-                        local call, complete = ls.vm.evaluateCallArguments(context, param.uri, ast, callee)
-                        if not complete or not call then
-                            return nil
-                        end
-                        local matches = {}
-                        for _, arguments in ipairs(call.arguments.alternatives or { call.arguments }) do
-                            local candidates = ls.vm.selectCallOverloadSignatures(context, param.uri, ast, callee, signatures, {
-                                arguments = arguments,
-                                tableLiterals = call.tableLiterals,
-                                tableValueNodes = call.tableValueNodes,
-                            })
-                            if not candidates then
-                                return nil
-                            end
-                            for _, candidate in ipairs(candidates) do
-                                matches[candidate] = true
-                            end
-                        end
-                        local result = {}
-                        for _, signature in ipairs(signatures) do
-                            if matches[signature] then
-                                result[#result+1] = signature
-                            end
-                        end
-                        return result
-                    end)
-                    signatures = selected or signatures
+                    signatures = callSignatures(param, callee, signatures, overload) or signatures
                     break
                 end
             end
         end
-        for _, signature in ipairs(signatures) do
-            items[#items+1] = { label = viewHoverSignature(param, signature) }
-        end
+    end
+    for _, signature in ipairs(signatures) do
+        items[#items+1] = { label = viewHoverSignature(param, signature) }
     end
 end
 
@@ -603,76 +627,30 @@ end
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]?
 local function globalReceiverItems(param, nodeId)
-    local uri = param.uri
-    local ast = param.snapshot
-    local document = param.document
-    local vm = param.vm
+    local uri, ast, vm = param.uri, param.snapshot, param.vm
     local graph = assert(vm:getGraph(uri))
-    local items = {}
-    do
-        local fieldNode = findEnclosing(ast, nodeId, fieldKinds)
-        if fieldNode then
-            local receiver = ast.first[fieldNode]
-            local nameNode = receiver and ast.next[receiver]
-            if receiver and nameNode then
-                local globalBase = ast.kind[receiver] == 'read'
-                    and not graph.definitions[receiver]
-                    and ls.vm.sharedGlobalName(graph, ast, receiver) ~= nil
-                local fieldWrite = graph.globalFieldWritesByNode?[fieldNode]
-                local declaration = findEnclosing(ast, nodeId, declarationKinds)
-                if globalBase and receiver == nodeId and fieldWrite
-                and not declaration
-                and fieldPrefix(graph, ast, vm, uri, fieldNode) == 'global' then
-                    local value, complete = vm:withEvaluation(function (context)
-                        return ls.vm.evaluateEnvironmentField(
-                            context, uri, nodeId, ast.data[nodeId], fieldWrite.finish
-                        )
-                    end)
-                    items[1] = {
-                        label = 'global {}: {}' % { ast.data[nodeId], viewType(value, complete) },
-                    }
-                    return items
-                end
-                if not globalBase then
-                    return nil
-                end
-                if declaration
-                and ast.kind[declaration] == 'function-declaration'
-                and ast.first[declaration] == fieldNode then
-                    local classUri, classNode = vm:getClassTypeDeclaration(uri, receiver)
-                    if classUri and classNode then
-                        local classAst = assert(vm.files[classUri])
-                        items[1] = {
-                            label = 'global {}: {}' % { ast.data[receiver], classAst.data[classNode] },
-                        }
-                        pushDeclaredClassView(items, vm, classAst, classNode, nil, true)
-                        return items
-                    end
-                end
-                local value, complete = vm:evaluateFieldWrite(uri, fieldNode)
-                if not value and not complete then
-                    value, complete = vm:evaluate(uri, fieldNode)
-                end
-                local receiverStart, receiverFinish = guide.getRange(ast, receiver)
-                local receiverName = ast.kind[receiver] == 'read'
-                    and ast.data[receiver]
-                    or document.text:sub(receiverStart + 1, receiverFinish)
-                local name = '{}.{}' % { receiverName, ast.data[nameNode] }
-                items[1] = {
-                    label = '{} {}: {}' % {
-                        fieldPrefix(graph, ast, vm, uri, fieldNode),
-                        name,
-                        viewType(value, complete),
-                    },
-                }
-                if complete then
-                    pushSignatures(items, value, param, fieldNode)
-                end
-                pushClassView(items, vm, value, true)
-                return items
-            end
-        end
+    if graph.definitions[nodeId] or not ls.vm.sharedGlobalName(graph, ast, nodeId) then
+        return nil
     end
+    local source, classNode, binding = vm:getClassTypeDeclaration(uri, nodeId)
+    if source and classNode and not graph.globalWrites?[nodeId] then
+        local classAst = assert(vm.files[source])
+        local items = {
+            { label = 'global {}: {}' % { ast.data[nodeId], classAst.data[classNode] } },
+        }
+        pushDeclaredClassView(items, vm, classAst, classNode, binding and vm:getGlobalClassInitializer(source, binding), true)
+        return items
+    end
+    -- 隐式创建的全局表在赋值左侧也能看到本次写入。
+    local fieldNode = findEnclosing(ast, nodeId, fieldKinds)
+    local write = fieldNode and graph.globalFieldWritesByNode?[fieldNode]
+    if write and not findEnclosing(ast, nodeId, declarationKinds) then
+        local value, complete = vm:withEvaluation(function (context)
+            return ls.vm.evaluateEnvironmentField(context, uri, nodeId, ast.data[nodeId], write.finish)
+        end)
+        return { { label = 'global {}: {}' % { ast.data[nodeId], viewType(value, complete) } } }
+    end
+    return nil
 end
 
 ---@param param Feature.Hover.Param
@@ -755,10 +733,21 @@ local function fieldItems(param, nodeId)
         return items
     end
     do
+        local source, classNode, binding = vm:getClassTypeDeclaration(uri, fieldNode)
+        if source and classNode then
+            local classAst = assert(vm.files[source])
+            local name = fieldName(ast, document, nodeId, fieldNode)
+            local prefix = fieldPrefix(graph, ast, vm, uri, fieldNode)
+            items[1] = { label = '{} {}: {}' % { prefix, name, classAst.data[classNode] } }
+            local value = binding and vm:getGlobalClassInitializer(source, binding)
+            pushDeclaredClassView(items, vm, classAst, classNode, value, true)
+            return items
+        end
         local root, path = ls.vm.fieldPathRoot(ast, fieldNode)
         local write = root and path and findNestedGlobalWrite(ast, graph, nodeId, root, path)
         if root and path and write and fieldPrefix(graph, ast, vm, uri, fieldNode) == 'global' then
             local value, complete = evaluateGlobalFieldPath(vm, uri, root, ast.data[root], path, write.finish)
+            value = ls.vm.displayValue(value)
             local name = fieldName(ast, document, nodeId, fieldNode, value)
             items[1] = {
                 label = 'global {}: {}' % { name, viewType(value, complete) },
@@ -771,8 +760,9 @@ local function fieldItems(param, nodeId)
         end
         local value, complete = vm:evaluateFieldWrite(uri, fieldNode)
         if not value and not complete then
-            value, complete = vm:evaluate(uri, fieldNode)
+            value, complete = vm:evaluateForNavigation(uri, fieldNode)
         end
+        value = ls.vm.displayValue(value)
         local name = fieldName(ast, document, nodeId, fieldNode, value)
         items[1] = {
             label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, viewType(value, complete) },
@@ -808,7 +798,7 @@ local function nameItems(param, nodeId)
         if graph.globalWrites?[nodeId] then
             value, complete = vm:evaluateDeclaration(uri, nodeId)
         else
-            value, complete = vm:evaluate(uri, nodeId)
+            value, complete = vm:evaluateForNavigation(uri, nodeId)
         end
         name = tostring(ast.data[nodeId])
         declaration = graph.definitions[nodeId]
@@ -825,7 +815,7 @@ local function nameItems(param, nodeId)
             declaration = nodeId
         end
     elseif kind == 'table-name' then
-        value, complete = vm:evaluate(uri, ast.first[nodeId])
+        value, complete = vm:evaluateTableFieldForNavigation(uri, nodeId)
         name = tostring(ast.data[nodeId])
     else
         return items
@@ -850,6 +840,7 @@ local function nameItems(param, nodeId)
         end
     end
     local classNode = graph.classTypes?[declaration or nodeId]
+    value = ls.vm.displayValue(value)
     local typeText = viewType(value, complete)
     if kind == 'read' and not graph.globalWrites?[nodeId]
     and complete and type(value) == 'table' and getmetatable(value) == nil
@@ -883,7 +874,7 @@ local function nameItems(param, nodeId)
         local binding = kind == 'name' and 'local'
                      or prefix == 'global' and graph.globalWrites?[nodeId] and 'global'
                      or nil
-        pushDeclaredClassView(items, vm, ast, classNode, value, nil, binding)
+        pushDeclaredClassView(items, vm, ast, classNode, value, binding == 'global', binding)
     else
         pushClassView(items, vm, value, true)
     end

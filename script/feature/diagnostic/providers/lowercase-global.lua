@@ -41,7 +41,7 @@ local function lowercaseGlobalProvider(param, callback)
     end
 
     local graph = vm:getGraph(uri)
-    local globals = globalScope.build(ast)
+    local globals = globalScope.get(param)
     local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
         checkpoint()

@@ -55,6 +55,36 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+-- 其他文件临时替换后恢复原函数，读取者仍能取得同一份签名。
+do
+    local vm = newVM()
+    publishCode(vm, 'api.lua', 'function loadData() return 1 end')
+    publishCode(vm, 'wrapper.lua', [[
+        local saved = loadData
+        loadData = function () return 2 end
+        loadData = saved
+    ]])
+    local ast = publishCode(vm, 'reader.lua', 'return loadData')
+    local function read()
+        return vm:evaluate('reader.lua', returnRead(ast))
+    end
+    local value, complete = read()
+    lt.assertEquals(complete, true)
+    assert(ls.vm.isFunctionSignature(value))
+
+    -- 签名相同的两个函数不是同一个对象，无法求值的写入也不能忽略。
+    for _, code in ipairs {
+        'function loadData() return 1 end',
+        'loadData = unknown()',
+        'loadData = nil',
+    } do
+        publishCode(vm, 'wrapper.lua', code)
+        value, complete = read()
+        lt.assertEquals(complete, false, code)
+        lt.assertEquals(value, nil, code)
+    end
+end
+
 expectReturnType([[
 ---@class string: StringMembers
 ---@class StringMembers
@@ -101,12 +131,12 @@ local value = {}
 return value.marker
 ]], 'integer')
 
-expectReturn([[
+expectReturnType([[
 ---@class table
 ---@field marker integer
 local value = { marker = true }
 return value.marker
-]], true)
+]], 'integer')
 
 expectReturn([[
 ---@class table
@@ -200,13 +230,13 @@ sink = { on = function () return 'new' end }
 return sink.on()
 ]], 'new')
 
-expectIncomplete([[
+expectReturnType([[
 ---@class EventSink
 ---@field on fun(event: 'start'): integer
 ---@field on fun(event: 'stop'): string
 local sink = {}
 return sink.on('stop')
-]])
+]], 'string')
 
 expectReturnType([[
 ---@alias Identity<T> T

@@ -24,8 +24,10 @@ argument-hint: '请描述你要修改的子系统或功能，例如 parser 语�
 - 全局启动对象：`script/luals.lua` 中初始化的 `ls`。
 
 ## 当前实机诊断环境（2026-12-12）
-用户同时在 VS Code 和 VS Code Insiders 中打开本项目，两个窗口分别运行 v3、v4。VS Code Operator MCP 目前只能访问 v3 窗口，其问题面板为 0 不能证明 v4 已清零。用户计划在 v4 大体完善后切换到 v4 自举，切换后重新确认窗口和版本。
-当前 v4 实机结果以 D:\Github\vscode-lua-new\server\log\service.log 的 verb 日志为准。核对进程、初始化工作区和诊断进度，按 URI 取最后一次 publishDiagnostics（空数组清除旧结果）。用下述 test-project 串行复现并对照诊断明细，先排查文件范围、配置和 require 可见性差异。
+性能设计和基准优先参考 v3（D:\Github\vscode-lua\server，master）。旧 v4 重构的历史代码仅供追溯，不作为性能基线。区分待测服务和输入项目，在旧项目窗口测试仍然测的是当前 v4。v3 使用默认行为，不调整缓存、诊断等性能参数。跨版本对比要确认实际启动的二进制及源码根、工作区、配置、输入序列、预热状态、计时起止和候选范围。可选 Tracy 采集步骤见 [工作流](references/workflow-and-style.md#windows-本机-tracy-性能采集)。
+
+用户已切换到 v4 自举。VS Code Operator MCP 指定工作区 D:\Github\vscode-lua-new\server 时，实测连接 VS Code Insiders 中的 v4。首次核对时问题面板为 0 Error、0 Warning、0 Information、70 Hint，与服务端最新发布逐条一致。
+两个工作区目前都运行 v4。默认日志目录在 D:\Github\vscode-lua-new\server\log，自举窗口写 file_d%3A_Github_vscode-lua-new_server.log（verb），旧项目窗口写 file_d%3A_Github_vscode-lua_server.log（trace 且开启 --trace-rpc）。service.log 只作启动入口。切换窗口或重启后，可在当前 Lua 文件请求一次 MCP 悬浮，核对初始化工作区、服务端根目录、请求位置和响应。当前重写分支启动日志仍显示 3.7.3，不能只凭版本字符串判断。按 URI 取最后一次 publishDiagnostics（空数组清除旧结果），必要时用下述 test-project 串行复现。
 
 ## 开发规则
 - 从 server 根目录运行测试：`bin\lua-language-server.exe --test <suite-or-file>`。

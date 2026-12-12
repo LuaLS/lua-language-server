@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-本仓库在 4.0.0 重构分支，按 [rewrite-ast-vm](openspec/changes/rewrite-ast-vm/design.md) 建设新语义引擎。子线程生成可序列化的 AST 快照，主线程通过 `ls.vm` 按需绑定和求值。快照变化时同时失效绑定图和求值缓存；声明索引只更新变更文件的贡献。
+本仓库在 4.0.0 重构分支，按 [rewrite-ast-vm](openspec/changes/rewrite-ast-vm/design.md) 建设新语义引擎。子线程生成可序列化的 AST 快照，主线程通过 `ls.vm` 按需绑定和求值。快照变化时只更新变更文件的绑定图和声明索引。简单的末尾局部读取和独立文件编辑可保留未受影响的求值缓存，无法证明安全时仍整代失效。
 
 [main.lua](main.lua) 已启动常规 LSP；[script/language-server/init.lua](script/language-server/init.lua) 注册补全、悬浮、跳转和诊断请求，并由 `script/feature/` 消费新 AST 与 VM。绑定阶段诊断已接入 LSP，其他功能仍在迁移。`test.lua` 加载当前启用的基础、快照、VM、项目、文件、配置、LSP 协议和 feature 测试。旧 AST、Coder、Node、tracer 和 VM 的实现说明只用于历史对照，不是当前开发入口。
 

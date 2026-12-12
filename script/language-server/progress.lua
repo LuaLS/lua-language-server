@@ -2,7 +2,7 @@ local beeTime = require 'bee.time'
 
 local nextToken = ls.util.counter()
 
----@type table<integer, Progress>
+---@type table<integer|string, Progress>
 local allProgress = {}
 
 ---@return LanguageClient?
@@ -29,9 +29,11 @@ end
 
 ---@class Progress: Class.Base
 ---@field package _uri         Uri?
----@field package _token       integer
+---@field package _token       integer|string
+---@field package _provided? boolean
 ---@field package _title       string
 ---@field package _message     string?
+---@field package _creating? boolean
 ---@field package _removed     boolean
 ---@field package _clock       number
 ---@field package _delay       number
@@ -53,8 +55,10 @@ M._updated    = 0.0
 ---@param uri Uri?
 ---@param title string
 ---@param delay number
-function M:__init(uri, title, delay)
-    self._token = nextToken()
+---@param token? string|integer
+function M:__init(uri, title, delay, token)
+    self._provided = token ~= nil
+    self._token = token or 'lua-progress-{}' % { nextToken() }
     self._title = title
     self._clock = beeTime.monotonic()
     self._delay = delay * 1000
@@ -129,23 +133,41 @@ function M:update()
             return
         end
         local client = getClient()
-        if not client then
+        if not client or not client.capabilities?.window?.workDoneProgress then
+            self:remove()
             return
         end
-        client:request('window/workDoneProgress/create', {
-            token = self._token,
-        }, function () end)
-        client:notify('$/progress', {
-            token = self._token,
-            value = {
-                kind        = 'begin',
-                title       = self._title,
-                cancellable = self._onCancel ~= nil,
-                message     = self._message,
-                percentage  = self._percentage,
-            },
-        })
-        self._showed = true
+        if self._creating then
+            return
+        end
+        local function begin(_, err)
+            self._creating = false
+            if err or self._removed or not isProgressBarEnabled(self._uri) then
+                self:remove()
+                return
+            end
+            self._showed = true
+            self._dirty = false
+            client:notify('$/progress', {
+                token = self._token,
+                value = {
+                    kind        = 'begin',
+                    title       = self._title,
+                    cancellable = self._onCancel ~= nil,
+                    message     = self._message,
+                    percentage  = self._percentage,
+                },
+            })
+        end
+        if self._provided then
+            begin(nil, nil)
+            return
+        end
+        self._creating = true
+        local sent = client:request('window/workDoneProgress/create', { token = self._token }, begin)
+        if not sent then
+            self:remove()
+        end
         return
     end
     if not self._showed then
@@ -188,6 +210,21 @@ function ls.progress.create(uri, title, delay)
     return New 'Progress' (uri, title, delay)
 end
 
+--- 将客户端进度关联到原始任务，完成或取消时由调用方关闭。
+---@param task Task
+---@param uri? Uri
+---@param title string
+---@param delay number
+---@return Progress
+function ls.progress.request(task, uri, title, delay)
+    local token = task.context.params?.workDoneToken
+    local progress = New 'Progress' (uri, title, token and 0 or delay, token)
+    progress:onCancel(function ()
+        task:cancel()
+    end)
+    return progress
+end
+
 ---@param token integer | string
 function ls.progress.cancel(token)
     local prog = allProgress[token]
@@ -198,6 +235,13 @@ function ls.progress.cancel(token)
         xpcall(prog._onCancel, log.error, prog)
     end
     prog:remove()
+end
+
+--- 结束尚未关闭的服务器进度。
+function ls.progress.clear()
+    for _, progress in pairs(allProgress) do
+        progress:remove()
+    end
 end
 
 ls.timer.loop(0.1, function ()

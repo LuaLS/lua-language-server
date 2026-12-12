@@ -7,7 +7,7 @@ local newCheckpoint = require 'feature.diagnostic.checkpoint'
 ---@param callback fun(diag: Feature.Diagnostic)
 local function docFieldNoClassProvider(param, callback)
     local ast = param.ast
-    local annotations = annotationScope.build(ast, param.text)
+    local annotations = annotationScope.get(param)
     local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
         checkpoint()

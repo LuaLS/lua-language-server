@@ -8,7 +8,7 @@ local newCheckpoint = require 'feature.diagnostic.checkpoint'
 local function unknownCastVariableProvider(param, callback)
     local ast = param.ast
     local graph = param.scope.vm:getGraph(param.uri)
-    local scope = globalScope.build(ast)
+    local scope = globalScope.get(param)
     local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
         checkpoint()

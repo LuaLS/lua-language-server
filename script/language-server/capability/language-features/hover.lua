@@ -14,8 +14,21 @@ ls.capability.register('textDocument/hover', function (server, params, task)
     if not result then
         return
     end
+    local formats = server.client?.capabilities?.textDocument?.hover?.contentFormat
+    local plain = formats and formats[1] == 'plaintext'
+    local value = result.value
+    if plain then
+        local parts = {}
+        for _, item in ipairs(result.items) do
+            parts[#parts+1] = item.label
+            if item.description then
+                parts[#parts+1] = item.description
+            end
+        end
+        value = table.concat(parts, '\n')
+    end
     task:resolve {
-        contents = { kind = 'markdown', value = result.value },
+        contents = { kind = plain and 'plaintext' or 'markdown', value = value },
         range = converter:range(result.start, result.finish),
     }
 end)

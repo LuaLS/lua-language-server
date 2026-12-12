@@ -8,19 +8,11 @@ local M = {}
 ---@field names table<string, true>?
 ---@field row integer
 
----@param text string
----@param offset integer
----@return integer row 从零开始的行号
-local function rowOf(text, offset)
-    local _, count = text:sub(1, offset):gsub('\n', '')
-    return count
-end
-
 --- 从快照注解构造生效范围。
 ---@param ast LuaParser.Ast
----@param text string
+---@param positionConverter PositionConverter
 ---@return Feature.Diagnostic.DisableRange[]
-function M.buildRanges(ast, text)
+function M.buildRanges(ast, positionConverter)
     local ranges = {}
     for node, kind in ipairs(ast.kind) do
         if kind == 'cat-diagnostic' then
@@ -38,7 +30,7 @@ function M.buildRanges(ast, text)
                     child = ast.next[child]
                 end
                 local start = guide.getRange(ast, node)
-                local row = rowOf(text, start)
+                local row = positionConverter:offsetToPosition(start)
                 if mode == 'disable-next-line' then
                     ranges[#ranges+1] = { mode = 'disable', names = names, row = row + 1 }
                     ranges[#ranges+1] = { mode = 'enable',  names = names, row = row + 2 }

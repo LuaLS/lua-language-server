@@ -25,11 +25,9 @@ end
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function discardReturnsProvider(param, callback)
-    local ast, uri = param.ast, param.uri
-    local vm = param.scope.vm
-    local blocks = blockScope.build(ast)
+    local ast = param.ast
+    local blocks = blockScope.get(param)
     local checkpoint = newCheckpoint(500)
-    local beforeQuery = newCheckpoint(1)
     for _, info in ipairs(blocks.list) do
         checkpoint()
         local statement = ast.first[info.node]
@@ -39,8 +37,7 @@ local function discardReturnsProvider(param, callback)
             if kind == 'call' or kind == 'safe-call' then
                 local callee = ast.first[statement]
                 if callee then
-                    beforeQuery()
-                    local value = vm:evaluate(uri, callee)
+                    local value = param.getCallable(callee)
                     if isNoDiscard(value) then
                         local start, finish = guide.getRange(ast, statement)
                         callback {

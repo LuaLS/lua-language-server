@@ -59,10 +59,21 @@ local moduleReturnGuard = {
 ---@return VM.Value? value
 ---@return boolean complete
 function M:getModuleReturn(uri)
+    -- 即使暂时取不到返回值，调用方也可能缓存了回退结果。
+    local observed = self.observedModules[uri]
+    if not observed then
+        self.observedModules[uri] = true
+    end
+    local ast = self:getCurrentSnapshot(uri)
+    if not ast then
+        return nil, false
+    end
+    if observed and observed ~= true then
+        return observed, true
+    end
     return self:withEvaluation(function (context)
-        local ast = self:getCurrentSnapshot(uri)
         local active = context.activeModules
-        if not ast or active[uri] then
+        if active[uri] then
             return nil, false
         end
         active[uri] = true
@@ -83,7 +94,7 @@ function M:getModuleReturn(uri)
         if not complete then
             return nil, false
         end
-        return ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, result)
+        return ls.vm.evaluateModuleValue(context, uri, ast, value, result)
     end)
 end
 
@@ -629,6 +640,18 @@ local function evaluateInitializer(context, uri, nodeId)
     if kind == 'table' then
         return ls.vm.evaluateTable(context, uri, ast, nodeId)
     end
+    if kind == 'function' then
+        -- 声明签名只用词法绑定。只有缺少返回注解且可推断时才需要函数体的控制流。
+        local graph = assert(vm:getBindings(uri))
+        local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
+        if complete and signature and not ls.vm.isOverloadSet(signature) then
+            ---@cast signature VM.Signature
+            if signature.canInferReturns then
+                ls.vm.inferFunctionReturns(context, uri, ast, assert(vm:getGraph(uri)), nodeId, signature)
+            end
+        end
+        return signature, complete
+    end
     local graph = assert(vm:getGraph(uri))
     local declaration = graph.definitions[nodeId]
     local annotation = declaration and graph.declaredTypes[declaration]
@@ -650,14 +673,6 @@ local function evaluateInitializer(context, uri, nodeId)
     local variadicFunction = declaration and graph.namedVarargParameters[declaration]
     if variadicFunction then
         return evaluateNamedVariadicValue(context, uri, ast, graph, variadicFunction)
-    end
-    if kind == 'function' then
-        local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
-        if complete and signature and not ls.vm.isOverloadSet(signature) then
-            ---@cast signature VM.Signature
-            ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
-        end
-        return signature, complete
     end
     if ls.vm.isCall(kind) then
         return ls.vm.evaluateCall(context, uri, ast, nodeId)
@@ -940,14 +955,13 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         end
         context.active[uri] = active
         active[nodeId] = true
-        local ok, value, complete = pcall(ls.vm.evaluateField, context, uri, ast, nodeId)
+        local ok, value, complete, _, skipNarrowing = pcall(ls.vm.evaluateField, context, uri, ast, nodeId)
         active[nodeId] = nil
         if not ok then
             error(value, 0)
         end
-        local graph = self.graphs[uri]
-        if complete and graph then
-            value, complete = narrowRead(self, uri, graph, nodeId, value)
+        if complete and not skipNarrowing then
+            value, complete = narrowRead(self, uri, assert(self:getGraph(uri)), nodeId, value)
         end
         if complete and value ~= nil then
             local values = self.values[uri] or {}
@@ -985,7 +999,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         error(value, 0)
     end
     if complete and kind == 'read' then
-        local graph = assert(self.graphs[uri])
+        local graph = assert(self:getGraph(uri))
         value, complete = narrowRead(self, uri, graph, nodeId, value)
     end
     if complete and value ~= nil then
@@ -1049,7 +1063,7 @@ end
 function ls.vm.evaluateDeclaration(context, uri, nodeId)
     local vm = context.vm
     local ast = assert(vm.files[uri])
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getBindings(uri))
     local declared = graph.declaredTypes[nodeId]
     if declared then
         return ls.vm.evaluateType(vm, uri, declared)
@@ -1109,7 +1123,7 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 function M:evaluateFieldWrite(uri, nodeId, bindings)
-    local graph = self:getGraph(uri)
+    local graph = self:getBindings(uri)
     local write = graph?.fieldWritesByNode?[nodeId] or graph?.globalFieldWritesByNode?[nodeId]
     if not write then
         return nil, false

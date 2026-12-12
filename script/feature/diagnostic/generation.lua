@@ -9,12 +9,13 @@ return function (vm, task)
     if not tasks then
         tasks = {}
         active[vm] = tasks
-        vm.onGenerationChanged:on(function ()
+        local function cancelActive()
             local previous = active[vm]
             active[vm] = {}
             local current = ls.task.getCurrentTask()
             local pending = {}
             for other in pairs(previous) do
+                other.context.diagnosticInvalidated = true
                 if other ~= current then
                     pending[#pending+1] = other
                 end
@@ -24,6 +25,13 @@ return function (vm, task)
             end
             if current and previous[current] then
                 current:cancel()
+            end
+        end
+        vm.onGenerationChanged:on(cancelActive)
+        -- 工作区 pull 可能已收集旧位置，不能与新版本号配对。push 由文件监听单独刷新。
+        vm.onPositionsChanged:on(function ()
+            if ls.server?.pullDiagnostics then
+                cancelActive()
             end
         end)
     end

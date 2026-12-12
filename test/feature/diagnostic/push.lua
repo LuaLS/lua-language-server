@@ -2,6 +2,23 @@ local File = require 'feature.diagnostic.file'
 
 require 'language-server.progress'
 
+do
+    local scope <close> = ls.scope.create('diagnostic-files', test.rootUri / 'diagnostic-files')
+    local a, b, c = scope.uri / 'a.lua', scope.uri / 'b.lua', scope.uri / 'c.lua'
+    scope.uris = { c, a, c }
+    local first <close> = ls.file.setServerText(a, '')
+    local second <close> = ls.file.setServerText(b, '')
+    assert(scope:getDocument(a))
+    assert(scope:getDocument(b))
+    local workspace = New 'Feature.Diagnostic.Scope' (scope)
+    lt.assertEquals(workspace:collectUris(), { a, b, c })
+    local ast = require 'parser'.parse('return {' .. ('1,'):rep(16384) .. '}')
+    scope.vm:publish(c, ast)
+    lt.assertEquals(workspace:collectUris(), { c, a, b })
+    assert(scope.vm:getGraph(c))
+    lt.assertEquals(workspace:collectUris(), { a, b, c })
+end
+
 ---@alias Test.DiagnosticNotification { method: string, params: LSP.PublishDiagnosticsParams }
 
 ---@param callback fun(notifications: Test.DiagnosticNotification[])
@@ -154,6 +171,67 @@ TEST_FRAME('break', function (_, uri, scope)
     assert(short:await())
     local results = assert(fresh:await())
     assert(results[1].code == 'break-outside' and file.generation == scope.vm.generation)
+end)
+
+TEST_FRAME('local x = 1', function (_, uri, scope)
+    local file = New 'Feature.Diagnostic.File' (scope, uri)
+    local previous = { code = 'unused-local', level = 4, start = 6, finish = 7, message = 'previous' }
+    local updated = { code = 'unused-local', level = 4, start = 6, finish = 7, message = 'updated' }
+    local syntax = { code = 'miss-exp', level = 1, start = 9, finish = 10, message = 'error', fromParser = true }
+    file.contributions = { previous }
+    file:pushNow()
+    file:pushPartial({ syntax })
+    lt.assertEquals(file.lastResults, { previous, syntax })
+    file.contributions = { syntax }
+    file:pushPartial()
+    lt.assertEquals(file.lastResults, { previous, syntax })
+    file.contributions = { syntax, updated }
+    file:pushPartial()
+    lt.assertEquals(file.lastResults, { updated, syntax })
+    file:pushPartial({})
+    lt.assertEquals(file.lastResults, { updated })
+    file.contributions = {}
+    file:pushNow()
+    lt.assertEquals(file.lastResults, {})
+end)
+
+---@async
+TEST_FRAME('break', function (_, uri, scope)
+    local document = assert(scope:getDocument(uri))
+    local file = New 'Feature.Diagnostic.File' (scope, uri)
+    document.diagnostic = file
+    local pending
+    do
+        local first <close> = scope:beginCompletion()
+        do
+            local second <close> = scope:beginCompletion()
+            pending = file:refreshNow()
+            ls.await.sleep(0.03)
+            assert(not pending.resolved and scope.activeCompletions == 2)
+        end
+        ls.await.sleep(0.03)
+        assert(not pending.resolved and scope.activeCompletions == 1)
+    end
+    local results = assert(pending:await())
+    assert(results[1].code == 'break-outside' and scope.activeCompletions == 0)
+end)
+
+---@async
+TEST_FRAME('do do end do local x = 1 end end do end', function (_, uri, scope)
+    local text = assert(scope:getDocument(uri)).text
+    local blockScope = require 'feature.diagnostic.block-scope'
+    local blocks = blockScope.build(assert(scope.vm:getCurrentSnapshot(uri)))
+    for start = 0, #text + 1 do
+        for finish = start, #text + 1 do
+            local owner
+            for _, info in ipairs(blocks.list) do
+                if info.start <= start and finish <= info.finish then
+                    owner = info.node
+                end
+            end
+            lt.assertEquals(blockScope.ownerOf(blocks, start, finish), owner)
+        end
+    end
 end)
 
 ---@async

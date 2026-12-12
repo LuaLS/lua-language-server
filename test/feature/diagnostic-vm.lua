@@ -65,6 +65,90 @@ function Consume(...) end
     return results
 end
 
+do
+    local prefix = [[
+---@class Exported
+---@field x integer
+---@field y? boolean
+---@field z string?
+local t = {}
+]]
+    local function check(body, expected)
+        return expectDiagnostics(prefix .. body, expected or {}, nil, 'missing-fields', true)
+    end
+    check('return <?t?>', { 'missing-fields' })
+    expectDiagnostics('---@meta\n' .. prefix .. 'return t', {}, nil, 'missing-fields')
+    expectDiagnostics(prefix .. 't.x = nil\nreturn <?t.x?>', { 'missing-fields' }, nil, nil, true)
+    check('local a = t\nreturn <?a.x?>', { 'missing-fields' })
+    check('t.x = 3\nreturn t')
+    check('t.x = nil\nt.x = 3\nreturn t')
+    check('return t.y')
+    check('return t.z')
+    check('return t.extra')
+    check('if flag then t.x = 3 end\nreturn t')
+    check('init(t)\nreturn t')
+    check('t = {}\nreturn t')
+    check('local function read() return t.x end')
+    expectDiagnostics([[
+---@class ExportDictionary
+---@field [string] integer
+local t = {}
+return t.entry
+]], {}, nil, 'missing-fields')
+    local results = expectDiagnostics([[
+---@class ExportPair
+---@field second string
+---@field first integer
+local t = {}
+return <?t?>
+]], { 'missing-fields' }, nil, 'missing-fields', true)
+    assert(results and results[1].message:find('first, second', 1, true))
+end
+
+-- 两份快照中第二个字段的节点号相同，弃用标记只能在定义所属快照内匹配。
+TEST_FRAME([[
+---@class LocalRecord
+---@field first integer
+---@deprecated
+---@field second integer
+local own = {}
+---@type OtherRecord
+local other
+return other.<?second?>
+]], function (marks, uri, scope)
+    local source = scope.uri / 'other-record.lua'
+    local file <close> = ls.file.setServerText(source, '')
+    local function check(code, expected)
+        file:setServerText(code)
+        assert(scope:awaitSnapshot(source))
+        local count = 0
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'deprecated' then
+                count = count + 1
+                lt.assertEquals({ diag.start, diag.finish }, marks['?'][1])
+            end
+        end
+        lt.assertEquals(count, expected)
+    end
+    local active = [[
+---@class OtherRecord
+---@deprecated
+---@field first integer
+---@field second integer
+local other = {}
+]]
+    check(active, 0)
+    check([[
+---@class OtherRecord
+---@field first integer
+---@deprecated
+---@field second integer
+local other = {}
+]], 1)
+    check(active, 0)
+    scope.vm:publish(source, nil)
+end)
+
 TEST_FRAME([[
 --!include collectgarbage
 collectgarbage('param', 'pause', 200)
@@ -564,6 +648,15 @@ while true do
     break
 end
 ]], {})
+
+expectDiagnostics([[
+while true do
+    break
+    <?Consume(1)
+    break
+    Consume(2)?>
+end
+]], { 'code-after-break' }, nil, 'code-after-break', true)
 
 expectDiagnostics([[
 --!include print
@@ -2440,6 +2533,10 @@ expectDiagnostics([[
 ---@class A : number
 ]], {})
 
+-- 注解和函数之间的单独 CR 也算一次换行。
+expectDiagnostics('--- 前缀\r\n---@param <?y?> number\rlocal function f(x) end\r\nf(1)',
+    { 'undefined-doc-param' }, nil, nil, true)
+
 expectDiagnostics([[
 ---@param <?y?> number
 local function f(x)
@@ -3706,6 +3803,21 @@ expectDiagnostics([[
 local x = 1
 print(x.y)
 ]], {}, nil, 'need-check-nil')
+
+expectDiagnostics([[
+---@param unchecked any
+---@param data unknown?
+local function inspect(unchecked, data)
+    unchecked.run()
+    unchecked[1]()
+    <?data?>.run()
+    <?data?>[1]()
+    if data ~= nil then
+        data.run()
+        data[1]()
+    end
+end
+]], { 'need-check-nil', 'need-check-nil' }, nil, 'need-check-nil', true)
 
 expectDiagnostics([[
 --!include print
@@ -6576,6 +6688,42 @@ expectDiagnostics([[
 local value
 value.<?old?>()
 ]], { 'deprecated' }, nil, nil, true)
+
+expectDiagnostics([[
+--!include deprecatedmeta
+---@type DeprecatedMeta
+local value
+local key = 'old'
+value[<?key?>]()
+]], { 'deprecated' }, nil, 'deprecated', true)
+
+-- 调用方不变，外部签名新增和撤销后都要重新查询。
+TEST_FRAME([[
+CheckInput('bad')
+]], function (_, uri, scope)
+    local file = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    local source = scope.uri / 'input.lua'
+    local sourceFile <close> = ls.file.setServerText(source, 'local input = {}')
+    local function mismatches()
+        assert(scope:awaitSnapshot(source))
+        local count = 0
+        for _, item in ipairs(ls.feature.diagnostic(uri)) do
+            if item.code == 'param-type-mismatch' then
+                count = count + 1
+            end
+        end
+        return count
+    end
+    lt.assertEquals(mismatches(), 0)
+    ls.file.setServerText(source, [[
+---@param value integer
+function CheckInput(value) end
+]])
+    lt.assertEquals(mismatches(), 1)
+    ls.file.setServerText(source, 'local input = {}')
+    lt.assertEquals(mismatches(), 0)
+end)
 
 TEST_FRAME([[
 Legacy.<?old?>()

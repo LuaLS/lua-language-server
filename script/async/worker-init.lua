@@ -9,9 +9,9 @@ return function (options)
     ls.threadName = options.name
     thread.setname(options.name)
 
-    local logChannel = channel.query('log')
-    assert(logChannel, 'log channel not found')
+    local logChannel = assert(channel.query('log'), 'log channel not found')
 
+    ---@type Log
     ---@diagnostic disable-next-line: lowercase-global
     log = New 'Log' {
         clock = function ()
@@ -27,6 +27,9 @@ return function (options)
         end,
     }
 
+    if options.tracy then
+        ls.tracy = require 'tools.tracy' (options.root)
+    end
     log.info('Worker ready!')
 
     xpcall(function ()

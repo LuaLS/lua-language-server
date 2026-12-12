@@ -1,0 +1,231 @@
+local guide = require 'parser.guide'
+local identifier = require 'feature.identifier'
+local syntax = require 'feature.diagnostic.providers.syntax'
+
+---@class Feature.Edits
+local M = {}
+ls.feature.edits = M
+
+---@param value any
+---@param depth integer
+---@return string?
+local function literal(value, depth)
+    if depth > 64 then
+        return nil
+    end
+    if value == ls.json.null then
+        return 'nil'
+    end
+    if type(value) == 'string' then
+        return '{%q}' % { value }
+    end
+    if type(value) ~= 'table' then
+        return tostring(value)
+    end
+    local fields = {}
+    for _, key in ipairs(ls.util.getTableKeys(value, true)) do
+        local item = literal(value[key], depth + 1)
+        if not item then
+            return nil
+        end
+        if type(key) == 'string' then
+            local label = identifier.valid(key, 'Lua 5.4') and key or '[{%q}]' % { key }
+            item = label .. ' = ' .. item
+        end
+        fields[#fields+1] = item
+    end
+    return '{ ' .. table.concat(fields, ', ') .. ' }'
+end
+
+--- 将选中的 JSON 数据转换为 Lua 字面量。
+---@param text string
+---@return string?
+function M.json(text)
+    local ok, value = pcall(ls.json.decode_jsonc, text)
+    if ok and type(value) == 'table' and value ~= ls.json.null then
+        return literal(value, 0)
+    end
+end
+
+--- 仅清除非字符串和非注释的行末空白。
+---@param ast LuaParser.Ast
+---@param text string
+---@return Range[]
+function M.spaces(ast, text)
+    local ranges = {}
+    for start, finish in (text .. '\n'):gmatch('()[ \t]+()[\r\n]') do
+        if not syntax.isInStringOrComment(ast, start - 1, finish - 1) then
+            ranges[#ranges+1] = { start - 1, finish - 1 }
+        end
+    end
+    return ranges
+end
+
+local operators = ls.util.arrayToHash { '+', '-', '*', '/', '//', '^', '<<', '>>', '&', '|', '~', '..' }
+local literals = ls.util.arrayToHash { 'integer', 'float', 'boolean', 'string', 'table' }
+
+--- 找出二元运算与 or 默认值之间可加括号的子表达式。
+---@param ast LuaParser.Ast
+---@param start integer
+---@param finish integer
+---@return Range?
+function M.solve(ast, start, finish)
+    for _, node in ipairs(ls.feature.helper.collectSources(ast, start)) do
+        local first, last = guide.getRange(ast, node)
+        if first == start and last == finish and ast.kind[node] == 'binary' and ast.data[node] == 'or' then
+            local left = ast.first[node]
+            local right = ast.next[left]
+            if ast.kind[left] == 'binary' and operators[ast.data[left]] and literals[ast.kind[right]] then
+                local at = guide.getRange(ast, ast.next[ast.first[left]])
+                return { at, last }
+            end
+            if ast.kind[right] == 'binary' and operators[ast.data[right]] and literals[ast.kind[ast.first[right]]] then
+                local _, at = guide.getRange(ast, ast.first[right])
+                return { first, at }
+            end
+        end
+    end
+end
+
+--- 构造模块导入，避免覆盖现有局部名。
+---@param scope Scope
+---@param document Document
+---@param data table
+---@return integer?
+---@return string?
+function M.import(scope, document, data)
+    local uri = document.file.uri
+    if type(data.name) ~= 'string' or type(data.target) ~= 'string'
+    or not identifier.valid(data.name, scope.config:get(uri, 'Lua.runtime.version'))
+    or scope.vm:getVisibleLocals(uri, #document.text)[data.name] then
+        return nil, nil
+    end
+    local path
+    for _, candidate in ipairs(scope:getVisiblePath(data.target, uri)) do
+        if not data.requireName or candidate.name == data.requireName then
+            if not path or #candidate.name < #path then
+                path = candidate.name
+            end
+        end
+    end
+    if not path then
+        return nil, nil
+    end
+    local suffix = data.fullKeyPath or ''
+    if type(suffix) ~= 'string' or suffix:gsub('%.[%a_][%w_]*', '') ~= '' then
+        return nil, nil
+    end
+    local line = document.text:find('\r\n', 1, true) and '\r\n' or '\n'
+    local offset = document.text:match('^#![^\n]*\n()')
+    return offset and offset - 1 or 0, 'local {} = require({%q}){}{}' % { data.name, path, suffix, line }
+end
+
+--- 合并移动前后的文件清单，兼容磁盘监听先于协议通知的顺序。
+---@param scope Scope
+---@param files { oldUri: Uri, newUri: Uri }[]
+---@return table<Uri, Uri>
+function M.moves(scope, files)
+    local moves = {}
+    for _, file in ipairs(files) do
+        local old = ls.uri.normalize(file.oldUri)
+        local new = ls.uri.normalize(file.newUri)
+        if scope:testUri(old) == 'workspace' and scope:testUri(new) == 'workspace' then
+            if scope:isValidUri(old) and scope:isValidUri(new) then
+                moves[old] = new
+            else
+                for uri in pairs(scope.documents) do
+                    local before = ls.uri.relativePath(uri, old)
+                    local after = ls.uri.relativePath(uri, new)
+                    if before then
+                        moves[uri] = new / before
+                    elseif after then
+                        moves[old / after] = uri
+                    end
+                end
+            end
+        end
+    end
+    return moves
+end
+
+---@param scope Scope
+---@param uri Uri
+---@param name string
+---@param moves table<Uri, Uri>
+---@return string?
+---@return Uri?
+local function replacement(scope, uri, name, moves)
+    local found = scope:searchFiles(name, uri)
+    if #found > 1 or found[1] and not moves[found[1]] then
+        return nil, nil
+    end
+    local result, target
+    for old, new in pairs(moves) do
+        if found[1] and found[1] ~= old then
+            goto continue
+        end
+        for _, before in ipairs(scope:getVisiblePath(old, uri)) do
+            if before.name == name then
+                if target and target ~= old then
+                    return nil, nil
+                end
+                target = old
+                for _, after in ipairs(scope:getVisiblePath(new, uri)) do
+                    if not result or before.searcher == after.searcher then
+                        result = after.name
+                    end
+                end
+            end
+        end
+        ::continue::
+    end
+    return result, target
+end
+
+--- 只编辑由实参的定义回调确认指向旧模块的字符串。
+---@param scope Scope
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param text string
+---@param moves table<Uri, Uri>
+---@return { range: Range, text: string }[]
+function M.modules(scope, uri, ast, text, moves)
+    local results = {}
+    for call, kind in ipairs(ast.kind) do
+        if not ls.vm.isCall(kind) then
+            goto continue
+        end
+        local callee = ast.first[call]
+        local arg = ast.next[callee]
+        if not arg or ast.kind[arg] ~= 'string' then
+            goto continue
+        end
+        local first, last = guide.getRange(ast, arg)
+        local name = ast.data[arg]
+        if type(name) ~= 'string' or text:sub(first + 2, last - 1) ~= name then
+            goto continue
+        end
+        local updated, old = replacement(scope, uri, name, moves)
+        if not old or not updated or updated == name or updated:find('[\'"\\\r\n]') then
+            goto continue
+        end
+        local _, callback = ls.feature.helper.customArgument(scope, uri, ast, { arg, call }, first + 1, 'definition')
+        if not callback then
+            goto continue
+        end
+        local context = ls.feature.helper.customArgumentContext(scope, uri, name)
+        local lookup = context.findModules
+        context.findModules = function (key)
+            if key == name then
+                return { { uri = old, path = old, searcher = '' } }
+            end
+            return lookup(key)
+        end
+        local locations = callback(context)
+        if locations?.uri == old or locations?[1]?.uri == old then
+            results[#results+1] = { range = { first + 1, last - 1 }, text = updated }
+        end
+        ::continue::
+    end
+    return results
+end

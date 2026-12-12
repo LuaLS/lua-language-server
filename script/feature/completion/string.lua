@@ -246,9 +246,9 @@ ls.feature.provider.completion(function (param, action)
             }
         end
     end
-    local sources = stringNode and param.sources or ls.feature.helper.collectSources(ast, param.sourceTextOffset)
+    local sources = param.sources
     local function targetValue(target)
-        local graph = param.vm:getGraph(param.uri)
+        local graph = param.vm:getBindings(param.uri)
         local declaration = target and (graph?.definitions[target] or target)
         local declared = declaration and graph?.declaredTypes[declaration]
         if declared then
@@ -274,7 +274,7 @@ ls.feature.provider.completion(function (param, action)
             collect(value)
         end
     end
-    local tableSources = stringNode and sources or ls.feature.helper.collectSources(ast, param.offset)
+    local tableSources = stringNode and sources or param.sourcesAtCursor
     for _, source in ipairs(tableSources) do
         if ast.kind[source] == 'table' then
             if not stringNode and not tableNode then
@@ -368,7 +368,7 @@ ls.feature.provider.completion(function (param, action)
             if not stringNode and #values < #targets then
                 local _, sourceFinish = guide.getRange(ast, source)
                 local gap = param.document.text:sub(sourceFinish + 1, param.offset)
-                local before = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+                local before = param.lineLeft
                 if gap:match('^%s*$') and before:match('=%s*$') then
                     collectTarget(targets[#values + 1])
                     return

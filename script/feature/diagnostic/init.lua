@@ -1,5 +1,6 @@
 local define  = require 'feature.diagnostic.define'
 local disable = require 'feature.diagnostic.disable'
+local newCheckpoint = require 'feature.diagnostic.checkpoint'
 local track = require 'feature.diagnostic.generation'
 
 ---@class Feature.Diagnostic.Related
@@ -15,6 +16,7 @@ local track = require 'feature.diagnostic.generation'
 ---@field finish integer
 ---@field message string
 ---@field data? string
+---@field fromParser? true
 ---@field tags? integer[]
 ---@field related? Feature.Diagnostic.Related[]
 
@@ -23,6 +25,11 @@ local track = require 'feature.diagnostic.generation'
 ---@field scope Scope
 ---@field document Document
 ---@field ast LuaParser.Ast
+---@field positionConverter PositionConverter
+---@field annotations? Feature.Diagnostic.AnnotationScope
+---@field getCallable async fun(node: integer): VM.Value?
+---@field blocks? Feature.Diagnostic.BlockScope
+---@field globals? Feature.Diagnostic.GlobalScope
 ---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
 ---@field text string
 
@@ -56,25 +63,20 @@ local function acceptSemantic(scope, uri, diag, opened)
     return true
 end
 
----@async
+---@param scope Scope
 ---@param uri Uri
----@param partialPush? fun(item: Feature.Diagnostic)
----@return Feature.Diagnostic[]
-function ls.feature.diagnostic(uri, partialPush)
-    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
-    if not snapshot or not document or not scope then
-        return {}
-    end
+---@param opened boolean
+---@return boolean
+---@async
+local function enabled(scope, uri, opened)
     if not scope.config:get(uri, 'Lua.diagnostics.enable') then
-        return {}
+        return false
     end
     local scheme = ls.uri.split(uri)
     local enableScheme = scope.config:get(uri, 'Lua.diagnostics.enableScheme')
     if not ls.util.arrayHas(enableScheme, scheme) then
-        return {}
+        return false
     end
-
-    local opened = document.file:isOpenedByClient()
 
     ---@param option string
     ---@return boolean
@@ -91,17 +93,72 @@ function ls.feature.diagnostic(uri, partialPush)
 
     local root = scope:findRoot(uri)
     if root and root.kind == 'library' and isDisabledByFileStatus('Lua.diagnostics.libraryFiles') then
-        return {}
+        return false
     end
     if scope:isIgnored(uri) and isDisabledByFileStatus('Lua.diagnostics.ignoredFiles') then
-        return {}
+        return false
     end
 
-    local text = document.text
-    local disableRanges = disable.buildRanges(snapshot, text)
+    return true
+end
+
+---@param document Document
+---@param scope Scope
+---@param uri Uri
+---@param snapshot LuaParser.Ast
+---@return fun(diag: Feature.Diagnostic, isSyntax: boolean): boolean
+local function makeFilter(document, scope, uri, snapshot)
+    local positionConverter = document.positionConverter
+    local disableRanges = disable.buildRanges(snapshot, positionConverter)
 
     local disables = ls.util.arrayToHash(scope.config:get(uri, 'Lua.diagnostics.disable') or {})
+
+    return function (diag, isSyntax)
+        if disables[diag.code] then
+            return true
+        end
+        local row = positionConverter:offsetToPosition(diag.start)
+        return disable.isDisabled(disableRanges, row, diag.code, isSyntax)
+    end
+end
+
+---@async
+---@param uri Uri
+---@param partialPush? fun(item: Feature.Diagnostic)
+---@return Feature.Diagnostic[]
+function ls.feature.diagnostic(uri, partialPush)
+    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    if not snapshot or not document or not scope then
+        return {}
+    end
+    local opened = document.file:isOpenedByClient()
+    if not enabled(scope, uri, opened) then
+        return {}
+    end
+    local isDisabled = makeFilter(document, scope, uri, snapshot)
+    local text = document.text
     local positionConverter = document.positionConverter
+
+    -- 多条规则查询同一个调用。未解析出签名也只在本轮文件诊断内复用。
+    local callees = {}
+    local beforeQuery = newCheckpoint(1)
+    ---@async
+    ---@param node integer
+    ---@return VM.Value?
+    local function getCallable(node)
+        local cached = callees[node]
+        if cached ~= nil then
+            return cached or nil
+        end
+        beforeQuery()
+        local value = scope.vm:evaluate(uri, node)
+        if not ls.vm.isSignature(value) and not ls.vm.isOverloadSet(value) then
+            callees[node] = false
+            return nil
+        end
+        callees[node] = value
+        return value
+    end
 
     ---@type Feature.Diagnostic.Param
     local param = {
@@ -109,17 +166,11 @@ function ls.feature.diagnostic(uri, partialPush)
         scope    = scope,
         document = document,
         ast      = snapshot,
+        getCallable = getCallable,
+        positionConverter = positionConverter,
         errors   = snapshot.errors,
         text     = text,
     }
-
-    local function isDisabled(diag, isSyntax)
-        if disables[diag.code] then
-            return true
-        end
-        local row = positionConverter:offsetToPosition(diag.start)
-        return disable.isDisabled(disableRanges, row, diag.code, isSyntax)
-    end
 
     local task = ls.task.getCurrentTask()
     if task then
@@ -152,11 +203,16 @@ function ls.feature.diagnostic(uri, partialPush)
 
     for _, provider in ipairs(providers) do
         task?:delay()
+        -- 在 provider 边界让前台补全先使用新快照。
+        while task and scope.activeCompletions > 0 do
+            ls.await.sleep(0.01)
+        end
+        local zone <close> = ls.tracy and ls.tracy.zone(provider.source)
         local started = os.clock()
         provider.callback(param, accept)
         local elapsed = os.clock() - started
         if elapsed > 0.1 then
-            log.warn('诊断耗时 {%.3f}s：{}，{}' % {
+            log.debug('诊断累计耗时（含让出） {%.3f}s：{}，{}' % {
                 elapsed,
                 provider.source,
                 uri,
@@ -167,10 +223,34 @@ function ls.feature.diagnostic(uri, partialPush)
     return results
 end
 
-ls.file.onDidChange:on(function (uri)
-    if ls.server?.pullDiagnostics then
+local syntax = require 'feature.diagnostic.providers.syntax'
+
+---@async
+---@param scope Scope
+---@param document Document
+---@param diagnostic Feature.Diagnostic.File
+local function previewSyntax(scope, document, diagnostic)
+    local uri = document.file.uri
+    if not enabled(scope, uri, true) then
         return
     end
+    local snapshot = scope:awaitSyntaxSnapshot(uri)
+    if not snapshot or not document.file:isOpenedByClient() or document.diagnostic ~= diagnostic then
+        return
+    end
+    local results = {}
+    if #snapshot.errors > 0 then
+        local isDisabled = makeFilter(document, scope, uri, snapshot)
+        syntax.collect(uri, snapshot, function (diag)
+            if not isDisabled(diag, true) then
+                results[#results+1] = diag
+            end
+        end)
+    end
+    diagnostic:pushPartial(results)
+end
+
+ls.file.onDidChange:on(function (uri)
     local scope = ls.scope.find(uri)
     if scope?.ready then
         ---@cast scope -?
@@ -181,20 +261,37 @@ ls.file.onDidChange:on(function (uri)
                 diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
                 document.diagnostic = diagnostic
             end
-            diagnostic:refreshThrottle(1)
+            local opened = document.file:isOpenedByClient()
+            diagnostic:refreshAfter(opened and 0.35 or 1)
+            scope.diagnostic?:schedule(opened and 'OnChange' or 'OnSave')
+            if opened then
+                ---@async
+                ls.await.call(function ()
+                    previewSyntax(scope, document, diagnostic)
+                end)
+            end
         end
     end
 end)
 
+ls.file.onDidRemove:on(function (uri)
+    ls.scope.find(uri)?.diagnostic?:schedule('OnSave')
+end)
+
 ---@param scope Scope
 ls.scope.onDidLoad:on(function (scope)
-    if ls.server?.pullDiagnostics then
-        return
-    end
     if not scope.diagnostic then
         scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
     end
-    scope.diagnostic:refreshNow()
+    if scope.config:get(scope.uri, 'Lua.diagnostics.workspaceDelay') >= 0 then
+        scope.diagnostic:refreshNow()
+    else
+        for _, document in pairs(scope.documents) do
+            if document.file:isOpenedByClient() then
+                ls.file.onDidChange:fire(document.file.uri)
+            end
+        end
+    end
 end)
 
 
@@ -202,7 +299,6 @@ require 'feature.diagnostic.file'
 require 'feature.diagnostic.scope'
 
 -- 已迁移到新 VM 快照入口的诊断
-require 'feature.diagnostic.providers.syntax'
 require 'feature.diagnostic.providers.binding'
 require 'feature.diagnostic.providers.empty-block'
 require 'feature.diagnostic.providers.trailing-space'
@@ -240,6 +336,7 @@ require 'feature.diagnostic.providers.global-in-nil-env'
 require 'feature.diagnostic.providers.deprecated'
 require 'feature.diagnostic.providers.missing-parameter'
 require 'feature.diagnostic.providers.redundant-parameter'
+require 'feature.diagnostic.providers.missing-fields'
 require 'feature.diagnostic.providers.missing-return'
 require 'feature.diagnostic.providers.missing-return-value'
 require 'feature.diagnostic.providers.redundant-return-value'

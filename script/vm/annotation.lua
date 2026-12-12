@@ -50,7 +50,7 @@ local function typeDeclarations(vm, uri, name)
         end
     end
     if uri then
-        collect(uri, vm:getGraph(uri)?.localTypes?[name] or {})
+        collect(uri, vm:getBindings(uri)?.localTypes?[name] or {})
     end
     for source, nodes in pairs(vm:getClassDeclarations(name) or {}) do
         collect(source, nodes)
@@ -356,9 +356,9 @@ local function intersectTypeMember(left, right, never, seen, active)
         local owner = left.owner
         if owner and owner == right.owner
         and left.generation == right.generation
-        and owner.generation == left.generation then
+        and owner.valueGeneration == left.generation then
             result.owner = owner
-            result.generation = owner.generation
+            result.generation = owner.valueGeneration
         end
         return result, true
     end
@@ -923,7 +923,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             local result = ls.vm.createType(name, classes)
             result.arguments = arguments
             result.owner = vm
-            result.generation = vm.generation
+            result.generation = vm.valueGeneration
             return result, true
         end
 
@@ -958,7 +958,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         result.aliases = declarations
         result.arguments = arguments
         result.owner = vm
-        result.generation = vm.generation
+        result.generation = vm.valueGeneration
         result.callUri = callUri
         return result, true
     end
@@ -1183,7 +1183,7 @@ function ls.vm.evaluateNamedType(vm, uri, name, callUri)
         end
         local result = ls.vm.createType(name, declarations)
         result.owner = vm
-        result.generation = vm.generation
+        result.generation = vm.valueGeneration
         return result, true
     end
     local aliases = {}
@@ -1200,7 +1200,7 @@ function ls.vm.evaluateNamedType(vm, uri, name, callUri)
     local alias = ls.vm.createType(name)
     alias.aliases = aliases
     alias.owner = vm
-    alias.generation = vm.generation
+    alias.generation = vm.valueGeneration
     alias.callUri = callUri
     return alias, true
 end
@@ -1323,17 +1323,36 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
     return ls.vm.unwrapCustomNode(result)
 end
 
---- 展开当前查询需要的别名，保留完整的 nil 或 false。
+--- 合并声明中任一来源保留别名时，展示也保留名称。
+---@param vm VM
+---@param declarations VM.TypeDeclaration[]
+---@return boolean
+local function isTransparent(vm, declarations)
+    for _, declaration in ipairs(declarations) do
+        local ast = assert(vm.files[declaration.uri])
+        local attributes = ast.first[declaration.node]
+        local attribute = ast.kind[attributes] == 'cat-attributes' and ast.first[attributes]
+        while attribute and ast.data[attribute] ~= 'transparent' do
+            attribute = ast.next[attribute]
+        end
+        if not attribute then
+            return false
+        end
+    end
+    return true
+end
+
 ---@param value? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
+---@param displayOnly? boolean
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.expandAliases(value, seen)
+local function expandAliases(value, seen, displayOnly)
     local union = ls.vm.asUnion(value)
     if union then
         local result
         for index, member in union:each() do
-            local expanded, complete = ls.vm.expandAliases(member, seen)
+            local expanded, complete = expandAliases(member, seen, displayOnly)
             if not complete then
                 return nil, false
             end
@@ -1358,8 +1377,11 @@ function ls.vm.expandAliases(value, seen)
     end
     local declarations = assert(alias.aliases)
     local vm = assert(alias.owner)
-    if alias.generation ~= vm.generation then
+    if alias.generation ~= vm.valueGeneration then
         return nil, false
+    end
+    if displayOnly and not isTransparent(vm, declarations) then
+        return value, true
     end
     seen = seen or {}
     local members = ls.vm.createUnion()
@@ -1410,7 +1432,7 @@ function ls.vm.expandAliases(value, seen)
             value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings, alias.callUri)
         end
         if complete then
-            value, complete = ls.vm.expandAliases(value, seen)
+            value, complete = expandAliases(value, seen, displayOnly)
         end
         visited[target] = nil
         if not complete then
@@ -1419,6 +1441,29 @@ function ls.vm.expandAliases(value, seen)
         members:add(value)
     end
     return members:result(), true
+end
+
+--- 展开当前查询需要的别名，保留完整的 nil 或 false。
+---@param value? VM.Value
+---@param seen? table<Uri, table<integer, true?>>
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.expandAliases(value, seen)
+    return expandAliases(value, seen)
+end
+
+--- 只在展示时展开显式透明的别名，失败时保留绑定及其实参。
+---@param value? VM.Value
+---@return VM.Value?
+function ls.vm.displayValue(value)
+    if not ls.vm.asType(value)?.aliases and not ls.vm.asUnion(value) then
+        return value
+    end
+    local expanded, complete = expandAliases(value, nil, true)
+    if complete then
+        return expanded
+    end
+    return value
 end
 
 ---@class VM.AnnotationHelpers

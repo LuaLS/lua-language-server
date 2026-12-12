@@ -1,13 +1,42 @@
+local workspaceEdit = require 'language-server.workspace-edit'
+
 ls.capability.registerCapability.textDocumentSync = {
     change = ls.spec.TextDocumentSyncKind.Incremental,
 }
 
-ls.capability.register('textDocument/didChange', function (server, params, task)
+ls.capability.register('textDocument/didChange', function (server, params, task) ---@async
     ---@cast params LSP.DidChangeTextDocumentParams
 
     local uri = params.textDocument.uri
     local changes = params.contentChanges
     local version = params.textDocument.version
 
-    ls.file.applyClientChanges(uri, changes, version, server.positionEncoding)
+    if ls.file.isOpenedByClient(uri) then
+        ls.file.applyClientChanges(uri, changes, version, server.positionEncoding)
+        local change = changes[1]
+        if #changes ~= 1 or not change?.range or not server.client?.params?.initializationOptions?.fixIndents
+        or not change?.text:match('^\r?\n[ \t]+\r?\n$') then
+            return
+        end
+        local document, scope = ls.scope.findDocument(uri)
+        if not document or not scope or document.file.clientVersion ~= version
+        or not scope.config:get(uri, 'Lua.language.fixIndent') then
+            return
+        end
+        local converter = document:makeLSPConverter(server.positionEncoding)
+        local at = converter:at(change.range.start)
+        local last = at + #change.text
+        local before = document.text:sub(1, at):match('[ \t]+$')
+        local after = document.text:sub(last + 1):match('^[ \t]+')
+        local edits = {}
+        if before then
+            edits[#edits+1] = { range = converter:range(at - #before, at), newText = '' }
+        end
+        if after then
+            edits[#edits+1] = { range = converter:range(last, last + #after), newText = '' }
+        end
+        if #edits > 0 then
+            workspaceEdit.apply(server, 'Fix Indent', { [uri] = edits })
+        end
+    end
 end)

@@ -2,12 +2,12 @@ local guide = require 'parser.guide'
 local blockScope = require 'feature.diagnostic.block-scope'
 local newCheckpoint = require 'feature.diagnostic.checkpoint'
 
+local M = {}
+
 ---@class Feature.Diagnostic.GlobalScope
 ---@field blocks Feature.Diagnostic.BlockScope
 ---@field declarations table<integer, { name: string, start: integer }[]>
 ---@field checkpoint async fun()
-
-local M = {}
 
 --- 收集块内显式 `global` 声明。
 ---@async
@@ -62,21 +62,28 @@ end
 
 --- 收集文件中显式全局声明及其词法块。
 ---@async
----@param ast LuaParser.Ast
+---@param param Feature.Diagnostic.Param
 ---@return Feature.Diagnostic.GlobalScope
-function M.build(ast)
+function M.get(param)
+    if param.globals then
+        return param.globals
+    end
+    local ast = param.ast
     local checkpoint = newCheckpoint(500)
-    local blocks = blockScope.build(ast)
+    local blocks = blockScope.get(param)
     local declarations = {}
     for _, info in ipairs(blocks.list) do
         checkpoint()
         collectBlockDeclarations(ast, info.node, declarations, checkpoint)
     end
-    return {
+    ---@type Feature.Diagnostic.GlobalScope
+    local globals = {
         blocks       = blocks,
         declarations = declarations,
         checkpoint   = checkpoint,
     }
+    param.globals = globals
+    return globals
 end
 
 --- 判断名字在指定位置之前是否已被显式声明为全局。
@@ -112,6 +119,9 @@ end
 function M.isNewGlobal(ast, scope, definitions, node, name)
     if definitions and definitions[node] then
         return false
+    end
+    if not next(scope.declarations) then
+        return true
     end
     local start, finish = guide.getRange(ast, node)
     return not M.isDeclared(scope, blockScope.ownerOf(scope.blocks, start, finish), name, start)

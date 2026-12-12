@@ -7,9 +7,9 @@ local newCheckpoint = require 'feature.diagnostic.checkpoint'
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function missingGlobalDocProvider(param, callback)
-    local ast, text = param.ast, param.text
+    local ast = param.ast
     local graph = param.scope.vm:getGraph(param.uri)
-    local annotations = annotationScope.build(ast, text)
+    local annotations = annotationScope.get(param)
     local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
         checkpoint()
@@ -22,7 +22,7 @@ local function missingGlobalDocProvider(param, callback)
             and not (graph and graph.definitions[target]) then
                 local parameters = ast.first[value]
                 local start = guide.getRange(ast, value)
-                local row = textUtil.rowOf(text, start)
+                local row = textUtil.rowOf(param, start)
                 local group = parameters and annotationScope.groupAbove(annotations, row)
                 local paramDocs = {}
                 local returnCount = 0

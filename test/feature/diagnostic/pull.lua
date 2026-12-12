@@ -79,9 +79,9 @@ local function checkDocument(_, uri, scope)
     }, 'utf-8')
     lt.assertEquals(report.kind, ls.spec.DocumentDiagnosticReportKind.Full)
     lt.assertEquals(#report.items, 2)
-    lt.assertEquals(report.items[1].code, 'break-outside')
-    lt.assertEquals(report.items[2].code, 'undefined-global')
-    lt.assertEquals(report.items[1].range, {
+    lt.assertEquals(report.items[1].code, 'undefined-global')
+    lt.assertEquals(report.items[2].code, 'break-outside')
+    lt.assertEquals(report.items[2].range, {
         start = { line = 1, character = 0 },
         ['end'] = { line = 1, character = 5 },
     })
@@ -179,6 +179,43 @@ end
 
 TEST_FRAME('WorkspacePullDependency()\nbreak', checkDocument)
 TEST_FRAME('break', checkWorkspace)
+
+-- 只改变打开状态也会影响 Opened 诊断，不需要重建同一份快照。
+---@async
+TEST_FRAME('MissingWhenOpened()', function (_, uri, scope)
+    ---@async
+    local function pull(previous)
+        return invoke('textDocument/diagnostic', {
+            textDocument = { uri = uri },
+            previousResultId = previous,
+        }, 'utf-8')
+    end
+    local file = assert(ls.file.get(uri))
+    local disk = pull()
+    lt.assertEquals(#disk.items, 0)
+    local ast = assert(scope.vm:getCurrentSnapshot(uri))
+    file:setClientText(file.serverText, 20)
+    local opened = pull(disk.resultId)
+    lt.assertEquals(opened.kind, ls.spec.DocumentDiagnosticReportKind.Full)
+    lt.assertEquals(opened.items[1].code, 'undefined-global')
+    local generation = scope.vm.generation
+    local pos = { line = 0, character = 0 }
+    file:applyClientChanges({ { range = { start = pos, ['end'] = pos }, text = '  ' } }, 21, 'utf-8')
+    local shifted = pull(opened.resultId)
+    lt.assertEquals(shifted.kind, ls.spec.DocumentDiagnosticReportKind.Full)
+    lt.assertEquals(shifted.items[1].range.start.character, 2)
+    assert(shifted.resultId ~= opened.resultId and scope.vm.generation == generation)
+    file:applyClientChanges({ {
+        range = { start = pos, ['end'] = { line = 0, character = 2 } }, text = '',
+    } }, 22, 'utf-8')
+    assert(scope.vm:getCurrentSnapshot(uri).kind == ast.kind)
+    file:removeByClient()
+    local closed = pull(shifted.resultId)
+    lt.assertEquals(closed.kind, ls.spec.DocumentDiagnosticReportKind.Full)
+    lt.assertEquals(#closed.items, 0)
+    lt.assertEquals(scope.vm:getCurrentSnapshot(uri), ast)
+    lt.assertEquals(scope.vm.generation, generation)
+end, { ['Lua.diagnostics.neededFileStatus'] = { ['undefined-global'] = 'Opened' } })
 ---@async
 TEST_FRAME('break', function (_, uri, scope)
     local savedTest = test
@@ -205,6 +242,84 @@ TEST_FRAME([=[
 ::done::
 return x
 ]=], checkBinding)
+
+-- 支持 refresh 的客户端先读缓存。语法快报和完整诊断共用同一文档版本。
+---@async
+TEST_FRAME('local x =', function (_, uri, scope)
+    local server = servers['utf-8']
+    server.client.capabilities.workspace = { diagnostics = { refreshSupport = true } }
+    local count, reply = 0, nil
+    function server.client:request(method, _, callback)
+        assert(method == 'workspace/diagnostic/refresh')
+        count = count + 1
+        reply = callback
+        return true
+    end
+    local document = assert(scope:getDocument(uri))
+    ---@async
+    local function pull(previous)
+        return invoke('textDocument/diagnostic', {
+            textDocument = { uri = uri },
+            previousResultId = previous,
+        }, 'utf-8')
+    end
+    local empty = pull()
+    lt.assertEquals(empty.items, {})
+    local file = assert(document.diagnostic)
+    assert(not file.refreshTask)
+    scope.ready = true
+    document.file:setClientText('local x = MissingName\nlocal y =', 1)
+    assert(scope:awaitSyntaxSnapshot(uri))
+    ls.await.sleep(0.02)
+    local preview = pull(empty.resultId)
+    assert(preview.kind == 'full' and #preview.items > 0)
+    local initial = assert(file.lastResults)
+    for _, item in ipairs(initial) do
+        assert(item.fromParser)
+    end
+    assert(file:ensureRefresh():await())
+    local completed = file.refreshTask
+    ls.await.sleep(0.13)
+    lt.assertEquals(count, 1)
+    local final = pull(preview.resultId)
+    assert(final.kind == 'full' and #final.items > #preview.items)
+    lt.assertEquals(pull(final.resultId).kind, 'unchanged')
+    assert(file.refreshTask == completed)
+    document.file:setClientText('return 1', 2)
+    assert(scope:awaitSyntaxSnapshot(uri))
+    ls.await.sleep(0.02)
+    for _, item in ipairs(assert(file.lastResults)) do
+        assert(not item.fromParser)
+    end
+    assert(#file.lastResults > 0)
+    assert(file:ensureRefresh():await())
+    ls.await.sleep(0.12)
+    lt.assertEquals(count, 1)
+    assert(reply)()
+    ls.await.sleep(0.13)
+    lt.assertEquals(count, 2)
+    assert(reply)()
+    local clean = pull(final.resultId)
+    lt.assertEquals(clean.items, {})
+    assert(clean.resultId ~= final.resultId)
+    assert(file:refreshNow():await())
+    ls.await.sleep(0.12)
+    lt.assertEquals(count, 2)
+    -- 已读取缓存的文件被其他文档的发布打断后，后台应重新计算。
+    local other = scope.uri / 'changed.lua'
+    scope.vm:publish(other, require('parser').parse('a = 1'))
+    local pending = file:refreshNow()
+    assert(not pending.resolved)
+    lt.assertEquals(pull(clean.resultId).kind, 'unchanged')
+    scope.vm:publish(other, nil)
+    assert(pending.err == ls.task.CANCELED)
+    ls.await.sleep(0.45)
+    assert(file:isCurrent(document))
+    lt.assertEquals(count, 2)
+    scope.ready = false
+    server.client.capabilities.workspace = nil
+    server.client.request = nil
+end)
 
 ls.server = oldServer
 lt.assertEquals(published, 0)

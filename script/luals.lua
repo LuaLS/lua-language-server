@@ -9,6 +9,7 @@ Presize = require 'class'.presize
 require 'tools.log'
 
 ---@class LuaLS
+---@field tracy? LuaLS.Tracy
 ls = {}
 
 ls.util    = require 'utility'

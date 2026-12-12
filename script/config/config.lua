@@ -10,12 +10,17 @@ function M:__init(root)
     self.configMap = ls.fs.newMap()
     ---@type table<string, any>
     self.clientMap = {}
+    ---@type table<string, any>
+    self.overrides = {}
 end
 
 ---@param uri Uri
 ---@return boolean changed
 function M:loadRC(uri)
     local content = ls.fs.read(uri)
+    if not content and ls.util.stringEndWith(uri, '/.luarc.json') then
+        content = ls.fs.read(uri .. 'c')
+    end
     if not content then
         return false
     end
@@ -137,10 +142,30 @@ end
 ---@param key string
 ---@param value any
 function M:setClient(key, value)
-    if not ls.util.stringStartWith(key, 'Lua.') then
+    if not template[key] and not ls.util.stringStartWith(key, 'Lua.') then
         key = 'Lua.' .. key
     end
     self.clientMap[key] = normalize(key, value)
+end
+
+--- 加载命令行指定的配置，解析失败时保留上次有效值。
+---@param uri Uri
+function M:loadOverride(uri)
+    local content = ls.fs.read(uri)
+    if not content then
+        self.overrides = {}
+        return
+    end
+    local ok, data = pcall(ls.json.decode_jsonc, content)
+    if not ok or type(data) ~= 'table' then
+        log.warn('Invalid configuration file', uri)
+        return
+    end
+    local pack = {}
+    makeLookInto(function (key, value)
+        pack[key] = normalize(key, value)
+    end)(data)
+    self.overrides = pack
 end
 
 ---@param uri Uri
@@ -158,6 +183,9 @@ end
 ---@param key string
 ---@return any
 function M:get(uri, key)
+    if self.overrides[key] ~= nil then
+        return self.overrides[key]
+    end
     if uri and uri ~= '' then
         if not ls.util.stringStartWith(uri, self.root, ls.env.IGNORE_CASE) then
             return nil

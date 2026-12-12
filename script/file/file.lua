@@ -9,6 +9,7 @@ local tmerger = require 'tools.text-merger'
 local M = Class 'File'
 
 M.clientVersion = -1
+M.clientSession = 0
 
 Extends('File', 'GCHost')
 
@@ -66,10 +67,10 @@ function M:setClientText(text, version)
     end
     local oldText = self:getText()
     self.clientText = text
-    if self:getText() == oldText then
-        return
+    -- 同内容打开只通知依赖打开状态的订阅者，文档快照仍可复用。
+    if self:getText() ~= oldText then
+        self.onDidChange:fire()
     end
-    self.onDidChange:fire()
     ls.file.onDidChange:fire(self.uri)
 end
 
@@ -92,16 +93,27 @@ function M:applyClientChanges(changes, version, encoding)
     if self:getText() == oldText then
         return
     end
-    self.onDidChange:fire()
+    self.onDidChange:fire(oldText, #changes == 1 and changes[1] or nil, encoding)
     ls.file.onDidChange:fire(self.uri)
 end
 
 function M:removeByClient()
+    local text = self.clientText
+    if not text then
+        return
+    end
     self.clientText = nil
+    self.clientSession = self.clientSession + 1
+    self.clientVersion = -1
     self.merger = nil
     if not self.serverText then
         self:remove()
+        return
     end
+    if self.serverText ~= text then
+        self.onDidChange:fire()
+    end
+    ls.file.onDidChange:fire(self.uri)
 end
 
 function M:removeByServer()

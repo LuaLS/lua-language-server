@@ -186,6 +186,36 @@ do
 end
 
 do
+    -- 没有文档模板时客户端与命令行共享相同内容，有模板时按链接模式隔离。
+    local server, get = ls.server, ls.locale.get
+    local builder = New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8')
+    local plain = builder:getCacheKey()
+    local options = { viewDocument = false }
+    ls.server = { client = { params = { initializationOptions = options } } }
+    local fallback = builder:getCacheKey()
+    local missing = builder:createViewDocument('assert')
+    local templates = {
+        HOVER_DOCUMENT_LUA55 = 'web/{}',
+        HOVER_NATIVE_DOCUMENT_LUA55 = 'native/{}',
+        HOVER_VIEW_DOCUMENTS = 'Docs',
+    }
+    ls.locale.get = function (key)
+        return templates[key] or get(key)
+    end
+    local web = builder:getCacheKey()
+    local link = builder:createViewDocument('assert')
+    options.viewDocument = true
+    local native = builder:getCacheKey()
+    local text = builder:convertLink('$type.')
+    ls.server, ls.locale.get = server, get
+    lt.assertEquals(fallback, plain)
+    lt.assertEquals(missing, nil)
+    assert(plain ~= web and web ~= native and native ~= plain)
+    lt.assertEquals(link, '[Docs](web/pdf-assert)')
+    lt.assertEquals(text, '[type](native/pdf-type).')
+end
+
+do
     -- 运行时版本决定自动补全使用的标准库目录
     scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.3')
     scope:buildRoots({})

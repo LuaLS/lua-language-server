@@ -64,6 +64,7 @@ require 'async.worker-init' (options)
         name = name,
         root = ls.env.ROOT_PATH,
         entry = entry,
+        tracy = ls.tracy ~= nil,
         logLevel = log.level,
         debugger = debugger(useDebugger),
         memLimit = ls.args.TEST and ls.args.MEM_LIMIT or nil,

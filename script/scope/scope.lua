@@ -1,14 +1,34 @@
 local time = require 'bee.time'
+local class = require 'class'
 local metaBuilder = require 'scope.meta-builder'
 require 'file'
 
 ---@class Scope: Class.Base, GCHost
+---@field standalone? boolean
+---@field overrideUri? Uri
+---@field loadingProgress? Progress
+---@field loadCancelled? boolean
+---@field clientRevision? integer
+---@field vm VM
 ---@field visiblePathCache Scope.VisiblePathCache
 local M = Class 'Scope'
 
 Extends('Scope', 'GCHost')
 
 local snapshotWorker
+
+---@type table<Document, { version: integer, revision: integer, task: Task }>
+local parsing = ls.util.weakKTable()
+
+M.activeCompletions = 0
+
+---@return GCNode
+function M:beginCompletion()
+    self.activeCompletions = self.activeCompletions + 1
+    return ls.gc.node(function ()
+        self.activeCompletions = self.activeCompletions - 1
+    end)
+end
 
 --- 文件是否已加载完毕（扫描 + 读取）。
 M.loaded = false
@@ -18,7 +38,16 @@ M.ready = false
 ---@type Feature.Diagnostic.Scope?
 M.diagnostic = nil
 
----@alias Scope.VisiblePathCache {fingerprint?: string, data: table<Uri, {name: string, searcher: string}[]>}
+---@alias Scope.VisiblePathCache {
+---    fingerprint?: string,
+---    moduleGeneration?: integer,
+---    missGeneration?: integer,
+---    misses?: table<string, true>,
+---    metaNames: table<Uri, string>,
+---    metaModules: table<string, {uris: Uri[], searchers: string[]}>,
+---    data: table<Uri, {name: string, searcher: string}[]>,
+---    modules?: table<string, {uris: Uri[], searchers: string[]}>,
+---}
 
 --- 反向模块路径缓存，文件集变更时随 scope 缓存清除。
 ---@type Scope.VisiblePathCache
@@ -28,7 +57,7 @@ M.visiblePathCache = nil
 ---@return Scope.VisiblePathCache
 ---@return boolean cache
 M.__getter.visiblePathCache = function (self)
-    return { data = {} }, true
+    return { data = {}, metaNames = {}, metaModules = {} }, true
 end
 
 ---@param name string
@@ -43,6 +72,8 @@ function M:__init(name, uri, fs)
 
     ---@type Uri[]
     self.includeUris = {}
+    ---@type table<Uri, true>
+    self.apiDocuments = {}
     ---@type Scope.Root[]
     self.roots = {}
     ---@type Config
@@ -65,7 +96,17 @@ function M:__init(name, uri, fs)
 end
 
 function M:__del()
+    self:stopWatchers()
+    self.loadingProgress?:remove()
     ls.util.arrayRemove(ls.scope.all, self)
+    self.onDidReady:fire(self)
+    for uri, document in pairs(self.documents) do
+        Delete(document)
+        local other = ls.scope.find(uri)
+        if not other or not other.documents[uri] then
+            ls.file.removeByServer(uri)
+        end
+    end
 end
 
 function M:__close()
@@ -74,21 +115,46 @@ end
 
 ---@param options Scope.Load.Options
 function M:reload(options)
+    self.loadingProgress?:remove()
+    self.loadCancelled = false
     self.configRevision = self.configRevision + 1
+    local revision = self.configRevision
     for uri, document in pairs(self.documents) do
-        self.vm:setParseState(uri, document.version, self.configRevision)
+        document:clearCompletionView()
+        self.vm:setParseState(uri, document.version, self.configRevision, nil, document.file.clientSession)
     end
     self.loaded = false
     self.ready  = false
     ---@async
     ls.await.call(function ()
-        if self.uri then
+        if ls.args.CONFIGPATH ~= '' then
+            self.overrideUri = self:resolveLibraryUri(ls.args.CONFIGPATH)
+            local override = self.overrideUri
+            if override then
+                self.config:loadOverride(override)
+            end
+        end
+        if self.uri and not self.standalone then
             self.config:loadRC(self.uri / '.luarc.json')
         end
+        if not class.isValid(self) or self.configRevision ~= revision then
+            return
+        end
         self:buildRoots(options)
+        if not class.isValid(self) or self.configRevision ~= revision then
+            return
+        end
 
         local startTime = time.monotonic()
         local prog <close> = ls.progress.create(self.uri, ('正在加载工作区: %s'):format(self.name), 0.5)
+        self.loadingProgress = prog
+        prog:onCancel(function ()
+            if class.isValid(self) and self.configRevision == revision then
+                self.loadCancelled = true
+                self.loaded = true
+                self:checkReady()
+            end
+        end)
         local result = self:load(options, function (event, status, uri)
             if event == 'start' then
                 log.info('[Scope] Start loading: {}' % { self.name })
@@ -126,6 +192,34 @@ function M:reload(options)
                 return
             end
         end)
+        if not class.isValid(self) or self.configRevision ~= revision then
+            return
+        end
+        self.loadingProgress = nil
+        if self.loadCancelled then
+            return
+        end
+        local retained = ls.util.arrayToHash(result.uris)
+        for uri, document in pairs(self.documents) do
+            if not retained[uri] and not self.apiDocuments[uri] and not document.file:isOpenedByClient() then
+                Delete(document)
+                self.vm:publish(uri, nil)
+                self.wordIndex:markRemoved(uri)
+                local owned = false
+                for _, other in ipairs(ls.scope.all) do
+                    if other ~= self and other.documents[uri] then
+                        owned = true
+                        break
+                    end
+                end
+                if not owned then
+                    ls.file.removeByServer(uri)
+                end
+            end
+        end
+        if self.standalone then
+            self:getDocument(self.uri)
+        end
         self.uris = result.uris
         self.loaded = true
         self:checkReady()
@@ -148,6 +242,9 @@ end
 ---@param uri Uri
 ---@return 'workspace' | 'include' | nil
 function M:testUri(uri)
+    if self.apiDocuments[uri] then
+        return 'include'
+    end
     local root = self:findRoot(uri)
     if root then
         return root.kind == 'workspace' and 'workspace' or 'include'
@@ -202,24 +299,68 @@ function M:awaitSnapshot(uri)
     if not document then
         return nil
     end
+    document:clearCompletionView()
+    if not self:awaitSyntaxSnapshot(uri) then
+        return nil
+    end
+    self.vm:publishPreparedSnapshot(uri)
+    return self.vm:getCurrentSnapshot(uri)
+end
+
+--- 等待解析，不切换连续补全持有的语义版本。
+---@async
+---@param uri Uri
+---@return LuaParser.Ast?
+function M:awaitSyntaxSnapshot(uri)
+    local document = self:getDocument(uri)
+    if not document then
+        return nil
+    end
     local version = document.version
     local configRevision = self.configRevision
-    self.vm:setParseState(uri, version, configRevision)
-    local snapshot = self.vm:getCurrentSnapshot(uri)
+    self.vm:setParseState(uri, version, configRevision, nil, document.file.clientSession)
+    local snapshot = self.vm:getSyntaxSnapshot(uri)
     if snapshot then
         return snapshot
     end
     if not snapshotWorker then
         snapshotWorker = ls.async.create('snapshot', 2, 'parser.worker')
     end
-    local text = document.text
-    self.vm:parseSnapshot(snapshotWorker, uri, {
-        text = text,
-        version = version,
-        configRevision = configRevision,
-        options = self:makeCompileOptions(uri),
-    }, metaBuilder.isTrustedPackageSource(uri, text))
-    return self.vm:getCurrentSnapshot(uri)
+    -- 前台请求和文件监听共享解析任务，取消一个等待者不影响其他等待者。
+    local pending = parsing[document]
+    if ls.tracy then
+        ls.tracy.message((pending and 'snapshot.wait ' or 'snapshot.request ') .. version)
+    end
+    if not pending then
+        local task = ls.task.create()
+        pending = { version = version, revision = configRevision, task = task }
+        parsing[document] = pending
+        ---@async
+        task:executeSync(function ()
+            local release <close> = ls.gc.node(function ()
+                if parsing[document] == pending then
+                    parsing[document] = nil
+                end
+            end)
+            local text = document.text
+            self.vm:prepareSnapshot(snapshotWorker, uri, {
+                text = text,
+                version = version,
+                configRevision = configRevision,
+                options = self:makeCompileOptions(uri),
+            }, metaBuilder.isTrustedPackageSource(uri, text))
+        end)
+    end
+    pending.task:await()
+    if not class.isValid(self) or not class.isValid(document)
+    or document.version ~= version or self.configRevision ~= configRevision then
+        return nil
+    end
+    -- 不同版本只排队等待。唤醒时过时的请求已退出，最新版本发起或加入下一次解析。
+    if pending.version ~= version or pending.revision ~= configRevision then
+        return self:awaitSyntaxSnapshot(uri)
+    end
+    return self.vm:getSyntaxSnapshot(uri)
 end
 
 --- 根据配置构建 parser 编译选项
@@ -288,9 +429,16 @@ end
 ---@param uri Uri
 ---@return boolean
 function M:isValidUri(uri)
-    for _, ext in ipairs { '.lua' } do
-        if ls.util.stringEndWith(uri, ext) then
-            return true
+    if ls.util.stringEndWith(uri, '.lua') then
+        return true
+    end
+    local associations = self.config:get(uri, 'files.associations')
+    for pattern, language in pairs(associations or {}) do
+        if language == 'lua' then
+            local glob = ls.glob.glob(pattern, { ignoreCase = ls.env.IGNORE_CASE })
+            if glob:check(self:getRelativePath(uri) or uri) then
+                return true
+            end
         end
     end
     return false
@@ -309,6 +457,16 @@ end
 ---@type Scope[]
 ls.scope.all = {}
 
+--- 统计各工作区 VM 已发布的快照，不包含正在解析或等待发布的版本。
+---@return integer
+function ls.scope.countSnapshots()
+    local count = 0
+    for _, scope in ipairs(ls.scope.all) do
+        count = count + ls.util.countTable(scope.vm.files)
+    end
+    return count
+end
+
 ---@param name string
 ---@param uri Uri
 ---@param fs? FileSystem
@@ -320,12 +478,20 @@ end
 ---@param uri Uri
 ---@return Scope?
 function ls.scope.find(uri)
+    local owner, included, single
     for _, scope in ipairs(ls.scope.all) do
-        if scope:testUri(uri) then
-            return scope
+        local kind = scope:testUri(uri)
+        if kind == 'workspace' then
+            if scope.standalone then
+                single = scope
+            elseif not owner or #scope.uri > #owner.uri then
+                owner = scope
+            end
+        elseif kind == 'include' then
+            included = included or scope
         end
     end
-    return nil
+    return owner or single or included
 end
 
 ---@async
@@ -361,24 +527,54 @@ end
 function ls.scope.watchFiles()
     ls.eventLoop.addTask(ls.scope.pollWatchers)
 
-    ls.file.onDidChange:on(function (uri)
-        local scope = ls.scope.find(uri)
-        if not scope then
+    local function update(scope, uri)
+        scope.wordIndex:markDirty(uri)
+        local document = scope:getDocument(uri)
+        if not document then
             return
         end
-        scope.wordIndex:markDirty(uri)
-        ---@async
-        ls.await.call(function ()
-            scope:awaitSnapshot(uri)
-        end)
+        local function refresh()
+            if not class.isValid(document) or not class.isValid(scope) then
+                return
+            end
+            if document.completionView and scope.activeCompletions > 0 then
+                document.completionTimer = ls.timer.wait(0.05, refresh)
+                return
+            end
+            document.completionTimer = nil
+            ---@async
+            ls.await.call(function ()
+                scope:awaitSnapshot(uri)
+            end)
+        end
+        document.completionTimer?:remove()
+        document.completionTimer = nil
+        if document.completionView and document.file:isOpenedByClient() then
+            document.completionTimer = ls.timer.wait(0.3, refresh)
+        else
+            refresh()
+        end
+    end
+
+    ls.file.onDidChange:on(function (uri)
+        local owner = ls.scope.find(uri)
+        for _, scope in ipairs(ls.scope.all) do
+            if scope == owner or scope.documents[uri] then
+                update(scope, uri)
+                if scope ~= owner and scope.ready then
+                    scope.diagnostic?:schedule(ls.file.isOpenedByClient(uri) and 'OnChange' or 'OnSave')
+                end
+            end
+        end
     end)
 
     ls.file.onDidRemove:on(function (uri)
-        local scope = ls.scope.find(uri)
-        if not scope then
-            return
+        for _, scope in ipairs(ls.scope.all) do
+            if scope.vm.files[uri] or scope.documents[uri] then
+                scope.wordIndex:markRemoved(uri)
+                scope.vm:publish(uri, nil)
+            end
         end
-        scope.wordIndex:markRemoved(uri)
-        scope.vm:publish(uri, nil)
     end)
+
 end

@@ -9,13 +9,11 @@ local function missingParameterProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
     local checkpoint = newCheckpoint(500)
-    local beforeQuery = newCheckpoint(1)
     for node, kind in ipairs(ast.kind) do
         checkpoint()
         if kind == 'call' or kind == 'safe-call' then
-            beforeQuery()
             local callee = ast.first[node]
-            local value = callee and vm:evaluate(uri, callee)
+            local value = callee and param.getCallable(callee)
             local method = info.isMethodCall(ast, node)
             local minParameters
             ---@async

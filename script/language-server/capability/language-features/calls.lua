@@ -1,0 +1,57 @@
+local guide = require 'parser.guide'
+
+ls.capability.registerCapability.signatureHelpProvider = {
+    triggerCharacters = { '(', ',' },
+    retriggerCharacters = { ',', ')' },
+}
+ls.capability.registerCapability.inlayHintProvider = { resolveProvider = true }
+
+ls.capability.register('textDocument/signatureHelp', function (server, params, task)
+    local uri = params.textDocument.uri
+    local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    if not scope or not document or not ast or not scope.config:get(uri, 'Lua.signatureHelp.enable') then
+        return
+    end
+    local at = document:makeLSPConverter(server.positionEncoding):at(params.position)
+    task:resolve(ls.feature.calls.help(scope, uri, ast, document.text, at))
+end)
+
+local function hints(server, params, task)
+    local uri = params.textDocument.uri
+    local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    if not scope or not document or not ast or not scope.config:get(uri, 'Lua.hint.enable') then
+        return
+    end
+    local converter = document:makeLSPConverter(server.positionEncoding)
+    local first = converter:at(params.range.start)
+    local last = converter:at(params.range['end'])
+    local results = {}
+    for _, hint in ipairs(ls.feature.calls.hints(scope, uri, ast, first, last, task)) do
+        local position = converter:position(hint.offset)
+        if task.context.method == '$/requestHint' then
+            results[#results+1] = { pos = position, text = hint.text, kind = hint.kind }
+        else
+            local target = hint.uri and scope:getDocument(hint.uri)
+            local location
+            if target and target.ast and hint.source and target.ast.positions[hint.source] then
+                location = {
+                    uri = hint.uri,
+                    range = target:makeLSPConverter(server.positionEncoding):range(guide.getRange(target.ast, hint.source)),
+                }
+            end
+            results[#results+1] = {
+                position = position, kind = hint.kind, tooltip = hint.tooltip, paddingRight = hint.kind == 2,
+                label = location and { { value = hint.text, location = location } } or hint.text,
+            }
+        end
+    end
+    if document.ast == ast then
+        task:resolve(results)
+    end
+end
+
+ls.capability.register('textDocument/inlayHint', hints)
+ls.capability.register('$/requestHint', hints)
+ls.capability.register('inlayHint/resolve', function (_, hint, task)
+    task:resolve(hint)
+end)

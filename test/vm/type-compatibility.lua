@@ -284,6 +284,35 @@ lt.assertEquals(canCast(classTarget, any), true)
 lt.assertEquals(canCast(classTarget, unknown), true)
 lt.assertEquals(canCast(classTarget, createType 'function'), nil)
 lt.assertEquals(canCast(unionOf(classTarget, any), string), true)
+
+-- 合并类经回调参数递归引用自身，回边之后仍须比较第二处声明的字段。
+do
+    local function recursiveClass(fieldType)
+        local vm = ls.vm.create()
+        vm:publish('callback.lua', snapshot.parse [[
+---@class RecursiveRecord
+---@field callback fun(record: RecursiveRecord)
+]])
+        vm:publish('member.lua', snapshot.parse(([[
+---@class RecursiveRecord
+---@field value %s
+]]):format(fieldType)))
+        local value, complete = ls.vm.evaluateNamedType(vm, 'callback.lua', 'RecursiveRecord')
+        lt.assertEquals(complete, true)
+        return value
+    end
+    local left = recursiveClass('integer')
+    lt.assertEquals(canCast(left, recursiveClass('integer')), true)
+    lt.assertEquals(canCast(left, recursiveClass('string')), false)
+
+    -- 同轮复用字段时，递归回边不能掩盖后续比较的冲突。
+    local comparisons = {}
+    local matching = recursiveClass('integer')
+    local conflict = recursiveClass('string')
+    lt.assertEquals(canCast(matching, left, comparisons), true)
+    lt.assertEquals(canCast(conflict, left, comparisons), false)
+    lt.assertEquals(canCast(matching, left, comparisons), true)
+end
 local partialClassValue = returnedValue [[
 return { x = 1 }
 ]]

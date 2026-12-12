@@ -48,13 +48,12 @@ function M.nextCode(text, offset)
     end
 end
 
---- 统计偏移之前的换行数。
----@param text string
+--- 只取诊断开始时对应文本的行号。
+---@param param Feature.Diagnostic.Param
 ---@param offset integer
 ---@return integer
-function M.rowOf(text, offset)
-    local _, count = text:sub(1, offset):gsub('\n', '\n')
-    return count
+function M.rowOf(param, offset)
+    return (param.positionConverter:offsetToPosition(offset))
 end
 
 return M

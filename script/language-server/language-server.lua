@@ -1,7 +1,16 @@
+local class = require 'class'
+local completion = require 'language-server.capability.language-features.completion-options'
 local transport = require 'transport'
 local client    = require 'language-server.language-client'
 
 ---@class LanguageServer: Class.Base
+---@field settings? table
+---@field completionOptions? LSP.CompletionOptions
+---@field pendingCompletionOptions? LSP.CompletionOptions
+---@field updatingCompletion? boolean
+---@field pendingDiagnostics table<Uri, true>
+---@field diagnosticRefreshTimer? Timer
+---@field refreshingDiagnostics? boolean
 local M = Class 'LanguageServer'
 
 ---@type 'starting' | 'initializing' | 'initialized' | 'shutdown'
@@ -17,6 +26,7 @@ function M:__init()
     ---@type Scope[]
     self.scopes = {}
     self.client = client.create()
+    self.pendingDiagnostics = {}
 end
 
 ---@param options? LanguageServer.Options
@@ -33,8 +43,17 @@ function M:startTransport()
     self.transport = transport.create()
     self.client:setTransport(self.transport)
 
+    local port = self.options.port
     if not self.options.transport or self.options.transport == 'stdio' then
         self.transport:useStdio()
+    elseif self.options.transport == 'socket' and port then
+        local channel = require 'transport.socket'.create(port)
+        if not channel then
+            os.exit(1)
+        end
+        self.transport.io = channel
+    else
+        os.exit(1)
     end
 
     ---@async
@@ -42,7 +61,47 @@ function M:startTransport()
         for task in self.transport:listen() do
             self:resolveTask(task)
         end
+        if self.status ~= 'shutdown' then
+            self:shutdown()
+        end
+        ls.eventLoop.stop()
     end)
+end
+
+local function normalizeDocument(item)
+    if type(item) == 'table' and type(item.uri) == 'string' then
+        item.uri = ls.uri.normalize(item.uri)
+    end
+end
+
+local function normalizeUris(method, params)
+    if type(params) ~= 'table' then
+        return
+    end
+    normalizeDocument(params.textDocument)
+    local items
+    if method == 'initialize' then
+        if type(params.rootUri) == 'string' then
+            params.rootUri = ls.uri.normalize(params.rootUri)
+        end
+        items = params.workspaceFolders
+    elseif method == 'workspace/didChangeWorkspaceFolders' then
+        for _, folder in ipairs(params.event?.added or {}) do
+            normalizeDocument(folder)
+        end
+        items = params.event?.removed
+    elseif method == 'workspace/diagnostic' then
+        items = params.previousResultIds
+    elseif method == 'workspace/executeCommand' then
+        items = params.arguments
+    elseif method == '$/psi/view' or method == '$/psi/select' then
+        normalizeDocument(params)
+    end
+    if type(items) == 'table' then
+        for _, item in ipairs(items) do
+            normalizeDocument(item)
+        end
+    end
 end
 
 ---@private
@@ -50,6 +109,12 @@ end
 function M:resolveTask(task)
     task:executeSync(function () ---@async
         local method = task.context.method
+        if self.status == 'shutdown' and method ~= 'exit' and method ~= '$/cancelRequest'
+        or method == 'initialize' and self.status ~= 'starting'
+        or method == 'initialized' and self.status ~= 'initializing' then
+            task:reject { code = ls.spec.ErrorCodes.InvalidRequest, message = 'Invalid server state.' }
+            return
+        end
         local registered = ls.capability.registered[method]
         if not registered then
             task:reject {
@@ -76,7 +141,18 @@ function M:resolveTask(task)
             return
         end
 
-        callback(self, task.context.params, task)
+        local params = task.context.params
+        normalizeUris(method, params)
+        if (method == 'initialize' or method:match('^textDocument/')) and type(params) ~= 'table'
+        or method:match('^textDocument/') and type(params?.textDocument?.uri) ~= 'string' then
+            task:reject { code = ls.spec.ErrorCodes.InvalidParams, message = 'Invalid parameters.' }
+            return
+        end
+        if params?.textDocument?.uri and method:match('^textDocument/') and not method:match('^textDocument/did')
+        and not ls.file.get(params.textDocument.uri) then
+            ls.scope.waitReady(params.textDocument.uri)
+        end
+        callback(self, params, task)
 
         task:resolve(nil)
     end)
@@ -92,44 +168,122 @@ function M:initializing(params)
     self.status = 'initializing'
 end
 
-function M:initialized()
-    assert(self.status == 'initializing', 'Invalid server state when initialized: ' .. self.status)
-    self.status = 'initialized'
-
+--- 建立工作区或单文档作用域，配置响应返回前即可定位打开的文档。
+---@param uri Uri
+---@param name string
+---@param standalone? boolean
+function M:addFolder(uri, name, standalone)
+    for _, scope in ipairs(self.scopes) do
+        if scope.uri == uri then
+            return
+        end
+    end
+    local scope = ls.scope.create(name, uri, ls.afs)
+    scope.standalone = standalone
+    self.scopes[#self.scopes+1] = scope
+    scope.onDidLoad:on(function ()
+        completion.refresh(self)
+        self:refreshStatusReporting()
+        self:refreshLanguageConfiguration()
+        for _, feature in ipairs { 'semanticTokens', 'inlayHint', 'codeLens' } do
+            if self.client.capabilities.workspace?[feature]?.refreshSupport then
+                self.client:request('workspace/' .. feature .. '/refresh', nil, function () end)
+            end
+        end
+    end)
     ---@async
     ls.await.call(function ()
-        if self.client.params.workspaceFolders then
-            for i, folder in ipairs(self.client.params.workspaceFolders) do
-                local scope = ls.scope.create(folder.name, folder.uri, ls.afs)
-                self:loadClientConfig(scope)
-                scope:reload({})
-                self.scopes[i] = scope
-            end
+        if self:loadClientConfig(scope) and class.isValid(scope) then
+            scope:reload({})
         end
     end)
 end
 
+--- 重新分配仍由客户端打开的文档。
+function M:reconcileFolders()
+    for i = #self.scopes, 1, -1 do
+        local scope = self.scopes[i]
+        if scope and scope.standalone and (not ls.file.isOpenedByClient(scope.uri) or ls.scope.find(scope.uri) ~= scope) then
+            table.remove(self.scopes, i)
+            scope:remove()
+        end
+    end
+    for uri, file in pairs(ls.file.all) do
+        if file:isOpenedByClient() and not ls.scope.find(uri) then
+            self:addFolder(uri, uri, true)
+        end
+    end
+    completion.refresh(self)
+    self:refreshStatusReporting()
+end
+
+function M:initialized()
+    self.status = 'initialized'
+    local params = self.client.params
+    if self.client.capabilities.workspace?.didChangeConfiguration?.dynamicRegistration then
+        self.client:request('client/registerCapability', {
+            registrations = { { id = 'lua.configuration', method = 'workspace/didChangeConfiguration' } },
+        }, function () end)
+    end
+    local folders = params.workspaceFolders
+    local root = rawget(params, 'rootUri')
+    if folders and #folders > 0 then
+        for _, folder in ipairs(folders) do
+            self:addFolder(folder.uri, folder.name)
+        end
+    elseif type(root) == 'string' and root ~= '' then
+        self:addFolder(root, root)
+    end
+    if #self.scopes == 0 then
+        completion.refresh(self)
+    end
+end
+
+--- 只接受最后发出的配置请求，错误响应保留最近一次有效设置。
 ---@async
 ---@param scope Scope
+---@return boolean
 function M:loadClientConfig(scope)
+    if not self.client.capabilities.workspace?.configuration then
+        if self.settings then
+            scope.config:applyClientConfig(self.settings)
+        end
+        return true
+    end
+    scope.clientRevision = (scope.clientRevision or 0) + 1
+    local revision = scope.clientRevision
     local configs = self.client:awaitRequest('workspace/configuration', {
         items = {
-            {
-                scopeUri = scope.uri,
-                section  = 'Lua',
-            },
+            { scopeUri = scope.uri, section = 'Lua' },
+            { scopeUri = scope.uri, section = 'files.associations' },
         },
     })
-    if type(configs) ~= 'table'
-    or type(configs[1]) ~= 'table' then
-        return
+    if not class.isValid(scope) or scope.clientRevision ~= revision or self.status == 'shutdown' then
+        return false
     end
-    scope.config:applyClientConfig(configs[1])
+    if type(configs) ~= 'table' then
+        return true
+    end
+    if type(configs[1]) == 'table' then
+        scope.config:applyClientConfig(configs[1])
+    end
+    if type(configs[2]) == 'table' then
+        scope.config:setClient('files.associations', configs[2])
+    end
+    return true
 end
 
 function M:shutdown()
     assert(self.status ~= 'shutdown', 'Invalid server state when shutting down: ' .. self.status)
+    self.diagnosticRefreshTimer?:remove()
     self.status = 'shutdown'
+    self.transport?:cancelPending(ls.task.getCurrentTask())
+    self:refreshStatusReporting()
+    ls.progress.clear()
+    for _, scope in ipairs(self.scopes) do
+        scope:remove()
+    end
+    self.scopes = {}
 end
 
 ---@type Encoder.Encoding
@@ -142,7 +296,8 @@ M.__getter.positionEncoding = function (self)
     if not self.client.params then
         return 'utf-16', false
     end
-    local clientEncodings =  self.client.capabilities.general?.positionEncodings or {}
+    local legacy = rawget(self.client.capabilities, 'offsetEncoding')
+    local clientEncodings = self.client.capabilities.general?.positionEncodings or type(legacy) == 'table' and legacy or {}
     if ls.util.arrayHas(clientEncodings, 'utf-8') then
         return 'utf-8', true
     end

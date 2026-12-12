@@ -112,6 +112,13 @@ ls.await.call(function ()
         test.require 'test.file'
         test.require 'test.config'
         test.require 'test.lsp.capability'
+        test.require 'test.lsp.progress'
+        test.require 'test.lsp.related'
+        test.require 'test.lsp.navigation'
+        test.require 'test.lsp.completion'
+        test.require 'test.lsp.whitespace'
+        test.require 'test.lsp.incremental'
+        test.require 'test.lsp.value-cache'
         test.require 'test.lsp.hover'
         test.require 'test.feature'
         if test.filter and not test.loadedAnyFile then

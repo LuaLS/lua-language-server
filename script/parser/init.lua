@@ -225,7 +225,17 @@ local function parse(text, options, termOnly)
             local payload = text:sub(annotationStart + 1, annotationFinish)
             local start, header, bodyStart = payload:match('^[ \t]*()(alias[ \t]+[%a_\128-\255][^\r\n]*)()')
             if not header then
-                start, header, bodyStart = payload:match('^[ \t]*()(alias%([ \t]*local[ \t]*%)[ \t]+[^\r\n]*)()')
+                local attributes
+                start, header, attributes, bodyStart = payload:match('^[ \t]*()(alias%(([%a_, \t]+)%)[ \t]+[^\r\n]*)()')
+                if attributes then
+                    -- 未支持的 Custom 声明仍按普通注释块保留。
+                    for attribute in attributes:gmatch('[%a_]+') do
+                        if attribute ~= 'local' and attribute ~= 'transparent' then
+                            header = nil
+                            break
+                        end
+                    end
+                end
             end
             if start and header and bodyStart then
                 local errorCount = #ast.errors

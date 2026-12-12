@@ -1,4 +1,9 @@
 local guide = require 'parser.guide'
+local navigation = require 'feature.navigation'
+local writeTargets = require 'feature.write-targets'
+local declarationKinds = navigation.declarationKinds
+local fieldKinds = navigation.fieldKinds
+local localLocations = navigation.localLocations
 
 ---@class Feature.References.Param
 ---@field uri Uri
@@ -53,66 +58,7 @@ function ls.feature.provider.references(callback, priority)
     end
 end
 
-local declarationKinds = {
-    ['name']         = true,
-    ['param']        = true,
-    ['vararg-param'] = true,
-}
-
-local fieldKinds = {
-    ['field']       = true,
-    ['safe-field']  = true,
-    ['method']      = true,
-    ['safe-method'] = true,
-}
-
 local symbolKinds = { 'read', 'name', 'param', 'vararg-param', 'field', 'safe-field', 'method', 'safe-method', 'table-name' }
-
---- 查找包含指定位置的最内层表构造。
----@param ast LuaParser.Ast
----@param offset integer
----@return integer?
-local function enclosingTable(ast, offset)
-    local found, foundSize
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'table' then
-            local start, finish = guide.getRange(ast, node)
-            if start <= offset and offset <= finish then
-                local size = finish - start
-                if not foundSize or size < foundSize then
-                    found, foundSize = node, size
-                end
-            end
-        end
-    end
-    return found
-end
-
---- 查找以指定表构造为初值的局部声明。
----@param ast LuaParser.Ast
----@param tableNode integer
----@return integer?
-local function tableOwner(ast, tableNode)
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'local' then
-            local name = ast.first[node]
-            if ast.kind[name] == 'cat-attributes' then
-                name = ast.next[name]
-            end
-            local first = name
-            local value = name
-            while ast.kind[value] == 'name' do
-                value = ast.next[value]
-            end
-            while value do
-                if value == tableNode then
-                    return first
-                end
-                value = ast.next[value]
-            end
-        end
-    end
-end
 
 --- 查找光标处最内层的符号节点。
 ---@param param Feature.References.Param
@@ -124,31 +70,6 @@ local function findSymbolNode(param)
             return nodeId
         end
     end
-end
-
---- 收集赋值目标与函数声明名节点，用于区分声明性出现。
----@param ast LuaParser.Ast
----@return table<integer, true>
-local function writeTargets(ast)
-    local targets = {}
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'assign' then
-            local target = ast.first[node]
-            for _ = 1, ast.data[node] do
-                if not target then
-                    break
-                end
-                targets[target] = true
-                target = ast.next[target]
-            end
-        elseif kind == 'function-declaration' or kind == 'global-function' or kind == 'local-function' then
-            local target = ast.first[node]
-            if target and not fieldKinds[ast.kind[target]] then
-                targets[target] = true
-            end
-        end
-    end
-    return targets
 end
 
 ---@param prefix (string|number|boolean)[]
@@ -318,25 +239,6 @@ findReferenceNode = function (param)
     end
     return nodeId
 end
-
----@param param Feature.References.Param
----@param nodeId integer
----@param action Feature.ProviderActions<Location>
----@return fun(start: integer, finish: integer)
----@return integer start
----@return integer finish
-local function localLocations(param, nodeId, action)
-    local start, finish = guide.getRange(param.snapshot, nodeId)
-    local originRange = { start, finish }
-    return function (targetStart, targetFinish)
-        action.push {
-            uri = param.uri,
-            range = { targetStart, targetFinish },
-            originRange = originRange,
-        }
-    end, start, finish
-end
-
 ls.feature.provider.references(function (param, action)
     local nodeId = param.referenceNode
     if not nodeId then
@@ -373,7 +275,7 @@ ls.feature.provider.references(function (param, action)
     end
     local graph = param.vm:getGraph(param.uri)
     local push, originStart, originFinish = localLocations(param, nodeId, action)
-    local targets = writeTargets(ast)
+    local targets = writeTargets.get(ast)
 
     ---@param receiver integer
     ---@return integer? declaration
@@ -464,8 +366,7 @@ ls.feature.provider.references(function (param, action)
                         and ast.kind[otherReceiver] == 'read'
                         and not graph?.definitions?[otherReceiver]
                         then
-                            local tableNode = enclosingTable(ast, guide.getRange(ast, node))
-                            local owner = tableNode and tableOwner(ast, tableNode)
+                            local owner = navigation.tableOwner(ast, graph, guide.getRange(ast, node))
                             sameReceiver = owner ~= nil and owner == receiverDeclaration
                         end
                     elseif otherReceiver and ast.kind[otherReceiver] == 'read' then
@@ -474,17 +375,16 @@ ls.feature.provider.references(function (param, action)
                     else
                         sameReceiver = false
                     end
-                    if sameReceiver and (param.includeDeclaration or not targets[node]) then
+                    if sameReceiver and (param.includeDeclaration or not targets.assignments[node]) then
                         push(guide.getRange(ast, otherName))
                     end
                 end
             elseif nodeKind == 'table-name' and ast.data[node] == key then
                 if receiverDeclaration
                 and type(key) == 'string'
-                and (param.includeDeclaration or not targets[node])
+                and (param.includeDeclaration or not targets.assignments[node])
                 then
-                    local tableNode = enclosingTable(ast, guide.getRange(ast, node))
-                    local owner = tableNode and tableOwner(ast, tableNode)
+                    local owner = navigation.tableOwner(ast, graph, guide.getRange(ast, node))
                     if owner ~= nil and owner == receiverDeclaration then
                         local start = guide.getRange(ast, node)
                         push(start, start + #key)
@@ -496,8 +396,7 @@ ls.feature.provider.references(function (param, action)
 
     if kind == 'table-name' then
         local key = ast.data[nodeId]
-        local tableNode = enclosingTable(ast, originStart)
-        local owner = tableNode and tableOwner(ast, tableNode)
+        local owner = navigation.tableOwner(ast, graph, originStart)
         if key ~= nil and owner then
             collectFields(key, owner, nil)
         end
@@ -677,13 +576,13 @@ ls.feature.provider.references(function (param, action)
         return
     end
     local environment = graph?.environments?[nodeId]
-    local targets = writeTargets(ast)
+    local targets = writeTargets.get(ast)
     for node, nodeKind in ipairs(ast.kind) do
         if nodeKind == 'read'
         and ast.data[node] == name
         and not graph?.definitions?[node]
         and graph?.environments?[node] == environment
-        and (param.includeDeclaration or not targets[node])
+        and (param.includeDeclaration or not targets.assignments[node] and not targets.functions[node])
         then
             push(guide.getRange(ast, node))
         end

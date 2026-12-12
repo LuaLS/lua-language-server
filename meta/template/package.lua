@@ -1,6 +1,6 @@
 ---@meta package
 
---[[@@@ alias(local) Module<T>
+--[[@@@ alias(local, transparent) Module<T>
 return c.moduleReturn(c.args.T)
 ]]
 
@@ -41,7 +41,7 @@ return items
 ---@generic T: ModName
 ---@param modname T
 ---@return Module<T>
----@return unknown loaderdata
+---@return unknown? loaderdata
 function require(modname) end
 ---#else
 ---#DES 'require<5.3'

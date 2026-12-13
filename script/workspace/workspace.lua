@@ -111,7 +111,7 @@ local globInteferFace = {
             data[path] = 'file'
             return nil
         end
-        data[path] = true
+        data[path] = 'directory'
         local paths = {}
         pcall(function ()
             for fullpath, status in fs.pairs(fullPath) do

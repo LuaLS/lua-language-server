@@ -3,6 +3,10 @@
 ## Unreleased
 <!-- Add all new changes here. They will be moved under a version at release -->
 
+## 3.19.4
+`2026-12-13`
+* `SECURITY` VS Code Restricted Mode now skips external third-party library configurations. We recommend updating promptly.
+
 ## 3.19.3
 `2026-12-13`
 * `SECURITY` Fixed a plugin loading issue in VS Code Restricted Mode. We recommend updating promptly. Thanks to Lai Pradith for reporting this issue.

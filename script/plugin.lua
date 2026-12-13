@@ -100,11 +100,8 @@ local function initPlugin(uri)
         if not scp.uri then
             return
         end
-        -- Older clients sent trustByClient even in Restricted Mode.
-        -- Only an explicit workspace trust decision can authorize their plugins.
-        local trusted = client.getOption('workspaceTrusted')
-        local clientManagesTrust = trusted ~= nil or client.getOption('trustByClient')
-        if clientManagesTrust and trusted ~= true then
+        local trusted = client.getWorkspaceTrust()
+        if trusted == false then
             return
         end
         ---@type string[]|string
@@ -141,7 +138,7 @@ local function initPlugin(uri)
             end
 
             scp:set('pluginPath', pluginPath)
-            if not trusted and not checkTrustLoad(scp) then
+            if trusted == nil and not checkTrustLoad(scp) then
                 return
             end
 

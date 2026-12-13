@@ -49,6 +49,7 @@ local function check(options, answer, shouldLoad)
 end
 
 check({ workspaceTrusted = false }, nil, false)
+check({ workspaceTrusted = 'true' }, nil, false)
 check({ trustByClient = true }, nil, false)
 check({ workspaceTrusted = true }, nil, true)
 -- Clients without workspace trust use the server's plugin prompt.

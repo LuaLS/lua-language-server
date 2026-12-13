@@ -53,6 +53,19 @@ function m.getOption(name)
     return option
 end
 
+---@return boolean? # nil when the client does not manage workspace trust.
+function m.getWorkspaceTrust()
+    local trusted = m.getOption('workspaceTrusted')
+    if trusted ~= nil then
+        return trusted == true
+    end
+    -- Older clients sent trustByClient even in Restricted Mode.
+    if m.getOption('trustByClient') then
+        return false
+    end
+    return nil
+end
+
 function m.getAbility(name)
     if not m.info
     or not m.info.capabilities then

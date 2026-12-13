@@ -35,7 +35,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field tableAnnotations table<integer, integer[]?>
 ---@field tableFieldAnnotations table<integer, integer[]?>
 ---@field argumentReturns table<integer, integer?>
----@field asyncFunctions table<integer, true?>
+---@field asyncFunctions table<integer, integer?>
 ---@field customSections table<integer, table<string, string?>?>
 
 ---@alias LuaParser.CompileOptions { version?: string, jit?: boolean, unicodeName?: boolean, nonestandardSymbols?: string[] }
@@ -768,7 +768,7 @@ local function parse(text, options, termOnly)
             end
         end
         if selected then
-            ast.asyncFunctions[selected] = true
+            ast.asyncFunctions[selected] = annotation
             ast.trailingAnnotations[annotation] = ast.trailingAnnotations[annotation] or selected
         end
     end
@@ -947,7 +947,7 @@ local function parse(text, options, termOnly)
     function block(parent, stopAtBlockEnd)
         local previous
         local previousStatement
-        local pendingAsyncGroup
+        local pendingAsyncGroup, pendingAsync
         local enumBodies = {}
         local returned = false
         while true do
@@ -990,7 +990,7 @@ local function parse(text, options, termOnly)
                         pendingAsyncGroup = nil
                     end
                     if ast.kind[statement] == 'cat-async' then
-                        pendingAsyncGroup = group
+                        pendingAsyncGroup, pendingAsync = group, statement
                     end
                 end
             elseif token == 'local' or startsGlobalDeclaration(token) then
@@ -1062,7 +1062,7 @@ local function parse(text, options, termOnly)
                 and ast.kind[statement] ~= 'local-function' then
                     local functionNode = findUniqueFunction(statement)
                     if functionNode then
-                        ast.asyncFunctions[functionNode] = true
+                        ast.asyncFunctions[functionNode] = pendingAsync
                     end
                 end
                 pendingAsyncGroup = nil

@@ -33,6 +33,8 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---    comparisons: VM.FlowComparisons,
 ---    types: VM.FlowTypes,
 ---    terminalGuards?: VM.FlowTerminalGuard[],
+---    unreachable?: table<integer, boolean>,
+---    terminates?: async fun(call: integer): boolean,
 ---    hasIsolatedWrites?: true,
 ---}
 
@@ -591,6 +593,7 @@ local function evaluateCast(build, point, cast)
                      or fieldKey(ast, ast.first[target])
             addFieldWrite(point, key, write)
         elseif subject then
+            point = evaluateFlow(build, point, target)
             point.casts = { [subject] = actions }
         end
     end
@@ -604,6 +607,7 @@ end
 ---@param onFalse? VM.FlowPoint
 ---@param checkFacts? boolean
 function branch(build, point, condition, onTrue, onFalse, checkFacts)
+    checkFacts = checkFacts or build.unreachable ~= nil
     local ast = build.ast
     while ast.kind[condition] == 'paren' or ast.kind[condition] == 'unary' and ast.data[condition] == 'not' do
         if ast.kind[condition] == 'unary' then
@@ -717,6 +721,9 @@ local function buildFlow(build, root, jumps, exit)
             local kind, child = ast.kind[statement], ast.first[statement]
             ---@type VM.FlowPoint
             local point = { edges = {}, node = statement }
+            if build.unreachable then
+                build.unreachable[statement] = true
+            end
             if kind == 'do' then
                 connect(point, buildBlock(statement, following, scope, breakTarget, continueTarget))
             elseif kind == 'if' then
@@ -800,9 +807,9 @@ local function buildFlow(build, root, jumps, exit)
                 connect(iteration, child and buildBlock(child, iteration, scope, following, iteration))
                 connect(iteration, following)
             elseif kind == 'break' then
-                connect(point, breakTarget)
+                connect(point, breakTarget or (build.unreachable and following))
             elseif kind == 'continue' then
-                connect(point, continueTarget)
+                connect(point, continueTarget or (build.unreachable and following))
             elseif kind == 'goto' then
                 jumps[#jumps+1] = { point = point, scope = scope, name = ast.data[child], following = following }
             elseif kind == 'label' then
@@ -844,7 +851,11 @@ local function buildFlow(build, root, jumps, exit)
                     end
                 end
                 local target = kind == 'call' and stableFunction(build, child) or nil
-                if kind ~= 'return' and not graph.noReturnSignatures[target] then
+                local terminal = graph.noReturnSignatures[target]
+                if not terminal and build.terminates and kind == 'call' and not ls.vm.hasSafeChain(ast, statement) then
+                    terminal = build.terminates(statement)
+                end
+                if kind ~= 'return' and not terminal then
                     local signature = graph.narrowSignatures[target]
                     if signature then
                         collectArgumentAssertions(build, after, child, signature)
@@ -1081,6 +1092,32 @@ local function solveFacts(graph, entry, exits)
         ::continuePoint::
     end
     return reached
+end
+
+--- 独立检查语句可达性，只使用控制流的事实，不把声明类型作为不可达证明。
+---@async
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param root integer
+---@param unreachable table<integer, boolean>
+---@param terminates async fun(call: integer): boolean
+function ls.vm.findUnreachable(ast, graph, root, unreachable, terminates)
+    local jumps = {}
+    ---@type VM.FlowBuild
+    local build = {
+        ast = ast, graph = graph, fields = {}, comparisons = {}, types = {},
+        unreachable = unreachable, terminates = terminates,
+    }
+    local entry = buildFlow(build, root, jumps, { edges = {} })
+    if not entry then
+        return
+    end
+    resolveJumps(jumps)
+    for _, point in ipairs(solveFacts(graph, entry)) do
+        if point.node then
+            unreachable[point.node] = nil
+        end
+    end
 end
 
 ---@param build VM.FlowBuild
@@ -1527,10 +1564,42 @@ end
 
 ---@param build VM.FlowBuild
 ---@param reached VM.FlowPoint[]
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param comparisonInputs table<VM.FlowPoint, VM.FlowComparisonState>
 ---@param creationFacts VM.FlowCreationFacts
-local function recordCreationFacts(build, reached, comparisonInputs, creationFacts)
+local function recordCreationFacts(build, reached, predecessors, comparisonInputs, creationFacts)
     local graph = build.graph
+    ---@type table<integer, table<VM.FlowPoint, true>>?
+    local laterWrites
+
+    ---@param point VM.FlowPoint
+    ---@param declaration integer
+    ---@return boolean
+    local function canWriteAgain(point, declaration)
+        laterWrites = laterWrites or {}
+        local seen = laterWrites[declaration]
+        if not seen then
+            seen = {}
+            laterWrites[declaration] = seen
+            local pending = {}
+            for _, candidate in ipairs(reached) do
+                if mutatesBefore(candidate, declaration) then
+                    seen[candidate] = true
+                    pending[#pending+1] = candidate
+                end
+            end
+            while #pending > 0 do
+                local current = table.remove(pending)
+                for _, previous in ipairs(predecessors[current] or {}) do
+                    if not seen[previous] then
+                        seen[previous] = true
+                        pending[#pending+1] = previous
+                    end
+                end
+            end
+        end
+        return seen[point] == true
+    end
     for _, point in ipairs(reached) do
         for _, event in ipairs(point.events or {}) do
             if event.kind == 'closure' then
@@ -1538,9 +1607,23 @@ local function recordCreationFacts(build, reached, comparisonInputs, creationFac
                 local captured = creationFacts[closure]
                 local facts = point.facts or {}
                 local restrictions = comparisonInputs[point] or {}
+                ---@param subject integer
+                ---@param fact? integer
+                ---@return integer?
+                local function captureTruth(subject, fact)
+                    if stableCapture(graph, subject) then
+                        return fact
+                    end
+                    if fact and fact & nilBit == 0 and fact & nonNil ~= 0
+                    and not graph.capturedWrites[subject] and not graph.castTargets[subject]
+                    and not canWriteAgain(point, subject) then
+                        return nonNil
+                    end
+                    return nil
+                end
                 if captured then
                     for declaration, fact in pairs(captured.truth) do
-                        captured.truth[declaration] = mergeFacts(fact, facts[declaration])
+                        captured.truth[declaration] = mergeFacts(fact, captureTruth(declaration, facts[declaration]))
                     end
                     for _, calls in pairs(captured.calls) do
                         for comparison, equal in pairs(calls) do
@@ -1556,8 +1639,8 @@ local function recordCreationFacts(build, reached, comparisonInputs, creationFac
                     captured = { truth = {}, calls = {} }
                     creationFacts[closure] = captured
                     for subject, fact in pairs(facts) do
-                        if type(subject) == 'number' and stableCapture(graph, subject) then
-                            captured.truth[subject] = fact
+                        if type(subject) == 'number' then
+                            captured.truth[subject] = captureTruth(subject, fact)
                         end
                     end
                     for subject, restriction in pairs(restrictions) do
@@ -1638,14 +1721,19 @@ local function applyCreationFacts(ast, graph, creationFacts)
                 end
             end
         elseif owner and localOwner and owner ~= localOwner
-        and graph.parameters[declaration]
-        and ast.data[read] == ast.data[declaration]
-        and graph.valueReads[read]?[1] == declaration then
+        and ast.data[read] == ast.data[declaration] then
             while owner and graph.fieldScopeParents[owner] ~= localOwner do
                 owner = graph.fieldScopeParents[owner]
             end
-            local comparisons = owner and creationFacts[owner]?.initialCalls?[declaration]
-            if comparisons then
+            local creation = owner and creationFacts[owner]
+            if creation?.truth[declaration] == nonNil then
+                local flowRead = graph.flowReads[read] or {}
+                flowRead.root = declaration
+                flowRead.fact = (flowRead.fact or all) & ~nilBit
+                graph.flowReads[read] = flowRead
+            end
+            local comparisons = creation?.initialCalls?[declaration]
+            if comparisons and graph.parameters[declaration] and graph.valueReads[read]?[1] == declaration then
                 local flowRead = graph.flowReads[read] or {}
                 flowRead.initialCallComparisons = comparisons
                 graph.flowReads[read] = flowRead
@@ -1793,7 +1881,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         end
     end
     recordReadFacts(build, comparisonInputs, reached, castOverridden)
-    recordCreationFacts(build, reached, comparisonInputs, creationFacts)
+    recordCreationFacts(build, reached, predecessors, comparisonInputs, creationFacts)
     ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proofs,
         not clearsFacts and nonNilGuards or {}, not clearsFacts and callGuards or {}, creationFacts)
     local returnedTables = {}

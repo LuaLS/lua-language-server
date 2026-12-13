@@ -73,9 +73,9 @@ end
 local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint)
     ---@async
     local function acceptsSignature(signature, actualValue)
-        local parameterIndex = index
-        if methodCall and info.hasDeclaredReceiverParameter(vm, signature) then
-            parameterIndex = parameterIndex + 1
+        local parameterIndex = index + info.parameterOffset(vm, signature, methodCall)
+        if parameterIndex == 0 then
+            return true
         end
         return accepts(vm, uri, signature, parameterIndex, actualValue, comparisons)
     end

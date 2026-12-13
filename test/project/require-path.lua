@@ -1,5 +1,5 @@
 ---@param scope Scope
----@param kind string
+---@param kind 'workspace' | 'library' | 'builtin'
 ---@param uri Uri
 ---@return Scope.Root
 local function createRoot(scope, kind, uri)

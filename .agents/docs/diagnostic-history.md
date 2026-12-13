@@ -2,6 +2,10 @@
 
 ## VM 重写
 
+- 2026-12-13 不正常返回统一为 `@return never`。V3 按特殊名称识别 `error` 和 `os.exit`，本版改用标准库声明。V4 服务重新加载后，397 个 URI 完成诊断发布，76 条 Hint，0 Error、0 Warning、0 Information。独立自举扫描同为 76 条 Hint，工作区诊断 10.772 秒，诊断后 GC 的 Lua 堆为 116.49 MiB。
+
+- 2026-12-13 新增 inject-field 和 duplicate-set-field，放宽稳定闭包的判空继承，并为交互查询补充候选声明与部分返回值。项目配置对 type-check 和 duplicate 组启用全文件检查。358 项目文件、20 标准库、16 配置库，加载 1.346 秒，工作区诊断 10.823 秒，诊断后 GC 的 Lua 堆为 114.71 MiB。自举扫描和 VS Code 最新发布均为 76 条 Hint，0 Error、0 Warning、0 Information。
+
 - 2026-12-12 v4 自举导航修复。308 项目、20 标准库、16 配置库，test-project 诊断 22.012 秒。实机 Insiders 启用开发模式与 verb 日志，打开 3 个文档，冷启动期间无悬浮或定义请求。两次 344 个 URI 首末发布间隔分别为 48.222 秒、46.572 秒。面板为 0 Error、0 Warning、0 Information、70 Hint。和切换时记录的 29.667 秒相比偏慢，原因尚未隔离。导航按写入补全的结果不得作为共享表的完整读点值进入诊断缓存。
 
 - 2026-12-12 类绑定导出。新增 missing-fields 检查后，调整三个作用域模块的类注解归属，并让工作区文件夹判空和遍历使用同一局部值。308 项目文件、20 标准库、16 配置库。test-project 诊断墙钟 21.907 秒，GC 后 152.03 MiB。0 Error、0 Warning、0 Information、70 Hint，逐条核对文件、码、级别和消息与上一轮一致。v3 全局扫描后面板为 0。

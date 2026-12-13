@@ -17,7 +17,7 @@ local function docFieldNoClassProvider(param, callback)
             if group then
                 for _, annotation in ipairs(annotations.groups[group] or {}) do
                     checkpoint()
-                    if ast.kind[annotation] == 'class' then
+                    if ast.kind[annotation] == 'class' or ast.kind[annotation] == 'cat-declareclass' then
                         hasClass = true
                         break
                     end

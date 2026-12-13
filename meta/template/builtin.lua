@@ -14,3 +14,11 @@
 ---@class userdata
 ---@class lightuserdata
 ---@class function
+
+--[[@@@ alias(transparent) Constructor<T, Method, Fallback = never>
+local method, status = c.member(c.args.T, c.args.Method)
+if status == 'missing' then
+    return c.signature(c.args.Fallback)
+end
+return c.signature(method, { omitReceiver = true, returns = { c.args.T } })
+]]

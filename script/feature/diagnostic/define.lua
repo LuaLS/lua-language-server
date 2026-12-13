@@ -11,6 +11,22 @@ M.DiagnosticSeverity = ls.spec.DiagnosticSeverity
 M.diagnosticDatas  = {}
 M.diagnosticGroups = {}
 
+local previousNames = {
+    ['cannot-infer-type'] = 'no-unknown',
+    ['unreachable-code'] = 'code-after-break',
+}
+local currentNames = {}
+for name, previous in pairs(previousNames) do
+    currentNames[previous] = name
+end
+
+--- 配置和源码抑制兼容旧名，诊断与编辑操作统一使用当前名称。
+---@param name string
+---@return string
+function M.canonicalName(name)
+    return currentNames[name] or name
+end
+
 ---@param names string[]
 ---@return fun(info: Feature.Diagnostic.Info)
 function M.register(names)
@@ -50,7 +66,7 @@ M.register {
     'unused-vararg',
     'trailing-space',
     'redundant-return',
-    'code-after-break',
+    'unreachable-code',
 } {
     group    = 'unused',
     severity = 'Hint',
@@ -185,6 +201,7 @@ M.register {
 
 M.register {
     'await-in-sync',
+    'not-yieldable',
 } {
     group    = 'await',
     severity = 'Warning',
@@ -193,13 +210,6 @@ M.register {
 
 -- 上游 master 已有、本仓库尚未实现的诊断码：
 -- 只参与「未知诊断码」识别与配置键（分组/等级/状态与 master 保持一致），不产生报告
-M.register {
-    'unreachable-code',
-} {
-    group    = 'unused',
-    severity = 'Hint',
-    status   = 'Opened',
-}
 
 M.register {
     'missing-return',
@@ -223,6 +233,7 @@ M.register {
 
 M.register {
     'unknown-operator',
+    'invalid-operator',
 } {
     group    = 'luadoc',
     severity = 'Warning',
@@ -263,16 +274,9 @@ M.register {
     status   = 'Any',
 }
 
-M.register {
-    'not-yieldable',
-} {
-    group    = 'await',
-    severity = 'Warning',
-    status   = 'None',
-}
 
 M.register {
-    'no-unknown',
+    'cannot-infer-type',
 } {
     group    = 'strong',
     severity = 'Warning',
@@ -310,7 +314,7 @@ M.register {
 function M.getSeverity(scope, uri, name)
     local severityConfig = scope.config:get(uri, 'Lua.diagnostics.severity') or {}
     local data = M.diagnosticDatas[name]
-    local severity = severityConfig[name] or (data and data.severity) or 'Warning'
+    local severity = severityConfig[name] or severityConfig[previousNames[name]] or (data and data.severity) or 'Warning'
     if severity:sub(-1) == '!' then
         return M.DiagnosticSeverity[severity:sub(1, -2)]
     end
@@ -339,7 +343,7 @@ end
 function M.getFileStatus(scope, uri, name)
     local statusConfig = scope.config:get(uri, 'Lua.diagnostics.neededFileStatus') or {}
     local data = M.diagnosticDatas[name]
-    local status = statusConfig[name] or (data and data.status) or 'Any'
+    local status = statusConfig[name] or statusConfig[previousNames[name]] or (data and data.status) or 'Any'
     if status:sub(-1) == '!' then
         return status:sub(1, -2)
     end

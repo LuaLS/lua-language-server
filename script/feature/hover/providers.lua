@@ -204,6 +204,7 @@ end
 ---@param signature VM.Signature
 ---@return string
 local function viewHoverSignature(param, signature)
+    signature = ls.vm.signatureForDisplay(param.vm, signature)
     local uri = signature.uri
     local document = uri and param.scope:getDocument(uri)
     local ast = document?.ast
@@ -295,7 +296,9 @@ end
 ---@param value? VM.Value
 ---@param param Feature.Hover.Param
 ---@param target integer
-local function pushSignatures(items, value, param, target)
+---@param candidate? boolean
+local function pushSignatures(items, value, param, target, candidate)
+    value = ls.vm.resolveCallable(param.vm, value)
     local signatures
     local overload = ls.vm.isOverloadSet(value)
     if overload then
@@ -324,7 +327,8 @@ local function pushSignatures(items, value, param, target)
         end
     end
     for _, signature in ipairs(signatures) do
-        items[#items+1] = { label = viewHoverSignature(param, signature) }
+        local label = viewHoverSignature(param, signature)
+        items[#items+1] = { label = candidate and '[candidate] ' .. label or label }
     end
 end
 
@@ -346,26 +350,23 @@ local function fieldPrefix(graph, ast, vm, uri, fieldNode)
         local nameNode = ast.next[receiver]
         local fieldName = nameNode and ast.data[nameNode]
         if type(rootName) == 'string' and type(fieldName) == 'string' then
-            for source, declarations in pairs(vm:getClassDeclarations(rootName) or {}) do
-                local sourceAst = vm.files[source]
-                if sourceAst then
-                    for _, declaration in ipairs(declarations) do
-                        local group = sourceAst.annotationGroups[declaration]
-                        for node, kind in ipairs(sourceAst.kind) do
-                            if kind == 'cat-field' and sourceAst.annotationGroups[node] == group then
-                                local entry = sourceAst.first[node]
-                                local name = entry and sourceAst.first[entry]
-                                if name and sourceAst.data[name] == fieldName then
-                                    globalBase = false
-                                    classBound = true
-                                    break
-                                end
-                            end
-                        end
-                        if not globalBase then
+            local declarations, isClass = vm:getTypeDeclarations(uri, rootName)
+            for _, declaration in ipairs(isClass and declarations or {}) do
+                local sourceAst = assert(vm.files[declaration.uri])
+                local group = sourceAst.annotationGroups[declaration.node]
+                for node, kind in ipairs(sourceAst.kind) do
+                    if kind == 'cat-field' and sourceAst.annotationGroups[node] == group then
+                        local entry = sourceAst.first[node]
+                        local name = entry and sourceAst.first[entry]
+                        if name and sourceAst.data[name] == fieldName then
+                            globalBase = false
+                            classBound = true
                             break
                         end
                     end
+                end
+                if not globalBase then
+                    break
                 end
             end
         end
@@ -521,25 +522,18 @@ end
 --- 追加注解在局部声明上的类结构，合并初始化表的字面量字段。
 ---@param items Feature.Hover.Item[]
 ---@param vm VM
----@param ast LuaParser.Ast
+---@param uri Uri
+---@param source Uri
 ---@param classNode integer
 ---@param value? VM.Value
 ---@param includeGlobalWrites? boolean
 ---@param classBinding? 'local'|'global'
-local function pushDeclaredClassView(items, vm, ast, classNode, value, includeGlobalWrites, classBinding)
-    local className = ast.data[classNode]
+local function pushDeclaredClassView(items, vm, uri, source, classNode, value, includeGlobalWrites, classBinding)
+    local className = vm.files[source]?.data[classNode]
     if not className then
         return
     end
-    local declarations = {}
-    for source, nodes in pairs(vm:getClassDeclarations(className) or {}) do
-        for _, node in ipairs(nodes) do
-            declarations[#declarations+1] = { uri = source, node = node, filename = '' }
-        end
-    end
-    if #declarations == 0 then
-        return
-    end
+    local declarations = vm:getBoundClasses(uri, source, classNode)
     local writes = includeGlobalWrites and 'global-and-methods' or 'methods'
     local views = vm:getClassFieldViews(declarations, nil, writes, classBinding) or {}
     if type(value) == 'table' and getmetatable(value) == nil then
@@ -638,7 +632,7 @@ local function globalReceiverItems(param, nodeId)
         local items = {
             { label = 'global {}: {}' % { ast.data[nodeId], classAst.data[classNode] } },
         }
-        pushDeclaredClassView(items, vm, classAst, classNode, binding and vm:getGlobalClassInitializer(source, binding), true)
+        pushDeclaredClassView(items, vm, uri, source, classNode, binding and vm:getGlobalClassInitializer(source, binding), true)
         return items
     end
     -- 隐式创建的全局表在赋值左侧也能看到本次写入。
@@ -665,17 +659,8 @@ local function annotationItems(param, nodeId)
     if kind == 'cat-see-name' then
         local name = ast.data[nodeId]
         if type(name) == 'string' then
-            local declarations = {}
-            for source, nodes in pairs(vm:getClassDeclarations(name) or {}) do
-                for _, node in ipairs(nodes) do
-                    declarations[#declarations+1] = {
-                        uri = source,
-                        node = node,
-                        filename = source:match('[^/\\]+$') or '',
-                    }
-                end
-            end
-            if #declarations > 0 then
+            local declarations, isClass = vm:getTypeDeclarations(uri, name)
+            if isClass then
                 pushClassView(items, vm, ls.vm.createType(name, declarations))
             else
                 local typeName, member = name:match('^(.+)%.([^%.]+)$')
@@ -740,7 +725,7 @@ local function fieldItems(param, nodeId)
             local prefix = fieldPrefix(graph, ast, vm, uri, fieldNode)
             items[1] = { label = '{} {}: {}' % { prefix, name, classAst.data[classNode] } }
             local value = binding and vm:getGlobalClassInitializer(source, binding)
-            pushDeclaredClassView(items, vm, classAst, classNode, value, true)
+            pushDeclaredClassView(items, vm, uri, source, classNode, value, true)
             return items
         end
         local root, path = ls.vm.fieldPathRoot(ast, fieldNode)
@@ -759,8 +744,9 @@ local function fieldItems(param, nodeId)
             return items
         end
         local value, complete = vm:evaluateFieldWrite(uri, fieldNode)
-        if not value and not complete then
-            value, complete = vm:evaluateForNavigation(uri, fieldNode)
+        local candidate
+        if not complete then
+            value, complete, candidate = vm:evaluateForNavigation(uri, fieldNode, true)
         end
         value = ls.vm.displayValue(value)
         local name = fieldName(ast, document, nodeId, fieldNode, value)
@@ -768,7 +754,7 @@ local function fieldItems(param, nodeId)
             label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, viewType(value, complete) },
         }
         if complete then
-            pushSignatures(items, value, param, fieldNode)
+            pushSignatures(items, value, param, fieldNode, candidate)
         end
         pushClassView(items, vm, value, true)
         return items
@@ -874,7 +860,7 @@ local function nameItems(param, nodeId)
         local binding = kind == 'name' and 'local'
                      or prefix == 'global' and graph.globalWrites?[nodeId] and 'global'
                      or nil
-        pushDeclaredClassView(items, vm, ast, classNode, value, binding == 'global', binding)
+        pushDeclaredClassView(items, vm, uri, uri, classNode, value, binding == 'global', binding)
     else
         pushClassView(items, vm, value, true)
     end

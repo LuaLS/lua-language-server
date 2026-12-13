@@ -436,18 +436,7 @@ local function evaluateNamedVariadicValue(context, uri, ast, graph, functionNode
     if not signature then
         return nil, false
     end
-    local fixedCount = 0
-    local parameterList = ast.first[functionNode]
-    local parameter = parameterList and ast.first[parameterList]
-    while parameter do
-        if ast.kind[parameter] == 'vararg-param' then
-            break
-        end
-        if ast.kind[parameter] == 'param' then
-            fixedCount = fixedCount + 1
-        end
-        parameter = ast.next[parameter]
-    end
+    local fixedCount = ls.vm.fixedParameterCount(ast, functionNode)
     ---@param member VM.Signature
     ---@return VM.Value
     local function makePack(member)
@@ -633,6 +622,7 @@ end
 ---@param nodeId integer
 ---@return VM.Value? value
 ---@return boolean complete
+---@return boolean? skipNarrowing
 local function evaluateInitializer(context, uri, nodeId)
     local vm = context.vm
     local ast = assert(vm.files[uri])
@@ -646,11 +636,25 @@ local function evaluateInitializer(context, uri, nodeId)
         local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
         if complete and signature and not ls.vm.isOverloadSet(signature) then
             ---@cast signature VM.Signature
-            if signature.canInferReturns then
+            if signature.canInferReturns and ast.kind[graph.signatures[nodeId]] ~= 'cat-reference' then
                 ls.vm.inferFunctionReturns(context, uri, ast, assert(vm:getGraph(uri)), nodeId, signature)
             end
         end
         return signature, complete
+    end
+    -- 调用节点本身没有词法声明，由被调函数和实参按需请求各自的流分析。
+    if ls.vm.isCall(kind) then
+        return ls.vm.evaluateCall(context, uri, ast, nodeId)
+    end
+    if kind == 'read' and not vm.graphs[uri]?.flowReady then
+        local bindings = assert(vm:getBindings(uri))
+        local name = ls.vm.sharedGlobalName(bindings, ast, nodeId)
+        -- 裸全局名没有局部收窄主体。仍按当前读点查写入，遇到环境重绑或相关 cast 则走完整流分析。
+        if name and not bindings.environmentBindings[nodeId]
+        and not next(bindings.implicitEnvironmentWrites) and not bindings.environmentCastNames[name] then
+            local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+            return value, complete, true
+        end
     end
     local graph = assert(vm:getGraph(uri))
     local declaration = graph.definitions[nodeId]
@@ -673,9 +677,6 @@ local function evaluateInitializer(context, uri, nodeId)
     local variadicFunction = declaration and graph.namedVarargParameters[declaration]
     if variadicFunction then
         return evaluateNamedVariadicValue(context, uri, ast, graph, variadicFunction)
-    end
-    if ls.vm.isCall(kind) then
-        return ls.vm.evaluateCall(context, uri, ast, nodeId)
     end
     local sources = graph.definitions[nodeId] and graph.valueReads[nodeId]
     if sources == false then
@@ -993,12 +994,12 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
     end
     context.active[uri] = active
     active[nodeId] = true
-    local ok, value, complete = pcall(evaluateInitializer, context, uri, nodeId)
+    local ok, value, complete, skipNarrowing = pcall(evaluateInitializer, context, uri, nodeId)
     active[nodeId] = nil
     if not ok then
         error(value, 0)
     end
-    if complete and kind == 'read' then
+    if complete and kind == 'read' and not skipNarrowing then
         local graph = assert(self:getGraph(uri))
         value, complete = narrowRead(self, uri, graph, nodeId, value)
     end

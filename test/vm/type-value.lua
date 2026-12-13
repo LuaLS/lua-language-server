@@ -1082,6 +1082,107 @@ return f
     lt.assertEquals(view, 'function')
 end
 
+local mergedClass = [[
+---@class Constructed
+---@field id integer
+local M = {}
+function M.new()
+    ---@class Constructed
+    local self = {
+        id = 1,
+        name = 'Alice',
+        ['age'] = 12,
+        ---@type boolean
+        ready = false,
+        pending = unknown(),
+    }
+    return self
+end
+---@type Constructed
+local other
+]]
+expectReturnView(mergedClass .. 'return other.name', '"Alice"')
+expectReturnView(mergedClass .. 'return other.age', '12')
+expectReturnView(mergedClass .. 'return other.id', 'integer')
+expectReturnView(mergedClass .. 'return other.ready', 'boolean')
+expectReturnView([[
+---@class Constructed
+local M = { count = 0 }
+M.count = 42
+---@type Constructed
+local other
+return other.count
+]], '42')
+
+expectReturnView([[
+local original = { field = 42 }
+---@type $original
+local copy
+return copy.field
+]], '42')
+
+expectReturnView([[
+local M = {}
+---@generic T
+---@param input T
+---@return T
+function M.start(input) return input end
+local old = M.start
+---@type $old
+function M.start(...) return old(...) end
+return M.start('ok')
+]], '"ok"')
+
+expectReturnView([[
+local M = {}
+---@overload fun(x: string): number
+---@overload fun(x: number): boolean
+function M.start(x) end
+local old = M.start
+---@type ($old)
+M.start = function(...) return old(...) end
+return M.start('ok')
+]], 'number')
+
+local methodWrapper = [[
+local M = {}
+---@generic T
+---@param input T
+---@return T
+function M:start(input) return input end
+local old = M.start
+---@type $old
+function M:start(...) return old(self, ...) end
+]]
+expectReturnView(methodWrapper .. "return M:start('ok')", '"ok"')
+expectReturnView(methodWrapper .. "return M.start(M, 'ok')", '"ok"')
+expectReturnView(methodWrapper .. "return old(M, 'ok')", '"ok"')
+
+expectReturnView([[
+local M = {}
+---@return integer
+function M.start() end
+---@type $M.start
+function M.start() end
+return M.start()
+]], 'integer')
+
+expectReturnView([[
+local M = {}
+local function first() return 1 end
+local function second() return 2 end
+---@type $first, $second
+M.a, M.b = function() end, function() end
+return M.b()
+]], '2')
+
+expectReturnView([[
+local function original() return 42 end
+---@type $original
+local function wrapper() return 'wrapped' end
+return wrapper()
+]], '42')
+
 expectReturnView([[
 local t = { x = 1 }
 ---@alias WitnessField $t['x']

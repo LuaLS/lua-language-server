@@ -411,7 +411,7 @@ end
 ---@return boolean
 function M:isIgnored(uri)
     local root = self:findRoot(uri)
-    if root?.kind == 'meta' then
+    if root?.kind == 'builtin' then
         local workspace = self.roots[1]
         if workspace?.kind == 'workspace' then
             ---@cast workspace Scope.Root

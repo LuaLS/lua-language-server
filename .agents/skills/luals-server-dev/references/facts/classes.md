@@ -162,3 +162,39 @@
 - 状态：成立。该契约不改变未标注的隐式 `self` 或开放表的相容性。
 
 2026-12-12 补充：冒号定义的 `@param self` 也能给方法体中的隐式接收者单独声明实例类型，不扩充原型字段，也不把 `self` 加入显式参数槽。绑定锚点为注解参数名。`test/feature/diagnostic-vm.lua` 验证实例字段写入、拼错字段、原型隔离及普通实参的错误范围；修复前实例字段多报一条，修复后只保留反例。
+
+## 同名类绑定的表初始化字段
+
+- 断言：普通类声明直接绑定的初始化表贡献具名字段和字符串字面量键。合并后的类可按需查询单项，显式契约与已有写入优先。仅声明类型的实例不扩充类。
+- 证据：`test/vm/type-value.lua` 的 Constructed、`test/feature/definition/init.lua` 的 Person。修复前其他实例上的两个字段均报 undefined-field，修复后均可读取、补全并跳到工厂里的初始化字段。
+- 代码：`script/vm/class-initializer.lua` 在绑定图中按声明记录字段节点，`script/vm/class-field.lua` 复用类查询顺序，`script/vm/table.lua` 单独求对应初始化项。
+- 状态：成立。另有返回值边界，工厂先创建空表再逐项写入时，带类标注的其他实例能读取写入，实际返回的原表在调用方读取仍可能显示 nil。沿用 returns.md 中“返回的局部新表保留固定键写入证据”的约定，尚未扩展返回点的普通值推断。
+
+## 同名类的扩展和实例写入
+
+- 断言：项目可以补充内置类的成员。父类仍在声明文件中绑定，用户读取时沿继承关系合并可见扩展。对同类另一张局部表的单独写入不属于共享声明。
+- 证据：`test/project/type-visibility.lua` 实际加载 `builtin.lua` 与 `string.lua`，验证 `string` 继承 `stringlib` 时的补全、字段定义、覆盖和撤销。`test/feature/diagnostic-vm.lua` 中两个 Box 表的反例仍报告 `itme` 与 `extra` 两处 undefined-field。
+- 代码：`script/vm/type-visibility.lua` 选择声明，`script/vm/class-field.lua` 处理继承，`script/vm/field.lua` 将局部表的写入查询限定在原绑定。
+- 状态：成立。
+
+## 类工厂的声明与注入字段
+
+- 断言：仅靠字符串泛型返回值或 `@type` 不能把写入注册为具名类成员。标记 `@declareclass name` 的工厂在局部初始化调用提供字面量类名时，直接写入及隐式接收者写入都能成为类成员。同组私有字段保留在创建出的类上。
+- 证据：`test/vm/class-factory.lua` 覆盖非首参数、别名、同名遮蔽、局部类、动态名称和撤销。`test/feature/class-factory.lua` 通过模块转发工厂，核对字段跳转、内外部补全与真实 Class 库声明。
+- 代码：`script/vm/ast.lua` 预收集字符串候选，`script/vm/class-factory.lua` 按函数签名确认，`script/vm/type-visibility.lua` 合并可见声明，`script/vm/class-field.lua` 查找注入字段。
+- 状态：成立。未增加按工厂名称识别的配置。
+
+2026-12-13 补充：类名形参直接使用反引号泛型时，注入字段中对应的类型实参绑定到创建的类。`test/vm/class-factory.lua` 验证两个类的接收者类型与成员读取，`test/feature/class-factory.lua` 核对真实 Class 库。表类型内的 `fun(self: T): any, boolean?` 只解析出一个函数返回槽，用 `fun(self: T): (any, boolean?)` 可以保留两个。
+
+## 类成员来源与写入诊断（2026-12-13）
+
+- 断言：普通类的类表、初始化项及方法的隐式接收者可以贡献成员。外部实例可写入已有成员或匹配索引签名的键。同名局部变量和外部实例的写入不扩展类。全局类的隐式接收者按方法声明处绑定。
+- 断言：精确类限制初始化项、类表和接收者写入，允许在类表上声明冒号方法。未声明的写入不能通过自身成为已知成员。类属性括号与标签之间允许空格。
+- 证据：`test/feature/diagnostic-vm.lua` 的 Extensible、Strict、Locked 和 GlobalObject，`test/vm/class-factory.lua` 的 GlobalExtensible 跨文件读取。
+- 代码：`script/vm/ast.lua`、`script/vm/class-initializer.lua`、`script/vm/field.lua`、`script/feature/diagnostic/providers/inject-field.lua`。
+- 状态：成立。动态键和接收者契约不确定时不报告。
+
+## 成员可见性（2026-12-14）
+
+- `test/feature/diagnostic-vm.lua` 覆盖成员声明文件、同类方法、类表、子类、字符串索引，组合权限按并集计算。不同文件中的同名类不会自动共享 package 权限。
+- `test/feature/completion-vm.lua` 核对同类方法与外部实例的候选差异。`test/feature/class-factory.lua` 核对注入字段归属生成类，工厂定义文件不替代类身份。

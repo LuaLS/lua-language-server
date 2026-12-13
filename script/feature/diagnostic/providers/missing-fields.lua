@@ -9,7 +9,7 @@ local function missingFieldsProvider(param, callback)
     local vm = param.scope.vm
     local graph = vm:getGraph(uri)
     local flow = graph?.returnFlows[ast.root]
-    if not graph or not flow or not next(graph.tableClassBindings) or param.scope:findRoot(uri)?.kind == 'meta' then
+    if not graph or not flow or not next(graph.tableClassBindings) or param.scope:findRoot(uri)?.kind == 'builtin' then
         return
     end
     local statement = ast.first[ast.root]

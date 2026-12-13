@@ -4799,6 +4799,19 @@ local function choose(a, b) end
 return choose(42, 21)
 ]], '42 | 21')
 
+do
+    local overloads, complete = evaluateReturn([[
+---@overload fun(v: true): string
+---@overload fun(v: false): never
+local function check(v) end
+return check
+]])
+    lt.assertEquals(complete, true)
+    lt.assertEquals(#overloads.signatures, 2)
+    lt.assertEquals(overloads.signatures[1].noReturn, nil)
+    lt.assertEquals(overloads.signatures[2].noReturn, true)
+end
+
 expectReturn([[
 ---@overload fun<T: truly>(v: T): T
 ---@overload fun(v: falsy): never
@@ -6390,6 +6403,15 @@ local node = {}
 node.item = 8
 return lookup(node)
 ]], 8)
+
+for _, call in ipairs { "object:accept('text')", "object.accept(object, 'text')" } do
+    expectReturn([[
+---@class Receiver
+local object = {}
+---@overload fun<T>(value: T): T
+function object:accept(...) end
+return ]] .. call, 'text')
+end
 
 expectReturn([[
 local object = {}

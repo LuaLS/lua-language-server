@@ -61,8 +61,7 @@ function M.spaces(ast, text)
     return ranges
 end
 
-local operators = ls.util.arrayToHash { '+', '-', '*', '/', '//', '^', '<<', '>>', '&', '|', '~', '..' }
-local literals = ls.util.arrayToHash { 'integer', 'float', 'boolean', 'string', 'table' }
+local defaultOperation = require 'feature.default-operation'
 
 --- 找出二元运算与 or 默认值之间可加括号的子表达式。
 ---@param ast LuaParser.Ast
@@ -75,11 +74,12 @@ function M.solve(ast, start, finish)
         if first == start and last == finish and ast.kind[node] == 'binary' and ast.data[node] == 'or' then
             local left = ast.first[node]
             local right = ast.next[left]
-            if ast.kind[left] == 'binary' and operators[ast.data[left]] and literals[ast.kind[right]] then
+            local part = defaultOperation(ast, node)
+            if part == left then
                 local at = guide.getRange(ast, ast.next[ast.first[left]])
                 return { at, last }
             end
-            if ast.kind[right] == 'binary' and operators[ast.data[right]] and literals[ast.kind[ast.first[right]]] then
+            if part and part == right then
                 local _, at = guide.getRange(ast, ast.first[right])
                 return { first, at }
             end

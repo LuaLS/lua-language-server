@@ -20,11 +20,22 @@ local utf8Pattern = utf8.charpat<??>
 local reassigned = type(false)
 reassigned = 'changed'
 if reassigned == <??> then end
+io.popen('command', '<??>')
+os.setlocale(nil, 'nu<??>')
+io.stdin:seek('<??>')
+io.stdout:setvbuf(<??>)
+io.stdin:read('l', '<??>')
+io.stdin.seek(io.stdin, '<??>')
+io.stdin.seek('<??>')
+io.stdin:seek('set', <??>)
+---@type integer[]
+local ids
+table.sort(ids, fun<??>)
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local metaRoot
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             metaRoot = root
         end
     end
@@ -33,6 +44,8 @@ if reassigned == <??> then end
     local metaUris = {
         metaRoot.uri / 'basic.lua',
         metaRoot.uri / 'io.lua',
+        metaRoot.uri / 'os.lua',
+        metaRoot.uri / 'table.lua',
         metaRoot.uri / 'utf8.lua',
     }
     for _, metaUri in ipairs(metaUris) do
@@ -96,6 +109,27 @@ if reassigned == <??> then end
         end
     end
     assert(changed)
+    for i, expected in ipairs({ "'r'", "'numeric'", "'cur'", '"line"', "'a'", "'set'", false, false }) do
+        local labels = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][15+i][1])) do
+            if item.kind == ls.spec.CompletionItemKind.EnumMember then
+                labels[item.label] = true
+            end
+        end
+        if expected then
+            assert(labels[expected], 'missing standard library enum ' .. expected)
+        else
+            assert(not next(labels), 'unexpected enum at mark ' .. (15+i))
+        end
+    end
+    local comparator
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][24][1])) do
+        if item.label == 'fun(a: integer, b: integer):boolean' then
+            comparator = item
+        end
+    end
+    assert(comparator)
+    lt.assertEquals(comparator.textEdit.newText, 'function (${1:a}, ${2:b})\n\t$0\nend')
     for _, file in ipairs(metaFiles) do
         scope.vm:publish(file.uri, nil)
         metaRoot.uriSet[file.uri] = nil
@@ -2702,13 +2736,35 @@ OverloadCompletionChild = {}
 OverloadCompletionChild:<??>
 ]], function (marks, uri)
     local items = ls.feature.completion(uri, marks['?'][1][1])
-    lt.assertEquals(#items, 3)
-    local labels = {}
+    lt.assertEquals(#items, 2)
     for _, item in ipairs(items) do
-        labels[item.label] = (labels[item.label] or 0) + 1
+        lt.assertEquals(item.label, 'method1(input)')
     end
-    lt.assertEquals(labels, { ['method1(input)'] = 1, ['method1(self, input)'] = 2 })
 end)
+
+for _, case in ipairs {
+    { ':', 'bind(obj)', 'bind(${1:obj})' },
+    { '.', 'bind(self, obj)', 'bind(${1:self}, ${2:obj})' },
+} do
+    TEST_FRAME(([[
+---@class Host
+local host = {}
+---@param obj table
+---@overload fun(self, obj: function)
+---@overload fun(obj: string)
+---@overload fun(self: Host, obj: integer)
+function host:bind(obj) end
+host%sbi<??>
+]]):format(case[1]), function (marks, uri)
+        local items = ls.feature.completion(uri, marks['?'][1][1], { snippetSupport = true })
+        lt.assertEquals(#items, 4)
+        for _, item in ipairs(items) do
+            lt.assertEquals(item.label, case[2])
+            lt.assertEquals(item.insertText, case[3])
+            lt.assertEquals(item.textEdit.newText, case[3])
+        end
+    end, { ['Lua.completion.callSnippet'] = 'Replace' })
+end
 
 TEST_FRAME([[
 ---@class UpdatedCompletionChild: UpdatedCompletionParent
@@ -4098,6 +4154,93 @@ local options = { x<??> = 1 }
         end
     end
     assert(found.x and not found.y)
+end)
+
+local function checkCallbackLabel(uri, offset, expected)
+    local labels = {}
+    for _, item in ipairs(ls.feature.completion(uri, offset)) do
+        if item.kind == ls.spec.CompletionItemKind.Function and item.label:sub(1, 4) == 'fun(' then
+            labels[#labels+1] = item.label
+        end
+    end
+    lt.assertEquals(labels, { expected })
+end
+
+-- 泛型回调只从已填写的实参推断，各调用点独立，支持前缀和在已有实参前插入。
+TEST_FRAME([[
+---@class User
+---@field id integer
+---@type User[]
+local users
+---@type string[]
+local names
+---@generic T, R
+---@param list T[]
+---@param callback fun(v: T, k: integer): R
+local function map(list, callback) end
+map(names, fun<??>)
+map(users, <??>)
+---@generic T
+---@param callback fun(v: T)
+---@param list T[]
+local function each(callback, list) end
+each(fun<??>, users)
+]], function (marks, uri)
+    local expected = {
+        'fun(v: string, k: integer):any',
+        'fun(v: User, k: integer):any',
+        'fun(v: User)',
+    }
+    for _, index in ipairs { 1, 2, 3, 1 } do
+        checkCallbackLabel(uri, marks['?'][index][1], expected[index])
+    end
+end)
+
+TEST_FRAME([[
+---@class Source
+local source = {}
+---@overload fun<T>(tag: 'each', list: T[], callback: fun(item: T))
+---@overload fun<T>(self, tag: 'find', list: T[], callback: fun(test: T): boolean)
+function source:run(...) end
+---@type integer[]
+local ids
+source:run('each', ids, fun<??>)
+source.run(source, 'find', ids, fun<??>)
+---@generic T: string
+---@param callback fun(key: T)
+---@param fallback T
+local function withDefault(callback, fallback) end
+withDefault(fun<??>)
+]], function (marks, uri)
+    for i, expected in ipairs {
+        'fun(item: integer)',
+        'fun(test: integer):boolean',
+        'fun(key: string)',
+    } do
+        checkCallbackLabel(uri, marks['?'][i][1], expected)
+    end
+end)
+
+TEST_FRAME([[
+---@type ('start' | 'stop')[]
+local events
+---@generic T
+---@param options T[]
+---@param value T
+local function pick(options, value) end
+pick(events, '<??>')
+---@generic T
+---@param options T[]
+---@param config { event: T }
+local function listen(options, config) end
+listen(events, { event = 'st<??>' })
+]], function (marks, uri)
+    for i = 1, 2 do
+        local results = ls.feature.completion(uri, marks['?'][i][1])
+        lt.assertEquals(#results, 2)
+        lt.assertEquals(results[1].label, "'start'")
+        lt.assertEquals(results[2].label, "'stop'")
+    end
 end)
 
 TEST_FRAME([[
@@ -6289,4 +6432,44 @@ app.math = require 'modadd'
         scope.vm:publish(published, nil)
     end
     scope.roots = {}
+end)
+
+TEST_FRAME([[
+---@diagnostic disable-next-line: cannot-in<??>
+local function f(x) end
+]], function (marks, uri)
+    local found
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        assert(item.label ~= 'no-unknown')
+        if item.label == 'cannot-infer-type' then
+            found = item.textEdit.newText
+        end
+    end
+    lt.assertEquals(found, 'cannot-infer-type')
+end)
+
+TEST_FRAME([[
+---@class Access
+---@field private secret integer
+---@field(protected, package) shared string
+---@field public name string
+local Access = {}
+---@private
+function Access:hidden() end
+---@type Access
+local other
+function Access:run()
+    return other.<??>name
+end
+return other.<??>name
+]], function (marks, uri)
+    for index, mark in ipairs(marks['?']) do
+        local found = {}
+        for _, item in ipairs(ls.feature.completion(uri, mark[1])) do
+            found[item.textEdit.newText] = true
+        end
+        lt.assertEquals(found.secret or false, index == 1)
+        lt.assertEquals(found.hidden or false, index == 1)
+        assert(found.name and found.shared)
+    end
 end)

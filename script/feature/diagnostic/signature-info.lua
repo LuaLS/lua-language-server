@@ -10,7 +10,7 @@ local receiverParametersBySnapshot = setmetatable({}, { __mode = 'k' })
 ---@param vm VM
 ---@param signature VM.Signature
 ---@return boolean
-function M.hasDeclaredReceiverParameter(vm, signature)
+local function hasDeclaredReceiverParameter(vm, signature)
     local uri, node = signature.uri, signature.node
     local sourceAst = uri and vm.files[uri]
     if not sourceAst then
@@ -37,6 +37,19 @@ function M.hasDeclaredReceiverParameter(vm, signature)
         receiverParametersBySnapshot[sourceAst] = functions
     end
     return functions[node] == true
+end
+
+--- 将书写实参序号换算为声明形参序号。点号调用需越过隐含的接收者，冒号调用已传入接收者。
+---@async
+---@param vm VM
+---@param signature VM.Signature
+---@param method boolean
+---@return integer
+function M.parameterOffset(vm, signature, method)
+    if ls.vm.isMethodSignature(vm, signature) then
+        return (method and 1 or 0) - (ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0)
+    end
+    return method and hasDeclaredReceiverParameter(vm, signature) and 1 or 0
 end
 
 --- 遍历值中的全部函数签名。
@@ -274,14 +287,14 @@ end
 function M.packSlot(pack, index)
     local alternatives = pack.alternatives
     if not alternatives then
-        if index > pack.n then
+        if index > pack.n or pack.variadic and index == pack.n then
             return nil, false
         end
         return pack[index], true
     end
     local members = ls.vm.createUnion()
     for _, alternative in ipairs(alternatives) do
-        if index > alternative.n then
+        if index > alternative.n or alternative.variadic and index == alternative.n then
             return nil, false
         end
         members:add(alternative[index])

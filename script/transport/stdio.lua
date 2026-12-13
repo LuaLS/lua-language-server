@@ -22,11 +22,9 @@ function M:write(data)
 end
 
 ---@async
----@param ... string | integer
 ---@return string?
-function M:read(...)
-    local data = readMaster:awaitRequest('read', { 'stdin', ... })
-    return data
+function M:readContent()
+    return readMaster:awaitRequest('readContent', {})
 end
 
 local API = {}

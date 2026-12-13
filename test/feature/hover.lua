@@ -249,6 +249,21 @@ N.xxx = 1
 end)
 
 TEST_HOVER([[
+local M = {}
+---@generic T
+---@param input T
+---@return T
+function M.start(input) return input end
+local old = M.start
+---@type $old
+function M.start(...) return old(...) end
+return M.<?start?>('hello')
+]], {
+    '(field) M.start: function',
+    "function M.start(input: 'hello')\n  -> 'hello'",
+})
+
+TEST_HOVER([[
 ---@generic T
 ---@param x T
 ---@return T
@@ -580,7 +595,7 @@ end
 <?wrap?>()
 ]], {
     'local wrap: function',
-    'function wrap()',
+    'function wrap()\n  -> unknown?',
 })
 
 TEST_HOVER([[

@@ -40,7 +40,7 @@ local function missingReturnProvider(param, callback)
         return
     end
     local root = param.scope:findRoot(uri)
-    local isMeta = root?.kind == 'meta'
+    local isMeta = root?.kind == 'builtin'
     local statement = ast.first[ast.root]
     local checkpoint = newCheckpoint(500)
     local beforeQuery = newCheckpoint(1)

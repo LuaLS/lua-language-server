@@ -284,9 +284,9 @@ return crossed
 
 expectDiagnostics([[
 goto done
-local _ = 1
+<?local _ = 1?>
 ::done::
-]], {})
+]], { 'unreachable-code' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@diagnostic disable: local-limit, redefined-label, no-visible-label, jump-local-scope, set-const, global-not-declared
@@ -641,7 +641,7 @@ while true do
     break
     <?print('x')?>
 end
-]], { 'code-after-break' }, nil, nil, true)
+]], { 'unreachable-code' }, nil, nil, true)
 
 expectDiagnostics([[
 while true do
@@ -656,7 +656,7 @@ while true do
     break
     Consume(2)?>
 end
-]], { 'code-after-break' }, nil, 'code-after-break', true)
+]], { 'unreachable-code' }, nil, 'unreachable-code', true)
 
 expectDiagnostics([[
 --!include print
@@ -666,7 +666,7 @@ while true do
         <?print('x')?>
     end
 end
-]], { 'code-after-break' }, nil, nil, true)
+]], { 'unreachable-code' }, nil, nil, true)
 
 expectDiagnostics([[
 while true do
@@ -681,7 +681,7 @@ for i = 1, 10 do
     break
     <?i = i + 1?>
 end
-]], { 'code-after-break' }, nil, nil, true)
+]], { 'unreachable-code' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@diagnostic disable: unknown-rule-xyz
@@ -1209,8 +1209,8 @@ local x, y
 expectDiagnostics([[
 local x, y
 Consume(x, y)
----@cast y number
-]], {})
+---@cast y <?number?>
+]], { 'cast-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
 local x = 1
@@ -1326,6 +1326,47 @@ function receiver.plain(...)
     number(<?text?>)
 end
 ]], { 'param-type-mismatch', 'param-type-mismatch', 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+-- 省略 self 的重载在点号调用时仍占用一个接收者槽。
+local receiverCalls = [[
+local receiver = {}
+---@overload fun(count: integer)
+---@overload fun(self, count: number)
+function receiver:accept(count) end
+receiver.accept(receiver, 1)
+receiver:accept(1)
+]]
+expectDiagnostics(receiverCalls .. [[
+<?receiver.accept(receiver)?>
+]], { 'missing-parameter' }, nil, 'missing-parameter', true)
+expectDiagnostics(receiverCalls .. [[
+receiver.accept(receiver, 1, <?2?>)
+]], { 'redundant-parameter' }, nil, 'redundant-parameter', true)
+expectDiagnostics(receiverCalls .. [[
+receiver.accept(receiver, <?'wrong'?>)
+receiver:accept(<?'wrong'?>)
+]], { 'param-type-mismatch', 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
+
+-- 变参不含 self 或已绑定的固定参数，转发时仅检查确定存在的槽位。
+expectDiagnostics([[
+---@param n integer
+local function number(n) end
+---@type fun<T: any[]>(...T): ...T
+local function forward(...) end
+---@class VariadicReceiver
+local receiver = {}
+---@overload fun(self, tag: string, n: integer)
+---@overload fun(tag: boolean, n: integer)
+function receiver:pass(tag, ...)
+    number(...)
+end
+---@param ... string
+local function send(...)
+    number(forward(...))
+    number(<?forward((...))?>)
+    number(<?forward('wrong', ...)?>)
+end
+]], { 'param-type-mismatch', 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
 ---@param value integer
@@ -5401,7 +5442,7 @@ make(1, nil)
 ]], { 'return-type-mismatch' }, nil, nil, true)
 
 expectDiagnostics([[
----@noreturn
+---@return never
 local function fatal(msg) end
 
 local function ok(msg) end
@@ -7563,7 +7604,7 @@ end
 ]], {}, nil, 'missing-return')
 
 expectDiagnostics([[
----@noreturn
+---@return never
 local function terminate() end
 ---@return number
 local function f(condition)
@@ -7589,7 +7630,7 @@ end
 ]], {}, nil, 'missing-return')
 
 expectDiagnostics([[
----@noreturn
+---@return never
 local function terminate() end
 
 ---@return number
@@ -7733,7 +7774,7 @@ end
 
 expectDiagnostics([[
 local function empty() end
----@noreturn
+---@return never
 local function terminate() end
 
 local function onlyEmpty(condition)
@@ -8398,3 +8439,737 @@ function Recursive()
 end
 local _ = Recursive
 ]], {})
+
+do
+    local function check(script, count)
+        local expected = {}
+        for i = 1, count do
+            expected[i] = 'inject-field'
+        end
+        expectDiagnostics(script, expected, nil, 'inject-field', true)
+    end
+    check([[
+---@class Extensible
+local M = { existing = 1 }
+M.direct = 1
+function M:update()
+    self.added = 2
+    local self = {}
+    self.hidden = 3
+end
+---@type Extensible
+local other
+other.existing = 2
+other.direct = 2
+other.added = 3
+other.<?hidden?> = 1
+other.<?missing?> = 2
+]], 2)
+    check([[
+---@class (exact) Strict
+---@field x integer
+---@field [integer] string
+local M = { x = 1, <?y?> = 2, [1] = 'a', [<?'z'?>] = 3 }
+M.x = 2
+M.<?y?> = 3
+function M:init()
+    self.x = 3
+    self[2] = 'b'
+    self.<?y?> = 4
+    function self:<?extra?>() end
+end
+---@type Strict
+local instance
+instance.x = 4
+instance.init = M.init
+instance.<?y?> = 5
+instance.<?extra?> = 6
+]], 7)
+    check([[
+---@class GlobalObject
+GlobalObject = {}
+function GlobalObject:set()
+    self.created = 1
+end
+---@type GlobalObject
+local instance = {}
+instance.created = 2
+instance.<?extra?> = 1
+]], 1)
+    check([[
+---@class(exact) Locked
+---@field name string
+Locked = { name = 'ok', <?extra?> = 1 }
+function Locked:update()
+    self.<?extra?> = 1
+end
+---@type Locked
+local object
+object.name = 'new'
+object.<?extra?> = 2
+]], 3)
+    check([[
+---@class Dictionary
+---@field [string] any
+---@type Dictionary
+local dict
+dict.anyKey = 1
+---@type { x: number }
+local record
+record.x = 3
+record.<?y?> = 2
+---@type { x: number, [any]: any }
+local open
+open.y = 2
+]], 1)
+end
+
+do
+    local function check(script, count)
+        local expected = {}
+        for i = 1, count do
+            expected[i] = 'duplicate-set-field'
+        end
+        expectDiagnostics(script, expected, nil, 'duplicate-set-field', true)
+    end
+    check([[
+local m = {}
+function <?m:f?>() end
+do
+    function <?m:f?>() end
+end
+function <?m.g?>() end
+<?m.g?> = function () end
+]], 4)
+    check([[
+---@class Defined
+Global = {}
+function <?Global.f?>() end
+function <?Global.f?>() end
+]], 2)
+    check([[
+local m = {}
+function m:f() end
+local old = m.f
+function m:f() return old(self) end
+if test then
+    function m:g() end
+else
+    function m:g() end
+end
+m.x = true
+m.x = false
+function m:other() end
+do
+    local m = {}
+    function m:other() end
+end
+m = {}
+function m:other() end
+]], 0)
+    check([[
+---@meta
+local m = {}
+function m:f() end
+function m:f() end
+]], 0)
+    check([[
+local m = {}
+function m:f() end
+m:f()
+function m:f() end
+local old = m['f']
+function m:f() return old(self) end
+function m:init()
+    function self:f() end
+    function m:f() end
+end
+]], 0)
+end
+
+do
+    local prefix = [[
+---@param input { x: integer }?
+local function outer(input)
+    local value
+    value = input
+    if not value then return end
+]]
+    local function check(body, warn)
+        expectDiagnostics(prefix .. body .. '\nend', warn and { 'need-check-nil' } or {}, nil, 'need-check-nil', true)
+    end
+    check('return function () return value.x end')
+    check([[
+    local function read() return <?value?>.x end
+    value = nil
+    return read
+]], true)
+    check([[
+    local function clear() value = nil end
+    return function () return <?value?>.x end, clear
+]], true)
+    check([[
+    while running do
+        value = input
+        if not value then return end
+        save(function () return <?value?>.x end)
+    end
+]], true)
+end
+
+TEST_FRAME('function CrossFileObject:f() end', function (_, uri, scope)
+    local other = scope.uri / 'another-method.lua'
+    local source <close> = ls.file.setServerText(other, 'function CrossFileObject:f() end')
+    assert(scope:awaitSnapshot(other))
+    local file = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
+    for _, diag in ipairs(ls.feature.diagnostic(uri) or {}) do
+        assert(diag.code ~= 'duplicate-set-field', diag.message)
+    end
+    scope.vm:publish(other, nil)
+    scope.vm:flushPublications()
+end)
+
+expectDiagnostics([[
+---@operator <?mull?>(integer, integer): number
+]], { 'unknown-operator' }, nil, 'unknown-operator', true)
+expectDiagnostics([[
+---@operator lt(integer, integer): <?string?>
+---@operator eq(string, integer): boolean
+---@operator le(string, integer): boolean
+]], { 'invalid-operator' }, nil, 'invalid-operator', true)
+expectDiagnostics([[
+---@operator add(string): integer
+---@operator unm: integer
+---@operator call: string
+---@operator sar(integer, integer): integer
+]], { 'invalid-operator', 'invalid-operator', 'invalid-operator' }, nil, 'invalid-operator')
+expectDiagnostics([[
+---@class Compatible
+---@operator add: Compatible
+---@operator div(string|integer): Compatible
+---@operator call(): Compatible
+---@operator call: Compatible
+---@operator eq(Compatible): boolean
+---@operator bnot(string): string
+]], {}, nil, 'invalid-operator')
+
+expectDiagnostics([[
+local x, y, z
+x = <?x or 0 + 1?>
+x = <?x + y or 0?>
+x = x and y or '' .. z
+x = x or -1
+x = x or (0 + 1)
+x = (x + y) or 0
+x = x + 1 or 0
+x = x + (y or 0)
+]], { 'ambiguity-1', 'ambiguity-1' }, nil, 'ambiguity-1', true)
+
+expectDiagnostics([=[
+local a = 1
+---@cast a <?string?>
+local b = a --[[@as <?integer?>]]
+local c = a --[[@as string]]
+---@cast a +integer
+---@cast a -string
+]=], { 'cast-type-mismatch', 'cast-type-mismatch' }, nil, 'cast-type-mismatch', true)
+
+expectDiagnostics([=[
+---@param p string?
+---@param x any
+---@param y unknown?
+local function test(p, x, y)
+    local a = p --[[@as number?]]
+    local b = y --[[@as integer]]
+    local c = x --[[@as string]]
+    if p then
+        ---@cast p <?integer?>
+    end
+end
+]=], { 'cast-type-mismatch' }, nil, 'cast-type-mismatch', true)
+expectDiagnostics([=[
+---@param p string|integer
+local function test(p)
+    local b = p --[[@as integer|boolean]]
+    ---@cast p integer|string
+    ---@cast p +boolean
+    ---@cast p -string
+    ---@cast p ?
+end
+]=], {}, nil, 'cast-type-mismatch')
+
+expectDiagnostics([[
+global g = nil
+---@cast g <?integer?>
+]], { 'cast-type-mismatch' }, { ['Lua.runtime.version'] = 'Lua 5.5' }, 'cast-type-mismatch', true)
+
+expectDiagnostics([=[
+---@return fun(): (string, ...: string|integer)
+local function captures() end
+for _, _, pos in captures() do
+    ---@cast pos integer
+end
+---@alias Context { ast: table, options: table }
+local ctx = { ast = {} }
+---@cast ctx Context
+]=], {}, nil, 'cast-type-mismatch')
+expectDiagnostics([=[
+local x = {}
+local s = x --[[@as <?string?>]]
+]=], { 'cast-type-mismatch' }, nil, 'cast-type-mismatch', true)
+
+do
+    local rule = 'cannot-infer-type'
+    local enabled = { ['Lua.diagnostics.neededFileStatus'] = { [rule] = 'Any' } }
+    expectDiagnostics('local function f(x) return x end', {}, nil, rule)
+    expectDiagnostics([[
+---@param a any
+---@param b unknown
+---@param c unknown?
+local function f(a, b, c, <?d?>)
+    local copy = d
+    return copy
+end
+---@param cb fun(x: string)
+local function run(cb) end
+run(function (x) return x end)
+]], { rule }, enabled, rule, true)
+    local reports = assert(expectDiagnostics([[
+---@diagnostic disable-next-line: no-unknown
+local function f(x) end
+local function g(<?y?>) end
+]], { rule }, {
+        ['Lua.diagnostics.neededFileStatus'] = { ['no-unknown'] = 'Any' },
+        ['Lua.diagnostics.severity'] = { ['no-unknown'] = 'Information' },
+    }, rule, true))
+    lt.assertEquals(reports[1].level, 3)
+    expectDiagnostics('---@diagnostic disable: no-unknown, cannot-infer-type', {}, enabled, 'unknown-diag-code')
+    expectDiagnostics('local function f(x) end', {}, {
+        ['Lua.diagnostics.neededFileStatus'] = { [rule] = 'Any' },
+        ['Lua.diagnostics.disable'] = { 'no-unknown' },
+    }, rule)
+end
+
+expectDiagnostics([[
+local function test(<?left?>, <?right?>)
+    local a = left
+    local b = a
+    return b, right
+end
+]], { 'cannot-infer-type', 'cannot-infer-type' }, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['no-unknown'] = 'None', ['cannot-infer-type'] = 'Any' },
+}, 'cannot-infer-type', true)
+
+expectDiagnostics([[
+local <?missing?> = unknownFunction()
+local copy = missing
+return copy
+]], { 'cannot-infer-type' }, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['cannot-infer-type'] = 'Any' },
+}, 'cannot-infer-type', true)
+
+expectDiagnostics([[
+---@class Box
+---@field private secret integer
+---@field(protected) shared integer
+---@field(private, package) localField string
+---@field(package, private) alternate string
+local Box = {}
+---@private
+function Box:hidden() end
+---@package
+---@private
+function Box:available() end
+---@type Box
+local obj
+obj.<?secret?> = 1
+obj:<?hidden?>()
+obj:available()
+Box.secret = 1
+function Box:test()
+    obj.secret = 3
+    obj:hidden()
+    return self.secret
+end
+---@class Child: Box
+local Child = {}
+function Child:test()
+    obj.<?secret?> = 4
+    return obj.shared
+end
+return obj.<?shared?>, obj.localField, obj.alternate, obj[<?'secret'?>]
+]], { 'invisible', 'invisible', 'invisible', 'invisible', 'invisible' }, nil, 'invisible', true)
+
+TEST_FRAME([[
+---@class Account
+---@field package localOnly boolean
+local Account = {}
+---@type Account
+local other
+function Account:copy()
+    other:internal()
+    return other.key, other.<?remoteOnly?>, self.localOnly
+end
+---@class Admin: Account
+local Admin = {}
+function Admin:copy()
+    return other.<?key?>, other.shared
+end
+other:<?internal?>()
+return other.<?remoteOnly?>, other.localOnly
+]], function (marks, uri, scope)
+    local source = scope.uri / 'remote-members.lua'
+    local file <close> = ls.file.setServerText(source, [[
+---@class Account
+---@field(package, private) key integer
+---@field(protected, package) shared string
+---@field package remoteOnly boolean
+local Account = {}
+---@package
+---@private
+function Account:internal() end
+]])
+    assert(scope:awaitSnapshot(source))
+    local found = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'invisible' then
+            found[#found+1] = { diag.start, diag.finish }
+        end
+    end
+    lt.assertEquals(found, marks['?'])
+    scope.vm:publish(source, nil)
+end)
+
+do
+    local rule = 'unreachable-code'
+    local function check(script, count)
+        local expected = {}
+        for i = 1, count do
+            expected[i] = rule
+        end
+        expectDiagnostics(script, expected, nil, rule, true)
+    end
+    check([[
+local function f(x)
+    if x then return 1 else return 2 end
+    <?Consume(x)?>
+end
+]], 1)
+    check([[
+if false then <?Consume(1)?> end
+while true do Consume(2) end
+<?Consume(3)?>
+]], 2)
+    check([[
+---@param x string
+local function f(x)
+    if not x then return end
+    if not x then <?Consume(1)?> end
+    x = nil
+    if not x then Consume(2) end
+end
+]], 1)
+    check([[
+local function f(x)
+    local function mutate() x = nil end
+    if not x then return end
+    mutate()
+    if not x then Consume(1) end
+end
+]], 0)
+    check([[
+while true do
+    if choose() then goto more end
+    break
+    <?Consume(1)?>
+    ::more::
+    Consume(2)
+end
+Consume(3)
+]], 1)
+    check([[
+---@return never
+local function quit() end
+quit()
+<?Consume(1)?>
+]], 1)
+    check([[
+---@overload fun(x: boolean): never
+---@overload fun(x: string): string
+local function maybe(x) end
+maybe('x')
+Consume(1)
+]], 0)
+    check([[
+while true do
+    break
+    ---@diagnostic disable-next-line: code-after-break
+    Consume(1)
+end
+]], 0)
+end
+
+expectDiagnostics([[
+---@narrow v
+local function ensure(v) end
+---@narrow v string
+local function check(v) end
+---@param x string|integer
+local function use(x)
+    check(x)
+    ensure(x)
+    Consume(x)
+end
+local function fail()
+    check(1)
+    <?Consume(1)?>
+end
+ensure(false)
+<?Consume(2)?>
+]], { 'unreachable-code', 'unreachable-code' }, nil, 'unreachable-code', true)
+
+expectDiagnostics([[
+---@return never
+local function quit() end
+quit = function () end
+quit()
+Consume(1)
+]], {}, nil, 'unreachable-code')
+expectDiagnostics([[
+while true do
+    break
+    Consume(1)
+end
+]], {}, { ['Lua.diagnostics.disable'] = { 'code-after-break' } }, 'unreachable-code')
+
+expectDiagnostics([[
+---@return boolean
+local function probe() return false end
+---@narrow value
+local function check(value) end
+check(probe())
+check?(false)
+Consume(1)
+]], {}, { ['Lua.runtime.nonstandardSymbol'] = { '?(' } }, 'unreachable-code')
+
+do
+    local config = { ['Lua.diagnostics.groupFileStatus'] = { await = 'Any' } }
+    local prelude = [[
+---@async
+local function wait() end
+local function sync() end
+]]
+    local function check(text, count, rule)
+        rule = rule or 'await-in-sync'
+        local expected = {}
+        for i = 1, count do
+            expected[i] = rule
+        end
+        expectDiagnostics(prelude .. text, expected, config, rule, true)
+    end
+
+    check([[
+---@async a # only a
+---@param a async fun()
+---@param b async fun()
+local function run(a, b)
+    a()
+    <?b?>()
+end
+local function use()
+    run(sync, wait)
+    <?run?>(wait, sync)
+end
+]], 2)
+    check([[
+---@param a async fun()
+---@param b async fun()
+local function run(a, b)
+    a()
+    b()
+end
+---@param f async fun()
+local function store(f) return f end
+local function use()
+    <?run?>(sync, wait)
+    <?run?>(wait, sync)
+    run(sync, sync)
+    store(wait)
+end
+]], 2)
+    check([[
+---@async a, b @ execute
+---@param a async fun()
+---@param b async fun()
+local function run(a, b) end
+---@type async[a, b] fun(a: async fun(), b: async fun())
+local inline
+local function use()
+    <?run?>(sync, wait)
+    <?inline?>(wait, sync)
+    <?inline?>(sync, wait)
+    inline(sync, sync)
+end
+]], 3)
+    check([[
+---@async <?bad?> -- typo
+local function run(f) end
+---@type async[<?bad?>] fun(f: async fun())
+local inline
+]], 2, 'undefined-doc-param')
+    check([[
+---@async bad
+---@param f async fun()
+local function run(f) <?f?>() end
+local function use()
+    run(wait)
+end
+]], 1)
+    check([[
+---@param f fun()
+local function syncOnly(f) f() end
+---@param f async fun()
+local function store(f) return f end
+syncOnly(<?wait?>)
+syncOnly(sync)
+store(wait)
+]], 1, 'not-yieldable')
+    check([[
+---@overload async[f] fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
+local function protect(f, ...) end
+local function use()
+    <?protect?>(wait)
+    protect(sync)
+end
+]], 1)
+end
+
+expectDiagnostics([[
+local co = {}
+---@param f async fun(...):...
+function co.create(f) end
+---@async f
+---@param f async fun()
+local function protect(f) end
+---@param callbacks async fun()[]
+local function waitAll(callbacks)
+    local callback = callbacks[1]
+    co.create(function ()
+        protect(callback)
+    end)
+end
+]], {}, anyStatusAwait, 'await-in-sync')
+
+do
+    local source = [[
+---@async
+local function dialog() end
+local function helper()
+    <?dialog?>()
+end
+local function recursive()
+    recursive()
+end
+---@async
+local function index()
+    helper()
+    recursive()
+end
+]]
+    local function check(enabled, propagate, count)
+        local config = {
+            ['Lua.hint.await'] = enabled,
+            ['Lua.hint.awaitPropagate'] = propagate,
+            ['Lua.hint.paramName'] = 'Disable',
+            ['Lua.diagnostics.neededFileStatus'] = { ['await-in-sync'] = 'Any' },
+        }
+        expectDiagnostics(source, { 'await-in-sync' }, config, 'await-in-sync', true)
+        local result, err = TEST_FRAME(source, function (_, uri, scope)
+            local ast = assert(scope:awaitSnapshot(uri))
+            local task <close> = ls.task.create()
+            local hints = ls.feature.calls.hints(scope, uri, ast, 0, #source, task)
+            local offsets = {}
+            for _, hint in ipairs(hints) do
+                if hint.text == 'await' then
+                    offsets[#offsets+1] = hint.offset
+                end
+            end
+            return offsets
+        end, config)
+        assert(result, err)
+        lt.assertEquals(#result, count)
+        if count > 0 then
+            lt.assertEquals(result[1], source:find('<?', 1, true) - 1)
+        end
+    end
+    check(false, true, 0)
+    check(true, false, 1)
+    check(true, true, 2)
+end
+
+expectDiagnostics([[
+--!include pcall
+---@async
+local function wait() end
+local function use()
+    <?pcall?>(wait)
+    <?xpcall?>(wait, print)
+    pcall(print)
+end
+]], { 'await-in-sync', 'await-in-sync' }, anyStatusAwait, 'await-in-sync', true)
+
+expectDiagnostics([[
+---@meta coroutine
+
+---@class CoroutineLib
+coroutine = {}
+
+---
+---coroutine.create
+---
+---@param f async fun(...):...
+---@return thread
+---@nodiscard
+function coroutine.create(f) end
+
+local original = coroutine.create
+---@type $original
+coroutine.create = function (f) return original(f) end
+
+---@async
+local function wait() end
+local co = coroutine.create(function ()
+    wait()
+end)
+]], {}, anyStatusAwait, 'await-in-sync')
+
+expectDiagnostics([[
+---@async
+local function wait() end
+local function sync() end
+---@alias Execute async[f] fun(f: async fun())
+---@type Execute
+local execute
+local obj = {}
+---@async f -- callback
+---@param f async fun()
+function obj:run(f) f() end
+local function use()
+    <?execute?>(wait)
+    execute(sync)
+    <?obj:run?>(wait)
+    obj:run(sync)
+    <?obj.run?>(obj, wait)
+end
+]], { 'await-in-sync', 'await-in-sync', 'await-in-sync' }, anyStatusAwait, 'await-in-sync', true)
+
+expectDiagnostics([[
+---@async
+local function wait() end
+---@param f fun()
+local function use(f) end
+use(<?wait?>)
+]], { 'not-yieldable' }, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['not-yieldable'] = 'Any' },
+}, 'not-yieldable', true)

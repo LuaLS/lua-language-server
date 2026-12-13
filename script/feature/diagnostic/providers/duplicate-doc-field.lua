@@ -85,13 +85,13 @@ local function duplicateDocFieldProvider(param, callback)
     local checkpoint = newCheckpoint(500)
     for node, kind in ipairs(ast.kind) do
         checkpoint()
-        if kind == 'class' then
+        if kind == 'class' or kind == 'cat-declareclass' then
             local group = ast.annotationGroups[node]
             ---@type table<string, { key: integer, start: integer, finish: integer, functionType?: integer }[]>
             local groups = {}
             local annotation = ast.next[node]
             while group and annotation and ast.annotationGroups[annotation] == group
-            and ast.kind[annotation] ~= 'class'
+            and ast.kind[annotation] ~= 'class' and ast.kind[annotation] ~= 'cat-declareclass'
             do
                 checkpoint()
                 if ast.kind[annotation] == 'cat-field' then

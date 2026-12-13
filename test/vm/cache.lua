@@ -181,6 +181,11 @@ do
     local middle = assert(vm:getSharedEnvironmentWrites(source, ast.root, 'Shared', #'Shared = 1'))
     assert(middle[source] and middle[source] ~= writes[source])
     lt.assertEquals(vm:evaluate('caller.lua', read), 2)
+    assert(not assert(vm:getBindings('caller.lua')).flowReady)
+    assert(not assert(vm:getBindings(source)).flowReady)
+    local definitions = assert(vm:getDefinitions('caller.lua', read))
+    lt.assertEquals(definitions[source], { middle[source], writes[source] })
+    assert(not assert(vm:getBindings(source)).flowReady)
 
     vm:publish(source, snapshot.parse('Shared = 3'))
     lt.assertEquals(vm:evaluate('caller.lua', read), 3)
@@ -190,6 +195,64 @@ do
     vm:publish(source, snapshot.parse('local env = _ENV\nenv.Shared = 4'))
     local direct = assert(vm:getSharedEnvironmentWrites('caller.lua', read, 'Shared'))
     assert(direct[source] and not vm.latestGlobalWrites.Shared)
+end
+
+-- 外部函数签名和字面量实参只需绑定。局部实参有重赋值时仍按读点求值。
+do
+    local vm = newVM()
+    local uri = 'caller.lua'
+    vm:publish('lib.lua', snapshot.parse([[
+---@generic T
+---@param value T
+---@return T
+function identity(value) end
+]]))
+    local _, call = publishCode(vm, uri, 'return identity(42)')
+    expectType(vm, uri, call, '42')
+    assert(not assert(vm:getBindings(uri)).flowReady)
+    local updated = select(2, publishCode(vm, uri, 'local x = 0\nx = 42\nreturn identity(x)'))
+    expectType(vm, uri, updated, '42')
+    assert(assert(vm:getBindings(uri)).flowReady)
+end
+
+-- 同文件前后两次读取全局表，只有后一次能读到新写入的成员。
+do
+    local vm = newVM()
+    local uri = 'caller.lua'
+    vm:publish('lib.lua', snapshot.parse('Library = {}'))
+    local ast, last = publishCode(vm, uri, 'local before = Library\nLibrary.extra = true\nreturn Library')
+    local first = ast.next[firstLocalName(ast)]
+    local before, complete = vm:evaluate(uri, first)
+    assert(complete and type(before) == 'table' and not before.extra)
+    assert(not ls.vm.getNamedRecordFields(vm, before))
+    local after, resolved = vm:evaluate(uri, last)
+    assert(resolved)
+    local fields = assert(ls.vm.getNamedRecordFields(vm, after))
+    assert(#fields == 1 and fields[1].name == 'extra' and fields[1].value == true)
+    assert(not assert(vm:getBindings(uri)).flowReady)
+    local _, read = publishCode(vm, 'user.lua', 'return Library')
+    local definitions = assert(vm:getDefinitions('user.lua', read))
+    assert(definitions['lib.lua'])
+    assert(not definitions[uri])
+    assert(not assert(vm:getBindings(uri)).flowReady)
+end
+
+-- 建图后读取共享环境，不能仅为排查 cast 而求值无关的写入接收者。
+do
+    local function check(code, expected)
+        local vm = newVM()
+        vm:publish('other.lua', snapshot.parse('Other = {}'))
+        local uri = 'caller.lua'
+        local _, read = publishCode(vm, uri, 'Shared = 1\n' .. code .. '\nreturn Shared')
+        local graph = assert(vm:getGraph(uri))
+        assert(graph.fieldReadWrites[read])
+        expectType(vm, uri, read, expected)
+        assert(not vm.graphs['other.lua'], code)
+    end
+    check('Other.extra = 2', '1')
+    check('---@cast Other.extra boolean', '1')
+    check('---@cast Shared string\nOther.extra = 2', 'string')
+    check('local env = _ENV\n---@cast env.Shared string\nenv.Shared = 3', '3')
 end
 
 -- 局部表写入无需流分析。改写为共享环境后，必须按读点判断。
@@ -245,19 +308,26 @@ function Library.run(x) end
     lt.assertEquals(records.run[1].sources, fullRecords.run[1].sources)
     lt.assertEquals(records.run[1].value, fullRecords.run[1].value)
 
-    local function fallback(code)
+    local function fallback(code, requireFlow)
         local _, node = publishCode(vm, uri, code .. '\nreturn Library')
         assert(not vm:getStableCompletionReceiver(uri, #code + 1, 'Library'), code)
+        -- 不能复用别处的读点。当前读点的结果仍应与完整流分析一致。
         local fields = vm:getFieldCompletionNames(uri, node)
-        assert(assert(vm:getBindings(uri)).flowReady, code)
+        if requireFlow then
+            assert(assert(vm:getBindings(uri)).flowReady, code)
+        end
+        local fresh = select(2, publishCode(vm, uri, code .. '\nreturn Library'))
+        assert(vm:getGraph(uri))
+        local fullFields = vm:getFieldCompletionNames(uri, fresh)
+        lt.assertEquals(fields, fullFields, code)
         return fields
     end
-    assert(fallback('local Library = { other = true }').other)
+    assert(fallback('local Library = { other = true }', true).other)
     assert(fallback('Library.extra = true').extra)
     fallback('Library[key] = true')
-    fallback('local _ENV = { Library = {} }')
-    fallback('_ENV = { Library = {} }')
-    fallback('---@cast Library table')
+    fallback('local _ENV = { Library = {} }', true)
+    fallback('_ENV = { Library = {} }', true)
+    fallback('---@cast Library table', true)
     vm:publish('other.lua', snapshot.parse('Library = {}'))
     fallback('')
 end

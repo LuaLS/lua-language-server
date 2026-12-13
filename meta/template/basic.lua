@@ -51,7 +51,7 @@ function dofile(filename) end
 ---#DES 'error'
 ---@param message any
 ---@param level?  integer
----@noreturn
+---@return never
 function error(message, level) end
 
 ---#DES '_G'
@@ -169,8 +169,9 @@ function pairs(t) end
 ---@return ... any
 function pcall(f) end
 ---#else
----@overload fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
----@overload fun(f: async fun(), ...any):false, string
+---@overload async[f] fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
+---@overload async[f] fun(f: async fun(), ...any):false, string
+---@async f
 ---@param f     async fun(...):...
 ---@param arg1? any
 ---@param ...   any
@@ -350,8 +351,9 @@ function warn(message, ...) end
 function xpcall(f, err) end
 ---#else
 ---#DES 'xpcall>5.2'
----@overload fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
----@overload fun(f: async fun(), msgh: function, ...any):false, string
+---@overload async[f] fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
+---@overload async[f] fun(f: async fun(), msgh: function, ...any):false, string
+---@async f
 ---@param f     async fun(...):...
 ---@param msgh  function
 ---@param arg1? any

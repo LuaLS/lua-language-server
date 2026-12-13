@@ -18,7 +18,13 @@ async function session(encoding, mode, scenario) {
     const folder = uriOf(root)
     const uri = folder + '/disk.lua'
     const textDocument = { uri }
-    const disk = 'local x = "中文😀"; local answer = 42\r\nreturn answer\r\n'
+    // Open the consumer before the workspace index has published the other file.
+    const disk = mode === 'startup'
+        ? 'local answer = ExternalAnswer\r\nreturn answer\r\n'
+        : 'local x = "中文😀"; local answer = 42\r\nreturn answer\r\n'
+    if (mode === 'startup') {
+        writeFileSync(join(root, 'globals.lua'), 'ExternalAnswer = 42\n')
+    }
     writeFileSync(join(root, 'disk.lua'), disk)
     writeFileSync(join(root, 'example.lua'), 'function SharedGlobal() end\nreturn {}\n')
     mkdirSync(join(root, 'modules'))
@@ -56,6 +62,7 @@ async function session(encoding, mode, scenario) {
     let buffer = Buffer.alloc(0)
     let timer
     let wake
+    let replyConfig
     const send = message => {
         const body = JSON.stringify({ jsonrpc: '2.0', ...message })
         child.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body)
@@ -82,6 +89,11 @@ async function session(encoding, mode, scenario) {
     function receive(m) {
         if (m.method) {
             events.push(m)
+            if (m.method === 'workspace/configuration' && mode === 'startup') {
+                replyConfig = () => send({ id: m.id, result: [{}, {}] })
+                wake?.()
+                return
+            }
             if (m.method === 'workspace/configuration' && mode === 'failure') {
                 send({ id: m.id, error: { code: -32601, message: 'not available' } })
                 return
@@ -137,7 +149,7 @@ async function session(encoding, mode, scenario) {
         const capabilities = {
             general: { positionEncodings: [encoding] },
             workspace: {
-                workspaceEdit: { documentChanges: true }, applyEdit: true, configuration: mode === 'watch' || mode === 'failure',
+                workspaceEdit: { documentChanges: true }, applyEdit: true, configuration: mode === 'watch' || mode === 'failure' || mode === 'startup',
                 didChangeConfiguration: { dynamicRegistration: extended },
             },
             textDocument: {
@@ -162,6 +174,21 @@ async function session(encoding, mode, scenario) {
         await assert.rejects(request('missing/method', {}), { code: -32601 })
         notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'lua', text: disk } })
         const at = { textDocument, position: pos(1, 10) }
+        if (mode === 'startup') {
+            await waitFor('workspace/configuration', () => true)
+            const canceled = request('textDocument/hover', at)
+            notify('$/cancelRequest', { id: canceled.id })
+            await assert.rejects(canceled, { code: -32800 })
+            const stale = request('textDocument/hover', at)
+            notify('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ text: disk + '\n' }] })
+            const first = request('textDocument/hover', at)
+            const results = await request('textDocument/completion', at)
+            assert.ok((results.items ?? results).some(item => item.label === 'answer'))
+            assert.ok(pending.has(first.id), 'Hover should wait for the workspace index')
+            replyConfig()
+            assert.equal(await stale, null)
+            assert.match((await first).contents.value, /42/)
+        }
         const hover = await request('textDocument/hover', at)
         assert.equal(hover.contents.kind, 'plaintext')
         assert.match(hover.contents.value, /42/)
@@ -201,6 +228,11 @@ async function session(encoding, mode, scenario) {
     }
 }
 
+await session('utf-16', 'startup', async ({ request, textDocument, folder }) => {
+    const [definition] = await request('textDocument/definition', { textDocument, position: pos(0, 18) })
+    assert.equal(definition.targetUri, folder + '/globals.lua')
+})
+
 await session('utf-8', 'single', async ({ change, waitFor, uri }) => {
     change('local bad = )', 2)
     await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && p.version === 2 && p.diagnostics.length)
@@ -226,7 +258,7 @@ await session('utf-16', 'pull', async ({ request, notify, events, textDocument, 
     assert.ok(!events.some(e => e.method === 'textDocument/publishDiagnostics'))
 })
 
-const source = "---@class Thing\n---@field field string\nlocal obj = { field = 'abc', color = '#AABBCC' }\n---@param value integer\nfunction obj:show(value, ...)\n    local answer = value\n    return answer\nend\nlocal function test(arg)\n    return obj:show(arg, 2)\nend\nlocal z = test(1)\nreturn obj.field\n"
+const source = "---@class Thing\n---@field field string\nlocal obj = { field = 'abc', color = '#AABBCC' }\n---@param value integer\nfunction obj:show(value, ...)\n    local answer = value\n    return answer\nend\nlocal function test(arg) ---@async\n    return obj:show(arg, 2)\nend\nlocal z = test(1)\nreturn obj.field\n"
 
 async function editing({ request, notify, change, uri, folder, textDocument, waitFor, root }) {
     const doc = (method, params = {}) => request('textDocument/' + method, { textDocument, ...params })
@@ -271,7 +303,13 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     assert.equal(parameter.label[0].location.uri, uri)
     assert.deepEqual(await request('inlayHint/resolve', parameter), parameter)
     assert.ok(hints.some(h => h.kind === 1 && h.label === ': integer'))
-    assert.ok((await request('$/requestHint', { textDocument, range: all })).some(h => h.text === 'value:'))
+    const awaiting = hints.find(h => h.label === 'await')
+    assert.deepEqual(awaiting.position, pos(11, 10))
+    assert.equal(awaiting.paddingRight, true)
+    assert.equal(awaiting.kind, undefined)
+    const legacy = await request('$/requestHint', { textDocument, range: all })
+    assert.ok(legacy.some(h => h.text === 'value:'))
+    assert.deepEqual(legacy.find(h => h.kind === 0), { text: 'await ', kind: 0, pos: awaiting.position })
     assert.equal((await request('$/psi/view', { uri })).data.name, 'chunk')
     assert.equal((await request('$/psi/select', { uri, position: pos(1, 0) })).data, 16)
     await request('$/status/click', {})

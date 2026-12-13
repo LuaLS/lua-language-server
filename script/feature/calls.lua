@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local async = require 'feature.async'
 
 ---@class Feature.Calls
 local M = {}
@@ -8,11 +9,19 @@ ls.feature.calls = M
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param callee integer
+---@param allowCandidate? boolean
 ---@return VM.Signature[]
 ---@return integer
-local function signatures(scope, uri, ast, callee)
+---@return boolean? candidate
+local function signatures(scope, uri, ast, callee, allowCandidate)
     return scope.vm:withEvaluation(function (context)
-        local value = ls.vm.evaluateNode(context, uri, callee)
+        local value, complete = ls.vm.evaluateNode(context, uri, callee)
+        local fallback = allowCandidate and not complete
+        if fallback then
+            value = scope.vm:getCandidateSignature(uri, callee)
+        else
+            value = ls.vm.resolveCallable(scope.vm, value)
+        end
         local candidates
         if ls.vm.isSignature(value) then
             ---@cast value VM.Signature
@@ -25,7 +34,7 @@ local function signatures(scope, uri, ast, callee)
         end
         local args = ls.vm.evaluateCallArguments(context, uri, ast, callee)
         if not args then
-            return candidates, 1
+            return candidates, 1, fallback
         end
         local matches = #candidates > 1 and ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, candidates, args)
         local active = 1
@@ -41,29 +50,18 @@ local function signatures(scope, uri, ast, callee)
             end
             result[i] = instance or candidate
         end
-        return result, active
+        return result, active, fallback
     end)
 end
 
+---@param vm VM
 ---@param ast LuaParser.Ast
 ---@param callee integer
 ---@param signature VM.Signature
 ---@return VM.Signature
-local function displaySignature(ast, callee, signature)
+local function displaySignature(vm, ast, callee, signature)
     local kind = ast.kind[callee]
-    local colon = kind == 'method' or kind == 'safe-method'
-    local method = signature.name and signature.name:find(':', 1, true) ~= nil or false
-    if colon == method then
-        return signature
-    end
-    local copy = ls.util.tableMerge({}, signature)
-    local args = signature.parameters
-    if colon then
-        copy.parameters = table.move(args, 2, #args, 1, {})
-    else
-        copy.parameters = table.move(args, 1, #args, 2, { { name = 'self', type = 'any' } })
-    end
-    return copy
+    return ls.vm.signatureForCall(vm, signature, kind == 'method' or kind == 'safe-method')
 end
 
 --- 按最内层调用及实参范围定位活动参数，末尾未闭合的调用也参与查询。
@@ -100,13 +98,13 @@ function M.help(scope, uri, ast, text, offset)
             end
             arg = ast.next[arg]
         end
-        local candidates, active = signatures(scope, uri, ast, callee)
+        local candidates, active, fallback = signatures(scope, uri, ast, callee, true)
         if #candidates == 0 then
             return nil
         end
         local items = {}
         for i, candidate in ipairs(candidates) do
-            local signature = displaySignature(ast, callee, candidate)
+            local signature = displaySignature(scope.vm, ast, callee, ls.vm.signatureForDisplay(scope.vm, candidate))
             local parameters = {}
             local label = ls.vm.viewSignature(signature, true, true)
             for _, entry in ipairs(signature.parameters) do
@@ -116,7 +114,7 @@ function M.help(scope, uri, ast, text, offset)
                 parameters[#parameters+1] = { label = '...' }
             end
             items[i] = {
-                label = label, parameters = parameters,
+                label = fallback and '[candidate] ' .. label or label, parameters = parameters,
                 activeParameter = math.max(0, math.min(index, #parameters - 1)),
             }
         end
@@ -127,7 +125,7 @@ function M.help(scope, uri, ast, text, offset)
     end
 end
 
----@alias Feature.Hint { offset: integer, text: string, kind: integer, tooltip: string, uri?: Uri, source?: integer }
+---@alias Feature.Hint { offset: integer, text: string, kind?: integer, tooltip: string, uri?: Uri, source?: integer }
 
 --- 仅对可见范围内的声明和调用求值。
 ---@async
@@ -143,6 +141,8 @@ function M.hints(scope, uri, ast, first, last, task)
     local mode = config:get(uri, 'Lua.hint.paramName')
     local showLocal = config:get(uri, 'Lua.hint.setType')
     local showParam = config:get(uri, 'Lua.hint.paramType')
+    local awaitHint = config:get(uri, 'Lua.hint.await')
+        and async.hintQuery(scope.vm, uri, ast, task, config:get(uri, 'Lua.hint.awaitPropagate'))
     local hints = {}
     for node, kind in ipairs(ast.kind) do
         if node % 256 == 0 then
@@ -151,6 +151,9 @@ function M.hints(scope, uri, ast, first, last, task)
         local start, finish = guide.getRange(ast, node)
         if start > last or finish < first then
             goto continue
+        end
+        if awaitHint and start >= first and start < last and ls.vm.isCall(kind) and awaitHint(node) then
+            hints[#hints+1] = { offset = start, text = 'await', tooltip = 'This call may yield.' }
         end
         if mode ~= 'Disable' and ls.vm.isCall(kind) then
             local callee = ast.first[node]
@@ -163,7 +166,7 @@ function M.hints(scope, uri, ast, first, last, task)
             if not signature then
                 goto continue
             end
-            signature = displaySignature(ast, callee, signature)
+            signature = displaySignature(scope.vm, ast, callee, signature)
             local index = 1
             while arg do
                 local entry = signature.parameters[index]

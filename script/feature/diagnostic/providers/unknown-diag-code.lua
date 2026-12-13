@@ -26,7 +26,7 @@ local function unknownDiagCodeProvider(param, callback)
                 checkpoint()
                 if ast.kind[child] == 'cat-diagnostic-name' then
                     local name = ast.data[child]
-                    if name and not validCodes[name] then
+                    if name and not validCodes[define.canonicalName(name)] then
                         local start, finish = guide.getRange(ast, child)
                         callback {
                             code    = 'unknown-diag-code',

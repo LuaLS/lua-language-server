@@ -350,3 +350,10 @@
 - 证据：`test/vm/evaluation.lua` 的空记录及缺字段读取；`test/feature/diagnostic-vm.lua` 的空记录与宽泛表正反例。
 - 代码：`script/vm/annotation.lua` 识别空记录；`script/vm/field.lua` 与 `script/feature/diagnostic/providers/undefined-field.lua` 使用现有记录字段规则。
 - 状态：成立（2026-12-06）；目标工程语义诊断入口尚未恢复，基线不可测。
+
+## 同一执行路径内重复定义方法（2026-12-13）
+
+- 断言：同一文件内直接接收者的同名方法未读即被覆盖，对两处定义报告。先读取再包装、普通字段连续赋值、互斥分支、重绑、跨文件和元文件均不报告。
+- 证据：`test/feature/diagnostic-vm.lua` 的 duplicate-set-field 定向用例。
+- 代码：`script/feature/diagnostic/providers/duplicate-set-field.lua`。
+- 状态：成立。只在能直接确定接收者和字段名时检查。

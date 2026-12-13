@@ -24,3 +24,10 @@
   `:811-813`（`skipped` → `kv[#kv+1] = '...'`）
 - 试过：无（本轮只定位，未改视图——改它会牵动大量 view 断言，需单独一轮基线比对）
 - 状态：未满足（open，2026-09-29 记；与 `narrowing.md` F26 同一轮发现）
+
+## 交互查询的候选声明和部分返回值（2026-12-13）
+
+- 断言：常规求值失败时，悬浮和签名帮助可以展示共享全局表静态路径上的唯一候选函数，标记为 `[candidate]`。多个来源冲突时放弃。显式 `any`、无返回值与未知返回槽分开展示。中间槽未知时保留其后的位置，尾部调用结果未知时保留前缀。
+- 证据：`test/feature/partial-signature.lua` 对照查询前后的原签名、调用结果与诊断，并替换跨文件来源验证冲突和恢复。另见 `test/feature/hover.lua` 的 wrap。
+- 代码：`script/vm/ast.lua` 的 getCandidateSignature 和 `script/vm/signature.lua` 的 signatureForDisplay。占位只进入展示副本。
+- 状态：成立。

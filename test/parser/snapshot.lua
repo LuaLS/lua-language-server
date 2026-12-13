@@ -1533,3 +1533,19 @@ do
     lt.assertEquals(guide.setRange(ast, 1, 2, 1), false)
     lt.assertEquals(guide.setRange(ast, 1, 0.5, 1), false)
 end
+
+for _, separator in ipairs { '@', '#', '--' } do
+    local ast = snapshot.parse('---@async(example) a, b ' .. separator .. ' note\nlocal function run(a, b) end')
+    lt.assertEquals(#ast.errors, 0)
+    local annotation = ast.first[ast.root]
+    local attributes = ast.first[annotation]
+    local first = ast.next[attributes]
+    local second = ast.next[first]
+    lt.assertEquals(ast.kind[attributes], 'cat-attributes')
+    lt.assertEquals(ast.data[ast.first[attributes]], 'example')
+    lt.assertEquals(ast.kind[first], 'cat-async-param')
+    lt.assertEquals(ast.data[first], 'a')
+    lt.assertEquals(ast.kind[second], 'cat-async-param')
+    lt.assertEquals(ast.data[second], 'b')
+    lt.assertEquals(ast.kind[ast.next[second]], 'cat-tail')
+end

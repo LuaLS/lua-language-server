@@ -110,49 +110,9 @@ end
 ---@param source integer
 ---@return Location[]
 local function typeDefinitions(param, name, source)
-    local graph = param.vm:getGraph(param.uri)
-    ---@type VM.TypeDeclaration[]
-    local classes = {}
-    ---@type VM.TypeDeclaration[]
-    local aliases = {}
-    ---@type table<string, true>
-    local seen = {}
-    ---@param uri Uri
-    ---@param declarations integer[]
-    local function collect(uri, declarations)
-        local ast = param.vm.files[uri]
-        if not ast then
-            return
-        end
-        for _, declaration in ipairs(declarations) do
-            local key = '{}:{}' % { uri, declaration }
-            if not seen[key] then
-                seen[key] = true
-                local kind = ast.kind[declaration]
-                local target = kind == 'class' and classes or kind == 'cat-alias' and aliases
-                if target then
-                    target[#target+1] = {
-                        uri = uri,
-                        node = declaration,
-                        filename = uri:match('[^/\\]+$') or uri,
-                    }
-                end
-            end
-        end
-    end
-    collect(param.uri, graph?.localTypes?[name] or {})
-    for uri, declarations in pairs(param.vm:getClassDeclarations(name) or {}) do
-        collect(uri, declarations)
-    end
-    if #classes == 0 then
-        for uri, declarations in pairs(param.vm:getAliasDeclarations(name) or {}) do
-            collect(uri, declarations)
-        end
-        classes = aliases
-    end
-
+    local declarations = param.vm:getTypeDeclarations(param.uri, name)
     local results = {}
-    for _, declaration in ipairs(classes) do
+    for _, declaration in ipairs(declarations) do
         results[#results+1] = typeLocation(param, source, declaration.uri, declaration.node)
     end
     return results
@@ -199,30 +159,9 @@ local function classBaseTypeDefinitions(param, typeNode, source)
     if not typeNode or param.snapshot.kind[typeNode] ~= 'cat-name' then
         return {}
     end
-    local graph = param.vm:getGraph(param.uri)
-    local name = param.snapshot.data[typeNode]
-    local classes = {}
-    local seen = {}
-    local function collect(uri, declarations)
-        local ast = param.vm.files[uri]
-        if not ast then
-            return
-        end
-        for _, node in ipairs(declarations) do
-            local key = '{}:{}' % { uri, node }
-            if not seen[key] and ast.kind[node] == 'class' then
-                seen[key] = true
-                classes[#classes+1] = {
-                    uri = uri,
-                    node = node,
-                    filename = uri:match('[^/\\]+$') or uri,
-                }
-            end
-        end
-    end
-    collect(param.uri, graph?.localTypes?[name] or {})
-    for uri, declarations in pairs(param.vm:getClassDeclarations(name) or {}) do
-        collect(uri, declarations)
+    local classes, isClass = param.vm:getTypeDeclarations(param.uri, param.snapshot.data[typeNode])
+    if not isClass then
+        return {}
     end
     return classBaseDefinitions(param, classes, source)
 end

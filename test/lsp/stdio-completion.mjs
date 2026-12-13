@@ -27,9 +27,12 @@ let postfix = '%'
 let waiting
 const pending = new Map()
 const events = []
-function send(message) {
+function frame(message) {
     const body = JSON.stringify({ jsonrpc: '2.0', ...message })
-    child.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body)
+    return 'Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body
+}
+function send(message) {
+    child.stdin.write(frame(message))
 }
 function request(method, params) {
     return new Promise((resolve, reject) => {
@@ -77,9 +80,12 @@ function diagnostics(opened) {
 function open(version, text) {
     notify('textDocument/didOpen', { textDocument: { uri, version, languageId: 'lua', text } })
 }
-function change(version, text) {
-    const range = { start: { line: 1, character: 18 }, end: { line: 1, character: 20 } }
-    notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ range, text }] })
+function changeFrame(version, start, end, text) {
+    const range = { start: { line: 1, character: start }, end: { line: 1, character: end } }
+    return frame({
+        method: 'textDocument/didChange',
+        params: { textDocument: { uri, version }, contentChanges: [{ range, text }] },
+    })
 }
 async function hover(expected) {
     const result = await request('textDocument/hover', { textDocument, position: { line: 3, character: 9 } })
@@ -117,7 +123,12 @@ async function run() {
     assert.equal(details.detail, '42')
     assert.deepEqual(details.documentation, { kind: 'markdown', value: '---Variable docs.' })
     assert.deepEqual(await request('completionItem/resolve', item), details)
-    change(21, '55')
+    // Split a UTF-8 character across writes and deliver the next edit in the same chunk.
+    const first = Buffer.from('Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n' + changeFrame(21, 18, 20, '5 -- 注释'))
+    const split = first.indexOf('注') + 1
+    child.stdin.write(first.subarray(0, split))
+    await new Promise(resolve => setImmediate(resolve))
+    child.stdin.write(Buffer.concat([first.subarray(split), Buffer.from(changeFrame(22, 19, 19, '5'))]))
     await hover('55')
     assert.deepEqual(await request('completionItem/resolve', item), item)
     events.length = 0
@@ -126,7 +137,7 @@ async function run() {
     await hover('42')
     open(1, disk.replace('42', '60'))
     await hover('60')
-    change(2, '63')
+    child.stdin.write(changeFrame(2, 18, 20, '63'))
     await hover('63')
 
     // Keep documentation available while the client filters a single word.
@@ -178,6 +189,40 @@ async function run() {
     await waitFor('textDocument/publishDiagnostics', p => p.uri === uri &&
         p.diagnostics.some(d => d.code === 'undefined-global' && d.range.start.character === 2))
     notify('textDocument/didClose', { textDocument })
+    // Reuse the original call while the callback prefix grows and shrinks.
+    const setup = [
+        '---@generic T', '---@param list T[]', '---@param comp fun(a: T, b: T): boolean',
+        'local function sort(list, comp) end', '---@type integer[]', 'local ids',
+    ]
+    for (const [call, close] of [['sort(ids, ', ')'], ['sort(ids,\n    ', '']]) {
+        open(1, [...setup, call + close].join('\n'))
+        const line = setup.length + call.split('\n').length - 1
+        const at = length => ({ line, character: call.split('\n').at(-1).length + length })
+        async function comparator(prefix) {
+            const list = await request('textDocument/completion', {
+                textDocument, position: at(prefix.length), context: { triggerKind: 1 },
+            })
+            const matches = list.filter(x => x.label === 'fun(a: integer, b: integer):boolean')
+            assert.equal(matches.length, 1, 'callback prefix ' + prefix)
+            assert.deepEqual(matches[0].textEdit, {
+                range: { start: at(0), end: at(prefix.length) },
+                newText: 'function (${1:a}, ${2:b})\n\t$0\nend',
+            })
+        }
+        await comparator('')
+        let prefix = ''
+        let version = 1
+        for (const next of ['f', 'fu', 'fun', 'fu', 'fun']) {
+            const start = Math.min(prefix.length, next.length)
+            notify('textDocument/didChange', {
+                textDocument: { uri, version: ++version },
+                contentChanges: [{ range: { start: at(start), end: at(prefix.length) }, text: next.slice(start) }],
+            })
+            prefix = next
+            await comparator(prefix)
+        }
+        notify('textDocument/didClose', { textDocument })
+    }
     postfix = '!'
     notify('workspace/didChangeConfiguration', { settings: {} })
     const removed = await waitFor('client/unregisterCapability', p => p.unregisterations[0].method === 'textDocument/completion')

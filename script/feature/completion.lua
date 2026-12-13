@@ -341,7 +341,25 @@ ls.feature.provider.completion(function (param, action)
     end
 end)
 
-require 'feature.completion.string'
+local completeArgument = require 'feature.completion.string'
+ls.feature.provider.completion(completeArgument)
+-- 连续输入只在实参起点复用旧调用，其他上下文由完整快照处理。
+stableProviders.queue:insert(function (param, action)
+    local view = param.view
+    if not view or view.trigger then
+        return
+    end
+    local text = param.document.text
+    local prefix = text:sub(view.start + 1, view.finish)
+    if ('function'):sub(1, #prefix) ~= prefix then
+        return
+    end
+    local anchor = snapToSymbol(text, view.start)
+    local delimiter = text:sub(anchor, anchor)
+    if delimiter == '(' or delimiter == ',' then
+        completeArgument(param, action, anchor)
+    end
+end)
 
 --- 补全调用实参表的声明字段。
 ls.feature.provider.completion(function (param, action)
@@ -621,21 +639,16 @@ stableProvider(function (param, action)
                         for _, signature in ipairs(signatures) do
                             local method = ls.vm.isMethodSignature(param.vm, signature)
                             local parameters, placeholders = {}, {}
-                            if method and trigger == '.' then
-                                parameters[#parameters+1] = 'self'
-                                placeholders[#placeholders+1] = '${1:self}'
-                            end
-                            for index, entry in ipairs(signature.parameters) do
-                                if method or trigger == '.' or index > 1 then
-                                    local parameter = entry.name or ('arg{}' % { index })
-                                    parameters[#parameters+1] = parameter
-                                    placeholders[#placeholders+1] = '${'
-                                        .. (#placeholders + 1)
-                                        .. ':'
-                                        .. parameter
-                                        .. (entry.optional and '?' or '')
-                                        .. '}'
-                                end
+                            local call = ls.vm.signatureForCall(param.vm, signature, trigger == ':')
+                            for index, entry in ipairs(call.parameters) do
+                                local parameter = entry.name or ('arg{}' % { index })
+                                parameters[#parameters+1] = parameter
+                                placeholders[#placeholders+1] = '${'
+                                    .. index
+                                    .. ':'
+                                    .. parameter
+                                    .. (entry.optional and '?' or '')
+                                    .. '}'
                             end
                             if signature.variadic then
                                 parameters[#parameters+1] = '...'

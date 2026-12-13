@@ -1,0 +1,161 @@
+---@async
+local function check(body, expected)
+    TEST_FRAME([[
+---@param raw any
+local function example(raw)
+]] .. body .. [[
+
+end
+return example(1)
+]], function (_, uri, scope)
+        local doc = assert(scope:getDocument(uri))
+        local ast = assert(doc.ast)
+        local text = doc.text
+        local offset = assert(text:find('example(1)', 1, true))
+        local callee
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'read' and ast.data[node] == 'example' then
+                callee = node
+            end
+        end
+        local value, complete = scope.vm:evaluate(uri, assert(callee))
+        assert(complete and ls.vm.isSignature(value))
+        local before = ls.vm.viewSignature(value)
+        local result, known = scope.vm:getMainReturn(uri)
+        local hover = assert(ls.feature.hover(uri, offset))
+        local help = assert(ls.feature.calls.help(scope, uri, ast, text, offset + 7))
+        for _, label in ipairs { hover.value, help.signatures[1].label } do
+            assert(label:find('function example(raw: any)' .. expected, 1, true), label)
+            if expected == '' then
+                assert(not label:find('->', 1, true), label)
+            end
+        end
+        lt.assertEquals(ls.vm.viewSignature(value), before)
+        local after, resolved = scope.vm:getMainReturn(uri)
+        lt.assertEquals(resolved, known)
+        lt.assertEquals(after, result)
+    end)
+end
+check("return 1, missing(), 'ok', raw", "\n  -> 1\n  2. unknown?\n  3. 'ok'\n  4. any")
+check('return 1, missing()', '\n  -> 1\n  2. unknown?')
+check('return missing()', '\n  -> unknown?')
+check("if raw then return 1, missing(), false end return 1, 2, false", "\n  -> 1\n  2. unknown?\n  3. false")
+check('return', '')
+check('return nil, false', '\n  -> nil\n  2. false')
+
+TEST_FRAME('return Registry.<?create?>(42)', function (marks, uri, scope)
+    local lib = scope.uri / 'factory.lua'
+    local file <close> = ls.file.setServerText(lib, [[
+Registry = {
+    other = missing(),
+    create = function (name) return 1, missing(), false end,
+}
+]])
+    assert(scope:awaitSnapshot(lib))
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    local offset = marks['?'][1][1]
+    local function query()
+        local hover = assert(ls.feature.hover(uri, offset))
+        local help = ls.feature.calls.help(scope, uri, ast, doc.text, offset + 7)
+        return hover.value, help?.signatures[1].label
+    end
+    local function diagnostics()
+        local list = {}
+        for _, diag in ipairs(ls.feature.diagnostic(uri) or {}) do
+            list[#list+1] = { diag.code, diag.start, diag.finish }
+        end
+        return list
+    end
+    local vm = scope.vm
+    local result, known = vm:getMainReturn(uri)
+    local before = diagnostics()
+    local hover, help = query()
+    assert(help, hover)
+    for _, label in ipairs { hover, help } do
+        assert(label:find('[candidate]', 1, true), label)
+        assert(label:find('name: any', 1, true), label)
+        assert(label:find('2. unknown?', 1, true), label)
+        assert(label:find('3. false', 1, true), label)
+    end
+    local after, resolved = vm:getMainReturn(uri)
+    lt.assertEquals(resolved, known)
+    lt.assertEquals(after, result)
+    lt.assertEquals(diagnostics(), before)
+    local other = scope.uri / 'other-factory.lua'
+    local conflict <close> = ls.file.setServerText(other, 'function Registry.create(count) end')
+    assert(scope:awaitSnapshot(other))
+    hover, help = query()
+    assert(not hover:find('function (name', 1, true), hover)
+    assert(not hover:find('[candidate]', 1, true), hover)
+    assert(not help, help)
+    conflict:setServerText('')
+    file:setServerText('Registry = { create = function (name) return true end }')
+    assert(scope:awaitSnapshot(other))
+    assert(scope:awaitSnapshot(lib))
+    hover, help = query()
+    assert(help and not help:find('[candidate]', 1, true), hover)
+    assert(not hover:find('[candidate]', 1, true), hover)
+    vm:publish(lib, nil)
+    vm:publish(other, nil)
+    vm:flushPublications()
+end)
+
+-- 冒号方法重载可以省略接收者，也可以只写 self。点号调用保留它，冒号调用只展示书写实参。
+TEST_FRAME([[
+---@class Host
+---@field attach fun(self, count: number)
+local host = {}
+---@overload fun(self, obj: function): boolean
+---@overload fun(text: string): integer
+---@overload fun(self: any, count: number): string
+function host:bind(...) end
+host.bind(host, 'text')
+host:bind('text')
+host.attach(host, 1)
+local saved = host.<?bind?>
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    local function help(call)
+        local _, finish = doc.text:find(call, 1, true)
+        return assert(ls.feature.calls.help(scope, uri, ast, doc.text, assert(finish) - 1))
+    end
+    local dot = help("host.bind(host, 'text')")
+    local colon = help("host:bind('text')")
+    lt.assertEquals(#dot.signatures, 3)
+    lt.assertEquals(dot.activeSignature, 1)
+    lt.assertEquals(colon.activeSignature, 1)
+    for i, name in ipairs { 'obj', 'text', 'count' } do
+        local full = dot.signatures[i]
+        local method = colon.signatures[i]
+        lt.assertEquals(#full.parameters, 2)
+        lt.assertEquals(full.parameters[1].label, 'self')
+        lt.assertEquals(full.parameters[2].label, name)
+        lt.assertEquals(full.activeParameter, 1)
+        lt.assertEquals(#method.parameters, 1)
+        lt.assertEquals(method.parameters[1].label, name)
+        lt.assertEquals(method.activeParameter, 0)
+    end
+    assert(dot.signatures[1].label:find('self: Host', 1, true), dot.signatures[1].label)
+    assert(dot.signatures[3].label:find('self: any', 1, true), dot.signatures[3].label)
+    local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    assert(hover.value:find('self: Host', 1, true), hover.value)
+    local field = help('host.attach(host, 1)').signatures[1]
+    assert(field.label:find('self: Host', 1, true), field.label)
+end)
+
+TEST_FRAME([[
+---@declareclass name
+---@param name string
+local function Class(name) end
+local host = Class('CreatedHost')
+---@overload fun(self, obj: function)
+function host:bind(...) end
+host.bind(host, print)
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, assert(doc.text:find('print)', 1, true))))
+    local label = help.signatures[1].label
+    assert(label:find('self: CreatedHost', 1, true), label)
+end)

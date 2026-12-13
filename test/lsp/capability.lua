@@ -73,8 +73,8 @@ do
             written[#written+1] = ls.json.decode(text:match '\r\n\r\n(.*)$')
         end,
     }
-    local clientTask = transport:next()
-    local serverTask = transport:next()
+    local clientTask = assert(transport:next())
+    local serverTask = assert(transport:next())
     for _, task in ipairs { clientTask, serverTask } do
         transport:allowServerCancel(task, { retriggerRequest = true })
     end

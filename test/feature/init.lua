@@ -66,7 +66,7 @@ end
 
 ---@async
 ---@param script string
----@param callback fun(catched: table, uri: Uri, scope: Scope): any
+---@param callback async fun(catched: table, uri: Uri, scope: Scope): any
 ---@param config? table<string, any>
 ---@return any
 ---@return table|string
@@ -101,6 +101,9 @@ end
 
 test.require 'test.feature.hover'
 test.require 'test.feature.definition'
+test.require 'test.feature.constructor'
+test.require 'test.feature.partial-signature'
+test.require 'test.feature.class-factory'
 test.require 'test.feature.completion-vm'
 test.require 'test.feature.completion-postfix'
 test.require 'test.feature.references'

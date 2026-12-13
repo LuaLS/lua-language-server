@@ -28,6 +28,7 @@
 - `script/vm/flow-read.lua`：按流图的可达前驱收集读点可见的局部与字段写入；`flow.lua` 构建流图与读取事件，本模块只消费。
 - `script/vm/field.lua`：查询普通表和类的已知键与定义来源；`VM:getClassFieldDefinitions` 按类声明和继承链查询具名成员来源，`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。
 
+- `script/vm/class-factory.lua` 按实际函数签名确认类名候选。`script/vm/type-visibility.lua` 统一处理 Root 优先级、局部声明和类扩展。
 - `script/vm/class-field.lua`：按快照索引类声明，处理继承、泛型实参、可见性和重载。查找来源可选声明、写入或默认顺序。字段记录单独保存可选性与定义来源。
 - `script/vm/environment-field.lua`：共享环境写入树、环境字段和环境类型转换。`script/vm/field-key.lua` 负责动态键分类与匹配。
 - `script/vm/table-argument.lua`：调用点的表实参补全和字段定义。公开入口由 `script/vm/init.lua` 加载。

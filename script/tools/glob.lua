@@ -18,6 +18,10 @@ M.__index = M
 ---@field list? fun(path: string):string[]?
 ---@field patterns? fun(path: string):string[]?
 
+---@param pat string
+---@param start integer
+---@return table
+---@return integer
 local function parsePatternRangePart(pat, start)
     local pack = {
         kind = 'range',
@@ -47,6 +51,10 @@ local function parsePatternRangePart(pat, start)
     return pack, index
 end
 
+---@param pat string
+---@param start integer
+---@return table
+---@return integer
 local function parsePatternBracePart(pat, start)
     local s, e, a1, a2 = pat:find('(%a)%.%.(%a)%}', start)
     if s then

@@ -85,12 +85,12 @@ function math.min(x, ...) end
 ]]
 
 test.includeCodes['pcall'] = [[
----@overload fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
----@overload fun(f: async fun(), ...any):false, string
+---@overload async[f] fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
+---@overload async[f] fun(f: async fun(), ...any):false, string
 function pcall(...) end
 
----@overload fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
----@overload fun(f: async fun(), msgh: function, ...any):false, string
+---@overload async[f] fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
+---@overload async[f] fun(f: async fun(), msgh: function, ...any):false, string
 function xpcall(...) end
 ]]
 

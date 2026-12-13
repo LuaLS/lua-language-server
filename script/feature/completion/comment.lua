@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local diagnostic = require 'feature.diagnostic.define'
 local word = require 'feature.completion.word'
 local isIdentChar = word.isIdentChar
 local matchesWord = word.matchesWord
@@ -52,9 +53,9 @@ ls.feature.provider.completion(function (param, action)
         finish = finish + 1
     end
     local tags = {
-        'alias', 'as', 'async', 'cast', 'class', 'deprecated', 'diagnostic',
-        'enum', 'field', 'generic', 'meta', 'module', 'nodiscard', 'noreturn',
-        'overload', 'param', 'return', 'see', 'type', 'vararg', 'version',
+        'alias', 'as', 'async', 'cast', 'class', 'declareclass', 'deprecated', 'diagnostic',
+        'enum', 'field', 'generic', 'meta', 'module', 'nodiscard',
+        'operator', 'overload', 'param', 'return', 'see', 'type', 'vararg', 'version',
     }
     for _, tag in ipairs(tags) do
         if tag:sub(1, #prefix) == prefix then
@@ -310,6 +311,35 @@ ls.feature.provider.completion(function (param, action)
                 label = name,
                 kind = ls.spec.CompletionItemKind.Interface,
                 textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
+            }
+        end
+    end
+end)
+
+ls.feature.provider.completion(function (param, action)
+    if not param.inLuaDoc then
+        return
+    end
+    local codes = param.lineLeft:match('^%s*%-%-%-@diagnostic%s+[%a%-]+%s*:%s*([%w%,%s%-]*)$')
+    local prefix = codes and codes:match('([%w%-]*)$')
+    if not prefix then
+        return
+    end
+    local finish = param.offset
+    local text = param.document.text
+    while text:sub(finish + 1, finish + 1):match('[%w%-]') do
+        finish = finish + 1
+    end
+    local used = {}
+    for code in codes:gmatch('([%w%-]+)%s*,') do
+        used[diagnostic.canonicalName(code)] = true
+    end
+    for code in pairs(diagnostic.diagnosticDatas) do
+        if not used[code] and code:sub(1, #prefix) == prefix then
+            action.push {
+                label = code,
+                kind = ls.spec.CompletionItemKind.Value,
+                textEdit = { start = param.offset - #prefix, finish = finish, newText = code },
             }
         end
     end

@@ -94,15 +94,29 @@ local function genericUses(ast, name)
 end
 
 ---@param scope Scope
+---@param origin Uri
 ---@param name string
 ---@param task Task
 ---@return Location[]
 ---@async
-local function annotations(scope, name, task)
+local function annotations(scope, origin, name, task)
+    local selected = scope.vm:getTypeDeclarations(origin, name)
+    local function sameBinding(uri)
+        local declarations = scope.vm:getTypeDeclarations(uri, name)
+        if #declarations ~= #selected then
+            return false
+        end
+        for i, declaration in ipairs(declarations) do
+            if declaration.uri ~= selected[i].uri or declaration.node ~= selected[i].node then
+                return false
+            end
+        end
+        return true
+    end
     local results = {}
     for uri, ast in pairs(scope.vm.files) do
         local document = scope.documents[uri]
-        if document and document.text:find(name, 1, true) then
+        if document and document.text:find(name, 1, true) and sameBinding(uri) then
             local hidden = genericUses(ast, name)
             for node, kind in ipairs(ast.kind) do
                 if not hidden[node] and (kind == 'class' or kind == 'cat-name' or kind == 'cat-see-name' or kind == 'cat-entry-name') then
@@ -248,7 +262,7 @@ function M.locations(scope, uri, target, name, task)
         if scope.vm:getAliasDeclarations(name) or scope.vm:getClassDeclarations(name) then
             return nil
         end
-        locations = annotations(scope, target.name, task)
+        locations = annotations(scope, uri, target.name, task)
     else
         locations = ls.feature.references(uri, target.first, true)
         local document = scope.documents[uri]

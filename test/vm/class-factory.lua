@@ -1,0 +1,199 @@
+local snapshot = require 'parser'
+local vm = ls.vm.create()
+local function publish(uri, code)
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish(uri, ast)
+end
+
+local factory = [[
+---@declareclass name
+---@field private __getter table
+---@field private __setter table
+---@field tag string
+---@param kind string
+---@param name string
+function Define(kind, name) end
+]]
+local source = [[
+local make = Define
+local M = make('ignored', 'Example')
+---@type integer
+M.x = nil
+function M:__init()
+    ---@type integer
+    self.y = 10
+end
+return M
+]]
+publish('source.lua', source)
+publish('read.lua', [[
+---@type Example
+local value
+return value.y
+]])
+local function count(name, expected)
+    lt.assertEquals(#vm:getTypeDeclarations('read.lua', name), expected, name)
+end
+count('Example', 0)
+publish('factory.lua', factory)
+count('Example', 1)
+count('ignored', 0)
+assert(vm:getTypeCompletionNames('read.lua').Example)
+local function expect(uri, expected)
+    local value, complete = vm:getMainReturn(uri)
+    lt.assertEquals(complete, true, uri)
+    lt.assertEquals(ls.vm.viewValue(value), expected)
+end
+expect('source.lua', 'Example')
+expect('read.lua', 'integer')
+local function check(name, expected, owner)
+    local value = ls.vm.evaluateNamedType(vm, 'read.lua', 'Example')
+    local field, complete, status = ls.vm.evaluateTypeField(vm, value, name, 'read.lua')
+    assert(complete and status == 'found', name)
+    lt.assertEquals(ls.vm.viewValue(field), expected)
+    local locations = assert(vm:getClassFieldDefinitions('read.lua', 'Example', name))
+    assert(locations[owner], name)
+end
+check('x', 'integer', 'source.lua')
+check('y', 'integer', 'source.lua')
+check('tag', 'string', 'factory.lua')
+check('__getter', 'table', 'factory.lua')
+check('__setter', 'table', 'factory.lua')
+
+publish('other.lua', [[
+local Define = function (kind, name) end
+local M = Define('ignored', 'NotAClass')
+]])
+count('NotAClass', 0)
+publish('other.lua', [[
+local name = 'Dynamic'
+local A = Define('other', name)
+local B = Define('other', 'Example')
+B.enabled = true
+]])
+count('Dynamic', 0)
+count('Example', 2)
+check('enabled', 'true', 'other.lua')
+vm:publish('other.lua', nil)
+count('Example', 1)
+publish('source.lua', (source:gsub('local M =', '---@class Example\n---@field explicit integer\nlocal M =')))
+count('Example', 1)
+check('explicit', 'integer', 'source.lua')
+check('__getter', 'table', 'factory.lua')
+publish('source.lua', source)
+publish('factory.lua', 'function Define(kind, name) end')
+count('Example', 0)
+assert(not vm:getTypeCompletionNames('read.lua').Example)
+publish('factory.lua', factory)
+count('Example', 1)
+vm:publish('source.lua', nil)
+count('Example', 0)
+
+publish('source.lua', [[
+---@class(local) Hidden
+local M = Define('ignored', 'Hidden')
+return M
+]])
+count('Hidden', 0)
+assert(not vm:getTypeCompletionNames('read.lua').Hidden)
+assert(vm:getTypeCompletionNames('source.lua').Hidden)
+assert(vm:getClassFieldDefinitions('source.lua', 'Hidden', '__getter')?['factory.lua'])
+publish('source.lua', [[
+---@class Visible
+local M = Define('ignored', 'Visible')
+return M
+]])
+count('Hidden', 0)
+count('Visible', 1)
+publish('source.lua', [[
+local M = Define('ignored', 'Changed')
+return M
+]])
+count('Visible', 0)
+count('Changed', 1)
+
+publish('factory.lua', [[
+---@declareclass name
+---@field private data table
+function Define(name) end
+]])
+publish('source.lua', [[
+local M = Define 'Simple'
+return M
+]])
+count('Simple', 1)
+expect('source.lua', 'Simple')
+assert(vm:getClassFieldDefinitions('read.lua', 'Simple', 'data')?['factory.lua'])
+
+publish('factory.lua', [[
+---@declareclass name
+---@return table, boolean
+function Define(name) end
+]])
+publish('source.lua', [[
+local M, configured = Define 'Simple'
+return configured
+]])
+count('Simple', 1)
+expect('source.lua', 'boolean')
+
+publish('factory.lua', [=[
+---@declareclass name
+---@field private __getter { [any]: fun(self: Result): (any, boolean?) }
+---@generic Result, Parent
+---@param name `Result`
+---@param super? `Parent`
+---@return Result
+function Define(name, super) end
+]=])
+publish('source.lua', [[
+local M = Define 'First'
+---@type integer
+M.x = nil
+---@class Second
+local N = Define 'Second'
+return M
+]])
+local function getter(name)
+    local class = ls.vm.evaluateNamedType(vm, 'source.lua', name)
+    local map, complete = ls.vm.evaluateTypeField(vm, class, '__getter', 'source.lua')
+    assert(complete, name)
+    local fn, ok = ls.vm.evaluateTypeField(vm, map, 'value', 'source.lua')
+    assert(ok and ls.vm.isSignature(fn), name)
+    lt.assertEquals(#fn.returns, 2)
+    lt.assertEquals(fn.returns[1].type, 'any')
+    lt.assertEquals(ls.vm.viewValue(fn.returns[2].value), 'boolean | nil')
+    lt.assertEquals(fn.parameters[1].type, name)
+    return fn.parameters[1].value
+end
+local first = getter('First')
+getter('Second')
+local field, found = ls.vm.evaluateTypeField(vm, first, 'x', 'source.lua')
+assert(found)
+lt.assertEquals(ls.vm.viewValue(field), 'integer')
+
+publish('owner.lua', [[
+---@class GlobalExtensible
+SharedObject = {}
+]])
+publish('method.lua', [[
+function SharedObject:set()
+    ---@type integer
+    self.added = 1
+    local self = {}
+    self.hidden = 2
+end
+]])
+publish('consumer.lua', [[
+---@type GlobalExtensible
+local external
+external.unrelated = true
+return external.added
+]])
+expect('consumer.lua', 'integer')
+local global = ls.vm.evaluateNamedType(vm, 'consumer.lua', 'GlobalExtensible')
+for _, key in ipairs { 'hidden', 'unrelated' } do
+    local _, _, status = ls.vm.evaluateTypeField(vm, global, key, 'consumer.lua')
+    lt.assertEquals(status, 'missing', key)
+end

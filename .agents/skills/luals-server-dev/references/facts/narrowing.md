@@ -1135,3 +1135,17 @@
 - 断言：旧快照可能只有 AST。词法绑定可在标识符输入后、点号到来前建立，预备阶段不求值、不建立流图。内容整体替换后，旧任务不得绑定新快照。点号立即到达时仍可按需取得绑定。
 - 证据：`test/lsp/completion.lua` 检查完整替换、首字符后空闲和连续输入，核对绑定图身份、流状态及候选。`test/vm/cache.lua` 对比合并类补全与完整查询中的同名方法、基类、索引字段及来源，并检查其他文件同名写入和局部遮蔽。
 - 代码：`script/scope/document.lua`、`script/vm/ast.lua`、`script/vm/class-field.lua`、`script/vm/field.lua`。
+
+## 判空前赋值与闭包捕获（2026-12-13）
+
+- 断言：局部变量或形参在判空之前赋过值，闭包创建点仍有非空事实，并且之后没有可达写入时，可以继承该事实。循环回边、其他闭包写入及创建后重赋值阻止继承。此扩展仅传递局部绑定的非空事实。
+- 证据：`test/vm/narrowing.lua` 的形参读点和 `test/feature/diagnostic-vm.lua` 的闭包字段读取。
+- 代码：`script/vm/flow.lua` 的 recordCreationFacts 复用前驱图，按需从写入点反向标记可达位置。
+- 状态：成立。
+
+## 不可达诊断
+
+- 断言：同一路径的矛盾事实、确定终止的语句和字面量断言失败可以标灰。注解或普通返回值推断不能单独证明不可达。旧 code-after-break 配置及抑制继续有效。
+- 证据：`test/feature/diagnostic-vm.lua` 中的 unreachable-code 用例。
+- 代码：`script/vm/flow.lua` 和 `script/feature/diagnostic/providers/unreachable-code.lua`。
+- 状态：成立。

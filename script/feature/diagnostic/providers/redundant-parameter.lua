@@ -24,9 +24,7 @@ local function redundantParameterProvider(param, callback)
                 local function collectMaximum(signature)
                     local max = info.maxParameters(signature)
                     if max then
-                        if method and not info.hasDeclaredReceiverParameter(vm, signature) then
-                            max = max + 1
-                        end
+                        max = math.max(0, max - info.parameterOffset(vm, signature, method))
                         if not maxParameters or max > maxParameters then
                             maxParameters = max
                         end
@@ -35,13 +33,10 @@ local function redundantParameterProvider(param, callback)
                     end
                 end
                 local found = info.each(value, collectMaximum)
-                if found and not unbounded and maxParameters and maxParameters > 0 then
+                if found and not unbounded and maxParameters then
                     local callArgs = #arguments
-                    if method then
-                        callArgs = callArgs + 1
-                    end
                     if callArgs > maxParameters then
-                        local startIndex = method and maxParameters or (maxParameters + 1)
+                        local startIndex = maxParameters + 1
                         local message = 'This function expects a maximum of {} argument(s) but instead it is receiving {}.'
                             % { maxParameters, callArgs }
                         for index = startIndex, #arguments do

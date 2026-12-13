@@ -11,7 +11,7 @@ local encodings = { ansi = 'ansi', utf16le = 'utf-16-le', utf16be = 'utf-16-be' 
 ---@return string?
 local function readSource(root, uri)
     local content = root.fs.read(uri)
-    if not content or root.kind == 'meta' then
+    if not content or root.kind == 'builtin' then
         return content
     end
     local encoding = encodings[root.config:get(uri, 'Lua.runtime.fileEncoding')]
@@ -30,18 +30,19 @@ local Scope = Class 'Scope'
 local Root = Class 'Scope.Root'
 
 ---@param scope Scope
----@param kind 'workspace' | 'library' | 'meta'
+---@param kind 'workspace' | 'library' | 'builtin'
 ---@param uri Uri
 ---@param fs FileSystem
 ---@param config Config
 function Root:__init(scope, kind, uri, fs, config)
-    self.scope   = scope
-    self.kind    = kind
-    self.uri     = uri
-    self.fs      = fs
-    self.config  = config
-    self.uriSet  = ls.fs.newMap()
-    self.reading = ls.fs.newMap()
+    self.scope    = scope
+    self.kind     = kind
+    self.priority = kind == 'builtin' and -100 or 0
+    self.uri      = uri
+    self.fs       = fs
+    self.config   = config
+    self.uriSet   = ls.fs.newMap()
+    self.reading  = ls.fs.newMap()
     self._watcher = nil
 end
 
@@ -407,6 +408,17 @@ function Root:refreshFile(uri)
     local ticket = {}
     self.reading[uri] = ticket
     local content = readSource(self, uri)
+    -- Windows 可能在重命名完成前通知新路径，首次打开失败后未必还有修改事件。
+    for attempt = 1, 2 do
+        if content or self.reading[uri] ~= ticket then
+            break
+        end
+        ls.await.sleep(0.02 * attempt)
+        if self.reading[uri] ~= ticket or not class.isValid(self.scope) or self.scope:findRoot(uri) ~= self then
+            return
+        end
+        content = readSource(self, uri)
+    end
     if self.reading[uri] ~= ticket then
         return
     end
@@ -485,7 +497,7 @@ function Scope:buildRoots(options)
     do
         local version = self.config:get(self.uri, 'Lua.runtime.version')
         local metaUri = metaBuilder.compile(version, ls.args.LOCALE, 'utf-8')
-        self.roots[#self.roots+1] = New 'Scope.Root' (self, 'meta', metaUri, self.fs, self.config)
+        self.roots[#self.roots+1] = New 'Scope.Root' (self, 'builtin', metaUri, self.fs, self.config)
     end
 
     local libraries = self.config:get(self.uri, 'Lua.workspace.library')
@@ -510,6 +522,13 @@ function Scope:buildRoots(options)
             end
         end
     end
+    local owners = {} ---@type table<Uri, VM.TypeRoot>
+    self.vm:setTypeRootResolver(function (uri)
+        if not owners[uri] then
+            owners[uri] = self:findRoot(uri) or { priority = 0 }
+        end
+        return owners[uri]
+    end)
 end
 
 --- 加载所有根目录，并汇总扫描、加载和索引进度。

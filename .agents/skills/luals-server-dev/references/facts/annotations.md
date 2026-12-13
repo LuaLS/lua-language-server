@@ -61,3 +61,16 @@
 - 证据：`test/feature/diagnostic-vm.lua`（精确标记无注解全局函数声明范围）。
 - 代码：`script/feature/diagnostic/providers/missing-global-doc.lua` 使用函数声明节点范围。
 - 状态：成立（2026-12-05）；按确认结果兼容旧回归范围。
+
+## Custom 签名转发与接收者
+
+- 断言：`Constructor<T, Method>` 通过通用成员查询和签名变换转发方法的参数，省略接收者，返回目标类型。冒号方法的隐式接收者不占参数槽，点号方法或函数类型可以显式提供首槽 `self`。未知方法或循环引用不生成签名。
+- 证据：`test/vm/forward-signature.lua` 验证可选参数、变参、重载、跨文件泛型约束及其替换和撤销。`test/feature/constructor.lua` 使用生成的内置库检查悬浮、签名帮助、参数数量和错误类型位置。
+- 代码：`script/vm/annotation.lua` 提供 `c.member` 和 `c.signature`。`script/vm/signature.lua` 重建独立返回槽，`script/vm/signature-overload.lua` 处理重载及可调用值。原始调用诊断直接拒绝包裹签名的别名，改为通过 VM 解析后，错误参数会被报告。
+- 状态：成立。
+
+## 运算符声明（2026-12-14）
+
+- `test/vm/operator.lua` 验证独立声明、原生计算、原方向优先、反向回退、类内简写、继承、类表调用和泛型返回。仅凭结构可赋值会把普通加法和拼接误判为无关类的运算，操作数必须保留类声明身份。
+- `test/feature/diagnostic-vm.lua` 验证未知名称及比较返回类型定位，兼容省略参数的类内声明。
+- `test/vm/operator.lua` 验证声明为 number 的操作数也优先执行内建数值规则。无法确定整数或浮点时保留 number，位运算为 integer，普通除法为 float。

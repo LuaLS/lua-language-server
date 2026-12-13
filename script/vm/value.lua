@@ -103,7 +103,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
         return '0' .. text .. 'i'
     end
     local arguments = abstract?.arguments
-    if arguments then
+    if arguments and arguments.n > 0 then
         local entries = {}
         for index = 1, arguments.n do
             entries[index] = viewValue(arguments[index], seen, singleQuoted, multiline)

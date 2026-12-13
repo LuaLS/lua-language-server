@@ -35,32 +35,27 @@ local track = require 'feature.diagnostic.generation'
 
 ---@alias Feature.Diagnostic.Provider async fun(param: Feature.Diagnostic.Param, callback: fun(diag: Feature.Diagnostic))
 
----@type { callback: Feature.Diagnostic.Provider, source: string }[]
+---@type { callback: Feature.Diagnostic.Provider, source: string, code?: string }[]
 local providers = {}
 
 ---@param callback Feature.Diagnostic.Provider
-function ls.feature.provider.diagnostic(callback)
+---@param code? string
+function ls.feature.provider.diagnostic(callback, code)
     providers[#providers+1] = {
         callback = callback,
+        code = code,
         source = debug.getinfo(2, 'S').short_src,
     }
 end
 
 ---@param scope Scope
 ---@param uri Uri
----@param diag Feature.Diagnostic
+---@param code string
 ---@param opened boolean
 ---@return boolean
-local function acceptSemantic(scope, uri, diag, opened)
-    local status = define.getFileStatus(scope, uri, diag.code)
-    if status == 'None' then
-        return false
-    end
-    if status == 'Opened' and not opened then
-        return false
-    end
-    diag.level = define.getSeverity(scope, uri, diag.code)
-    return true
+local function acceptsFile(scope, uri, code, opened)
+    local status = define.getFileStatus(scope, uri, code)
+    return status ~= 'None' and (opened or status ~= 'Opened')
 end
 
 ---@param scope Scope
@@ -111,7 +106,10 @@ local function makeFilter(document, scope, uri, snapshot)
     local positionConverter = document.positionConverter
     local disableRanges = disable.buildRanges(snapshot, positionConverter)
 
-    local disables = ls.util.arrayToHash(scope.config:get(uri, 'Lua.diagnostics.disable') or {})
+    local disables = {}
+    for _, code in ipairs(scope.config:get(uri, 'Lua.diagnostics.disable') or {}) do
+        disables[define.canonicalName(code)] = true
+    end
 
     return function (diag, isSyntax)
         if disables[diag.code] then
@@ -152,12 +150,9 @@ function ls.feature.diagnostic(uri, partialPush)
         end
         beforeQuery()
         local value = scope.vm:evaluate(uri, node)
-        if not ls.vm.isSignature(value) and not ls.vm.isOverloadSet(value) then
-            callees[node] = false
-            return nil
-        end
-        callees[node] = value
-        return value
+        local callable = ls.vm.resolveCallable(scope.vm, value)
+        callees[node] = callable or false
+        return callable
     end
 
     ---@type Feature.Diagnostic.Param
@@ -184,9 +179,10 @@ function ls.feature.diagnostic(uri, partialPush)
             return
         end
         if not isSyntax then
-            if not acceptSemantic(scope, uri, diag, opened) then
+            if not acceptsFile(scope, uri, diag.code, opened) then
                 return
             end
+            diag.level = define.getSeverity(scope, uri, diag.code)
             local starts = accepted[diag.code]
             if not starts then
                 starts = {}
@@ -209,7 +205,9 @@ function ls.feature.diagnostic(uri, partialPush)
         end
         local zone <close> = ls.tracy and ls.tracy.zone(provider.source)
         local started = os.clock()
-        provider.callback(param, accept)
+        if not provider.code or acceptsFile(scope, uri, provider.code, opened) then
+            provider.callback(param, accept)
+        end
         local elapsed = os.clock() - started
         if elapsed > 0.1 then
             log.debug('诊断累计耗时（含让出） {%.3f}s：{}，{}' % {
@@ -303,8 +301,9 @@ require 'feature.diagnostic.providers.binding'
 require 'feature.diagnostic.providers.empty-block'
 require 'feature.diagnostic.providers.trailing-space'
 require 'feature.diagnostic.providers.redundant-return'
-require 'feature.diagnostic.providers.code-after-break'
+require 'feature.diagnostic.providers.unreachable-code'
 require 'feature.diagnostic.providers.unknown-diag-code'
+require 'feature.diagnostic.providers.operator'
 require 'feature.diagnostic.providers.duplicate-doc-param'
 require 'feature.diagnostic.providers.duplicate-doc-alias'
 require 'feature.diagnostic.providers.duplicate-doc-field'
@@ -314,7 +313,11 @@ require 'feature.diagnostic.providers.unused-label'
 require 'feature.diagnostic.providers.unused-vararg'
 require 'feature.diagnostic.providers.redefined-local'
 require 'feature.diagnostic.providers.duplicate-index'
+require 'feature.diagnostic.providers.duplicate-set-field'
 require 'feature.diagnostic.providers.unknown-cast-variable'
+require 'feature.diagnostic.providers.cast-type-mismatch'
+require 'feature.diagnostic.providers.cannot-infer-type'
+require 'feature.diagnostic.providers.ambiguity-1'
 require 'feature.diagnostic.providers.newline-call'
 require 'feature.diagnostic.providers.newfield-call'
 require 'feature.diagnostic.providers.undefined-doc-name'
@@ -341,6 +344,8 @@ require 'feature.diagnostic.providers.missing-return'
 require 'feature.diagnostic.providers.missing-return-value'
 require 'feature.diagnostic.providers.redundant-return-value'
 require 'feature.diagnostic.providers.undefined-field'
+require 'feature.diagnostic.providers.invisible'
+require 'feature.diagnostic.providers.inject-field'
 require 'feature.diagnostic.providers.need-check-nil'
 require 'feature.diagnostic.providers.assign-type-mismatch'
 require 'feature.diagnostic.providers.param-type-mismatch'

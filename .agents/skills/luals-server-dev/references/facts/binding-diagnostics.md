@@ -129,3 +129,14 @@
 - 同一字节偏移在不同文档中的行列不能共享。关联目标位于第二行的中文和非 BMP 字符之后时，UTF-8 列为 10，UTF-16 列为 4。目标已不存在则略过。
 - 修改全局声明后，在 OnSave 模式下，消费文件的旧诊断保留到保存后清空。OnChange 会按配置延迟重算。关闭临时文件发送空报告。仅声明 pull 的客户端不接收 publishDiagnostics。
 - 证据见 `test/lsp/related.lua`、`test/lsp/stdio-restoration.mjs`、`test/feature/diagnostic/pull.lua`。
+
+## 推断缺口与 ID 迁移（2026-12-14）
+
+- `test/feature/diagnostic-vm.lua` 覆盖未标注形参、回调上下文、显式 any、局部初始化失败和直接别名转发。默认关闭，旧配置、抑制和等级使用 no-unknown 仍生效，显式新键优先。
+- `test/feature/completion-vm.lua` 验证诊断名称补全写入 cannot-infer-type。
+
+## 异步回调传播（2026-12-14）
+
+- `test/parser/snapshot.lua` 和 `test/feature/diagnostic-vm.lua` 分别验证属性与尾注、传播形参的名字与位置、内联类型、方法、受保护调用、递归包装函数和行内提示开关。显式传播契约优先于直接调用推断，存储回调不传播。
+- `script/feature/async.lua` 共用调用签名与实参判断。只有行内提示可以继续沿普通调用链查找。重写标准库函数时应保留原签名，见 `script/tools/mem-guard.lua` 的两个协程包装。
+- `test/lsp/stdio-restoration.mjs` 验证标准行内提示以 paddingRight 留白，扩展接口沿用 V3 的类别 0 和文本尾空格。

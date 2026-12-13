@@ -1,4 +1,4 @@
----@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string }
+---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, factoryGeneric?: string, classBindings?: table<string, VM.ValuePack> }
 ---@alias VM.RecordField { name: string, value: VM.Value?, optional?: true, sources?: VM.Declarations }
 ---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, sources?: VM.Declarations }
 
@@ -16,6 +16,7 @@
 ---@field classes? VM.TypeDeclaration[]
 ---@field arguments? VM.ValuePack
 ---@field aliases? VM.TypeDeclaration[]
+---@field callSignatures? VM.OverloadSet # 类与函数签名的交集，仅附着于该实例类型
 ---@field owner? VM
 ---@field generation? integer # 创建此类型的 VM.valueGeneration
 ---@field callUri? Uri
@@ -384,6 +385,9 @@ local function sameAbstractType(leftType, rightType, seen)
     end
     if leftType.type == 'imaginary' then
         return leftType.real == rightType.real and leftType.imag == rightType.imag
+    end
+    if leftType.callSignatures ~= rightType.callSignatures then
+        return false
     end
     local leftSlots, rightSlots = leftType.array or leftType.tuple, rightType.array or rightType.tuple
     if leftType.indexer or rightType.indexer then
@@ -910,6 +914,22 @@ canCast = function (source, target, strict, seen, depth)
     local targetIndexer = targetType?.indexer
     local targetTuple = targetType?.tuple
     local targetClasses = targetType?.classes
+    if targetType?.callSignatures then
+        local kind = basicKind(source, sourceType)
+        if kind ~= 'any' and kind ~= 'never' and kind ~= 'unknown' then
+            local callable = sourceType?.callSignatures
+            if not callable then
+                return false
+            end
+            local compatible = ls.vm.signatureCanCast(callable, targetType.callSignatures, strict, seen, depth)
+            if compatible ~= true then
+                return compatible
+            end
+        end
+    elseif sourceType?.callSignatures and ls.vm.isFunctionSignature(target) then
+        ---@cast target VM.Signature|VM.OverloadSet
+        return ls.vm.signatureCanCast(sourceType.callSignatures, target, strict, seen, depth)
+    end
     if (targetIndexer or targetType?.indexers) and type(source) == 'table'
     and getmetatable(source) == nil then
         if not targetType then

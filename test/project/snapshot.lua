@@ -35,7 +35,7 @@ local function loadDirectory(scope, scanRoot)
         scope.uris[#scope.uris+1] = uri
         bytes = bytes + #text
         errors = errors + #ast.errors
-        if scanRoot.kind == 'meta' then
+        if scanRoot.kind == 'builtin' then
             for _, err in ipairs(ast.errors) do
                 log.warn('标准库语法错误：{}:{} {}' % { uri, err.start, err.code })
             end
@@ -145,7 +145,7 @@ for uri, fileDiagnostics in pairs(diagnostics) do
         log.verb('工作区诊断明细：', uri, ls.inspect(fileDiagnostics))
     end
     local kind = scope:findRoot(uri)?.kind
-    if kind == 'meta' then
+    if kind == 'builtin' then
         metaDiagnosticCount = metaDiagnosticCount + count
     elseif kind == 'library' then
         libraryDiagnosticCount = libraryDiagnosticCount + count

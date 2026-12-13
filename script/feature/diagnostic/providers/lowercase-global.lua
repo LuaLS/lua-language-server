@@ -18,7 +18,7 @@ local function lowercaseGlobalProvider(param, callback)
 
     local metaUris = {}
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             metaUris[root.uri] = true
         end
     end

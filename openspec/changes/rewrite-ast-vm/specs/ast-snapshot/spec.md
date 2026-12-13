@@ -97,6 +97,12 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** 联合 SHALL 排除 `never`；只有 `never` 时 SHALL 保留它
 - **AND** 合并返回包时，固定槽含 `never` 的路径 SHALL NOT 与其他可能的路径一同参与后续调用；单独的变参尾槽含 `never` SHALL NOT 使路径为空
 
+#### Scenario: 声明不正常返回的签名
+- **WHEN** 函数声明或函数类型的固定返回槽直接声明为 `never`
+- **THEN** VM SHALL 标记该签名不会正常返回，明确调用此类稳定局部函数的语句 SHALL NOT 产生正常后继
+- **AND** VM SHALL NOT 将单个失败重载的标记传播给其他重载，也不得将可选值、含其他可能值的联合或单独的变参尾槽视为必定终止
+- **AND** 注解补全 SHALL NOT 提供旧的 `@noreturn` 标记
+
 #### Scenario: 联合形参只从固定分支未覆盖的值反推
 - **WHEN** `T | number` 接收 `string | number`
 - **THEN** VM SHALL 只将 `string` 作为 `T` 的候选；若固定分支覆盖全部成员，组合槽 SHALL NOT 提供候选
@@ -174,6 +180,17 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **AND** 直接返回缺失或无效的查询结果时求值 SHALL 保持未完成；显式 `nil` 类型 SHALL 仍为完成态，递归别名 SHALL 沿用既有循环保护
 - **AND** 声明发布、替换和撤销后 SHALL 使用新一代快照，不复用旧结果或扩大执行授权
 
+#### Scenario: Custom 转发函数参数并替换返回值
+- **WHEN** 已获准执行的 Custom 别名用 `c.member` 读取静态字符串键，并用 `c.signature` 指定新的返回槽
+- **THEN** 求值 SHALL 为每条原签名保留参数名、类型、可选性、变参和泛型作用域，原签名 SHALL 保持不变
+- **AND** 指定 `omitReceiver` 时 SHALL 省略显式的 `self` 接收者，不得重复移除冒号方法的首个业务参数
+- **AND** 缺失、不可调用或循环依赖的成员 SHALL NOT 产生伪造签名
+
+#### Scenario: 内置构造签名运算符
+- **WHEN** 在工厂变量的 `@type` 或函数、可调用类的 `@overload` 中引用 `Constructor<T, Method>`
+- **THEN** 调用 SHALL 接受目标方法除接收者外的参数，返回一个目标类型的值，签名帮助、悬浮和参数检查 SHALL 使用转发后的签名
+- **AND** VM SHALL NOT 依据构造函数或类型运算符的名称分派行为，既有精确类的字段写入限制 SHALL 保持不变
+
 #### Scenario: 自定义别名读取模块返回值并保留字段定义位置
 - **WHEN** 显式启用的 VM 通过函数签名展开自定义别名，且求值体请求模块返回值
 - **THEN** 别名声明 SHALL 在签名声明文件解析，模块路径 SHALL 按调用文件和工作区配置选择
@@ -182,7 +199,7 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 
 #### Scenario: 普通工作区默认推断标准库 require 的返回值
 - **WHEN** 普通工作区加载随服务端发布的 `package` 声明，且标准库 `require` 以可解析的字符串字面量调用
-- **THEN** 调用 SHALL 通过签名和文件局部别名读取模块首返回值并保留字段来源，转发其他模块的首返回值亦适用
+- **THEN** 调用 SHALL 通过签名和标准库自身可见的别名读取模块首返回值并保留字段来源，转发其他模块的首返回值亦适用
 - **AND** 路径选择 SHALL 排除调用文件自身，再从剩余匹配中选择；局部同名函数 SHALL 按其自身声明求值
 - **AND** 首返回值 SHALL 按当前已发布的别名声明求值，不继续使用被替换的快照
 

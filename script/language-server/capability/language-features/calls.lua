@@ -29,7 +29,11 @@ local function hints(server, params, task)
     for _, hint in ipairs(ls.feature.calls.hints(scope, uri, ast, first, last, task)) do
         local position = converter:position(hint.offset)
         if task.context.method == '$/requestHint' then
-            results[#results+1] = { pos = position, text = hint.text, kind = hint.kind }
+            results[#results+1] = {
+                pos = position,
+                text = hint.kind and hint.text or hint.text .. ' ',
+                kind = hint.kind or 0,
+            }
         else
             local target = hint.uri and scope:getDocument(hint.uri)
             local location
@@ -40,7 +44,7 @@ local function hints(server, params, task)
                 }
             end
             results[#results+1] = {
-                position = position, kind = hint.kind, tooltip = hint.tooltip, paddingRight = hint.kind == 2,
+                position = position, kind = hint.kind, tooltip = hint.tooltip, paddingRight = hint.kind ~= 1,
                 label = location and { { value = hint.text, location = location } } or hint.text,
             }
         end

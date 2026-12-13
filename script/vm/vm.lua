@@ -75,25 +75,23 @@ function M:__init(enableCustomAliases, resolveModule)
     self.environment = {}
 end
 
---- 收集当前位置可见的类和别名名称。
----@param uri Uri
----@return table<string, true>
-function M:getTypeCompletionNames(uri)
-    local names = {}
-    for key in pairs(self.declarations) do
-        local kind, name = key:match('^(class):(.*)$')
-        if not kind then
-            kind, name = key:match('^(alias):(.*)$')
-        end
-        if kind and name then
-            names[name] = true
-        end
+--- 更换根目录后，已有快照中的类型名也需要重新绑定。
+---@param resolve fun(uri: Uri): VM.TypeRoot
+function M:setTypeRootResolver(resolve)
+    self.resolveTypeRoot = resolve
+    if next(self.files) then
+        self.generation = self.generation + 1
+        self:resetValues()
+        self.onGenerationChanged:fire(self.generation)
     end
-    local graph = self:getGraph(uri)
-    for name in pairs(graph?.localTypes or {}) do
-        names[name] = true
-    end
-    return names
+end
+
+--- 清除依赖本代声明的求值结果。
+function M:resetValues()
+    self.valueGeneration = self.generation
+    self.observedModules = {}
+    self.values = {}
+    self.tableSources = setmetatable({}, { __mode = 'k' })
 end
 
 --- 同批发布只推进一次文档代数。任一文件可能改变外部值时，整批求值缓存失效。
@@ -161,10 +159,7 @@ function M:flushPublications()
         self.generation = self.generation + 1
         self.latestGlobalWrites = {}
         if reset then
-            self.valueGeneration = self.generation
-            self.observedModules = {}
-            self.values = {}
-            self.tableSources = setmetatable({}, { __mode = 'k' })
+            self:resetValues()
         end
         self.onGenerationChanged:fire(self.generation)
     end

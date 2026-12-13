@@ -57,6 +57,110 @@ local function evaluateLogical(context, uri, rightNode, operator, left)
     return members:result(), true
 end
 
+---@param name string
+---@return boolean
+local function numeric(name)
+    return name == 'integer' or name == 'float' or name == 'number'
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param operator string
+---@param left? VM.Value
+---@param right? VM.Value
+---@param unary boolean
+---@return VM.Value?
+---@return boolean
+local function operate(context, uri, operator, left, right, unary)
+    local choices = ls.vm.asUnion(left) or ls.vm.asUnion(right)
+    if choices then
+        local values = ls.vm.createUnion()
+        for _, member in choices:each() do
+            local a, b = left, right
+            if choices == left then
+                a = member
+            else
+                b = member
+            end
+            local value, complete = operate(context, uri, operator, a, b, unary)
+            if not complete then
+                return nil, false
+            end
+            values:add(value)
+        end
+        return values:result(), true
+    end
+    if unary then
+        local leftType = ls.vm.valueType(left)
+        if operator == '#' then
+            if leftType ~= 'string' then
+                local value, matched = ls.vm.evaluateOperator(context, uri, operator, { left, n = 1 })
+                if matched then
+                    return value, true
+                end
+            end
+            return ls.vm.typeValue('integer'), true
+        end
+        if leftType == 'imaginary' and operator == '-' then
+            local abstract = ls.vm.asType(left)
+            local value = ls.vm.createType('imaginary')
+            value.real = abstract?.real
+            value.imag = -(abstract?.imag or 0)
+            return value, true
+        end
+        if not numeric(leftType) then
+            return ls.vm.evaluateOperator(context, uri, operator, { left, n = 1 })
+        end
+        local resultType = operator == '~' and 'integer' or leftType
+        if type(left) == 'number' then
+            if operator == '~' and not math.tointeger(left) then
+                return nil, false
+            end
+            return unaryOperators[operator](left), true
+        end
+        return ls.vm.typeValue(resultType), true
+    end
+    local leftType = ls.vm.valueType(left)
+    local rightType = ls.vm.valueType(right)
+    if operator == '..' then
+        local function primitive(name)
+            return name == 'string' or numeric(name)
+        end
+        if not primitive(leftType) or not primitive(rightType) then
+            local value, matched = ls.vm.evaluateOperator(context, uri, operator, { left, right, n = 2 })
+            if matched then
+                return value, true
+            end
+        end
+        return ls.vm.typeValue('string'), true
+    end
+    if not numeric(leftType) or not numeric(rightType) then
+        return ls.vm.evaluateOperator(context, uri, operator, { left, right, n = 2 })
+    end
+    local bitwise = operator == '&' or operator == '|' or operator == '~' or operator == '<<' or operator == '>>'
+    local resultType = 'integer'
+    if not bitwise then
+        if operator == '/' or operator == '^' or leftType == 'float' or rightType == 'float' then
+            resultType = 'float'
+        elseif leftType == 'number' or rightType == 'number' then
+            resultType = 'number'
+        end
+    end
+    if type(left) == 'number' and type(right) == 'number' then
+        if bitwise and (not math.tointeger(left) or not math.tointeger(right)) then
+            return nil, false
+        end
+        if  (operator == '//' or operator == '%')
+        and math.type(left) == 'integer'
+        and math.type(right) == 'integer'
+        and right == 0 then
+            return nil, false
+        end
+        return binaryOperators[operator](left, right), true
+    end
+    return ls.vm.typeValue(resultType), true
+end
+
 --- 求值括号及一元、二元表达式。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -78,33 +182,12 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     if operator == 'and' or operator == 'or' or operator == 'not' then
         return evaluateLogical(context, uri, ast.next[child], operator, left)
     end
+    left, complete = ls.vm.expandAliases(left)
+    if not complete then
+        return nil, false
+    end
     if kind == 'unary' then
-        if operator == '#' then
-            return ls.vm.typeValue('integer'), true
-        end
-        left, complete = ls.vm.expandAliases(left)
-        if not complete then
-            return nil, false
-        end
-        local leftType = ls.vm.valueType(left)
-        if leftType == 'imaginary' and operator == '-' then
-            local abstract = ls.vm.asType(left)
-            local value = ls.vm.createType('imaginary')
-            value.real = abstract?.real
-            value.imag = -(abstract?.imag or 0)
-            return value, true
-        end
-        if leftType ~= 'integer' and leftType ~= 'float' then
-            return nil, false
-        end
-        local resultType = operator == '~' and 'integer' or leftType
-        if type(left) == 'number' then
-            if operator == '~' and not math.tointeger(left) then
-                return nil, false
-            end
-            return unaryOperators[operator](left), true
-        end
-        return ls.vm.typeValue(resultType), true
+        return operate(context, uri, operator, left, nil, true)
     end
     local rightNode = ast.next[child]
     local right, rightComplete = ls.vm.evaluateNode(context, uri, rightNode)
@@ -119,32 +202,9 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     or  operator == '>=' then
         return ls.vm.typeValue('boolean'), true
     end
-    if operator == '..' then
-        return ls.vm.typeValue('string'), true
-    end
-    left, complete = ls.vm.expandAliases(left)
     right, rightComplete = ls.vm.expandAliases(right)
-    if not complete or not rightComplete then
+    if not rightComplete then
         return nil, false
     end
-    local leftType = ls.vm.valueType(left)
-    local rightType = ls.vm.valueType(right)
-    if (leftType ~= 'integer' and leftType ~= 'float') or (rightType ~= 'integer' and rightType ~= 'float') then
-        return nil, false
-    end
-    local bitwise = operator == '&' or operator == '|' or operator == '~' or operator == '<<' or operator == '>>'
-    local resultType = (operator == '/' or operator == '^' or not bitwise and (leftType == 'float' or rightType == 'float')) and 'float' or 'integer'
-    if type(left) == 'number' and type(right) == 'number' then
-        if bitwise and (not math.tointeger(left) or not math.tointeger(right)) then
-            return nil, false
-        end
-        if  (operator == '//' or operator == '%')
-        and math.type(left) == 'integer'
-        and math.type(right) == 'integer'
-        and right == 0 then
-            return nil, false
-        end
-        return binaryOperators[operator](left, right), true
-    end
-    return ls.vm.typeValue(resultType), true
+    return operate(context, uri, operator, left, right, false)
 end

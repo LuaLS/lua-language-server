@@ -221,7 +221,7 @@ do
     scope:buildRoots({})
     local metaRoot
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             metaRoot = root
         end
     end
@@ -234,7 +234,7 @@ do
     scope:buildRoots({})
     local lua55Root
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             lua55Root = root
         end
     end

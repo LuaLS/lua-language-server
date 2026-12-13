@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local define = require 'feature.diagnostic.define'
 
 ---@class Feature.Diagnostic.Disable
 local M = {}
@@ -25,7 +26,7 @@ function M.buildRanges(ast, positionConverter)
                 while child do
                     if ast.kind[child] == 'cat-diagnostic-name' then
                         names = names or {}
-                        names[ast.data[child]] = true
+                        names[define.canonicalName(ast.data[child])] = true
                     end
                     child = ast.next[child]
                 end

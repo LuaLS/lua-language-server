@@ -6,6 +6,50 @@ local function createRoot(scope, uri, fs)
     return root
 end
 
+-- 重命名可能先收到新路径通知，稍后才能读取。新事件必须能撤销旧读取。
+do
+    local folder = 'file:///watch-retry'
+    local uri = folder / 'moved.lua'
+    local scope <close> = ls.scope.create('watch-retry', folder)
+    local attempts = 0
+    local responses = { [2] = 'return 42' }
+    local fs = {}
+    function fs.read()
+        attempts = attempts + 1
+        return responses[attempts]
+    end
+    local root = createRoot(scope, folder, fs)
+    root:_onFileCreate(uri)
+    lt.assertEquals(ls.file.get(uri):getText(), 'return 42')
+    lt.assertEquals(attempts, 2)
+    root:_onFileDelete(uri)
+
+    attempts = 0
+    responses = {}
+    root:_onFileCreate(uri)
+    lt.assertEquals(attempts, 3)
+    lt.assertEquals(ls.file.get(uri), nil)
+
+    attempts = 0
+    ls.await.call(function ()
+        root:refreshFile(uri)
+    end)
+    root:_onFileDelete(uri)
+    ls.await.sleep(0.04)
+    lt.assertEquals(attempts, 1)
+    lt.assertEquals(ls.file.get(uri), nil)
+
+    ls.await.call(function ()
+        root:_onFileCreate(uri)
+    end)
+    responses[3] = ''
+    root:refreshFile(uri)
+    ls.await.sleep(0.04)
+    lt.assertEquals(attempts, 3)
+    lt.assertEquals(ls.file.get(uri):getText(), '')
+    root:_onFileDelete(uri)
+end
+
 -- 关闭工作区后，轮询列表不应继续持有根目录。
 do
     local roots = setmetatable({}, { __mode = 'v' })
@@ -89,6 +133,13 @@ do
     scope.config:set('file:///ignore-root', 'Lua.workspace.library', { 'meta', 'script/meta', 'meta', '.' })
     scope:buildRoots({})
 
+    lt.assertEquals(scope.roots[1].priority, 0)
+    lt.assertEquals(scope.roots[2].kind, 'builtin')
+    lt.assertEquals(scope.roots[2].priority, -100)
+    local library = assert(scope:findRoot('file:///ignore-root/meta/x.lua'))
+    lt.assertEquals(library.kind, 'library')
+    lt.assertEquals(library.priority, 0)
+
     local foundByKind = { workspace = {}, library = {} }
     for _, configured in ipairs(scope.roots) do
         local foundInRoot = foundByKind[configured.kind]
@@ -117,7 +168,7 @@ do
     assert(scope.vm:getClassDeclarations('IgnoredLibraryType'))
     assert(scope.vm:getClassDeclarations('VisibleLibraryType'))
 
-    local generated = New 'Scope.Root' (scope, 'meta', scope.uri / 'meta' / 'generated', fs, scope.config)
+    local generated = New 'Scope.Root' (scope, 'builtin', scope.uri / 'meta' / 'generated', fs, scope.config)
     scope.roots[#scope.roots+1] = generated
     generated:initGlob({})
     lt.assertEquals(scope:isIgnored(generated.uri / 'basic.lua'), true)

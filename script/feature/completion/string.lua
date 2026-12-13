@@ -79,7 +79,8 @@ local function getStringCompletionDocumentation(scope, callable, argumentIndex, 
     end
     local descriptions = {}
     for _, signature in ipairs(signatures) do
-        local parameter = signature.parameters[argumentIndex]
+        local full = ls.vm.signatureForCall(scope.vm, signature, false)
+        local parameter = ls.vm.signatureParameterAt(full, argumentIndex)
         local ast = signature.uri and scope.vm.files[signature.uri]
         if ast and parameter?.sourceType then
             collectDescribedStrings(ast, parameter.sourceType, available, descriptions)
@@ -97,11 +98,15 @@ local function getStringCompletionDocumentation(scope, callable, argumentIndex, 
     return documentation
 end
 
---- 按上下文声明类型补全字符串枚举。
-ls.feature.provider.completion(function (param, action)
+--- 按上下文声明类型补全枚举和回调。
+---@param param Feature.Completion.Param
+---@param action Feature.ProviderActions<CompletionItem>
+---@param callAnchor? integer 连续输入时，旧快照中实参前的分隔符位置
+return function (param, action, callAnchor)
     if param.inComment then
         return
     end
+    local view = param.view
     local ast = param.snapshot
     local stringNode
     for _, node in ipairs(param.sources) do
@@ -160,6 +165,9 @@ ls.feature.provider.completion(function (param, action)
             return
         end
         local union = ls.vm.asUnion(expanded)
+        if view and not union and not ls.vm.isSignature(expanded) then
+            return
+        end
         local code = ls.vm.asType(expanded)?.completionCode
         if code and not stringNode and not seen[code] and code:sub(1, #codePrefix) == codePrefix then
             seen[code] = true
@@ -395,7 +403,8 @@ ls.feature.provider.completion(function (param, action)
             end
         end
     end
-    for _, call in ipairs(sources) do
+    local calls = callAnchor and ls.feature.helper.collectSources(ast, callAnchor) or sources
+    for _, call in ipairs(calls) do
         if ls.vm.isCall(ast.kind[call]) then
             local callee = assert(ast.first[call])
             local index = (ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method') and 2 or 1
@@ -414,7 +423,7 @@ ls.feature.provider.completion(function (param, action)
                     break
                 end
                 local _, argumentFinish = guide.getRange(ast, argument)
-                if not stringNode and argumentFinish <= param.offset then
+                if not stringNode and argumentFinish <= (view and view.anchor or param.offset) then
                     index = index + 1
                 elseif not stringNode then
                     break
@@ -425,7 +434,7 @@ ls.feature.provider.completion(function (param, action)
             end
             if not stringNode and not matched then
                 local _, calleeFinish = guide.getRange(ast, callee)
-                local before = param.document.text:sub(calleeFinish + 1, param.offset)
+                local before = param.document.text:sub(calleeFinish + 1, view and view.start or param.offset)
                 matched = before:match('^%s*%($') ~= nil or before:match(',%s*$') ~= nil
             end
             if matched then
@@ -490,4 +499,4 @@ ls.feature.provider.completion(function (param, action)
             end
         end
     end
-end)
+end

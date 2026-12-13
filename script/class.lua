@@ -44,8 +44,8 @@ M._errorHandler = error
 ---@field public  __alloc? fun(self: any)
 ---@field package __call   fun(self: any, ...)
 ---@field package __name string
----@field public  __getter table
----@field public  __setter table
+---@field(private, package) __getter table
+---@field(private, package) __setter table
 ---@field package __getterKeys? any[]
 ---@field package __preset__?  table<any, true>
 ---@field package __keyMap?    table<any, integer|false>
@@ -123,11 +123,13 @@ local function getterKeys(class)
 end
 
 -- 定义一个类
----@generic T
----@generic Super
+---@generic T, Super
+---@declareclass name
+---@field private __getter { [any]: fun(self: T): (any, boolean?) }
+---@field private __setter table
 ---@param name  `T`
 ---@param super? `Super`
----@param superInit? fun(self: Class, super: Super, ...)
+---@param superInit? fun(self: T, super: fun(...), ...)
 ---@return T
 ---@return Class.Config
 function M.declare(name, super, superInit)
@@ -403,7 +405,7 @@ end
 ---@generic T
 ---@param name `T`
 ---@param tbl? table
----@return T | fun(...):T
+---@return T & Constructor<T, '__init', fun(): T>
 function M.new(name, tbl)
     local class = M._classes[name]
     if not class then

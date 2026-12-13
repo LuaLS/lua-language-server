@@ -220,7 +220,7 @@ end
 ---@return boolean complete
 local function evaluateGlobalWrite(context, targetUri, target)
     local vm = context.vm
-    local graph = vm:getGraph(targetUri)
+    local graph = vm:getBindings(targetUri)
     local declared = graph?.declaredTypes?[target]
     if declared then
         return ls.vm.evaluateType(vm, targetUri, declared)
@@ -311,6 +311,25 @@ local function mayUseSharedEnvironment(context, uri, target)
     return false
 end
 
+--- 先匹配写入的名称，再求接收者，避免为无关字段展开整张全局表。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param target integer
+---@param name string
+---@return boolean
+local function writesEnvironmentName(context, uri, ast, target, name)
+    if ast.kind[target] == 'read' then
+        return ast.data[target] == name and mayUseSharedEnvironment(context, uri, target)
+    end
+    local receiver = ast.kind[target] == 'field' and ast.first[target]
+    if not receiver or ast.data[ast.next[receiver]] ~= name then
+        return false
+    end
+    local value, complete = ls.vm.evaluateNode(context, uri, receiver)
+    return complete and value == context.vm.environment
+end
+
 --- 应用共享环境裸名读点可达的类型转换。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -320,38 +339,26 @@ end
 ---@return VM.Value? value
 ---@return boolean complete
 function ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
-    local graph = context.vm:getGraph(uri)
     local receiver = ast.first[nodeId]
     local name = ast.kind[nodeId] == 'read' and ast.data[nodeId]
               or receiver and ast.data[ast.next[receiver]]
+    if not context.vm:getBindings(uri)?.environmentCastNames[name] then
+        return value, true
+    end
+    local writes = context.vm:getGraph(uri)?.fieldReadWrites[nodeId]
+    if not writes then
+        return value, true
+    end
     local casts = ls.vm.createUnion()
     local matched, coverage = {}, nil
-    for _, entry in ipairs(graph?.fieldReadWrites[nodeId] or {}) do
+    for _, entry in ipairs(writes) do
         local write = entry.write
-        local target = write.target
-        local targetReceiver = ast.kind[target] == 'field' and ast.first[target]
-        local targetName = targetReceiver and ast.data[ast.next[targetReceiver]] or ast.data[target]
-        local shared = ast.kind[target] == 'read' and mayUseSharedEnvironment(context, uri, target)
-        if targetReceiver then
-            local receiverValue, complete = ls.vm.evaluateNode(context, uri, targetReceiver)
-            shared = complete and receiverValue == context.vm.environment
-        end
-        if write.castActions and targetName == name and shared then
+        if write.castActions and writesEnvironmentName(context, uri, ast, write.target, name) then
             local skip = false
             local conditionalWrite = false
-            for _, other in ipairs(graph?.fieldReadWrites[nodeId] or {}) do
-                local otherTarget = other.write.target
-                local otherReceiver = ast.kind[otherTarget] == 'field' and ast.first[otherTarget]
-                local otherName = otherReceiver and ast.data[ast.next[otherReceiver]] or ast.data[otherTarget]
-                local otherShared = ast.kind[otherTarget] == 'read'
-                                and mayUseSharedEnvironment(context, uri, otherTarget)
-                if otherReceiver then
-                    local otherValue, complete = ls.vm.evaluateNode(context, uri, otherReceiver)
-                    otherShared = complete and otherValue == context.vm.environment
-                end
-                if other.write ~= write and not other.write.castActions
-                and otherName == name and otherShared
-                and other.write.finish > write.finish then
+            for _, other in ipairs(writes) do
+                if not other.write.castActions and other.write.finish > write.finish
+                and writesEnvironmentName(context, uri, ast, other.write.target, name) then
                     if other.conditional then
                         conditionalWrite = true
                     else

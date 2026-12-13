@@ -301,7 +301,7 @@ local function find_line()
 end
 
 ---@param msg string
----@noreturn
+---@return never
 local function decode_error(msg)
     error(string_format("ERROR: %s at line %d col %d", msg, find_line()), 2)
 end

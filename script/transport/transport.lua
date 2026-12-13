@@ -93,14 +93,22 @@ function M:cancelPending(except)
 end
 
 ---@async
+---@return string?
+function M:readContent()
+    if self.io.readContent then
+        return self.io:readContent()
+    end
+    return jsonrpc.readContent(function (size)
+        return self.io:read(size)
+    end)
+end
+
+---@async
 ---@return Task?
 ---@return integer?
 function M:next()
     while true do
-        ---@async
-        local data, failure = jsonrpc.decode(function (...)
-            return self.io:read(...)
-        end)
+        local data, failure = jsonrpc.decodeContent(self:readContent())
         if failure then
             self:write { id = ls.json.null, error = failure }
             goto continue

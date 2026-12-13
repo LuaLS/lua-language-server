@@ -275,21 +275,19 @@ function dfs.saveFile(self, path, text)
     if not path then
         return false, 'no path'
     end
-    if type(path) ~= 'string' then
-        path = path:string()
-    end
+    local pathText = pathString(path)
     local temp = m.dummyFS(self.files)
-    temp.path = path
+    temp.path = pathText
     local dir = temp:_open(-2)
     if not dir then
-        return false, '无法打开:' .. path
+        return false, '无法打开:' .. pathText
     end
     local filename = temp:_filename()
     if not filename then
-        return false, '无法打开:' .. path
+        return false, '无法打开:' .. pathText
     end
     if type(dir[filename]) == 'table' then
-        return false, '无法打开:' .. path
+        return false, '无法打开:' .. pathText
     end
     dir[filename] = text
     return true

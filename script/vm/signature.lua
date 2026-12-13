@@ -9,6 +9,7 @@
 ---@field returns VM.SignatureEntry[]
 ---@field generics table<string, true|integer>
 ---@field genericPacks? table<string, true>
+---@field genericDefaults? table<string, integer>
 ---@field outerBindings? table<string, VM.ValuePack?>
 ---@field variadic? boolean
 ---@field variadicName? string
@@ -16,8 +17,10 @@
 ---@field variadicValue? VM.Value
 ---@field noReturn? true
 ---@field async? true
+---@field asyncParameters? table<string, true>
 ---@field nodiscard? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
+---@field classFactory? { index: integer, node: integer, generic?: string }
 ---@field canInferReturns? true
 ---@field returnsInferred? true
 ---@field inferredReturnCount? integer
@@ -40,6 +43,39 @@ function ls.vm.hasExplicitReceiver(ast, signature)
     local first = signature.parameters[1]
     return ast.kind[signature.node] == 'cat-function'
        and (first?.name == 'self' or first?.type == 'self')
+end
+
+--- 复用原函数的参数和泛型作用域，以指定返回槽构造独立的调用签名。
+---@param vm VM
+---@param source VM.Signature
+---@param returns VM.SignatureEntry[]
+---@param omitReceiver? boolean
+---@return VM.Signature
+function ls.vm.forwardSignature(vm, source, returns, omitReceiver)
+    local parameters = source.parameters
+    local first = parameters[1]
+    if omitReceiver and (first?.name == 'self' or first?.type == 'self') then
+        local ast = source.uri and vm.files[source.uri]
+        if not ast or ast.kind[source.node] == 'cat-function' or not ls.vm.isMethodSignature(vm, source) then
+            parameters = table.move(parameters, 2, #parameters, 1, {})
+        end
+    end
+    return {
+        [signatureKind] = true,
+        uri = source.uri,
+        async = source.async,
+        asyncParameters = source.asyncParameters,
+        parameters = parameters,
+        returns = returns,
+        generics = source.generics,
+        genericPacks = source.genericPacks,
+        genericDefaults = source.genericDefaults,
+        outerBindings = source.outerBindings,
+        variadic = source.variadic,
+        variadicName = source.variadicName,
+        variadicType = source.variadicType,
+        variadicValue = source.variadicValue,
+    }
 end
 
 --- 返回实参位置对应的固定或变参签名槽。
@@ -73,6 +109,32 @@ local function unwrapSignatureType(ast, nodeId)
         nodeId = ast.first[nodeId]
     end
     return nodeId
+end
+
+---@param ast LuaParser.Ast
+---@param annotation integer
+---@return true?
+function ls.vm.declaresNeverReturn(ast, annotation)
+    local entry = ast.first[annotation]
+    if ast.kind[annotation] == 'cat-function' then
+        while entry and ast.kind[entry] ~= 'cat-returns' do
+            entry = ast.next[entry]
+        end
+        entry = entry and ast.first[entry]
+    end
+    while entry do
+        if not ast.data[entry] and (ast.kind[entry] == 'cat-return-entry' or ast.kind[entry] == 'cat-return') then
+            local value = ast.first[entry]
+            if ast.kind[value] == 'cat-entry-name' then
+                value = ast.next[value]
+            end
+            value = unwrapSignatureType(ast, value)
+            if ast.kind[value] == 'cat-name' and ast.data[value] == 'never' then
+                return true
+            end
+        end
+        entry = ast.next[entry]
+    end
 end
 
 ---@param ast LuaParser.Ast
@@ -132,6 +194,7 @@ local function isFixedSignatureType(ast, nodeId)
         or kind == 'cat-tuple'
         or kind == 'cat-table'
         or kind == 'cat-generic'
+        or kind == 'cat-call'
         or ls.vm.indexTableNodes(ast, nodeId) ~= nil
         or kind == 'cat-function'
         or kind == 'cat-optional'
@@ -151,7 +214,7 @@ local function usesGeneric(ast, nodeId, generics)
         return generics[ast.data[nodeId]] ~= nil
             or typeNameGeneric(ast, nodeId, generics) ~= nil
     end
-    if kind == 'cat-generic' then
+    if kind == 'cat-generic' or kind == 'cat-call' then
         local argument = ast.next[ast.first[nodeId]]
         while argument do
             if usesGeneric(ast, argument, generics) then
@@ -360,6 +423,23 @@ local function unshadowedBindings(bindings, generics)
     return outer
 end
 
+--- 空表保留显式契约，即使引用的形参名全部拼错也不推断其他形参。
+---@param ast LuaParser.Ast
+---@param node integer
+---@return table<string, true>?
+local function asyncNames(ast, node)
+    local names = ast.kind[node] == 'cat-async-params' and {} or nil
+    local child = ast.first[node]
+    while child do
+        if ast.kind[child] == 'cat-async-param' then
+            names = names or {}
+            names[ast.data[child]] = true
+        end
+        child = ast.next[child]
+    end
+    return names
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -368,9 +448,10 @@ end
 ---@param bindings? table<string, VM.ValuePack?>
 ---@param outerGenerics? table<string, true|integer>
 ---@param outerGenericPacks? table<string, true>
+---@param outerDefaults? table<string, integer>
 ---@return VM.Signature? signature
 ---@return boolean complete
-local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGenerics, outerGenericPacks)
+local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGenerics, outerGenericPacks, outerDefaults)
     ---@type VM.Signature
     local signature = {
         [signatureKind] = true,
@@ -381,23 +462,34 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
         generics        = {},
         genericPacks    = {},
         async           = ast.data[nodeId] and true or nil,
+        noReturn        = ls.vm.declaresNeverReturn(ast, nodeId),
     }
     for name, constraint in pairs(outerGenerics or {}) do
         if usesGeneric(ast, nodeId, { [name] = constraint }) then
             signature.generics[name] = constraint
             signature.genericPacks[name] = outerGenericPacks?[name]
+            if outerDefaults?[name] then
+                signature.genericDefaults = signature.genericDefaults or {}
+                signature.genericDefaults[name] = outerDefaults[name]
+            end
         end
     end
     local group = ast.first[nodeId]
     while group do
         local kind = ast.kind[group]
         local entry = ast.first[group]
+        if kind == 'cat-async-params' then
+            signature.asyncParameters = asyncNames(ast, group)
+        end
         while entry do
             if kind == 'cat-generics' then
-                local nameNode = ast.first[entry]
-                local constraint = ast.next[nameNode]
-                signature.generics[ast.data[nameNode]] = constraint or true
-                signature.genericPacks[ast.data[nameNode]] = ast.data[entry] == 'pack' and true or nil
+                local name, constraint, default = ls.vm.genericParameter(ast, entry)
+                signature.generics[name] = constraint or true
+                signature.genericPacks[name] = ast.data[entry] == 'pack' and true or nil
+                if default or signature.genericDefaults then
+                    signature.genericDefaults = signature.genericDefaults or {}
+                    signature.genericDefaults[name] = default
+                end
             elseif kind == 'cat-params' or kind == 'cat-returns' then
                 local slot = signatureEntry(
                     vm, uri, ast, entry, signature.generics, seen, bindings, kind == 'cat-params'
@@ -424,10 +516,11 @@ end
 ---@param bindings? table<string, VM.ValuePack?>
 ---@param outerGenerics? table<string, true|integer>
 ---@param outerGenericPacks? table<string, true>
+---@param outerDefaults? table<string, integer>
 ---@return VM.Signature? signature
 ---@return boolean complete
-function ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings, outerGenerics, outerGenericPacks)
-    return annotatedSignature(vm, uri, assert(vm.files[uri]), nodeId, seen, bindings, outerGenerics, outerGenericPacks)
+function ls.vm.evaluateFunctionType(vm, uri, nodeId, seen, bindings, outerGenerics, outerGenericPacks, outerDefaults)
+    return annotatedSignature(vm, uri, assert(vm.files[uri]), nodeId, seen, bindings, outerGenerics, outerGenericPacks, outerDefaults)
 end
 
 ---@param ast LuaParser.Ast
@@ -473,18 +566,24 @@ end
 ---@param annotation? integer
 ---@return table<string, true|integer>
 ---@return table<string, true>
+---@return table<string, integer>?
 function ls.vm.collectSignatureGenerics(ast, annotation)
     local generics = {}
+    local defaults
     local packs = {}
     for _, node in ipairs(groupNodes(ast, ast.annotationGroups[annotation]) or {}) do
         local kind = ast.kind[node]
         if kind == 'cat-generics' or kind == 'cat-generic' then
             local entry = ast.first[node]
             while entry do
-                local nameNode = ast.first[entry]
-                generics[ast.data[nameNode]] = ast.next[nameNode] or true
+                local name, constraint, default = ls.vm.genericParameter(ast, entry)
+                generics[name] = constraint or true
+                if default then
+                    defaults = defaults or {}
+                    defaults[name] = default
+                end
                 if ast.data[entry] == 'pack' then
-                    packs[ast.data[nameNode]] = true
+                    packs[name] = true
                 end
                 entry = ast.next[entry]
             end
@@ -497,7 +596,7 @@ function ls.vm.collectSignatureGenerics(ast, annotation)
             end
         end
     end
-    return generics, packs
+    return generics, packs, defaults
 end
 
 ---@param vm VM
@@ -592,8 +691,9 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
     local variadicReturnPrefix
     local varargType
     local group = ast.annotationGroups[annotation]
-    local generics, genericPacks = ls.vm.collectSignatureGenerics(ast, annotation)
+    local generics, genericPacks, defaults = ls.vm.collectSignatureGenerics(ast, annotation)
     local outerBindings = unshadowedBindings(bindings, generics)
+    local noReturn
     while parameterEntries and annotation and ast.annotationGroups[annotation] == group do
         local kind = ast.kind[annotation]
         if ast.trailingAnnotations[annotation] then
@@ -620,6 +720,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
         elseif kind == 'cat-vararg' then
             varargType = ast.first[annotation]
         elseif kind == 'cat-return' then
+            noReturn = noReturn or ls.vm.declaresNeverReturn(ast, annotation)
             local child = ast.first[annotation]
             while child do
                 local entry = child
@@ -742,13 +843,27 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
         end
         canInferReturns = not variadicReturns or nil
     end
-    local async, nodiscard
+    local async, asyncParameters, nodiscard, classFactory
     for _, node in ipairs(groupNodes(ast, group) or {}) do
         local kind = ast.kind[node]
         if kind == 'cat-async' then
-            async = true
+            asyncParameters = asyncNames(ast, node)
+            async = not asyncParameters or nil
         elseif kind == 'cat-nodiscard' then
             nodiscard = true
+        elseif kind == 'cat-declareclass' and not ast.trailingAnnotations[node] then
+            local name = ast.data[ast.first[node]]
+            for index, entry in ipairs(parameters) do
+                if name and entry.name == name then
+                    local generic, prefix, suffix = typeNameGeneric(ast, entry.typeNameExpression, generics)
+                    classFactory = {
+                        index = index,
+                        node = node,
+                        generic = prefix == '' and suffix == '' and generic or nil,
+                    }
+                    break
+                end
+            end
         end
     end
     return {
@@ -763,12 +878,16 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
         returns = returns,
         generics = generics,
         genericPacks = genericPacks,
+        genericDefaults = defaults,
         outerBindings = outerBindings,
+        classFactory = classFactory,
         canInferReturns = canInferReturns,
         variadicReturns = variadicReturns or nil,
         variadicReturnPrefix = variadicReturnPrefix,
         async = async,
+        asyncParameters = asyncParameters,
         nodiscard = nodiscard,
+        noReturn = noReturn,
     }, true
 end
 
@@ -831,7 +950,7 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         if not nameNode or ast.kind[nameNode] ~= 'cat-name' then
             return false
         end
-        local declaration, parameters = annotation.genericClassDeclaration(vm, uri, ast.data[nameNode])
+        local declaration, parameters, defaults = annotation.genericClassDeclaration(vm, uri, ast.data[nameNode])
         if not declaration then
             return self:inferGenericAliasArgument(scope, nodeId, actual, tableLiteral, side)
         end
@@ -844,13 +963,12 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         end
         local argumentNodes = {}
         local argument = ast.next[nameNode]
-        local index = 1
-        while argument and parameters[index] do
-            argumentNodes[parameters[index]] = argument
+        while argument do
+            argumentNodes[#argumentNodes+1] = argument
             argument = ast.next[argument]
-            index = index + 1
         end
-        if argument or index ~= #parameters + 1 or not argumentNodes[keyName] or not argumentNodes[valueName] then
+        local target = self:genericArgumentScope(scope, declaration.uri, parameters, defaults, argumentNodes)
+        if not target or not target.generics[keyName] or not target.generics[valueName] then
             return false
         end
         local expanded, complete = ls.vm.expandAliases(actual)
@@ -876,8 +994,8 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
         if not indexer then
             return true
         end
-        return self:inferCompoundArgument(scope, argumentNodes[keyName], indexer[1], nil, side)
-           and self:inferCompoundArgument(scope, argumentNodes[valueName], indexer[2], nil, side)
+        return self:addCandidate(target, keyName, indexer[1], side)
+           and self:addCandidate(target, valueName, indexer[2], side)
     end
     if kind == 'cat-function' then
         local expanded, complete = ls.vm.expandAliases(actual)
@@ -970,14 +1088,9 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
             local base = annotation.declarationBody(targetAst, declaration.node)
             local bindings
             if targetAst.kind[base] == 'cat-generics' then
-                local parameters = annotation.genericParameters(vm, declaration)
-                local arguments = abstract?.arguments
-                if not parameters or not arguments or #parameters ~= arguments.n then
+                bindings = annotation.classBindings(vm, declaration, abstract?.arguments)
+                if not bindings then
                     return false
-                end
-                bindings = {}
-                for index, parameter in ipairs(parameters) do
-                    bindings[parameter] = { arguments[index], n = 1 }
                 end
                 base = targetAst.next[base]
             end
@@ -1319,9 +1432,10 @@ end
 
 ---@param arguments VM.ValuePack
 ---@param tableLiterals table<integer, true?>
+---@param incompleteArgument? integer 补全位置，不参与类型推断
 ---@return table<string, VM.ValuePack?>? bindings
 ---@return table<string, VM.ValuePack?>? packs
-function Inference:inferTypeArguments(arguments, tableLiterals)
+function Inference:inferTypeArguments(arguments, tableLiterals, incompleteArgument)
     local vm = self.vm
     local signature = self.signature
     for name, node in pairs(signature.generics) do
@@ -1333,7 +1447,12 @@ function Inference:inferTypeArguments(arguments, tableLiterals)
             self.constraints[name] = { value, n = 1 }
         end
     end
-    for index, parameter in ipairs(signature.parameters) do
+    local offset = ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0
+    for slot, parameter in ipairs(signature.parameters) do
+        local index = slot + offset
+        if incompleteArgument and (index == incompleteArgument or index > arguments.n) then
+            goto continue
+        end
         local name = parameter.generic and parameter.type or nil
         local actual = ls.vm.selectPackValue(arguments, index)
         if actual == nil and parameter.optional and not parameter.variadic then
@@ -1391,12 +1510,68 @@ function Inference:inferTypeArguments(arguments, tableLiterals)
                 self.bindings[name] = input
             elseif output and not input then
                 self.bindings[name] = { output:result(), n = 1 }
-            else
+            elseif not signature.genericDefaults?[name] then
                 self.bindings[name] = self.constraints[name] or { ls.vm.typeValue('any'), n = 1 }
             end
         end
     end
+    local defaults = signature.genericDefaults
+    if defaults and not annotation.applyFunctionDefaults(vm, assert(signature.uri), defaults, self.bindings, signature.outerBindings) then
+        return nil
+    end
     return self.bindings, self.packs
+end
+
+--- 在类型表达式中使用实参表的结构类型，并保留外层泛型。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param signature VM.Signature
+---@param bindings table<string, VM.ValuePack?>
+---@param call VM.CallArguments
+---@return table<string, VM.ValuePack?>?
+local function expressionBindings(context, uri, ast, signature, bindings, call)
+    local result = {}
+    for name, binding in pairs(signature.outerBindings or {}) do
+        result[name] = binding
+    end
+    local seen = {}
+    for name, binding in pairs(bindings) do
+        local value, complete = ls.vm.evaluateTableValue(
+            context, uri, ast, binding[1], call.tableValueNodes, seen
+        )
+        if not complete then
+            return nil
+        end
+        result[name] = { value, n = 1, genericPack = binding.genericPack }
+    end
+    return result
+end
+
+--- 补全只实例化当前形参，不求返回值，也不改写共享声明。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param signature VM.Signature
+---@param entry VM.SignatureEntry
+---@param call VM.CallArguments
+---@param incompleteArgument integer
+---@return VM.Value?
+---@return boolean
+function ls.vm.inferExpectedParameter(context, uri, ast, signature, entry, call, incompleteArgument)
+    local inference = New 'VM.SignatureInference' (context.vm, signature)
+    local bindings = inference:inferTypeArguments(call.arguments, call.tableLiterals or {}, incompleteArgument)
+    if not bindings then
+        return nil, false
+    end
+    if entry.generic then
+        return bindings[entry.type]?[1], true
+    end
+    local types = expressionBindings(context, uri, ast, signature, bindings, call)
+    if not types then
+        return nil, false
+    end
+    return ls.vm.evaluateType(context.vm, assert(signature.uri), assert(entry.expression), nil, types)
 end
 
 ---@param vm VM
@@ -1418,10 +1593,6 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         end
         bindings = combined
     end
-    local expressionBindings = {}
-    for name, binding in pairs(bindings) do
-        expressionBindings[name] = typeBindings?[name] or binding
-    end
     local instance = {
         [signatureKind] = true,
         uri = uri,
@@ -1438,6 +1609,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         variadicReturns = signature.variadicReturns,
         variadicReturnPrefix = signature.variadicReturnPrefix,
         async = signature.async,
+        asyncParameters = signature.asyncParameters,
         nodiscard = signature.nodiscard,
         narrowArguments = signature.narrowArguments,
     }
@@ -1448,7 +1620,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
                 local value, pack
                 if entry.expression then
                     local complete
-                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, expressionBindings, key == 'returns' and callUri or nil)
+                    value, complete = ls.vm.evaluateType(vm, uri, entry.expression, nil, typeBindings, key == 'returns' and callUri or nil)
                     if not complete then
                         return nil
                     end
@@ -1614,16 +1786,9 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
     end
     local typeBindings
     if hasExpression then
-        typeBindings = {}
-        local seen = {}
-        for name, binding in pairs(bindings) do
-            local value, complete = ls.vm.evaluateTableValue(
-                context, uri, ast, binding[1], call.tableValueNodes, seen
-            )
-            if not complete then
-                return nil, false
-            end
-            typeBindings[name] = { value, n = 1, genericPack = binding.genericPack }
+        typeBindings = expressionBindings(context, uri, ast, signature, bindings, call)
+        if not typeBindings then
+            return nil, false
         end
     end
     local instance = instantiateSignature(context.vm, signature, bindings, packs, typeBindings, uri)
@@ -1654,6 +1819,59 @@ function ls.vm.isSignature(value)
     return type(value) == 'table' and value[signatureKind] == true
 end
 
+---@param value? VM.Value
+---@return boolean
+function ls.vm.isAsyncCallback(value)
+    local union = ls.vm.asUnion(value)
+    if union then
+        for _, member in union:each() do
+            if ls.vm.isAsyncCallback(member) then
+                return true
+            end
+        end
+    end
+    if ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        return value.async == true
+    end
+    if ls.vm.isOverloadSet(value) then
+        ---@cast value VM.OverloadSet
+        for _, signature in ipairs(value.signatures) do
+            if signature.async then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+---@param signature VM.Signature
+---@param graph VM.Graph
+---@param ast LuaParser.Ast
+---@param node integer
+---@param annotation? integer
+local function bindAsync(signature, graph, ast, node, annotation)
+    if annotation then
+        signature.asyncParameters = asyncNames(ast, annotation)
+        signature.async = not signature.asyncParameters or nil
+    end
+    if signature.async or signature.asyncParameters then
+        return
+    end
+    local param = ast.first[ast.first[node]]
+    while param do
+        local slot = graph.parameters[param]
+        if slot and slot.invoked and not graph.reassignedLocals[param] and not graph.capturedWrites[param] then
+            local entry = signature.parameters[slot.index]
+            if entry and entry.name and ls.vm.isAsyncCallback(entry.value) then
+                signature.asyncParameters = signature.asyncParameters or {}
+                signature.asyncParameters[entry.name] = true
+            end
+        end
+        param = ast.next[param]
+    end
+end
+
 --- 从函数声明构造签名，不读取函数体。
 ---@param vm VM
 ---@param uri Uri
@@ -1665,11 +1883,25 @@ end
 ---@return boolean complete
 function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId, bindings)
     local annotation = graph.signatures[nodeId]
+    if ast.kind[annotation] == 'cat-reference' then
+        local original, complete = ls.vm.evaluateType(vm, uri, annotation)
+        if not complete or not ls.vm.isFunctionSignature(original) then
+            return nil, false
+        end
+        ---@cast original VM.Signature|VM.OverloadSet
+        return ls.util.tableMerge({}, original), true
+    end
     if annotation and ls.vm.hasOverloads(ast, annotation) then
         local signatures, complete = ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation, bindings)
-        if signatures and ast.asyncFunctions?[nodeId] then
+        if signatures then
+            local contract = ast.asyncFunctions?[nodeId]
+            for _, node in ipairs(groupNodes(ast, ast.annotationGroups[annotation]) or {}) do
+                if ast.kind[node] == 'cat-async' then
+                    contract = node
+                end
+            end
             for _, member in ipairs(signatures.signatures) do
-                member.async = true
+                bindAsync(member, graph, ast, nodeId, contract)
             end
         end
         return signatures, complete
@@ -1677,19 +1909,33 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId, bindings)
     local signature, complete
     if ast.kind[annotation] == 'cat-function' then
         signature, complete = annotatedSignature(vm, uri, ast, annotation, nil, bindings)
+        if signature then
+            signature = ls.vm.bindMethodReceiver(vm, uri, graph, nodeId, signature)
+        end
     else
         signature, complete = declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
     end
     if signature then
         signature.node = nodeId
         signature.name = graph.functionNames?[nodeId]
-        signature.noReturn = graph.noReturnSignatures[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
-        if ast.asyncFunctions?[nodeId] then
-            signature.async = true
-        end
+        bindAsync(signature, graph, ast, nodeId, ast.asyncFunctions?[nodeId])
     end
     return signature, complete
+end
+
+--- 普通变参和具名变参都从实现的固定参数之后开始。
+---@param ast LuaParser.Ast
+---@param functionNode integer
+---@return integer
+function ls.vm.fixedParameterCount(ast, functionNode)
+    local count = 0
+    local parameter = ast.first[ast.first[functionNode]]
+    while ast.kind[parameter] == 'param' do
+        count = count + 1
+        parameter = ast.next[parameter]
+    end
+    return count
 end
 
 --- 求函数 `...` 的元素值，或固定参数重载的指定位置；无注解时按 any 处理。
@@ -1706,21 +1952,15 @@ function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
     if ls.vm.isOverloadSet(signature) then
         ---@cast signature VM.OverloadSet
         local values = ls.vm.createUnion()
-        if index then
-            local prefixCount = 0
-            local parameters = ast.first[functionNode]
-            local param = ast.kind[parameters] == 'parameters' and ast.first[parameters] or nil
-            while param do
-                if ast.kind[param] == 'param' then
-                    prefixCount = prefixCount + 1
-                end
-                param = ast.next[param]
+        local prefixCount = ls.vm.fixedParameterCount(ast, functionNode)
+        local method = graph.methodSignatures[functionNode] ~= nil
+        for _, member in ipairs(signature.signatures) do
+            local first = prefixCount + 1
+            if method and ls.vm.hasExplicitReceiver(ast, member) then
+                first = first + 1
             end
-            for _, member in ipairs(signature.signatures) do
-                local slot = prefixCount + index
-                if ls.vm.hasExplicitReceiver(ast, member) and ls.vm.isMethodSignature(vm, member) then
-                    slot = slot + 1
-                end
+            if index then
+                local slot = first + index - 1
                 local fixed = {}
                 local variadicEntry
                 for _, parameter in ipairs(member.parameters) do
@@ -1760,18 +2000,17 @@ function ls.vm.evaluateVariadicValue(vm, uri, ast, graph, functionNode, index)
                         values:add(ls.vm.typeValue('nil'))
                     end
                 end
-            end
-            return values:result(), true
-        end
-        for _, member in ipairs(signature.signatures) do
-            if member.variadicValue == nil then
+            elseif member.variadicValue == nil then
                 if member.variadicType then
                     values:add(ls.vm.typeValue(member.variadicType))
                 elseif member.variadic then
                     values:add(ls.vm.typeValue('any'))
                 else
-                    for _, parameter in ipairs(member.parameters) do
-                        if parameter.type then
+                    for slot = first, #member.parameters do
+                        local parameter = member.parameters[slot]
+                        if parameter.value ~= nil then
+                            values:add(parameter.value)
+                        else
                             values:add(ls.vm.typeValue(parameter.type))
                         end
                     end
@@ -1817,7 +2056,8 @@ end
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param signature VM.Signature
-function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
+---@param displayOnly? boolean
+local function inferReturns(context, uri, ast, graph, nodeId, signature, displayOnly)
     local flow = graph.returnFlows[nodeId]
     local inferring = context.inferring[uri]
     if not flow or inferring?[nodeId] or not signature.canInferReturns then
@@ -1828,6 +2068,7 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
     inferring[nodeId] = true
     local packs = {}
     local returnedTables = {}
+    local unresolved = displayOnly and {} or nil
     local complete = true
     for _, statement in ipairs(flow.returns) do
         local tail = ast.first[statement]
@@ -1839,11 +2080,18 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
         while child do
             local following = ast.next[child]
             local value, childComplete = ls.vm.evaluateNode(context, uri, child, child == tail and 0 or nil)
+            local multiple = child == tail and (ls.vm.isCall(ast.kind[child]) or ast.kind[child] == 'varargs')
             if not childComplete then
-                complete = false
-                break
+                if not displayOnly then
+                    complete = false
+                    break
+                end
+                value = unresolved
+                if multiple then
+                    values.unknownFrom = values.n + 1
+                end
             end
-            if  ast.kind[child] == 'read' and graph.definitions[child]
+            if  not displayOnly and ast.kind[child] == 'read' and graph.definitions[child]
             and graph.fieldReadWrites[child] and type(value) == 'table' then
                 local source = context.vm.tableSources[value]
                 if source?.uri == uri then
@@ -1852,15 +2100,18 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
                     returnedTables[source] = points
                 end
             end
-            if child == tail and (ls.vm.isCall(ast.kind[child]) or ast.kind[child] == 'varargs')
-            and type(value) == 'table' and value.n then
-                if value.variadic then
+            if multiple and type(value) == 'table' and value.n then
+                if value.variadic and not displayOnly then
                     complete = false
                     break
                 end
                 for index = 1, value.n do
                     values.n = values.n + 1
                     values[values.n] = value[index]
+                end
+                if value.variadic then
+                    values.n = values.n + 1
+                    values.unknownFrom = values.n
                 end
             else
                 values.n = values.n + 1
@@ -1897,13 +2148,45 @@ function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
     for index = 1, count do
         local members = ls.vm.createUnion()
         for _, values in ipairs(packs) do
+            if displayOnly and (values[index] == unresolved or values.unknownFrom and index >= values.unknownFrom) then
+                returns[index] = { type = 'unknown?' }
+                break
+            end
             members:add(values[index])
         end
-        local value = members:result()
-        returns[index] = { type = ls.vm.valueType(value), value = value }
+        if not returns[index] then
+            local value = members:result()
+            returns[index] = { type = ls.vm.valueType(value), value = value }
+        end
     end
     signature.returns = returns
     signature.returnsInferred = true
+end
+
+--- 仅将完整的推断结果写入语义签名。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param nodeId integer
+---@param signature VM.Signature
+function ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
+    inferReturns(context, uri, ast, graph, nodeId, signature)
+end
+
+--- 为交互展示补齐无法完整推断的返回槽，不修改原签名。
+---@param vm VM
+---@param signature VM.Signature
+---@return VM.Signature
+function ls.vm.signatureForDisplay(vm, signature)
+    local uri, node = signature.uri, signature.node
+    if not signature.canInferReturns or signature.returnsInferred or signature.inferredReturnCount == 0
+    or not uri or not node or vm.files[uri]?.kind[node] ~= 'function' then
+        return signature
+    end
+    local copy = ls.util.tableMerge({}, signature)
+    vm:withEvaluation(inferReturns, uri, vm.files[uri], assert(vm:getGraph(uri)), node, copy, true)
+    return copy
 end
 
 --- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。
@@ -1985,23 +2268,32 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
     if not complete then
         return nil, false
     end
-    local safe = ast.kind[nodeId] == 'safe-call' or ls.vm.hasSafeChain(ast, callee)
-    if not safe then
-        if ls.vm.isOverloadSet(signature) then
-            ---@cast signature VM.OverloadSet
-            return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, signature)
-        end
-        if ls.vm.isSignature(signature) then
-            ---@cast signature VM.Signature
-            return evaluateSignature(context, uri, ast, callee, signature)
-        end
-        local overloads, ok = ls.vm.classCallOverloads(context.vm, signature)
-        if ok and overloads then
-            return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
-        end
+    if ast.kind[nodeId] == 'safe-call' or ls.vm.hasSafeChain(ast, callee) then
+        return ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
+    end
+    local callable = ls.vm.resolveCallable(context.vm, signature)
+    if not callable then
         return nil, false
     end
-    return ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
+    if ls.vm.isOverloadSet(callable) then
+        ---@cast callable VM.OverloadSet
+        return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, callable)
+    end
+    ---@cast callable VM.Signature
+    local results, resolved = evaluateSignature(context, uri, ast, callee, callable)
+    if callable.classFactory and callee then
+        local literal = ls.vm.factoryNameNode(ast, callee, callable)
+        if literal then
+            local value, ready = ls.vm.evaluateNamedType(context.vm, uri, ast.data[literal])
+            if ready and ls.vm.asType(value)?.classes then
+                results = results or { n = 0 }
+                results[1] = value
+                results.n = math.max(results.n, 1)
+                return results, true
+            end
+        end
+    end
+    return results, resolved
 end
 
 --- 展示函数签名，参数按声明顺序排列，返回注解另起一行。
@@ -2057,12 +2349,29 @@ function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstr
                     and '{}:{}' % { name, text }
                     or '{}: {}' % { name, text }
             end
+            local default = signature.genericDefaults?[name]
+            local defaultText = default and viewConstraint(default)
+            if defaultText then
+                genericNames[index] = genericNames[index] .. ' = ' .. defaultText
+            end
         end
     end
     local generics = #genericNames > 0 and '<' .. table.concat(genericNames, ', ') .. '>' or ''
+    local prefix = signature.async and 'async ' or ''
+    if signature.asyncParameters then
+        local names = {}
+        for _, entry in ipairs(signature.parameters) do
+            if entry.name and signature.asyncParameters[entry.name] then
+                names[#names+1] = entry.name
+            end
+        end
+        if #names > 0 then
+            prefix = 'async[' .. table.concat(names, ', ') .. '] '
+        end
+    end
     local lines = {
         '{}function {}{}({})' % {
-            signature.async and 'async ' or '',
+            prefix,
             signature.name or '',
             generics,
             table.concat(parameters, ', '),

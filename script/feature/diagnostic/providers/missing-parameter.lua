@@ -20,8 +20,8 @@ local function missingParameterProvider(param, callback)
             ---@param signature VM.Signature
             local function collectMinimum(signature)
                 local min = info.minParameters(signature)
-                if method and min > 0 and not info.hasDeclaredReceiverParameter(vm, signature) then
-                    min = min + 1
+                if min > 0 then
+                    min = min - info.parameterOffset(vm, signature, method)
                 end
                 if not minParameters or min < minParameters then
                     minParameters = min
@@ -31,9 +31,6 @@ local function missingParameterProvider(param, callback)
             if found and minParameters and minParameters > 0 then
                 local arguments = info.arguments(ast, node)
                 local callArgs = #arguments
-                if method then
-                    callArgs = callArgs + 1
-                end
                 local last = arguments[#arguments]
                 local known = true
                 if last then

@@ -1,0 +1,246 @@
+---@alias VM.TypeRoot { priority: integer }
+
+---@class VM
+local VM = Class 'VM'
+local defaultRoot = { priority = 0 }
+
+---@param vm VM
+---@param uri? Uri
+---@return VM.TypeRoot
+local function rootOf(vm, uri)
+    return uri and vm.resolveTypeRoot and vm.resolveTypeRoot(uri) or defaultRoot
+end
+
+---@param left VM.TypeDeclaration
+---@param right VM.TypeDeclaration
+---@return boolean
+local function comesBefore(left, right)
+    if left.priority ~= right.priority then
+        return (left.priority or 0) > (right.priority or 0)
+    end
+    if left.filename ~= right.filename then
+        return left.filename < right.filename
+    end
+    if left.uri ~= right.uri then
+        return left.uri < right.uri
+    end
+    return left.node < right.node
+end
+
+---@param result VM.TypeDeclaration[]
+---@param source Uri
+---@param nodes integer[]
+---@param priority integer
+---@param view? Uri
+local function collect(result, source, nodes, priority, view)
+    local filename = source:match('[^/\\]+$') or source
+    for _, node in ipairs(nodes) do
+        result[#result+1] = {
+            uri = source, node = node, filename = filename, priority = priority,
+            viewUri = view,
+        }
+    end
+end
+
+---@param vm VM
+---@param classes VM.TypeDeclaration[]
+---@param name string
+---@param source Uri
+---@param bindings integer[]
+---@param priority integer
+---@param localOnly? boolean
+local function addFactoryClasses(vm, classes, name, source, bindings, priority, localOnly)
+    for _, binding in ipairs(bindings) do
+        local candidate = vm:getFactoryClass(source, binding, name)
+        if candidate then
+            if vm.files[source]?.kind[candidate.node] == 'string' then
+                if not localOnly then
+                    classes[#classes+1] = {
+                        uri = source, node = candidate.node, filename = candidate.filename,
+                        priority = priority, binding = binding, factory = candidate.factory,
+                    }
+                end
+            else
+                for _, class in ipairs(classes) do
+                    if class.uri == source and class.node == candidate.node then
+                        class.factory = candidate.factory
+                        break
+                    end
+                end
+            end
+        end
+    end
+end
+
+---@param vm VM
+---@param name string
+---@param view? Uri
+---@return VM.TypeDeclaration[]
+local function globalClasses(vm, name, view)
+    local limit = rootOf(vm, view).priority
+    local classes = {}
+    for source, nodes in pairs(vm:getClassDeclarations(name) or {}) do
+        local priority = rootOf(vm, source).priority
+        if priority <= limit then
+            collect(classes, source, nodes, priority, priority < limit and view or nil)
+        end
+    end
+    if vm.declarations['factory:declaration'] then
+        for source, bindings in pairs(vm.declarations['factory-call:' .. name] or {}) do
+            local priority = rootOf(vm, source).priority
+            if priority <= limit then
+                addFactoryClasses(vm, classes, name, source, bindings, priority)
+            end
+        end
+    end
+    table.sort(classes, comesBefore)
+    return classes
+end
+
+--- 按已绑定的类节点查成员，读取处的同名别名或局部类不能改变原绑定。
+---@param uri Uri
+---@param source Uri
+---@param node integer
+---@return VM.TypeDeclaration[]
+function VM:getBoundClasses(uri, source, node)
+    local name = assert(self.files[source]).data[node]
+    for _, id in ipairs(self.fileDeclarations[source]?['class:' .. name] or {}) do
+        if id == node then
+            return globalClasses(self, name, uri)
+        end
+    end
+    local declarations = self:getTypeDeclarations(source, name)
+    return declarations
+end
+
+--- 按引用文件选择类型声明。局部声明独占名称，全局类保留可见扩展，别名只联合命中层。
+---@param uri? Uri
+---@param name string
+---@return VM.TypeDeclaration[] declarations
+---@return boolean isClass
+function VM:getTypeDeclarations(uri, name)
+    local locals = uri and self:getBindings(uri)?.localTypes?[name]
+    if uri and locals then
+        local classes, aliases = {}, {}
+        local ast = assert(self.files[uri])
+        for _, node in ipairs(locals) do
+            local target = ast.kind[node] == 'class' and classes or aliases
+            collect(target, uri, { node }, rootOf(self, uri).priority)
+        end
+        local bindings = self.fileDeclarations[uri]?['factory-call:' .. name]
+        if #classes > 0 and bindings then
+            addFactoryClasses(self, classes, name, uri, bindings, rootOf(self, uri).priority, true)
+        end
+        return #classes > 0 and classes or aliases, #classes > 0
+    end
+
+    local root = rootOf(self, uri)
+    local classes = globalClasses(self, name, uri)
+    local classPriority = classes[1]?.priority
+    local aliases = {}
+    local selected
+    for source, nodes in pairs(self:getAliasDeclarations(name) or {}) do
+        local owner = rootOf(self, source)
+        local priority = owner.priority
+        if priority > root.priority or classPriority and priority <= classPriority then
+            goto continue
+        end
+        if selected and selected ~= owner then
+            if selected == root or selected.priority > priority then
+                goto continue
+            end
+            if owner == root or priority > selected.priority then
+                aliases = {}
+            end
+        end
+        selected = owner
+        collect(aliases, source, nodes, priority)
+        ::continue::
+    end
+    if #aliases > 0 then
+        table.sort(aliases, comesBefore)
+        return aliases, false
+    end
+    return classes, #classes > 0
+end
+
+--- 收集当前位置可见的类和别名名称。
+---@param uri Uri
+---@return table<string, true>
+function VM:getTypeCompletionNames(uri)
+    local names = {}
+    local priority = rootOf(self, uri).priority
+    local hasFactories = self.declarations['factory:declaration']
+    for key, sources in pairs(self.declarations) do
+        local name = key:match('^class:(.*)$') or key:match('^alias:(.*)$')
+        local candidate = not name and hasFactories and key:match('^factory%-call:(.*)$')
+        if candidate then
+            name = candidate
+        end
+        if name and not names[name] then
+            for source, nodes in pairs(sources) do
+                if rootOf(self, source).priority <= priority then
+                    if not candidate then
+                        names[name] = true
+                        break
+                    end
+                    for _, binding in ipairs(nodes) do
+                        local class = self:getFactoryClass(source, binding, name)
+                        if class and self.files[source]?.kind[class.node] == 'string' then
+                            names[name] = true
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for name in pairs(self:getBindings(uri)?.localTypes or {}) do
+        names[name] = true
+    end
+    return names
+end
+
+--- 在实际类及其继承链中查找声明，保留泛型父类的实参。
+---@param actual VM.Type
+---@param target VM.TypeDeclaration
+---@param visited? table<Uri, table<integer, boolean>>
+---@return VM.Type?
+function VM:findAncestor(actual, target, visited)
+    local classes = actual.classes
+    if not classes then
+        return nil
+    end
+    for _, declaration in ipairs(classes) do
+        if declaration.uri == target.uri and declaration.node == target.node then
+            return actual
+        end
+    end
+    visited = visited or {}
+    local generic = require 'vm.generic'
+    for _, declaration in ipairs(classes) do
+        local seen = visited[declaration.uri] or {}
+        if not seen[declaration.node] then
+            seen[declaration.node] = true
+            visited[declaration.uri] = seen
+            local ast = assert(self.files[declaration.uri])
+            local node = generic.declarationBody(ast, declaration.node)
+            local bindings = generic.classBindings(self, declaration, actual.arguments)
+            while node do
+                if ast.kind[node] == 'cat-name' or ast.kind[node] == 'cat-generic' then
+                    local base, complete = ls.vm.evaluateType(self, declaration.uri, node, nil, bindings)
+                    if complete then
+                        local parent = ls.vm.asType(ls.vm.expandAliases(base))
+                        if parent then
+                            local found = self:findAncestor(parent, target, visited)
+                            if found then
+                                return found
+                            end
+                        end
+                    end
+                end
+                node = ast.next[node]
+            end
+        end
+    end
+end

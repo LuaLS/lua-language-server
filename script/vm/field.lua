@@ -5,6 +5,7 @@ local fieldKey = require 'vm.field-key'
 local matchesDynamicField = fieldKey.matchesDynamicField
 local isDynamicFieldKey = fieldKey.isDynamicFieldKey
 local classField = require 'vm.class-field'
+local classInitializer = require 'vm.class-initializer'
 local fieldEntries = classField.fieldEntries
 local basicTypeClasses = classField.basicTypeClasses
 local classFieldNames = classField.classFieldNames
@@ -1455,9 +1456,7 @@ local function globalReceiverClasses(context, uri, ast, receiver)
     if not certain then
         return nil
     end
-    return {
-        { uri = source, node = node, filename = source:match('[^/\\]+$') or source },
-    }
+    return vm:getBoundClasses(uri, source, node)
 end
 
 ---@param context VM.Evaluation
@@ -1465,10 +1464,10 @@ end
 ---@param ast LuaParser.Ast
 ---@param receiver? integer
 ---@param base? VM.Value
----@return VM.TypeDeclaration[]?
+---@return VM.TypeDeclaration?
 ---@return boolean? stable
 ---@return integer? origin
-local function localReceiverClasses(context, uri, ast, receiver, base)
+local function localReceiverClass(context, uri, ast, receiver, base)
     if not receiver or type(base) ~= 'table' then
         return nil
     end
@@ -1484,7 +1483,7 @@ local function localReceiverClasses(context, uri, ast, receiver, base)
         if class and (ast.kind[initializer] == 'table' or source?.uri == uri) then
             local original, complete = ls.vm.evaluateLocalSource(context, uri, graph, binding)
             if complete and rawequal(base, original) then
-                return { { uri = uri, node = class, filename = uri:match('[^/\\]+$') or uri } },
+                return { uri = uri, node = class, filename = uri:match('[^/\\]+$') or uri },
                        not graph.reassignedLocals[binding], binding
             end
         end
@@ -1495,7 +1494,7 @@ local function localReceiverClasses(context, uri, ast, receiver, base)
     local origin = graph.tableClassBindings[source.node]
     if origin and origin ~= binding then
         local classNode = graph.classTypes[origin]
-        return { { uri = uri, node = classNode, filename = uri:match('[^/\\]+$') or uri } }, false, origin
+        return { uri = uri, node = classNode, filename = uri:match('[^/\\]+$') or uri }, false, origin
     end
 end
 
@@ -1508,13 +1507,12 @@ end
 ---@return VM.Value?
 ---@return boolean
 function ls.vm.evaluateModuleValue(context, uri, ast, value, result)
-    local classes = localReceiverClasses(context, uri, ast, result, value)
-    if classes then
-        local name = ast.data[classes[1].node]
+    local binding = localReceiverClass(context, uri, ast, result, value)
+    if binding then
+        local name = ast.data[binding.node]
         if type(name) == 'string' then
-            -- 模块外读取同一个具名类时，也能看到其他文件为它补充的声明与方法。
-            local declarations, isClass = annotation.typeDeclarations(context.vm, uri, name)
-            local class = ls.vm.createType(name, isClass and declarations or classes)
+            local classes = context.vm:getBoundClasses(uri, uri, binding.node)
+            local class = ls.vm.createType(name, classes)
             class.owner = context.vm
             class.generation = context.vm.valueGeneration
             -- 类声明覆盖同名初始化项，其他成员保留具体值和跳转来源。
@@ -1566,9 +1564,9 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
         return nil, false, 'unknown'
     end
     local classes = globalReceiverClasses(context, uri, ast, receiver)
-    local localClasses, stable, origin = localReceiverClasses(context, uri, ast, receiver, base)
+    local binding, stable, origin = localReceiverClass(context, uri, ast, receiver, base)
     local value, resolved, status, skipNarrowing
-    local declarations = classes or type(key) == 'string' and localClasses
+    local declarations = classes or type(key) == 'string' and binding and context.vm:getBoundClasses(uri, uri, binding.node)
     if declarations then
         value, resolved, status = evaluateClassField(context.vm, declarations, key, queryStatus, nil, { source = 'declarations' })
         if not classes and origin and resolved and not queryStatus and status == 'found' and type(base) == 'table' then
@@ -1593,8 +1591,8 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
         end
         value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
     end
-    if status == 'missing' and localClasses and (queryStatus and stable or declarations ~= localClasses) then
-        local member, memberComplete, memberStatus = evaluateClassField(context.vm, localClasses, key, queryStatus, nil, {
+    if status == 'missing' and binding and (queryStatus and stable or not declarations) then
+        local member, memberComplete, memberStatus = evaluateClassField(context.vm, { binding }, key, queryStatus, nil, {
             source = not (queryStatus and stable) and 'declarations' or nil,
         })
         if memberStatus == 'found' then
@@ -1702,7 +1700,8 @@ function M:getMissingExportFields(uri, result)
         if not origin or graph.localOwners[origin] ~= ast.root then
             return nil
         end
-        local classes = localReceiverClasses(context, uri, ast, receiver, base)
+        local binding = localReceiverClass(context, uri, ast, receiver, base)
+        local classes = binding and self:getBoundClasses(uri, uri, binding.node)
         if not classes then
             return nil
         end
@@ -1748,6 +1747,56 @@ function M:getDeclaredClassFieldStatus(value, key)
     return status
 end
 
+--- 按接收者契约检查写入，不将实例自身的历史写入当作声明。
+---@param uri Uri
+---@param target integer
+---@param key string|number|boolean
+---@return VM.FieldStatus
+function M:getFieldWriteStatus(uri, target, key)
+    local ast = assert(self.files[uri])
+    local graph = assert(self:getGraph(uri))
+    local receiver = ast.first[target]
+    if not receiver then
+        return 'unknown'
+    end
+    local binding = graph.definitions[receiver]
+    local source, class = self:getClassTypeDeclaration(uri, receiver)
+    if not class and binding and graph.implicitMethodReads[receiver] then
+        source, class = self:getClassTypeDeclaration(uri, binding)
+    end
+    if source and class then
+        if not classInitializer.isExact(assert(self.files[source]), class)
+        or ast.kind[target] == 'method' and not graph.implicitMethodReads[receiver] then
+            return 'found'
+        end
+        local value = ls.vm.evaluateType(self, source, class)
+        return self:getDeclaredClassFieldStatus(value, key)
+    end
+    local value, complete = self:evaluate(uri, receiver)
+    if not complete then
+        return 'unknown'
+    end
+    local expanded, resolved = ls.vm.expandAliases(value)
+    local abstract = resolved and ls.vm.asType(expanded)
+    if not abstract then
+        return 'unknown'
+    end
+    if abstract.classes then
+        for _, declaration in ipairs(abstract.classes) do
+            if declaration.uri == uri and binding and declaration.binding == binding then
+                return 'found'
+            end
+        end
+        local _, _, status = evaluateClassField(self, abstract.classes, key, true, abstract.arguments)
+        return status
+    end
+    if abstract.fields then
+        local _, _, status = evaluateAbstractField(self, abstract, key, true, uri)
+        return status
+    end
+    return 'unknown'
+end
+
 --- 按类继承顺序查询嵌套路径上的类绑定写入。
 ---@param value? VM.Value
 ---@param path (string|number|boolean)[]
@@ -1788,13 +1837,9 @@ function M:getClassNestedFieldDefinitions(value, path)
         local base = annotation.declarationBody(ast, class.node)
         local bindings
         if ast.kind[base] == 'cat-generics' then
-            local parameters = annotation.genericParameters(self, class)
-            if not parameters or not target.arguments or #parameters ~= target.arguments.n then
+            bindings = annotation.classBindings(self, class, target.arguments)
+            if not bindings then
                 return nil
-            end
-            bindings = {}
-            for index, parameter in ipairs(parameters) do
-                bindings[parameter] = { target.arguments[index], n = 1 }
             end
             base = ast.next[base]
         end
@@ -1830,7 +1875,7 @@ local function classInitializerFieldDefinitions(context, classes, fieldName)
     for _, class in ipairs(classes) do
         local ast = vm.files[class.uri]
         local graph = vm:getGraph(class.uri)
-        if ast and graph then
+        if ast and graph and not classInitializer.isExact(ast, class.node) then
             local bindings = {}
             for binding, classNode in pairs(graph.classTypes or {}) do
                 if classNode == class.node then
@@ -1869,52 +1914,10 @@ end
 ---@param fieldName string
 ---@return VM.Declarations?
 function M:getClassFieldDefinitions(uri, className, fieldName)
-    local graph = self:getGraph(uri)
-    if not graph then
+    local classes, isClass = self:getTypeDeclarations(uri, className)
+    if not isClass then
         return nil
     end
-    ---@type VM.TypeDeclaration[]
-    local classes = {}
-    ---@type table<string, true>
-    local seen = {}
-    ---@param source Uri
-    ---@param nodes integer[]
-    local function collect(source, nodes)
-        local ast = self.files[source]
-        if not ast then
-            return
-        end
-        local filename = source:match('[^/\\]+$') or source
-        for _, node in ipairs(nodes) do
-            if ast.kind[node] == 'class' then
-                local key = '{}:{}' % { source, node }
-                if not seen[key] then
-                    seen[key] = true
-                    classes[#classes+1] = {
-                        uri = source,
-                        node = node,
-                        filename = filename,
-                    }
-                end
-            end
-        end
-    end
-    collect(uri, graph.localTypes[className] or {})
-    for source, nodes in pairs(self:getClassDeclarations(className) or {}) do
-        collect(source, nodes)
-    end
-    if #classes == 0 then
-        return nil
-    end
-    table.sort(classes, function (left, right)
-        if left.filename ~= right.filename then
-            return left.filename < right.filename
-        end
-        if left.uri ~= right.uri then
-            return left.uri < right.uri
-        end
-        return left.node < right.node
-    end)
     return self:withEvaluation(function (context)
         local definitions
         evaluateClassField(self, classes, fieldName, true, nil, {
@@ -1968,13 +1971,7 @@ end
 ---@return VM.Value?
 ---@return boolean
 function M:evaluateTableFieldForNavigation(uri, field)
-    local ast = assert(self.files[uri])
-    for _, annotation in ipairs(ast.tableFieldAnnotations[field] or {}) do
-        if ast.kind[annotation] == 'cat-type' and ast.first[annotation] then
-            return ls.vm.evaluateType(self, uri, ast.first[annotation])
-        end
-    end
-    return self:evaluate(uri, ast.first[field])
+    return ls.vm.evaluateTableField(self, uri, field)
 end
 
 --- 类预览允许逐个展示初始化项，无法求值的成员不影响同表其他字段。
@@ -2008,9 +2005,11 @@ end
 --- 因而不能把该初始化值当作完整的读点值存入流分析缓存。
 ---@param uri Uri
 ---@param nodeId integer
+---@param forHover? boolean
 ---@return VM.Value?
 ---@return boolean
-function M:evaluateForNavigation(uri, nodeId)
+---@return boolean? candidate
+function M:evaluateForNavigation(uri, nodeId, forHover)
     local ast = assert(self.files[uri])
     local value, complete = self:evaluate(uri, nodeId)
     if ast.kind[nodeId] == 'read' then
@@ -2026,11 +2025,22 @@ function M:evaluateForNavigation(uri, nodeId)
     if complete then
         return value, true
     end
+    if forHover then
+        local candidate = self:getCandidateSignature(uri, nodeId)
+        if candidate then
+            return candidate, true, true
+        end
+    end
     if source and target then
         if field and initializer then
-            return self:evaluate(source, initializer)
+            value, complete = self:evaluate(source, initializer)
+        else
+            value, complete = self:evaluateFieldWrite(source, target)
         end
-        return self:evaluateFieldWrite(source, target)
+        if forHover and ls.vm.isFunctionSignature(value) then
+            return nil, false
+        end
+        return value, complete
     end
     local root, path = ls.vm.fieldPathRoot(ast, nodeId)
     if root and path and #path > 0 and self:getGraph(uri)?.environments[root] == true then
@@ -2092,15 +2102,23 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
                 return definitions
             end
             if status == 'missing' then
-                local localClasses, stable = localReceiverClasses(context, uri, ast, receiver, base)
-                if localClasses then
+                local binding, stable = localReceiverClass(context, uri, ast, receiver, base)
+                if binding then
                     local classDefinitions
-                    evaluateClassField(self, localClasses, key, true, nil, {
-                        source = not stable and 'declarations' or nil,
-                        onDefinitions = function (locations)
-                            classDefinitions = ls.vm.mergeFieldSources(classDefinitions, locations)
-                        end,
+                    local function remember(locations)
+                        classDefinitions = ls.vm.mergeFieldSources(classDefinitions, locations)
+                    end
+                    local declarations = self:getBoundClasses(uri, uri, binding.node)
+                    evaluateClassField(self, declarations, key, true, nil, {
+                        source = 'declarations',
+                        onDefinitions = remember,
                     })
+                    if stable and not classDefinitions then
+                        evaluateClassField(self, { binding }, key, true, nil, {
+                            source = 'writes',
+                            onDefinitions = remember,
+                        })
+                    end
                     if classDefinitions then
                         return classDefinitions
                     end
@@ -2556,8 +2574,11 @@ end
 local function completionClass(vm, uri, receiverId)
     local source, node = vm:getClassTypeDeclaration(uri, receiverId)
     local name = source and node and vm.files[source]?.data[node]
-    if source and type(name) == 'string' then
+    if source and node and type(name) == 'string' then
         local value, complete = ls.vm.evaluateNamedType(vm, source, name)
+        if complete and ls.vm.asType(value)?.classes and source ~= uri then
+            value.classes = vm:getBoundClasses(uri, source, node)
+        end
         if complete then
             return value
         end
@@ -2601,17 +2622,7 @@ local function collectNumericKeys(vm, keys, value, classValue)
             end
             visited[identity] = true
             local ast = assert(vm.files[class.uri])
-            local bindings
-            local arguments = abstract?.arguments
-            if arguments then
-                local parameters = annotation.genericParameters(vm, class)
-                if parameters and #parameters == arguments.n then
-                    bindings = {}
-                    for index, name in ipairs(parameters) do
-                        bindings[name] = { arguments[index], n = 1 }
-                    end
-                end
-            end
+            local bindings = annotation.classBindings(vm, class, abstract?.arguments)
             for _, entry in ipairs(fieldEntries(ast, class.node)) do
                 if ast.data[entry] == 'index' or ast.data[entry] == 'index-optional' then
                     local key, keyComplete = ls.vm.evaluateType(vm, class.uri, ast.first[entry], nil, bindings)
@@ -2990,6 +3001,11 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys)
             end
         end
         ::NEXT_FIELD_WRITE::
+    end
+    for key in pairs(names) do
+        if not vm:canAccessMember(uri, receiverId, key) then
+            names[key], records[key] = nil, nil
+        end
     end
     return names, records
 end

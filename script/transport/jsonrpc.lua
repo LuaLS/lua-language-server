@@ -45,20 +45,30 @@ local function decodeHead(reader)
     return head
 end
 
+--- 只读取一条消息的头和正文，stdio 线程只向主线程传递正文字符串。
 ---@param reader JSONRPC.Reader
----@return table?
----@return table?
-function M.decode(reader)
+---@return string?
+function M.readContent(reader)
     local head = decodeHead(reader)
     if not head then
-        return nil, nil
+        return nil
     end
     local len = tonumber(head['content-length'])
     if math.type(len) ~= 'integer' or len <= 0 then
-        return nil, nil
+        return nil
     end
     local content = reader(len)
     if not content or #content ~= len then
+        return nil
+    end
+    return content
+end
+
+---@param content? string
+---@return table?
+---@return table?
+function M.decodeContent(content)
+    if not content then
         return nil, nil
     end
     ---@type any

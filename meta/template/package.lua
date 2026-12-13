@@ -1,10 +1,10 @@
 ---@meta package
 
---[[@@@ alias(local, transparent) Module<T>
+--[[@@@ alias(transparent) Module<T>
 return c.moduleReturn(c.args.T)
 ]]
 
---[[@@@ alias(local) ModName string
+--[[@@@ alias ModName string
 @definition
 return c.findModules(c.text):map(c.definition)
 @hover

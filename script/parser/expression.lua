@@ -159,7 +159,7 @@ local function create(context)
                         end
                         pendingAnnotations[#pendingAnnotations+1] = annotation
                         if ast.kind[annotation] == 'cat-async' then
-                            pendingAsync = true
+                            pendingAsync = annotation
                         end
                     end
                 end
@@ -215,7 +215,7 @@ local function create(context)
                         local functionKind = ast.kind[functionNode]
                         if functionKind ~= 'paren' then
                             if functionKind == 'function' then
-                                ast.asyncFunctions[functionNode] = true
+                                ast.asyncFunctions[functionNode] = pendingAsync
                             end
                             break
                         end
@@ -340,7 +340,7 @@ local function create(context)
                 end
                 if annotation then
                     if not ast.trailingAnnotations[annotation] and ast.kind[annotation] == 'cat-async' then
-                        pendingAsync = true
+                        pendingAsync = annotation
                     end
                     if  inCall and position and not ast.trailingAnnotations[annotation]
                     and tokens:rowcol(position) > tokens:rowcol(finish) then
@@ -377,7 +377,7 @@ local function create(context)
                     local functionKind = ast.kind[functionNode]
                     if functionKind ~= 'paren' then
                         if functionKind == 'function' then
-                            ast.asyncFunctions[functionNode] = true
+                            ast.asyncFunctions[functionNode] = pendingAsync
                         end
                         break
                     end
@@ -518,7 +518,7 @@ local function create(context)
                     if allowsSuffix and not method and annotationBeforeFieldSuffix(position) then
                         local annotation = context.parseComment(position, token)
                         if ast.kind[annotation] == 'cat-async' then
-                            pendingAsync = true
+                            pendingAsync = annotation
                         end
                         goto continue
                     end
@@ -533,7 +533,7 @@ local function create(context)
                  or (token == '[' and (safe or not text:find('^%[=*%[', position + 1)))) then
                 ---@cast position -nil
                 callee = fieldAccess(callee, token, position, start, safe)
-                pendingAsync = pendingAsync and token == ':'
+                pendingAsync = token == ':' and pendingAsync or nil
                 goto continue
             elseif token == '(' then
                 tokens:next()
@@ -582,7 +582,7 @@ local function create(context)
             if pendingAsync then
                 local functionNode = uniqueFunctionArgument(callee)
                 if functionNode then
-                    ast.asyncFunctions[functionNode] = true
+                    ast.asyncFunctions[functionNode] = pendingAsync
                 end
                 pendingAsync = nil
             end

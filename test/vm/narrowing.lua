@@ -1114,7 +1114,7 @@ if value == 'ready' then
         use(value)
     end
 end
-]], { 'any', 'any', 'number', '4' })
+]], { 'any', '"ready"', 'number', '4' })
 
 expectReadTypes([[
 ---@type 'red' | 'blue'
@@ -1632,11 +1632,28 @@ return value
 ]], { 'boolean', 'true' })
 
 local noReturn = [[
----@noreturn
+---@return never
 local function fail()
     error('缺少值')
 end
 ]]
+
+local function expectAfterCall(declaration, expected)
+    expectReadTypes(maybeString .. declaration .. '\n' .. [[
+local function stop() end
+if value == nil then stop() end
+return value
+]], { 'string | nil', expected })
+end
+
+expectAfterCall('---@return never # stops here', 'string')
+expectAfterCall('---@return string, never', 'string')
+expectAfterCall('---@type fun(): never', 'string')
+expectAfterCall('---@return never | string', 'string | nil')
+expectAfterCall('---@return never?', 'string | nil')
+expectAfterCall('---@return ... never', 'string | nil')
+expectAfterCall('---@overload fun(): string\n---@return never', 'string | nil')
+expectAfterCall('---@return never\n---@overload fun(): string', 'string | nil')
 
 expectReadTypes(maybeString .. noReturn .. [[
 local f = fail
@@ -2259,3 +2276,17 @@ t.f = function ()
     local result = t.f
 end
 ]], { 'function' })
+
+do
+    local prefix = [[
+---@param source string?
+---@param value string?
+local function outer(source, value)
+    value = source
+    if not value then return end
+    local function read() return value end
+]]
+    expectReadTypes(prefix .. '    return read\nend', { 'string | nil', 'string | nil', 'string' })
+    expectReadTypes(prefix .. '    value = nil\n    return read\nend',
+        { 'string | nil', 'string | nil', 'string | nil', 'string' })
+end

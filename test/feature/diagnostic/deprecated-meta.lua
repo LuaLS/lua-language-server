@@ -207,7 +207,7 @@ end
     scope:buildRoots({})
     local metaRoot
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             metaRoot = root
         end
     end
@@ -254,7 +254,7 @@ local current = shell.current
     scope:buildRoots({})
     local metaRoot
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             metaRoot = root
         end
     end
@@ -297,7 +297,7 @@ return values, table.<?create?>(<?'invalid'?>, 2)
         scope:buildRoots({})
         local metaRoot
         for _, root in ipairs(scope.roots) do
-            if root.kind == 'meta' then
+            if root.kind == 'builtin' then
                 metaRoot = root
             end
         end
@@ -345,7 +345,7 @@ collectgarbage('not-an-opt')
     scope:buildRoots({})
     local metaRoot
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             metaRoot = root
         end
     end
@@ -390,7 +390,7 @@ end
     scope:buildRoots({})
     local metaRoot
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             metaRoot = root
         end
     end

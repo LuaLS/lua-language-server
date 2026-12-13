@@ -154,6 +154,53 @@ App.service = create()
     scope.vm:publish(part, nil)
 end)
 
+TEST_FRAME([[
+---@class Person
+local Person = {}
+---@param other Person
+function Person.read(other)
+    return other.<?name?>, other.<?age?>
+end
+]], function (marks, uri, scope)
+    local source = scope.uri / 'constructor.lua'
+    local text = [[
+local function create()
+    ---@class Person
+    local self = { name = 'Alice', ['age'] = 12 }
+    return self
+end
+---@type Person
+local extra = { unrelated = true }
+return create
+]]
+    local file <close> = ls.file.setServerText(source, text)
+    assert(scope:awaitSnapshot(source))
+    local offset = marks['?'][1][1]
+    local view = assert(ls.feature.hover(uri, offset))
+    lt.assertEquals(view.items[1].label, "(field) other.name: 'Alice'")
+    for i, key in ipairs { 'name', "'age'" } do
+        local targets = ls.feature.definition(uri, marks['?'][i][1])
+        lt.assertEquals(#targets, 1)
+        lt.assertEquals(targets[1].uri, source)
+        lt.assertEquals(targets[1].range[1], assert(text:find(key, 1, true)) - 1)
+    end
+    local names = {}
+    for _, item in ipairs(ls.feature.completion(uri, offset)) do
+        names[item.label] = true
+    end
+    assert(names.name and names.age and not names.unrelated)
+    for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diagnostic.code ~= 'undefined-field')
+    end
+    file:setServerText('---@class Person\nlocal second = { name = "Bob" }\n' .. text)
+    assert(scope:awaitSnapshot(source))
+    lt.assertEquals(#ls.feature.definition(uri, offset), 2)
+    file:setServerText((text:gsub('name = ', 'title = ')))
+    assert(scope:awaitSnapshot(source))
+    lt.assertEquals(#ls.feature.definition(uri, offset), 0)
+    scope.vm:publish(source, nil)
+end)
+
 -- 标准库 require 读取类绑定的导出契约，保留额外成员及其定义。
 TEST_FRAME('', function (_, uri, scope)
     scope:buildRoots({})
@@ -216,6 +263,29 @@ return t
     assert(signature[2].label:find("function require(modname: 'contract')", 1, true), signature[2].label)
     assert(signature[2].label:find('-> ExportContract', 1, true), signature[2].label)
     assert(signature[2].label:find('loaderdata: unknown | nil', 1, true), signature[2].label)
+    local wrapped = [[
+local old = require
+---@type $old
+require = function (name)
+    local value, path = old(name)
+    return value, path
+end
+local api = require('contract')
+return api
+]]
+    local call = assert(wrapped:find("require('contract')", 1, true))
+    local wrappedView = hover(wrapped, "require('contract')")
+    lt.assertEquals(wrappedView[2].label, signature[2].label)
+    local help = assert(ls.feature.calls.help(scope, caller, scope.vm.files[caller], wrapped, call + 8))
+    lt.assertEquals(help.signatures[1].label, signature[2].label)
+    local foundWrapper = false
+    for _, target in ipairs(ls.feature.definition(caller, call)) do
+        if target.uri == caller and target.range[1] == assert(wrapped:find('require =', 1, true)) - 1 then
+            foundWrapper = true
+        end
+    end
+    assert(foundWrapper)
+    lt.assertEquals(hover(wrapped, 'api')[1].label, 'local api: ExportContract')
     local loader = "local _, data = require 'contract'\nreturn data.path"
     lt.assertEquals(hover(loader, 'data.path')[1].label, 'local data: unknown | nil')
     user:setClientText(loader, 1)
@@ -395,6 +465,64 @@ return m.x
     local value, complete = scope.vm:getMainReturn(caller)
     lt.assertEquals(complete, true)
     lt.assertEquals(value, 42)
+    local loader = workspace.uri / 'loader.lua'
+    local loaderCode = [[
+---@generic T: ModName
+---@param name T
+---@return Module<T>
+function lazyrequire(name) end
+]]
+    local loaderFile <close> = ls.file.setServerText(loader, loaderCode)
+    assert(scope:awaitSnapshot(loader))
+    local function checkLoader(code, uri, file, expectedTarget, expectedValue)
+        file:setServerText(code)
+        assert(scope:awaitSnapshot(uri))
+        local path = assert(code:find("'sample'", 1, true)) + 2
+        lt.assertEquals(ls.feature.definition(uri, path)[1]?.uri, expectedTarget)
+        lt.assertEquals(ls.feature.hover(uri, path)?.items[2]?.label, '模块')
+        lt.assertEquals(ls.feature.completion(uri, path)[1]?.kind, ls.spec.CompletionItemKind.Module)
+        local result, resolved = scope.vm:getMainReturn(uri)
+        lt.assertEquals(resolved, true)
+        lt.assertEquals(result, expectedValue)
+    end
+    local customCode = callerCode:gsub('require', 'lazyrequire')
+    checkLoader(customCode, caller, callerFile, target, 42)
+    local nested = workspace.uri / 'other' / 'caller.lua'
+    local nestedTarget = workspace.uri / 'other' / 'sample.lua'
+    local nestedCall <close> = ls.file.setServerText(nested, '')
+    local nestedFile <close> = ls.file.setServerText(nestedTarget, 'return { x = 99 }')
+    workspace.uriSet[nested] = true
+    workspace.uriSet[nestedTarget] = true
+    assert(scope:awaitSnapshot(nestedTarget))
+    checkLoader(customCode, nested, nestedCall, nestedTarget, 99)
+    for _, uri in ipairs { nested, nestedTarget } do
+        workspace.uriSet[uri] = nil
+        scope.vm:publish(uri, nil)
+    end
+    loaderFile:setServerText('---@alias ModName integer\n---@alias Module<T> boolean\n' .. loaderCode)
+    assert(scope:awaitSnapshot(loader))
+    local function typeSource(name)
+        local text = assert(scope:getDocument(loader)).text
+        local start = assert(text:find('generic', 1, true))
+        local places = ls.feature.definition(loader, assert(text:find(name, start, true)))
+        lt.assertEquals(#places, 1)
+        return places[1].uri
+    end
+    lt.assertEquals(typeSource('ModName'), loader)
+    local document = assert(scope:getDocument(loader))
+    local selected = assert(ls.feature.rename.target(scope, document.ast, document.text, assert(document.text:find('ModName'))))
+    local edits = assert(ls.feature.rename.locations(scope, loader, selected, 'ProjectName', { delay = function () end }))
+    lt.assertEquals(#edits, 2)
+    for _, edit in ipairs(edits) do
+        lt.assertEquals(edit.uri, loader)
+    end
+    checkLoader(callerCode, caller, callerFile, target, 42)
+    loaderFile:setServerText(loaderCode)
+    assert(scope:awaitSnapshot(loader))
+    lt.assertEquals(typeSource('ModName'), packageUri)
+    lt.assertEquals(typeSource('Module'), packageUri)
+    scope.vm:publish(loader, nil)
+
     local alternate = workspace.uri / 'other' / 'sample' / 'init.lua'
     local alternateFile <close> = ls.file.setServerText(alternate, 'return { x = 99 }')
     workspace.uriSet[alternate] = true

@@ -128,3 +128,24 @@ function ls.vm.getTableArrayElements(value)
     end
     return elements
 end
+
+--- 按字段注解或初始化表达式求单个表成员，不依赖同表其他成员。
+---@param vm VM
+---@param uri Uri
+---@param field integer
+---@param bindings? table<string, VM.ValuePack?>
+---@return VM.Value?
+---@return boolean
+function ls.vm.evaluateTableField(vm, uri, field, bindings)
+    local ast = assert(vm.files[uri])
+    for _, annotation in ipairs(ast.tableFieldAnnotations[field] or {}) do
+        if ast.kind[annotation] == 'cat-type' and ast.first[annotation] then
+            return ls.vm.evaluateType(vm, uri, ast.first[annotation], nil, bindings)
+        end
+    end
+    local child = ast.first[field]
+    if ast.kind[field] == 'table-index' then
+        child = ast.next[child]
+    end
+    return vm:evaluate(uri, child)
+end

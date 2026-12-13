@@ -59,22 +59,22 @@
 
 | v3 规则 | 核对结果 |
 | --- | --- |
-| ambiguity-1 | 保留为默认值补括号的显式重构。旧版依靠字面量和运算符推测意图，未默认报警。 |
-| cast-local-type | assign-type-mismatch 覆盖显式赋值契约。首值推断能否限制后续重赋值仍是独立策略。 |
-| cast-type-mismatch | 现有 unknown-cast-variable 查找变量，未比较强制转换前后类型。需区分显式覆盖与误写。 |
-| different-requires | 新路径检索有多个合法搜索器。旧版按同一文件的不同模块名字面量告警，是否允许别名待定。 |
-| duplicate-set-field | duplicate-index 处理表构造内重键。跨语句函数再次赋值可能是合法替换，需明确生命周期。 |
-| inject-field | undefined-field、missing-fields 分别检查未知读取和缺字段。额外写入受类的开放性和 exact 契约影响。 |
-| invisible | 补全可过滤非公开字段，尚无 private/protected 访问诊断。需明确接收者与继承边界。 |
-| missing-local-export-doc | missing-global-doc 针对全局。局部导出是否强制文档独立于类型正确性，旧配置默认关闭。 |
-| no-unknown | 旧版按展示名判断。新 VM 区分 unknown、可空 unknown 与 any。不能把未知值等同允许任意操作。 |
-| not-yieldable | await-in-sync 检查调用点，旧版还检查传入的异步回调，依赖调用关联契约。 |
-| unknown-operator | v3 依赖固定运算符映射。新解析器的可用注解和扩展符号需先确定统一集合。 |
-| unnecessary-assert | 旧实现按特殊全局名与恒真条件判断。应由签名提供断言契约，不能依赖可重绑函数的名字。 |
-| unreachable-code | code-after-break 只覆盖子集，整块不可达还依赖分支恒真、返回与不返回调用。 |
-| codestyle-check | 宿主提供格式化库，格式化编辑与样式诊断入口独立。旧样式诊断默认关闭。 |
-| name-style-check | 依赖命名规则配置与样式库，旧版默认关闭。 |
-| spell-check | 依赖词典和样式库，旧版默认关闭。 |
+| ambiguity-1 | 已恢复主动诊断。V3 注册为 Warning、Any。默认值的结合顺序可能悄悄改变结果，显式括号消歧后不报。保留已实现的补括号重构。 |
+| cast-local-type | 2026-12-13 已定案。初值推断不限制后续重赋值，读点类型随控制流变化。显式契约由 assign-type-mismatch 检查，不单独恢复此规则。 |
+| cast-type-mismatch | 2026-12-14 已实现。普通 `@cast` 和内联 `@as` 按转换前流类型检查，仅在可证完全不相交时报告。增减式豁免，诊断不阻止转换。 |
+| different-requires | 2026-12-13 已定案，待实现。`ModName` 只查找模块。`RequireName` 复用其编辑能力，并表示按模块名加载和缓存，供标准库与自定义加载器参与多名称加载检查。 |
+| duplicate-set-field | 2026-12-13 已实现。仅检查同一文件、同一直线执行路径上未读取即被覆盖的方法。先读取旧方法再包装不报告。表构造内重键仍由 duplicate-index 处理。 |
+| inject-field | 2026-12-13 已实现。普通类的类表和方法接收者可扩展成员，外部实例写入须命中已有成员或索引签名。`exact` 类沿用 v3，初始化表、类表和方法内也限制新增字段，允许在类表上声明冒号方法。 |
+| invisible | 2026-12-14 已实现。类访问权限与成员声明文件权限取并集，字段支持括号组合，方法支持多标签。补全与访问诊断共用判断。 |
+| missing-local-export-doc | 已确认通过元编程实现，默认关闭。仅检查本文件直接导出的函数和模块表第一层公开函数，不递归，不检查其他文件定义的函数。待实现。 |
+| cannot-infer-type | 已实现形参、回调和局部初始化的源头检查，默认关闭。未标注形参隐式回退到 `any` 时也要提示。显式标注和可推断的形参不报，尽量只在源头提示一次。V4 采用 `cannot-infer-type`，配置与抑制注解长期兼容旧 ID，补全、文档、快速修复和 LSP 统一输出新 ID。跨文件传播去重待评估。原始需求见 [#328](https://github.com/LuaLS/lua-language-server/issues/328)。 |
+| not-yieldable | 已实现。用 `@async f` 和内联 `async[f] fun` 声明传播契约。调用方按声明判断，函数体内违反契约的调用就地报告，仅缺少声明时推断传播关系。回调约束检查、await-in-sync 和 await 行内提示共用签名判断。普通调用链按 awaitPropagate 仅传播行内提示，提示开关不影响诊断。 |
+| unknown-operator | 已实现。独立声明、类内简写、类调用和比较返回值的规则见 [Operator](../../openspec/changes/rewrite-ast-vm/design.md#运算符声明2026-12-14-已实现)。 |
+| unnecessary-assert | 2026-12-13 确认不恢复。V3 在合并 PR #3128 当天因误报过多停用（`09900e7da`）。静态类型无法证明运行时检查多余，保留普通 `@narrow`。 |
+| unreachable-code | 已实现。默认标灰控制流终止、常量条件、路径矛盾和明确不正常返回的调用所排除的代码。仅凭注解或普通返回类型推断出的不可达分支不标灰。合入 code-after-break，同一段只提示一次，暂不增加配置。 |
+| trailing-space | 保留 Lua 专有检查。跳过长字符串、单行注释、文档注释及长注释内部的空白，保护 Markdown 硬换行。 |
+| lowercase-global | 保留 Information 等级，允许用户自行关闭。 |
+| codestyle-check、name-style-check、spell-check | V3 默认关闭，宿主转发第三方库的诊断。三项均推迟到最后评估，暂不迁移，不影响格式化。 |
 
 ### 实测
 
@@ -185,12 +185,10 @@ v3 注册了 48 个方法，当前注册了 23 个，共有 22 个同名方法�
 
 ### 诊断语义差额：另行逐码核对
 
-- **LSP-29 — 对账 v3 诊断生产者与现行语义。** 路由已恢复不代表诊断规则全量恢复。v3 `script/core/diagnostics/` 与当前 [providers](../../script/feature/diagnostic/providers) 对照，以下 16 个 v3 名称没有对应现行独立 provider，也未在现行 providers 中找到同名产出：
-  - ambiguity-1、cast-local-type、cast-type-mismatch、different-requires、duplicate-set-field；
-  - inject-field、invisible、missing-local-export-doc；
-  - no-unknown、not-yieldable、unknown-operator、unnecessary-assert、unreachable-code；
-  - codestyle-check、name-style-check、spell-check。
-  - 这只是待核对候选，不是已确认全部必须照搬：逐码检查新语义是否已由其他诊断承接、已有暂缓决定、旧行为是否仍合理；确认后再补正反例、白名单及范围断言。源码风格/拼写检查也需核对外部依赖和配置。
+- **LSP-29 — 对账 v3 诊断生产者与现行语义。** 路由已恢复不代表诊断规则全量恢复。v3 `script/core/diagnostics/` 与当前 [providers](../../script/feature/diagnostic/providers) 对照，当前状态见上方对账表。
+  - 待恢复或整合：different-requires。
+  - 待通过元编程恢复：missing-local-export-doc。最后评估：codestyle-check、name-style-check、spell-check。
+  - duplicate-set-field、inject-field 已实现。cast-local-type 由现有规则承接。
   - `missing-fields` 已有独立 provider。`undefined-env-child` 已由 `undefined-global.lua` 产出，不能因没有同名文件重复列为缺失。复核已有规则的覆盖边界以[诊断事实台账](../skills/luals-server-dev/references/facts/)和现行测试为准；旧例对照见[迁移阻碍报告](./archive/migration-blockers.md)。
   - 对外恢复依赖 LSP-08/09/11；旧例对账完成不代表这里的协议和诊断覆盖验收已完成。
 
@@ -209,7 +207,8 @@ v3 注册了 48 个方法，当前注册了 23 个，共有 22 个同名方法�
   - 文档高亮在尚未发布的语法快照上仅做词法绑定，保留当前补全视图。快照正式发布时接管同一份绑定。字段按静态路径和稳定局部别名匹配，无法证明一致的动态键与重绑别名不跨对象合并。标签跳转与高亮共享绑定诊断收集的可见目标。
   - 2026-12-13 继续检查自举。独立 stdio 访问 12 处符号和模块字符串，核对 hover 与 definition。VS Code 复验 EventLoop、VM:prepareGraph、bee.time.monotonic 和 bee.copy_options.overwrite_existing。具名 @meta 优先于路径匹配，@meta _ 不参与导入，匿名 @meta 沿用文件路径。局部表字段直接绑定类表时，跨模块保留类字段契约与其他初始化成员。Scope.vm 明确声明 VM，日志通道直接绑定非空断言返回值。
   - 同日复测 323 个项目文件，工作区诊断 9.193 秒，68 条 Hint，错误、警告、信息均为 0，GC 后 Lua 堆 104.36 MiB。代码块按起点二分并沿外层查找。工作区先调度尚未完成控制流的超大文件（本轮以 16384 个 AST 节点为界），减少其他文件首次读取模块时的同步建图。修改普通文件保留已有路径命中，配置、文件集及具名 meta 发布变化时刷新。两轮独立进程打开旧项目，均未观察到连续执行超过 100 ms 的协程；同下方 compiler.lua 场景，共 6 次编辑、144 次补全，全部包含 abs，中位 7 ms、P95 31 ms、最慢 74 ms。完整文件诊断中位 386 ms，最长连续片段 45 ms。样本最大值有波动，冷启动仍可能按需同步构图。
-  - 待讨论事项。跨文件全局表的其他字段求值失败时，静态路径可能足以跳到唯一的工厂函数，但调用返回值仍不确定。尝试在调用求值失败时普遍采用导航来源，在当时的自举扫描中出现 42 条非 Hint 诊断，已撤回试验。后续评估仅限交互查询的签名恢复，以及如何隔离导航结果与诊断缓存。闭包是否继承可证明未再改写的局部变量判空结果也暂未扩展。
+  - 2026-12-13 已实现。跨文件全局表的其他字段求值失败时，静态路径可能足以跳到唯一的工厂函数，但调用返回值仍不确定。尝试在调用求值失败时普遍采用导航来源，在当时的自举扫描中出现 42 条非 Hint 诊断，已撤回试验。仅悬浮和签名帮助可展示唯一且无已知冲突的候选声明。返回值按位置保留已知部分，无法推断的项显示 `unknown?`，不影响 VM 求值或诊断。见[验收清单](../../openspec/changes/rewrite-ast-vm/tasks.md)。
+  - 2026-12-13 已实现。闭包可继承外层局部变量在创建点成立的非空事实。只在判空前赋值不妨碍继承。若创建后仍有可达写入、循环可回到写入点或其他闭包可能改写绑定，保守处理。
   - 2026-12-13 对比 `28d5d8707`，旧项目 `compiler.lua` 在末尾编辑 3 轮，停键 350 ms 后每 35 ms 请求一次数学库成员补全，每轮 24 次并核对 abs。独立 stdio 进程计时，72 次往返中位数均为 7 ms，P95 从 50 降至 29 ms，最大值从 64 降至 43 ms。文件诊断三轮中位数从 515 降至 409 ms，最长连续执行从 77 降至 14 ms。自举项目扫描 323 个文件，工作区诊断墙钟 9.127 秒，68 条 Hint。本轮扫描中未记录超过 100 ms 的协程执行片段。阈值用于定位热点，单轮极值不作为保证。
   - 2026-12-13 在旧项目的 `script/vm/compiler.lua` 尾部逐字输入，v4 独立 stdio 进程等待首次工作区诊断完成后测得日志类 15 个成员，点号补全含一次详情请求 79 ms。输入点号至语法错误发布 24 ms，删除至清除 25 ms。完整单文件规则计算 701–785 ms，另有 350 ms 静默期，超出 100 ms 目标。优先分析 `await-in-sync` 和 `need-check-nil`。自举项目独立扫描 323 个 Lua 文件，工作区诊断墙钟 9.408 秒，68 条 Hint，其他级别为 0。
   - 2026-12-12，VS Code 自举窗口 `main.lua` 的 EventLoop 返回 14 项，首次请求 248 ms，后续 12、13、12 ms，单项解析 0–2 ms。服务日志按接收请求到写响应计时。旧项目 2813 行 compiler.lua 的单次编辑中，130 个成员的补全仍有超过 1 秒的样本，连续输入另测。
@@ -258,6 +257,19 @@ v3 注册了 48 个方法，当前注册了 23 个，共有 22 个同名方法�
   - 关闭诊断与 Tracy 的独立进程对照。首次 VM 补全 367 → 352 ms，首次 math 补全 76 → 9 ms。VM 在点号前停顿 450 ms，后续三次中位数 90 → 79 ms。首次 VM 仍需对模块依赖和多处类扩展求值，冷启动可继续测量。自举扫描 322 个项目文件，诊断阶段 9.419 秒，69 条 Hint。
 
 - [ ] **冷文件内存策略（2026-12-12 用户建议，后续评估）。** 当前优先优化耗时。后续单独测量长期未访问文件，尤其是 meta 文件以及语义依赖单向的文件，区分快照、绑定、流分析与求值结果各自的保留量。比较按需丢弃可重建中间结果、压缩存储和二进制序列化，参考 `D:/github/utility` 的序列化库。评估重新访问延迟、依赖失效、节点身份和维护成本后再决定是否实施。
+
+- [ ] **第三方库配置的工作区信任（v3 3.19.4）。** 服务端 `3118a3da0` 和上层插件 `08941a0` 的差异、受限配置与加载回归见 [OpenSpec 任务](../../openspec/changes/rewrite-ast-vm/tasks.md)「第三方库配置的工作区信任」。与 Plugin 分别验收。
+
+- [ ] **Plugin 恢复时检查工作区信任。** 加载前按 OpenSpec 的「Plugin 工作区信任」任务验收，参考 v3 的 `test/tclient/tests/plugin-trust.lua`。保留未受信任工作区中的 Custom 沙盒功能。
+
+- [x] **重载方法补全的接收者展示（2026-12-13）。** 每条重载独立识别接收者，裸 self 可推断声明类。冒号补全省去接收者，点号补全只保留一个。实机验证 GCHost.bindGC 的表和函数两条候选均只提示 obj，插入文本及诊断见 7.4c-METHOD-RECEIVER。
+
+- [ ] **实机空前缀补全耗时（2026-12-13）。** V4 自举工作区重启并加载后，通过 VS Code Operator 在 `script/feature/calls.lua` 的 hints 排序回调起点请求补全（当时为 191 行 23 列）。verb 日志中两次重启首个请求分别约 1237、560 ms，返回 1016 项，重复请求约 161 ms。独立 stdio 进程等待 397 份诊断后，该处改动前后均约 40–50 ms。后续对齐客户端配置、打开文档和请求时序，分开测量全局候选、文档信息和响应编码，暂未确定归因。
+- [x] **自举启动期间的协程让出（2026-12-13）。** 按请求与响应时间核实 `main.lua` 第 45 行的两段阻塞。工作区加载完成后，首次悬浮 `ls.eventLoop` 从 363 ms 降至 146 ms，随后首次 `ls.` 补全从 363 ms 降至 98 ms。悬浮保持 `EventLoop`，补全保持 31 项。独立进程对照和剩余耗时见 [OpenSpec 任务](../../openspec/changes/rewrite-ast-vm/tasks.md)「冷启动的全局读取」。
+- [x] **首次请求直接补全（2026-12-13）。** 已复查输入排队。按 80 ms 间隔将 `ls.` 补到 `ls.ev`，三次响应中位耗时从 268、194、119 ms 降至 154、80、7 ms。普通全局名跳过无关的 `@cast` 接收者求值，stdio 在线程内读完整条消息后再交给主线程。首次仍有约 130 ms 连续计算，重复补全约 15 ms。对照条件见 [OpenSpec 任务](../../openspec/changes/rewrite-ast-vm/tasks.md)「冷启动连续输入」。
+
+- [x] **验证客户端重复启动（2026-12-13）。** 插件串行处理启动、停止和授权重启，等待旧客户端释放，再注册新悬浮。客户端生命周期测试 6 项通过。两个 Insiders 窗口重新加载插件后，分别在 v4 自举和 v3 仓库中验证 v4 服务，重启后直接请求悬浮均得到预期类型。v4 的首次悬浮约 1.1–1.2 秒，v3 仓库中约 0.5 秒。
+  - 开发模式曾有一次标准输出工作线程创建失败，底层通道错误也可能表示事件对象初始化失败。另一次卡死停在同一启动阶段，尚未证明两者同因。参考 v3 改用 `bee.filesystem` 查找调试器，避免多个线程并发启动外部命令。之后默认和开发模式各 100 次独立 stdio 初始化、关闭与退出全部通过，耗时中位数分别为 105 和 128 ms。
 
 ## 不应误列的“恢复任务”
 

@@ -5,7 +5,7 @@
 
 ## 3.19.4
 `2026-12-13`
-* `SECURITY` VS Code Restricted Mode now skips external third-party library configurations. We recommend updating promptly.
+* `SECURITY` VS Code Restricted Mode now skips external third-party library configurations. We recommend updating promptly. Thanks to Jorian Woltjer of Aikido Security for reporting this issue.
 
 ## 3.19.3
 `2026-12-13`

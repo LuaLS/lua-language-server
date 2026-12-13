@@ -3,6 +3,14 @@
 ## Unreleased
 <!-- Add all new changes here. They will be moved under a version at release -->
 
+## 3.19.3
+`2026-12-13`
+* `SECURITY` Fixed a plugin loading issue in VS Code Restricted Mode. We recommend updating promptly. Thanks to Lai Pradith for reporting this issue.
+* `FIX` Declining or dismissing the plugin trust prompt now prevents the plugin from loading.
+* `FIX` Type inference now distinguishes numeric and boolean table keys from their string equivalents, such as `1` and `"1"`.
+* `FIX` The spell checker now offers to add a word to the dictionary even when no spelling suggestions are available.
+* `FIX` The CLI now displays the output paths when documentation export finishes.
+
 ## 3.19.2
 `2026-10-13`
 * `NEW` Setting `Lua.completion.requireFunction` to choose what the auto-require completion inserts (e.g. `import` instead of `require`)

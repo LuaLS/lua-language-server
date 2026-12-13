@@ -170,6 +170,9 @@ Symbol              <-  ({} {
 ---@field touch?            integer
 ---@field module?           string
 ---@field async?            boolean
+---@field asyncPos?         integer
+---@field default?          boolean
+---@field additional?       boolean
 ---@field versions?         table[]
 ---@field names?            parser.object[]
 ---@field path?             string

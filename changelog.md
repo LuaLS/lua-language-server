@@ -2,6 +2,7 @@
 
 ## Unreleased
 <!-- Add all new changes here. They will be moved under a version at release -->
+* `NEW` Support inline default values (`= <default>`) in LuaDoc annotations for `@param`, `@field`, `fun(...)` / `@overload` parameters, and inline `{ ... }` table type fields (e.g. `---@param age? number = 18`, `---@field host string = "localhost"`, `fun(x: number, y?: number = 0)`). Supports literals, `{}`, dotted identifiers (e.g. `math.huge`), and backtick expressions (e.g. `` `os.clock()` ``); defaulted parameters and fields are treated as optional without narrowing their declared type, defaults are displayed in hover, signature help, completion, and semantic highlighting, and mismatched literal defaults are reported via `default-type-mismatch` [#2349](https://github.com/LuaLS/lua-language-server/issues/2349) [#1813](https://github.com/LuaLS/lua-language-server/discussions/1813)
 
 ## 3.19.4
 `2026-12-13`

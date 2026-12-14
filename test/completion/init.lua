@@ -122,3 +122,4 @@ end
 
 require 'completion.common'
 require 'completion.continue'
+require 'completion.doc_default'

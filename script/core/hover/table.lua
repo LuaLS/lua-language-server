@@ -6,34 +6,21 @@ local guide    = require 'parser.guide'
 ---@param uri uri
 ---@param keys string[]
 ---@param nodeMap table<string, vm.node>
+---@param defaultMap table<string, string|false>
 ---@param reachMax integer
-local function buildAsHash(uri, keys, nodeMap, reachMax)
+local function buildAsHash(uri, keys, nodeMap, defaultMap, reachMax)
     local lines = {}
     lines[#lines+1] = '{'
     for _, key in ipairs(keys) do
-        local node        = nodeMap[key]
-        local isOptional  = node:isOptional()
-        if isOptional then
-            node = node:copy()
-            node:removeOptional()
-        end
-        local ifr         = vm.getInfer(node)
-        local typeView    = ifr:view(uri, 'unknown')
-        local literalView = ifr:viewLiterals()
-        if literalView then
-            lines[#lines+1] = ('    %s%s: %s = %s,'):format(
-                key,
-                isOptional and '?' or '',
-                typeView,
-                literalView
-            )
-        else
-            lines[#lines+1] = ('    %s%s: %s,'):format(
-                key,
-                isOptional and '?' or '',
-                typeView
-            )
-        end
+        local node       = nodeMap[key]
+        local isOptional = node:isOptional()
+        local valueView  = vm.getInfer(node):viewLiterals() or defaultMap[key] or nil
+        lines[#lines+1] = ('    %s%s: %s%s,'):format(
+            key,
+            isOptional and '?' or '',
+            vm.viewNonOptional(node, uri, 'unknown'),
+            valueView and (' = ' .. valueView) or ''
+        )
     end
     if reachMax > 0 then
         lines[#lines+1] = ('    ...(+%d)'):format(reachMax)
@@ -141,6 +128,8 @@ end
 local function getNodeMap(uri, fields, keyMap)
     ---@type table<string, vm.node>
     local nodeMap = {}
+    ---@type table<string, string|false>
+    local defaultMap = {}
     for _, field in ipairs(fields) do
         local key = vm.viewKey(field, uri)
         if not key or not keyMap[key] then
@@ -153,9 +142,16 @@ local function getNodeMap(uri, fields, keyMap)
         else
             nodeMap[key] = node:copy()
         end
+        if field.type == 'doc.field'
+        or field.type == 'doc.type.field' then
+            local def = vm.getDefault(field)
+            local defView = vm.viewDefault(def) or false
+            local cur = defaultMap[key]
+            defaultMap[key] = (cur == nil or cur == defView) and defView or false
+        end
         ::CONTINUE::
     end
-    return nodeMap
+    return nodeMap, defaultMap
 end
 
 ---@async
@@ -204,7 +200,7 @@ return function (source, level)
         end
     end
 
-    local nodeMap = getNodeMap(uri, fields, map)
+    local nodeMap, defaultMap = getNodeMap(uri, fields, map)
 
     local isConsts = true
     for i = 1, #keys do
@@ -221,7 +217,7 @@ return function (source, level)
     if isConsts then
         result = buildAsConst(uri, keys, nodeMap, reachMax)
     else
-        result = buildAsHash(uri, keys, nodeMap, reachMax)
+        result = buildAsHash(uri, keys, nodeMap, defaultMap, reachMax)
     end
 
     --if timeUp then

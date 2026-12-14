@@ -9,6 +9,16 @@ local config         = require 'config'
 local linkedTable    = require 'linked-table'
 local client         = require 'client'
 
+local DefaultTokenStyle = {
+    integer = { define.TokenTypes.number,   define.TokenModifiers.static   },
+    number  = { define.TokenTypes.number                                   },
+    string  = { define.TokenTypes.string,   define.TokenModifiers.static   },
+    boolean = { define.TokenTypes.keyword,  define.TokenModifiers.readonly },
+    ['nil'] = { define.TokenTypes.keyword,  define.TokenModifiers.readonly },
+    table   = { define.TokenTypes.operator                                 },
+    code    = { define.TokenTypes.string,   define.TokenModifiers.abstract },
+}
+
 local Care = util.switch()
     : case 'getglobal'
     : case 'setglobal'
@@ -725,6 +735,34 @@ local Care = util.switch()
             finish     = source.finish,
             type       = define.TokenTypes.decorator,
         }
+    end)
+    : case 'doc.default'
+    : call(function (source, options, results)
+        if not options.annotation then
+            return
+        end
+        results[#results+1] = {
+            start  = source.eqPos,
+            finish = source.eqPos + 1,
+            type   = define.TokenTypes.operator,
+        }
+        local style = DefaultTokenStyle[source.kind]
+        if style then
+            results[#results+1] = {
+                start      = source.start,
+                finish     = source.finish,
+                type       = style[1],
+                modifieres = style[2],
+            }
+        elseif source.kind == 'name' then
+            for s, e in source.raw:gmatch('()[^.]+()') do
+                results[#results+1] = {
+                    start  = source.start + s - 1,
+                    finish = source.start + e - 1,
+                    type   = s == 1 and define.TokenTypes.variable or define.TokenTypes.property,
+                }
+            end
+        end
     end)
 
 ---@param results table

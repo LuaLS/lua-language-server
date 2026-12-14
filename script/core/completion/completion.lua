@@ -236,13 +236,13 @@ local function buildFunctionSnip(source, value, oop)
 end
 
 local function buildDetail(source)
-    local types = vm.getInfer(source):view(guide.getUri(source))
-    local literals = vm.getInfer(source):viewLiterals()
-    if literals then
-        return types .. ' = ' .. literals
-    else
-        return types
+    local ifr   = vm.getInfer(source)
+    local types = ifr:view(guide.getUri(source))
+    local value = ifr:viewLiterals()
+    if not value then
+        value = vm.viewDefault(vm.getDefault(source))
     end
+    return value and (types .. ' = ' .. value) or types
 end
 
 ---@return string?
@@ -960,6 +960,12 @@ local function checkFunctionArgByDocParam(state, word, startPos, results)
             results[#results+1] = {
                 label = doc.param[1],
                 kind  = define.CompletionItemKind.Interface,
+                id    = stack(doc, function (newDoc) ---@async
+                    return {
+                        detail      = buildDetail(newDoc),
+                        description = newDoc.comment and newDoc.comment.text or nil,
+                    }
+                end),
             }
         end
     end

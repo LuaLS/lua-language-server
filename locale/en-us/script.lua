@@ -165,6 +165,8 @@ DIAG_MISSING_RETURN                   =
 'Annotations specify that a return value is required here.'
 DIAG_RETURN_TYPE_MISMATCH             =
 'Annotations specify that return value #{index} has a type of `{def}`, returning value of type `{ref}` here instead.'
+DIAG_DEFAULT_TYPE_MISMATCH            =
+'Cannot assign default value `{ref}` to `{def}`.'
 DIAG_UNKNOWN_OPERATOR                 =
 'Unknown operator `{}`.'
 DIAG_UNREACHABLE_CODE                 =
@@ -372,6 +374,10 @@ PARSER_LUADOC_ERROR_DIAG_MODE           =
 '<diagnostic mode> incorrect.'
 PARSER_LUADOC_MISS_LOCAL_NAME           =
 '<local name> expected.'
+PARSER_LUADOC_MISS_DEFAULT_VALUE        =
+'<default value> expected.'
+PARSER_LUADOC_VARARG_DEFAULT            =
+'Vararg parameter cannot have a default value.'
 
 SYMBOL_ANONYMOUS        =
 '<Anonymous>'

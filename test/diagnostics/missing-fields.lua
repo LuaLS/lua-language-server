@@ -587,4 +587,50 @@ TEST [[
 local t = {y = 1}
 ]]
 
+-- Default values in @field (with and without `?`) imply optionality
+TEST [[
+---@class Config
+---@field name string
+---@field host? string = "localhost"
+---@field port integer = 8080
+---@field retries number = 3
+---@field [string] boolean = false
+
+---@type Config
+local ok = {
+    name = "app",
+}
+
+---@type Config
+local bad = <!{}!>
+]]
+
+TEST [[
+---@class PartialBase
+---@field req string
+
+---@class (partial) PartialSub : PartialBase
+---@field port integer = 8080
+
+---@type PartialSub
+local ok = {}
+]]
+
+TEST [[
+---@class BaseConfig
+---@field id integer
+---@field host string = "localhost"
+
+---@class SubConfig : BaseConfig
+---@field port integer = 8080
+
+---@type SubConfig
+local ok = {
+    id = 1,
+}
+
+---@type SubConfig
+local bad = <!{}!>
+]]
+
 --

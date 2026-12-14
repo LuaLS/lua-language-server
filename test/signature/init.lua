@@ -466,3 +466,5 @@ x(<??>)
 }
 
 config.set(nil, "Lua.type.inferParamType", false)
+
+require 'signature.doc_default'

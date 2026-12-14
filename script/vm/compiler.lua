@@ -374,6 +374,7 @@ local function resolveFieldWithMap(field, resolved)
         extends  = newExtends,
         visible  = field.visible,
         optional = field.optional,
+        default  = field.default,
     }
 end
 
@@ -1391,6 +1392,17 @@ local function compileForVars(source, target)
     return false
 end
 
+---@param source parser.object
+---@param argNode vm.node
+local function propagateOptional(source, argNode)
+    if argNode:isOptional() then
+        local node = vm.getNode(source)
+        if node then
+            node:addOptional()
+        end
+    end
+end
+
 ---@param func parser.object
 ---@param source parser.object
 ---@return true? # 是否找到可用的参数类型。
@@ -1415,6 +1427,7 @@ local function compileFunctionParam(func, source)
                         vm.setNode(source, an)
                     end
                 end
+                propagateOptional(source, argNode)
                 -- NOTE: keep existing behavior for function as argument which only set type based on the 1st match
                 return true
             end
@@ -1448,6 +1461,7 @@ local function compileFunctionParam(func, source)
                         vm.setNode(source, an)
                     end
                 end
+                propagateOptional(source, argNode)
                 found = true
             end
         end
@@ -1518,6 +1532,7 @@ local function compileFunctionParam(func, source)
                             found = true
                         end
                     end
+                    propagateOptional(source, argNode)
                 end
             end
             ::continue::
@@ -1556,6 +1571,7 @@ local function compileFunctionParam(func, source)
                                             found = true
                                         end
                                     end
+                                    propagateOptional(source, argNode)
                                 end
                             end
                         end)
@@ -2568,7 +2584,10 @@ local compilerSwitch = util.switch()
         if not source.extends then
             return
         end
-        vm.setNode(source, vm.compileNode(source.extends))
+        local node = vm.setNode(source, vm.compileNode(source.extends))
+        if source.optional then
+            node:addOptional()
+        end
     end)
     : case 'doc.vararg'
     : call(function (source)

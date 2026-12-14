@@ -89,6 +89,9 @@ local function getDefNode(funcNode, i, classGenericMap)
                             newNode:merge(pn)
                         end
                     end
+                    if paramNode:isOptional() then
+                        newNode:addOptional()
+                    end
                     defNode:merge(newNode)
                 else
                     defNode:merge(paramNode)

@@ -1098,3 +1098,117 @@ LuaDoc [[
         },
     },
 }
+
+LuaDoc [[
+---@param age? number = 18 User's age
+]]
+{
+    type   = "doc",
+    start  = 0,
+    finish = 10000,
+    parent = "<IGNORE>",
+    [1]    = {
+        type            = "doc.param",
+        start           = 10,
+        finish          = 26,
+        range           = 37,
+        parent          = "<IGNORE>",
+        comment         = {
+            type   = "doc.tailcomment",
+            start  = 27,
+            finish = 37,
+            parent = "<IGNORE>",
+            text   = "User's age",
+        },
+        default         = {
+            type   = "doc.default",
+            start  = 24,
+            finish = 26,
+            parent = "<IGNORE>",
+            eqPos  = 22,
+            kind   = "integer",
+            raw    = "18",
+            [1]    = 18,
+        },
+        extends         = {
+            type        = "doc.type",
+            start       = 15,
+            finish      = 21,
+            parent      = "<IGNORE>",
+            firstFinish = 21,
+            types       = {
+                [1] = {
+                    type   = "doc.type.name",
+                    start  = 15,
+                    finish = 21,
+                    parent = "<IGNORE>",
+                    [1]    = "number",
+                },
+            },
+        },
+        firstFinish     = 26,
+        optional        = true,
+        originalComment = "<IGNORE>",
+        param           = {
+            type   = "doc.param.name",
+            start  = 10,
+            finish = 13,
+            parent = "<IGNORE>",
+            [1]    = "age",
+        },
+    },
+}
+
+LuaDoc [[
+---@field retries number = 3
+]]
+{
+    type   = "doc",
+    start  = 0,
+    finish = 10000,
+    parent = "<IGNORE>",
+    [1]    = {
+        type            = "doc.field",
+        start           = 10,
+        finish          = 28,
+        range           = 28,
+        parent          = "<IGNORE>",
+        field           = {
+            type   = "doc.field.name",
+            start  = 10,
+            finish = 17,
+            parent = "<IGNORE>",
+            [1]    = "retries",
+        },
+        bindComments    = {
+        },
+        default         = {
+            type   = "doc.default",
+            start  = 27,
+            finish = 28,
+            parent = "<IGNORE>",
+            eqPos  = 25,
+            kind   = "integer",
+            raw    = "3",
+            [1]    = 3,
+        },
+        extends         = {
+            type        = "doc.type",
+            start       = 18,
+            finish      = 24,
+            parent      = "<IGNORE>",
+            firstFinish = 24,
+            types       = {
+                [1] = {
+                    type   = "doc.type.name",
+                    start  = 18,
+                    finish = 24,
+                    parent = "<IGNORE>",
+                    [1]    = "number",
+                },
+            },
+        },
+        optional        = true,
+        originalComment = "<IGNORE>",
+    },
+}

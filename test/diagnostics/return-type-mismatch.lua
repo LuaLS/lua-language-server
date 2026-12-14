@@ -165,3 +165,12 @@ local function f()
     return <!true!>
 end
 ]]
+
+-- Omitted `?` with default value makes parameter nullable (`number?`)
+TEST [[
+---@param age number = 18
+---@return number
+local function f(age)
+    return <!age!>
+end
+]]

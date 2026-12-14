@@ -6,6 +6,8 @@ local util       = require 'utility'
 
 ---@type table<integer, string?>, table<integer, integer?>, table<integer, integer?>, table<integer, string|integer|nil>, table<integer, string?>
 local TokenTypes, TokenStarts, TokenFinishs, TokenContents, TokenMarks
+---@type string
+local DocText
 ---@type integer
 local Ci
 ---@type integer
@@ -54,7 +56,7 @@ StringDef           <-  {'"'}
                         {~(Esc / !"'" .)*~} -> 1
                         ("'"?)
                     /   '[' {:eq: '='* :} '['
-                        =eq -> LongStringMark
+                        %LongStringMark
                         {(!StringClose .)*} -> 1
                         StringClose?
 StringClose         <-  ']' =eq ']'
@@ -76,7 +78,7 @@ EChar               <-  'a' -> ea
                     /   ([0-9] [0-9]? [0-9]?) -> Char10
                     /   ('u{' {X16*} '}')    -> CharUtf8
 Symbol              <-  ({} {
-                            [:|,;<>()?+#{}*]
+                            [:|,;<>()?+#{}*=]
                         /   '[]'
                         /   '...'
                         /   '['
@@ -119,7 +121,7 @@ Symbol              <-  ({} {
         end
         return ''
     end,
-    LongStringMark = function (back)
+    LongStringMark = m.Cb('eq') / function (back)
         return '[' .. back .. '['
     end,
     Name = function (start, content, finish)
@@ -162,6 +164,13 @@ Symbol              <-  ({} {
 
 ---@alias parser.visibleType 'public' | 'protected' | 'private' | 'package'
 
+---@alias parser.doc.defaultKind 'integer' | 'number' | 'string' | 'boolean' | 'nil' | 'table' | 'name' | 'code'
+
+---@class parser.doc.default : parser.object
+---@field eqPos  integer
+---@field kind   parser.doc.defaultKind
+---@field raw    string
+
 ---@class parser.object
 ---@field literal           boolean
 ---@field signs             parser.object[]
@@ -171,7 +180,7 @@ Symbol              <-  ({} {
 ---@field module?           string
 ---@field async?            boolean
 ---@field asyncPos?         integer
----@field default?          boolean
+---@field default?          parser.doc.default|boolean
 ---@field additional?       boolean
 ---@field versions?         table[]
 ---@field names?            parser.object[]
@@ -188,6 +197,7 @@ Symbol              <-  ({} {
 local function parseTokens(text, offset)
     Ci = 0
     Offset = offset
+    DocText = text
     TokenTypes    = {}
     TokenStarts   = {}
     TokenFinishs  = {}
@@ -354,6 +364,124 @@ local function slideToNextLine()
     parseTokens(nextComment.text:sub(2), nextComment.start + 2)
 end
 
+local ValidIdent       = (m.R('az', 'AZ', '\x80\xff') + m.P'_') * (m.R('az', 'AZ', '09', '\x80\xff') + m.P'_')^0
+local ValidDefaultName = ValidIdent * (m.P'.' * ValidIdent)^0 * -1
+
+local NumSym = { ['+'] = true, ['-'] = true, ['.'] = true }
+
+local function parseDefaultNumber(tp, content)
+    if not (tp == 'integer'
+        or (tp == 'symbol' and (content == '-' or content == '.'))
+        or (tp == 'name' and content:find('^%d'))) then
+        return nil
+    end
+    local firstIdx, lastIdx = Ci + 1, Ci + 1
+    while TokenFinishs[lastIdx] + 1 == TokenStarts[lastIdx + 1] do
+        local ntp = TokenTypes[lastIdx + 1]
+        if ntp ~= 'integer' and ntp ~= 'name' and not (ntp == 'symbol' and NumSym[TokenContents[lastIdx + 1]]) then
+            break
+        end
+        lastIdx = lastIdx + 1
+    end
+    local raw = DocText:sub(TokenStarts[firstIdx], TokenFinishs[lastIdx])
+    local val = tonumber(raw)
+    if not val then
+        return nil
+    end
+    Ci = lastIdx
+    return math.type(val) == 'integer' and 'integer' or 'number', raw, val
+end
+
+local BracketDelta = { ['('] = 1, ['{'] = 1, ['['] = 1, [')'] = -1, ['}'] = -1, [']'] = -1 }
+
+local function skipMalformedDefault(stopSymbols)
+    local depth = 0
+    while true do
+        local tp, c = peekToken()
+        local delta = tp == 'symbol' and BracketDelta[c] or 0
+        if not tp or (tp == 'symbol' and depth == 0 and (stopSymbols[c] or delta == -1)) then
+            break
+        end
+        depth = depth + delta
+        nextToken()
+    end
+end
+
+local TableDefaultStopSymbols = { [','] = true, [';'] = true }
+local FuncDefaultStopSymbols  = { [','] = true }
+
+local function attachDefault(parent, isVararg, stopSymbols)
+    if TokenContents[Ci + 1] ~= '=' or TokenTypes[Ci + 1] ~= 'symbol' then
+        return
+    end
+    nextToken()
+    local eqPos    = getStart()
+    local eqFinish = getFinish()
+
+    local tp, content = peekToken()
+    local start = tp and (TokenStarts[Ci + 1] + Offset)
+    local kind, raw, val
+    if tp == 'string' then
+        local text = DocText:sub(TokenStarts[Ci + 1], TokenFinishs[Ci + 1])
+        local st   = compile(text, 'String')
+        if st.ast and #st.errs == 0 then
+            nextToken()
+            kind, raw, val = 'string', text, content
+        end
+    elseif tp == 'code' and content and content:find('%S') then
+        raw = DocText:sub(TokenStarts[Ci + 1], TokenFinishs[Ci + 1])
+        nextToken()
+        kind, val = 'code', content
+    elseif tp == 'symbol' and content == '{' and checkToken('symbol', '}', 2) then
+        nextToken()
+        nextToken()
+        kind, raw, val = 'table', '{}', '{}'
+    elseif tp then
+        kind, raw, val = parseDefaultNumber(tp, content)
+        if not kind and tp == 'name' then
+            if content == 'true' or content == 'false' then
+                kind, raw, val = 'boolean', content, content == 'true'
+            elseif content == 'nil' then
+                kind, raw, val = 'nil', 'nil', nil
+            elseif ValidDefaultName:match(content) then
+                kind, raw, val = 'name', content, content
+            end
+            if kind then
+                nextToken()
+            end
+        end
+    end
+
+    if not kind and stopSymbols then
+        skipMalformedDefault(stopSymbols)
+    end
+    if isVararg then
+        pushWarning {
+            type   = 'LUADOC_VARARG_DEFAULT',
+            start  = eqPos,
+            finish = getFinish(),
+        }
+    elseif kind then
+        parent.default = {
+            type   = 'doc.default',
+            start  = start,
+            finish = getFinish(),
+            eqPos  = eqPos,
+            parent = parent,
+            kind   = kind,
+            raw    = raw,
+            [1]    = val,
+        }
+        parent.optional = true
+    else
+        pushWarning {
+            type   = 'LUADOC_MISS_DEFAULT_VALUE',
+            start  = eqFinish,
+            finish = eqFinish,
+        }
+    end
+end
+
 local function parseTable(parent)
     if not checkToken('symbol', '{', 1) then
         return nil
@@ -407,6 +535,9 @@ local function parseTable(parent)
             field.extends = parseType(field)
             if not field.extends then
                 break
+            end
+            if field.extends.finish == field.extends.firstFinish then
+                attachDefault(field, nil, TableDefaultStopSymbols)
             end
             field.finish = getFinish()
             if needCloseParen then
@@ -592,6 +723,9 @@ local function  parseTypeUnitFunction(parent)
         if checkToken('symbol', ':', 1) then
             nextToken()
             arg.extends = parseType(arg)
+        end
+        if not arg.extends or arg.extends.finish == arg.extends.firstFinish then
+            attachDefault(arg, arg.name[1] == '...', FuncDefaultStopSymbols)
         end
         arg.finish = getFinish()
         typeUnit.args[#typeUnit.args+1] = arg
@@ -1205,8 +1339,12 @@ local docSwitch = util.switch()
             }
             return result
         end
+        local singleLine = result.extends.finish == result.extends.firstFinish
+        if singleLine then
+            attachDefault(result, result.param[1] == '...')
+        end
         result.finish = getFinish()
-        result.firstFinish = result.extends.firstFinish
+        result.firstFinish = singleLine and result.finish or result.extends.firstFinish
         return result
     end)
     : case 'return'
@@ -1266,8 +1404,8 @@ local docSwitch = util.switch()
                 or value == 'private'
                 or value == 'package' then
                     local tp2 = peekToken(1)
-                    local tp3 = peekToken(2)
-                    if tp2 == 'name' and not tp3 then
+                    local tp3, val3 = peekToken(2)
+                    if tp2 == 'name' and (not tp3 or (tp3 == 'symbol' and val3 == '=')) then
                         return false
                     end
                     result.visible = value
@@ -1294,14 +1432,18 @@ local docSwitch = util.switch()
             nextToken()
             result.optional = true
         end
-        result.extends = parseType(result)
-        if not result.extends then
+        local extends = parseType(result)
+        result.extends = extends
+        if not extends then
             pushWarning {
                 type   = 'LUADOC_MISS_FIELD_EXTENDS',
                 start  = getFinish(),
                 finish = getFinish(),
             }
             return nil
+        end
+        if extends.finish == extends.firstFinish then
+            attachDefault(result)
         end
         result.finish = getFinish()
         return result

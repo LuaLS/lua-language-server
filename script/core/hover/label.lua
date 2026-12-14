@@ -45,18 +45,22 @@ end
 ---@async
 ---@param level integer
 local function asValue(source, title, level)
-    local name    = buildName(source, false) or ''
-    local ifr     = vm.getInfer(source)
-    local type    = ifr:view(guide.getUri(source))
-    local literal = ifr:viewLiterals()
+    local name     = buildName(source, false) or ''
+    local uri      = guide.getUri(source)
+    local ifr      = vm.getInfer(source)
+    local literal  = ifr:viewLiterals()
+    local default  = not literal and vm.getDefault(source) or nil
+    local optional = default ~= nil and ifr.node:isOptional()
+    local type     = optional and vm.viewNonOptional(ifr.node, uri) or ifr:view(uri)
     local cont, maxLevel = buildTable(source, level)
     local pack = {}
     pack[#pack+1] = title
-    pack[#pack+1] = name .. ':'
+    pack[#pack+1] = name .. (optional and '?:' or ':')
     if vm.isAsync(source, true) then
         pack[#pack+1] = 'async'
     end
     if  cont
+    and not default
     and (  type == 'table'
         or type == 'any'
         or type == 'unknown'
@@ -64,9 +68,10 @@ local function asValue(source, title, level)
     else
         pack[#pack+1] = type
     end
-    if literal then
+    local value = literal or vm.viewDefault(default)
+    if value then
         pack[#pack+1] = '='
-        pack[#pack+1] = literal
+        pack[#pack+1] = value
     end
     if cont then
         pack[#pack+1] = cont
@@ -142,21 +147,30 @@ local function asField(source, level)
 end
 
 local function asDocFieldName(source)
-    local name = vm.viewKey(source, guide.getUri(source)) or '?'
-    local class
-    for _, doc in ipairs(source.bindGroup) do
-        if doc.type == 'doc.class' then
-            class = doc
-            break
+    local uri      = guide.getUri(source)
+    local name     = vm.viewKey(source, uri) or '?'
+    local default  = vm.getDefault(source)
+    local optional = (source.type == 'doc.type.field' and source.optional) or default ~= nil
+    local view     = not source.extends and 'unknown'
+                  or optional and vm.viewNonOptional(source.extends, uri)
+                  or vm.getInfer(source.extends):view(uri)
+    local prefix = ''
+    if source.type == 'doc.field' then
+        local className = '?'
+        if source.bindGroup then
+            for _, doc in ipairs(source.bindGroup) do
+                if doc.type == 'doc.class' then
+                    className = doc.class[1]
+                    break
+                end
+            end
         end
+        prefix = name:match(guide.namePatternFull) and (className .. '.') or className
     end
-    local view = vm.getInfer(source.extends):view(guide.getUri(source))
-    local className = class and class.class[1] or '?'
-    if name:match(guide.namePatternFull) then
-        return ('(field) %s.%s: %s'):format(className, name, view)
-    else
-        return ('(field) %s%s: %s'):format(className, name, view)
-    end
+    local defView = vm.viewDefault(default)
+    return ('(field) %s%s%s: %s%s'):format(
+        prefix, name, optional and '?' or '', view, defView and (' = ' .. defView) or ''
+    )
 end
 
 local function asString(source)
@@ -231,7 +245,8 @@ return function (source, oop, level)
     elseif source.type == 'doc.type.name'
     or     source.type == 'doc.enum.name' then
         return asDocTypeName(source)
-    elseif source.type == 'doc.field' then
+    elseif source.type == 'doc.field'
+    or     source.type == 'doc.type.field' then
         return asDocFieldName(source)
     end
 end

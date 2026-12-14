@@ -1,9 +1,10 @@
-local files      = require 'files'
-local vm         = require 'vm'
-local hoverLabel = require 'core.hover.label'
-local hoverDesc  = require 'core.hover.description'
-local guide      = require 'parser.guide'
-local lookback   = require 'core.look-backward'
+local files     = require 'files'
+local vm        = require 'vm'
+local buildName = require 'core.hover.name'
+local buildArgs = require 'core.hover.args'
+local hoverDesc = require 'core.hover.description'
+local guide     = require 'parser.guide'
+local lookback  = require 'core.look-backward'
 
 local function findNearCall(uri, ast, pos)
     local text  = files.getText(uri)
@@ -43,37 +44,32 @@ end
 
 ---@async
 local function makeOneSignature(source, oop, index)
-    local label = hoverLabel(source, oop, 0)
-    if not label then
+    if source.type ~= 'function'
+    and source.type ~= 'doc.type.function' then
         return nil
     end
-    -- 去掉返回值
-    label = label:gsub('%s*->.+', '')
-    local params = {}
-    local i = 0
-    local argStart, argLabel = label:match '()(%b())$'
-    local converted = argLabel
-        : sub(2, -2)
-        : gsub('%b<>', function (str)
-            return ('_'):rep(#str)
-        end)
-        : gsub('%b()', function (str)
-            return ('_'):rep(#str)
-        end)
-        : gsub('%b{}', function (str)
-            return ('_'):rep(#str)
-        end)
-        : gsub ('%b[]', function (str)
-            return ('_'):rep(#str)
-        end)
-        : gsub('[%(%)]', '_')
-
-    for start, finish in converted:gmatch '%s*()[^,]+()' do
-        i = i + 1
-        params[i] = {
-            label = {start + argStart - 1, finish - 1 + argStart},
+    local name   = buildName(source, oop)
+    local args   = buildArgs(source)
+    local prefix = string.format('%s%s %s('
+        , vm.isAsync(source) and '(async) ' or ''
+        , oop and '(method)' or 'function'
+        , name or ''
+    )
+    local startIdx = oop and 2 or 1
+    local params   = {}
+    local offset   = #prefix
+    for j = startIdx, #args do
+        local arg = args[j]
+        if j > startIdx then
+            offset = offset + 2
+        end
+        params[#params+1] = {
+            label = { offset, offset + #arg },
         }
+        offset = offset + #arg
     end
+    local label = prefix .. table.concat(args, ', ', startIdx) .. ')'
+    local i = #params
     -- 不定参数
     if index and index > i and i > 0 then
         local lastLabel = params[i].label

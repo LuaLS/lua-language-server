@@ -1,16 +1,24 @@
 local core       = require 'core.hover'
 local files      = require 'files'
 local catch      = require 'catch'
+local compare    = require 'compare'
 local config     = require 'config'
 local json       = require 'json'
 
 rawset(_G, 'TEST', true)
+
+local function trimBlock(text)
+    return text:gsub('^[\r\n]*(.-)[\r\n]*$', '%1'):gsub('\r\n', '\n')
+end
 
 ---@diagnostic disable: await-in-sync
 function TEST(script)
     return function (expect)
         local newScript, catched = catch(script, '?')
         files.setText(TESTURI, newScript)
+        local _ <close> = function ()
+            files.remove(TESTURI)
+        end
         local hover = core.byUri(TESTURI, catched['?'][1][1], 1)
         assert(hover)
         local value = hover:string():gsub('\r\n', '\n')
@@ -23,10 +31,22 @@ function TEST(script)
                 },
             },
         }))
-        expect = expect:gsub('^[\r\n]*(.-)[\r\n]*$', '%1'):gsub('\r\n', '\n')
-        local label = value:match('```lua[\r\n]*(.-)[\r\n]*```')
-        assert(expect == label)
-        files.remove(TESTURI)
+        if type(expect) == 'function' then
+            expect(value)
+        elseif type(expect) == 'table' then
+            local blocks = {}
+            for block in value:gmatch('```lua\n(.-)\n```') do
+                blocks[#blocks+1] = block
+            end
+            local expected = {}
+            for i, text in ipairs(expect) do
+                expected[i] = trimBlock(text)
+            end
+            assert(compare.eq(blocks, expected))
+        else
+            local label = value:match('```lua[\r\n]*(.-)[\r\n]*```')
+            assert(compare.eq(label, trimBlock(expect)))
+        end
     end
 end
 
@@ -2553,3 +2573,5 @@ global <?*?>
 (global) any
 ]]
 config.set(nil, 'Lua.runtime.version', nil)
+
+require 'hover.doc_default'

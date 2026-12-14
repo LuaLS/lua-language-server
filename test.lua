@@ -79,6 +79,7 @@ local function testAll()
     test 'crossfile'
     test 'highlight'
     test 'inlay_hint'
+    test 'semantic_tokens'
     test 'rename'
     test 'signature'
     test 'command'

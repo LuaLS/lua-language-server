@@ -472,6 +472,8 @@ config.diagnostics['codestyle-check']       =
 'Enable diagnostics for incorrectly styled lines.'
 config.diagnostics['count-down-loop']       =
 'Enable diagnostics for `for` loops which will never reach their max/limit because the loop is incrementing instead of decrementing.'
+config.diagnostics['default-type-mismatch'] =
+'Enable diagnostics for annotation default values whose type does not match the declared type.'
 config.diagnostics['deprecated']            =
 'Enable diagnostics to highlight deprecated API.'
 config.diagnostics['different-requires']    =

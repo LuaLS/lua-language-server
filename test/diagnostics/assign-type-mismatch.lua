@@ -479,3 +479,50 @@ t.a = 1
 t.a = 2
 return t
 ]]
+
+-- Default values in @field and inline table types: optional without narrowing
+TEST [[
+---@class Config
+---@field host? string = "localhost"
+---@field port integer = 8080
+
+---@type Config
+local cfg
+cfg.host = "example.com"
+cfg.host = nil
+cfg.port = 9000
+cfg.port = nil
+<!cfg.port!> = "bad"
+]]
+
+TEST [[
+---@type { timeout: number = 30, verbose?: boolean = false }
+local opts = {}
+opts.timeout = 60
+opts.timeout = nil
+opts.verbose = true
+opts.verbose = nil
+<!opts.timeout!> = "bad"
+]]
+
+TEST [[
+---@type { timeout?: number }
+local partial
+
+---@type { timeout: number = 30, verbose: boolean = false }
+local opts = partial
+]]
+
+TEST [[
+---@type { a: string }
+local hasA
+
+---@type { b: number }
+local hasB
+
+---@type { a: string, b: number = 1, c?: boolean = false }
+local ok = hasA
+
+---@type { a: string, b: number = 1, c?: boolean = false }
+local <!bad!> = hasB
+]]

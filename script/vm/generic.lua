@@ -68,12 +68,14 @@ local function cloneObject(source, resolved)
     end
     if source.type == 'doc.type.arg' then
         local newArg = {
-            type    = source.type,
-            start   = source.start,
-            finish  = source.finish,
-            parent  = source.parent,
-            name    = source.name,
-            extends = cloneObject(source.extends, resolved)
+            type     = source.type,
+            start    = source.start,
+            finish   = source.finish,
+            parent   = source.parent,
+            name     = source.name,
+            optional = source.optional,
+            default  = source.default,
+            extends  = cloneObject(source.extends, resolved)
         }
         return newArg
     end
@@ -97,12 +99,14 @@ local function cloneObject(source, resolved)
         }
         for i, field in ipairs(source.fields) do
             local newField = {
-                type    = field.type,
-                start   = field.start,
-                finish  = field.finish,
-                parent  = newTable,
-                name    = cloneObject(field.name, resolved),
-                extends = cloneObject(field.extends, resolved),
+                type     = field.type,
+                start    = field.start,
+                finish   = field.finish,
+                parent   = newTable,
+                name     = cloneObject(field.name, resolved),
+                optional = field.optional,
+                default  = field.default,
+                extends  = cloneObject(field.extends, resolved),
             }
             newTable.fields[i] = newField
         end

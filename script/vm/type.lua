@@ -254,7 +254,7 @@ local function checkValue(parent, child, mark, errs)
                     end
                     return false
                 end
-                local pvalues = vm.compileNode(pfield.extends)
+                local pvalues = vm.compileNode(pfield)
                 if vm.isSubType(uri, cvalues, pvalues, mark, errs) == false then
                     if errs then
                         errs[#errs+1] = 'TYPE_ERROR_TABLE_FIELD_DISMATCH'

@@ -13,6 +13,7 @@ local function main()
     unitTest 'grammar_check'
     unitTest 'syntax_check'
     unitTest 'luajit_ext'
+    unitTest 'doc_default'
     --unitTest 'guide'
     --unitTest 'perform'
 

@@ -372,6 +372,10 @@ PARSER_LUADOC_ERROR_DIAG_MODE           =
 '<diagnostic mode> incorrect.'
 PARSER_LUADOC_MISS_LOCAL_NAME           =
 '<local name> expected.'
+PARSER_LUADOC_MISS_DEFAULT_VALUE        =
+'<default value> expected.'
+PARSER_LUADOC_VARARG_DEFAULT            =
+'Vararg parameter cannot have a default value.'
 
 SYMBOL_ANONYMOUS        =
 '<Anonymous>'

@@ -144,3 +144,11 @@ local x
 
 local s = x?:upper()
 ]]
+
+-- Omitted `?` with default value still implies nullable parameter
+TEST [[
+---@param cfg table = {}
+local function start(cfg)
+    return <!cfg!>.host
+end
+]]

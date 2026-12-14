@@ -414,3 +414,68 @@ f(child)
 ]]
 
 config.set(nil, 'Lua.type.checkTableShape', false)
+
+-- Default values in @param, fun(...), @overload: optional without narrowing
+TEST [[
+---@param name string
+---@param age number = 18
+---@param mode? "r"|"w" = "r"
+local function open(name, age, mode) end
+
+open("a", 42, "w")
+open("a", nil, nil)
+open("a", <!true!>, <!"x"!>)
+]]
+
+TEST [[
+---@type fun(x: number, y: number = 0): number
+local f
+
+f(1, 5)
+f(1, nil)
+f(1, <!"bad"!>)
+]]
+
+TEST [[
+---@overload fun(name: string, age: number = 18)
+local function addPerson(name, age) end
+
+addPerson("Alice", 25)
+addPerson("Alice", nil)
+addPerson("Alice", <!"bad"!>)
+]]
+
+TEST [[
+---@class Box<T>
+local Box = {}
+
+---@param val T = nil
+function Box:set(val) end
+
+---@type Box<string>
+local b
+b:set("ok")
+b:set(nil)
+b:set(<!123!>)
+]]
+
+config.set(nil, 'Lua.type.checkTableShape', true)
+
+TEST [[
+---@class DefaultShapeCfg
+---@field name string
+---@field port integer = 8080
+
+---@param cfg DefaultShapeCfg
+local function apply(cfg) end
+
+local ok1 = { name = "ok" }
+local ok2 = { name = "ok", port = 9000 }
+local bad = { port = 9000 }
+
+apply(ok1)
+apply(ok2)
+apply(<!bad!>)
+]]
+
+config.set(nil, 'Lua.type.checkTableShape', false)

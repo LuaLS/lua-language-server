@@ -95,3 +95,38 @@ local m
 m.xx = 1 -- OK
 m.<!yy!> = 1 -- Warning
 ]]
+
+-- Default values in @field and inline table types do not break inject-field
+TEST [[
+---@class Config
+---@field host? string = "localhost"
+---@field port integer = 8080
+
+---@type Config
+local cfg
+cfg.host = "127.0.0.1"
+cfg.port = 3000
+cfg.<!extra!> = true
+]]
+
+TEST [[
+---@class (exact) ExactConfig
+---@field host? string = "localhost"
+---@field port integer = 8080
+local cfg = {
+    host = "127.0.0.1",
+    port = 3000,
+    <!extra!> = 1,
+}
+cfg.host = "0.0.0.0"
+cfg.port = 80
+cfg.<!unknown!> = true
+]]
+
+TEST [[
+---@type { timeout: number = 30, verbose?: boolean = false }
+local opts
+opts.timeout = 60
+opts.verbose = true
+opts.<!extra!> = 1
+]]

@@ -212,3 +212,12 @@ function m.ff(x) end
 
 m.ff(1)
 ]]
+
+TEST [[
+---@param name string
+---@param age number = 18
+local function f(name, age) end
+f("a")
+f("a", 20)
+f("a", 20, <!30!>)
+]]

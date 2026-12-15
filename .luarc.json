@@ -28,9 +28,6 @@
             "?/init.lua"
         ],
         "pathStrict": true,
-        "special": {
-            "test.require": "require"
-        },
         "nonstandardSymbol": [
             "?.",
             "?:",

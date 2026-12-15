@@ -169,3 +169,33 @@ publish(caller, "return ('text'):sub(1)")
 expect(caller, 'boolean')
 vm:publish(project, nil)
 expect(caller, 'string')
+
+do
+    scope.config:set(root, 'Lua.workspace.shared', { 'shared' })
+    configure { 'lib', 'lib/nested' }
+    local shared = root / 'shared' / 'id.lua'
+    local use = '---@type PlayerId\nlocal id\nreturn id'
+    publish(standard, '---@alias PlayerId boolean')
+    publish(nested, use)
+    publish(caller, use)
+    local function declare(uri)
+        local kind = uri == shared and 'integer' or 'string'
+        publish(uri, '---@alias PlayerId ' .. kind .. '\n' .. use)
+    end
+    for _, first in ipairs { shared, library } do
+        local second = first == shared and library or shared
+        declare(first)
+        declare(second)
+        expect(shared, 'integer')
+        expect(library, 'string')
+        expect(caller, 'integer | string')
+        expect(nested, 'integer | string')
+        local declarations = vm:getTypeDeclarations(caller, 'PlayerId')
+        lt.assertEquals(#declarations, 2)
+        lt.assertEquals({ [declarations[1].uri] = true, [declarations[2].uri] = true }, { [shared] = true, [library] = true })
+        vm:publish(first, nil)
+        expect(caller, second == shared and 'integer' or 'string')
+        vm:publish(second, nil)
+        expect(caller, 'boolean')
+    end
+end

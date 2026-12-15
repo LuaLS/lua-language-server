@@ -540,6 +540,10 @@ function evaluateFlow(build, point, node)
     local kind = ast.kind[node]
     if isCall(kind) then
         addEvent(point, { kind = 'call', node = node, callee = stableFunction(build, ast.first[node]) })
+        for _, write in ipairs(build.graph.callWrites?[node] or {}) do
+            local key = write.effect?.fixed or ast.kind[write.keyNode] == 'string' and ast.data[write.keyNode]
+            addEvent(point, { kind = 'field-write', key = key or nil, write = write })
+        end
     end
     if kind == 'field' or kind == 'read' then
         addEvent(point, { kind = 'read', node = node })
@@ -1774,7 +1778,8 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     recordTerminalGuardFacts(build)
     local reached = solveFacts(graph, entry)
     local returns = {}
-    local exits = callBlocks and {} or nil
+    local trackEffects = owner == ast.root and graph.callWrites
+    local exits = (callBlocks or trackEffects) and {} or nil
     local fallsThrough = false
     local castPredecessors
     for _, point in ipairs(reached) do
@@ -1899,7 +1904,10 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
             end
         end
     end
-    local exitWrites = ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTables, fieldCalls and exits)
+    local exitWrites = ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTables, (fieldCalls or trackEffects) and exits)
+    if trackEffects then
+        graph.definiteCalls = exitWrites or {}
+    end
     if callBlocks and exits then
         callBlocks[owner] = { entry = entry, reached = reached, predecessors = predecessors, exits = exits, exitWrites = exitWrites }
     end
@@ -1915,7 +1923,8 @@ function ls.vm.analyzeFlow(ast, graph, previous)
     local fieldCalls = ls.vm.findRootFieldCalls(ast, graph)
     local localCalls = next(graph.capturedWrites) or next(proofs.singleDeclarations)
     local callBlocks = (localCalls or fieldCalls) and {} or nil
-    local eligible = previous and not fieldCalls and ls.vm.reusableFunctions(previous, graph)
+    local eligible = previous and not fieldCalls and not graph.callWrites and not previous.graph.callWrites
+                 and ls.vm.reusableFunctions(previous, graph)
     analyzeBlock(ast, graph, ast.root, ast.root, proofs, creationFacts, callBlocks, fieldCalls)
     for node, kind in ipairs(ast.kind) do
         if kind == 'function' then

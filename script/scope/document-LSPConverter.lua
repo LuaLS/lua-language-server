@@ -80,13 +80,22 @@ function M:locationLink(...args)
         assert(self.document.file.uri == location.uri)
         return self:_locationLink(location.range, location.selectRange, location.originRange, location.originUri)
     else
-        return self:_locationLink(args[1], args[2], args[3], args[4])
+        local range = args[1]
+        ---@cast range LSP.Range | Range
+        return self:_locationLink(range, args[2], args[3], args[4])
     end
 end
 
 
+--- 组装目标文档和可选来源位置的链接。
 ---@package
+---@param range LSP.Range | Range
+---@param selectRange? LSP.Range | Range
+---@param originRange? LSP.Range | Range
+---@param originUri? Uri
+---@return LSP.LocationLink
 function M:_locationLink(range, selectRange, originRange, originUri)
+    ---@type LSP.LocationLink
     local link = {
         targetUri = self.document.file.uri,
         targetRange = self:range(range),

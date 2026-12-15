@@ -24,7 +24,7 @@
 ## 重要边界
 - parser 改动应停留在 parser/AST 模块，不要把语法逻辑塞进 feature。
 - 语义值与类型运算属于 VM；局部收窄和读点可达性分别见 `flow.lua`、`flow-read.lua`。不要从赋值列表直接推断读点处的值，也不要在 feature 层重复推断。
-- 旧 `VirtualFile`、Coder、Node 和 tracer 已退役。当前语义边界见[重构设计](../../../../openspec/changes/rewrite-ast-vm/design.md)与[事实台账](./facts/)。
+- 旧 `VirtualFile`、Coder、Node 和 tracer 已退役。当前语义边界见[V4 设计](../../../docs/v4-design.md)与[事实台账](./facts/)。
 - LSP 协议路由属于 `script/language-server/`，具体功能行为属于 `script/feature/`。
 
 ## 旧引擎类型语义与实现记录（历史参考）

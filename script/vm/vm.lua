@@ -123,6 +123,23 @@ function M:flushPublications()
             if not previous or not change.declarations or previous['meta:module'] or change.declarations['meta:module'] then
                 self.moduleGeneration = self.generation + 1
             end
+            if previous?['writes:declaration'] or change.declarations?['writes:declaration'] then
+                self.writeShapes = nil
+                for source in pairs(self.declarations['writes:call'] or {}) do
+                    self.graphs[source] = nil
+                    self.previousFlows[source] = nil
+                end
+                reset = true
+            elseif self.writeShapes and #self.writeShapes > 0 then
+                for key in pairs(change.declarations or {}) do
+                    if key:sub(1, 12) == 'write-alias:' and not self.declarations[key] then
+                        for source in pairs(self.declarations['name-use:' .. key:sub(13)] or {}) do
+                            self.graphs[source] = nil
+                            self.previousFlows[source] = nil
+                        end
+                    end
+                end
+            end
             local state = self.parseStates[uri]
             local old = self.files[uri]
             local graph = self.graphs[uri]

@@ -84,6 +84,15 @@ Limit = 2 * base
     assert(hover.value:find('https://example.org/manual', 1, true))
     assert(ls.feature.hover(uri, 4).value:find('answer42', 1, true))
     local entry = state.hover.help[1]
+    lt.assertEquals(entry.callback.count, 2)
+    lt.assertEquals(entry.initialization.count, 1)
+    local titles = {}
+    require 'metaprogram.performance'.lenses(scope.vm, uri, function (_, title)
+        titles[#titles+1] = title
+    end)
+    assert(titles[1]:find('初始化 1 次', 1, true))
+    assert(titles[2]:find('回调 2 次', 1, true))
+    assert(titles[2]:find('CPU') and titles[2]:find('wall'))
     local cache, child = entry.cache, { saved = true }
     cache.child = child
     local other = scope.uri / 'unrelated.lua'

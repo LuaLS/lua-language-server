@@ -1,7 +1,7 @@
 local workspaceEdit = require 'language-server.workspace-edit'
 local template = require 'config.template'
 local edits = ls.feature.edits
-local commands = { 'lua.removeSpace', 'lua.solve', 'lua.jsonToLua', 'lua.setConfig', 'lua.getConfig', 'lua.autoRequire' }
+local commands = { 'lua.removeSpace', 'lua.solve', 'lua.jsonToLua', 'lua.setConfig', 'lua.getConfig', 'lua.autoRequire', 'lua.workspaceContexts', 'lua.selectWorkspace' }
 ls.capability.registerCapability.executeCommandProvider = { commands = commands }
 ls.capability.registerCapability.codeActionProvider = { codeActionKinds = { 'quickfix', 'refactor.rewrite' } }
 ls.capability.registerCapability.codeLensProvider = { resolveProvider = true }
@@ -62,6 +62,35 @@ ls.capability.register('workspace/executeCommand', function (server, params, tas
         return configure(server, task, params.arguments)
     end
     local uri = data.uri
+    if command == 'lua.workspaceContexts' and type(uri) == 'string' then
+        local choices = {}
+        for _, scope in ipairs(server.scopes) do
+            if scope:testUri(uri) == 'include' then
+                choices[#choices+1] = { name = scope.name, uri = scope.uri, selected = scope == ls.scope.find(uri) }
+            end
+        end
+        task:resolve(choices)
+        return
+    end
+    if command == 'lua.selectWorkspace' and type(uri) == 'string' then
+        if not ls.scope.selectContext(uri, data.workspace) then
+            return invalid(task)
+        end
+        server:refreshLanguageConfiguration()
+        local scope = ls.scope.find(uri)
+        local document = scope?:getDocument(uri)
+        if document and scope then
+            local diagnostic = document.diagnostic or New 'Feature.Diagnostic.File' (scope, uri)
+            document.diagnostic = diagnostic
+            diagnostic.lastResults = nil
+            diagnostic:refreshNow()
+        end
+        if server.pullDiagnostics and server.client.capabilities.workspace?.diagnostics?.refreshSupport then
+            server.client:request('workspace/diagnostic/refresh', nil, function () end)
+        end
+        task:resolve(true)
+        return
+    end
     if command == 'lua.getConfig' then
         local scope = uri and ls.scope.find(uri) or server.scopes[1]
         if not scope or not template[data.key] then
@@ -166,11 +195,24 @@ end)
 ls.capability.register('textDocument/codeLens', function (server, params, task)
     local uri = params.textDocument.uri
     local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
-    if not scope or not document or not ast or not scope.config:get(uri, 'Lua.codeLens.enable') then
+    if not scope or not document or not ast then
         return
     end
     local converter = document:makeLSPConverter(server.positionEncoding)
     local results = {}
+    if scope.config:get(uri, 'Lua.codeLens.metaprogram') then
+        require 'metaprogram.registry'.get(scope.vm)
+        require 'metaprogram.performance'.lenses(scope.vm, uri, function (offset, title)
+            results[#results+1] = {
+                range = converter:range { offset, offset },
+                command = { title = title, command = '' },
+            }
+        end)
+    end
+    if not scope.config:get(uri, 'Lua.codeLens.enable') then
+        if #results > 0 then task:resolve(results) end
+        return
+    end
     for _, symbol in ipairs(ls.feature.outline.symbols(ast, document.text)) do
         if symbol.kind == 12 or symbol.kind == 6 then
             local offset = symbol.selection[2]

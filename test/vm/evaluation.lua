@@ -2646,12 +2646,12 @@ return sample
     lt.assertEquals(ls.vm.viewValue(other.value), 'string | nil', annotation)
 end
 
-expectReturnType([[
+expectReturn([[
 local function identity(value)
     return value
 end
 return identity(42)
-]], 'any')
+]], 42)
 
 expectReturn([[
 ---@type fun<T>(value: T): T

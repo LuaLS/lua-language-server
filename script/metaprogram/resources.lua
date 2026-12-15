@@ -90,7 +90,8 @@ local function resolve(scope, declaration, path)
     end
     local uri = ls.uri.encode(normalized)
     local target = key(uri)
-    if ls.uri.relativePath(target, key(scope.uri)) and not scope.standalone then return uri, scope.uri end
+    local client = scope.clientRoot or scope.uri
+    if ls.uri.relativePath(target, key(client)) and not scope.standalone then return uri, client end
     local root = scope:findRoot(declaration)
     if root and ls.uri.relativePath(target, key(root.uri)) then return uri, root.uri end
     return nil

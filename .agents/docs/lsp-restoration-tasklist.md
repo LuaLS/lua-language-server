@@ -92,7 +92,7 @@
 - 2026-12-13 复核。代码基线为 `7f6f86464`，以下状态含本批 LSP-17 类型定义与文档高亮。
 - v3 对照：本仓库本地标签 `3.19.2`（提交 `b144c872f`）。以下 v3 链接便于定位，核对使用本地 Git 对象，没有运行上游二进制或读取其他工作区。
 - 重构前对照：`688e8c889`。该版本已经采用部分新 LSP 外壳，不等于完整 v3；因此不能只比较这个基线来判断 v3 功能是否恢复。
-- 本文是源码核对和待办，不是新的语义设计决议或实施授权。旧测试迁移已完成，证据见[重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md#7-旧测试迁移已完成)；复杂语义差异、兼容策略和显著成本取舍仍需先确认。
+- 本文是源码核对和待办，不是新的语义设计决议或实施授权。旧测试迁移已完成，证据见[历史对账记录](../../openspec/changes/rewrite-ast-vm/tasks.md#7-旧测试迁移已完成)；复杂语义差异、兼容策略和显著成本取舍仍需先确认。
 - 优先级为建议：P0 修通现有链路；P1 恢复日常编辑功能；P2 恢复扩展集成及可选能力。无明确依赖的任务不必串行。
 
 **常规 stdio 已覆盖初始化、配置响应、工作区加载、文档开关与增量编辑、补全解析、push 诊断和正常退出。保存、取消、异常断连和多根工作区等场景仍待验收。**
@@ -110,7 +110,7 @@ v3 注册了 48 个方法，当前注册了 23 个，共有 22 个同名方法�
 | 层次 | 当前状态 | 证据 |
 | --- | --- | --- |
 | 启动与传输 | 常规入口创建 server，接 stdio、JSON-RPC 编解码和 Task 分发 | [main](../../main.lua)、[server](../../script/language-server/language-server.lua)、[transport](../../script/transport/transport.lua) |
-| 生命周期 | initialize、initialized、shutdown、exit、请求取消有 handler；有状态门控 | [注册入口](../../script/language-server/init.lua)、[Task](../../script/language-server/task.lua) |
+| 生命周期 | initialize、initialized、shutdown、exit、请求取消有 handler；有状态门控 | [注册入口](../../script/language-server/init.lua)、[Task](../../script/tools/task.lua) |
 | 文档同步 | didOpen、didChange、didClose 已注册；支持增量与全文更新、版本过滤和坐标转换 | [文件层](../../script/file/file.lua)、[file 回归](../../test/file/init.lua)、[LSP hover 回归](../../test/lsp/hover.lua) |
 | 工作区 | 初始 workspaceFolders、scope 扫描、真实 meta、library、磁盘 watcher、配置重载已有代码 | [scope](../../script/scope/scope.lua)、[load](../../script/scope/load.lua)、[config 回归](../../test/config/init.lua) |
 | 主要查询 | hover、completion、definition、declaration、typeDefinition、documentHighlight、implementation、references 调用新 feature/VM | [feature 入口](../../script/feature/init.lua)、[协议注册](../../script/language-server/init.lua) |
@@ -159,7 +159,7 @@ v3 注册了 48 个方法，当前注册了 23 个，共有 22 个同名方法�
 - **LSP-13 — 修复状态栏旧引擎残留并恢复配置门控。** 当前 [status](../../script/language-server/status.lua) 已使用新 VM 的快照统计，允许缺失初始化选项。v3 [状态栏](https://github.com/LuaLS/lua-language-server/blob/3.19.2/script/provider/provider.lua#L1629) 按初始化选项和 Lua.window.statusBar 控制 show/hide。验收：刷新不加载旧 VM；开启、关闭、缺初始化选项、重复刷新和 shutdown 都不报错或遗留 timer；统计改用新引擎数据。
   - 进展：已移除 `vm.virtual_file` 引用，缺 initializationOptions 时不再报错，实机冒烟中刷新循环无日志错误；Lua.window.statusBar 门控、shutdown 后 timer 清理未做。
 
-- **LSP-14 — 验收并补齐生命周期、取消与断连清理。** handlers 和 Task 取消已有实现，不重做；当前 shutdown 只设置状态，传输出错/EOF 后的 scope、worker、pending request、诊断和进度清理尚无真实进程回归。验收：初始化前请求、重复初始化、未知方法、通知无响应、shutdown 后请求、正常/异常 exit、EOF、请求异常、取消未知/已完成/等待中请求；每个请求至多响应一次，取消不影响其他请求。入口：[server](../../script/language-server/language-server.lua)、[transport](../../script/transport/transport.lua)、[Task](../../script/language-server/task.lua)。v3 的文件更新 ContentModified 关闭调用本来就被注释，不能声称要恢复它；本次另验收新快照的迟到结果防护。
+- **LSP-14 — 验收并补齐生命周期、取消与断连清理。** handlers 和 Task 取消已有实现，不重做；当前 shutdown 只设置状态，传输出错/EOF 后的 scope、worker、pending request、诊断和进度清理尚无真实进程回归。验收：初始化前请求、重复初始化、未知方法、通知无响应、shutdown 后请求、正常/异常 exit、EOF、请求异常、取消未知/已完成/等待中请求；每个请求至多响应一次，取消不影响其他请求。入口：[server](../../script/language-server/language-server.lua)、[transport](../../script/transport/transport.lua)、[Task](../../script/tools/task.lua)。v3 的文件更新 ContentModified 关闭调用本来就被注释，不能声称要恢复它；本次另验收新快照的迟到结果防护。
 
 - **LSP-15 — 验收进度协议的客户端能力与请求关联。** 当前会直接请求 workDoneProgress/create 并立即发送 begin，未检查客户端能力或创建响应；诊断取消有回调，但加载进度和请求取消的联动仍需核对。验收：不支持进度的客户端不收到不适用请求；创建失败、begin/report/end 顺序、取消加载/诊断、异常退出均正确收尾。入口：[progress](../../script/language-server/progress.lua)、[scope 加载](../../script/scope/scope.lua)、[scope 诊断](../../script/feature/diagnostic/scope.lua)。依赖 LSP-14 的任务清理契约。
 
@@ -258,17 +258,17 @@ v3 注册了 48 个方法，当前注册了 23 个，共有 22 个同名方法�
 
 - [ ] **冷文件内存策略（2026-12-12 用户建议，后续评估）。** 当前优先优化耗时。后续单独测量长期未访问文件，尤其是 meta 文件以及语义依赖单向的文件，区分快照、绑定、流分析与求值结果各自的保留量。比较按需丢弃可重建中间结果、压缩存储和二进制序列化，参考 `D:/github/utility` 的序列化库。评估重新访问延迟、依赖失效、节点身份和维护成本后再决定是否实施。
 
-- [ ] **第三方库配置的工作区信任（v3 3.19.4）。** 服务端 `3118a3da0` 和上层插件 `08941a0` 的差异、受限配置与加载回归见 [OpenSpec 任务](../../openspec/changes/rewrite-ast-vm/tasks.md)「第三方库配置的工作区信任」。与 Plugin 分别验收。
+- [ ] **第三方库配置的工作区信任（v3 3.19.4）。** 服务端 `3118a3da0` 和上层插件 `08941a0` 的差异、受限配置与加载回归见 [V4 任务清单](./v4-tasks.md#第三方库配置的工作区信任)。此项不依赖 Plugin 系统。
 
-- [ ] **长期复查元编程读取工作区文件的外传风险。** 允许通过宿主只读访问工作区内的非 Lua 文件，前提是数据不能外传。每次新增读取能力或修改宿主接口、客户端渲染、跳转、日志和遥测时，按 [OpenSpec 验收清单](../../openspec/changes/rewrite-ast-vm/tasks.md#元编程读取工作区文件与防止数据外传2026-12-14) 复查。
+- [ ] **长期复查元编程读取工作区文件的外传风险。** 允许通过宿主只读访问工作区内的非 Lua 文件，前提是数据不能外传。每次新增读取能力或修改宿主接口、客户端渲染、跳转、日志和遥测时，按 [资源读取验收清单](./v4-tasks.md#元编程读取工作区文件与防止数据外传) 复查。
 
-- [ ] **Plugin 恢复时检查工作区信任。** 加载前按 OpenSpec 的「Plugin 工作区信任」任务验收，参考 v3 的 `test/tclient/tests/plugin-trust.lua`。保留未受信任工作区中的 Custom 沙盒功能。
+- **Plugin 暂缓。** 若后续恢复，按 [Plugin 验收备忘](../../openspec/changes/rewrite-ast-vm/tasks.md#plugin-验收备忘暂缓)检查工作区信任。未受信任工作区中的 Custom 沙盒功能保持可用。
 
 - [x] **重载方法补全的接收者展示（2026-12-13）。** 每条重载独立识别接收者，裸 self 可推断声明类。冒号补全省去接收者，点号补全只保留一个。实机验证 GCHost.bindGC 的表和函数两条候选均只提示 obj，插入文本及诊断见 7.4c-METHOD-RECEIVER。
 
 - [ ] **实机空前缀补全耗时（2026-12-13）。** V4 自举工作区重启并加载后，通过 VS Code Operator 在 `script/feature/calls.lua` 的 hints 排序回调起点请求补全（当时为 191 行 23 列）。verb 日志中两次重启首个请求分别约 1237、560 ms，返回 1016 项，重复请求约 161 ms。独立 stdio 进程等待 397 份诊断后，该处改动前后均约 40–50 ms。后续对齐客户端配置、打开文档和请求时序，分开测量全局候选、文档信息和响应编码，暂未确定归因。
-- [x] **自举启动期间的协程让出（2026-12-13）。** 按请求与响应时间核实 `main.lua` 第 45 行的两段阻塞。工作区加载完成后，首次悬浮 `ls.eventLoop` 从 363 ms 降至 146 ms，随后首次 `ls.` 补全从 363 ms 降至 98 ms。悬浮保持 `EventLoop`，补全保持 31 项。独立进程对照和剩余耗时见 [OpenSpec 任务](../../openspec/changes/rewrite-ast-vm/tasks.md)「冷启动的全局读取」。
-- [x] **首次请求直接补全（2026-12-13）。** 已复查输入排队。按 80 ms 间隔将 `ls.` 补到 `ls.ev`，三次响应中位耗时从 268、194、119 ms 降至 154、80、7 ms。普通全局名跳过无关的 `@cast` 接收者求值，stdio 在线程内读完整条消息后再交给主线程。首次仍有约 130 ms 连续计算，重复补全约 15 ms。对照条件见 [OpenSpec 任务](../../openspec/changes/rewrite-ast-vm/tasks.md)「冷启动连续输入」。
+- [x] **自举启动期间的协程让出（2026-12-13）。** 按请求与响应时间核实 `main.lua` 第 45 行的两段阻塞。工作区加载完成后，首次悬浮 `ls.eventLoop` 从 363 ms 降至 146 ms，随后首次 `ls.` 补全从 363 ms 降至 98 ms。悬浮保持 `EventLoop`，补全保持 31 项。独立进程对照和剩余耗时见 [历史验收记录](../../openspec/changes/rewrite-ast-vm/tasks.md)「冷启动的全局读取」。
+- [x] **首次请求直接补全（2026-12-13）。** 已复查输入排队。按 80 ms 间隔将 `ls.` 补到 `ls.ev`，三次响应中位耗时从 268、194、119 ms 降至 154、80、7 ms。普通全局名跳过无关的 `@cast` 接收者求值，stdio 在线程内读完整条消息后再交给主线程。首次仍有约 130 ms 连续计算，重复补全约 15 ms。对照条件见 [历史验收记录](../../openspec/changes/rewrite-ast-vm/tasks.md)「冷启动连续输入」。
 
 - [x] **验证客户端重复启动（2026-12-13）。** 插件串行处理启动、停止和授权重启，等待旧客户端释放，再注册新悬浮。客户端生命周期测试 6 项通过。两个 Insiders 窗口重新加载插件后，分别在 v4 自举和 v3 仓库中验证 v4 服务，重启后直接请求悬浮均得到预期类型。v4 的首次悬浮约 1.1–1.2 秒，v3 仓库中约 0.5 秒。
   - 开发模式曾有一次标准输出工作线程创建失败，底层通道错误也可能表示事件对象初始化失败。另一次卡死停在同一启动阶段，尚未证明两者同因。参考 v3 改用 `bee.filesystem` 查找调试器，避免多个线程并发启动外部命令。之后默认和开发模式各 100 次独立 stdio 初始化、关闭与退出全部通过，耗时中位数分别为 105 和 128 ms。
@@ -279,4 +279,4 @@ v3 注册了 48 个方法，当前注册了 23 个，共有 22 个同名方法�
 - 未发现 v3 声明实现 semanticTokens/full/delta、call hierarchy、type hierarchy 等的证据，不因 LSP 标准包含它们就列为 v3 恢复。
 - workspace/didChangeWatchedFiles 不是本次从 v3 得出的缺失项：v3 与当前都存在自己的文件 watcher，先验收实际文件事件闭环。
 - 文档拉取诊断和文件更新自动 ContentModified 不能按“v3 完整实现”照搬：前者 preview，后者实际关闭调用被注释。
-- 语义差异沿用[重构设计](../../openspec/changes/rewrite-ast-vm/design.md)及已确认决定，v3 只用于行为对照，不覆盖新引擎契约。
+- 语义差异沿用[V4 设计](./v4-design.md)及已确认决定，v3 只用于行为对照，不覆盖新引擎契约。

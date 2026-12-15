@@ -172,7 +172,23 @@ end
 ---@param uri Uri
 ---@param name string
 ---@param standalone? boolean
-function M:addFolder(uri, name, standalone)
+---@param group? { root: Uri, name: string, folders: Uri[], refreshing?: boolean }
+function M:addFolder(uri, name, standalone, group)
+    if not group and not standalone then
+        local config = ls.config.create(uri)
+        config:loadRC(uri / '.luarc.json')
+        local folders = config:get(uri, 'Lua.workspace.folders')
+        if #folders == 0 then
+            folders = { uri }
+        end
+        local projects = { root = uri, name = name, folders = folders }
+        for _, sub in ipairs(folders) do
+            if sub == uri or ls.uri.relativePath(sub, uri) then
+                self:addFolder(sub, sub == uri and name or sub:match('[^/]+$'), false, projects)
+            end
+        end
+        return
+    end
     for _, scope in ipairs(self.scopes) do
         if scope.uri == uri then
             return
@@ -180,10 +196,34 @@ function M:addFolder(uri, name, standalone)
     end
     local scope = ls.scope.create(name, uri, ls.afs)
     scope.standalone = standalone
+    if group then
+        scope.clientRoot = group.root
+        scope.config:setRoots(group.root, {})
+        scope.watchClientRoot = group.folders[1] == uri and not ls.util.arrayHas(group.folders, group.root)
+        for _, sub in ipairs(group.folders) do
+            if ls.uri.relativePath(sub, uri) then
+                scope.excludedProjects[#scope.excludedProjects+1] = sub
+            end
+        end
+        scope.refreshProjects = function ()
+            if group.refreshing then
+                return
+            end
+            group.refreshing = true
+            for i = #self.scopes, 1, -1 do
+                local old = self.scopes[i]
+                if not old.standalone and old.clientRoot == group.root then
+                    table.remove(self.scopes, i)
+                    old:remove()
+                end
+            end
+            self:addFolder(group.root, group.name)
+            self:reconcileFolders()
+        end
+    end
     self.scopes[#self.scopes+1] = scope
     scope.onDidLoad:on(function ()
-        completion.refresh(self)
-        self:refreshStatusReporting()
+        self:reconcileFolders()
         self:refreshLanguageConfiguration()
         for _, feature in ipairs { 'semanticTokens', 'inlayHint', 'codeLens' } do
             if self.client.capabilities.workspace?[feature]?.refreshSupport then

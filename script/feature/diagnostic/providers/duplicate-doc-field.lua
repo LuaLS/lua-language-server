@@ -87,7 +87,7 @@ local function duplicateDocFieldProvider(param, callback)
         checkpoint()
         if kind == 'class' or kind == 'cat-declareclass' then
             local group = ast.annotationGroups[node]
-            ---@type table<string, { key: integer, start: integer, finish: integer, functionType?: integer }[]>
+            ---@type table<string, { key: integer, start: integer, finish: integer, direction?: string, functionType?: integer }[]>
             local groups = {}
             local annotation = ast.next[node]
             while group and annotation and ast.annotationGroups[annotation] == group
@@ -109,6 +109,7 @@ local function duplicateDocFieldProvider(param, callback)
                                 local start, finish = guide.getRange(ast, keyNode)
                                 list[#list+1] = {
                                     key          = keyNode,
+                                direction = ast.data[annotation],
                                     start        = start,
                                     finish       = finish,
                                     functionType = value and ast.kind[value] == 'cat-function' and value or nil,
@@ -126,7 +127,9 @@ local function duplicateDocFieldProvider(param, callback)
                         local other
                         for otherIndex, candidate in ipairs(list) do
                             checkpoint()
-                            if index ~= otherIndex then
+                            if index ~= otherIndex
+                            and not (item.direction == 'set' and candidate.direction == 'get')
+                            and not (item.direction == 'get' and candidate.direction == 'set') then
                                 local itemFunctionType = item.functionType
                                 local candidateFunctionType = candidate.functionType
                                 if itemFunctionType then

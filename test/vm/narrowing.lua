@@ -2290,3 +2290,15 @@ local function outer(source, value)
     expectReadTypes(prefix .. '    value = nil\n    return read\nend',
         { 'string | nil', 'string | nil', 'string | nil', 'string' })
 end
+
+expectReadTypes([[
+---@class EntityId: integer
+---@class PlayerId: EntityId
+---@overload fun(v: number): 'number'
+---@overload fun(v: string): 'string'
+local function category(v) end
+---@type PlayerId | string
+local value
+if category(value) == 'string' then return end
+return value
+]], { 'PlayerId | string', 'PlayerId' })

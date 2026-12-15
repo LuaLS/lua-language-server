@@ -14,7 +14,14 @@ local function readSource(root, uri)
     if not content or root.kind == 'builtin' then
         return content
     end
-    local encoding = encodings[root.config:get(uri, 'Lua.runtime.fileEncoding')]
+    local config = root.config
+    for _, scope in ipairs(ls.scope.all) do
+        if scope:findRoot(uri) then
+            config = scope.config
+            break
+        end
+    end
+    local encoding = encodings[config:get(uri, 'Lua.runtime.fileEncoding')]
     if encoding then
         return ls.encoder.decode(encoding, content)
     end
@@ -30,7 +37,7 @@ local Scope = Class 'Scope'
 local Root = Class 'Scope.Root'
 
 ---@param scope Scope
----@param kind 'workspace' | 'library' | 'builtin'
+---@param kind 'workspace' | 'library' | 'shared' | 'builtin' | 'client'
 ---@param uri Uri
 ---@param fs FileSystem
 ---@param config Config
@@ -53,6 +60,14 @@ function Root:initGlob(options)
         return
     end
     local ignores = {}
+    if self.kind == 'workspace' then
+        for _, child in ipairs(self.scope.excludedProjects) do
+            local path = ls.uri.relativePath(child, self.uri)
+            if path then
+                ignores[#ignores+1] = '/' .. path .. '/'
+            end
+        end
+    end
     if options.ignores then
         ls.util.arrayMerge(ignores, options.ignores)
     end
@@ -304,6 +319,18 @@ end
 function Root:_onWatchEvent(eventType, nativePath)
     local uri = ls.uri.encode(nativePath)
     if class.isValid(self.scope) then
+        if self.kind == 'client' then
+            for _, scope in ipairs(ls.scope.all) do
+                if scope.clientRoot == self.uri then
+                    require 'metaprogram.resources'.changed(scope, uri)
+                end
+            end
+        end
+        if self.scope.refreshProjects and uri:match('/%.luarc%.jsonc?$')
+        and ls.fs.parent(uri) == self.scope.clientRoot then
+            self.scope.refreshProjects()
+            return
+        end
         require 'metaprogram.resources'.changed(self.scope, uri)
     end
     if not class.isValid(self.scope) or self.scope:findRoot(uri) ~= self then
@@ -499,31 +526,36 @@ function Scope:buildRoots(options)
 
     do
         local version = self.config:get(self.uri, 'Lua.runtime.version')
-        local metaUri = metaBuilder.compile(version, ls.args.LOCALE, 'utf-8')
+        local metaUri = metaBuilder.compile(version, ls.args.LOCALE, 'utf-8', self.config:get(self.uri, 'Lua.runtime.builtin'))
         self.roots[#self.roots+1] = New 'Scope.Root' (self, 'builtin', metaUri, self.fs, self.config)
     end
 
     local libraries = self.config:get(self.uri, 'Lua.workspace.library')
+    local shared = self.config:get(self.uri, 'Lua.workspace.shared')
 
     local seen = ls.fs.newMap()
     for _, root in ipairs(self.roots) do
         seen[root.uri] = true
     end
 
-    for _, path in ipairs(libraries) do
-        if type(path) == 'string' then
-            local libUri = self:resolveLibraryUri(path)
-            if libUri and not seen[libUri] then
-                seen[libUri] = true
-                local ftype = self.fs.getType(libUri)
-                if ftype == 'directory' then
-                    self.roots[#self.roots+1] = New 'Scope.Root' (self, 'library', libUri, self.fs, self.config)
-                    self.includeUris[#self.includeUris+1] = libUri
+    for _, group in ipairs { { 'shared', shared }, { 'library', libraries } } do
+        for _, path in ipairs(group[2] or {}) do
+            local uri = self:resolveLibraryUri(path)
+            if uri and not seen[uri] then
+                seen[uri] = true
+                if self.fs.getType(uri) == 'directory' then
+                    self.roots[#self.roots+1] = New 'Scope.Root' (self, group[1], uri, self.fs, self.config)
+                    self.includeUris[#self.includeUris+1] = uri
                 else
-                    log.warn('[Scope] Ignore library path: {} ({})' % { path, ftype or 'not found' })
+                    log.warn('[Scope] Ignore unavailable directory: {}' % { path })
                 end
             end
         end
+    end
+    self.config:setRoots(self.clientRoot, self.includeUris)
+    if self.watchClientRoot and self.clientRoot ~= self.uri then
+        local client = New 'Scope.Root' (self, 'client', self.clientRoot, self.fs, self.config)
+        client:startWatch()
     end
     local owners = {} ---@type table<Uri, VM.TypeRoot>
     self.vm:setTypeRootResolver(function (uri)

@@ -1,5 +1,5 @@
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, factoryGeneric?: string, classBindings?: table<string, VM.ValuePack> }
----@alias VM.RecordField { name: string, value: VM.Value?, optional?: true, sources?: VM.Declarations }
+---@alias VM.RecordField { name: string, value: VM.Value?, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
 ---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, sources?: VM.Declarations }
 
 ---@class VM.Type
@@ -380,11 +380,16 @@ end
 ---@param seen table<VM.Type, table<VM.Type, true>>
 ---@return boolean
 local function sameAbstractType(leftType, rightType, seen)
-    if leftType.truthyOrigin ~= rightType.truthyOrigin then
+    if leftType.truthyOrigin ~= rightType.truthyOrigin or leftType.prototype ~= rightType.prototype then
         return false
     end
     if leftType.type == 'imaginary' then
         return leftType.real == rightType.real and leftType.imag == rightType.imag
+    end
+    if leftType.fallback or rightType.fallback then
+        if not leftType.fallback or not rightType.fallback then return false end
+        return sameSlot(leftType.original, rightType.original, seen)
+           and sameSlot(leftType.fallback, rightType.fallback, seen)
     end
     if leftType.callSignatures ~= rightType.callSignatures then
         return false
@@ -616,16 +621,28 @@ end
 local function comparisonKey(value, seen)
     local abstract = ls.vm.asType(value)
     local classes = abstract?.classes
-    if not classes or #classes == 0 or abstract?.arguments then
+    if not classes or #classes == 0 or abstract?.fallback or abstract?.exportRecord then
         return value
     end
     local tokens = childMap(seen, CAST_CLASS_TOKENS)
     local ownerTokens = childMap(tokens, abstract?.owner or false)
     local token = childMap(ownerTokens, abstract?.generation or false)
+    token = childMap(token, abstract?.prototype or false)
     -- 递归展开会创建新的类型对象。合并类由有序的全部声明共同标识。
     token = childMap(token, #classes)
     for _, declaration in ipairs(classes) do
         token = childMap(childMap(token, declaration.uri), declaration.node)
+    end
+    if abstract?.arguments then
+        local variants = childMap(token, 'variants')
+        for _, entry in ipairs(variants) do
+            if ls.vm.sameTypeMember(entry.value, abstract) then
+                return entry
+            end
+        end
+        local variant = { value = abstract }
+        variants[#variants+1] = variant
+        return variant
     end
     return token
 end
@@ -639,14 +656,15 @@ end
 ---@return VM.RecordField[]?
 local function comparisonFields(value, abstract, seen, asSource)
     local classes = abstract?.classes
-    if not classes or #classes == 0 or abstract?.arguments then
+    if not classes or #classes == 0 or abstract?.fallback or abstract?.exportRecord then
         return recordFields(value, abstract, asSource)
     end
     local token = comparisonKey(value, seen)
-    if not token.fields then
-        token.fields = recordFields(value, abstract, asSource)
+    local direction = asSource and 'sourceFields' or 'targetFields'
+    if not token[direction] then
+        token[direction] = recordFields(value, abstract, asSource)
     end
-    return token.fields
+    return token[direction]
 end
 
 ---@param source? VM.Value
@@ -687,7 +705,7 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
     for _, targetField in ipairs(targetFields) do
         local sourceField = fieldsByName[targetField.name]
         if not sourceField then
-            if not targetField.optional then
+            if not targetField.optional and not (partialClass and targetField.accessor) then
                 missing = true
             end
         else
@@ -702,7 +720,25 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
                 values:add(nil)
                 expected = values:result()
             end
-            local compatible = canCast(sourceField.value, expected, strict, seen, depth + 1)
+            if sourceField.writeOnly and not targetField.writeOnly then
+                return finish(false)
+            end
+            local compatible = targetField.writeOnly or canCast(sourceField.value, expected, strict, seen, depth + 1)
+            if not partialClass and not targetField.readonly then
+                if sourceField.readonly then
+                    return finish(false)
+                end
+                if sourceField.accessor or targetField.accessor then
+                    local accepts = canCast(targetField.write or targetField.value,
+                        sourceField.write or sourceField.value, strict, seen, depth + 1)
+                    if accepts == false then
+                        return finish(false)
+                    end
+                    if accepts == nil then
+                        complete = false
+                    end
+                end
+            end
             if compatible == false then
                 return finish(false)
             end
@@ -1014,15 +1050,38 @@ canCast = function (source, target, strict, seen, depth)
         return nil
     end
     if targetClasses then
-        if type(source) == 'string' and source == targetType?.type then
-            return true
-        end
         local from = basicKind(source, sourceType)
         if from == 'any' or from == 'unknown' or from == 'never' then
             return true
         end
         if from and from ~= 'table' then
             return false
+        end
+        local constructing = seen.constructing?[source] == true
+        if not ls.vm.classAttribute(targetType, 'shape') then
+            if sourceType?.classes then
+                local base = ls.vm.classBase(sourceType, targetType)
+                if not base or sourceType.prototype ~= targetType.prototype then
+                    return false
+                end
+                local a, b = base.arguments, targetType.arguments
+                if a and b then
+                    if a.n ~= b.n then
+                        return false
+                    end
+                    for i = 1, a.n do
+                        if compareTypes(a[i], b[i], true, seen, depth + 1) == false
+                        and compareTypes(b[i], a[i], true, seen, depth + 1) == false then
+                            return false
+                        end
+                    end
+                end
+                if ls.vm.sameTypeMember(sourceType, targetType) or ls.vm.primitiveBase(targetType) then
+                    return true
+                end
+            elseif not constructing or ls.vm.primitiveBase(targetType) then
+                return false
+            end
         end
         local targetFields = comparisonFields(target, targetType, seen)
         if not targetFields then
@@ -1036,7 +1095,7 @@ canCast = function (source, target, strict, seen, depth)
             return false
         end
         local sourceClasses = sourceType?.classes
-        local partialClass = not sourceClasses and not sourceArray
+        local partialClass = constructing and not sourceClasses and not sourceArray
                              and not sourceTuple and not sourceIndexer and not sourceIndexers
         local emptyClassValue = false
         if sourceType then
@@ -1139,6 +1198,9 @@ canCast = function (source, target, strict, seen, depth)
         end
         return nil
     end
+    if not from and sourceType?.classes then
+        from = ls.vm.primitiveBase(sourceType)
+    end
     if not from and sourceType?.classes and basicTypes[to] and to ~= 'function' then
         return to == 'any' or to == 'unknown' or to == 'table'
     end
@@ -1217,4 +1279,61 @@ end
 ---@return boolean?
 function ls.vm.isSubtype(source, target, seen, depth)
     return compareTypes(source, target, true, seen, depth)
+end
+
+--- 按表达式区分表构造式与已有值的类型检查。
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param value? VM.Value
+---@param target? VM.Value
+---@param comparisons? table<any, any>
+---@return boolean?
+function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
+    local ast = vm.files[uri]
+    if not ast then
+        return nil
+    end
+    while ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
+    if ast.kind[node] == 'table' and type(value) == 'table' then
+        local constructors = {}
+        local function mark(tableNode, current)
+            if not tableNode or type(current) ~= 'table' or constructors[current] then
+                return
+            end
+            constructors[current] = true
+            local field, position = ast.first[tableNode], 0
+            while field do
+                local child = ast.first[field]
+                local key = ast.data[field]
+                if ast.kind[field] == 'table-item' then
+                    position = position + 1
+                    key = position
+                elseif ast.kind[field] == 'table-index' then
+                    key = ast.data[child]
+                    child = ast.next[child]
+                end
+                if ast.kind[child] == 'table' and key ~= nil then
+                    local member = rawget(current, key)
+                    if type(member) == 'table' and vm.tableSources[member]?.node == child then
+                        mark(child, member)
+                    end
+                end
+                field = ast.next[field]
+            end
+        end
+        mark(node, value)
+        return compareTypes(value, target, false, { constructing = constructors })
+    end
+    local origin = type(value) == 'table' and vm.tableSources[value]
+    if origin and origin.uri == uri then
+        local binding = vm:getGraph(uri)?.tableClassBindings[origin.node]
+        local class = binding and vm:getGraph(uri)?.classTypes[binding]
+        if class then
+            value = ls.vm.evaluateNamedType(vm, uri, ast.data[class]) or value
+        end
+    end
+    return compareTypes(value, target, false, comparisons)
 end

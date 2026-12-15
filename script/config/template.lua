@@ -221,24 +221,6 @@ local template = {
                                                 "?/init.lua",
                                             },
     ['Lua.runtime.pathStrict']              = Type.Boolean >> false,
-    ['Lua.runtime.special']                 = Type.Hash(
-                                                Type.String,
-                                                Type.String >> 'require' << {
-                                                    '_G',
-                                                    'rawset',
-                                                    'rawget',
-                                                    'setmetatable',
-                                                    'require',
-                                                    'dofile',
-                                                    'loadfile',
-                                                    'pcall',
-                                                    'xpcall',
-                                                    'assert',
-                                                    'error',
-                                                    'type',
-                                                    'os.exit',
-                                                }
-                                            ),
     ['Lua.runtime.meta']                    = Type.String >> '${version} ${language} ${encoding}',
     ['Lua.runtime.unicodeName']             = Type.Boolean,
     ['Lua.runtime.nonstandardSymbol']       = Type.Array(Type.String << {
@@ -260,11 +242,12 @@ local template = {
                                                 'utf16be',
                                             },
     ['Lua.runtime.builtin']                 = Type.Hash(
-                                                Type.String << util.getTableKeys(BuiltIn, true),
+                                                Type.String,
                                                 Type.String >> 'default' << {
                                                     'default',
                                                     'enable',
                                                     'disable',
+                                                    'deprecated',
                                                 }
                                             )
                                             >> util.deepCopy(BuiltIn),
@@ -346,6 +329,8 @@ local template = {
     ['Lua.workspace.maxPreload']            = Type.Integer >> 5000,
     ['Lua.workspace.preloadFileSize']       = Type.Integer >> 500,
     ['Lua.workspace.library']               = Type.Array(Type.String),
+    ['Lua.workspace.shared']                = Type.Array(Type.String),
+    ['Lua.workspace.folders']               = Type.Array(Type.String),
     ['Lua.workspace.checkThirdParty']       = Type.Or(Type.String >> 'Ask' << {
                                                 'Ask',
                                                 'Apply',
@@ -410,6 +395,7 @@ local template = {
     ['Lua.window.statusBar']                = Type.Boolean >> true,
     ['Lua.window.progressBar']              = Type.Boolean >> true,
     ['Lua.codeLens.enable']                 = Type.Boolean >> false,
+    ['Lua.codeLens.metaprogram']            = Type.Boolean >> true,
     ['Lua.format.enable']                   = Type.Boolean >> true,
     ['Lua.format.defaultConfig']            = Type.Hash(Type.String, Type.String)
                                             >> {},

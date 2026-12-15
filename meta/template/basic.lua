@@ -192,10 +192,18 @@ function print(...) end
 ---@nodiscard
 function rawequal(v1, v2) end
 
+--[[@@@ alias(transparent) RawMember<T, K>
+local member, status = c.member(c.raw(c.args.T), c.args.K)
+if member then return member end
+if status == 'missing' then return c.value(nil) end
+return c.type 'any'
+]]
+
 ---#DES 'rawget'
----@param table table
----@param index any
----@return any
+---@generic T: table, K
+---@param table T
+---@param index K
+---@return RawMember<T, K>
 ---@nodiscard
 function rawget(table, index) end
 
@@ -211,6 +219,7 @@ function rawlen(v) end
 ---@param index any
 ---@param value any
 ---@return T
+---@writes table index value
 function rawset(table, index, value) end
 
 ---#DES 'select'
@@ -269,12 +278,16 @@ function setfenv(f, table) end
 ---@field __close (fun(t,errobj):any)|nil
 ---#end
 
+--[[@@@ alias(transparent) WithFallback<T, F>
+return c.fallback(c.args.T, c.args.F)
+]]
+
 ---#DES 'setmetatable'
 ---@generic T: table, MT: table|nil, V
----@overload fun(table: T, metatable: { __index: fun(self: T, key: any): V }): T & { [any]: V }
+---@overload fun(table: T, metatable: { __index: fun(self: T, key: any): V }): WithFallback<T, { [any]: V }>
 ---@param table      T
 ---@param metatable  MT
----@return T & MT['__index']
+---@return WithFallback<T, MT['__index']>
 function setmetatable(table, metatable) end
 
 ---#DES 'tonumber'

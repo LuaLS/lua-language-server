@@ -20,6 +20,7 @@ local function bindingProvider(param, callback)
     for _, err in ipairs(graph.bindingDiagnostics) do
         local code, message = syntax.describe(err.code)
         local start, finish = guide.getRange(param.ast, err.node)
+        ---@type Feature.Diagnostic.Related[]?
         local related
         if err.relatedNode then
             local relatedStart, relatedFinish = guide.getRange(param.ast, err.relatedNode)

@@ -659,7 +659,10 @@ local function evaluateInitializer(context, uri, nodeId)
     local graph = assert(vm:getGraph(uri))
     local declaration = graph.definitions[nodeId]
     local annotation = declaration and graph.declaredTypes[declaration]
-    if declaration and (annotation or graph.parameters[declaration]) then
+    local slot = declaration and graph.parameters[declaration]
+    local assigned = slot and graph.valueReads[nodeId] and graph.reassignedLocals[declaration]
+                 and not graph.signatures[slot.functionNode]
+    if declaration and (annotation or slot and not assigned) then
         local declared, complete
         if annotation then
             declared, complete = ls.vm.evaluateType(vm, uri, annotation)
@@ -998,6 +1001,15 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
     active[nodeId] = nil
     if not ok then
         error(value, 0)
+    end
+    if complete and kind == 'read' and self.graphs[uri]?.implicitMethodReads[nodeId] then
+        local class = ls.vm.asType(value)
+        if class?.prototype then
+            local instance = ls.vm.createType(class.type, class.classes)
+            instance.owner, instance.generation = self, self.valueGeneration
+            instance.arguments = class.arguments
+            value = instance
+        end
     end
     if complete and kind == 'read' and not skipNarrowing then
         local graph = assert(self:getGraph(uri))

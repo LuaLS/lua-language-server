@@ -17,7 +17,7 @@ local track = require 'feature.diagnostic.generation'
 ---@field message string
 ---@field data? string
 ---@field fromParser? true
----@field tags? integer[]
+---@field tags? LSP.DiagnosticTag[]
 ---@field related? Feature.Diagnostic.Related[]
 
 ---@class Feature.Diagnostic.Param

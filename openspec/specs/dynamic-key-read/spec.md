@@ -1,7 +1,8 @@
 # dynamic-key-read Specification
 
 ## Purpose
-TBD - created by archiving change dynamic-key-falsy-member. Update Purpose after archive.
+
+规定索引键无法静态确定时如何从可索引的基值推导元素类型，避免把基值中的假值误算为元素，同时保留元素类型自身允许的空值。
 
 ## Requirements
 

@@ -45,6 +45,8 @@ local function closeOf(code, pos)
     return nil
 end
 
+---@param signature string
+---@return string[]?
 local function parameters(signature)
     local result = {}
     local depth, first = 0, 1
@@ -102,8 +104,9 @@ function M.parse(code, base)
             if not close then return invalid() end
             if kind == 'function' then
                 if c ~= '(' then return invalid() end
-                block.signature = code:sub(pos+1, close-1)
-                block.parameters = parameters(block.signature)
+                local signature = code:sub(pos+1, close-1)
+                block.signature = signature
+                block.parameters = parameters(signature)
                 if not block.parameters then return invalid() end
             else
                 block.options = c == '(' and code:sub(pos+1, close-1) or code:sub(pos, close)

@@ -881,6 +881,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
         genericDefaults = defaults,
         outerBindings = outerBindings,
         classFactory = classFactory,
+        effects = ls.vm.signatureWrites(uri, ast, groupNodes(ast, group), parameters),
         canInferReturns = canInferReturns,
         variadicReturns = variadicReturns or nil,
         variadicReturnPrefix = variadicReturnPrefix,
@@ -2161,6 +2162,7 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
     end
     signature.returns = returns
     signature.returnsInferred = true
+    ls.vm.inferPassthrough(ast, graph, nodeId, signature)
 end
 
 --- 仅将完整的推断结果写入语义签名。
@@ -2182,11 +2184,11 @@ function ls.vm.signatureForDisplay(vm, signature)
     local uri, node = signature.uri, signature.node
     if not signature.canInferReturns or signature.returnsInferred or signature.inferredReturnCount == 0
     or not uri or not node or vm.files[uri]?.kind[node] ~= 'function' then
-        return signature
+        return ls.vm.contextSignature(vm, signature)
     end
     local copy = ls.util.tableMerge({}, signature)
     vm:withEvaluation(inferReturns, uri, vm.files[uri], assert(vm:getGraph(uri)), node, copy, true)
-    return copy
+    return ls.vm.contextSignature(vm, copy)
 end
 
 --- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。
@@ -2218,6 +2220,12 @@ function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
     local entry = signature.parameters[slot.index]
     if not entry then
         return nil, true
+    end
+    if entry.type == 'any' and not entry.sourceType and not entry.expression then
+        local inferred = ls.vm.contextParameter(vm, uri, ast, graph, slot.functionNode, slot.index)
+        if inferred ~= nil then
+            return inferred, true
+        end
     end
     local value = entry.value
     if value == nil and (entry.expression or entry.generic and type(signature.generics[entry.type]) == 'number') then
@@ -2287,6 +2295,10 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
             local value, ready = ls.vm.evaluateNamedType(context.vm, uri, ast.data[literal])
             if ready and ls.vm.asType(value)?.classes then
                 results = results or { n = 0 }
+                local prototype = ls.vm.asType(value)
+                if prototype then
+                    prototype.prototype = true
+                end
                 results[1] = value
                 results.n = math.max(results.n, 1)
                 return results, true

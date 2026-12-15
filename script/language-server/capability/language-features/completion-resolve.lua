@@ -108,8 +108,10 @@ end
 ---@param batch Completion.Batch
 ---@param item LSP.CompletionItem
 local function formatDocumentation(batch, item)
-    if batch.markdown and type(item.documentation) == 'string' then
-        item.documentation = { kind = 'markdown', value = item.documentation }
+    local text = item.documentation
+    if batch.markdown and type(text) == 'string' then
+        ---@cast text string
+        item.documentation = { kind = 'markdown', value = text }
     end
 end
 

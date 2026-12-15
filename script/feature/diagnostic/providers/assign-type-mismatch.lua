@@ -19,7 +19,24 @@ local function checkAssignment(param, callback, target, valueNode, declared)
     if not expectComplete or expect == nil then
         return
     end
-    local ok = ls.vm.canCast(actual, expect)
+    if ast.kind[declared] == 'class' and ls.vm.asType(actual)?.prototype
+    and ls.vm.asType(actual)?.type == ast.data[declared] then
+        return
+    end
+    if ast.kind[declared] == 'class' and ast.kind[valueNode] == 'call' then
+        local expanded, ready = ls.vm.expandAliases(actual)
+        if not ready then return end
+        local result = ls.vm.asType(expanded)
+        local original = result?.original or expanded
+        local source = vm.tableSources[original]
+        local class = ls.vm.asType(expect)
+        if source and source.uri == uri and ast.kind[source.node] == 'table'
+        and source.node == ast.next[ast.first[valueNode]]
+        and (not result?.classes or class and ls.vm.classBase(class, result)) then
+            valueNode, actual = source.node, original
+        end
+    end
+    local ok = ls.vm.canAssign(vm, uri, valueNode, actual, expect)
     if ok ~= false then
         return
     end
@@ -84,6 +101,27 @@ local function assignTypeMismatchProvider(param, callback)
                 if declared and value then
                     beforeQuery()
                     checkAssignment(param, callback, current, value, declared)
+                end
+                if not declared and value and ast.first[current] and graph.fieldWritesByNode[current] then
+                    beforeQuery()
+                    local vm = param.scope.vm
+                    local expected, known, direction = ls.vm.getFieldExpectedValue(vm, param.uri, current)
+                    local blocked = direction == 'readonly'
+                    if blocked or known and (direction == 'set' or direction == 'field') then
+                        local actual, complete = vm:evaluate(param.uri, value)
+                        if blocked or complete and (direction == 'set' or actual ~= nil)
+                        and ls.vm.canAssign(vm, param.uri, value, actual, expected) == false then
+                            local start, finish = guide.getRange(ast, ast.next[ast.first[current]])
+                            callback {
+                                code = 'assign-type-mismatch',
+                                level = 0,
+                                start = start,
+                                finish = finish,
+                                message = blocked and 'Cannot assign to a read-only field.'
+                                    or 'Cannot assign `{}` to `{}`.' % { ls.vm.viewValue(actual), ls.vm.viewValue(expected) },
+                            }
+                        end
+                    end
                 end
                 value = value and ast.next[value]
             end

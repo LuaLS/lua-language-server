@@ -103,6 +103,14 @@ M.register {
 }
 
 M.register {
+    'slow-metaprogram',
+} {
+    group    = 'luadoc',
+    severity = 'Information',
+    status   = 'Any',
+}
+
+M.register {
     'duplicate-doc-param',
     'unknown-diag-code',
     'metaprogram',

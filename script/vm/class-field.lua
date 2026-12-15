@@ -9,8 +9,9 @@ local isDynamicFieldKey = fieldKey.isDynamicFieldKey
 ---@param classNode integer
 ---@param hidePrivate? boolean
 ---@param nonPublicEntries? table<integer, LuaParser.Visibility>
+---@param directions? table<integer, string>
 ---@return integer[]
-local function collectFieldEntries(ast, classNode, hidePrivate, nonPublicEntries)
+local function collectFieldEntries(ast, classNode, hidePrivate, nonPublicEntries, directions)
     local entries = {}
     if ast.kind[classNode] == 'string' then
         return entries
@@ -43,6 +44,9 @@ local function collectFieldEntries(ast, classNode, hidePrivate, nonPublicEntries
                 end
             end
             if entry then
+                if directions then
+                    directions[entry] = ast.data[annotation]
+                end
                 entries[#entries+1] = entry
             end
         end
@@ -71,7 +75,8 @@ local function fieldIndex(ast, classNode, hidePrivate)
     local index = classes[id]
     if not index then
         local nonPublic = {}
-        local all = collectFieldEntries(ast, classNode, hidePrivate, nonPublic)
+        local directions = {}
+        local all = collectFieldEntries(ast, classNode, hidePrivate, nonPublic, directions)
         local named = {}
         local hasIndex = false
         for _, entry in ipairs(all) do
@@ -86,7 +91,7 @@ local function fieldIndex(ast, classNode, hidePrivate)
                 named[key] = list
             end
         end
-        index = { all = all, named = named, nonPublic = nonPublic, hasIndex = hasIndex }
+        index = { directions = directions, all = all, named = named, nonPublic = nonPublic, hasIndex = hasIndex }
         classes[id] = index
     end
     return index
@@ -101,12 +106,13 @@ end
 ---@param key string
 ---@param hidePrivate? boolean
 ---@param trackNonPublic? boolean
+---@param options? VM.ClassFieldOptions
 ---@return integer|false|nil
 ---@return boolean? optional
 ---@return integer? nameNode
 ---@return integer[]? overloads
 ---@return LuaParser.Visibility? nonPublic
-local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic)
+local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, options)
     local index = fieldIndex(ast, classNode, hidePrivate)
     local entries = index.named[key]
     if not entries then
@@ -116,6 +122,15 @@ local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic)
     for _, entry in ipairs(entries) do
         local name = ast.first[entry]
         local value = ast.next[name] or false
+        local direction = index.directions[entry]
+        if direction then
+            options?.onDirection?(direction)
+            if options?.prototype and direction ~= 'readonly'
+            or options?.writing and direction == 'get'
+            or not options?.writing and direction == 'set' then
+                goto continue
+            end
+        end
         if field == nil then
             field, optional, nameNode = value, ast.data[entry] == 'optional', name
             nonPublic = trackNonPublic and index.nonPublic[entry] or nil
@@ -124,6 +139,7 @@ local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic)
             overloads = overloads or {}
             overloads[#overloads+1] = value
         end
+        ::continue::
     end
     return field, optional, nameNode, overloads, nonPublic
 end
@@ -507,6 +523,9 @@ end
 
 ---@alias VM.ClassFieldSource 'declarations'|'writes'
 ---@alias VM.ClassFieldOptions {
+---    writing?: boolean,
+---    prototype?: boolean,
+---    onDirection?: fun(direction: string),
 ---    source?: VM.ClassFieldSource,
 ---    onDefinitions?: fun(locations: VM.Declarations),
 ---    aliasVisits?: table<Uri, table<integer, true?>>,
@@ -543,7 +562,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         local status
         for _, member in union:each() do
             local value, complete, memberStatus = evaluateClassField(
-                vm, classes, member, queryStatus, arguments, declaredOnly and { source = 'declarations' } or nil
+                vm, classes, member, queryStatus, arguments, options
             )
             if queryStatus then
                 if memberStatus == 'unknown' or status and status ~= memberStatus then
@@ -656,7 +675,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     end
                 else
                     field, optional, nameNode, overloads, nonPublic = declaredField(
-                        ast, declaration.node, key, hideInheritedPrivate and target.parent ~= nil, hideNonPublic or canAccess ~= nil
+                        ast, declaration.node, key, hideInheritedPrivate and target.parent ~= nil, hideNonPublic or canAccess ~= nil, options
                     )
                 end
             end
@@ -749,7 +768,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         for _, target in ipairs(pendingIndexes) do
             local declaration = target and target.declaration
             if target and declaration and (declaration.binding or vm.files[declaration.uri]?.kind[declaration.node] == 'class') then
-                local writes = vm:getClassFieldWrites(declaration, key, viewWrites == 'global-and-methods')
+                local writes = vm:getClassFieldWrites(declaration, key, viewWrites == 'global-and-methods', options?.prototype)
                 if writes and viewWrites then
                     local visible = {}
                     local hidden = false
@@ -1056,9 +1075,19 @@ end
 ---@param source? VM.ClassFieldSource
 ---@return VM.RecordField?
 ---@return VM.FieldStatus
-local function record(vm, classes, name, arguments, aliasVisits, source)
-    local sources, optional
+---@param both? boolean
+---@param prototype? boolean
+local function record(vm, classes, name, arguments, aliasVisits, source, both, prototype)
+    local sources, optional, accessor, readonly
     local value, resolved, status = evaluateClassField(vm, classes, name, false, arguments, {
+        prototype = prototype,
+        onDirection = function (direction)
+            if direction == 'readonly' then
+                readonly = true
+            else
+                accessor = true
+            end
+        end,
         source = source,
         aliasVisits = aliasVisits,
         onDefinitions = function (locations)
@@ -1068,10 +1097,36 @@ local function record(vm, classes, name, arguments, aliasVisits, source)
             optional = isOptional or nil
         end,
     })
+    local field = { name = name, value = value, optional = optional, sources = sources }
+    if accessor and both then
+        local blocked
+        local write, complete, writeStatus = evaluateClassField(vm, classes, name, false, arguments, {
+            writing = true,
+            source = 'declarations',
+            aliasVisits = aliasVisits,
+            onDirection = function (direction)
+                if direction == 'readonly' then
+                    blocked = true
+                end
+            end,
+        })
+        if complete and writeStatus == 'found' and not blocked then
+            field.write = write
+            if status == 'missing' then
+                field.writeOnly = true
+                field.value = write
+                resolved = true
+            end
+        else
+            field.readonly = true
+        end
+    end
     if not resolved then
         return nil, status
     end
-    return { name = name, value = value, optional = optional, sources = sources }, status
+    field.accessor = accessor
+    field.readonly = field.readonly or readonly
+    return field, status
 end
 
 return {

@@ -2890,9 +2890,19 @@ expectDiagnostics([[
 local function f(k)
     local t = {}
     t[k] = 1
+    Consume(t.<?foo?>)
+end
+f('a')
+]], { 'undefined-field' })
+
+expectDiagnostics([[
+local function f(k)
+    local t = {}
+    t[k] = 1
     Consume(t.foo)
 end
 f('a')
+f('foo')
 ]], {})
 
 expectDiagnostics([[
@@ -5003,8 +5013,8 @@ local XX = {}
 ---@param x X
 local function take(x) end
 
-take('X')
-]], {}, nil, 'param-type-mismatch')
+take(<?'X'?>)
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch', true)
 
 expectDiagnostics([[
 --!include print
@@ -9173,3 +9183,89 @@ use(<?wait?>)
 ]], { 'not-yieldable' }, {
     ['Lua.diagnostics.neededFileStatus'] = { ['not-yieldable'] = 'Any' },
 }, 'not-yieldable', true)
+
+local properties = [[
+---@class Timeout
+---@field (get) value integer
+---@field (set) value string
+---@field (readonly) id integer
+local t = { id = 1 }
+t.value = '2s'
+---@type integer
+local duration = t.value
+t.<?value?> = false
+t.<?id?> = 2
+]]
+expectDiagnostics(properties, { 'assign-type-mismatch', 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+expectDiagnostics(properties:gsub('<%?(%w+)%?>', '%1'), {}, nil, 'duplicate-doc-field')
+expectDiagnostics([[
+---@class Parent
+---@field (get) name string
+---@field (set) name integer
+---@class Child: Parent
+---@field (private, set) name string
+---@type Child
+local child
+local text = child.name
+child.<?name?> = 's'
+]], { 'invisible' }, nil, 'invisible', true)
+expectDiagnostics([[
+---@class Base
+---@field value integer
+---@class Sub: Base
+---@field (get) value integer
+---@type Sub
+local sub
+sub.value = 2
+---@class Locked: Base
+---@field (readonly) value integer
+---@type Locked
+local locked
+locked.<?value?> = 2
+]], { 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@class ChildRecord
+---@field id integer
+---@class ParentRecord
+---@field child ChildRecord
+---@param p ParentRecord
+local function accept(p) end
+accept { child = { id = 1 } }
+local existing = { id = 2 }
+accept <?{ child = existing }?>
+]], { 'param-type-mismatch' }, nil, 'param-type-mismatch')
+
+expectDiagnostics([[
+---@generic T
+---@param t T
+---@return T
+local function keep(t) return t end
+---@class Fresh
+---@field id integer
+local a = keep { id = 1 }
+local old = { id = 1 }
+---@class Existing
+---@field id integer
+local <?b?> = keep(old)
+---@class Invalid
+---@field id integer
+local <?c?> = keep { id = 'wrong' }
+]], { 'assign-type-mismatch', 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)
+
+expectDiagnostics([[
+---@class Frozen
+---@field (readonly) id integer
+local Frozen = {}
+function Frozen:__init()
+    self.<?id?> = 1
+end
+function Frozen:change()
+    self[<?'id'?>] = 2
+end
+---@type Frozen
+local first = { id = 3 }
+---@type Frozen
+local <?bad?> = { id = 'wrong' }
+first.<?id?> = 4
+]], { 'assign-type-mismatch', 'assign-type-mismatch', 'assign-type-mismatch', 'assign-type-mismatch' }, nil, 'assign-type-mismatch', true)

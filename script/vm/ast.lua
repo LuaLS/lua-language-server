@@ -27,7 +27,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@alias VM.GlobalFieldWrite { target: integer, name: string, path: (string|number|boolean)[], finish: integer, initializer: integer|boolean, returnIndex?: integer }
 ---@alias VM.GlobalWrite { initializer: integer|boolean, finish: integer, returnIndex?: integer, conditional?: boolean, flowWrite?: VM.FieldWrite }
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
----@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[], methodVisibility?: LuaParser.Visibility, declaredType?: integer, opaqueTable?: true }
+---@alias VM.FieldWrite { confirmedAt?: integer, receiver?: integer, effect?: VM.WriteEffect, keyNode?: integer, target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[], methodVisibility?: LuaParser.Visibility, declaredType?: integer, opaqueTable?: true }
 
 ---@class VM.Graph
 ---@field flowReady boolean
@@ -429,6 +429,20 @@ function VM:collectDeclarations(ast)
             end
         elseif kind == 'cat-operator' and ast.data[nodeId] then
             add('operator:' .. ast.data[nodeId], nodeId)
+        elseif kind == 'cat-writes' then
+            add('writes:declaration', nodeId)
+        elseif kind == 'call' then
+            if not declarations['writes:call'] then add('writes:call', nodeId) end
+            local first = ast.next[ast.first[nodeId]]
+            if ast.next[first] then
+                local arg = first
+                while arg do
+                    if ast.kind[arg] == 'string' and type(ast.data[arg]) == 'string' then
+                        add('write-key:' .. ast.data[arg], nodeId)
+                    end
+                    arg = ast.next[arg]
+                end
+            end
         elseif kind == 'cat-declareclass' then
             add('factory:declaration', nodeId)
         elseif kind == 'local' then
@@ -468,6 +482,7 @@ function VM:collectDeclarations(ast)
                 end
                 if name then
                     add('global:' .. name, target)
+                    add('write-alias:' .. name, target)
                 end
                 local receiver = ast.first[target]
                 local key = receiver and ast.next[receiver]
@@ -1500,7 +1515,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         end
         if  not signatureGroup
         and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload'
-          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard' or kind == 'cat-declareclass')
+          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard' or kind == 'cat-declareclass' or kind == 'cat-writes')
         and not ast.trailingAnnotations[statement] then
             signatureGroup = statement
         end
@@ -1754,11 +1769,13 @@ function VM:prepareGraph(uri, checkpoint)
     local graph = New 'VM.Graph' (ast)
     graph.flowCheckpoint = checkpoint
     checkpoint()
+    local generation = self.generation
+    ls.vm.prepareSignatureWrites(self, ast, graph)
     ls.vm.analyzeFlow(ast, graph, previous)
     graph.flowCheckpoint = nil
     graph:collectBindingDiagnostics(ast)
     graph.flowReady = true
-    if self.files[uri] ~= ast then
+    if self.files[uri] ~= ast or self.generation ~= generation then
         return nil
     end
     if self.graphs[uri]?.flowReady then
@@ -1779,6 +1796,7 @@ function VM:getGraph(uri)
         local zone <close> = ls.tracy and ls.tracy.zone('vm.flow')
         local previous = self.previousFlows[uri]
         self.previousFlows[uri] = nil
+        ls.vm.prepareSignatureWrites(self, ast, graph)
         ls.vm.analyzeFlow(ast, graph, previous)
         graph:collectBindingDiagnostics(ast)
         graph.flowReady = true
@@ -1807,7 +1825,7 @@ end
 ---@param includeDeclaration boolean
 ---@return VM.Declarations
 function VM:getSharedGlobalReferences(name, includeDeclaration)
-    local results = {}
+    local results = includeDeclaration and ls.vm.signatureGlobals(self, name, '') or {}
     for uri, candidates in pairs(self:getDeclarations('name-use:' .. name) or {}) do
         local ast = assert(self.files[uri])
         local graph = assert(self:getGraph(uri))
@@ -2288,7 +2306,8 @@ end
 ---@param name string
 ---@param includeGlobalPaths? boolean
 ---@return VM.Declarations?
-function VM:getClassFieldWrites(class, name, includeGlobalPaths)
+---@param prototype? boolean
+function VM:getClassFieldWrites(class, name, includeGlobalPaths, prototype)
     local key = 'field-write:' .. name
     local localIndex = self:getLocalClassDeclarations(class)
     if localIndex and not localIndex[key] then
@@ -2319,6 +2338,7 @@ function VM:getClassFieldWrites(class, name, includeGlobalPaths)
                 end
                 graph = graph or assert(self:getBindings(source))
                 if graph.fieldWritesByNode[target]
+                and not (prototype and graph.implicitMethodReads[receiver])
                 and (not exact or ast.kind[target] == 'method' and not graph.implicitMethodReads[receiver]) then
                     local bindingSource, binding
                     if receiver and ast.kind[receiver] == 'read' then
@@ -2371,11 +2391,12 @@ end
 local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
     local candidates = vm:getDeclarations('global:' .. name) or {}
     local fields = vm:getDeclarations('field-write:' .. name) or {}
-    if not next(candidates) and not next(fields) then
+    local effects = ls.vm.signatureGlobals(vm, name, uri, offset)
+    if not next(candidates) and not next(fields) and not effects then
         return nil
     end
-    local writes = {}
-    local reusable = not candidates[uri] and not next(fields)
+    local writes = effects or {}
+    local reusable = not effects and not candidates[uri] and not next(fields)
     for source, nodes in pairs(candidates) do
         local sourceAst = assert(vm.files[source])
         local graph = assert(vm:getBindings(source))
@@ -2466,7 +2487,7 @@ function VM:getSharedEnvironmentWrites(uri, nodeId, name, offset)
         local graph = self:getBindings(source)
         local lastFinish = -1
         for _, target in ipairs(targets) do
-            local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target]
+            local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target] or graph?.confirmedGlobals?[target]
             local fieldWrite = graph?.globalFieldWritesByNode?[target]
             local finish = write and write.finish or fieldWrite and fieldWrite.finish
             if finish and finish >= lastFinish then
@@ -2492,6 +2513,12 @@ function VM:getSharedEnvironmentFieldCompletionNames(uri, offset, prefix, accept
     local namespace = 'field-write:'
     local keyPrefix = namespace .. prefix
     for key, sources in pairs(self.declarations) do
+        if key:sub(1, 10) == 'write-key:' then
+            local name = key:sub(11)
+            if name:sub(1, #prefix) == prefix and accept(name) and ls.vm.signatureGlobals(self, name, uri, offset) then
+                names[name] = true
+            end
+        end
         if key:sub(1, #keyPrefix) == keyPrefix then
             local name = key:sub(#namespace + 1)
             if accept(name) then

@@ -54,12 +54,19 @@ lm:source_set 'lpeglabel' {
     deps = "source_lua",
 }
 
+lm:source_set 'luals_native' {
+    includes = "3rd/bee.lua/3rd/lua55",
+    sources = "make/native.cpp",
+    deps = "source_lua",
+}
+
 lm:executable "lua-language-server" {
     deps = {
         "source_bee",
         "source_lua",
         "lpeglabel",
         "source_bootstrap",
+        "luals_native",
         includeCodeFormat and "code_format" or nil,
     },
     includes = {

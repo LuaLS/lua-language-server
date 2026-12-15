@@ -4,6 +4,8 @@ local metaBuilder = require 'scope.meta-builder'
 require 'file'
 
 ---@class Scope: Class.Base, GCHost
+---@field refreshProjects? fun()
+---@field watchClientRoot? boolean
 ---@field standalone? boolean
 ---@field overrideUri? Uri
 ---@field loadingProgress? Progress
@@ -78,6 +80,8 @@ function M:__init(name, uri, fs)
     self.roots = {}
     ---@type Config
     self.config = ls.config.create(self.uri)
+    self.clientRoot = uri
+    self.excludedProjects = {}
 
     ---@type Uri[]
     self.uris = {}
@@ -136,7 +140,23 @@ function M:reload(options)
             end
         end
         if self.uri and not self.standalone then
-            self.config:loadRC(self.uri / '.luarc.json')
+            local current = self.uri
+            while current do
+                local rc = current / '.luarc.json'
+                if ls.fs.getType(rc) or ls.fs.getType(rc .. 'c') then
+                    self.config:loadRC(rc)
+                else
+                    self.config:removeRC(rc)
+                end
+                if current == self.clientRoot then
+                    break
+                end
+                local parent = ls.fs.parent(current)
+                if parent == current then
+                    break
+                end
+                current = parent
+            end
         end
         if not class.isValid(self) or self.configRevision ~= revision then
             return
@@ -240,6 +260,19 @@ function M:checkReady()
     return true
 end
 
+--- 判断源码是否属于单独注册的嵌套工作区。
+---@param uri Uri
+---@return boolean
+function M:isNestedProject(uri)
+    for _, child in ipairs(self.excludedProjects) do
+        if uri == child or ls.uri.relativePath(uri, child) then
+            return true
+        end
+    end
+    return false
+end
+
+--- 查询文件在当前项目中的归属。
 ---@param uri Uri
 ---@return 'workspace' | 'include' | nil
 function M:testUri(uri)
@@ -250,7 +283,7 @@ function M:testUri(uri)
     if root then
         return root.kind == 'workspace' and 'workspace' or 'include'
     end
-    if self.uri then
+    if self.uri and not self:isNestedProject(uri) then
         if self.uri == uri or ls.uri.relativePath(uri, self.uri) then
             return 'workspace'
         end
@@ -399,7 +432,8 @@ end
 function M:findRoot(uri)
     local owner
     for _, root in ipairs(self.roots) do
-        if (not owner or #root.uri > #owner.uri)
+        if  (root.kind ~= 'workspace' or not self:isNestedProject(uri))
+        and (not owner or #root.uri > #owner.uri)
         and (root.uri == uri or ls.uri.relativePath(uri, root.uri)) then
             owner = root
         end
@@ -476,6 +510,30 @@ function ls.scope.create(name, uri, fs)
     return New 'Scope' (name, uri, fs)
 end
 
+local contexts = ls.fs.newMap()
+
+--- 在已挂载共享文件的项目中切换当前编辑上下文。
+---@param uri Uri
+---@param root Uri
+---@return boolean
+function ls.scope.selectContext(uri, root)
+    local selected
+    for _, scope in ipairs(ls.scope.all) do
+        if scope:testUri(uri) == 'workspace' and not scope.standalone then
+            return false
+        end
+        if scope.uri == root and scope:testUri(uri) == 'include' then
+            selected = scope
+        end
+    end
+    if not selected then
+        return false
+    end
+    contexts[uri] = root
+    return true
+end
+
+--- 查找直接所属的项目或已选中的编辑上下文。
 ---@param uri Uri
 ---@return Scope?
 function ls.scope.find(uri)
@@ -489,10 +547,12 @@ function ls.scope.find(uri)
                 owner = scope
             end
         elseif kind == 'include' then
-            included = included or scope
+            if not included or contexts[uri] == scope.uri then
+                included = scope
+            end
         end
     end
-    return owner or single or included
+    return owner or included or single
 end
 
 ---@async

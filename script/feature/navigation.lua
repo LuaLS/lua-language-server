@@ -61,6 +61,7 @@ end
 ---@return integer finish
 local function localLocations(param, nodeId, action)
     local start, finish = guide.getRange(param.snapshot, nodeId)
+    ---@type Range
     local originRange = { start, finish }
     return function (targetStart, targetFinish)
         action.push {

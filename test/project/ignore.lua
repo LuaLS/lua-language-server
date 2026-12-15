@@ -80,6 +80,7 @@ end
 
 -- 关闭工作区后，轮询列表不应继续持有根目录。
 do
+    ---@type Scope.Root[]
     local roots = setmetatable({}, { __mode = 'v' })
     local function openAndClose()
         local uri = ls.env.ROOT_URI / 'test' / 'project'
@@ -107,6 +108,7 @@ do
         ['file:///ignore-root/script']      = { 'file:///ignore-root/script/y.lua', 'file:///ignore-root/script/meta' },
         ['file:///ignore-root/script/meta'] = { 'file:///ignore-root/script/meta/x.lua' },
     }
+    ---@type FileSystem
     local fs = {}
     function fs.getType(uri)
         if dirs[uri] then

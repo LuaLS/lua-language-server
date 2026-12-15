@@ -165,13 +165,23 @@ function Scope:searchFiles(modname, suri)
             hitSearchers[#results] = candidates.searchers[i]
         end
     end
-    if suri and #results > 1 then
-        -- 按距离排序，同时保持 hitSearchers 与 uris 一一对应
+    if #results > 1 then
+        local priority = {}
+        for index, searcher in ipairs(searchers) do
+            priority[searcher] = priority[searcher] or index
+        end
         local order = {}
         for i = 1, #results do
             order[i] = i
         end
         table.sort(order, function (a, b)
+            local left, right = priority[hitSearchers[a]], priority[hitSearchers[b]]
+            if left and right and left ~= right then
+                return left < right
+            end
+            if not suri then
+                return results[a] < results[b]
+            end
             local da = getDistance(suri, results[a])
             local db = getDistance(suri, results[b])
             if da ~= db then

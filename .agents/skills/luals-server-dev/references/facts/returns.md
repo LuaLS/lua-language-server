@@ -484,3 +484,10 @@
 - 证据：`test/feature/diagnostic-vm.lua` 的返回表用例覆盖提前读取、条件写入、未知右值、动态键、只写 `nil` 及返回前和调用后清空；`test/feature/definition/types.lua` 验证多出口中的定义跳转。
 - 代码：`script/vm/flow.lua`、`script/vm/flow-read.lua` 记录选定返回读点的可达写入；`script/vm/signature.lua` 关联表来源；`script/vm/field.lua` 补查存在性和定义。
 - 状态：成立；无探针项目报告 352 → 342，`test/ltest.lua` 的 `touch` 已不报未定义，未写入的 `shell` 仍报告。
+
+## 原样返回与唯一使用点（2026-12-15）
+
+- 断言：未标注局部函数原样返回同一形参时，各次调用可以分别保留字面量。只有一次直接使用时，函数与形参可以展示该次传入的表字段。第二处使用使形参回到通用类型，撤回第二处使用恢复表字段。显式回调签名提供入口字段。
+- 证据：`test/vm/function-context.lua`、`test/feature/hover.lua` 的 identity 用例。
+- 代码：`script/vm/signature-context.lua`、`script/vm/signature.lua`。
+- 状态：定向测试通过。

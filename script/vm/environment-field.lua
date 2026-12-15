@@ -225,7 +225,7 @@ local function evaluateGlobalWrite(context, targetUri, target)
     if declared then
         return ls.vm.evaluateType(vm, targetUri, declared)
     end
-    local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target]
+    local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target] or graph?.confirmedGlobals?[target]
     if not write or write.initializer == false then
         return nil, false
     end

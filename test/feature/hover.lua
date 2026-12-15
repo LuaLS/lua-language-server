@@ -584,7 +584,18 @@ end
 <?x?>(1, 2)
 ]], {
     'local x: function',
-    'function x(a: any, b: any)',
+    'function x(a: integer, b: integer)',
+})
+
+TEST_HOVER([[
+local function <?identity?>(x)
+    print(x.id)
+    return x
+end
+identity { id = 1 }
+]], {
+    'local identity: function',
+    'function identity(x: { id: 1 })\n  -> { id: 1 }',
 })
 
 TEST_HOVER([[
@@ -826,7 +837,7 @@ end
 <?x?>(1, 2, 3)
 ]], {
     'local x: function',
-    'function x(a: any, ...: any)',
+    'function x(a: integer, ...: any)',
 })
 
 TEST_HOVER([[
@@ -1352,7 +1363,7 @@ end
 <?x?>(1, 2, 3, 4, 5, 6, 7)
 ]], {
     'local x: function',
-    'function x(a: any, ...: any)',
+    'function x(a: integer, ...: any)',
 })
 
 TEST_HOVER([[

@@ -54,7 +54,8 @@ end
 ---@param receiver integer
 ---@param key string
 ---@return boolean
-local function visible(context, uri, receiver, key)
+---@param writing? boolean
+local function visible(context, uri, receiver, key, writing)
     local vm = context.vm
     local value, classTable = resolve(context, uri, receiver)
     local members = ls.vm.asUnion(value) or { value, n = 1 }
@@ -64,6 +65,8 @@ local function visible(context, uri, receiver, key)
         if actual and actual.classes then
             local status, blocked = select(3, classField.evaluateClassField(vm, actual.classes, key, true, actual.arguments, {
                 viewWrites = 'methods',
+                writing = writing,
+                prototype = actual.prototype,
                 canAccess = function (owner, source, permission)
                     if source == uri and permission:find('package', 1, true) then
                         return true
@@ -103,9 +106,10 @@ end
 ---@param receiver integer
 ---@param key string
 ---@return boolean
-function VM:canAccessMember(uri, receiver, key)
+---@param writing? boolean
+function VM:canAccessMember(uri, receiver, key, writing)
     if not self.declarations['restricted:' .. key] then
         return true
     end
-    return self:withEvaluation(visible, uri, receiver, key)
+    return self:withEvaluation(visible, uri, receiver, key, writing)
 end

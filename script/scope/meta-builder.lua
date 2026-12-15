@@ -180,6 +180,39 @@ function M:compileFile(script)
 end
 
 ---@class MetaBuilder.API
+local function filterBuiltins(text, library, policy)
+    if not policy then
+        return text
+    end
+    local mode = policy[library]
+    if mode == 'disable' then
+        return ''
+    end
+    local output, comments = {}, {}
+    for line in (text .. '\n'):gmatch('([^\n]*)\n') do
+        local name = line:match('^function%s+([%w_%.:]+)%s*%(')
+        if line:find('^%s*%-%-') then
+            comments[#comments+1] = line
+        else
+            local status = name and (policy[name] or mode)
+            if status ~= 'disable' then
+                for _, comment in ipairs(comments) do
+                    output[#output+1] = comment
+                end
+                if status == 'deprecated' then
+                    output[#output+1] = '---@deprecated'
+                end
+                output[#output+1] = line
+            end
+            comments = {}
+        end
+    end
+    for _, comment in ipairs(comments) do
+        output[#output+1] = comment
+    end
+    return table.concat(output, '\n')
+end
+
 local API = {}
 
 ---@package
@@ -201,9 +234,24 @@ end
 ---@param language 'en-us' | 'zh-cn' | string
 ---@param encoding Encoder.Encoding
 ---@return Uri
-function API.compile(version, language, encoding)
+---@param builtin? table<string, string>
+function API.compile(version, language, encoding, builtin)
     local builder = New 'MetaBuilder' (version, language, encoding)
     local key = builder:getCacheKey()
+    local policy = {}
+    for name, value in pairs(builtin or {}) do
+        if value ~= 'default' then
+            policy[#policy+1] = name .. '=' .. value
+        end
+    end
+    if #policy > 0 then
+        table.sort(policy)
+        local hash = 5381
+        for byte in table.concat(policy, '\0'):gmatch('.') do
+            hash = hash * 33 ~ byte:byte()
+        end
+        key = key .. ' ' .. tostring(hash)
+    end
     local sourceDir = ls.env.ROOT_URI / 'meta' / 'template'
     local targetDir = ls.uri.normalize(ls.env.META_URI / key)
 
@@ -229,8 +277,12 @@ function API.compile(version, language, encoding)
         end
 
         local compiledContent = builder:compileFile(content)
-        if sourceFile == (sourceDir / 'package.lua') then
-            packageSources[targetDir / 'package.lua'] = compiledContent
+        if #policy > 0 then
+            local library = fileName:gsub('^/+', ''):gsub('%.lua$', '')
+            compiledContent = filterBuiltins(compiledContent, library, builtin)
+        end
+        if sourceFile == (sourceDir / 'package.lua') or sourceFile == (sourceDir / 'basic.lua') then
+            packageSources[targetFile] = compiledContent
         end
         -- 多个服务与项目测试共享标准库目录。避免重复写入触发其他工作区的文件监听。
         if ls.afs.read(targetFile) ~= compiledContent then

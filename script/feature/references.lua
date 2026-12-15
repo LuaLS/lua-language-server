@@ -32,6 +32,20 @@ function ls.feature.references(uri, offset, includeDeclaration)
     if not snapshot or not document or not scope then
         return {}
     end
+    return ls.feature.referencesInScope(scope, uri, offset, includeDeclaration)
+end
+
+--- 在指定项目的语义上下文中收集引用。
+---@param scope Scope
+---@param uri Uri
+---@param offset integer
+---@param includeDeclaration? boolean
+---@return Location[]
+function ls.feature.referencesInScope(scope, uri, offset, includeDeclaration)
+    local snapshot, document = scope.vm:getCurrentSnapshot(uri), scope.documents[uri]
+    if not snapshot or not document then
+        return {}
+    end
     ---@type Feature.References.Param
     local param = {
         uri = uri,

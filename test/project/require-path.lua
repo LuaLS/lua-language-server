@@ -222,3 +222,20 @@ do
     -- 无匹配
     lt.assertEquals(names(scope:searchFilesByPartial('xyz')), {})
 end
+
+for _, strict in ipairs { false, true } do
+    local scope <close> = ls.scope.create('template-order', 'file:///root')
+    local root = createRoot(scope, 'workspace', scope.uri)
+    local first, second = scope.uri / 'lib/config.lua', scope.uri / 'config.lua'
+    root.uriSet[second], root.uriSet[first] = true, true
+    scope.config:set(scope.uri, 'Lua.runtime.pathStrict', strict)
+    scope.config:set(scope.uri, 'Lua.runtime.path', { 'lib/?.lua', '?.lua' })
+    for _, current in ipairs { 'main.lua', 'lib/main.lua', 'main.lua' } do
+        local files, templates = scope:searchFiles('config', scope.uri / current)
+        lt.assertEquals(files, { first, second })
+        lt.assertEquals(templates, { 'lib/?.lua', '?.lua' })
+    end
+    lt.assertEquals(scope:searchFiles('config', first), { second })
+    scope.config:set(scope.uri, 'Lua.runtime.path', { '?.lua', 'lib/?.lua' })
+    lt.assertEquals(scope:searchFiles('config', scope.uri / 'main.lua'), { second, first })
+end

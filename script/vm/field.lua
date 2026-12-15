@@ -379,7 +379,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
             return true
         end
         local environmentWrite = ast.kind[write.target] == 'read'
-        local receiver = environmentWrite and graph.environments[write.target] or ast.first[write.target]
+        local receiver = write.receiver or environmentWrite and graph.environments[write.target] or ast.first[write.target]
         local writtenBase, baseComplete
         if environmentWrite then
             writtenBase, baseComplete = ls.vm.evaluateReadEnvironment(context, uri, write.target)
@@ -438,7 +438,16 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
         end
         if unknownBase or matches then
             local writtenKey, complete
-            if environmentWrite then
+            if write.effect then
+                if not matches or not ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then
+                    return true
+                end
+                if write.keyNode then
+                    writtenKey, complete = ls.vm.evaluateNode(context, uri, write.keyNode)
+                else
+                    writtenKey, complete = write.effect.fixed, true
+                end
+            elseif environmentWrite then
                 writtenKey, complete = ast.data[write.target], true
             else
                 writtenKey, complete = evaluateFieldKey(context, uri, ast, assert(ast.first[write.target]))
@@ -654,7 +663,12 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
             if not overwritten then
                 local value
-                if write.write.castActions then
+                if write.write.effect and write.initializer == true then
+                    local effect = write.write.effect
+                    local resolved
+                    value, resolved = ls.vm.evaluateType(context.vm, effect.uri, effect.expression)
+                    if not resolved then return nil, false, true, false end
+                elseif write.write.castActions then
                     local current, complete = ls.vm.evaluateNode(context, uri, write.write.target)
                     if not complete then
                         return nil, false, true, false
@@ -682,7 +696,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 values:add(value)
                 if nodes then
                     local receiver = ast.first[write.write.target]
-                    nodes[#nodes+1] = ast.next[receiver]
+                    nodes[#nodes+1] = write.write.keyNode or ast.next[receiver]
                 end
                 uncertain = true
             end
@@ -729,7 +743,12 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
         else
             local value
-            if cover.write.castActions then
+            if cover.write.effect and cover.initializer == true then
+                local effect = cover.write.effect
+                local resolved
+                value, resolved = ls.vm.evaluateType(context.vm, effect.uri, effect.expression)
+                if not resolved then return nil, false, true, false end
+            elseif cover.write.castActions then
                 local current, complete = ls.vm.evaluateNode(context, uri, cover.write.target)
                 if not complete then
                     return nil, false, true, false
@@ -758,7 +777,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             written = value ~= nil
             if nodes then
                 local receiver = ast.first[cover.write.target]
-                nodes[#nodes+1] = ast.next[receiver]
+                nodes[#nodes+1] = cover.write.keyNode or ast.next[receiver]
             end
         end
         if definitions and nodes and #nodes > 0 then
@@ -1023,8 +1042,13 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
     abstract.fields = fields
     local source = context.vm.tableSources[value]
     if source and source.uri == uri then
+        context.vm.tableSources[abstract] = source
         local graph = context.vm:getBindings(uri)
         local binding = graph?.tableClassBindings[source.node]
+        local classNode = binding and graph?.classTypes[binding]
+        if classNode and ast.data[classNode] then
+            abstract.classOrigin = ls.vm.asType(ls.vm.evaluateNamedType(context.vm, uri, ast.data[classNode]))
+        end
         if binding and graph and graph.fieldWritesByNode[binding] then
             local name = ast.data[graph.classTypes[binding]]
             local class, complete = ls.vm.evaluateNamedType(context.vm, uri, name)
@@ -1077,6 +1101,9 @@ end
 ---@return boolean complete
 ---@return VM.FieldStatus status
 local function evaluateAbstractField(vm, abstract, key, queryStatus, uri)
+    if abstract.fallback then
+        return ls.vm.readFallback(vm, uri, abstract, key)
+    end
     local record = abstract.exportRecord
     if record then
         local union = ls.vm.asUnion(key)
@@ -1115,7 +1142,7 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus, uri)
     end
     local classes = abstract.classes or basicTypeClasses(vm, uri, abstract)
     if classes then
-        return evaluateClassField(vm, classes, key, queryStatus, abstract.arguments)
+        return evaluateClassField(vm, classes, key, queryStatus, abstract.arguments, abstract.prototype and { prototype = true } or nil)
     end
     return nil, false, 'unknown'
 end
@@ -1159,7 +1186,32 @@ function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
         if not complete then
             return nil, false
         end
-        return ls.vm.evaluateTypeField(vm, base, key, uri)
+        local abstract = ls.vm.asType(ls.vm.expandAliases(base))
+        local source, class = vm:getClassTypeDeclaration(uri, receiver)
+        if source and class then
+            abstract = ls.vm.asType(ls.vm.evaluateType(vm, source, class))
+        end
+        if abstract?.classes then
+            local blocked, directional
+            local value, known, status = evaluateClassField(vm, abstract.classes, key, false, abstract.arguments, {
+                source = 'declarations',
+                writing = true,
+                onDirection = function (direction)
+                    directional = true
+                    if direction == 'readonly' then
+                        blocked = true
+                    end
+                end,
+            })
+            if blocked or directional and status == 'missing' then
+                return nil, false, 'readonly'
+            end
+            if status == 'found' then
+                return value, known, directional and 'set' or 'field'
+            end
+        end
+        local expected, known = ls.vm.evaluateTypeField(vm, base, key, uri)
+        return expected, known
     end)
 end
 
@@ -1711,7 +1763,7 @@ function M:getMissingExportFields(uri, result)
         for _, name in ipairs(classFieldNames(self, classes) or {}) do
             local declared = (not field or key == name)
                          and classField.record(self, classes, name, nil, nil, 'declarations')
-            if declared and not declared.optional then
+            if declared and not declared.accessor and not declared.optional then
                 local value, hasValue, hasNil, resolved = ls.vm.splitNil(declared.value)
                 if resolved and hasValue and not hasNil and ls.vm.asType(value)?.type ~= 'unknown' then
                     local actual, known, status = evaluateRawField(context, uri, ast, result, base, name, true)
@@ -1787,7 +1839,7 @@ function M:getFieldWriteStatus(uri, target, key)
                 return 'found'
             end
         end
-        local _, _, status = evaluateClassField(self, abstract.classes, key, true, abstract.arguments)
+        local _, _, status = evaluateClassField(self, abstract.classes, key, true, abstract.arguments, { writing = true })
         return status
     end
     if abstract.fields then
@@ -2139,6 +2191,8 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
             local classes = abstract?.classes or basicTypeClasses(self, uri, members[index])
             if classes then
                 evaluateClassField(self, classes, key, true, abstract?.arguments, {
+                    writing = self:getGraph(uri)?.fieldWritesByNode[nodeId] ~= nil,
+                    prototype = abstract?.prototype,
                     onDefinitions = function (locations)
                         definitions = ls.vm.mergeFieldSources(definitions, locations)
                     end,
@@ -2202,12 +2256,16 @@ function M:getClassFieldNavigation(uri, nodeId)
             if classes then
                 local arguments = abstract?.arguments
                 evaluateClassField(self, classes, key, true, arguments, {
+                    prototype = abstract?.prototype,
+                    writing = self:getGraph(uri)?.fieldWritesByNode[nodeId] ~= nil,
                     source = 'declarations',
                     onDefinitions = function (locations)
                         declarations = ls.vm.mergeFieldSources(declarations, locations)
                     end,
                 })
                 evaluateClassField(self, classes, key, true, arguments, {
+                    prototype = abstract?.prototype,
+                    writing = self:getGraph(uri)?.fieldWritesByNode[nodeId] ~= nil,
                     source = 'writes',
                     viewWrites = 'methods',
                     onDefinitions = function (locations)
@@ -2247,14 +2305,18 @@ function ls.vm.getTypeFieldCompletionNames(vm, value, uri, records)
     local classes = abstract?.classes or basicTypeClasses(vm, uri, expanded)
     if classes then
         for _, name in ipairs(classFieldNames(vm, classes, abstract?.arguments) or {}) do
-            names[name] = true
+            if not abstract?.prototype or select(3, evaluateClassField(vm, classes, name, true, abstract.arguments, {
+                prototype = true,
+            })) == 'found' then
+                names[name] = true
+            end
         end
         -- 只为当前类及其基类实际贡献的写入求值，跳过工作区中的无关字段。
         local allNames, writeOwners = classFieldNames(vm, classes, abstract?.arguments, nil, nil, 'all')
         for _, name in ipairs(allNames or {}) do
             if not names[name] then
                 local owner = writeOwners?[name]
-                local field, status = classField.record(vm, owner and { owner } or classes, name, abstract?.arguments)
+                local field, status = classField.record(vm, owner and { owner } or classes, name, abstract?.arguments, nil, nil, nil, abstract?.prototype)
                 if field and status == 'found' then
                     names[name] = true
                     if records then
@@ -2408,7 +2470,7 @@ function ls.vm.getNamedRecordFields(vm, value, aliasVisits)
     end
     local fields = {}
     for index, name in ipairs(names) do
-        local field = classField.record(vm, classes, name, abstract.arguments, aliasVisits)
+        local field = classField.record(vm, classes, name, abstract.arguments, aliasVisits, nil, true, abstract.prototype)
         if not field then
             return nil
         end
@@ -2852,6 +2914,14 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys)
                     stack[#stack+1] = item
                 end
             else
+                if type(member) == 'table' and graph?.callWrites and graph.fieldReadWrites[receiverId] then
+                    local writes = relevantFieldWrites(context, uri, ast, receiverId, member)
+                    for _, candidate in ipairs(writes or {}) do
+                        if candidate.write.effect and type(candidate.key) == 'string' and not candidate.unknownBase then
+                            names[candidate.key] = true
+                        end
+                    end
+                end
                 if type(member) == 'table' and getmetatable(member) == nil then
                     for key, fieldValue in pairs(member) do
                         if type(key) == 'string' then

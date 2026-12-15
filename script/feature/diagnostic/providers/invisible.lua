@@ -15,7 +15,7 @@ local function provide(param, accept)
             local key = ast.next[receiver]
             local name = ast.data[key]
             if receiver and (ast.kind[key] == 'field-name' or ast.kind[key] == 'string')
-            and type(name) == 'string' and not vm:canAccessMember(param.uri, receiver, name) then
+            and type(name) == 'string' and not vm:canAccessMember(param.uri, receiver, name, vm:getGraph(param.uri)?.fieldWritesByNode[node] ~= nil) then
                 local start, finish = guide.getRange(ast, key)
                 accept {
                     code = 'invisible', start = start, finish = finish, level = 0,

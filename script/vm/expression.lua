@@ -91,7 +91,7 @@ local function operate(context, uri, operator, left, right, unary)
         return values:result(), true
     end
     if unary then
-        local leftType = ls.vm.valueType(left)
+        local leftType = ls.vm.primitiveBase(left) or ls.vm.valueType(left)
         if operator == '#' then
             if leftType ~= 'string' then
                 local value, matched = ls.vm.evaluateOperator(context, uri, operator, { left, n = 1 })
@@ -120,8 +120,8 @@ local function operate(context, uri, operator, left, right, unary)
         end
         return ls.vm.typeValue(resultType), true
     end
-    local leftType = ls.vm.valueType(left)
-    local rightType = ls.vm.valueType(right)
+    local leftType = ls.vm.primitiveBase(left) or ls.vm.valueType(left)
+    local rightType = ls.vm.primitiveBase(right) or ls.vm.valueType(right)
     if operator == '..' then
         local function primitive(name)
             return name == 'string' or numeric(name)

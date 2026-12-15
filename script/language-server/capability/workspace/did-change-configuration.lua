@@ -6,11 +6,11 @@ ls.capability.registerCapability.workspace = {
 
 ls.capability.register('workspace/didChangeWorkspaceFolders', function (server, params)
     for _, folder in ipairs(params.event.removed) do
-        for i, scope in ipairs(server.scopes) do
-            if scope.uri == folder.uri and not scope.standalone then
+        for i = #server.scopes, 1, -1 do
+            local scope = server.scopes[i]
+            if scope.clientRoot == folder.uri and not scope.standalone then
                 table.remove(server.scopes, i)
                 scope:remove()
-                break
             end
         end
     end

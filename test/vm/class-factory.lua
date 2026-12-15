@@ -60,6 +60,18 @@ check('y', 'integer', 'source.lua')
 check('tag', 'string', 'factory.lua')
 check('__getter', 'table', 'factory.lua')
 check('__setter', 'table', 'factory.lua')
+do
+    local value = vm:getMainReturn('source.lua')
+    lt.assertEquals(ls.vm.asType(value)?.prototype, true)
+    local _, _, status = ls.vm.evaluateTypeField(vm, value, 'y', 'source.lua')
+    lt.assertEquals(status, 'missing')
+    local x, known = ls.vm.evaluateTypeField(vm, value, 'x', 'source.lua')
+    lt.assertEquals(known, true)
+    lt.assertEquals(ls.vm.viewValue(x), 'integer')
+    local names = ls.vm.getTypeFieldCompletionNames(vm, value, 'source.lua')
+    lt.assertEquals(names.x, true)
+    lt.assertEquals(names.y, nil)
+end
 
 publish('other.lua', [[
 local Define = function (kind, name) end

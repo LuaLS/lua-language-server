@@ -2,20 +2,20 @@
 
 ## 当前状态
 
-本仓库在 4.0.0 重构分支，按 [rewrite-ast-vm](openspec/changes/rewrite-ast-vm/design.md) 建设新语义引擎。子线程生成可序列化的 AST 快照，主线程通过 `ls.vm` 按需绑定和求值。快照变化时只更新变更文件的绑定图和声明索引。简单的末尾局部读取和独立文件编辑可保留未受影响的求值缓存，无法证明安全时仍整代失效。
+本仓库在 4.0.0 重构分支，按 [V4 设计](.agents/docs/v4-design.md) 建设新语义引擎。子线程生成可序列化的 AST 快照，主线程通过 `ls.vm` 按需绑定和求值。快照变化时只更新变更文件的绑定图和声明索引。简单的末尾局部读取和独立文件编辑可保留未受影响的求值缓存，无法证明安全时仍整代失效。
 
 [main.lua](main.lua) 已启动常规 LSP；[script/language-server/init.lua](script/language-server/init.lua) 注册补全、悬浮、跳转和诊断请求，并由 `script/feature/` 消费新 AST 与 VM。绑定阶段诊断已接入 LSP，其他功能仍在迁移。`test.lua` 加载当前启用的基础、快照、VM、项目、文件、配置、LSP 协议和 feature 测试。旧 AST、Coder、Node、tracer 和 VM 的实现说明只用于历史对照，不是当前开发入口。
 
 文档入口与归档边界见[文档地图](.agents/docs/README.md)。
 
-- `test/parser`、`test/coder`、`test/node`、`test/feature` 的旧测试已完成迁移或按确认的范围对账。当前套件从 [test.lua](test.lua) 注册；迁移证据和后续功能待办分别见[重构任务清单](openspec/changes/rewrite-ast-vm/tasks.md)与[文档地图](.agents/docs/README.md)。保留的禁用探针不是活动测试。
+- `test/parser`、`test/coder`、`test/node`、`test/feature` 的旧测试已完成迁移或按确认的范围对账。当前套件从 [test.lua](test.lua) 注册；迁移证据见[历史对账记录](openspec/changes/rewrite-ast-vm/tasks.md#7-旧测试迁移已完成)，后续工作见[V4 任务清单](.agents/docs/v4-tasks.md)。保留的禁用探针不是活动测试。
 
 ## 项目实践
 
 - 设计新语义引擎时，参考本仓库历史基线 `688e8c889` 中相关 Node 类的实现与测试，确认新设计在功能上是否接近。旧实现用于对照行为和理解思路，不要求复刻架构；发现明显的功能差异，先列出旧行为、新方案和影响，与用户讨论确认后再定案或实施。
 
 用户明确要求记住的事项，必须写入当前仓库由 Git 管理的相关文档，不得只存在个人记忆或会话笔记中。
-用户确认的设计决策也必须主动记录，不等用户另行提醒。已有 OpenSpec 变更时，优先更新对应设计文档；影响验收时同步任务清单。只记录已确认的决定，不把讨论中的备选方案当作定案，也不把记录决策视为获准改代码。
+用户确认的设计决策也必须主动记录，不等用户另行提醒。可验收的行为直接写入 [主规格](openspec/specs/)，设计理由和跨模块取舍记入 [V4 设计](.agents/docs/v4-design.md)，影响实施或验收时同步 [V4 任务清单](.agents/docs/v4-tasks.md)。只记录已确认的决定，不把讨论中的备选方案当作定案，也不把记录决策视为获准改代码。
 
 - 引入第三方项目（包括运行时依赖、构建或开发工具、子模块，以及直接收录或改编的源码）时，在同一批改动中更新 [README 的 Credits](README.md#credits)，列出项目名称和上游链接，并按其许可证要求保留版权及许可声明。仅参考设计、未引入代码或依赖时，无需列入。
 - 语言核心语义与标准库行为分开处理：保留 Lua 对 `_ENV` 的词法环境规则，用户可以重绑环境值，但不能重定义全局名如何经 `_ENV` 解析。语义引擎禁止写死普通函数或符号的实现，包括可替换的标准库函数。符号按声明解析；调用行为通过注解表达在函数签名上，由通用求值逻辑消费，自定义函数也可声明相同行为。签名表达不够时先讨论通用机制，不添加按名称或固定符号身份分派的特判。
@@ -24,7 +24,7 @@
 - 按用户指定的方案和范围执行，不自行换方案、加探针或捎带清理。指定方案不可行，或遇到语义、设计冲突时，先说明并请用户决定。讨论中的设计意见不等于授权改代码，等用户明确开工再实施。
 - 实现其他功能时若自然覆盖了此前因成本暂缓的功能，应启用并验证该功能，不为维持暂缓状态特意过滤；遇到语义或设计冲突仍先与用户讨论。
 - 对外 API 的形式尽量保持不变，包括 `ls.feature.*`、`ls.feature.provider.*` 等供扩展或用户代码调用的接口；确需改动时先说明理由和影响，与用户讨论确认后再实施，不随重构顺手调整对外接口。
-- 只操作当前工作区；未获授权，不查看或修改其他仓库，也不做本机全局配置。未经讨论不删除代码，尤其是用户新增或改过的代码；若需要删除，先说明理由和影响并确认。已核对完整迁移的旧测试可直接删除；含未迁移用例或探针的文件继续保留。这个删除限制不适用于 OpenSpec 工件，工件仍按仓库流程维护。
+- 只操作当前工作区；未获授权，不查看或修改其他仓库，也不做本机全局配置。未经讨论不删除代码，尤其是用户新增或改过的代码；若需要删除，先说明理由和影响并确认。已核对完整迁移的旧测试可直接删除；含未迁移用例或探针的文件继续保留。规格和设计文档按已确认的决定直接维护，保留历史记录。
 - 与用户对话时，称呼用户为“主人”，句尾加“喵”；技术结论保持直接、准确。
 - 向用户提问时一次只问一个问题，并在问题中写清操作、预期结果及各选项的预估成本（改动范围、复杂度与风险，不换算工时）；涉及代码时提供最小示例代码块。实施中若发现成本超出预期，先说明变化并请用户二次确认，再继续。
 - 每次调用工具前，先用几个字简短说明这次工具在做什么（如「查 git 状态」「改 AGENTS.md」），不要静默调用。
@@ -46,14 +46,15 @@
 
 1. 修改解析器、VM 或语言功能前，先读[诊断工作流程](.agents/docs/diagnostic-workflow.md)和 [luals-server-dev](.agents/skills/luals-server-dev/SKILL.md) 及其相关参考资料。引用旧引擎或旧测试入口的段落只作历史参考，以当前源码和测试入口为准。
 2. 改收窄或诊断前先读相关[事实台账](.agents/skills/luals-server-dev/references/facts)。先判断源码和注解是否合理，再排查误报。不要用上游 master 的二进制或输出作为判据。台账只记实测事实与反例，轮次摘要写入[诊断实践纪要](.agents/docs/diagnostic-history.md)。
-3. 功能变更按 [OpenSpec 配置](openspec/config.yaml)规划、验证和归档；若新引擎尚无目标工程诊断入口，明确记录基线不可测，不拿旧引擎结果替代。
+3. OpenSpec 只用于维护和校验规格。按需直接编辑 `openspec/specs/<能力>/spec.md`，用 `openspec validate --specs --strict --no-interactive` 校验。由 Git 记录变更。日常开发不创建或维护 proposal、delta specs 和变更目录，不执行变更状态检查、同步或归档。仅在用户明确点名时使用 OpenSpec 工作流技能。`openspec/changes/` 保留历史材料，当前入口见[文档地图](.agents/docs/README.md)。
+   功能变更先核对可重复的基线，按范围运行定向测试和全量测试。涉及实测事实时更新对应台账并运行 `--test tools.facts`。仅在获准且入口可用时测量目标工程，无法测量时记录原因，不拿旧引擎结果替代。
 4. 代码改动收尾前，查看当前工作区的 VS Code「问题」面板，按本轮范围核对并尝试修复 Error、Warning 和不带 `Unnecessary` 标签的 Information，再复查；不处理 Hint，不以扫描本仓库替代面板。无法复查或仍有未解决项时如实说明。
 
 ## 当前模块与测试入口
 
 - 解析：[init.lua](script/parser/init.lua) 是 Lua 解析入口；[expression.lua](script/parser/expression.lua) 负责表达式，[lexer.lua](script/parser/lexer.lua) 负责分词、注释和字面量扫描，[cats.lua](script/parser/cats.lua) 负责 LuaCats。[guide.lua](script/parser/guide.lua) 负责快照位置访问，[worker.lua](script/parser/worker.lua) 负责子线程解析。线程通道只传字符串、数字、布尔值及由这些值构成的普通表，不传函数、userdata、协程或带元行为的对象。
 - VM：[init.lua](script/vm/init.lua) 声明 `ls.vm` 并统一加载模块；[vm.lua](script/vm/vm.lua) 管理发布、声明索引及缓存，[ast.lua](script/vm/ast.lua) 负责绑定，[semantic.lua](script/vm/semantic.lua) 负责基础求值，[field.lua](script/vm/field.lua) 负责字段查找，[flow.lua](script/vm/flow.lua) 负责当前的局部判空收窄，[flow-read.lua](script/vm/flow-read.lua) 负责读点可达的局部与字段写入，[type.lua](script/vm/type.lua) 负责抽象类型。
-- 尚未恢复的 LSP 功能见[LSP 恢复待办](.agents/docs/lsp-restoration-tasklist.md)和[重构任务清单](openspec/changes/rewrite-ast-vm/tasks.md)。历史预期仅供对照；若与现行设计冲突，先讨论，不照搬旧行为。语义功能应复用 VM 查询，不自行扫描文本推断语义。
+- 尚未恢复的 LSP 功能见[LSP 恢复待办](.agents/docs/lsp-restoration-tasklist.md)和[V4 任务清单](.agents/docs/v4-tasks.md)。历史预期仅供对照；若与现行设计冲突，先讨论，不照搬旧行为。语义功能应复用 VM 查询，不自行扫描文本推断语义。
 - 新机器执行 [make.bat](make.bat) 所示步骤构建仓库自带的宿主。宿主支持本分支的 Lua 扩展，不用上游发布版替代；只改 Lua 脚本不用重编译，不运行 `PreCompile` 或 `Compile` 任务。
 - 在 `server` 根目录运行 `bin\lua-language-server.exe --test <suite>`；不带筛选器会运行当前启用的全部套件。AST、基础语义、流分析分别验收；事实台账引用用 `--test tools.facts` 校验。
 - 目录夹具用 `bin\lua-language-server.exe --test project.snapshot --mem-limit=2`。经授权测试其他目录时，传 `--test-project=<实际路径>`，不要并发运行多个扫描进程。目录求值完成数不等于诊断数。

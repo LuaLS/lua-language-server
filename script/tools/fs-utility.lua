@@ -600,12 +600,14 @@ local function fileSync(source, target, state)
 end
 
 --- 文件列表
+---@param state? table
+---@return table
 function m.fileList(state)
-    state = state or buildState(state)
+    local active = state or buildState(state)
     local keyMap = {}
     local fileList = {}
     local function computeKey(path)
-        local abpath = fsAbsolute(path, state)
+        local abpath = fsAbsolute(path, active)
         if not abpath then
             return nil
         end
@@ -702,6 +704,7 @@ function m.listDirectory(dir)
         return dir:listDirectory()
     else
         if type(dir) == 'string' then
+            ---@cast dir string
             dir = fs.path(dir)
         end
         ---@cast dir bee.fspath

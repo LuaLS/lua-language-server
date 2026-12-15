@@ -301,6 +301,96 @@ local function wrapField(field)
     return handle
 end
 
+local building = setmetatable({}, { __mode = 'k' })
+
+--- 创建匿名字段句柄，字段值可以引用尚在构造的记录。
+---@param name string
+---@param node Custom.Node
+---@return Custom.Field?
+function ls.vm.customField(name, node)
+    if type(name) ~= 'string' or not ls.vm.isCustomNode(node) then
+        return nil
+    end
+    local value, complete = ls.vm.unwrapCustomNode(node)
+    if not complete then return nil end
+    return wrapField { name = name, value = value }
+end
+
+--- 查询字段句柄中的声明。
+---@param handle Custom.Field
+---@return VM.RecordField?
+function ls.vm.customFieldValue(handle)
+    return fieldValues[handle]
+end
+
+--- 为尚未提交的自建记录补充字段。
+---@param self Custom.Node
+---@param handle Custom.Field
+---@return boolean
+function customMethods.addField(self, handle)
+    local value = customValues[self]
+    local names = building[value]
+    local field = fieldValues[handle]
+    if not names or not field or names[field.name] then
+        return false
+    end
+    names[field.name] = true
+    value.fields[#value.fields+1] = field
+    return true
+end
+
+--- 从匿名记录构造自定义类型，按字段名固定顺序。
+---@param entries? table<string, Custom.Node>
+---@param seen? table
+---@param vm VM
+---@return Custom.Node?
+function ls.vm.customTable(entries, seen, vm)
+    if entries ~= nil and type(entries) ~= 'table' then
+        return nil
+    end
+    local value = ls.vm.createRecord({})
+    building[value] = {}
+    local node = ls.vm.wrapCustomNode(value, seen, vm)
+    local keys = {}
+    for key in pairs(entries or {}) do
+        if type(key) ~= 'string' then return nil end
+        keys[#keys+1] = key
+    end
+    table.sort(keys)
+    for _, name in ipairs(keys) do
+        local field = ls.vm.customField(name, entries[name])
+        if not field or not customMethods.addField(node, field) then
+            return nil
+        end
+    end
+    return node
+end
+
+--- 提交时冻结整张可达的匿名类型图，重复访问同一节点只处理一次。
+---@param node Custom.Node
+---@return VM.Value?
+---@return boolean
+function ls.vm.commitCustomNode(node)
+    local value, complete = ls.vm.unwrapCustomNode(node)
+    if not complete then return nil, false end
+    local visited = {}
+    local function freeze(current)
+        if type(current) ~= 'table' or visited[current] then return end
+        visited[current] = true
+        building[current] = nil
+        local abstract = ls.vm.asType(current)
+        freeze(abstract?.original)
+        freeze(abstract?.fallback)
+        for _, field in ipairs(abstract?.fields or {}) do freeze(field.value) end
+        local slots = abstract?.array or abstract?.tuple or ls.vm.asUnion(current)
+        if slots then
+            for index = 1, slots.n do freeze(slots[index]) end
+        end
+    end
+    freeze(value)
+    return value, true
+end
+
 --- 返回可选字段，不修改原字段。
 ---@param self Custom.Field
 ---@return Custom.Field

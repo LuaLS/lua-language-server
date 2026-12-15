@@ -39,40 +39,49 @@ function ls.feature.sourceNode(ast, text, node)
     local length = ast.kind[node] == 'string' and #ast.data[node] or nil
     ---@type Lexer.StringSpan[]?
     local spans
-    return {
-        range = function ()
+    ---@return Range
+    local function nodeRange()
+        return { start, finish }
+    end
+    ---@param range? Range
+    ---@return string?
+    local function nodeSource(_, range)
+        if range == nil then
+            return raw
+        end
+        if type(range) ~= 'table' then
+            return nil
+        end
+        local left, right = range[1], range[2]
+        if math.type(left) ~= 'integer' or math.type(right) ~= 'integer'
+        or left < start or right < left or right > finish then
+            return nil
+        end
+        return raw:sub(left - start + 1, right - start)
+    end
+    ---@param first integer
+    ---@param last integer
+    ---@return Range?
+    local function stringRange(_, first, last)
+        if math.type(first) ~= 'integer' or math.type(last) ~= 'integer'
+        or first < 1 or last < first then
+            return nil
+        end
+        if not length then
             return { start, finish }
-        end,
-        source = function (_, range)
-            if range == nil then
-                return raw
-            end
-            if type(range) ~= 'table' then
-                return nil
-            end
-            local left, right = range[1], range[2]
-            if math.type(left) ~= 'integer' or math.type(right) ~= 'integer'
-            or left < start or right < left or right > finish then
-                return nil
-            end
-            return raw:sub(left - start + 1, right - start)
-        end,
-        stringRange = function (_, first, last)
-            if math.type(first) ~= 'integer' or math.type(last) ~= 'integer'
-            or first < 1 or last < first then
-                return nil
-            end
-            if not length then
-                return { start, finish }
-            end
-            if last > length then
-                return nil
-            end
-            spans = spans or lexer.stringSpans(raw)
-            return {
-                start + sourceOffset(spans, first, false),
-                start + sourceOffset(spans, last, true),
-            }
-        end,
+        end
+        if last > length then
+            return nil
+        end
+        spans = spans or lexer.stringSpans(raw)
+        return {
+            start + sourceOffset(spans, first, false),
+            start + sourceOffset(spans, last, true),
+        }
+    end
+    return {
+        range = nodeRange,
+        source = nodeSource,
+        stringRange = stringRange,
     }
 end

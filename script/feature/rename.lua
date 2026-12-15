@@ -264,7 +264,7 @@ function M.locations(scope, uri, target, name, task)
         end
         locations = annotations(scope, uri, target.name, task)
     else
-        locations = ls.feature.references(uri, target.first, true)
+        locations = ls.feature.referencesInScope(scope, uri, target.first, true)
         local document = scope.documents[uri]
         if target.field and not fieldDocs(scope, locations, target.name, name) then
             return nil
@@ -284,7 +284,7 @@ function M.locations(scope, uri, target, name, task)
         local other = scope.documents[loc.uri]
         local ast = scope.vm:getCurrentSnapshot(loc.uri)
         local first, last = loc.range[1], loc.range[2]
-        if not other or not ast or scope:testUri(loc.uri) ~= 'workspace'
+        if not other or not ast or scope:testUri(loc.uri) ~= 'workspace' and scope:findRoot(loc.uri)?.kind ~= 'shared'
         or other.text:sub(first + 1, last) ~= target.name then
             return nil
         end

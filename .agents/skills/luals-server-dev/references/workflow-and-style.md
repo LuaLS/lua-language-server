@@ -85,7 +85,7 @@ bin\lua-language-server.exe --test project.snapshot "--test-project=<实际路�
 
 在 `log/test.log` 中查找「工作区诊断明细」，每个有诊断的文件记录 URI 和 `ls.inspect` 格式的完整诊断列表，其中 `start` / `finish` 是源码字节偏移。指定 `--logpath` 后改读该目录的 `test.log`。终端继续显示汇总；只为取明细不另启 LSP、不添加临时探针。
 
-单个文件的单个诊断 provider 耗时超过 0.1 秒时，记录 `warn` 日志，包含耗时、provider 来源和文件 URI；不打印终端计时明细。2026-12-11 用户确认保留这类阈值日志，工作区诊断 30.761 秒暂可接受，先处理高性价比的诊断问题；最终性能目标仍保留在 OpenSpec 中。
+单个文件的单个诊断 provider 耗时超过 0.1 秒时，记录 `warn` 日志，包含耗时、provider 来源和文件 URI；不打印终端计时明细。2026-12-11 用户确认保留这类阈值日志，工作区诊断 30.761 秒暂可接受，先处理高性价比的诊断问题；最终性能目标见 [V4 任务清单](../../../docs/v4-tasks.md#早期验收与性能基线)。
 
 当前 builder 的 `DISABLE()` 还是空操作。非 LuaJIT 配置也会生成 `ffi.lua` 和 `string.buffer.lua`，其中带 `*` 后缀的类型名各触发一处 LuaCats 语法错误；扫描会报告并计入标准库语法错误数。
 

@@ -336,9 +336,9 @@ return { other = 1 }
 local incompatibleClassValue = returnedValue [[
 return { x = 'value' }
 ]]
-lt.assertEquals(canCast(partialClassValue, classTarget), true)
-lt.assertEquals(canCast(emptyClassValue, classTarget), true)
-lt.assertEquals(canCast(emptyAfterNilWrite, classTarget), true)
+lt.assertEquals(canCast(partialClassValue, classTarget), false)
+lt.assertEquals(canCast(emptyClassValue, classTarget), false)
+lt.assertEquals(canCast(emptyAfterNilWrite, classTarget), false)
 lt.assertEquals(canCast(numericClassValue, classTarget), false)
 lt.assertEquals(canCast(unrelatedClassValue, classTarget), false)
 lt.assertEquals(canCast(incompatibleClassValue, classTarget), false)
@@ -561,3 +561,112 @@ local function value() end
 return value
 ]]
 directions(aliasSignature, integerToString, true, true)
+
+do
+    local vm = ls.vm.create()
+    local ast = snapshot.parse [[
+---@class EntityId: integer
+---@class PlayerId: EntityId
+---@class ItemId: EntityId
+---@class Animal
+---@class Dog: Animal
+---@class Reader<T>
+---@field (get) value T
+---@class Writer<T>
+---@field (set) value T
+---@class Token<T>
+---@field id integer
+---@class PlayerToken: Token<'player'>
+---@class (shape) View
+---@field (get) id integer
+---@class Mutable
+---@field id integer
+---@class Guest: Mutable
+---@field (readonly) id integer
+---@alias DogReader Reader<Dog>
+---@alias AnimalReader Reader<Animal>
+---@alias DogWriter Writer<Dog>
+---@alias AnimalWriter Writer<Animal>
+---@alias PlayerTag Token<'player'>
+---@alias ItemTag Token<'item'>
+---@class Stream<T>
+---@field (get) item T
+---@field (get) next? Stream<T>
+---@class Forward<T>: Reader<T>
+---@class Nested<T>: Forward<Reader<T>>
+---@class Produce<T>
+---@field (get) fetch fun(): T
+---@class Consume<T>
+---@field (get) store fun(value: T)
+---@alias ReadDogs Stream<Dog>
+---@alias ReadAnimals Stream<Animal>
+---@alias ProduceDog Produce<Dog>
+---@alias ProduceAnimal Produce<Animal>
+---@alias ConsumeDog Consume<Dog>
+---@alias ConsumeAnimal Consume<Animal>
+---@alias DogNested Nested<Dog>
+---@alias ReaderAnimals Reader<Reader<Animal>>
+---@class (shape) Input
+---@field (set) value integer
+---@class (shape) WideInput
+---@field (set) value integer|string
+---@class (shape) Output
+---@field (get) value integer
+---@class (shape) WideOutput
+---@field (get) value integer|string
+---@class (shape) Label<T>
+---@field id integer
+---@alias LabelA Label<'a'>
+---@alias LabelB Label<'b'>
+]]
+    lt.assertEquals(#ast.errors, 0)
+    vm:publish('classes', ast)
+    local function named(name)
+        return (ls.vm.evaluateNamedType(vm, 'classes', name))
+    end
+    directions(named 'PlayerId', named 'EntityId', true, false)
+    directions(named 'PlayerId', named 'ItemId', false, false)
+    directions(named 'PlayerId', integer, true, false)
+    directions(named 'PlayerId', number, true, false)
+    directions(named 'PlayerId', createType 'table', false, false)
+    directions(named 'DogReader', named 'AnimalReader', true, false)
+    directions(named 'AnimalWriter', named 'DogWriter', true, false)
+    directions(named 'ProduceDog', named 'ProduceAnimal', true, false)
+    directions(named 'ConsumeAnimal', named 'ConsumeDog', true, false)
+    directions(named 'ReadDogs', named 'ReadAnimals', true, false)
+    directions(named 'DogNested', named 'ReaderAnimals', true, false)
+    directions(named 'WideInput', named 'Input', true, false)
+    directions(named 'Output', named 'WideOutput', true, false)
+    directions(named 'Input', named 'Output', false, false)
+    directions(named 'LabelA', named 'LabelB', true, true)
+    directions(named 'PlayerTag', named 'ItemTag', false, false)
+    lt.assertEquals(canCast(named 'PlayerToken', named 'PlayerTag'), true)
+    lt.assertEquals(canCast(named 'PlayerToken', named 'ItemTag'), false)
+    lt.assertEquals(canCast(named 'Guest', named 'Mutable'), false)
+    lt.assertEquals(canCast({ id = 1 }, named 'View'), true)
+    lt.assertEquals(canCast({ id = 1 }, named 'Mutable'), false)
+end
+
+do
+    local vm = ls.vm.create()
+    vm:publish('child', snapshot.parse [[
+---@class CurrentId: MiddleId
+---@type CurrentId
+local id
+return id + 1
+]])
+    local function base(parent, kind)
+        vm:publish('base', parent and snapshot.parse('---@class MiddleId: ' .. parent) or nil)
+        local id = ls.vm.evaluateNamedType(vm, 'child', 'CurrentId')
+        lt.assertEquals(ls.vm.primitiveBase(id), kind)
+        lt.assertEquals(canCast(id, string), kind == 'string')
+        lt.assertEquals(canCast(id, number), kind == 'integer')
+    end
+    base('integer', 'integer')
+    local value, ready = vm:getMainReturn('child')
+    lt.assertEquals(ready, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
+    base('string', 'string')
+    base(nil, nil)
+    base('integer', 'integer')
+end

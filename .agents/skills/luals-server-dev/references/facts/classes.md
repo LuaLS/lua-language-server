@@ -2,6 +2,13 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 类身份和字段访问方向（2026-12-15）
+
+- 断言：整数派生类可以沿继承链用作父类或整数，不接受反向赋值和兄弟类型。非 shape 类的类型实参参与比较。读取和写入声明分别继承，只读声明会截断继承来的写入能力。
+- 证据：`test/vm/type-compatibility.lua` 的 PlayerId、PlayerTag、DogReader 和 DogWriter，`test/feature/diagnostic-vm.lua` 的 Timeout、Locked 和 Child。`test/vm/class-factory.lua` 比较 Example 的原型和实例。
+- 代码：`script/vm/class-identity.lua`、`script/vm/class-field.lua`、`script/vm/type.lua`。
+- 状态：定向测试通过。
+
 ## 自举中的全局类导航（2026-12-12）
 
 - 断言：悬浮按光标所在的标识符展示。全局变量有直接声明时，成员写入不会成为根变量的定义。跨文件静态路径按根名和各级键匹配。同文件重写父表后，旧初始化项失效。同深度存在多个外部来源时不按遍历顺序猜测。局部遮蔽和非共享环境不借用全局结果。
@@ -198,3 +205,13 @@
 
 - `test/feature/diagnostic-vm.lua` 覆盖成员声明文件、同类方法、类表、子类、字符串索引，组合权限按并集计算。不同文件中的同名类不会自动共享 package 权限。
 - `test/feature/completion-vm.lua` 核对同类方法与外部实例的候选差异。`test/feature/class-factory.lua` 核对注入字段归属生成类，工厂定义文件不替代类身份。
+
+## 调用写入和字段回退（2026-12-15）
+
+- `test/vm/signature-writes.lua` 覆盖局部别名、分支写入、重绑、普通赋值覆盖、同名函数遮蔽和先构建流图再补全。标准库与自定义函数使用同一份签名写入规则。共享全局声明只接受已确认写入共享环境的字面量键，私有环境和动态键不贡献全局名。
+- `test/vm/type-value.lua` 通过生成的标准库检查原表的 `false` 遮蔽后备字段、缺失时读取后备字段及原始读取。递归匿名节点和共享子节点在提交后冻结。
+
+## 递归实参与继承（2026-12-15）
+
+- `test/vm/type-compatibility.lua` 的 Stream、Nested、Consume 和 Produce 验证递归类型与继承代入。比较期间按声明、代次、原型标记和实参复用成员，交替比较不同实参仍区分正反方向。
+- `test/vm/narrowing.lua` 的 PlayerId 经重载返回值排除字符串后仍为派生类。中间类改为继承字符串或撤销后，后代不再满足数字约束。

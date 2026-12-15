@@ -569,7 +569,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     local finish = start + #tag
     local attributes
     local following, _, followingStart = tokens:peek()
-    if following == '(' and (offset + followingStart == finish or tag == 'enum' or tag == 'class') then
+    if following == '(' and (offset + followingStart == finish or tag == 'enum' or tag == 'class' or tag == 'field') then
         tokens:next()
         local opening = offset + followingStart
         attributes = add('cat-attributes', opening, opening + 1)
@@ -743,7 +743,12 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             local permission
             local child = ast.first[attributes]
             while child do
-                permission = mergeVisibility(permission, ast.data[child])
+                local attr = ast.data[child]
+                if attr == 'get' or attr == 'set' or attr == 'readonly' then
+                    ast.data[annotation] = attr
+                else
+                    permission = mergeVisibility(permission, attr)
+                end
                 child = ast.next[child]
             end
             ast.kind[attributes] = 'cat-visibility'
@@ -785,6 +790,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
     elseif tag == 'cast' then
         parseCast()
+    elseif tag == 'writes' then
+        addChild(identifier('cat-entry-name'))
+        addChild(identifier('cat-entry-name'))
+        addChild(expression(1))
     elseif tag == 'declareclass' then
         addChild(identifier('cat-entry-name'))
     elseif tag == 'async' then

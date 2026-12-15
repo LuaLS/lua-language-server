@@ -32,6 +32,17 @@ async function session(encoding, mode, scenario) {
     writeFileSync(join(root, 'modules', 'util.lua'), 'return {}\n')
     const second = join(temp, 'second')
     const library = join(temp, 'library')
+    if (mode === 'split') {
+        for (const dir of ['server', 'client', 'shared']) mkdirSync(join(root, dir))
+        writeFileSync(join(root, '.luarc.jsonc'), JSON.stringify({
+            'workspace.folders': ['./server', './client', './server/'],
+            'workspace.shared': ['./shared'],
+            '[./server]': { 'runtime.version': 'Lua 5.5' },
+        }))
+        writeFileSync(join(root, 'server', 'types.lua'), '---@alias PlayerId integer\nGame = 101\nServerOnly = true\n')
+        writeFileSync(join(root, 'client', 'types.lua'), '---@alias PlayerId string\nGame = 202\n')
+        writeFileSync(join(root, 'shared', 'utils.lua'), '---@type PlayerId\nlocal id\nreturn Game, id, ServerOnly\n')
+    }
     if (mode === 'multi') {
         mkdirSync(second)
         mkdirSync(library)
@@ -58,6 +69,7 @@ async function session(encoding, mode, scenario) {
     const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'inherit'] })
     const closed = once(child, 'close')
     const events = []
+    let actionIndex = 0
     const pending = new Map()
     let nextId = 0
     let buffer = Buffer.alloc(0)
@@ -102,7 +114,7 @@ async function session(encoding, mode, scenario) {
             if (m.id != null) {
                 const result = m.method === 'workspace/configuration' ? [{}, { '*.luax': 'lua' }]
                     : m.method === 'workspace/applyEdit' ? { applied: m.params.label !== 'lua.removeSpace' }
-                    : m.method === 'window/showMessageRequest' ? m.params.actions[0] : null
+                    : m.method === 'window/showMessageRequest' ? m.params.actions[actionIndex] ?? null : null
                 send({ id: m.id, result })
             }
             wake?.()
@@ -204,7 +216,7 @@ async function session(encoding, mode, scenario) {
         assert.ok(!events.some(e => e.method === 'window/workDoneProgress/create'))
         if (!extended) assert.ok(!events.some(e => e.method === '$/status/show'))
         const change = (text, version) => notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] })
-        await scenario({ request, notify, events, waitFor, change, uri, folder, textDocument, root, disk, second, library, pid: child.pid })
+        await scenario({ choose: index => { actionIndex = index }, request, notify, events, waitFor, change, uri, folder, textDocument, root, disk, second, library, pid: child.pid })
         notify('textDocument/didClose', { textDocument })
         if (mode === 'single') {
             assert.equal(await request('textDocument/hover', at), null)
@@ -271,7 +283,7 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     assert.ok(register.registrations[0].id)
     await waitFor('$/status/show', () => true)
     await waitFor('$/languageConfiguration', p => p.id === 'lua' && p.configuration.onEnterRules.length > 3)
-    assert.equal(await run('getConfig', { key: 'Lua.runtime.unicodeName' }), true)
+    assert.equal(await run('getConfig', { key: 'Lua.runtime.unicodeName' }), false)
     assert.equal(await run('getConfig', { key: 'Lua.window.progressBar' }), false)
     notify('workspace/didChangeConfiguration', { settings: { Lua: {
         hint: { enable: true, setType: true }, codeLens: { enable: true }, diagnostics: { workspaceDelay: 10 },
@@ -464,6 +476,9 @@ return markdown.concat(cache.label, ' ', markdown.link('manual', markdown.links.
         const raw = 'ExampleMarker ![img](https://example.invalid/marker) [x](command:ignored)'
         writeFileSync(path, '\uFEFF' + raw)
         const value = await expect('ExampleMarker')
+        const lenses = await request('textDocument/codeLens', { textDocument })
+        assert.ok(lenses.some(lens => /初始化.*CPU.*wall/.test(lens.command.title)))
+        assert.ok(lenses.some(lens => /回调.*CPU.*wall/.test(lens.command.title)))
         if (mode === 'meta-plain') {
             assert.ok(value.includes(raw + ' manual'))
             assert.ok(!value.includes(target))
@@ -561,6 +576,44 @@ await session('utf-8', 'schedule', async ({ request, notify, change, uri, folder
     console.log('completion', Math.round(performance.now() - completion), 'ms')
     notify('textDocument/didClose', { textDocument: { uri: other } })
     await diagnostic(other, p => p.diagnostics.length === 0)
+})
+
+await session('utf-16', 'split', async ({ request, folder, events, choose, notify, waitFor }) => {
+    await request('workspace/symbol', { query: 'Game' })
+    const uri = folder + '/shared/utils.lua'
+    const text = '---@type PlayerId\nlocal id\nreturn Game, id, ServerOnly\n'
+    notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'lua', text } })
+    const unknown = p => p.diagnostics.some(d => d.code === 'undefined-global' && d.message.includes('ServerOnly'))
+    const run = (command, arg = {}) => request('workspace/executeCommand', { command: 'lua.' + command, arguments: [{ uri, ...arg }] })
+    const contexts = await run('workspaceContexts')
+    assert.deepEqual(contexts.map(c => c.name), ['server', 'client'])
+    assert.equal(await run('getConfig', { key: 'Lua.runtime.version' }), 'Lua 5.5')
+    const lookup = () => request('textDocument/definition', { textDocument: { uri }, position: pos(2, 8) })
+    assert.equal((await lookup())[0].targetUri, folder + '/server/types.lua')
+    assert.equal(await run('selectWorkspace', { workspace: folder + '/client' }), true)
+    assert.equal(await run('getConfig', { key: 'Lua.runtime.version' }), 'Lua 5.4')
+    assert.equal((await lookup())[0].targetUri, folder + '/client/types.lua')
+    await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && unknown(p))
+    events.splice(0)
+    assert.equal(await run('selectWorkspace', { workspace: folder + '/server' }), true)
+    await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && !unknown(p))
+    const edit = await request('textDocument/rename', { textDocument: { uri }, position: pos(0, 11), newName: 'MemberId' })
+    assert.deepEqual(edit.documentChanges.map(c => c.textDocument.uri).sort(), [
+        folder + '/client/types.lua', folder + '/server/types.lua', uri,
+    ])
+    const server = folder + '/server/types.lua'
+    const client = folder + '/client/types.lua'
+    for (const [index, files] of [[0, [server]], [1, [server, uri]], [2, [server, client, uri]], [-1, null]]) {
+        choose(index)
+        const result = await request('textDocument/rename', { textDocument: { uri: server }, position: pos(1, 2), newName: 'World' })
+        const prompt = events.findLast(e => e.method === 'window/showMessageRequest')
+        assert.deepEqual(prompt?.params.actions.map(a => a.title), ['只改server', 'server与shared', '全部'])
+        if (files) {
+            assert.deepEqual(result.documentChanges.map(c => c.textDocument.uri).sort(), files.sort())
+            for (const change of result.documentChanges) assert.equal(change.edits.length, 1)
+        } else assert.equal(result, null)
+    }
+    console.log('split workspace configuration, shared context and rename passed')
 })
 
 await session('utf-16', 'multi', async ({ request, notify, folder, second, library, textDocument }) => {

@@ -594,6 +594,7 @@ end
 local function literalItems(param, nodeId)
     local ast = param.snapshot
     local kind = ast.kind[nodeId]
+    ---@type Feature.Hover.Item[]
     local items = {}
     if kind == 'string' then
         local value = ast.data[nodeId]
@@ -629,6 +630,7 @@ local function globalReceiverItems(param, nodeId)
     local source, classNode, binding = vm:getClassTypeDeclaration(uri, nodeId)
     if source and classNode and not graph.globalWrites?[nodeId] then
         local classAst = assert(vm.files[source])
+        ---@type Feature.Hover.Item[]
         local items = {
             { label = 'global {}: {}' % { ast.data[nodeId], classAst.data[classNode] } },
         }
@@ -655,6 +657,7 @@ local function annotationItems(param, nodeId)
     local ast = param.snapshot
     local vm = param.vm
     local kind = ast.kind[nodeId]
+    ---@type Feature.Hover.Item[]
     local items = {}
     if kind == 'cat-see-name' then
         local name = ast.data[nodeId]
@@ -695,6 +698,7 @@ end
 ---@param nodeId integer
 ---@return Feature.Hover.Item[]
 local function functionItems(param, nodeId)
+    ---@type Feature.Hover.Item[]
     local items = {}
     local value, complete = param.vm:evaluate(param.uri, nodeId)
     if complete then
@@ -712,6 +716,7 @@ local function fieldItems(param, nodeId)
     local document = param.document
     local vm = param.vm
     local graph = assert(vm:getGraph(uri))
+    ---@type Feature.Hover.Item[]
     local items = {}
     local fieldNode = findEnclosing(ast, nodeId, fieldKinds)
     if not fieldNode then
@@ -777,6 +782,7 @@ local function nameItems(param, nodeId)
             return receiver
         end
     end
+    ---@type Feature.Hover.Item[]
     local items = {}
     local value, complete, name
     local declaration

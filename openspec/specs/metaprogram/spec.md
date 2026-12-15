@@ -1,0 +1,134 @@
+# 元编程
+
+## Purpose
+
+规定语言服务如何在受限环境内执行项目提供的类型、诊断和编辑扩展。使查询结果、缓存、异常记录和性能统计分别遵守各自的生命周期。
+
+## Requirements
+
+### Requirement: 用户代码与项目语义隔离
+
+宿主 SHALL 在独立的元编程 Scope 中分析用户块，按 Lua 5.5 和沙盒实际提供的能力检查。元编程 SHALL 通过只读语义接口访问项目，SHALL NOT 写入宿主 AST 或在求值时注册项目类型名。
+
+#### Scenario: 块内类型声明
+- **WHEN** 一个元编程块声明可共享类型，另一个可见块与普通项目源码各自引用该名称
+- **THEN** 可见块 SHALL 能引用共享类型，普通项目源码 SHALL NOT 看到块内声明
+
+### Requirement: 拆分后的元编程以所属客户端工作区为读取边界
+
+工作区拆分后，`readServerText` 和 `readDiskBytes` SHALL 以当前子工作区根目录解析普通相对路径，并按实际目标检查读取权限。两种接口 SHALL 允许读取所属客户端工作区内的公共资源和其他子工作区的文件。外部库中的函数 SHALL 仍能读取自身定义所在 Root 的资源。两种接口 SHALL 遵守入口限制，纯文件级诊断 SHALL NOT 跨文件读取。
+
+#### Scenario: 从服务端读取公共资源和客户端项目的配置
+- **GIVEN** 客户端打开 `project/` 并拆分为 `server/` 和 `client/`，服务端未挂载 `assets/` 或 `client/`
+- **WHEN** 服务端元编程分别读取 `config.json`、`../assets/skills.json` 和 `../client/config.json`
+- **THEN** 两个接口 SHALL 分别读取 `project/server/config.json`、`project/assets/skills.json` 和 `project/client/config.json`
+- **AND** 读取操作 SHALL NOT 将 `assets/` 或 `client/` 加入服务端的项目扫描范围
+
+#### Scenario: 项目代码读取客户端工作区之外的普通文件
+- **GIVEN** 服务端元编程定义在 `project/server/`，`project/` 是所属客户端工作区
+- **WHEN** 它通过 `../../outside.json` 或项目内指向该文件的链接读取同一外部文件
+- **THEN** 两个接口 SHALL 拒绝读取，即使文件内容已在缓存中
+
+#### Scenario: 两个子工作区依赖同一公共资源
+- **GIVEN** `server/` 和 `client/` 都读取了未纳入 Lua 项目扫描的 `project/assets/skills.json`
+- **WHEN** 该文件发生变化
+- **THEN** 两个子工作区 SHALL 分别使依赖旧内容的结果失效，后续查询 SHALL 反映最新内容
+
+#### Scenario: 跨库读取资源
+- **WHEN** 入口执行另一库定义的共享函数，后者读取所属客户端工作区或自身所在 Root 内的文件
+- **THEN** 宿主 SHALL 同时检查当前函数的实际读取目标与入口限制，即使命中共享缓存也必须执行检查
+- **AND** 函数返回后调用方 SHALL NOT 继承被调函数的资源权限
+
+### Requirement: 元编程可自由构造和复用匿名类型
+
+元编程 SHALL 能直接构造具名字段、匿名记录和数组，并把这些类型互相嵌套。构造字段 SHALL NOT 要求已有同名字段、项目类型声明或独立的符号 ID。是否通过入口缓存复用构造结果由作者决定。
+
+#### Scenario: 嵌套表中的同名字段
+- **WHEN** 一个元编程别名构造匿名表，其中 `User` 和 `Order` 两个子表的 `id` 字段分别为 `integer` 和 `string`
+- **THEN** VM SHALL 按接收者分别提供对应的字段类型，字段读取、悬浮和补全的结果 SHALL 与查询顺序无关
+- **AND** 构造和读取该表 SHALL NOT 在项目中注册 `User` 或 `Order` 类型名
+
+#### Scenario: 复用匿名记录作为数组元素
+- **WHEN** 作者将匿名记录保存在入口缓存中，同一快照内该入口再次执行时用保存的节点构造数组
+- **THEN** 该入口 SHALL 能直接复用保存的节点，数组元素 SHALL 保留该记录的字段和类型
+- **AND** 快照失效后，该入口 SHALL NOT 通过缓存取得旧节点，重新构造的数组 SHALL 反映新快照的字段和类型
+
+### Requirement: 元编程可构造字段回退类型
+
+元编程 SHALL 能用原表类型和后备类型构造保留两者区别的结果类型。标准库与用户声明 SHALL 能使用相同的能力。VM SHALL 按实际绑定的声明和类型处理查询，SHALL NOT 根据函数名或别名的拼写选择行为。
+
+#### Scenario: 标准库与自定义原型函数共用字段回退
+- **GIVEN** 标准库 `setmetatable` 与用户的原型函数通过元编程描述相同的原表和后备类型
+- **WHEN** 分别查询两个函数的返回值
+- **THEN** 两者 SHALL 按相同的原表优先规则提供字段类型和定义来源
+- **AND** 构造返回类型本身 SHALL NOT 向原实参及其别名写入后备字段
+
+#### Scenario: 普通交集保留原有行为
+- **GIVEN** 两个记录的同名字段分别为 `boolean` 和 `string`
+- **WHEN** 一个声明显式返回两者的交集，另一个用前者作原表、后者作后备类型
+- **THEN** 交集的同名字段 SHALL 仍为 `never`，回退类型的同名字段 SHALL 为 `boolean`
+
+### Requirement: 通过 __index 指向的类表推断实例身份
+
+标准库 `setmetatable` 的声明 SHALL 通过元编程表达实例身份。能确定表形式的 `__index` 指向某个类的类表时，返回值 SHALL 具有该类的实例身份，SHALL NOT 要求元表本身就是该类表。字段查询 SHALL 仍遵守[原表优先规则](../vm-field-lookup/spec.md#requirement-普通读取按原表优先的顺序查找字段)。
+
+#### Scenario: 类表自身和独立元表提供相同的后备类
+- **GIVEN** 非 `shape` 类 `Player` 的类表以自身为 `__index`，另一个独立元表的 `__index` 也指向该类表
+- **WHEN** 分别用这两个元表调用 `setmetatable`，并将两个返回值传给要求 `Player` 实例的形参
+- **THEN** 两次传参 SHALL 均通过类身份检查
+- **AND** 原始普通表及其已有别名 SHALL NOT 因调用本身获得 `Player` 身份
+
+#### Scenario: 同形的普通后备表不提供类身份
+- **GIVEN** `__index` 指向一张与非 `shape` 类 `Player` 字段相同的普通表
+- **WHEN** 对普通表调用 `setmetatable` 并检查返回值
+- **THEN** 返回值 SHALL 能读取后备字段，SHALL NOT 仅凭字段相同而满足 `Player` 的实例要求
+
+### Requirement: 匿名类型在交给 VM 时冻结
+
+元编程 SHALL 能在构造期间修改自己新建的匿名类型，包括建立自引用和相互引用。VM 接收求值结果时 SHALL 冻结根节点和沿类型引用可达的所有节点。后续修改结构 SHALL 通过新建类型实现。
+
+#### Scenario: 递归类型构造完成
+- **WHEN** 作者先创建匿名记录，再添加一个以该记录自身为元素类型的数组字段，最后返回该记录
+- **THEN** VM SHALL 完成冻结并保留递归关系，读取数组元素时 SHALL 得到原记录类型
+
+#### Scenario: 通过保留的引用访问已冻结的子节点
+- **WHEN** 作者保留子节点的引用，将包含它的根类型交给 VM，随后尝试通过保留的引用修改子节点
+- **THEN** 宿主 SHALL 拒绝该修改，原类型和已缓存的查询结果 SHALL 保持不变
+- **AND** 作者 SHALL 能新建类型并复用未变化的只读子节点，新类型的字段变化 SHALL NOT 影响原类型
+
+### Requirement: 入口缓存与语义快照保持一致
+
+同一入口的调用 SHALL 互斥执行。入口拥有独立的 `cache` 根表。快照失效时宿主 SHALL 原地清空根表，SHALL NOT 允许旧调用向新快照写回结果。
+
+#### Scenario: 普通文件编辑
+- **WHEN** 普通项目文件的编辑使语义快照变化，元编程入口仍有效
+- **THEN** 入口 SHALL 保持注册，已保存的根表引用 SHALL 看到清空后的状态
+- **AND** 继续访问失效的语义对象 SHALL 在用户元编程源码的访问位置报告异常
+
+### Requirement: 诊断贡献与异常按来源管理
+
+诊断入口 SHALL 只向当前被检查文件提交主诊断，可关联其他文件的位置。未捕获异常 SHALL 丢弃本次调用的全部贡献，清空该入口的缓存并保留其他入口的结果。
+
+#### Scenario: 多条调用路径在同一处出错
+- **WHEN** 不同入口在同一个共享函数的同一位置发生异常
+- **THEN** 宿主 SHALL 合并主诊断并分别记录用户调用路径
+- **AND** 入口修改或移除时 SHALL 只撤回经过它的路径，最后一条路径撤回后清除主诊断
+- **AND** 快照更新、后续成功和取消 SHALL NOT 自动清除这些异常，用户可单独或全部清除
+
+### Requirement: 分开统计初始化和运行期
+
+宿主 SHALL 按入口注册周期分别累计初始化与运行期回调的次数、协程运行时间和端到端耗时（wall）。两项时间 SHALL 使用单调时钟按微秒累计，不依赖线程 CPU 时钟。性能 CodeLens SHALL 分阶段展示次数、总值和平均值，显示开关独立于引用计数。
+
+#### Scenario: 回调等待资源
+- **WHEN** 一次执行包含异步读取等待或协程让出
+- **THEN** wall 时间 SHALL 包括完整的等待间隔，协程运行时间 SHALL 只累计本次执行在该协程恢复到让出或结束之间的各段
+- **AND** 仅等待时间过长或累计耗时较高 SHALL NOT 触发慢执行诊断
+
+#### Scenario: 嵌套恢复其他协程
+- **WHEN** 协程 A 在执行入口期间同步恢复协程 B，直到 B 让出或结束才继续执行
+- **THEN** B 运行期间的耗时 SHALL 计入 A 的 wall 时间，SHALL NOT 计入 A 的协程运行时间
+
+#### Scenario: 单次协程运行时间超限
+- **WHEN** 同一入口的同一阶段多次超过单次协程运行时间阈值
+- **THEN** 宿主 SHALL 对该阶段保留一条 `slow-metaprogram` 诊断，记录最长单次协程运行时间及超限次数，默认等级为 `Information`
+- **AND** 普通快照更新 SHALL 保留仍有效入口的统计，入口撤回或重新注册时 SHALL 清除旧统计及慢执行诊断

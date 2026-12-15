@@ -6,15 +6,16 @@
 
 - [协作指南](../../AGENTS.md)：当前项目状态、开发流程、代码约定与验证要求。
 - [诊断工作流程](./diagnostic-workflow.md)：当前问题面板诊断处理步骤；文件中明确标为历史的外部扫描流程仅供查阅。
-- [V4 元编程交接](./v4-metaprogram-handoff.md)：自举进度、元编程首轮实现、待实现决策和下一项讨论。
+- [V4 阶段交接（2026-12-15 晚）](./v4-handoff-2026-12-15.md)汇总当日实现、实验、验证和下一步协程计时调整。
+- [V4 元编程交接（当日早期记录）](./v4-metaprogram-handoff.md)保留自举和元编程首轮实现的背景。
 - [工作区诊断交接](./workspace-diagnostic-handoff.md)：当前实测基线、复现命令、已落地修复和待分诊入口。
 - [luals-server-dev](../skills/luals-server-dev/SKILL.md)：server 代码、测试入口和模块参考。
 - [LSP 恢复 Tasklist](./lsp-restoration-tasklist.md)：对照 v3 的协议链路、功能缺口、依赖和验收条件。
 
 ## 架构与事实
 
-- [重构设计](../../openspec/changes/rewrite-ast-vm/design.md)：现行 AST/VM 语义及已确认的实现决策。
-- [重构任务清单](../../openspec/changes/rewrite-ast-vm/tasks.md)：旧测试迁移的完成证据，以及独立的语义、协议和性能待办。
+- [V4 设计](./v4-design.md)记录现行架构、已确认的设计取舍和各专题的详细依据。
+- [V4 任务清单](./v4-tasks.md)追踪实施与验收。早期迁移的完成证据见[历史对账记录](../../openspec/changes/rewrite-ast-vm/tasks.md#7-旧测试迁移已完成)。
 - [模块地图](../skills/luals-server-dev/references/module-map.md)：模块职责及数据流。
 - [架构说明](../skills/luals-server-dev/references/architecture.md)：子系统边界与请求链路。
 - [事实台账目录](../skills/luals-server-dev/references/facts)：VM、类型与诊断的实测事实。
@@ -27,12 +28,12 @@
 - [设计备忘](./design-notes.md)：尚需保留的设计背景与历史决定。
 - [历史内存记录](./ast-coder-vm-memory.md)：旧实现及重构期间的测量记录。
 
-## OpenSpec
+## 规格维护
 
-- [OpenSpec 配置](../../openspec/config.yaml)：新变更的提案、任务和归档规则。
-- `openspec/changes/`：活动变更及其 proposal、design、tasks、delta specs；具体状态以各变更任务清单为准。
-- `openspec/specs/`：已同步的主规格。
-- `openspec/changes/archive/`：已归档变更。归档内容保留当时的目标、方案与验证状态，不作为当前实现入口。
+- [主规格](../../openspec/specs/)按能力组织。直接在对应的 `spec.md` 中维护用途、要求和验收场景。新增能力时在同一目录结构中建立主规格，格式约定见[配置](../../openspec/config.yaml)。
+- 用 `openspec list --specs` 列出主规格，修改后运行 `openspec validate --specs --strict --no-interactive`。规格描述约定的行为，实施进度看任务清单，验证结果看测试与事实台账。
+- [历史变更](../../openspec/changes/)包含旧提案、增量规格、设计、任务和归档。保留原文供追溯，未勾选的历史任务不代表当前计划。日常工作不再维护这套流程，也不自动调用 `openspec-*` 技能。
+- 仓库内各 OpenSpec 技能的 `agents/openai.yaml` 关闭了隐式调用。只校验规格无需运行 `openspec update`。若要更新仓库技能，先使用支持预览的目标版本执行 `openspec update --dry-run`。1.13.1 不支持预览。2.4.1 在本仓库的预览会删除六份调用策略并新增 `openspec` 路由技能，更新时须核对并保留手动调用限制。
 
 ## 用户文档与仓库说明
 
@@ -42,7 +43,7 @@
 
 ## 维护边界
 
-- 先更新当前协作指南、活动 OpenSpec 和当前流程文档；只在事实变化时更新对应事实或历史记录。
-- 已归档 OpenSpec、带日期的交接记录和诊断历史按其记录时点保留，不把历史陈述改写成现状。
+- 分别维护主规格、设计和任务，只在实测结果变化时更新对应事实。
+- OpenSpec 历史变更、带日期的交接记录和诊断历史按其记录时点保留，不把历史陈述改写成现状。
 - `3rd/` 下的说明由各依赖上游维护，不在本仓库文档整理中改写。
 - 历史外部扫描命令和旧诊断工具已退役；现行测量入口见[诊断工作流程](./diagnostic-workflow.md)，不替代 VS Code「问题」面板。

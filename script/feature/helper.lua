@@ -683,6 +683,7 @@ function ls.feature.helper.pushNavigationSources(vm, uri, node, sources, push)
         return
     end
     local start, finish = guide.getRange(assert(vm.files[uri]), node)
+    ---@type Range
     local originRange = { start, finish }
     for source, nodes in pairs(sources) do
         local ast = assert(vm.files[source])

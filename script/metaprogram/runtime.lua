@@ -1,3 +1,5 @@
+local guide = require 'parser.guide'
+local performance = require 'metaprogram.performance'
 local registry = require 'metaprogram.registry'
 local resources = require 'metaprogram.resources'
 local markup = require 'metaprogram.markup'
@@ -112,7 +114,9 @@ function M.run(vm, entry, uri, input, setup)
     if setup then setup(input, request) end
     local env = environment(vm, entry, request, input)
     local active = interrupt and interrupt(true)
+    local timer = performance.start(entry, 'callback')
     local ok, result = pcall(entry.fn, env, input.c)
+    performance.finish(timer)
     if interrupt and not active then interrupt(false) end
     if expired() then return false end
     if not ok then
@@ -149,6 +153,14 @@ function M.alias(vm, source, id, event, body, uri, c)
             .. body .. '\nend', '=meta', 't', {})
         if not factory then return false end
         entry = { fn = factory(), uri = source, event = event, cache = {} }
+        local first, last = guide.getRange(ast, id)
+        local offset = ast.customOffsets?[id]?[event] or first
+        entry.block = {
+            alias = true,
+            start = event == 'value' and first or offset,
+            bodyStart = offset,
+            finish = math.max(last, offset + #body),
+        }
         entries[key] = entry
     end
     return M.run(vm, entry, uri, { c = c })

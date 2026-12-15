@@ -7,6 +7,7 @@ local newCheckpoint = require 'feature.diagnostic.checkpoint'
 ---@param name string
 ---@return boolean
 local function isDefined(vm, name)
+    if ls.vm.signatureGlobals(vm, name, '') then return true end
     for uri, nodes in pairs(vm:getDeclarations('global:' .. name) or {}) do
         local graph = assert(vm:getGraph(uri))
         local ast = assert(vm.files[uri])

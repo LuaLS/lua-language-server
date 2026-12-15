@@ -1523,6 +1523,7 @@ return x]]):gsub('\n', '\r\n')
 end
 
 do
+    ---@type LuaParser.Ast
     local ast = { positions = {} }
     guide.setRange(ast, 1, 0x80000000, 0xFFFFFFFF)
     assert(ast.positions[1] < 0)

@@ -1,3 +1,4 @@
+local observer
 local time = require 'bee.time'
 
 ---@class Await
@@ -16,7 +17,9 @@ local interrupt = rawget(debug, 'interrupt')
 local function presume(co, ...)
     local previous = slowStepCount
     local started = time.monotonic()
+    if observer then observer.resume(co) end
     local suc, err = coroutine.resume(co, ...)
+    if observer then observer.pause(co) end
     if suc and interrupt and interrupt(co) then
         local wake = assert(waker)
         wake(0, function ()
@@ -41,6 +44,12 @@ end
 
 ---@class Await.API
 local API = {}
+
+--- 注册协程恢复与暂停时的计时钩子。
+---@param hooks { resume: fun(co: thread), pause: fun(co: thread) }
+function API.observeExecution(hooks)
+    observer = hooks
+end
 
 --- 将当前任务后续的唤醒放入后台队列。
 function API.background()

@@ -44,7 +44,8 @@ end
 ---@param comparisons table<any, any>
 ---@return boolean accepted
 ---@return string? expectedView
-local function accepts(vm, uri, signature, index, actual, comparisons)
+---@param argument integer
+local function accepts(vm, uri, signature, index, actual, comparisons, argument)
     local entry = ls.vm.signatureParameterAt(signature, index)
     if not entry or (actual == nil and entry.optional) then
         return true
@@ -53,7 +54,7 @@ local function accepts(vm, uri, signature, index, actual, comparisons)
     if not hasExpected then
         return true
     end
-    if ls.vm.canCast(actual, expect, comparisons) == false then
+    if ls.vm.canAssign(vm, uri, argument, actual, expect, comparisons) == false then
         return false, view
     end
     return true
@@ -70,14 +71,15 @@ end
 ---@param checkpoint async fun()
 ---@return boolean accepted
 ---@return string? expectedView
-local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint)
+---@param argument integer
+local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint, argument)
     ---@async
     local function acceptsSignature(signature, actualValue)
         local parameterIndex = index + info.parameterOffset(vm, signature, methodCall)
         if parameterIndex == 0 then
             return true
         end
-        return accepts(vm, uri, signature, parameterIndex, actualValue, comparisons)
+        return accepts(vm, uri, signature, parameterIndex, actualValue, comparisons, argument)
     end
     ---@async
     ---@param value? VM.Value
@@ -198,7 +200,8 @@ local function paramTypeMismatchProvider(param, callback)
                                 slot.value,
                                 methodCall,
                                 comparisons,
-                                checkpoint
+                                checkpoint,
+                                slot.node
                             )
                             if not accepted and expectedView then
                                 local start, finish = guide.getRange(ast, slot.node)

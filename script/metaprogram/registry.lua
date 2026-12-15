@@ -1,3 +1,4 @@
+local performance = require 'metaprogram.performance'
 local parser = require 'parser'
 local M = {}
 local defaultRoot = { priority = 0 }
@@ -26,7 +27,7 @@ local forbidden = {
     ['if'] = true, ['method'] = true, ['safe-method'] = true,
 }
 
-local function static(code, lookup, exporting)
+local function static(entry, code, lookup, exporting)
     local ast = parser.parse(code)
     if #ast.errors > 0 then return nil end
     for id, kind in ipairs(ast.kind) do
@@ -56,7 +57,9 @@ local function static(code, lookup, exporting)
     })
     local chunk = load(code, '=static', 't', env)
     if not chunk then return nil end
+    local timer = performance.start(entry, 'initialization')
     local result = table.pack(pcall(chunk))
+    performance.finish(timer)
     if invalid or not result[1] then return nil end
     if exporting then return values end
     if result.n ~= 2 or type(result[2]) ~= 'table' then return nil end
@@ -67,7 +70,7 @@ local function compile(entry)
     local block = entry.block
     if block.problem then return fault(entry, block.problem) end
     if block.kind == 'const' then
-        entry.exports = static(block.body, nil, true)
+        entry.exports = static(entry, block.body, nil, true)
         if not entry.exports then fault(entry, 'Invalid constant initializer') end
         return
     end
@@ -151,7 +154,7 @@ local function register(vm, registry, entry)
     entry.dependencies = {}
     entry.invalidOptions = nil
     if block.options and block.options:find('%S') then
-        options = static('return ' .. block.options, function (name)
+        options = static(entry, 'return ' .. block.options, function (name)
             local def = selectEntry(vm, registry.constants[name], entry.uri)
             entry.dependencies[name] = def or false
             if def then return def.exports[name] end

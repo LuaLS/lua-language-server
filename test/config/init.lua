@@ -269,3 +269,73 @@ do
     lt.assertEquals(unicode[1], 'unicode-name')
     lt.assertEquals(#errorCodes('local 中文字段 = 1', { unicodeName = true }), 0)
 end
+
+do
+    local root = 'file:///project'
+    local server = root / 'server'
+    local file = server / 'sub/mod.lua'
+    local config = ls.config.create(server)
+    config:setRoots(root, { 'file:///shared' })
+    config:applyClientConfig { ['runtime.path'] = { 'client' }, ['diagnostics.enable'] = true }
+    config.overrides = { ['Lua.runtime.path'] = { 'base' }, ['Lua.diagnostics.enable'] = true }
+    config:applyRC(root / '.luarc.json', {
+        ['diagnostics.disable'] = { 'one', 'two' },
+        ['diagnostics.severity'] = { ['unused-local'] = 'Warning', ['undefined-global'] = 'Error' },
+        ['runtime.path'] = { 'head', '...', 'head', '+ ...', '+ - x' },
+        ['runtime.nonstandardSymbol'] = { '+=', '-=', '!=' },
+        ['workspace.library'] = { './lib', '../shared' },
+        ['[./server/]'] = { ['runtime.version'] = 'Lua 5.5' },
+        ['[./server/sub/mod.lua]'] = { ['diagnostics.enable'] = false },
+        ['[./server/sub]'] = { ['diagnostics.enable'] = true },
+    })
+    config:applyRC(server / '.luarc.jsonc', {
+        ['runtime.version'] = 'Lua 5.4',
+        ['runtime.path'] = { 'tail' },
+        ['runtime.nonstandardSymbol'] = { '- !=', '- -=' },
+        ['diagnostics.disable'] = { '- one', 'three' },
+        ['diagnostics.severity'] = { ['unused-local'] = ls.json.null },
+        ['workspace.library'] = { './lib', '../../shared' },
+        ['[./sub/mod.lua]'] = { ['diagnostics.enable'] = true },
+    })
+    config:applyRC(server / 'sub/.luarc.json', {
+        ['runtime.version'] = 'Lua 5.1',
+        ['workspace.library'] = { '- ...' },
+        ['[./mod.lua]'] = { ['runtime.version'] = 'Lua 5.3' },
+    })
+    lt.assertEquals(config.configMap[root].rules[1].target, server)
+    lt.assertEquals(config:get(file, 'Lua.runtime.version'), 'Lua 5.5')
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.enable'), false)
+    lt.assertEquals(config:get(file, 'Lua.runtime.path'), { 'head', 'base', '...', '- x', 'tail' })
+    lt.assertEquals(config:get(file, 'Lua.runtime.nonstandardSymbol'), { '+=' })
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.disable'), { 'two', 'three' })
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.severity'), { ['undefined-global'] = 'Error' })
+    lt.assertEquals(config:get(file, 'Lua.workspace.library'), { root / 'lib', 'file:///shared', server / 'lib' })
+    config:applyRC('file:///shared/.luarc.json', {
+        ['runtime.version'] = 'Lua 5.1',
+        ['diagnostics.disable'] = { '- ...', 'external' },
+    })
+    lt.assertEquals(config:get('file:///shared/a.lua', 'Lua.runtime.version'), 'Lua 5.5')
+    lt.assertEquals(config:get('file:///shared/a.lua', 'Lua.diagnostics.disable'), { 'external' })
+    lt.assertEquals(config:get('file:///shared-more/a.lua', 'Lua.diagnostics.disable'), nil)
+    config:removeRC(server / '.luarc.jsonc')
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.disable'), { 'one', 'two' })
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.severity')['unused-local'], 'Warning')
+end
+
+do
+    local builder = require 'scope.meta-builder'
+    local restricted = builder.compile('Lua 5.5', 'auto', 'utf-8', {
+        debug = 'disable',
+        ['os.execute'] = 'disable',
+        ['os.exit'] = 'deprecated',
+    })
+    local ordinary = builder.compile('Lua 5.5', 'auto', 'utf-8')
+    assert(restricted ~= ordinary)
+    local osText = assert(ls.fs.read(restricted / 'os.lua'))
+    assert(not osText:find('function os.execute', 1, true))
+    assert(osText:find('function os.clock', 1, true))
+    assert(osText:find('%-%-%-@deprecated%s+function os%.exit'))
+    assert(osText:find('%-%-%-@return never%s+%-%-%-@deprecated%s+function os%.exit'))
+    assert(not ls.fs.read(restricted / 'debug.lua'):find('function debug', 1, true))
+    assert(ls.fs.read(ordinary / 'os.lua'):find('function os.execute', 1, true))
+end

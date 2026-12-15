@@ -9,7 +9,10 @@ local newCheckpoint = require 'feature.diagnostic.checkpoint'
 ---@param actual VM.Value?
 ---@return boolean accepted
 ---@return string? expectedView
-local function accepts(signature, index, actual)
+---@param vm VM
+---@param uri Uri
+---@param node integer
+local function accepts(signature, index, actual, vm, uri, node)
     if signature.canInferReturns then
         return true
     end
@@ -21,7 +24,7 @@ local function accepts(signature, index, actual)
     if not expect then
         return true
     end
-    if ls.vm.canCast(actual, expect) == false then
+    if ls.vm.canAssign(vm, uri, node, actual, expect) == false then
         return false, view
     end
     return true
@@ -110,7 +113,7 @@ local function returnTypeMismatchProvider(param, callback)
                                 local expectedView
                                 for _, signature in ipairs(signatures) do
                                     checkpoint()
-                                    local accepted, view = accepts(signature, index, slot.value)
+                                    local accepted, view = accepts(signature, index, slot.value, vm, uri, slot.node)
                                     if accepted then
                                         rejected = false
                                         break

@@ -1048,6 +1048,14 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
                 return nil
             end
             local value, ready, status = ls.vm.evaluateTypeField(vm, base, key, declarationUri)
+            if status == 'missing' then
+                local abstract = ls.vm.asType(base)
+                if abstract and abstract.type == 'table' and not abstract.classes
+                and not abstract.fields and not abstract.array and not abstract.tuple
+                and not abstract.indexer and not abstract.indexers then
+                    return nil, 'unknown'
+                end
+            end
             if not ready or status ~= 'found' then
                 return nil, status
             end
@@ -1079,6 +1087,26 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
             return wrap(ls.vm.createOverloadSet(signatures))
         end,
         array = ls.vm.customArray,
+        fallback = function (raw, base)
+            local value, complete = resolve(raw)
+            if not complete then return nil end
+            if base == nil or type(value) ~= 'table' then return raw end
+            local original = ls.vm.asType(value)
+            if original and not original.classes and original.type ~= 'table' then return raw end
+            local parent, resolved = resolve(base)
+            if not resolved then return nil end
+            local result = ls.vm.createFallback(vm, callUri or declarationUri, value, parent)
+            return result and wrap(result)
+        end,
+        raw = function (node)
+            local value, complete = resolve(node)
+            if not complete then return nil end
+            return wrap(ls.vm.asType(value)?.original or value)
+        end,
+        field = ls.vm.customField,
+        table = function (entries)
+            return ls.vm.customTable(entries, seen, vm)
+        end,
         fields = function (node)
             local value, complete = ls.vm.unwrapCustomNode(node)
             local fields = complete and ls.vm.getNamedRecordFields(vm, value, seen)
@@ -1100,7 +1128,8 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
             return nextField
         end,
         optional = function (handle)
-            local field = assert(handles[handle])
+            local field = handles[handle] or ls.vm.customFieldValue(handle)
+            if not field then return nil end
             local optional = {}
             handles[optional] = { name = field.name, value = field.value, optional = true, sources = field.sources }
             return optional
@@ -1108,8 +1137,8 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
         record = function (entries)
             local fields, names = {}, {}
             for _, handle in ipairs(entries) do
-                local field = assert(handles[handle])
-                assert(not names[field.name])
+                local field = handles[handle] or ls.vm.customFieldValue(handle)
+                if not field or names[field.name] then return nil end
                 names[field.name] = true
                 fields[#fields+1] = field
             end
@@ -1119,7 +1148,7 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
     if not ok or incompleteFields or not ls.vm.isCustomNode(result) then
         return nil, false
     end
-    return ls.vm.unwrapCustomNode(result)
+    return ls.vm.commitCustomNode(result)
 end
 
 --- 合并声明中任一来源保留别名时，展示也保留名称。

@@ -1303,3 +1303,220 @@ expectIncomplete([[
 local value = 12.5i + 1
 return value
 ]], { jit = true })
+
+local treeAlias = [=[
+--[[@@@ alias Schema<T>
+local c = ...
+if cache.node then
+    if cache.node:addField(c.field('late', c.type 'string')) then return c.type 'boolean' end
+    return cache.root
+end
+local node = c.table { id = c.type 'integer' }
+local other = c.table { id = c.type 'string', owner = node }
+node:addField(c.field('children', c.array(node)))
+node:addField(c.field('order', other))
+cache.node = node
+cache.root = c.table { User = node, Order = other }
+return cache.root
+]]
+]=]
+expectReturnView(treeAlias .. [[
+---@type Schema<1>
+local model
+return model.User.children[1].order.id
+]], 'string', nil, true)
+expectReturnView(treeAlias .. [[
+---@type Schema<1>
+local model
+---@type Schema<2>
+local copy
+local owner = model.Order.owner
+return copy.Order.owner.children[1].id
+]], 'integer', nil, true)
+do
+    local vm = ls.vm.create(true)
+    local node = assert(ls.vm.customTable({}, {}, vm))
+    local field = assert(ls.vm.customField('child', node))
+    assert(node:addField(field))
+    local record = ls.vm.commitCustomNode(node)
+    assert(not node:addField(assert(ls.vm.customField('late', node))))
+    assert(ls.vm.viewValue(record):find('child', 1, true))
+    local copy = assert(ls.vm.customTable({ child = node }, {}, vm))
+    assert(ls.vm.sameTypeMember(record, (ls.vm.commitCustomNode(copy))))
+end
+
+local fallback = [=[
+--[[@@@ alias(transparent) Inherit<T, F>
+return c.fallback(c.args.T, c.args.F)
+]]
+---@generic T, F
+---@param first T
+---@param other F
+---@return Inherit<T, F>
+local function inherit(first, other) end
+]=]
+expectReturnView(fallback .. [[
+local t = inherit({ x = false }, { x = 'default', y = 1 })
+return t.x
+]], 'false', nil, true)
+expectReturnView(fallback .. [[
+local t = inherit({ x = false }, { x = 'default', y = 1 })
+return t.y
+]], '1', nil, true)
+expectReturnView(fallback .. [[
+---@type Inherit<{ x?: integer }, { x: string }>
+local t
+return t.x
+]], 'integer | string', nil, true)
+expectReturnView(fallback .. [[
+---@class Proto
+---@field id integer
+local proto = {}
+local t = inherit({}, proto)
+return t.id
+]], 'integer', nil, true)
+
+do
+    local vm = ls.vm.create(true)
+    require 'scope.meta-builder'
+    local basic = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/basic.lua'))
+    vm:publish('basic', snapshot.parse(New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(basic)))
+    local function query(expression, expected)
+        local code = [[
+local t = setmetatable({ x = false }, { __index = { x = 'default', y = 1 } })
+return ]] .. expression
+        vm:publish('main', snapshot.parse(code))
+        local value, ready = vm:getMainReturn('main')
+        lt.assertEquals(ready, true, expression)
+        lt.assertEquals(ls.vm.viewValue(value), expected, expression)
+    end
+    query('t.x', 'false')
+    query('t.y', '1')
+    query("rawget(t, 'x')", 'false')
+    query("rawget(t, 'y')", 'nil')
+    local performance = require 'metaprogram.performance'
+    local function titles()
+        local result = {}
+        performance.lenses(vm, 'basic', function (offset, title)
+            assert(offset >= 0 and offset < #basic)
+            result[#result+1] = title
+        end)
+        return result
+    end
+    local measured = titles()
+    lt.assertEquals(#measured, 2)
+    require 'metaprogram.registry'.invalidate(vm)
+    lt.assertEquals(titles(), measured)
+    vm:publish('table-extension', snapshot.parse [[
+---@class table
+---@field extension string
+]])
+    query("rawget(getmetatable(t), '__mode')", 'any')
+    local debugLib = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/debug.lua'))
+    vm:publish('debug', snapshot.parse(New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(debugLib)))
+    query('debug.setmetatable(42, {})', '42')
+    query('debug.setmetatable(42)', '42')
+    local guard = snapshot.parse [[
+local type = type
+local rawget = rawget
+local getmetatable = debug.getmetatable
+_ENV = nil
+local function scan()
+    local function inspect(t)
+        local mt = getmetatable(t)
+        if mt then
+            local mode = rawget(mt, '__mode')
+            if type(mode) == 'string' then
+                if mode:find('k') then return mode end
+            end
+        end
+    end
+end
+]]
+    vm:publish('guard', guard)
+    local guarded
+    for node, kind in ipairs(guard.kind) do
+        if kind == 'return' then guarded = guard.first[node] end
+    end
+    local mode, known = vm:evaluate('guard', assert(guarded))
+    lt.assertEquals(known, true)
+    lt.assertEquals(ls.vm.viewValue(mode), 'string')
+    vm:publish('factory', snapshot.parse [[
+local setmetatable = debug.setmetatable
+---@class Operation
+---@field cache string[]
+---@field map table<string, function>
+local meta = {}
+meta.__index = meta
+function meta:set(value) self.value = value end
+function meta:__call() end
+---@return Operation
+local function create()
+    local object = setmetatable({ map = {}, cache = {} }, meta)
+    return object
+end
+]])
+    local instanceType = ls.vm.evaluateNamedType(vm, 'factory', 'Operation')
+    for id, kind in ipairs(vm.files.factory.kind) do
+        if kind == 'read' and vm.files.factory.data[id] == 'object' then
+            local object, ready = vm:evaluate('factory', id)
+            lt.assertEquals(ready, true)
+            lt.assertEquals(ls.vm.canAssign(vm, 'factory', id, object, instanceType), true)
+        end
+    end
+    vm:publish('proto', snapshot.parse [[
+---@class Command
+---@field name string
+local Command = {}
+Command.__index = Command
+function Command:__call() end
+local cmd = setmetatable({ name = 'ok' }, Command)
+return cmd
+]])
+    local command, ready = vm:getMainReturn('proto')
+    lt.assertEquals(ready, true)
+    lt.assertEquals(ls.vm.canCast(command, (ls.vm.evaluateNamedType(vm, 'proto', 'Command'))), true)
+    local function instance(expression, expected)
+        local code = [[
+---@class Vector
+---@field x integer
+local Vector = {}
+Vector.__index = Vector
+local original = {}
+local result = setmetatable(original, ]] .. expression .. [[)
+return result
+]]
+        local ast = snapshot.parse(code)
+        vm:publish('main', ast)
+        local value, complete = vm:getMainReturn('main')
+        lt.assertEquals(complete, true, expression)
+        local class = ls.vm.evaluateNamedType(vm, 'main', 'Vector')
+        lt.assertEquals(ls.vm.canCast(value, class), expected, expression)
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'read' and ast.data[node] == 'original' then
+                lt.assertEquals(ls.vm.canCast((vm:evaluate('main', node)), class), false)
+            end
+        end
+    end
+    instance('Vector', true)
+    instance('{ __index = Vector }', true)
+    instance('{ __index = { x = 1 } }', false)
+    local ast = snapshot.parse [[
+---@class BaseObject
+local base = {}
+---@class DerivedObject: BaseObject
+local derived = setmetatable({}, { __index = base })
+return derived
+]]
+    vm:publish('main', ast)
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'call' then
+            local value, complete = vm:evaluate('main', node)
+            lt.assertEquals(complete, true)
+            local parent = ls.vm.evaluateNamedType(vm, 'main', 'BaseObject')
+            lt.assertEquals(ls.vm.canCast(value, parent), true)
+        end
+    end
+    vm:publish('basic', snapshot.parse(''))
+    lt.assertEquals(titles(), {})
+end

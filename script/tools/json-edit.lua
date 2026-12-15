@@ -410,7 +410,7 @@ end
 
 local function split(s)
     local r = {}
-    s:gsub("[^/]+", function (w)
+    local _ = s:gsub("[^/]+", function (w)
         r[#r+1] = w:gsub("~1", "/"):gsub("~0", "~")
     end)
     return r

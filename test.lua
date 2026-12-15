@@ -59,7 +59,7 @@ local function testRequire(modname)
 end
 
 --- 带过滤器的 require，只有 modname 匹配过滤器时才执行
----@param modname string
+---@param modname ModName
 function test.require(modname)
     local selected = not test.filter
                   or modname == test.filter

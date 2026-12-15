@@ -985,6 +985,59 @@ local function collectFieldRebindings(point, order, predecessors, declaration, r
     return sources
 end
 
+local function linearCallWrites(build, entry, reached, predecessors, returnedTables, exits)
+    local graph, ast = build.graph, build.ast
+    if not graph.callWrites or reached[1] ~= entry or exits and #exits > 1 then
+        return false
+    end
+    local finish
+    for index, point in ipairs(reached) do
+        local parents = predecessors[point]
+        if index == 1 and parents and next(parents)
+        or index > 1 and (not parents or parents[1] ~= reached[index - 1] or parents[2]) then
+            return false
+        end
+        for _, event in ipairs(point.events or {}) do
+            local write = event.write
+            if event.kind == 'field-write' and write then
+                if not write.effect or write.loop or not write.finish or finish and finish >= write.finish then
+                    return false
+                end
+                finish = write.finish
+            end
+        end
+    end
+    if not finish then return false end
+    local writes = {}
+    local published = false
+    local common = {}
+    for _, point in ipairs(reached) do
+        graph.flowCheckpoint?()
+        for _, event in ipairs(point.events or {}) do
+            if event.kind == 'field-write' and event.write then
+                if published then
+                    writes = table.move(writes, 1, #writes, 1, {})
+                    published = false
+                end
+                writes[#writes+1] = { write = event.write }
+                common[event.write] = true
+            elseif event.kind == 'read' and #writes > 0 then
+                local node = assert(event.node)
+                local kind = ast.kind[node]
+                if kind == 'field' or kind == 'safe-field' or returnedTables[node] then
+                    graph.fieldReadWrites[node] = writes
+                    local receiver = ast.first[node]
+                    if receiver and ast.kind[receiver] == 'read' then
+                        graph.fieldReadWrites[receiver] = writes
+                    end
+                    published = true
+                end
+            end
+        end
+    end
+    return true, exits and #exits == 1 and common or nil
+end
+
 --- 记录每个字段读点可达的写入，供字段求值与状态查询复用。
 ---@param build { ast: LuaParser.Ast, graph: VM.Graph }
 ---@param entry VM.FlowPoint
@@ -994,6 +1047,8 @@ end
 ---@param exits? VM.FlowPoint[]
 ---@return table<VM.FieldWrite, true>? exitWrites
 function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTables, exits)
+    local linear, common = linearCallWrites(build, entry, reached, predecessors, returnedTables, exits)
+    if linear then return common end
     local ast = build.ast
     local graph = build.graph
     local pointWrites = {}
@@ -1049,11 +1104,14 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
                         point, index, predecessors, pointWrites, definite, entry, writeIndex
                     )
                     graph.fieldReadWrites[node] = writes
+                    if graph.callWrites and receiver and ast.kind[receiver] == 'read' then
+                        graph.fieldReadWrites[receiver] = writes
+                    end
                     if not rebind then
                         shared = writes
                     else
                         for _, candidate in ipairs(writes) do
-                            local target = ast.first[candidate.write.target]
+                            local target = candidate.write.receiver or ast.first[candidate.write.target]
                             local writeSources = target and graph.valueReads[target]
                             if target and not candidate.conditional and ast.kind[target] == 'read'
                             and graph.definitions[target] == declaration

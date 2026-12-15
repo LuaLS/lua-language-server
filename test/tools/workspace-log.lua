@@ -1,6 +1,7 @@
 local workspaceLog = require 'language-server.workspace-log'
 local dir = ls.env.LOG_PATH
 local root = 'file:///d%3A/Github/example'
+---@type LSP.WorkspaceFolder[]
 local folders = { { name = 'first', uri = root }, { name = 'second', uri = 'file:///second' } }
 local path = dir / 'file_d%3A_Github_example.log'
 lt.assertEquals(workspaceLog { rootUri = root }, path)

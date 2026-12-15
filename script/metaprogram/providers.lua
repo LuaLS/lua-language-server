@@ -1,3 +1,4 @@
+local performance = require 'metaprogram.performance'
 local registry = require 'metaprogram.registry'
 local runtime = require 'metaprogram.runtime'
 local nodes = require 'metaprogram.node'
@@ -116,9 +117,15 @@ end
 ---@param enabled function
 function M.diagnostic(param, accept, enabled)
     local vm = param.scope.vm
+    for _, entry in ipairs(performance.aliasEntries(vm, param.uri)) do
+        performance.diagnostics(entry, accept)
+    end
     if not vm.meta then return end
     run('diagnostic', param, accept, enabled)
-    for _, entry in ipairs(vm.meta.files[param.uri] or {}) do issue(entry, accept) end
+    for _, entry in ipairs(vm.meta.files[param.uri] or {}) do
+        issue(entry, accept)
+        performance.diagnostics(entry, accept)
+    end
 end
 
 --- 合并悬浮贡献，仅对明确提供的范围取交集。

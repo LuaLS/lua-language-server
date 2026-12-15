@@ -24,9 +24,9 @@ ls.capability.register('textDocument/hover', function (server, params, task)
     if plain then
         local parts = {}
         for _, item in ipairs(result.items) do
-            parts[#parts+1] = item.label
+            if item.label ~= '' then parts[#parts+1] = item.label end
             if item.description then
-                parts[#parts+1] = item.description
+                parts[#parts+1] = require 'metaprogram.markup'.description(item, true)
             end
         end
         value = table.concat(parts, '\n')

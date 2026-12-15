@@ -198,11 +198,8 @@ function ls.feature.diagnostic(uri, partialPush)
     end
 
     for _, provider in ipairs(providers) do
+        -- 只让就绪的前台任务先运行，避免补全等待解析时阻塞整个后台队列。
         task?:delay()
-        -- 在 provider 边界让前台补全先使用新快照。
-        while task and scope.activeCompletions > 0 do
-            ls.await.sleep(0.01)
-        end
         local zone <close> = ls.tracy and ls.tracy.zone(provider.source)
         local started = os.clock()
         if not provider.code or acceptsFile(scope, uri, provider.code, opened) then
@@ -218,6 +215,9 @@ function ls.feature.diagnostic(uri, partialPush)
         end
     end
 
+    require 'metaprogram.providers'.diagnostic(param, accept, function (name)
+        return (not define.diagnosticDatas[name] or define.metaRules[name]) and acceptsFile(scope, uri, name, opened)
+    end)
     return results
 end
 
@@ -318,6 +318,7 @@ require 'feature.diagnostic.providers.unknown-cast-variable'
 require 'feature.diagnostic.providers.cast-type-mismatch'
 require 'feature.diagnostic.providers.cannot-infer-type'
 require 'feature.diagnostic.providers.ambiguity-1'
+require 'feature.diagnostic.providers.different-requires'
 require 'feature.diagnostic.providers.newline-call'
 require 'feature.diagnostic.providers.newfield-call'
 require 'feature.diagnostic.providers.undefined-doc-name'

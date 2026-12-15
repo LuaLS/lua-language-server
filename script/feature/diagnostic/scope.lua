@@ -85,7 +85,7 @@ function M:refreshNow()
     self.task?:cancel()
 
     local scope = self.scope
-    local refresh = ls.task.create()
+    local refresh = ls.task.create { background = true }
     self.task = refresh
     refresh
         : onRejected(function ()

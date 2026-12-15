@@ -1,5 +1,6 @@
 local guide             = require 'parser.guide'
 local cats              = require 'parser.cats'
+local metaprogram       = require 'parser.metaprogram'
 local lexer             = require 'parser.lexer'.new()
 local createExpressions = require 'parser.expression'
 
@@ -29,6 +30,8 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field positions integer[]
 ---@field numberSuffixes table<integer, string?>
 ---@field comments integer[]
+---@field metaBlocks? LuaParser.MetaBlock[]
+---@field customOffsets? table<integer, table<string, integer>>
 ---@field annotationComments table<integer, integer?>
 ---@field annotationGroups table<integer, integer?>
 ---@field trailingAnnotations table<integer, integer?>
@@ -245,6 +248,11 @@ local function parse(text, options, termOnly)
                     ast.kind[annotation] = 'cat-block'
                 end
                 return relateAnnotation(annotation, commentId, group)
+            end
+            local block = metaprogram.parse(payload, annotationStart)
+            if block then
+                ast.metaBlocks = ast.metaBlocks or {}
+                ast.metaBlocks[#ast.metaBlocks+1] = block
             end
             return relateAnnotation(add('cat-block', annotationStart, annotationFinish), commentId, group)
         end

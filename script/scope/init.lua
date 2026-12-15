@@ -7,6 +7,7 @@ ls.scope.onDidLoad  = ls.sevent.create()
 ls.scope.onDidReady = ls.sevent.create()
 
 require 'scope.scope'
+require 'metaprogram.resources'.listen()
 require 'scope.load'
 require 'scope.require-path'
 require 'scope.document'

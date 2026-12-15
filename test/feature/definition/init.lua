@@ -57,6 +57,26 @@ test.require 'test.feature.definition.bug'
 test.require 'test.feature.definition.types'
 test.require 'test.feature.definition.record-alias'
 
+TEST_FRAME([=[
+--[[@@@hover meta_bad-id]]
+---@diagnostic disable: unused-local, <?meta_bad-id?>
+]=], function (marks, uri, scope)
+    local source = scope.uri / 'rules.lua'
+    local prefix = '--[[@@@diagnostic '
+    local file <close> = ls.file.setServerText(source, prefix .. 'meta_bad-id(unavailable())]]')
+    assert(scope:awaitSnapshot(source))
+    local origin = marks['?'][1]
+    local offset = origin[1] + 5
+    local targets = ls.feature.definition(uri, offset)
+    lt.assertEquals(#targets, 1)
+    lt.assertEquals(targets[1].uri, source)
+    lt.assertEquals(targets[1].range, { #prefix, #prefix + #'meta_bad-id' })
+    lt.assertEquals(targets[1].originUri, uri)
+    lt.assertEquals(targets[1].originRange, { origin[1], origin[2] })
+    scope.vm:publish(source, nil)
+    lt.assertEquals(#ls.feature.definition(uri, offset), 0)
+end)
+
 TEST_FRAME('print(<?Channel?>.<?send?>)', function (marks, uri, scope)
     local first = scope.uri / 'channel-a.lua'
     local second = scope.uri / 'channel-b.lua'
@@ -521,6 +541,28 @@ function lazyrequire(name) end
     assert(scope:awaitSnapshot(loader))
     lt.assertEquals(typeSource('ModName'), packageUri)
     lt.assertEquals(typeSource('Module'), packageUri)
+
+    loaderFile:setServerText([[
+---@generic T: RequireName
+---@param name T
+---@return Module<T>
+function lazyrequire(name) end
+
+---@param name ModName
+---@return false
+function findOnly(name) end
+]])
+    assert(scope:awaitSnapshot(loader))
+    lt.assertEquals(typeSource('RequireName'), packageUri)
+    lt.assertEquals(typeSource('ModName'), packageUri)
+    local constraint = assert(packageText:find('generic T: RequireName', 1, true)) + #'generic T: '
+    local declaration = ls.feature.definition(packageUri, constraint)
+    lt.assertEquals(#declaration, 1)
+    lt.assertEquals(declaration[1].uri, packageUri)
+    lt.assertEquals(declaration[1].range[1], assert(packageText:find('RequireName', 1, true)) - 1)
+    checkLoader(customCode, caller, callerFile, target, 42)
+    checkLoader("return findOnly 'sample'", caller, callerFile, target, false)
+    checkLoader(callerCode, caller, callerFile, target, 42)
     scope.vm:publish(loader, nil)
 
     local alternate = workspace.uri / 'other' / 'sample' / 'init.lua'
@@ -845,10 +887,29 @@ return {
     lt.assertEquals(#results, 1)
     lt.assertEquals(results[1].uri, target)
 
+    publish([[
+return c.findModules(path.basename('src' / c.text)):map(c.definition)
+@hover
+local name = path.basename('lib' / c.text)
+path.basename = nil
+return { label = 'Path', description = name }
+@completion
+return { { label = path.basename('lib/choice') } }
+]])
+    local pathHover = assert(ls.feature.hover(caller, offset))
+    lt.assertEquals(pathHover.items[2].description, 'target')
+    lt.assertEquals(ls.feature.completion(caller, offset)[1].label, 'choice')
+    lt.assertEquals(ls.feature.definition(caller, offset)[1].uri, target)
+    lt.assertEquals(ls.path.basename('lib/check'), 'check')
+
     local function expectLocal(initializer, writes, expectedTarget)
         local text = [=[
 --[[@@@ alias(local) LocalDestination string
 @definition
+local range = c.node:stringRange(2, 3)
+if not range or c.node:source(range) ~= 'path' then
+    return nil
+end
 return c.findModules(c.text):map(c.definition)
 ]]
 ---@type LocalDestination

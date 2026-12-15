@@ -213,7 +213,8 @@ function M.modules(scope, uri, ast, text, moves)
         if not callback then
             goto continue
         end
-        local context = ls.feature.helper.customArgumentContext(scope, uri, name)
+        local source = ls.feature.sourceNode(ast, text, arg)
+        local context = ls.feature.helper.customArgumentContext(scope, uri, name, nil, source)
         local lookup = context.findModules
         context.findModules = function (key)
             if key == name then

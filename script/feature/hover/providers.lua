@@ -911,7 +911,8 @@ ls.feature.provider.hover(function (param, action)
     if type(text) == 'number' then
         text = tostring(text)
     end
-    local item = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, text))
+    local source = ls.feature.sourceNode(param.snapshot, param.document.text, node)
+    local item = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, text, nil, source))
     if type(item) == 'string' then
         item = { label = '模块', description = item }
     end

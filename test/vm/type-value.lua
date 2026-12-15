@@ -716,6 +716,12 @@ return value(2)
 ]]
 ]=])
     expectExpansion(2, true)
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return value(path.dirname('config/items.json') / 'image.png')
+]]
+]=])
+    expectExpansion('config/image.png', true)
 end
 
 local function expectSignature(code, expected)

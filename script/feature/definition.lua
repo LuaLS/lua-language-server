@@ -267,6 +267,12 @@ function ls.feature.definition(uri, offset)
         return {}
     end
     local results = providers.runner(param)
+    local symbol, from, to = require 'metaprogram.editor'.symbol(param)
+    if symbol and symbol.start then
+        results[#results+1] = { uri = symbol.uri or uri, range = { symbol.start, symbol.finish },
+            originUri = uri, originRange = { from, to } }
+    end
+    require 'metaprogram.providers'.definition(param, results)
     return ls.feature.helper.organizeResultsByRange(results, param.customOrder)
 end
 
@@ -317,7 +323,8 @@ ls.feature.provider.definition(function (param, action)
     if type(text) ~= 'string' then
         return
     end
-    local result = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, text))
+    local source = ls.feature.sourceNode(param.snapshot, param.document.text, node)
+    local result = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, text, nil, source))
     if not result then
         return
     end

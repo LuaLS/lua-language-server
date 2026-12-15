@@ -22,7 +22,7 @@ local timer
 local handleError
 
 --- 设置休眠和下一轮调度的唤醒器。
----@param callback fun(time: number, callback: fun())
+---@param callback fun(time: number, callback: fun(), background?: boolean)
 function API.setSleepWaker(callback)
     wake = callback
     scheduler.setSleepWaker(callback)
@@ -205,6 +205,9 @@ function M:executeSync(func)
         local co = coroutine.running()
         taskMap[co] = self
         self.thread = co
+        if self.context.background then
+            scheduler.background()
+        end
         local ok, result = xpcall(func, function (err)
             local trace = debug.traceback(err, 2)
             self:reject(trace)

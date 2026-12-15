@@ -12,6 +12,7 @@ local track = require 'feature.diagnostic.generation'
 ---@field publishedVersion? integer
 ---@field version integer
 ---@field generation integer
+---@field metaEpoch? integer
 ---@field refreshTask Task?
 ---@field pushTimer Timer?
 local M = Class 'Feature.Diagnostic.File'
@@ -84,6 +85,7 @@ function M:isCurrent(document)
        and self.opened == document.file:isOpenedByClient()
        and self.version == document.version
        and self.generation == self.scope.vm.generation
+       and self.metaEpoch == self.scope.vm.metaEpoch
        and self.configRevision == self.scope.configRevision
 end
 
@@ -109,7 +111,7 @@ function M:refreshNow(callback)
     self.refreshTimer?:remove()
     self.refreshTimer = nil
     self.refreshTask?:cancel()
-    local refresh = ls.task.create()
+    local refresh = ls.task.create { background = true }
     self.refreshTask = refresh
     refresh
         : onRejected(function ()
@@ -138,6 +140,7 @@ function M:refreshNow(callback)
                 return
             end
             local generation = scope.vm.generation
+            local epoch = scope.vm.metaEpoch
             track(scope.vm, task)
             local version = document.version
             local opened = document.file:isOpenedByClient()
@@ -152,6 +155,15 @@ function M:refreshNow(callback)
                 self:contribute(item)
             end)
 
+            if epoch ~= scope.vm.metaEpoch then
+                task.context.diagnosticInvalidated = true
+                ls.task.wake(function ()
+                    if IsValid(self) then self:scheduleRefresh() end
+                end)
+                task:cancel()
+                return
+            end
+            self.metaEpoch = epoch
             self.fullResults = results
             self.opened = opened
             self.version = version

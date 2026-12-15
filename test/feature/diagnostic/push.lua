@@ -2,6 +2,25 @@ local File = require 'feature.diagnostic.file'
 
 require 'language-server.progress'
 
+-- 只与上一条保留的错误比较，跳过被包含的范围后仍以原范围为准。
+do
+    local syntax = require 'feature.diagnostic.providers.syntax'
+    local ast = require 'parser'.parse('return value')
+    ast.errors = {
+        { code = 'expected-expression',  start = 0, finish = 6 },
+        { code = 'expected-close-paren', start = 1, finish = 2 },
+        { code = 'expected-close-brace', start = 4, finish = 5 },
+        { code = 'expected-then',        start = 5, finish = 8 },
+        { code = 'expected-end',         start = 9, finish = 9 },
+    }
+    local codes = {}
+    syntax.collect(test.rootUri / 'syntax.lua', ast, function (item)
+        codes[#codes+1] = item.code
+    end)
+    lt.assertEquals(codes, { 'miss-exp', 'expected-then', 'miss-end' })
+    lt.assertEquals(#ast.errors, 5)
+end
+
 do
     local scope <close> = ls.scope.create('diagnostic-files', test.rootUri / 'diagnostic-files')
     local a, b, c = scope.uri / 'a.lua', scope.uri / 'b.lua', scope.uri / 'c.lua'
@@ -206,11 +225,11 @@ TEST_FRAME('break', function (_, uri, scope)
         do
             local second <close> = scope:beginCompletion()
             pending = file:refreshNow()
-            ls.await.sleep(0.03)
-            assert(not pending.resolved and scope.activeCompletions == 2)
+            assert(scope.activeCompletions == 2)
+            -- 补全仍在等待时，后台诊断可以继续推进。
+            assert(pending:await()[1].code == 'break-outside')
         end
-        ls.await.sleep(0.03)
-        assert(not pending.resolved and scope.activeCompletions == 1)
+        assert(pending.resolved and scope.activeCompletions == 1)
     end
     local results = assert(pending:await())
     assert(results[1].code == 'break-outside' and scope.activeCompletions == 0)

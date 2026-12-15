@@ -4,7 +4,7 @@ local metaBuilder = require 'scope.meta-builder'
 local class       = require 'class'
 
 ---@type table<string, Encoder.Encoding>
-local encodings = { ansi = 'ansi', utf16le = 'utf-16-le', utf16be = 'utf-16-be' }
+local encodings = { utf8 = 'utf-8', ansi = 'ansi', utf16le = 'utf-16-le', utf16be = 'utf-16-be' }
 
 ---@param root Scope.Root
 ---@param uri Uri
@@ -303,6 +303,9 @@ end
 ---@async
 function Root:_onWatchEvent(eventType, nativePath)
     local uri = ls.uri.encode(nativePath)
+    if class.isValid(self.scope) then
+        require 'metaprogram.resources'.changed(self.scope, uri)
+    end
     if not class.isValid(self.scope) or self.scope:findRoot(uri) ~= self then
         return
     end

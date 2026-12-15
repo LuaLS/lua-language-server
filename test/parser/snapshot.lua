@@ -1549,3 +1549,29 @@ for _, separator in ipairs { '@', '#', '--' } do
     lt.assertEquals(ast.data[second], 'b')
     lt.assertEquals(ast.kind[ast.next[second]], 'cat-tail')
 end
+
+do
+    local payload = 'src,  dst\t# @note  '
+    local line = '---@tag MyLib.Copy\t' .. payload
+    local code = line .. '\r\n--- Summary\n---@tag MyLib.Copy dst\n---@tag $Format\nlocal function copy() end'
+    local ast = snapshot.parse(code)
+    assert(#ast.errors == 0)
+    local first = ast.first[ast.root]
+    local name = ast.first[first]
+    local text = ast.next[name]
+    assert(ast.kind[first] == 'cat-tag' and ast.data[first] == 'MyLib.Copy')
+    assert(ast.kind[name] == 'cat-tag-name' and ast.data[name] == 'MyLib.Copy')
+    assert(ast.kind[text] == 'cat-tag-text' and ast.data[text] == payload)
+    expectRange(ast, first, 4, #line)
+    expectRange(ast, name, 8, 18)
+    expectRange(ast, text, 19, #line)
+    local second = ast.next[first]
+    assert(ast.data[second] == 'MyLib.Copy')
+    local argument = ast.next[ast.first[second]]
+    assert(ast.data[argument] == 'dst')
+    local start = assert(code:find('dst\n', 1, true)) - 1
+    expectRange(ast, argument, start, start + 3)
+    local third = ast.next[second]
+    assert(ast.data[third] == '$Format' and not ast.next[ast.first[third]])
+    assert(ast.kind[ast.next[third]] == 'local-function')
+end

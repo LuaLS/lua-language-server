@@ -35,6 +35,18 @@ local builtinTypes = {
 ---@param customBody? string # 静态自定义别名头之后的分段代码
 ---@return integer? nodeId
 local function parse(text, offset, ast, add, report, minor, castTarget, customBody)
+    local tagStart, nameStart, name, textStart, payload = text:match('^[ \t]*()tag[ \t]+()(%S+)[ \t]*()([^\r\n]*)')
+    if tagStart then
+        local finish = offset + textStart - 1 + #payload
+        local annotation = add('cat-tag', offset + tagStart - 1, finish, name)
+        local start = offset + nameStart - 1
+        local key = add('cat-tag-name', start, start + #name, name)
+        ast.first[annotation] = key
+        if payload ~= '' then
+            ast.next[key] = add('cat-tag-text', finish - #payload, finish, payload)
+        end
+        return annotation
+    end
     local tokens = lexer:parse(text)
     ---@type fun(minimum: integer, inList?: boolean): integer?
     local expression
@@ -704,12 +716,18 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             local staticType = tokens:peek() ~= nil
             finish = list(annotation, previous, finish, function () return expression(1) end)
             if customBody then
-                local sections, invalid = lexer:splitCustomAlias(customBody)
+                local starts = {}
+                local sections, invalid = lexer:splitCustomAlias(customBody, starts)
                 if not sections then
                     report('invalid-custom-alias-section', nil, offset + #text + assert(invalid))
                 elseif staticType and sections.value then
                     report('invalid-custom-alias-section', nil, offset + #text)
                 else
+                    if next(starts) then
+                        for name, pos in pairs(starts) do starts[name] = offset + #text + pos - 1 end
+                        ast.customOffsets = ast.customOffsets or {}
+                        ast.customOffsets[annotation] = starts
+                    end
                     ast.data[annotation] = sections.value
                     sections.value = nil
                     if next(sections) then

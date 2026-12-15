@@ -45,6 +45,7 @@ function string.dump(f) end
 function string.find(s, pattern, init, plain) end
 
 ---#DES 'string.format'
+---@tag $Format s
 ---@param s string|number
 ---@param ... any
 ---@return string

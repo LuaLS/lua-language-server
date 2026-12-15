@@ -82,13 +82,14 @@ The language server had **opt-in** telemetry that collected usage data and sent 
 ## Contributors
 ![GitHub Contributors Image](https://contrib.rocks/image?repo=sumneko/lua-language-server)
 
-## Credit
+## Credits
 Software that the language server (or the development of it) uses:
 
 * [bee.lua](https://github.com/actboy168/bee.lua)
 * [luamake](https://github.com/actboy168/luamake)
 * [LPegLabel](https://github.com/sqmedeiros/lpeglabel)
 * [LuaParser](https://github.com/LuaLS/LuaParser)
+* [Tracy](https://github.com/wolfpld/tracy) for optional performance profiling
 * [ScreenToGif](https://github.com/NickeManarin/ScreenToGif)
 * [vscode-languageclient](https://github.com/microsoft/vscode-languageserver-node)
 * [lua.tmbundle](https://github.com/textmate/lua.tmbundle)

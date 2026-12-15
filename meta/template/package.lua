@@ -9,13 +9,10 @@ return c.moduleReturn(c.args.T)
 return c.findModules(c.text):map(c.definition)
 @hover
 local matches = c.findModules(c.text)
-local description = ''
+local description
 for i = 1, #matches do
-    local match = matches[i]
-    if i > 1 then
-        description = description .. '\n'
-    end
-    description = description .. ('* [{}]({}) （搜索路径：`{}`）' % { match.path, match.uri, match.searcher:gsub('^[/\\]+', '') })
+    local item = matches[i].documentation
+    description = description and markdown.concat(description, item) or item
 end
 if #matches > 0 then
     return { label = '模块', description = description }
@@ -25,27 +22,28 @@ local matches = c.completeModules(c.prefix)
 local items = {}
 for i = 1, #matches do
     local match = matches[i]
-    local description = '* [{}]({}) （搜索路径：`{}`）' % { match.path, match.uri, match.searcher:gsub('^[/\\]+', '') }
     items[i] = {
         label = match.name,
         kind = c.kind.Module,
         detail = match.path,
-        documentation = { kind = 'markdown', value = description },
+        documentation = match.documentation,
     }
 end
 return items
 ]]
 
+---@alias RequireName ModName
+
 ---#if VERSION >=5.4 then
 ---#DES 'require>5.4'
----@generic T: ModName
+---@generic T: RequireName
 ---@param modname T
 ---@return Module<T>
 ---@return unknown? loaderdata
 function require(modname) end
 ---#else
 ---#DES 'require<5.3'
----@generic T: ModName
+---@generic T: RequireName
 ---@param modname T
 ---@return Module<T>
 function require(modname) end

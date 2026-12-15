@@ -29,7 +29,19 @@ lm:conf {
 -- 启用 bee.lua 可选链支持（BEE_OPTCHAIN，bee.lua 的 feature/optional-chaining 分支）
 lm.optchain = true
 
+local runlua = lm.runlua
+lm.runlua = function (workspace, name)
+    local build = runlua(workspace, name)
+    if name ~= 'apply_lua_patch' then return build end
+    return function (options)
+        local patch = lm:path('make/lua-interrupt.patch')
+        options.args[#options.args+1] = patch
+        options.inputs[#options.inputs+1] = patch
+        return build(options)
+    end
+end
 lm:import "3rd/bee.lua/make.lua"
+lm.runlua = runlua
 lm:import "make/code_format.lua"
 
 lm:source_set 'lpeglabel' {

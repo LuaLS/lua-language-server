@@ -1,5 +1,6 @@
 local relocateWhitespace = require 'parser.whitespace'
 local valueCache = require 'vm.value-cache'
+local registry = require 'metaprogram.registry'
 
 ---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
 ---@alias VM.Declarations table<Uri, integer[]>
@@ -9,6 +10,11 @@ local valueCache = require 'vm.value-cache'
 
 ---@class VM
 ---@field files table<Uri, LuaParser.Ast?>
+---@field metaScope? Scope
+---@field meta? { files: table<Uri, table[]>, registry?: table, names?: table<string, table[]> }
+---@field resources? table<Uri, Meta.Resource>
+---@field metaAliases? table<LuaParser.Ast, table<string, table>>
+---@field pendingTypeReset? boolean
 ---@field declarations table<string, VM.Declarations?>
 ---@field latestGlobalWrites table<string, table<Uri, integer>>
 local M = Class 'VM'
@@ -55,6 +61,7 @@ function M:__init(enableCustomAliases, resolveModule)
     self.files = {}
     self.fileStates = {}
     self.generation = 0
+    self.metaEpoch = 0
     self.moduleGeneration = 0
     self.valueGeneration = 0
     -- true 只表示模块已被读取；完整的导出类与其他求值结果同代失效。
@@ -82,6 +89,9 @@ function M:setTypeRootResolver(resolve)
     if next(self.files) then
         self.generation = self.generation + 1
         self:resetValues()
+        registry.invalidate(self)
+        if self.resources then require 'metaprogram.resources'.clear(self, true) end
+        if self.meta then self.meta.registry = nil end
         self.onGenerationChanged:fire(self.generation)
     end
 end
@@ -96,11 +106,13 @@ end
 
 --- 同批发布只推进一次文档代数。任一文件可能改变外部值时，整批求值缓存失效。
 function M:flushPublications()
-    if next(self.pending) == nil then
+    if next(self.pending) == nil and not self.pendingTypeReset then
         return
     end
-    local changed = false
-    local reset = false
+    local publishing = next(self.pending) ~= nil
+    local changed = self.pendingTypeReset == true
+    local reset = changed
+    self.pendingTypeReset = nil
     for uri, change in pairs(self.pending) do
         local current = not change.request or self.parseRequests[uri] == change.request
         if current and change.request then
@@ -121,7 +133,8 @@ function M:flushPublications()
                 if limit > 0 and graph?.flowReady and next(graph.functionParents) then
                     self.previousFlows[uri] = { graph = graph, limit = limit }
                 end
-                if not reset and not self.trustedCustomSnapshots[old] and not self.trustedCustomSnapshots[change.ast] then
+                if not reset and not old.metaBlocks and not change.ast.metaBlocks
+                and not self.trustedCustomSnapshots[old] and not self.trustedCustomSnapshots[change.ast] then
                     keep = valueCache.keepThrough(self, uri, change.ast, change.declarations, limit, before, after)
                 end
             end
@@ -149,6 +162,7 @@ function M:flushPublications()
             end
             self.fileDeclarations[uri] = change.declarations
             self.graphs[uri] = change.request?.bindings
+            registry.update(self, uri, change.ast)
             self.files[uri] = change.ast
             self.fileStates[uri] = change.request and self.parseStates[uri] or nil
             changed = true
@@ -158,6 +172,10 @@ function M:flushPublications()
     if changed then
         self.generation = self.generation + 1
         self.latestGlobalWrites = {}
+        if self.meta or self.metaAliases then registry.invalidate(self) end
+        if publishing and self.resources then
+            require 'metaprogram.resources'.clear(self, reset)
+        end
         if reset then
             self:resetValues()
         end

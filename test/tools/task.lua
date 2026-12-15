@@ -34,6 +34,37 @@ do
 end
 
 local api = ls.task
+do
+    local order = {}
+    local function add(id)
+        order[#order+1] = id
+    end
+    local low = api.create { background = true }:executeAsync(function (task)
+        add(3)
+        task:delay()
+        add(4)
+    end)
+    api.create():executeAsync(function (task)
+        add(1)
+        task:delay()
+        add(2)
+    end)
+    low:await()
+    assert(table.concat(order) == '1234')
+    local wake
+    local waiting = api.create { background = true }:executeSync(function ()
+        local value = api.yield(function (resume)
+            wake = resume
+        end)
+        add(value)
+    end)
+    wake(6)
+    api.create():executeAsync(function ()
+        add(5)
+    end)
+    waiting:await()
+    assert(table.concat(order) == '123456')
+end
 local calls = 0
 local function success(value)
     assert(value == 42)

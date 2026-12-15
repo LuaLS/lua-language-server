@@ -38,6 +38,7 @@ ls.tools = {
     activePool    = require 'tools.active-pool',
     markdown      = require 'tools.markdown',
 }
+ls.path          = require 'tools.path'
 ls.uri           = require 'tools.uri'
 ls.timer         = require 'tools.timer'
 ls.await         = require 'tools.await'
@@ -56,9 +57,9 @@ ls.task.setTimer(ls.timer.wait)
 ls.task.setErrorHandler(function (traceback)
     log.error(traceback)
 end)
-ls.task.setSleepWaker(function (time, callback)
+ls.task.setSleepWaker(function (time, callback, background)
     if time <= 0 then
-        ls.eventLoop.addDelayQueue(callback)
+        ls.eventLoop.addDelayQueue(callback, background)
     else
         ls.timer.wait(time, callback)
     end

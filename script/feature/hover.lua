@@ -3,6 +3,7 @@ local guide = require 'parser.guide'
 ---@class Feature.Hover.Item
 ---@field label string
 ---@field description? string
+---@field plaintext? string
 
 ---@class Feature.Hover.Param
 ---@field uri Uri
@@ -107,7 +108,14 @@ function ls.feature.hover(uri, offset)
         source = sources[1],
         hoverNode = nodeId,
     }
+    local symbol, from, to = require 'metaprogram.editor'.symbol(param)
     local items = providers.runner(param)
+    if symbol then
+        items[#items+1] = { label = symbol.label, description = symbol.detail }
+        start, finish = from, to
+    end
+    local first, last = require 'metaprogram.providers'.hover(param, items)
+    if first then start, finish = first, last end
     if #items == 0 then
         return nil
     end
@@ -123,7 +131,7 @@ function ls.feature.hover(uri, offset)
             markdown:append('lua', item.label)
         end
         if item.description then
-            markdown:appendText(item.description)
+            markdown:appendText(require 'metaprogram.markup'.description(item))
         end
     end
     return { items = items, value = markdown:string(), start = start, finish = finish }

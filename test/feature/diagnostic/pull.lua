@@ -268,11 +268,14 @@ TEST_FRAME('local x =', function (_, uri, scope)
     local file = assert(document.diagnostic)
     assert(not file.refreshTask)
     scope.ready = true
-    document.file:setClientText('local x = MissingName\nlocal y =', 1)
-    assert(scope:awaitSyntaxSnapshot(uri))
+    document.file:setClientText('local x = MissingName\nlocal y = (', 1)
+    local snapshot = assert(scope:awaitSyntaxSnapshot(uri))
+    lt.assertEquals(#snapshot.errors, 2)
     ls.await.sleep(0.02)
     local preview = pull(empty.resultId)
-    assert(preview.kind == 'full' and #preview.items > 0)
+    assert(preview.kind == 'full')
+    lt.assertEquals(#preview.items, 1)
+    lt.assertEquals(preview.items[1].code, 'miss-exp')
     local initial = assert(file.lastResults)
     for _, item in ipairs(initial) do
         assert(item.fromParser)
@@ -283,6 +286,14 @@ TEST_FRAME('local x =', function (_, uri, scope)
     lt.assertEquals(count, 1)
     local final = pull(preview.resultId)
     assert(final.kind == 'full' and #final.items > #preview.items)
+    local parserCodes = {}
+    for _, item in ipairs(assert(file.lastResults)) do
+        if item.fromParser then
+            parserCodes[#parserCodes+1] = item.code
+        end
+    end
+    lt.assertEquals(parserCodes, { 'miss-exp' })
+    lt.assertEquals(#snapshot.errors, 2)
     lt.assertEquals(pull(final.resultId).kind, 'unchanged')
     assert(file.refreshTask == completed)
     document.file:setClientText('return 1', 2)

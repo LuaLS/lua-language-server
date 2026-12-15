@@ -1,5 +1,20 @@
 # 事实台账：绑定阶段诊断
 
+## 元编程诊断和资源查询（2026-12-15）
+
+- 断言：同一诊断 ID 的候选按稳定顺序选取。运行期报错丢弃本次提交，不切换到备用实现。移除所选声明后剩余实现才接管。声明无效期间仍可解析抑制注解的名称。
+- 反例：相同的字符串底层类型不能替代形参的别名身份。只查找模块的参数不计入多名称加载。缺参保留下标，显式传入 nil 还保留实参节点。
+- 证据：`test/feature/metaprogram.lua`、`test/feature/meta-calls.lua`、`test/feature/meta-format.lua`、`test/feature/diagnostic/different-requires.lua`。资源测试见 `test/feature/meta-resources.lua` 和 `test/lsp/stdio-restoration.mjs`。
+- 代码：`script/metaprogram/registry.lua` 收集声明，`script/metaprogram/providers.lua` 缓冲本次结果，`script/metaprogram/resources.lua` 记录类型求值依赖。
+- 状态：成立。已验证仅修改外部资源时，透明别名的悬浮类型随之更新。
+
+## 解析错误的范围过滤（2026-12-14）
+
+- 断言：同范围和完全被上一条保留范围包含的解析错误仅显示首条。连续跳过的错误不改变比较基准。绑定错误仍独立输出。
+- 证据：`test/feature/diagnostic/pull.lua` 中半写的括号表达式在 AST 中保留两条错误，语法快报与完整诊断均只显示 `miss-exp`。`test/feature/diagnostic/push.lua` 中五个范围在过滤后保留首条、部分重叠和分离的三条。
+- 代码：`script/feature/diagnostic/providers/syntax.lua` 的 `collect` 按解析顺序过滤，保留原始错误列表。
+- 状态：成立，定向和全量测试通过。
+
 ## 类表导出时的必填字段（2026-12-12）
 
 - 断言：主块直接导出局部类表或其具名字段时，按可达的实际值检查必填字段。允许初始化期间暂缺。可选、允许空值、条件写入、未知调用和重绑新表不报。元文件跳过，字典索引签名不要求每个键存在。

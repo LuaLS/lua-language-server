@@ -174,11 +174,17 @@ function M.isInStringOrComment(ast, start, finish)
     return false
 end
 
+--- 按解析顺序输出语法诊断，跳过上一条保留范围内的后续错误。
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param callback fun(diag: Feature.Diagnostic)
 function M.collect(uri, ast, callback)
+    local previous
     for _, err in ipairs(ast.errors) do
+        if previous and previous.start <= err.start and err.finish <= previous.finish then
+            goto continue
+        end
+        previous = err
         local code, message = M.describe(err.code)
         local related
         if err.related then
@@ -190,6 +196,7 @@ function M.collect(uri, ast, callback)
             }}
         end
         M.push(callback, code, err.start, err.finish, message, related, true)
+        ::continue::
     end
 end
 

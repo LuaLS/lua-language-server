@@ -232,7 +232,8 @@ ls.feature.provider.completion(function (param, action)
     if not start or not finish or not prefix then
         return
     end
-    local items = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, ast.data[node], prefix))
+    local source = ls.feature.sourceNode(ast, param.document.text, node)
+    local items = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, ast.data[node], prefix, source))
     if not items then
         return
     end

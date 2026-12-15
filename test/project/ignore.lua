@@ -50,6 +50,34 @@ do
     root:_onFileDelete(uri)
 end
 
+-- 默认编码在首次加载和监听重读时都要修复非法 UTF-8。
+do
+    local folder = 'file:///source-encoding'
+    local uri = folder / 'text.lua'
+    local content = '-- A\xFFB'
+    local fs = {}
+    function fs.getType(path)
+        return path == folder and 'directory' or 'file'
+    end
+    function fs.getChilds()
+        return { uri }
+    end
+    function fs.read(path)
+        if path == uri then
+            return content
+        end
+        return nil
+    end
+    local scope <close> = ls.scope.create('source-encoding', folder, fs)
+    local root = createRoot(scope, folder, fs)
+    root:load(folder, {}, function () end)
+    lt.assertEquals(ls.file.get(uri):getText(), '-- A�B')
+
+    content = '-- 中\xE4\xB8'
+    root:refreshFile(uri)
+    lt.assertEquals(ls.file.get(uri):getText(), '-- 中�')
+end
+
 -- 关闭工作区后，轮询列表不应继续持有根目录。
 do
     local roots = setmetatable({}, { __mode = 'v' })

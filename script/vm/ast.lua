@@ -65,6 +65,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field environments table<integer, integer|boolean|nil>
 ---@field environmentBindings table<integer, integer?>
 ---@field signatures table<integer, integer>
+---@field functionTags table<integer, integer[]?>
 ---@field noReturnSignatures table<integer, true?>
 ---@field narrowSignatures table<integer, table<integer, VM.NarrowArgument>?>
 ---@field returnSlots table<integer, { call: integer, index: integer }>
@@ -822,7 +823,18 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         end
     end
     for _, annotation in ipairs(ast.tableFieldAnnotations[nodeId] or {}) do
-        if ast.kind[annotation] == 'class' then
+        if ast.kind[annotation] == 'cat-tag' and ast.data[annotation] then
+            local value = ast.first[nodeId]
+            if ast.kind[nodeId] == 'table-index' then
+                value = ast.next[value]
+            end
+            local fn = functionLiteral(ast, value)
+            if fn then
+                local list = graph.functionTags[fn] or {}
+                list[#list+1] = annotation
+                graph.functionTags[fn] = list
+            end
+        elseif ast.kind[annotation] == 'class' then
             graph.classTypes[nodeId] = annotation
         end
     end
@@ -1111,6 +1123,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
     local signature
     local signatureGroup
     local behaviorGroup
+    ---@type integer[]?
+    local tags
     local noReturn
     ---@type LuaParser.Visibility?
     local methodVisibility
@@ -1155,6 +1169,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 if kind == 'local' and attached then
                     graph.signatures[functionNode] = attached
                 end
+                graph.functionTags[functionNode] = tags
                 bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
             end
             if declaredType then
@@ -1225,6 +1240,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 if functionNode then
                     graph.signatures[functionNode] = signature or signatureReference(ast, declaredType) or signatureGroup
                     graph.functionNames[functionNode] = ast.data[child]
+                    graph.functionTags[functionNode] = tags
                     bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
                     local implicitSelf
                     if ast.kind[child] == 'method' then
@@ -1304,6 +1320,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 if kind == 'global-function' and ast.kind[child] == 'read' then
                     locals[ast.data[child]] = false
                 end
+                graph.functionTags[functionNode] = tags
                 bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
                 local implicitSelf
                 if ast.kind[child] == 'method' then
@@ -1317,6 +1334,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             local functionNode = child and not ast.next[child] and functionLiteral(ast, child)
             if functionNode then
                 graph.signatures[functionNode] = signature or signatureGroup
+                graph.functionTags[functionNode] = tags
                 bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
             end
             while child do
@@ -1377,7 +1395,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 end
             end
             local attached = signature or signatureGroup
-            if attached then
+            if attached or tags then
                 local value = ast.first[statement]
                 for _ = 1, ast.data[statement] do
                     value = ast.next[value]
@@ -1385,6 +1403,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 while value do
                     local functionNode = functionLiteral(ast, value)
                     if functionNode then
+                        graph.functionTags[functionNode] = tags
                         graph.signatures[functionNode] = attached
                         break
                     end
@@ -1414,7 +1433,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         local trailingTarget = ast.trailingAnnotations[statement]
         local group = ast.annotationGroups[statement]
         -- 同组诊断指令只控制报告范围，不中断前面的类型声明。
-        if kind ~= 'cat-diagnostic' or not group or group ~= behaviorGroup or trailingTarget then
+        if (kind ~= 'cat-diagnostic' and kind ~= 'cat-tag') or not group or group ~= behaviorGroup or trailingTarget then
             local annotation = kind == 'cat-type' and not trailingTarget and firstLocalName(ast, statement) or nil
             signature = ast.kind[annotation] == 'cat-function' and annotation or nil
             declaredType = (
@@ -1431,6 +1450,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         end
         if group ~= behaviorGroup then
             behaviorGroup = group
+            tags = nil
             noReturn = nil
             narrowNames = nil
             classDeclared = nil
@@ -1439,6 +1459,9 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         if group and not ast.trailingAnnotations[statement] then
             if kind == 'class' then
                 classDeclared = statement
+            elseif kind == 'cat-tag' and ast.data[statement] then
+                tags = tags or {}
+                tags[#tags+1] = statement
             elseif kind == 'cat-return' and not noReturn then
                 noReturn = ls.vm.declaresNeverReturn(ast, statement)
             elseif kind == 'cat-type' and signature then
@@ -1518,6 +1541,7 @@ function Graph:__init(ast, parent)
         self.globalFieldWrites    = parent.globalFieldWrites
         self.globalFieldWritesByNode = parent.globalFieldWritesByNode
         self.signatures           = parent.signatures
+        self.functionTags         = parent.functionTags
         self.noReturnSignatures   = parent.noReturnSignatures
         self.narrowSignatures     = parent.narrowSignatures
         self.typeReads            = parent.typeReads
@@ -1559,6 +1583,7 @@ function Graph:__init(ast, parent)
     self.implicitEnvironmentWrites = {}
     self.localOwners          = { [0] = ast.root }
     self.signatures           = {}
+    self.functionTags         = {}
     self.noReturnSignatures   = {}
     self.narrowSignatures     = {}
     self.typeReads            = {}

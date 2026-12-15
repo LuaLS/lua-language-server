@@ -99,6 +99,7 @@ function TEST_FRAME(script, callback, config)
     return result, catched
 end
 
+test.require 'test.feature.source-node'
 test.require 'test.feature.hover'
 test.require 'test.feature.definition'
 test.require 'test.feature.constructor'
@@ -111,4 +112,11 @@ test.require 'test.feature.implementation'
 test.require 'test.feature.diagnostic.deprecated-meta'
 test.require 'test.feature.diagnostic-vm'
 test.require 'test.feature.diagnostic.pull'
+test.require 'test.feature.meta-calls'
+test.require 'test.feature.metaprogram'
+test.require 'test.feature.meta-format'
+test.require 'test.feature.meta-editor'
+test.require 'test.feature.meta-resources'
+test.require 'test.feature.meta-exports'
+test.require 'test.feature.diagnostic.different-requires'
 test.require 'test.feature.diagnostic.push'

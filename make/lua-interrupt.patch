@@ -1,0 +1,108 @@
+--- a/lstate.h
++++ b/lstate.h
+@@ -309,4 +309,6 @@
+     int ftransfer;  /* offset of first value transferred */
+     int ntransfer;  /* number of values transferred */
+   } transferinfo;
++  int ls_count;
++  int ls_budget;
+ };
+--- a/lstate.c
++++ b/lstate.c
+@@ -239,4 +239,5 @@
+   L->hookmask = 0;
+   L->basehookcount = 0;
++  L->ls_count = L->ls_budget = 0;
+   L->allowhook = 1;
+   resethookcount(L);
+--- a/ldblib.c
++++ b/ldblib.c
+@@ -20,5 +20,6 @@
+ #include "lualib.h"
+ #include "llimits.h"
++#include "lstate.h"
+-
+-
++
++
+ /*
+@@ -366,4 +367,21 @@
+-
+-
++
++
++static int db_interrupt (lua_State *L) {
++  lua_State *co = lua_tothread(L, 1);
++  if (co != NULL) {
++    lua_pushboolean(L, co->ls_count < 0);
++    return 1;
++  }
++  lua_pushboolean(L, L->ls_count != 0);
++  if (lua_toboolean(L, 1)) {
++    if (!L->ls_count) {
++      L->ls_count = 20000;
++      L->ls_budget = 500;
++    }
++  }
++  else L->ls_count = 0;
++  return 1;
++}
++
+ static int db_sethook (lua_State *L) {
+   int arg, mask, count;
+@@ -454,4 +472,5 @@
+   {"getuservalue", db_getuservalue},
+   {"gethook", db_gethook},
++  {"interrupt", db_interrupt},
+   {"getinfo", db_getinfo},
+   {"getlocal", db_getlocal},
+--- a/ldo.c
++++ b/ldo.c
+@@ -938,4 +938,8 @@
+          executed yet */
+       lua_assert(ci->callstatus & CIST_HOOKYIELD);
++      if (L->ls_count < 0) {
++        ci->callstatus &= ~CIST_HOOKYIELD;
++        L->ls_count = 20000;
++      }
+       ci->u.l.savedpc--;
+       L->top.p = firstArg;  /* discard arguments */
+--- a/lvm.c
++++ b/lvm.c
+@@ -1202,4 +1202,5 @@
+   const Instruction *pc;
+   int trap;
++  int metacode;
+ #if LUA_USE_JUMPTABLE
+ #include "ljumptab.h"
+@@ -1209,4 +1210,6 @@
+  returning:  /* trap already set */
+   cl = ci_func(ci);
++  metacode = L->ls_count > 0 && cl->p->source != NULL &&
++             strcmp(getstr(cl->p->source), "=meta") == 0;
+   k = cl->p->k;
+   pc = ci->u.l.savedpc;
+@@ -1217,4 +1220,23 @@
+   for (;;) {
+     Instruction i;  /* instruction being executed */
++    if (l_unlikely(metacode && --L->ls_count == 0)) {
++      if (L->allowhook && !luaP_isIT(*pc) && GET_OPCODE(*pc) != OP_VARARGPREP) {
++        ci->u.l.savedpc = pc + 1;
++        L->top.p = ci->top.p;
++        if (--L->ls_budget <= 0) {
++          L->ls_count = 0;
++          luaG_runerror(L, "metaprogram execution budget exhausted");
++        }
++        if (yieldable(L)) {
++          L->ls_count = -1;
++          L->status = LUA_YIELD;
++          ci->u2.nyield = 0;
++          ci->callstatus |= CIST_HOOKYIELD;
++          luaD_throw(L, LUA_YIELD);
++        }
++        L->ls_count = 20000;
++      }
++      else L->ls_count = 1;
++    }
+     vmfetch();
+     #if 0

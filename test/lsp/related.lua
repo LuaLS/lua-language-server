@@ -5,6 +5,15 @@ assert(ls.encoder.decode('utf-16-le', '\x41\x00\x42') == 'A�')
 assert(ls.encoder.decode('utf-16-be', '\x00\x41\x42') == 'A�')
 assert(ls.encoder.decode('utf-16-le', '\x00\xD8\x42') == '��')
 
+assert(ls.encoder.decode('utf-8', '') == '')
+assert(ls.encoder.decode('utf-8', 'A\0中😀') == 'A\0中😀')
+assert(ls.encoder.decode('utf-8', 'A\xFF中\x80B') == 'A�中�B')
+assert(ls.encoder.decode('utf-8', '\xE4\xB8') == '�')
+assert(ls.encoder.decode('utf-8', '\xF0\x9F\x98A') == '�A')
+assert(ls.encoder.decode('utf-8', '\xC0\xAF') == '��')
+assert(ls.encoder.decode('utf-8', '\xED\xA0\x80') == '���')
+assert(ls.encoder.decode('utf-8', '\xF4\x90\x80\x80') == '����')
+
 local root = test.rootUri / 'related'
 local scope <close> = ls.scope.create('related', root)
 local uri, other = root / 'one.lua', root / 'two.lua'

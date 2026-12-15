@@ -1547,19 +1547,18 @@ local function run()
 end
 ]], function (marks, uri)
     local results = ls.feature.completion(uri, marks['?'][1][1])
-    lt.assertEquals(#results, 1)
-    local found = false
+    lt.assertEquals(#results, 2)
+    local expected = { type = true, tag = true }
     for _, item in ipairs(results) do
-        if item.label == 'type' and item.kind == ls.spec.CompletionItemKind.Event then
-            found = true
-            lt.assertEquals(item.textEdit, {
-                start = marks['?'][1][1] - 1,
-                finish = marks['?'][1][1],
-                newText = 'type',
-            })
-        end
+        assert(expected[item.label] and item.kind == ls.spec.CompletionItemKind.Event)
+        expected[item.label] = nil
+        lt.assertEquals(item.textEdit, {
+            start = marks['?'][1][1] - 1,
+            finish = marks['?'][1][1],
+            newText = item.label,
+        })
     end
-    assert(found)
+    assert(not next(expected))
 end)
 
 TEST_FRAME([[
@@ -4716,6 +4715,42 @@ local function expectCompletion(script, expected, kind, config)
     end
 end
 
+do
+    local kind = ls.spec.CompletionItemKind.Event
+    local heads = { '@@@alias', '@@@const', '@@@definition', '@@@diagnostic', '@@@function', '@@@hover' }
+    for _, marker in ipairs { '@', '@@', '@@@' } do
+        expectCompletion('--[[' .. marker .. '<??>', heads, kind)
+    end
+    expectCompletion('--[[@@@d<??>]]', { '@@@definition', '@@@diagnostic' }, kind)
+    expectCompletion('--[[@@@ al<??>]]', { '@@@alias' }, kind)
+    expectCompletion('--[[text @<??>]]', {}, kind)
+    expectCompletion('--[[--[[@<??>]]', {}, kind)
+    expectCompletion('local s = "--[[@<??>"', {}, kind)
+    expectCompletion('@@@di<??>', {}, kind)
+
+    for _, script in ipairs {
+        '--[[<!@di<??>!>',
+        '--[=[<!@@di<??>agnostic!> name]=]',
+        'local x --[[<!@<??>@@diagnostic!> name]]',
+        '--[[<!@@@ di<??>agnostic!> name]]',
+    } do
+        TEST_FRAME(script, function (marks, uri)
+            local found = false
+            for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+                if item.label == '@@@diagnostic' then
+                    lt.assertEquals(item.textEdit, {
+                        start = marks['!'][1][1],
+                        finish = marks['!'][1][2],
+                        newText = '@@@diagnostic',
+                    })
+                    found = true
+                end
+            end
+            assert(found, script)
+        end)
+    end
+end
+
 expectCompletion('--<??>', { '#endregion', '#region' }, ls.spec.CompletionItemKind.Snippet)
 expectCompletion('-- explanation <??>', {}, ls.spec.CompletionItemKind.Snippet)
 expectCompletion('---<??>', {}, ls.spec.CompletionItemKind.Snippet)
@@ -6432,6 +6467,30 @@ app.math = require 'modadd'
         scope.vm:publish(published, nil)
     end
     scope.roots = {}
+end)
+
+TEST_FRAME([=[
+--[[@@@hover meta_hidden]]
+--[[@@@diagnostic meta_used]]
+---@diagnostic disable-next-line: meta_used, <!meta_<??>old!>
+]=], function (marks, uri, scope)
+    local source = scope.uri / 'rules.lua'
+    local file <close> = ls.file.setServerText(source, [=[
+--[[@@@diagnostic meta_bad-id(unavailable())]]
+--[[@@@diagnostic meta_bad-id]]
+]=])
+    assert(scope:awaitSnapshot(source))
+    local offset = marks['?'][1][1]
+    local items = ls.feature.completion(uri, offset)
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].label, 'meta_bad-id')
+    lt.assertEquals(items[1].textEdit, {
+        start = marks['!'][1][1],
+        finish = marks['!'][1][2],
+        newText = 'meta_bad-id',
+    })
+    scope.vm:publish(source, nil)
+    lt.assertEquals(#ls.feature.completion(uri, offset), 0)
 end)
 
 TEST_FRAME([[

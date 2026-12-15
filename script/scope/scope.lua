@@ -91,6 +91,7 @@ function M:__init(name, uri, fs)
         local uris = self:searchFiles(name, callUri)
         return uris[1]
     end)
+    self.vm.metaScope = self
     self.onDidLoad  = ls.sevent.create()
     self.onDidReady = ls.sevent.create()
 end

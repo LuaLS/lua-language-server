@@ -26,6 +26,7 @@ async function session(encoding, mode, scenario) {
         writeFileSync(join(root, 'globals.lua'), 'ExternalAnswer = 42\n')
     }
     writeFileSync(join(root, 'disk.lua'), disk)
+    if (mode === 'meta-types') writeFileSync(join(root, 'skill.type'), 'integer')
     writeFileSync(join(root, 'example.lua'), 'function SharedGlobal() end\nreturn {}\n')
     mkdirSync(join(root, 'modules'))
     writeFileSync(join(root, 'modules', 'util.lua'), 'return {}\n')
@@ -146,6 +147,7 @@ async function session(encoding, mode, scenario) {
         }
         await assert.rejects(request('textDocument/hover', {}), { code: -32002 })
         const rootUri = mode === 'single' ? null : mode === 'failure' ? pathToFileURL(root).href : folder
+        const contentFormat = mode === 'meta-markdown' ? 'markdown' : 'plaintext'
         const capabilities = {
             general: { positionEncodings: [encoding] },
             workspace: {
@@ -153,7 +155,7 @@ async function session(encoding, mode, scenario) {
                 didChangeConfiguration: { dynamicRegistration: extended },
             },
             textDocument: {
-                hover: { contentFormat: ['plaintext'] }, definition: { linkSupport: true },
+                hover: { contentFormat: [contentFormat] }, definition: { linkSupport: true },
                 documentSymbol: { hierarchicalDocumentSymbolSupport: true },
                 ...(mode === 'pull' ? { diagnostic: {} } : {}),
             },
@@ -190,7 +192,7 @@ async function session(encoding, mode, scenario) {
             assert.match((await first).contents.value, /42/)
         }
         const hover = await request('textDocument/hover', at)
-        assert.equal(hover.contents.kind, 'plaintext')
+        assert.equal(hover.contents.kind, contentFormat)
         assert.match(hover.contents.value, /42/)
         const [link] = await request('textDocument/definition', at)
         assert.equal(link.targetUri, uri)
@@ -400,6 +402,86 @@ await session('utf-16', 'failure', async ({ request }) => {
 })
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+await session('utf-16', 'meta-types', async ({ request, change, textDocument, root }) => {
+    const path = join(root, 'skill.type')
+    change(`-- preview
+---@type Skill
+local skill
+return skill
+--[[@@@hover preview
+if offset == 0 then return loadSkill() end
+]]
+--[[@@@function loadSkill()
+return workspace:readDiskBytes('skill.type')
+]]
+--[[@@@alias(transparent) Skill
+return c.type(loadSkill())
+]]
+`, 2)
+    const hover = async (line, column) => {
+        const result = await request('textDocument/hover', { textDocument, position: pos(line, column) })
+        return result?.contents.value ?? ''
+    }
+    assert.match(await hover(0, 0), /integer/)
+    assert.match(await hover(3, 8), /integer/)
+    writeFileSync(path, 'boolean')
+    for (let i = 0; i < 60; i++) {
+        const value = await hover(3, 8)
+        if (value.includes('boolean')) {
+            assert.ok(!value.includes('integer'))
+            console.log('resource-backed type refreshed without editing Lua')
+            return
+        }
+        await delay(30)
+    }
+    assert.fail('Stale resource-backed type: ' + await hover(3, 8))
+})
+
+for (const mode of ['meta-plain', 'meta-markdown']) {
+    await session('utf-16', mode, async ({ request, change, textDocument, root, disk }) => {
+        const path = join(root, 'labels.json')
+        const target = 'https://www.lua.org/manual/5.4/#pdf-print'
+        change(disk + `
+--[[@@@hover external-label {
+    links = { manual = '${target}' },
+}
+cache.label = cache.label or workspace:readServerText('labels.json') or 'NoResource'
+return markdown.concat(cache.label, ' ', markdown.link('manual', markdown.links.manual))
+]]
+`, 2)
+        async function expect(marker) {
+            let value
+            for (let i = 0; i < 60; i++) {
+                const result = await request('textDocument/hover', { textDocument, position: pos(1, 10) })
+                value = result?.contents.value
+                if (value?.includes(marker)) return value
+                await delay(30)
+            }
+            assert.fail('Expected ' + marker + ' in ' + value)
+        }
+        await expect('NoResource')
+        const raw = 'ExampleMarker ![img](https://example.invalid/marker) [x](command:ignored)'
+        writeFileSync(path, '\uFEFF' + raw)
+        const value = await expect('ExampleMarker')
+        if (mode === 'meta-plain') {
+            assert.ok(value.includes(raw + ' manual'))
+            assert.ok(!value.includes(target))
+        } else {
+            assert.ok(!value.includes('![') && !value.includes('https://example.invalid') && !value.includes('command:'))
+            assert.ok(value.includes('[manual](<' + target + '>)'))
+        }
+        assert.ok(!value.includes('\uFEFF'))
+        writeFileSync(path, 'UpdatedMarker')
+        assert.ok(!(await expect('UpdatedMarker')).includes('ExampleMarker'))
+        unlinkSync(path)
+        await expect('NoResource')
+        change(disk, 3)
+        const clean = await request('textDocument/hover', { textDocument, position: pos(1, 10) })
+        assert.ok(!clean.contents.value.includes('NoResource'))
+        console.log(mode, 'resource invalidation, rendering and withdrawal passed')
+    })
+}
 
 await session('utf-16', 'watch', async ({ request, notify, root, folder, uri, textDocument }) => {
     const symbols = query => request('workspace/symbol', { query })

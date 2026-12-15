@@ -961,6 +961,12 @@ local function customLiteral(literal)
     return ls.vm.wrapCustomNode(literal)
 end
 
+---为每个 Custom 代码块创建独立的全局环境。
+---@return { path: LuaLS.Path }
+function ls.vm.createCustomEnvironment()
+    return { path = ls.util.deepCopy(ls.path) }
+end
+
 ---@param vm VM
 ---@param declarationUri Uri
 ---@param callUri? Uri
@@ -970,12 +976,8 @@ end
 ---@param seen table<Uri, table<integer, true?>>
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments, parameters, seen)
-    local chunk = load('local c = ...\nlocal args, value, moduleReturn = c.args, c.value, c.moduleReturn\n' .. body,
-                       '=custom alias', 't', {})
-    if not chunk then
-        return nil, false
-    end
+---@param target integer
+local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments, parameters, seen, target)
     local args = {}
     local function wrap(value)
         return ls.vm.wrapCustomNode(value, seen, vm)
@@ -1016,7 +1018,7 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
     ---@type table<table, VM.RecordField>
     local handles = {}
     local incompleteFields = false
-    local ok, result = pcall(chunk, {
+    local ok, result = require 'metaprogram.runtime'.alias(vm, declarationUri, target, 'value', body, callUri or declarationUri, {
         args = args,
         value = customLiteral,
         moduleReturn = moduleReturn,
@@ -1221,7 +1223,7 @@ local function expandAliases(value, seen, displayOnly)
         end
         local value, complete
         if type(body) == 'string' then
-            value, complete = evaluateCustomAlias(vm, targetUri, alias.callUri, body, arguments, parameters, seen)
+            value, complete = evaluateCustomAlias(vm, targetUri, alias.callUri, body, arguments, parameters, seen, target)
         else
             value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings, alias.callUri)
         end
@@ -1235,6 +1237,28 @@ local function expandAliases(value, seen, displayOnly)
         members:add(value)
     end
     return members:result(), true
+end
+
+--- 查找普通别名直接引用的类型，保留下一层的声明身份。
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@param alias table
+---@return VM.Value?
+function ls.vm.aliasBase(vm, declaration, alias)
+    local uri, id = declaration.uri, declaration.node
+    local ast = vm.files[uri]
+    if not ast or type(ast.data[id]) == 'string' then return nil end
+    local generics, value = generic.genericAliasBody(ast, id)
+    if not value then return nil end
+    local bindings
+    if generics then
+        local parameters, defaults = generic.genericAliasParameters(vm, declaration)
+        if not parameters then return nil end
+        bindings = generic.bindTypeArguments(vm, uri, parameters, defaults, alias.arguments or { n = 0 }, {}, alias.callUri)
+        if not bindings then return nil end
+    end
+    local base, complete = ls.vm.evaluateType(vm, uri, value, {}, bindings, alias.callUri)
+    if complete then return base end
 end
 
 --- 展开当前查询需要的别名，保留完整的 nil 或 false。

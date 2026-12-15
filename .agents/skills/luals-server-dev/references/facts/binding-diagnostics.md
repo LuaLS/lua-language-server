@@ -1,5 +1,13 @@
 # 事实台账：绑定阶段诊断
 
+## 元编程慢执行诊断（2026-12-15）
+
+- 断言：单次初始化或回调的协程运行时间超过 50,000 μs 时报告 `slow-metaprogram`，默认等级为 Information。每个入口的每个阶段只报告一次峰值及超限次数。普通回调的范围覆盖正文首行，初始化覆盖块头名称。
+- 反例：A 运行 2 ms、恢复 B 运行 10 ms、A 再运行 3 ms 时，A 的 wall 为 15 ms，运行时间为 5 ms。单次运行正好 50 ms、仅 wall 超限或多次短调用合计超过阈值均不报告。取消挂起的回调不计次。
+- 证据：`test/vm/clock.lua`、`test/feature/metaprogram.lua`、`test/feature/meta-resources.lua`、`test/lsp/capability.lua`、`test/lsp/stdio-restoration.mjs`。
+- 代码：`script/tools/await.lua` 通知切出的协程与切入的协程，`script/metaprogram/performance.lua` 统一累计单调时钟的微秒差值并生成 CodeLens 和诊断。
+- 状态：成立。Windows x64 定向测试及两组 stdio 回归通过。
+
 ## 元编程诊断和资源查询（2026-12-15）
 
 - 断言：同一诊断 ID 的候选按稳定顺序选取。运行期报错丢弃本次提交，不切换到备用实现。移除所选声明后剩余实现才接管。声明无效期间仍可解析抑制注解的名称。

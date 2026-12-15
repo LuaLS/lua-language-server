@@ -57,7 +57,7 @@ local function static(entry, code, lookup, exporting)
     })
     local chunk = load(code, '=static', 't', env)
     if not chunk then return nil end
-    local timer = performance.start(entry, 'initialization')
+    local timer <close> = performance.start(entry, 'initialization')
     local result = table.pack(pcall(chunk))
     performance.finish(timer)
     if invalid or not result[1] then return nil end

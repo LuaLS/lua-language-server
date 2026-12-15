@@ -131,8 +131,10 @@ push(text)
     local cache = entry.cache
     a:cancel()
     ls.await.sleep(0)
+    lt.assertEquals(entry.callback, nil)
     wake { allowed = true, bytes = 'ok' }
     lt.assertEquals(b:await(), 'ok')
+    lt.assertEquals(entry.callback.count, 1)
     assert(cache == entry.cache and not entry.owner)
     scope.fs = fs
 end)
@@ -253,4 +255,63 @@ return workspace:readDiskBytes(path.join(scriptDir, 'data'))
     vm:publish(scriptB, nil)
     vm.resolveTypeRoot = previous
     scope.fs, scope.roots = fs, roots
+end)
+
+TEST_FRAME([=[
+--[[@@@hover delayed
+push(workspace:readServerText('delayed.json'))
+]]
+]=], function (_, uri, scope)
+    local clock = require 'luals.native'
+    local wall, fs = clock.wall, scope.fs
+    local restore <close> = ls.gc.node(function ()
+        clock.wall, scope.fs = wall, fs
+    end)
+    local now, wake = 0, nil
+    clock.wall = function () return now end
+    scope.fs = { readResource = function ()
+        now = now + 10000
+        return ls.await.yield(function (resume) wake = resume end)
+    end }
+    local entry = registry.get(scope.vm).hover.delayed[1]
+    local cost = 3000
+    local function start()
+        return ls.task.create { background = true }:executeSync(function ()
+            local ok = runtime.run(scope.vm, entry, uri, {
+                push = function () now = now + cost end,
+            })
+            return ok
+        end)
+    end
+    local task = start()
+    ls.await.call(function () now = now + 60000 end)
+    wake { allowed = true, bytes = 'done' }
+    assert(not task.resolved)
+    now = now + 20000
+    assert(task:await())
+    lt.assertEquals(entry.callback, { count = 1, running = 3000, wall = 93000, peak = 0, slow = 0 })
+
+    cost = 30000
+    assert(start():await())
+    assert(start():await())
+    local titles = {}
+    require 'metaprogram.performance'.lenses(scope.vm, uri, function (_, title)
+        titles[#titles+1] = title
+    end)
+    lt.assertEquals(titles, { '回调 3 次 · 协程运行 63.000 ms（均 21.000） · wall 153.000 ms（均 51.000）' })
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diag.code ~= 'slow-metaprogram', diag.message)
+    end
+
+    resources.changed(scope, scope.uri / 'delayed.json')
+    local pending = start()
+    assert(not pending.resolved)
+    local document = scope:getDocument(uri)
+    document.file:setServerText((document.text:gsub('delayed.json', 'updated.json')))
+    assert(scope:awaitSnapshot(uri))
+    local fresh = registry.get(scope.vm).hover.delayed[1]
+    assert(fresh ~= entry)
+    wake { allowed = true, bytes = 'late' }
+    assert(not pending:await())
+    lt.assertEquals(fresh.callback, nil)
 end)

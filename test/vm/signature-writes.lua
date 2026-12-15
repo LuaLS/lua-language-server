@@ -94,6 +94,38 @@ local assign = put
 assign(t, 'id', false)
 return t.id
 ]], 'false')
+do
+    publish('arguments', [[
+put(_G, 'other', 'Candidate')
+put(_G, 'Candidate')
+put({}, 'Candidate', 1)
+]])
+    publish('unrelated', "check(_G, 'Candidate', true)")
+    publish('nested', [[
+local function later()
+    put(_G, 'Candidate', 1)
+end
+]])
+    lt.assertEquals(vm:hasSharedEnvironmentDeclaration('main', 'Candidate'), false)
+    lt.assertEquals(vm.graphs.arguments, nil)
+    lt.assertEquals(vm.graphs.unrelated?.flowReady == true, false)
+    lt.assertEquals(vm.graphs.nested?.flowReady == true, false)
+
+    publish('aliases', 'check = put')
+    expect('return Candidate', 'true')
+    vm:publish('aliases', nil)
+    lt.assertEquals(vm:hasSharedEnvironmentDeclaration('main', 'Candidate'), false)
+
+    publish('caller', "local alias = install\nalias('Installed', _G, { id = 41 })")
+    lt.assertEquals(vm:hasSharedEnvironmentDeclaration('main', 'Installed'), false)
+    publish('installer', [[
+---@writes target key value
+function install(key, target, value) end
+]])
+    expect('return Installed.id', '41')
+    vm:publish('installer', nil)
+    lt.assertEquals(vm:hasSharedEnvironmentDeclaration('main', 'Installed'), false)
+end
 publish('init', "put(_G, 'Game', { id = 33 })")
 expect('return Game.id', '33')
 do

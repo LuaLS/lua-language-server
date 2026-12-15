@@ -102,6 +102,31 @@ local function candidateName(ast, graph, callee)
     return nil
 end
 
+---@param vm VM
+---@param name? string
+---@param effect VM.WriteEffect
+---@return boolean
+local function matchesName(vm, name, effect)
+    return not name or not effect.name or effect.name == name
+        or vm:getDeclarations('write-alias:' .. name) ~= nil
+end
+
+---@param ast LuaParser.Ast
+---@param call integer
+---@param effect VM.WriteEffect
+---@return integer? receiver
+---@return integer? key
+---@return integer? value
+local function writeArguments(ast, call, effect)
+    local receiver = argument(ast, call, effect.receiver)
+    if ast.kind[receiver] ~= 'read' and ast.kind[receiver] ~= 'field' then return nil end
+    local key = effect.key and argument(ast, call, effect.key)
+    if effect.key and not key then return nil end
+    local value = effect.value and argument(ast, call, effect.value)
+    if effect.value and not value then return nil end
+    return receiver, key, value
+end
+
 --- 为可能发生的签名写入建立流事件，候选在读点按实际绑定验证。
 ---@param vm VM
 ---@param ast LuaParser.Ast
@@ -114,15 +139,9 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
         if kind == 'call' then
             local name = candidateName(ast, graph, ast.first[call])
             for _, effect in ipairs(candidates) do
-                if name and effect.name and effect.name ~= name
-                and not vm:getDeclarations('write-alias:' .. name) then
-                    goto continue
-                end
-                local receiver = argument(ast, call, effect.receiver)
-                local key = effect.key and argument(ast, call, effect.key)
-                local value = effect.value and argument(ast, call, effect.value)
-                if (ast.kind[receiver] == 'read' or ast.kind[receiver] == 'field')
-                and (key or not effect.key) and (value or not effect.value) then
+                if not matchesName(vm, name, effect) then goto continue end
+                local receiver, key, value = writeArguments(ast, call, effect)
+                if receiver then
                     local _, finish = guide.getRange(ast, call)
                     local list = calls[call] or {}
                     calls[call] = list
@@ -160,6 +179,33 @@ function ls.vm.confirmSignatureWrite(vm, uri, ast, write)
     return false
 end
 
+---@param vm VM
+---@param source Uri
+---@param ast LuaParser.Ast
+---@param calls integer[]
+---@param name string
+---@return VM.Graph?
+local function globalWriteGraph(vm, source, ast, calls, name)
+    local graph = vm.graphs[source]
+    if graph?.flowReady then return graph end
+    local effects = shapes(vm)
+    for _, call in ipairs(calls) do
+        for _, effect in ipairs(effects) do
+            if effect.key then
+                local receiver, key = writeArguments(ast, call, effect)
+                if key and ast.kind[key] == 'string' and ast.data[key] == name then
+                    graph = graph or assert(vm:getBindings(source))
+                    if (graph.fieldReadScopes[receiver] or ast.root) == ast.root
+                    and matchesName(vm, candidateName(ast, graph, ast.first[call]), effect) then
+                        return vm:getGraph(source)
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
 --- 从静态字符串参数中按需核对当前共享环境的真实写入。
 ---@param vm VM
 ---@param name string
@@ -175,7 +221,8 @@ function ls.vm.signatureGlobals(vm, name, uri, offset)
     local results
     for source, calls in pairs(candidates) do
         local ast = assert(vm.files[source])
-        local graph = assert(vm:getGraph(source))
+        local graph = globalWriteGraph(vm, source, ast, calls, name)
+        if not graph then goto continue end
         for _, call in ipairs(calls) do
             for _, write in ipairs(graph.callWrites?[call] or {}) do
                 local node = write.keyNode
@@ -194,6 +241,7 @@ function ls.vm.signatureGlobals(vm, name, uri, offset)
                 end
             end
         end
+        ::continue::
     end
     vm.checkingWrites[name] = nil
     return results

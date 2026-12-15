@@ -114,7 +114,7 @@ function M.run(vm, entry, uri, input, setup)
     if setup then setup(input, request) end
     local env = environment(vm, entry, request, input)
     local active = interrupt and interrupt(true)
-    local timer = performance.start(entry, 'callback')
+    local timer <close> = performance.start(entry, 'callback')
     local ok, result = pcall(entry.fn, env, input.c)
     performance.finish(timer)
     if interrupt and not active then interrupt(false) end

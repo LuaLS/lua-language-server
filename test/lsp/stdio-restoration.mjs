@@ -477,8 +477,8 @@ return markdown.concat(cache.label, ' ', markdown.link('manual', markdown.links.
         writeFileSync(path, '\uFEFF' + raw)
         const value = await expect('ExampleMarker')
         const lenses = await request('textDocument/codeLens', { textDocument })
-        assert.ok(lenses.some(lens => /初始化.*CPU.*wall/.test(lens.command.title)))
-        assert.ok(lenses.some(lens => /回调.*CPU.*wall/.test(lens.command.title)))
+        assert.ok(lenses.some(lens => /初始化 1 次 · 协程运行 .*（均 .*） · wall .*（均 .*）/.test(lens.command.title)))
+        assert.ok(lenses.some(lens => /回调 \d+ 次 · 协程运行 .*（均 .*） · wall .*（均 .*）/.test(lens.command.title)))
         if (mode === 'meta-plain') {
             assert.ok(value.includes(raw + ' manual'))
             assert.ok(!value.includes(target))

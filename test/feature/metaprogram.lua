@@ -92,7 +92,7 @@ Limit = 2 * base
     end)
     assert(titles[1]:find('初始化 1 次', 1, true))
     assert(titles[2]:find('回调 2 次', 1, true))
-    assert(titles[2]:find('CPU') and titles[2]:find('wall'))
+    assert(titles[2]:find('协程运行', 1, true) and titles[2]:find('wall'))
     local cache, child = entry.cache, { saved = true }
     cache.child = child
     local other = scope.uri / 'unrelated.lua'
@@ -340,3 +340,99 @@ end
     end
     assert(count == 1)
 end)
+
+do
+    local clock = require 'luals.native'
+    local wall = clock.wall
+    local restore <close> = ls.gc.node(function () clock.wall = wall end)
+    local now, duration = 0, 51000
+    clock.wall = function ()
+        now = now + duration
+        return now
+    end
+
+    TEST_FRAME([=[
+--[[@@@const
+Options = { links = {} }
+]]
+--[[@@@hover timed(Options)
+return 'timed'
+]]
+--[[@@@hover other
+return 'other'
+]]
+]=], function (_, uri, scope)
+        local vm = scope.vm
+        local state = assert(registry.get(vm))
+        local options = state.constants.Options[1]
+        local timed = state.hover.timed[1]
+        local other = state.hover.other[1]
+        local function reports()
+            local text = scope:getDocument(uri).text
+            local results = {}
+            for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+                if diag.code == 'slow-metaprogram' then
+                    lt.assertEquals(diag.level, 3)
+                    results[#results+1] = { diag.start, text:sub(diag.start+1, diag.finish) }
+                end
+            end
+            table.sort(results, function (a, b) return a[1] < b[1] end)
+            return results
+        end
+        ---@param cost integer
+        local function hover(cost)
+            duration = cost
+            assert(ls.feature.hover(uri, 0))
+        end
+
+        hover(60000)
+        lt.assertEquals(reports(), {
+            { options.block.start, 'const' },
+            { timed.block.start, 'timed' },
+            { timed.block.bodyStart, "return 'timed'" },
+            { other.block.bodyStart, "return 'other'" },
+        })
+        local parse = require 'parser'.parse
+        local ordinary = scope.uri / 'ordinary.lua'
+        vm:publish(ordinary, parse('return 1'))
+        hover(20000)
+        registry.invalidate(vm)
+        hover(10000)
+        vm:publish(ordinary, nil)
+        for _, entry in ipairs { timed, other } do
+            lt.assertEquals(entry.callback, { count = 3, running = 90000, wall = 90000, peak = 60000, slow = 1 })
+        end
+        local titles = {}
+        require 'metaprogram.performance'.lenses(vm, uri, function (_, title)
+            titles[#titles+1] = title
+        end)
+        local init = '初始化 1 次 · 协程运行 51.000 ms（均 51.000） · wall 51.000 ms（均 51.000）'
+        local call = '回调 3 次 · 协程运行 90.000 ms（均 30.000） · wall 90.000 ms（均 30.000）'
+        lt.assertEquals(titles, { init, init, call, call })
+
+        local document = scope:getDocument(uri)
+        local text = document.text
+        ---@param source string
+        local function edit(source)
+            document.file:setServerText(source)
+            assert(scope:awaitSnapshot(uri))
+        end
+        edit((text:gsub("return 'timed'", "return 'edited'")))
+        local edited = registry.get(vm).hover.timed[1]
+        assert(edited ~= timed and not edited.callback)
+        assert(registry.get(vm).hover.other[1] == other)
+        lt.assertEquals(reports(), {
+            { options.block.start, 'const' },
+            { other.block.bodyStart, "return 'other'" },
+        })
+        hover(50001)
+        lt.assertEquals(edited.callback.slow, 1)
+        lt.assertEquals(other.callback.slow, 2)
+        duration = 1000
+        edit('')
+        edit(text)
+        local fresh = registry.get(vm).hover.timed[1]
+        assert(fresh ~= timed and not fresh.callback)
+        lt.assertEquals(reports(), {})
+    end)
+end

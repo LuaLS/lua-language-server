@@ -25,6 +25,42 @@ do
     lt.assertEquals(ls.scope.countSnapshots(), before)
 end
 
+do
+    require 'language-server.capability.language-features.actions'
+    local scope <close> = ls.scope.create('lenses', test.rootUri / 'lenses')
+    local uri = scope.uri / 'lens.lua'
+    local file <close> = ls.file.setServerText(uri, [=[
+--[[@@@hover help
+return 'help'
+]]
+local function f() end
+]=])
+    assert(scope:awaitSnapshot(uri))
+    assert(ls.feature.hover(uri, 0))
+    ---@async
+    ---@param meta boolean
+    ---@param references boolean
+    local function check(meta, references)
+        local lenses = harness.invoke('textDocument/codeLens', { textDocument = { uri = uri } }, 'utf-16') or {}
+        lt.assertEquals(#lenses, (meta and 1 or 0) + (references and 1 or 0))
+        if meta then
+            lt.assertEquals(lenses[1].range.start, { line = 0, character = 13 })
+            assert(lenses[1].command.title:find('回调 1 次 · 协程运行', 1, true))
+        end
+        if references then
+            lt.assertEquals(lenses[#lenses].range.start.line, 3)
+            lt.assertEquals(lenses[#lenses].data.uri, uri)
+        end
+    end
+    check(true, false)
+    scope.config:set(scope.uri, 'Lua.codeLens.enable', true)
+    check(true, true)
+    scope.config:set(scope.uri, 'Lua.codeLens.metaprogram', false)
+    check(false, true)
+    scope.config:set(scope.uri, 'Lua.codeLens.enable', false)
+    check(false, false)
+end
+
 local languageServer = require 'language-server.language-server'
 assert(type(languageServer.create) == 'function')
 

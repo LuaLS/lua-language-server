@@ -17,9 +17,17 @@ local interrupt = rawget(debug, 'interrupt')
 local function presume(co, ...)
     local previous = slowStepCount
     local started = time.monotonic()
-    if observer then observer.resume(co) end
+    local hooks = observer
+    local caller = coroutine.running()
+    if hooks then
+        hooks.pause(caller)
+        hooks.resume(co)
+    end
     local suc, err = coroutine.resume(co, ...)
-    if observer then observer.pause(co) end
+    if hooks then
+        hooks.pause(co)
+        hooks.resume(caller)
+    end
     if suc and interrupt and interrupt(co) then
         local wake = assert(waker)
         wake(0, function ()

@@ -1,22 +1,111 @@
----@generic T
+require 'config'
+require 'scope'
+require 'feature'
+
+local root = test.rootUri / 'feature'
+local scope <close> = ls.scope.create('feature-test', root)
+local caseIndex = 0
+
+---@async
 ---@param script string
----@param callback fun(catched: table<string, table[]>): T?
----@return T?
----@return table<string, table[]>
-function TEST_FRAME(script, callback)
-    test.scope.rt:reset()
-    local _ <close> = test.checkInclude(script)
-    local newScript, catched = test.catch(script, '!?')
-
-    local file <close>  = ls.file.setServerText(test.fileUri, newScript)
-    local vfile <close> = test.scope.vm:indexFile(test.fileUri)
-
-    return callback(catched), catched
+---@return { items: Feature.Hover.Item[], value: string }?
+---@return string? errorMessage
+local function openHover(script)
+    local text, catched = test.catch(script, '!?')
+    caseIndex = caseIndex + 1
+    local uri = root / ('case{}.lua' % { caseIndex })
+    local file <close> = ls.file.setServerText(uri, text)
+    local include <close>, includeError = test.checkInclude(text, scope)
+    if includeError then
+        return nil, includeError
+    end
+    if include then
+        assert(scope:awaitSnapshot(include.uri), '解析 include 失败')
+    end
+    assert(scope:awaitSnapshot(uri), '解析失败')
+    local mark = catched['?']?[1]?[1]
+    if not mark then
+        scope.vm:publish(uri, nil)
+        scope.vm:flushPublications()
+        return nil
+    end
+    local hover = ls.feature.hover(uri, mark)
+    scope.vm:publish(uri, nil)
+    scope.vm:flushPublications()
+    return hover
 end
 
-test.require 'test.feature.definition'
-test.require 'test.feature.implementation'
-test.require 'test.feature.references'
+---@async
+---@param script string
+---@param expects string|string[]|fun(hover: { items: Feature.Hover.Item[], value: string }?)
+---@return boolean success
+---@return string? errorMessage
+function TEST_HOVER(script, expects)
+    local hover, includeError = openHover(script:gsub('\n$', ''))
+    if includeError then
+        return false, includeError
+    end
+    if type(expects) == 'function' then
+        expects(hover)
+        return true
+    end
+    local labels = {}
+    for index, item in ipairs(hover?.items or {}) do
+        labels[index] = item.label
+    end
+    if type(expects) == 'string' then
+        lt.assertEquals(labels[1], expects, script)
+        return true
+    end
+    lt.assertEquals(#labels, #expects, script)
+    for index, label in ipairs(expects) do
+        lt.assertEquals(labels[index], label, script)
+    end
+    return true
+end
+
+---@async
+---@param script string
+---@param callback fun(catched: table, uri: Uri, scope: Scope): any
+---@param config? table<string, any>
+---@return any
+---@return table|string
+function TEST_FRAME(script, callback, config)
+    local text, catched = test.catch(script, '!?')
+    caseIndex = caseIndex + 1
+    local uri = root / ('case{}.lua' % { caseIndex })
+    local file <close> = ls.file.setServerText(uri, text)
+    local include <close>, includeError = test.checkInclude(text, scope)
+    if includeError then
+        return nil, includeError
+    end
+    if config then
+        for option, value in pairs(config) do
+            scope.config:set(scope.uri, option, value)
+        end
+    end
+    if include then
+        assert(scope:awaitSnapshot(include.uri), '解析 include 失败')
+    end
+    assert(scope:awaitSnapshot(uri), '解析失败')
+    local result = callback(catched, uri, scope)
+    if config then
+        for option in pairs(config) do
+            scope.config:set(scope.uri, option, nil)
+        end
+    end
+    scope.vm:publish(uri, nil)
+    scope.vm:flushPublications()
+    return result, catched
+end
+
 test.require 'test.feature.hover'
-test.require 'test.feature.completion'
-test.require 'test.feature.diagnostic'
+test.require 'test.feature.definition'
+test.require 'test.feature.completion-vm'
+test.require 'test.feature.completion-postfix'
+test.require 'test.feature.references'
+test.require 'test.feature.implementation'
+test.require 'test.feature.diagnostic.deprecated-meta'
+test.require 'test.feature.diagnostic-vm'
+test.require 'test.feature.diagnostic.pull'
+test.require 'test.feature.diagnostic.push'

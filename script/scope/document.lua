@@ -1,6 +1,6 @@
 local positionConverter = require 'tools.position-converter'
+local guide = require 'parser.guide'
 local class = require 'class'
-local parser = require 'parser'
 
 ---@class Document: Class.Base, GCHost
 local M = Class 'Document'
@@ -34,6 +34,9 @@ function M:__init(file, scope)
 
     file.onDidChange:on(function ()
         self.version = self.version + 1
+        if scope then
+            scope.vm:setParseState(file.uri, self.version, scope.configRevision)
+        end
         class.flush(self)
     end)
 
@@ -43,6 +46,8 @@ end
 
 ---@type string
 M.text = nil
+---@type Feature.Diagnostic.File?
+M.diagnostic = nil
 
 M.__getter.text = function (self)
     return self.file:getText() or ''
@@ -66,21 +71,34 @@ M.__getter.words = function (self)
     return words, true
 end
 
----@type LuaParser.Ast
+--- 当前文档版本的已发布 AST 快照。
+---@type LuaParser.Ast?
 M.ast = nil
 
 ---@param self Document
----@return LuaParser.Ast | false
----@return true
+---@return LuaParser.Ast?
 M.__getter.ast = function (self)
-    local options = self.scope and self.scope:makeCompileOptions(self.file.uri)
-    local suc, ast = xpcall(parser.compile, log.error, self.text, self.file.uri, options)
-    if not suc then
-        return false, true
+    return self.scope?.vm?:getCurrentSnapshot(self.file.uri)
+end
+
+---按字节位置查找当前快照中指定类别的首个节点，包含节点末端的光标位置。
+---@param offset integer # 从零开始的字节偏移
+---@param kind string # AST 节点类别
+---@return integer? nodeId # 仅在当前快照内有效；没有匹配时返回 nil
+function M:findSnapshotNode(offset, kind)
+    local ast = self.ast
+    if not ast then
+        return nil
     end
-    M.astPool:push(self, ls.timer.clock())
-    M.traceAstMap[ast] = true
-    return ast, true
+    for nodeId, nodeKind in ipairs(ast.kind) do
+        if nodeKind == kind then
+            local start, finish = guide.getRange(ast, nodeId)
+            if start <= offset and offset <= finish then
+                return nodeId
+            end
+        end
+    end
+    return nil
 end
 
 ---@type PositionConverter
@@ -102,59 +120,6 @@ end
 
 function M:remove()
     Delete(self)
-end
-
----@param offset integer
----@param accepts? table<string, true>
----@return LuaParser.Node.Base[]
-function M:findSources(offset, accepts)
-    local ast = self.ast
-    if not ast then
-        return {}
-    end
-    local sources = {}
-
-    for kind, nodes in pairs(ast.nodesMap) do
-        if kind == 'error' or kind == 'comment' then
-            goto continue
-        end
-        for _, node in ipairs(nodes) do
-            if  node.start <= offset
-            and node.finish >= offset
-            and not node.dummy then
-                if accepts and not accepts[node.kind] then
-                    goto continue
-                end
-                sources[#sources+1] = node
-            end
-            ::continue::
-        end
-        ::continue::
-    end
-
-    ---@param source LuaParser.Node.Base
-    ---@return integer
-    local function countStack(source)
-        for i = 1, 1000 do
-            if source.kind == 'main' then
-                return i
-            end
-            source = source.parent
-        end
-        return 1000
-    end
-
-    table.sort(sources, function (a, b)
-        if a.start ~= b.start then
-            return a.start > b.start
-        end
-        if a.finish ~= b.finish then
-            return a.finish < b.finish
-        end
-        return countStack(a) > countStack(b)
-    end)
-
-    return sources
 end
 
 return M

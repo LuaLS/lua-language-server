@@ -1,69 +1,64 @@
-local guide = require 'parser.guide'
+local snapshot = require 'parser'
 
+---@param code string
+---@param options? LuaParser.CompileOptions
+---@return string[]
+local function errorCodes(code, options)
+    local codes = {}
+    for index, problem in ipairs(snapshot.parse(code, options).errors) do
+        codes[index] = problem.code
+    end
+    return codes
+end
 
-assert(guide.isLegalName 'abc')
-assert(guide.isLegalName '_abc')
-assert(guide.isLegalName 'a123')
-assert(guide.isLegalName '_')
-assert(not guide.isLegalName '1abc')
-assert(not guide.isLegalName 'a b')
-assert(not guide.isLegalName '')
-assert(not guide.isLegalName 'a.b')
+---@param name string
+---@param options? LuaParser.CompileOptions
+---@return boolean
+local function isLegalName(name, options)
+    return #errorCodes('local ' .. name .. ' = 1', options) == 0
+end
 
-assert(not guide.isLegalName 'and')
-assert(not guide.isLegalName('and', 'Lua 5.1'))
-assert(not guide.isLegalName('and', 'LuaJIT'))
-assert(not guide.isLegalName 'end')
-assert(not guide.isLegalName 'true')
-assert(not guide.isLegalName 'false')
-assert(not guide.isLegalName 'nil')
+local lua51 = { version = 'Lua 5.1' }
+local luajit = { version = 'Lua 5.1', jit = true }
+local lua55 = { version = 'Lua 5.5' }
+local unicodeName = { unicodeName = true }
 
-assert(guide.isKeyWord 'and')
-assert(guide.isKeyWord 'while')
-assert(not guide.isKeyWord 'true')
-assert(not guide.isKeyWord 'abc')
-assert(guide.isReservedWord 'true')
-assert(guide.isReservedWord 'nil')
-assert(not guide.isReservedWord 'and')
-assert(not guide.isReservedWord 'abc')
+-- 标识符字符：下划线、字母、数字和（开启时的）非 ASCII 字符
+assert(isLegalName 'abc')
+assert(isLegalName '_abc')
+assert(isLegalName 'a123')
+assert(isLegalName '_')
+assert(not isLegalName '1abc')
+assert(#errorCodes('local  = 1') == 1)
 
-assert(not guide.isLegalName 'goto')
-assert(not guide.isLegalName('goto', 'Lua 5.2'))
-assert(not guide.isLegalName('goto', 'Lua 5.3'))
-assert(not guide.isLegalName('goto', 'Lua 5.4'))
-assert(not guide.isLegalName('goto', 'Lua 5.5'))
-assert(guide.isLegalName('goto', 'Lua 5.1'))
-assert(guide.isLegalName('goto', 'LuaJIT'))
-assert(guide.isLegalName('goto', 'LuaJIT'))
+-- 普通关键字与字面量在任何版本都不能作名
+for _, name in ipairs { 'and', 'end', 'true', 'false', 'nil', 'while', 'in' } do
+    assert(not isLegalName(name), name)
+    assert(not isLegalName(name, lua51), name)
+    assert(not isLegalName(name, luajit), name)
+    assert(not isLegalName(name, lua55), name)
+end
 
-assert(guide.isKeyWord('goto', 'Lua 5.2'))
-assert(guide.isKeyWord('goto', 'Lua 5.5'))
-assert(not guide.isKeyWord('goto', 'Lua 5.1'))
-assert(not guide.isKeyWord('goto', 'LuaJIT'))
+-- goto 从 5.2 起是关键字，5.1 和 LuaJIT 仍是合法名
+assert(not isLegalName 'goto')
+assert(not isLegalName('goto', { version = 'Lua 5.2' }))
+assert(not isLegalName('goto', { version = 'Lua 5.3' }))
+assert(not isLegalName('goto', lua55))
+assert(isLegalName('goto', lua51))
+assert(isLegalName('goto', luajit))
 
-assert(guide.isLegalName 'global')
-assert(guide.isLegalName('global', 'Lua 5.5'))
-assert(guide.isLegalName('global', 'Lua 5.4'))
-assert(guide.isLegalName('global', 'Lua 5.1'))
-assert(guide.isLegalName('global', 'LuaJIT'))
-assert(not guide.isKeyWord('global', 'Lua 5.5'))
-assert(guide.isLegalName('global', 'Lua 5.4'))
-assert(guide.isLegalName('continue', 'Lua 5.4'))
+-- global 是 5.5 的声明前缀，但仍可作普通名；continue 不是关键字
+assert(isLegalName 'global')
+assert(isLegalName('global', lua51))
+assert(isLegalName('global', { version = 'Lua 5.4' }))
+assert(isLegalName('global', lua55))
+assert(isLegalName('global', luajit))
+assert(isLegalName('continue', { version = 'Lua 5.4' }))
 
-assert(not guide.isLegalName('goto', 'NotALua'))
-
-assert(not guide.isLegalName('中文字段'))
-assert(guide.isLegalName('中文字段', nil, true))
-assert(not guide.isLegalName('1中文', nil, true))
-assert(guide.isLegalName('中_文2', nil, true))
-
-assert(guide.isWordChar '_')
-assert(guide.isWordChar 'a')
-assert(guide.isWordChar 'Z')
-assert(guide.isWordChar '9')
-assert(guide.isWordChar '中')
-assert(not guide.isWordChar '.')
-assert(not guide.isWordChar ' ')
-assert(not guide.isWordChar '')
-
-assert(ls.guide == guide)
+-- 非 ASCII 名称需要 unicodeName
+assert(not isLegalName '中文字段')
+local unicode = errorCodes('local 中文字段 = 1')
+assert(#unicode == 1 and unicode[1] == 'unicode-name')
+assert(isLegalName('中文字段', unicodeName))
+assert(isLegalName('中_文2', unicodeName))
+assert(not isLegalName('1中文', unicodeName))

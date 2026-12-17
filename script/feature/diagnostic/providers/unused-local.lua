@@ -1,22 +1,72 @@
-local pd = require 'feature.diagnostic.parser-diagnostics'
+local guide = require 'parser.guide'
+
+--- 收集赋值目标读点，纯写入不算使用。
+---@param ast LuaParser.Ast
+---@return table<integer, true>
+local function writeTargets(ast)
+    local targets = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'assign' then
+            local target = ast.first[node]
+            for _ = 1, ast.data[node] do
+                if not target then
+                    break
+                end
+                targets[target] = true
+                target = ast.next[target]
+            end
+        end
+    end
+    return targets
+end
+
+--- 判断局部名是否带 `close` 属性。
+---@param ast LuaParser.Ast
+---@param name integer
+---@return boolean
+local function hasCloseAttribute(ast, name)
+    local attribute = ast.first[name]
+    return ast.kind[attribute] == 'attribute' and ast.data[attribute] == 'close'
+end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unusedLocalProvider(param, callback)
     local ast = param.ast
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, loc in ipairs(ast.nodesMap['local']) do
-        delayer:delay()
-        ---@cast loc LuaParser.Node.Local
-        if pd.isExcludedLocal(loc, ast.envMode) then
-            goto continue
+    local graph = param.scope.vm:getGraph(param.uri)
+    local targets = writeTargets(ast)
+    local used = {}
+    for read, readKind in ipairs(ast.kind) do
+        if readKind == 'read' and not targets[read] then
+            local declaration = graph?.definitions?[read]
+            if declaration then
+                used[declaration] = true
+            end
         end
-        if #loc.gets > 0 then
-            goto continue
+    end
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'local' then
+            local name = ast.first[node]
+            while name and ast.kind[name] == 'name' do
+                if  ast.data[name] ~= '_'
+                and ast.data[name] ~= '_ENV'
+                and not used[name]
+                and not hasCloseAttribute(ast, name)
+                then
+                    local start, finish = guide.getRange(ast, name)
+                    callback {
+                        code    = 'unused-local',
+                        level   = 0,
+                        start   = start,
+                        finish  = finish,
+                        message = 'Unused local `{}`.' % { ast.data[name] },
+                        tags    = { ls.spec.DiagnosticTag.Unnecessary },
+                    }
+                end
+                name = ast.next[name]
+            end
         end
-        pd.push(callback, 'unused-local', loc.start, loc.finish, ('Unused local `%s`.'):format(loc.id))
-        ::continue::
     end
 end
 

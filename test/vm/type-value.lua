@@ -1,0 +1,1154 @@
+local snapshot   = require 'parser'
+local newVM      = ls.vm.create
+local returnRead = require 'test.vm.return-read'
+
+local wrapCustomNode = ls.vm.wrapCustomNode
+local unwrapCustomNode = ls.vm.unwrapCustomNode
+
+do
+    local absent = wrapCustomNode(nil)
+    local falsy = wrapCustomNode(false)
+    lt.assertEquals(unwrapCustomNode(absent), nil)
+    lt.assertEquals(unwrapCustomNode(falsy), false)
+    lt.assertEquals(unwrapCustomNode(absent | absent), nil)
+    lt.assertEquals(unwrapCustomNode(falsy | falsy), false)
+    local combined = (falsy | absent) | (wrapCustomNode(1) | falsy)
+    local result = assert(ls.vm.asUnion(unwrapCustomNode(combined)))
+    lt.assertEquals(result.n, 3)
+    lt.assertEquals(result[1], false)
+    lt.assertEquals(result[2], nil)
+    lt.assertEquals(result[3], 1)
+end
+
+do
+    local never = ls.vm.createType 'never'
+    local values = ls.vm.createUnion()
+    values:add(never)
+    values:add(never)
+    lt.assertEquals(ls.vm.viewValue(values:result()), 'never')
+    values:add(nil)
+    values:add(never)
+    values:add(false)
+    lt.assertEquals(values.n, 2)
+    lt.assertEquals(values[1], nil)
+    lt.assertEquals(values[2], false)
+    local reversed = ls.vm.createUnion()
+    reversed:add(false)
+    reversed:add(never)
+    lt.assertEquals(reversed:result(), false)
+end
+
+do
+    local never = ls.vm.createType 'never'
+    local merged = ls.vm.mergeReturnPacks {
+        { n = 2, 1, never },
+        { n = 1 },
+    }
+    lt.assertEquals(merged.n, 1)
+    lt.assertEquals(merged[1], nil)
+    lt.assertEquals(#merged.alternatives, 1)
+    local variadic = ls.vm.mergeReturnPacks {
+        { n = 1, never, variadic = true },
+        { n = 1, 1 },
+    }
+    lt.assertEquals(#variadic.alternatives, 2)
+    local empty = ls.vm.mergeReturnPacks {
+        { n = 1, never },
+        { n = 1, never },
+    }
+    lt.assertEquals(ls.vm.viewValue(empty[1]), 'never')
+end
+
+do
+    local leftSources = { ['left.lua'] = { 1 } }
+    local rightSources = { ['right.lua'] = { 2 } }
+    local left = ls.vm.createRecord { { name = 'x', value = 1, sources = leftSources } }
+    local right = ls.vm.createRecord { { name = 'x', value = 1, sources = rightSources } }
+    local wrappedLeft = wrapCustomNode(left)
+    local wrappedRight = wrapCustomNode(right)
+    lt.assertEquals(rawequal(unwrapCustomNode(wrappedLeft), left), true)
+    local result = assert(ls.vm.asType(unwrapCustomNode(wrappedLeft | wrappedRight)))
+    local field = assert(result.fields)[1]
+    lt.assertEquals(field.sources, { ['left.lua'] = { 1 }, ['right.lua'] = { 2 } })
+    lt.assertEquals(assert(left.fields)[1].sources, leftSources)
+    lt.assertEquals(assert(right.fields)[1].sources, rightSources)
+end
+
+do
+    local absent = wrapCustomNode(nil)
+    local falsy = wrapCustomNode(false)
+    local one = wrapCustomNode(1)
+    local members = absent | falsy | one
+    local value, complete = unwrapCustomNode(members & absent)
+    lt.assertEquals(value, nil)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(unwrapCustomNode(members & falsy), false)
+    lt.assertEquals(unwrapCustomNode(members - (absent | one)), false)
+    lt.assertEquals(ls.vm.viewValue((unwrapCustomNode(falsy - falsy))), 'never')
+end
+
+local function publishCode(vm, code, options)
+    local ast = snapshot.parse(code, options)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish('test.lua', ast)
+    return ast
+end
+
+---@param code string
+---@param options? table
+---@param enableCustomAliases? boolean
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateReturn(code, options, enableCustomAliases)
+    local vm = newVM(enableCustomAliases)
+    local ast = publishCode(vm, code, options)
+    return vm:evaluate('test.lua', returnRead(ast))
+end
+
+do
+    local value, complete = evaluateReturn [[
+---@alias RecursiveOperand RecursiveOperand
+---@type RecursiveOperand
+local value
+return value
+]]
+    lt.assertEquals(complete, true)
+    local absent = wrapCustomNode(nil)
+    local unresolved = wrapCustomNode(value) & absent
+    for _, node in ipairs { unresolved, unresolved | absent, absent - unresolved } do
+        local result, done = unwrapCustomNode(node)
+        lt.assertEquals(result, nil)
+        lt.assertEquals(done, false)
+    end
+end
+
+do
+    local vm = newVM()
+    local uri = 'use.lua'
+    local ast = snapshot.parse [[
+---@alias Merge<A> A
+---@alias Merge<A, B> A | B
+---@type Merge<1, 2>
+local value
+return value
+]]
+    vm:publish(uri, ast)
+
+    local function countAliases()
+        local value, complete = vm:evaluate(uri, returnRead(ast))
+        lt.assertEquals(complete, true)
+        return #assert(assert(ls.vm.asType(value)).aliases)
+    end
+
+    local customUri = 'custom.lua'
+    local function publishCustom(code)
+        local customAst = snapshot.parse(code)
+        lt.assertEquals(#customAst.errors, 0)
+        vm:publish(customUri, customAst)
+    end
+    lt.assertEquals(countAliases(), 1)
+    publishCustom [=[
+--[[@@@ alias Merge<A, B>
+error('must not run during binding')
+]]
+]=]
+    lt.assertEquals(countAliases(), 2)
+    publishCustom [=[
+--[[@@@ alias Merge<A>
+return args[1]
+]]
+]=]
+    lt.assertEquals(countAliases(), 1)
+    vm:publish(customUri, nil)
+    lt.assertEquals(countAliases(), 1)
+    lt.assertEquals(vm:getAliasDeclarations('Merge')?[customUri], nil)
+end
+
+do
+    local vm = newVM()
+    local code = [[
+---@type Hidden
+local value
+return value
+]]
+    local other = snapshot.parse(code)
+    local owner = snapshot.parse([=[
+--[[@@@ alias(local) Hidden
+return
+]]
+]=] .. code)
+    vm:publish('owner.lua', owner)
+    vm:publish('other.lua', other)
+    local value, complete = vm:evaluate('owner.lua', returnRead(owner))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(#assert(assert(ls.vm.asType(value)).aliases), 1)
+    local unresolved, visible = vm:evaluate('other.lua', returnRead(other))
+    lt.assertEquals(visible, true)
+    lt.assertEquals(ls.vm.viewValue(unresolved), 'Hidden')
+    lt.assertEquals(ls.vm.asType(unresolved)?.aliases, nil)
+end
+
+local function expectReturnView(code, expected, options, enableCustomAliases)
+    local value, complete = evaluateReturn(code, options, enableCustomAliases)
+    lt.assertEquals(complete, true, code)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.viewValue(value), expected, code)
+end
+
+expectReturnView([[
+---@enum Values
+local values = { x = 1, y = 2, z = 3 }
+---@type Values
+local value
+return value
+]], '1 | 2 | 3')
+
+expectReturnView([[
+local values
+---@enum(key) Keys
+values = { x = 1, y = 2, z = 3 }
+---@type Keys
+local value
+return value
+]], '"x" | "y" | "z"')
+
+expectReturnView([[
+---@enum Values
+local values = { x = 1, y = 2, z = 3 }
+return values.y
+]], '2')
+
+do
+    local code = [=[
+---@alias f fun<T>(a: T): T[]
+---@alias r f(number)
+---@type r
+local value
+return value
+]=]
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.viewValue(value), 'r', code)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.viewValue(value), 'number[]', code)
+end
+
+expectReturnView([=[
+--[[@@@ alias Union<A, B>
+return args[1] | args.B
+]]
+---@alias Union<A, B> 'ordinary'
+---@type Union<1, false>
+local value
+return value
+]=], '1 | false | "ordinary"', nil, true)
+
+expectReturnView([=[
+--[[@@@ alias Sectioned<T>
+@definition
+return c.findModules(c.text):map(c.definition)
+@value
+return c.args.T
+]]
+---@type Sectioned<false>
+local value
+return value
+]=], 'false', nil, true)
+
+local dynamicTypeAlias = [=[
+--[[@@@ alias Lookup<T>
+local c = ...
+return c.type(c.args.T)
+]]
+]=]
+
+do
+    local vm = newVM(true)
+    vm:publish('lookup.lua', snapshot.parse(dynamicTypeAlias .. [[
+---@alias(local) OwnerOnly false
+]]))
+    local function lookup(name, expected, complete)
+        local ast = publishCode(vm, [[
+---@alias(local) CallerOnly true
+---@type Lookup<{}>
+local value
+return value
+]] % { name })
+        local alias, bound = vm:evaluate('test.lua', returnRead(ast))
+        lt.assertEquals(bound, true)
+        lt.assertEquals(ls.vm.asType(alias).type, 'Lookup')
+        local value, resolved = ls.vm.expandAliases(alias)
+        lt.assertEquals(resolved, complete, name)
+        lt.assertEquals(value, expected, name)
+    end
+    lookup('"OwnerOnly"', false, true)
+    lookup('"CallerOnly"', nil, false)
+    lookup('"nil"', nil, true)
+    lookup('false', nil, false)
+    lookup('"Loop"', nil, false)
+    vm:publish('types.lua', snapshot.parse [=[
+--[[@@@ alias Loop
+local c = ...
+return c.type('Loop')
+]]
+]=])
+    lookup('"Loop"', nil, false)
+    local ast = publishCode(vm, [[
+---@type Lookup<'Live'>
+local value
+return value
+]])
+    local read = returnRead(ast)
+    local function expectLive(expected, complete)
+        local alias, bound = vm:evaluate('test.lua', read)
+        lt.assertEquals(bound, true)
+        local value, resolved = ls.vm.expandAliases(alias)
+        lt.assertEquals(resolved, complete)
+        lt.assertEquals(value, expected)
+    end
+    expectLive(nil, false)
+    vm:publish('types.lua', snapshot.parse '---@alias Live 10')
+    expectLive(10, true)
+    vm:publish('types.lua', snapshot.parse '---@alias Live 20')
+    expectLive(20, true)
+    vm:publish('types.lua', nil)
+    expectLive(nil, false)
+end
+
+local partialAlias = [=[
+--[[@@@ alias Partial<T>
+local c = ...
+local result = {}
+for field in c.fields(c.args.T) do
+    result[#result + 1] = c.optional(field)
+end
+if #result == 0 then
+    return c.args.T
+end
+return c.record(result)
+]]
+]=]
+
+expectReturnView(partialAlias .. [[
+---@type Partial<{}>
+local value
+return value
+]], '{}', nil, true)
+
+expectReturnView(partialAlias .. [[
+---@type Partial<{ x: false, y: nil }>
+local value
+return value
+]], '{ x?: false, y?: nil }', nil, true)
+
+expectReturnView(partialAlias .. [[
+---@type Partial<{ x: false }>
+local value
+return value.x
+]], 'false | nil', nil, true)
+
+do
+    local code = partialAlias .. [[
+---@alias Original { x: false }
+---@type Original
+local original
+---@type Partial<Original>
+local partial
+return partial, original.x, partial.x
+]]
+    local vm = newVM(true)
+    local ast = publishCode(vm, code)
+    local partial = returnRead(ast)
+    local originalField = assert(ast.next[partial])
+    local partialField = assert(ast.next[originalField])
+    local value, bound = vm:evaluate('test.lua', partial)
+    lt.assertEquals(bound, true)
+    local expanded, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(expanded), '{ x?: false }')
+    local original, resolved = vm:evaluate('test.lua', originalField)
+    lt.assertEquals(resolved, true)
+    lt.assertEquals(original, false)
+    local definitions = assert(vm:getFieldDefinitions('test.lua', partialField))
+    local nodes = assert(definitions['test.lua'])
+    lt.assertEquals(#nodes, 1)
+    local start = require 'parser.guide'.getRange(ast, nodes[1])
+    lt.assertEquals(start, assert(code:find('x: false', 1, true)) - 1)
+end
+
+for _, input in ipairs { '{ [string]: number, x: 1 }', '{ x: 1 } | { y: 2 }', 'MissingBase', '{ x: RecursiveField }' } do
+    local code = partialAlias .. [[
+---@class MissingBase: NotDeclared
+---@field x number
+---@alias RecursiveField RecursiveField
+---@type Partial<{}>
+local value
+return value
+]] % { input }
+    local value, bound = evaluateReturn(code, nil, true)
+    lt.assertEquals(bound, true)
+    local _, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, false, input)
+end
+
+for _, operation in ipairs {
+    'c.fields(c.args.T & c.value(nil))',
+    'c.fields(c.value(false))',
+} do
+    local value, bound = evaluateReturn([=[
+---@alias RecursiveFields RecursiveFields
+--[[@@@ alias IgnoreFields<T>
+local c = ...
+for field in {operation} do end
+return c.value(true)
+]]
+---@type IgnoreFields<RecursiveFields>
+local value
+return value
+]=] % { operation = operation }, nil, true)
+    lt.assertEquals(bound, true)
+    local result, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(result, nil, operation)
+    lt.assertEquals(complete, false, operation)
+end
+
+do
+    local vm = newVM(true)
+    local classUri = 'partial-class.lua'
+    local ast = publishCode(vm, [=[
+--[[@@@ alias Partial<T>
+local c = ...
+return c.args.T
+    : chain()
+        : eachField(function (field)
+            return field:optional()
+        end)
+    : result()
+]]
+---@type Partial<PartialChild>
+local partial
+return partial.x
+]=])
+    local field = returnRead(ast)
+    local function publishClass(literal)
+        local text = [[
+---@class PartialBase
+---@field x 0
+---@field y false
+---@class PartialChild: PartialBase
+---@field x {}
+]] % { literal }
+        local declaration = snapshot.parse(text)
+        lt.assertEquals(#declaration.errors, 0)
+        vm:publish(classUri, declaration)
+        local value, complete = vm:evaluate('test.lua', field)
+        lt.assertEquals(complete, true)
+        lt.assertEquals(ls.vm.viewValue(value), literal .. ' | nil')
+        local definitions = assert(vm:getFieldDefinitions('test.lua', field))
+        local nodes = definitions[classUri]
+        lt.assertEquals(#nodes, 1)
+        local start = require 'parser.guide'.getRange(declaration, nodes[1])
+        lt.assertEquals(start, assert(text:find('x ' .. literal, 1, true)) - 1)
+    end
+    publishClass('1')
+    publishClass('2')
+    vm:publish(classUri, nil)
+    local _, complete = vm:evaluate('test.lua', field)
+    lt.assertEquals(complete, false)
+    lt.assertEquals(vm:getFieldDefinitions('test.lua', field), nil)
+end
+
+local chainAlias = [=[
+--[[@@@ alias Chained<T>
+local c = ...
+return c.args.T
+    : chain()
+        : every()
+        : eachField(function (field)
+            return field:optional()
+        end)
+        : array()
+    : result()
+    : array()
+]]
+]=]
+
+expectReturnView(chainAlias .. [[
+---@type Chained<{ x: 1 } | { y: 2 }>
+local value
+return value
+]], '({ x?: 1 }[] | { y?: 2 }[])[]', nil, true)
+
+expectReturnView(chainAlias .. [[
+---@type Chained<({ x: 1 } & { y: 2 }) | false | nil>
+local value
+return value
+]], '({ x?: 1, y?: 2 }[] | false[] | nil[])[]', nil, true)
+
+expectReturnView([=[
+--[[@@@ alias Nested<A, B>
+local c = ...
+return c.args.A:every(function (node)
+    local nested = c.args.B
+        : chain()
+            : every()
+            : array()
+        : result()
+    return (node | nested):array()
+end)
+]]
+---@type Nested<1 | 2, false | nil>
+local value
+return value
+]=], '(1 | false[] | nil[])[] | (2 | false[] | nil[])[]', nil, true)
+
+for _, expression in ipairs {
+    'c.args.T:chain()',
+    'c.args.T:chain():every():eachField(function (field) return field:optional() end):result()',
+} do
+    local value, bound = evaluateReturn([=[
+--[[@@@ alias InvalidChain<T>
+local c = ...
+return {expression}
+]]
+---@type InvalidChain<{input}>
+local value
+return value
+]=] % { expression = expression, input = '{ x: 1 } | { [string]: number }' }, nil, true)
+    lt.assertEquals(bound, true)
+    assert(ls.vm.asType(value)?.aliases, expression)
+    local result, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, false, expression .. ' => ' .. ls.vm.viewValue(result))
+end
+
+local customArrays = [=[
+--[[@@@ alias ArrayOf<T>
+local c = ...
+return c.array(c.args.T)
+]]
+--[[@@@ alias ArrayEach<T>
+local c = ...
+return c.args[1]:every(c.array)
+]]
+]=]
+
+local function expectCustomArray(typeName, expected)
+    expectReturnView(customArrays .. ('---@type {}\nlocal value\nreturn value' % { typeName }), expected, nil, true)
+end
+
+expectCustomArray('ArrayOf<10>', '10[]')
+expectCustomArray('ArrayOf<10 | 20>', '(10 | 20)[]')
+expectCustomArray('ArrayEach<10 | 20>', '10[] | 20[]')
+expectCustomArray('ArrayEach<nil | false>', 'nil[] | false[]')
+
+expectReturnView([=[
+--[[@@@ alias Context<T>
+local c = ...
+if array or _G or getmetatable or c.args.T.__index or c.args.T.__bor then
+    return value(false)
+end
+return c.array(c.value(false))
+]]
+---@type Context<1>
+local value
+return value
+]=], 'false[]', nil, true)
+
+local incompleteArrayChecks = {
+    { 'RecursiveArrayOperand', 'c.array(c.args.T)' },
+    { '10 | RecursiveArrayOperand', 'c.args.T:every(c.array)' },
+    { '10 | 20', [[c.args.T:every(function (member)
+    if first then
+        first = false
+        return c.array(member)
+    end
+    return c.array(c.args.U & c.value(10))
+end)]] },
+}
+for _, check in ipairs(incompleteArrayChecks) do
+    local code = [=[
+---@alias RecursiveArrayOperand IncompleteArray<RecursiveArrayOperand, nil>
+--[[@@@ alias IncompleteArray<T, U>
+local c = ...
+local first = true
+return {operation}
+]]
+---@type IncompleteArray<{input}, RecursiveArrayOperand>
+local value
+return value
+]=] % { input = check[1], operation = check[2] }
+    local value, bound = evaluateReturn(code, nil, true)
+    lt.assertEquals(bound, true)
+    local result, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(result, nil)
+    lt.assertEquals(complete, false)
+end
+
+expectReturnView([=[
+--[[@@@ alias Isolated<T>
+if _G or os or io or debug or require or load or package or ls or getmetatable then
+    return value(false)
+end
+if args.T.__init or args.T.__index or args.T.value then
+    return value(false)
+end
+_ENV.ls = value(false)
+return value(true)
+]]
+---@type Isolated<1>
+local value
+return value
+]=], 'true', nil, true)
+
+expectReturnView([=[
+--[[@@@ alias ExplicitNil
+return value(nil)
+]]
+---@type ExplicitNil
+local value
+return value
+]=], 'nil', nil, true)
+
+do
+    local code = [=[
+--[[@@@ alias CustomResult
+return value(true)
+]]
+---@type CustomResult
+local value
+return value
+]=]
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true)
+    local _, expanded = ls.vm.expandAliases(value)
+    lt.assertEquals(expanded, false)
+end
+
+do
+    local value, complete = evaluateReturn([=[
+--[[@@@ alias InvalidResult
+return {}
+]]
+---@type InvalidResult
+local value
+return value
+]=], nil, true)
+    lt.assertEquals(complete, true)
+    local _, expanded = ls.vm.expandAliases(value)
+    lt.assertEquals(expanded, false)
+end
+
+do
+    local vm = newVM(true)
+    local ast = publishCode(vm, [[
+---@type Replaceable
+local value
+return value
+]])
+    local function expectExpansion(expected, expectedComplete)
+        local value, complete = vm:evaluate('test.lua', returnRead(ast))
+        lt.assertEquals(complete, true)
+        local result, expanded = ls.vm.expandAliases(value)
+        lt.assertEquals(result, expected)
+        lt.assertEquals(expanded, expectedComplete)
+    end
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return value(os)
+]]
+]=])
+    expectExpansion(nil, true)
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return os.time()
+]]
+]=])
+    expectExpansion(nil, false)
+    vm:publish('custom.lua', snapshot.parse [=[
+--[[@@@ alias Replaceable
+return value(2)
+]]
+]=])
+    expectExpansion(2, true)
+end
+
+local function expectSignature(code, expected)
+    local value, complete = evaluateReturn(code)
+    lt.assertEquals(complete, true, code)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.isSignature(value), true, code)
+    ---@cast value VM.Signature
+    lt.assertEquals(#value.parameters, expected.parameters, code)
+    lt.assertEquals(#value.returns, expected.returns, code)
+    if expected.parameters >= 3 then
+        local second = assert(value.parameters[2])
+        local third = assert(value.parameters[3])
+        lt.assertEquals(second.optional, true, code)
+        lt.assertEquals(third.variadic, true, code)
+    end
+    local generics = {}
+    for name in pairs(value.generics) do
+        generics[#generics+1] = name
+    end
+    table.sort(generics)
+    lt.assertEquals(table.concat(generics, ','), expected.generics, code)
+end
+
+do
+    local code = [=[
+---@param results float[*,*]
+local function f(results) end
+return f
+]=]
+    local vm = newVM()
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 1, code)
+    lt.assertEquals(ast.errors[1].code, 'expected-cat-index-type', code)
+    vm:publish('test.lua', ast)
+    local value, complete = vm:evaluate('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true, code)
+    lt.assertEquals(ls.vm.isSignature(value), true, code)
+    ---@cast value VM.Signature
+    lt.assertEquals(ls.vm.viewValue(value.parameters[1].value), 'float[]', code)
+end
+
+expectReturnView([[
+---@alias ProbeLiteral 1
+---@type ProbeLiteral
+local value
+return value
+]], '1')
+
+expectReturnView([[
+---@alias ProbeOptional number?
+---@type ProbeOptional
+local value
+return value
+]], 'number | nil')
+
+expectReturnView([[
+---@alias ProbeUnion 1 | 2 | 3
+---@type ProbeUnion
+local value
+return value
+]], '1 | 2 | 3')
+
+expectReturnView([[
+---@class ProbeIntersectLeft
+---@field left string
+---@class ProbeIntersectRight
+---@field right number
+---@type ProbeIntersectLeft & ProbeIntersectRight
+local value
+return value
+]], 'ProbeIntersectLeft & ProbeIntersectRight')
+
+expectReturnView([[
+---@class ProbeIntersectLeft
+---@field left string
+---@class ProbeIntersectRight
+---@field right number
+---@type ProbeIntersectLeft & ProbeIntersectRight
+local value
+return value.left
+]], 'string')
+
+expectReturnView([[
+---@class ProbeIntersectLeft
+---@field left string
+---@class ProbeIntersectRight
+---@field right number
+---@type ProbeIntersectLeft & ProbeIntersectRight
+local value
+return value.right
+]], 'number')
+
+expectReturnView([[
+---@type { x: number, [number]: boolean }
+local value
+return value
+]], '{ [number]: boolean, x: number }')
+
+expectReturnView([[
+---@type { x: number, [number]: boolean }
+local value
+return value.x
+]], 'number')
+
+expectReturnView([[
+---@type { x: number, [number]: boolean }
+local value
+return value[1]
+]], 'boolean')
+
+expectReturnView([[
+---@alias ProbeFn fun<T>(a: T): T[]
+---@alias ProbeApplied ProbeFn(number)
+---@type ProbeApplied
+local value
+return value
+]], 'number[]')
+
+expectReturnView([[
+---@alias ProbeMulti fun<T>(a: T): (T, T[])
+---@alias ProbeApplied ProbeMulti(string)
+---@type ProbeApplied
+local value
+return value
+]], 'string')
+
+expectReturnView([[
+---@alias ProbeMapping table<number, boolean>
+---@type ProbeMapping
+local value
+return value
+]], '{ [number]: boolean }')
+
+expectReturnView([[
+---@alias ProbeArray number[]
+---@type ProbeArray
+local value
+return value
+]], 'number[]')
+
+expectReturnView([[
+---@alias ProbeTuple [1, 2, 3]
+---@type ProbeTuple
+local value
+return value
+]], '[1, 2, 3]')
+
+expectReturnView([[
+---@alias ProbeSource { x: 1, y: 2 }
+---@alias ProbeIndex ProbeSource['x']
+---@type ProbeIndex
+local value
+return value
+]], '1')
+
+expectReturnView([[
+---@alias ProbePair<X, Y> [X, Y]
+---@alias ProbeSecond<T> ProbePair<T, 2>
+---@alias ProbeConcrete ProbeSecond<number>
+---@type ProbeConcrete
+local value
+return value
+]], '[number, 2]')
+
+expectReturnView([[
+---@class ProbeBase<X, Y>
+---@field data [X, Y]
+
+---@class ProbeChild<T>: ProbeBase<T, 2>
+---@field extra T[]
+
+---@alias ProbeInstance ProbeChild<number>
+---@type ProbeInstance
+local value
+return value.data
+]], '[number, 2]')
+
+expectReturnView([[
+---@class ProbeBase<X, Y>
+---@field data [X, Y]
+
+---@class ProbeChild<T>: ProbeBase<T, 2>
+---@field extra T[]
+
+---@alias ProbeInstance ProbeChild<number>
+---@type ProbeInstance
+local value
+return value.extra
+]], 'number[]')
+
+expectReturnView([[
+---@class ProbeShape
+local shape = {
+    x = 1,
+    y = 1,
+    ['abc'] = 1,
+    [10] = 1,
+    1,
+}
+return shape.x
+]], '1')
+
+expectReturnView([[
+---@class ProbeShape
+local shape = {
+    ['abc'] = 1,
+    [10] = 1,
+}
+return shape['abc']
+]], '1')
+
+expectReturnView([[
+---@class ProbeShape
+local shape = {
+    [10] = 1,
+    1,
+}
+return shape[1]
+]], '1')
+
+expectReturnView([[
+ProbeNested.B.C = 1
+return ProbeNested
+]], '{ B: { C: 1 } }')
+
+expectReturnView([[
+ProbeNested.B.C = 1
+ProbeNested.B.D = 2
+return ProbeNested
+]], '{ B: { C: 1, D: 2 } }')
+
+expectReturnView([[
+ProbeNested.B.C = 1
+return ProbeNested.B.C
+]], '1')
+
+expectReturnView([[
+ProbeIndexed[1].C = 1
+return ProbeIndexed
+]], '{ [1]: { C: 1 } }')
+
+expectReturnView([[
+ProbeIndexed[1].C = 1
+return ProbeIndexed[1].C
+]], '1')
+
+expectReturnView([[
+local t = {
+    insert = 1,
+}
+return t.insert
+]], '1')
+
+expectReturnView([[
+local t = {
+    l = {
+        insert = 1,
+    },
+}
+return t.l.insert
+]], '1')
+
+expectReturnView([[
+ProbeNilKey[nil] = 10
+return 1
+]], '1')
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+local mt = {}
+mt.__index = mt
+mt.xxx = 1
+MT = mt
+return MT
+]])
+    local node = returnRead(ast)
+    local value, complete = vm:evaluate('test.lua', node)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(type(value), 'table')
+    local view
+    view, complete = vm:viewValue('test.lua', node)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, [[
+{
+    xxx: 1,
+    __index: { ... },
+}]])
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+local mt = {}
+MT = mt
+local before = MT
+mt.x = 1
+return MT
+]])
+    local before
+    local graph = assert(vm:getGraph('test.lua'))
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'read' and ast.data[node] == 'MT'
+        and node ~= returnRead(ast) and not graph.globalWrites[node] then
+            before = node
+            break
+        end
+    end
+    assert(before)
+    local view, complete = vm:viewValue('test.lua', before)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, '{}')
+    view, complete = vm:viewValue('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, '{ x: 1 }')
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+local mt = {}
+MT = mt
+if flag then
+    mt.x = 1
+end
+return MT
+]])
+    local view, complete = vm:viewValue('test.lua', returnRead(ast))
+    lt.assertEquals(complete, false)
+    lt.assertEquals(view, nil)
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+local mt = { nested = { x = 1, y = 2 }, z = 3 }
+MT = mt
+return MT
+]])
+    local view, complete = vm:viewValue('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, [[
+{
+    nested: {
+        x: 1,
+        y: 2,
+    },
+    z: 3,
+}]])
+end
+
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+---@overload fun(x: string)
+---@param x number
+local function f(x) end
+return f
+]])
+    local view, complete = vm:viewValue('test.lua', returnRead(ast))
+    lt.assertEquals(complete, true)
+    lt.assertEquals(view, 'function')
+end
+
+expectReturnView([[
+local t = { x = 1 }
+---@alias WitnessField $t['x']
+---@type WitnessField
+local value
+return value
+]], '1')
+
+expectReturnView([[
+WitnessGlobal = 1
+---@alias WitnessValue $WitnessGlobal
+---@type WitnessValue
+local value
+return value
+]], '1')
+
+expectReturnView([[
+WitnessGlobal = 1
+local _ENV = { WitnessGlobal = 'local' }
+---@alias WitnessValue $WitnessGlobal
+---@type WitnessValue
+local value
+return value
+]], '"local"')
+
+do
+    local vm = newVM()
+    local modelAst = snapshot.parse('ProbeShared.B.C = 1', nil)
+    lt.assertEquals(#modelAst.errors, 0)
+    vm:publish('model.lua', modelAst)
+    local usageAst = snapshot.parse('return ProbeShared', nil)
+    lt.assertEquals(#usageAst.errors, 0)
+    vm:publish('usage.lua', usageAst)
+    local value, complete = vm:evaluate('usage.lua', returnRead(usageAst))
+    lt.assertEquals(complete, true)
+    value, complete = ls.vm.expandAliases(value)
+    lt.assertEquals(ls.vm.viewValue(value), '{ B: { C: 1 } }')
+end
+
+expectReturnView([[
+local t = {
+    insert = 1,
+}
+ProbeTableGlobal = t
+return ProbeTableGlobal.insert
+]], '1')
+
+expectReturnView([[
+x, y, z = f1(), f2()
+return 1
+]], '1')
+
+expectReturnView([[
+local x, y, z = f1(), f2()
+return 1
+]], '1')
+
+expectReturnView([[
+local x, y, z = f1()
+return 1
+]], '1')
+
+expectSignature([[
+---@alias ProbeAsync async fun<T1: table, T2>(a: T1, b?: string, ...: T2): (T2[], desc: string?, ...: T1)
+---@type ProbeAsync
+local value
+return value
+]], { parameters = 3, returns = 3, generics = 'T1,T2' })
+
+expectSignature([[
+---@alias ProbeMultiReturn fun(): string, number
+---@type ProbeMultiReturn
+local value
+return value
+]], { parameters = 0, returns = 2, generics = '' })
+
+local function expectIncomplete(code, options)
+    local value, complete = evaluateReturn(code, options)
+    lt.assertEquals(complete, false, code)
+    lt.assertEquals(value, nil, code)
+end
+
+expectReturnView([[
+local value = 12.5i
+return value
+]], '0+12.5i', { jit = true })
+
+expectReturnView([[
+local value = 123i
+return value
+]], '0+123i', { jit = true })
+
+expectReturnView([[
+local value = -1i
+return value
+]], '0-1i', { jit = true })
+
+expectReturnView([[
+---@type imaginary
+local value = 1
+return value
+]], 'imaginary', { jit = true })
+
+expectReturnView([[
+---@type boolean
+local flag
+local value = flag and 1i or 2i
+return value
+]], '0+1i | 0+2i', { jit = true })
+
+expectIncomplete([[
+local value = 12.5i + 1
+return value
+]], { jit = true })

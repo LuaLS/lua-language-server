@@ -1,0 +1,142 @@
+local guide = require 'parser.guide'
+
+---@class Feature.Hover.Item
+---@field label string
+---@field description? string
+
+---@class Feature.Hover.Param
+---@field uri Uri
+---@field offset integer
+---@field scope Scope
+---@field vm VM
+---@field snapshot LuaParser.Ast
+---@field document Document
+---@field sources integer[] # 覆盖位置的快照节点，内层在前
+---@field source? integer
+---@field hoverNode? integer
+
+---@type Feature.Provider<Feature.Hover.Param>
+local providers = ls.feature.helper.providers()
+
+---@type table<string, true>
+local hoverKinds = {
+    ['read']         = true,
+    ['name']         = true,
+    ['field-name']   = true,
+    ['table-name']   = true,
+    ['param']        = true,
+    ['vararg-param'] = true,
+    ['varargs']      = true,
+    ['function']     = true,
+    ['cat-name']     = true,
+    ['cat-see-name'] = true,
+    ['string']       = true,
+    ['integer']      = true,
+    ['float']        = true,
+}
+
+---@type table<string, true>
+local declarationKinds = {
+    ['local-function']       = true,
+    ['function-declaration'] = true,
+    ['global-function']      = true,
+}
+
+--- 查找覆盖指定位置的最内层可悬浮节点。
+---@param ast LuaParser.Ast
+---@param offset integer
+---@return integer? nodeId
+---@return integer? start
+---@return integer? finish
+local function findHoverNode(ast, offset)
+    local found, foundStart, foundFinish
+    for nodeId, kind in ipairs(ast.kind) do
+        if hoverKinds[kind] then
+            local start, finish = guide.getRange(ast, nodeId)
+            if start <= offset and offset <= finish then
+                if  not found
+                or  finish - start < foundFinish - foundStart
+                or  finish - start == foundFinish - foundStart and start > foundStart
+                then
+                    found, foundStart, foundFinish = nodeId, start, finish
+                end
+            end
+        end
+    end
+    if found then
+        return found, foundStart, foundFinish
+    end
+    for nodeId, kind in ipairs(ast.kind) do
+        if declarationKinds[kind] then
+            local start, finish = guide.getRange(ast, nodeId)
+            if start <= offset and offset <= finish then
+                local target = ast.first[nodeId]
+                if target and ast.kind[target] ~= 'function' then
+                    local value = ast.next[target]
+                    local targetStart = guide.getRange(ast, target)
+                    if ast.kind[value] == 'function' and offset < targetStart then
+                        return value, start, targetStart - 1
+                    end
+                end
+            end
+        end
+    end
+end
+
+--- 查询悬浮内容。
+---@async
+---@param uri Uri
+---@param offset integer # 从零开始的字节偏移
+---@return { items: Feature.Hover.Item[], value: string, start: integer, finish: integer }?
+function ls.feature.hover(uri, offset)
+    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    if not snapshot or not document or not scope then
+        return nil
+    end
+    local sources = ls.feature.helper.collectSources(snapshot, offset)
+    local nodeId, start, finish = findHoverNode(snapshot, offset)
+    ---@type Feature.Hover.Param
+    local param = {
+        uri = uri,
+        offset = offset,
+        scope = scope,
+        vm = scope.vm,
+        snapshot = snapshot,
+        document = document,
+        sources = sources,
+        source = sources[1],
+        hoverNode = nodeId,
+    }
+    local items = providers.runner(param)
+    if #items == 0 then
+        return nil
+    end
+    if not start or not finish then
+        start, finish = offset, offset
+    end
+    local markdown = ls.tools.markdown.create()
+    for index, item in ipairs(items) do
+        if index > 1 then
+            markdown:appendText('---')
+        end
+        if item.label ~= '' then
+            markdown:append('lua', item.label)
+        end
+        if item.description then
+            markdown:appendText(item.description)
+        end
+    end
+    return { items = items, value = markdown:string(), start = start, finish = finish }
+end
+
+---@param callback fun(param: Feature.Hover.Param, action: Feature.ProviderActions<Feature.Hover.Item>)
+---@param priority integer?
+---@return fun() disposable
+function ls.feature.provider.hover(callback, priority)
+    providers.queue:insert(callback, priority)
+    return function ()
+        providers.queue:remove(callback)
+    end
+end
+
+require 'feature.hover.providers'

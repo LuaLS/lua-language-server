@@ -1,0 +1,284 @@
+# 事实台账：type-check 类诊断（assign / param / return 的宽松规则）
+
+格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
+
+## VM 的数字转换与类型包含
+
+- 断言：`number`、`float` 和整数值字面量能转到 `integer`，非整数值字面量不能；类型包含关系仍区分 `number` 与 `integer`，交集、索引宽窄和重载保留原有规则。数组及整数索引表可用动态数字键读取，不因越界补 `nil`。
+- 证据：`test/vm/type-compatibility.lua`、`test/vm/evaluation.lua`；`test/feature/diagnostic-vm.lua` 验证 `tonumber(v) or 0` 可传给 `boolean|integer|nil` 参数且不报告。修改前 `number` 转 `integer` 为 false，动态 `number` 读取数组未完成。
+- 代码：`script/vm/type.lua` 分别判断转换与类型包含；`script/vm/annotation.lua`、`script/vm/signature.lua` 和 `script/vm/signature-overload.lua` 使用包含关系；`script/vm/field.lua` 处理数组与索引字段读取。
+- 状态：成立。目标工程语义诊断入口未恢复，基线不可测。
+
+## 类型差集按包含关系移除成员
+
+- 断言：`float - integer` 保守保留 `float`；`(number | string) - number` 保留 `string`。
+- 证据：`test/vm/type-compatibility.lua`。改用严格包含关系前，浮点反例得到 `never`。
+- 代码：`script/vm/annotation.lua` 的 `cat-subtract` 分支调用 `ls.vm.isSubtype`。
+- 状态：成立。
+
+## T1 `X | any` 等价于 any（三条类型检查必须同规则）
+
+- 断言：实参 / 返回值 / 被赋值表达式的类型里**含 `any` 成员**（或本身是 `any`）时，
+  assign / param / return 三条检查 SHALL 一律宽松放行；判定 SHALL 是同一份实现。
+- 依据（本仓库自己的语义）：`any` 是赋值的顶类型，`X | any` 语义上就是 `any`；
+  仓库在 assign 检查里早已这么定（见下「代码」的既有注释）。
+- 证据：
+  - `test/feature/diagnostic-vm.lua` 中 `AnyMemberNode` / `NoAnyMemberNode` 参数对照（含 `any` 的整数索引值传给 `string` 不报，对照组精确标记实参）
+  - `test/feature/diagnostic-vm.lua` 中 `AnyMemberNode` / `NoAnyMemberNode` 返回值对照（含 `any` 不报、不含 `any` 报）
+  - 最小复现（发现时的对照实验）：同一 `Node|any` 字段 —— **赋给** `string` 不报、
+    **传给** `string` 参数报 ⇒ 引擎内部不一致
+- 代码：`script/feature/diagnostic/define.lua` 的 `hasAnyMember`（唯一实现）；
+  `assign-type-mismatch.lua`（原规则，现改用共享实现）、`param-type-mismatch.lua` 的 `canAssign`、
+  `return-type-mismatch.lua` 的返回值循环各调用一次
+- 数字：目标工程 **154 → 130（移除 24 / 新增 0）**；其中分步为
+  **仅 param 放宽 154 → 133（移除 21）**、再加 **return 154 → 130（移除 24）**
+  （24 里含上一轮 F2 依赖边的 5 条：`compile.lua:3365(x2)/3375/3411/3417`）
+- 试过但未采用：
+  - 把 `Runtime` 的 `ANY.truthy` preset 从 `TRUTHY` 改成 `ANY`：只改消息文字
+    （`parser.object | truthy` → `parser.object | any`），**误报仍在**（拦路成员是具体类），
+    且属全局语义改动 ⇒ 回退
+  - union 生成时吸收 `any`（`T|any` → `any`）：语义等价但影响 narrowing / 展示 / 缓存，未实测
+  - 在 `Union.__getter.truthy/falsy` 里让 `any`/`unknown` 成员保持自身（想连「守卫后」的读取一起修）：
+    实测 **154 → 129（移除 32 / 新增 7）**，新增的 7 条全是目标工程 `script/json-edit.lua` 的
+    `t.v[k]` 一族 `need-check-nil` —— 保留 `any` 会让它**含 nil**，破坏「守卫已排除 nil」这条收窄，
+    净变差 ⇒ 回退
+- 已知未覆盖（下一步入口）：**联合里的 `any` 成员经过真值/假值收窄后**会被换成 `truthy`/`falsy` 标记
+  （`X | any` → `X | truthy`），此时 `hasAnyMember` 判不出来、检查照旧报。
+  要覆盖它得让「收窄保留宽松成员」且**不把 nil 放回来**（例如收窄结果取 `truthy` 的成员集合、
+  但把 `any` 换成一个"非 nil 的未知"类型），目前没有这样的类型 ⇒ 留给后续轮次。
+- 状态：成立（2026-10-08，change `any-member-relaxation`；未覆盖场景见上）
+
+## T2 目标工程 `param-type-mismatch` 88 条的家族分诊
+
+分诊时点：`tmp/scan-154.txt`（改前基线）。按消息形状分组：
+
+| 家族（实参类型） | 条数 | 判定 |
+| --- | --- | --- |
+| 含 `any` 成员（`any \| nil`、`parser.object \| any`、`parser.object \| truthy` 等） | 16 | **引擎不一致** ⇒ 本轮按 T1 放宽后消失 |
+| `parser.object[] \| parser.object`（`extends` 一族） | 21 | **目标侧注解**（已清，见 T3） |
+| 裸 `parser.object` / `parser.object \| nil` / `parser.object[]` | 约 20 | 目标侧注解偏松：`parser.object` 声明了 `---@field node parser.object`、`---@field [integer] parser.object\|any` 这类「一把抓」类型，调用点直接当具体类型用；按目标自己的注解判定**成立**，不硬改引擎迎合 |
+| `uri \| nil` / `false \| uri \| nil` | 约 9 | 目标侧：`furi.decode(scp.uri)` 前未判空（`files.lua:948` 一族） |
+| 其它（`{ [string]: vm.node } \| nil`、`op.*` 怪物类型等） | 约 24 | 逐条看；多数是目标侧注解与实际推断不一致（含 operator 类型参与推断） |
+
+- 状态：T1 那一族已落地；其余家族的判定与「不硬改引擎迎合目标侧注解」的结论记在此处（2026-10-08）。
+- 后续入口（若继续清）：T3 之外，`uri | nil`（约 9 条）、`parser.object` 一把抓（约 20 条）。
+
+## T3 目标侧 `extends` 一族（21 条）：声明改成单节点 + 三处内联 cast
+
+- 背景：`parser.object` 的 `extends` 字段在目标工程里被声明成 `parser.object[]|parser.object`
+  （`script/parser/guide.lua`），于是所有「把 `X.extends` 当单个节点用」的调用点都按**联合**判：
+  `vm.compileNode(X.extends)`、`containsGenericName(field.extends)`、`vm.getGeneric(set.extends)` 等，
+  共 21 条 `param-type-mismatch` / `assign-type-mismatch`。
+- 语义核查（目标工程自己的代码）：`extends` 只在 `doc.class`（类继承名单）里被当**列表**
+  （`luadoc.lua` 的 `result.extends[#result.extends+1] = extend`）；其余（`doc.alias` / `doc.type.field` /
+  `doc.type.function` 的 arg / `@operator`）都是**单个类型节点**，目标自己在 `vm/operator.lua` 也有
+  「`extends` 运行时均为单个类型节点」的注释。列表消费方用 `ipairs(set.extends)`，而 `parser.object`
+  本身声明了 `---@field [integer] parser.object|any`，索引/遍历不受影响。
+- 实验（1 行声明改法）：
+  - 改 `parser.object`（单节点）⇒ 移除 21 / **新增 1**（`compiler.lua:346` 的返回表字面量：
+    `extends = vm.cloneObject(...)` 产出 `vm.object`（含 `vm.generic`），装不进 `parser.object` 字段）
+  - 改 `vm.object`（别名 `parser.object|vm.generic`）⇒ **移除 18 / 新增 0** ⇒ 采用
+- 落地（目标工程，3 文件 6 行）：
+  - `script/parser/guide.lua`：`---@field extends parser.object[]|parser.object` → `vm.object`
+  - `script/vm/compiler.lua`（2 处）+ `script/vm/sign.lua`（1 处）：`X.extends--[[@as parser.object]]`
+    —— 内联 cast 是**注释**，零运行时影响；目标工程自己也在用这个惯用法（`core/completion/completion.lua`）
+- 数字：目标工程 **130 → 109（移除 21 / 新增 0）**；基线存 `tmp/scan-109.txt`
+- 状态：成立（2026-10-08）
+
+## T4 目标侧 `uri | nil` 一族（9 条）：folder 作用域用子类给出必有的 uri
+
+- 背景：`script/workspace/scope.lua` 的 `---@field uri? uri` 是给 override / fallback 作用域用的
+  （它们确实没有 uri），但 `scope.folders` / `workspace.folders` 里全是 **folder** 作用域
+  （只有 `scope.createFolder` 会建、且必然设 uri）⇒ `for _, scp in ipairs(scope.folders)` 里
+  `scp.uri` 一律带 nil，9 条 `param-type-mismatch`（`furi.decode(scp.uri)` / `ws.isReady(scp.uri)` 一族）。
+- 落地（目标工程 2 文件 12 行）：
+  - 新增 `---@class scope.folder: scope` + `---@field uri uri`（注释写明只有 override/fallback 没有 uri）
+  - `m.folders`（含 `workspace.m.folders`）改 `scope.folder[]`；`createFolder` 返回 `scope.folder`
+    （函数尾 `return scope--[[@as scope.folder]]` —— 内联 cast 对 **return** 检查有效）
+  - 顺带修正两处被暴露出来的注解不符（都零运行影响）：`scope._links` 声明 `table<uri, boolean>`
+    → `table<uri, true>`（实际只写 `true`/nil）；`mt:eachLink` 的返回 `fun(): uri` → `next` 的真实形状
+    `fun(t: table<uri, true>, i?: uri): uri?`（该方法在目标里没有调用方）
+- 实验数字（逐步）：只加子类 ⇒ 109 → 106（移除 6 / **新增 3**：`createScope 'folder'` 赋值与两处注解不符）
+  ⇒ 补掉那 3 条后 **109 → 103（移除 6 / 新增 0）**，基线存 `tmp/scan-104.txt`（内容即 103 条）
+- 残留（**属引擎侧，另轮**）：5 条全是 F4「值位置 `and`/`or` 的右操作数拿不到左侧收窄」——
+  `libUri and furi.decode(libUri)`、`uri and ('%08x'):format(...)`、`A and B` 形式；
+  修法方向见 `narrowing.md` F4（把左侧真值收窄传给右操作数）。
+- 状态：成立（2026-10-08）
+
+## T5 数组传递给整数索引泛型表不得因目标包装被拒绝
+
+- 断言：T[] 到 table<integer, V> 应遵循解析后结构表的元素兼容规则；元素不兼容仍失败。
+- 语义依据：本仓库 T[] 等价整数索引表；目标 utility.lua:713 的 any[] 调用 revertMap(table<K,V>) 合法。
+- 旧引擎证据（Git `e9e6ab8fc`）：test/feature/diagnostic/param-type-mismatch.lua 首 3 例（any[] 兼容、number[] → string 值失败、非整数键域失败）；test/node/cast_table.lua（裸整数索引结构正负向）；test/node/call.lua（泛型别名目标正负向）。
+- 根因：Array 到裸 Table 已可转换；泛型实例 Node.Call 只有 onCanCast，没有目标侧 onCanBeCast，结构转换链未展开目标。
+- 代码：script/node/call.lua 的 onCanBeCast，复杂实例委托 other:canCast(self.value)，非复杂未定义类型不新增放宽。
+- 数字：98 → 97（移除 utility.lua:713 一条 / 新增 0）；全量 --test 绿、求值溢出 0。
+- 试过未采用：无失败实现方案；不改 Array 或 Table 转换、不在 provider 特判、不修改目标注解。
+- 状态：成立（2026-10-10，change array-index-table-cast）
+
+## T6 新 VM 诊断只对封闭结构与可判定比较报告类型问题
+
+- 断言：`undefined-field` 对类（`abstract.classes`）、注解记录（`abstract.fields`）以及普通表值的具名字段读取都检查，三者均以 `getFieldStatus` 为 `missing` 才报；`---@param t table`、`table<string, integer>` 一类注解表、动态键写入、非表基值、普通表上的方法读取与方括号键读取仍按不可判定跳过。`need-check-nil` 对读点值显式包含 `nil` 成员时报告；`any` 不算（2026-12-06 用户确认继续保持此规则），无类型且无初始化的局部按 flow 求得 `nil` 并报告；无初始来源且值未能判定的形参、变参和循环变量不视为 `nil`。`assign-type-mismatch` 只比较声明了 `---@type`/`---@class` 的目标，实际值为 `nil` 或求值未完成时跳过；`param-type-mismatch` 比较实参值与签名槽位期望类型，重载任一接受即通过，变参槽位复用末位条目；`return-type-mismatch` 跳过调用与 `...` 返回表达式。所有比较使用 `ls.vm.canCast`，无法判定（返回 `nil`）时不报告。
+- 证据：`test/feature/diagnostic-vm.lua`（普通表：字面量命中 `t.foo` 不报、缺失 `t.bar`／空字面量／`timeout` 拼错 `timout`／函数返回表／数组字面量／经别名读取／写 `bar` 后读 `baz`／全局表／嵌套 `t.a.c` 与 `t.zz.a`／读点早于写入均报且带 `<?...?>` 范围标记；`t.bar = 1` 后读取、条件写入、`---@param t table`、`t[k] = 1`、`t:m()`、`t['bar']`、`table<string, integer>` 均不报；`t.a, t.b = 1` 时 `t.b` 报；类字段命中/缺失、显式 nil 与 `any` 对照（包括 any 接收者读取不报告）、无类型未初始化局部的精确接收者范围回归，以及赋值与参数/返回的不匹配与兼容）。
+- 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`need-check-nil.lua`、`assign-type-mismatch.lua`、`param-type-mismatch.lua`、`return-type-mismatch.lua`；槽位期望类型见 `signature-info.lua` 的 `expectedOf`。`undefined-field` 的写入目标排除按 `assign` 目标序列与函数声明目标收集，`isCheckable` 按 `kind == 'field'` 区分字段与方法，普通表分支只接受无元表的裸表值。
+- 边界：普通表值与类值对已知基础标量类型可判定不相容；类值到 `function` 目标仍可能返回未判定。具名记录结构比较见 T17。普通表的跨函数字段写入（`local function g() t.bar = 1 end; g(); print(t.bar)`）VM 仍视为缺失，属已知限制，用例未固化。
+- 状态：成立（2026-12-05；普通表与类值的基础类型比较由 `test/vm/type-compatibility.lua` 和 `test/feature/diagnostic-vm.lua` 验证；跨函数写入限制见边界）。D3 判空规则于 2026-12-06 更新并通过 `feature.diagnostic-vm`。
+
+## T7 `need-check-nil` 按局部变量的读取位置判断
+
+- 断言：可空形参通过提前返回的判空守卫后，第一次点号读取不报；显式重新赋 `nil` 后，第二次点号读取报告一次，范围覆盖接收者。无类型且无初始化的局部在读点求得 `nil` 时也报告；无初始来源且不能判定求值的形参、变参和循环变量不能误当作 `nil`。
+- 证据：`test/feature/diagnostic-vm.lua` 的可空记录形参对照及无类型未初始化局部回归。
+- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 消费 `VM:evaluate` 的读点值，并排除无初始来源且无法判定的参数和循环变量；`script/vm/semantic.lua` 在读点应用流分析结果。
+- 状态：成立（2026-12-06）；更新 provider 处理 flow 已求得的局部 `nil`，通过 `feature.diagnostic-vm` 与 `tools.facts`，未跑外部基线。
+
+## T8 普通下标与短路守卫的判空诊断
+
+- 断言：普通下标与点号共享 `field` 节点；可空数组形参直接取下标时报，提前返回守卫后不报。简单 `and` 与判空 `or` 的右侧点号访问不报；以 `not` 检查可空记录的守卫也适用，`or` 右侧与提前退出后的字段读取均不报。
+- 证据：`test/feature/diagnostic-vm.lua` 的五条回归。另曾实测把提前返回换成分支内给可空数组形参赋非空默认值，合流读取仍误报一条；修复见 T9。
+- 代码：`script/parser/expression.lua` 的 `fieldAccess` 为普通下标生成 `field`；`script/vm/semantic.lua` 的 `evaluateInitializer` 优先读取形参类型，早于 `graph.valueReads` 的合流路径。
+- 状态：五条回归通过（2026-12-03）；真值守卫用例只验证读取位置，不依赖闭包写入传播。
+
+## T9 判空分支写入非空默认值
+
+- 断言：可空数组形参用表字面量补默认值后，合流下标读取不报；可空右值仍报。布尔形参赋 `false` 也能排除 `nil`，但之后用可空值覆盖会撤销该事实。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/vm/narrowing.lua`。修改前表字面量默认值用例误报一条。
+- 代码：`script/vm/flow.lua` 为普通赋值中语法可证非空的右值建立新事实，沿可达边合流；诊断 provider 不变。
+- 状态：成立（2026-12-03）；未跑外部基线。
+
+## T10 判空守卫后的分支与闭包读取
+
+- 断言：提前返回守卫后的同类型 `@cast`、连续条件提前返回后的字段读取，以及闭包内对可空外层局部进行判空后的字段读取或方法调用，均不报 `need-check-nil`。
+- 证据：`test/feature/diagnostic-vm.lua` 的四条回归。
+- 代码：`script/feature/diagnostic/providers/need-check-nil.lua` 读取 VM 已收窄的接收者类型。
+- 状态：成立（2026-12-03）；仅迁测试，未跑外部基线。
+
+## T11 动态键删除与多返回值判空
+
+- 断言：给非空表的动态键写 `nil`，随后读取该键不报接收者可空；仅判定同一次调用的另一个返回值，不会消除对可空接收者的告警。对接收者本身判空后，再判断另一返回值不会让告警重新出现。
+- 证据：`test/feature/diagnostic-vm.lua` 的动态键删除与多返回值正反用例。
+- 状态：成立（2026-12-03）；仅迁测试，未跑外部基线。
+
+## T12 比较分支与泛型迭代器的判空诊断
+
+- 断言：字符串解析循环在 `>` 比较分支与循环退出后不产生伪 `need-check-nil`；泛型 `for-in` 迭代器从 `V[]` 形参返回元素 `V` 时，具名字段读取不应因循环变量误含 `nil` 而报告判空。
+- 证据：`test/feature/diagnostic-vm.lua` 的比较条件循环与泛型迭代器两条例子。
+- 旧引擎证据（Git `e9e6ab8fc`）：`test/feature/diagnostic/need-check-nil.lua` 中启用的同形用例。
+- 代码：`script/vm/semantic.lua` 的循环变量求值消费 `VM.Graph.loopVariables` 与迭代器返回槽；`script/feature/diagnostic/providers/need-check-nil.lua` 仅在读点值显式包含 `nil` 时报告。
+- 边界：旧文件中 `if false then` 下的行尾探针不属于当前启用回归；闭包写入与闭包内判空是不同能力，本事实不证明闭包赋值传播。
+- 状态：成立（2026-12-03）；仅迁移两条测试，诊断套件和全量测试通过，未跑外部基线。
+
+## T13 数值循环变量与整数索引求值
+
+- 断言：数值 `for` 的控制表达式均为整数时，循环变量求值为 `integer`；因此 `for i = 1, #list` 中读取注解数组 `T[]` 的 `list[i]` 得到 `T`，不应因循环变量缺少 VM 值而误报 `need-check-nil`。整数键读取固定元组时合并全部槽位并保留显式 `nil`：`[T, nil, T]` 与 `[T, T, nil]` 得到 `T | nil`，`[T, T]` 得到 `T`。
+- 证据：`test/vm/evaluation.lua` 的数组循环变量与三种元组读取回归；`test/feature/diagnostic-vm.lua` 的 `N[]` 数字索引循环回归。
+- 代码：`script/vm/ast.lua` 记录数值循环控制表达式；`script/vm/signature-overload.lua` 按控制值类型求循环变量；`script/vm/field.lua` 按数组元素或元组槽位响应整数索引。
+- 状态：成立（2026-12-03）；`vm.evaluation` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+
+## T14 Lua 5.5 命名变参包的元素与长度类型
+
+- 断言：Lua 5.5 的命名变参 `...args` 在 `---@param ... T` 或 `---@vararg T` 下，整数索引读取为 `T`，`args.n` 读取为 `integer`。
+- 证据：`test/feature/diagnostic-vm.lua` 的命名变参错配、兼容、长度字段与 `---@vararg` 用例；测试在首次快照前切换到 Lua 5.5，并只断言关注的诊断码。
+- 代码：`script/vm/ast.lua` 将命名变参名关联到所属函数；`script/vm/semantic.lua` 构造整数索引表并添加 `n: integer` 字段；`script/vm/signature.lua` 求变参元素类型；`script/vm/field.lua` 求字段值。
+- 状态：成立（2026-12-03）；`feature.diagnostic-vm` 与全量测试通过，未跑外部基线。
+
+## T15 LuaCats `-` 类型差集参与签名相容性
+
+- 断言：类型注解 `A - B` 从 A 的联合成员中排除可确认能转为 B 的成员；`any`、`unknown` 与未判定成员保留。`number - nil` 等价于 `number`，可用于返回签名的类型比较。
+- 证据：`test/vm/type-compatibility.lua` 覆盖 `number - nil`、联合成员差集、`any` 保留及函数类型签名；`test/parser/snapshot.lua` 覆盖差集语法；`test/feature/diagnostic-vm.lua` 覆盖 `number - nil` 返回 `1` 不报、返回 `'str'` 报错。
+- 代码：`script/vm/annotation.lua` 求值 `cat-subtract`；`script/vm/signature.lua` 将差集节点作为可求值的固定签名类型。
+- 状态：成立（2026-12-04）；原 `~` 拼写已统一改为 `-`，VM 类型相容性、解析与诊断定向测试通过，未跑外部基线。
+
+## T16 数组与整数索引表之间的类型相容
+
+- 断言：数组源值转为 `table<integer, V>` 时，整数索引必须能转入目标键类型，数组元素必须能转入目标值类型；有明确整数索引的单索引表转为数组时，索引和值也必须与目标元素类型相容。任一明确不相容返回 `false`，可判定兼容返回 `true`，未判定保持 `nil`。
+- 证据：`test/vm/type-compatibility.lua` 覆盖数组元素与键域冲突、兼容、未判定元素，以及整数索引表到数组的元素冲突/兼容；同时验证 `table<any, number>` 与 `number[]` 双向兼容。`test/feature/diagnostic-vm.lua` 覆盖数组传给 `table<integer, string>` 和 `table<integer, string>` 传给 `number[]` 的 `param-type-mismatch`。
+- 代码：`script/vm/type.lua` 的 `canCast` 分别比较数组源到索引表目标、索引表源到数组目标；诊断 provider 继续消费 `ls.vm.canCast`，不加专属判断。
+- 边界：本事实不涵盖未知键域与多索引表的全部组合，也不扩展类字段的复合结构比较。
+- 状态：成立（2026-12-05）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+
+## T17 已知具名记录按结构宽相容
+
+- 断言：`ls.vm.canCast` 对完整具名记录按字段结构比较：源值包含目标必需字段且字段值可相容才接受；源可选字段不能满足目标必需字段；目标可选字段可以缺席；多余源字段允许。含宽动态字符串键的普通表构造值若未静态提供目标必需字段，返回 `false`；索引键域无法覆盖目标必需字段时也返回 `false`；宽字符串索引表不能保证必需具名字段存在，同样返回 `false`。`any` 动态键及未知源形状返回 `nil`；已知缺失或类型冲突返回 `false`。
+- 证据：`test/vm/type-compatibility.lua` 覆盖表字面量、嵌套记录、额外字段、必需/可选字段、字段类型冲突、动态键、数值与字符串索引表及注解 `table` 未知形状，并断言严格子类型结果；`table<string, integer>`、`table<string, string>` 及包含宽字符串键的多索引表对必需记录均返回 `false`，`any` 动态键、可选目标及已有必需字段混合索引仍为 `nil`。`test/feature/diagnostic-vm.lua` 验证字符串索引表在赋值、实参和返回值处报告类型不匹配；可选目标和 `any` 动态键不报告。
+- 代码：`script/vm/type.lua` 的 `canCast` 在基础类型比较前消费记录字段结构，识别动态字符串键、索引键域与宽字符串索引不能保证必需字段；诊断继续通过 `ls.vm.canCast` 查询，不在 provider 特判。
+- 边界：`any` 动态键保留未判定；类字段及记录与元组等其他复合形状仍需逐项确认；数组元素记录按本事实的字段规则递归比较。未来允许字符串索引表转换的选项尚未设计。
+- 状态：成立（2026-12-08 更新字符串索引表规则）；目标工程语义诊断入口尚未恢复，基线不可测。
+
+## T18 类、数组与元组的历史结构相容及返回读点物化
+
+- 断言：类目标接受真正的空表（包括字段赋 `nil` 后的空表）；非空记录可在至少一个目标字段重叠且重叠值相容时按历史规则宽限缺失字段，但非空无交集记录不兼容，数字槽表不能当作空表。数组到数组比较元素，固定元组按槽位比较；数组到固定元组逐槽检查元素，固定元组到数组要求每个槽都相容。返回类型诊断在返回读点物化确定的表写入，并保留调用签名的联合与 `nil` 成员；条件或未知形状保持未完成，不报告。
+- 证据：`test/vm/type-compatibility.lua` 覆盖类空表、nil 写入后空表、部分重叠、无交集、数字槽、字段冲突、数组、元组和调用返回写入；`test/feature/diagnostic-vm.lua` 覆盖数组槽与具名记录分别由调用签名产生联合值时的 `return-type-mismatch`。
+- 代码：`script/vm/type.lua` 比较记录、类、数组与元组形状；`script/vm/field.lua` 在显式启用的返回形状求值中区分确定字段与 nilable 值；`script/vm/ast.lua` 记录读点字段作用域；`script/feature/diagnostic/providers/return-type-mismatch.lua` 消费物化结果并只对完整比较报告。
+- 边界：本事实不涵盖跨函数调用副作用、动态或条件字段写入，也不把未完成比较判成不兼容。
+- 状态：成立（2026-12-04）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+
+## T19 类值与基础类型的明确相容结果
+
+- 断言：`ls.vm.canCast` 对类值到已知基础标量类型、已知非表值到类目标返回 `false`；类值到 `table`、`any` 或 `unknown` 返回 `true`；到 `function` 保留未判定并跳过诊断（用户确认保持此边界，当前未建模 `__call` 可调用性）。源联合含 `any` 成员时整体按 `any` 放行，即使其他成员不相容。
+- 证据：`test/vm/type-compatibility.lua` 覆盖类值到 `string`/`table`、数值到类目标及 `类 | any` 到 `string`；`test/feature/diagnostic-vm.lua` 覆盖无 `any` 的类字段返回报错、含 `any` 的对照不报、类标注目标绑定数值时报错、类整数索引字段传给 `string` 形参时报错，以及未知/其他类名字面量和字符串传给类形参时报错。
+- 代码：`script/vm/type.lua` 的 `canCast` 对源类与基础目标给出明确结果，并在比较源联合前吸收 `any` 成员；诊断 provider 继续共用 `ls.vm.canCast`。
+- 边界：类值到 `function` 返回 `nil` 是已确认的保守边界；本事实不扩展类与其他复合目标的比较。
+- 状态：成立（2026-12-05）；`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过，未跑外部基线。
+
+## T20 参数诊断中的泛型约束与迭代器元素类型
+
+- 断言：参数诊断对尚未实例化的泛型形参只使用显式约束比较实参；无约束或约束求值未完成时，不将泛型名当作具体类型。泛型 `for-in` 通过迭代器签名推断元素类型，元素可选字段传给必填形参时在字段实参处报告 `param-type-mismatch`。内联函数类型的多返回槽需括号包住，避免后续槽位被解析为外层返回。
+- 证据：`test/feature/diagnostic-vm.lua` 覆盖 `Item[]` 传给 `T:table` 不误报、`T:table` 拒绝数值、`T: false` 拒绝 `true`、无约束 `T` 接受数值、`item.uri` 精确范围报错，以及 `pairs(table | nil)` 仅在外层参数处报告；迁移回归将内联迭代器签名写为 `: (K, V)`。`test/vm/evaluation.lua` 断言迭代元素为 `Item`、可选字段为 `Uri | nil`，并验证正确分组的 `pairs` 签名求得循环变量。
+- 代码：`script/feature/diagnostic/providers/param-type-mismatch.lua` 从泛型签名约束求期望类型；`script/vm/signature-overload.lua` 按迭代器返回签名求循环变量，`script/vm/field.lua` 保留可选字段的 `nil`。
+- 状态：成立（2026-12-05）；`vm.evaluation` 与 `feature.diagnostic-vm` 定向测试通过。
+
+## T21 重载诊断按联合成员覆盖
+
+- 断言：若无单个重载接受整个联合实参，则逐成员检查；每个成员至少被一个重载接受时不报告 `param-type-mismatch`，存在未覆盖成员时报告。先复用整联合 `canCast`，保留含 `any` 联合的顶类型语义。
+- 证据：`test/feature/diagnostic-vm.lua` 验证 `1 | 2` 分别被 `1` 与 `2` 重载覆盖时不报、`1 | 3` 有未覆盖成员时报告；同套件还覆盖类值联合 `any` 的放行。
+- 代码：`script/feature/diagnostic/providers/param-type-mismatch.lua` 先检查整联合，再将未覆盖联合分配到重载集合逐成员匹配。
+- 状态：成立（2026-12-05）；`feature.diagnostic-vm` 定向测试通过。
+
+## T22 泛型约束从部分兼容联合恢复绑定
+
+- 断言：泛型实参联合中有成员不满足显式约束时，推导绑定过滤不相容成员；兼容成员仍参与绑定。参数诊断继续使用原始实参联合，不能因推导恢复而把不相容成员视为合法。
+- 证据：`test/vm/evaluation.lua` 验证 `table<string, integer> | nil` 传给 `T:table` 后 `T` 保留具名索引和值类型，并覆盖受约束变参；同文件验证 `T:number` 从 `42` 与 `[21, false]` 推导为 `42 | 21`。`test/feature/diagnostic-vm.lua` 验证 `pairs(table | nil)` 仍报告参数不匹配。
+- 代码：`script/vm/signature.lua` 的 `constrainedCandidate` 只从约束比较明确不相容的联合成员中恢复绑定候选；诊断 provider 仍求值原始实参。
+- 状态：成立（2026-12-05）；`vm.evaluation`、`feature.diagnostic-vm` 与 `tools.facts` 定向测试通过。
+
+## T23 跨函数表写入不推导数组元素类型
+
+- 断言：普通空表不能根据兄弟函数或闭包中的 `#t + 1` 写入推导数组元素类型；反向循环中的索引读取不因这些跨函数写入而变成已知元素。显式标注为 `T[]` 后，整数索引仍求得 `T`。
+- 证据：`test/feature/diagnostic-vm.lua` 对未标注的线程表断言读取处报告 `param-type-mismatch`，并对显式 `thread[]` 的同形逆序遍历断言不报告；`test/vm/evaluation.lua` 断言数组经具名表字段读取仍为 `thread`。
+- 代码：`script/vm/field.lua` 的 `relevantFieldWrites` 仅收集读点可达写入及当前读作用域的祖先作用域写入；数组整数索引类型由注解数组值提供。
+- 状态：成立（2026-12-05）；`vm.evaluation` 与 `feature.diagnostic-vm` 定向测试通过。
+
+## T24 共享环境表中的函数声明参与字段求值
+
+- 断言：默认共享环境中的嵌套函数声明（如 `function io.open(...) end`）同时作为根表字段写入记录；读取共享全局表时，合并可见的嵌套字段后可取得函数签名。`string?` 返回值经 nil 守卫后可传给 `string` 形参；未守卫可空值及错误数字实参仍报告 `param-type-mismatch`。
+- 证据：`test/feature/diagnostic-vm.lua` 通过 `--!include` 声明最小 `io.open`、`package.searchpath` 签名和 `package.path` 字段，断言两个调用求值为函数签名，并精确核对守卫、未守卫及错误实参诊断。
+- 代码：`script/vm/ast.lua` 将默认共享环境下的嵌套函数声明登记为根名与字段路径；`script/vm/field.lua` 在读点可见范围内将其合并进共享环境表。
+- 状态：成立（2026-12-05）；`feature.diagnostic-vm` 定向测试通过。不覆盖真实标准库 meta 模板的类字段绑定。
+
+## T25 元表对象的嵌套数字字段赋值诊断
+
+- 断言：自引用 `__index` 元表上的数字字段和嵌套数字字段赋给 `string` 声明时，保留具体数字值并报告 `assign-type-mismatch`；显式泛型签名的嵌套字段求值仍返回具体值。
+- 证据：`test/feature/diagnostic-vm.lua` 以直接字段和嵌套字段正例精确标记局部名；`test/vm/evaluation.lua` 验证显式泛型 `T & MT['__index']` 下 `object.nested.inherited` 为 `8`。
+- 代码：`script/feature/diagnostic/providers/assign-type-mismatch.lua` 的局部声明赋值改用 `feature.diagnostic.assignment.split`，与赋值和多返回槽共用右值切分。
+- 状态：成立（2026-12-05）；`feature.diagnostic-vm` 与 `vm.evaluation` 定向测试通过。元表实现仍通过签名表达，不添加名称特判或固定 `setmetatable` 分派。
+
+## T26 嵌套记录、元组和数组赋值冲突
+
+- 断言：嵌套具名记录、固定元组槽位和数组元素与声明目标存在明确冲突时，`assign-type-mismatch` 报告；兼容结构继续按共享相容规则判定。
+- 证据：`test/feature/diagnostic-vm.lua` 精确覆盖嵌套记录中的数字赋给字符串、元组的坏槽位及数组混合元素。
+- 代码：`script/feature/diagnostic/providers/assign-type-mismatch.lua` 复用局部和全局赋值切分后调用 `ls.vm.canCast`；复合结构判定由 `script/vm/type.lua` 及注解求值提供。
+- 状态：成立（2026-12-05）；定向诊断套件通过。
+
+## T27 泛型映射表参数保留结构并推导键
+
+- 断言：泛型函数体内 `table<K, V>` 形参保留索引结构；未绑定泛型按 `any` 代入，显式约束按约束类型代入。数组实参传给该泛型参数时，调用推导将 `K` 绑定为 `integer`，并按元素类型推导 `V`。
+- 证据：`test/vm/evaluation.lua` 验证函数体形参的索引键和值类型、`K: integer` 约束，以及 `inferKey(number[])` 返回 `integer`；`test/feature/diagnostic-vm.lua` 验证数组实参传给 `table<K, number>` 和 `table<K, number>` 形参传给数组参数均不报告 `param-type-mismatch`；`test/vm/type-compatibility.lua` 验证 `table<any, number>` 与 `number[]` 双向兼容。
+- 代码：`script/vm/signature.lua` 的 `evaluateParameter` 以泛型绑定重新求值复合形参表达式；`Inference:inferCompoundArgument` 将 `table<K, V>` 拆成键和值节点，数组实参以 `integer` 和元素类型分别提供候选，再由 `addCandidate` 绑定泛型。
+- 状态：成立（2026-12-06）；`vm.evaluation`、`vm.type-compatibility` 与 `feature.diagnostic-vm` 定向测试通过。
+
+## T28 空表注解与缺字段
+
+- 断言：空表注解求为没有已声明字段的记录，读取具名缺失字段得到 `nil` 并报告 `undefined-field`；宽泛 `table` 的缺字段保持未知、不报告该诊断。
+- 证据：`test/vm/evaluation.lua` 的空记录及缺字段读取；`test/feature/diagnostic-vm.lua` 的空记录与宽泛表正反例。
+- 代码：`script/vm/annotation.lua` 识别空记录；`script/vm/field.lua` 与 `script/feature/diagnostic/providers/undefined-field.lua` 使用现有记录字段规则。
+- 状态：成立（2026-12-06）；目标工程语义诊断入口尚未恢复，基线不可测。

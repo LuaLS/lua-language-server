@@ -21,15 +21,19 @@ end
 
 TEST_FRAME([[
 break
-]], function ()
-    local vfile = test.scope.vm:getFile(test.fileUri)
-    assert(vfile)
+]], function (_, uri, scope)
+    local document = scope:getDocument(uri)
+    assert(document)
 
     -- 等待后台事件触发的刷新完成，避免污染 mock 窗口
     ---@diagnostic disable-next-line: await-in-sync
     ls.await.sleep(0.5)
 
-    local file = vfile.diagnostic
+    local file = document.diagnostic
+    if not file then
+        file = New 'Feature.Diagnostic.File' (scope, uri)
+        document.diagnostic = file
+    end
     file.calculated = false
 
     local notifications = withMockServer(function ()
@@ -42,7 +46,7 @@ break
     assert(#notifications == 1, 'expected 1 notification, actual ' .. #notifications)
     local n = notifications[1]
     assert(n.method == 'textDocument/publishDiagnostics', tostring(n.method))
-    assert(n.params.uri == test.fileUri, tostring(n.params.uri))
+    assert(n.params.uri == uri, tostring(n.params.uri))
     assert(#n.params.diagnostics == 1, 'expected 1 diagnostic, actual ' .. #n.params.diagnostics)
     assert(n.params.diagnostics[1].code == 'break-outside', tostring(n.params.diagnostics[1].code))
 end)
@@ -50,35 +54,40 @@ end)
 TEST_FRAME([[
 local x = 1
 print(x)
-]], function ()
-    local vfile = test.scope.vm:getFile(test.fileUri)
-    assert(vfile)
+]], function (_, uri, scope)
+    local document = scope:getDocument(uri)
+    assert(document)
+    local file = document.diagnostic
+    if not file then
+        file = New 'Feature.Diagnostic.File' (scope, uri)
+        document.diagnostic = file
+    end
 
     local notifications = withMockServer(function ()
-        vfile.diagnostic:remove()
+        file:remove()
     end)
 
     assert(#notifications == 1, 'expected 1 notification, actual ' .. #notifications)
     local n = notifications[1]
     assert(n.method == 'textDocument/publishDiagnostics', tostring(n.method))
-    assert(n.params.uri == test.fileUri, tostring(n.params.uri))
+    assert(n.params.uri == uri, tostring(n.params.uri))
     assert(#n.params.diagnostics == 0, 'expected 0 diagnostics, actual ' .. #n.params.diagnostics)
 end)
 
 TEST_FRAME([[
 local x = 1
 print(x)
-]], function ()
-    local vfile = test.scope.vm:getFile(test.fileUri)
-    assert(vfile)
-    vfile.diagnostic = New 'Feature.Diagnostic.File' (vfile)
+]], function (_, uri, scope)
+    local document = scope:getDocument(uri)
+    assert(document)
+    document.diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
 
     -- 等待后台事件触发的刷新完成，避免污染 mock 窗口
     ---@diagnostic disable-next-line: await-in-sync
     ls.await.sleep(0.5)
 
     local notifications = withMockServer(function ()
-        vfile.diagnostic:contribute {
+        document.diagnostic:contribute {
             code    = 'new',
             level   = 1,
             start   = 0,

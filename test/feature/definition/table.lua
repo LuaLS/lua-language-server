@@ -29,21 +29,15 @@ t.<?x?>.y = 1
 
 TEST_DEF [[
 local t
-t.<!x!> = 1
-t.<?x?>()
+t[<!1!>] = 1
+t[<?1?>]()
 ]]
 
---TEST [[
---local t
---t[<!1!>] = 1
---t[<?1?>]()
---]]
-
---TEST [[
---local t
---t[<!true!>] = 1
---t[<?true?>]()
---]]
+TEST_DEF [[
+local t
+t[<!true!>] = 1
+t[<?true?>]()
+]]
 
 TEST_DEF [[
 local t
@@ -118,6 +112,12 @@ t.<?insert?>()
 --]]
 
 TEST_DEF[[
+local t = { insert = 1 }
+local y = {}
+local _ = y.<?insert?>
+]]
+
+TEST_DEF[[
 local t = {
     <!insert!> = 1,
 }
@@ -163,11 +163,10 @@ local t = f()
 t.<?x?>
 ]]
 
---TEST [[
---local t = { <!a!> }
---
---print(t[<?1?>])
---]]
+TEST_DEF [[
+local t = { <!a!> }
+local _ = t[<?1?>]
+]]
 
 TEST_DEF [[
 local t = {

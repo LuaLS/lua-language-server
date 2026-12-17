@@ -8,24 +8,15 @@ package.path = package.path.. ';./?.lua;./?/init.lua'
 test = {}
 
 test.arg = {}
+test.failures = {}
 
 require 'master'
-require 'scope'
-require 'config'
 require 'filesystem'
-require 'node'
 require 'vm'
-require 'custom'
-require 'file'
-require 'feature'
-require 'language-server.task'
-require 'language-server.progress'
 
 test.rootPath = ls.env.ROOT_PATH .. '/test_root'
 test.rootUri  = ls.uri.encode(test.rootPath)
 test.fileUri  = ls.uri.encode(test.rootPath .. '/unittest.lua')
-test.scope    = ls.scope.create('test', test.rootUri)
-test.scope.ready = true
 
 do
     local testTarget = ls.args.TEST
@@ -67,19 +58,18 @@ end
 --- 带过滤器的 require，只有 modname 匹配过滤器时才执行
 ---@param modname string
 function test.require(modname)
-    if test.filter then
-        -- 只运行前缀匹配的模块（含子模块）或精确匹配
-        if modname ~= test.filter
-            and modname:sub(1, #test.filter + 1) ~= test.filter .. '.'
-            and test.filter:sub(1, #modname + 1) ~= modname .. '.'
-        then
-            return
-        end
+    local selected = not test.filter
+                  or modname == test.filter
+                  or modname:sub(1, #test.filter + 1) == test.filter .. '.'
+    if not selected and test.filter:sub(1, #modname + 1) ~= modname .. '.' then
+        return
     end
     print(('[%s] 测试中...'):format(modname))
     local start = os.clock()
     testRequire(modname)
-    test.loadedAnyFile = true
+    if selected then
+        test.loadedAnyFile = true
+    end
     local elapsed = os.clock() - start
     if elapsed > 0.05 then
         print(('[%s] 测试完毕 (%.2fs)'):format(modname, elapsed))
@@ -106,15 +96,21 @@ ls.await.call(function ()
         ---@diagnostic disable-next-line
         lt = require 'test.ltest'
 
-        print('开始测试')
+        print('开始测试（基础工具、快照和进程内 LSP 测试）')
         test.require 'test.tools'
-        test.require 'test.config'
-        test.require 'test.parser'
-        test.require 'test.node'
-        test.require 'test.coder'
-        test.require 'test.feature'
+        test.require 'test.parser.lexical'
+        test.require 'test.parser.guide'
+        test.require 'test.parser.grammar'
+        test.require 'test.parser.syntax_check'
+        test.require 'test.parser.snapshot'
+        test.require 'test.parser.snapshot-grammar'
+        test.require 'test.vm'
         test.require 'test.project'
         test.require 'test.file'
+        test.require 'test.config'
+        test.require 'test.lsp.capability'
+        test.require 'test.lsp.hover'
+        test.require 'test.feature'
         if test.filter and not test.loadedAnyFile then
             error('过滤器 "' .. test.filter .. '" 没有匹配到任何测试文件，请检查路径是否正确')
         end
@@ -123,21 +119,25 @@ ls.await.call(function ()
     end)
     ls.await.sleep(1)
     ls.eventLoop.stop()
+    if suc and #test.failures > 0 then
+        suc = false
+        err = table.concat(test.failures, '\n')
+    end
     if suc then
         print('测试完成')
     else
         print('测试失败：\n' .. err)
-        if LAST_URI then
-            print('最后处理的文件：' .. LAST_URI)
+        local lastUri = rawget(_G, 'LAST_URI')
+        if type(lastUri) == 'string' then
+            print('最后处理的文件：' .. lastUri)
         end
-        if LAST_CODE then
-            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', LAST_CODE)
-            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_FLOW', LAST_FLOW)
-            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_PMAP', LAST_PMAP)
+        local lastCode = rawget(_G, 'LAST_CODE')
+        if type(lastCode) == 'string' then
+            ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', lastCode)
         end
     end
     thread.sleep(1000)
-    os.exit(true)
+    os.exit(suc)
 end)
 
 ls.eventLoop.start(function ()

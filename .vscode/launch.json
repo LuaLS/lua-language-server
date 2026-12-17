@@ -89,7 +89,7 @@
 			]
 		},
 		{
-			"name": "🎏test_external",
+			"name": "🎏project snapshot",
 			"type": "lua",
 			"request": "launch",
 			"stopOnEntry": false,
@@ -110,8 +110,8 @@
 				"script/class.lua"
 			],
 			"arg": [
-				"--test=project.external",
-				"--test_project=D:\\github\\vscode-lua\\server"
+				"--test=project.snapshot",
+				"--mem-limit=2"
 			]
 		},
 		{

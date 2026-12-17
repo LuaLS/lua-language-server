@@ -1,3 +1,5 @@
+require 'file'
+
 do
     -- 增量编辑：正常路径
     local uri = 'file:///root/sync-a.lua'

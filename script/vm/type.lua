@@ -1,0 +1,1121 @@
+---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string }
+---@alias VM.RecordField { name: string, value: VM.Value?, optional?: true, sources?: VM.Declarations }
+---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, sources?: VM.Declarations }
+
+---@class VM.Type
+---@field type string
+---@field array? VM.ValuePack
+---@field tuple? VM.ValuePack
+---@field indexer? VM.ValuePack
+---@field indexerSources? VM.Declarations
+---@field indexers? VM.IndexField[]
+---@field fields? VM.RecordField[]
+---@field typeSources? VM.Declarations
+---@field completionCode? string
+---@field classes? VM.TypeDeclaration[]
+---@field arguments? VM.ValuePack
+---@field aliases? VM.TypeDeclaration[]
+---@field owner? VM
+---@field generation? integer
+---@field callUri? Uri
+---@field real? number
+---@field imag? number
+local M = Class 'VM.Type'
+
+--- 初始化抽象类型及其可选的类声明。
+---@param name string
+---@param classes? VM.TypeDeclaration[]
+function M:__init(name, classes)
+    self.type    = name
+    self.classes = classes
+end
+
+--- 创建快照抽象类型。
+---@param name string
+---@param classes? VM.TypeDeclaration[]
+---@return VM.Type
+function ls.vm.createType(name, classes)
+    return New 'VM.Type' (name, classes)
+end
+
+--- 创建按整数下标读取的注解数组。
+---@param element? VM.Value
+---@return VM.Type
+function ls.vm.createArray(element)
+    local array = ls.vm.createType('table')
+    array.array = { element, n = 1 }
+    return array
+end
+
+--- 创建保留声明键和值的单索引表类型。
+---@param key? VM.Value
+---@param value? VM.Value
+---@param sources? VM.Declarations
+---@return VM.Type
+function ls.vm.createIndexTable(key, value, sources)
+    local result = ls.vm.createType('table')
+    result.indexer = { key, value, n = 2 }
+    result.indexerSources = sources
+    return result
+end
+
+--- 创建保留多条索引声明的表类型。
+---@param fields VM.IndexField[]
+---@return VM.Type
+function ls.vm.createMultiIndexTable(fields)
+    local result = ls.vm.createType('table')
+    result.indexers = fields
+    return result
+end
+
+--- 比较两个类型的宽窄；没有明确优先关系时返回 nil。
+---@param left? VM.Value
+---@param right? VM.Value
+---@return boolean?
+function ls.vm.isMoreSpecific(left, right)
+    local leftComplete, rightComplete
+    left, leftComplete = ls.vm.expandAliases(left)
+    right, rightComplete = ls.vm.expandAliases(right)
+    if not leftComplete or not rightComplete then
+        return nil
+    end
+    if ls.vm.sameTypeMember(left, right) then
+        return nil
+    end
+    local leftKind = ls.vm.valueType(left)
+    local rightKind = ls.vm.valueType(right)
+    if leftKind == 'any' then
+        return false
+    end
+    if rightKind == 'any' then
+        return true
+    end
+    local forward = ls.vm.isSubtype(left, right)
+    local backward = ls.vm.isSubtype(right, left)
+    if forward == true and backward == false then
+        return true
+    end
+    if forward == false and backward == true then
+        return false
+    end
+    return nil
+end
+
+--- 按具体键查找索引声明，精确匹配优先于类型匹配。
+---@param abstract VM.Type
+---@param key VM.Value
+---@param prefer? fun(left: VM.IndexField, right: VM.IndexField): boolean 宽窄不明确时的优先关系
+---@return VM.Value? value
+---@return boolean complete
+---@return boolean found
+---@return boolean? exact 精确匹配为 true，宽匹配无法确定时为 false
+---@return VM.IndexField? field 选中的声明
+function ls.vm.findIndexField(abstract, key, prefer)
+    local fields = abstract.indexers
+    if abstract.indexer then
+        fields = { { key = abstract.indexer[1], value = abstract.indexer[2], sources = abstract.indexerSources } }
+    end
+    if not fields then
+        return nil, true, false
+    end
+    local keys = {}
+    local exact
+    for index, field in ipairs(fields) do
+        local fieldKey, complete = ls.vm.expandAliases(field.key)
+        if not complete then
+            return nil, false, false
+        end
+        keys[index] = { fieldKey }
+        if not ls.vm.asType(fieldKey) and not ls.vm.asUnion(fieldKey)
+        and ls.vm.sameTypeMember(key, fieldKey) then
+            if exact then
+                return nil, false, false, true
+            end
+            exact = field
+        end
+    end
+    if exact then
+        return exact.value, true, true, true, exact
+    end
+    local matches = {}
+    for index, field in ipairs(fields) do
+        local compatible = ls.vm.canCast(key, keys[index][1])
+        if compatible == nil then
+            return nil, false, false, false
+        end
+        if compatible then
+            matches[#matches+1] = { field = field, key = keys[index][1] }
+        end
+    end
+    if #matches == 1 then
+        return matches[1].field.value, true, true, nil, matches[1].field
+    end
+    for _, candidate in ipairs(matches) do
+        local best = true
+        for _, other in ipairs(matches) do
+            if other ~= candidate then
+                local narrower = ls.vm.isMoreSpecific(candidate.key, other.key)
+                if narrower ~= true
+                and (narrower ~= nil or not prefer or not prefer(candidate.field, other.field)) then
+                    best = false
+                    break
+                end
+            end
+        end
+        if best then
+            return candidate.field.value, true, true, nil, candidate.field
+        end
+    end
+    if #matches > 0 then
+        return nil, false, false, false
+    end
+    return nil, true, false
+end
+
+--- 创建保留字段声明顺序的具名记录类型。
+---@param fields VM.RecordField[]
+---@return VM.Type
+function ls.vm.createRecord(fields)
+    local result = ls.vm.createType('table')
+    result.fields = fields
+    return result
+end
+
+--- 合并定义位置，不修改输入。
+---@param left? VM.Declarations
+---@param right? VM.Declarations
+---@return VM.Declarations?
+function ls.vm.mergeFieldSources(left, right)
+    if not left or left == right then
+        return right
+    end
+    if not right then
+        return left
+    end
+    local result = {}
+    for uri, nodes in pairs(left) do
+        result[uri] = nodes
+    end
+    for uri, nodes in pairs(right) do
+        local previous = result[uri]
+        if not previous then
+            result[uri] = nodes
+        else
+            local combined, seen = {}, {}
+            for _, list in ipairs { previous, nodes } do
+                for _, node in ipairs(list) do
+                    if not seen[node] then
+                        seen[node] = true
+                        combined[#combined+1] = node
+                    end
+                end
+            end
+            result[uri] = combined
+        end
+    end
+    return result
+end
+
+local sameSlot
+
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen table<table, table<table, VM.Value>>
+---@return VM.Value?
+local function mergeEqualFieldSources(left, right, seen)
+    if left == right then
+        return left
+    end
+    local a, b = ls.vm.asType(left), ls.vm.asType(right)
+    if not a or not b then
+        local x, y = ls.vm.asUnion(left), ls.vm.asUnion(right)
+        if not x or not y then
+            return left
+        end
+        local members = ls.vm.createUnion()
+        for index, member in x:each() do
+            for _, other in y:each() do
+                if ls.vm.sameTypeMember(member, other) then
+                    members[index] = mergeEqualFieldSources(member, other, seen)
+                    break
+                end
+            end
+        end
+        members.n = x.n
+        return members
+    end
+    local leftFields, rightFields = a.fields, b.fields
+    local leftTuple, rightTuple = a.tuple, b.tuple
+    local leftIndex, rightIndex = a.indexer, b.indexer
+    local leftIndexes, rightIndexes = a.indexers, b.indexers
+    if not (leftFields and rightFields or leftTuple and rightTuple
+        or leftIndex and rightIndex or leftIndexes and rightIndexes
+        or a.typeSources or b.typeSources) then
+        return left
+    end
+    seen[a] = seen[a] or {}
+    if seen[a][b] then
+        return seen[a][b]
+    end
+    local result = ls.vm.createType(a.type)
+    for key, value in pairs(a) do
+        result[key] = value
+    end
+    seen[a][b] = result
+    result.typeSources = ls.vm.mergeFieldSources(a.typeSources, b.typeSources)
+    if leftIndex and rightIndex then
+        result.indexer = {
+            mergeEqualFieldSources(leftIndex[1], rightIndex[1], seen),
+            mergeEqualFieldSources(leftIndex[2], rightIndex[2], seen),
+            n = 2,
+        }
+        result.indexerSources = ls.vm.mergeFieldSources(a.indexerSources, b.indexerSources)
+    end
+    if leftIndexes and rightIndexes then
+        local indexes = {}
+        local used = {}
+        for index, field in ipairs(leftIndexes) do
+            indexes[index] = field
+            for otherIndex, other in ipairs(rightIndexes) do
+                if not used[otherIndex]
+                and sameSlot(field.key, other.key, {})
+                and sameSlot(field.value, other.value, {}) then
+                    used[otherIndex] = true
+                    indexes[index] = {
+                        key = mergeEqualFieldSources(field.key, other.key, seen),
+                        value = mergeEqualFieldSources(field.value, other.value, seen),
+                        sources = ls.vm.mergeFieldSources(field.sources, other.sources),
+                    }
+                    break
+                end
+            end
+        end
+        result.indexers = indexes
+    end
+    if leftFields and rightFields then
+        local fields = {}
+        for index, field in ipairs(leftFields) do
+            fields[index] = field
+            for _, other in ipairs(rightFields) do
+                if field.name == other.name then
+                    fields[index] = {
+                        name = field.name,
+                        optional = field.optional,
+                        value = mergeEqualFieldSources(field.value, other.value, seen),
+                        sources = ls.vm.mergeFieldSources(field.sources, other.sources),
+                    }
+                    break
+                end
+            end
+        end
+        result.fields = fields
+    end
+    if leftTuple and rightTuple then
+        local tuple = { n = leftTuple.n }
+        for index = 1, tuple.n do
+            tuple[index] = mergeEqualFieldSources(leftTuple[index], rightTuple[index], seen)
+        end
+        result.tuple = tuple
+    end
+    return result
+end
+
+--- 合并已判为同型的值所携带的字段来源。
+---@param left? VM.Value
+---@param right? VM.Value
+---@return VM.Value?
+function ls.vm.mergeEqualFieldSources(left, right)
+    return mergeEqualFieldSources(left, right, {})
+end
+
+--- 创建保留槽位数量的固定元组类型。
+---@param slots VM.ValuePack
+---@return VM.Type
+function ls.vm.createTuple(slots)
+    local tuple = ls.vm.createType('table')
+    tuple.tuple = slots
+    return tuple
+end
+
+--- 取得抽象类型对象；普通 Lua 值返回 nil。
+---@param value? VM.Value
+---@return VM.Type?
+function ls.vm.asType(value)
+    if getmetatable(value) == M then
+        ---@cast value VM.Type
+        return value
+    end
+end
+
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen? table<VM.Type, table<VM.Type, true>>
+---@return boolean
+sameSlot = function (left, right, seen)
+    local leftUnion, rightUnion = ls.vm.asUnion(left), ls.vm.asUnion(right)
+    if not leftUnion and not rightUnion then
+        return ls.vm.sameTypeMember(left, right, seen)
+    end
+    if not leftUnion or not rightUnion or leftUnion.n ~= rightUnion.n then
+        return false
+    end
+    for _, member in leftUnion:each() do
+        local found = false
+        for _, other in rightUnion:each() do
+            if ls.vm.sameTypeMember(member, other, seen) then
+                found = true
+                break
+            end
+        end
+        if not found then
+            return false
+        end
+    end
+    return true
+end
+
+---@param leftType VM.Type
+---@param rightType VM.Type
+---@param seen table<VM.Type, table<VM.Type, true>>
+---@return boolean
+local function sameAbstractType(leftType, rightType, seen)
+    if leftType.type == 'imaginary' then
+        return leftType.real == rightType.real and leftType.imag == rightType.imag
+    end
+    local leftSlots, rightSlots = leftType.array or leftType.tuple, rightType.array or rightType.tuple
+    if leftType.indexer or rightType.indexer then
+        local a, b = leftType.indexer, rightType.indexer
+        if not a or not b or not sameSlot(a[1], b[1], seen) or not sameSlot(a[2], b[2], seen) then
+            return false
+        end
+    elseif leftType.indexers or rightType.indexers then
+        local leftFields, rightFields = leftType.indexers, rightType.indexers
+        if not leftFields or not rightFields or #leftFields ~= #rightFields then
+            return false
+        end
+        local used = {}
+        for _, field in ipairs(leftFields) do
+            local matched
+            for index, other in ipairs(rightFields) do
+                if not used[index]
+                and sameSlot(field.key, other.key, seen)
+                and sameSlot(field.value, other.value, seen) then
+                    used[index] = true
+                    matched = true
+                    break
+                end
+            end
+            if not matched then
+                return false
+            end
+        end
+    end
+    if (leftType.indexer or leftType.indexers)
+    and not (leftType.fields or rightType.fields or leftSlots or rightSlots) then
+        return true
+    end
+    if leftType.fields or rightType.fields then
+        local leftFields, rightFields = leftType.fields, rightType.fields
+        if not leftFields or not rightFields or #leftFields ~= #rightFields then
+            return false
+        end
+        for _, field in ipairs(leftFields) do
+            local matched
+            for _, other in ipairs(rightFields) do
+                if field.name == other.name then
+                    matched = other
+                    break
+                end
+            end
+            if not matched
+            or field.optional ~= matched.optional
+            or not sameSlot(field.value, matched.value, seen) then
+                return false
+            end
+        end
+        if not leftSlots and not rightSlots then
+            return true
+        end
+    end
+    if leftSlots or rightSlots then
+        if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n
+        or (leftType.array ~= nil) ~= (rightType.array ~= nil) then
+            return false
+        end
+        for index = 1, leftSlots.n do
+            if not sameSlot(leftSlots[index], rightSlots[index], seen) then
+                return false
+            end
+        end
+        return true
+    end
+    local leftClasses, rightClasses = leftType.classes or leftType.aliases, rightType.classes or rightType.aliases
+    local leftArguments, rightArguments = leftType.arguments, rightType.arguments
+    if leftArguments or rightArguments then
+        if not leftArguments or not rightArguments or leftArguments.n ~= rightArguments.n then
+            return false
+        end
+        for index = 1, leftArguments.n do
+            if not sameSlot(leftArguments[index], rightArguments[index], seen) then
+                return false
+            end
+        end
+    end
+    if leftType.owner ~= rightType.owner or leftType.generation ~= rightType.generation
+    or leftType.callUri ~= rightType.callUri then
+        return false
+    end
+    if not leftClasses or not rightClasses then
+        return leftClasses == rightClasses
+    end
+    if #leftClasses ~= #rightClasses then
+        return false
+    end
+    for index, declaration in ipairs(leftClasses) do
+        local other = rightClasses[index]
+        if declaration.uri ~= other.uri or declaration.node ~= other.node then
+            return false
+        end
+    end
+    return true
+end
+
+--- 判断两个非联合成员是否同型，不比较字段来源。
+---@param left? VM.Value
+---@param right? VM.Value
+---@param seen? table<VM.Type, table<VM.Type, true>>
+---@return boolean
+function ls.vm.sameTypeMember(left, right, seen)
+    if left == right then
+        return true
+    end
+    local leftType, rightType = ls.vm.asType(left), ls.vm.asType(right)
+    if not leftType or not rightType or leftType.type ~= rightType.type then
+        return false
+    end
+    seen = seen or {}
+    local rights = seen[leftType]
+    if not rights then
+        rights = {}
+        seen[leftType] = rights
+    elseif rights[rightType] then
+        return true
+    end
+    rights[rightType] = true
+    local same = sameAbstractType(leftType, rightType, seen)
+    rights[rightType] = nil
+    return same
+end
+
+local basicTypes = {
+    ['any'] = true, ['unknown'] = true, ['never'] = true, ['nil'] = true,
+    ['integer'] = true, ['float'] = true, ['number'] = true, ['imaginary'] = true,
+    ['boolean'] = true, ['string'] = true,
+    ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true,
+}
+local integerType = ls.vm.createType 'integer'
+
+---@param value? VM.Value
+---@param abstract? VM.Type
+---@return string?
+local function basicKind(value, abstract)
+    if abstract then
+        if not abstract.classes and basicTypes[abstract.type] then
+            return abstract.type
+        end
+        if not abstract.classes and not abstract.aliases
+        and not abstract.array and not abstract.tuple
+        and not abstract.indexer and not abstract.indexers
+        and not abstract.fields and not abstract.arguments then
+            return abstract.type
+        end
+        return nil
+    end
+    if ls.vm.isFunctionSignature(value) then
+        return 'function'
+    end
+    local kind = type(value)
+    if kind == 'number' then
+        return math.type(value)
+    end
+    if kind == 'table' then
+        return 'table'
+    end
+    if basicTypes[kind] then
+        return kind
+    end
+end
+
+---@param value? VM.Value
+---@param abstract? VM.Type
+---@param asSource? boolean
+---@return VM.RecordField[]?
+local function recordFields(value, abstract, asSource)
+    if abstract then
+        if abstract.aliases or abstract.indexer or abstract.indexers then
+            return nil
+        end
+        if abstract.classes then
+            local owner = abstract.owner
+            if not owner or abstract.generation ~= owner.generation then
+                return nil
+            end
+            return ls.vm.getNamedRecordFields(owner, value)
+        end
+        if abstract.type ~= 'table' then
+            return nil
+        end
+        if abstract.array or abstract.tuple then
+            if not asSource then
+                return nil
+            end
+            return abstract.fields or {}
+        end
+        return abstract.fields
+    end
+    if type(value) ~= 'table' or getmetatable(value) ~= nil then
+        return nil
+    end
+    local fields = {}
+    for key, member in pairs(value) do
+        local kind = type(key)
+        if kind == 'string' then
+            fields[#fields+1] = { name = key, value = member }
+        elseif kind ~= 'number' and kind ~= 'boolean' then
+            return nil
+        end
+    end
+    return fields
+end
+
+local canCast
+
+---@param source? VM.Value
+---@param sourceFields VM.RecordField[]
+---@param target? VM.Value
+---@param targetFields VM.RecordField[]
+---@param strict boolean
+---@param partialClass boolean
+---@param emptyClassValue boolean
+---@param seen table<table, table<table, true>>
+---@param depth integer
+---@return boolean?
+local function compareRecordFields(source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth)
+    local sourceKey = assert(source)
+    local targetKey = assert(target)
+    local targets = seen[sourceKey]
+    if targets and targets[targetKey] then
+        return true
+    end
+    if not targets then
+        targets = {}
+        seen[sourceKey] = targets
+    end
+    targets[targetKey] = true
+    local function finish(result)
+        targets[targetKey] = nil
+        if not next(targets) then
+            seen[sourceKey] = nil
+        end
+        return result
+    end
+
+    local fieldsByName = {}
+    for _, field in ipairs(sourceFields) do
+        fieldsByName[field.name] = field
+    end
+    local missing, overlaps, complete = false, 0, true
+    for _, targetField in ipairs(targetFields) do
+        local sourceField = fieldsByName[targetField.name]
+        if not sourceField then
+            if not targetField.optional then
+                missing = true
+            end
+        else
+            overlaps = overlaps + 1
+            if sourceField.optional and not targetField.optional then
+                return finish(false)
+            end
+            local compatible = canCast(sourceField.value, targetField.value, strict, seen, depth + 1)
+            if compatible == false then
+                return finish(false)
+            end
+            if compatible ~= true then
+                complete = false
+            end
+        end
+    end
+    if missing and not (partialClass and (overlaps > 0 or emptyClassValue)) then
+        return finish(false)
+    end
+    if complete then
+        return finish(true)
+    end
+    return finish(nil)
+end
+
+---@param source? VM.Value
+---@param targetFields VM.RecordField[]
+---@return boolean
+local function missesRequiredFieldDueToDynamicStringKey(source, targetFields)
+    if type(source) ~= 'table' or getmetatable(source) ~= nil then
+        return false
+    end
+    local fields = {}
+    local hasDynamicStringKey = false
+    for key in pairs(source) do
+        if type(key) == 'string' then
+            fields[key] = true
+        elseif basicKind(key, ls.vm.asType(key)) == 'string' then
+            hasDynamicStringKey = true
+        end
+    end
+    if not hasDynamicStringKey then
+        return false
+    end
+    for _, field in ipairs(targetFields) do
+        if not field.optional and not fields[field.name] then
+            return true
+        end
+    end
+    return false
+end
+
+---@param sourceType? VM.Type
+---@param targetFields VM.RecordField[]
+---@return boolean
+local function missesRequiredFieldDueToIndexKeyDomain(sourceType, targetFields)
+    local indexers = sourceType?.indexer
+        and { { key = sourceType?.indexer?[1] } }
+        or sourceType?.indexers
+    if not indexers then
+        return false
+    end
+    for _, targetField in ipairs(targetFields) do
+        if not targetField.optional then
+            local hasNamedField = false
+            for _, sourceField in ipairs(sourceType?.fields or {}) do
+                if sourceField.name == targetField.name then
+                    hasNamedField = true
+                    break
+                end
+            end
+            if not hasNamedField then
+                local canProvideField = false
+                for _, indexer in ipairs(indexers) do
+                    if not indexer.key then
+                        return false
+                    end
+                    if basicKind(indexer.key, ls.vm.asType(indexer.key)) == 'string' then
+                        return true
+                    end
+                    if canCast(targetField.name, indexer.key, false) ~= false then
+                        canProvideField = true
+                        break
+                    end
+                end
+                if not canProvideField then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+---@param source? VM.Value
+---@param sourceType? VM.Type
+---@param index integer
+---@return VM.Value? value
+---@return boolean complete
+local function tupleSourceSlot(source, sourceType, index)
+    local tuple = sourceType?.tuple
+    if tuple then
+        return tuple[index], true
+    end
+    local array = sourceType?.array
+    if array then
+        return array[1], true
+    end
+    local indexer, indexers = sourceType?.indexer, sourceType?.indexers
+    if indexer or indexers then
+        local value, complete, found = ls.vm.findIndexField(assert(sourceType), index)
+        if not complete then
+            return nil, false
+        end
+        return found and value or nil, true
+    end
+    if sourceType then
+        if recordFields(source, sourceType, true) then
+            return nil, true
+        end
+        return nil, false
+    end
+    if type(source) == 'table' and getmetatable(source) == nil then
+        return rawget(source, index), true
+    end
+    return nil, false
+end
+
+local CAST_DEPTH_LIMIT = 64
+local compareTypes
+
+--- 判断源基础类型能否转到目标类型；尚未支持或规则未定时返回 nil。
+---@param source? VM.Value
+---@param target? VM.Value
+---@param strict boolean
+---@param seen? table<table, table<table, true>>
+---@param depth? integer
+---@return boolean?
+canCast = function (source, target, strict, seen, depth)
+    depth = depth or 0
+    if depth >= CAST_DEPTH_LIMIT then
+        return true
+    end
+    seen = seen or {}
+    local sourceType = ls.vm.asType(source)
+    local targetType = ls.vm.asType(target)
+    local sourceMembers = ls.vm.asUnion(source)
+    local targetMembers = ls.vm.asUnion(target)
+    if sourceMembers then
+        for index = 1, sourceMembers.n do
+            local member = sourceMembers[index]
+            if basicKind(member, ls.vm.asType(member)) == 'any' then
+                return true
+            end
+        end
+        local complete = true
+        for index = 1, sourceMembers.n do
+            local compatible = canCast(sourceMembers[index], target, strict, seen, depth + 1)
+            if compatible == false then
+                return false
+            end
+            if compatible ~= true then
+                complete = false
+            end
+        end
+        if complete then
+            return true
+        end
+        return nil
+    end
+    if targetMembers then
+        local complete = true
+        for index = 1, targetMembers.n do
+            local compatible = canCast(source, targetMembers[index], strict, seen, depth + 1)
+            if compatible then
+                return true
+            end
+            if compatible == nil then
+                complete = false
+            end
+        end
+        if complete then
+            return false
+        end
+        return nil
+    end
+
+    if targetType?.type == 'truly' and not targetType?.classes and not targetType?.aliases then
+        if source == nil or source == false or sourceType?.type == 'nil' then
+            return false
+        end
+        if sourceType?.type == 'boolean' or sourceType?.type == 'unknown'
+        or sourceType?.type == 'falsy' then
+            return false
+        end
+        if not sourceType or basicTypes[sourceType.type] or sourceType.type == 'truly'
+        or sourceType.classes or sourceType.array or sourceType.tuple
+        or sourceType.indexer or sourceType.indexers or sourceType.fields then
+            return true
+        end
+        return nil
+    end
+
+    local sourceArray, targetArray = sourceType?.array, targetType?.array
+    local sourceTuple = sourceType?.tuple
+    local sourceIndexer, sourceIndexers = sourceType?.indexer, sourceType?.indexers
+    local targetIndexer = targetType?.indexer
+    local targetTuple = targetType?.tuple
+    local targetClasses = targetType?.classes
+    if (targetIndexer or targetType?.indexers) and type(source) == 'table'
+    and getmetatable(source) == nil then
+        if not targetType then
+            return nil
+        end
+        local complete = true
+        for key, sourceValue in pairs(source) do
+            local targetValue, resolved, found = ls.vm.findIndexField(targetType, key)
+            if not resolved then
+                complete = false
+            elseif found then
+                local compatible = compareTypes(sourceValue, targetValue, strict, seen, depth + 1)
+                if compatible == false then
+                    return false
+                end
+                if compatible ~= true then
+                    complete = false
+                end
+            end
+        end
+        if complete then
+            return true
+        end
+        return nil
+    end
+    if sourceArray and targetArray then
+        return compareTypes(sourceArray[1], targetArray[1], strict, seen, depth + 1)
+    end
+    if (sourceArray or sourceTuple) and targetIndexer then
+        local keyCompatible = canCast(integerType, targetIndexer[1], strict)
+        if keyCompatible == false then
+            return false
+        end
+        local values = sourceArray or sourceTuple
+        if not values then
+            return nil
+        end
+        local complete = keyCompatible == true
+        for index = 1, values.n do
+            local valueCompatible = compareTypes(values[index], targetIndexer[2], strict, seen, depth + 1)
+            if valueCompatible == false then
+                return false
+            end
+            if valueCompatible ~= true then
+                complete = false
+            end
+        end
+        if complete then
+            return true
+        end
+        return nil
+    end
+    if targetTuple then
+        local from = basicKind(source, sourceType)
+        if from == 'any' or from == 'unknown' or from == 'never' then
+            return true
+        end
+        if sourceType and sourceType.type ~= 'table' and not sourceType.classes then
+            return false
+        end
+        if not sourceType and (type(source) ~= 'table' or getmetatable(source) ~= nil) then
+            return false
+        end
+        local complete = true
+        for index = 1, targetTuple.n do
+            local value, known = tupleSourceSlot(source, sourceType, index)
+            if not known then
+                complete = false
+            else
+                local compatible = compareTypes(value, targetTuple[index], strict, seen, depth + 1)
+                if compatible == false then
+                    return false
+                end
+                if compatible ~= true then
+                    complete = false
+                end
+            end
+        end
+        if complete then
+            return true
+        end
+        return nil
+    end
+    if targetClasses then
+        if type(source) == 'string' and source == targetType?.type then
+            return true
+        end
+        local from = basicKind(source, sourceType)
+        if from == 'any' or from == 'unknown' or from == 'never' then
+            return true
+        end
+        if from and from ~= 'table' then
+            return false
+        end
+        local targetFields = recordFields(target, targetType)
+        if not targetFields then
+            return nil
+        end
+        local sourceFields = recordFields(source, sourceType, true)
+        if not sourceFields then
+            if from == 'table' then
+                return nil
+            end
+            return false
+        end
+        local sourceClasses = sourceType?.classes
+        local partialClass = not sourceClasses and not sourceArray
+                             and not sourceTuple and not sourceIndexer and not sourceIndexers
+        local emptyClassValue = false
+        if sourceType then
+            emptyClassValue = sourceType.type == 'table'
+                and sourceType.fields ~= nil
+                and #sourceType.fields == 0
+                and not sourceType.array
+                and not sourceType.tuple
+                and not sourceType.indexer
+                and not sourceType.indexers
+        elseif type(source) == 'table' and getmetatable(source) == nil then
+            emptyClassValue = next(source) == nil
+        end
+        return compareRecordFields(
+            source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth
+        )
+    end
+    if targetType?.fields then
+        local targetFields = recordFields(target, targetType)
+        if not targetFields then
+            return nil
+        end
+        local sourceFields = recordFields(source, sourceType, true)
+        if not sourceFields then
+            local from = basicKind(source, sourceType)
+            if from == 'any' or from == 'unknown' or from == 'never' then
+                return true
+            end
+            if from and from ~= 'table' then
+                return false
+            end
+            if missesRequiredFieldDueToDynamicStringKey(source, targetFields)
+            or missesRequiredFieldDueToIndexKeyDomain(sourceType, targetFields) then
+                return false
+            end
+            return nil
+        end
+        return compareRecordFields(source, sourceFields, target, targetFields, strict, false, false, seen, depth)
+    end
+    local from, to = basicKind(source, sourceType), basicKind(target, targetType)
+    if targetArray then
+        if from == 'any' or from == 'never' then
+            return true
+        end
+        local values, count
+        if sourceTuple then
+            values, count = sourceTuple, sourceTuple.n
+        elseif sourceIndexer or sourceIndexers then
+            values, count = {}, 0
+            local fields = sourceIndexers
+            if not fields then
+                local indexer = assert(sourceIndexer)
+                fields = {
+                    { key = indexer[1], value = indexer[2] },
+                }
+            end
+            for _, field in ipairs(fields) do
+                if not field.key then
+                    return nil
+                end
+                local keyCanBeInteger = ls.vm.canCast(integerType, field.key)
+                local integerCanBeKey = ls.vm.canCast(field.key, integerType)
+                if keyCanBeInteger == nil or integerCanBeKey == nil then
+                    return nil
+                end
+                if keyCanBeInteger or integerCanBeKey then
+                    count = count + 1
+                    values[count] = field.value
+                end
+            end
+        elseif sourceType then
+            if recordFields(source, sourceType, true) then
+                return true
+            end
+            return nil
+        elseif type(source) == 'table' and getmetatable(source) == nil then
+            values, count = {}, 0
+            for key, value in pairs(source) do
+                if type(key) == 'number' and key >= 1 and math.tointeger(key) then
+                    count = count + 1
+                    values[count] = value
+                end
+            end
+        end
+        if values then
+            local complete = true
+            for index = 1, count do
+                local compatible = compareTypes(values[index], targetArray[1], strict, seen, depth + 1)
+                if compatible == false then
+                    return false
+                end
+                if compatible ~= true then
+                    complete = false
+                end
+            end
+            if complete then
+                return true
+            end
+            return nil
+        end
+        return nil
+    end
+    if not from and sourceType?.classes and basicTypes[to] and to ~= 'function' then
+        return to == 'any' or to == 'unknown' or to == 'table'
+    end
+    if not from or not to then
+        return nil
+    end
+    if from == 'never' then
+        return true
+    end
+    if to == 'never' then
+        return false
+    end
+    if from == 'any' or to == 'any' then
+        return true
+    end
+    if from == 'unknown' or to == 'unknown' then
+        return from ~= 'nil' and to ~= 'nil'
+    end
+    if from == 'function' and to == 'function' then
+        if ls.vm.isFunctionSignature(source) and ls.vm.isFunctionSignature(target) then
+            ---@cast source VM.Signature|VM.OverloadSet
+            ---@cast target VM.Signature|VM.OverloadSet
+            return ls.vm.signatureCanCast(source, target, strict)
+        end
+        return true
+    end
+    if not targetType then
+        return not sourceType and source == target
+    end
+    if to == 'integer' and type(source) == 'number' then
+        return math.tointeger(source) ~= nil
+    end
+    if not strict and to == 'integer' and (from == 'number' or from == 'float') then
+        return true
+    end
+    if to == 'imaginary' and (from == 'integer' or from == 'float' or from == 'number') then
+        return true
+    end
+    return from == to or (to == 'number' and (from == 'integer' or from == 'float'))
+end
+
+---@param source? VM.Value
+---@param target? VM.Value
+---@param strict boolean
+---@param seen? table<table, table<table, true>>
+---@param depth? integer
+---@return boolean?
+compareTypes = function (source, target, strict, seen, depth)
+    local sourceComplete, targetComplete
+    source, sourceComplete = ls.vm.expandAliases(source)
+    target, targetComplete = ls.vm.expandAliases(target)
+    if not sourceComplete or not targetComplete then
+        return nil
+    end
+    return canCast(source, target, strict, seen, depth)
+end
+
+--- 判断源类型能否转到目标类型，必要时展开别名。
+---@param source? VM.Value
+---@param target? VM.Value
+---@return boolean?
+function ls.vm.canCast(source, target)
+    return compareTypes(source, target, false)
+end
+
+--- 按类型包含关系判断源类型，必要时展开别名。
+---@param source? VM.Value
+---@param target? VM.Value
+---@return boolean?
+function ls.vm.isSubtype(source, target)
+    return compareTypes(source, target, true)
+end

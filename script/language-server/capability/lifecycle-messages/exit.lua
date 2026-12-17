@@ -1,5 +1,5 @@
 ls.capability.register('exit', function (server)
-    if server.status == 'stopped' then
+    if server.status == 'shutdown' then
         os.exit(0)
     else
         os.exit(1)

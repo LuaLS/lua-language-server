@@ -2,6 +2,20 @@ test.includeUri = ls.uri.encode(test.rootPath .. '/include.lua')
 
 test.includeCodes = {}
 
+test.includeCodes['globalenvironment'] = [[
+_G = _ENV
+]]
+
+test.includeCodes['stringmethods'] = [[
+---@class string: StringMethodFixture
+---@class StringMethodFixture
+string = {}
+---@param self string
+---@param start integer
+---@return string
+function string.sub(self, start) end
+]]
+
 test.includeCodes['setmetatable'] = [[
 ---@generic T: table, MT: table|nil, V
 ---@overload fun(t: T, mt: { __index: fun(self: T, key: any): V }): T & { [any]: V }
@@ -9,6 +23,17 @@ test.includeCodes['setmetatable'] = [[
 ---@param mt MT
 ---@return T & MT['__index']
 function setmetatable(t, mt) end
+]]
+
+test.includeCodes['deprecatedmeta'] = [[
+---@class DeprecatedMeta
+---@deprecated
+---@field old fun()
+
+DeprecatedMeta = {}
+
+---@deprecated
+function DeprecatedMeta.init() end
 ]]
 
 test.includeCodes['select'] = [[
@@ -93,9 +118,9 @@ os = {}
 ---@field year  integer|string
 
 ---@overload fun(format: "*t", time?: integer):osdate
----@overload fun(format?: string, time?: integer):string
 ---@param format? string
 ---@param time?   integer
+---@return string?
 ---@nodiscard
 function os.date(format, time) end
 ]]
@@ -234,14 +259,69 @@ test.includeCodes['print'] = [[
 function print(...) end
 ]]
 
---- 使用 `--!include setmetatable` 在测试中包含预定义代码片段。
+test.includeCodes['collectgarbage'] = [[
+---@alias gcoptions
+---| "param"
+---| "collect"
+---| "incremental"
+---| "stop"
+
+---@param opt? gcoptions
+---@param ... any
+function collectgarbage(opt, ...) end
+]]
+
+test.includeCodes['packagesearchpath'] = [[
+package = { path = '' }
+
+---@param name string
+---@param path string
+---@param sep? string
+---@param rep? string
+---@return string? filename
+---@return string? errmsg
+function package.searchpath(name, path, sep, rep) end
+]]
+
+test.includeCodes['ioopen'] = [[
+io = {}
+
+---@param filename string
+function io.open(filename) end
+]]
+
+test.includeCodes['iolib'] = [[
+---@class iolib
+---@field stdin any
+---@field stdout any
+---@field stderr any
+]]
+
+local includeMethods = {}
+includeMethods.__index = includeMethods
+
+function includeMethods:close()
+    self.scope.vm:publish(self.uri, nil)
+    self.scope.vm:flushPublications()
+    self.file:remove()
+end
+
+includeMethods.__close = includeMethods.close
+
+--- 根据测试标记创建独立的预定义代码片段文件。
 ---@param script string
----@return function?
-function test.checkInclude(script)
+---@param scope Scope
+---@return { uri: Uri, file: File, scope: Scope, close: fun(self: table) }?
+---@return string? errorMessage
+function test.checkInclude(script, scope)
     local buf = {}
     for include in script:gmatch('%-%-!include%s+([%w_]+)') do
         local code = test.includeCodes[include]
-        assert(code, 'Include file not found: ' .. include)
+        if not code then
+            local message = 'Include file not found: ' .. include
+            test.failures[#test.failures+1] = message
+            return nil, message
+        end
         buf[#buf+1] = code
     end
 
@@ -249,12 +329,9 @@ function test.checkInclude(script)
         return nil
     end
 
-    local text = table.concat(buf, '\n')
-    local file = ls.file.setServerText(test.includeUri, text)
-    local vfile = test.scope.vm:indexFile(test.includeUri)
-
-    return function ()
-        file:remove()
-        vfile:remove()
-    end
+    local uri = scope.uri / '__test_include.lua'
+    assert(not ls.file.get(uri), 'Include file already exists: ' .. uri)
+    local file = ls.file.setServerText(uri, table.concat(buf, '\n'))
+    local include = setmetatable({ uri = uri, file = file, scope = scope }, includeMethods)
+    return include
 end

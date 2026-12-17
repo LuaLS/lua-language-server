@@ -1,63 +1,57 @@
+local guide = require 'parser.guide'
+local info = require 'feature.diagnostic.signature-info'
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function redundantParameterProvider(param, callback)
-    local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
-        return
-    end
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, call in ipairs(ast.nodesMap['call']) do
-        delayer:delay()
-        ---@cast call LuaParser.Node.Call
-        local args = call.args
-        if not args or #args == 0 then
-            goto continue
-        end
-        local fcall = vfile:getNode(call)
-        if not fcall or fcall.kind ~= 'fcall' then
-            goto continue
-        end
-        ---@cast fcall Node.FCall
-        local matched = fcall.matchedFuncs
-        if #matched == 0 then
-            goto continue
-        end
-        local maxParams = 0
-        for _, f in ipairs(matched) do
-            local m = f.paramsPack.max
-            if m == false then
-                maxParams = 0
-                break
+    local ast, uri = param.ast, param.uri
+    local vm = param.scope.vm
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'call' or kind == 'safe-call' then
+            local arguments = info.arguments(ast, node)
+            if arguments[1] then
+                local callee = ast.first[node]
+                local value = callee and vm:evaluate(uri, callee)
+                local method = info.isMethodCall(ast, node)
+                local maxParameters
+                local unbounded = false
+                local found = info.each(value, function (signature)
+                    local max = info.maxParameters(signature)
+                    if max then
+                        if method then
+                            max = max + 1
+                        end
+                        if not maxParameters or max > maxParameters then
+                            maxParameters = max
+                        end
+                    else
+                        unbounded = true
+                    end
+                end)
+                if found and not unbounded and maxParameters and maxParameters > 0 then
+                    local callArgs = #arguments
+                    if method then
+                        callArgs = callArgs + 1
+                    end
+                    if callArgs > maxParameters then
+                        local startIndex = method and maxParameters or (maxParameters + 1)
+                        local message = 'This function expects a maximum of {} argument(s) but instead it is receiving {}.'
+                            % { maxParameters, callArgs }
+                        for index = startIndex, #arguments do
+                            local start, finish = guide.getRange(ast, arguments[index])
+                            callback {
+                                code    = 'redundant-parameter',
+                                level   = 0,
+                                start   = start,
+                                finish  = finish,
+                                message = message,
+                            }
+                        end
+                    end
+                end
             end
-            if m and m > maxParams then
-                maxParams = m
-            end
         end
-        if maxParams == 0 then
-            goto continue
-        end
-        local isMethod = call.node and call.node.kind == 'field' and call.node.subtype == 'method'
-        local callArgs = #args
-        if isMethod then
-            callArgs = callArgs + 1
-        end
-        if callArgs <= maxParams then
-            goto continue
-        end
-        local startIndex = isMethod and maxParams or (maxParams + 1)
-        for i = startIndex, #args do
-            local arg = args[i]
-            callback {
-                code    = 'redundant-parameter',
-                level   = 0,
-                start   = arg.start,
-                finish  = arg.finish,
-                message = ('This function expects a maximum of %d argument(s) but instead it is receiving %d.'):format(maxParams, callArgs),
-            }
-        end
-        ::continue::
     end
 end
 

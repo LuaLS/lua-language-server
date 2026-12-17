@@ -1,11 +1,13 @@
 local time = require 'bee.time'
+local metaBuilder = require 'scope.meta-builder'
 require 'file'
 
----@class Scope: Node.RefModule, GCHost
+---@class Scope: Class.Base, GCHost
 local M = Class 'Scope'
 
-Extends('Scope', 'Node.RefModule')
 Extends('Scope', 'GCHost')
+
+local snapshotWorker
 
 --- 文件是否已加载完毕（扫描 + 读取）。
 M.loaded = false
@@ -14,6 +16,19 @@ M.ready = false
 
 ---@type Feature.Diagnostic.Scope?
 M.diagnostic = nil
+
+---@alias Scope.VisiblePathCache {fingerprint: string?, data: table<Uri, {name: string, searcher: string}[]>}
+
+--- 反向模块路径缓存，文件集变更时随 scope 缓存清除。
+---@type Scope.VisiblePathCache
+M.visiblePathCache = nil
+
+---@param self Scope
+---@return Scope.VisiblePathCache
+---@return boolean cache
+M.__getter.visiblePathCache = function (self)
+    return { data = {} }, true
+end
 
 ---@param name string
 ---@param uri Uri
@@ -32,9 +47,6 @@ function M:__init(name, uri, fs)
     ---@type Config
     self.config = ls.config.create(self.uri)
 
-    self.rt = ls.node.createRuntime(self)
-    self.rt:reset()
-
     ---@type Uri[]
     self.uris = {}
     ---@type table<Uri, Document?>
@@ -42,13 +54,13 @@ function M:__init(name, uri, fs)
 
     self.wordIndex = New 'Scope.WordIndex' (self)
 
-    self.vm = ls.vm.create(self)
-    self.vm.onDidIndex:on(function ()
-        self:checkReady()
+    self.configRevision = 0
+    self.vm = ls.vm.create(true, function (name, callUri)
+        local uris = self:searchFiles(name, callUri)
+        return uris[1]
     end)
     self.onDidLoad  = ls.sevent.create()
     self.onDidReady = ls.sevent.create()
-    self.diagnostic = self:bindGC(New 'Feature.Diagnostic.Scope' (self))
 end
 
 function M:__del()
@@ -61,6 +73,10 @@ end
 
 ---@param options Scope.Load.Options
 function M:reload(options)
+    self.configRevision = self.configRevision + 1
+    for uri, document in pairs(self.documents) do
+        self.vm:setParseState(uri, document.version, self.configRevision)
+    end
     self.loaded = false
     self.ready  = false
     ---@async
@@ -122,10 +138,6 @@ function M:checkReady()
     if not self.loaded or self.ready then
         return self.ready
     end
-    -- 该 scope 内所有文件都已完成索引（无正在编译中的 vfile）时才真正 ready
-    if #self.vm.indexingFiles > 0 then
-        return false
-    end
     self.ready = true
     ls.scope.onDidReady:fire(self)
     self.onDidReady:fire(self)
@@ -184,15 +196,33 @@ function M:getDocument(uri)
     return document
 end
 
---- 文件根 return 的第一个返回值
+--- 获取当前版本的 AST 快照，尚未解析时等待解析。
+---@async
 ---@param uri Uri
----@return Node?
-function M:getMainReturn(uri)
-    local vfile = self.vm:indexFile(uri)
-    if not vfile then
+---@return LuaParser.Ast?
+function M:awaitSnapshot(uri)
+    local document = self:getDocument(uri)
+    if not document then
         return nil
     end
-    return vfile:getMainReturn()
+    local version = document.version
+    local configRevision = self.configRevision
+    self.vm:setParseState(uri, version, configRevision)
+    local snapshot = self.vm:getCurrentSnapshot(uri)
+    if snapshot then
+        return snapshot
+    end
+    if not snapshotWorker then
+        snapshotWorker = ls.async.create('snapshot', 2, 'parser.worker')
+    end
+    local text = document.text
+    self.vm:parseSnapshot(snapshotWorker, uri, {
+        text = text,
+        version = version,
+        configRevision = configRevision,
+        options = self:makeCompileOptions(uri),
+    }, metaBuilder.isTrustedPackageSource(uri, text))
+    return self.vm:getCurrentSnapshot(uri)
 end
 
 --- 根据配置构建 parser 编译选项
@@ -289,16 +319,6 @@ function ls.scope.find(uri)
     return nil
 end
 
----@param uri Uri
----@return VM.Vfile?
-function ls.scope.findVfile(uri)
-    local scope = ls.scope.find(uri)
-    if not scope then
-        return nil
-    end
-    return scope.vm:getFile(uri)
-end
-
 ---@async
 ---@param uri Uri
 function ls.scope.waitReady(uri)
@@ -329,28 +349,6 @@ function ls.scope.findDocument(uri)
     return doc, scope
 end
 
----@param uri Uri
----@param offset integer
----@param accepts? table<string, true>
----@return LuaParser.Node.Base[]?
----@return Scope?
----@return Document?
-function ls.scope.findSources(uri, offset, accepts)
-    local scope = ls.scope.find(uri)
-    if not scope then
-        return nil
-    end
-    local doc = scope:getDocument(uri)
-    if not doc then
-        return nil
-    end
-    local sources = doc:findSources(offset, accepts)
-    if #sources == 0 then
-        return nil
-    end
-    return sources, scope, doc
-end
-
 function ls.scope.watchFiles()
     ls.eventLoop.addTask(ls.scope.pollWatchers)
 
@@ -362,8 +360,7 @@ function ls.scope.watchFiles()
         scope.wordIndex:markDirty(uri)
         ---@async
         ls.await.call(function ()
-            ls.scope.waitReady(uri)
-            scope.vm:awaitIndexFile(uri)
+            scope:awaitSnapshot(uri)
         end)
     end)
 
@@ -373,6 +370,6 @@ function ls.scope.watchFiles()
             return
         end
         scope.wordIndex:markRemoved(uri)
-        scope.vm:removeFile(uri)
+        scope.vm:publish(uri, nil)
     end)
 end

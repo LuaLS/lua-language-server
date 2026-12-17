@@ -39,19 +39,39 @@ function M:refreshNow()
                 task:reject(ls.task.REJECT_CANCELED)
             end)
 
-            ---@type VM.Vfile[]
-            local vfiles = {}
-            for _, vfile in pairs(scope.vm.vfiles) do
-                vfiles[#vfiles+1] = vfile
+            local uris = {}
+            for _, uri in ipairs(scope.uris) do
+                uris[#uris+1] = uri
             end
-            local total = #vfiles
+            for uri in pairs(scope.documents) do
+                local found = false
+                for _, known in ipairs(uris) do
+                    if known == uri then
+                        found = true
+                        break
+                    end
+                end
+                if not found then
+                    uris[#uris+1] = uri
+                end
+            end
+            table.sort(uris)
+            local total = #uris
             prog:setMessage('%d/%d' % { 0, total })
 
             ---@type table<Uri, Feature.Diagnostic[]>
             local results = {}
 
-            for i, vfile in ipairs(vfiles) do
-                results[vfile.uri] = vfile.diagnostic:refreshNow():await()
+            for i, uri in ipairs(uris) do
+                local document = scope:getDocument(uri)
+                if document then
+                    local diagnostic = document.diagnostic
+                    if not diagnostic then
+                        diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
+                        document.diagnostic = diagnostic
+                    end
+                    results[uri] = diagnostic:refreshNow():await()
+                end
 
                 prog:setMessage(('%d/%d'):format(i, total))
                 prog:setPercentage(i / total * 100)

@@ -22,8 +22,8 @@ local disable = require 'feature.diagnostic.disable'
 ---@field scope Scope
 ---@field document Document
 ---@field ast LuaParser.Ast
----@field errors table[]
----@field vfile VM.Vfile?
+---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
+---@field text string
 
 ---@alias Feature.Diagnostic.Provider async fun(param: Feature.Diagnostic.Param, callback: fun(diag: Feature.Diagnostic))
 
@@ -57,13 +57,10 @@ end
 ---@param partialPush? fun(item: Feature.Diagnostic)
 ---@return Feature.Diagnostic[]
 function ls.feature.diagnostic(uri, partialPush)
-    local document, scope = ls.scope.findDocument(uri)
-    if not document or not scope then
+    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    if not snapshot or not document or not scope then
         return {}
     end
-    -- `canCast` 的递归深度只在 pass 边界复位：异常从判定中途穿出会残留计数，
-    -- 让后续判定一律宽松；而失效点（flush）绝不能清它 —— 失控恰恰伴随失效（facts/casts.md F3）。
-    scope.rt.castDepth = nil
     if not scope.config:get(uri, 'Lua.diagnostics.enable') then
         return {}
     end
@@ -96,27 +93,8 @@ function ls.feature.diagnostic(uri, partialPush)
         return {}
     end
 
-    local vfile = scope.vm:getFile(uri)
-    local syntaxErrors = vfile?.coder?.errors or {}
-
-    local ast = document.ast
-    if not ast then
-        return {}
-    end
-
-    local disableRanges = disable.buildRanges(ast)
-
-    -- 收窄值是临时缓存（currentValue 会被 class.flush 清掉），而 walker 只走一次；
-    -- 在 pass 边界（求值链之外）作废一次，让本文件后续读取重算，避免读值退化成未收窄值
-    local coder = vfile and vfile.coder
-    if coder and coder.map then
-        for _, node in pairs(coder.map) do
-            if node.kind == 'tracer' then
-                ---@cast node Node.Tracer
-                node:restart()
-            end
-        end
-    end
+    local text = document.text
+    local disableRanges = disable.buildRanges(snapshot, text)
 
     local disables = ls.util.arrayToHash(scope.config:get(uri, 'Lua.diagnostics.disable') or {})
     local positionConverter = document.positionConverter
@@ -126,9 +104,9 @@ function ls.feature.diagnostic(uri, partialPush)
         uri      = uri,
         scope    = scope,
         document = document,
-        ast      = ast,
-        errors   = syntaxErrors,
-        vfile    = vfile,
+        ast      = snapshot,
+        errors   = snapshot.errors,
+        text     = text,
     }
 
     local function isDisabled(diag, isSyntax)
@@ -165,13 +143,23 @@ ls.file.onDidChange:on(function (uri)
     local scope = ls.scope.find(uri)
     if scope?.ready then
         ---@cast scope -?
-        ls.scope.findVfile(uri)?.diagnostic:refreshThrottle(0.5)
-        scope.diagnostic:refreshAfter(1)
+        local document = scope:getDocument(uri)
+        if document then
+            local diagnostic = document.diagnostic
+            if not diagnostic then
+                diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
+                document.diagnostic = diagnostic
+            end
+            diagnostic:refreshThrottle(1)
+        end
     end
 end)
 
 ---@param scope Scope
 ls.scope.onDidLoad:on(function (scope)
+    if not scope.diagnostic then
+        scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
+    end
     scope.diagnostic:refreshNow()
 end)
 
@@ -179,48 +167,50 @@ end)
 require 'feature.diagnostic.file'
 require 'feature.diagnostic.scope'
 
+-- 已迁移到新 VM 快照入口的诊断
 require 'feature.diagnostic.providers.syntax'
 require 'feature.diagnostic.providers.empty-block'
+require 'feature.diagnostic.providers.trailing-space'
+require 'feature.diagnostic.providers.redundant-return'
+require 'feature.diagnostic.providers.code-after-break'
+require 'feature.diagnostic.providers.unknown-diag-code'
+require 'feature.diagnostic.providers.duplicate-doc-param'
+require 'feature.diagnostic.providers.duplicate-doc-alias'
+require 'feature.diagnostic.providers.duplicate-doc-field'
 require 'feature.diagnostic.providers.unused-local'
 require 'feature.diagnostic.providers.unused-function'
 require 'feature.diagnostic.providers.unused-label'
 require 'feature.diagnostic.providers.unused-vararg'
 require 'feature.diagnostic.providers.redefined-local'
-require 'feature.diagnostic.providers.trailing-space'
-require 'feature.diagnostic.providers.redundant-return'
-require 'feature.diagnostic.providers.code-after-break'
 require 'feature.diagnostic.providers.duplicate-index'
-require 'feature.diagnostic.providers.duplicate-doc-param'
-require 'feature.diagnostic.providers.duplicate-doc-alias'
 require 'feature.diagnostic.providers.unknown-cast-variable'
+require 'feature.diagnostic.providers.newline-call'
+require 'feature.diagnostic.providers.newfield-call'
 require 'feature.diagnostic.providers.undefined-doc-name'
 require 'feature.diagnostic.providers.undefined-doc-class'
+require 'feature.diagnostic.providers.undefined-doc-param'
 require 'feature.diagnostic.providers.doc-field-no-class'
 require 'feature.diagnostic.providers.circle-doc-class'
-require 'feature.diagnostic.providers.duplicate-doc-field'
 require 'feature.diagnostic.providers.incomplete-signature-doc'
 require 'feature.diagnostic.providers.missing-global-doc'
 require 'feature.diagnostic.providers.unbalanced-assignments'
-require 'feature.diagnostic.providers.unknown-diag-code'
+require 'feature.diagnostic.providers.redundant-value'
 require 'feature.diagnostic.providers.lowercase-global'
 require 'feature.diagnostic.providers.global-element'
-require 'feature.diagnostic.providers.redundant-value'
 require 'feature.diagnostic.providers.count-down-loop'
-require 'feature.diagnostic.providers.undefined-doc-param'
 require 'feature.diagnostic.providers.close-non-object'
-require 'feature.diagnostic.providers.newline-call'
-require 'feature.diagnostic.providers.newfield-call'
-require 'feature.diagnostic.providers.undefined-field'
-require 'feature.diagnostic.providers.undefined-global'
-require 'feature.diagnostic.providers.deprecated'
 require 'feature.diagnostic.providers.discard-returns'
-require 'feature.diagnostic.providers.need-check-nil'
-require 'feature.diagnostic.providers.redundant-parameter'
+require 'feature.diagnostic.providers.await-in-sync'
+require 'feature.diagnostic.providers.global-in-nil-env'
+require 'feature.diagnostic.providers.deprecated'
 require 'feature.diagnostic.providers.missing-parameter'
+require 'feature.diagnostic.providers.redundant-parameter'
+require 'feature.diagnostic.providers.missing-return'
+require 'feature.diagnostic.providers.missing-return-value'
+require 'feature.diagnostic.providers.redundant-return-value'
+require 'feature.diagnostic.providers.undefined-field'
+require 'feature.diagnostic.providers.need-check-nil'
 require 'feature.diagnostic.providers.assign-type-mismatch'
 require 'feature.diagnostic.providers.param-type-mismatch'
 require 'feature.diagnostic.providers.return-type-mismatch'
-require 'feature.diagnostic.providers.missing-return-value'
-require 'feature.diagnostic.providers.redundant-return-value'
-require 'feature.diagnostic.providers.global-in-nil-env'
-require 'feature.diagnostic.providers.await-in-sync'
+require 'feature.diagnostic.providers.undefined-global'

@@ -4,6 +4,319 @@ local class = require 'class'
 ---@class Lexer
 local Lexer = class.declare 'Lexer'
 
+local escapes = {
+    a = '\a', b = '\b', f = '\f', n = '\n', r = '\r', t = '\t', v = '\v',
+    ['\\'] = '\\', ['"'] = '"', ["'"] = "'", ['`'] = '`',
+}
+
+--- 扫描短字符串并解码转义，遇到错误时通过回调报告。
+---@param text string
+---@param start integer # 开引号的零基字节偏移
+---@param quote string
+---@param minor integer # Lua 5.x 的次版本号
+---@param report fun(code: string, token: string?, offset: integer)
+---@return string value
+---@return integer finish # 结束位置，零基且不包含
+function Lexer:scanShortString(text, start, quote, minor, report)
+    local cursor = start + 2
+    local pieces = {}
+    while true do
+        local boundary = text:find('[\\\r\n' .. quote .. ']', cursor) or #text + 1
+        pieces[#pieces+1] = text:sub(cursor, boundary - 1)
+        local marker = text:sub(boundary, boundary)
+        if marker == quote then
+            return table.concat(pieces), boundary
+        end
+        if marker ~= '\\' then
+            report('unfinished-string', nil, boundary - 1)
+            return table.concat(pieces), boundary - 1
+        end
+
+        local escapeStart = boundary + 1
+        local escape = text:sub(escapeStart, escapeStart)
+        local value = escapes[escape]
+        local minimum
+        cursor = escapeStart + #escape
+        if escape == '\r' or escape == '\n' then
+            local following = text:sub(cursor, cursor)
+            if (following == '\r' or following == '\n') and following ~= escape then
+                cursor = cursor + 1
+            end
+            value = '\n'
+        elseif escape == 'z' then
+            cursor = text:match('^%s*()', cursor)
+            value = ''
+        elseif escape == 'x' then
+            local digits = text:match('^%x%x', cursor)
+            if digits then
+                cursor = cursor + #digits
+                value = string.char(tonumber(digits, 16))
+                minimum = 2
+            end
+        elseif escape == 'u' then
+            local digits, finish = text:match('^{0*(%x+)}()', cursor)
+            if digits then
+                cursor = finish
+                local codepoint = #digits <= 8 and tonumber(digits, 16)
+                minimum = codepoint and codepoint > 0x10FFFF and codepoint <= 0x7FFFFFFF and 4 or 3
+                if codepoint and codepoint <= 0x7FFFFFFF then
+                    value = utf8.char(codepoint)
+                end
+            end
+        elseif escape:match('%d') then
+            local digits = text:match('^%d%d?%d?', escapeStart)
+            cursor = escapeStart + #digits
+            local byte = tonumber(digits)
+            if byte and byte <= 255 then
+                value = string.char(byte)
+            end
+        end
+        if minimum and minor < minimum then
+            report('unsupported-version-symbol', text:sub(boundary, cursor - 1), boundary - 1)
+        end
+        if value then
+            pieces[#pieces+1] = value
+        else
+            report('invalid-string-escape', text:sub(boundary, cursor - 1), boundary - 1)
+        end
+    end
+end
+
+---@alias LuaParser.SnapshotReport fun(code: string, token: string?, start: integer)
+---@alias LuaParser.SnapshotRecordComment fun(kind: string, start: integer, finish: integer): (integer, integer)
+
+--- 扫描注释并按源码顺序记录，返回注解正文的零基范围及所属注释。
+---@param text string
+---@param tokens Lexer.Result
+---@param start integer
+---@param token string
+---@param nonstandard table<string, boolean>
+---@param report LuaParser.SnapshotReport
+---@param recordComment LuaParser.SnapshotRecordComment
+---@return 'line'|'block'?
+---@return integer? annotationStart
+---@return integer? annotationFinish
+---@return integer? commentId
+---@return integer? group
+function Lexer:scanComment(text, tokens, start, token, nonstandard, report, recordComment)
+    local finish = (text:find('[\r\n]', start + 3) or #text + 1) - 1
+    if token ~= '--' then
+        local symbol = token
+        if token == '/*' then
+            symbol = '/**/'
+            local _, closingFinish = text:find('*/', start + 3, true)
+            finish = closingFinish or #text
+            if not closingFinish then
+                report('unfinished-comment', nil, #text)
+            end
+        end
+        if not nonstandard[symbol] then
+            report('nonstandard-symbol', token, start)
+        end
+        tokens:fastForward(finish)
+        recordComment(token == '/*' and 'long' or 'line', start, finish)
+        return nil
+    end
+
+    local equals, contentStart = text:match('^%[(=*)%[()', start + 3)
+    if equals then
+        local closingStart, closingFinish = text:find(']' .. equals .. ']', contentStart, true)
+        finish = closingFinish or #text
+        tokens:fastForward(finish)
+        local commentId, group = recordComment('long', start, finish)
+        if not closingFinish then
+            report('unfinished-comment', nil, #text)
+        elseif text:sub(contentStart, contentStart + 2) == '@@@' then
+            return 'block', contentStart + 2, closingStart - 1, commentId, group
+        end
+        return nil
+    end
+
+    local line = text:sub(start + 3, finish)
+    local commentId, group = recordComment('line', start, finish)
+    local tagStart = line:match('^%-[ \t]*@()')
+    if not tagStart then
+        tokens:fastForward(finish)
+        return nil
+    end
+    while true do
+        local nextLine = text:match('^\r\n()', finish + 1) or text:match('^[\r\n]()', finish + 1)
+        local continuation = nextLine and text:match('^[ \t]*()%-%-%-', nextLine)
+        if not continuation or text:find('^[ \t]*@', continuation + 3) then
+            break
+        end
+        finish = (text:find('[\r\n]', continuation + 3) or #text + 1) - 1
+        recordComment('line', continuation - 1, finish)
+    end
+    tokens:fastForward(finish)
+    return 'line', start + 1 + tagStart, finish, commentId, group
+end
+
+--- 扫描数字并推进游标，返回字面量类型、数值、结束位置和后缀。
+---@param text string
+---@param tokens Lexer.Result
+---@param start integer
+---@param jit? boolean
+---@param report LuaParser.SnapshotReport
+---@return string?
+---@return number? value
+---@return integer? finish
+---@return string? suffix
+function Lexer:scanNumber(text, tokens, start, jit, report)
+    local cursor = start + 1
+    local hex = text:find('^0[xX]', cursor) ~= nil
+    local binary = text:find('^0[bB]', cursor) ~= nil
+    local digits = hex and '%x' or binary and '[01]' or '%d'
+    if hex or binary then
+        cursor = cursor + 2
+    end
+    cursor = text:match('^' .. digits .. '*()', cursor)
+    local integerEnd = cursor
+    if not binary then
+        cursor = text:match('^%.' .. digits .. '*()', cursor) or cursor
+        local exponent = hex and '[pP]' or '[eE]'
+        cursor = text:match('^' .. exponent .. '[+-]?%d*()', cursor) or cursor
+    end
+    local suffixStart = cursor
+    local suffix = text:match('^[iI]', cursor)
+    if not suffix and cursor == integerEnd then
+        suffix = text:match('^[uU][lL][lL]', cursor)
+              or text:match('^[lL][lL][uU]', cursor)
+              or text:match('^[lL][lL]', cursor)
+    end
+    local spelling = text:sub(start + 1, cursor - 1)
+    local imaginary = suffix == 'i' or suffix == 'I'
+    local value
+    if binary then
+        value = tonumber(spelling:sub(3), 2)
+    elseif suffix and not imaginary and not hex then
+        value = tonumber(spelling, 10)
+    else
+        value = tonumber(spelling)
+    end
+    if suffix then
+        cursor = cursor + #suffix
+    end
+    local tail = text:match('^[%.%w_\128-\255]+', cursor)
+    if tail then
+        cursor = cursor + #tail
+    end
+    local finish = cursor - 1
+    tokens:fastForward(finish)
+    if not value or tail then
+        report('malformed-number', text:sub(start + 1, finish), start)
+        return nil
+    end
+    if not jit then
+        if binary then
+            report('unsupported-version-symbol', spelling, start)
+        end
+        if suffix then
+            report('unsupported-version-symbol', suffix, suffixStart - 1)
+        end
+    end
+    return imaginary and 'imaginary' or math.type(value), value, finish, suffix
+end
+
+--- 扫描字符串并推进游标，返回解码值及零基结束位置。
+---@param text string
+---@param tokens Lexer.Result
+---@param token string
+---@param start integer
+---@param minor integer
+---@param nonstandard table<string, boolean>
+---@param report LuaParser.SnapshotReport
+---@return string? value
+---@return integer? finish
+function Lexer:scanString(text, tokens, token, start, minor, nonstandard, report)
+    if token == '[' then
+        local equals, contentStart = text:match('^%[(=*)%[()', start + 1)
+        if not equals then
+            return nil
+        end
+        local closingStart, finish = text:find(']' .. equals .. ']', contentStart, true)
+        if not finish then
+            report('unfinished-string', nil, #text)
+            finish = #text
+        end
+        if minor == 1 and equals == '' and closingStart then
+            local nested = text:find('[[', contentStart, true)
+            if nested and nested < closingStart then
+                report('nested-long-string', '[[', nested - 1)
+            end
+        end
+        local value = text:sub(contentStart, closingStart and closingStart - 1 or finish)
+            : gsub('\r\n', '\n')
+            : gsub('\r', '\n')
+            : gsub('^\n', '')
+        tokens:fastForward(finish)
+        return value, finish
+    end
+    if token ~= '"' and token ~= "'" and token ~= '`' then
+        return nil
+    end
+    if token == '`' and not nonstandard[token] then
+        report('nonstandard-symbol', token, start)
+    end
+    local value, finish = self:scanShortString(text, start, token, minor, report)
+    tokens:fastForward(finish)
+    return value, finish
+end
+
+--- 分离 Custom 别名中的独立入口，跳过 Lua 字符串和注释。
+---@param body string
+---@return table<string, string>? sections
+---@return integer? invalid # 无效段标记的零基偏移
+function Lexer:splitCustomAlias(body)
+    local tokens = self:parse(body)
+    local sections = {}
+    local allowed = { value = true, definition = true, hover = true, completion = true }
+    local section, contentStart
+    local function ignoreError() end
+    while true do
+        local token, _, start = tokens:peek()
+        if not token or not start then
+            break
+        end
+        if token == '--' then
+            self:scanComment(body, tokens, start, token, {}, ignoreError, function () return 0, 0 end)
+        elseif self:scanString(body, tokens, token, start, 5, {}, ignoreError) == nil then
+            if token == '@' then
+                local name, nextLine = body:match('^@([%a_][%w_]*)[ \t]*()[\r\n]', start + 1)
+                if not name then
+                    name, nextLine = body:match('^@([%a_][%w_]*)[ \t]*()$', start + 1)
+                end
+                if name and nextLine then
+                    local lineStart = start + 1
+                    while lineStart > 1 and body:sub(lineStart - 1, lineStart - 1):match('[ \t]') do
+                        lineStart = lineStart - 1
+                    end
+                    local previous = body:sub(lineStart - 1, lineStart - 1)
+                    if lineStart == 1 or previous == '\n' or previous == '\r' then
+                        if section then
+                            sections[section] = body:sub(contentStart, lineStart - 1)
+                        elseif body:sub(1, lineStart - 1):find('%S') then
+                            return nil, start
+                        end
+                        if not allowed[name] or sections[name] then
+                            return nil, start
+                        end
+                        section = name
+                        contentStart = body:match('^\r\n()', nextLine) or body:match('^[\r\n]()', nextLine) or nextLine
+                    end
+                end
+            end
+            tokens:next()
+        end
+    end
+    if section then
+        sections[section] = body:sub(contentStart)
+    elseif body:find('%S') then
+        sections.value = body
+    end
+    return sections
+end
+
 Lexer.Sp = l.S' \t\v\f'
 Lexer.Nl = l.P'\r\n' + l.S'\r\n'
 Lexer.Number = l.R'09'^1

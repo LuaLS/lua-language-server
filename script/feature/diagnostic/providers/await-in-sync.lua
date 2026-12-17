@@ -1,42 +1,44 @@
---- 作为实参传给 `async fun()` 形参的函数字面量，其函数体执行在异步上下文中
----@param func LuaParser.Node.Function
----@param vfile VM.Vfile
+local guide = require 'parser.guide'
+
+--- 判断值是否为标记了 `async` 的函数签名。
+---@param value? VM.Value
 ---@return boolean
-local function isAsyncArgument(func, vfile)
-    local call = func.parent
-    if not call or call.kind ~= 'call' then
-        return false
+local function isAsyncValue(value)
+    if ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        return value.async == true
     end
-    ---@cast call LuaParser.Node.Call
-    local index
-    for i, arg in ipairs(call.args or {}) do
-        if arg == func then
-            index = i
-            break
+    if ls.vm.isOverloadSet(value) then
+        ---@cast value VM.OverloadSet
+        for _, signature in ipairs(value.signatures) do
+            if signature.async then
+                return true
+            end
         end
     end
-    if not index then
+    return false
+end
+
+--- 判断签名中第 `index` 个形参是否为 `async` 函数类型。
+---@param value? VM.Value
+---@param index integer
+---@return boolean
+local function isAsyncParameter(value, index)
+    if ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        local entry = value.parameters[index]
+        if entry then
+            return isAsyncValue(entry.value)
+        end
+        if value.variadic then
+            return isAsyncValue(value.variadicValue)
+        end
         return false
     end
-    if call.node?.kind == 'field' and call.node?.subtype == 'method' then
-        index = index + 1
-    end
-    local fcall = vfile:getNode(call)
-    if not fcall or fcall.kind ~= 'fcall' then
-        return false
-    end
-    ---@cast fcall Node.FCall
-    for _, matched in ipairs(fcall.matchedFuncs) do
-        local param = matched:getParam(index)
-        if param then
-            local isAsync = false
-            param:each('function', function (fn)
-                ---@cast fn Node.Function
-                if fn.async then
-                    isAsync = true
-                end
-            end)
-            if isAsync then
+    if ls.vm.isOverloadSet(value) then
+        ---@cast value VM.OverloadSet
+        for _, signature in ipairs(value.signatures) do
+            if isAsyncParameter(signature, index) then
                 return true
             end
         end
@@ -48,69 +50,92 @@ end
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function awaitInSyncProvider(param, callback)
-    local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
-        return
+    local ast, uri = param.ast, param.uri
+    local vm = param.scope.vm
+
+    local functions = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function' then
+            local start, finish = guide.getRange(ast, node)
+            functions[#functions+1] = {
+                node   = node,
+                start  = start,
+                finish = finish,
+            }
+        end
     end
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, call in ipairs(ast.nodesMap['call']) do
-        delayer:delay()
-        ---@cast call LuaParser.Node.Call
-        local currentFunc
-        local parent = call.parent
-        while parent do
-            if parent.isMain then
-                break
-            end
-            if parent.isFunction then
-                currentFunc = parent
-                break
-            end
-            parent = parent.parent
-        end
-        if not currentFunc then
-            goto continue
-        end
-        local funcNode = vfile:getNode(currentFunc)
-        if not funcNode or funcNode.kind ~= 'function' then
-            goto continue
-        end
-        ---@cast funcNode Node.Function
-        if funcNode.async then
-            goto continue
-        end
-        if isAsyncArgument(currentFunc, vfile) then
-            goto continue
-        end
-        local callee = vfile:getNode(call.node)
-        if not callee then
-            goto continue
-        end
-        local isAsync
-        local variable = vfile:getVariable(call.node)
-        if variable and variable:hasAnnotation('async') then
-            isAsync = true
-        end
-        if not isAsync then
-            callee:each('function', function (func)
-                ---@cast func Node.Function
-                if func.async then
-                    isAsync = true
+
+    --- 返回包含指定位置的最内层函数。
+    ---@param offset integer
+    ---@return integer?
+    local function enclosingFunction(offset)
+        local selected, selectedWidth
+        for _, info in ipairs(functions) do
+            if info.start <= offset and offset < info.finish then
+                local width = info.finish - info.start
+                if not selectedWidth or width < selectedWidth then
+                    selected, selectedWidth = info.node, width
                 end
-            end)
+            end
         end
-        if not isAsync then
-            goto continue
+        return selected
+    end
+
+    ---@type table<integer, { call: integer, index: integer }>
+    local argumentFunctions = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'call' or kind == 'safe-call' then
+            local callee = ast.first[node]
+            local argument = callee and ast.next[callee]
+            local index = 0
+            while argument do
+                if ast.kind[argument] == 'function' and not argumentFunctions[argument] then
+                    argumentFunctions[argument] = {
+                        call  = node,
+                        index = index,
+                    }
+                end
+                index = index + 1
+                argument = ast.next[argument]
+            end
         end
-        callback {
-            code    = 'await-in-sync',
-            level   = 0,
-            start   = call.node.start,
-            finish  = call.node.finish,
-            message = 'Async function can only be called in async function.',
-        }
-        ::continue::
+    end
+
+    local asyncArguments = {}
+    for functionNode, info in pairs(argumentFunctions) do
+        local callee = ast.first[info.call]
+        local index = info.index
+        if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
+            index = index + 1
+        end
+        local value = callee and vm:evaluate(uri, callee)
+        if isAsyncParameter(value, index + 1) then
+            asyncArguments[functionNode] = true
+        end
+    end
+
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'call' or kind == 'safe-call' then
+            local start = guide.getRange(ast, node)
+            local functionNode = enclosingFunction(start)
+            if functionNode then
+                local asyncContext = asyncArguments[functionNode]
+                                   or isAsyncValue(vm:evaluate(uri, functionNode))
+                local callee = ast.first[node]
+                if  not asyncContext
+                and callee
+                and isAsyncValue(vm:evaluate(uri, callee)) then
+                    local calleeStart, calleeFinish = guide.getRange(ast, callee)
+                    callback {
+                        code    = 'await-in-sync',
+                        level   = 0,
+                        start   = calleeStart,
+                        finish  = calleeFinish,
+                        message = 'Async function can only be called in async function.',
+                    }
+                end
+            end
+        end
     end
 end
 

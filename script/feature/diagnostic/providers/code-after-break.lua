@@ -1,4 +1,24 @@
-local pd = require 'feature.diagnostic.parser-diagnostics'
+local guide = require 'parser.guide'
+
+--- 查找包含指定位置的最内层块。
+---@param ast LuaParser.Ast
+---@param offset integer
+---@return integer?
+local function enclosingBlock(ast, offset)
+    local found, foundSize
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'block' then
+            local start, finish = guide.getRange(ast, node)
+            if start <= offset and offset <= finish then
+                local size = finish - start
+                if not foundSize or size < foundSize then
+                    found, foundSize = node, size
+                end
+            end
+        end
+    end
+    return found
+end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -6,33 +26,34 @@ local pd = require 'feature.diagnostic.parser-diagnostics'
 local function codeAfterBreakProvider(param, callback)
     local ast = param.ast
     local mark = {}
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, kind in ipairs({ 'break', 'continue' }) do
-        for _, brk in ipairs(ast.nodesMap[kind]) do
-            delayer:delay()
-            ---@cast brk LuaParser.Node.Break
-            if not brk.breakBlock then
-                goto continueNode
-            end
-            local list = brk.parent
-            if not list or not list.childs then
-                goto continueNode
-            end
-            if mark[list] then
-                goto continueNode
-            end
-            mark[list] = true
-            local childs = list.childs
-            for i = #childs, 1, -1 do
-                if childs[i] == brk then
-                    if i < #childs then
-                        local word = kind == 'break' and 'break' or 'continue'
-                        pd.push(callback, 'code-after-break', childs[i+1].start, childs[#childs].finish, ('Unable to execute code after `%s`.'):format(word))
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'break' then
+            local start = guide.getRange(ast, node)
+            local block = enclosingBlock(ast, start)
+            if block and not mark[block] then
+                mark[block] = true
+                local statements = {}
+                local child = ast.first[block]
+                while child do
+                    statements[#statements+1] = child
+                    child = ast.next[child]
+                end
+                for index, statement in ipairs(statements) do
+                    if statement == node and statements[index + 1] then
+                        local firstStart = guide.getRange(ast, statements[index + 1])
+                        local _, lastFinish = guide.getRange(ast, statements[#statements])
+                        callback {
+                            code    = 'code-after-break',
+                            level   = 0,
+                            start   = firstStart,
+                            finish  = lastFinish,
+                            message = 'Unable to execute code after `break`.',
+                            tags    = { ls.spec.DiagnosticTag.Unnecessary },
+                        }
+                        break
                     end
-                    break
                 end
             end
-            ::continueNode::
         end
     end
 end

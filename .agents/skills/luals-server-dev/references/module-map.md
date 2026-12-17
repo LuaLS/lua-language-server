@@ -1,0 +1,127 @@
+# 模块分工
+
+## Parser
+- `script/parser/compile.lua`：parser 公共入口，构建 `LuaParser.Ast`，并处理 goto/const 相关收尾逻辑。
+- `script/parser/ast/`：AST 节点定义。
+- `script/parser/ast/cats/`：LuaCats 专用语法与节点形式。
+
+适用场景：
+- 新语法支持。
+- LuaCats 注解语法。
+- parser 错误恢复、name/token 规则调整。
+
+## Node Runtime
+- `script/node/init.lua`：加载所有 node kind 和 runtime helper。
+- 代表性节点包括 alias、class、union、intersection、function、variable、field、narrow、ternary。
+
+规则：
+- 新 node 模块必须在 `script/node/init.lua` 注册。
+- 优先使用公开 Node API，如 `findValue`、`each`、variable child accessors。
+- runtime 已有类型信息时，不要在 feature 层重复扫描原始 LuaDoc 文本。
+
+## VM
+
+- `script/vm/init.lua`：声明 `ls.vm` 并统一加载 VM 的实现。
+- `script/vm/vm.lua`：声明主类 `VM`，通过 `ls.vm.create()` 创建实例；管理 AST 快照发布、声明索引和缓存生命周期。
+- `script/vm/ast.lua`、`script/vm/semantic.lua`、`script/vm/flow.lua`、`script/vm/type.lua`：分别负责 AST 绑定、求值、流收窄和抽象类型。
+- `script/vm/flow-read.lua`：按流图的可达前驱收集读点可见的局部与字段写入；`flow.lua` 构建流图与读取事件，本模块只消费。
+- `script/vm/field.lua`：查询普通表和类的已知键与定义来源；`VM:getClassFieldDefinitions` 按类声明和继承链查询具名成员来源，`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。
+
+## 旧 VM And Coder（历史参考）
+- `script/vm/init.lua`：加载 VM 核心模块。
+- `script/vm/virtual_file.lua`：文件级语义容器。
+- `script/vm/coder/`：按 AST kind 注册 provider，用 `getKey`/`makeVarKey` 定位节点或变量；`addDisposer` 与正向登记配对，文件重编译时清除旧贡献。
+
+规则：
+- 先用 `vm:getNode(source)` / `vm:getVariable(source)` 走已有源码节点映射。要调试生成逻辑，查看 `coder.code` 或失败时的 `tmp/LAST_CODE`，不要在 feature 层解析中间代码。
+- `Variable:getChild` / `getChilds` 查询字段变量，`get` 查询值字段，`getExpect` 查询预期字段。区分 `getExpectValue`、`getGuessValue` 与 `value`，不要另做一套变量或字段索引。
+- `addAssign` / `eachAssign` 管理共享赋值记录；`shadow(value)` 共享 master 的声明与赋值记录，也可有自己的 `assignValue`。它不是跨分支状态快照。
+- 参数与返回位置优先复用 `Node.FCall`、`Node.List` 和 `select`；不要把多返回当成普通数组再猜边界。
+
+## Variable 与类型绑定关系
+
+`Node.Variable` 上有两个关键集合，在 feature 层经常需要用来判断变量的绑定来源：
+
+| 字段 | 含义 | 对应 LuaCats 注解 | coder 调用 |
+|---|---|---|---|
+| `variable.types` | 变量被 `---@type X` 标注 | `catstatetype` | `var:addType(type_node)` |
+| `variable.classes` | 变量是 `---@class X` 的声明者 | `catstateclass` | `var:addClass(class_node)` |
+
+### 从 source 找到 variable
+
+```lua
+local variable = vm:getVariable(source)
+```
+
+`vm:getVariable(source)` 委托 `virtual_file:getVariable(source)`。先按 provider 契约取得 VM 和 source，例如 definition 用 `param.vm`，completion 用 `param.scope.vm`，两者都可从 `param.sources[1]` 取首个候选。
+
+- `source` 是 `LuaParser.Node.Base`（如 `local`、`var`、`fieldid`、`catid` 等）。
+- 返回 `Node.Variable?`，找不到时为 `nil`。
+- **注意 shadow variable**：全局赋值 `t = {}` 中的 `var` 节点是 shadow，`addType`/`addClass` 等操作会被转发到 `masterVariable`。直接读 `variable.types` 可能为 nil，需用 `variable.masterVariable or variable` 拿到存储实际状态的节点。
+
+### 常见判断模式
+
+```lua
+-- 判断 local/var 变量是否通过 @type 显式标注（而不是类的定义者）
+local variable = vm:getVariable(source)
+if variable then
+    local effective = variable:getMasterVariable()
+    local isTypeRef = effective.types ~= nil
+end
+```
+
+- `effective.types ~= nil`：变量通过 `---@type X` 持有类型，属于类型使用者。
+- `effective.classes ~= nil`（且无 types）：变量是 `---@class X` 的声明变量，属于类的定义者。
+- `source.kind == 'catid'`：光标直接位于 `---@type <?A?>` 中的类型名，也是类型使用者。
+
+### 相关文件
+- `script/node/variable.lua`：`Node.Variable` 定义，含 `types`、`classes`、`addType`、`addClass`。
+- `script/vm/coder/state.lua`：`tryBindCat()`，在编译 local/var 时将 catgroup 中的 `catstatetype`/`catstateclass` 绑定到变量。
+- `script/vm/vm.lua` + `script/vm/virtual_file.lua`：`getVariable(source)` 实现。
+
+## Language Features
+- `script/feature/`：高层语言特性。
+- `script/feature/hover.lua`：悬浮选点、provider 注册与 Markdown 渲染；内置查询在 `script/feature/hover/providers.lua`。
+- `script/feature/completion.lua`：补全查询入口、provider 注册及代码候选，按原优先级顺序加载内置 provider。
+- `script/feature/completion/comment.lua`：注释区域标记、LuaDoc 标签、类型、`@cast` 目标和参数名。
+- `script/feature/completion/string.lua`：根据赋值、字段与调用上下文补全字符串枚举。
+- `script/feature/completion/metadata.lua`：从候选的语义值与来源汇总说明和文档。
+- `script/feature/helper.lua` 的 `providers()` 已提供优先级及查询控制；按具体 feature 的公开注册入口扩展，不另建分发表。
+- `script/feature/text-scanner.lua`：为 completion 做光标上下文扫描。
+
+适用场景：
+- completion 路由与 provider 行为。
+- definition、hover、reference 等 feature 逻辑。
+- 位于 VM/Node 之上的特性层 helper。
+
+## Language Server
+- `script/language-server/language-server.lua`：生命周期、transport loop、request resolution。
+- `script/language-server/language-client.lua`：client capability 处理。
+- `script/language-server/task.lua`：请求级 Task 与取消（`ls.task`）。
+- `script/language-server/progress.lua`：VSCode 进度条（`ls.progress`）。
+- 用 `ls.capability.register` 接入协议方法，用 `document:makeLSPConverter(server.positionEncoding)` 做请求坐标转换；跨文件用 scope converter，不手算 UTF 偏移。
+- 服务端主动请求和通知复用 `language-client.lua` 的 `request`、`awaitRequest`、`notify`。
+- 详细的 Task / Await / Progress 语义见 [task-await-progress](./task-await-progress.md)。
+
+适用场景：
+- request lifecycle。
+- capability negotiation。
+- transport 相关行为。
+
+## Scope、文件与异步
+
+- `ls.scope.find` / `findDocument` 查询归属；`waitReady` 等待加载和索引。配置用 `scope.config:get(uri, key)`，复用目录、客户端与默认配置解析。
+- LSP 文档同步复用 `ls.file.applyClientChanges`，由 file 层处理版本、增量文本和变更事件，document 监听事件更新缓存。工作区词候选由 `scope.wordIndex:match(prefix)` 提供。
+- 请求取消和让出沿用 `Task` / `ls.task.newThrottledDelayer`；需要移到 worker 的工作复用 `ls.async.create`、`request`、`awaitRequest` 和 worker 入口的 `resolve(method, params)`，只传可序列化普通数据。
+
+## Tests
+- `test.lua`：测试启动与 filter 支持。
+- `test/parser/`：parser 覆盖。
+- `test/node/`：node runtime 覆盖。
+- `test/coder/`：coder 与 flow 覆盖。
+- `test/feature/`：面向最终行为的 feature 测试。
+- `test/feature/completion/init.lua`：completion 测试 harness 和 provider 导入。
+
+适用场景：
+- 让测试尽量贴近你实际修改的子系统。
+- 复用 `TEST_COMPLETION` 这类 helper，而不是手写零散断言。

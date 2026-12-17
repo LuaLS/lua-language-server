@@ -4,6 +4,24 @@ local <!x!>
 ]]
 
 TEST_DEF [[
+---@class A
+local <!value!>
+
+value.f = function (self)
+end
+
+<?value?>
+]]
+
+TEST_DEF [[
+local value
+do
+    local <!value!>
+    <?value?>
+end
+]]
+
+TEST_DEF [[
 local z, y, <!x!>
 <?x?>()
 ]]

@@ -1,15 +1,13 @@
+local guide = require 'parser.guide'
 local define = require 'feature.diagnostic.define'
 local syntax = require 'feature.diagnostic.providers.syntax'
 
-local validCodes
-do
-    validCodes = {}
-    for name in pairs(define.diagnosticDatas) do
-        validCodes[name] = true
-    end
-    for code in pairs(syntax.messages) do
-        validCodes[code:lower():gsub('_', '-')] = true
-    end
+local validCodes = {}
+for name in pairs(define.diagnosticDatas) do
+    validCodes[name] = true
+end
+for name in pairs(syntax.validCodes) do
+    validCodes[name] = true
 end
 
 ---@async
@@ -17,26 +15,27 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unknownDiagCodeProvider(param, callback)
     local ast = param.ast
-    local delayer = ls.task.newThrottledDelayer(500)
-    for _, node in ipairs(ast.nodesMap['catstatediagnostic']) do
-        delayer:delay()
-        ---@cast node LuaParser.Node.CatStateDiagnostic
-        local names = node.names
-        if not names then
-            goto continue
-        end
-        for _, name in ipairs(names) do
-            if not validCodes[name.id] then
-                callback {
-                    code    = 'unknown-diag-code',
-                    level   = 0,
-                    start   = name.start,
-                    finish  = name.finish,
-                    message = ('Unknown diagnostic code `%s`.'):format(name.id),
-                }
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'cat-diagnostic' then
+            local modeNode = ast.first[node]
+            local child = modeNode and ast.next[modeNode]
+            while child do
+                if ast.kind[child] == 'cat-diagnostic-name' then
+                    local name = ast.data[child]
+                    if name and not validCodes[name] then
+                        local start, finish = guide.getRange(ast, child)
+                        callback {
+                            code    = 'unknown-diag-code',
+                            level   = 0,
+                            start   = start,
+                            finish  = finish,
+                            message = 'Unknown diagnostic code `{}`.' % { name },
+                        }
+                    end
+                end
+                child = ast.next[child]
             end
         end
-        ::continue::
     end
 end
 

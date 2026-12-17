@@ -1,0 +1,1383 @@
+---@class VM.OverloadSet
+---@field [table] boolean?
+---@field signatures VM.Signature[]
+
+---@class VM.CallArguments
+---@field arguments VM.ValuePack
+---@field tableLiterals table<integer, true?>
+---@field tableValueNodes table<table, integer>
+
+local overloadSetKind = {}
+---@type VM.AnnotationHelpers
+local annotation = require 'vm.annotation'
+
+--- 从类声明及其父类继承链收集可调用重载集合。
+---@param vm VM
+---@param value? VM.Value
+---@return VM.OverloadSet? overloads
+---@return boolean complete
+function ls.vm.classCallOverloads(vm, value)
+    local expanded, aliasesComplete = ls.vm.expandAliases(value)
+    if not aliasesComplete then
+        return nil, false
+    end
+    local abstract = ls.vm.asType(expanded)
+    if not abstract or not abstract.classes then
+        return nil, true
+    end
+    local signatures = {}
+    local queue = {}
+    local visited = {}
+    ---@param declaration VM.TypeDeclaration
+    ---@param arguments? VM.ValuePack
+    local function enqueue(declaration, arguments)
+        local fileVisited = visited[declaration.uri]
+        if not fileVisited then
+            fileVisited = {}
+            visited[declaration.uri] = fileVisited
+        end
+        if fileVisited[declaration.node] then
+            return
+        end
+        fileVisited[declaration.node] = true
+        queue[#queue+1] = { declaration = declaration, arguments = arguments }
+    end
+    for _, declaration in ipairs(abstract.classes) do
+        enqueue(declaration, abstract.arguments)
+    end
+    local head = 1
+    while head <= #queue do
+        local target = queue[head]
+        head = head + 1
+        local declaration = target.declaration
+        local ast = vm.files[declaration.uri]
+        if ast then
+            local base = annotation.declarationBody(ast, declaration.node)
+            local bindings
+            if ast.kind[base] == 'cat-generics' then
+                local parameters = annotation.genericParameters(vm, declaration)
+                if parameters and target.arguments and #parameters == target.arguments.n then
+                    bindings = {}
+                    for index, parameter in ipairs(parameters) do
+                        bindings[parameter] = { target.arguments[index], n = 1 }
+                    end
+                end
+                base = ast.next[base]
+            end
+            local group = ast.annotationGroups[declaration.node]
+            local current = ast.next[declaration.node]
+            while group and current and ast.annotationGroups[current] == group and ast.kind[current] ~= 'class' do
+                if ast.kind[current] == 'cat-overload' then
+                    local signature, complete = ls.vm.evaluateFunctionType(
+                        vm, declaration.uri, ast.first[current], nil, bindings
+                    )
+                    if not complete or not signature then
+                        return nil, false
+                    end
+                    signatures[#signatures+1] = signature
+                end
+                current = ast.next[current]
+            end
+            while base do
+                local kind = ast.kind[base]
+                if kind == 'cat-name' or kind == 'cat-generic' then
+                    local parent, parentComplete = ls.vm.evaluateType(vm, declaration.uri, base, nil, bindings)
+                    if parentComplete then
+                        parent, parentComplete = ls.vm.expandAliases(parent)
+                    end
+                    if not parentComplete then
+                        return nil, false
+                    end
+                    local parentType = ls.vm.asType(parent)
+                    for _, parentDecl in ipairs(parentType?.classes or {}) do
+                        enqueue(parentDecl, parentType?.arguments)
+                    end
+                end
+                base = ast.next[base]
+            end
+        end
+    end
+    if #signatures == 0 then
+        return nil, true
+    end
+    return ls.vm.createOverloadSet(signatures), true
+end
+
+--- 判断注解组是否含有 LuaCats 重载。
+---@param ast LuaParser.Ast
+---@param annotation integer
+---@return boolean
+function ls.vm.hasOverloads(ast, annotation)
+    local group = ast.annotationGroups[annotation]
+    while annotation and ast.annotationGroups[annotation] == group do
+        if ast.kind[annotation] == 'cat-overload' then
+            return true
+        end
+        annotation = ast.next[annotation]
+    end
+    return false
+end
+
+--- 构造函数重载集合。
+---@param signatures VM.Signature[]
+---@return VM.OverloadSet
+function ls.vm.createOverloadSet(signatures)
+    return { [overloadSetKind] = true, signatures = signatures }
+end
+
+--- 判断值是否为 LuaCats 重载集合。
+---@param value? VM.Value
+---@return boolean
+function ls.vm.isOverloadSet(value)
+    return type(value) == 'table' and value[overloadSetKind] == true
+end
+
+--- 判断值是否为函数签名或重载集合。
+---@param value? VM.Value
+---@return boolean
+function ls.vm.isFunctionSignature(value)
+    return ls.vm.isSignature(value) or ls.vm.isOverloadSet(value)
+end
+
+--- 判断签名是否来自冒号方法声明。
+---@param vm VM
+---@param signature VM.Signature
+---@return boolean
+function ls.vm.isMethodSignature(vm, signature)
+    local ast = signature.uri and vm.files[signature.uri]
+    if not ast then
+        return false
+    end
+    local graph = vm:getGraph(signature.uri)
+    for statement, kind in ipairs(ast.kind) do
+        if kind == 'function-declaration' or kind == 'global-function' then
+            local target = ast.first[statement]
+            if ast.kind[target] == 'method' then
+                local functionNode = ast.next[target]
+                if functionNode == signature.node
+                or signature.name and graph?.functionNames[functionNode] == signature.name then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+--- 从 LuaCats 注解组构造独立的重载签名集合。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param nodeId integer
+---@param annotation integer
+---@return VM.OverloadSet? signatures
+---@return boolean complete
+function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation)
+    local group = ast.annotationGroups[annotation]
+    local generics, genericPacks = ls.vm.collectSignatureGenerics(ast, annotation)
+    local signatures = {}
+    local hasBaseSignature = false
+    local current = annotation
+    while current and ast.annotationGroups[current] == group do
+        local kind = ast.kind[current]
+        if kind == 'cat-overload' then
+            local signature, complete = ls.vm.evaluateFunctionType(vm, uri, ast.first[current], nil, nil, generics, genericPacks)
+            if not complete or not signature then
+                return nil, false
+            end
+            signatures[#signatures+1] = signature
+        elseif kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-vararg' then
+            hasBaseSignature = true
+        end
+        current = ast.next[current]
+    end
+    if not hasBaseSignature then
+        local parameters = ast.first[nodeId]
+        local parameter = ast.first[parameters]
+        local fixed, variadic = 0, false
+        while parameter do
+            if ast.kind[parameter] == 'param' then
+                fixed = fixed + 1
+            elseif ast.kind[parameter] == 'vararg-param' then
+                variadic = true
+            end
+            parameter = ast.next[parameter]
+        end
+        for _, signature in ipairs(signatures) do
+            local count, required, open = 0, 0, signature.variadic == true
+            for _, entry in ipairs(signature.parameters) do
+                if entry.variadic or entry.spread then
+                    open = true
+                else
+                    count = count + 1
+                    if not entry.optional then
+                        required = count
+                    end
+                end
+            end
+            if variadic and fixed > count or not variadic and (open or fixed < required or fixed > count) then
+                hasBaseSignature = true
+                break
+            end
+        end
+    end
+    if hasBaseSignature then
+        local signature, complete = ls.vm.evaluateDeclaredSignature(vm, uri, ast, nodeId, annotation)
+        if not complete or not signature then
+            return nil, false
+        end
+        table.insert(signatures, 1, signature)
+    end
+    for _, signature in ipairs(signatures) do
+        signature.name = graph.functionNames?[nodeId]
+        signature.noReturn = graph.noReturnSignatures[nodeId]
+        signature.narrowArguments = graph.narrowSignatures[nodeId]
+    end
+    return { [overloadSetKind] = true, signatures = signatures }, true
+end
+
+---@param entry VM.SignatureEntry?
+---@return VM.Value?
+local function entryValue(entry)
+    if not entry or entry.generic then
+        return ls.vm.typeValue('any')
+    end
+    if entry.value ~= nil then
+        return entry.value
+    end
+    if entry.type == 'nil' then
+        return nil
+    end
+    return ls.vm.typeValue(entry.type)
+end
+
+---@alias VM.SignaturePack { n: integer, [integer]: VM.Value?, variadic?: boolean }
+
+---@param signature VM.Signature
+---@param side 'parameters'|'returns'
+---@return VM.SignaturePack?
+local function signaturePack(signature, side)
+    if next(signature.generics) then
+        return nil
+    end
+    local pack = { n = 0 }
+    for _, entry in ipairs(signature[side]) do
+        if entry.expression or entry.generic then
+            return nil
+        end
+        if entry.spread and entry.pack then
+            for index = 1, entry.pack.n do
+                pack.n = pack.n + 1
+                pack[pack.n] = entry.pack[index]
+            end
+        else
+            local value = entryValue(entry)
+            if entry.optional then
+                local members = ls.vm.createUnion()
+                members:add(value)
+                members:add(nil)
+                value = members:result()
+            end
+            pack.n = pack.n + 1
+            pack[pack.n] = value
+            pack.variadic = entry.variadic or entry.spread or nil
+        end
+    end
+    if side == 'parameters' and signature.variadic then
+        pack.n = pack.n + 1
+        local variadicValue = signature.variadicValue
+        if variadicValue == nil then
+            variadicValue = signature.variadicType
+                and ls.vm.typeValue(signature.variadicType)
+                or ls.vm.typeValue('any')
+        end
+        pack[pack.n] = variadicValue
+        pack.variadic = true
+    end
+    return pack
+end
+
+---@param pack VM.SignaturePack
+---@param index integer
+---@return VM.Value?
+local function packValue(pack, index)
+    if pack.variadic and index >= pack.n then
+        return pack[pack.n]
+    end
+    return pack[index]
+end
+
+--- 读取值包的指定槽，并合并各条候选序列的对应值。
+---@param pack VM.ValuePack
+---@param index integer
+---@return VM.Value?
+function ls.vm.selectPackValue(pack, index)
+    if not pack.alternatives then
+        return packValue(pack, index)
+    end
+    local values = ls.vm.createUnion()
+    for _, alternative in ipairs(pack.alternatives) do
+        values:add(packValue(alternative, index))
+    end
+    return values:result()
+end
+
+---@param source VM.SignaturePack
+---@param target VM.SignaturePack
+---@param strict boolean
+---@return boolean?
+local function packCanCast(source, target, strict)
+    local complete = true
+    for index = 1, math.max(source.n, target.n) do
+        if not target.variadic and index > target.n then
+            break
+        end
+        if  index > source.n
+        and not source.variadic
+        and target.variadic
+        and index >= target.n then
+            break
+        end
+        local compatible
+        if strict then
+            compatible = ls.vm.isSubtype(packValue(source, index), packValue(target, index))
+        else
+            compatible = ls.vm.canCast(packValue(source, index), packValue(target, index))
+        end
+        if compatible == false then
+            return false
+        end
+        if compatible == nil then
+            complete = false
+        end
+    end
+    return complete or nil
+end
+
+---@param source VM.Signature
+---@param target VM.Signature
+---@param strict boolean
+---@return boolean?
+local function signatureCanCast(source, target, strict)
+    local sourceParameters = signaturePack(source, 'parameters')
+    local targetParameters = signaturePack(target, 'parameters')
+    local sourceReturns = signaturePack(source, 'returns')
+    local targetReturns = signaturePack(target, 'returns')
+    if not sourceParameters
+    or not targetParameters
+    or not sourceReturns
+    or not targetReturns then
+        return nil
+    end
+    local parameters = packCanCast(targetParameters, sourceParameters, strict)
+    if parameters == false then
+        return false
+    end
+    local returns = packCanCast(sourceReturns, targetReturns, strict)
+    if returns == false then
+        return false
+    end
+    if parameters == true and returns == true then
+        return true
+    end
+    return nil
+end
+
+---@param value VM.Signature|VM.OverloadSet
+---@return VM.Signature[]
+local function signatureList(value)
+    if ls.vm.isOverloadSet(value) then
+        ---@cast value VM.OverloadSet
+        return value.signatures
+    end
+    ---@cast value VM.Signature
+    return { value }
+end
+
+--- 判断源签名集合能否覆盖目标的每个签名，可选择按类型包含关系判断。
+---@param source VM.Signature|VM.OverloadSet
+---@param target VM.Signature|VM.OverloadSet
+---@param strict? boolean
+---@return boolean?
+function ls.vm.signatureCanCast(source, target, strict)
+    local sources = signatureList(source)
+    local targets = signatureList(target)
+    local complete = true
+    for _, targetSignature in ipairs(targets) do
+        local matched = false
+        local uncertain = false
+        for _, sourceSignature in ipairs(sources) do
+            local compatible = signatureCanCast(sourceSignature, targetSignature, strict == true)
+            if compatible then
+                matched = true
+                break
+            end
+            if compatible == nil then
+                uncertain = true
+            end
+        end
+        if not matched then
+            if not uncertain then
+                return false
+            end
+            complete = false
+        end
+    end
+    return complete or nil
+end
+
+---@param ast LuaParser.Ast
+---@param nodeId? integer
+---@return true?
+local function isTableLiteral(ast, nodeId)
+    while ast.kind[nodeId] == 'paren' do
+        nodeId = ast.first[nodeId]
+    end
+    return ast.kind[nodeId] == 'table' or nil
+end
+
+---@param ast LuaParser.Ast
+---@param tableValueNodes table<table, integer>
+---@param value? VM.Value
+---@param node integer
+local function recordTableValue(ast, tableValueNodes, value, node)
+    while ast.kind[node] == 'paren' do
+        node = ast.first[node]
+    end
+    if  type(value) == 'table'
+    and getmetatable(value) == nil
+    and not ls.vm.asType(value)
+    and not ls.vm.asUnion(value)
+    and not ls.vm.isSignature(value) then
+        tableValueNodes[value] = node
+    end
+end
+
+--- 将末位调用的各条返回路径追加到已有实参。
+---@param arguments VM.ValuePack
+---@param tail VM.ValuePack
+---@return VM.ValuePack
+function ls.vm.appendCallTail(arguments, tail)
+    if not tail.alternatives then
+        for index = 1, tail.n do
+            arguments.n = arguments.n + 1
+            arguments[arguments.n] = tail[index]
+        end
+        arguments.variadic = tail.variadic
+        return arguments
+    end
+    local alternatives = {}
+    for _, values in ipairs(tail.alternatives) do
+        local combined = { n = arguments.n, variadic = values.variadic }
+        for index = 1, arguments.n do
+            combined[index] = arguments[index]
+        end
+        for index = 1, values.n do
+            combined.n = combined.n + 1
+            combined[combined.n] = values[index]
+        end
+        alternatives[#alternatives+1] = combined
+    end
+    return ls.vm.mergeReturnPacks(alternatives)
+end
+
+--- 形成调用的规范化实参，并登记每个表值的来源节点。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee? integer
+---@param incompleteArgument? integer
+---@return VM.CallArguments? call
+---@return boolean complete
+function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgument)
+    local tableValueNodes = {}
+    local arguments = { n = 0 }
+    local tableLiterals = {}
+    if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
+        local receiverNode = assert(ast.first[callee])
+        local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
+        if not complete then
+            return nil, false
+        end
+        if ast.kind[callee] == 'safe-method' or ls.vm.hasSafeChain(ast, receiverNode) then
+            local hasValue, ignored
+            receiver, hasValue, ignored, complete = ls.vm.splitNil(receiver)
+            if not complete or not hasValue then
+                return nil, false
+            end
+        end
+        arguments.n = 1
+        arguments[1] = receiver
+        tableLiterals[1] = isTableLiteral(ast, receiverNode)
+        recordTableValue(ast, tableValueNodes, receiver, receiverNode)
+    end
+    local argument = ast.next[callee]
+    while argument do
+        local following = ast.next[argument]
+        local expand = not following and ls.vm.isCall(ast.kind[argument])
+        local value, complete
+        if arguments.n + 1 == incompleteArgument then
+            value, complete = ls.vm.typeValue('any'), true
+            expand = false
+        else
+            value, complete = ls.vm.evaluateNode(context, uri, argument, expand and 0 or nil)
+        end
+        if not complete then
+            return nil, false
+        end
+        if expand then
+            if type(value) ~= 'table' then
+                return nil, false
+            end
+            for index = 1, value.n do
+                recordTableValue(ast, tableValueNodes, value[index], argument)
+            end
+            arguments = ls.vm.appendCallTail(arguments, value)
+        else
+            arguments.n = arguments.n + 1
+            arguments[arguments.n] = value
+            tableLiterals[arguments.n] = isTableLiteral(ast, argument)
+            recordTableValue(ast, tableValueNodes, value, argument)
+        end
+        argument = following
+    end
+    return {
+        arguments = arguments,
+        tableLiterals = tableLiterals,
+        tableValueNodes = tableValueNodes,
+    }, true
+end
+
+---@param signature VM.Signature
+---@param index integer
+---@return VM.SignatureEntry?
+local function parameterAt(signature, index)
+    local parameter = signature.parameters[index]
+    if parameter then
+        return parameter
+    end
+    local last = signature.parameters[#signature.parameters]
+    if last?.variadic or last?.spread then
+        return last
+    end
+    if signature.variadic then
+        return { type = signature.variadicType or 'any', value = signature.variadicValue }
+    end
+end
+
+---@param signature VM.Signature
+---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
+---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
+---@return integer min
+---@return integer? max
+local function parameterRange(signature, resolveGeneric, checkExpression)
+    local minimum = 0
+    ---@type integer?
+    local maximum = #signature.parameters
+    for index, parameter in ipairs(signature.parameters) do
+        if parameter.variadic or parameter.spread then
+            maximum = nil
+        elseif not parameter.optional then
+            local expected = entryValue(parameter)
+            if parameter.generic and resolveGeneric then
+                local value, complete = resolveGeneric(signature, parameter)
+                if complete then
+                    expected = value
+                end
+            end
+            local _, _, hasNil, complete = ls.vm.splitNil(expected)
+            ---@type boolean?
+            local canOmit = not complete or hasNil
+            if parameter.expression and checkExpression then
+                canOmit = checkExpression(signature, parameter, nil)
+            end
+            if canOmit == false then
+                minimum = index
+            end
+        end
+    end
+    if signature.variadic then
+        maximum = nil
+    end
+    return minimum, maximum
+end
+
+---@param signature VM.Signature
+---@param arguments VM.ValuePack
+---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
+---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
+---@return boolean
+---@return table<integer, boolean> special
+local function matchesArguments(signature, arguments, checkExpression, resolveGeneric)
+    local special = {}
+    local count = arguments.n
+    if arguments.variadic then
+        count = math.max(count, #signature.parameters)
+    end
+    for index = 1, count do
+        local actual = ls.vm.selectPackValue(arguments, index)
+        local parameter = parameterAt(signature, index)
+        if not parameter then
+            if arguments.variadic and index >= arguments.n then
+                break
+            end
+            return false, special
+        end
+        local expected = entryValue(parameter)
+        if parameter.generic and not parameter.variadic and resolveGeneric then
+            local value, complete = resolveGeneric(signature, parameter)
+            if complete then
+                expected = value
+            end
+        end
+        local members = ls.vm.asUnion(actual)
+        local matched = false
+        local count = members and members.n or 1
+        for memberIndex = 1, count do
+            local member = actual
+            if members then
+                member = members[memberIndex]
+            end
+            if member == nil and parameter.optional then
+                matched = true
+            elseif not parameter.expression or not checkExpression
+            or checkExpression(signature, parameter, member) ~= false then
+                local forward = ls.vm.canCast(member, expected)
+                if forward == true then
+                    matched = true
+                    if type(member) == 'table' and ls.vm.isSubtype(member, expected) == false then
+                        special[index] = true
+                    end
+                elseif type(member) == 'table' and ls.vm.canCast(expected, member) == true then
+                    matched = true
+                    special[index] = true
+                end
+            end
+        end
+        if not matched then
+            return false, special
+        end
+    end
+    return true, special
+end
+
+---@param left VM.SignatureEntry?
+---@param right VM.SignatureEntry?
+---@return boolean?
+local function isMoreExact(left, right)
+    if not left or not right then
+        return nil
+    end
+    return ls.vm.isMoreSpecific(entryValue(left), entryValue(right))
+end
+
+---@param left VM.Signature
+---@param right VM.Signature
+---@param arguments VM.ValuePack
+---@param leftSpecial table<integer, boolean>
+---@param rightSpecial table<integer, boolean>
+---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
+---@return boolean?
+local function compareSignatures(left, right, arguments, leftSpecial, rightSpecial, checkExpression)
+    for index = 1, arguments.n do
+        if leftSpecial[index] ~= rightSpecial[index] then
+            return nil
+        end
+    end
+    for index = 1, arguments.n do
+        if type(arguments[index]) ~= 'table' then
+            local moreExact = isMoreExact(parameterAt(left, index), parameterAt(right, index))
+            if moreExact ~= nil then
+                return moreExact
+            end
+        end
+    end
+    if not checkExpression then
+        return nil
+    end
+    local preferred
+    for index = 1, arguments.n do
+        if type(arguments[index]) == 'table' then
+            local leftParameter = parameterAt(left, index)
+            local rightParameter = parameterAt(right, index)
+            if not leftParameter or not rightParameter then
+                return nil
+            end
+            local moreExact
+            if leftParameter.expression and rightParameter.generic then
+                if checkExpression(left, leftParameter, arguments[index]) ~= true then
+                    return nil
+                end
+                moreExact = true
+            elseif rightParameter.expression and leftParameter.generic then
+                if checkExpression(right, rightParameter, arguments[index]) ~= true then
+                    return nil
+                end
+                moreExact = false
+            elseif leftParameter.generic and rightParameter.generic then
+                if leftParameter.type ~= rightParameter.type
+                or left.generics[leftParameter.type] ~= right.generics[rightParameter.type] then
+                    return nil
+                end
+            elseif leftParameter.expression or rightParameter.expression
+            or leftParameter.optional ~= rightParameter.optional
+            or not ls.vm.sameTypeMember(entryValue(leftParameter), entryValue(rightParameter)) then
+                return nil
+            end
+            if moreExact ~= nil then
+                if preferred ~= nil and preferred ~= moreExact then
+                    return nil
+                end
+                preferred = moreExact
+            end
+        end
+    end
+    return preferred
+end
+
+---@param signature VM.Signature
+---@param argumentCount integer
+---@return integer
+local function arityDistance(signature, argumentCount)
+    local last = signature.parameters[#signature.parameters]
+    local variadic = signature.variadic or last?.variadic or last?.spread
+    local count = #signature.parameters - ((last?.variadic or last?.spread) and 1 or 0)
+    if variadic and argumentCount >= count then
+        return 0
+    end
+    return math.abs(count - argumentCount)
+end
+
+---@param signatures VM.Signature[]
+---@param arguments VM.ValuePack
+---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
+---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
+---@return VM.Signature[]?
+local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric)
+    local feasible = {}
+    local argumentMin = arguments.variadic and arguments.n - 1 or arguments.n
+    for _, signature in ipairs(signatures) do
+        local minimum, maximum = parameterRange(signature, resolveGeneric, checkExpression)
+        if (arguments.variadic or arguments.n >= minimum)
+        and (not maximum or argumentMin <= maximum) then
+            feasible[#feasible+1] = signature
+        end
+    end
+    if #feasible == 0 then
+        return signatures
+    end
+    local candidates = {}
+    local specialBySignature = {}
+    for _, signature in ipairs(feasible) do
+        local matched, special = matchesArguments(signature, arguments, checkExpression, resolveGeneric)
+        if matched then
+            candidates[#candidates+1] = signature
+            specialBySignature[signature] = special
+        end
+    end
+    if #candidates == 0 then
+        return signatures
+    end
+    local distance = math.huge
+    for _, signature in ipairs(candidates) do
+        distance = math.min(distance, arityDistance(signature, arguments.n))
+    end
+    local nearest = {}
+    for _, signature in ipairs(candidates) do
+        if arityDistance(signature, arguments.n) == distance then
+            nearest[#nearest+1] = signature
+        end
+    end
+    local best = {}
+    for _, candidate in ipairs(nearest) do
+        local dominated = false
+        for _, other in ipairs(nearest) do
+            if  other ~= candidate
+            and compareSignatures(other, candidate, arguments, specialBySignature[other], specialBySignature[candidate], checkExpression) == true then
+                dominated = true
+                break
+            end
+        end
+        if not dominated then
+            best[#best+1] = candidate
+        end
+    end
+    if #best > 0 then
+        return best
+    end
+end
+
+--- 按实参与原型宽窄筛选签名。
+---@param signatures VM.Signature[]
+---@param arguments VM.ValuePack
+---@return VM.Signature[]?
+function ls.vm.selectOverloadSignatures(signatures, arguments)
+    return selectOverloadSignatures(signatures, arguments)
+end
+
+---@param actual? VM.Value
+---@param expected? VM.Value
+---@param seen table<table, table<table, true>>
+---@return boolean
+local function hasUnknownRecordField(actual, expected, seen)
+    local target = ls.vm.asType(expected)
+    if target?.type == 'any' or target?.type == 'unknown' then
+        return false
+    end
+    local source = ls.vm.asType(actual)
+    if source?.type == 'any' or source?.type == 'unknown' then
+        return true
+    end
+    local members = ls.vm.asUnion(actual)
+    if members then
+        for _, member in members:each() do
+            if hasUnknownRecordField(member, expected, seen) then
+                return true
+            end
+        end
+    end
+    if not source or not target or not source.fields or not target.fields then
+        return false
+    end
+    local targets = seen[source]
+    if not targets then
+        targets = {}
+        seen[source] = targets
+    elseif targets[target] then
+        return false
+    end
+    targets[target] = true
+    for _, field in ipairs(target.fields) do
+        for _, candidate in ipairs(source.fields) do
+            if candidate.name == field.name and hasUnknownRecordField(candidate.value, field.value, seen) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--- 按调用实参与可确定的复合泛型形参结构筛选签名。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee? integer
+---@param signatures VM.Signature[]
+---@param call VM.CallArguments
+---@return VM.Signature[]?
+function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
+    ---@param signature VM.Signature
+    ---@param parameter VM.SignatureEntry
+    ---@return VM.Value?
+    ---@return boolean
+    local function resolveGeneric(signature, parameter)
+        local constraint = signature.generics[parameter.type]
+        if type(constraint) ~= 'number' then
+            return ls.vm.typeValue('any'), true
+        end
+        return ls.vm.evaluateType(context.vm, assert(signature.uri), constraint, nil, signature.outerBindings)
+    end
+
+    ---@param signature VM.Signature
+    ---@param parameter VM.SignatureEntry
+    ---@param actual? VM.Value
+    ---@return boolean?
+    local function checkExpression(signature, parameter, actual)
+        local bindings = {}
+        for name, binding in pairs(signature.outerBindings or {}) do
+            bindings[name] = binding
+        end
+        for name in pairs(signature.generics) do
+            bindings[name] = { ls.vm.typeValue('any'), n = 1 }
+        end
+        local expected, complete = ls.vm.evaluateType(
+            context.vm, assert(signature.uri), assert(parameter.expression), nil, bindings
+        )
+        if not complete then
+            return nil
+        end
+        if actual == nil then
+            local _, _, hasNil, nilComplete = ls.vm.splitNil(expected)
+            if not nilComplete then
+                return nil
+            end
+            return hasNil
+        end
+        actual, complete = ls.vm.evaluateTableValue(
+            context, uri, ast, actual, call.tableValueNodes, nil, callee
+        )
+        if not complete then
+            return nil
+        end
+        local compatible = ls.vm.canCast(actual, expected)
+        if compatible and hasUnknownRecordField(actual, expected, {}) then
+            return nil
+        end
+        return compatible
+    end
+    return selectOverloadSignatures(signatures, call.arguments, checkExpression, resolveGeneric)
+end
+
+--- 查询调用实参对应的签名参数值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callNode integer
+---@param argumentIndex integer
+---@param incompleteArgument? integer
+---@param completionCallable? VM.Value
+---@return VM.ValuePack? values
+---@return boolean complete
+local function evaluateCallParameterValues(context, uri, ast, callNode, argumentIndex, incompleteArgument, completionCallable)
+    local callee = ast.first[callNode]
+    if not callee then
+        return nil, false
+    end
+    local callable, complete = completionCallable, true
+    if not callable then
+        callable, complete = ls.vm.evaluateNode(context, uri, callee)
+    end
+    if not complete then
+        return nil, false
+    end
+    local expanded, aliasesComplete = ls.vm.expandAliases(callable)
+    if not aliasesComplete then
+        return nil, false
+    end
+    ---@type VM.Signature[][]
+    local groups = {}
+    local failed = false
+    ---@param value? VM.Value
+    local function collect(value)
+        if not value or failed then
+            return
+        end
+        local union = ls.vm.asUnion(value)
+        if union then
+            for index = 1, union.n do
+                collect(union[index])
+            end
+        elseif ls.vm.isOverloadSet(value) then
+            ---@cast value VM.OverloadSet
+            groups[#groups+1] = value.signatures
+        elseif ls.vm.isSignature(value) then
+            ---@cast value VM.Signature
+            groups[#groups+1] = { value }
+        else
+            local overloads, ok = ls.vm.classCallOverloads(context.vm, value)
+            if not ok then
+                failed = true
+                return
+            end
+            if overloads then
+                groups[#groups+1] = overloads.signatures
+            end
+        end
+    end
+    collect(expanded)
+    if failed then
+        return nil, false
+    end
+    if #groups == 0 then
+        return { n = 0 }, true
+    end
+    local call
+    call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgument)
+    if not complete or not call then
+        return nil, false
+    end
+    local values = { n = 0 }
+    for _, alternative in ipairs(call.arguments.alternatives or { call.arguments }) do
+        local arguments = alternative
+        if incompleteArgument then
+            arguments = { n = math.max(alternative.n, incompleteArgument), variadic = alternative.variadic }
+            for index = 1, arguments.n do
+                arguments[index] = index == incompleteArgument and ls.vm.typeValue('any') or alternative[index]
+            end
+        end
+        for _, group in ipairs(groups) do
+            local signatures = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, group, {
+                arguments = arguments,
+                tableLiterals = call.tableLiterals,
+                tableValueNodes = call.tableValueNodes,
+            })
+            if not signatures then
+                return nil, false
+            end
+            for _, signature in ipairs(signatures) do
+                local parameterIndex = argumentIndex
+                local signatureAst = signature.uri and context.vm.files[signature.uri]
+                if (ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method')
+                and signatureAst?.kind[signature.node] == 'function'
+                and ls.vm.isMethodSignature(context.vm, signature) then
+                    parameterIndex = parameterIndex - 1
+                end
+                local entry = parameterAt(signature, parameterIndex)
+                if entry then
+                    local value = entryValue(entry)
+                    local constraint = entry.generic and signature.generics[entry.type]
+                    if incompleteArgument and type(constraint) == 'number' and signature.uri then
+                        local complete
+                        value, complete = ls.vm.evaluateType(
+                            context.vm, signature.uri, constraint, nil, signature.outerBindings
+                        )
+                        if not complete then
+                            return nil, false
+                        end
+                    end
+                    values.n = values.n + 1
+                    values[values.n] = value
+                end
+            end
+        end
+    end
+    return values, true
+end
+
+--- 合并返回槽并保留各条返回路径。
+---@param packs VM.ValuePack[]
+---@return VM.ValuePack
+function ls.vm.mergeReturnPacks(packs)
+    local alternatives = {}
+    local emptyAlternatives = {}
+    ---@param pack VM.ValuePack
+    local function append(pack)
+        if pack.alternatives then
+            for _, alternative in ipairs(pack.alternatives) do
+                append(alternative)
+            end
+        else
+            for index = 1, pack.variadic and pack.n - 1 or pack.n do
+                if ls.vm.asType(pack[index])?.type == 'never' then
+                    emptyAlternatives[#emptyAlternatives+1] = pack
+                    return
+                end
+            end
+            alternatives[#alternatives+1] = pack
+        end
+    end
+    for _, pack in ipairs(packs) do
+        append(pack)
+    end
+    if #alternatives == 0 then
+        alternatives = emptyAlternatives
+    end
+    local merged = { n = 0, alternatives = alternatives }
+    for _, pack in ipairs(alternatives) do
+        merged.n = math.max(merged.n, pack.n)
+        if pack.variadic then
+            merged.variadic = true
+        end
+    end
+    for index = 1, merged.n do
+        local members = ls.vm.createUnion()
+        for _, pack in ipairs(alternatives) do
+            members:add(packValue(pack, index))
+        end
+        merged[index] = members:result()
+    end
+    return merged
+end
+
+--- 根据可选调用目标合并正常返回与短路路径。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param signature? VM.Value
+---@return VM.ValuePack? results
+---@return boolean complete
+function ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
+    local hasValue, hasNil, complete
+    signature, hasValue, hasNil, complete = ls.vm.splitNil(signature)
+    if not complete then
+        return nil, false
+    end
+    if not hasValue then
+        return { n = 1 }, true
+    end
+    local callee = ast.first[nodeId]
+    local signatures = ls.vm.asUnion(signature) or { signature, n = 1 }
+    local packs = {}
+    for index = 1, signatures.n do
+        local member = signatures[index]
+        local results
+        if ls.vm.isOverloadSet(member) then
+            ---@cast member VM.OverloadSet
+            results, complete = ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, member)
+        elseif ls.vm.isSignature(member) then
+            ---@cast member VM.Signature
+            results, complete = ls.vm.evaluateSignatureCall(context, uri, ast, callee, member)
+        else
+            local overloads, ok = ls.vm.classCallOverloads(context.vm, member)
+            if not ok or not overloads then
+                return nil, false
+            end
+            results, complete = ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
+        end
+        if not complete or not results then
+            return nil, false
+        end
+        packs[#packs+1] = results
+    end
+    if hasNil then
+        packs[#packs+1] = { n = 1 }
+    end
+    if #packs == 1 then
+        return packs[1], true
+    end
+    return ls.vm.mergeReturnPacks(packs), true
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee? integer
+---@param callable? VM.Value
+---@param call VM.CallArguments
+---@return VM.ValuePack? results
+---@return boolean complete
+local function evaluateCallableValue(context, uri, ast, callee, callable, call)
+    local overloads
+    if ls.vm.isOverloadSet(callable) then
+        ---@cast callable VM.OverloadSet
+        overloads = callable.signatures
+    elseif not ls.vm.isSignature(callable) then
+        return nil, false
+    end
+    local packs = {}
+    for _, alternative in ipairs(call.arguments.alternatives or { call.arguments }) do
+        ---@type VM.Signature[]
+        local signatures
+        if overloads then
+            local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, overloads, {
+                arguments = alternative,
+                tableLiterals = call.tableLiterals,
+                tableValueNodes = call.tableValueNodes,
+            })
+            if not selected then
+                return nil, false
+            end
+            signatures = selected
+        else
+            ---@cast callable VM.Signature
+            signatures = { callable }
+        end
+        for _, signature in ipairs(signatures) do
+            local results, resolved = ls.vm.evaluateSignatureCall(
+                context,
+                uri,
+                ast,
+                callee,
+                signature,
+                {
+                    arguments = alternative,
+                    tableLiterals = call.tableLiterals,
+                    tableValueNodes = call.tableValueNodes,
+                }
+            )
+            if not resolved or not results then
+                return nil, false
+            end
+            packs[#packs+1] = results
+        end
+    end
+    if #packs == 1 then
+        return packs[1], true
+    end
+    return ls.vm.mergeReturnPacks(packs), true
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param overloads VM.OverloadSet
+---@return VM.ValuePack? results
+---@return boolean complete
+function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
+    local callee = assert(ast.first[nodeId])
+    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+    if not complete or not call then
+        return nil, false
+    end
+    return evaluateCallableValue(context, uri, ast, callee, overloads, call)
+end
+
+---@param value? VM.Value
+---@return boolean
+local function isIntegerLoopControl(value)
+    local union = ls.vm.asUnion(value)
+    if union then
+        if union.n == 0 then
+            return false
+        end
+        for _, member in union:each() do
+            if not isIntegerLoopControl(member) then
+                return false
+            end
+        end
+        return true
+    end
+    local abstract = ls.vm.asType(value)
+    if abstract then
+        return abstract.type == 'integer'
+    end
+    return type(value) == 'number' and math.type(value) == 'integer'
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param controls integer
+---@return VM.Value
+local function evaluateNumericLoopVariable(context, uri, ast, controls)
+    local control = controls
+    while control and ast.kind[control] ~= 'block' do
+        local value, complete = ls.vm.evaluateNode(context, uri, control)
+        if not complete or not isIntegerLoopControl(value) then
+            return assert(ls.vm.typeValue('number'))
+        end
+        control = ast.next[control]
+    end
+    return assert(ls.vm.typeValue('integer'))
+end
+
+--- 按循环控制表达式或迭代器签名求循环变量值，不执行函数体。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
+    local slot = graph.loopVariables[nodeId]
+    if not slot then
+        return nil, false
+    end
+    if slot.numericControls then
+        return evaluateNumericLoopVariable(context, uri, ast, slot.numericControls), true
+    end
+    if not slot.iterator then
+        return nil, false
+    end
+    local values = { n = 0 }
+    local tableLiterals = {}
+    local tableValueNodes = {}
+    local expression = slot.iterator
+    while expression and ast.kind[expression] ~= 'block' do
+        local following = ast.next[expression]
+        local expand = (not following or ast.kind[following] == 'block')
+            and ls.vm.isCall(ast.kind[expression])
+        local value, complete = ls.vm.evaluateNode(context, uri, expression, expand and 0 or nil)
+        if not complete then
+            return nil, false
+        end
+        if expand then
+            if type(value) ~= 'table' then
+                return nil, false
+            end
+            for index = 1, value.n do
+                recordTableValue(ast, tableValueNodes, value[index], expression)
+            end
+            values = ls.vm.appendCallTail(values, value)
+        else
+            values.n = values.n + 1
+            values[values.n] = value
+            tableLiterals[values.n] = isTableLiteral(ast, expression)
+            recordTableValue(ast, tableValueNodes, value, expression)
+        end
+        expression = following
+    end
+
+    local packs = {}
+    for _, alternative in ipairs(values.alternatives or { values }) do
+        local iterator = alternative[1]
+        if not ls.vm.isFunctionSignature(iterator) then
+            return nil, true
+        end
+        local call = {
+            arguments = {
+                n = 2,
+                [1] = alternative[2],
+                [2] = alternative[3],
+            },
+            tableLiterals = {
+                [1] = tableLiterals[2],
+                [2] = tableLiterals[3],
+            },
+            tableValueNodes = tableValueNodes,
+        }
+        local results, complete = evaluateCallableValue(context, uri, ast, nil, iterator, call)
+        if not complete or not results then
+            return nil, false
+        end
+        packs[#packs+1] = results
+    end
+    if #packs == 0 then
+        return nil, false
+    end
+    local results = #packs == 1 and packs[1] or ls.vm.mergeReturnPacks(packs)
+    return results[slot.index], true
+end
+
+--- 按同一重载调用的兄弟返回槽收窄当前读值。
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value? narrowed
+function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
+    local flow = graph.flowReads[nodeId]
+    local declaration = graph.definitions[nodeId]
+    if not declaration
+    or graph.reassignedLocals[declaration]
+    or graph.capturedWrites[declaration]
+    or graph.castReads[nodeId] then
+        return value
+    end
+    local slot = graph.returnSlots[nodeId]
+        or graph.returnSlots[declaration]
+        or graph.declaredReturnSlots[declaration]
+    local returnFacts = flow?.returnFacts
+    if not slot or not returnFacts then
+        return value
+    end
+    local pack = vm.values[uri]?[slot.call]
+    local alternatives = pack?.alternatives
+    if not alternatives then
+        return value
+    end
+    local members = ls.vm.createUnion()
+    local matched
+    for _, alternative in ipairs(alternatives) do
+        local allowed = true
+        for related, wantTruthy in pairs(returnFacts) do
+            local relatedSlot = graph.returnSlots[related] or graph.declaredReturnSlots[related]
+            if relatedSlot?.call == slot.call then
+                local _, matches = ls.vm.filterTruth(alternative[relatedSlot.index], wantTruthy)
+                if matches == false then
+                    allowed = false
+                    break
+                end
+            end
+        end
+        if allowed then
+            matched = true
+            members:add(alternative[slot.index])
+        end
+    end
+    if matched then
+        return members:result()
+    end
+    return value
+end
+
+---@class VM.SignatureOverloadAPI
+---@field evaluateCallParameterValues fun(context: VM.Evaluation, uri: Uri, ast: LuaParser.Ast, callNode: integer, argumentIndex: integer, incompleteArgument?: integer, completionCallable?: VM.Value): VM.ValuePack?, boolean
+return {
+    evaluateCallParameterValues = evaluateCallParameterValues,
+}

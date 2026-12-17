@@ -1,29 +1,74 @@
----@param field Node.Field
+local guide = require 'parser.guide'
+
+---@class Feature.Diagnostic.DuplicateDocField
+local M = {}
+
+--- 取得字段键的展示用标识；无法识别时返回 nil。
+---@param ast LuaParser.Ast
+---@param entry integer
 ---@return string?
-local function fieldKey(field)
-    local key = field.key
+---@return integer?
+function M.keyOf(ast, entry)
+    local key = ast.first[entry]
+    if ast.kind[key] == 'cat-visibility' then
+        key = ast.next[key]
+    end
     if not key then
         return nil
     end
-    if key.kind == 'value' then
-        ---@cast key Node.Value
-        return tostring(key.literal)
+    if ast.kind[key] == 'cat-entry-name' then
+        return ast.data[key], key
     end
-    if key.kind == 'type' then
-        ---@cast key Node.Type
-        return '[' .. key.typeName .. ']'
+    if ast.data[entry] == 'index' or ast.data[entry] == 'index-optional' then
+        local data = ast.data[key]
+        if type(data) == 'string' or type(data) == 'number' then
+            return '[{}]' % { data }, key
+        end
     end
-    return nil
 end
 
----@param field Node.Field
+---@param ast LuaParser.Ast
+---@param left integer
+---@param right integer
 ---@return boolean
-local function isDocFunc(field)
-    local value = field.value
-    if not value then
-        return false
+local function sameFunctionType(ast, left, right)
+    local pending = { {
+        left   = left,
+        right  = right,
+        parent = nil,
+    } }
+    local index = 1
+    while index <= #pending do
+        local pair = pending[index]
+        index = index + 1
+        local leftKind = ast.kind[pair.left]
+        local rightKind = ast.kind[pair.right]
+        if leftKind ~= rightKind then
+            return false
+        end
+        local isParameterOrReturnName = leftKind == 'cat-entry-name'
+            and (pair.parent == 'cat-param'
+              or pair.parent == 'cat-return'
+              or pair.parent == 'cat-return-entry')
+        if not isParameterOrReturnName and ast.data[pair.left] ~= ast.data[pair.right] then
+            return false
+        end
+        local leftChild = ast.first[pair.left]
+        local rightChild = ast.first[pair.right]
+        while leftChild and rightChild do
+            pending[#pending+1] = {
+                left   = leftChild,
+                right  = rightChild,
+                parent = leftKind,
+            }
+            leftChild = ast.next[leftChild]
+            rightChild = ast.next[rightChild]
+        end
+        if leftChild ~= rightChild then
+            return false
+        end
     end
-    return value.kind == 'function'
+    return true
 end
 
 ---@async
@@ -31,92 +76,85 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function duplicateDocFieldProvider(param, callback)
     local ast = param.ast
-    local vfile = param.vfile
-    if not vfile then
-        return
-    end
-    local delayer = ls.task.newThrottledDelayer(500)
-
-    ---@type table<integer, LuaParser.Node.CatStateField>
-    local fieldSource = {}
-    for _, cf in ipairs(ast.nodesMap['catstatefield']) do
-        delayer:delay()
-        ---@cast cf LuaParser.Node.CatStateField
-        if cf.key then
-            fieldSource[cf.key.start] = cf
-        end
-    end
-
     local reported = {}
-    for _, cls in ipairs(ast.nodesMap['catstateclass']) do
-        delayer:delay()
-        ---@cast cls LuaParser.Node.CatStateClass
-        local node = vfile:getNode(cls)
-        if not node or node.kind ~= 'class' then
-            goto continue
-        end
-        ---@cast node Node.Class
-        local fields = node.fields
-        if not fields or not fields.fields then
-            goto continue
-        end
-        ---@type table<string, Node.Field[]>
-        local groups = {}
-        for field in fields.fields:pairs() do
-            ---@cast field Node.Field
-            if isDocFunc(field) then
-                goto continueField
-            end
-            local key = fieldKey(field)
-            if not key then
-                goto continueField
-            end
-            local group = groups[key]
-            if not group then
-                group = {}
-                groups[key] = group
-            end
-            group[#group+1] = field
-            ::continueField::
-        end
-        for key, group in pairs(groups) do
-            if #group < 2 then
-                goto continueGroup
-            end
-            for i = 1, #group do
-                local field = group[i]
-                local offset = field.location and field.location.offset
-                local source = offset and fieldSource[offset]
-                if not source or reported[field] then
-                    goto continueField2
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'class' then
+            local group = ast.annotationGroups[node]
+            ---@type table<string, { key: integer, start: integer, finish: integer, functionType?: integer }[]>
+            local groups = {}
+            local annotation = ast.next[node]
+            while group and annotation and ast.annotationGroups[annotation] == group
+            and ast.kind[annotation] ~= 'class'
+            do
+                if ast.kind[annotation] == 'cat-field' then
+                    local entry = ast.first[annotation]
+                    if entry then
+                        local keyText, keyNode = M.keyOf(ast, entry)
+                        if keyNode then
+                            local value = ast.next[keyNode]
+                            if keyText then
+                                local list = groups[keyText]
+                                if not list then
+                                    list = {}
+                                    groups[keyText] = list
+                                end
+                                local start, finish = guide.getRange(ast, keyNode)
+                                list[#list+1] = {
+                                    key          = keyNode,
+                                    start        = start,
+                                    finish       = finish,
+                                    functionType = value and ast.kind[value] == 'cat-function' and value or nil,
+                                }
+                            end
+                        end
+                    end
                 end
-                reported[field] = true
-                local other = i == 1 and group[2] or group[1]
-                local otherOffset = other.location and other.location.offset
-                local otherSource = otherOffset and fieldSource[otherOffset]
-                local related
-                if otherSource then
-                    related = { {
-                        uri    = param.uri,
-                        start  = otherSource.key.start,
-                        finish = otherSource.key.finish,
-                        message = 'Previous field definition.',
-                    } }
-                end
-                callback {
-                    code    = 'duplicate-doc-field',
-                    level   = 0,
-                    start   = source.key.start,
-                    finish  = source.key.finish,
-                    message = ('Duplicate field `%s`.'):format(key),
-                    related = related,
-                }
-                ::continueField2::
+                annotation = ast.next[annotation]
             end
-            ::continueGroup::
+            for keyText, list in pairs(groups) do
+                if #list >= 2 then
+                    for index, item in ipairs(list) do
+                        local other
+                        for otherIndex, candidate in ipairs(list) do
+                            if index ~= otherIndex then
+                                local itemFunctionType = item.functionType
+                                local candidateFunctionType = candidate.functionType
+                                if itemFunctionType then
+                                    if candidateFunctionType then
+                                        if sameFunctionType(ast, itemFunctionType, candidateFunctionType) then
+                                            other = candidate
+                                            break
+                                        end
+                                    end
+                                elseif not candidateFunctionType then
+                                    other = candidate
+                                    break
+                                end
+                            end
+                        end
+                        if other and not reported[item.key] then
+                            reported[item.key] = true
+                            callback {
+                                code    = 'duplicate-doc-field',
+                                level   = 0,
+                                start   = item.start,
+                                finish  = item.finish,
+                                message = 'Duplicate field `{}`.' % { keyText },
+                                related = { {
+                                    uri     = param.uri,
+                                    start   = other.start,
+                                    finish  = other.finish,
+                                    message = 'Previous field definition.',
+                                } },
+                            }
+                        end
+                    end
+                end
+            end
         end
-        ::continue::
     end
 end
 
 ls.feature.provider.diagnostic(duplicateDocFieldProvider)
+
+return M

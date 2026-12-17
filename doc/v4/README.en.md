@@ -1,40 +1,63 @@
 # Breaking changes in LuaLS 4.0.0
 
-[中文](README.md) · [Configuration (Chinese)](configuration.md) · [Type system (Chinese)](type-system.md)
+[中文](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md) · [Config (Chinese)](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md) · [Types (Chinese)](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/type-system.md)
 
 Hi, I'm sumneko, the second author of LuaLS.
 
-When I wrote [the 3.x post](https://github.com/LuaLS/lua-language-server/issues/980), I was still trying to figure out what to call these annotations. Well, they have a name now. LuaCATS. And I've rewritten the type system again.
+I rewrote the type system again. Here is what may break if you update from 3.19.4. V4 is still in preview.
 
-Here's what might break if you're coming from 3.19.4. This is still a preview, so I've also included a few things I haven't got around to yet.
-
-## Let your AI assistant do it
-
-If you just want to get back to writing Lua, try one of these two spells. Open your project in an AI assistant that can edit files and paste the one you need. If you're working from a local checkout, you can replace the URL with the path to `doc/v4/README.en.md`.
-
-**I'm new to LuaLS**
+## Spells
 
 ```text
-Please set up LuaLS V4 for this workspace using https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md and the configuration guide it links to. Check my editor, Lua version and dependency paths first. Keep my existing settings. Make sure the server starts, then try completion and Go to Definition. Ask me if anything is unclear.
+Please set up LuaLS V4 for this project. Follow https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md and test completion and Go to Definition. Ask me if needed.
 ```
-
-**I'm already using V3**
 
 ```text
-Please migrate this workspace from LuaLS V3 to V4 using https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md as a guide. Tell me which changes apply to my project first. Update launch paths, settings and diagnostic filters. Only rename types that come from the standard library. Leave my own types with the same names alone. Ask me about old plugins or anything without a direct equivalent. Compare diagnostics before and after, and tell me how to roll back.
+Please help me move this project from V3 to V4. Follow https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md and back up my settings first. Compare the diagnostics. Ask me if needed.
 ```
 
-## I renamed the executable
+## Start LuaLS
 
-`lua-language-server` is now `luals`. That's a lot less typing.
+I renamed `lua-language-server` to `luals`. Use `bin/luals.exe` on Windows and `bin/luals` on Linux and macOS. The archive names stay the same.
 
-If you start the server yourself, use `bin/luals.exe` on Windows and `bin/luals` on Linux and macOS. Check your CI scripts and containers too. I'd unpack it into an empty directory. Otherwise the old executable might still be there and everything will look exactly the same after the upgrade. Including the version number.
+If you used `--configpath` with a Lua script, save the result as JSON first. `--config-path` only reads JSON or JSONC now. Old flags like `--checklevel` and `--check_format` still work.
 
-The archives still start with `lua-language-server-`, and I haven't changed `serverInfo.name` in LSP.
+## Settings I removed
 
-## I gave it an empty array. Why are my old settings still there?
+I left out the `Lua.` prefix.
 
-Say I disabled `unused-local` at the root of my project. Then I put this in a subdirectory's `.luarc.json`.
+| V3 | What to do in V4 |
+| --- | --- |
+| `runtime.special` | I used to check the function name. Now I use its type. See below |
+| `workspace.dofileRoots` | You can't set search paths for `dofile` now. `workspace.library` lets LuaLS see the files but won't fix Go to Definition for those paths |
+| `completion.requireFunction` | Auto import always writes `require`. Change the name by hand for now |
+| `completion.maxSuggestCount` | The new completion code doesn't use the old limit. There is no setting for it yet |
+
+### How I replaced `runtime.special`
+
+LuaLS has a function called `test.require`. I want to complete test file names, but the function doesn't return a module. So I only need this.
+
+```lua
+---@param modname Lua.ModName
+function test.require(modname) end
+```
+
+If your `import` returns the module, you can use this in a declaration file.
+
+```lua
+---@generic T: Lua.ModName
+---@param name T
+---@return Lua.Module<T>
+function import(name) end
+```
+
+This gives you the return type. It won't change what auto import writes.
+
+## Other settings
+
+VS Code settings apply to the whole window. Use `.luarc.json` or `.luarc.jsonc` for each folder. These can override command line settings.
+
+Arrays keep items from the parent folder and add new ones once. If I turn off `unused-local` in the parent folder, this won't turn it back on.
 
 ```json
 {
@@ -42,99 +65,45 @@ Say I disabled `unused-local` at the root of my project. Then I put this in a su
 }
 ```
 
-`unused-local` is still disabled. By default V4 takes the parent list, appends your entries and drops duplicates. Here I've told it to inherit the list and add precisely nothing.
+Use `["- ..."]` to clear the list or `["- unused-local"]` to remove one item. Note the space.
 
-Use `["- ..."]` to start over with an empty list, or `["- unused-local"]` to take just that one item off the list. Mind the space after the minus sign. Here are [a few more examples](configuration.md#数组继承).
+<details>
+<summary>More V3 settings</summary>
 
-## I want to work on the server and the client together
-
-One of my projects has a `server` directory, a `client` directory and a whole bunch of assets. I want to edit both sides in the same window. I'd also quite like to keep server globals out of my client completions.
-
-Here's what I can put in the top-level `.luarc.json` now.
-
-```json
-{
-  "workspace.folders": ["./server", "./client"],
-  "workspace.shared": ["./shared"]
-}
-```
-
-Each side gets its own workspace. Both can use the code in `shared`. If you don't share any code, leave out the second line.
-
-- VS Code's `Lua.*` settings apply to the whole window. Move any folder-specific settings to `.luarc.json` or `.luarc.jsonc` in that folder.
-- Each workspace gets one `runtime.version`. You can set it at each project root or use `[./server]` at the top level to pick the server's version. Individual files and ordinary subdirectories can't switch Lua versions. See [the full example](configuration.md#服务端和客户端一起开发).
-- Opening an ignored file used to let its globals sneak into your project. Close the file and they'd disappear again. I now analyze that file on its own. If you do want it in the project, adjust the ignore rules or add the directory to `workspace.shared` or `workspace.library`.
-
-## The fields match. Why am I getting a type error?
-
-```lua
----@class Player
----@field id integer
-
----@param p Player
-local function showId(p)
-    print(p.id)
-end
-
-showId { id = 1 }
-
-local t = { id = 1 }
-showId(t)
-```
-
-The second call gets a `type-param-mismatch`. In the first call I know you're constructing a `Player`. In the second, all I know is that you've handed me a table with an `id`. An order has an `id` too. I'd rather not deduct hit points from an order.
-
-Of course, `showId` just wants to print a number. Give its parameter a table type that only requires `id`, or mark a class describing those fields with `shape`. If you really do need a player, annotate the table where you create it or give your factory a `Player` return type. Subclasses work too. See [classes and tables](type-system.md#类和普通表).
-
-`type.checkTableShape` no longer controls this. `type.inferParamType`, `type.maxUnionVariants` and `type.inferTableSize` no longer affect inference either. I'd write out the types for important APIs.
-
-## Where did `stringlib` go?
-
-I moved the standard library's helper types under `Lua`.
-
-| Old name | New name |
+| V3 | V4 |
 | --- | --- |
-| `stringlib` | `Lua.StringLib` |
-| `tablelib` | `Lua.TableLib` |
-| `mathlib` | `Lua.MathLib` |
-| `loadmode` | `Lua.LoadMode` |
+| `diagnostics.groupSeverity`, `diagnostics.groupFileStatus` | I removed these from VS Code settings. They still work in `.luarc.json`. Use `diagnostics.severity` and `diagnostics.neededFileStatus` with IDs or patterns like `type-*` |
+| `type.inferParamType` | Inference is always on. Use `@param` to set a type |
+| `type.maxUnionVariants`, `type.inferTableSize` | LuaLS sets its own limits now |
+| `type.checkTableShape` | Use `shape` on each class where you only need the fields |
+| `workspace.checkThirdParty`, `workspace.userThirdParty` | I removed auto detection and `meta/3rd`. Add libraries to `workspace.library`. Replace `${3rd}` with a real path or [set up `${addons}`](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md#addon) |
+| `completion.showWord`, `completion.workspaceWord` | Set them to `Enable` and `true` to get words from the current file. `Fallback` doesn't work yet |
+| `runtime.meta` | LuaLS picks the folder name for the standard library |
+| `docScriptPath` | Use `--doc` and run your script on the output |
 
-Only change references to those standard library types in your annotations. Keep using `string`, `table` and `math` in your code. If you happen to have your own type called `stringlib`, leave that one alone too.
+I haven't added support for these yet.
 
-## What about third-party libraries and plugins?
+- `hover.enable`, `hover.viewString`, `hover.viewStringMax`, `hover.viewNumber`, `hover.previewFields`, `hover.enumsLimit`, `hover.expandAlias`. You can turn off hover in your editor.
+- `completion.displayContext`, `completion.autoRequire`, `completion.showParams`, `hint.arrayIndex`, `hint.semicolon`. No other settings for these yet.
+- `diagnostics.unusedLocalExclude`. You can turn off `unused-local` [by path](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md#诊断), but you can't skip names.
+- `spell.dict`, `nameStyle.config`. Keep your old checks in CI for now.
 
-I no longer ship `meta/3rd`, so you'll need to update any `${3rd}` paths. The easiest way is to put the directory containing the declarations in `workspace.library`. You can also use `${addons}` if your editor supplies the Addon root. The server won't guess where VS Code put it or enable a library because it spotted a keyword. See [Addon setup](configuration.md#addon).
+</details>
 
-V4 still reads `runtime.plugin` and `runtime.pluginArgs`, but I haven't ported the V3 plugin system. That includes `plugin.lua` files in Addons.
+Opening an ignored file no longer adds its globals to your project.
 
-- If you just need a few more APIs, a declaration file will do.
-- If the return type depends on the arguments, take a look at [how the utility types use metaprogramming](type-system.md#泛型和工具类型).
-- If your plugin rewrites the document before analysis or edits the AST, I don't have a drop-in replacement for you yet. You can preprocess it yourself or stay on V3 for now. The document here is the copy LuaLS gets from the editor. That transformation leaves the source file on disk alone.
+## Diagnostics
 
-## If you call LuaLS from a script
+I added `syntax-` to syntax errors, e.g. `syntax-expected-end`. Old names won't work.
 
-| What you used to do | What to do now |
-| --- | --- |
-| Pass a Lua script returning a settings table to `--configpath` | Export the settings as JSON or JSONC and use `--config-path`, preferably with an absolute path. V4 doesn't execute configuration scripts |
-| Override everything from the command line | Startup settings override individual client settings. Directory settings and path rules still apply afterwards. Put project settings in the root `.luarc.json` and check [the order](configuration.md#配置顺序) |
-| Use `docScriptPath` with `--doc` | Try the built-in `doc.json` and `doc.md` output in a fresh directory. Check the fields and links, then run your custom steps after export. `--doc-update` can still read the project path from the docs |
-| Split checks yourself with `--check-worker` and `--thread-id` | I've removed those internal entry points. Run `luals --check=<directory>` directly. `--num-threads` sets the parser thread count. Exit code `0` means clean, `1` means diagnostics, and `2` means a command or report error |
+I removed `redundant-return`. If you disabled it in a comment, you may now get `unknown-diag-code`. I kept `redundant-return-value`.
 
-I use hyphens in option names now. Old spellings like `--checklevel`, `--check_format` and `--doc_update` still work. No need to hunt them all down.
+The old names below still work in settings and comments. You can also use `type-*`. Use the new names when reading reports.
 
-## I renamed some diagnostics too
+<details>
+<summary>Show all 28 names</summary>
 
-If you just disabled a couple of diagnostics in your settings or annotations, feel free to skip the long table below. I kept the old names in that table working as inputs. Old diagnostic group settings still work too. You can use patterns like `type-*` to disable a whole family.
-
-If you parse reports or filter diagnostics by ID in your editor, update those filters. Syntax errors now start with `syntax-`. For example, `expected-end` became `syntax-expected-end`. **Old syntax error IDs have no aliases.** Use the new names in suppressions too.
-
-Two names are particularly easy to mix up. I removed `redundant-return`, so an annotation suppressing it may now give you `unknown-diag-code`. I kept `redundant-return-value` and renamed it to `type-redundant-return-value`.
-
-## Diagnostic ID changes
-
-Here's [the mapping in the source](../../script/config/compatibility.lua).
-
-| Old ID | Current ID |
+| Old ID | New ID |
 | --- | --- |
 | `assign-type-mismatch` | `type-assign-mismatch` |
 | `param-type-mismatch` | `type-param-mismatch` |
@@ -165,26 +134,153 @@ Here's [the mapping in the source](../../script/config/compatibility.lua).
 | `no-unknown` | `cannot-infer-type` |
 | `code-after-break` | `unreachable-code` |
 
-## What haven't I finished yet?
+[Source](https://github.com/LuaLS/lua-language-server/blob/4.0.0/script/config/compatibility.lua)
 
-In this preview LuaLS recognizes the settings below, but changing them has no effect yet. I'd keep a copy of your settings so you don't have to type them all in again later.
+</details>
 
-| Feature | Settings |
+## Standard library
+
+I renamed some types. Only change references to these library types in annotations.
+
+| Old | New |
 | --- | --- |
-| Hover | `hover.enable`, `hover.viewString`, `hover.viewStringMax`, `hover.viewNumber`, `hover.previewFields`, `hover.enumsLimit`, `hover.expandAlias` |
-| Completion and inlay hints | `completion.displayContext`, `completion.autoRequire`, `completion.showParams`, `hint.arrayIndex`, `hint.semicolon` |
-| Diagnostics | `diagnostics.unusedLocalExclude`, `spell.dict`, `nameStyle.config` |
-| Third-party libraries and docs | `workspace.checkThirdParty`, `workspace.userThirdParty`, `runtime.meta`, `docScriptPath` |
+| `stringlib` | `Lua.StringLib` |
+| `tablelib` | `Lua.TableLib` |
+| `mathlib` | `Lua.MathLib` |
+| `loadmode` | `Lua.LoadMode` |
 
-`spell-check`, `name-style-check` and `codestyle-check` aren't hooked up yet. If your CI relies on them, keep running your existing checks. If all your typos suddenly disappeared, I may just have stopped looking for them.
+## Tables and classes
 
-You'll still see the Reload FFI command in VS Code. The V4 server can't handle it yet, so running it will give you an error.
+```lua
+---@class Player
+---@field id integer
 
-## Here's how I'd check the upgrade
+---@param p Player
+local function showId(p)
+    print(p.id)
+end
 
-1. Look in your editor log for the executable it actually started. Run that one with `--version` and compare the result with `VERSION` in the installation root. If you see `<Unknown>`, check whether that file is missing.
-2. Run `luals --check=. --check-format=json --check-out-path=check-v4.json` in your project. Compare diagnostic IDs, locations and the files checked with your previous report.
-3. Jump to a declaration in an external library. Open an ignored file and check where its globals show up.
-4. If you work on both the server and the client, check the Lua version, standard library hints and module navigation on each side.
+showId { id = 1 }  -- OK
 
-Oh, and the first author is GPT 6.3 Astra.
+local t = { id = 1 }
+showId(t)          -- type-param-mismatch
+```
+
+In the first call I know you are making a `Player`. In the second call `t` is just a table.
+
+If you only need the fields, replace the class above with this one. Both calls will work. If you keep both classes, LuaLS will merge them.
+
+```lua
+---@class (shape) Player
+---@field id integer
+```
+
+## A few new things
+
+### Two projects in one window
+
+I work on the server and the client together. I don't want server globals to show up when I write client code.
+
+```json
+{
+  "workspace.folders": ["./server", "./client"],
+  "workspace.shared": ["./shared"]
+}
+```
+
+Each project can set its own `runtime.version`. Both can use `shared`. You can't set the version per file or per subfolder.
+
+### Read and write types
+
+Say a library takes a string and gives me the time in milliseconds.
+
+```lua
+---@class Timer
+---@field (readonly) id integer
+---@field (get) timeout integer
+---@field (set) timeout string
+local timer = { id = 1 }
+
+timer.timeout = '2s'
+local ms = timer.timeout  -- integer
+timer.id = 2              -- type-assign-mismatch
+```
+
+The library does the conversion. LuaLS just checks the types.
+
+### Change one setting
+
+```lua
+---@class Settings
+---@field volume number
+---@field muted boolean
+
+---@type Partial<Settings>
+local patch = { muted = true }
+```
+
+I just want to mute the sound. `Partial` makes every field optional.
+
+### Metaprogramming
+
+I wrote `Partial` in Lua. You can do this too. Say I have a function that returns a different type for each key.
+
+```lua
+local port = getOption('port')  -- integer
+local name = getOption('name')  -- string
+```
+
+Here is my `options.lua` file.
+
+```lua
+---@meta
+
+--[[@@@ alias(transparent) Option<K>
+local key = c.literal(c.args.K)
+if key == 'port' then return c.type 'integer' end
+if key == 'name' then return c.type 'string' end
+return c.type 'any'
+]]
+
+---@generic K
+---@param key K
+---@return Option<K>
+function getOption(key) end
+```
+
+Lua sees a comment. LuaLS runs the code in it to get the return type. Here I used two keys. You can also read data from your project.
+
+I use this for `string.unpack` too. In Lua 5.3 and later, even the number of return values depends on the format string.
+
+```lua
+local data = string.pack('I2c4', 1, 'Lua!')
+local id, text, pos = string.unpack('I2c4', data)
+-- id: integer, text: string, pos: integer
+```
+
+Here is the code for [`Partial`](https://github.com/LuaLS/lua-language-server/blob/4.0.0/meta/template/tools.lua#L3) and [`string.unpack`](https://github.com/LuaLS/lua-language-server/blob/4.0.0/meta/template/string.lua#L157).
+
+## A few more things in this preview
+
+- `spell-check`, `name-style-check` and `codestyle-check` don't work yet.
+- Hover may show the function but miss its docs. Some new annotations have no semantic colors yet.
+- Addons may stop working when settings reload. For now, put the library path in `workspace.library` in `.luarc.json`.
+- Export docs and reload FFI don't work in VS Code yet. Use `--doc` to export docs.
+
+<details>
+<summary>If you run LuaLS from a script</summary>
+
+- Check `--version` against the `VERSION` file. The archive names still start with `lua-language-server-`. LSP `serverInfo.name` stays the same.
+- `--doc` writes `doc.json` and `doc.md`. Check the fields and links. Run your own script after export. `--doc-update` can still read the project path from the docs.
+- I removed `--check-worker` and `--thread-id`. `--num-threads` sets the number of parser threads.
+- Try `luals --check=. --check-format=json --check-out-path=check-v4.json`. Exit codes are `0` for no issues, `1` for diagnostics and `2` for a command or report error.
+
+</details>
+
+## Plugins
+
+I removed V3 plugins for now. `runtime.plugin` and `runtime.pluginArgs` have no effect. LuaLS won't run `plugin.lua` in Addons either. The hooks to change the document or AST are gone too.
+
+Please try the new type system and metaprogramming first. If you still can't do what you need, [open an issue](https://github.com/LuaLS/lua-language-server/issues/new). Show me your code and what you want LuaLS to do.
+
+By the way, the first author is GPT 6.3 Astra.

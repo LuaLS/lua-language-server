@@ -1,5 +1,49 @@
 # 提交者审查意见与 Tasklist
 
+## 2026-12-17 编辑器功能核对
+
+固定目标 `8db559016839627e9b802e5c04a5fc90415b02ab`，扩展 `b2ada7695bf1d18991992a69d3aeb5ab2db26e2c`。按[功能核对记录](v4-feature-review.md)复现。以下包含从 V3 迁移时留下的功能差异，未归因于版本文件或打包改动。CR-030 至 CR-033 继续跟踪。
+
+### 阻塞
+
+没有确认新的启动或数据损坏问题。下列功能均有可复现的用户体验缺口，不能按方法已注册判为已完成。
+
+### 应修
+
+#### CR-034 悬浮与签名帮助缺少声明说明
+
+- [ ] 待修。`script/feature/hover/providers.lua:943`、`script/feature/hover.lua:111-135`、`script/feature/calls.lua:100-119`。Lua 5.5 中文环境悬浮 `print` 或 `string.format` 可见签名，跳转处有中文说明及手册链接，悬浮中却没有正文。带说明和参数注解的局部函数也一样。签名帮助只有标签、活动参数和参数名。
+- 方向与验收。沿选中的声明取说明，复用已有声明来源和语言选择。分别在本地函数、全局标准库、库成员和重载上断言正文、当前参数说明及手册链接。无说明时保留原签名。检查切换语言、编辑后失效和多来源去重。
+
+#### CR-035 新注解只给部分名称着色
+
+- [ ] 待修。`script/feature/outline.lua:147-207`。启用注解着色，解码 `semanticTokens/range`。类名、字段名及部分类型名有返回，`shape`、`readonly`、`get`、`set` 和版本条件没有对应区间。重载里的泛型参数和省略号还会被标成属性。
+- 方向与验收。按解析后的注解节点和标记位置处理，核对扩展的 token 映射。对完整和范围请求断言文本、类型、修饰符和不重叠区间，覆盖两种位置编码、关闭注解着色和旧注解。编辑器语法着色与服务端语义着色分开验收。
+
+#### CR-036 Addon 启用成功后随客户端配置刷新失效
+
+- [ ] 待修。扩展 `client/src/addon_manager/models/addon.ts:244-268`、`client/src/languageserver.ts:504-522` 调用 `lua.setConfig`。服务端 `script/language-server/capability/language-features/actions.lua:14-53` 写入会话，`script/config/config.lua:158-164` 重新载入客户端设置时清空旧值。模拟扩展添加库后可跳转，客户端重发原配置后库列表为空，跳转随之失效。
+- 方向与验收。保持服务端会话设置语义，由扩展保存启用状态并在重载时恢复，或显式写入用户选择的持久配置。核对启用、无关设置变动、重启、停用和卸载，保留用户手写项，区分多个项目。尚未实测安装器界面。
+
+#### CR-037 扩展导出文档命令无法执行
+
+- [ ] 待修。扩展 `client/src/languageserver.ts:60-83` 以输出目录 URI 调用 `lua.exportDocument`。`script/language-server/capability/language-features/actions.lua:5,55-61` 没有该命令。按原参数请求返回 `-32602`，无法通过该入口导出，CLI 的 `--doc` 已有进程测试。
+- 方向与验收。让扩展入口复用现有导出能力。核对项目和输出路径、含空格的目录、失败提示、用户取消及生成的两份文档。
+
+### 建议
+
+#### CR-038 成员补全详情丢失文档
+
+- [ ] 待修。`script/feature/completion/metadata.lua:117-173`。补全 `string.format` 并执行 `completionItem/resolve` 后有签名，没有 `documentation`。同一会话中的 `print` 和局部函数补全可得到原始注释。
+- 方向与验收。核对字段来源、所在文档及注释定位。用成员、全局和局部三种候选对照，断言延迟解析前不取正文，解析后包含匹配声明的说明，编辑后不返回过期说明。
+
+### 待确认与已接受风险
+
+#### CR-039 保留旧的 FFI 重载入口
+
+- [x] 已接受当前风险，未修复。扩展 `client/src/languageserver.ts:85-89` 仍发送 `lua.reloadFFIMeta`。`script/language-server/capability/language-features/actions.lua:5,55-61` 未提供该命令，实测返回 `-32602`。V3 的 LuaJIT C 声明元数据重建与随包的 `ffi` 声明是两件事。
+- 用户决定暂时保留扩展入口，只记录缺口。此项不授权删除或恢复。若后续恢复，至少验证 LuaJIT 工程修改 C 声明后能够重新生成元数据、更新引用，其他项目有明确提示。
+
 ## 2026-12-17 发布路径续审
 
 固定目标 `a9552ed8da10832a112a0e16c50e3b6c9212f496`。本次只审查[台账](code-review-log.md#2026-12-17-发布路径续审)列出的入口。既有事项状态不变。

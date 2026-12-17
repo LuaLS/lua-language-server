@@ -6,8 +6,16 @@
 
 ## 4.0.0 发布
 
-- [x] 在仓库维护[破坏性变更表](../../doc/v4/README.md)、[类型系统](../../doc/v4/type-system.md)和[配置与 Addon 指南](../../doc/v4/configuration.md)。移除已过时的着色图表。
+- [ ] 核对 V4 分支独立开发期间 V3 新增的重要功能和修复。对照 V3 的变更记录、实现与测试，区分 V4 已覆盖、仍需移植和设计不同的项目。优先核对 LuaJIT 新语法、`runtime.enableLuaJITExtensions` 与 `runtime.nonstandardSymbol` 的差异。确认移植范围后再更新中英文迁移说明。
+
+- [x] 在仓库维护[破坏性变更表](../../doc/v4/README.md)与[英文版](../../doc/v4/README.en.md)、[类型系统](../../doc/v4/type-system.md)和[配置与 Addon 指南](../../doc/v4/configuration.md)。移除已过时的着色图表。
+- [ ] [编辑器功能核对](v4-feature-review.md)后跟进函数说明、新注解着色、成员补全、Addon 配置重载和导出文档。保留扩展的重载 FFI 入口，只记录 V4 暂不支持该命令的风险，见[审查清单](code-review-tasks.md#2026-12-17-编辑器功能核对)。
 - [ ] 按[发布清单](v4-release.md)续审并联调扩展 Addon 管理、版本与安装包。文档开头已有两条 AI 提示，待链接发布后接入扩展和 CLI 帮助。长期维护 Wiki 和官网，保留 V3 入口。
+
+## Lua 语法着色
+
+- [ ] 后续共同维护最萌小汐负责的独立项目 `lua-grammar`。本机候选目录为 `D:\github\lua-grammar`，开始维护前确认位置。该 TextMate 语法直接集成到 VS Code，GitHub 也用它为 Lua 着色。LuaLS 的 VS Code 扩展不直接加载这份文件。
+- [ ] 对照 V4 新语法和注解补充规则。先检查已有的元编程块入口 `--[[@@@`，验证块内 Lua、结束标记以及后续代码的着色。覆盖普通长注释、长字符串和旧注解，避免把其中的相似文本误判为元编程。分别核对 VS Code 关闭语义着色时的显示和 GitHub 的渲染。LuaLS 的语义着色另见[编辑器功能核对](v4-feature-review.md#注释与着色)。
 
 ## 语义进度
 
@@ -33,6 +41,10 @@
 - [x] [严格度与封闭记录测试](../../test/feature/diagnostic/closed-table.lua)覆盖记录额外键、显式删除、已保存表值、传参和返回，验证切换数字检查不会改变悬浮，弱联合与弱空值分开控制。
 - [x] [配置兼容](../../test/config/compatibility.lua)与[诊断兼容](../../test/feature/diagnostic/compatibility.lua)验证同层新名优先、跨层继承和历史 ID 的抑制。未确认的配置改名继续留在盘点表。
 - [x] [后台诊断](../../test/feature/diagnostic/push.lua)覆盖代次变化后补完未检查的文件、按保存事件刷新依赖、空诊断携带新版本、无关编辑复用结果。完整测量见[本轮试用记录](./v4-trial-2026-12-15.md)。
+
+## 线程通信
+
+- [ ] bee.lua 上游计划移除 `bee.epoll` 接口，后续把 [worker 等待请求的逻辑](../../script/async/worker-init.lua#L71)迁到 `bee.async`。升级依赖前核对通道唤醒方式，验证空闲等待、连续请求、通知和错误回传，保持现有线程分工和请求协议。本次只记录迁移事项。
 
 ## 本轮实现与实验
 

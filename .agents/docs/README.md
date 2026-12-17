@@ -5,6 +5,7 @@
 ## 当前协作入口
 
 - [4.0.0 发布清单](v4-release.md)汇总发布审查、Addon 联调、AI 配置与迁移入口及后续官网维护。
+- [编辑器功能核对](v4-feature-review.md)记录协议、扩展命令和 Addon 重载的实测结果。
 
 - [协作指南](../../AGENTS.md)：当前项目状态、开发流程、代码约定与验证要求。
 - [诊断工作流程](./diagnostic-workflow.md)：当前问题面板诊断处理步骤；文件中明确标为历史的外部扫描流程仅供查阅。
@@ -53,7 +54,7 @@
 
 ## 用户文档与仓库说明
 
-- [4.0.0 迁移表](../../doc/v4/README.md)、[类型系统](../../doc/v4/type-system.md)和[配置与 Addon](../../doc/v4/configuration.md)供使用者和编辑器集成方查阅。
+- [4.0.0 迁移表](../../doc/v4/README.md)与[英文版](../../doc/v4/README.en.md)、[类型系统](../../doc/v4/type-system.md)和[配置与 Addon](../../doc/v4/configuration.md)供使用者和编辑器集成方查阅。
 
 - [README](../../README.md)：上游项目介绍和通用功能概览。
 - [变更日志](../../changelog.md)保留历史版本记录。

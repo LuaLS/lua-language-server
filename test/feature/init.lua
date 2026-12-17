@@ -120,6 +120,7 @@ test.require 'test.feature.meta-resources'
 test.require 'test.feature.meta-exports'
 test.require 'test.feature.diagnostic.different-requires'
 test.require 'test.feature.diagnostic.push'
+test.require 'test.feature.diagnostic.parallel'
 
 test.require 'test.feature.diagnostic.compatibility'
 test.require 'test.feature.diagnostic.member-names'

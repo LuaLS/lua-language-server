@@ -105,11 +105,22 @@ function API.sleep(time)
     coroutine.yield()
 end
 
+local budgets = setmetatable({}, { __mode = 'k' })
+
+--- 当前诊断协程仅在用完时间片且没有活动求值时让出，显式等待不受影响。
+---@param evaluations table
+function API.diagnosticBudget(evaluations)
+    budgets[coroutine.running()] = { deadline = 0, evaluations = evaluations }
+end
+
 ---@async
 ---@param steps? integer
 local function yieldStep(steps)
     if (not steps or steps > 0) and coroutine.isyieldable() then
+        local budget = budgets[coroutine.running()]
+        if budget and (time.monotonic() < budget.deadline or next(budget.evaluations)) then return end
         API.sleep(0)
+        if budget then budget.deadline = time.monotonic() + 2 end
     end
 end
 

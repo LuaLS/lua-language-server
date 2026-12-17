@@ -21,7 +21,41 @@ local M = Class 'Scope'
 
 Extends('Scope', 'GCHost')
 
+local native = require 'luals.native'
+require 'scope.graph-batch'
+
+---@type Async.Master?
 local snapshotWorker
+
+---@param scope Scope
+---@return Async.Master
+local function parserPool(scope)
+    if not snapshotWorker then
+        local threads = scope.snapshotThreads or ls.args.NUM_THREADS
+        if math.type(threads) ~= 'integer' or not threads or threads < 1 then
+            threads = ls.server and native.beginGraphTransfer and 4 or 2
+        end
+        snapshotWorker = ls.async.create('snapshot', threads, 'parser.worker')
+    end
+    return assert(snapshotWorker)
+end
+
+--- 仅在启用工作区诊断的批量加载中暂存项目快照。
+---@param count integer
+function M:beginGraphBatch(count)
+    if not native.beginGraphTransfer or self.graphBatch or not self.loadingProgress
+    or self.standalone or count < 32 or self.config:get(self.uri, 'Lua.diagnostics.workspaceDelay') < 0 then
+        return
+    end
+    local pool = parserPool(self)
+    if pool.num > 1 then
+        self.graphBatch = New 'Scope.GraphBatch' (self, pool)
+        if ls.server and native.packSnapshotColumn and self.config:get(self.uri, 'Lua.diagnostics.enable')
+        and self.config:get(self.uri, 'Lua.diagnostics.workspaceRate') >= 100 then
+            self.graphBatch.shared = true
+        end
+    end
+end
 
 ---@type table<Document, { version: integer, revision: integer, task: Task }>
 local parsing = ls.util.weakKTable()
@@ -106,6 +140,8 @@ function M:__init(name, uri, fs)
 end
 
 function M:__del()
+    self.graphBatch?:cancel()
+    self.diagnosticInput?:release()
     self:stopWatchers()
     self.loadingProgress?:remove()
     ls.util.arrayRemove(ls.scope.all, self)
@@ -125,6 +161,8 @@ end
 
 ---@param options Scope.Load.Options
 function M:reload(options)
+    self.graphBatch?:cancel()
+    self.diagnosticInput?:release()
     self.loadingProgress?:remove()
     self.loadCancelled = false
     self.configRevision = self.configRevision + 1
@@ -183,8 +221,13 @@ function M:reload(options)
         local startTime = time.monotonic()
         local prog <close> = ls.progress.create(self.uri, ('正在加载工作区: %s'):format(self.name), 0.5)
         self.loadingProgress = prog
+        local release <close> = ls.gc.node(function ()
+            local batch = self.graphBatch
+            if batch and batch.revision == revision and not batch.task then batch:cancel() end
+        end)
         prog:onCancel(function ()
             if class.isValid(self) and self.configRevision == revision then
+                self.graphBatch?:cancel()
                 self.loadCancelled = true
                 self.loaded = true
                 self:checkReady()
@@ -268,6 +311,7 @@ function M:reload(options)
             end
         end
         self.uris = result.uris
+        self.graphBatch?:start(result.uris)
         self.loaded = true
         self:checkReady()
         ls.scope.onDidLoad:fire(self)
@@ -390,9 +434,7 @@ function M:awaitSyntaxSnapshot(uri)
     if snapshot then
         return snapshot
     end
-    if not snapshotWorker then
-        snapshotWorker = ls.async.create('snapshot', self.snapshotThreads or 2, 'parser.worker')
-    end
+    local pool = parserPool(self)
     -- 前台请求和文件监听共享解析任务，取消一个等待者不影响其他等待者。
     local pending = parsing[document]
     if ls.tracy then
@@ -410,7 +452,11 @@ function M:awaitSyntaxSnapshot(uri)
                 end
             end)
             local text = document.text
-            self.vm:prepareSnapshot(snapshotWorker, uri, {
+            local batch = self.graphBatch
+            local retain = batch and not batch.task and not document.file:isOpenedByClient()
+                       and self:findRoot(uri)?.kind == 'workspace'
+            self.vm:prepareSnapshot(retain and batch or pool, uri, {
+                uri = retain and uri or nil,
                 text = text,
                 version = version,
                 configRevision = configRevision,

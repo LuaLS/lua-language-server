@@ -39,6 +39,12 @@ See [installation instructions on our website](https://luals.github.io/#install)
 [![Install for NeoVim](https://img.shields.io/badge/NeoVim-Install-blue?style=for-the-badge&logo=neovim "Install for NeoVim")](https://luals.github.io/#neovim-install)
 [![Other](https://img.shields.io/badge/Other-Install-blue?style=for-the-badge&logo=windowsterminal "Install for command line")](https://luals.github.io/#other-install)
 
+### Building the Lua host
+
+Run `luamake` from the repository root with submodules initialized. Release builds for x64 on Windows, Linux and macOS apply the [Lua 5.5 performance patch](make/lua55-perf.patch) to a build-local source copy. Windows x64 also uses a [small allocation pool](make/lua55-pool.patch). Run `luamake -noperf` to disable both optimizations. Debug builds, AddressSanitizer builds and other architectures skip them automatically.
+
+For an optional profile-guided build on Windows x64 with MSVC, run `pwsh -File ./make/pgo.ps1`. The script uses the bundled LuaMake by default. Pass `-LuaMake` to select another executable. It trains on the VM tests and runs the full suite before writing `bin/lua-language-server-pgo.exe` alongside the default executable.
+
 ### Command line
 
 Run `lua-language-server --help` for the available commands and `--version` for the server version.

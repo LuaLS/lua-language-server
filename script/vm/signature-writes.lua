@@ -78,6 +78,23 @@ local function shapes(vm)
     return list
 end
 
+--- 提取文件内建图需要的写入候选和别名，不传递语义值。
+---@param vm VM
+---@return VM.WriteEffect[]
+---@return table<string, VM.Declarations>
+function ls.vm.graphWriteInputs(vm)
+    local candidates = shapes(vm)
+    local aliases = {}
+    if #candidates > 0 then
+        for key in pairs(vm.declarations) do
+            if key:sub(1, 12) == 'write-alias:' then
+                aliases[key] = {}
+            end
+        end
+    end
+    return candidates, aliases
+end
+
 local function argument(ast, call, index)
     local node = ast.first[call]
     for _ = 1, index do

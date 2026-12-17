@@ -7,6 +7,7 @@ require 'feature'
 
 require 'language-server.capability'
 require 'language-server.progress'
+require 'language-server.idle'
 require 'language-server.status'
 
 require 'language-server.capability.lifecycle-messages.initialize'

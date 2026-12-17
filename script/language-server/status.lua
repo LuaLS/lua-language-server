@@ -55,8 +55,10 @@ local function makeToolTips()
     return table.concat(lines, '\n')
 end
 
-local function makeReporting()
-    local idleTime = ls.eventLoop.getIdleTime()
+---@param server LanguageServer
+---@return { text: string, tooltip: string }?
+local function makeReporting(server)
+    local idleTime = server:getIdleTime()
 
     local result = {
         text = idleTime < 0.5 and '$(loading~spin)Lua'
@@ -102,7 +104,7 @@ function M:refreshStatusReporting()
 
     lastReporting = nil
     lastTimer = ls.timer.loop(1, function ()
-        local reporting = makeReporting()
+        local reporting = makeReporting(self)
         if not reporting then
             return
         end

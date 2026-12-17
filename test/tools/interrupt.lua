@@ -2,6 +2,22 @@ local interrupt = rawget(debug, 'interrupt')
 if not interrupt then return end
 local runtime = require 'metaprogram.runtime'
 local vm = ls.vm.create(true)
+
+do
+    local fn = assert(load('for i = 1, 100000 do end return 42', '=meta'))
+    local co = coroutine.create(function ()
+        interrupt(true)
+        return fn()
+    end)
+    local result = table.pack(coroutine.resume(co))
+    assert(interrupt(co))
+    while interrupt(co) do
+        assert(result[1] and result.n == 1)
+        result = table.pack(coroutine.resume(co))
+    end
+    assert(result[1] and result.n == 2 and result[2] == 42)
+end
+
 local function execute(source)
     local fn = assert(load('return function(_ENV) ' .. source .. ' end', '=meta', 't', {}))()
     local entry = { uri = test.fileUri, fn = fn, cache = {} }

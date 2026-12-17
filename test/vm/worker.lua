@@ -2,6 +2,28 @@ local snapshot   = require 'parser'
 local guide      = require 'parser.guide'
 local newVM      = ls.vm.create
 local returnRead = require 'test.vm.return-read'
+local native     = require 'luals.native'
+
+---@param expected table<integer, integer?>
+---@param actual table<integer, integer?>
+---@param count integer
+local function checkColumn(expected, actual, count)
+    if native.packIndices then
+        assert(getmetatable(actual))
+    end
+    for node = 1, count do
+        assert(expected[node] == actual[node])
+    end
+    local remaining = 0
+    for _ in pairs(expected) do
+        remaining = remaining + 1
+    end
+    for node, value in pairs(actual) do
+        assert(value == expected[node])
+        remaining = remaining - 1
+    end
+    lt.assertEquals(remaining, 0)
+end
 
 do
     local worker = require 'parser.worker'
@@ -53,6 +75,43 @@ do
     lt.assertEquals(configured.kind[statement], 'global')
     lt.assertEquals(#configured.errors, 0)
     lt.assertEquals(snapshot.parse(versionedCode).errors[1].code, 'unsupported-version-symbol')
+
+    -- 大型声明文件经真实线程传输后，所有结构链接和注解分组都与直接解析一致。
+    local lines = { '---@meta' }
+    for i = 1, 100 do
+        lines[#lines+1] = '---@class Config{}\n---@field id integer\n' % { i }
+    end
+    local text = table.concat(lines, '\n')
+    local expected = snapshot.parse(text)
+    vm:setParseState('meta.lua', 1, 1)
+    assert(vm:parseSnapshot(worker, 'meta.lua', {
+        text = text,
+        version = 1,
+        configRevision = 1,
+    }))
+    local meta = assert(vm:getCurrentSnapshot('meta.lua'))
+    checkColumn(expected.first, meta.first, #expected.kind)
+    checkColumn(expected.next, meta.next, #expected.kind)
+    checkColumn(expected.annotationComments, meta.annotationComments, #expected.kind)
+    checkColumn(expected.annotationGroups, meta.annotationGroups, #expected.kind)
+
+    -- 消费者自身的修改不影响声明文件。同名类型合并仍需刷新诊断。
+    vm:publish('user.lua', snapshot.parse('---@param x Config100\nlocal function get(x) return x.id end'))
+    local graph = assert(vm:getGraph('meta.lua'))
+    local revision = vm:diagnosticRevision('meta.lua')
+    vm:publish('user.lua', snapshot.parse('---@param x Config100\nlocal function get(x) return x end'))
+    lt.assertEquals(vm:diagnosticRevision('meta.lua'), revision)
+    assert(vm:getGraph('meta.lua') == graph)
+    vm:publish('user.lua', snapshot.parse('---@class Config100\n---@field extra string'))
+    assert(vm:diagnosticRevision('meta.lua') > revision)
+    assert(vm:getCurrentSnapshot('meta.lua') == meta)
+
+    assert(vm:tryWhitespaceEdit('meta.lua', 2, 1, text, 0, 0, ' '))
+    local moved = assert(vm:getCurrentSnapshot('meta.lua'))
+    assert(moved.first == meta.first and moved.next == meta.next)
+    local node = assert(moved.first[moved.root])
+    local start, finish = guide.getRange(meta, node)
+    lt.assertEquals({ guide.getRange(moved, node) }, { start + 1, finish + 1 })
 end
 
 ---@async

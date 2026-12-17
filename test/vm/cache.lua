@@ -342,6 +342,33 @@ Catalog.fetch = fetch
     expectType(vm, 'reader.lua', call, 'boolean')
 end
 
+-- 同名普通字段禁止复用求值结果。外部读点仍能复用不含值的写入计划。
+do
+    local vm = newVM()
+    vm:publish('noise.lua', snapshot.parse('local t = {}\nt.Catalog = 0'))
+    local _, own = publishCode(vm, 'owner.lua', 'Catalog = {}\nCatalog.id = 1\nreturn Catalog.id')
+    local _, a = publishCode(vm, 'a.lua', 'return Catalog.id')
+    local _, b = publishCode(vm, 'b.lua', 'return Catalog.id')
+    expectType(vm, 'a.lua', a, '1')
+    local cached = assert(vm.externalFieldPlans.Catalog)
+    assert(not vm.sharedFieldValues.Catalog)
+    expectType(vm, 'owner.lua', own, '1')
+    expectType(vm, 'b.lua', b, '1')
+    assert(vm.externalFieldPlans.Catalog == cached)
+    vm:resetValues()
+    assert(not vm.externalFieldPlans.Catalog)
+    expectType(vm, 'b.lua', b, '1')
+    vm:publish('extra.lua', snapshot.parse('Catalog.id = 2'))
+    assert(not vm.externalFieldPlans.Catalog)
+    local _, complete = vm:evaluate('a.lua', a)
+    assert(not complete)
+    expectType(vm, 'owner.lua', own, '1')
+    vm:publish('extra.lua', nil)
+    expectType(vm, 'a.lua', a, '1')
+    vm:publish('owner.lua', snapshot.parse('Catalog = {}\nCatalog.id = 3'))
+    expectType(vm, 'a.lua', a, '3')
+end
+
 -- 不同文件写入相同路径时，只影响有冲突的分支。当前文件的同路径写入优先。
 do
     local vm = newVM()
@@ -478,6 +505,8 @@ function Library.run(x) end
     local names, records = vm:getFieldCompletionNames(uri, read)
     assert(names.run and names.limit and records.run and records.limit)
     assert(not vm:isFieldCompletionFunction(uri, read, 'limit'))
+    local predicate = vm:fieldCompletionPredicate(uri, read)
+    assert(not predicate('limit') and not predicate('missing'))
     assert(not assert(vm:getBindings(uri)).flowReady)
     assert(vm:getGraph(uri))
     local fullNames, fullRecords = vm:getFieldCompletionNames(uri, read)
@@ -582,6 +611,25 @@ do
     lt.assertEquals(#writes['extension.lua'], 1)
     assert(not writes['shadow.lua'] and not writes['unrelated.lua'])
     assert(not vm.graphs['unrelated.lua'])
+    vm:publish('method.lua', snapshot.parse('function api:setup() self.value = 5 end'))
+    vm:publish('env.lua', snapshot.parse('local _ENV = {}\napi.invisible = 6'))
+    for source in pairs(vm.files) do assert(vm:getBindings(source)) end
+    local function compare()
+        local all = vm:getClassCompletionWrites(shared, {})
+        for _, name in ipairs { 'extra', 'localField', 'value', 'setup', 'invisible', 'other' } do
+            lt.assertEquals(all['field-write:' .. name], vm:getClassFieldWrites(shared, name))
+        end
+        return all
+    end
+    local all = compare()
+    assert(all['field-write:value'] and not all['field-write:invisible'])
+    assert(not vm:getClassCompletionWrites(shared, { extra = true })['field-write:extra'])
+    vm:publish('extension.lua', snapshot.parse('api.other = 7'))
+    assert(compare()['field-write:other'])
+    vm:publish('extension.lua', nil)
+    assert(not compare()['field-write:other'])
+    vm:publish('method.lua', snapshot.parse('local api = {}\nfunction api:setup() self.value = 8 end'))
+    assert(not compare()['field-write:value'])
 end
 
 -- 合并类的补全记录要与完整字段查询选中相同的声明和写入。

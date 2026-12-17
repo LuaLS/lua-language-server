@@ -92,6 +92,30 @@ function M:isCurrent(document)
        and self.configRevision == self.scope.configRevision
 end
 
+--- 仅在尚无报告或本地刷新时接受首诊分工。
+---@return boolean
+function M:canDelegate()
+    return not self.refreshTimer and not self.refreshTask and not self.fullResults
+end
+
+--- 发布已核对会话和版本的后台文件结果。
+---@param document Document
+---@param results Feature.Diagnostic[]
+---@return Feature.Diagnostic[]
+function M:acceptResults(document, results)
+    local vm = self.scope.vm
+    self.metaEpoch = vm.metaEpoch
+    self.fullResults = results
+    self.opened = false
+    self.version = document.version
+    self.generation = vm:diagnosticRevision(self.uri)
+    self.workspaceGeneration = vm.generation
+    self.configRevision = self.scope.configRevision
+    self.contributions = table.move(results, 1, #results, 1, {})
+    self:pushNow()
+    return results
+end
+
 --- 共享后台任务。一个请求取消时，其他等待者仍可取得结果。
 ---@return Task
 function M:ensureRefresh()
@@ -155,6 +179,7 @@ function M:refreshNow(callback)
             end
             self:stop()
             self.contributions = {}
+            if ls.server and not opened then ls.await.diagnosticBudget(scope.vm.evaluations) end
             local results = ls.feature.diagnostic(uri, function (item)
                 self:contribute(item)
             end)

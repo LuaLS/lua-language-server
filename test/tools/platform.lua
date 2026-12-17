@@ -1,9 +1,11 @@
 ---@param system string
 ---@param arch string
----@param target string
+---@param target? string
+---@param configuredArch? string
 ---@return boolean
-local function skipsTests(system, arch, target)
-    local lm = { platform = target, notest = false }
+---@return string
+local function skipsTests(system, arch, target, configuredArch)
+    local lm = { platform = target, arch = configuredArch, notest = false }
     local env = setmetatable({
         require = function (name)
             if name == 'luamake' then return lm end
@@ -17,8 +19,8 @@ local function skipsTests(system, arch, target)
             end,
         },
     }, { __index = _ENV })
-    assert(loadfile('make/detect_platform.lua', 't', env))()
-    return lm.notest
+    local targetArch = assert(loadfile('make/detect_platform.lua', 't', env))()
+    return lm.notest, targetArch
 end
 
 lt.assertEquals(skipsTests('Linux', 'aarch64', 'linux-arm64'), false)
@@ -28,3 +30,9 @@ lt.assertEquals(skipsTests('Linux', 'x86_64', 'linux-arm64'), true)
 lt.assertEquals(skipsTests('macOS', 'arm64', 'darwin-arm64'), false)
 lt.assertEquals(skipsTests('macOS', 'arm64', 'darwin-x64'), true)
 lt.assertEquals(skipsTests('macOS', 'x86_64', 'darwin-x64'), false)
+lt.assertEquals({ skipsTests('macOS', 'arm64', 'darwin-x64') }, { true, 'x64' })
+lt.assertEquals({ skipsTests('macOS', 'x86_64', 'darwin-arm64') }, { true, 'arm64' })
+lt.assertEquals({ skipsTests('Linux', 'x86_64') }, { false, 'x64' })
+lt.assertEquals({ skipsTests('Linux', 'aarch64') }, { false, 'arm64' })
+lt.assertEquals({ skipsTests('windows', 'x86_64', nil, 'x86') }, { false, 'ia32' })
+lt.assertEquals({ skipsTests('windows', 'x86_64', 'win32-x64', 'x86') }, { false, 'x64' })

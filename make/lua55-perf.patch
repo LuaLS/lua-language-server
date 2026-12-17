@@ -1,0 +1,352 @@
+--- a/lobject.h
++++ b/lobject.h
+@@ -150,8 +150,11 @@
+   struct {
+     TValuefields;
+     unsigned short delta;
++    unsigned nextslot;
+   } tbclist;
+ } StackValue;
++#define beeIteratorSlot(ra) ((ra)[1].tbclist.nextslot)
++typedef char BeeStackSlotSize[sizeof(StackValue) == sizeof(TValue) ? 1 : -1];
+-
++
+-
++
+ /* index to stack elements */
+--- a/ltable.c
++++ b/ltable.c
+@@ -358,15 +358,14 @@
+ }
+-
++
+-
++
+-int luaH_next (lua_State *L, Table *t, StkId key) {
++static unsigned beeNextFrom (lua_State *L, Table *t, StkId key, unsigned i) {
+   unsigned int asize = t->asize;
+-  unsigned int i = findindex(L, t, s2v(key), asize);  /* find original key */
+   for (; i < asize; i++) {  /* try first array part */
+     lu_byte tag = *getArrTag(t, i);
+     if (!tagisempty(tag)) {  /* a non-empty entry? */
+       setivalue(s2v(key), cast_int(i) + 1);
+       farr2val(t, i, tag, s2v(key + 1));
+-      return 1;
++      return i + 1;
+     }
+   }
+   for (i -= asize; i < sizenode(t); i++) {  /* hash part */
+@@ -374,8 +373,14 @@
+       Node *n = gnode(t, i);
+       getnodekey(L, s2v(key), n);
+       setobj2s(L, key + 1, gval(n));
+-      return 1;
++      return asize + i + 1;
+     }
+   }
+   return 0;  /* no more elements */
++}
++
++
++int luaH_next (lua_State *L, Table *t, StkId key) {
++  unsigned i = findindex(L, t, s2v(key), t->asize);
++  return beeNextFrom(L, t, key, i) != 0;
+ }
+@@ -947,7 +952,13 @@
+ }
+-
++
+-
++
+-static lu_byte finishnodeget (const TValue *val, TValue *res) {
++#if defined(_MSC_VER)
++#define luals_inline __forceinline
++#else
++#define luals_inline l_inline
++#endif
++
++static luals_inline lu_byte finishnodeget (const TValue *val, TValue *res) {
+   if (!ttisnil(val)) {
+     setobj(((lua_State*)NULL), res, val);
+   }
+@@ -971,7 +982,7 @@
+ /*
+ ** search function for short strings
+ */
+-const TValue *luaH_Hgetshortstr (Table *t, TString *key) {
++luals_inline const TValue *luaH_Hgetshortstr (Table *t, TString *key) {
+   Node *n = hashstr(t, key);
+   lua_assert(strisshr(key));
+   for (;;) {  /* check whether 'key' is somewhere in the chain */
+--- a/lvm.c
++++ b/lvm.c
+@@ -287,3 +287,103 @@
++#include <stdint.h>
++
++static lu_byte beeSnapshot (CClosure *getter, lua_Integer key, TValue *dst) {
++  TValue *up = getter->upvalue;
++  lua_Integer width;
++  const char *p;
++  if (key < 1 || key > 0x1000000 || getter->nupvalues != 3 ||
++      !ttisstring(up) || !ttisinteger(up + 2))
++    goto empty;
++  width = ivalue(up + 2);
++  if (width < 1 || width > 8 ||
++      key * width > cast(lua_Integer, tsslen(tsvalue(up))))
++    goto empty;
++  p = getstr(tsvalue(up)) + (key - 1) * width;
++  if (ttistable(up + 1)) {
++    uint32_t id;
++    if (width == 1)
++      id = cast(unsigned char, *p);
++    else if (width == 2) {
++      uint16_t v;
++      memcpy(&v, p, 2);
++      id = v;
++    }
++    else if (width == 4)
++      memcpy(&id, p, 4);
++    else goto empty;
++    if (id) {
++      lu_byte tag = luaH_getint(hvalue(up + 1), id, dst);
++      if (!tagisempty(tag)) return tag;
++    }
++  }
++  else if (ttisnil(up + 1)) {
++    lua_Integer value;
++    if (width == 4) {
++      uint32_t v;
++      memcpy(&v, p, 4);
++      value = (cast(lua_Integer, v >> 16) << 32) | (v & 0xffff);
++    }
++    else if (width == 8 && sizeof(value) == 8)
++      memcpy(&value, p, sizeof(value));
++    else goto empty;
++    setivalue(dst, value);
++    return LUA_VNUMINT;
++  }
++ empty:
++  setnilvalue(dst);
++  return LUA_VNIL;
++}
++
++int luals_snapshotindex (lua_State *L) {
++  const TValue *func;
++  if (lua_type(L, 2) != LUA_TNUMBER) return 0;
++  lua_settop(L, 3);
++  func = s2v(L->ci->func.p);
++  if (!ttisCclosure(func)) return 0;
++  beeSnapshot(clCvalue(func), lua_tointeger(L, 2), s2v(L->top.p - 1));
++  return 1;
++}
++
++static lua_Integer beeOffset (CClosure *getter, lua_Integer key) {
++  TValue *up = getter->upvalue;
++  TString *data;
++  const char *p;
++  lua_Integer width;
++  int32_t offset;
++  if (key < 1 || getter->nupvalues != 2 ||
++      !ttisstring(up) || !ttisinteger(up + 1))
++    return 0;
++  data = tsvalue(up);
++  width = ivalue(up + 1);
++  if ((width != 1 && width != 2 && width != 4) ||
++      cast(lua_Unsigned, key) > 0x1000000u || key * width > cast(lua_Integer, tsslen(data)))
++    return 0;
++  p = getstr(data) + (key - 1) * width;
++  if (width == 1) {
++    int8_t v;
++    memcpy(&v, p, sizeof(v));
++    offset = v;
++  }
++  else if (width == 2) {
++    int16_t v;
++    memcpy(&v, p, sizeof(v));
++    offset = v;
++  }
++  else
++    memcpy(&offset, p, sizeof(offset));
++  return offset == 0 ? 0 : key + offset;
++}
++
++int luals_offsetindex (lua_State *L) {
++  lua_Integer result;
++  const TValue *func = s2v(L->ci->func.p);
++  if (!ttisCclosure(func) || lua_type(L, 2) != LUA_TNUMBER)
++    return 0;
++  result = beeOffset(clCvalue(func), lua_tointeger(L, 2));
++  if (!result) return 0;
++  lua_pushinteger(L, result);
++  return 1;
++}
++
+ /*
+ ** Finish the table access 'val = t[key]' and return the tag of the result.
+ */
+@@ -311,3 +411,16 @@
+     if (ttisfunction(tm)) {  /* is metamethod a function? */
++      if (ttisCclosure(tm) && clCvalue(tm)->f == luals_snapshotindex &&
++          ttisinteger(key) && !(L->hookmask & ~LUA_MASKCOUNT))
++        return beeSnapshot(clCvalue(tm), ivalue(key), s2v(val));
++      if (ttisCclosure(tm) && clCvalue(tm)->f == luals_offsetindex &&
++          ttisinteger(key) && !(L->hookmask & ~LUA_MASKCOUNT)) {
++        lua_Integer result = beeOffset(clCvalue(tm), ivalue(key));
++        if (result) {
++          setivalue(s2v(val), result);
++          return LUA_VNUMINT;
++        }
++        setnilvalue(s2v(val));
++        return LUA_VNIL;
++      }
+       tag = luaT_callTMres(L, tm, t, key, val);  /* call it */
+       return tag;  /* return tag of the result */
+@@ -1181,10 +1294,103 @@
+            luai_threadyield(L); }
+-
++
+-
++
++#if defined(MAKE_LUAC)
++#define beeBeginIteration(L,ra) 0
++#define beeIterate(L,ra,wanted) 0
++#else
++
++static int ipairsaux (lua_State *L);
++static int luaB_next (lua_State *L);
++static int luaB_ipairs (lua_State *L);
++static int luaB_pairs (lua_State *L);
++
++l_sinline int beePlainIteration (lua_State *L, StkId ra) {
++  return ttislcf(s2v(ra)) && ttistable(s2v(ra + 1))
++      && !hvalue(s2v(ra + 1))->metatable && !L->hookmask
++      && L->stack_last.p - ra > LUA_MINSTACK + 6
++      && getCcalls(L) + 1 < LUAI_MAXCCALLS;
++}
++
++static int beeBeginIteration (lua_State *L, StkId ra) {
++  lua_CFunction f;
++  if (!beePlainIteration(L, ra))
++    return 0;
++  f = fvalue(s2v(ra));
++  if (f == luaB_ipairs) {
++    setfvalue(s2v(ra), ipairsaux);
++    setivalue(s2v(ra + 2), 0);
++  }
++  else if (f == luaB_pairs) {
++    setfvalue(s2v(ra), luaB_next);
++    setnilvalue(s2v(ra + 2));
++  }
++  else
++    return 0;
++  setnilvalue(s2v(ra + 3));
++  L->top.p = ra + 4;
++  return 1;
++}
++
++static int beeIterateNext (lua_State *L, Table *t, StkId ra) {
++  StkId key = ra + 3;
++  unsigned pos = keyinarray(t, s2v(key));
++  if (!ttisnil(s2v(key)) && pos == 0) {
++    unsigned slot = beeIteratorSlot(ra) - t->asize - 1u;
++    if (slot >= sizenode(t) || !equalkey(s2v(key), gnode(t, slot), 1))
++      return -1;
++    pos = t->asize + slot + 1;
++  }
++  beeIteratorSlot(ra) = beeNextFrom(L, t, key, pos);
++  return beeIteratorSlot(ra) != 0;
++}
++
++static int beeIterate (lua_State *L, StkId ra, int wanted) {
++  lua_CFunction f;
++  Table *t;
++  TValue *key = s2v(ra + 3);
++  TValue *value = s2v(ra + 4);
++  if (!beePlainIteration(L, ra))
++    return 0;
++  f = fvalue(s2v(ra));
++  t = hvalue(s2v(ra + 1));
++  if (wanted != 2 && wanted != 1)
++    return 0;
++  if (f == ipairsaux && ttisinteger(key)) {
++    lua_Integer next = intop(+, ivalue(key), 1);
++    lu_byte tag;
++    luaH_fastgeti(t, next, value, tag);
++    if (tagisempty(tag)) {
++      setnilvalue(key);
++      setnilvalue(value);
++    }
++    else
++      setivalue(key, next);
++  }
++  else if (f == luaB_next) {
++    int result = beeIterateNext(L, t, ra);
++    if (result < 0)
++      return 0;
++    if (!result) {
++      setnilvalue(key);
++      setnilvalue(value);
++    }
++  }
++  else
++    return 0;
++  L->top.p = ra + 3 + wanted;
++  return 1;
++}
++
++#endif
+ /* fetch an instruction and prepare its execution */
+ #define vmfetch()	{ \
+   if (l_unlikely(trap)) {  /* stack reallocation or hooks? */ \
+-    trap = luaG_traceexec(L, pc);  /* handle hooks */ \
++    if (L->hookmask == LUA_MASKCOUNT && L->hookcount > 1) { \
++      ci->u.l.savedpc = pc + 1; \
++      --L->hookcount; \
++    } \
++    else \
++      trap = luaG_traceexec(L, pc);  /* handle hooks */ \
+     updatebase(ci);  /* correct stack */ \
+   } \
+   i = *(pc++); \
+@@ -1683,7 +1889,9 @@
+         StkId ra = RA(i);
+         TValue *rb = KB(i);
+         /* basic types do not use '__eq'; we can use raw equality */
+-        int cond = luaV_rawequalobj(s2v(ra), rb);
++        int cond = (ttisshrstring(rb) && ttisshrstring(s2v(ra)))
++                  ? eqshrstr(tsvalue(rb), tsvalue(s2v(ra)))
++                  : luaV_rawequalobj(s2v(ra), rb);
+         docondjump();
+         vmbreak;
+       }
+@@ -1742,6 +1950,9 @@
+           L->top.p = ra + b;  /* top signals number of arguments */
+         /* else previous instruction set top */
+         savepc(ci);  /* in case of errors */
++        if (b == 2 && nresults == 4 && beeBeginIteration(L, ra)) {
++          vmbreak;
++        }
+         if ((newci = luaD_precall(L, ra, nresults)) == NULL)
+           updatetrap(ci);  /* C call; nothing else to be done */
+         else {  /* Lua call: run function in this same C frame */
+@@ -1881,6 +2092,7 @@
+        setobj(L, &temp, s2v(ra + 3));
+        setobjs2s(L, ra + 3, ra + 2);
+        setobj2s(L, ra + 2, &temp);
++       beeIteratorSlot(ra) = 0;
+         /* create to-be-closed upvalue (if closing var. is not nil) */
+         halfProtect(luaF_newtbcupval(L, ra + 2));
+         pc += GETARG_Bx(i);  /* go to end of the loop */
+@@ -1897,6 +2109,12 @@
+            return will be the new value for the control variable.
+         */
+         StkId ra = RA(i);
++        if (beeIterate(L, ra, GETARG_C(i))) {
++          savepc(ci);
++          i = *(pc++);
++          lua_assert(GET_OPCODE(i) == OP_TFORLOOP && ra == RA(i));
++          goto l_tforloop;
++        }
+         setobjs2s(L, ra + 5, ra + 3);  /* copy the control variable */
+         setobjs2s(L, ra + 4, ra + 1);  /* copy state */
+         setobjs2s(L, ra + 3, ra);  /* copy function */

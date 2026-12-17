@@ -60,6 +60,35 @@ do
     assert(stage == 5)
 end
 
+do
+    local now = 1000
+    local env = setmetatable({
+        require = function (name)
+            if name == 'bee.time' then
+                return { monotonic = function () return now end }
+            end
+            return require(name)
+        end,
+    }, { __index = _ENV })
+    local loop = assert(loadfile('script/tools/event-loop.lua', 't', env))()
+    loop.markBusy()
+    assert(loop.idleSince() == 1000)
+    loop.addDelayQueue(function () now = 2000 end)
+    loop.addDelayQueue(function () now = 3000 end, true)
+    assert(not loop.idleSince())
+    assert(loop.runDelayQueue(1, log.error))
+    assert(not loop.idleSince())
+    assert(not loop.runDelayQueue(1, log.error))
+    assert(loop.idleSince() == 3000)
+    local order = {}
+    loop.addDelayQueue(function () now = now + 2 end, true)
+    loop.addDelayQueue(function () order[#order+1] = 2 end, true)
+    assert(loop.runDelayQueue(100, log.error))
+    loop.addDelayQueue(function () order[#order+1] = 1 end)
+    assert(not loop.runDelayQueue(100, log.error))
+    lt.assertEquals(order, { 1, 2 })
+end
+
 local api = ls.task
 do
     local order = {}
@@ -71,12 +100,14 @@ do
         task:delay()
         add(4)
     end)
+    assert(not api.idleSince())
     api.create():executeAsync(function (task)
         add(1)
         task:delay()
         add(2)
     end)
     low:await()
+    assert(api.idleSince())
     assert(table.concat(order) == '1234')
     local wake
     local waiting = api.create { background = true }:executeSync(function ()
@@ -128,6 +159,7 @@ assert(checks == 500)
 ls.await.sleep(0)
 assert(checks == 1000)
 scanning:cancel()
+assert(api.idleSince())
 ls.await.sleep(0)
 assert(checks == 1000 and scanning.err == api.CANCELED)
 
@@ -140,3 +172,4 @@ local pending = api.create()
 pending:setTimeout(0)
 local _, reason = pending:await()
 assert(not ran and reason == api.TIMEOUT)
+assert(api.idleSince())

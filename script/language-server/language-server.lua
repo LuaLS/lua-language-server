@@ -11,6 +11,8 @@ local client    = require 'language-server.language-client'
 ---@field pendingDiagnostics table<Uri, true>
 ---@field diagnosticRefreshTimer? Timer
 ---@field refreshingDiagnostics? boolean
+---@field pendingFullGC? boolean
+---@field idleGCTimer? Timer
 local M = Class 'LanguageServer'
 
 ---@type 'starting' | 'initializing' | 'initialized' | 'shutdown'
@@ -35,6 +37,7 @@ function M:start(options)
     self.options = options or {}
     log.info('Language Server starting with options: ', ls.inspect(self.options))
 
+    self:startIdleGC()
     self:startTransport()
 end
 
@@ -195,6 +198,7 @@ function M:addFolder(uri, name, standalone, group)
         end
     end
     local scope = ls.scope.create(name, uri, ls.afs)
+    scope.onDidReady:on(ls.eventLoop.markBusy)
     scope.standalone = standalone
     if standalone then
         scope.configProject = ls.scope.ignoredProject(uri)
@@ -332,6 +336,7 @@ end
 
 function M:shutdown()
     assert(self.status ~= 'shutdown', 'Invalid server state when shutting down: ' .. self.status)
+    self.idleGCTimer?:remove()
     self.diagnosticRefreshTimer?:remove()
     self.status = 'shutdown'
     self.transport?:cancelPending(ls.task.getCurrentTask())
@@ -341,6 +346,7 @@ function M:shutdown()
         scope:remove()
     end
     self.scopes = {}
+    require 'feature.diagnostic.parallel'.shutdown()
 end
 
 ---@type Encoder.Encoding

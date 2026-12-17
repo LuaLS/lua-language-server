@@ -17,7 +17,12 @@ end
 
 local includeCodeFormat = true
 
-require "make.detect_platform"
+local targetArch = require "make.detect_platform"
+local fastLua = targetArch == 'x64' and lm.mode == 'release' and not lm.sanitize and not lm.noperf
+
+if lm.compiler == 'msvc' and lm.hostshell == 'cmd' and not lm.ninja then
+    lm.ninja = [[make\msvc-ninja.cmd]]
+end
 
 -- Increase Lua's max nested C-call depth.
 -- Default is 200; deeply nested method chains (e.g. 70-level FCall chains)
@@ -34,9 +39,18 @@ lm.runlua = function (workspace, name)
     local build = runlua(workspace, name)
     if name ~= 'apply_lua_patch' then return build end
     return function (options)
-        local patch = lm:path('make/lua-interrupt.patch')
-        options.args[#options.args+1] = patch
-        options.inputs[#options.inputs+1] = patch
+        local function addPatch(path)
+            local patch = lm:path(path)
+            options.args[#options.args+1] = patch
+            options.inputs[#options.inputs+1] = patch
+        end
+        if fastLua then
+            addPatch('make/lua55-perf.patch')
+            if lm.os == 'windows' then
+                addPatch('make/lua55-pool.patch')
+            end
+        end
+        addPatch('make/lua-interrupt.patch')
         return build(options)
     end
 end
@@ -55,8 +69,9 @@ lm:source_set 'lpeglabel' {
 }
 
 lm:source_set 'luals_native' {
+    defines = fastLua and "LUALS_FAST_INDEX" or nil,
     includes = "3rd/bee.lua/3rd/lua55",
-    sources = "make/native.cpp",
+    sources = { "make/native.cpp", "make/graph-column.cpp", "make/snapshot-column.cpp" },
     deps = "source_lua",
 }
 
@@ -103,7 +118,7 @@ lm:copy "copy_bootstrap" {
 
 lm:msvc_copydll 'copy_vcrt' {
     type = "vcrt",
-    outputs = "bin",
+    outputs = lm.vcrtdir or "bin",
 }
 
 lm:phony "all" {

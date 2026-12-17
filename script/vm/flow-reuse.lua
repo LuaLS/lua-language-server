@@ -1,3 +1,5 @@
+local writePrefix = require 'vm.flow-write-prefix'
+local createCoverIndex = require 'vm.flow-cover'
 local guide = require 'parser.guide'
 
 ---@class VM.PreviousFlow
@@ -114,12 +116,14 @@ end
 --- 覆盖关系的键是写入对象，必须和新图中的写入共享身份。
 ---@param graph VM.Graph
 ---@param writes? table<VM.FieldWrite, true>
+---@param coverIndex? table
 ---@return table<VM.FieldWrite, true>?
-local function remap(graph, writes)
+local function remap(graph, writes, coverIndex)
     if not writes then
         return nil
     end
     local mapped = {}
+    if coverIndex then setmetatable(mapped, coverIndex) end
     for write in pairs(writes) do
         mapped[graph.fieldWritesByNode[write.target]] = true
     end
@@ -133,6 +137,7 @@ end
 function ls.vm.restoreFunctionFlow(old, graph, owner, reads)
     graph.returnFlows[owner] = old.returnFlows[owner]
     local remapped = {}
+    local coverIndex
     for _, node in ipairs(reads) do
         graph.flowReads[node] = old.flowReads[node]
         graph.typeReads[node] = old.typeReads[node]
@@ -140,19 +145,19 @@ function ls.vm.restoreFunctionFlow(old, graph, owner, reads)
         graph.valueReads[node] = old.valueReads[node]
         graph.implicitEnvironmentReads[node] = old.implicitEnvironmentReads[node]
         local writes = old.fieldReadWrites[node]
-        if writes and remapped[writes] then
-            graph.fieldReadWrites[node] = remapped[writes]
-        elseif writes then
-            local mapped = {}
-            for i, entry in ipairs(writes) do
-                mapped[i] = {
-                    write = graph.fieldWritesByNode[entry.write.target],
-                    conditional = entry.conditional,
-                    rank = entry.rank,
-                    rebindings = entry.rebindings,
-                    coveredBy = remap(graph, entry.coveredBy),
-                    coverage = remap(graph, entry.coverage),
-                }
+        if writes then
+            local mapped = remapped[writes] or writePrefix.restore(writes, graph, remapped)
+            if not mapped then
+                mapped = {}
+                for i, entry in ipairs(writes) do
+                    local write = graph.fieldWritesByNode[entry.write.target]
+                    local packed = entry.coveredBy and getmetatable(entry.coveredBy)
+                    if packed then
+                        coverIndex = coverIndex or createCoverIndex()
+                    end
+                    mapped[i] = writePrefix.candidate(write, entry.rank, entry.conditional,
+                        remap(graph, entry.coveredBy, packed and coverIndex), remap(graph, entry.coverage), entry.rebindings)
+                end
             end
             remapped[writes] = mapped
             graph.fieldReadWrites[node] = mapped

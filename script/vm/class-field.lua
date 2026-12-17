@@ -416,12 +416,18 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                 if includeWrites and not recordsOnly and (declaration.binding or ast.kind[declaration.node] == 'class') then
                     local writeNames = {}
                     local prefix = 'field-write:'
-                    local index = vm:getLocalClassDeclarations(declaration) or vm.declarations
+                    local index = vm:getLocalClassDeclarations(declaration)
+                    local matches
+                    if not index and includeWrites == 'all' then
+                        matches = vm:getClassCompletionWrites(declaration, seen)
+                    end
+                    index = index or matches or vm.declarations
                     for key in pairs(index) do
                         if key:sub(1, #prefix) == prefix then
                             local name = key:sub(#prefix + 1)
                             if not seen[name] then
-                                local writes = vm:getClassFieldWrites(declaration, name, includeWrites == 'global-and-methods')
+                                local writes = matches?[key]
+                                            or vm:getClassFieldWrites(declaration, name, includeWrites == 'global-and-methods')
                                 local viewWrite = false
                                 for source, targets in pairs(writes or {}) do
                                     for _, target in ipairs(targets) do

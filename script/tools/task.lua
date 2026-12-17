@@ -1,4 +1,5 @@
 local scheduler = require 'tools.await'
+local time = require 'bee.time'
 
 ---@class Task.API
 local API = {
@@ -20,6 +21,18 @@ local wake
 local timer
 ---@type fun(err: any)
 local handleError
+
+local running = 0
+local idleSince = 0
+
+--- 返回最后一个执行中的任务结束时的单调时钟毫秒数，有任务尚未结束时返回空。
+---@return integer?
+function API.idleSince()
+    if running == 0 then
+        return idleSince
+    end
+    return nil
+end
 
 --- 设置休眠和下一轮调度的唤醒器。
 ---@param callback fun(time: number, callback: fun(), background?: boolean)
@@ -87,6 +100,12 @@ function M:__del()
     end
     self:resolveAwaitings()
     self.success, self.failure, self.awaitings = {}, {}, {}
+    if co then
+        running = running - 1
+        if running == 0 then
+            idleSince = time.monotonic()
+        end
+    end
 end
 
 function M:__close(err)
@@ -205,6 +224,7 @@ function M:executeSync(func)
         local co = coroutine.running()
         taskMap[co] = self
         self.thread = co
+        running = running + 1
         if self.context.background then
             scheduler.background()
         end

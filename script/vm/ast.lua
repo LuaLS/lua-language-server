@@ -31,6 +31,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@alias VM.FieldWrite { confirmedAt?: integer, receiver?: integer, effect?: VM.WriteEffect, keyNode?: integer, target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[], methodVisibility?: LuaParser.Visibility, declaredType?: integer, opaqueTable?: true }
 
 ---@class VM.Graph
+---@field fieldWriteRoots? table<string, true>
 ---@field flowReady boolean
 ---@field inheritedFlows? table<integer, true>
 ---@field sharedClasses? table<integer, true>
@@ -1698,6 +1699,22 @@ function Graph:__init(ast, parent)
     end
     bindBlock(ast, ast.root, {}, self, 0, {})
     self.flowReady = false
+    self.fieldWriteRoots = {}
+    for target in pairs(self.fieldWritesByNode) do
+        local receiver = ast.first[target]
+        if receiver and ast.kind[receiver] == 'read' then
+            local binding = self.definitions[receiver]
+            local global
+            if self.implicitMethodReads[receiver] and binding and self.environments[binding] == true then
+                global = ast.data[binding]
+            elseif not binding and self.environments[receiver] == true then
+                global = ast.data[receiver]
+            end
+            if global then
+                self.fieldWriteRoots['global:' .. global] = true
+            end
+        end
+    end
 end
 
 --- 查询注解组绑定的函数形参名。
@@ -2403,13 +2420,14 @@ function VM:getLocalClassDeclarations(class)
     return nil
 end
 
---- 查询由指定类绑定贡献的具名写入位置，不把类型标注当作贡献入口。
+---@param self VM
 ---@param class VM.TypeDeclaration
 ---@param name string
 ---@param includeGlobalPaths? boolean
----@return VM.Declarations?
 ---@param prototype? boolean
-function VM:getClassFieldWrites(class, name, includeGlobalPaths, prototype)
+---@param subset? VM.Declarations
+---@return VM.Declarations?
+local function classFieldWrites(self, class, name, includeGlobalPaths, prototype, subset)
     local key = 'field-write:' .. name
     local localIndex = self:getLocalClassDeclarations(class)
     if localIndex and not localIndex[key] then
@@ -2419,7 +2437,7 @@ function VM:getClassFieldWrites(class, name, includeGlobalPaths, prototype)
     local _, fileLocal = annotationName(classAst, class.node, class.node)
     local exact = classInitializer.isExact(classAst, class.node)
     local results = {}
-    local candidates = localIndex and { [class.uri] = localIndex[key] } or self:getDeclarations(key)
+    local candidates = localIndex and { [class.uri] = localIndex[key] } or subset or self:getDeclarations(key)
     local declarations = self.fileDeclarations[class.uri]
     for source, nodes in pairs(candidates or {}) do
         if not fileLocal or source == class.uri then
@@ -2469,6 +2487,71 @@ function VM:getClassFieldWrites(class, name, includeGlobalPaths, prototype)
     if next(results) then
         return results
     end
+end
+
+--- 查询由指定类绑定贡献的具名写入位置，不把类型标注当作贡献入口。
+---@param class VM.TypeDeclaration
+---@param name string
+---@param includeGlobalPaths? boolean
+---@return VM.Declarations?
+---@param prototype? boolean
+function VM:getClassFieldWrites(class, name, includeGlobalPaths, prototype)
+    return classFieldWrites(self, class, name, includeGlobalPaths, prototype)
+end
+
+---@param vm VM
+---@param owner Uri
+---@return table<Uri, true>
+local function completionSources(vm, owner)
+    local index = vm.completionWriteSources
+    if not index then
+        index = { globals = {}, pending = {} }
+        for source in pairs(vm.fileDeclarations) do index.pending[source] = true end
+        vm.completionWriteSources = index
+    end
+    local sources = { [owner] = true }
+    for source in pairs(index.pending) do
+        local roots = vm.graphs[source]?.fieldWriteRoots
+        if roots then
+            index.pending[source] = nil
+            for key in pairs(roots) do
+                local group = index.globals[key] or {}
+                group[source] = true
+                index.globals[key] = group
+            end
+        else
+            sources[source] = true
+        end
+    end
+    for key in pairs(vm.fileDeclarations[owner] or {}) do
+        local group = index.globals[key]
+        if group then
+            for source in pairs(group) do sources[source] = true end
+        end
+    end
+    return sources
+end
+
+--- 筛选可能写入共享类的文件，保留当前文件及尚未建图的来源。
+---@param class VM.TypeDeclaration
+---@param seen table<string, boolean>
+---@return table<string, VM.Declarations>
+function VM:getClassCompletionWrites(class, seen)
+    local candidates = {}
+    for source in pairs(completionSources(self, class.uri)) do
+        for key, nodes in pairs(self.fileDeclarations[source] or {}) do
+            if key:sub(1, 12) == 'field-write:' and not seen[key:sub(13)] then
+                local group = candidates[key] or {}
+                group[source] = nodes
+                candidates[key] = group
+            end
+        end
+    end
+    local results = {}
+    for key, group in pairs(candidates) do
+        results[key] = classFieldWrites(self, class, key:sub(13), false, nil, group)
+    end
+    return results
 end
 
 --- 查询已归入共享环境的直接字段写入。

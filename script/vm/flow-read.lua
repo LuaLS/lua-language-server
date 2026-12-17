@@ -1,3 +1,6 @@
+local writePrefix = require 'vm.flow-write-prefix'
+local createCoverIndex = require 'vm.flow-cover'
+
 ---@alias VM.FlowReadWrite {
 ---    write: VM.FieldWrite,
 ---    conditional?: true,
@@ -151,6 +154,7 @@ end
 ---    dynamic: VM.FieldWrite[],
 ---    group: table<VM.FieldWrite, VM.FieldWrite[]>,
 ---    hasWrites: table<VM.FlowPoint, true>,
+---    coverIndex?: table,
 ---}
 
 --- 收集读点可达的字段写入；无法证明必然执行时标记为条件写入。
@@ -270,7 +274,13 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
                     covered = not bypass[writePoint]
                 end
                 if covered then
-                    coveredBy = coveredBy or {}
+                    if not coveredBy then
+                        coveredBy = {}
+                        if #covers >= 16 then
+                            index.coverIndex = index.coverIndex or createCoverIndex()
+                            setmetatable(coveredBy, index.coverIndex)
+                        end
+                    end
                     coveredBy[cover] = true
                 end
             end
@@ -284,13 +294,7 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
         if group and #index.dynamic > 0 then
             coveredBy = collectCovers(write, index.dynamic, coveredBy)
         end
-        writes[#writes+1] = {
-            write = write,
-            conditional = conditional or nil,
-            rank = ranks[write],
-            coveredBy = coveredBy,
-            coverage = coverage,
-        }
+        writes[#writes+1] = writePrefix.candidate(write, ranks[write], conditional, coveredBy, coverage)
     end
     table.sort(writes, function (left, right)
         return left.write.finish < right.write.finish
@@ -992,59 +996,6 @@ local function collectFieldRebindings(point, order, predecessors, declaration, r
     return sources
 end
 
-local function linearCallWrites(build, entry, reached, predecessors, returnedTables, exits)
-    local graph, ast = build.graph, build.ast
-    if not graph.callWrites or reached[1] ~= entry or exits and #exits > 1 then
-        return false
-    end
-    local finish
-    for index, point in ipairs(reached) do
-        local parents = predecessors[point]
-        if index == 1 and parents and next(parents)
-        or index > 1 and (not parents or parents[1] ~= reached[index - 1] or parents[2]) then
-            return false
-        end
-        for _, event in ipairs(point.events or {}) do
-            local write = event.write
-            if event.kind == 'field-write' and write then
-                if not write.effect or write.loop or not write.finish or finish and finish >= write.finish then
-                    return false
-                end
-                finish = write.finish
-            end
-        end
-    end
-    if not finish then return false end
-    local writes = {}
-    local published = false
-    local common = {}
-    for _, point in ipairs(reached) do
-        graph.flowCheckpoint?()
-        for _, event in ipairs(point.events or {}) do
-            if event.kind == 'field-write' and event.write then
-                if published then
-                    writes = table.move(writes, 1, #writes, 1, {})
-                    published = false
-                end
-                writes[#writes+1] = { write = event.write }
-                common[event.write] = true
-            elseif event.kind == 'read' and #writes > 0 then
-                local node = assert(event.node)
-                local kind = ast.kind[node]
-                if kind == 'field' or kind == 'safe-field' or returnedTables[node] then
-                    graph.fieldReadWrites[node] = writes
-                    local receiver = ast.first[node]
-                    if receiver and ast.kind[receiver] == 'read' then
-                        graph.fieldReadWrites[receiver] = writes
-                    end
-                    published = true
-                end
-            end
-        end
-    end
-    return true, exits and #exits == 1 and common or nil
-end
-
 --- 记录每个字段读点可达的写入，供字段求值与状态查询复用。
 ---@param build { ast: LuaParser.Ast, graph: VM.Graph }
 ---@param entry VM.FlowPoint
@@ -1054,7 +1005,7 @@ end
 ---@param exits? VM.FlowPoint[]
 ---@return table<VM.FieldWrite, true>? exitWrites
 function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTables, exits)
-    local linear, common = linearCallWrites(build, entry, reached, predecessors, returnedTables, exits)
+    local linear, common = writePrefix.collect(build, entry, reached, predecessors, returnedTables, exits)
     if linear then return common end
     local ast = build.ast
     local graph = build.graph
@@ -1090,13 +1041,16 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
         return
     end
     local definite = solveFieldWrites(reached, predecessors, entry, pointWrites, writeIndex.hasWrites)
-    for _, point in ipairs(reached) do
+    local prefix = writePrefix.branches(build, entry, reached, predecessors, pointWrites, writeIndex.all)
+    for pointIndex, point in ipairs(reached) do
         -- 同一点内两次字段写入之间的可达写入相同。带接收者重绑定信息的列表不能共享。
         graph.flowCheckpoint?()
         local shared
+        local written = 0
         for index, event in ipairs(point.events or {}) do
             if event.kind == 'field-write' then
                 shared = nil
+                if event.write then written = written + 1 end
             elseif event.kind == 'read' then
                 local node = assert(event.node)
                 local kind = ast.kind[node]
@@ -1107,9 +1061,8 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
                     local sources = receiver and graph.valueReads[receiver]
                     local rebind = declaration and sources and not graph.capturedWrites[declaration]
                         and not graph.castReads[receiver] and not graph.declaredTypes[declaration]
-                    shared = shared or collectFieldWrites(
-                        point, index, predecessors, pointWrites, definite, entry, writeIndex
-                    )
+                    shared = shared or prefix?(pointIndex, written)
+                          or collectFieldWrites(point, index, predecessors, pointWrites, definite, entry, writeIndex)
                     local writes = shared
                     if rebind then
                         for i, candidate in ipairs(shared) do
@@ -1121,13 +1074,9 @@ function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTabl
                                 if writes == shared then
                                     writes = table.move(shared, 1, #shared, 1, {})
                                 end
-                                writes[i] = {
-                                    write = candidate.write,
-                                    rank = candidate.rank,
-                                    coveredBy = candidate.coveredBy,
-                                    coverage = candidate.coverage,
-                                    rebindings = collectFieldRebindings(point, index, predecessors, declaration, target),
-                                }
+                                local rebindings = collectFieldRebindings(point, index, predecessors, declaration, target)
+                                writes[i] = writePrefix.candidate(candidate.write, candidate.rank, nil,
+                                    candidate.coveredBy, candidate.coverage, rebindings)
                             end
                         end
                     end

@@ -59,6 +59,7 @@ end
 
 local normal = {}
 local background = {}
+local lastDispatch = 0
 
 ---@private
 ---@param max integer
@@ -66,6 +67,7 @@ local background = {}
 ---@return boolean # 是否还有剩余任务
 function M.runDelayQueue(max, errorHandler)
     local front, back = 1, 1
+    local deadline
     for _ = 1, max do
         local callback = normal[front]
         if callback then
@@ -75,6 +77,8 @@ function M.runDelayQueue(max, errorHandler)
             if not callback then
                 break
             end
+            if deadline and time.monotonic() >= deadline then break end
+            deadline = deadline or time.monotonic() + 2
             back = back + 1
         end
         xpcall(callback, errorHandler)
@@ -87,6 +91,9 @@ function M.runDelayQueue(max, errorHandler)
     end
     if back > 1 then
         background = table.move(background, back, #background, 1, {})
+    end
+    if front > 1 or back > 1 then
+        lastDispatch = time.monotonic()
     end
     return #normal > 0 or #background > 0
 end
@@ -111,6 +118,15 @@ end
 
 function M.markBusy()
     M.busyTime = time.monotonic()
+end
+
+--- 返回事件循环最近处理完工作的单调时钟毫秒数，队列未清空时返回空。
+---@return integer?
+function M.idleSince()
+    if #normal > 0 or #background > 0 then
+        return nil
+    end
+    return math.max(lastDispatch, M.busyTime)
 end
 
 function M.getIdleTime()

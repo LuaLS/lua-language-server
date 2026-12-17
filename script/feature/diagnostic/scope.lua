@@ -1,9 +1,12 @@
 local time = require 'bee.time'
 local track = require 'feature.diagnostic.generation'
+local batchSize = 256
 
 ---@class Feature.Diagnostic.Scope: Class.Base
 ---@field scope Scope
 ---@field awaitingReport? boolean
+---@field completedRevision? integer
+---@field runningRevision? integer
 local M = Class 'Feature.Diagnostic.Scope'
 
 ---@type Scope
@@ -112,6 +115,7 @@ refreshWorkspace = function (self, resume)
         ---@async
         : executeSync(function (task)
             ls.scope.waitReady(scope.uri)
+            self.runningRevision = scope.configRevision
             local prog <close> = ls.progress.create(scope.uri, ('正在诊断工作区: %s'):format(scope.name), 0.1)
             prog:onCancel(function ()
                 task:cancel()
@@ -125,8 +129,11 @@ refreshWorkspace = function (self, resume)
                 end
             end
             track(scope.vm, task)
+            scope.graphBatch?.task?:awaitChild()
+            local parallel = require 'feature.diagnostic.parallel'.start(scope, uris, task)
             local checkpoint = ls.await.step(16)
             local total = #uris
+            local refreshed = 0
             prog:setMessage('{}/{}' % { 0, total })
 
             ---@type table<Uri, Feature.Diagnostic[]>
@@ -151,14 +158,23 @@ refreshWorkspace = function (self, resume)
                     and diagnostic.configRevision == scope.configRevision then
                         results[uri] = diagnostic.fullResults
                     else
-                        local fileResults, err = diagnostic:ensureRefresh():await()
+                        local fileResults = parallel?:receive(diagnostic)
+                        local err
+                        if not fileResults then
+                            fileResults, err = diagnostic:ensureRefresh():await()
+                        end
                         if err then
                             task:reject(err)
                             return
                         end
                         results[uri] = fileResults
+                        refreshed = refreshed + 1
                         if not self.awaitingReport then
                             ls.vm.prepareFunctionSignatures(scope.vm, uri, checkpoint)
+                        end
+                        scope.vm:compactGraph(uri)
+                        if refreshed % batchSize == 0 and scope.vm:releaseValues() then
+                            collectgarbage('collect')
                         end
                     end
                 end
@@ -172,6 +188,11 @@ refreshWorkspace = function (self, resume)
             end
 
             self.awaitingReport = false
+            if refreshed > 0 and not scope.standalone and ls.server
+            and (refreshed == total or self.completedRevision ~= scope.configRevision) then
+                ls.server.pendingFullGC = true
+            end
+            self.completedRevision = scope.configRevision
             task:resolve(results)
         end)
 

@@ -590,10 +590,10 @@ function findOnly(name) end
     local items = ls.feature.completion(caller, moduleOffset)
     lt.assertEquals(items[1].label, 'sample')
     lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Module)
-    lt.assertEquals(items[1].detail, 'other/sample/init.lua')
+    lt.assertEquals(items[1].detail, 'sample/init.lua')
     lt.assertEquals(items[1].documentation, {
         kind = 'markdown',
-        value = '* [other/sample/init.lua]({}) （搜索路径：`other/?/init.lua`）' % { alternate },
+        value = line % { 'sample/init.lua', target },
     })
     for _, result in ipairs(results) do
         lt.assertEquals(result.range, { 0, 0 })

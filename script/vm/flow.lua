@@ -1915,6 +1915,9 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     end
 end
 
+---@type VM.ReturnFlow
+local emptyFunctionFlow = { returns = {}, fallsThrough = true }
+
 --- 按可达控制流为局部和固定字段读点计算收窄事实。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
@@ -1933,7 +1936,9 @@ function ls.vm.analyzeFlow(ast, graph, previous)
             graph.flowCheckpoint?()
             local parameters = ast.first[node]
             local body = ast.next[parameters]
-            if body then
+            if body and not callBlocks and not ast.first[body] then
+                graph.returnFlows[node] = emptyFunctionFlow
+            elseif body then
                 local reads = eligible and eligible[node]
                 local creation = creationFacts[node]
                 if graph.inheritedFlows?[graph.functionParents[node]]

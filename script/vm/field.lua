@@ -3218,42 +3218,66 @@ function M:getNumericFieldCompletionKeys(uri, receiverId)
     end)
 end
 
+---@param vm VM
+---@param uri Uri
+---@param receiverId integer
+---@return table<string, integer[]>
+local function fieldInitializers(vm, uri, receiverId)
+    local byName = {}
+    local ast = vm.files[uri]
+    local graph = vm:getBindings(uri)
+    if not ast or not graph then
+        return byName
+    end
+    local root, path = ls.vm.fieldPathRoot(ast, receiverId)
+    if not root then return byName end
+    for _, write in ipairs(graph.fieldWrites or {}) do
+        local target = write.target
+        if target and (ast.kind[target] == 'field' or ast.kind[target] == 'method')
+        and type(write.initializer) == 'number' then
+            local receiver = ast.first[target]
+            local name = receiver and ast.data[ast.next[receiver]]
+            if name then
+                local other, fields = ls.vm.fieldPathRoot(ast, receiver)
+                if other and fields and ast.data[other] == ast.data[root]
+                and ls.vm.fieldPathsEqual(path or {}, fields) then
+                    local list = byName[name] or {}
+                    list[#list+1] = write.initializer
+                    byName[name] = list
+                end
+            end
+        end
+    end
+    return byName
+end
+
+--- 在本次补全内按需扫描一次写入，各字段仍按原顺序独立求值。
+---@param uri Uri
+---@param receiverId integer
+---@return fun(name: string): boolean?
+function M:fieldCompletionPredicate(uri, receiverId)
+    local byName
+    return function (name)
+        byName = byName or fieldInitializers(self, uri, receiverId)
+        local list = byName[name]
+        if not list then return nil end
+        return self:withEvaluation(function (context)
+            for _, initializer in ipairs(list) do
+                local value, complete = ls.vm.evaluateNode(context, uri, initializer)
+                if complete then
+                    return ls.vm.isFunctionSignature(value) or nil
+                end
+            end
+            return nil
+        end)
+    end
+end
+
 --- 查询补全字段是否为函数；未判定时返回 nil。
 ---@param uri Uri
 ---@param receiverId integer
 ---@param name string
 ---@return boolean?
 function M:isFieldCompletionFunction(uri, receiverId, name)
-    return self:withEvaluation(function (context)
-        local ast = self.files[uri]
-        local graph = self:getBindings(uri)
-        if not ast or not graph then
-            return nil
-        end
-        local receiverRoot, receiverPath = ls.vm.fieldPathRoot(ast, receiverId)
-        for _, write in ipairs(graph.fieldWrites or {}) do
-            local target = write.target
-            if target and (ast.kind[target] == 'field' or ast.kind[target] == 'method') then
-                local targetReceiver = ast.first[target]
-                if targetReceiver then
-                    local targetRoot, targetPath = ls.vm.fieldPathRoot(ast, targetReceiver)
-                    if targetRoot and targetPath
-                    and ast.data[targetRoot] == ast.data[receiverRoot]
-                    and ls.vm.fieldPathsEqual(receiverPath or {}, targetPath) then
-                        local nameNode = ast.next[targetReceiver]
-                        if nameNode and ast.data[nameNode] == name
-                        and type(write.initializer) == 'number' then
-                            local initializer = write.initializer
-                            ---@cast initializer integer
-                            local value, complete = ls.vm.evaluateNode(context, uri, initializer)
-                            if complete then
-                                return ls.vm.isFunctionSignature(value) or nil
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        return nil
-    end)
+    return self:fieldCompletionPredicate(uri, receiverId)(name)
 end

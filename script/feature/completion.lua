@@ -555,6 +555,7 @@ stableProvider(function (param, action)
                 finish = finish + 1
             end
             local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
+            local isFunctionWrite = param.vm:fieldCompletionPredicate(param.uri, receiverId)
             for name in pairs(names) do
                 if name:sub(1, #word) == word then
                     local bare = isBareFieldName(name, param.snapshot.version, unicodeName)
@@ -582,11 +583,11 @@ stableProvider(function (param, action)
                     end
                     local isFunction = not quotedField
                                    and (#signatures > 0
-                                     or param.vm:isFieldCompletionFunction(param.uri, receiverId, name))
+                                     or isFunctionWrite(name))
                     local declaredFunctionField = trigger == ':'
                                               and #signatures > 0
                                               and param.vm:getClassTypeDeclaration(param.uri, receiverId) ~= nil
-                                              and not param.vm:isFieldCompletionFunction(param.uri, receiverId, name)
+                                              and not isFunctionWrite(name)
                     if declaredFunctionField then
                         for _, signature in ipairs(signatures) do
                             local ast = signature.uri and param.vm.files[signature.uri]

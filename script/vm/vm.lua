@@ -2,8 +2,10 @@ local memberNames = require 'vm.member-names'
 local relocateWhitespace = require 'parser.whitespace'
 local valueCache = require 'vm.value-cache'
 local registry = require 'metaprogram.registry'
+local native = require 'luals.native'
 
----@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
+---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions, batch?: integer, shared?: boolean, uri?: Uri }
+---@alias VM.ParseWorker Async.Master|Scope.GraphBatch|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): (LuaParser.Ast?, LuaParser.PackedColumns?) }
 ---@alias VM.Declarations table<Uri, integer[]>
 ---@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, returns?: integer[] }
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
@@ -22,7 +24,9 @@ local registry = require 'metaprogram.registry'
 ---@field declarations table<string, VM.Declarations?>
 ---@field latestGlobalWrites table<string, table<Uri, integer>>
 ---@field directGlobalWrites table<string, VM.Declarations>
+---@field completionWriteSources? { globals: table<string, table<Uri, true>>, pending: table<Uri, true> }
 ---@field sharedFieldValues table<string, VM.SharedFieldCache>
+---@field externalFieldPlans table<string, VM.ExternalFieldPlan>
 local M = Class 'VM'
 
 --- 判断节点种类是否为调用。
@@ -101,6 +105,7 @@ function M:__init(enableCustomAliases, resolveModule)
     self.directGlobalWrites = {}
     self.latestGlobalWrites = {}
     self.sharedFieldValues = {}
+    self.externalFieldPlans = {}
     self.environment = {}
 end
 
@@ -119,12 +124,26 @@ function M:setTypeRootResolver(resolve)
     end
 end
 
+---@param vm VM
+local function clearValues(vm)
+    vm.sharedFieldValues = {}
+    vm.externalFieldPlans = {}
+    vm.values = {}
+end
+
+--- 仅释放可重算的值，保留当前代仍存活的表来源和已观察的模块。
+---@return boolean released
+function M:releaseValues()
+    if next(self.evaluations) then return false end
+    clearValues(self)
+    return true
+end
+
 --- 清除依赖本代声明的求值结果。
 function M:resetValues()
-    self.sharedFieldValues = {}
+    clearValues(self)
     self.valueGeneration = self.generation
     self.observedModules = {}
-    self.values = {}
     self.tableSources = setmetatable({}, { __mode = 'k' })
 end
 
@@ -215,8 +234,10 @@ function M:flushPublications()
     if changed then
         self.generation = self.generation + 1
         self.directGlobalWrites = {}
+        self.completionWriteSources = nil
         self.latestGlobalWrites = {}
         self.sharedFieldValues = {}
+        self.externalFieldPlans = {}
         if self.meta or self.metaAliases then registry.invalidate(self) end
         if publishing and self.resources then
             require 'metaprogram.resources'.clear(self, reset)
@@ -346,7 +367,7 @@ end
 
 --- 请求解析快照，并将仍对应当前版本的结果排入发布队列。
 ---@async
----@param worker Async.Master|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): LuaParser.Ast? }
+---@param worker VM.ParseWorker
 ---@param uri Uri
 ---@param input VM.ParseInput
 ---@param trustCustomAliases? boolean # 仅由宿主根据解析输入的来源授权
@@ -357,7 +378,7 @@ end
 
 --- 只接收当前版本的解析结果。连续输入时，语法诊断可先读新树，VM 仍保留旧语义。
 ---@async
----@param worker Async.Master|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): LuaParser.Ast? }
+---@param worker VM.ParseWorker
 ---@param uri Uri
 ---@param input VM.ParseInput
 ---@param trustCustomAliases? boolean
@@ -371,13 +392,23 @@ function M:prepareSnapshot(worker, uri, input, trustCustomAliases)
     end
     local request = {}
     self.parseRequests[uri] = request
-    local ast = worker:awaitRequest('parse', input)
+    local ast, packed = worker:awaitRequest('parse', input)
     if self.parseRequests[uri] ~= request then
         return false
     end
     if not ast or self.files[uri] == ast and not self.pending[uri] then
         self.parseRequests[uri] = nil
         return false
+    end
+    if packed then
+        for name, data in pairs(packed) do
+            local column = native.openIndices?(data, #ast.kind)
+            if not column then
+                self.parseRequests[uri] = nil
+                return false
+            end
+            ast[name] = column
+        end
     end
     if trustCustomAliases then
         self.trustedCustomSnapshots[ast] = true

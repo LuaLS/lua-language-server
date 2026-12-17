@@ -38,6 +38,56 @@ do
     lt.assertEquals(workspace:collectUris(), { a, b, c })
 end
 
+do
+    local scope <close> = ls.scope.create('diagnostic-batch', test.rootUri / 'diagnostic-batch')
+    local cleanup <close> = ls.gc.node(function ()
+        for _, uri in ipairs(scope.uris) do
+            ls.file.removeByClient(uri)
+            ls.file.removeByServer(uri)
+        end
+    end)
+    local code = 'local n = 1\nreturn {' .. ('n,'):rep(150) .. '}'
+    for i = 1, 256 do
+        local uri = scope.uri / ('file{}.lua' % { i })
+        scope.uris[i] = uri
+        local file = ls.file.setServerText(uri, i <= 2 and code or 'return 1')
+        if i == 1 then file:setClientText(code, 1) end
+        assert(scope:awaitSnapshot(uri))
+    end
+    local vm = scope.vm
+    local opened = assert(vm:getGraph(scope.uris[1]))
+    local closed = assert(vm:getGraph(scope.uris[2]))
+    local workspace = New 'Feature.Diagnostic.Scope' (scope)
+    local values = vm.values
+    local results = assert(workspace:refreshNow():await())
+    assert(vm.values ~= values and not opened.packedColumns)
+    if require 'luals.native'.packGraphColumn then
+        assert(closed.packedColumns and not rawget(closed, 'definitions'))
+    end
+    local current = vm.values
+    local cached = assert(workspace:refreshNow():await())
+    assert(vm.values == current)
+    for _, uri in ipairs(scope.uris) do
+        assert(results[uri] and results[uri] == cached[uri])
+    end
+end
+
+do
+    local scope <close> = ls.scope.create('parallel-ready', test.rootUri / 'parallel-ready')
+    local uri = scope.uri / 'start.lua'
+    local file <close> = ls.file.setServerText(uri, 'return 1')
+    scope.uris = { uri }
+    local workspace = New 'Feature.Diagnostic.Scope' (scope)
+    scope.diagnostic = workspace
+    local refresh = workspace:refreshNow()
+    assert(not refresh.resolved)
+    ls.scope.onDidLoad:fire(scope)
+    assert(workspace.task == refresh and not workspace.refreshTimer)
+    assert(refresh:await())
+    ls.scope.onDidLoad:fire(scope)
+    assert(workspace.refreshTimer)
+end
+
 ---@alias Test.DiagnosticNotification { method: string, params: LSP.PublishDiagnosticsParams }
 
 ---@param callback fun(notifications: Test.DiagnosticNotification[])
@@ -60,6 +110,28 @@ local function withMockServer(callback)
     ls.server = oldServer
     return notifications
 end
+
+---@async
+TEST_FRAME('return 1', function (_, uri, scope)
+    local workspace = New 'Feature.Diagnostic.Scope' (scope)
+    local document = assert(scope:getDocument(uri))
+    local previous = ls.server
+    local restore <close> = ls.gc.node(function ()
+        ls.server = previous
+    end)
+    local server = require 'language-server'.create()
+    server.client.capabilities = {}
+    ls.server = server
+    local cancelled = workspace:refreshNow()
+    cancelled:cancel()
+    assert(not server.pendingFullGC)
+    assert(workspace:refreshNow():await())
+    assert(server.pendingFullGC)
+    server.pendingFullGC = nil
+    local cached = assert(document.diagnostic).fullResults
+    local results = assert(workspace:refreshNow():await())
+    assert(results[uri] == cached and not server.pendingFullGC)
+end)
 
 TEST_FRAME([=[
 break

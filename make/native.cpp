@@ -1,8 +1,13 @@
 #include <chrono>
 #include <cstdint>
+#include <cstring>
+#include <vector>
 extern "C" {
 #include <lua.h>
 #include <lauxlib.h>
+#if defined(LUALS_FAST_INDEX)
+int luals_offsetindex(lua_State* L);
+#endif
 }
 
 #if defined(_WIN32)
@@ -13,7 +18,250 @@ extern "C" {
 #include <time.h>
 #endif
 
+int packGraphColumn(lua_State* L);
+int beginGraphTransfer(lua_State* L);
+int endGraphTransfer(lua_State* L);
+int graphTransferActive(lua_State* L);
+int takeGraphColumn(lua_State* L);
+int storeGraphData(lua_State* L);
+int readGraphData(lua_State* L);
+int packSnapshotColumn(lua_State* L);
+int openSnapshotColumn(lua_State* L);
+
 namespace {
+template <typename Offset>
+void narrowOffsets(char* data, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        int32_t value;
+        std::memcpy(&value, data + i * sizeof(value), sizeof(value));
+        const auto offset = static_cast<Offset>(value);
+        std::memcpy(data + i * sizeof(offset), &offset, sizeof(offset));
+    }
+}
+
+int packIndices(lua_State* L) {
+    if (!lua_istable(L, 1) || lua_getmetatable(L, 1) || !lua_isinteger(L, 2)) {
+        return 0;
+    }
+    const auto count = lua_tointeger(L, 2);
+    if (count < 1 || count > 0x1000000) {
+        return 0;
+    }
+    luaL_Buffer buffer;
+    const auto size = count * sizeof(int32_t);
+    char* data = luaL_buffinitsize(L, &buffer, size);
+    std::memset(data, 0, size);
+    int32_t distance = 0;
+    size_t used = 0;
+    lua_pushnil(L);
+    while (lua_next(L, 1)) {
+        if (!lua_isinteger(L, -2) || !lua_isinteger(L, -1)) {
+            return 0;
+        }
+        const auto key = lua_tointeger(L, -2);
+        const auto value = lua_tointeger(L, -1);
+        if (key < 1 || key > count || value < 1 || value > count || key == value) {
+            return 0;
+        }
+        const auto offset = static_cast<int32_t>(value - key);
+        if (offset > distance || offset < -distance) {
+            distance = offset > 0 ? offset : -offset;
+        }
+        std::memcpy(data + (key - 1) * sizeof(offset), &offset, sizeof(offset));
+        ++used;
+        lua_pop(L, 1);
+    }
+    const size_t width = distance <= INT8_MAX ? 1 : distance <= INT16_MAX ? 2 : 4;
+    if (used * 16 < count * width) {
+        return 0;
+    }
+    if (width == 1) {
+        narrowOffsets<int8_t>(data, count);
+    } else if (width == 2) {
+        narrowOffsets<int16_t>(data, count);
+    }
+    luaL_pushresultsize(&buffer, count * width);
+    return 1;
+}
+
+template <typename Id, bool iterate>
+int readIndex(lua_State* L) {
+    if (lua_type(L, 2) != LUA_TNUMBER) {
+        return 0;
+    }
+    size_t size;
+    const char* data = lua_tolstring(L, iterate ? 1 : lua_upvalueindex(1), &size);
+    auto key = lua_tointeger(L, 2);
+    if (!data || key < (iterate ? 0 : 1)) {
+        return 0;
+    }
+    if (!iterate) {
+        --key;
+    }
+    while (static_cast<lua_Unsigned>(key) < size / sizeof(Id)) {
+        Id id;
+        std::memcpy(&id, data + key * sizeof(Id), sizeof(Id));
+        if (id) {
+            if (iterate) {
+                lua_pushinteger(L, key + 1);
+            }
+            lua_pushinteger(L, key + 1 + id);
+            return iterate ? 2 : 1;
+        }
+        if (!iterate) {
+            break;
+        }
+        ++key;
+    }
+    return 0;
+}
+
+template <typename Id>
+int indexPairs(lua_State* L) {
+    lua_pushcfunction(L, (readIndex<Id, true>));
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_pushinteger(L, 0);
+    return 3;
+}
+
+template <typename Id>
+int openIndices(lua_State* L) {
+    lua_newtable(L);
+    lua_createtable(L, 0, 2);
+    lua_pushvalue(L, 1);
+#if defined(LUALS_FAST_INDEX)
+    lua_pushinteger(L, sizeof(Id));
+    lua_pushcclosure(L, luals_offsetindex, 2);
+#else
+    lua_pushcclosure(L, (readIndex<Id, false>), 1);
+#endif
+    lua_setfield(L, -2, "__index");
+    lua_pushvalue(L, 1);
+    lua_pushcclosure(L, indexPairs<Id>, 1);
+    lua_setfield(L, -2, "__pairs");
+    lua_setmetatable(L, -2);
+    return 1;
+}
+
+int openIndices(lua_State* L) {
+    if (lua_type(L, 1) != LUA_TSTRING || !lua_isinteger(L, 2)) {
+        return 0;
+    }
+    const auto count = lua_tointeger(L, 2);
+    if (count < 1 || count > 0x1000000) {
+        return 0;
+    }
+    const auto size = lua_rawlen(L, 1);
+    const auto n = static_cast<size_t>(count);
+    if (size == n) return openIndices<int8_t>(L);
+    if (size == n * 2) return openIndices<int16_t>(L);
+    if (size == n * 4) return openIndices<int32_t>(L);
+    return 0;
+}
+
+struct PrefixPoint {
+    int firstEdge = -1;
+    int pending = 0;
+    int before = -1;
+    int start = 0;
+    int count = 0;
+};
+
+struct PrefixEdge {
+    int target;
+    int next;
+};
+
+int commonPrefixes(lua_State* L) {
+    if (!lua_istable(L, 1) || !lua_istable(L, 2) || !lua_istable(L, 3)) {
+        return 0;
+    }
+    const auto size = lua_rawlen(L, 1);
+    if (size == 0 || size > 65536) {
+        return 0;
+    }
+    const int n = static_cast<int>(size);
+    std::vector<PrefixPoint> points(n);
+    std::vector<PrefixEdge> edges;
+    edges.reserve(n);
+    lua_settop(L, 3);
+    lua_createtable(L, 0, n);
+    const int ids = lua_gettop(L);
+    int offset = 0;
+    for (int i = 0; i < n; ++i) {
+        if (lua_rawgeti(L, 1, i + 1) != LUA_TTABLE) {
+            return 0;
+        }
+        lua_pushvalue(L, -1);
+        if (lua_rawget(L, ids) != LUA_TNIL) {
+            return 0;
+        }
+        lua_pop(L, 1);
+        lua_pushvalue(L, -1);
+        lua_pushinteger(L, i);
+        lua_rawset(L, ids);
+        const auto type = lua_rawget(L, 3);
+        if (type != LUA_TNIL && type != LUA_TTABLE) {
+            return 0;
+        }
+        const auto count = lua_rawlen(L, -1);
+        lua_pop(L, 1);
+        if (count > static_cast<size_t>(INT32_MAX - offset)) {
+            return 0;
+        }
+        points[i].start = offset;
+        points[i].count = static_cast<int>(count);
+        offset += points[i].count;
+    }
+    for (int i = 0; i < n; ++i) {
+        lua_rawgeti(L, 1, i + 1);
+        const auto type = lua_rawget(L, 2);
+        if (type != LUA_TNIL && type != LUA_TTABLE) {
+            return 0;
+        }
+        const auto count = lua_rawlen(L, -1);
+        if (count > 262144 - edges.size() || (i == 0 && count != 0)) {
+            return 0;
+        }
+        points[i].pending = static_cast<int>(count);
+        for (int j = 1; j <= points[i].pending; ++j) {
+            lua_rawgeti(L, -1, j);
+            if (lua_rawget(L, ids) != LUA_TNUMBER) {
+                return 0;
+            }
+            auto& parent = points[static_cast<int>(lua_tointeger(L, -1))];
+            lua_pop(L, 1);
+            edges.push_back({ i, parent.firstEdge });
+            parent.firstEdge = static_cast<int>(edges.size()) - 1;
+        }
+        lua_pop(L, 1);
+    }
+    lua_createtable(L, n, 0);
+    std::vector<int> ready{ 0 };
+    points[0].before = 0;
+    while (!ready.empty()) {
+        const int index = ready.back();
+        ready.pop_back();
+        const auto& point = points[index];
+        if (point.count && point.start != point.before) {
+            continue;
+        }
+        lua_pushinteger(L, point.before);
+        lua_rawseti(L, -2, index + 1);
+        const int after = point.before + point.count;
+        for (int e = point.firstEdge; e >= 0; e = edges[e].next) {
+            auto& target = points[edges[e].target];
+            if (target.before == -1) {
+                target.before = after;
+            }
+            if (target.before == after && --target.pending == 0) {
+                ready.push_back(edges[e].target);
+            }
+        }
+    }
+    return 1;
+}
+
 int wall(lua_State* L) {
     using namespace std::chrono;
     lua_pushinteger(L, duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
@@ -59,6 +307,18 @@ int cpu(lua_State* L) {
 
 extern "C" int luaopen_luals_native(lua_State* L) {
     static const luaL_Reg functions[] = {
+        { "commonPrefixes", commonPrefixes },
+        { "packIndices", packIndices },
+        { "packSnapshotColumn", packSnapshotColumn },
+        { "openSnapshotColumn", openSnapshotColumn },
+        { "packGraphColumn", packGraphColumn },
+        { "storeGraphData", storeGraphData },
+        { "readGraphData", readGraphData },
+        { "beginGraphTransfer", beginGraphTransfer },
+        { "endGraphTransfer", endGraphTransfer },
+        { "graphTransferActive", graphTransferActive },
+        { "takeGraphColumn", takeGraphColumn },
+        { "openIndices", openIndices },
         { "cpu", cpu },
         { "wall", wall },
         { nullptr, nullptr },

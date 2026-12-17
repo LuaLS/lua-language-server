@@ -383,7 +383,10 @@ ls.scope.onDidLoad:on(function (scope)
         scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
     end
     if scope.config:get(scope.uri, 'Lua.diagnostics.workspaceDelay') >= 0 then
-        scope.diagnostic:refreshAfter(0.05)
+        local workspace = scope.diagnostic
+        if not workspace.task or workspace.task.resolved or workspace.runningRevision ~= scope.configRevision then
+            workspace:refreshAfter(0.05)
+        end
     else
         for _, document in pairs(scope.documents) do
             if document.file:isOpenedByClient() then

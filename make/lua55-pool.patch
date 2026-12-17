@@ -1,0 +1,215 @@
+--- a/lmem.c
++++ b/lmem.c
+@@ -44,7 +44,182 @@
+ /*
+ ** Macro to call the allocation function.
+ */
+-#define callfrealloc(g,block,os,ns)    ((*g->frealloc)(g->ud, block, os, ns))
++#include <stdint.h>
++#include <windows.h>
++#if defined(MAKE_LUAC)
++#undef VOID
++#endif
++#include "lauxlib.h"
++
++#define BEE_PAGE_BYTES 32768u
++#define BEE_PAGE_COUNT 8192u
++#define BEE_REGION_BYTES (BEE_PAGE_BYTES * BEE_PAGE_COUNT)
++#define BEE_SLOT_ALIGN 8u
++#define BEE_SMALL_BINS 32u
++#define BEE_BINS (BEE_SMALL_BINS + 3u)
++#define BEE_HASH_BYTES(n) ((n) * sizeof(Node) + sizeof(Node *))
++#define BEE_MAX_BLOCK BEE_HASH_BYTES(64)
++
++static unsigned beeSlotBin (size_t size) {
++  unsigned bin = cast_uint(size - 1u) / BEE_SLOT_ALIGN;
++  if (bin >= BEE_SMALL_BINS) {
++    switch ((bin + 1u) * BEE_SLOT_ALIGN) {
++      case BEE_HASH_BYTES(16): return BEE_SMALL_BINS;
++      case BEE_HASH_BYTES(32): return BEE_SMALL_BINS + 1u;
++      case BEE_HASH_BYTES(64): return BEE_SMALL_BINS + 2u;
++      default: return BEE_BINS;
++    }
++  }
++  return bin;
++}
++
++#define beeSlotStride(n) ((cast_uint((n) - 1u) / BEE_SLOT_ALIGN + 1u) * BEE_SLOT_ALIGN)
++
++typedef struct BeePage {
++  struct BeePage **link;
++  struct BeePage *next;
++  void *free;
++  unsigned used;
++  unsigned limit;
++} BeePage;
++
++typedef struct BeePool {
++  BeePage *available[BEE_BINS];
++  unsigned next;
++  unsigned count;
++  unsigned short empty[BEE_PAGE_COUNT];
++} BeePool;
++
++static BeePool *beeNewPool (lua_Alloc alloc) {
++  BeePool *pool;
++  if (alloc != luaL_alloc || sizeof(BeePool) > BEE_PAGE_BYTES)
++    return NULL;
++  pool = cast(BeePool *, VirtualAlloc(NULL, BEE_REGION_BYTES,
++                                     MEM_RESERVE, PAGE_READWRITE));
++  if (!pool)
++    return NULL;
++  if (!VirtualAlloc(pool, sizeof(BeePool), MEM_COMMIT, PAGE_READWRITE)) {
++    VirtualFree(pool, 0, MEM_RELEASE);
++    return NULL;
++  }
++  pool->next = 1;
++  return pool;
++}
++
++static void beeClosePool (BeePool *pool) {
++  if (pool) {
++    lua_assert(pool->count + 1 == pool->next);
++    VirtualFree(pool, 0, MEM_RELEASE);
++  }
++}
++
++static void beeLinkPage (BeePage **head, BeePage *page) {
++  page->link = head;
++  page->next = *head;
++  if (*head)
++    (*head)->link = &page->next;
++  *head = page;
++}
++
++static void beeUnlinkPage (BeePage *page) {
++  *page->link = page->next;
++  if (page->next)
++    page->next->link = page->link;
++}
++
++static BeePage *beeCommitPage (BeePool *pool, unsigned stride) {
++  unsigned index;
++  BeePage *page;
++  if (pool->count)
++    index = pool->empty[pool->count - 1];
++  else if (pool->next < BEE_PAGE_COUNT)
++    index = pool->next;
++  else
++    return NULL;
++  page = cast(BeePage *, VirtualAlloc(cast_charp(pool) + index * BEE_PAGE_BYTES,
++                                     BEE_PAGE_BYTES, MEM_COMMIT, PAGE_READWRITE));
++  if (page) {
++    if (pool->count)
++      --pool->count;
++    else
++      ++pool->next;
++    page->limit = cast_uint((BEE_PAGE_BYTES - sizeof(BeePage)) / stride);
++  }
++  return page;
++}
++
++static void *beeTakeSlot (BeePool *pool, size_t size) {
++  unsigned bin = beeSlotBin(size);
++  unsigned stride = beeSlotStride(size);
++  BeePage **head;
++  BeePage *page;
++  void *slot;
++  if (bin >= BEE_BINS)
++    return NULL;
++  head = &pool->available[bin];
++  page = *head;
++  if (!page) {
++    page = beeCommitPage(pool, stride);
++    if (!page)
++      return NULL;
++    beeLinkPage(head, page);
++  }
++  if (page->free) {
++    slot = page->free;
++    page->free = *cast(void **, slot);
++  }
++  else
++    slot = cast_charp(page + 1) + stride * page->used;
++  if (++page->used == page->limit)
++    beeUnlinkPage(page);
++  return slot;
++}
++
++static void beeReturnSlot (BeePool *pool, void *ptr, size_t size) {
++  unsigned bin = beeSlotBin(size);
++  uintptr_t offset = (uintptr_t)ptr - (uintptr_t)pool;
++  unsigned index = cast_uint(offset / BEE_PAGE_BYTES);
++  BeePage *page = cast(BeePage *, cast_charp(pool) + index * BEE_PAGE_BYTES);
++  lua_assert(bin < BEE_BINS && page->used > 0);
++  lua_assert(page->limit == (BEE_PAGE_BYTES - sizeof(BeePage)) / beeSlotStride(size));
++  if (page->used-- == page->limit)
++    beeLinkPage(&pool->available[bin], page);
++  *cast(void **, ptr) = page->free;
++  page->free = ptr;
++  if (page->used == 0) {
++    beeUnlinkPage(page);
++    if (VirtualFree(page, BEE_PAGE_BYTES, MEM_DECOMMIT))
++      pool->empty[pool->count++] = cast(unsigned short, index);
++    else
++      beeLinkPage(&pool->available[bin], page);
++  }
++}
++
++static void *beeResize (global_State *g, void *ptr, size_t os, size_t ns) {
++  BeePool *pool = g->smallpool;
++  void *block;
++  if (!pool || (ptr && (uintptr_t)ptr - (uintptr_t)pool >= BEE_REGION_BYTES))
++    return (*g->frealloc)(g->ud, ptr, os, ns);
++  if (ns == 0) {
++    if (ptr)
++      beeReturnSlot(pool, ptr, os);
++    return NULL;
++  }
++  if (ptr && (os - 1) / BEE_SLOT_ALIGN == (ns - 1) / BEE_SLOT_ALIGN)
++    return ptr;
++  block = NULL;
++  if (ns <= BEE_MAX_BLOCK && g->frealloc == luaL_alloc)
++    block = beeTakeSlot(pool, ns);
++  if (!block)
++    block = (*g->frealloc)(g->ud, NULL, ptr ? 0 : os, ns);
++  if (ptr && block) {
++    memcpy(block, ptr, os < ns ? os : ns);
++    beeReturnSlot(pool, ptr, os);
++  }
++  return block;
++}
++
++#define callfrealloc(g,block,os,ns)    beeResize(g, block, os, ns)
+-
++
+-
++
+ /*
+--- a/lstate.c
++++ b/lstate.c
+@@ -271,5 +271,6 @@
+   luaM_freearray(L, G(L)->strt.hash, cast_sizet(G(L)->strt.size));
+   freestack(L);
+   lua_assert(gettotalbytes(g) == sizeof(global_State));
++  beeClosePool(g->smallpool);
+   (*g->frealloc)(g->ud, g, sizeof(global_State), 0);  /* free main block */
+ }
+@@ -356,6 +357,7 @@
+   incnny(L);  /* main thread is always non yieldable */
+   g->frealloc = f;
+   g->ud = ud;
++  g->smallpool = beeNewPool(f);
+   g->warnf = NULL;
+   g->ud_warn = NULL;
+   g->seed = seed;
+--- a/lstate.h
++++ b/lstate.h
+@@ -325,6 +325,7 @@
+ ** 'global state', shared by all threads of this state
+ */
+ typedef struct global_State {
++  struct BeePool *smallpool;
+   lua_Alloc frealloc;  /* function to reallocate memory */
+   void *ud;         /* auxiliary data to 'frealloc' */
+   l_mem GCtotalbytes;  /* number of bytes currently allocated + debt */

@@ -1,15 +1,63 @@
 local snapshot = require 'parser'
+local native = require 'luals.native'
 
---- 在线程中解析 AST 快照。
----@param method string
----@param input VM.ParseInput
----@return LuaParser.Ast?
-local function resolve(method, input)
-    if method ~= 'parse' then
-        return nil
+---@alias LuaParser.IndexColumn 'first'|'next'|'annotationComments'|'annotationGroups'
+---@alias LuaParser.PackedColumns table<LuaParser.IndexColumn, string>
+
+---@param ast LuaParser.Ast
+---@param packed LuaParser.PackedColumns
+---@param name LuaParser.IndexColumn
+local function packColumn(ast, packed, name)
+    local data = native.packIndices(ast[name], #ast.kind)
+    if data then
+        packed[name] = data
+        ast[name] = {}
     end
+end
+
+---@param input VM.ParseInput
+---@return LuaParser.Ast
+---@return LuaParser.PackedColumns?
+local function parse(input)
     local zone <close> = ls.tracy and ls.tracy.zone('parser.parse')
-    return snapshot.parse(input.text, input.options)
+    local ast = snapshot.parse(input.text, input.options)
+    local count = #ast.kind
+    if not native.packIndices or count < 256 then
+        return ast
+    end
+    local packed = {}
+    packColumn(ast, packed, 'first')
+    packColumn(ast, packed, 'next')
+    if #ast.comments * 8 >= count then
+        packColumn(ast, packed, 'annotationComments')
+        packColumn(ast, packed, 'annotationGroups')
+    end
+    return ast, packed
+end
+
+--- 解析快照并按批次暂存建图输入，线程间只移交普通数据。
+---@param method string
+---@param input table
+---@return any
+---@return LuaParser.PackedColumns?
+---@return string?
+local function resolve(method, input)
+    if method == 'parse' then
+        local ast, packed = parse(input)
+        if input.batch and require 'parser.graph-worker'.retain(input.batch, input.uri, ast, packed) then
+            if input.shared then
+                local key = require 'parser.shared-snapshot'.store(input.batch, ast, packed, input.text)
+                if key then return key, nil, ls.threadName end
+            end
+            return ast, packed, ls.threadName
+        end
+        return ast, packed
+    end
+    if method == 'beginGraphs' or method == 'buildGraphs' or method == 'endGraphs' then
+        ---@cast input LuaParser.GraphInput
+        return require 'parser.graph-worker'.resolve(method, input)
+    end
+    return nil
 end
 
 return { resolve = resolve }

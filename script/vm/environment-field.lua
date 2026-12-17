@@ -171,6 +171,21 @@ end
 ---@field levels { source: Uri, entry: VM.GlobalFieldWrite }[][]
 ---@field conflicts table<string|number|boolean, true>
 
+---@alias VM.ExternalFieldPlan { sources: table<Uri, integer>, count: integer, plan: VM.SharedFieldPlan }
+
+---@param cached VM.ExternalFieldPlan
+---@param writes table<Uri, integer>
+---@return boolean
+local function sameSources(cached, writes)
+    if cached.sources == writes then return true end
+    local count = 0
+    for source in pairs(writes) do
+        if not cached.sources[source] then return false end
+        count = count + 1
+    end
+    return count == cached.count
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param name string
@@ -178,6 +193,12 @@ end
 ---@param offset integer
 ---@return VM.SharedFieldPlan
 local function planFieldWrites(vm, uri, name, writes, offset)
+    if writes and not writes[uri] then
+        local cached = vm.externalFieldPlans[name]
+        if cached and sameSources(cached, writes) then
+            return cached.plan
+        end
+    end
     local declarations = vm:getDeclarations('global:' .. name) or {}
     local sources = {}
     for source in pairs(writes or { [uri] = true }) do
@@ -212,6 +233,9 @@ local function planFieldWrites(vm, uri, name, writes, offset)
             local last = source == uri and offset or math.maxinteger
             collectFieldWrites(plan, owners, uri, graph.globalFieldWrites, source, name, base?.finish or -1, last)
         end
+    end
+    if writes and not writes[uri] then
+        vm.externalFieldPlans[name] = { sources = writes, count = #sources, plan = plan }
     end
     return plan
 end

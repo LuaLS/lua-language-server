@@ -41,6 +41,31 @@ local function getDistance(suri, uri)
     return math.huge
 end
 
+---@param suri? Uri
+---@param left Uri
+---@param right Uri
+---@param leftPriority? integer
+---@param rightPriority? integer
+---@return boolean
+local function comesFirst(suri, left, right, leftPriority, rightPriority)
+    if leftPriority and rightPriority and leftPriority ~= rightPriority then
+        return leftPriority < rightPriority
+    end
+    if suri then
+        local a, b = getDistance(suri, left), getDistance(suri, right)
+        if a ~= b then return a < b end
+    end
+    return left < right
+end
+
+---@param searcher string
+---@param escaped string
+---@return string
+local function expandSearcher(searcher, escaped)
+    local path = searcher:gsub('%?', escaped)
+    return (path:gsub('\\', '/'))
+end
+
 ---@param self Scope
 ---@param path string
 ---@param searchers string[]
@@ -53,8 +78,7 @@ local function collectCandidates(self, path, searchers, strict, metaNames)
     local seen         = {}
     local escaped = path:gsub('%%', '%%%%')
     for _, searcher in ipairs(searchers) do
-        local fspath  = searcher:gsub('%?', escaped)
-        fspath = fspath:gsub('\\', '/')
+        local fspath = expandSearcher(searcher, escaped)
         local tail = '/' .. ls.uri.encode(fspath):gsub('^file:[/]*', '')
         for _, root in ipairs(self.roots) do
             for uri in pairs(root.uriSet) do
@@ -175,19 +199,7 @@ function Scope:searchFiles(modname, suri)
             order[i] = i
         end
         table.sort(order, function (a, b)
-            local left, right = priority[hitSearchers[a]], priority[hitSearchers[b]]
-            if left and right and left ~= right then
-                return left < right
-            end
-            if not suri then
-                return results[a] < results[b]
-            end
-            local da = getDistance(suri, results[a])
-            local db = getDistance(suri, results[b])
-            if da ~= db then
-                return da < db
-            end
-            return results[a] < results[b]
+            return comesFirst(suri, results[a], results[b], priority[hitSearchers[a]], priority[hitSearchers[b]])
         end)
         local sortedResults  = {}
         local sortedSearchers = {}
@@ -352,8 +364,28 @@ function Scope:searchFilesByPartial(partial, suri)
             : gsub('[/\\]+', separator)
     end
 
+    ---@param uri Uri
+    ---@param escaped string
+    ---@param fallback string
+    ---@return integer, string
+    local function matchTemplate(uri, escaped, fallback)
+        if cache.metaNames[uri] then return 0, fallback end
+        local path = (self:getRelativePath(uri) or ls.uri.decode(uri)):gsub('\\', '/')
+        for i, template in ipairs(searchers) do
+            local file = expandSearcher(template, escaped)
+            if path == file then
+                return i, template
+            end
+            if not strict and ls.util.stringEndWith(path, '/' .. file) then
+                return i, path:sub(1, -#file - 1) .. template
+            end
+        end
+        return #searchers + 1, fallback
+    end
+
     local lowerPartial = partial:lower()
     local results = {}
+    ---@type table<string, {name: string, uri: Uri, searcher: string}>
     local seen    = {}
 
     for _, root in ipairs(self.roots) do
@@ -367,13 +399,23 @@ function Scope:searchFilesByPartial(partial, suri)
                 for _, info in ipairs(infos) do
                     if info.name:lower():sub(1, #lowerPartial) == lowerPartial then
                         local named = cache.metaModules[info.name]
-                        if not seen[info.name] and (not named or cache.metaNames[uri]) then
-                            seen[info.name] = true
-                            results[#results+1] = {
-                                name     = info.name,
-                                uri      = uri,
-                                searcher = info.searcher,
-                            }
+                        if not named or cache.metaNames[uri] then
+                            local best = seen[info.name]
+                            if not best then
+                                best = { name = info.name, uri = uri, searcher = info.searcher }
+                                seen[info.name] = best
+                                results[#results+1] = best
+                            else
+                                local escaped = info.name:gsub('%' .. separator, '/'):gsub('%%', '%%%%')
+                                local left, current = matchTemplate(uri, escaped, info.searcher)
+                                local right, previous = matchTemplate(best.uri, escaped, best.searcher)
+                                if comesFirst(suri, uri, best.uri, left, right) then
+                                    best.uri = uri
+                                    best.searcher = current
+                                else
+                                    best.searcher = previous
+                                end
+                            end
                         end
                     end
                 end

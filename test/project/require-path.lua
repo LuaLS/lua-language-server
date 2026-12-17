@@ -234,8 +234,47 @@ for _, strict in ipairs { false, true } do
         local files, templates = scope:searchFiles('config', scope.uri / current)
         lt.assertEquals(files, { first, second })
         lt.assertEquals(templates, { 'lib/?.lua', '?.lua' })
+        lt.assertEquals(scope:searchFilesByPartial('config', scope.uri / current)[1].uri, first)
     end
     lt.assertEquals(scope:searchFiles('config', first), { second })
+    lt.assertEquals(scope:searchFilesByPartial('config', first)[1].uri, second)
     scope.config:set(scope.uri, 'Lua.runtime.path', { '?.lua', 'lib/?.lua' })
     lt.assertEquals(scope:searchFiles('config', scope.uri / 'main.lua'), { second, first })
+    lt.assertEquals(scope:searchFilesByPartial('config', scope.uri / 'main.lua')[1].uri, second)
+end
+
+do
+    local scope <close> = ls.scope.create('completion-extension', 'file:///root')
+    local root = createRoot(scope, 'workspace', scope.uri)
+    local lua, luau = scope.uri / 'config.lua', scope.uri / 'lib/config.luau'
+    root.uriSet[lua], root.uriSet[luau] = true, true
+    scope.config:set(scope.uri, 'Lua.runtime.pathStrict', false)
+    for _, paths in ipairs { { '?.luau', '?.lua' }, { '?.lua', '?.luau' } } do
+        scope.config:set(scope.uri, 'Lua.runtime.path', paths)
+        local caller = scope.uri / 'main.lua'
+        local files = scope:searchFiles('config', caller)
+        local found = scope:searchFilesByPartial('config', caller)
+        lt.assertEquals(found[1].uri, files[1])
+        lt.assertEquals(found[1].searcher, files[1] == lua and '?.lua' or 'lib/?.luau')
+    end
+end
+
+do
+    local scope <close> = ls.scope.create('completion-order', 'file:///root')
+    local root = createRoot(scope, 'workspace', scope.uri)
+    local a, b = scope.uri / 'a/config/init.lua', scope.uri / 'b/config/init.lua'
+    scope.config:set(scope.uri, 'Lua.runtime.path', { '?/init.lua', '?.lua' })
+    scope.config:set(scope.uri, 'Lua.runtime.pathStrict', false)
+    for _, order in ipairs { { a, b }, { b, a } } do
+        root.uriSet = {}
+        for _, uri in ipairs(order) do root.uriSet[uri] = true end
+        scope:invalidateVisiblePaths()
+        for _, path in ipairs { 'b/main.lua', 'main.lua', 'a/main.lua', 'b/main.lua' } do
+            local caller = scope.uri / path
+            local files = scope:searchFiles('config', caller)
+            local found = scope:searchFilesByPartial('CONFIG', caller)
+            lt.assertEquals(found[1].uri, files[1])
+            lt.assertEquals(found[1].searcher, files[1] == a and 'a/?/init.lua' or 'b/?/init.lua')
+        end
+    end
 end

@@ -8,6 +8,35 @@ local function publishCode(vm, code, options)
     return ast
 end
 
+-- 只有真正的空函数能共用自然落空结果。显式空返回和有返回值的函数仍保留各自的返回点。
+do
+    local vm = newVM()
+    local ast = publishCode(vm, [[
+---@meta
+function first() end
+function second(x) end
+function stop() return end
+function value() return 1 end
+]])
+    local graph = assert(vm:getGraph('test.lua'))
+    local functions = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'function' then
+            functions[#functions+1] = node
+        end
+    end
+    lt.assertEquals(#functions, 4)
+    local empty = assert(graph.returnFlows[functions[1]])
+    assert(empty == graph.returnFlows[functions[2]])
+    lt.assertEquals(#empty.returns, 0)
+    for i, node in ipairs(functions) do
+        lt.assertEquals(vm:canFallThrough('test.lua', node), i <= 2)
+        if i > 2 then
+            lt.assertEquals(#graph.returnFlows[node].returns, 1)
+        end
+    end
+end
+
 local function expectReadViews(code, expected, options)
     local vm = newVM()
     local ast = publishCode(vm, code, options)
@@ -193,6 +222,116 @@ do
     assert(writes[3] ~= writes[5])
     lt.assertEquals(writes[5][1].rebindings, { [20] = true })
     lt.assertEquals(writes[3][1].rebindings, nil)
+end
+
+-- 连续方法声明共用写入记录，较早的读点只能看到已执行的部分。
+do
+    local vm = newVM()
+    local code = { 'Api = {}' }
+    for i = 1, 128 do
+        code[#code+1] = 'function Api.f{}() end' % { i }
+    end
+    code[#code+1] = 'return Api'
+    local ast = publishCode(vm, table.concat(code, '\n'))
+    local graph = assert(vm:getGraph('test.lua'))
+    local final = ast.first[graph.returnFlows[ast.root].returns[1]]
+    local all = assert(graph.fieldReadWrites[final])
+    local count = 0
+    for index, entry in ipairs(all) do
+        local write = entry.write
+        if write.methodVisibility then
+            count = count + 1
+            local receiver = ast.first[write.target]
+            local visible = assert(graph.fieldReadWrites[receiver])
+            lt.assertEquals(#visible, index - 1)
+            lt.assertEquals(visible[index], nil)
+            if index > 1 then
+                assert(visible[index - 1] == all[index - 1])
+            end
+        end
+    end
+    lt.assertEquals(count, 128)
+end
+
+-- 后发现的前驱也参与汇合；两条路径各有一次不同的写入时，不能仅按次数判等。
+do
+    local commonPrefixes = require 'luals.native'.commonPrefixes
+    if commonPrefixes then
+        local entry, left, right, join, tail = {}, {}, {}, {}, {}
+        local reached = { entry, left, join, tail, right }
+        local parents = { [left] = { entry }, [right] = { entry }, [join] = { left, right }, [tail] = { join } }
+        local writes = { [entry] = { 1 }, [join] = { 2 } }
+        lt.assertEquals(commonPrefixes(reached, parents, writes), { 0, 1, 1, 2, 1 })
+        writes[left] = { 3 }
+        assert(not commonPrefixes(reached, parents, writes)[3])
+        writes[right] = { 4 }
+        local split = commonPrefixes(reached, parents, writes)
+        assert(not split[3] and not split[4] and not split[5])
+        parents[join] = { left, right, tail }
+        local loop = commonPrefixes(reached, parents, {})
+        assert(not loop[3] and not loop[4])
+        assert(not commonPrefixes({ entry, entry }, {}, {}))
+        assert(not commonPrefixes({ entry, left }, { [left] = { right } }, {}))
+    end
+end
+
+-- 短路不改变已执行的写入。动态键写入后，较早的读点仍保留当时的值。
+do
+    local code = { 'local t = {}', 'local key = "x"' }
+    for i = 1, 20 do
+        code[#code+1] = 't.x = {}' % { i }
+    end
+    code[#code+1] = [[
+local first = t.x
+local either = ... or first
+t[key] = 21
+local second = t.x
+t.x = 22
+local third = t.x
+if either then t.x = 23 else t.x = 24 end
+return first, second, third, t.x
+]]
+    local vm = newVM()
+    local ast = publishCode(vm, table.concat(code, '\n'))
+    local graph = assert(vm:getGraph('test.lua'))
+    local result = ast.first[graph.returnFlows[ast.root].returns[1]]
+    local first
+    for i = 1, 3 do
+        lt.assertEquals(vm:evaluate('test.lua', result), 19 + i)
+        local source = graph.declaredInitializers[graph.definitions[result]]
+        local writes = assert(graph.fieldReadWrites[source])
+        lt.assertEquals(#writes, 19 + i)
+        lt.assertEquals(writes[20 + i], nil)
+        first = first or writes[1]
+        if require 'luals.native'.commonPrefixes then
+            assert(first == writes[1])
+        end
+        result = ast.next[result]
+    end
+    local writes = graph.fieldReadWrites[result]
+    assert(writes[#writes].conditional and writes[#writes - 1].conditional)
+end
+
+-- 没有可用的局部来源时使用 false。两次写入之间的读点不可看到第二次写入。
+do
+    local graph = { definitions = {}, fieldReadWrites = {}, valueReads = { [2] = false } }
+    local ast = { kind = { 'field', 'read', 'field', 'field', 'field' }, first = { [1] = 2, [4] = 2 } }
+    local build = { ast = ast, graph = graph }
+    ---@cast build VM.FlowBuild
+    local point = { events = {
+        { kind = 'field-write', key = 'x', write = { target = 1, finish = 1 } },
+        { kind = 'read', node = 3 },
+        { kind = 'field-write', key = 'x', write = { target = 4, finish = 4 } },
+        { kind = 'read', node = 5 },
+    } }
+    ls.vm.readFieldWrites(build, point, { point }, {}, {})
+    local earlier, later = graph.fieldReadWrites[3], graph.fieldReadWrites[5]
+    lt.assertEquals(#earlier, 1)
+    lt.assertEquals(#later, 2)
+    assert(earlier[1] == later[1])
+    local count = 0
+    for _ in ipairs(earlier) do count = count + 1 end
+    lt.assertEquals(count, 1)
 end
 
 -- 同一点内可达写入在写入事件处分段。调用和普通读取不产生新的字段写入。

@@ -231,6 +231,9 @@ function Root:loadFiles(targetUri, callback, status)
     self.scope:invalidateVisiblePaths()
     xpcall(callback, log.error, 'found', status)
 
+    if self.kind == 'workspace' then
+        self.scope:beginGraphBatch(#status.uris)
+    end
     local loadTasks = {}
 
     for _, uri in ipairs(status.uris) do

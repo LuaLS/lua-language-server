@@ -113,6 +113,7 @@ ls.await.call(function ()
         test.require 'test.config'
         test.require 'test.lsp.capability'
         test.require 'test.lsp.progress'
+        test.require 'test.lsp.idle-gc'
         test.require 'test.lsp.related'
         test.require 'test.lsp.navigation'
         test.require 'test.lsp.completion'

@@ -69,40 +69,51 @@
        L->top.p = firstArg;  /* discard arguments */
 --- a/lvm.c
 +++ b/lvm.c
-@@ -1202,4 +1202,5 @@
+@@ -1184,3 +1184,5 @@
+ /* fetch an instruction and prepare its execution */
+ #define vmfetch()	{ \
++  if (l_unlikely(metacode && --L->ls_count == 0)) \
++    ls_checkbudget(L, ci, pc); \
+   if (l_unlikely(trap)) {  /* stack reallocation or hooks? */ \
+@@ -1196,5 +1198,26 @@
+ #define vmbreak		break
+-
++
+-
++
++static void ls_checkbudget (lua_State *L, CallInfo *ci, const Instruction *pc) {
++  if (!L->allowhook || luaP_isIT(*pc) || GET_OPCODE(*pc) == OP_VARARGPREP) {
++    L->ls_count = 1;
++    return;
++  }
++  ci->u.l.savedpc = pc + 1;
++  L->top.p = ci->top.p;
++  if (--L->ls_budget <= 0) {
++    L->ls_count = 0;
++    luaG_runerror(L, "metaprogram execution budget exhausted");
++  }
++  if (yieldable(L)) {
++    L->ls_count = -1;
++    L->status = LUA_YIELD;
++    ci->u2.nyield = 0;
++    ci->callstatus |= CIST_HOOKYIELD;
++    luaD_throw(L, LUA_YIELD);
++  }
++  L->ls_count = 20000;
++}
++
+ void luaV_execute (lua_State *L, CallInfo *ci) {
+   LClosure *cl;
+@@ -1202,4 +1225,5 @@
    const Instruction *pc;
    int trap;
 +  int metacode;
  #if LUA_USE_JUMPTABLE
  #include "ljumptab.h"
-@@ -1209,4 +1210,6 @@
+@@ -1209,4 +1233,6 @@
   returning:  /* trap already set */
    cl = ci_func(ci);
 +  metacode = L->ls_count > 0 && cl->p->source != NULL &&
 +             strcmp(getstr(cl->p->source), "=meta") == 0;
    k = cl->p->k;
    pc = ci->u.l.savedpc;
-@@ -1217,4 +1220,23 @@
-   for (;;) {
-     Instruction i;  /* instruction being executed */
-+    if (l_unlikely(metacode && --L->ls_count == 0)) {
-+      if (L->allowhook && !luaP_isIT(*pc) && GET_OPCODE(*pc) != OP_VARARGPREP) {
-+        ci->u.l.savedpc = pc + 1;
-+        L->top.p = ci->top.p;
-+        if (--L->ls_budget <= 0) {
-+          L->ls_count = 0;
-+          luaG_runerror(L, "metaprogram execution budget exhausted");
-+        }
-+        if (yieldable(L)) {
-+          L->ls_count = -1;
-+          L->status = LUA_YIELD;
-+          ci->u2.nyield = 0;
-+          ci->callstatus |= CIST_HOOKYIELD;
-+          luaD_throw(L, LUA_YIELD);
-+        }
-+        L->ls_count = 20000;
-+      }
-+      else L->ls_count = 1;
-+    }
-     vmfetch();
-     #if 0

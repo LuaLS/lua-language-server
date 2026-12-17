@@ -47,6 +47,7 @@ end
 
 local ARCH <const> = {
     x86_64 = 'x64',
+    x86 = 'ia32',
     i686 = 'ia32',
     arm64 = 'arm64',
     aarch64 = 'arm64',
@@ -62,7 +63,7 @@ end
 
 local function targetPlatformArch()
     if lm.platform == nil then
-        return detectArch()
+        return ARCH[lm.arch] or lm.arch or detectArch()
     end
     return lm.platform:match "^[^-]*-(.*)$"
 end
@@ -70,3 +71,5 @@ end
 if not lm.notest then
     lm.notest = (platform.os ~= 'windows' and targetPlatformArch() ~= detectArch())
 end
+
+return targetPlatformArch()

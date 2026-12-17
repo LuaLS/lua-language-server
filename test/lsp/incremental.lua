@@ -221,6 +221,103 @@ after = compare()
 assert(before.returnFlows[a] == after.returnFlows[a])
 assert(pairWrites(after) ~= previousWrite)
 
+-- 同一写入可出现在多个不同长度的前缀中。增量复用后仍共享新图中的记录。
+before = loadSource([[
+local function ordered()
+    local t = {}
+    t.x = 1
+    local first = t.x
+    t.x = 2
+    local second = t.x
+    t.x = 3
+    return first, second, t.x
+end
+]])
+a = functions()
+local function orderedWrites(graph)
+    local ast = vm.files[uri]
+    local result = ast.first[graph.returnFlows[a].returns[1]]
+    local first
+    for i = 1, 3 do
+        local value, complete = vm:evaluate(uri, result)
+        assert(complete)
+        lt.assertEquals(value, i)
+        local source = i < 3 and graph.declaredInitializers[graph.definitions[result]] or result
+        local writes = assert(graph.fieldReadWrites[source])
+        lt.assertEquals(#writes, i)
+        lt.assertEquals(writes[i + 1], nil)
+        first = first or writes[1]
+        assert(first == writes[1])
+        result = ast.next[result]
+    end
+    return first
+end
+local oldEntry = orderedWrites(before)
+edit(9, 0, 0, 'local n = 2')
+after = compare()
+assert(before.returnFlows[a] == after.returnFlows[a])
+assert(orderedWrites(after) ~= oldEntry)
+
+-- 无写入的短路分支汇合后，复用的前缀仍只引用新图中的写入。
+do
+    local code = { 'local function joined(flag)', 'local t = {}' }
+    for i = 1, 20 do
+        code[#code+1] = 't.x = {}' % { i }
+    end
+    code[#code+1] = 'local first = t.x'
+    code[#code+1] = 'local choice = flag or first'
+    code[#code+1] = 't.x = 21'
+    code[#code+1] = 'return first, t.x'
+    code[#code+1] = 'end'
+    before = loadSource(table.concat(code, '\n') .. '\n')
+    a = functions()
+    edit(#code, 0, 0, 'local n = 3')
+    after = compare()
+    assert(before.returnFlows[a] == after.returnFlows[a])
+    local ast = vm.files[uri]
+    local first = ast.first[after.returnFlows[a].returns[1]]
+    local last = ast.next[first]
+    lt.assertEquals(vm:evaluate(uri, first), 20)
+    lt.assertEquals(vm:evaluate(uri, last), 21)
+    assert(before.fieldReadWrites[last][1].write ~= after.fieldReadWrites[last][1].write)
+    if require 'luals.native'.commonPrefixes then
+        local source = after.declaredInitializers[after.definitions[first]]
+        assert(after.fieldReadWrites[source][1] == after.fieldReadWrites[last][1])
+    end
+end
+
+-- 大覆盖集合跨过两个字边界。增量复用后只接受新流图中的写入对象。
+do
+    local code = { 'local function replace(flag)', 'local t = {}', 'if flag then t.x = 0 end' }
+    for i = 1, 130 do
+        code[#code+1] = 't.x = {}' % { i }
+    end
+    code[#code+1] = 'return t.x'
+    code[#code+1] = 'end'
+    before = loadSource(table.concat(code, '\n') .. '\n')
+    a = functions()
+    local result = vm.files[uri].first[before.returnFlows[a].returns[1]]
+    local previous = assert(before.fieldReadWrites[result])
+    lt.assertEquals(vm:evaluate(uri, result), 130)
+    edit(#code, 0, 0, 'local n = 4')
+    after = compare()
+    assert(before.returnFlows[a] == after.returnFlows[a])
+    local current = assert(after.fieldReadWrites[result])
+    lt.assertEquals(#current, 131)
+    local covered = assert(current[1].coveredBy)
+    local count = 0
+    for write in pairs(covered) do
+        assert(covered[write])
+        count = count + 1
+    end
+    lt.assertEquals(count, 130)
+    for i, item in ipairs(current) do
+        lt.assertEquals(covered[item.write], i > 1 or nil)
+        assert(not covered[previous[i].write])
+    end
+    lt.assertEquals(vm:evaluate(uri, result), 130)
+end
+
 -- 顶层调用的确定写入依赖方法退出路径，此时所有函数均须完整分析。
 before = loadSource([[
 local M = {}

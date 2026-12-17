@@ -15,6 +15,7 @@ lm:source_set 'code_format' {
     sources = {
         -- codeFormatLib
         "CodeFormatLib/src/*.cpp",
+        "!CodeFormatLib/src/LuaJIT-Compact.cpp",
         -- LuaParser
         "LuaParser/src/**/*.cpp",
         -- Util

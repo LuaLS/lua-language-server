@@ -46,6 +46,10 @@ Run `luamake` from the repository root with submodules initialized. Release buil
 
 For an optional profile-guided build on Windows x64 with MSVC, run `pwsh -File ./make/pgo.ps1`. The script uses the bundled LuaMake by default. Pass `-LuaMake` to select another executable. It trains on the VM tests and runs the full suite before writing `bin/luals-pgo.exe` alongside the default executable.
 
+### Server version
+
+[VERSION](VERSION) contains the server version on a single line, without a leading `v`. Keep this file next to `main.lua` when packaging the server. For a release, commit the target version before tagging that commit. Both `4.0.0` and `v4.0.0` match a file containing `4.0.0`. CI checks the tag and the output of `luals --version` before uploading packages.
+
 ### Command line
 
 The executable is `bin/luals.exe` on Windows and `bin/luals` on Linux and macOS. Run `luals --help` for the available commands and `luals --version` for the server version.

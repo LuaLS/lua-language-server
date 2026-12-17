@@ -104,6 +104,8 @@ async function run() {
             } },
         },
     })
+    const version = readFileSync('VERSION', 'utf8').trimEnd()
+    assert.equal(result.serverInfo.version, version)
     assert.equal(result.capabilities.completionProvider, undefined)
     assert.equal(result.capabilities.textDocumentSync.save, true)
     notify('initialized', {})
@@ -235,6 +237,7 @@ async function run() {
     const [code] = await closed
     assert.equal(code, 0)
     const startup = readFileSync(join(temp, 'service.log'), 'utf8')
+    assert.equal(startup.match(/VERSION:\s+(\S+)/)?.[1], version)
     assert.equal(startup.includes('Tracy enabled'), trace)
 }
 let timer

@@ -38,27 +38,23 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: actboy168/setup-luamake@master
-
-      - name: Build
-        run: luamake -platform ${{ matrix.platform }}
-
-      - name: Check server executable
-        shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            ./bin/luals.exe --version
-          else
-            ./bin/luals --version
-          fi
-
       - name: Setting up workflow variables
         id: vars
         shell: bash
         run: |
-          # Package version
-          if [[ $GITHUB_REF = refs/tags/* ]]; then
-            PKG_VERSION=${GITHUB_REF##*/}
+          VERSION=$(cat VERSION)
+          VERSION=${VERSION%$'\r'}
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid server version in VERSION"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG=${GITHUB_REF#refs/tags/}
+            if [[ "${TAG#v}" != "$VERSION" ]]; then
+              echo "::error::Tag $TAG does not match VERSION ($VERSION)"
+              exit 1
+            fi
+            PKG_VERSION=$VERSION
           else
             PKG_VERSION=${GITHUB_SHA:0:7}
           fi
@@ -79,11 +75,32 @@ jobs:
           # Staging area for tarballs
           PKG_STAGING="ci_staging/$PKG_BASENAME"
 
+          echo SERVER_VERSION=${VERSION}              >> $GITHUB_OUTPUT
           echo PKG_VERSION=${PKG_VERSION}             >> $GITHUB_OUTPUT
           echo PKG_BASENAME=${PKG_BASENAME}           >> $GITHUB_OUTPUT
           echo PKG_NAME=${PKG_NAME}                   >> $GITHUB_OUTPUT
           echo PKG_PATH="${PKG_STAGING}/${PKG_NAME}"  >> $GITHUB_OUTPUT
           echo PKG_STAGING=${PKG_STAGING}             >> $GITHUB_OUTPUT
+
+      - uses: actboy168/setup-luamake@master
+
+      - name: Build
+        run: luamake -platform ${{ matrix.platform }}
+
+      - name: Check server executable
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ steps.vars.outputs.SERVER_VERSION }}
+        run: |
+          HOST=./bin/luals
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            HOST=./bin/luals.exe
+          fi
+          ACTUAL=$("$HOST" --version)
+          if [[ "${ACTUAL%$'\r'}" != "$EXPECTED_VERSION" ]]; then
+            echo "::error::Expected $EXPECTED_VERSION from $HOST --version, got $ACTUAL"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -91,6 +108,7 @@ jobs:
           path: |
             ${{ env.BIN_DIR }}
             main.lua
+            VERSION
             LICENSE
             changelog.md
             locale
@@ -108,7 +126,7 @@ jobs:
           mkdir -p ${STAGING}
 
           # Copying binary and runtime files to staging area
-          cp -r main.lua LICENSE changelog.md locale meta script ${{ env.BIN_DIR }} ${STAGING}
+          cp -r main.lua VERSION LICENSE changelog.md locale meta script ${{ env.BIN_DIR }} ${STAGING}
 
           # Creating release assets
           pushd "${STAGING}/" >/dev/null

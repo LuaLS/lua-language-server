@@ -18,6 +18,25 @@
 - **WHEN** 使用 `--checklevel`、`--check_format`、`--check_out_path`、`--num_threads`
 - **THEN** 结果 SHALL 与使用 `--check-level`、`--check-format`、`--check-out-path`、`--num-threads` 一致
 
+### Requirement: 服务端版本与发布校验
+
+服务端 SHALL 从安装根目录的 `VERSION` 读取一行版本号，保留预发布后缀，SHALL NOT 从变更日志或 Git 元数据推断版本。构建产物和发布包 SHALL 包含该文件。
+
+#### Scenario: 从其他工作目录运行开发版本
+- **GIVEN** 安装根的 `VERSION` 为 `4.0.0-dev`，变更日志仍记录旧版本
+- **WHEN** 用户从其他工作目录运行 `--version` 或启动语言服务
+- **THEN** 命令行输出、初始化响应的 `serverInfo.version` 和启动日志 SHALL 均为 `4.0.0-dev`
+
+#### Scenario: 本地安装缺少版本信息
+- **WHEN** `VERSION` 缺失或为空
+- **THEN** 服务端 SHALL 使用 `<Unknown>`，不借用其他文件的版本
+
+#### Scenario: 核对发布标签
+- **GIVEN** `VERSION` 为 `4.0.0`
+- **WHEN** 发布流程收到 Git 标签
+- **THEN** 只有 `4.0.0` 和 `v4.0.0` SHALL 通过版本匹配，发布包名 SHALL 使用文件中的 `4.0.0`
+- **AND** 版本文件缺失、标签不匹配或宿主报告版本不同，流程 SHALL 在上传产物前失败
+
 ### Requirement: 命令行检查项目
 
 `--check` SHALL 应用工作区拆分、目录配置与忽略规则，加载标准库与依赖，检查项目和共享源码。检查 SHALL 包含仅对打开文件启用的规则，并按配置生效后的等级过滤，默认最低级别为 Warning。JSON 文件 SHALL 按 URI 保存带有从零开始的 UTF-16 范围的诊断。

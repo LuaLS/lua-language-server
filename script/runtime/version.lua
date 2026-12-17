@@ -1,35 +1,12 @@
----@param rootPath string
----@return string?
-local function loadVersion(rootPath)
-    local changelog = ls.util.loadFile(rootPath .. '/changelog.md')
-    if not changelog then
-        return
-    end
-
-    local version, pos = changelog:match '%#%# (%d+%.%d+%.%d+)()'
-    if not version then
-        return
-    end
-
-    if not changelog:find('^[\r\n]+`', pos) then
-        version = version .. '-dev'
-    end
-    return version
-end
-
 ---@class Runtime.VersionParser
 local M = {}
 
+--- 读取安装目录中的服务端版本号，保留预发布后缀。
 ---@param rootPath string
 ---@return string
 function M.getVersion(rootPath)
-    local version = M.version
-    if not version then
-        version = loadVersion(rootPath) or '<Unknown>'
-        M.version = version
-    end
-
-    return version
+    local text = ls.util.loadFile(rootPath .. '/VERSION')
+    return text?:match('^(%d+%.%d+%.%d+[%w.+%-]*)\r?\n?$') or '<Unknown>'
 end
 
 return M

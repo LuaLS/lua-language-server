@@ -26,7 +26,9 @@ try {
     for (const flag of ['--build-config', '--check-level', '--check-format', '--check-out-path', '--visualize', '--lua-ver']) {
         assert.ok(help.includes(flag), flag)
     }
-    assert.match(run(['--version']), /^\d+\.\d+\.\d+/)
+    const version = run(['--version']).trimEnd()
+    assert.match(version, /^\d+\.\d+\.\d+/)
+    assert.equal(version, readFileSync('VERSION', 'utf8').trimEnd())
     for (const args of [['--check'], ['--check', ''], ['--doc', ''], ['--check=no-file'], ['--check=.', '--check-level=wrong'],
         ['--check=.', '--check-format=unknown'], ['--visualize'], ['--visualize=missing.lua']]) run(args, 2)
 

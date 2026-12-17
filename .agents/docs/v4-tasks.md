@@ -157,7 +157,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] `--check` 复用项目加载、快照和诊断，覆盖拆分目录、共享源码、忽略规则、仅打开时检查的诊断、等级过滤、UTF-16 坐标、空报告、静默模式和 CI 退出码。V4 的 `--num-threads` 指定快照解析线程数，语义诊断仍在主线程执行。V3 内部的 `--check-worker` 和 `--thread-id` 分片入口未迁移。
 - [x] `--doc` 从 V4 的全局声明、类、别名及成员生成 `doc.json` 和 `doc.md`。验证 `--doc-out-path` 和 `--doc-update` 回读项目路径。新版不加载旧的自定义导出脚本。
 - [x] `--visualize` 用新快照生成 DOT，验证 `--lua-ver`、文件路径、节点和父子边。
-- [ ] 发布前核对版本来源。当前 `--version` 与服务日志均读取 `changelog.md` 的首个版本，重写分支仍显示 `3.7.3`。
+- [x] 服务端版本统一读取根目录 [VERSION](../../VERSION)，同步 CLI、LSP、启动日志和[发布流程](../../.github/workflows/build.yml)。发版时检查标签、宿主输出及打包清单，见[发布清单](v4-release.md)。
 - [x] 已确认文档导出以 V4 的声明与类型信息为准，保留 `luals.config.DOC` 更新入口。取消对照 V3 文档消费者逐字段验收的任务。
 
 历史对照基线为本仓库的 `fa2c77884:script/cli/init.lua` 和 `688e8c889:main.lua`。

@@ -1,75 +1,138 @@
-# LuaLS 4.0.0 破坏性变更与迁移
+# LuaLS 4.0.0 有哪些不兼容的改动？
+
+[English](README.en.md) · [配置](configuration.md) · [类型系统](type-system.md)
+
+大家好，我是 sumneko，LuaLS 的第二作者。
+
+上次写[这篇东西](https://github.com/LuaLS/lua-language-server/issues/980)的时候，我还没想好这套注解该叫什么。现在名字倒是想好了，叫 LuaCATS。然后我又把类型系统重写了一遍。
+
+下面说说从 3.19.4 升到 4.0.0 会碰到哪些问题。现在还是预览版，有些地方我还没做完，也一起列在了下面。
 
 ## 交给 AI 助手
 
-在项目目录打开能读写本机文件的 AI 助手，按目标复制一段提示。使用未发布的本地源码时，把网址替换成本机的 `doc/v4/README.md` 路径。
+如果你只是想把项目跑起来，可以先试试这两句咒语。用能读写项目文件的 AI 助手，在项目目录里选一句发给它就行。看的是本地源码的话，也可以把网址换成本机的 `doc/v4/README.md` 路径。
 
-**配置新环境**
-
-```text
-请帮我为当前工作区配置 LuaLS V4，参考 https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md 和其中的配置指南。先确认编辑器、Lua 版本和依赖目录，保留已有设置，完成后验证服务能启动、补全和跳转能用。有问题请问我。
-```
-
-**从 V3 迁移**
+**第一次用 LuaLS**
 
 ```text
-请帮我将当前工作区从 LuaLS V3 迁移到 V4，参考 https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md 。先列出命中的变更，再更新启动路径、配置和诊断过滤器。只迁移确属标准库的旧类型名，保留项目自己的同名声明。遇到旧插件或无法等价迁移的行为请问我。完成后比较迁移前后的诊断并说明如何回退。
+请帮我为当前工作区配置 LuaLS V4，参考 https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md 和里面的配置指南。先确认编辑器、Lua 版本和依赖目录，保留已有设置。配好后试一下能不能启动、补全和跳转。有问题请问我。
 ```
 
-## 适用范围
+**已经在用 V3**
 
-从 3.19.4 升级的用户可以按下面的表检查项目。本文对应 4.0.0 预览代码，正式发布前还会核对扩展和各平台安装包。
+```text
+请帮我把当前工作区从 LuaLS V3 迁移到 V4，参考 https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md 。先列出哪些改动影响了我的项目，再更新启动路径、配置和诊断过滤器。只改标准库的旧类型名，保留项目自己的同名声明。遇到旧插件或者没法等价迁移的地方请问我。最后比较一下迁移前后的诊断，告诉我怎么回退。
+```
 
-**先让编辑器启动新程序，再迁移配置和诊断过滤器。** 需要新语法时，见[类型系统](type-system.md)和[配置指南](configuration.md)。
+## 我把可执行文件改名了
 
-## 启动和工具
+以前叫 `lua-language-server`，现在叫 `luals`。嗯，少打了不少字。
 
-| 受影响的用法 | 4.0.0 的行为 | 迁移操作 |
-| --- | --- | --- |
-| 编辑器、脚本或容器直接启动 `lua-language-server` | Windows 包内为 `bin/luals.exe`，Linux、macOS 为 `bin/luals`。发布压缩包仍用 `lua-language-server-` 前缀 | 改启动路径、包装脚本和打包配方。解压到空目录，防止原路径仍启动旧程序。LSP 的 `serverInfo.name` 保持不变 |
-| 用 `--configpath` 指向返回配置表的 Lua 脚本 | `--config-path` 读取 JSON 或 JSONC，不再执行配置脚本 | 先导出静态配置，再传入文件路径。推荐绝对路径，便于 CLI 和编辑器共用 |
-| 依靠启动配置压过整个项目 | 启动配置逐项覆盖客户端基础设置，随后仍应用项目的目录配置和路径规则 | 把必须由项目决定的选项写入项目根 `.luarc.json`，检查子目录和路径规则 |
-| 用 `--doc` 运行 `docScriptPath`，或直接解析旧导出结构 | 内置导出器根据 V4 声明生成 `doc.json` 和 `doc.md`，不加载旧自定义导出脚本 | 在新目录生成一次，核对下游读取的字段和链接。自定义步骤移到导出之后。`--doc-update` 仍可从文档读取项目路径 |
-| 依赖旧版内部检查进程参数 | `--num-threads` 控制解析线程数，旧版 `--check-worker` 和 `--thread-id` 不再是分片入口 | 直接运行 `luals --check=<目录>`。CI 按 0 通过、1 发现诊断、2 命令或报告错误处理 |
+如果是你自己启动的，Windows 下把路径改成 `bin/luals.exe`，Linux 和 macOS 下改成 `bin/luals`。记得看看 CI 和容器里的启动脚本。建议解压到空目录，否则旧程序还在，升级完可能一切正常，连版本号都没变。
 
-复合选项推荐使用横线。`--checklevel`、`--check_format`、`--doc_update` 等旧拼写仍受支持，不需要全局替换。
+压缩包名依然以 `lua-language-server-` 开头，LSP 里的 `serverInfo.name` 也没改。
 
-## 工作区与扩展
+## 为什么我填了空数组，原来的设置还在？
 
-| 受影响的用法 | 4.0.0 的行为 | 迁移操作 |
-| --- | --- | --- |
-| 在 VS Code 多根窗口中按文件夹设置 `Lua.*` | 客户端设置按窗口读取。目录配置可以区分项目 | 将文件夹差异放到各自的 `.luarc.json` 或 `.luarc.jsonc`。需要分开的项目可用 `workspace.folders` |
-| 子目录中用新列表或空列表替换上层列表 | 数组默认继承、追加并去重。空数组保留上层内容 | 整表替换时以 `"- ..."` 起头。删除单项用 `"- 值"`。注意空格，见[数组示例](configuration.md#数组继承) |
-| 只为某个文件或普通子目录更改 Lua 版本 | `runtime.version` 属于项目工作区，不能逐文件切换 | 拆分项目后在各项目根设版本，或从最外层根配置匹配子项目根 |
-| 打开被项目忽略的文件，借此让它的全局声明对项目可见 | 这类文件使用独立的分析范围，打开文件不再把声明注入原项目 | 需要一起分析的文件应调整忽略规则，或作为共享源码或依赖库显式挂载 |
-| 依赖内置 `meta/3rd`、`${3rd}`、自动识别或猜测 VS Code 安装目录 | 不再捆绑旧第三方库。服务端不按关键词自动启用 Addon，未取得根目录时也不猜本机存储路径 | 安装声明库后在 `workspace.library` 填写实际目录，或由客户端提供根目录并使用 `${addons}`。见 [Addon 接入](configuration.md#addon) |
-| 使用 `runtime.plugin`、`runtime.pluginArgs`，或 Addon 携带的 `plugin.lua` | V4 保留配置输入，但不加载旧插件，不运行文档转换或 AST 钩子 | 仅补充 API 时提供声明文件。需要推导时评估元编程。依赖改写源文档的项目须另行预处理或暂留 V3，没有通用的一键替换 |
+假设我在项目根目录关掉了 `unused-local`，又在子目录的 `.luarc.json` 里写了这个。
 
-## 类型与诊断
+```json
+{
+  "diagnostics.disable": []
+}
+```
 
-| 受影响的用法 | 4.0.0 的行为 | 迁移操作 |
-| --- | --- | --- |
-| 把已有普通表传给要求某个类实例的接口 | 普通类检查类身份和继承。表构造时的上下文检查单独处理 | 只依赖字段的接口改用 `shape` 或表类型。需要类身份的接口保留原类，标明工厂返回类型。见[类型示例](type-system.md#类和普通表) |
-| 注解直接引用标准库的 `stringlib`、`tablelib`、`mathlib`、`loadmode` 等旧名 | 标准库辅助类型收进 `Lua` 命名空间 | 分别改为 `Lua.StringLib`、`Lua.TableLib`、`Lua.MathLib`、`Lua.LoadMode`。仅改类型引用，运行时代码里的 `string`、`table`、`math` 无需改名 |
-| 依靠 `type.checkTableShape` 或旧推断开关改变检查结果 | 类与表的规则由目标类型决定。`type.inferParamType`、`type.maxUnionVariants`、`type.inferTableSize` 不再调节推断 | 删掉过时开关，用显式注解固定对外契约 |
-| CI、编辑器过滤器或脚本比较诊断 ID | 编译期错误带 `syntax-` 前缀，部分语义 ID 改名 | 外部消费者按新 ID 读取。语法旧名没有兼容映射，如 `expected-end` 改为 `syntax-expected-end` |
-| 在配置或抑制注解中使用旧诊断组、已移除的 ID | 旧组设置保留兼容读取。`redundant-return` 已移除，失效的抑制注解可能引发 `unknown-diag-code` | 删除失效的抑制项。`redundant-return-value` 是另一条规则，仍有对应项。批量设置可用 `type-*` 等模式 |
-| 依赖 `spell-check`、`name-style-check`、`codestyle-check` 的结果 | 本预览尚未接入这三项检查 | 若 CI 依赖这些检查，保留原检查流程。缺少报告不能算检查通过 |
+结果 `unused-local` 还是关着的。V4 的数组默认继承上层，再把你写的项加进去，重复的只留一份。所以这里的意思是，继承，然后什么也不加。
 
-### 预览版保留但尚未接入的设置
+想把上层的列表清空，写 `["- ..."]`。只想把 `unused-local` 从禁用列表里拿掉，写 `["- unused-local"]`。减号后面有个空格。更多例子见[数组继承](configuration.md#数组继承)。
 
-旧配置文件能够被读取，不保证每个选项都能改变编辑器行为。以下开关在本预览中没有对应的服务端控制逻辑。升级时请保留原配置副本，验收实际结果。
+## 我想一起写服务端和客户端
 
-| 功能 | 暂时不能依赖的开关 |
+我自己有个项目，打开根目录，里面有 `server`、`client`，还有一大堆资源。我想在同一个窗口里改两边的代码，又不想让客户端补全出服务端的全局变量。
+
+现在可以在根目录的 `.luarc.json` 里这样写。
+
+```json
+{
+  "workspace.folders": ["./server", "./client"],
+  "workspace.shared": ["./shared"]
+}
+```
+
+两边各算一个项目，`shared` 里的代码两边都能用。如果没有公共代码，删掉第二项就行。
+
+- VS Code 里的 `Lua.*` 设置按窗口读取。以前给某个文件夹单独配的选项，请移到该目录的 `.luarc.json` 或 `.luarc.jsonc`。
+- `runtime.version` 跟着项目走。可以在两个项目根分别设置，也可以在最外层用 `[./server]` 指定服务端版本。普通子目录和单个文件不能另选版本。见[完整例子](configuration.md#服务端和客户端一起开发)。
+- 以前打开一个被忽略的文件，它的全局变量可能就跑进项目里了，关掉文件又没了。现在我把这种文件单独分析。确实需要一起看的话，调整忽略规则，或者把目录加到 `workspace.shared` 或 `workspace.library` 里。
+
+## 字段都一样，为什么还报类型不匹配？
+
+```lua
+---@class Player
+---@field id integer
+
+---@param p Player
+local function showId(p)
+    print(p.id)
+end
+
+showId { id = 1 }
+
+local t = { id = 1 }
+showId(t)
+```
+
+第二次调用会报 `type-param-mismatch`。第一次我知道你正在构造一个 `Player`，第二次我只知道你拿了个有 `id` 的普通表过来。订单也有 `id`，总不能给订单扣体力吧。
+
+当然，`showId` 只想打印一下编号。那就用只要求 `id` 字段的普通表类型，或者给专门描述这组字段的类加上 `shape`。如果确实要一个玩家，给构造点或工厂的返回值标上 `Player` 就好，子类也能传。见[类和普通表](type-system.md#类和普通表)。
+
+`type.checkTableShape` 不再决定这件事。`type.inferParamType`、`type.maxUnionVariants` 和 `type.inferTableSize` 也不再影响推断，重要的接口建议直接写注解。
+
+## 找不到 `stringlib` 了
+
+我把标准库用的辅助类型放到了 `Lua` 下面。
+
+| 以前 | 现在 |
 | --- | --- |
-| 悬浮 | `hover.enable`、`hover.viewString`、`hover.viewStringMax`、`hover.viewNumber`、`hover.previewFields`、`hover.enumsLimit`、`hover.expandAlias` |
-| 补全和行内提示 | `completion.displayContext`、`completion.autoRequire`、`completion.showParams`、`hint.arrayIndex`、`hint.semicolon` |
-| 诊断 | `diagnostics.unusedLocalExclude`、`spell.dict`、`nameStyle.config` |
-| 第三方库和文档 | `workspace.checkThirdParty`、`workspace.userThirdParty`、`runtime.meta`、`docScriptPath` |
+| `stringlib` | `Lua.StringLib` |
+| `tablelib` | `Lua.TableLib` |
+| `mathlib` | `Lua.MathLib` |
+| `loadmode` | `Lua.LoadMode` |
+
+只改注解里引用的标准库类型就好。代码里的 `string`、`table`、`math` 照用，自己定义的同名类型也别跟着改。
+
+## 第三方库和插件怎么办？
+
+我没再把 `meta/3rd` 打进包里，`${3rd}` 那些路径需要改一下。最简单的办法是把装好的声明目录直接填进 `workspace.library`。如果编辑器提供了 Addon 的根目录，也可以用 `${addons}`。服务端不会猜 VS Code 把它装到了哪里，也不会看到某个关键词就自动启用一个库。见 [Addon 配置](configuration.md#addon)。
+
+`runtime.plugin` 和 `runtime.pluginArgs` 还能读，但我没有把 V3 的插件系统搬过来。Addon 里的 `plugin.lua` 也不会执行。
+
+- 只是给库补几个 API 的话，写声明文件就行。
+- 要根据传参推导类型，可以看看[用元编程实现的工具类型](type-system.md#泛型和工具类型)。
+- 如果插件会在分析前改写文档内容，或者直接改 AST，目前没有通用的替代办法。可以自己做预处理，或者先留在 V3。这里说的是编辑器交给 LuaLS 的那份文档，这种转换本身不会改写磁盘上的源文件。
+
+## 写了脚本调用 LuaLS 的话
+
+| 以前怎么用 | 现在怎么改 |
+| --- | --- |
+| `--configpath` 指向一个返回配置表的 Lua 脚本 | 把配置导出成 JSON 或 JSONC，传给 `--config-path`，推荐用绝对路径。V4 不执行配置脚本 |
+| 用启动参数强制覆盖所有设置 | 启动配置逐项覆盖客户端设置，之后还会应用目录配置和路径规则。项目要决定的选项放进根 `.luarc.json`，再看看[配置顺序](configuration.md#配置顺序) |
+| `--doc` 配合 `docScriptPath` 自定义导出 | 先在新目录试一次内置的 `doc.json` 和 `doc.md`，核对字段和链接。自定义处理放到导出之后。`--doc-update` 仍能从文档读取项目路径 |
+| 自己传 `--check-worker` 和 `--thread-id` 分片检查 | 这两个内部入口没了，直接跑 `luals --check=<目录>`。`--num-threads` 控制解析线程数。退出码 `0` 表示通过，`1` 表示有诊断，`2` 表示命令或报告出错 |
+
+我把复合选项统一写成了横线。`--checklevel`、`--check_format`、`--doc_update` 这些老写法还能用，不用挨个替换。
+
+## 诊断也改名了
+
+如果你只是在配置或抑制注解里关了几条诊断，下面那张长表大可以跳过。我给这些旧名字做了兼容，旧的诊断组设置也还能读。想一次关掉一组，可以用 `type-*` 这样的模式。
+
+如果你写了脚本解析诊断结果，或者编辑器按 ID 过滤诊断，就得改一下了。语法错误统一加了 `syntax-` 前缀，比如 `expected-end` 变成了 `syntax-expected-end`。**语法错误的旧名没有兼容**，抑制时也要写新名字。
+
+还有一对名字很像，容易看错。我删掉了 `redundant-return`，以前专门抑制它的注解现在可能会报 `unknown-diag-code`。`redundant-return-value` 还在，只是改名叫 `type-redundant-return-value`。
 
 ## 普通诊断 ID 对照
 
-配置与诊断抑制注解可继续输入下列旧名。外部工具应使用当前输出名。此表对应[服务端兼容映射](../../script/config/compatibility.lua)，不涵盖统一加前缀的编译期错误。
+这张表和[代码里的兼容映射](../../script/config/compatibility.lua)一致。
 
 | 旧 ID | 当前 ID |
 | --- | --- |
@@ -102,9 +165,26 @@
 | `no-unknown` | `cannot-infer-type` |
 | `code-after-break` | `unreachable-code` |
 
-## 升级后检查
+## 还有哪些没做完？
 
-1. 在编辑器的服务日志中确认实际启动路径，用同一个程序运行 `--version`，与安装根目录的 `VERSION` 核对。若输出 `<Unknown>`，检查是否遗漏了版本文件。
-2. 从项目目录运行 `luals --check=. --check-format=json --check-out-path=check-v4.json`。对照原报告检查诊断 ID、范围和预期文件是否仍参与分析。
-3. 从项目代码跳转到一个外部库声明，再打开一个被忽略的文件。确认声明可见范围符合预期。
-4. 若项目共享配置，分别从每个子项目检查 Lua 版本、标准库提示和模块跳转。
+这几个是预览版目前的情况。有些配置你填了，LuaLS 也认得，但改了还没效果。先留一份原配置，免得以后想用又得重写。
+
+| 功能 | 暂时不能依赖的开关 |
+| --- | --- |
+| 悬浮 | `hover.enable`、`hover.viewString`、`hover.viewStringMax`、`hover.viewNumber`、`hover.previewFields`、`hover.enumsLimit`、`hover.expandAlias` |
+| 补全和行内提示 | `completion.displayContext`、`completion.autoRequire`、`completion.showParams`、`hint.arrayIndex`、`hint.semicolon` |
+| 诊断 | `diagnostics.unusedLocalExclude`、`spell.dict`、`nameStyle.config` |
+| 第三方库和文档 | `workspace.checkThirdParty`、`workspace.userThirdParty`、`runtime.meta`、`docScriptPath` |
+
+`spell-check`、`name-style-check` 和 `codestyle-check` 还没接上。CI 里如果用到了，先保留原来的检查。突然少了一堆拼写错误，可能只是我还没检查。
+
+VS Code 里还能看到“重载 FFI”命令，V4 服务端暂时处理不了，点了会报错。
+
+## 最后，我会这样试一下
+
+1. 看编辑器日志，找到实际启动的程序，拿它跑一次 `--version`。跟安装根目录的 `VERSION` 对一下。看到 `<Unknown>` 的话，看看是不是漏了这个文件。
+2. 在项目里跑 `luals --check=. --check-format=json --check-out-path=check-v4.json`，跟升级前的报告对一下 ID、报错位置和检查过的文件。
+3. 从项目跳到一个外部库的声明，再打开一个被忽略的文件，看看两边的全局变量有没有串门。
+4. 同时写服务端和客户端的话，两边各试一次 Lua 版本、标准库提示和模块跳转。
+
+对了，第一作者是 GPT 6.3 Astra。

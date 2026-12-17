@@ -52,24 +52,32 @@ M.value = nil
 M.__getter.value = function (self)
     local lines = {}
     local lastLanguage = nil
+    local fence = '```'
+    for _, content in ipairs(self.contents) do
+        if content.language then
+            for ticks in content.value:gmatch('`+') do
+                if #ticks >= #fence then fence = ticks .. '`' end
+            end
+        end
+    end
     for _, content in ipairs(self.contents) do
         if lastLanguage == content.language then
             lines[#lines+1] = content.value
             goto continue
         end
         if lastLanguage then
-            lines[#lines+1] = '```'
+            lines[#lines+1] = fence
             lastLanguage = nil
         end
         if content.language then
-            lines[#lines+1] = '```' .. content.language
+            lines[#lines+1] = fence .. content.language
             lastLanguage = content.language
         end
         lines[#lines+1] = content.value
         ::continue::
     end
     if lastLanguage then
-        lines[#lines+1] = '```'
+        lines[#lines+1] = fence
     end
     return table.concat(lines, '\n'), true
 end

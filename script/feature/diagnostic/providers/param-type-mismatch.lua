@@ -1,28 +1,6 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
 
---- 取得实参对应的签名槽位。
----@param signature VM.Signature
----@param index integer
----@return VM.SignatureEntry?
-local function parameterEntry(signature, index)
-    local parameters = signature.parameters
-    local entry = parameters[index]
-    if entry then
-        return entry
-    end
-    local last = parameters[#parameters]
-    if last and (last.variadic or last.spread) then
-        return last
-    end
-    if signature.variadic then
-        return {
-            type  = signature.variadicType or 'any',
-            value = signature.variadicValue,
-        }
-    end
-end
-
 ---@param vm VM
 ---@param uri Uri
 ---@param signature VM.Signature
@@ -62,76 +40,117 @@ end
 ---@param signature VM.Signature
 ---@param index integer
 ---@param actual VM.Value?
+---@param comparisons table<any, any>
 ---@return boolean accepted
 ---@return string? expectedView
-local function accepts(vm, uri, signature, index, actual)
-    local entry = parameterEntry(signature, index)
-    if not entry then
+---@param argument integer
+local function accepts(vm, uri, signature, index, actual, comparisons, argument)
+    local entry = ls.vm.signatureParameterAt(signature, index)
+    if not entry or (actual == nil and entry.optional) then
         return true
     end
     local expect, view, hasExpected = expectedParameter(vm, uri, signature, entry)
     if not hasExpected then
         return true
     end
-    if ls.vm.canCast(actual, expect) == false then
+    if ls.vm.canAssign(vm, uri, argument, actual, expect, comparisons) == false then
         return false, view
     end
     return true
 end
 
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param signatures VM.Signature[]
 ---@param index integer
 ---@param actual VM.Value?
+---@param methodCall boolean
+---@param comparisons table<any, any>
+---@param checkpoint async fun()
 ---@return boolean accepted
 ---@return string? expectedView
-local function acceptsAcrossSignatures(vm, uri, signatures, index, actual)
-    local expectedView
-    for _, signature in ipairs(signatures) do
-        local accepted, view = accepts(vm, uri, signature, index, actual)
-        if accepted then
+---@param argument integer
+local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint, argument)
+    ---@async
+    local function acceptsSignature(signature, actualValue)
+        local parameterIndex = index + info.parameterOffset(vm, signature, methodCall)
+        if parameterIndex == 0 then
             return true
         end
-        expectedView = expectedView or view
+        return accepts(vm, uri, signature, parameterIndex, actualValue, comparisons, argument)
     end
-    local members = ls.vm.asUnion(actual)
-    if not members then
+    ---@async
+    ---@param value? VM.Value
+    ---@return boolean accepted
+    ---@return string? expectedView
+    local function acceptsWhole(value)
+        local expectedView
+        for _, signature in ipairs(signatures) do
+            checkpoint()
+            local accepted, view = acceptsSignature(signature, value)
+            if accepted then
+                return true
+            end
+            expectedView = expectedView or view
+        end
         return false, expectedView
     end
-    local count = members.n
-    for memberIndex = 1, count do
-        local member = members[memberIndex]
-        local accepted = false
-        local memberExpectedView
-        for _, signature in ipairs(signatures) do
-            local memberAccepted, view = accepts(vm, uri, signature, index, member)
-            if memberAccepted then
-                accepted = true
-                break
+
+    local accepted, expectedView = acceptsWhole(actual)
+    if accepted then
+        return true
+    end
+
+    ---@async
+    ---@param member? VM.Value
+    ---@return boolean accepted
+    ---@return string? expectedView
+    local function acceptsMember(member)
+        if ls.vm.asType(member)?.type == 'boolean' then
+            local acceptsFalse, falseView = acceptsWhole(false)
+            if not acceptsFalse then
+                return false, falseView
             end
-            memberExpectedView = memberExpectedView or view
+            return acceptsWhole(true)
         end
-        if not accepted then
-            return false, memberExpectedView or expectedView
+        return acceptsWhole(member)
+    end
+
+    local expanded, complete = ls.vm.expandAliases(actual)
+    local members = complete and ls.vm.asUnion(expanded)
+    if not members then
+        if complete and ls.vm.asType(expanded)?.type == 'boolean' then
+            return acceptsMember(expanded)
+        end
+        return false, expectedView
+    end
+    for memberIndex = 1, members.n do
+        local memberAccepted, view = acceptsMember(members[memberIndex])
+        if not memberAccepted then
+            return false, view or expectedView
         end
     end
     return true
 end
 
 --- 收集实参求值后的槽位；末位调用按返回值展开。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param arguments integer[]
+---@param checkpoint async fun()
 ---@return { node: integer, value: VM.Value?, complete: boolean }[]
-local function argumentSlots(vm, uri, ast, arguments)
+local function argumentSlots(vm, uri, ast, arguments, checkpoint)
     local slots = {}
     for index, argument in ipairs(arguments) do
+        checkpoint()
         if index == #arguments and ls.vm.isCall(ast.kind[argument]) then
             local pack = info.returnPack(vm, uri, argument)
             if pack then
                 for slotIndex = 1, pack.n do
+                    checkpoint()
                     local value, exists = info.packSlot(pack, slotIndex)
                     slots[#slots+1] = { node = argument, value = value, complete = exists }
                 end
@@ -152,40 +171,48 @@ end
 local function paramTypeMismatchProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'call' or kind == 'safe-call' then
-            local arguments = info.arguments(ast, node)
-            if arguments[1] then
-                local callee = ast.first[node]
-                local value = callee and vm:evaluate(uri, callee)
-                local signatures = {}
-                info.each(value, function (signature)
-                    signatures[#signatures+1] = signature
-                end)
-                if #signatures > 0 then
-                    local slots = argumentSlots(vm, uri, ast, arguments)
-                    for index, slot in ipairs(slots) do
-                        if slot.complete then
-                            local accepted, expectedView = acceptsAcrossSignatures(
-                                vm,
-                                uri,
-                                signatures,
-                                index,
-                                slot.value
-                            )
-                            if not accepted and expectedView then
-                                local start, finish = guide.getRange(ast, slot.node)
-                                callback {
-                                    code    = 'param-type-mismatch',
-                                    level   = 0,
-                                    start   = start,
-                                    finish  = finish,
-                                    message = 'Cannot assign `{}` to parameter `{}`.' % {
-                                        ls.vm.viewValue(slot.value),
-                                        expectedView,
-                                    },
-                                }
-                            end
+    local checkpoint = ls.await.step(500)
+    -- 只在本文件的本轮参数检查中复用非泛型类字段。递归标记在每次比较结束时清除。
+    local comparisons = param.comparisons or {}
+    for _, node in ipairs(param.nodes.calls) do
+        checkpoint()
+        local arguments = info.arguments(ast, node)
+        if arguments[1] then
+            local callee = ast.first[node]
+            local methodCall = info.isMethodCall(ast, node)
+            local value = callee and param.getCallable(callee)
+            local signatures = {}
+            info.each(value, function (signature)
+                signatures[#signatures+1] = signature
+            end)
+            if #signatures > 0 then
+                local slots = argumentSlots(vm, uri, ast, arguments, checkpoint)
+                for index, slot in ipairs(slots) do
+                    checkpoint()
+                    if slot.complete then
+                        local accepted, expectedView = acceptsAcrossSignatures(
+                            vm,
+                            uri,
+                            signatures,
+                            index,
+                            slot.value,
+                            methodCall,
+                            comparisons,
+                            checkpoint,
+                            slot.node
+                        )
+                        if not accepted and expectedView then
+                            local start, finish = guide.getRange(ast, slot.node)
+                            callback {
+                                code    = 'param-type-mismatch',
+                                level   = 0,
+                                start   = start,
+                                finish  = finish,
+                                message = ~'Cannot assign `{}` to parameter `{}`.' % {
+                                    ls.vm.viewValue(slot.value),
+                                    expectedView,
+                                },
+                            }
                         end
                     end
                 end
@@ -194,4 +221,4 @@ local function paramTypeMismatchProvider(param, callback)
     end
 end
 
-ls.feature.provider.diagnostic(paramTypeMismatchProvider)
+ls.feature.provider.diagnostic(paramTypeMismatchProvider, 'param-type-mismatch')

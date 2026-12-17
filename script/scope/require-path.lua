@@ -41,37 +41,24 @@ local function getDistance(suri, uri)
     return math.huge
 end
 
---- 根据 require 的模块名查找匹配的文件
---- 默认 searcher 为 `?.lua` 与 `?/init.lua`（与 Lua 的 require 规则一致）
----@param modname string
----@param suri? Uri 当前文件 uri，用于排除自身并按距离排序
----@return Uri[] uris
----@return string[] hitSearchers 每个 uri 命中的搜索器模板，与 uris 一一对应
-function Scope:searchFiles(modname, suri)
-    if type(modname) ~= 'string' then
-        return {}, {}
-    end
-
-    local configUri = suri or self.uri or ''
-    local searchers = self.config:get(configUri, 'Lua.runtime.path')
-    local strict    = self.config:get(configUri, 'Lua.runtime.pathStrict')
-    local separator = self.config:get(configUri, 'Lua.completion.requireSeparator')
-
-    local path = modname:gsub('%' .. separator, '/')
-
+---@param self Scope
+---@param path string
+---@param searchers string[]
+---@param strict boolean
+---@param metaNames table<Uri, string>
+---@return {uris: Uri[], searchers: string[]}
+local function collectCandidates(self, path, searchers, strict, metaNames)
     local results      = {}
     local hitSearchers = {}
     local seen         = {}
-
+    local escaped = path:gsub('%%', '%%%%')
     for _, searcher in ipairs(searchers) do
-        local escaped = path:gsub('%%', '%%%%')
         local fspath  = searcher:gsub('%?', escaped)
         fspath = fspath:gsub('\\', '/')
         local tail = '/' .. ls.uri.encode(fspath):gsub('^file:[/]*', '')
         for _, root in ipairs(self.roots) do
             for uri in pairs(root.uriSet) do
-                if not seen[uri]
-                and uri ~= suri
+                if not seen[uri] and not metaNames[uri]
                 and ls.util.stringEndWith(uri, tail) then
                     local relative = uri:sub(#root.uri + 1):sub(1, -#tail)
                     if not strict
@@ -86,13 +73,115 @@ function Scope:searchFiles(modname, suri)
         end
     end
 
-    if suri then
-        -- 按距离排序，同时保持 hitSearchers 与 uris 一一对应
+    return { uris = results, searchers = hitSearchers }
+end
+
+---@param self Scope
+---@param searchers string[]
+---@param strict boolean
+---@param separator string
+---@return Scope.VisiblePathCache
+local function pathCache(self, searchers, strict, separator)
+    local cache = self.visiblePathCache
+    local fingerprint = table.concat(searchers, '\0') .. '\0' .. tostring(strict) .. '\0' .. separator
+    if cache.fingerprint ~= fingerprint then
+        cache.fingerprint = fingerprint
+        cache.data = {}
+        cache.modules = nil
+        cache.misses = nil
+    end
+    if cache.moduleGeneration ~= self.vm.moduleGeneration then
+        cache.moduleGeneration = self.vm.moduleGeneration
+        cache.modules = nil
+        for uri in pairs(cache.metaNames) do
+            cache.data[uri] = nil
+        end
+        cache.metaNames = {}
+        cache.metaModules = {}
+        for uri, nodes in pairs(self.vm:getDeclarations('meta:module') or {}) do
+            if self:findRoot(uri)?.uriSet[uri] then
+                local payload = self.vm.files[uri].data[nodes[1]]
+                local name = payload:match('^%s*([^%s#]+)')
+                if name then
+                    cache.metaNames[uri] = name
+                    cache.data[uri] = nil
+                    if name ~= '_' then
+                        local module = cache.metaModules[name] or { uris = {}, searchers = {} }
+                        module.uris[#module.uris+1] = uri
+                        module.searchers[#module.searchers+1] = '[[meta]]'
+                        cache.metaModules[name] = module
+                    end
+                end
+            end
+        end
+        for _, module in pairs(cache.metaModules) do
+            table.sort(module.uris)
+        end
+    end
+    return cache
+end
+
+--- 缓存与调用位置无关的候选，文件集变化时由 invalidateVisiblePaths 清除。
+---@param modname string
+---@param suri? Uri 当前文件 uri，用于排除自身并按距离排序
+---@return Uri[] uris
+---@return string[] hitSearchers 每个 uri 命中的搜索器模板，与 uris 一一对应
+function Scope:searchFiles(modname, suri)
+    if type(modname) ~= 'string' then
+        return {}, {}
+    end
+    local configUri = suri or self.uri or ''
+    local searchers = self.config:get(configUri, 'Lua.runtime.path')
+    local strict    = self.config:get(configUri, 'Lua.runtime.pathStrict')
+    local separator = self.config:get(configUri, 'Lua.completion.requireSeparator')
+    local cache = pathCache(self, searchers, strict, separator)
+    local modules = cache.modules
+    if not modules then
+        modules = {}
+        cache.modules = modules
+    end
+    if cache.missGeneration ~= self.vm.generation then
+        cache.missGeneration = self.vm.generation
+        cache.misses = nil
+    end
+    if cache.misses?[modname] then
+        return {}, {}
+    end
+    local candidates = cache.metaModules[modname] or modules[modname]
+    if not candidates then
+        local path = modname:gsub('%' .. separator, '/')
+        candidates = collectCandidates(self, path, searchers, strict, cache.metaNames)
+        if #candidates.uris == 0 then
+            cache.misses = cache.misses or {}
+            cache.misses[modname] = true
+            return {}, {}
+        end
+        modules[modname] = candidates
+    end
+    local results, hitSearchers = {}, {}
+    for i, uri in ipairs(candidates.uris) do
+        if uri ~= suri then
+            results[#results+1] = uri
+            hitSearchers[#results] = candidates.searchers[i]
+        end
+    end
+    if #results > 1 then
+        local priority = {}
+        for index, searcher in ipairs(searchers) do
+            priority[searcher] = priority[searcher] or index
+        end
         local order = {}
         for i = 1, #results do
             order[i] = i
         end
         table.sort(order, function (a, b)
+            local left, right = priority[hitSearchers[a]], priority[hitSearchers[b]]
+            if left and right and left ~= right then
+                return left < right
+            end
+            if not suri then
+                return results[a] < results[b]
+            end
             local da = getDistance(suri, results[a])
             local db = getDistance(suri, results[b])
             if da ~= db then
@@ -151,6 +240,13 @@ end
 ---@param stemSearchers? string[] 预计算的 stemSearcher，缺省时内部计算
 ---@return {name: string, searcher: string}[] results
 function Scope:computeVisiblePath(uri, configUri, searchers, strict, separator, stemSearchers)
+    local metaName = self.visiblePathCache.metaNames[uri]
+    if metaName then
+        if metaName == '_' then
+            return {}
+        end
+        return { { name = metaName, searcher = '[[meta]]' } }
+    end
     local path = ls.uri.decode(uri):gsub('\\', '/')
     local rel = self:getRelativePath(uri)
     if rel then
@@ -207,12 +303,7 @@ function Scope:getVisiblePath(uri, suri)
     local strict    = self.config:get(configUri, 'Lua.runtime.pathStrict')
     local separator = self.config:get(configUri, 'Lua.completion.requireSeparator')
 
-    local cache = self.visiblePathCache
-    local fingerprint = table.concat(searchers, '\0') .. '\0' .. tostring(strict) .. '\0' .. separator
-    if cache.fingerprint ~= fingerprint then
-        cache.fingerprint = fingerprint
-        cache.data = {}
-    end
+    local cache = pathCache(self, searchers, strict, separator)
     local data = cache.data
     local cached = data[uri]
     if cached then
@@ -251,12 +342,7 @@ function Scope:searchFilesByPartial(partial, suri)
     local searchers = self.config:get(configUri, 'Lua.runtime.path')
     local strict    = self.config:get(configUri, 'Lua.runtime.pathStrict')
     local separator = self.config:get(configUri, 'Lua.completion.requireSeparator')
-    local cache = self.visiblePathCache
-    local fingerprint = table.concat(searchers, '\0') .. '\0' .. tostring(strict) .. '\0' .. separator
-    if cache.fingerprint ~= fingerprint then
-        cache.fingerprint = fingerprint
-        cache.data = {}
-    end
+    local cache = pathCache(self, searchers, strict, separator)
     local data = cache.data
 
     local stemSearchers = {}
@@ -280,7 +366,8 @@ function Scope:searchFilesByPartial(partial, suri)
                 end
                 for _, info in ipairs(infos) do
                     if info.name:lower():sub(1, #lowerPartial) == lowerPartial then
-                        if not seen[info.name] then
+                        local named = cache.metaModules[info.name]
+                        if not seen[info.name] and (not named or cache.metaNames[uri]) then
                             seen[info.name] = true
                             results[#results+1] = {
                                 name     = info.name,

@@ -1,29 +1,19 @@
 local positionConverter = require 'tools.position-converter'
 local guide = require 'parser.guide'
+local completionView = require 'scope.completion-view'
+local metaBuilder = require 'scope.meta-builder'
 local class = require 'class'
 
 ---@class Document: Class.Base, GCHost
+---@field completionView? Completion.View
+---@field completionTimer? Timer
 local M = Class 'Document'
 
 Extends('Document', 'GCHost')
 
 M.traceDocumentMap = ls.util.weakKTable()
-M.traceAstMap = ls.util.weakKTable()
 
 M.version = 0
-M.astPool = ls.tools.activePool.create {
-    { 1,   10 * 60 * 1000 },
-    { 3,   60 * 1000 },
-    { 5,   30 * 1000 },
-    { 100, 10 * 1000 },
-}
-
-ls.timer.loop(5, function ()
-    ---@param obj Document
-    M.astPool:update(ls.timer.clock(), function (obj)
-        obj.ast = nil
-    end)
-end)
 
 ---@param file File
 ---@param scope? Scope
@@ -32,14 +22,44 @@ function M:__init(file, scope)
     self.scope = scope
     self.version = 1
 
-    file.onDidChange:on(function ()
+    local unsubscribe = file.onDidChange:on(function (oldText, change, encoding)
+        class.flush(self)
+        local range = change?.range
+        local first = range and self:makeLSPConverter(encoding or 'utf-16'):at(range.start)
+        if scope and oldText and first and range.start.line == range['end'].line
+        and change.text:match('^[ \t]*$') and self.ast
+        and not metaBuilder.isTrustedPackageSource(file.uri, self.text) then
+            local last = first + #oldText + #change.text - #self.text
+            if scope.vm:tryWhitespaceEdit(file.uri, self.version + 1, scope.configRevision,
+                oldText, first, last, change.text) then
+                self.version = self.version + 1
+                self:clearCompletionView()
+                return
+            end
+        end
+        local view = completionView.update(self, self.ast, oldText, change, first)
+        self.completionView = view
+        -- 新输入的裸名尚无读点。利用输入点号前的空档准备旧树的词法绑定，不求值或建流图。
+        if scope and view and not view.trigger and view.version == self.version
+        and view.start == view.anchor and not scope.vm.graphs[file.uri]
+        and file:isOpenedByClient() and scope.config:get(file.uri, 'Lua.completion.enable') then
+            ls.timer.wait(0.04, function ()
+                if class.isValid(self) and class.isValid(scope) and scope.activeCompletions == 0
+                and completionView.current(self) == view then
+                    scope.vm:getBindings(file.uri)
+                end
+            end)
+        end
         self.version = self.version + 1
         if scope then
-            scope.vm:setParseState(file.uri, self.version, scope.configRevision)
+            scope.vm:setParseState(file.uri, self.version, scope.configRevision, first, file.clientSession)
         end
-        class.flush(self)
     end)
 
+    self:bindGC(unsubscribe)
+    self:bindGC(function ()
+        self.completionTimer?:remove()
+    end)
     file:bindGC(self)
     M.traceDocumentMap[self] = true
 end
@@ -84,9 +104,10 @@ end
 ---按字节位置查找当前快照中指定类别的首个节点，包含节点末端的光标位置。
 ---@param offset integer # 从零开始的字节偏移
 ---@param kind string # AST 节点类别
----@return integer? nodeId # 仅在当前快照内有效；没有匹配时返回 nil
-function M:findSnapshotNode(offset, kind)
-    local ast = self.ast
+---@param snapshot? LuaParser.Ast
+---@return integer? nodeId # 仅在指定快照内有效；没有匹配时返回 nil
+function M:findSnapshotNode(offset, kind, snapshot)
+    local ast = snapshot or self.ast
     if not ast then
         return nil
     end
@@ -116,6 +137,12 @@ end
 ---@return Document.LSPConverter
 function M:makeLSPConverter(positionEncoding)
     return New 'Document.LSPConverter' (self, positionEncoding)
+end
+
+function M:clearCompletionView()
+    self.completionTimer?:remove()
+    self.completionTimer = nil
+    self.completionView = nil
 end
 
 function M:remove()

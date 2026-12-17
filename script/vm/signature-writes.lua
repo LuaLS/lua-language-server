@@ -1,0 +1,248 @@
+local guide = require 'parser.guide'
+
+---@alias VM.WriteEffect { uri: Uri, node: integer, name?: string, receiver: integer, key?: integer, fixed?: string, value?: integer, expression: integer }
+---@class VM.Signature
+---@field effects? VM.WriteEffect[]
+---@class VM.Graph
+---@field callWrites? table<integer, VM.FieldWrite[]>
+---@field definiteCalls? table<VM.FieldWrite, boolean>
+---@field confirmedGlobals? table<integer, VM.FieldWrite>
+---@class VM
+---@field writeShapes? VM.WriteEffect[]
+---@field checkingWrites? table<string, boolean>
+
+--- 提取签名中的表、键和值参数，未绑定形参的名称表示固定字段或声明类型。
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param group? integer[]
+---@param params VM.SignatureEntry[]
+---@return VM.WriteEffect[]?
+function ls.vm.signatureWrites(uri, ast, group, params)
+    local effects
+    for _, node in ipairs(group or {}) do
+        if ast.kind[node] == 'cat-writes' then
+            local receiver = ast.first[node]
+            local key = ast.next[receiver]
+            local value = ast.next[key]
+            local positions = {}
+            for i, param in ipairs(params) do
+                if param.name then positions[param.name] = i end
+            end
+            local target = positions[ast.data[receiver]]
+            if target and value and ast.data[key] then
+                effects = effects or {}
+                local slot = positions[ast.data[key]]
+                effects[#effects+1] = {
+                    uri = uri, node = node, receiver = target,
+                    key = slot, fixed = not slot and ast.data[key] or nil,
+                    value = ast.kind[value] == 'cat-name' and positions[ast.data[value]] or nil,
+                    expression = value,
+                }
+            end
+        end
+    end
+    return effects
+end
+
+local function shapes(vm)
+    if vm.writeShapes then return vm.writeShapes end
+    local list = {}
+    for uri, declarations in pairs(vm:getDeclarations('writes:declaration') or {}) do
+        local ast = assert(vm.files[uri])
+        local graph = assert(vm:getBindings(uri))
+        local groups = {}
+        for _, node in ipairs(declarations) do
+            local group = ast.annotationGroups[node]
+            if group then
+                groups[group] = groups[group] or {}
+                table.insert(groups[group], node)
+            end
+        end
+        for fn, annotation in pairs(graph.signatures) do
+            local nodes = groups[ast.annotationGroups[annotation]]
+            if nodes and ast.kind[fn] == 'function' then
+                local params = {}
+                local param = ast.first[ast.first[fn]]
+                while param do
+                    params[#params+1] = { name = ast.data[param], type = 'any' }
+                    param = ast.next[param]
+                end
+                for _, effect in ipairs(ls.vm.signatureWrites(uri, ast, nodes, params) or {}) do
+                    effect.name = graph.functionNames[fn]
+                    list[#list+1] = effect
+                end
+            end
+        end
+    end
+    vm.writeShapes = list
+    return list
+end
+
+local function argument(ast, call, index)
+    local node = ast.first[call]
+    for _ = 1, index do
+        node = ast.next[node]
+        if not node then break end
+    end
+    return node
+end
+
+local function candidateName(ast, graph, callee)
+    for _ = 1, 12 do
+        if ast.kind[callee] ~= 'read' then return nil end
+        local binding = graph.definitions[callee]
+        if not binding then return ast.data[callee] end
+        if graph.reassignedLocals[binding] or graph.capturedWrites[binding] then return nil end
+        local init = graph.declaredInitializers[binding]
+        if ast.kind[init] == 'function' then
+            return graph.functionNames[init]
+        end
+        callee = init
+    end
+    return nil
+end
+
+---@param vm VM
+---@param name? string
+---@param effect VM.WriteEffect
+---@return boolean
+local function matchesName(vm, name, effect)
+    return not name or not effect.name or effect.name == name
+        or vm:getDeclarations('write-alias:' .. name) ~= nil
+end
+
+---@param ast LuaParser.Ast
+---@param call integer
+---@param effect VM.WriteEffect
+---@return integer? receiver
+---@return integer? key
+---@return integer? value
+local function writeArguments(ast, call, effect)
+    local receiver = argument(ast, call, effect.receiver)
+    if ast.kind[receiver] ~= 'read' and ast.kind[receiver] ~= 'field' then return nil end
+    local key = effect.key and argument(ast, call, effect.key)
+    if effect.key and not key then return nil end
+    local value = effect.value and argument(ast, call, effect.value)
+    if effect.value and not value then return nil end
+    return receiver, key, value
+end
+
+--- 为可能发生的签名写入建立流事件，候选在读点按实际绑定验证。
+---@param vm VM
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+function ls.vm.prepareSignatureWrites(vm, ast, graph)
+    local candidates = shapes(vm)
+    if #candidates == 0 then return end
+    local calls = {}
+    for call, kind in ipairs(ast.kind) do
+        if kind == 'call' then
+            local name = candidateName(ast, graph, ast.first[call])
+            for _, effect in ipairs(candidates) do
+                if not matchesName(vm, name, effect) then goto continue end
+                local receiver, key, value = writeArguments(ast, call, effect)
+                if receiver then
+                    local _, finish = guide.getRange(ast, call)
+                    local list = calls[call] or {}
+                    calls[call] = list
+                    list[#list+1] = {
+                        target = call, receiver = receiver, keyNode = key, effect = effect,
+                        initializer = value or true, finish = finish,
+                        scope = graph.fieldReadScopes[receiver] or ast.root,
+                    }
+                end
+                ::continue::
+            end
+        end
+    end
+    graph.callWrites = next(calls) and calls or nil
+end
+
+--- 仅接受调用处实际函数签名声明的写入。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param write VM.FieldWrite
+---@return boolean
+function ls.vm.confirmSignatureWrite(vm, uri, ast, write)
+    local effect = write.effect
+    if not effect then return false end
+    if write.confirmedAt == vm.generation then return true end
+    local callee, complete = vm:evaluate(uri, ast.first[write.target])
+    if not complete or not callee or not ls.vm.isSignature(callee) then return false end
+    for _, item in ipairs(callee.effects or {}) do
+        if item.uri == effect.uri and item.node == effect.node then
+            write.confirmedAt = vm.generation
+            return true
+        end
+    end
+    return false
+end
+
+---@param vm VM
+---@param source Uri
+---@param ast LuaParser.Ast
+---@param calls integer[]
+---@param name string
+---@return VM.Graph?
+local function globalWriteGraph(vm, source, ast, calls, name)
+    local graph = vm.graphs[source]
+    if graph?.flowReady then return graph end
+    local effects = shapes(vm)
+    for _, call in ipairs(calls) do
+        for _, effect in ipairs(effects) do
+            if effect.key then
+                local receiver, key = writeArguments(ast, call, effect)
+                if key and ast.kind[key] == 'string' and ast.data[key] == name then
+                    graph = graph or assert(vm:getBindings(source))
+                    if (graph.fieldReadScopes[receiver] or ast.root) == ast.root
+                    and matchesName(vm, candidateName(ast, graph, ast.first[call]), effect) then
+                        return vm:getGraph(source)
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+--- 从静态字符串参数中按需核对当前共享环境的真实写入。
+---@param vm VM
+---@param name string
+---@param uri Uri
+---@param offset? integer
+---@return VM.Declarations?
+function ls.vm.signatureGlobals(vm, name, uri, offset)
+    local candidates = vm:getDeclarations('write-key:' .. name)
+    if not candidates or not vm:getDeclarations('writes:declaration') then return nil end
+    vm.checkingWrites = vm.checkingWrites or {}
+    if vm.checkingWrites[name] then return nil end
+    vm.checkingWrites[name] = true
+    local results
+    for source, calls in pairs(candidates) do
+        local ast = assert(vm.files[source])
+        local graph = globalWriteGraph(vm, source, ast, calls, name)
+        if not graph then goto continue end
+        for _, call in ipairs(calls) do
+            for _, write in ipairs(graph.callWrites?[call] or {}) do
+                local node = write.keyNode
+                if node and ast.data[node] == name and ast.kind[node] == 'string'
+                and write.scope == ast.root and graph.definiteCalls?[write]
+                and (source ~= uri or not offset or write.finish <= offset)
+                and ls.vm.confirmSignatureWrite(vm, source, ast, write) then
+                    local base, complete = vm:evaluate(source, write.receiver)
+                    if complete and base == vm.environment then
+                        graph.confirmedGlobals = graph.confirmedGlobals or {}
+                        graph.confirmedGlobals[node] = write
+                        results = results or {}
+                        results[source] = results[source] or {}
+                        table.insert(results[source], node)
+                    end
+                end
+            end
+        end
+        ::continue::
+    end
+    vm.checkingWrites[name] = nil
+    return results
+end

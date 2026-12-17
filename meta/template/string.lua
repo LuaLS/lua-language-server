@@ -45,6 +45,7 @@ function string.dump(f) end
 function string.find(s, pattern, init, plain) end
 
 ---#DES 'string.format'
+---@tag $Format s
 ---@param s string|number
 ---@param ... any
 ---@return string
@@ -55,14 +56,14 @@ function string.format(s, ...) end
 ---#if VERSION <= 5.3 then
 ---@param s       string|number
 ---@param pattern string|number
----@return fun():string, ...
+---@return fun(): (string|integer, ...: string|integer)
 ---@nodiscard
 function string.gmatch(s, pattern) end
 ---#else
 ---@param s       string|number
 ---@param pattern string|number
 ---@param init?   integer
----@return fun():string, ...
+---@return fun(): (string|integer, ...: string|integer)
 function string.gmatch(s, pattern, init) end
 ---#end
 

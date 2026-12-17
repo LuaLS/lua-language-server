@@ -20,5 +20,6 @@
 --- 内部（provider 侧）补全项；textEdit / additionalTextEdits 使用字节偏移
 --- capability 层在返回给客户端前将其转换为带正确编码的 LSP.Range
 ---@class CompletionItem : LSP.CompletionItem
+---@field metadata? Feature.Completion.Metadata
 ---@field textEdit? TextEdit
 ---@field additionalTextEdits? TextEdit[]

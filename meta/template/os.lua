@@ -60,11 +60,13 @@ function os.execute(command) end
 ---#if VERSION <= 5.1 and not JIT then
 ---#DES 'os.exit<5.1'
 ---@param code? integer
+---@return never
 function os.exit(code, close) end
 ---#else
 ---#DES 'os.exit>5.2'
 ---@param code?  boolean|integer
 ---@param close? boolean
+---@return never
 function os.exit(code, close) end
 ---#end
 

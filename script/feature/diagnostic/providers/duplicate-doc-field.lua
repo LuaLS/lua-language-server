@@ -27,11 +27,13 @@ function M.keyOf(ast, entry)
     end
 end
 
+---@async
 ---@param ast LuaParser.Ast
 ---@param left integer
 ---@param right integer
+---@param checkpoint async fun()
 ---@return boolean
-local function sameFunctionType(ast, left, right)
+local function sameFunctionType(ast, left, right, checkpoint)
     local pending = { {
         left   = left,
         right  = right,
@@ -39,6 +41,7 @@ local function sameFunctionType(ast, left, right)
     } }
     local index = 1
     while index <= #pending do
+        checkpoint()
         local pair = pending[index]
         index = index + 1
         local leftKind = ast.kind[pair.left]
@@ -56,6 +59,7 @@ local function sameFunctionType(ast, left, right)
         local leftChild = ast.first[pair.left]
         local rightChild = ast.first[pair.right]
         while leftChild and rightChild do
+            checkpoint()
             pending[#pending+1] = {
                 left   = leftChild,
                 right  = rightChild,
@@ -77,15 +81,18 @@ end
 local function duplicateDocFieldProvider(param, callback)
     local ast = param.ast
     local reported = {}
+    local checkpoint = ls.await.step(500)
     for node, kind in ipairs(ast.kind) do
-        if kind == 'class' then
+        checkpoint()
+        if kind == 'class' or kind == 'cat-declareclass' then
             local group = ast.annotationGroups[node]
-            ---@type table<string, { key: integer, start: integer, finish: integer, functionType?: integer }[]>
+            ---@type table<string, { key: integer, start: integer, finish: integer, direction?: string, functionType?: integer }[]>
             local groups = {}
             local annotation = ast.next[node]
             while group and annotation and ast.annotationGroups[annotation] == group
-            and ast.kind[annotation] ~= 'class'
+            and ast.kind[annotation] ~= 'class' and ast.kind[annotation] ~= 'cat-declareclass'
             do
+                checkpoint()
                 if ast.kind[annotation] == 'cat-field' then
                     local entry = ast.first[annotation]
                     if entry then
@@ -101,6 +108,7 @@ local function duplicateDocFieldProvider(param, callback)
                                 local start, finish = guide.getRange(ast, keyNode)
                                 list[#list+1] = {
                                     key          = keyNode,
+                                direction = ast.data[annotation],
                                     start        = start,
                                     finish       = finish,
                                     functionType = value and ast.kind[value] == 'cat-function' and value or nil,
@@ -112,16 +120,20 @@ local function duplicateDocFieldProvider(param, callback)
                 annotation = ast.next[annotation]
             end
             for keyText, list in pairs(groups) do
+                checkpoint()
                 if #list >= 2 then
                     for index, item in ipairs(list) do
                         local other
                         for otherIndex, candidate in ipairs(list) do
-                            if index ~= otherIndex then
+                            checkpoint()
+                            if index ~= otherIndex
+                            and not (item.direction == 'set' and candidate.direction == 'get')
+                            and not (item.direction == 'get' and candidate.direction == 'set') then
                                 local itemFunctionType = item.functionType
                                 local candidateFunctionType = candidate.functionType
                                 if itemFunctionType then
                                     if candidateFunctionType then
-                                        if sameFunctionType(ast, itemFunctionType, candidateFunctionType) then
+                                        if sameFunctionType(ast, itemFunctionType, candidateFunctionType, checkpoint) then
                                             other = candidate
                                             break
                                         end
@@ -139,12 +151,12 @@ local function duplicateDocFieldProvider(param, callback)
                                 level   = 0,
                                 start   = item.start,
                                 finish  = item.finish,
-                                message = 'Duplicate field `{}`.' % { keyText },
+                                message = ~'Duplicate field `{}`.' % { keyText },
                                 related = { {
                                     uri     = param.uri,
                                     start   = other.start,
                                     finish  = other.finish,
-                                    message = 'Previous field definition.',
+                                    message = ~'Previous field definition.',
                                 } },
                             }
                         end

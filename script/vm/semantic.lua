@@ -59,10 +59,21 @@ local moduleReturnGuard = {
 ---@return VM.Value? value
 ---@return boolean complete
 function M:getModuleReturn(uri)
+    -- 即使暂时取不到返回值，调用方也可能缓存了回退结果。
+    local observed = self.observedModules[uri]
+    if not observed then
+        self.observedModules[uri] = true
+    end
+    local ast = self:getCurrentSnapshot(uri)
+    if not ast then
+        return nil, false
+    end
+    if observed and observed ~= true then
+        return observed, true
+    end
     return self:withEvaluation(function (context)
-        local ast = self:getCurrentSnapshot(uri)
         local active = context.activeModules
-        if not ast or active[uri] then
+        if active[uri] then
             return nil, false
         end
         active[uri] = true
@@ -83,7 +94,7 @@ function M:getModuleReturn(uri)
         if not complete then
             return nil, false
         end
-        return ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, result)
+        return ls.vm.evaluateModuleValue(context, uri, ast, value, result)
     end)
 end
 
@@ -132,6 +143,9 @@ local function intersectAssertionMember(value, constraint)
     if left == 'number' and (right == 'integer' or right == 'float') then
         return constraint, true
     end
+    if ls.vm.asType(value)?.classes and ls.vm.isBasicType(right) then
+        return value, ls.vm.canCast(value, constraint) ~= false
+    end
     if not ls.vm.isBasicType(left) or not ls.vm.isBasicType(right) then
         return value, true
     end
@@ -154,6 +168,37 @@ local function intersectAssertion(value, constraint)
         end
     end
     return members
+end
+
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param nodeId integer
+---@param value? VM.Value
+---@param comparisons? VM.FlowCallComparison[]
+---@return VM.Value?
+local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
+    comparisons = comparisons or graph.flowReads[nodeId]?.callComparisons
+    if not comparisons or graph.capturedWrites[graph.definitions[nodeId]] then
+        return value
+    end
+    local ast = assert(vm.files[uri])
+    for _, fact in ipairs(comparisons) do
+        local callee, complete = vm:evaluate(uri, assert(ast.first[fact.call]))
+        if complete then
+            local constraint, matched = ls.vm.comparedCallParameter(callee, value, fact.value, fact.equal)
+            if matched then
+                local expanded, resolved = ls.vm.expandAliases(value)
+                if resolved then
+                    local narrowed = intersectAssertion(expanded, constraint)
+                    if narrowed.n > 0 then
+                        value = narrowed:result()
+                    end
+                end
+            end
+        end
+    end
+    return value
 end
 
 ---@param value? VM.Value
@@ -213,10 +258,8 @@ function ls.vm.applyCastSequence(vm, uri, ast, value, sequence)
             members:add(optional and nil or castType)
             value = members:result()
         elseif action.mode == 'remove' then
-            if optional then
-                value = removeCastMember(value, 'nil')
-            elseif ast.kind[action.node] == 'cat-name' then
-                local name = ls.vm.asType(castType)?.type
+            if optional or ast.kind[action.node] == 'cat-name' then
+                local name = castType == nil and 'nil' or ls.vm.asType(castType)?.type
                 if name then
                     value = removeCastMember(value, name)
                 end
@@ -250,6 +293,54 @@ local function applyCastReads(vm, uri, graph, nodeId, value)
         members:add(result)
     end
     return members:result(), true
+end
+
+---@param callee? VM.Value
+---@param index integer
+---@return boolean
+local function hasTruthAssertion(callee, index)
+    if ls.vm.isSignature(callee) then
+        ---@cast callee VM.Signature
+        return callee.narrowArguments?[index]?.truthy == true
+    end
+    if not ls.vm.isOverloadSet(callee) then
+        return false
+    end
+    ---@cast callee VM.OverloadSet
+    for _, signature in ipairs(callee.signatures) do
+        if not signature.narrowArguments?[index]?.truthy then
+            return false
+        end
+    end
+    return #callee.signatures > 0
+end
+
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value?
+local function narrowCallAssertions(vm, uri, graph, nodeId, value)
+    local calls = graph.flowReads[nodeId]?.callAssertions
+    if not calls then
+        return value
+    end
+    local narrowed, matches = ls.vm.filterTruth(value, true)
+    if matches == nil or matches and rawequal(narrowed, value) then
+        return value
+    end
+    local ast = assert(vm.files[uri])
+    for _, assertion in ipairs(calls) do
+        local callee, complete = vm:evaluate(uri, assert(ast.first[assertion.call]))
+        if complete and hasTruthAssertion(callee, assertion.index) then
+            if not matches then
+                return ls.vm.typeValue('never')
+            end
+            return narrowed
+        end
+    end
+    return value
 end
 
 ---@param vm VM
@@ -300,7 +391,9 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     if not matches then
         return ls.vm.typeValue('never'), true
     end
-    local cast, complete = applyCastReads(vm, uri, graph, nodeId, result)
+    local asserted = narrowCallAssertions(vm, uri, graph, nodeId, result)
+    asserted = ls.vm.narrowTerminalGuards(vm, uri, graph, nodeId, asserted)
+    local cast, complete = applyCastReads(vm, uri, graph, nodeId, asserted)
     if not complete then
         return nil, false
     end
@@ -308,7 +401,18 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     if comparable == nil then
         return nil, false
     end
-    local fieldNarrowed, fieldComplete = ls.vm.narrowFieldComparisons(vm, graph, nodeId, compared)
+    local callNarrowed = narrowCallComparisons(vm, uri, graph, nodeId, compared)
+    if not graph.castReads[nodeId] and not rawequal(callNarrowed, compared) then
+        local filtered, consistent = ls.vm.narrowRead(graph, nodeId, callNarrowed)
+        if consistent == nil then
+            return nil, false
+        end
+        if not consistent then
+            return ls.vm.typeValue('never'), true
+        end
+        callNarrowed = filtered
+    end
+    local fieldNarrowed, fieldComplete = ls.vm.narrowFieldComparisons(vm, graph, nodeId, callNarrowed)
     if not fieldComplete then
         return nil, false
     end
@@ -332,21 +436,14 @@ local function evaluateNamedVariadicValue(context, uri, ast, graph, functionNode
     if not signature then
         return nil, false
     end
-    local fixedParameters = 0
-    local parameterList = ast.first[functionNode]
-    local parameter = parameterList and ast.first[parameterList]
-    while parameter do
-        if ast.kind[parameter] == 'vararg-param' then
-            break
-        end
-        if ast.kind[parameter] == 'param' then
-            fixedParameters = fixedParameters + 1
-        end
-        parameter = ast.next[parameter]
-    end
+    local fixedCount = ls.vm.fixedParameterCount(ast, functionNode)
     ---@param member VM.Signature
     ---@return VM.Value
     local function makePack(member)
+        local fixedParameters = fixedCount
+        if ls.vm.hasExplicitReceiver(ast, member) and ls.vm.isMethodSignature(context.vm, member) then
+            fixedParameters = fixedParameters + 1
+        end
         local integer = assert(ls.vm.typeValue('integer'))
         local indexers = {}
         local variadic = member.variadic
@@ -441,24 +538,142 @@ end
 
 ---@param context VM.Evaluation
 ---@param uri Uri
+---@param graph VM.Graph
+---@param sources integer[]
+---@param declaration integer
+---@param declared? VM.Value
+---@return VM.Value?
+local function narrowDefaultAssignment(context, uri, graph, sources, declaration, declared)
+    if sources[1] == declaration or graph.castTargets[declaration] then
+        return declared
+    end
+    local nonNil, hasValue, hasNil, complete = ls.vm.splitNil(declared)
+    if not complete or not hasValue or not hasNil then
+        return declared
+    end
+    local ast = assert(context.vm.files[uri])
+    for _, source in ipairs(sources) do
+        local assigned = graph.declaredInitializers[source]
+        if source == declaration or type(assigned) ~= 'number' then
+            return declared
+        end
+        while ast.kind[assigned] == 'paren' do
+            assigned = ast.first[assigned]
+        end
+        if ast.kind[assigned] ~= 'binary' or ast.data[assigned] ~= 'or' then
+            return declared
+        end
+        local left = ast.first[assigned]
+        local fallback = ast.next[left]
+        while ast.kind[left] == 'paren' do
+            left = ast.first[left]
+        end
+        if graph.definitions[left] ~= declaration then
+            return declared
+        end
+        local value, resolved = ls.vm.evaluateNode(context, uri, fallback)
+        if not resolved then
+            return declared
+        end
+        local _, valueExists, valueMayBeNil, valueComplete = ls.vm.splitNil(value)
+        if not valueComplete or not valueExists or valueMayBeNil or not ls.vm.isSubtype(value, nonNil) then
+            return declared
+        end
+    end
+    return nonNil
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param graph VM.Graph
+---@param read integer
+---@param declaration integer
+---@param declared? VM.Value
+---@return VM.Value?
+local function narrowDeclaredLocalAtRead(context, uri, graph, read, declaration, declared)
+    local comparisons = graph.flowReads[read]?.initialCallComparisons
+    local sources = graph.valueReads[read]
+    if not sources or #sources == 0 then
+        return declared
+    end
+    if not comparisons then
+        return narrowDefaultAssignment(context, uri, graph, sources, declaration, declared)
+    end
+    local initial = narrowCallComparisons(context.vm, uri, graph, read, declared, comparisons)
+    if rawequal(initial, declared) then
+        return declared
+    end
+    local merged = ls.vm.createUnion()
+    merged:add(initial)
+    for _, source in ipairs(sources) do
+        if source ~= declaration then
+            local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
+            if not complete or not ls.vm.isSubtype(value, declared) then
+                return declared
+            end
+            merged:add(value)
+        end
+    end
+    return merged:result()
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
 ---@param nodeId integer
+---@param fieldKey? string
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateInitializer(context, uri, nodeId)
+---@return boolean? skipNarrowing
+local function evaluateInitializer(context, uri, nodeId, fieldKey)
     local vm = context.vm
     local ast = assert(vm.files[uri])
     local kind = ast.kind[nodeId]
     if kind == 'table' then
         return ls.vm.evaluateTable(context, uri, ast, nodeId)
     end
+    if kind == 'function' then
+        -- 声明签名只用词法绑定。只有缺少返回注解且可推断时才需要函数体的控制流。
+        local graph = assert(vm:getBindings(uri))
+        local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
+        if complete and signature and not ls.vm.isOverloadSet(signature) then
+            ---@cast signature VM.Signature
+            if signature.canInferReturns and ast.kind[graph.signatures[nodeId]] ~= 'cat-reference' then
+                ls.vm.inferFunctionReturns(context, uri, ast, assert(vm:getGraph(uri)), nodeId, signature)
+            end
+        end
+        return signature, complete
+    end
+    -- 调用节点本身没有词法声明，由被调函数和实参按需请求各自的流分析。
+    if ls.vm.isCall(kind) then
+        return ls.vm.evaluateCall(context, uri, ast, nodeId)
+    end
+    if kind == 'read' and not vm.graphs[uri]?.flowReady then
+        local bindings = assert(vm:getBindings(uri))
+        local name = ls.vm.sharedGlobalName(bindings, ast, nodeId)
+        -- 裸全局名没有局部收窄主体。仍按当前读点查写入，遇到环境重绑或相关 cast 则走完整流分析。
+        if name and not bindings.environmentBindings[nodeId]
+        and not next(bindings.implicitEnvironmentWrites) and not bindings.environmentCastNames[name] then
+            local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, nil, fieldKey)
+            return value, complete, true
+        end
+    end
     local graph = assert(vm:getGraph(uri))
     local declaration = graph.definitions[nodeId]
     local annotation = declaration and graph.declaredTypes[declaration]
-    if annotation then
-        return ls.vm.evaluateType(vm, uri, annotation)
-    end
-    if declaration and graph.parameters[declaration] then
-        return ls.vm.evaluateParameter(vm, uri, ast, graph, declaration)
+    local slot = declaration and graph.parameters[declaration]
+    local assigned = slot and graph.valueReads[nodeId] and graph.reassignedLocals[declaration]
+                 and not graph.signatures[slot.functionNode]
+    if declaration and (annotation or slot and not assigned) then
+        local declared, complete
+        if annotation then
+            declared, complete = ls.vm.evaluateType(vm, uri, annotation)
+        else
+            declared, complete = ls.vm.evaluateParameter(vm, uri, ast, graph, declaration)
+        end
+        if not complete then
+            return declared, complete
+        end
+        return narrowDeclaredLocalAtRead(context, uri, graph, nodeId, declaration, declared), true
     end
     if declaration and graph.loopVariables[declaration] then
         return ls.vm.evaluateLoopVariable(context, uri, ast, graph, declaration)
@@ -467,29 +682,32 @@ local function evaluateInitializer(context, uri, nodeId)
     if variadicFunction then
         return evaluateNamedVariadicValue(context, uri, ast, graph, variadicFunction)
     end
-    if kind == 'function' then
-        local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId)
-        if complete and signature and not ls.vm.isOverloadSet(signature) then
-            ---@cast signature VM.Signature
-            ls.vm.inferFunctionReturns(context, uri, ast, graph, nodeId, signature)
-        end
-        return signature, complete
-    end
-    if ls.vm.isCall(kind) then
-        return ls.vm.evaluateCall(context, uri, ast, nodeId)
-    end
     local sources = graph.definitions[nodeId] and graph.valueReads[nodeId]
     if sources == false then
         return ls.vm.typeValue('any'), true
     end
     if sources then
         local members = ls.vm.createUnion()
+        local nonNilSources = graph.flowReads[nodeId]?.nonNilSources
         for _, source in ipairs(sources) do
             local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
             if not complete then
                 return nil, false
             end
+            if nonNilSources?[source] then
+                local nonNil, hasValue, hasNil, resolved = ls.vm.splitNil(value)
+                if not resolved then
+                    return nil, false
+                end
+                if not hasValue then
+                    goto continue
+                end
+                if hasNil then
+                    value = nonNil
+                end
+            end
             members:add(value)
+            ::continue::
         end
         return members:result(), true
     end
@@ -600,7 +818,7 @@ local function evaluateInitializer(context, uri, nodeId)
         if name == '_ENV' then
             return vm.environment, true
         end
-        local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+        local value, complete = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, nil, fieldKey)
         if not complete then
             return nil, false
         end
@@ -698,9 +916,10 @@ end
 ---@param uri Uri
 ---@param nodeId? integer
 ---@param returnIndex? integer
+---@param fieldKey? string 共享全局表只需读取的字段，不缓存为完整接收者
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
+function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     local self = context.vm
     local ast = self.files[uri]
     if not ast or not nodeId then
@@ -732,10 +951,28 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
         return ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     end
     if kind == 'field' or kind == 'method' or kind == 'safe-field' or kind == 'safe-method' then
-        local value, complete = ls.vm.evaluateField(context, uri, ast, nodeId)
-        local graph = self.graphs[uri]
-        if complete and graph then
-            value, complete = narrowRead(self, uri, graph, nodeId, value)
+        local cached = self.values[uri]?[nodeId]
+        if cached ~= nil then
+            return cached, true
+        end
+        local active = context.active[uri] or {}
+        if active[nodeId] then
+            return nil, false
+        end
+        context.active[uri] = active
+        active[nodeId] = true
+        local ok, value, complete, _, skipNarrowing = pcall(ls.vm.evaluateField, context, uri, ast, nodeId)
+        active[nodeId] = nil
+        if not ok then
+            error(value, 0)
+        end
+        if complete and not skipNarrowing then
+            value, complete = narrowRead(self, uri, assert(self:getGraph(uri)), nodeId, value)
+        end
+        if complete and value ~= nil then
+            local values = self.values[uri] or {}
+            values[nodeId] = value
+            self.values[uri] = values
         end
         return value, complete
     end
@@ -762,16 +999,25 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex)
     end
     context.active[uri] = active
     active[nodeId] = true
-    local ok, value, complete = pcall(evaluateInitializer, context, uri, nodeId)
+    local ok, value, complete, skipNarrowing = pcall(evaluateInitializer, context, uri, nodeId, fieldKey)
     active[nodeId] = nil
     if not ok then
         error(value, 0)
     end
-    if complete and kind == 'read' then
-        local graph = assert(self.graphs[uri])
+    if complete and kind == 'read' and self.graphs[uri]?.implicitMethodReads[nodeId] then
+        local class = ls.vm.asType(value)
+        if class?.prototype then
+            local instance = ls.vm.createType(class.type, class.classes)
+            instance.owner, instance.generation = self, self.valueGeneration
+            instance.arguments = class.arguments
+            value = instance
+        end
+    end
+    if complete and kind == 'read' and not skipNarrowing then
+        local graph = assert(self:getGraph(uri))
         value, complete = narrowRead(self, uri, graph, nodeId, value)
     end
-    if complete and value ~= nil then
+    if complete and value ~= nil and not fieldKey then
         values = self.values[uri] or {}
         values[nodeId] = value
         self.values[uri] = values
@@ -781,7 +1027,7 @@ end
 
 --- 对快照节点求值，并区分结果为 nil 与未能完成求值。
 ---@param uri Uri
----@param nodeId integer
+---@param nodeId? integer
 ---@return VM.Value? value
 ---@return boolean complete
 function M:evaluate(uri, nodeId)
@@ -832,7 +1078,7 @@ end
 function ls.vm.evaluateDeclaration(context, uri, nodeId)
     local vm = context.vm
     local ast = assert(vm.files[uri])
-    local graph = assert(vm:getGraph(uri))
+    local graph = assert(vm:getBindings(uri))
     local declared = graph.declaredTypes[nodeId]
     if declared then
         return ls.vm.evaluateType(vm, uri, declared)
@@ -888,10 +1134,11 @@ end
 --- 求字段写入目标写入的值。
 ---@param uri Uri
 ---@param nodeId integer
+---@param bindings? table<string, VM.ValuePack?>
 ---@return VM.Value? value
 ---@return boolean complete
-function M:evaluateFieldWrite(uri, nodeId)
-    local graph = self:getGraph(uri)
+function M:evaluateFieldWrite(uri, nodeId, bindings)
+    local graph = self:getBindings(uri)
     local write = graph?.fieldWritesByNode?[nodeId] or graph?.globalFieldWritesByNode?[nodeId]
     if not write then
         return nil, false
@@ -899,7 +1146,8 @@ function M:evaluateFieldWrite(uri, nodeId)
     if write.initializer == true then
         return nil, true
     end
-    if type(write.initializer) ~= 'number' then
+    local initializer = write.initializer
+    if type(initializer) ~= 'number' then
         return nil, false
     end
     return self:withEvaluation(function (context)
@@ -909,7 +1157,13 @@ function M:evaluateFieldWrite(uri, nodeId)
         end
         context.active[uri] = active
         active[nodeId] = true
-        local ok, value, complete = pcall(ls.vm.evaluateNode, context, uri, write.initializer, write.returnIndex)
+        local ast = self.files[uri]
+        local ok, value, complete
+        if bindings and graph and ast and ast.kind[initializer] == 'function' then
+            ok, value, complete = pcall(ls.vm.evaluateFunction, self, uri, ast, graph, initializer, bindings)
+        else
+            ok, value, complete = pcall(ls.vm.evaluateNode, context, uri, initializer, write.returnIndex)
+        end
         active[nodeId] = nil
         if not ok then
             error(value, 0)

@@ -44,13 +44,18 @@ TEST_HOVER([[
 local <?m?> = math.max(1.5, 2)
 ]], 'local m: 1.5')
 
----@async
-local function checkPcallHover(catched, uri)
-    for index, expected in ipairs { 'local ok: true | false', 'local a: 1 | string', "local b: 'a' | nil" } do
-        local hover = ls.feature.hover(uri, catched['?'][index][1])
-        lt.assertEquals(hover?.items?[1]?.label, expected)
+local function expectReturnHover(labels)
+    ---@async
+    local function check(catched, uri)
+        for index, expected in ipairs(labels) do
+            local hover = ls.feature.hover(uri, catched['?'][index][1])
+            lt.assertEquals(hover?.items?[1]?.label, expected)
+        end
     end
+    return check
 end
+
+local checkPcallHover = expectReturnHover { 'local ok: true | false', 'local a: 1 | string', "local b: 'a' | nil" }
 
 TEST_FRAME([[
 --!include pcall
@@ -61,25 +66,25 @@ local ok, a, b = pcall(f)
 print(ok<??>, a<??>, b<??>)
 ]], checkPcallHover)
 
-TEST_HOVER([[
+TEST_FRAME([[
 --!include pcall
 local function f()
     return 1, 'a'
 end
 local function msgh(err) end
 local ok, a, b = xpcall(f, msgh)
-print(a<??>)
-]], 'local a: 1 | string')
+print(ok<??>, a<??>, b<??>)
+]], checkPcallHover)
 
-TEST_HOVER([[
+TEST_FRAME([[
 --!include cowrap
 local function f()
     return 1, 'a'
 end
 local co = coroutine.wrap(f)
 local x, y = co()
-print(x<??>)
-]], 'local x: 1')
+print(x<??>, y<??>)
+]], expectReturnHover { 'local x: 1', "local y: 'a'" })
 
 TEST_HOVER([[
 --!include osdate

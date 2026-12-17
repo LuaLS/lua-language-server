@@ -18,28 +18,29 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function closeNonObjectProvider(param, callback)
     local ast = param.ast
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'local' then
-            local _, values = assignment.split(ast, node)
-            local name = ast.first[node]
-            local index = 0
-            while name and ast.kind[name] == 'name' do
-                index = index + 1
-                local attribute = ast.first[name]
-                if  ast.kind[attribute] == 'attribute'
-                and ast.data[attribute] == 'close'
-                and not hasValue(ast, values, index) then
-                    local start, finish = guide.getRange(ast, name)
-                    callback {
-                        code    = 'close-non-object',
-                        level   = 0,
-                        start   = start,
-                        finish  = finish,
-                        message = 'Cannot close a value of this type. (Unless set `__close` meta method)',
-                    }
-                end
-                name = ast.next[name]
+    local checkpoint = ls.await.step(500)
+    for _, node in ipairs(param.nodes['local'] or {}) do
+        checkpoint()
+        local values = select(2, assignment.split(ast, node))
+        local name = ast.first[node]
+        local index = 0
+        while name and ast.kind[name] == 'name' do
+            checkpoint()
+            index = index + 1
+            local attribute = ast.first[name]
+            if  ast.kind[attribute] == 'attribute'
+            and ast.data[attribute] == 'close'
+            and not hasValue(ast, values, index) then
+                local start, finish = guide.getRange(ast, name)
+                callback {
+                    code    = 'close-non-object',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = ~'Cannot close a value of this type. (Unless set `__close` meta method)',
+                }
             end
+            name = ast.next[name]
         end
     end
 end

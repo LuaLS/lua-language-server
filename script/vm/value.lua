@@ -33,7 +33,7 @@ function ls.vm.valueType(value)
         end
         local union = ls.vm.asUnion(value)
         if union then
-            return ls.vm.viewValue(union)
+            return ls.vm.viewBoundValue(union)
         end
         return ls.vm.asType(value)?.type or 'table'
     end
@@ -41,6 +41,7 @@ function ls.vm.valueType(value)
 end
 
 local viewValue
+local preserveAliases = {}
 
 ---@param entries string[]
 ---@param multiline? boolean
@@ -61,7 +62,7 @@ end
 
 --- 展示联合或结构化表值，递归时传递当前路径上的已展示表。
 ---@param value table
----@param seen table<table, true>
+---@param seen table<table|string, true>
 ---@param singleQuoted? boolean
 ---@param multiline? boolean
 ---@return string
@@ -71,15 +72,20 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
     end
     local union = ls.vm.asUnion(value)
     if union then
-        local names = {}
-        for index, member in union:each() do
+        local names, shown = {}, {}
+        for _, member in union:each() do
             local abstract = ls.vm.asType(member)
             local structured = abstract?.array or abstract?.tuple or abstract?.indexer
-                            or abstract?.indexers or abstract?.fields or abstract?.arguments
+                            or abstract?.indexers or abstract?.fields or abstract?.arguments or abstract?.aliases
                             or abstract?.type == 'imaginary'
-            names[index] = structured and viewValue(member, seen, singleQuoted, multiline)
-                        or type(member) == 'table' and ls.vm.valueType(member)
-                        or viewValue(member, seen, singleQuoted, multiline)
+            local name = structured and viewValue(member, seen, singleQuoted, multiline)
+                      or type(member) == 'table' and ls.vm.valueType(member)
+                      or viewValue(member, seen, singleQuoted, multiline)
+            -- 不同的表对象或透明别名可以有相同的展示文本，内部类型名仍保留各成员。
+            if seen[preserveAliases] or not shown[name] then
+                shown[name] = true
+                names[#names+1] = name
+            end
         end
         return table.concat(names, ' | ')
     end
@@ -97,7 +103,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
         return '0' .. text .. 'i'
     end
     local arguments = abstract?.arguments
-    if arguments then
+    if arguments and arguments.n > 0 then
         local entries = {}
         for index = 1, arguments.n do
             entries[index] = viewValue(arguments[index], seen, singleQuoted, multiline)
@@ -106,11 +112,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
     end
     local array = abstract?.array
     if array then
-        local element = viewValue(array[1], seen, singleQuoted, multiline)
-        if ls.vm.asUnion(array[1]) then
-            return '({})[]' % { element }
-        end
-        return '{}[]' % { element }
+        return '{}[]' % { viewValue(array[1], seen, singleQuoted, multiline, true) }
     end
     local indexer = abstract?.indexer
     local indexers = abstract?.indexers
@@ -233,11 +235,12 @@ end
 
 --- 展示快照值，保留联合成员的顺序；自引用位置展示为类型名。
 ---@param value? VM.Value
----@param seen? table<table, true>
+---@param seen? table<table|string, true>
 ---@param singleQuoted? boolean
 ---@param multiline? boolean
+---@param arrayElement? boolean
 ---@return string
-function viewValue(value, seen, singleQuoted, multiline)
+function viewValue(value, seen, singleQuoted, multiline, arrayElement)
     if type(value) == 'table' then
         if seen?[value] then
             local abstract = ls.vm.asType(value)
@@ -247,9 +250,23 @@ function viewValue(value, seen, singleQuoted, multiline)
             return abstract?.type or 'table'
         end
         seen = seen or {}
+        local alias = ls.vm.asType(value)
+        if alias and alias.aliases and not seen[preserveAliases] and not seen[alias.type] then
+            local expanded = ls.vm.displayValue(value)
+            if not rawequal(value, expanded) then
+                -- 递归记录每次展开都会生成新对象，沿当前展示路径保留别名边界。
+                seen[alias.type] = true
+                local text = viewValue(expanded, seen, singleQuoted, multiline, arrayElement)
+                seen[alias.type] = nil
+                return text
+            end
+        end
         seen[value] = true
         local text = viewTableValue(value, seen, singleQuoted, multiline)
         seen[value] = nil
+        if arrayElement and ls.vm.asUnion(value) then
+            return '(' .. text .. ')'
+        end
         return text
     end
     if type(value) == 'string' then
@@ -266,6 +283,13 @@ function viewValue(value, seen, singleQuoted, multiline)
         return text
     end
     return tostring(value)
+end
+
+--- 类型运算和内部排序使用绑定名，不触发展示用的别名求值。
+---@param value? VM.Value
+---@return string
+function ls.vm.viewBoundValue(value)
+    return viewValue(value, { [preserveAliases] = true })
 end
 
 --- 展示快照值，保留联合成员的顺序。

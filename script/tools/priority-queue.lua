@@ -1,4 +1,5 @@
 ---@class PriorityQueue
+---@field private scores table<any, number?>
 local M = {}
 M.__index = M
 
@@ -28,16 +29,18 @@ function M:remove(value)
     self.orderedValues = nil
 end
 
+---@param self PriorityQueue
 ---@return any[]
-function M:toArray()
+function M.toArray(self)
     if not self.orderedValues then
+        local scores = self.scores
         self.orderedValues = {}
-        for value in pairs(self.scores) do
+        for value in pairs(scores) do
             self.orderedValues[#self.orderedValues+1] = value
         end
         table.sort(self.orderedValues, function (a, b)
-            local scoreA = self.scores[a]
-            local scoreB = self.scores[b]
+            local scoreA = scores[a]
+            local scoreB = scores[b]
             if scoreA == scoreB then
                 return self.orders[a] < self.orders[b]
             else
@@ -67,9 +70,7 @@ local API = {}
 
 ---@return PriorityQueue
 function API.create()
-    local self = setmetatable({}, M)
-    self:init()
-    return self
+    return setmetatable({ scores = {}, orders = {} }, M)
 end
 
 return API

@@ -1,14 +1,49 @@
+local observer
+local time = require 'bee.time'
+
 ---@class Await
 local M = {}
 
 ---@type fun(traceback: string)
 local errorHandler = function () end
 
----@type fun(time: number, callback: fun())?
+---@type fun(time: number, callback: fun(), background?: boolean)?
 local waker
 
+local slowStepCount = 0
+local background = setmetatable({}, { __mode = 'k' })
+local interrupt = rawget(debug, 'interrupt')
+
 local function presume(co, ...)
+    local previous = slowStepCount
+    local started = time.monotonic()
+    local hooks = observer
+    local caller = coroutine.running()
+    if hooks then
+        hooks.pause(caller)
+        hooks.resume(co)
+    end
     local suc, err = coroutine.resume(co, ...)
+    if hooks then
+        hooks.pause(co)
+        hooks.resume(caller)
+    end
+    if suc and interrupt and interrupt(co) then
+        local wake = assert(waker)
+        wake(0, function ()
+            if coroutine.status(co) == 'suspended' then presume(co) end
+        end, background[co])
+    end
+    local elapsed = time.monotonic() - started
+    if elapsed > 100 and previous == slowStepCount then
+        slowStepCount = slowStepCount + 1
+        local message = ('Coroutine ran for %.0f ms without yielding.'):format(elapsed)
+        if coroutine.status(co) == 'suspended' then
+            log.warn(debug.traceback(co, message, 0))
+        else
+            log.warn(debug.traceback(message, 2))
+        end
+    end
     if not suc then
         errorHandler(debug.traceback(co, err))
         coroutine.close(co)
@@ -18,25 +53,84 @@ end
 ---@class Await.API
 local API = {}
 
+--- 注册协程恢复与暂停时的计时钩子。
+---@param hooks { resume: fun(co: thread), pause: fun(co: thread) }
+function API.observeExecution(hooks)
+    observer = hooks
+end
+
+--- 将当前任务后续的唤醒放入后台队列。
+function API.background()
+    background[coroutine.running()] = true
+end
+
+local function resumeReady(co, ...)
+    local wake = waker
+    if background[co] and wake then
+        local args = table.pack(...)
+        wake(0, function ()
+            if coroutine.status(co) == 'suspended' then
+                presume(co, table.unpack(args, 1, args.n))
+            end
+        end, true)
+    else
+        presume(co, ...)
+    end
+end
+
 --当前协程休眠一会儿
 ---@async
 ---@param time number
 function API.sleep(time)
-    if not waker then
+    local sleepWaker = waker
+    if not sleepWaker then
         error('需要先试用 setSleepWaker 设置唤醒器')
+        return
     end
     if not coroutine.isyieldable() then
         errorHandler(debug.traceback('当前协程无法让出！'))
         return
     end
     local co = coroutine.running()
-    waker(time, function ()
+    sleepWaker(time, function ()
         if coroutine.status(co) ~= 'suspended' then
             return
         end
-        presume(co)
-    end)
+        if time > 0 then
+            resumeReady(co)
+        else
+            presume(co)
+        end
+    end, background[co])
     coroutine.yield()
+end
+
+---@async
+---@param steps? integer
+local function yieldStep(steps)
+    if (not steps or steps > 0) and coroutine.isyieldable() then
+        API.sleep(0)
+    end
+end
+
+--- 创建计步闭包，达到间隔时让出一轮并保留余数。
+---@param interval integer
+---@return async fun(steps?: integer)
+function API.step(interval)
+    if interval <= 1 then
+        return yieldStep
+    end
+    local remaining = interval
+    return function (steps) ---@async
+        if steps and steps <= 0 then
+            return
+        end
+        remaining = remaining - (steps or 1)
+        if remaining <= 0 then
+            remaining = interval - (-remaining % interval)
+            yieldStep()
+        end
+    end
 end
 
 --当前协程让出
@@ -55,7 +149,7 @@ function API.yield(callback)
             if coroutine.status(co) ~= 'suspended' then
                 return
             end
-            presume(co, ...)
+            resumeReady(co, ...)
         else
             fastResults = table.pack(...)
         end
@@ -88,11 +182,11 @@ function API.waitAll(callbacks)
     local count = #callbacks
     for i = 1, count do
         local callback = callbacks[i]
-        local co = coroutine.create(function ()
+        local co = coroutine.create(function () ---@async
             results[i] = { xpcall(callback, errorHandler) }
             count = count - 1
             if count == 0 and coroutine.status(cur) == 'suspended' then
-                presume(cur)
+                resumeReady(cur)
             end
         end)
         cos[i] = co
@@ -114,7 +208,7 @@ function API.setErrorHandler(handler)
 end
 
 --设置唤醒器
----@param f fun(time: number, callback: fun()) # 需要传入一个计时器实现函数。当时间到达时，实现函数需要调用 callback。
+---@param f fun(time: number, callback: fun(), background?: boolean) # 需要传入一个计时器实现函数。当时间到达时，实现函数需要调用 callback。
 function API.setSleepWaker(f)
     waker = f
 end

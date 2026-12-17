@@ -362,6 +362,15 @@ do
     check('func()', call(func))
     check('a.b.c()', call(field(field(a, 'b'), 'c')))
     check('1 or 2', binary('or', one, two))
+    check([[
+x == y
+---@cast x integer
+-- another comment
+---@cast y integer
+and z
+]], node('binary', 'and', binary('==', x, y), z,
+        node('cat-cast', nil, x, node('cat-cast-item', nil, node('cat-name', 'integer'))),
+        node('cat-cast', nil, y, node('cat-cast-item', nil, node('cat-name', 'integer')))))
     check('1 < 2', binary('<', one, two))
     check('- 1', unary('-', one))
     check('- x', unary('-', x))
@@ -811,6 +820,24 @@ return args[1] | args[2]
     } },
 }
 
+TEST [=[--[[@@@ alias(local, transparent) VisibleResult
+return c.value(false)
+]]]=] {
+    tree = { kind = 'chunk', { kind = 'cat-alias', data = '\nreturn c.value(false)\n',
+        { kind = 'cat-attributes',
+            { kind = 'cat-attribute', data = 'local' },
+            { kind = 'cat-attribute', data = 'transparent' },
+        },
+        { kind = 'cat-entry-name', data = 'VisibleResult' },
+    } },
+}
+
+TEST [=[--[[@@@ alias(unknown, transparent) Ignored
+return c.value(false)
+]]]=] {
+    tree = { kind = 'chunk', { kind = 'cat-block' } },
+}
+
 TEST [=[--[[@@@ alias(local) Hidden
 return args[1]
 ]]]=] {
@@ -1085,6 +1112,33 @@ TEST [[
         { kind = 'cat-tail', data = 'related module' },
     } },
 }
+
+TEST [[
+---@return string first, integer second # return description
+]] {
+    tree = { kind = 'chunk', { kind = 'cat-return',
+        { kind = 'cat-return-entry', { kind = 'cat-entry-name', data = 'first' }, { kind = 'cat-name', data = 'string' } },
+        { kind = 'cat-return-entry', { kind = 'cat-entry-name', data = 'second' }, { kind = 'cat-name', data = 'integer' } },
+        { kind = 'cat-tail', data = 'return description' },
+    } },
+}
+
+do
+    local ast = snapshot.parse [[
+local task = create()
+    ---@async
+    :execute(function () end)
+]]
+    assert(#ast.errors == 0)
+    local name = ast.first[ast.first[ast.root]]
+    local call = ast.next[name]
+    assert(ast.kind[call] == 'call')
+    local method = ast.first[call]
+    assert(ast.kind[method] == 'method')
+    assert(ast.data[ast.next[ast.first[method]]] == 'execute')
+    local annotation = next(ast.annotationComments)
+    assert(ast.kind[annotation] == 'cat-async')
+end
 
 TEST [[---@alias Status -2 | 0]] {
     tree = { kind = 'chunk', { kind = 'cat-alias',
@@ -1469,6 +1523,7 @@ return x]]):gsub('\n', '\r\n')
 end
 
 do
+    ---@type LuaParser.Ast
     local ast = { positions = {} }
     guide.setRange(ast, 1, 0x80000000, 0xFFFFFFFF)
     assert(ast.positions[1] < 0)
@@ -1478,4 +1533,46 @@ do
     lt.assertEquals(guide.setRange(ast, 1, -1, 0), false)
     lt.assertEquals(guide.setRange(ast, 1, 2, 1), false)
     lt.assertEquals(guide.setRange(ast, 1, 0.5, 1), false)
+end
+
+for _, separator in ipairs { '@', '#', '--' } do
+    local ast = snapshot.parse('---@async(example) a, b ' .. separator .. ' note\nlocal function run(a, b) end')
+    lt.assertEquals(#ast.errors, 0)
+    local annotation = ast.first[ast.root]
+    local attributes = ast.first[annotation]
+    local first = ast.next[attributes]
+    local second = ast.next[first]
+    lt.assertEquals(ast.kind[attributes], 'cat-attributes')
+    lt.assertEquals(ast.data[ast.first[attributes]], 'example')
+    lt.assertEquals(ast.kind[first], 'cat-async-param')
+    lt.assertEquals(ast.data[first], 'a')
+    lt.assertEquals(ast.kind[second], 'cat-async-param')
+    lt.assertEquals(ast.data[second], 'b')
+    lt.assertEquals(ast.kind[ast.next[second]], 'cat-tail')
+end
+
+do
+    local payload = 'src,  dst\t# @note  '
+    local line = '---@tag MyLib.Copy\t' .. payload
+    local code = line .. '\r\n--- Summary\n---@tag MyLib.Copy dst\n---@tag $Format\nlocal function copy() end'
+    local ast = snapshot.parse(code)
+    assert(#ast.errors == 0)
+    local first = ast.first[ast.root]
+    local name = ast.first[first]
+    local text = ast.next[name]
+    assert(ast.kind[first] == 'cat-tag' and ast.data[first] == 'MyLib.Copy')
+    assert(ast.kind[name] == 'cat-tag-name' and ast.data[name] == 'MyLib.Copy')
+    assert(ast.kind[text] == 'cat-tag-text' and ast.data[text] == payload)
+    expectRange(ast, first, 4, #line)
+    expectRange(ast, name, 8, 18)
+    expectRange(ast, text, 19, #line)
+    local second = ast.next[first]
+    assert(ast.data[second] == 'MyLib.Copy')
+    local argument = ast.next[ast.first[second]]
+    assert(ast.data[argument] == 'dst')
+    local start = assert(code:find('dst\n', 1, true)) - 1
+    expectRange(ast, argument, start, start + 3)
+    local third = ast.next[second]
+    assert(ast.data[third] == '$Format' and not ast.next[ast.first[third]])
+    assert(ast.kind[ast.next[third]] == 'local-function')
 end

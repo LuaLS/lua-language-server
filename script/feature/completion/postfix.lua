@@ -1,3 +1,12 @@
+---@param expr string
+---@return string?
+local function methodSnippet(expr)
+    local owner, method = expr:match('^([%w_.]+)[.:]([%w_]+)$')
+    if owner then
+        return 'function ' .. owner .. ':' .. method .. '($1)\n\t$0\nend'
+    end
+end
+
 local templates = {
     ['function'] = function (expr)
         return 'function ' .. expr .. '($1)\n\t$0\nend'
@@ -42,20 +51,22 @@ local templates = {
         fn, args = fn or expr, args or '$1'
         return 'if ' .. fn .. ' then ' .. fn .. '(' .. args .. ') end$0'
     end,
-    ['method'] = function (expr)
-        local owner, method = expr:match('^([%w_.]+)[.:]([%w_]+)$')
-        if owner then
-            return 'function ' .. owner .. ':' .. method .. '($1)\n\t$0\nend'
-        end
-    end,
+    ['method'] = methodSnippet,
 }
 
-ls.feature.provider.completion(function (param, action)
-    if param.inComment or param.inString then
+---@param param Feature.Completion.Param
+---@param action Feature.ProviderActions<CompletionItem>
+return function (param, action)
+    if not param.snippetSupport or param.inComment or param.inString then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$')
-    local indent, expr, name = line:match('^([ \t]*)(.-)@([%w_]+)$')
+    local line = param.lineLeft
+    local postfix = param.scope.config:get(param.uri, 'Lua.completion.postfix')
+    local indent, expr, name
+    if postfix ~= '' then
+        local pattern = postfix:gsub('(%W)', '%%%1')
+        indent, expr, name = line:match('^([ \t]*)(.-)' .. pattern .. '([%w_]*)$')
+    end
     if not name then
         indent, expr = line:match('^([ \t]*)(.-)%+%+$')
         name = '++'
@@ -81,10 +92,17 @@ ls.feature.provider.completion(function (param, action)
         push('++?', escaped .. ' = (' .. escaped .. ' or 0) + 1')
         return
     end
-    local template = templates[name]
-    local snippet = template and template(escaped)
-    if snippet then
-        action.skip()
-        push(name, snippet)
+    local matched = false
+    for label, template in pairs(templates) do
+        if label:sub(1, #name) == name then
+            local snippet = template(escaped)
+            if snippet then
+                if not matched then
+                    action.skip()
+                    matched = true
+                end
+                push(label, snippet)
+            end
+        end
     end
-end, 25)
+end

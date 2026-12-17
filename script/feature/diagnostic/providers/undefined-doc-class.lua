@@ -23,22 +23,23 @@ local function undefinedDocClassProvider(param, callback)
     local ast = param.ast
     local vm, uri = param.scope.vm, param.uri
     local types = docType.fileTypes(ast)
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'class' then
-            for _, base in ipairs(docType.classBases(ast, node)) do
-                local target = unwrapParen(ast, base)
-                if ast.kind[target] == 'cat-name' then
-                    local name = ast.data[target]
-                    if not docType.isDefined(vm, uri, types, name) then
-                        local start, finish = guide.getRange(ast, target)
-                        callback {
-                            code    = 'undefined-doc-class',
-                            level   = 0,
-                            start   = start,
-                            finish  = finish,
-                            message = 'Undefined class `{}`.' % { name },
-                        }
-                    end
+    local checkpoint = ls.await.step(500)
+    for _, node in ipairs(param.nodes['class'] or {}) do
+        checkpoint()
+        for _, base in ipairs(docType.classBases(ast, node)) do
+            checkpoint()
+            local target = unwrapParen(ast, base)
+            if ast.kind[target] == 'cat-name' then
+                local name = ast.data[target]
+                if not docType.isDefined(vm, uri, types, name) then
+                    local start, finish = guide.getRange(ast, target)
+                    callback {
+                        code    = 'undefined-doc-class',
+                        level   = 0,
+                        start   = start,
+                        finish  = finish,
+                        message = ~'Undefined class `{}`.' % { name },
+                    }
                 end
             end
         end

@@ -1,15 +1,20 @@
+local mergeVisibility = require 'parser.visibility'
 local guide = require 'parser.guide'
+local classInitializer = require 'vm.class-initializer'
 
 local declaredTypeKinds = {
     ['cat-name'] = true,
     ['cat-generic'] = true,
+    ['cat-call'] = true,
     ['cat-integer'] = true,
     ['cat-string'] = true,
     ['cat-boolean'] = true,
     ['cat-paren'] = true,
+    ['cat-reference'] = true,
     ['cat-described'] = true,
     ['cat-union'] = true,
     ['cat-intersection'] = true,
+    ['cat-subtract'] = true,
     ['cat-array'] = true,
     ['cat-index'] = true,
     ['cat-tuple'] = true,
@@ -20,35 +25,47 @@ local declaredTypeKinds = {
 local MAX_ACTIVE_LOCALS = 200
 
 ---@alias VM.GlobalFieldWrite { target: integer, name: string, path: (string|number|boolean)[], finish: integer, initializer: integer|boolean, returnIndex?: integer }
+---@alias VM.GlobalWrite { initializer: integer|boolean, finish: integer, returnIndex?: integer, conditional?: boolean, flowWrite?: VM.FieldWrite }
 ---@alias VM.NarrowArgument { truthy?: true, types?: integer[] }
----@alias VM.FieldWrite { target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[], methodVisibility?: 'public'|'private'|'protected', declaredType?: integer }
+---@alias VM.FieldWrite { confirmedAt?: integer, receiver?: integer, effect?: VM.WriteEffect, keyNode?: integer, target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[], methodVisibility?: LuaParser.Visibility, declaredType?: integer, opaqueTable?: true }
 
 ---@class VM.Graph
+---@field flowReady boolean
+---@field inheritedFlows? table<integer, true>
+---@field sharedClasses? table<integer, true>
+---@field classInitializerFields? table<integer, table<string, integer>?>
 ---@field initializers table<integer, integer|false|nil>
 ---@field definitions table<integer, integer?>
 ---@field receiverAliases table<integer, integer>
+---@field implicitMethodReceiver? integer
+---@field implicitMethodReads table<integer, true>
 ---@field declaredTypes table<integer, integer?>
 ---@field classTypes table<integer, integer>
----@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer }>
+---@field tableClassBindings table<integer, integer>
+---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer, invoked?: true }>
 ---@field loopVariables table<integer, { index: integer, iterator?: integer, numericControls?: integer }>
----@field inferring table<integer, true>
 ---@field declaredInitializers table<integer, integer|false|nil>
 ---@field flowReads table<integer, VM.FlowRead?>
 ---@field valueReads table<integer, integer[]|false?>
 ---@field typeReads table<integer, integer[]?>
 ---@field castReads table<integer, VM.FlowCastSequence[]?>
 ---@field castTargets table<integer, true?>
+---@field environmentCastNames table<string, true?>
 ---@field capturedWrites table<integer, true?>
 ---@field reassignedLocals table<integer, true?>
+---@field localWriteTargets table<integer, true>
 ---@field outerLocals? table<string, integer|false>
 ---@field localOwners table<integer, integer>
 ---@field readOwners table<integer, integer>
+---@field methodOwners table<integer, integer>
+---@field functionParents table<integer, integer>
 ---@field functionOwner integer
 ---@field crossFunctionWriteSources? table<integer, integer[]>
 ---@field localTypes? table<string, integer[]?>
 ---@field environments table<integer, integer|boolean|nil>
 ---@field environmentBindings table<integer, integer?>
 ---@field signatures table<integer, integer>
+---@field functionTags table<integer, integer[]?>
 ---@field noReturnSignatures table<integer, true?>
 ---@field narrowSignatures table<integer, table<integer, VM.NarrowArgument>?>
 ---@field returnSlots table<integer, { call: integer, index: integer }>
@@ -56,8 +73,11 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field fieldWrites? VM.FieldWrite[]
 ---@field fieldWritesByNode table<integer, VM.FieldWrite>
 ---@field fieldReadWrites table<integer, VM.FlowReadWrite[]>
----@field returnFlows table<integer, { returns: integer[], fallsThrough: boolean }?>
+---@field rootFieldCallWrites? VM.FieldWrite[]
+---@field deferredRootFieldWrites? table<integer, VM.FieldWrite>
+---@field returnFlows table<integer, VM.ReturnFlow?>
 ---@field functionNames table<integer, string?>
+---@field methodSignatures table<integer|string, integer> # 方法声明节点及名称到接收者表达式
 ---@field functionDeclarations table<integer, integer[]>
 ---@field varargs table<integer, integer?>
 ---@field varargParameters table<integer, integer?>
@@ -66,10 +86,12 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field implicitEnvironment? integer|false
 ---@field implicitEnvironmentReads table<integer, integer[]|false?>
 ---@field implicitEnvironmentWrites table<integer, true?>
----@field globalWrites? table<integer, { initializer: integer|boolean, finish: integer, returnIndex?: integer, conditional?: boolean }>
+---@field globalWrites? table<integer, VM.GlobalWrite>
 ---@field globalFieldWrites? VM.GlobalFieldWrite[]
 ---@field globalFieldWritesByNode? table<integer, VM.GlobalFieldWrite>
+---@field flowCheckpoint? fun()
 ---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
+---@field labelTargets? table<integer, integer>
 ---@field collectBindingDiagnostics fun(self: VM.Graph, ast: LuaParser.Ast)
 local Graph = Class 'VM.Graph'
 
@@ -217,13 +239,15 @@ end
 ---@param ast LuaParser.Ast
 ---@param tableNode integer
 ---@param path (string|number|boolean)[]
+---@param unique? boolean
 ---@return integer? nodeId
-local function findTableField(ast, tableNode, path)
-    local target
+---@return integer? value
+local function findTableField(ast, tableNode, path, unique)
+    local target, value
     for pathIndex, key in ipairs(path) do
         local field = ast.first[tableNode]
         local itemIndex = 0
-        local value
+        value = nil
         while field do
             local kind = ast.kind[field]
             local fieldKey
@@ -237,7 +261,6 @@ local function findTableField(ast, tableNode, path)
                 if keyKind == 'string' or keyKind == 'integer'
                 or keyKind == 'float' or keyKind == 'boolean' then
                     fieldKey = ast.data[keyNode]
-                    target = keyNode
                 end
                 fieldValue = keyNode and ast.next[keyNode]
             elseif kind == 'table-item' then
@@ -246,16 +269,18 @@ local function findTableField(ast, tableNode, path)
                 fieldValue = ast.first[field]
             end
             if fieldKey == key then
-                target = kind == 'table-name' and field or target
+                if unique and value then
+                    return nil
+                end
+                target = kind == 'table-index' and ast.first[field] or field
                 value = fieldValue
-                break
+                if not unique then
+                    break
+                end
             end
             field = ast.next[field]
         end
         if not value then
-            if pathIndex == #path then
-                return nil
-            end
             return nil
         end
         if pathIndex < #path then
@@ -265,7 +290,7 @@ local function findTableField(ast, tableNode, path)
             tableNode = value
         end
     end
-    return target
+    return target, value
 end
 
 ---@param ast LuaParser.Ast
@@ -382,6 +407,66 @@ function VM:collectDeclarations(ast)
             if name and not fileLocal then
                 add('class:' .. name, nodeId)
             end
+        elseif kind == 'cat-name' or kind == 'cat-see-name' then
+            local name = ast.data[nodeId]
+            if type(name) == 'string' then add('type-use:' .. name, nodeId) end
+        elseif kind == 'cat-field' then
+            local modifier = ast.first[nodeId]
+            if ast.kind[modifier] == 'cat-visibility' and ast.data[modifier] ~= 'public' then
+                local name = ast.data[ast.first[ast.next[modifier]]]
+                if type(name) == 'string' then
+                    add('restricted:' .. name, nodeId)
+                end
+            end
+        elseif kind == 'cat-private' or kind == 'cat-protected' or kind == 'cat-package' then
+            local statement = ast.next[nodeId]
+            while statement and ast.annotationGroups[statement] do
+                statement = ast.next[statement]
+            end
+            if ast.kind[statement] == 'function-declaration' or ast.kind[statement] == 'global-function' then
+                local member = ast.first[statement]
+                local name = ast.data[ast.next[ast.first[member]]]
+                if type(name) == 'string' then
+                    add('restricted:' .. name, member)
+                end
+            end
+        elseif kind == 'cat-operator' and ast.data[nodeId] then
+            add('operator:' .. ast.data[nodeId], nodeId)
+        elseif kind == 'cat-writes' then
+            add('writes:declaration', nodeId)
+        elseif kind == 'call' then
+            if not declarations['writes:call'] then add('writes:call', nodeId) end
+            local first = ast.next[ast.first[nodeId]]
+            if ast.next[first] then
+                local arg = first
+                while arg do
+                    if ast.kind[arg] == 'string' and type(ast.data[arg]) == 'string' then
+                        add('write-key:' .. ast.data[arg], nodeId)
+                    end
+                    arg = ast.next[arg]
+                end
+            end
+        elseif kind == 'cat-declareclass' then
+            add('factory:declaration', nodeId)
+        elseif kind == 'local' then
+            local binding = firstLocalName(ast, nodeId)
+            local value = binding
+            while ast.kind[value] == 'name' do
+                value = ast.next[value]
+            end
+            while value and ast.kind[binding] == 'name' do
+                if ast.kind[value] == 'call' then
+                    local argument = ast.next[ast.first[value]]
+                    while argument do
+                        if ast.kind[argument] == 'string' and type(ast.data[argument]) == 'string' then
+                            add('factory-call:' .. ast.data[argument], binding)
+                        end
+                        argument = ast.next[argument]
+                    end
+                end
+                binding = ast.next[binding]
+                value = ast.next[value]
+            end
         elseif kind == 'cat-alias' then
             local name, fileLocal = annotationName(ast, nodeId)
             if name and not fileLocal then
@@ -400,6 +485,7 @@ function VM:collectDeclarations(ast)
                 end
                 if name then
                     add('global:' .. name, target)
+                    add('write-alias:' .. name, target)
                 end
                 local receiver = ast.first[target]
                 local key = receiver and ast.next[receiver]
@@ -428,6 +514,11 @@ function VM:collectDeclarations(ast)
                 local name = environmentName(ast, target)
                 if name then
                     add('global:' .. name, target)
+                else
+                    local root = environmentRoot(ast, target)
+                    if root and ast.data[root] then
+                        add('global-member:' .. ast.data[root], target)
+                    end
                 end
                 local receiver = ast.first[target]
                 local key = receiver and ast.next[receiver]
@@ -441,7 +532,9 @@ function VM:collectDeclarations(ast)
     local statement = ast.first[ast.root]
     while statement do
         local kind = ast.kind[statement]
-        if kind == 'local' then
+        if kind == 'cat-meta' and ast.first[statement] then
+            add('meta:module', ast.first[statement])
+        elseif kind == 'local' then
             local name = firstLocalName(ast, statement)
             while name and ast.kind[name] == 'name' do
                 add(ast.data[name], name)
@@ -461,7 +554,10 @@ local bindBlock
 ---@param noReturn? true
 ---@param narrowNames? table<string, VM.NarrowArgument>
 local function bindSignatureBehavior(ast, graph, node, noReturn, narrowNames)
-    graph.noReturnSignatures[node] = noReturn
+    local annotation = graph.signatures[node]
+    if noReturn and annotation and not ls.vm.hasOverloads(ast, annotation) then
+        graph.noReturnSignatures[node] = true
+    end
     if not narrowNames then
         return
     end
@@ -549,11 +645,14 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
     local localCounter = {}
     local localCount = 0
     local bindings = New 'VM.Graph' (ast, graph)
+    graph.functionParents[nodeId] = graph.functionOwner
     bindings.functionOwner = nodeId
     if implicitSelf then
         functionLocals.self = implicitSelf
+        bindings.implicitMethodReceiver = implicitSelf
     end
     local parameterTypes = {}
+    local receiverName
     local varargType
     local signature = graph.signatures[nodeId]
     local signatureGroup = signature and ast.annotationGroups[signature]
@@ -573,6 +672,9 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
                         varargType = typeNode
                     else
                         parameterTypes[name] = typeNode
+                        if name == 'self' then
+                            receiverName = nameNode
+                        end
                     end
                 end
                 entry = ast.next[entry]
@@ -610,6 +712,11 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
         end
         parameter = ast.next[parameter]
     end
+    if implicitSelf and functionLocals.self == implicitSelf and receiverName then
+        functionLocals.self = receiverName
+        bindings.localOwners[receiverName] = nodeId
+        bindings.declaredTypes[receiverName] = parameterTypes.self
+    end
     bindings.outerLocals = locals
     bindings.fieldScopeParents[nodeId] = graph.fieldWriteScope
     bindings.fieldWriteScope = nodeId
@@ -632,6 +739,9 @@ local function bindEnvironment(locals, graph)
     return true
 end
 
+---@type fun(ast: LuaParser.Ast, nodeId: integer, locals: table<string, integer|false>, graph: VM.Graph, conditional?: boolean)
+local bindCast
+
 ---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@return integer?
@@ -649,6 +759,34 @@ local function functionLiteral(ast, nodeId)
 end
 
 ---@param ast LuaParser.Ast
+---@param annotation? integer
+---@return integer?
+local function signatureReference(ast, annotation)
+    while ast.kind[annotation] == 'cat-paren' or ast.kind[annotation] == 'cat-described' do
+        annotation = ast.first[annotation]
+    end
+    if ast.kind[annotation] == 'cat-reference' then
+        return annotation
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param value? integer
+---@param annotation? integer
+local function bindSignatureReferences(ast, graph, value, annotation)
+    while value and annotation do
+        local reference = signatureReference(ast, annotation)
+        local fn = reference and functionLiteral(ast, value)
+        if fn then
+            graph.signatures[fn] = reference
+        end
+        value = ast.next[value]
+        annotation = ast.next[annotation]
+    end
+end
+
+---@param ast LuaParser.Ast
 ---@param nodeId? integer
 ---@param locals table<string, integer|false>
 ---@param graph VM.Graph
@@ -661,16 +799,19 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         return
     end
     if ast.kind[nodeId] == 'function' then
+        graph.signatures[nodeId] = graph.signatures[nodeId] or ast.argumentReturns[nodeId]
         bindFunction(ast, nodeId, locals, graph, implicitSelf)
         return
     end
     if ast.kind[nodeId] == 'read' then
         graph.readOwners[nodeId] = graph.functionOwner
-        graph.fieldReadScopes[nodeId] = graph.fieldWriteScope
         local name = ast.data[nodeId]
         local declaration = locals[name]
         if declaration then
             graph.definitions[nodeId] = declaration
+            if name == 'self' and graph.implicitMethodReceiver == declaration then
+                graph.implicitMethodReads[nodeId] = true
+            end
             local declaredInitializer = name ~= '_ENV' and graph.declaredInitializers[declaration]
             local declaredSlot = name ~= '_ENV' and graph.declaredReturnSlots[declaration]
             if declaredInitializer or declaredSlot then
@@ -691,8 +832,31 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
         graph.varargs[nodeId] = graph.fieldWriteScope
         return
     end
+    if ls.vm.isCall(ast.kind[nodeId]) then
+        local callee = ast.first[nodeId]
+        while ast.kind[callee] == 'paren' do
+            callee = ast.first[callee]
+        end
+        if ast.kind[callee] == 'read' then
+            local parameter = graph.parameters[locals[ast.data[callee]]]
+            if parameter and parameter.functionNode == graph.functionOwner then
+                parameter.invoked = true
+            end
+        end
+    end
     for _, annotation in ipairs(ast.tableFieldAnnotations[nodeId] or {}) do
-        if ast.kind[annotation] == 'class' then
+        if ast.kind[annotation] == 'cat-tag' and ast.data[annotation] then
+            local value = ast.first[nodeId]
+            if ast.kind[nodeId] == 'table-index' then
+                value = ast.next[value]
+            end
+            local fn = functionLiteral(ast, value)
+            if fn then
+                local list = graph.functionTags[fn] or {}
+                list[#list+1] = annotation
+                graph.functionTags[fn] = list
+            end
+        elseif ast.kind[annotation] == 'class' then
             graph.classTypes[nodeId] = annotation
         end
     end
@@ -702,8 +866,43 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
     end
     local child = ast.first[nodeId]
     while child do
+        if ast.kind[child] == 'cat-cast' then
+            bindCast(ast, child, locals, graph, true)
+        else
+            bindExpression(ast, child, locals, graph)
+        end
+        child = ast.next[child]
+    end
+end
+
+function bindCast(ast, nodeId, locals, graph, conditional)
+    local target = ast.first[nodeId]
+    local child = target
+    while child do
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
+    end
+    local declaration = graph.definitions[target]
+    if declaration then
+        graph.castTargets[declaration] = true
+    elseif target and (ast.kind[target] == 'field'
+        or ast.kind[target] == 'read' and ast.data[target] ~= '_ENV') then
+        -- 字段的接收者可能是 _ENV 的别名，按末级名称保守记录。
+        local key = ast.kind[target] == 'field' and ast.next[ast.first[target]] or target
+        local name = ast.data[key]
+        if type(name) == 'string' then
+            graph.environmentCastNames[name] = true
+        end
+        local write = {
+            target = target,
+            finish = select(2, guide.getRange(ast, nodeId)),
+            initializer = true,
+            scope = assert(graph.fieldWriteScope),
+            conditional = conditional or graph.fieldWriteConditional,
+            loop = graph.fieldWriteLoop,
+        }
+        graph.fieldWrites[#graph.fieldWrites+1] = write
+        graph.fieldWritesByNode[target] = write
     end
 end
 
@@ -722,6 +921,9 @@ local function bindAssignment(ast, statement, locals, graph, declaredType)
     end
     local value = target
     local current = value
+    if declaredType then
+        bindSignatureReferences(ast, graph, value, declaredType)
+    end
     target = first
     for _ = 1, count do
         local implicitSelf
@@ -783,7 +985,7 @@ local function bindAssignment(ast, statement, locals, graph, declaredType)
                 graph.returnSlots[target] = slot
                 graph.declaredInitializers[target] = localInitializer
                 graph.declaredReturnSlots[target] = slot
-                ls.vm.recordLocalWrite(graph, declaration, ast.data[target])
+                ls.vm.recordLocalWrite(graph, declaration, target, ast.data[target])
             elseif ast.data[target] == '_ENV' then
                 graph.implicitEnvironmentWrites[target] = true
                 graph.declaredInitializers[target] = initializer ~= true and initializer or nil
@@ -943,8 +1145,10 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
     local signature
     local signatureGroup
     local behaviorGroup
+    ---@type integer[]?
+    local tags
     local noReturn
-    ---@type 'public'|'private'|'protected'?
+    ---@type LuaParser.Visibility?
     local methodVisibility
     ---@type table<string, VM.NarrowArgument>?
     local narrowNames
@@ -987,7 +1191,11 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 if kind == 'local' and attached then
                     graph.signatures[functionNode] = attached
                 end
+                graph.functionTags[functionNode] = tags
                 bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
+            end
+            if declaredType then
+                bindSignatureReferences(ast, graph, initializer, declaredType)
             end
             while initializer do
                 bindExpression(ast, initializer, locals, graph)
@@ -1010,6 +1218,9 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                         graph.initializers[child] = valueNode
                     end
                     graph.declaredInitializers[child] = value
+                    if value and graph.classTypes[child] and valueKind == 'table' then
+                        graph.tableClassBindings[value] = child
+                    end
                     locals[name] = child
                     localCount = addLocalBinding(graph, localCounter, child, localCount)
                     graph.returnSlots[child] = slot
@@ -1049,8 +1260,9 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 graph.initializers[child] = functionNode
                 graph.declaredInitializers[child] = functionNode
                 if functionNode then
-                    graph.signatures[functionNode] = signature or signatureGroup
+                    graph.signatures[functionNode] = signature or signatureReference(ast, declaredType) or signatureGroup
                     graph.functionNames[functionNode] = ast.data[child]
+                    graph.functionTags[functionNode] = tags
                     bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
                     local implicitSelf
                     if ast.kind[child] == 'method' then
@@ -1074,7 +1286,17 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 end
                 local declaration = graph.definitions[child]
                 local name, receiver = environmentName(ast, child)
-                graph.functionNames[functionNode] = declarationName(ast, child)
+                local functionName = declarationName(ast, child)
+                graph.functionNames[functionNode] = functionName
+                if ast.kind[child] == 'method' or ast.kind[child] == 'field' then
+                    graph.methodOwners[functionNode] = ast.first[child]
+                end
+                if ast.kind[child] == 'method' then
+                    graph.methodSignatures[functionNode] = ast.first[child]
+                    if functionName then
+                        graph.methodSignatures[functionName] = ast.first[child]
+                    end
+                end
                 if declaration then
                     graph.initializers[declaration] = functionNode
                     graph.returnSlots[declaration] = nil
@@ -1085,7 +1307,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     else
                         graph.functionDeclarations[declaration] = { statement }
                     end
-                    ls.vm.recordLocalWrite(graph, declaration, ast.data[child])
+                    ls.vm.recordLocalWrite(graph, declaration, child, ast.data[child])
                 elseif graph.globalWrites
                 and    name
                 and    name ~= '_ENV'
@@ -1116,10 +1338,11 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                         graph.globalFieldWritesByNode[child] = entry
                     end
                 end
-                graph.signatures[functionNode] = signature or signatureGroup
+                graph.signatures[functionNode] = signature or signatureReference(ast, declaredType) or signatureGroup
                 if kind == 'global-function' and ast.kind[child] == 'read' then
                     locals[ast.data[child]] = false
                 end
+                graph.functionTags[functionNode] = tags
                 bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
                 local implicitSelf
                 if ast.kind[child] == 'method' then
@@ -1130,6 +1353,12 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 bindExpression(ast, functionNode, locals, graph, implicitSelf)
             end
         elseif ast.kind[statement] == 'return' then
+            local functionNode = child and not ast.next[child] and functionLiteral(ast, child)
+            if functionNode then
+                graph.signatures[functionNode] = signature or signatureGroup
+                graph.functionTags[functionNode] = tags
+                bindSignatureBehavior(ast, graph, functionNode, noReturn, narrowNames)
+            end
             while child do
                 bindExpression(ast, child, locals, graph)
                 child = ast.next[child]
@@ -1166,27 +1395,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 localCount, localCounter, pendingParams
             )
         elseif kind == 'cat-cast' then
-            local target = child
-            while child do
-                bindExpression(ast, child, locals, graph)
-                child = ast.next[child]
-            end
-            local declaration = graph.definitions[target]
-            if declaration then
-                graph.castTargets[declaration] = true
-            elseif target and (ast.kind[target] == 'field'
-                or ast.kind[target] == 'read' and ast.data[target] ~= '_ENV') then
-                local write = {
-                    target = target,
-                    finish = select(2, guide.getRange(ast, statement)),
-                    initializer = true,
-                    scope = assert(graph.fieldWriteScope),
-                    conditional = graph.fieldWriteConditional,
-                    loop = graph.fieldWriteLoop,
-                }
-                graph.fieldWrites[#graph.fieldWrites+1] = write
-                graph.fieldWritesByNode[target] = write
-            end
+            bindCast(ast, statement, locals, graph)
         elseif kind == 'read' or kind == 'field' or kind == 'safe-field' or kind == 'index'
         or kind == 'method' or kind == 'safe-method' then
             bindExpression(ast, statement, locals, graph)
@@ -1208,7 +1417,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 end
             end
             local attached = signature or signatureGroup
-            if attached then
+            if attached or tags then
                 local value = ast.first[statement]
                 for _ = 1, ast.data[statement] do
                     value = ast.next[value]
@@ -1216,6 +1425,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 while value do
                     local functionNode = functionLiteral(ast, value)
                     if functionNode then
+                        graph.functionTags[functionNode] = tags
                         graph.signatures[functionNode] = attached
                         break
                     end
@@ -1224,10 +1434,15 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             end
             bindAssignment(ast, statement, locals, graph, declaredType)
             local target = ast.first[statement]
-            if classDeclared and target
-            and not graph.definitions[target]
-            and (graph.globalWrites?[target] or graph.implicitEnvironmentWrites[target]) then
-                graph.classTypes[target] = classDeclared
+            if classDeclared and target and not graph.definitions[target] then
+                local initializer = graph.fieldWritesByNode[target]?.initializer
+                if ast.kind[target] == 'field' and type(initializer) == 'number' and ast.kind[initializer] == 'table' then
+                    graph.classTypes[target] = classDeclared
+                    graph.tableClassBindings[initializer] = target
+                elseif graph.globalWrites?[target] or graph.globalFieldWritesByNode?[target]
+                or graph.implicitEnvironmentWrites[target] then
+                    graph.classTypes[target] = classDeclared
+                end
             end
         end
         if kind:sub(1, 4) == 'cat-' then
@@ -1238,22 +1453,26 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             end
         end
         local trailingTarget = ast.trailingAnnotations[statement]
-        local annotation = kind == 'cat-type' and not trailingTarget and firstLocalName(ast, statement) or nil
-        signature = ast.kind[annotation] == 'cat-function' and annotation or nil
-        declaredType = (
-            declaredTypeKinds[ast.kind[annotation]]
-            or ls.vm.indexTableFieldNodes(ast, annotation)
-            or ls.vm.recordFieldNodes(ast, annotation)
-        ) and annotation or nil
+        local group = ast.annotationGroups[statement]
+        -- 同组诊断指令只控制报告范围，不中断前面的类型声明。
+        if (kind ~= 'cat-diagnostic' and kind ~= 'cat-tag') or not group or group ~= behaviorGroup or trailingTarget then
+            local annotation = kind == 'cat-type' and not trailingTarget and firstLocalName(ast, statement) or nil
+            signature = ast.kind[annotation] == 'cat-function' and annotation or nil
+            declaredType = (
+                declaredTypeKinds[ast.kind[annotation]]
+                or ls.vm.indexTableFieldNodes(ast, annotation)
+                or ls.vm.recordFieldNodes(ast, annotation)
+            ) and annotation or nil
+        end
         if kind == 'cat-type' and trailingTarget then
             local target = firstLocalName(ast, trailingTarget)
             if target then
                 graph.declaredTypes[target] = ast.first[statement] or statement
             end
         end
-        local group = ast.annotationGroups[statement]
         if group ~= behaviorGroup then
             behaviorGroup = group
+            tags = nil
             noReturn = nil
             narrowNames = nil
             classDeclared = nil
@@ -1262,17 +1481,20 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         if group and not ast.trailingAnnotations[statement] then
             if kind == 'class' then
                 classDeclared = statement
-            elseif kind == 'cat-noreturn' then
-                noReturn = true
-            elseif kind == 'cat-private' then
-                methodVisibility = 'private'
-            elseif kind == 'cat-protected' then
-                methodVisibility = 'protected'
-            elseif kind == 'cat-public' then
-                methodVisibility = 'public'
+            elseif kind == 'cat-tag' and ast.data[statement] then
+                tags = tags or {}
+                tags[#tags+1] = statement
+            elseif kind == 'cat-return' and not noReturn then
+                noReturn = ls.vm.declaresNeverReturn(ast, statement)
+            elseif kind == 'cat-type' and signature then
+                noReturn = ls.vm.declaresNeverReturn(ast, signature)
+            elseif kind == 'cat-private' or kind == 'cat-protected' or kind == 'cat-package' or kind == 'cat-public' then
+                methodVisibility = mergeVisibility(methodVisibility, kind:sub(5))
             elseif kind == 'cat-narrow' then
-                narrowNames = narrowNames or {}
-                bindNarrowAnnotation(ast, narrowNames, statement)
+                ---@type table<string, VM.NarrowArgument>
+                local names = narrowNames or {}
+                bindNarrowAnnotation(ast, names, statement)
+                narrowNames = names
             elseif kind == 'cat-param' then
                 local nameNode = ast.first[ast.first[statement]]
                 if nameNode and ast.kind[nameNode] == 'cat-entry-name' then
@@ -1283,8 +1505,10 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                             pendingParams = nil
                             pendingParamsGroup = group
                         end
-                        pendingParams = pendingParams or {}
-                        pendingParams[name] = typeNode
+                        ---@type table<string, integer>
+                        local params = pendingParams or {}
+                        params[name] = typeNode
+                        pendingParams = params
                     end
                 end
             end
@@ -1298,7 +1522,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         end
         if  not signatureGroup
         and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload'
-          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard')
+          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard' or kind == 'cat-declareclass' or kind == 'cat-writes')
         and not ast.trailingAnnotations[statement] then
             signatureGroup = statement
         end
@@ -1314,17 +1538,22 @@ function Graph:__init(ast, parent)
     if parent then
         self.definitions          = parent.definitions
         self.receiverAliases      = parent.receiverAliases
+        self.implicitMethodReceiver = parent.implicitMethodReceiver
+        self.implicitMethodReads  = parent.implicitMethodReads
         self.declaredTypes        = parent.declaredTypes
         self.classTypes           = parent.classTypes
+        self.tableClassBindings   = parent.tableClassBindings
         self.parameters           = parent.parameters
         self.loopVariables        = parent.loopVariables
-        self.inferring            = parent.inferring
         self.flowReads            = parent.flowReads
         self.capturedWrites       = parent.capturedWrites
         self.reassignedLocals     = parent.reassignedLocals
+        self.localWriteTargets    = parent.localWriteTargets
         self.outerLocals          = parent.outerLocals
         self.localOwners          = parent.localOwners
         self.readOwners           = parent.readOwners
+        self.methodOwners        = parent.methodOwners
+        self.functionParents      = parent.functionParents
         self.functionOwner        = parent.functionOwner
         self.environments         = parent.environments
         self.environmentBindings  = parent.environmentBindings
@@ -1334,11 +1563,13 @@ function Graph:__init(ast, parent)
         self.globalFieldWrites    = parent.globalFieldWrites
         self.globalFieldWritesByNode = parent.globalFieldWritesByNode
         self.signatures           = parent.signatures
+        self.functionTags         = parent.functionTags
         self.noReturnSignatures   = parent.noReturnSignatures
         self.narrowSignatures     = parent.narrowSignatures
         self.typeReads            = parent.typeReads
         self.castReads            = parent.castReads
         self.castTargets          = parent.castTargets
+        self.environmentCastNames = parent.environmentCastNames
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
         self.declaredReturnSlots  = parent.declaredReturnSlots
@@ -1347,6 +1578,7 @@ function Graph:__init(ast, parent)
         self.fieldReadWrites      = parent.fieldReadWrites
         self.returnFlows        = parent.returnFlows
         self.functionNames        = parent.functionNames
+        self.methodSignatures     = parent.methodSignatures
         self.functionDeclarations = parent.functionDeclarations
         self.varargs              = parent.varargs
         self.varargParameters     = parent.varargParameters
@@ -1366,17 +1598,20 @@ function Graph:__init(ast, parent)
     local localTypes = {}
     self.definitions          = {}
     self.receiverAliases      = {}
+    self.implicitMethodReads  = {}
     self.environments         = {}
     self.environmentBindings  = {}
     self.implicitEnvironmentReads = {}
     self.implicitEnvironmentWrites = {}
     self.localOwners          = { [0] = ast.root }
     self.signatures           = {}
+    self.functionTags         = {}
     self.noReturnSignatures   = {}
     self.narrowSignatures     = {}
     self.typeReads            = {}
     self.castReads            = {}
     self.castTargets          = {}
+    self.environmentCastNames = {}
     self.returnSlots          = {}
     self.globalWrites         = {}
     self.globalFieldWrites    = {}
@@ -1386,6 +1621,7 @@ function Graph:__init(ast, parent)
     self.fieldReadWrites      = {}
     self.returnFlows        = {}
     self.functionNames        = {}
+    self.methodSignatures     = {}
     self.functionDeclarations = {}
     self.varargs              = {}
     self.varargParameters     = {}
@@ -1399,14 +1635,17 @@ function Graph:__init(ast, parent)
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}
     self.classTypes           = {}
+    self.tableClassBindings   = {}
     self.parameters           = {}
     self.loopVariables        = {}
-    self.inferring            = {}
     self.valueReads           = {}
     self.flowReads            = {}
     self.capturedWrites       = {}
     self.reassignedLocals     = {}
-    self.readOwners           = {}
+    self.localWriteTargets    = {}
+    self.readOwners           = self.fieldReadScopes
+    self.methodOwners        = {}
+    self.functionParents      = {}
     self.functionOwner        = ast.root
     self.localTypes           = localTypes
     self.bindingDiagnostics  = {}
@@ -1421,8 +1660,7 @@ function Graph:__init(ast, parent)
         end
     end
     bindBlock(ast, ast.root, {}, self, 0, {})
-    ls.vm.analyzeFlow(ast, self)
-    self:collectBindingDiagnostics(ast)
+    self.flowReady = false
 end
 
 --- 查询注解组绑定的函数形参名。
@@ -1489,14 +1727,86 @@ function VM:getFunctionAnnotationParameterNames(uri, functionNode)
     return names
 end
 
---- 获取文件快照的绑定图，首次访问时构建。
+--- 声明索引只需词法绑定。枚举跨文件候选时不分析每个候选文件的控制流。
+---@param uri Uri
+---@return VM.Graph?
+function VM:getBindings(uri)
+    local graph = self.graphs[uri]
+    if not graph then
+        local ast = self.files[uri]
+        if not ast then
+            return nil
+        end
+        local zone <close> = ls.tracy and ls.tracy.zone('vm.bind')
+        graph = New 'VM.Graph' (ast)
+        self.graphs[uri] = graph
+    end
+    return graph
+end
+
+--- 仅为当前语法版本提供词法绑定，不切换连续补全持有的语义版本。
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@return VM.Graph?
+function VM:getSyntaxBindings(uri, ast)
+    local request = self.parseRequests[uri]
+    if request and request.ast == ast then
+        if not request.bindings then
+            request.bindings = New 'VM.Graph' (ast)
+        end
+        return request.bindings
+    end
+    if self:getCurrentSnapshot(uri) == ast then
+        return self:getBindings(uri)
+    end
+    return nil
+end
+
+--- 后台分段计算，直到图完整才发布。前台请求可独立完成当前快照的分析。
+---@async
+---@param uri Uri
+---@param checkpoint async fun()
+---@return VM.Graph?
+function VM:prepareGraph(uri, checkpoint)
+    local ast = self.files[uri]
+    if not ast or self.graphs[uri]?.flowReady then
+        return self.graphs[uri]
+    end
+    local previous = self.previousFlows[uri]
+    local graph = New 'VM.Graph' (ast)
+    graph.flowCheckpoint = checkpoint
+    checkpoint()
+    local generation = self.generation
+    ls.vm.prepareSignatureWrites(self, ast, graph)
+    ls.vm.analyzeFlow(ast, graph, previous)
+    graph.flowCheckpoint = nil
+    graph:collectBindingDiagnostics(ast)
+    graph.flowReady = true
+    if self.files[uri] ~= ast or self.generation ~= generation then
+        return nil
+    end
+    if self.graphs[uri]?.flowReady then
+        return self.graphs[uri]
+    end
+    self.previousFlows[uri] = nil
+    self.graphs[uri] = graph
+    return graph
+end
+
+--- 语义查询按需补全同一快照的流分析和绑定诊断。
 ---@param uri Uri
 ---@return VM.Graph?
 function VM:getGraph(uri)
-    local graph = self.graphs[uri]
-    if not graph and self.files[uri] then
-        graph = New 'VM.Graph' (self.files[uri])
-        self.graphs[uri] = graph
+    local graph = self:getBindings(uri)
+    if graph and not graph.flowReady then
+        local ast = assert(self.files[uri])
+        local zone <close> = ls.tracy and ls.tracy.zone('vm.flow')
+        local previous = self.previousFlows[uri]
+        self.previousFlows[uri] = nil
+        ls.vm.prepareSignatureWrites(self, ast, graph)
+        ls.vm.analyzeFlow(ast, graph, previous)
+        graph:collectBindingDiagnostics(ast)
+        graph.flowReady = true
     end
     return graph
 end
@@ -1517,25 +1827,65 @@ function ls.vm.sharedGlobalName(graph, ast, nodeId)
     end
 end
 
+---@param ast LuaParser.Ast
+---@param name string
+---@return boolean
+local function needsGlobalBinding(ast, name)
+    if name == 'self' or name == '_ENV' or #ast.errors > 0 then return true end
+    for node, value in pairs(ast.data) do
+        if value == '_ENV' or value == name and ast.kind[node] ~= 'read' then return true end
+    end
+    return false
+end
+
 --- 查询已发布快照中绑定到共享环境的裸名称位置。
 ---@param name string
 ---@param includeDeclaration boolean
 ---@return VM.Declarations
 function VM:getSharedGlobalReferences(name, includeDeclaration)
-    local results = {}
+    local results = includeDeclaration and ls.vm.signatureGlobals(self, name, '') or {}
+    local writes = self:getDeclarations('global:' .. name)
     for uri, candidates in pairs(self:getDeclarations('name-use:' .. name) or {}) do
         local ast = assert(self.files[uri])
-        local graph = assert(self:getGraph(uri))
-        for _, nodeId in ipairs(candidates) do
-            if  ls.vm.sharedGlobalName(graph, ast, nodeId) == name
-            and (includeDeclaration or not graph.globalWrites?[nodeId]) then
-                local nodes = results[uri] or {}
-                nodes[#nodes+1] = nodeId
-                results[uri] = nodes
+        if not self.graphs[uri] and not writes?[uri] and not needsGlobalBinding(ast, name) then
+            local nodes = results[uri] or {}
+            results[uri] = table.move(candidates, 1, #candidates, #nodes + 1, nodes)
+        else
+            local graph = assert(self:getBindings(uri))
+            for _, nodeId in ipairs(candidates) do
+                if  ls.vm.sharedGlobalName(graph, ast, nodeId) == name
+                and (includeDeclaration or not graph.globalWrites?[nodeId]) then
+                    local nodes = results[uri] or {}
+                    nodes[#nodes+1] = nodeId
+                    results[uri] = nodes
+                end
             end
         end
     end
     return results
+end
+
+---@param vm VM
+---@param name string
+---@return VM.Declarations?
+local function directGlobalWrites(vm, name)
+    local indexed = vm.directGlobalWrites[name]
+    if indexed then return indexed end
+    local candidates = vm:getDeclarations('global:' .. name)
+    if not candidates then return nil end
+    indexed = {}
+    for source, nodes in pairs(candidates) do
+        local writes = assert(vm:getBindings(source)).globalWrites
+        for _, node in ipairs(nodes) do
+            if writes?[node] then
+                local direct = indexed[source] or {}
+                direct[#direct+1] = node
+                indexed[source] = direct
+            end
+        end
+    end
+    vm.directGlobalWrites[name] = indexed
+    return indexed
 end
 
 ---@param vm VM
@@ -1549,8 +1899,8 @@ local function getDirectGlobalBinding(vm, uri, nodeId, name)
     local offset = guide.getRange(ast, nodeId)
     local selectedUri, selectedTarget
     local ambiguous = false
-    for source, candidates in pairs(vm:getDeclarations('global:' .. name) or {}) do
-        local sourceGraph = assert(vm:getGraph(source))
+    for source, candidates in pairs(directGlobalWrites(vm, name) or {}) do
+        local sourceGraph = assert(vm:getBindings(source))
         local latest, latestTarget
         for _, target in ipairs(candidates) do
             local write = sourceGraph.globalWrites?[target]
@@ -1578,20 +1928,185 @@ end
 ---@type fun(vm: VM, uri: Uri, nodeId: integer, visited: table<Uri, table<integer, true>>): boolean
 local isSharedEnvironment
 
+---@param write? VM.GlobalFieldWrite
+---@param name string
+---@param path (string|number|boolean)[]
+---@param depth integer
+---@return boolean
+local function matchesPath(write, name, path, depth)
+    if not write or write.name ~= name or #write.path ~= depth then
+        return false
+    end
+    for index = 1, depth do
+        if write.path[index] ~= path[index] then
+            return false
+        end
+    end
+    return true
+end
+
+--- 查找全局静态路径上唯一的函数字面量，路径上有条件写入或别名时放弃。
+---@param uri Uri
+---@param nodeId integer
+---@return Uri? owner
+---@return integer? initializer
+function VM:findStaticFunction(uri, nodeId)
+    local ast = assert(self.files[uri])
+    local root, path = environmentRoot(ast, nodeId)
+    local name = root and ls.vm.sharedGlobalName(assert(self:getBindings(uri)), ast, root)
+    if not name or not path or #path == 0 then
+        return nil
+    end
+    local offset = guide.getRange(ast, nodeId)
+    local owner, initializer
+    for depth = 0, #path do
+        local candidates
+        if depth == 0 then
+            candidates = directGlobalWrites(self, name)
+        else
+            candidates = self:getDeclarations('field-write:' .. tostring(path[depth]))
+        end
+        local found = false
+        for source, nodes in pairs(candidates or {}) do
+            local graph = assert(self:getBindings(source))
+            local sourceAst = assert(self.files[source])
+            for _, target in ipairs(nodes) do
+                local write
+                if depth == 0 then
+                    write = graph.globalWrites?[target]
+                else
+                    local field = graph.globalFieldWritesByNode?[target]
+                    if not matchesPath(field, name, path, depth) then
+                        goto continue
+                    end
+                    write = graph.fieldWritesByNode[target]
+                end
+                if write and (source ~= uri or write.finish <= offset) then
+                    if found or write.conditional or write.scope and write.scope ~= sourceAst.root then
+                        return nil
+                    end
+                    found = true
+                    local value = write.initializer
+                    if type(value) ~= 'number' then
+                        return nil
+                    end
+                    if depth < #path then
+                        if sourceAst.kind[value] ~= 'table' then
+                            return nil
+                        end
+                        local _, member = findTableField(sourceAst, value, { table.unpack(path, depth + 1) }, true)
+                        value = member
+                    end
+                    if value then
+                        if initializer or sourceAst.kind[value] ~= 'function' then
+                            return nil
+                        end
+                        owner, initializer = source, value
+                    end
+                end
+                ::continue::
+            end
+        end
+    end
+    if owner and type(initializer) == 'number' then
+        return owner, initializer
+    end
+    return nil
+end
+
+--- 交互查询只接受静态路径上唯一的函数声明，不把导航来源用作调用值。
+---@param uri Uri
+---@param nodeId integer
+---@return VM.Signature|VM.OverloadSet|nil
+function VM:getCandidateSignature(uri, nodeId)
+    local owner, initializer = self:findStaticFunction(uri, nodeId)
+    if owner and initializer then
+        local value, complete = self:evaluate(owner, initializer)
+        if complete and ls.vm.isFunctionSignature(value) then
+            ---@cast value VM.Signature|VM.OverloadSet
+            return value
+        end
+    end
+    return nil
+end
+
+--- 只查静态路径的写入。根名和每一级键都必须相同，局部表和重绑环境不参与。
+---@param uri Uri
+---@param nodeId integer
+---@return Uri? source
+---@return integer? target
+---@return integer? field 表构造中的键节点
+---@return integer? value 表构造中的值节点
+function VM:getGlobalFieldSource(uri, nodeId)
+    local ast = assert(self.files[uri])
+    local root, path = environmentRoot(ast, nodeId)
+    local name = root and ls.vm.sharedGlobalName(assert(self:getBindings(uri)), ast, root)
+    if not name or not path or #path == 0 then
+        return nil
+    end
+    local offset = guide.getRange(ast, nodeId)
+    ---@type table<Uri, VM.GlobalFieldWrite>
+    local latest = {}
+    -- 同一文件重写父表时，旧表的后缀写入失效。
+    for depth, key in ipairs(path) do
+        if type(key) == 'string' then
+            local candidates = self:getDeclarations('field-write:' .. key)
+            for source, nodes in pairs(candidates or {}) do
+                local graph = assert(self:getBindings(source))
+                for _, target in ipairs(nodes) do
+                    local write = graph.globalFieldWritesByNode?[target]
+                    if write and (source ~= uri or write.finish <= offset)
+                    and (not latest[source] or write.finish > latest[source].finish)
+                    and matchesPath(write, name, path, depth) then
+                        latest[source] = write
+                    end
+                end
+            end
+        end
+    end
+    -- 跨文件只比较匹配深度。同深度优先当前文件，无法区分外部写入时不猜。
+    local selectedUri, selectedWrite
+    local bestDepth = 0
+    for source, write in pairs(latest) do
+        local depth = #write.path
+        if depth > bestDepth or depth == bestDepth and source == uri then
+            selectedUri, selectedWrite, bestDepth = source, write, depth
+        elseif depth == bestDepth and selectedUri ~= uri then
+            selectedUri, selectedWrite = nil, nil
+        end
+    end
+    if not selectedUri or not selectedWrite then
+        return nil
+    end
+    if #selectedWrite.path == #path then
+        return selectedUri, selectedWrite.target
+    end
+    local initializer = selectedWrite.initializer
+    local sourceAst = assert(self.files[selectedUri])
+    if type(initializer) == 'number' and sourceAst.kind[initializer] == 'table' then
+        local field, value = findTableField(sourceAst, initializer, { table.unpack(path, #selectedWrite.path + 1) })
+        if field then
+            return selectedUri, selectedWrite.target, field, value
+        end
+    end
+    return nil
+end
+
 --- 查询读点或共享全局绑定上的类注解声明。
 ---@param uri Uri
 ---@param nodeId integer
 ---@return Uri? source
 ---@return integer? classNode
+---@return integer? binding
 function VM:getClassTypeDeclaration(uri, nodeId)
-    local graph = self:getGraph(uri)
+    local graph = self:getBindings(uri)
     if not graph then
         return nil
     end
     local declaration = graph.definitions[nodeId] or nodeId
     local classNode = graph.classTypes[declaration]
     if classNode then
-        return uri, classNode
+        return uri, classNode, declaration
     end
     local ast = self.files[uri]
     if ast and ast.kind[nodeId] == 'read' and graph.environments[nodeId] == true then
@@ -1599,9 +2114,9 @@ function VM:getClassTypeDeclaration(uri, nodeId)
         if type(name) == 'string' then
             local source, target = getDirectGlobalBinding(self, uri, nodeId, name)
             if source and target then
-                classNode = self:getGraph(source)?.classTypes[target]
+                classNode = self:getBindings(source)?.classTypes[target]
                 if classNode then
-                    return source, classNode
+                    return source, classNode, target
                 end
             end
         end
@@ -1614,9 +2129,17 @@ function VM:getClassTypeDeclaration(uri, nodeId)
         and isSharedEnvironment(self, uri, receiver, {}) then
             local source, target = getDirectGlobalBinding(self, uri, nodeId, ast.data[key])
             if source and target then
-                classNode = self:getGraph(source)?.classTypes[target]
+                classNode = self:getBindings(source)?.classTypes[target]
                 if classNode then
-                    return source, classNode
+                    return source, classNode, target
+                end
+            end
+        else
+            local source, target, field = self:getGlobalFieldSource(uri, nodeId)
+            if source and target and not field then
+                local class = self:getBindings(source)?.classTypes[target]
+                if class then
+                    return source, class, target
                 end
             end
         end
@@ -1705,6 +2228,40 @@ function ls.vm.evaluateReadEnvironment(context, uri, nodeId)
     return nil, false
 end
 
+--- 共享环境只能沿名称或括号传递。所有可能来源都不符合时，无需计算读点可达性。
+---@param graph VM.Graph
+---@param ast LuaParser.Ast
+---@param declaration integer
+---@return boolean
+local function mayAliasEnvironment(graph, ast, declaration)
+    local function possible(target)
+        local node = graph.declaredInitializers[target]
+        while ast.kind[node] == 'paren' do
+            node = ast.first[node]
+        end
+        if ast.kind[node] ~= 'read' then
+            return false
+        end
+        local source = graph.definitions[node]
+        if not source or graph.reassignedLocals[source] or graph.capturedWrites[source] then
+            return true
+        end
+        local kind = ast.kind[graph.declaredInitializers[source]]
+        return kind == 'read' or kind == 'paren'
+    end
+    if possible(declaration) then
+        return true
+    end
+    if graph.reassignedLocals[declaration] or graph.capturedWrites[declaration] then
+        for target in pairs(graph.localWriteTargets) do
+            if graph.definitions[target] == declaration and possible(target) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
@@ -1712,7 +2269,6 @@ end
 ---@return boolean
 function isSharedEnvironment(vm, uri, nodeId, visited)
     local ast = assert(vm.files[uri])
-    local graph = assert(vm:getGraph(uri))
     local nodes = visited[uri] or {}
     if nodes[nodeId] then
         return false
@@ -1725,10 +2281,16 @@ function isSharedEnvironment(vm, uri, nodeId, visited)
         local inner = ast.first[nodeId]
         result = inner ~= nil and isSharedEnvironment(vm, uri, inner, visited)
     elseif kind == 'read' then
+        local graph = assert(vm:getBindings(uri))
         local declaration = graph.definitions[nodeId]
         local environment = graph.environments[nodeId]
         local name = ast.data[nodeId]
         if declaration then
+            if not mayAliasEnvironment(graph, ast, declaration) then
+                nodes[nodeId] = nil
+                return false
+            end
+            graph = assert(vm:getGraph(uri))
             local sources = graph.valueReads[nodeId]
             if sources then
                 result = #sources > 0
@@ -1747,6 +2309,7 @@ function isSharedEnvironment(vm, uri, nodeId, visited)
                 result = type(initializer) == 'number' and isSharedEnvironment(vm, uri, initializer, visited)
             end
         elseif name == '_ENV' then
+            graph = assert(vm:getGraph(uri))
             local sources = graph.implicitEnvironmentReads[nodeId]
             if sources == false then
                 result = false
@@ -1781,36 +2344,88 @@ function isSharedEnvironment(vm, uri, nodeId, visited)
     return result
 end
 
+--- 局部绑定只可能匹配同文件的写入。同名类在其他文件的声明各自查询再合并。
+--- 全局名和全局字段允许跨文件扩充，仍使用工作区索引。
+---@param class VM.TypeDeclaration
+---@return table<string, integer[]>?
+function VM:getLocalClassDeclarations(class)
+    local graph = assert(self:getBindings(class.uri))
+    local shared = graph.sharedClasses
+    if not shared then
+        shared = {}
+        for binding, node in pairs(graph.classTypes) do
+            if graph.globalWrites?[binding] or graph.globalFieldWritesByNode?[binding] then
+                shared[node] = true
+            end
+        end
+        graph.sharedClasses = shared
+    end
+    if not shared[class.node] then
+        return self.fileDeclarations[class.uri]
+    end
+    return nil
+end
+
 --- 查询由指定类绑定贡献的具名写入位置，不把类型标注当作贡献入口。
 ---@param class VM.TypeDeclaration
 ---@param name string
+---@param includeGlobalPaths? boolean
 ---@return VM.Declarations?
-function VM:getClassFieldWrites(class, name)
+---@param prototype? boolean
+function VM:getClassFieldWrites(class, name, includeGlobalPaths, prototype)
+    local key = 'field-write:' .. name
+    local localIndex = self:getLocalClassDeclarations(class)
+    if localIndex and not localIndex[key] then
+        return nil
+    end
     local classAst = assert(self.files[class.uri])
     local _, fileLocal = annotationName(classAst, class.node, class.node)
+    local exact = classInitializer.isExact(classAst, class.node)
     local results = {}
-    for source, nodes in pairs(self:getDeclarations('field-write:' .. name) or {}) do
+    local candidates = localIndex and { [class.uri] = localIndex[key] } or self:getDeclarations(key)
+    local declarations = self.fileDeclarations[class.uri]
+    for source, nodes in pairs(candidates or {}) do
         if not fileLocal or source == class.uri then
             local ast = assert(self.files[source])
-            local graph = assert(self:getGraph(source))
+            local graph
             for _, target in ipairs(nodes) do
-                if graph.fieldWritesByNode[target] then
-                    local receiver = ast.first[target]
-                    if receiver and ast.kind[receiver] == 'read' then
-                        local bindingSource, binding = source, graph.definitions[receiver]
-                        if not binding and graph.environments[receiver] == true then
-                            local globalSource, globalBinding = getDirectGlobalBinding(self, source, receiver, ast.data[receiver])
-                            if globalSource then
-                                bindingSource, binding = globalSource, globalBinding
-                            end
+                local receiver = ast.first[target]
+                -- 跨文件直接写入只能经同名全局声明绑定。先排除无关文件，避免为同名字段建图。
+                if source ~= class.uri then
+                    if ast.kind[receiver] == 'read' then
+                        local name = ast.data[receiver]
+                        if not name or name ~= 'self' and not declarations?['global:' .. name] then
+                            goto continue
                         end
-                        local annotation = binding and self:getGraph(bindingSource)?.classTypes[binding]
-                        if bindingSource == class.uri and annotation == class.node then
-                            results[source] = results[source] or {}
-                            results[source][#results[source]+1] = target
-                        end
+                    elseif not includeGlobalPaths then
+                        goto continue
                     end
                 end
+                graph = graph or assert(self:getBindings(source))
+                if graph.fieldWritesByNode[target]
+                and not (prototype and graph.implicitMethodReads[receiver])
+                and (not exact or ast.kind[target] == 'method' and not graph.implicitMethodReads[receiver]) then
+                    local bindingSource, binding
+                    if receiver and ast.kind[receiver] == 'read' then
+                        bindingSource, binding = source, graph.definitions[receiver]
+                        if graph.implicitMethodReads[receiver] and binding and graph.environments[binding] == true then
+                            bindingSource, binding = getDirectGlobalBinding(self, source, binding, ast.data[binding])
+                        elseif not binding and graph.environments[receiver] == true then
+                            bindingSource, binding = getDirectGlobalBinding(self, source, receiver, ast.data[receiver])
+                        end
+                    elseif receiver and includeGlobalPaths and graph.globalFieldWritesByNode?[target] then
+                        local pathSource, pathTarget, field = self:getGlobalFieldSource(source, receiver)
+                        if not field then
+                            bindingSource, binding = pathSource, pathTarget
+                        end
+                    end
+                    if bindingSource == class.uri and binding
+                    and (binding == class.binding or self:getBindings(class.uri)?.classTypes[binding] == class.node) then
+                        results[source] = results[source] or {}
+                        results[source][#results[source]+1] = target
+                    end
+                end
+                ::continue::
             end
         end
     end
@@ -1824,7 +2439,7 @@ end
 ---@param nodeId integer
 ---@return VM.FieldWrite?
 function VM:getSharedEnvironmentDirectWrite(uri, nodeId)
-    local graph = self:getGraph(uri)
+    local graph = self:getBindings(uri)
     local write = graph?.fieldWritesByNode[nodeId]
     local receiver = self.files[uri]?.first[nodeId]
     if write and receiver and isSharedEnvironment(self, uri, receiver, {}) then
@@ -1837,17 +2452,24 @@ end
 ---@param offset? integer
 ---@param name string
 ---@return table<Uri, integer[]>?
+---@return boolean? reusable
 local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
     local candidates = vm:getDeclarations('global:' .. name) or {}
     local fields = vm:getDeclarations('field-write:' .. name) or {}
-    if not next(candidates) and not next(fields) then
+    local effects = ls.vm.signatureGlobals(vm, name, uri, offset)
+    if not next(candidates) and not next(fields) and not effects then
         return nil
     end
-    local writes = {}
+    local writes = effects or {}
+    local reusable = not effects and not candidates[uri] and not next(fields)
     for source, nodes in pairs(candidates) do
         local sourceAst = assert(vm.files[source])
-        local graph = assert(vm:getGraph(source))
+        local graph = assert(vm:getBindings(source))
+        if next(graph.implicitEnvironmentWrites) then
+            graph = assert(vm:getGraph(source))
+        end
         for _, target in ipairs(nodes) do
+            ---@type VM.GlobalWrite|VM.FieldWrite|nil
             local write = graph.globalWrites?[target]
             local fieldWrite = graph.globalFieldWritesByNode?[target]
             local environmentWrite = graph.fieldWritesByNode[target]
@@ -1856,6 +2478,7 @@ local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
             and (graph.environmentBindings[target] or graph.implicitEnvironmentReads[target])
             and not graph.definitions[target]
             and sourceAst.kind[target] == 'read' then
+                reusable = false
                 local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, source, target)
                 if complete and environment == vm.environment then
                     write = environmentWrite
@@ -1878,7 +2501,23 @@ local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
             end
         end
     end
-    return writes
+    if next(writes) then
+        local members = vm:getDeclarations('global-member:' .. name)
+        for source, nodes in pairs(members or {}) do
+            if not writes[source] then
+                local graph = assert(vm:getBindings(source))
+                for _, node in ipairs(nodes) do
+                    local entry = graph.globalFieldWritesByNode?[node]
+                    if entry and (not offset or source ~= uri or entry.finish <= offset) then
+                        writes[source] = { node }
+                        break
+                    end
+                end
+            end
+        end
+        reusable = reusable and not members?[uri]
+    end
+    return writes, reusable
 end
 
 --- 判断全局名是否有共享环境中的声明来源，不受当前读点限制。
@@ -1894,37 +2533,43 @@ end
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
+---@param offset? integer
 ---@return table<Uri, integer[]>?
-local function collectSharedEnvironmentWrites(vm, uri, nodeId, name)
-    local ast = vm.files[uri]
-    if ast then
-        local offset = guide.getRange(ast, nodeId)
-        return collectSharedEnvironmentWritesAt(vm, uri, offset, name)
+---@return boolean? reusable
+local function collectSharedEnvironmentWrites(vm, uri, nodeId, name, offset)
+    if not offset then
+        local ast = vm.files[uri]
+        if not ast then
+            return nil
+        end
+        offset = guide.getRange(ast, nodeId)
     end
+    return collectSharedEnvironmentWritesAt(vm, uri, offset, name)
 end
 
---- 查询各文件在读取点可见的最近共享环境写入。
+--- 查询各文件在读取点可见的最近共享环境写入。结果只读，可能在同一代内共享。
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
 ---@param offset? integer
----@return table<Uri, integer?>?
+---@return table<Uri, integer>?
 function VM:getSharedEnvironmentWrites(uri, nodeId, name, offset)
-    local candidates
-    if offset then
-        candidates = collectSharedEnvironmentWritesAt(self, uri, offset, name)
-    else
-        candidates = collectSharedEnvironmentWrites(self, uri, nodeId, name)
+    -- 仅静态写入可跨文件复用。来源文件自身还要按读点过滤后续写入。
+    local cached = self.latestGlobalWrites[name]
+    if cached and (offset or self.files[uri]) and not self:getDeclarations('global:' .. name)?[uri]
+    and not self:getDeclarations('global-member:' .. name)?[uri] then
+        return cached
     end
+    local candidates, reusable = collectSharedEnvironmentWrites(self, uri, nodeId, name, offset)
     if not candidates then
         return nil
     end
     local writes = {}
     for source, targets in pairs(candidates) do
-        local graph = self:getGraph(source)
+        local graph = self:getBindings(source)
         local lastFinish = -1
         for _, target in ipairs(targets) do
-            local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target]
+            local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target] or graph?.confirmedGlobals?[target]
             local fieldWrite = graph?.globalFieldWritesByNode?[target]
             local finish = write and write.finish or fieldWrite and fieldWrite.finish
             if finish and finish >= lastFinish then
@@ -1932,6 +2577,9 @@ function VM:getSharedEnvironmentWrites(uri, nodeId, name, offset)
                 lastFinish = finish
             end
         end
+    end
+    if reusable then
+        self.latestGlobalWrites[name] = writes
     end
     return writes
 end
@@ -1947,6 +2595,12 @@ function VM:getSharedEnvironmentFieldCompletionNames(uri, offset, prefix, accept
     local namespace = 'field-write:'
     local keyPrefix = namespace .. prefix
     for key, sources in pairs(self.declarations) do
+        if key:sub(1, 10) == 'write-key:' then
+            local name = key:sub(11)
+            if name:sub(1, #prefix) == prefix and accept(name) and ls.vm.signatureGlobals(self, name, uri, offset) then
+                names[name] = true
+            end
+        end
         if key:sub(1, #keyPrefix) == keyPrefix then
             local name = key:sub(#namespace + 1)
             if accept(name) then
@@ -1983,6 +2637,7 @@ function VM:isSharedEnvironmentGlobal(uri, offset, name)
         for _, target in ipairs(targets) do
             if not seen[target] then
                 seen[target] = true
+                ---@type VM.GlobalWrite|VM.FieldWrite|nil
                 local write = graph.globalWrites?[target]
                 local receiver = ast.first[target]
                 if not write and receiver and ast.data[ast.next[receiver]] == name then
@@ -2035,28 +2690,6 @@ function VM:getSharedEnvironmentFieldDefinitions(uri, nodeId, name, path)
     end
 end
 
----@param ast LuaParser.Ast
----@param nodeId integer
----@return integer? functionNode
-local function enclosingFunction(ast, nodeId)
-    local start, finish = guide.getRange(ast, nodeId)
-    local selected
-    local selectedWidth
-    for candidate, kind in ipairs(ast.kind) do
-        if kind == 'function' then
-            local functionStart, functionFinish = guide.getRange(ast, candidate)
-            local width = functionFinish - functionStart
-            if  functionStart <= start
-            and finish <= functionFinish
-            and (not selectedWidth or width < selectedWidth) then
-                selected = candidate
-                selectedWidth = width
-            end
-        end
-    end
-    return selected
-end
-
 --- 查询读取节点的词法声明或共享环境写入位置。
 ---@param uri Uri
 ---@param nodeId integer
@@ -2067,35 +2700,14 @@ function VM:getDefinitions(uri, nodeId)
     if not ast or not graph then
         return nil
     end
+    -- 声明自身在读点之前还不可见，不能退回其他文件的成员写入。
+    if (graph.classTypes[nodeId] or graph.declaredTypes[nodeId])
+    and (graph.globalWrites?[nodeId] or graph.globalFieldWritesByNode?[nodeId]) then
+        return { [uri] = { fieldNameNode(ast, nodeId) } }
+    end
     local kind = ast.kind[nodeId]
     if kind == 'label-name' then
-        local offset = guide.getRange(ast, nodeId)
-        local name = ast.data[nodeId]
-        local functionScope = enclosingFunction(ast, nodeId)
-        local following
-        local previous
-        local followingStart
-        local previousStart
-        for statement, statementKind in ipairs(ast.kind) do
-            if statementKind == 'label' then
-                local label = ast.first[statement]
-                if  label
-                and ast.data[label] == name
-                and enclosingFunction(ast, label) == functionScope then
-                    local labelStart = guide.getRange(ast, label)
-                    if labelStart >= offset
-                    and (not followingStart or labelStart < followingStart) then
-                        following = label
-                        followingStart = labelStart
-                    elseif labelStart < offset
-                    and (not previousStart or labelStart > previousStart) then
-                        previous = label
-                        previousStart = labelStart
-                    end
-                end
-            end
-        end
-        local target = following or previous
+        local target = graph.labelTargets?[nodeId]
         if target then
             return { [uri] = { target } }
         end
@@ -2106,7 +2718,11 @@ function VM:getDefinitions(uri, nodeId)
     local memberReceiver = member and ast.first[nodeId]
     local sharedReceiver = memberReceiver and isSharedEnvironment(self, uri, memberReceiver, {})
     if member and not sharedReceiver then
-        local definitions = self:getFieldDefinitions(uri, nodeId)
+        local source, target, field = self:getGlobalFieldSource(uri, nodeId)
+        if source and target and source ~= uri then
+            return { [source] = { field or fieldNameNode(assert(self.files[source]), target) } }
+        end
+        local definitions = self:getFieldDefinitions(uri, nodeId, true)
         local root, path = environmentRoot(ast, nodeId)
         if root and path then
             local offset = guide.getRange(ast, nodeId)
@@ -2374,17 +2990,31 @@ function VM:getDefinitions(uri, nodeId)
     if not writes or next(writes) == nil then
         return nil
     end
+    -- 全局表的成员写入不能替代根变量自身的定义。没有直接赋值时保留隐式表来源。
+    local direct = {}
+    for source, targets in pairs(writes) do
+        local graph = assert(self:getBindings(source))
+        for _, target in ipairs(targets) do
+            if graph.globalWrites?[target] or not graph.globalFieldWritesByNode?[target] then
+                direct[source] = direct[source] or {}
+                direct[source][#direct[source]+1] = target
+            end
+        end
+    end
+    if next(direct) then
+        writes = direct
+    end
     local locations = {}
     for source, targets in pairs(writes) do
         locations[source] = {}
         local seen = {}
+        local sourceGraph = assert(self:getBindings(source))
+        local sourceAst = assert(self.files[source])
         table.sort(targets, function (left, right)
-            local leftGraph = self:getGraph(source)
-            local rightGraph = self:getGraph(source)
-            local leftWrite = leftGraph?.globalWrites?[left] or leftGraph?.fieldWritesByNode[left]
-            local leftField = leftGraph?.globalFieldWritesByNode?[left]
-            local rightWrite = rightGraph?.globalWrites?[right] or rightGraph?.fieldWritesByNode[right]
-            local rightField = rightGraph?.globalFieldWritesByNode?[right]
+            local leftWrite = sourceGraph.globalWrites?[left] or sourceGraph.fieldWritesByNode[left]
+            local leftField = sourceGraph.globalFieldWritesByNode?[left]
+            local rightWrite = sourceGraph.globalWrites?[right] or sourceGraph.fieldWritesByNode[right]
+            local rightField = sourceGraph.globalFieldWritesByNode?[right]
             local leftFinish = leftWrite and leftWrite.finish or leftField and leftField.finish or -1
             local rightFinish = rightWrite and rightWrite.finish or rightField and rightField.finish or -1
             return leftFinish < rightFinish
@@ -2392,9 +3022,7 @@ function VM:getDefinitions(uri, nodeId)
         for _, target in ipairs(targets) do
             if not seen[target] then
                 seen[target] = true
-                local sourceGraph = self:getGraph(source)
-                local sourceAst = assert(self.files[source])
-                locations[source][#locations[source]+1] = sourceGraph?.fieldWritesByNode[target]
+                locations[source][#locations[source]+1] = sourceGraph.fieldWritesByNode[target]
                     and fieldNameNode(sourceAst, target) or target
             end
         end
@@ -2584,6 +3212,7 @@ function VM:getGlobalCompletionSignatures(uri, offset, name)
     for _, candidate in ipairs(self:getGlobalCompletionInfo(uri, offset, name)) do
         local value = candidate.value
         if value and ls.vm.isOverloadSet(value) then
+            ---@cast value VM.OverloadSet
             for _, signature in ipairs(value.signatures) do
                 if not seen[signature] then
                     seen[signature] = true

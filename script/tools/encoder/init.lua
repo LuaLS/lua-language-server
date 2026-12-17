@@ -102,12 +102,53 @@ function M.encode(encoding, text, bom)
     return text
 end
 
+---@param text string
+---@param pos integer
+---@return integer
+local function invalidPrefixLength(text, pos)
+    local lead, second, third = text:byte(pos, pos + 2)
+    if  lead < 0xE0 or lead > 0xF4
+    or  not second or second < 0x80 or second > 0xBF
+    or  lead == 0xE0 and second < 0xA0
+    or  lead == 0xED and second > 0x9F
+    or  lead == 0xF0 and second < 0x90
+    or  lead == 0xF4 and second > 0x8F then
+        return 1
+    end
+    if lead >= 0xF0 and third and third >= 0x80 and third <= 0xBF then
+        return 3
+    end
+    return 2
+end
+
+---@param text string
+---@return string
+local function decodeUtf8(text)
+    local _, invalid = utf8.len(text)
+    if not invalid then
+        return text
+    end
+    local parts = {}
+    local start = 1
+    while invalid do
+        if start < invalid then
+            parts[#parts+1] = text:sub(start, invalid - 1)
+        end
+        parts[#parts+1] = '�'
+        start = invalid + invalidPrefixLength(text, invalid)
+        _, invalid = utf8.len(text, start)
+    end
+    parts[#parts+1] = text:sub(start)
+    return table.concat(parts)
+end
+
+---将指定编码的文件内容解码为 UTF-8 文本。
 ---@param encoding Encoder.Encoding
 ---@param text string
 ---@return string
 function M.decode(encoding, text)
     if encoding == 'utf-8' then
-        return text
+        return decodeUtf8(text)
     end
     if encoding == 'ansi' then
         return ansi.toutf8(text)

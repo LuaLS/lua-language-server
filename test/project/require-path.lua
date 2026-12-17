@@ -1,11 +1,44 @@
 ---@param scope Scope
----@param kind string
+---@param kind 'workspace' | 'library' | 'builtin'
 ---@param uri Uri
 ---@return Scope.Root
 local function createRoot(scope, kind, uri)
     local root = New 'Scope.Root' (scope, kind, uri, scope.fs, scope.config)
     scope.roots[#scope.roots+1] = root
     return root
+end
+
+do
+    local scope <close> = ls.scope.create('require-path-meta', 'file:///root')
+    local root = createRoot(scope, 'library', 'file:///root')
+    scope.config:set('file:///root', 'Lua.runtime.pathStrict', true)
+    local uri = 'file:///root/time.lua'
+    root.uriSet[uri] = true
+    local parser = require 'parser'
+    lt.assertEquals(scope:searchFiles('bee.time'), {})
+    lt.assertEquals(scope:getVisiblePath(uri)[1].name, 'time')
+    local ordinary = createRoot(scope, 'workspace', 'file:///src')
+    ordinary.uriSet['file:///src/bee/time.lua'] = true
+    scope.vm:publish(uri, parser.parse('---@meta bee.time # native'))
+    local files, searchers = scope:searchFiles('bee.time')
+    lt.assertEquals(files, { uri })
+    lt.assertEquals(searchers, { '[[meta]]' })
+    lt.assertEquals(scope:searchFiles('bee.time', uri), {})
+    lt.assertEquals(scope:searchFiles('time'), {})
+    lt.assertEquals(scope:searchFilesByPartial('bee.'), {
+        { name = 'bee.time', uri = uri, searcher = '[[meta]]' }
+    })
+    scope.vm:publish(uri, parser.parse('---@meta renamed'))
+    lt.assertEquals(scope:searchFiles('bee.time'), { 'file:///src/bee/time.lua' })
+    lt.assertEquals(scope:getVisiblePath(uri)[1].name, 'renamed')
+    scope.vm:publish(uri, parser.parse('---@meta _'))
+    lt.assertEquals(scope:searchFiles('_'), {})
+    lt.assertEquals(scope:searchFiles('time'), {})
+    lt.assertEquals(scope:searchFilesByPartial('renamed'), {})
+    lt.assertEquals(scope:getVisiblePath(uri), {})
+    scope.vm:publish(uri, parser.parse('---@meta'))
+    lt.assertEquals(scope:searchFiles('time'), { uri })
+    lt.assertEquals(scope:getVisiblePath(uri)[1].name, 'time')
 end
 
 do
@@ -18,6 +51,13 @@ do
 
     -- 默认 searcher：?.lua 与 ?/init.lua
     lt.assertEquals(scope:searchFiles('a'), { 'file:///root/a.lua' })
+    scope.vm:publish('file:///root/a.lua', require 'parser'.parse('return 0'))
+    lt.assertEquals(scope:searchFiles('a'), { 'file:///root/a.lua' })
+    local hit = scope.visiblePathCache.modules?.a
+    assert(hit)
+    scope.vm:publish('file:///root/a.lua', require 'parser'.parse('return 1'))
+    lt.assertEquals(scope:searchFiles('a'), { 'file:///root/a.lua' })
+    assert(scope.visiblePathCache.modules?.a == hit)
     -- a.b 同时命中 a/b.lua（?.lua）与 a/b/init.lua（?/init.lua）
     local results, searchers = scope:searchFiles('a.b')
     lt.assertEquals(#results, 2)
@@ -31,6 +71,12 @@ do
             lt.assertEquals(searchers[i], '?/init.lua')
         end
     end
+    lt.assertEquals(scope:searchFiles('a.b.c'), {})
+    root.uriSet['file:///root/a/b/c.lua'] = true
+    scope:invalidateVisiblePaths()
+    lt.assertEquals(scope:searchFiles('a.b.c'), { 'file:///root/a/b/c.lua' })
+    root.uriSet['file:///root/a/b/c.lua'] = nil
+    scope:invalidateVisiblePaths()
     lt.assertEquals(scope:searchFiles('a.b.c'), {})
 end
 
@@ -94,6 +140,9 @@ do
     lt.assertEquals(results[1], 'file:///root/x/aaa.lua')
     lt.assertEquals(results[2], 'file:///root/x/y/z/aaa.lua')
     lt.assertEquals(results[3], 'file:///root/aaa.lua')
+    local other = scope:searchFiles('aaa', 'file:///root/x/main.lua')
+    lt.assertEquals(#other, 4)
+    lt.assertEquals(other[1], 'file:///root/x/aaa.lua')
     -- 排序后 searchers 与 uris 仍一一对应（均命中默认 ?.lua）
     for i = 1, #results do
         lt.assertEquals(searchers[i], '?.lua')
@@ -172,4 +221,21 @@ do
     })
     -- 无匹配
     lt.assertEquals(names(scope:searchFilesByPartial('xyz')), {})
+end
+
+for _, strict in ipairs { false, true } do
+    local scope <close> = ls.scope.create('template-order', 'file:///root')
+    local root = createRoot(scope, 'workspace', scope.uri)
+    local first, second = scope.uri / 'lib/config.lua', scope.uri / 'config.lua'
+    root.uriSet[second], root.uriSet[first] = true, true
+    scope.config:set(scope.uri, 'Lua.runtime.pathStrict', strict)
+    scope.config:set(scope.uri, 'Lua.runtime.path', { 'lib/?.lua', '?.lua' })
+    for _, current in ipairs { 'main.lua', 'lib/main.lua', 'main.lua' } do
+        local files, templates = scope:searchFiles('config', scope.uri / current)
+        lt.assertEquals(files, { first, second })
+        lt.assertEquals(templates, { 'lib/?.lua', '?.lua' })
+    end
+    lt.assertEquals(scope:searchFiles('config', first), { second })
+    scope.config:set(scope.uri, 'Lua.runtime.path', { '?.lua', 'lib/?.lua' })
+    lt.assertEquals(scope:searchFiles('config', scope.uri / 'main.lua'), { second, first })
 end

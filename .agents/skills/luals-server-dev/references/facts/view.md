@@ -3,6 +3,13 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 源码节点的原文和字符串范围（2026-12-14）
+
+- 断言：解码值中的字节区间可映射回字面量原文。转义产生多个字节时，选中其中一部分也覆盖整个原始转义。变量实参保留调用处的变量名及范围。
+- 证据：`test/feature/source-node.lua` 覆盖十进制、十六进制、Unicode 转义、连续空白转义、长字符串、未闭合输入和越界。中文和 emoji 后的转义占位符在 UTF-8 和 UTF-16 下分别定位到第 17 和第 13 列（零基）。`test/feature/definition/init.lua` 验证变量读点和字符串值可以分别取得。
+- 代码：`script/parser/lexer.lua` 复用单次转义解码，`script/feature/source-node.lua` 按需构造范围映射，`script/feature/helper.lua` 向 Custom Alias 回调提供源码节点。
+- 状态：成立。
+
 ## VM hover 的普通表结构展开
 
 - 断言：悬浮普通表值时按字段结构展示：空表 `{}`，单个字段单行 `{ a: true }`，多个字段多行且每行 `key: value,`；数字键排在字符串键之前并升序，标识符形态的字符串键不加方括号。嵌套表值仍显示 `table`，字符串沿用 `"..."` 引号。
@@ -24,3 +31,10 @@
   `:811-813`（`skipped` → `kv[#kv+1] = '...'`）
 - 试过：无（本轮只定位，未改视图——改它会牵动大量 view 断言，需单独一轮基线比对）
 - 状态：未满足（open，2026-09-29 记；与 `narrowing.md` F26 同一轮发现）
+
+## 交互查询的候选声明和部分返回值（2026-12-13）
+
+- 断言：常规求值失败时，悬浮和签名帮助可以展示共享全局表静态路径上的唯一候选函数，标记为 `[candidate]`。多个来源冲突时放弃。显式 `any`、无返回值与未知返回槽分开展示。中间槽未知时保留其后的位置，尾部调用结果未知时保留前缀。
+- 证据：`test/feature/partial-signature.lua` 对照查询前后的原签名、调用结果与诊断，并替换跨文件来源验证冲突和恢复。另见 `test/feature/hover.lua` 的 wrap。
+- 代码：`script/vm/ast.lua` 的 getCandidateSignature 和 `script/vm/signature.lua` 的 signatureForDisplay。占位只进入展示副本。
+- 状态：成立。

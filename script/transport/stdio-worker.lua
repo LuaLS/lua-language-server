@@ -1,11 +1,9 @@
+local jsonrpc = require 'transport.jsonrpc'
 local methods = {}
 
-
----@param std 'stdin' | 'stdout' |'stderr'
----@param ... any
 ---@return string?
-function methods.read(std, ...)
-    return io[std]:read(...)
+function methods.readContent()
+    return jsonrpc.readContent(io.read)
 end
 
 ---@param std 'stdin' | 'stdout' |'stderr'

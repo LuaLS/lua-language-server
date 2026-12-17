@@ -5,8 +5,5 @@ ls.capability.register('$/cancelRequest', function (server, params)
     if not id then
         return
     end
-    local task = server.transport.pendingMap[id]
-    if task then
-        task:reject(ls.task.REJECT_CANCELED)
-    end
+    server.transport:cancelByClient(id)
 end, { needInitialized = false, validAfterShutdown = true })

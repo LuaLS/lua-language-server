@@ -1,12 +1,19 @@
 local converter = require 'feature.diagnostic.converter'
+local reports = require 'feature.diagnostic.reports'
+local track = require 'feature.diagnostic.generation'
 
 ---@class Feature.Diagnostic.File: Class.Base
 ---@field uri Uri
 ---@field scope Scope
 ---@field contributions Feature.Diagnostic[]
 ---@field lastResults Feature.Diagnostic[]?
+---@field report? { resultId: string, items: LSP.Diagnostic[], encoding: Encoder.Encoding }
+---@field reportRead? boolean
+---@field publishedVersion? integer
+---@field publishedClientVersion? integer
 ---@field version integer
----@field calculated boolean
+---@field generation integer
+---@field metaEpoch? integer
 ---@field refreshTask Task?
 ---@field pushTimer Timer?
 local M = Class 'Feature.Diagnostic.File'
@@ -21,8 +28,14 @@ M.contributions = nil
 M.lastResults = nil
 ---@type integer
 M.version = -1
----@type boolean
-M.calculated = false
+---@type integer
+M.generation = -1
+M.workspaceGeneration = -1
+M.configRevision = -1
+M.opened = false
+---@package
+---@type Feature.Diagnostic[]?
+M.fullResults = nil
 
 ---@param scope Scope
 ---@param uri Uri
@@ -30,10 +43,12 @@ function M:__init(scope, uri)
     self.scope = scope
     self.uri = uri
     self.contributions = {}
+    scope:getDocument(uri)?:bindGC(self)
 end
 
 function M:__del()
-    self.refreshTask?:reject(ls.task.REJECT_CANCELED)
+    self.refreshTimer?:remove()
+    self.refreshTask?:cancel()
     self:stop()
     self.contributions = {}
     self:pushNow()
@@ -55,54 +70,113 @@ end
 M.refreshTimer = nil
 
 ---@param delay number
-function M:refreshThrottle(delay)
-    if self.refreshTimer then
-        return
-    end
+function M:refreshAfter(delay)
+    self.refreshTask?:cancel()
+    -- 连续输入期间不启动中间版本的诊断。
+    self.refreshTimer?:remove()
     self.refreshTimer = ls.timer.wait(delay, function ()
         self.refreshTimer = nil
         self:refreshNow()
     end)
 end
 
+---@param document Document
+---@return boolean
+function M:isCurrent(document)
+    return self.fullResults ~= nil
+       and self.opened == document.file:isOpenedByClient()
+       and self.version == document.version
+       and self.generation == self.scope.vm:diagnosticRevision(self.uri)
+       and (not self.scope.vm.moduleConsumers[self.uri] or self.workspaceGeneration == self.scope.vm.generation)
+       and self.metaEpoch == self.scope.vm.metaEpoch
+       and self.configRevision == self.scope.configRevision
+end
+
+--- 共享后台任务。一个请求取消时，其他等待者仍可取得结果。
+---@return Task
+function M:ensureRefresh()
+    local active = self.refreshTask
+    if active and not active.resolved then
+        return active
+    end
+    return self:refreshNow()
+end
+
+function M:scheduleRefresh()
+    if not self.refreshTimer and (not self.refreshTask or self.refreshTask.resolved) then
+        self:refreshAfter(0.35)
+    end
+end
+
 ---@param callback? fun(results: Feature.Diagnostic[])
 ---@return Task
 function M:refreshNow(callback)
-    self.refreshTask?:reject(ls.task.REJECT_CANCELED)
-    self.refreshTask = ls.task.create()
-        ---@async
-        : execute(function (task)
-            local uri = self.uri
-            local document = self.scope:getDocument(uri)
-            if not document then
-                task:resolve({})
-                return
-            end
-            local snapshot, scope = ls.feature.helper.awaitSnapshot(uri)
-            if not snapshot or not scope then
-                task:resolve({})
-                return
-            end
-            if self.calculated and self.version == document.version then
-                task:resolve(self.lastResults or {})
-                return
-            end
+    self.refreshTimer?:remove()
+    self.refreshTimer = nil
+    self.refreshTask?:cancel()
+    local refresh = ls.task.create { background = true }
+    self.refreshTask = refresh
+    refresh
+        : onRejected(function ()
             self:stop()
             self.contributions = {}
-            self.calculated = true
-            self.version = document.version
-            local results = ls.feature.diagnostic(uri, function (item)
-                self:contribute(item)
-            end)
-
-            task:resolve(results)
+            if refresh.context.diagnosticInvalidated and self.reportRead
+            and ls.server and reports.supportsRefresh(ls.server) then
+                self:scheduleRefresh()
+            end
         end)
         : onResolved(function (result)
             self:pushNow()
             callback?(result)
         end)
+        ---@async
+        : executeSync(function (task)
+            local uri = self.uri
+            local document = self.scope:getDocument(uri)
+            if not document then
+                task:cancel()
+                return
+            end
+            local snapshot, _, scope = ls.feature.helper.awaitSnapshot(uri)
+            if not snapshot or not scope then
+                task:cancel()
+                return
+            end
+            local generation = scope.vm:diagnosticRevision(uri)
+            local epoch = scope.vm.metaEpoch
+            track(scope.vm, task)
+            local version = document.version
+            local opened = document.file:isOpenedByClient()
+            if self.fullResults and self:isCurrent(document) then
+                self.contributions = table.move(self.fullResults, 1, #self.fullResults, 1, {})
+                task:resolve(self.fullResults)
+                return
+            end
+            self:stop()
+            self.contributions = {}
+            local results = ls.feature.diagnostic(uri, function (item)
+                self:contribute(item)
+            end)
 
-    return self.refreshTask
+            if epoch ~= scope.vm.metaEpoch then
+                task.context.diagnosticInvalidated = true
+                ls.task.wake(function ()
+                    if IsValid(self) then self:scheduleRefresh() end
+                end)
+                task:cancel()
+                return
+            end
+            self.metaEpoch = epoch
+            self.fullResults = results
+            self.opened = opened
+            self.version = version
+            self.generation = generation
+            self.workspaceGeneration = scope.vm.generation
+            self.configRevision = scope.configRevision
+            task:resolve(results)
+        end)
+
+    return refresh
 end
 
 ---@package
@@ -114,64 +188,100 @@ function M:schedulePush()
     end
     self.pushTimer = ls.timer.wait(0.2, function ()
         self.pushTimer = nil
-        self:pushNow()
+        self:pushPartial()
     end)
 end
 
----@param results Feature.Diagnostic[]
+---@param contributions Feature.Diagnostic[]
 ---@return Feature.Diagnostic[]
-local function organize(results)
+local function organize(contributions)
+    local results = table.move(contributions, 1, #contributions, 1, {})
     table.sort(results, function (a, b)
         if a.start == b.start then
+            if a.finish == b.finish then
+                return a.code < b.code
+            end
             return a.finish < b.finish
         end
         return a.start < b.start
     end)
 
-    local deduped = {}
-    local i = 1
-    while i <= #results do
-        local best = results[i]
-        local j = i + 1
-        while j <= #results
-        and results[j].start == best.start
-        and results[j].finish == best.finish do
-            if results[j].level < best.level then
-                best = results[j]
-            end
-            j = j + 1
-        end
-        deduped[#deduped+1] = best
-        i = j
-    end
-    return deduped
+    return results
 end
 
-function M:pushNow()
-    self.pushTimer?:remove()
-    self.pushTimer = nil
-    local results = organize(self.contributions)
-    if ls.util.equal(self.lastResults, results) then
+---@private
+---@param contributions Feature.Diagnostic[]
+function M:publish(contributions)
+    local results = organize(contributions)
+    local document = self.scope.documents[self.uri]
+    local server = ls.server
+    local clientVersion = document?.file?:isOpenedByClient() and document?.file?.clientVersion or nil
+    local versioned = clientVersion and not server?.pullDiagnostics
+                  and server?.client?.capabilities?.textDocument?.publishDiagnostics?.versionSupport
+    if (not versioned or self.publishedClientVersion == clientVersion)
+    and (#results == 0 or self.publishedVersion == document?.version)
+    and ls.util.equal(self.lastResults, results) then
+        self.publishedVersion = document?.version
         return
     end
     self.lastResults = results
+    self.publishedVersion = document?.version
 
-    local server = ls.server
-    if not server then
+    self.publishedClientVersion = clientVersion
+    if not server or server.status == 'shutdown' then
+        return
+    end
+    local owner = ls.scope.find(self.uri)
+    if owner and owner ~= self.scope then
         return
     end
     local items = {}
     if #results > 0 then
-        local document = self.scope:getDocument(self.uri)
         if not document then
             return
         end
         items = converter.convert(document, results, server.positionEncoding)
     end
+    if server.pullDiagnostics then
+        reports.publish(server, self, items)
+        return
+    end
     server.client:notify('textDocument/publishDiagnostics', {
         uri         = self.uri,
+        version     = clientVersion,
         diagnostics = items,
     })
+end
+
+function M:pushNow()
+    self:stop()
+    self:publish(self.contributions)
+end
+
+--- 各阶段均带有完整的解析器结果。未跑完的规则沿用上次报告，完整发布时再移除过期项。
+---@param syntax? Feature.Diagnostic[]
+function M:pushPartial(syntax)
+    local current = syntax or self.contributions
+    local results = table.move(current, 1, #current, 1, {})
+    local updated = {}
+    if not syntax then
+        for _, item in ipairs(current) do
+            local starts = updated[item.code] or {}
+            starts[item.start] = true
+            updated[item.code] = starts
+        end
+    end
+    local changed = #current > 0
+    for _, previous in ipairs(self.lastResults or {}) do
+        if previous.fromParser then
+            changed = true
+        elseif not updated[previous.code]?[previous.start] then
+            results[#results+1] = previous
+        end
+    end
+    if changed then
+        self:publish(results)
+    end
 end
 
 function M:remove()

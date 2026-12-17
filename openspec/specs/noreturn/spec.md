@@ -1,26 +1,25 @@
 # noreturn Specification
 
 ## Purpose
-`---@noreturn` 与「永不正常返回」语义：让调用（`error` 一类总是抛错的函数）之后的分支
-被判为不可达，从而不把不该有的 `nil` 带进后续收窄；同时支持对未注解包装函数做函数级推断。
+通过 `never` 返回类型表达函数永不正常返回。调用后的不可达路径不参与收窄合并。包装函数的终止推断单独规定。
 
 ## Requirements
 
-### Requirement: `---@noreturn` 注解使调用之后的分支不可达
+### Requirement: `---@return never` 注解使调用之后的分支不可达
 
-函数定义上标注 `---@noreturn` 时，该函数 SHALL 被视为永不正常返回。
+函数定义上标注 `---@return never` 时，该函数 SHALL 被视为永不正常返回。
 对它的调用作为语句出现时，同一分支在其之后的语句 SHALL 视为不可达，
 该分支 SHALL NOT 参与该 `if` 之后的收窄合并（与以 `return` 结尾的分支同待遇）。
 
 #### Scenario: 守卫之后不再带 nil
 
-- **WHEN** 代码为 `if not i then fatal("bad") end`，其中 `fatal` 标了 `---@noreturn`，`i` 的类型是 `integer | nil`
+- **WHEN** 代码为 `if not i then fatal("bad") end`，其中 `fatal` 标了 `---@return never`，`i` 的类型是 `integer | nil`
 - **THEN** `if` 之后读 `i` 得到 `integer`，SHALL NOT 报与 `nil` 相关的诊断（如 `need-check-nil`、`assign-type-mismatch`）
 
 ### Requirement: 函数级 `noreturn` 推断
 
 函数体（不含嵌套函数）的最后一条语句是对 `noreturn` 函数的调用时，
-该函数自身 SHALL 被视为 `noreturn`，即使它没有任何 `---@noreturn` 注解。
+该函数自身 SHALL 被视为 `noreturn`，即使它没有任何 `---@return never` 注解。
 
 #### Scenario: 未注解的包装函数
 

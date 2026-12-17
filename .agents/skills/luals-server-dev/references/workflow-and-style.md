@@ -16,10 +16,10 @@ bin\lua-language-server.exe --test feature.completion-postfix
 - 协议层用例放在 `test/lsp/`，用 `test.lsp.harness.invoke` 直接调用已注册的 handler。测试文档可沿用 `test.catch(text, '?')` 的 `<?…?>` 光标标记；断言 LSP 返回体及坐标。不启动语言服务器、客户端或消息传输，也不覆盖初始化和路由状态。悬浮用例可用 `--test lsp.hover` 单独运行。
 - 先跑最小相关 suite，只有需要时再扩大验证范围。
 - AST、基础语义和流分析分开验收。同一份 Lua 源码可以复用，但 AST 套件只断言语法结构和位置，基础语义套件只断言绑定和不依赖流事实的类型，流分析套件单独断言各读取点在不同路径上的类型。要验证流分析前的类型，直接测基础语义入口，不用已经应用流事实的求值入口，也不为测试新增生产开关。只有验证跨层交互时才写集成测试。
-- **测试按依赖顺序接入和注册**：从 AST 到类型系统与基础求值，再到流分析与收窄；从 feature 测试起不强制这个顺序。旧用例按原入口逐项对照，可以分批导入；遇到不过的断言，先判断是否属于本阶段。本阶段缺少的行为边测边补，依赖后续能力的断言移到对应阶段并记录去向，不为通过测试恢复旧内部接口。
+- **测试按依赖顺序接入和注册**：从 AST 到类型系统与基础求值，再到流分析与收窄；从 feature 测试起不强制这个顺序。既有旧回归已完成对账；新增回归按现行模块的职责归属，不为对照历史行为恢复旧内部接口。
 - 测试尽可能简洁，每条用例只验证目标行为。测试功能时直接调用对应接口（如 `ls.feature.hover`），能同步准备数据就不用 worker、协程或 LSP 请求。多线程和 LSP 协议各自独立测试，只有明确要验证跨层交互时才组合。
 - 优先沿用相邻用例风格，用小型 helper 封装重复准备和底层断言，让输入源码与预期并列。多行 Lua 源码用长字符串，只有验证换行字节时才显式构造 CRLF。必要时可用简短中文注释示意抽象内存结构。
-- 参考 [VM coder 回归](../../../../test/vm/coder.lua)：按行为分组，多语句样例每行一条语句，不压成分号串。简单用例让源码和预期直接出现在同一调用里；需要额外准备的用 `do` 隔离，按准备、执行、断言的顺序写。共用状态只留给本来就要验证更新、缓存等时序的用例。
+- 参考 [VM 迁移回归](../../../../test/vm/coder.lua)：按行为分组，多语句样例每行一条语句，不压成分号串。简单用例让源码和预期直接出现在同一调用里；需要额外准备的用 `do` 隔离，按准备、执行、断言的顺序写。共用状态只留给本来就要验证更新、缓存等时序的用例。
 - 让断言直接写出要区分的结果（如求值得到 `nil` 和未完成求值），避免用一个组合 `assert` 混在一起。确需检查内部结构时，用有语义的名字逐步定位，不嵌套多层索引；整理涉及源码位置的用例时，保留原来的光标或节点边界。
 - **诊断测试采用显式白名单**：每个关注的诊断码都要明确断言是否出现；应出现的码还要绑定到预期源码位置，应排除的码要明确列出。未指定的诊断码一律忽略，不把“没有其他诊断”作为默认要求。
 - 能本地验证就不发真实网络请求。新增回归用例时，在不覆盖用户更改的前提下，确认它在未修复状态确实失败。
@@ -28,19 +28,67 @@ bin\lua-language-server.exe --test feature.completion-postfix
 - 语义值、求值和流收窄回归根据归属放到 `test/vm/`。
 - 面向 LSP 行为的改动，优先在 `test/feature/` 补测试。
 - 活动 completion 测试使用 `test/feature/init.lua` 的 `TEST_FRAME`。测试过滤器必须实际匹配已注册的套件，仅加载父入口不算命中。
-- **测试环境没有标准库**：`TEST_INDEX`（`test/coder/init.lua`）、`TEST_COMPLETION` 等 harness 运行在裸 `rt` 环境，`string`/`table`/`math`/`ipairs`/`select` 等标准库函数不可用。若用例需要某个标准库函数，用 `--!include <name>` 宏手动导入，或直接用 `test.includeCodes[name]` 中已有的片段（见 `test/include.lua`），再或者在用例里自行定义。测试用例也应尽量用抽象、通用代码，避免依赖具体标准库实现。
+- **feature 测试夹具默认不加载标准库**：用例需要 `string`/`table`/`math`/`ipairs`/`select` 等声明时，优先用 `--!include <name>` 导入 `test/include.lua` 中的夹具，或在用例内声明。测试用例尽量用抽象、通用代码，避免依赖具体标准库实现。
 
 ## 调试工作流
-- 中间代码失败后先看 `tmp/LAST_CODE`。旧 tracer 的 `LAST_FLOW`、`LAST_PMAP` 已从当前实验分支移除。
-- 如果 `self.map` 报 `No such key`，优先检查 coder 输出中的读写顺序，不要直接绕过 map。
+- 测试失败先看断言和堆栈。若用例记录了 `LAST_CODE`，测试入口会将最后处理的源码写入 `tmp/LAST_CODE`；它不是旧 Coder 的中间代码。
 - 临时日志和诊断产物统一留在 `tmp/`。
 - 临时调试脚本/文件必须放在 `tmp/` 下，测试完毕后清理；不要散落在 `test/` 或 `script/` 目录。
 - **新增文件可以，但尽量不要删除文件**（`del`/`rm` 会被拦截，需用户手动确认）；尽量复用已有文件或就地修改。
 - 如果使用 debugger，启动新会话前先停掉旧会话，用完后及时断开。
 
+## MCP 会话失联
+
+- 2026-12-12 用户反馈：当前版本 VS Code 有旧会话中 MCP 随机失效的问题，新建会话后才能正常使用。
+- 若此前能调用的 MCP 突然失联，立即停止当前任务，不反复重试、不自行改配置或换工具绕过；提醒用户新建并切换会话。
+- 停下时用仍可用的本地文件工具，在当前会话目录生成交接文件并提供链接。交接包含：目标工作区、用户目标与已确认范围、已完成改动及提交、未提交改动（区分用户已有改动）、验证结果与未验证项、失联工具及报错、下一步操作。不要写入凭据等敏感信息。
+- 交接完成后等待用户切换；若本地文件工具也不可用，明确说明无法落盘，并在回复中提供交接内容，不声称已生成文件。
+
+## Windows 本机 Tracy 性能采集
+
+默认关闭。需要当前 Windows x64 服务构建产生的 `build/bin/lua-language-server.lib` 和项目自带的 Lua 5.5 头文件。从 server 根目录执行以下命令。
+
+```powershell
+pwsh -NoProfile -File make/build-tracy.ps1
+node test/lsp/stdio-completion.mjs --tracy
+```
+
+脚本使用 MSVC，将 [Tracy v0.15.0](https://github.com/wolfpld/tracy/releases/tag/v0.15.0) 的固定版本取到 `tmp/tracy-src`，编译 `make/luatracy.cpp` 和上游客户端，生成 `bin/luatracy.dll`。源码副本和 DLL 不提交。重新编译前退出启用追踪的服务。
+
+给需要观察的一个服务添加 `--tracy` 启动参数。启动日志中应有 `Tracy enabled`，无法加载时记录警告并继续提供语言服务。仅监听本机，关闭广播和系统采样。使用相同版本的 Tracy Profiler 连接 127.0.0.1，也可以将官方 Windows 压缩包解压到 `tmp/tracy-win` 后运行命令行工具。
+
+```powershell
+tmp/tracy-win/tracy-capture.exe -a 127.0.0.1 -s 30 -o tmp/completion.tracy
+tmp/tracy-win/tracy-csvexport.exe tmp/completion.tracy
+```
+
+采集按需开启，先连接再复现。区分 `snapshot.request` 和已有任务的 `snapshot.wait`。检查解析线程的 `parser.parse`、主线程的 `snapshot.publish`、`vm.bind`、`vm.flow`、`completion.fields`、`completion.candidates`、`completion.response` 和诊断 provider。同步区间可能嵌套，耗时不能直接相加。协议往返时间由客户端单独测量。
+
+## VS Code 问题面板与 LuaLS 日志
+
+1. 用 VS Code Operator MCP 的 `vscodeOperator_readProblems` 读取「问题」面板。`workspacePath` 填当前工作区绝对路径，`minSeverity` 传 `information`（含 error、warning、information，不含 hint）。修复前后都用同一工作区复查。若多个 VS Code 窗口打开同一路径，`workspacePath` 无法区分窗口；不要混用结果。
+2. 怀疑 LuaLS 缓存陈旧时，用 `vscodeOperator_executeCommand` 在同一个 `workspacePath` 执行 `lua.startServer`。命令成功只表示重启命令已执行；刚重启时面板暂时为 0，不代表全局诊断完成。
+3. 从 VS Code「输出」→「Lua」找日志路径，或直接读取本机日志。没有验证过用 MCP 读取「Lua」输出通道的办法。以当前扩展实际启动的 LuaLS 为准：默认从 `log\service.log` 启动，有 `--logpath` 时用指定目录。v4 初始化后按首个工作区 URI 切换文件，可从启动日志的 Log path 查看路径。并行窗口要直接核对各自工作区日志中的初始化消息。明确指定 `--logfile` 时不自动切换。用启动时间、版本和初始化参数里的工作区 URI 确认是本轮日志，不读其他窗口的日志或测试用的 `test.log`。
+4. **v3**：主日志初始化时的 `Log path:` 会指向工作区专用日志。找到本轮同一 URI 的 `Diagnostics scope [...], files count:[...]` 和随后的 `Diagnostics scope [...] finished, takes [...] sec.`，确认期间没有 `Cancel workspace diagnostics` 或 `Break workspace diagnostics`（取消也可能写 `finished`）。`Preload finish` 只表示预加载完成。**当前 v4**：`[Scope] Finished loading` 只表示加载和索引完成，诊断任务没有 v3 的 `finished` 日志；不能把两者当成同一个标记。冷启动的 push 模式可从本轮日志按 URI 去重统计 publishDiagnostics，包含空数组，和本轮工作区进度中的文件总数核对。任务被取消也会发送进度结束通知，不能单凭该通知或问题面板为零判断扫描完成。并行运行 test-project 时，若进度提前结束，检查标准库生成目录是否被其他进程改写，尤其是文档链接模式不同的情况。没有独立完成证据时，要说明未确认完成。
+5. 确认诊断完成后再用 `vscodeOperator_readProblems` 复查。命令行 `project.snapshot` 是独立测量，不替代这一步。
+
 ## 批量扫描与内存护栏
 
-命令行快照扫描（`--test project.snapshot --test-project=<path>`）跑在测试模式，不输出语义诊断。
+命令行快照扫描（`--test project.snapshot --test-project=<path> --mem-limit=2`）在测试模式运行已接入的工作区诊断。
+扫描复用工作区根的忽略规则和解析配置，用正式 builder 生成并加载标准库，再加载配置库并同步解析、发布项目快照；三类根使用同一 Scope VM，不启动 LSP 传输。标准库的文件数、字节数、语法错误和含生成的墙钟耗时单独列出，错误位置写入测试日志；生成和加载计入总加载耗时。诊断按需求值，按根类别分别统计数量，并输出诊断 CPU 和墙钟耗时、各阶段 GC 后堆内存。只有默认夹具额外做逐节点求值并断言跨文件返回值。与 v3 比较前必须统一文件集合、配置及诊断覆盖。
+
+逐条分诊时，在 server 根目录运行（将 `<实际路径>` 换成待扫描项目的绝对路径）：
+
+```powershell
+bin\lua-language-server.exe --test project.snapshot "--test-project=<实际路径>" --mem-limit=2 --loglevel=verb
+```
+
+在 `log/test.log` 中查找「工作区诊断明细」，每个有诊断的文件记录 URI 和 `ls.inspect` 格式的完整诊断列表，其中 `start` / `finish` 是源码字节偏移。指定 `--logpath` 后改读该目录的 `test.log`。终端继续显示汇总；只为取明细不另启 LSP、不添加临时探针。
+
+单个文件的单个诊断 provider 耗时超过 0.1 秒时，记录 `warn` 日志，包含耗时、provider 来源和文件 URI；不打印终端计时明细。2026-12-11 用户确认保留这类阈值日志，工作区诊断 30.761 秒暂可接受，先处理高性价比的诊断问题；最终性能目标见 [V4 任务清单](../../../docs/v4-tasks.md#早期验收与性能基线)。
+
+当前 builder 的 `DISABLE()` 还是空操作。非 LuaJIT 配置也会生成 `ffi.lua` 和 `string.buffer.lua`，其中带 `*` 后缀的类型名各触发一处 LuaCats 语法错误；扫描会报告并计入标准库语法错误数。
+
 旧引擎扫描器已退役，下文涉及旧引擎的测量为历史记录。
 Lua 堆上限由 `ls.args.MEM_LIMIT`（默认 10GB）控制，护栏实现是 `script/tools/mem-guard.lua`：
 
@@ -126,17 +174,19 @@ local receiverId = param.document:findSnapshotNode(offset, 'read')
 - 子系统对外接口优先注册到 `ls` 下的命名空间。由子系统的 `init.lua` 声明命名空间并统一加载各贡献文件，贡献文件直接写入接口；参考 `script/scope/init.lua` 和 `script/scope/load.lua`。仅供少数模块使用的内部工具仍可返回 `API`，不必挂到全局。
 - 函数（包括局部函数和回调）都应标注实际的参数与返回值类型；没有参数或返回值就不加对应标签。只有几行且行为、类型都一眼可见的内部薄封装可以省略。对外接口仍要有一句话说明和完整的参数、返回值注解。
 - 避免大范围纯格式化改动。
-- 普通代码注释、长期接口说明及必要 LuaDoc 的规则见 [AGENTS.md 的风格约定](../../../../AGENTS.md#8-style-note)。
+- 普通代码注释、长期接口说明及必要 LuaDoc 的规则见 [AGENTS.md 的代码约定](../../../../AGENTS.md#代码约定)。
 - 可选链：本工程支持 `?.` `?:` `?[` `?(` 写法（bee.lua 以 `BEE_OPTCHAIN` 编译），可省略判空；但 `script/tools/` 目录不允许使用。
-- 不要留下 lint / 诊断警告；改完用诊断检查确认干净。清理诊断只处理 warning 及以上等级；hint/information 级存量为项目常态，不主动清理，除非用户明确要求。
+- 改完用诊断检查确认本轮范围内没有遗留的 lint 问题、Error、Warning 或不带 `Unnecessary` 标签的 Information。不处理 Hint，也不处理带 `Unnecessary` 标签的 Information；这是让编辑器淡化代码的 LSP 标签（`DiagnosticTag.Unnecessary = 1`）。
 
 ## 实际约束
 - 日常功能开发不要运行 `PreCompile` 或 `Compile` 任务。
 - worker-thread 边界只能传递可序列化的 plain data。
-- completion 相关逻辑优先复用 VM/Node 推导出的类型信息，不要回退成大段原始文本重扫。
+- completion 相关逻辑优先复用 VM 推导出的类型信息，不要回退成大段原始文本重扫。
 - 改动尽量聚焦在拥有该职责的子系统内。
 
-## 已知陷阱：`makeRegistry` "Key already exists" 错误
+## 旧 Coder 的 `makeRegistry` 错误（历史参考）
+
+以下是退役引擎的排查记录，不适用于当前快照 AST 和 VM。
 
 `script/vm/coder/coder.lua` 中的 `makeRegistry.__newindex` 实施了严格的键唯一性检查。
 向同一 key 写第二次时会立即 `error('Key already exists: ' .. k)`。

@@ -1,9 +1,210 @@
 # class-fields Specification
 
 ## Purpose
-TBD - created by archiving change class-field-visibility. Update Purpose after archive.
+
+规定类与普通表的相容规则，以及类字段的读写类型、继承和只读初始化。明确从绑定值推导的字段何时可读，以及赋值检查应当要求哪些显式声明的字段，避免把实现细节误当成构造实例的必填项。
 
 ## Requirements
+
+### Requirement: 类与普通表按目标类型检查相容性
+
+对已有值执行赋值、传参和返回值检查时，普通表类型与 `shape` 类 SHALL 采用相同的相容规则。目标为这两种类型之一时，检查 SHALL 按目标要求的字段判断相容性。目标为非 `shape` 类时，来源 SHALL 具备该类或其子类的类型身份，检查 SHALL NOT 因来源是 `shape` 类、普通表或恰好具备全部字段而放行。符合继承关系的来源仍 SHALL 满足显式读写属性的方向约束。
+
+#### Scenario: 字段相同的两个普通类
+- **GIVEN** `Player` 和 `Item` 都只声明整数字段 `id`，两者均未标记 `shape`，也没有继承关系
+- **WHEN** 将 `Item` 实例传给要求 `Player` 的形参
+- **THEN** 参数检查 SHALL 报告类型不匹配，交换来源和目标后也 SHALL 报告类型不匹配
+- **AND** `Player` 自身及满足读写约束的派生类实例 SHALL 通过该参数检查
+
+#### Scenario: 只有目标类的 shape 属性开放字段匹配
+- **GIVEN** 普通类 `Player` 和 `shape` 类 `HasId` 均只要求整数字段 `id`，两者没有继承关系
+- **WHEN** 分别以这两个类为目标检查赋值
+- **THEN** `Player` 实例 SHALL 可以赋给 `HasId`，仅具有 `HasId` 类型的值 SHALL NOT 赋给 `Player`
+
+#### Scenario: 已有普通表和 shape 类按相同规则参与比较
+- **GIVEN** 已有普通表、普通类 `Player` 和 `shape` 类 `HasId` 都只有整数字段 `id`
+- **WHEN** 目标要求 `Player` 实例
+- **THEN** 传入、赋入或返回该普通表均 SHALL 报告类型不匹配
+- **AND** 目标为 `HasId` 或要求同一字段的普通表类型时，三种来源 SHALL 均通过检查。已有值缺少必填字段或字段类型不相容时 SHALL 不通过
+
+### Requirement: 基础类型沿继承链传递
+
+类直接或间接继承基础类型时，VM SHALL 在类型相容检查、运算的操作数判定和类型收窄中识别继承得到的基础类型，同时保留派生类的类型身份。共享基础类型 SHALL NOT 使无相互继承关系的两个非 `shape` 类自动相容。普通别名 SHALL 继续按展开后的类型检查。
+
+#### Scenario: 多层继承整数类型
+- **GIVEN** `EntityId` 继承 `integer`，`PlayerId` 继承 `EntityId`
+- **WHEN** 将 `PlayerId` 值分别传给要求 `EntityId`、`integer`、`number` 或 `table` 的形参
+- **THEN** 前三种传参 SHALL 通过，要求 `table` 的传参 SHALL 报告类型不匹配
+- **AND** 需要整数操作数的运算 SHALL 接受 `PlayerId` 值
+
+#### Scenario: 基础类型与同级派生类不能代替目标类
+- **GIVEN** `PlayerId` 和 `ItemId` 都继承同一个派生自 `integer` 的普通类 `EntityId`
+- **WHEN** 将已有的普通整数或 `ItemId` 值传给要求 `PlayerId` 的形参
+- **THEN** 两次检查 SHALL 均报告类型不匹配，反向将 `PlayerId` 传给要求 `ItemId` 的形参也 SHALL 报告类型不匹配
+
+#### Scenario: 按基础类型收窄后保留派生类身份
+- **GIVEN** `PlayerId` 间接继承 `integer`，变量类型为 `PlayerId | string`
+- **WHEN** 分支条件将变量收窄到数字类型
+- **THEN** 分支内的变量类型 SHALL 为 `PlayerId`，SHALL NOT 扩大为 `integer` 或 `number`
+
+### Requirement: 泛型参数的相容方向由类型系统处理
+
+泛型类的相容性检查 SHALL 由类型系统处理参数的相容方向。LuaCats SHALL NOT 为此提供 `in`、`out` 等泛型参数修饰符。首轮 SHALL 尝试将类型实参代入成员声明，按字段读写和函数签名的相容规则比较。若实现复杂度或计算开销过高，MAY 对相应参数放弃方向检查。
+
+#### Scenario: 使用已有泛型声明检查相容性
+- **GIVEN** 用户按现有语法声明泛型类及其成员
+- **WHEN** 检查该类不同实例化结果之间的赋值、传参或返回值
+- **THEN** 检查 SHALL 使用现有声明，诊断 SHALL NOT 要求用户标明类型参数的相容方向
+
+#### Scenario: 读取器按可读出的值判断相容性
+- **GIVEN** `Dog` 继承 `Animal`，`Reader<T>` 仅提供类型为 `T` 的读取属性
+- **WHEN** 首轮按代入类型实参后的成员检查传参
+- **THEN** `Reader<Dog>` SHALL 可以传给要求 `Reader<Animal>` 的形参，反向传参 SHALL 报告类型不匹配
+
+#### Scenario: 写入器按能接受的值判断相容性
+- **GIVEN** `Dog` 继承 `Animal`，`Writer<T>` 仅提供接受 `T` 的写入属性
+- **WHEN** 首轮按代入类型实参后的成员检查传参
+- **THEN** `Writer<Animal>` SHALL 可以传给要求 `Writer<Dog>` 的形参，反向传参 SHALL 报告类型不匹配
+
+#### Scenario: 因成本放弃某项方向检查
+- **GIVEN** 某个泛型参数的方向判断因实现复杂度或计算开销过高而暂缓
+- **WHEN** 两个实例仅在该参数的传递方向上存在分歧
+- **THEN** 检查 SHALL 允许双向传递，SHALL NOT 因此放宽类身份判断、互不相容的类型标记或直接字段读写的检查
+
+### Requirement: 泛型实参参与非 shape 类的身份判断
+
+目标为非 `shape` 泛型类时，类型相容检查 SHALL 考虑该类的类型实参，SHALL NOT 因对应的类型参数未用于字段而忽略它。沿继承关系比较时，检查 SHALL 使用来源在目标父类上绑定的类型实参。目标为 `shape` 类时，检查 SHALL 按代入类型实参后的字段要求进行。
+
+#### Scenario: 仅通过类型实参区分句柄
+- **GIVEN** 非 `shape` 类 `Handle<Kind>` 只声明整数字段 `id`
+- **WHEN** 形参要求 `Handle<'player'>`，实参类型为 `Handle<'item'>`
+- **THEN** 检查 SHALL 报告 `param-type-mismatch`，反向传参也 SHALL 报告类型不匹配
+- **AND** 传入 `Handle<'player'>` 实例时 SHALL 通过检查
+
+#### Scenario: 子类固定父类的类型实参
+- **GIVEN** `PlayerHandle` 继承非 `shape` 类 `Handle<'player'>`，父类的字段均未引用类型参数
+- **WHEN** 分别将 `PlayerHandle` 实例赋给 `Handle<'player'>` 和 `Handle<'item'>` 类型的变量
+- **THEN** 前者 SHALL 通过检查，后者 SHALL 报告类型不匹配
+
+#### Scenario: shape 类只比较代入后的字段
+- **GIVEN** `Handle<Kind>` 声明为 `shape` 类，唯一字段 `id` 的类型为 `integer`
+- **WHEN** 将 `Handle<'item'>` 实例传给要求 `Handle<'player'>` 的形参
+- **THEN** 检查 SHALL 通过
+- **AND** 若将 `id` 的类型改为 `Kind`，检查 SHALL 因字段类型不相容而报告类型不匹配
+
+### Requirement: 类工厂的原型与实例分别查询成员
+
+调用绑定到带 `@declareclass` 的签名并能确定声明的类名时，首个返回值 SHALL 代表该类的原型。其他返回槽 SHALL 沿用签名。成员查询 SHALL 区分同一类的原型与实例。没有工厂标记的普通 `@class` 绑定 SHALL 保持现有行为。
+
+#### Scenario: 原型提供方法和默认值，实例持有自己的字段
+- **GIVEN** 原型上定义了默认值 `maxHp` 和方法 `__init`，方法通过隐式 `self` 写入 `hp`，类还为实例声明了一个读取属性 `ratio`
+- **WHEN** 分别查询原型和实例的成员
+- **THEN** 两者 SHALL 都能访问 `maxHp` 和 `__init`，方法内的 `self` SHALL 能访问实例成员
+- **AND** 仅由实例写入的 `hp` 和仅由实例读取属性提供的 `ratio` SHALL 在实例上可见，SHALL NOT 作为原型的成员提供读取、补全或定义
+
+#### Scenario: 经别名和模块返回传递原型
+- **GIVEN** 模块将类工厂返回的原型赋给局部别名并返回该别名
+- **WHEN** 调用方先查询同名类的实例再查询导入的原型，或以相反顺序查询
+- **THEN** 两种顺序 SHALL 分别得到相同的原型成员和实例成员，SHALL NOT 因类名相同而混用结果
+
+### Requirement: 类字段可分别声明读取类型和写入类型
+
+类的同一字段 SHALL 能分别声明读取类型和写入类型。赋值检查及右侧的期望类型 SHALL 使用写入声明，读取表达式 SHALL 使用读取声明。普通字段未区分读写时 SHALL 保留原有行为。
+
+#### Scenario: 写入后读取转换过的属性
+- **GIVEN** 类字段 `timeout` 的读取类型为 `integer`，写入类型为 `integer|string`
+- **WHEN** 通过实例赋入字符串后立即读取该字段
+- **THEN** 赋值 SHALL 通过类型检查，读取和悬浮 SHALL 仍给出 `integer`
+- **AND** 写入整数 SHALL 通过类型检查，写入布尔值 SHALL 报告类型不匹配
+
+#### Scenario: 一对读写声明描述同一属性
+- **WHEN** 同一类为一个字段各提供一条读取声明和写入声明，并交换两条声明的顺序
+- **THEN** 两种顺序 SHALL 提供相同的读写类型，成员补全 SHALL 只列出一次该字段，SHALL NOT 因这对声明报告 `duplicate-doc-field`
+
+### Requirement: 类字段的读取和写入声明分别继承
+
+类字段查询 SHALL 按访问方向分别查找读取声明和写入声明。普通字段 SHALL 同时提供两个方向。子类有对应方向的声明时 SHALL 优先采用该声明，缺少该方向且未明确禁止该方向时 SHALL 按既有继承顺序继续查找。每个方向的类型、可见性和定义位置 SHALL 取自该方向选中的声明。访问权限不足时 SHALL NOT 改用父类同方向的声明。
+
+#### Scenario: 子类为父类的可读属性补充写入
+- **GIVEN** 父类只声明 `name` 的公开读取类型为 `string`，子类只声明 `name` 的公开写入类型为 `string`
+- **WHEN** 通过子类实例读取和写入 `name`
+- **THEN** 两种访问 SHALL 均可用，读取的定义 SHALL 指向父类，写入的定义 SHALL 指向子类
+- **AND** 父类自身 SHALL NOT 因此获得写入声明
+
+#### Scenario: 子类只覆盖普通字段的读取方向
+- **GIVEN** 父类声明普通字段 `count` 为 `number`，子类只将其读取类型声明为 `integer`
+- **WHEN** 查询子类实例的 `count`
+- **THEN** 读取类型 SHALL 为 `integer`，写入类型 SHALL 仍为父类提供的 `number`
+
+#### Scenario: 私有写入声明遮蔽父类的公开写入声明
+- **GIVEN** 父类的 `id` 可公开读写，子类仅声明 `id` 的私有写入权限
+- **WHEN** 外部代码通过子类实例访问 `id`
+- **THEN** 读取 SHALL 仍然可用，写入 SHALL 报告访问权限不足
+- **AND** 撤销子类写入声明后，公开写入 SHALL 恢复，读取来源 SHALL 保持不变
+
+### Requirement: 只读字段只允许在表构造式中初始化
+
+类字段的 `readonly` 属性 SHALL 独立于可见性。表构造式 SHALL 允许为只读字段提供符合声明类型的初值。表构造完成后，对该字段的赋值 SHALL 报告只读诊断。显式只读声明 SHALL 阻止继承同名字段的写入声明。
+
+#### Scenario: 构造式提供初值后再次赋值
+- **GIVEN** `Player` 的 `id` 字段声明为只读的 `integer`
+- **WHEN** 表构造式以整数初始化 `id`，随后再次赋入整数
+- **THEN** 初始化 SHALL 通过检查，后续赋值 SHALL 报告只读诊断
+- **AND** 将构造式中的初值改为字符串时，初始化 SHALL 仍报告类型不匹配
+
+#### Scenario: 构造函数内首次赋值
+- **GIVEN** 表构造式未提供某个只读字段的初值
+- **WHEN** 构造函数或本类方法首次对该字段赋值
+- **THEN** 赋值 SHALL 报告只读诊断，SHALL NOT 因调用位置或此前没有写入而放行
+
+#### Scenario: 只读属性与可见性组合
+- **GIVEN** 父类字段可公开读写，子类将同名字段声明为 `protected` 和 `readonly`
+- **WHEN** 通过子类实例访问该字段
+- **THEN** 读取 SHALL 遵守 `protected` 的权限规则，即使有读取权限，赋值也 SHALL 报告只读诊断
+- **AND** 写入检查 SHALL NOT 回退到父类的公开写入声明
+
+### Requirement: 类允许纯声明且访问属性不要求原表存储
+
+类 SHALL 允许只用注解声明。类声明本身 SHALL NOT 要求绑定表、初始化实例字段或提供访问器实现。对实例执行 `missing-fields` 检查时，普通字段和 `readonly` 字段 SHALL 沿用既有必填规则，显式声明读取、写入或两者的属性 SHALL NOT 要求原表中存在同名键。
+
+#### Scenario: 声明类时不必提供实例字段
+- **GIVEN** 类声明包含必填的普通字段、只读字段和访问属性
+- **WHEN** 文件只有这组注解，或通过类系统定义类而未在类表上初始化实例字段
+- **THEN** 类声明 SHALL 生效，SHALL NOT 因缺少实例字段初值或访问器实现而报告缺字段
+
+#### Scenario: 计算属性保持声明的读取类型
+- **GIVEN** `List` 声明 `count` 的读取类型为 `integer`，实例原表没有 `count` 键
+- **WHEN** 模块直接返回该实例或它的 `count` 属性
+- **THEN** `missing-fields` SHALL NOT 报告缺少 `count`，读取类型 SHALL 仍为 `integer`
+
+#### Scenario: 存储字段和访问属性同时缺失
+- **GIVEN** 实例声明了必填的普通字段和只读字段，还声明了只写属性和同时可读可写的访问属性
+- **WHEN** 模块直接返回实例原表，且能证明这些键均缺失
+- **THEN** `missing-fields` SHALL 只列出缺失的必填普通字段和只读字段
+
+### Requirement: 显式读写属性按访问方向检查相容性
+
+赋值、传参和返回值检查比较同名字段时，若来源或目标任一侧的有效声明显式区分读取、写入或标记了 `readonly`，检查 SHALL 使用各方向分别继承后的声明。普通字段在这种比较中 SHALL 以同一类型提供读写两个方向。目标要求读取时，来源 SHALL 可读且其读取类型可赋给目标的读取类型。目标要求写入时，来源 SHALL 可写且目标的写入类型可赋给来源的写入类型。检查 SHALL NOT 要求目标未要求的方向。
+
+#### Scenario: 只读字段不能满足可写要求
+- **GIVEN** `Player` 声明普通字段 `id` 为 `integer`，`Guest` 继承 `Player` 并将 `id` 声明为只读的 `integer`
+- **WHEN** 将 `Guest` 实例传给要求 `Player` 的形参
+- **THEN** 参数检查 SHALL 报告类型不匹配，SHALL NOT 仅凭继承关系放行
+
+#### Scenario: 目标只要求读取
+- **GIVEN** 目标是只要求读取 `integer|string` 的 `shape` 类，来源的同名普通字段为 `integer`
+- **WHEN** 将来源赋给目标
+- **THEN** 字段检查 SHALL 通过
+- **AND** 若来源只提供写入，或来源可读出 `integer|string` 而目标要求读出 `integer`，字段检查 SHALL 不通过
+
+#### Scenario: 来源接受的写入范围更宽
+- **GIVEN** 两个 `shape` 类的 `timeout` 都读出 `integer`，一个允许写入 `integer|string`，另一个只允许写入 `integer`
+- **WHEN** 将允许写入两种类型的实例作为只要求写入整数的返回值
+- **THEN** 字段检查 SHALL 通过，交换来源和目标后 SHALL 不通过
+
+#### Scenario: 双方都是普通字段
+- **WHEN** 参与相容性比较的同名字段均为普通字段，包括容器和泛型类中的普通字段
+- **THEN** 字段值 SHALL 按其目标类型检查相容性，SHALL NOT 额外要求反向赋值也成立
 
 ### Requirement: `---@class` 绑定值推断出的字段对读取可见
 
@@ -27,7 +228,7 @@ SHALL NOT 报「未定义字段」。
 
 ### Requirement: `---@class` 目标的赋值检查不要求「推断出来的字段」
 
-赋值目标是 `---@class` 标注（该变量绑定了类）时，赋值检查 SHALL 只按 `---@field`
+检查 `---@class` 绑定的表构造式时，字段检查 SHALL 只按 `---@field`
 声明的字段与继承来的字段比对；由绑定值推断出来的字段 SHALL NOT 作为赋值要求
 （推断字段是「读取可见性」，不是注解要求）。非表值（如 `local d = 1`）SHALL 仍报
 `assign-type-mismatch`。
@@ -42,24 +243,49 @@ SHALL NOT 报「未定义字段」。
 - **WHEN** `---@class Dup2` + `local d = 1`
 - **THEN** SHALL 报 `assign-type-mismatch`
 
-### Requirement: 「表值 → 类」的缺字段不算不匹配
+### Requirement: 构造类实例时允许暂缺字段
 
-实参是**表**、与该类**有同名同字段的交集**、但**缺**该类其它必填字段时，
-`实参 >> 该类` SHALL 为相容（缺字段交给 `missing-fields` 一类专门规则）。
-交集里的字段类型 SHALL 照旧比较；字段齐全的、以及与该类毫无交集的表
-（`{[1] = ...}` 这类索引构造）SHALL 走原判据。
+构造以表为实例的类时，表构造式 SHALL 可以直接提供初值，无需预先具有该类身份。空表或仅提供部分同名字段的构造式 SHALL 沿用构造期间的缺字段宽限。已提供的同名字段 SHALL 检查类型和适用的读写约束。该宽限 SHALL NOT 用于接收已有的普通表。
 
 #### Scenario: 部分字段的字面量
-
-- **WHEN** `---@class C ---@field kind string ---@field n integer`，实参 `{ kind = 'x' }`
-- **THEN** 该实参传给 `C` 类型的形参 SHALL NOT 报 `param-type-mismatch`
+- **GIVEN** 非 `shape` 类 `C` 声明字符串字段 `kind` 和整数字段 `n`，函数的形参类型为 `C`
+- **WHEN** 直接传入只提供字符串字段 `kind` 的表构造式
+- **THEN** 检查 SHALL NOT 仅因暂缺 `n` 报告 `param-type-mismatch`，导出时的缺字段检查 SHALL 仍按 `missing-fields` 的规则执行
+- **AND** 若先将相同内容保存为普通表再传入，检查 SHALL 报告 `param-type-mismatch`，即使补齐 `n` 也 SHALL 仍报告该诊断
 
 #### Scenario: 已出现字段的类型仍要比
+- **WHEN** 构造 `C` 实例时提供了整数字段 `kind` 和 `n`，但 `C` 要求 `kind` 为字符串
+- **THEN** 检查 SHALL 报告类型不匹配
 
-- **WHEN** 同上，实参 `{ kind = 1, n = 1 }`
-- **THEN** SHALL 报 `param-type-mismatch`
+#### Scenario: 字段齐全与无交集的构造式
+- **GIVEN** 类 `C` 要求字符串字段 `kind` 和整数字段 `n`
+- **WHEN** 构造式提供类型正确的全部字段，或仅提供无关字段 `other`
+- **THEN** 前者 SHALL 通过检查，后者 SHALL 报告类型不匹配
 
-#### Scenario: 字段齐全 / 无交集
+### Requirement: 普通表可用 never 索引签名限制额外写入
 
-- **WHEN** 实参字段齐全（`{ kind = 'x', n = 1 }`），或与该类毫无交集（`{ other = 1 }`）
-- **THEN** SHALL 走原判据（前者相容、后者不匹配）
+普通表默认 SHALL 允许扩展字段。作者可显式声明键类型为 `any`、值类型为 `never` 的兜底索引签名。写入已声明的具名字段时，检查器 SHALL 优先使用该字段的写入约束。确定未声明的额外键落到该索引签名时，检查器 SHALL 对写入 `nil` 以外的值的操作报告诊断。该约束 SHALL NOT 改变类的 `exact` 规则。
+
+目标类型的 `never` 兜底索引 SHALL 参与整表相容性检查。若能确定来源包含被该索引禁止的额外字段，则赋值、传参和返回值检查 SHALL 报告类型不匹配。检查 SHALL 对直接使用的表构造式和已保存的表值采用相同的额外字段规则。检查器 SHALL NOT 要求来源证明其字段集合完整，也 SHALL NOT 仅因无法排除额外字段而判定类型不相容。
+
+#### Scenario: 传入已经包含额外字段的表
+- **GIVEN** 目标只声明可选整数字段 `timeout` 和值类型为 `never` 的兜底索引，来源包含整数字段 `timeout` 和额外的布尔字段 `debug`
+- **WHEN** 分别将来源赋给该类型的变量、传给该类型的形参、从声明返回该类型的函数返回
+- **THEN** 三处 SHALL 分别报告 `assign-type-mismatch`、`param-type-mismatch` 和 `return-type-mismatch`，即使来源在其他位置已经构造完成
+- **AND** 移除来源的额外字段，或仅移除目标的兜底限制后，三处 SHALL 通过检查
+
+#### Scenario: 来源的额外字段是否存在尚不确定
+- **GIVEN** 目标要求整数字段 `timeout`，并声明值类型为 `never` 的兜底索引。来源形参只声明整数字段 `timeout`，无法确定还有哪些字段
+- **WHEN** 将该形参赋给目标类型的变量、传给要求该类型的函数或作为该类型的返回值
+- **THEN** 三处 SHALL 通过检查，来源无需声明相同的兜底索引
+- **AND** 若将来源的 `timeout` 改为字符串类型，三处 SHALL 仍报告具名字段类型不相容
+
+#### Scenario: 首次写入可选字段和拼错的字段
+- **GIVEN** 一个普通表声明了可选整数字段 `timeout` 以及值类型为 `never` 的兜底索引签名，初始为空表
+- **WHEN** 先给 `timeout` 赋整数，再给拼错的 `timout` 赋整数
+- **THEN** 首次写入 `timeout` SHALL 通过，写入 `timout` SHALL 在额外键处报告诊断
+- **AND** 通过固定字符串下标写入相同的键 SHALL 与点号写入结果一致
+
+#### Scenario: 普通表没有声明兜底限制
+- **WHEN** 普通表没有限制额外写入的索引签名，且没有其他写入约束
+- **THEN** 检查器 SHALL NOT 仅因写入了新的具名字段而报告错误

@@ -1,11 +1,26 @@
+local relocateWhitespace = require 'parser.whitespace'
+local valueCache = require 'vm.value-cache'
+local registry = require 'metaprogram.registry'
+
 ---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions }
 ---@alias VM.Declarations table<Uri, integer[]>
+---@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, returns?: integer[] }
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
----@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true> }
+---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, inferring: table<Uri, table<integer, true>> }
 
 ---@class VM
 ---@field files table<Uri, LuaParser.Ast?>
+---@field metaScope? Scope
+---@field resolveEnvironment? fun(context: VM.Evaluation, uri: Uri, node: integer, name: string): VM.Value?, boolean?
+---@field metaFaults? table[]
+---@field meta? { files: table<Uri, table[]>, registry?: table, names?: table<string, table[]>, editor?: { vm: VM } }
+---@field resources? table<Uri, Meta.Resource>
+---@field metaAliases? table<LuaParser.Ast, table<string, table>>
+---@field pendingTypeReset? boolean
 ---@field declarations table<string, VM.Declarations?>
+---@field latestGlobalWrites table<string, table<Uri, integer>>
+---@field directGlobalWrites table<string, VM.Declarations>
+---@field sharedFieldValues table<string, VM.SharedFieldCache>
 local M = Class 'VM'
 
 --- 判断节点种类是否为调用。
@@ -46,49 +61,80 @@ end
 function M:__init(enableCustomAliases, resolveModule)
     self.enableCustomAliases = enableCustomAliases == true
     self.trustedCustomSnapshots = setmetatable({}, { __mode = 'k' }) ---@type table<LuaParser.Ast, true>
-    self.resolveModule = resolveModule
+    self.typeQueries = {}
+    self.typeReaders = {}
+    self.fileQueries = {}
+    self.fileReaders = {}
+    self.diagnosticVersions = {}
+    self.diagnosticBase = 0
+    if resolveModule then
+        self.resolveModule = function (name, caller)
+            local uri = resolveModule(name, caller)
+            if uri and caller then self:observeFile(caller, uri) end
+            return uri
+        end
+    end
     self.files = {}
     self.fileStates = {}
     self.generation = 0
+    self.metaEpoch = 0
+    self.moduleGeneration = 0
+    self.moduleConsumers = {} ---@type table<Uri, true>
+    self.valueGeneration = 0
+    -- true 只表示模块已被读取；完整的导出类与其他求值结果同代失效。
+    self.observedModules = {} ---@type table<Uri, true|VM.Type>
+    self.onGenerationChanged = ls.sevent.create()
+    self.onPositionsChanged = ls.sevent.create()
     self.graphs = {}
+    self.previousFlows = {}
     self.values = {}
-    self.tableSources = setmetatable({}, { __mode = 'k' }) ---@type table<table, { uri: Uri, fields: table<any, integer> }>
+    self.tableSources = setmetatable({}, { __mode = 'k' }) ---@type table<table, VM.TableSource>
     self.pending = {}
     self.parseRequests = {}
     self.parseStates = {}
     self.evaluations = {}
     self.declarations = {}
     self.fileDeclarations = {}
+    self.directGlobalWrites = {}
+    self.latestGlobalWrites = {}
+    self.sharedFieldValues = {}
     self.environment = {}
 end
 
---- 收集当前位置可见的类和别名名称。
----@param uri Uri
----@return table<string, true>
-function M:getTypeCompletionNames(uri)
-    local names = {}
-    for key in pairs(self.declarations) do
-        local kind, name = key:match('^(class):(.*)$')
-        if not kind then
-            kind, name = key:match('^(alias):(.*)$')
-        end
-        if kind and name then
-            names[name] = true
-        end
+--- 更换根目录后，已有快照中的类型名也需要重新绑定。
+---@param resolve fun(uri: Uri): VM.TypeRoot
+function M:setTypeRootResolver(resolve)
+    self.resolveTypeRoot = resolve
+    if next(self.files) then
+        self:invalidateDiagnostics(true)
+        self.generation = self.generation + 1
+        self:resetValues()
+        registry.invalidate(self)
+        if self.resources then require 'metaprogram.resources'.clear(self, true) end
+        if self.meta then self.meta.registry = nil end
+        self.onGenerationChanged:fire(self.generation)
     end
-    local graph = self:getGraph(uri)
-    for name in pairs(graph?.localTypes or {}) do
-        names[name] = true
-    end
-    return names
 end
 
---- 应用待发布的快照，并在快照变化时清除绑定和求值缓存。
+--- 清除依赖本代声明的求值结果。
+function M:resetValues()
+    self.sharedFieldValues = {}
+    self.valueGeneration = self.generation
+    self.observedModules = {}
+    self.values = {}
+    self.tableSources = setmetatable({}, { __mode = 'k' })
+end
+
+--- 同批发布只推进一次文档代数。任一文件可能改变外部值时，整批求值缓存失效。
 function M:flushPublications()
-    if next(self.pending) == nil then
+    if next(self.pending) == nil and not self.pendingTypeReset then
         return
     end
-    local changed = false
+    local publishing = next(self.pending) ~= nil
+    local changed = self.pendingTypeReset == true
+    local reset = changed
+    self:invalidateDiagnostics(reset)
+    self.pendingTypeReset = nil
     for uri, change in pairs(self.pending) do
         local current = not change.request or self.parseRequests[uri] == change.request
         if current and change.request then
@@ -96,6 +142,46 @@ function M:flushPublications()
         end
         if current and self.files[uri] ~= change.ast then
             local previous = self.fileDeclarations[uri]
+            if not previous or not change.declarations or previous['meta:module'] or change.declarations['meta:module'] then
+                self.moduleGeneration = self.generation + 1
+            end
+            if previous?['writes:declaration'] or change.declarations?['writes:declaration'] then
+                self.writeShapes = nil
+                for source in pairs(self.declarations['writes:call'] or {}) do
+                    self.graphs[source] = nil
+                    self.previousFlows[source] = nil
+                end
+                reset = true
+            elseif self.writeShapes and #self.writeShapes > 0 then
+                for key in pairs(change.declarations or {}) do
+                    if key:sub(1, 12) == 'write-alias:' and not self.declarations[key] then
+                        for source in pairs(self.declarations['name-use:' .. key:sub(13)] or {}) do
+                            self.graphs[source] = nil
+                            self.previousFlows[source] = nil
+                        end
+                    end
+                end
+            end
+            local state = self.parseStates[uri]
+            local old = self.files[uri]
+            local graph = self.graphs[uri]
+            self.previousFlows[uri] = nil
+            local keep
+            if change.request and state?.prefix and old and change.ast and old.version == change.ast.version then
+                local limit, before, after = ls.vm.unchangedStatements(old, change.ast, state.prefix)
+                if limit > 0 and graph?.flowReady and next(graph.functionParents) then
+                    self.previousFlows[uri] = { graph = graph, limit = limit }
+                end
+                if not reset and not old.metaBlocks and not change.ast.metaBlocks
+                and not self.trustedCustomSnapshots[old] and not self.trustedCustomSnapshots[change.ast] then
+                    keep = valueCache.keepThrough(self, uri, change.ast, change.declarations, limit, before, after)
+                end
+            end
+            if keep then
+                valueCache.discardAfter(self, uri, keep)
+            else
+                reset = true
+            end
             if previous then
                 for name in pairs(previous) do
                     local files = self.declarations[name]
@@ -114,6 +200,8 @@ function M:flushPublications()
                 end
             end
             self.fileDeclarations[uri] = change.declarations
+            self.graphs[uri] = change.request?.bindings
+            registry.update(self, uri, change.ast)
             self.files[uri] = change.ast
             self.fileStates[uri] = change.request and self.parseStates[uri] or nil
             changed = true
@@ -122,9 +210,17 @@ function M:flushPublications()
     self.pending = {}
     if changed then
         self.generation = self.generation + 1
-        self.graphs = {}
-        self.values = {}
-        self.tableSources = setmetatable({}, { __mode = 'k' })
+        self.directGlobalWrites = {}
+        self.latestGlobalWrites = {}
+        self.sharedFieldValues = {}
+        if self.meta or self.metaAliases then registry.invalidate(self) end
+        if publishing and self.resources then
+            require 'metaprogram.resources'.clear(self, reset)
+        end
+        if reset then
+            self:resetValues()
+        end
+        self.onGenerationChanged:fire(self.generation)
     end
 end
 
@@ -157,13 +253,87 @@ end
 ---@param uri Uri
 ---@param version integer
 ---@param configRevision integer
-function M:setParseState(uri, version, configRevision)
+---@param prefix? integer # 本次增量编辑开始前未变的字节数
+---@param session? integer
+function M:setParseState(uri, version, configRevision, prefix, session)
     local state = self.parseStates[uri]
     if state?.version == version and state?.configRevision == configRevision then
+        -- 同文本重开不会推进文档版本。新会话已确认当前快照后，下一次编辑可从它开始。
+        if state == self.fileStates[uri] and not self.parseRequests[uri] then
+            state.session = session
+        end
         return
     end
-    self.parseStates[uri] = { version = version, configRevision = configRevision }
+    if not state or state.configRevision ~= configRevision or version ~= state.version + 1
+    or state.session ~= session then
+        prefix = nil
+    elseif state ~= self.fileStates[uri] then
+        prefix = prefix and state.prefix and math.min(prefix, state.prefix)
+    end
+    self.parseStates[uri] = { version = version, configRevision = configRevision, prefix = prefix, session = session }
     self.parseRequests[uri] = nil
+end
+
+--- 同一写入在按节点索引和流分析结果里可能被多次引用。只遍历各自的所有者。
+---@param graph VM.Graph
+---@param first integer
+---@param delta integer
+local function moveWrites(graph, first, delta)
+    if delta == 0 then
+        return
+    end
+    for _, write in pairs(graph.globalWrites or {}) do
+        if write.finish > first then
+            write.finish = write.finish + delta
+            if write.flowWrite then
+                write.flowWrite.finish = write.finish
+            end
+        end
+    end
+    local function move(writes)
+        for _, write in ipairs(writes or {}) do
+            if write.finish > first then
+                write.finish = write.finish + delta
+            end
+        end
+    end
+    move(graph.fieldWrites)
+    move(graph.globalFieldWrites)
+    move(graph.rootFieldCallWrites)
+end
+
+--- 当前已发布版本上的单次空白编辑。求值期间不能原地移动图中写入的位置。
+---@param uri Uri
+---@param version integer
+---@param configRevision integer
+---@param text string
+---@param first integer
+---@param last integer
+---@param inserted string
+---@return boolean
+function M:tryWhitespaceEdit(uri, version, configRevision, text, first, last, inserted)
+    local ast = self:getCurrentSnapshot(uri)
+    local state = self.fileStates[uri]
+    if not ast or not state or state.configRevision ~= configRevision or state.version + 1 ~= version
+    or ast.metaBlocks or ast.customOffsets
+    or self.trustedCustomSnapshots[ast] or self.pending[uri] or self.parseRequests[uri]
+    or next(self.evaluations) then
+        return false
+    end
+    local zone <close> = ls.tracy and ls.tracy.zone('snapshot.whitespace')
+    local updated = relocateWhitespace(ast, text, first, last, inserted)
+    if not updated then
+        return false
+    end
+    local graph = self.graphs[uri]
+    if graph then
+        moveWrites(graph, first, first + #inserted - last)
+    end
+    self:setParseState(uri, version, configRevision, nil, state.session)
+    self.files[uri] = updated
+    self.fileStates[uri] = self.parseStates[uri]
+    self.onPositionsChanged:fire(uri)
+    return true
 end
 
 --- 请求解析快照，并将仍对应当前版本的结果排入发布队列。
@@ -174,6 +344,17 @@ end
 ---@param trustCustomAliases? boolean # 仅由宿主根据解析输入的来源授权
 ---@return boolean queued # 是否接受解析结果进入发布队列
 function M:parseSnapshot(worker, uri, input, trustCustomAliases)
+    return self:prepareSnapshot(worker, uri, input, trustCustomAliases) and self:publishPreparedSnapshot(uri)
+end
+
+--- 只接收当前版本的解析结果。连续输入时，语法诊断可先读新树，VM 仍保留旧语义。
+---@async
+---@param worker Async.Master|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): LuaParser.Ast? }
+---@param uri Uri
+---@param input VM.ParseInput
+---@param trustCustomAliases? boolean
+---@return boolean
+function M:prepareSnapshot(worker, uri, input, trustCustomAliases)
     local state = self.parseStates[uri]
     if  not state
     or  state.version ~= input.version
@@ -193,7 +374,25 @@ function M:parseSnapshot(worker, uri, input, trustCustomAliases)
     if trustCustomAliases then
         self.trustedCustomSnapshots[ast] = true
     end
-    queuePublication(self, uri, ast, request)
+    request.ast = ast
+    return true
+end
+
+---@param uri Uri
+---@return LuaParser.Ast?
+function M:getSyntaxSnapshot(uri)
+    return self.parseRequests[uri]?.ast or self:getCurrentSnapshot(uri)
+end
+
+---@param uri Uri
+---@return boolean
+function M:publishPreparedSnapshot(uri)
+    local request = self.parseRequests[uri]
+    if not request or not request.ast then
+        return false
+    end
+    local zone <close> = ls.tracy and ls.tracy.zone('snapshot.publish')
+    queuePublication(self, uri, request.ast, request)
     return true
 end
 
@@ -259,7 +458,7 @@ local evaluationGuard = {
 ---@return boolean ok
 ---@return ... any
 local function runEvaluation(vm, thread, callback, ...)
-    local context <close> = setmetatable({ vm = vm, thread = thread, active = {}, activeModules = {} }, evaluationGuard)
+    local context <close> = setmetatable({ vm = vm, thread = thread, active = {}, activeModules = {}, inferring = {} }, evaluationGuard)
     vm.evaluations[thread] = context
     return pcall(callback, context, ...)
 end

@@ -4,7 +4,16 @@ local metadata = require 'feature.completion.metadata'
 local keywordSnippet = require 'feature.completion.keyword'
 require 'feature.text-scanner'
 
+---@class Feature.Completion.Options
+---@field view? Completion.View
+---@field context? LSP.CompletionContext
+---@field deferMetadata? boolean
+---@field snippetSupport? boolean
+
 ---@class Feature.Completion.Param
+---@field view? Completion.View
+---@field context? LSP.CompletionContext
+---@field snippetSupport boolean
 ---@field uri Uri
 ---@field offset integer
 ---@field realTextOffset integer
@@ -14,7 +23,9 @@ require 'feature.text-scanner'
 ---@field vm VM
 ---@field snapshot LuaParser.Ast
 ---@field document Document
----@field sources integer[] # 覆盖位置的快照节点，内层在前
+---@field sources integer[] # 覆盖符号位置的快照节点，内层在前
+---@field sourcesAtCursor integer[] # 覆盖原始光标位置的快照节点
+---@field lineLeft string # 当前行起点到光标的文本
 ---@field scanner Feature.TextScanner
 ---@field inComment boolean
 ---@field inLuaDoc boolean # 光标所在行是否为 LuaCats 文档注释行（以 `---` 开头）
@@ -22,14 +33,13 @@ require 'feature.text-scanner'
 
 ---@type Feature.Provider<Feature.Completion.Param>
 local providers = ls.feature.helper.providers()
+---@type Feature.Provider<Feature.Completion.Param>
+local stableProviders = ls.feature.helper.providers()
 ---@type table<Feature.Completion.Param, table<CompletionItem, integer>>
 local customOrders = setmetatable({}, { __mode = 'k' })
 
-local keywords = {
-    'and', 'break', 'do', 'else', 'elseif', 'end', 'false', 'for',
-    'function', 'goto', 'if', 'in', 'local', 'nil', 'not', 'or',
-    'repeat', 'return', 'then', 'true', 'until', 'while',
-}
+local identifier = require 'feature.identifier'
+local keywords = identifier.keywords
 
 ---@param ch string
 ---@return boolean
@@ -40,22 +50,7 @@ end
 local isIdentChar = word.isIdentChar
 local matchesWord = word.matchesWord
 
----@param name string
----@param version string
----@param unicodeName boolean?
----@return boolean
-local function isBareFieldName(name, version, unicodeName)
-    if not (unicodeName and name:match('^[%a_\128-\255][%w_\128-\255]*$')
-         or name:match('^[%a_][%w_]*$')) then
-        return false
-    end
-    for _, keyword in ipairs(keywords) do
-        if name == keyword and (name ~= 'goto' or version ~= 'Lua 5.1') then
-            return false
-        end
-    end
-    return true
-end
+local isBareFieldName = identifier.valid
 
 ---@param name string
 ---@return string
@@ -101,15 +96,32 @@ end
 ---@async
 ---@param uri Uri
 ---@param offset integer # 从零开始的字节偏移
+---@param options? Feature.Completion.Options
 ---@return CompletionItem[]
-function ls.feature.completion(uri, offset)
-    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
+function ls.feature.completion(uri, offset, options)
+    local view = options?.view
+    local snapshot, document, scope
+    if view then
+        document, scope = ls.scope.findDocument(uri)
+        snapshot = view.snapshot
+    else
+        snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    end
     if not snapshot or not document or not scope then
         return {}
     end
     local text = document.text
-    local sourcesAtCursor = ls.feature.helper.collectSources(snapshot, offset)
-    local sourceTextOffset = snapToSymbol(text, offset)
+    -- 完整关键字的片段需要最新语法树来判断块是否闭合、函数是否为声明。
+    if view and not view.trigger and options?.snippetSupport ~= false then
+        local word = text:sub(view.start + 1, offset)
+        if (word == 'then' or word == 'function')
+        and scope.config:get(uri, 'Lua.completion.keywordSnippet') ~= 'Disable' then
+            return {}
+        end
+    end
+    local zone <close> = ls.tracy and ls.tracy.zone('completion.candidates')
+    local sourcesAtCursor = view and {} or ls.feature.helper.collectSources(snapshot, offset)
+    local sourceTextOffset = view and offset or snapToSymbol(text, offset)
     local sources = sourceTextOffset == offset and sourcesAtCursor
                  or ls.feature.helper.collectSources(snapshot, sourceTextOffset)
     if sourceTextOffset ~= offset then
@@ -126,7 +138,15 @@ function ls.feature.completion(uri, offset)
             end
         end
     end
-    local lineLeft = text:sub(1, offset):match('[^\r\n]*$') or ''
+    local lineStart = offset
+    while lineStart > 0 do
+        local byte = text:byte(lineStart)
+        if byte == 10 or byte == 13 then
+            break
+        end
+        lineStart = lineStart - 1
+    end
+    local lineLeft = text:sub(lineStart + 1, offset)
     local inString = false
     for _, nodeId in ipairs(sourcesAtCursor) do
         if snapshot.kind[nodeId] == 'string' then
@@ -143,6 +163,9 @@ function ls.feature.completion(uri, offset)
     local param = {
         uri = uri,
         offset = offset,
+        context = options?.context,
+        view = view,
+        snippetSupport = options?.snippetSupport ~= false,
         realTextOffset = offset,
         sourceTextOffset = sourceTextOffset,
         textOffset = offset,
@@ -151,12 +174,25 @@ function ls.feature.completion(uri, offset)
         snapshot = snapshot,
         document = document,
         sources = sources,
+        sourcesAtCursor = sourcesAtCursor,
+        lineLeft = lineLeft,
         scanner = New 'Feature.TextScanner' (text, offset),
-        inComment = inComment(snapshot, offset),
+        inComment = not view and inComment(snapshot, offset),
         inLuaDoc = lineLeft:match('^%s*%-%-%-') ~= nil,
         inString = inString,
     }
-    local items = providers.runner(param)
+    local items = (view and stableProviders or providers).runner(param)
+    if not options?.deferMetadata then
+        for _, item in ipairs(items) do
+            local info = item.metadata
+            if info then
+                metadata.resolve(scope, info, true, true)
+                item.detail = info.detail
+                item.documentation = info.documentation
+                item.metadata = nil
+            end
+        end
+    end
     local customOrder = customOrders[param]
     table.sort(items, function (left, right)
         if customOrder then
@@ -183,8 +219,7 @@ end
 
 ls.feature.provider.completion(function (param, action)
     local ast = param.snapshot
-    local sources = param.sourceTextOffset == param.offset and param.sources
-                 or ls.feature.helper.collectSources(ast, param.offset)
+    local sources = param.sourcesAtCursor
     local node, callback = ls.feature.helper.customArgument(
         param.scope, param.uri, ast, sources, param.offset, 'completion'
     )
@@ -197,7 +232,8 @@ ls.feature.provider.completion(function (param, action)
     if not start or not finish or not prefix then
         return
     end
-    local items = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, ast.data[node], prefix))
+    local source = ls.feature.sourceNode(ast, param.document.text, node)
+    local items = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, ast.data[node], prefix, source))
     if not items then
         return
     end
@@ -219,9 +255,8 @@ end, 1)
 ---@param name string
 ---@param signatures VM.Signature[]
 ---@param mode string
----@param detail? string
----@param documentation? string
-local function pushCallSnippets(action, name, signatures, mode, detail, documentation)
+---@param info? Feature.Completion.Metadata
+local function pushCallSnippets(action, name, signatures, mode, info)
     for _, signature in ipairs(signatures) do
         local parameters, placeholders = {}, {}
         for index, entry in ipairs(signature.parameters) do
@@ -239,8 +274,7 @@ local function pushCallSnippets(action, name, signatures, mode, detail, document
                 label = label,
                 kind = ls.spec.CompletionItemKind.Function,
                 insertText = name,
-                detail = detail,
-                documentation = documentation,
+                metadata = info,
             }
         end
         action.push {
@@ -248,8 +282,7 @@ local function pushCallSnippets(action, name, signatures, mode, detail, document
             kind = ls.spec.CompletionItemKind.Snippet,
             insertText = name .. '(' .. table.concat(placeholders, ', ') .. ')',
             insertTextFormat = 2,
-            detail = detail,
-            documentation = documentation,
+            metadata = info,
         }
     end
 end
@@ -263,7 +296,7 @@ ls.feature.provider.completion(function (param, action)
     end
     local ast = param.snapshot
     local params
-    for _, node in ipairs(ls.feature.helper.collectSources(ast, param.offset)) do
+    for _, node in ipairs(param.sourcesAtCursor) do
         if ast.kind[node] == 'params' then
             params = node
             break
@@ -309,7 +342,25 @@ ls.feature.provider.completion(function (param, action)
     end
 end)
 
-require 'feature.completion.string'
+local completeArgument = require 'feature.completion.string'
+ls.feature.provider.completion(completeArgument)
+-- 连续输入只在实参起点复用旧调用，其他上下文由完整快照处理。
+stableProviders.queue:insert(function (param, action)
+    local view = param.view
+    if not view or view.trigger then
+        return
+    end
+    local text = param.document.text
+    local prefix = text:sub(view.start + 1, view.finish)
+    if ('function'):sub(1, #prefix) ~= prefix then
+        return
+    end
+    local anchor = snapToSymbol(text, view.start)
+    local delimiter = text:sub(anchor, anchor)
+    if delimiter == '(' or delimiter == ',' then
+        completeArgument(param, action, anchor)
+    end
+end)
 
 --- 补全调用实参表的声明字段。
 ls.feature.provider.completion(function (param, action)
@@ -317,7 +368,7 @@ ls.feature.provider.completion(function (param, action)
         return
     end
     local tableNode
-    for _, source in ipairs(ls.feature.helper.collectSources(param.snapshot, param.offset)) do
+    for _, source in ipairs(param.sourcesAtCursor) do
         if param.snapshot.kind[source] == 'table' then
             tableNode = source
             break
@@ -373,7 +424,7 @@ ls.feature.provider.completion(function (param, action)
         action.skip()
     end
     local ast = param.snapshot
-    local sources = ls.feature.helper.collectSources(ast, param.offset)
+    local sources = param.sourcesAtCursor
     if not recordOnly then
         for _, parent in ipairs(sources) do
             if ast.kind[parent] == 'table' and parent ~= tableNode then
@@ -426,8 +477,18 @@ ls.feature.provider.completion(function (param, action)
     end
 end)
 
+--- 只让能区分当前文本与语义位置的提供器读取稳定快照。
+---@param callback fun(param: Feature.Completion.Param, action: Feature.ProviderActions<CompletionItem>)
+---@param priority? integer
+local function stableProvider(callback, priority)
+    ls.feature.provider.completion(callback, priority)
+    stableProviders.queue:insert(callback, priority)
+end
+
+stableProvider(require 'feature.completion.postfix', 25)
+
 --- 补全接收者字段和方法。
-ls.feature.provider.completion(function (param, action)
+stableProvider(function (param, action)
     if param.inComment or param.inString then
         return
     end
@@ -436,11 +497,14 @@ ls.feature.provider.completion(function (param, action)
         return
     end
     do
-        local receiverId
+        local receiverId = param.view?.receiverId
         for delta = 0, 2 do
+            if receiverId then
+                break
+            end
             local receiverOffset = objEnd - 1 - delta
-            local read = param.document:findSnapshotNode(receiverOffset, 'read')
-            local field = param.document:findSnapshotNode(receiverOffset, 'field')
+            local read = param.document:findSnapshotNode(receiverOffset, 'read', param.snapshot)
+            local field = param.document:findSnapshotNode(receiverOffset, 'field', param.snapshot)
             if field then
                 local _, fieldFinish = guide.getRange(param.snapshot, field)
                 if fieldFinish > objEnd then
@@ -448,13 +512,13 @@ ls.feature.provider.completion(function (param, action)
                 end
             end
             receiverId = field
-                      or param.document:findSnapshotNode(receiverOffset, 'index')
+                      or param.document:findSnapshotNode(receiverOffset, 'index', param.snapshot)
                       or read
-                      or param.document:findSnapshotNode(receiverOffset, 'method')
-                      or param.document:findSnapshotNode(receiverOffset, 'safe-field')
-                      or param.document:findSnapshotNode(receiverOffset, 'safe-method')
+                      or param.document:findSnapshotNode(receiverOffset, 'method', param.snapshot)
+                      or param.document:findSnapshotNode(receiverOffset, 'safe-field', param.snapshot)
+                      or param.document:findSnapshotNode(receiverOffset, 'safe-method', param.snapshot)
             if not receiverId then
-                local parenthesized = param.document:findSnapshotNode(receiverOffset, 'paren')
+                local parenthesized = param.document:findSnapshotNode(receiverOffset, 'paren', param.snapshot)
                 if parenthesized then
                     local _, finish = guide.getRange(param.snapshot, parenthesized)
                     if finish == objEnd then
@@ -462,15 +526,20 @@ ls.feature.provider.completion(function (param, action)
                     end
                 end
             end
-            if receiverId then
-                break
+        end
+        if receiverId and param.view and not param.view.receiverId then
+            local _, finish = guide.getRange(param.snapshot, receiverId)
+            if finish ~= objEnd then
+                return
             end
         end
         if receiverId then
-            if trigger == '.' then
+            local numericKeys = trigger == '.' and {} or nil
+            local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId, numericKeys)
+            if numericKeys then
                 local dot = param.document.text:find('%.', objEnd + 1)
                 assert(dot)
-                for key in pairs(param.vm:getNumericFieldCompletionKeys(param.uri, receiverId)) do
+                for key in pairs(numericKeys) do
                     local label = tostring(key)
                     if label:sub(1, #word) == word then
                         action.push {
@@ -485,7 +554,6 @@ ls.feature.provider.completion(function (param, action)
             while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
                 finish = finish + 1
             end
-            local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
             local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
             for name in pairs(names) do
                 if name:sub(1, #word) == word then
@@ -494,14 +562,21 @@ ls.feature.provider.completion(function (param, action)
                     if trigger == ':' and not bare then
                         goto NEXT_COMPLETION_FIELD
                     end
-                    local detail, documentation = metadata.getFieldCompletionMetadata(param.scope, records[name])
-                    local signatures = {}
+                    local info = metadata.getFieldCompletionMetadata(records[name])
+                    local signatures, seen = {}, {}
+                    -- 类方法和导出记录可能指向同一签名。同标签的不同重载仍需保留。
+                    local function addSignature(signature)
+                        if not seen[signature] then
+                            seen[signature] = true
+                            signatures[#signatures+1] = signature
+                        end
+                    end
                     for _, field in ipairs(records[name] or {}) do
                         if ls.vm.isSignature(field.value) then
-                            signatures[#signatures+1] = field.value
+                            addSignature(field.value)
                         elseif ls.vm.isOverloadSet(field.value) then
                             for _, signature in ipairs(field.value.signatures) do
-                                signatures[#signatures+1] = signature
+                                addSignature(signature)
                             end
                         end
                     end
@@ -529,8 +604,7 @@ ls.feature.provider.completion(function (param, action)
                                     label = name,
                                     kind = ls.spec.CompletionItemKind.Field,
                                     textEdit = { start = param.offset - #word, finish = finish, newText = name },
-                                    detail = detail,
-                                    documentation = documentation,
+                                    metadata = info,
                                 }
                                 break
                             end
@@ -552,37 +626,30 @@ ls.feature.provider.completion(function (param, action)
                             additionalTextEdits = {
                                 { start = dot - 1, finish = dot, newText = '' },
                             },
-                            detail = detail,
-                            documentation = documentation,
+                            metadata = info,
                         }
                     elseif declaredFunctionField then
                         action.push {
                             label = name,
                             kind = ls.spec.CompletionItemKind.Field,
                             textEdit = { start = param.offset - #word, finish = finish, newText = name },
-                            detail = detail,
-                            documentation = documentation,
+                            metadata = info,
                         }
                     elseif #signatures > 0 then
-                        local mode = param.scope.config:get(param.uri, 'Lua.completion.callSnippet')
+                        local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
                         for _, signature in ipairs(signatures) do
                             local method = ls.vm.isMethodSignature(param.vm, signature)
                             local parameters, placeholders = {}, {}
-                            if method and trigger == '.' then
-                                parameters[#parameters+1] = 'self'
-                                placeholders[#placeholders+1] = '${1:self}'
-                            end
-                            for index, entry in ipairs(signature.parameters) do
-                                if method or trigger == '.' or index > 1 then
-                                    local parameter = entry.name or ('arg{}' % { index })
-                                    parameters[#parameters+1] = parameter
-                                    placeholders[#placeholders+1] = '${'
-                                        .. (#placeholders + 1)
-                                        .. ':'
-                                        .. parameter
-                                        .. (entry.optional and '?' or '')
-                                        .. '}'
-                                end
+                            local call = ls.vm.signatureForCall(param.vm, signature, trigger == ':')
+                            for index, entry in ipairs(call.parameters) do
+                                local parameter = entry.name or ('arg{}' % { index })
+                                parameters[#parameters+1] = parameter
+                                placeholders[#placeholders+1] = '${'
+                                    .. index
+                                    .. ':'
+                                    .. parameter
+                                    .. (entry.optional and '?' or '')
+                                    .. '}'
                             end
                             if signature.variadic then
                                 parameters[#parameters+1] = '...'
@@ -596,8 +663,7 @@ ls.feature.provider.completion(function (param, action)
                                         or ls.spec.CompletionItemKind.Function,
                                     insertText = name,
                                     textEdit = { start = param.offset - #word, finish = finish, newText = name },
-                                    detail = detail,
-                                    documentation = documentation,
+                                    metadata = info,
                                 }
                             end
                             if mode == 'Both' or mode == 'Replace' then
@@ -608,13 +674,12 @@ ls.feature.provider.completion(function (param, action)
                                     insertText = snippet,
                                     insertTextFormat = 2,
                                     textEdit = { start = param.offset - #word, finish = finish, newText = snippet },
-                                    detail = detail,
-                                    documentation = documentation,
+                                    metadata = info,
                                 }
                             end
                         end
                     elseif isFunction then
-                        local mode = param.scope.config:get(param.uri, 'Lua.completion.callSnippet')
+                        local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
                         if mode ~= 'Replace' then
                             action.push {
                                 label = name .. '()',
@@ -626,8 +691,7 @@ ls.feature.provider.completion(function (param, action)
                                     finish = finish,
                                     newText = name,
                                 },
-                                detail = detail,
-                                documentation = documentation,
+                                metadata = info,
                             }
                         end
                         if mode == 'Both' or mode == 'Replace' then
@@ -642,8 +706,7 @@ ls.feature.provider.completion(function (param, action)
                                     finish = finish,
                                     newText = snippet,
                                 },
-                                detail = detail,
-                                documentation = documentation,
+                                metadata = info,
                             }
                         end
                     elseif trigger == ':' and records[name] then
@@ -653,8 +716,7 @@ ls.feature.provider.completion(function (param, action)
                             label = name,
                             kind = ls.spec.CompletionItemKind.Field,
                             textEdit = { start = param.offset - #word, finish = finish, newText = name },
-                            detail = detail,
-                            documentation = documentation,
+                            metadata = info,
                         }
                     end
                 end
@@ -666,46 +728,47 @@ ls.feature.provider.completion(function (param, action)
 end)
 
 --- 补全可见局部名称。
-ls.feature.provider.completion(function (param, action)
+stableProvider(function (param, action)
     if param.inComment or param.inString or param.scanner:getFieldTriggerBack() then
         return
     end
-    local nodeId = param.document:findSnapshotNode(param.offset, 'read')
     local start, finish = param.offset, param.offset
-    if nodeId then
-        start, finish = guide.getRange(param.snapshot, nodeId)
+    if param.view then
+        start, finish = param.view.start, param.view.finish
+    else
+        local nodeId = param.document:findSnapshotNode(param.offset, 'read')
+        if nodeId then
+            start, finish = guide.getRange(param.snapshot, nodeId)
+        end
     end
     local prefix = param.document.text:sub(start + 1, param.offset)
-    local locals, localStatements = param.vm:getVisibleLocals(param.uri, param.offset)
+    local locals, localStatements = param.vm:getVisibleLocals(param.uri, param.view?.anchor or param.offset)
     for name, declaration in pairs(locals) do
         if matchesWord(name, prefix) then
             local value, complete = param.vm:evaluateDeclaration(param.uri, declaration)
             local signatures = ls.vm.isOverloadSet(value) and value?.signatures
                             or ls.vm.isSignature(value) and { value }
-            local mode = param.scope.config:get(param.uri, 'Lua.completion.callSnippet')
+            local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
+            local values = {}
+            if complete and value ~= nil then
+                values[1] = value
+            end
+            local info = metadata.getLocalCompletionMetadata(param.uri, localStatements[name] or declaration, values)
             if complete and signatures and mode ~= 'Disable' then
-                pushCallSnippets(action, name, signatures, mode)
+                pushCallSnippets(action, name, signatures, mode, info)
             else
-                local values = {}
-                if complete and value ~= nil then
-                    values[1] = value
-                end
-                local detail, documentation = metadata.getLocalCompletionMetadata(
-                    param.scope, param.uri, localStatements[name] or declaration, values
-                )
                 action.push {
                     label = name,
                     kind = 6,
                     textEdit = { start = start, finish = finish, newText = name },
-                    detail = detail,
-                    documentation = documentation,
+                    metadata = info,
                 }
             end
         end
     end
 end)
 
-ls.feature.provider.completion(function (param, action)
+stableProvider(function (param, action)
     if param.inComment or param.inString then
         return
     end
@@ -723,8 +786,8 @@ ls.feature.provider.completion(function (param, action)
     while text:sub(finish + 1, finish + 1):match('[%w_\128-\255]') do
         finish = finish + 1
     end
-    local locals = param.vm:getVisibleLocals(param.uri, param.offset)
-    local read = param.document:findSnapshotNode(start - 1, 'read')
+    local locals = param.vm:getVisibleLocals(param.uri, param.view?.anchor or param.offset)
+    local read = param.document:findSnapshotNode(start - 1, 'read', param.snapshot)
     local graph = param.vm:getGraph(param.uri)
     if read then
         local readStart, readFinish = guide.getRange(param.snapshot, read)
@@ -782,14 +845,13 @@ ls.feature.provider.completion(function (param, action)
                 goto NEXT_GLOBAL
             end
             local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
-            local detail, documentation = metadata.getGlobalCompletionMetadata(param.scope, candidates)
+            local info = metadata.getGlobalCompletionMetadata(candidates)
             if not action.hasLabel(name) then
                 action.push {
                     label = name,
                     kind = ls.spec.CompletionItemKind.Field,
                     textEdit = { start = start - 1, finish = finish, newText = name },
-                    detail = detail,
-                    documentation = documentation,
+                    metadata = info,
                 }
             end
             local signatures = {}
@@ -818,12 +880,11 @@ ls.feature.provider.completion(function (param, action)
                         finish = finish,
                         newText = name,
                     },
-                    detail = detail,
-                    documentation = documentation,
+                    metadata = info,
                 }
-                local mode = param.scope.config:get(param.uri, 'Lua.completion.callSnippet')
+                local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
                 if mode ~= 'Disable' then
-                    pushCallSnippets(action, name, signatures, mode, detail, documentation)
+                    pushCallSnippets(action, name, signatures, mode, info)
                 end
             end
         end
@@ -831,7 +892,7 @@ ls.feature.provider.completion(function (param, action)
     end
 end)
 
-ls.feature.provider.completion(function (param, action)
+stableProvider(function (param, action)
     if param.inComment or param.inString then
         return
     end
@@ -847,7 +908,7 @@ ls.feature.provider.completion(function (param, action)
     while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
         finish = finish + 1
     end
-    local mode = param.scope.config:get(param.uri, 'Lua.completion.keywordSnippet')
+    local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.keywordSnippet') or 'Disable'
     for _, keyword in ipairs(keywords) do
         if keyword:sub(1, #word) == word then
             local label, snippet
@@ -875,7 +936,7 @@ ls.feature.provider.completion(function (param, action)
     end
 end)
 
-ls.feature.provider.completion(function (param, action)
+stableProvider(function (param, action)
     if param.inComment or param.inString then
         return
     end

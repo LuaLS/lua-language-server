@@ -49,3 +49,8 @@ t.a.<!b!> = 1
 local alias = t.a
 print(alias.<?<!b!>?>)
 ]]
+
+TEST_REF [[
+local first, second = { x = 1 }, { <!x!> = 2 }
+print(first.x, second.<?<!x!>?>)
+]]

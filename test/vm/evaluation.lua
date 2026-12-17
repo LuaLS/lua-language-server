@@ -55,6 +55,36 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+-- 其他文件临时替换后恢复原函数，读取者仍能取得同一份签名。
+do
+    local vm = newVM()
+    publishCode(vm, 'api.lua', 'function loadData() return 1 end')
+    publishCode(vm, 'wrapper.lua', [[
+        local saved = loadData
+        loadData = function () return 2 end
+        loadData = saved
+    ]])
+    local ast = publishCode(vm, 'reader.lua', 'return loadData')
+    local function read()
+        return vm:evaluate('reader.lua', returnRead(ast))
+    end
+    local value, complete = read()
+    lt.assertEquals(complete, true)
+    assert(ls.vm.isFunctionSignature(value))
+
+    -- 签名相同的两个函数不是同一个对象，无法求值的写入也不能忽略。
+    for _, code in ipairs {
+        'function loadData() return 1 end',
+        'loadData = unknown()',
+        'loadData = nil',
+    } do
+        publishCode(vm, 'wrapper.lua', code)
+        value, complete = read()
+        lt.assertEquals(complete, false, code)
+        lt.assertEquals(value, nil, code)
+    end
+end
+
 expectReturnType([[
 ---@class string: StringMembers
 ---@class StringMembers
@@ -101,12 +131,12 @@ local value = {}
 return value.marker
 ]], 'integer')
 
-expectReturn([[
+expectReturnType([[
 ---@class table
 ---@field marker integer
 local value = { marker = true }
 return value.marker
-]], true)
+]], 'integer')
 
 expectReturn([[
 ---@class table
@@ -200,13 +230,13 @@ sink = { on = function () return 'new' end }
 return sink.on()
 ]], 'new')
 
-expectIncomplete([[
+expectReturnType([[
 ---@class EventSink
 ---@field on fun(event: 'start'): integer
 ---@field on fun(event: 'stop'): string
 local sink = {}
 return sink.on('stop')
-]])
+]], 'string')
 
 expectReturnType([[
 ---@alias Identity<T> T
@@ -214,6 +244,27 @@ expectReturnType([[
 local value
 return value
 ]], 'boolean')
+
+expectReturnType([[
+---@alias legacy-result.item integer
+---@type legacy-result.item[]?
+local value
+return value
+]], 'legacy-result.item[] | nil')
+
+expectReturnType([[
+---@alias legacy-result.item integer
+---@type legacy-result.item[]
+local value
+return value[1]
+]], 'integer')
+
+expectReturnType([[
+---@alias integer-integer boolean
+---@type integer-integer
+local value
+return value
+]], 'never')
 
 expectReturnType([[
 ---@alias Identity<T> `T`
@@ -1518,7 +1569,8 @@ do
             lt.assertEquals(complete, true, expected)
             assert(type(value) == 'table')
             lt.assertEquals(ls.vm.viewValue(value), expected)
-            read = assert(ast.next[read])
+            read = ast.next[read]
+            assert(read)
         end
         local missing, complete = vm:evaluate('usage.lua', read)
         lt.assertEquals(missing, nil)
@@ -2594,12 +2646,12 @@ return sample
     lt.assertEquals(ls.vm.viewValue(other.value), 'string | nil', annotation)
 end
 
-expectReturnType([[
+expectReturn([[
 local function identity(value)
     return value
 end
 return identity(42)
-]], 'any')
+]], 42)
 
 expectReturn([[
 ---@type fun<T>(value: T): T
@@ -2707,7 +2759,8 @@ do
         local value, complete = vm:evaluate(uri, read)
         lt.assertEquals(complete, true, expected)
         lt.assertEquals(ls.vm.viewValue(value), expected)
-        read = assert(ast.next[read])
+        read = ast.next[read]
+        assert(read)
     end
     local signature, complete = vm:evaluate(uri, read)
     assert(complete and type(signature) == 'table')
@@ -4746,6 +4799,19 @@ local function choose(a, b) end
 return choose(42, 21)
 ]], '42 | 21')
 
+do
+    local overloads, complete = evaluateReturn([[
+---@overload fun(v: true): string
+---@overload fun(v: false): never
+local function check(v) end
+return check
+]])
+    lt.assertEquals(complete, true)
+    lt.assertEquals(#overloads.signatures, 2)
+    lt.assertEquals(overloads.signatures[1].noReturn, nil)
+    lt.assertEquals(overloads.signatures[2].noReturn, true)
+end
+
 expectReturn([[
 ---@overload fun<T: truly>(v: T): T
 ---@overload fun(v: falsy): never
@@ -5252,7 +5318,8 @@ for _, assignment in ipairs {
     local read = returnRead(ast)
     local expected = table.pack(1, false, nil, 'last', nil)
     for index = 1, expected.n do
-        local value, complete = vm:evaluate('test.lua', assert(read))
+        assert(read)
+        local value, complete = vm:evaluate('test.lua', read)
         lt.assertEquals(complete, true, index)
         lt.assertEquals(value, expected[index], index)
         read = ast.next[read]
@@ -5293,7 +5360,8 @@ for _, case in ipairs {
     local read = returnRead(ast)
     local expected = case[4] or table.pack(1, false, nil, 'last', nil)
     for index = 1, expected.n do
-        local value, complete = vm:evaluate('test.lua', assert(read))
+        assert(read)
+        local value, complete = vm:evaluate('test.lua', read)
         lt.assertEquals(complete, true, code)
         lt.assertEquals(value, expected[index], code)
         read = ast.next[read]
@@ -5548,6 +5616,15 @@ return value or false
 ]], 'string | false')
 
 expectReturnType([[
+local function save(flag)
+    if flag then
+        return true
+    end
+end
+return save(true)
+]], 'true | nil')
+
+expectReturnType([[
 ---@type any
 local value
 return value and 12
@@ -5796,15 +5873,17 @@ local function checkConstrained(constrained) end
     for nodeId in pairs(graph.parameters) do
         parameters[ast.data[nodeId]] = nodeId
     end
-    local value, complete = vm:evaluateDeclaration('test.lua', assert(parameters.map))
+    local map = parameters.map
+    assert(map)
+    local value, complete = vm:evaluateDeclaration('test.lua', map)
     lt.assertEquals(complete, true)
     local abstract = assert(ls.vm.asType(value))
     local indexer = assert(abstract.indexer)
     lt.assertEquals(ls.vm.viewValue(indexer[1]), 'any')
     lt.assertEquals(ls.vm.viewValue(indexer[2]), 'number')
-    local constrainedValue, constrainedComplete = vm:evaluateDeclaration(
-        'test.lua', assert(parameters.constrained)
-    )
+    local constrained = parameters.constrained
+    assert(constrained)
+    local constrainedValue, constrainedComplete = vm:evaluateDeclaration('test.lua', constrained)
     lt.assertEquals(constrainedComplete, true)
     local constrainedType = assert(ls.vm.asType(constrainedValue))
     local constrainedIndexer = assert(constrainedType.indexer)
@@ -5833,6 +5912,20 @@ for key, value in iterate(entries) do end
         lt.assertEquals(complete, true, ast.data[nodeId])
         lt.assertEquals(ls.vm.viewValue(value), expected[slot.index], ast.data[nodeId])
     end
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'test.lua', [[
+---@type fun(): (false|nil)
+local iterate
+for flag in iterate do end
+]])
+    local graph = assert(vm:getGraph('test.lua'))
+    local flag = assert(next(graph.loopVariables))
+    local value, complete = vm:evaluateDeclaration('test.lua', flag)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(value, false)
 end
 
 do
@@ -6038,7 +6131,8 @@ do
             break
         end
     end
-    local value, complete = vm:evaluate('test.lua', assert(read))
+    assert(read)
+    local value, complete = vm:evaluate('test.lua', read)
     lt.assertEquals(complete, true)
     assertMembers(value, table.pack(100, 300), code)
 end
@@ -6125,7 +6219,8 @@ do
             break
         end
     end
-    local value, complete = vm:evaluate('test.lua', assert(read))
+    assert(read)
+    local value, complete = vm:evaluate('test.lua', read)
     lt.assertEquals(complete, true)
     assertMembers(value, table.pack(100, 300), code)
 end
@@ -6308,6 +6403,15 @@ local node = {}
 node.item = 8
 return lookup(node)
 ]], 8)
+
+for _, call in ipairs { "object:accept('text')", "object.accept(object, 'text')" } do
+    expectReturn([[
+---@class Receiver
+local object = {}
+---@overload fun<T>(value: T): T
+function object:accept(...) end
+return ]] .. call, 'text')
+end
 
 expectReturn([[
 local object = {}

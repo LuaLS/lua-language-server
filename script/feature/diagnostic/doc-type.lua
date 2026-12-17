@@ -48,14 +48,7 @@ function M.isDefined(vm, uri, types, name)
     if types[name] then
         return true
     end
-    local graph = vm:getGraph(uri)
-    if graph and graph.localTypes[name] then
-        return true
-    end
-    if vm:getClassDeclarations(name) or vm:getAliasDeclarations(name) then
-        return true
-    end
-    return false
+    return #vm:getTypeDeclarations(uri, name) > 0
 end
 
 return M

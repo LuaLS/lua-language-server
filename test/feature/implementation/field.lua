@@ -44,3 +44,8 @@ function t.a.<!run!>() end
 local alias = t.a
 print(alias.<?run?>)
 ]]
+
+TEST_IMPL [[
+local first, second = { x = 1 }, { <!x!> = 2 }
+print(first.x, second.<?x?>)
+]]

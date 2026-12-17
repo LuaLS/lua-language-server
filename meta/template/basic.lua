@@ -5,8 +5,8 @@
 arg = {}
 
 ---#DES 'assert'
----@overload fun<T: truthy, R: any[]>(v: T, ...R): T, ...R
----@overload fun(v: falsy, msg: any, ...): never
+---@overload fun<T: truly, ...R>(v: T, ...R): (T, ...R)
+---@overload fun(v: falsy, msg?: any, ...): never
 ---@narrow v
 function assert(v, ...) end
 
@@ -51,7 +51,7 @@ function dofile(filename) end
 ---#DES 'error'
 ---@param message any
 ---@param level?  integer
----@noreturn
+---@return never
 function error(message, level) end
 
 ---#DES '_G'
@@ -74,7 +74,7 @@ function getmetatable(object) end
 ---#DES 'ipairs'
 ---@generic T: table, V
 ---@param t T
----@return fun<V>(table: V[], i?: integer):integer, V - nil
+---@return fun<V>(table: V[], i?: integer): (integer, V - nil)
 ---@return T
 ---@return integer i
 function ipairs(t) end
@@ -155,13 +155,13 @@ function next(table, index) end
 ---#DES 'pairs'
 ---@generic T: table
 ---@param t T
----@return fun<K, V>(table: table<K, V>, index?: K):K, V - nil
+---@return fun<K, V>(table: table<K, V>, index?: K): (K, V - nil)
 ---@return T
 function pairs(t) end
 
 ---#DES 'pcall'
 ---#if VERSION == 5.1 and not JIT then
----@overload fun<R: any[]>(f: fun(...):...R):true, ...R
+---@overload fun<...R>(f: fun(...): (...R)): (true, ...R)
 ---@overload fun(f: fun()):false, string
 ---@param f function
 ---@return boolean success
@@ -169,8 +169,9 @@ function pairs(t) end
 ---@return ... any
 function pcall(f) end
 ---#else
----@overload fun<R: any[]>(f: async fun(...):...R, ...any):true, ...R
----@overload fun(f: async fun(), ...any):false, string
+---@overload async[f] fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
+---@overload async[f] fun(f: async fun(), ...any):false, string
+---@async f
 ---@param f     async fun(...):...
 ---@param arg1? any
 ---@param ...   any
@@ -191,10 +192,18 @@ function print(...) end
 ---@nodiscard
 function rawequal(v1, v2) end
 
+--[[@@@ alias(transparent) RawMember<T, K>
+local member, status = c.member(c.raw(c.args.T), c.args.K)
+if member then return member end
+if status == 'missing' then return c.value(nil) end
+return c.type 'any'
+]]
+
 ---#DES 'rawget'
----@param table table
----@param index any
----@return any
+---@generic T: table, K
+---@param table T
+---@param index K
+---@return RawMember<T, K>
 ---@nodiscard
 function rawget(table, index) end
 
@@ -210,6 +219,7 @@ function rawlen(v) end
 ---@param index any
 ---@param value any
 ---@return T
+---@writes table index value
 function rawset(table, index, value) end
 
 ---#DES 'select'
@@ -268,12 +278,16 @@ function setfenv(f, table) end
 ---@field __close (fun(t,errobj):any)|nil
 ---#end
 
+--[[@@@ alias(transparent) WithFallback<T, F>
+return c.fallback(c.args.T, c.args.F)
+]]
+
 ---#DES 'setmetatable'
 ---@generic T: table, MT: table|nil, V
+---@overload fun(table: T, metatable: { __index: fun(self: T, key: any): V }): WithFallback<T, { [any]: V }>
 ---@param table      T
----@param metatable? MT
----@return T & MT['__index']
----@overload fun(table: T, metatable: { __index: fun(self: T, key: any): V }): T & { [any]: any }
+---@param metatable  MT
+---@return WithFallback<T, MT['__index']>
 function setmetatable(table, metatable) end
 
 ---#DES 'tonumber'
@@ -303,8 +317,19 @@ function tostring(v) end
 ---#end
 
 ---#DES 'type'
+---#if VERSION == JIT then
 ---@param v any
 ---@return type type
+---#else
+---@overload fun(v: nil): 'nil'
+---@overload fun(v: boolean): 'boolean'
+---@overload fun(v: number): 'number'
+---@overload fun(v: string): 'string'
+---@overload fun(v: table): 'table'
+---@overload fun(v: function): 'function'
+---@overload fun(v: thread): 'thread'
+---@overload fun(v: userdata): 'userdata'
+---#end
 ---@nodiscard
 function type(v) end
 
@@ -329,7 +354,7 @@ function warn(message, ...) end
 
 ---#if VERSION == 5.1 and not JIT then
 ---#DES 'xpcall=5.1'
----@overload fun<R: any[]>(f: fun(...):...R, err: function):true, ...R
+---@overload fun<...R>(f: fun(...): (...R), err: function): (true, ...R)
 ---@overload fun(f: fun(), err: function):false, string
 ---@param f   function
 ---@param err function
@@ -339,8 +364,9 @@ function warn(message, ...) end
 function xpcall(f, err) end
 ---#else
 ---#DES 'xpcall>5.2'
----@overload fun<R: any[]>(f: async fun(...):...R, msgh: function, ...any):true, ...R
----@overload fun(f: async fun(), msgh: function, ...any):false, string
+---@overload async[f] fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
+---@overload async[f] fun(f: async fun(), msgh: function, ...any):false, string
+---@async f
 ---@param f     async fun(...):...
 ---@param msgh  function
 ---@param arg1? any

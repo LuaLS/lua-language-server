@@ -12,14 +12,16 @@ end
 ---@return integer offset # 0-based
 function M:at(position)
     local pc = self.document.positionConverter
-    return pc:positionToOffset(position.line, position.character, self.encoding)
+    local encoding = self.encoding ~= 'utf-8' and self.encoding or nil
+    return pc:positionToOffset(position.line, position.character, encoding)
 end
 
 ---@param offset integer # 0-based
 ---@return LSP.Position
 function M:position(offset)
     local pc = self.document.positionConverter
-    local line, character = pc:offsetToPosition(offset, self.encoding)
+    local encoding = self.encoding ~= 'utf-8' and self.encoding or nil
+    local line, character = pc:offsetToPosition(offset, encoding)
     return { line = line, character = character }
 end
 
@@ -30,6 +32,7 @@ function M:range(...)
     -- fun(startOffset: integer, endOffset: integer)
     local startOffset, endOffset = ...
     if endOffset then
+        ---@cast startOffset integer
         return {
             start = self:position(startOffset),
             ['end'] = self:position(endOffset),
@@ -38,12 +41,14 @@ function M:range(...)
     local range = ...
     -- fun(range: Range)
     if #range == 2 then
+        ---@cast range Range
         return {
             start = self:position(range[1]),
             ['end'] = self:position(range[2]),
         }
     end
     -- fun(LSP.Range)
+    ---@cast range LSP.Range
     return range
 end
 
@@ -70,18 +75,27 @@ end
 ---@overload fun(self, targetRange: LSP.Range | Range, targetSelectionRange: LSP.Range | Range, originRange: LSP.Range | Range, originUri?: Uri): LSP.LocationLink
 function M:locationLink(...args)
     if #args == 1 then
-        ---@type Location
         local location = args[1]
+        ---@cast location Location
         assert(self.document.file.uri == location.uri)
         return self:_locationLink(location.range, location.selectRange, location.originRange, location.originUri)
     else
-        return self:_locationLink(args[1], args[2], args[3], args[4])
+        local range = args[1]
+        ---@cast range LSP.Range | Range
+        return self:_locationLink(range, args[2], args[3], args[4])
     end
 end
 
 
+--- 组装目标文档和可选来源位置的链接。
 ---@package
+---@param range LSP.Range | Range
+---@param selectRange? LSP.Range | Range
+---@param originRange? LSP.Range | Range
+---@param originUri? Uri
+---@return LSP.LocationLink
 function M:_locationLink(range, selectRange, originRange, originUri)
+    ---@type LSP.LocationLink
     local link = {
         targetUri = self.document.file.uri,
         targetRange = self:range(range),

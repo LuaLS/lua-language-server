@@ -48,3 +48,12 @@ end
 function ls.afs.remove(uri)
     return writer:awaitRequest('remove', { uri })
 end
+
+--- 在读取线程检查资源范围并返回原始字节。
+---@async
+---@param uri Uri
+---@param rootUri Uri
+---@return FileSystem.Resource
+function ls.afs.readResource(uri, rootUri)
+    return reader:awaitRequest('readResource', { uri, rootUri })
+end

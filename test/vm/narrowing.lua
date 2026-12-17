@@ -61,6 +61,13 @@ return object.value
 ]], 'string')
 
 expectFieldReturnType([[
+---@type { value: string? }
+local object
+---@cast object.value -nil
+return object.value
+]], 'string')
+
+expectFieldReturnType([[
 local first = { value = 1 }
 local second = { value = 2 }
 local alias = first
@@ -92,6 +99,51 @@ expectFieldReturnType([[
 local value = 1
 ---@cast value string
 return value
+]], 'string')
+
+expectFieldReturnType([[
+---@type string[]?
+local state
+local function reset()
+    state = {}
+end
+if condition then
+    reset()
+end
+---@cast state -nil
+return state
+]], 'string[]')
+
+expectFieldReturnType([[
+local value = 1
+return true
+    ---@cast value string
+    and value
+]], 'string')
+
+expectFieldReturnType([[
+local value = 1
+local ignored = false
+    ---@cast value string
+    and value
+return value
+]], '1')
+
+expectFieldReturnType([[
+local value = 1
+if not (condition == true
+    ---@cast value string
+    and condition) then
+    return
+end
+return value
+]], 'string')
+
+expectFieldReturnType([[
+local object = { value = 1 }
+return false
+    ---@cast object.value string
+    or object.value
 ]], 'string')
 
 expectFieldReturnType([[
@@ -1062,7 +1114,7 @@ if value == 'ready' then
         use(value)
     end
 end
-]], { 'any', 'any', 'number', '4' })
+]], { 'any', '"ready"', 'number', '4' })
 
 expectReadTypes([[
 ---@type 'red' | 'blue'
@@ -1099,6 +1151,21 @@ if value ~= 'red' and value ~= 'blue' then
     use(value)
 end
 ]], { '"red" | "blue" | "green"', '"blue" | "green"', '"green"' })
+
+-- 分支共享外层比较事实，内层排除不能污染兄弟分支或合流点。
+expectReadTypes([[
+---@type 'red' | 'blue' | 'green'
+local value
+if value ~= 'red' then
+    if value ~= 'blue' then
+        use(value)
+    else
+        use(value)
+    end
+    use(value)
+end
+use(value)
+]], { '"red" | "blue" | "green"', '"blue" | "green"', '"green"', '"blue"', '"blue" | "green"', '"red" | "blue" | "green"' })
 
 expectReadTypes([[
 ---@type 'red' | 'blue'
@@ -1299,7 +1366,7 @@ if value ~= nil then
     end
     use(value)
 end
-]], { 'boolean | nil', 'boolean', 'boolean | nil', 'boolean | nil', 'boolean | nil', 'boolean' })
+]], { 'boolean | nil', 'boolean', 'boolean', 'boolean | nil', 'boolean | nil', 'boolean' })
 
 expectReadTypes([[
 ---@alias Maybe string
@@ -1565,11 +1632,28 @@ return value
 ]], { 'boolean', 'true' })
 
 local noReturn = [[
----@noreturn
+---@return never
 local function fail()
     error('缺少值')
 end
 ]]
+
+local function expectAfterCall(declaration, expected)
+    expectReadTypes(maybeString .. declaration .. '\n' .. [[
+local function stop() end
+if value == nil then stop() end
+return value
+]], { 'string | nil', expected })
+end
+
+expectAfterCall('---@return never # stops here', 'string')
+expectAfterCall('---@return string, never', 'string')
+expectAfterCall('---@type fun(): never', 'string')
+expectAfterCall('---@return never | string', 'string | nil')
+expectAfterCall('---@return never?', 'string | nil')
+expectAfterCall('---@return ... never', 'string | nil')
+expectAfterCall('---@overload fun(): string\n---@return never', 'string | nil')
+expectAfterCall('---@return never\n---@overload fun(): string', 'string | nil')
 
 expectReadTypes(maybeString .. noReturn .. [[
 local f = fail
@@ -1787,6 +1871,18 @@ if ok then
     use(err)
 end
 ]], { 'nil | string' }, nil, 'err')
+
+expectReadTypes([[
+---@return boolean, string
+local function pair()
+    return true, 'value'
+end
+local ok, value = pair()
+local box = { ready = true }
+if box.ready then
+    use(value)
+end
+]], { 'string' }, nil, 'value')
 
 expectReadTypes(maybeString .. [[
 if value == nil then goto done end
@@ -2180,3 +2276,29 @@ t.f = function ()
     local result = t.f
 end
 ]], { 'function' })
+
+do
+    local prefix = [[
+---@param source string?
+---@param value string?
+local function outer(source, value)
+    value = source
+    if not value then return end
+    local function read() return value end
+]]
+    expectReadTypes(prefix .. '    return read\nend', { 'string | nil', 'string | nil', 'string' })
+    expectReadTypes(prefix .. '    value = nil\n    return read\nend',
+        { 'string | nil', 'string | nil', 'string | nil', 'string' })
+end
+
+expectReadTypes([[
+---@class EntityId: integer
+---@class PlayerId: EntityId
+---@overload fun(v: number): 'number'
+---@overload fun(v: string): 'string'
+local function category(v) end
+---@type PlayerId | string
+local value
+if category(value) == 'string' then return end
+return value
+]], { 'PlayerId | string', 'PlayerId' })

@@ -10,6 +10,28 @@ function M:__init()
     self.requestMap = {}
     ---@type table<integer|string, Task>
     self.pendingMap = {}
+    ---@type table<Task, true>
+    self.clientCanceled = ls.util.weakKTable()
+    ---@type table<Task, table>
+    self.serverCancelData = ls.util.weakKTable()
+end
+
+--- 按客户端的 $/cancelRequest 取消等待中的请求。
+---@param id integer|string
+function M:cancelByClient(id)
+    local task = self.pendingMap[id]
+    if not task then
+        return
+    end
+    self.clientCanceled[task] = true
+    task:cancel()
+end
+
+--- 声明请求可由服务端取消，服务端取消时以 ServerCancelled 携带 data 响应。
+---@param task Task
+---@param data table
+function M:allowServerCancel(task, data)
+    self.serverCancelData[task] = data
 end
 
 function M:write(data)
@@ -55,33 +77,66 @@ function M:awaitRequest(method, params)
     end)
 end
 
+--- 撤销断连或关闭时等待中的请求，保留正在处理的 shutdown 响应。
+---@param except? Task
+function M:cancelPending(except)
+    for _, task in pairs(self.pendingMap) do
+        if task ~= except then
+            task:cancel(ls.task.CLOSED)
+        end
+    end
+    local requests = self.requestMap
+    self.requestMap = {}
+    for _, request in pairs(requests) do
+        request.callback(nil, { code = ls.spec.ErrorCodes.RequestCancelled, message = 'Transport closed.' })
+    end
+end
+
 ---@async
----@return Task
----@return integer
+---@return string?
+function M:readContent()
+    if self.io.readContent then
+        return self.io:readContent()
+    end
+    return jsonrpc.readContent(function (size)
+        return self.io:read(size)
+    end)
+end
+
+---@async
+---@return Task?
+---@return integer?
 function M:next()
     while true do
-        ---@async
-        local data = jsonrpc.decode(function (...)
-            return self.io:read(...)
-        end)
+        local data, failure = jsonrpc.decodeContent(self:readContent())
+        if failure then
+            self:write { id = ls.json.null, error = failure }
+            goto continue
+        end
+        if not data then
+            return nil, nil
+        end
+        ---@cast data -?
         if ls.args.TRACE_RPC then
             log.info('RPC <<<', ls.inspect(data))
         end
-        if data.method then
+        if type(data.method) == 'string' then
+            local id = data.id
             -- request or notification
 
             local function handlePending()
-                if not data.id then
+                if not id then
                     return false
                 end
-                if not self.pendingMap[data.id] then
+                if not self.pendingMap[id] then
                     return false
                 end
-                self.pendingMap[data.id] = nil
+                self.pendingMap[id] = nil
                 return true
             end
 
-            local task = ls.task.create(data)
+            local task
+            task = ls.task.create(data)
                 : onResolved(function (result)
                     if not handlePending() then
                         return
@@ -90,7 +145,7 @@ function M:next()
                         result = ls.json.null
                     end
                     self:write {
-                        id     = data.id,
+                        id     = id,
                         result = result,
                     }
                 end)
@@ -99,12 +154,13 @@ function M:next()
                         return
                     end
 
-                    local function pushError(code, message)
+                    local function pushError(code, message, errData)
                         self:write {
-                            id    = data.id,
+                            id    = id,
                             error = {
                                 code    = code,
                                 message = message,
+                                data    = errData,
                             },
                         }
                     end
@@ -113,12 +169,17 @@ function M:next()
                         return
                     end
                     if err == ls.task.REJECT_CANCELED then
+                        local serverCancelData = not self.clientCanceled[task] and self.serverCancelData[task]
+                        if serverCancelData then
+                            pushError(ls.spec.ErrorCodes.ServerCancelled, 'Request `{method}` was cancelled by server.' % data, serverCancelData)
+                            return
+                        end
                         pushError(ls.spec.ErrorCodes.RequestCancelled, 'Request `{method}` was cancelled.' % data)
                         return
                     end
                     if type(err) == 'table' then
                         xpcall(function ()
-                            pushError(err.code, err.message)
+                            pushError(err.code, err.message, err.data)
                         end, function (...)
                             local msg = log.error(...)
                             pushError(ls.spec.ErrorCodes.InternalError, msg)
@@ -140,9 +201,9 @@ function M:next()
                 goto continue
             end
             self.requestMap[data.id] = nil
-            request.callback(data.result)
+            request.callback(data.result, data.error)
             if data.error then
-                log.error(data.error.code, data.error.message)
+                log.warn(data.error.code, data.error.message)
             end
         end
         ::continue::
@@ -150,17 +211,14 @@ function M:next()
 end
 
 ---@async
----@return (fun(): Task), nil, nil, fun(err: string)
+---@return (async fun(): Task?), nil, nil, fun(err?: string)
 function M:listen()
     ---@async
-    return function ()
-        local task = self:next()
-
-        return task
-    end, nil, nil, function (err)
-        for _, task in pairs(self.pendingMap) do
-            task:reject(err)
-        end
+    local function nextTask()
+        return self:next()
+    end
+    return nextTask, nil, nil, function ()
+        self:cancelPending()
     end
 end
 

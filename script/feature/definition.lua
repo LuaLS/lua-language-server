@@ -40,7 +40,7 @@ local function definitionRange(ast, nodeId)
         end
     end
     local start, finish = guide.getRange(ast, nodeId)
-    if kind == 'table-name' then
+    if kind == 'table-name' or kind == 'class' then
         finish = start + #ast.data[nodeId]
     end
     return start, finish
@@ -77,75 +77,43 @@ local function seeFieldPath(name)
 end
 
 ---@param param Feature.Definition.Param
+---@param source integer
+---@param uri Uri
+---@param target integer
+---@return Location?
+local function typeLocation(param, source, uri, target)
+    local ast = param.vm.files[uri]
+    if not ast then
+        return nil
+    end
+    if ast.kind[target] == 'cat-alias' then
+        target = ast.first[target]
+        if ast.kind[target] == 'cat-attributes' then
+            target = ast.next[target]
+        end
+        if not target then
+            return nil
+        end
+    end
+    local start, finish = definitionRange(ast, target)
+    local originStart, originFinish = definitionRange(param.snapshot, source)
+    return {
+        uri = uri,
+        range = { start, finish },
+        originUri = param.uri,
+        originRange = { originStart, originFinish },
+    }
+end
+
+---@param param Feature.Definition.Param
 ---@param name string
 ---@param source integer
 ---@return Location[]
 local function typeDefinitions(param, name, source)
-    local graph = param.vm:getGraph(param.uri)
-    ---@type VM.TypeDeclaration[]
-    local classes = {}
-    ---@type VM.TypeDeclaration[]
-    local aliases = {}
-    ---@type table<string, true>
-    local seen = {}
-    ---@param uri Uri
-    ---@param declarations integer[]
-    local function collect(uri, declarations)
-        local ast = param.vm.files[uri]
-        if not ast then
-            return
-        end
-        for _, declaration in ipairs(declarations) do
-            local key = '{}:{}' % { uri, declaration }
-            if not seen[key] then
-                seen[key] = true
-                local kind = ast.kind[declaration]
-                local target = kind == 'class' and classes or kind == 'cat-alias' and aliases
-                if target then
-                    target[#target+1] = {
-                        uri = uri,
-                        node = declaration,
-                        filename = uri:match('[^/\\]+$') or uri,
-                    }
-                end
-            end
-        end
-    end
-    collect(param.uri, graph?.localTypes?[name] or {})
-    for uri, declarations in pairs(param.vm:getClassDeclarations(name) or {}) do
-        collect(uri, declarations)
-    end
-    if #classes == 0 then
-        for uri, declarations in pairs(param.vm:getAliasDeclarations(name) or {}) do
-            collect(uri, declarations)
-        end
-        classes = aliases
-    end
-
+    local declarations = param.vm:getTypeDeclarations(param.uri, name)
     local results = {}
-    for _, declaration in ipairs(classes) do
-        local ast = assert(param.vm.files[declaration.uri])
-        local kind = ast.kind[declaration.node]
-        local nameNode = kind == 'class' and declaration.node or ast.first[declaration.node]
-        if kind ~= 'class' and ast.kind[nameNode] == 'cat-attributes' then
-            nameNode = ast.next[nameNode]
-        end
-        if nameNode then
-            local start, finish = guide.getRange(ast, nameNode)
-            if kind == 'class' then
-                finish = start + #ast.data[nameNode]
-            end
-            local originStart, originFinish = guide.getRange(param.snapshot, source)
-            if param.snapshot.kind[source] == 'class' then
-                originFinish = originStart + #param.snapshot.data[source]
-            end
-            results[#results+1] = {
-                uri = declaration.uri,
-                range = { start, finish },
-                originUri = param.uri,
-                originRange = { originStart, originFinish },
-            }
-        end
+    for _, declaration in ipairs(declarations) do
+        results[#results+1] = typeLocation(param, source, declaration.uri, declaration.node)
     end
     return results
 end
@@ -191,30 +159,9 @@ local function classBaseTypeDefinitions(param, typeNode, source)
     if not typeNode or param.snapshot.kind[typeNode] ~= 'cat-name' then
         return {}
     end
-    local graph = param.vm:getGraph(param.uri)
-    local name = param.snapshot.data[typeNode]
-    local classes = {}
-    local seen = {}
-    local function collect(uri, declarations)
-        local ast = param.vm.files[uri]
-        if not ast then
-            return
-        end
-        for _, node in ipairs(declarations) do
-            local key = '{}:{}' % { uri, node }
-            if not seen[key] and ast.kind[node] == 'class' then
-                seen[key] = true
-                classes[#classes+1] = {
-                    uri = uri,
-                    node = node,
-                    filename = uri:match('[^/\\]+$') or uri,
-                }
-            end
-        end
-    end
-    collect(param.uri, graph?.localTypes?[name] or {})
-    for uri, declarations in pairs(param.vm:getClassDeclarations(name) or {}) do
-        collect(uri, declarations)
+    local classes, isClass = param.vm:getTypeDeclarations(param.uri, param.snapshot.data[typeNode])
+    if not isClass then
+        return {}
     end
     return classBaseDefinitions(param, classes, source)
 end
@@ -285,15 +232,14 @@ local function overloadTypeDefinitions(param, uri, target, source)
     return results
 end
 
----查询定义位置。
 ---@async
 ---@param uri Uri
----@param offset integer # 从零开始的字节偏移
----@return Location[]
-function ls.feature.definition(uri, offset)
+---@param offset integer
+---@return Feature.Definition.Param?
+local function definitionParam(uri, offset)
     local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
     if not snapshot or not document or not scope then
-        return {}
+        return nil
     end
     ---@type Feature.Definition.Param
     local param = {
@@ -307,7 +253,26 @@ function ls.feature.definition(uri, offset)
         customOrder = {},
     }
     param.lexicalNode = findLexicalNode(param)
+    return param
+end
+
+---查询定义位置。
+---@async
+---@param uri Uri
+---@param offset integer # 从零开始的字节偏移
+---@return Location[]
+function ls.feature.definition(uri, offset)
+    local param = definitionParam(uri, offset)
+    if not param then
+        return {}
+    end
     local results = providers.runner(param)
+    local symbol, from, to = require 'metaprogram.editor'.symbol(param)
+    if symbol and symbol.start then
+        results[#results+1] = { uri = symbol.uri or uri, range = { symbol.start, symbol.finish },
+            originUri = uri, originRange = { from, to } }
+    end
+    require 'metaprogram.providers'.definition(param, results)
     return ls.feature.helper.organizeResultsByRange(results, param.customOrder)
 end
 
@@ -358,7 +323,8 @@ ls.feature.provider.definition(function (param, action)
     if type(text) ~= 'string' then
         return
     end
-    local result = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, text))
+    local source = ls.feature.sourceNode(param.snapshot, param.document.text, node)
+    local result = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, text, nil, source))
     if not result then
         return
     end
@@ -585,12 +551,26 @@ end)
 ---@param value? VM.Value
 ---@param includeTypeSources boolean
 ---@param callback fun(uri: Uri, node: integer)
-local function eachValueSource(value, includeTypeSources, callback)
-    local expanded = ls.vm.expandAliases(value)
+---@param namedTypes? boolean
+local function eachValueSource(value, includeTypeSources, callback, namedTypes)
+    if namedTypes then
+        local abstract = ls.vm.asType(value)
+        local declarations = abstract?.classes or abstract?.aliases
+        if declarations then
+            for _, declaration in ipairs(declarations) do
+                callback(declaration.uri, declaration.node)
+            end
+            return
+        end
+    end
+    local expanded = value
+    if not namedTypes then
+        expanded = ls.vm.expandAliases(value)
+    end
     local union = ls.vm.asUnion(expanded)
     if union then
         for _, member in union:each() do
-            eachValueSource(member, includeTypeSources, callback)
+            eachValueSource(member, includeTypeSources, callback, namedTypes)
         end
     elseif ls.vm.isSignature(expanded) then
         ---@cast expanded VM.Signature
@@ -600,7 +580,7 @@ local function eachValueSource(value, includeTypeSources, callback)
     elseif ls.vm.isOverloadSet(expanded) then
         ---@cast expanded VM.OverloadSet
         for _, signature in ipairs(expanded.signatures) do
-            eachValueSource(signature, includeTypeSources, callback)
+            eachValueSource(signature, includeTypeSources, callback, namedTypes)
         end
     elseif includeTypeSources then
         local abstract = ls.vm.asType(expanded)
@@ -617,6 +597,64 @@ local declarationKinds = {
     ['param']        = true,
     ['vararg-param'] = true,
 }
+
+--- 查询读点的类型声明，保留普通别名，透明模块沿导出类型跳转。
+---@async
+---@param uri Uri
+---@param offset integer
+---@return Location[]
+function ls.feature.typeDefinition(uri, offset)
+    local param = definitionParam(uri, offset)
+    if not param then
+        return {}
+    end
+    local ast, vm = param.snapshot, param.vm
+    local node = param.lexicalNode
+    if not node then
+        if param.document:findSnapshotNode(offset, 'string') then
+            return ls.feature.definition(uri, offset)
+        end
+        return {}
+    end
+    local kind = ast.kind[node]
+    if typeKinds[kind] then
+        return typeDefinitions(param, ast.data[node], node)
+    end
+    local graph = assert(vm:getBindings(uri))
+    local value
+    if declarationKinds[kind] or graph.globalWrites?[node] then
+        value = vm:evaluateDeclaration(uri, node)
+    elseif classMemberKinds[kind] and graph.fieldWritesByNode[node] then
+        value = vm:evaluateFieldWrite(uri, node)
+    elseif kind == 'read' or classMemberKinds[kind] then
+        value = vm:evaluateForNavigation(uri, node)
+    else
+        return {}
+    end
+    local results = {}
+    local function push(targetUri, target)
+        results[#results+1] = typeLocation(param, node, targetUri, target)
+    end
+    local source = type(value) == 'table' and vm.tableSources[value]
+    if source then
+        local bindings = vm:getBindings(source.uri)
+        local binding = bindings?.tableClassBindings[source.node]
+        local class = binding and bindings?.classTypes[binding]
+        if class then
+            push(source.uri, class)
+        end
+    end
+    if #results == 0 then
+        eachValueSource(ls.vm.displayValue(value), true, push, true)
+    end
+    if #results == 0 and not graph.definitions[node] then
+        local targetUri, class = vm:getClassTypeDeclaration(uri, node)
+        if targetUri and class then
+            push(targetUri, class)
+        end
+    end
+    return ls.feature.helper.organizeResultsByRange(results)
+end
 
 local expressionKinds = { 'read', 'name', 'field', 'safe-field', 'method', 'safe-method', 'param', 'vararg-param', 'table-name' }
 

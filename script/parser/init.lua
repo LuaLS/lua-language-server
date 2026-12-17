@@ -1,5 +1,6 @@
 local guide             = require 'parser.guide'
 local cats              = require 'parser.cats'
+local metaprogram       = require 'parser.metaprogram'
 local lexer             = require 'parser.lexer'.new()
 local createExpressions = require 'parser.expression'
 
@@ -29,12 +30,16 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field positions integer[]
 ---@field numberSuffixes table<integer, string?>
 ---@field comments integer[]
+---@field metaBlocks? LuaParser.MetaBlock[]
+---@field customOffsets? table<integer, table<string, integer>>
+---@field customLines? table<integer, integer>
 ---@field annotationComments table<integer, integer?>
 ---@field annotationGroups table<integer, integer?>
 ---@field trailingAnnotations table<integer, integer?>
 ---@field tableAnnotations table<integer, integer[]?>
 ---@field tableFieldAnnotations table<integer, integer[]?>
----@field asyncFunctions table<integer, true?>
+---@field argumentReturns table<integer, integer?>
+---@field asyncFunctions table<integer, integer?>
 ---@field customSections table<integer, table<string, string?>?>
 
 ---@alias LuaParser.CompileOptions { version?: string, jit?: boolean, unicodeName?: boolean, nonestandardSymbols?: string[] }
@@ -43,8 +48,9 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@param text string
 ---@param options? LuaParser.CompileOptions
 ---@param termOnly? boolean # 只解析一个表达式项
+---@param destination? LuaParser.Ast
 ---@return LuaParser.Ast
-local function parse(text, options, termOnly)
+local function parse(text, options, termOnly, destination)
     local version = options?.version or 'Lua 5.4'
     local minor = tonumber(version:match('^Lua 5%.(%d+)$')) or 4
     local gotoKeyword = minor >= 2
@@ -60,7 +66,7 @@ local function parse(text, options, termOnly)
     end
     local tokens = lexer:parse(text)
     ---@type LuaParser.Ast
-    local ast = {
+    local ast = destination or {
         root = 1,
         version = version,
         kind = { 'chunk' },
@@ -76,10 +82,13 @@ local function parse(text, options, termOnly)
         trailingAnnotations = {},
         tableAnnotations = {},
         tableFieldAnnotations = {},
+        argumentReturns = {},
         asyncFunctions = {},
         customSections = {},
     }
-    guide.setRange(ast, ast.root, 0, #text)
+    if not destination then
+        guide.setRange(ast, ast.root, 0, #text)
+    end
 
     ---@return string? token
     ---@return Lexer.Type? kind
@@ -220,10 +229,23 @@ local function parse(text, options, termOnly)
             return nil
         end
         if kind == 'block' then
+            if destination then
+                return relateAnnotation(add('cat-block', annotationStart, annotationFinish), commentId, group)
+            end
             local payload = text:sub(annotationStart + 1, annotationFinish)
             local start, header, bodyStart = payload:match('^[ \t]*()(alias[ \t]+[%a_\128-\255][^\r\n]*)()')
             if not header then
-                start, header, bodyStart = payload:match('^[ \t]*()(alias%([ \t]*local[ \t]*%)[ \t]+[^\r\n]*)()')
+                local attributes
+                start, header, attributes, bodyStart = payload:match('^[ \t]*()(alias%(([%a_, \t]+)%)[ \t]+[^\r\n]*)()')
+                if attributes then
+                    -- 未支持的 Custom 声明仍按普通注释块保留。
+                    for attribute in attributes:gmatch('[%a_]+') do
+                        if attribute ~= 'local' and attribute ~= 'transparent' then
+                            header = nil
+                            break
+                        end
+                    end
+                end
             end
             if start and header and bodyStart then
                 local errorCount = #ast.errors
@@ -233,6 +255,16 @@ local function parse(text, options, termOnly)
                     ast.kind[annotation] = 'cat-block'
                 end
                 return relateAnnotation(annotation, commentId, group)
+            end
+            local block = metaprogram.parse(payload, annotationStart)
+            if block then
+                local previous = ast.metaBlocks and ast.metaBlocks[#ast.metaBlocks]
+                local line = previous?.bodyLine or 1
+                local at = previous?.bodyStart or 0
+                for _ in text:sub(at + 1, block.bodyStart):gmatch('\n') do line = line + 1 end
+                block.bodyLine = line
+                ast.metaBlocks = ast.metaBlocks or {}
+                ast.metaBlocks[#ast.metaBlocks+1] = block
             end
             return relateAnnotation(add('cat-block', annotationStart, annotationFinish), commentId, group)
         end
@@ -756,7 +788,7 @@ local function parse(text, options, termOnly)
             end
         end
         if selected then
-            ast.asyncFunctions[selected] = true
+            ast.asyncFunctions[selected] = annotation
             ast.trailingAnnotations[annotation] = ast.trailingAnnotations[annotation] or selected
         end
     end
@@ -891,6 +923,24 @@ local function parse(text, options, termOnly)
     ---@param root integer
     ---@return integer? functionNode
     local function findUniqueFunction(root)
+        if ast.kind[root] == 'call' or ast.kind[root] == 'safe-call' then
+            local callee = ast.first[root]
+            local argument = callee and expressions.uniqueFunctionArgument(callee)
+            if argument then
+                return argument
+            end
+        end
+        if ast.kind[root] == 'return' then
+            local value = ast.first[root]
+            if value and not ast.next[value] then
+                while ast.kind[value] == 'paren' do
+                    value = ast.first[value]
+                end
+                if ast.kind[value] == 'function' then
+                    return value
+                end
+            end
+        end
         local pending = { root }
         local functionNode
         while #pending > 0 do
@@ -911,10 +961,13 @@ local function parse(text, options, termOnly)
         return functionNode
     end
 
+    ---@param parent integer
+    ---@param stopAtBlockEnd? boolean
+    ---@return integer?
     function block(parent, stopAtBlockEnd)
         local previous
         local previousStatement
-        local pendingAsyncGroup
+        local pendingAsyncGroup, pendingAsync
         local enumBodies = {}
         local returned = false
         while true do
@@ -957,7 +1010,7 @@ local function parse(text, options, termOnly)
                         pendingAsyncGroup = nil
                     end
                     if ast.kind[statement] == 'cat-async' then
-                        pendingAsyncGroup = group
+                        pendingAsyncGroup, pendingAsync = group, statement
                     end
                 end
             elseif token == 'local' or startsGlobalDeclaration(token) then
@@ -1029,7 +1082,7 @@ local function parse(text, options, termOnly)
                 and ast.kind[statement] ~= 'local-function' then
                     local functionNode = findUniqueFunction(statement)
                     if functionNode then
-                        ast.asyncFunctions[functionNode] = true
+                        ast.asyncFunctions[functionNode] = pendingAsync
                     end
                 end
                 pendingAsyncGroup = nil
@@ -1113,7 +1166,9 @@ local function parse(text, options, termOnly)
             return allowsVarargs
         end,
     }
-    if termOnly then
+    if destination then
+        block(destination.root)
+    elseif termOnly then
         ast.first[ast.root] = expressions.term()
     else
         if text:sub(1, 1) == '#' then
@@ -1122,6 +1177,20 @@ local function parse(text, options, termOnly)
             tokens:fastForward(finish)
         end
         block(ast.root)
+    end
+    if ast.customOffsets and not destination then
+        local offsets = {}
+        for _, events in pairs(ast.customOffsets) do
+            for _, offset in pairs(events) do offsets[#offsets+1] = offset end
+        end
+        table.sort(offsets)
+        local lines = {}
+        local line, at = 1, 0
+        for _, offset in ipairs(offsets) do
+            for _ in text:sub(at + 1, offset):gmatch('\n') do line = line + 1 end
+            lines[offset], at = line, offset
+        end
+        ast.customLines = lines
     end
     return ast
 end

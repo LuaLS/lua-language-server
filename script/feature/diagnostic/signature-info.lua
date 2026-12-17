@@ -1,8 +1,59 @@
 local M = {}
 
+---@type table<LuaParser.Ast, table<integer, true>>
+local receiverParametersBySnapshot = setmetatable({}, { __mode = 'k' })
+
+--- 判断签名是否包含显式接收者槽位。
+---@async
+---@param vm VM
+---@param signature VM.Signature
+---@return boolean
+local function hasDeclaredReceiverParameter(vm, signature)
+    local uri, node = signature.uri, signature.node
+    local sourceAst = uri and vm.files[uri]
+    if not sourceAst then
+        return false
+    end
+    if ls.vm.hasExplicitReceiver(sourceAst, signature) then
+        return true
+    end
+    local functions = receiverParametersBySnapshot[sourceAst]
+    if not functions then
+        functions = {}
+        local checkpoint = ls.await.step(500)
+        for declaration, kind in ipairs(sourceAst.kind) do
+            checkpoint()
+            if kind == 'function-declaration' or kind == 'global-function' then
+                local target = sourceAst.first[declaration]
+                local functionNode = target and sourceAst.next[target]
+                local targetKind = target and sourceAst.kind[target]
+                if functionNode and (targetKind == 'field' or targetKind == 'safe-field') then
+                    functions[functionNode] = true
+                end
+            end
+        end
+        receiverParametersBySnapshot[sourceAst] = functions
+    end
+    return functions[node] == true
+end
+
+--- 将书写实参序号换算为声明形参序号。点号调用需越过隐含的接收者，冒号调用已传入接收者。
+---@async
+---@param vm VM
+---@param signature VM.Signature
+---@param method boolean
+---@return integer
+function M.parameterOffset(vm, signature, method)
+    if ls.vm.isMethodSignature(vm, signature) then
+        return (method and 1 or 0) - (ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0)
+    end
+    return method and hasDeclaredReceiverParameter(vm, signature) and 1 or 0
+end
+
 --- 遍历值中的全部函数签名。
+---@async
 ---@param value? VM.Value
----@param callback fun(signature: VM.Signature)
+---@param callback async fun(signature: VM.Signature)
 ---@return boolean found
 function M.each(value, callback)
     if ls.vm.isSignature(value) then
@@ -12,7 +63,9 @@ function M.each(value, callback)
     end
     if ls.vm.isOverloadSet(value) then
         ---@cast value VM.OverloadSet
+        local checkpoint = ls.await.step(500)
         for _, signature in ipairs(value.signatures) do
+            checkpoint()
             callback(signature)
         end
         return #value.signatures > 0
@@ -138,14 +191,17 @@ function M.requiredReturns(signature)
 end
 
 --- 收集调用的实参节点。
+---@async
 ---@param ast LuaParser.Ast
 ---@param call integer
 ---@return integer[]
 function M.arguments(ast, call)
+    local checkpoint = ls.await.step(500)
     local arguments = {}
     local callee = ast.first[call]
     local argument = callee and ast.next[callee]
     while argument do
+        checkpoint()
         arguments[#arguments+1] = argument
         argument = ast.next[argument]
     end
@@ -162,7 +218,24 @@ function M.isMethodCall(ast, call)
     return kind == 'method' or kind == 'safe-method'
 end
 
+--- 求调用展开后的返回值包；无法确定时为 `nil`。
+---@async
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@return VM.ValuePack?
+function M.returnPack(vm, uri, node)
+    local beforeQuery = ls.await.step(1)
+    beforeQuery()
+    local pack, complete = vm:evaluateReturns(uri, node)
+    if not complete or type(pack) ~= 'table' or not pack.n then
+        return nil
+    end
+    return pack
+end
+
 --- 计算实参可展开的数量，无法确定时返回 `nil`。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -178,7 +251,9 @@ function M.expandedReturns(vm, uri, ast, argument)
         return nil
     end
     local count
+    local checkpoint = ls.await.step(500)
     for _, alternative in ipairs(pack.alternatives or { pack }) do
+        checkpoint()
         if alternative.variadic then
             return nil
         end
@@ -202,19 +277,6 @@ function M.expandedReturns(vm, uri, ast, argument)
     return count
 end
 
---- 求调用展开后的返回值包；无法确定时为 `nil`。
----@param vm VM
----@param uri Uri
----@param node integer
----@return VM.ValuePack?
-function M.returnPack(vm, uri, node)
-    local pack, complete = vm:evaluateReturns(uri, node)
-    if not complete or type(pack) ~= 'table' or not pack.n then
-        return nil
-    end
-    return pack
-end
-
 --- 取得值包在指定槽位的值；该槽并非所有返回路径都有时为 `nil, false`。
 ---@param pack VM.ValuePack
 ---@param index integer
@@ -223,14 +285,14 @@ end
 function M.packSlot(pack, index)
     local alternatives = pack.alternatives
     if not alternatives then
-        if index > pack.n then
+        if index > pack.n or pack.variadic and index == pack.n then
             return nil, false
         end
         return pack[index], true
     end
     local members = ls.vm.createUnion()
     for _, alternative in ipairs(alternatives) do
-        if index > alternative.n then
+        if index > alternative.n or alternative.variadic and index == alternative.n then
             return nil, false
         end
         members:add(alternative[index])
@@ -239,13 +301,16 @@ function M.packSlot(pack, index)
 end
 
 --- 收集 `return` 语句的值节点。
+---@async
 ---@param ast LuaParser.Ast
 ---@param statement integer
 ---@return integer[]
 function M.returnValues(ast, statement)
+    local checkpoint = ls.await.step(500)
     local values = {}
     local value = ast.first[statement]
     while value do
+        checkpoint()
         values[#values+1] = value
         value = ast.next[value]
     end

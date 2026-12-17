@@ -79,7 +79,8 @@ local function getStringCompletionDocumentation(scope, callable, argumentIndex, 
     end
     local descriptions = {}
     for _, signature in ipairs(signatures) do
-        local parameter = signature.parameters[argumentIndex]
+        local full = ls.vm.signatureForCall(scope.vm, signature, false)
+        local parameter = ls.vm.signatureParameterAt(full, argumentIndex)
         local ast = signature.uri and scope.vm.files[signature.uri]
         if ast and parameter?.sourceType then
             collectDescribedStrings(ast, parameter.sourceType, available, descriptions)
@@ -97,11 +98,15 @@ local function getStringCompletionDocumentation(scope, callable, argumentIndex, 
     return documentation
 end
 
---- 按上下文声明类型补全字符串枚举。
-ls.feature.provider.completion(function (param, action)
+--- 按上下文声明类型补全枚举和回调。
+---@param param Feature.Completion.Param
+---@param action Feature.ProviderActions<CompletionItem>
+---@param callAnchor? integer 连续输入时，旧快照中实参前的分隔符位置
+return function (param, action, callAnchor)
     if param.inComment then
         return
     end
+    local view = param.view
     local ast = param.snapshot
     local stringNode
     for _, node in ipairs(param.sources) do
@@ -160,6 +165,9 @@ ls.feature.provider.completion(function (param, action)
             return
         end
         local union = ls.vm.asUnion(expanded)
+        if view and not union and not ls.vm.isSignature(expanded) then
+            return
+        end
         local code = ls.vm.asType(expanded)?.completionCode
         if code and not stringNode and not seen[code] and code:sub(1, #codePrefix) == codePrefix then
             seen[code] = true
@@ -246,9 +254,9 @@ ls.feature.provider.completion(function (param, action)
             }
         end
     end
-    local sources = stringNode and param.sources or ls.feature.helper.collectSources(ast, param.sourceTextOffset)
+    local sources = param.sources
     local function targetValue(target)
-        local graph = param.vm:getGraph(param.uri)
+        local graph = param.vm:getBindings(param.uri)
         local declaration = target and (graph?.definitions[target] or target)
         local declared = declaration and graph?.declaredTypes[declaration]
         if declared then
@@ -265,7 +273,16 @@ ls.feature.provider.completion(function (param, action)
             collect(value)
         end
     end
-    local tableSources = stringNode and sources or ls.feature.helper.collectSources(ast, param.offset)
+    local function collectCompared(node)
+        local value, complete = ls.vm.comparedCallResults(param.vm, param.uri, node)
+        if not complete then
+            value, complete = param.vm:evaluate(param.uri, node)
+        end
+        if complete then
+            collect(value)
+        end
+    end
+    local tableSources = stringNode and sources or param.sourcesAtCursor
     for _, source in ipairs(tableSources) do
         if ast.kind[source] == 'table' then
             if not stringNode and not tableNode then
@@ -347,17 +364,11 @@ ls.feature.provider.completion(function (param, action)
             if left and (right == stringNode and stringNode or atMissingRight
                 or not stringNode and right and (ast.kind[right] == 'read' or ast.kind[right] == 'field')
                 and guide.getRange(ast, right) == codeStart - 1) then
-                local value, complete = param.vm:evaluate(param.uri, left)
-                if complete then
-                    collect(value)
-                end
+                collectCompared(left)
                 return
             end
             if stringNode and left == stringNode and right then
-                local value, complete = param.vm:evaluate(param.uri, right)
-                if complete then
-                    collect(value)
-                end
+                collectCompared(right)
                 return
             end
         elseif ast.kind[source] == 'assign' or ast.kind[source] == 'local' then
@@ -365,7 +376,7 @@ ls.feature.provider.completion(function (param, action)
             if not stringNode and #values < #targets then
                 local _, sourceFinish = guide.getRange(ast, source)
                 local gap = param.document.text:sub(sourceFinish + 1, param.offset)
-                local before = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+                local before = param.lineLeft
                 if gap:match('^%s*$') and before:match('=%s*$') then
                     collectTarget(targets[#values + 1])
                     return
@@ -392,7 +403,8 @@ ls.feature.provider.completion(function (param, action)
             end
         end
     end
-    for _, call in ipairs(sources) do
+    local calls = callAnchor and ls.feature.helper.collectSources(ast, callAnchor) or sources
+    for _, call in ipairs(calls) do
         if ls.vm.isCall(ast.kind[call]) then
             local callee = assert(ast.first[call])
             local index = (ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method') and 2 or 1
@@ -411,7 +423,7 @@ ls.feature.provider.completion(function (param, action)
                     break
                 end
                 local _, argumentFinish = guide.getRange(ast, argument)
-                if not stringNode and argumentFinish <= param.offset then
+                if not stringNode and argumentFinish <= (view and view.anchor or param.offset) then
                     index = index + 1
                 elseif not stringNode then
                     break
@@ -422,7 +434,7 @@ ls.feature.provider.completion(function (param, action)
             end
             if not stringNode and not matched then
                 local _, calleeFinish = guide.getRange(ast, callee)
-                local before = param.document.text:sub(calleeFinish + 1, param.offset)
+                local before = param.document.text:sub(calleeFinish + 1, view and view.start or param.offset)
                 matched = before:match('^%s*%($') ~= nil or before:match(',%s*$') ~= nil
             end
             if matched then
@@ -487,4 +499,4 @@ ls.feature.provider.completion(function (param, action)
             end
         end
     end
-end)
+end

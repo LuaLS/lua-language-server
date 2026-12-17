@@ -6,16 +6,19 @@ local blockScope = require 'feature.diagnostic.block-scope'
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unusedLabelProvider(param, callback)
     local ast = param.ast
-    local blocks = blockScope.build(ast)
+    local blocks = blockScope.get(param)
+    local checkpoint = ls.await.step(500)
 
     local labelMap = {}
     local labelStatements = {}
     local gotos = {}
 
+    ---@async
     ---@param block integer
     local function scanBlock(block)
         local statement = ast.first[block]
         while statement do
+            checkpoint()
             local kind = ast.kind[statement]
             if kind == 'label' then
                 local nameNode = ast.first[statement]
@@ -43,6 +46,7 @@ local function unusedLabelProvider(param, callback)
     end
 
     for _, info in ipairs(blocks.list) do
+        checkpoint()
         scanBlock(info.node)
     end
 
@@ -50,6 +54,7 @@ local function unusedLabelProvider(param, callback)
     for _, jump in ipairs(gotos) do
         local block = jump.block
         while block do
+            checkpoint()
             local map = labelMap[block]
             local label = map and map[jump.name]
             if label then
@@ -64,6 +69,7 @@ local function unusedLabelProvider(param, callback)
     end
 
     for _, label in ipairs(labelStatements) do
+        checkpoint()
         if not used[label] then
             local start, finish = guide.getRange(ast, label)
             callback {
@@ -71,7 +77,7 @@ local function unusedLabelProvider(param, callback)
                 level   = 0,
                 start   = start,
                 finish  = finish,
-                message = 'Unused label.',
+                message = ~'Unused label.',
             }
         end
     end

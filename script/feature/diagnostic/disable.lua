@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local define = require 'feature.diagnostic.define'
 
 ---@class Feature.Diagnostic.Disable
 local M = {}
@@ -7,20 +8,13 @@ local M = {}
 ---@field mode 'disable' | 'enable'
 ---@field names table<string, true>?
 ---@field row integer
-
----@param text string
----@param offset integer
----@return integer row 从零开始的行号
-local function rowOf(text, offset)
-    local _, count = text:sub(1, offset):gsub('\n', '')
-    return count
-end
+---@field offset integer
 
 --- 从快照注解构造生效范围。
 ---@param ast LuaParser.Ast
----@param text string
+---@param positionConverter PositionConverter
 ---@return Feature.Diagnostic.DisableRange[]
-function M.buildRanges(ast, text)
+function M.buildRanges(ast, positionConverter)
     local ranges = {}
     for node, kind in ipairs(ast.kind) do
         if kind == 'cat-diagnostic' then
@@ -33,22 +27,25 @@ function M.buildRanges(ast, text)
                 while child do
                     if ast.kind[child] == 'cat-diagnostic-name' then
                         names = names or {}
-                        names[ast.data[child]] = true
+                        names[define.canonicalName(ast.data[child])] = true
                     end
                     child = ast.next[child]
                 end
                 local start = guide.getRange(ast, node)
-                local row = rowOf(text, start)
+                local row = positionConverter:offsetToPosition(start)
+                local function add(action, at)
+                    ranges[#ranges+1] = { mode = action, names = names, row = at, offset = start }
+                end
                 if mode == 'disable-next-line' then
-                    ranges[#ranges+1] = { mode = 'disable', names = names, row = row + 1 }
-                    ranges[#ranges+1] = { mode = 'enable',  names = names, row = row + 2 }
+                    add('disable', row + 1)
+                    add('enable', row + 2)
                 elseif mode == 'disable-line' then
-                    ranges[#ranges+1] = { mode = 'disable', names = names, row = row }
-                    ranges[#ranges+1] = { mode = 'enable',  names = names, row = row + 1 }
+                    add('disable', row)
+                    add('enable', row + 1)
                 elseif mode == 'disable' then
-                    ranges[#ranges+1] = { mode = 'disable', names = names, row = row + 1 }
+                    add('disable', row + 1)
                 elseif mode == 'enable' then
-                    ranges[#ranges+1] = { mode = 'enable',  names = names, row = row + 1 }
+                    add('enable', row + 1)
                 end
             end
         end
@@ -63,8 +60,9 @@ end
 ---@param row integer
 ---@param name string
 ---@param isSyntax boolean
+---@param first? integer
 ---@return boolean
-function M.isDisabled(ranges, row, name, isSyntax)
+function M.isDisabled(ranges, row, name, isSyntax, first)
     if #ranges == 0 then
         return false
     end
@@ -73,8 +71,8 @@ function M.isDisabled(ranges, row, name, isSyntax)
         if range.row > row then
             break
         end
-        if (range.names and range.names[name])
-        or (not range.names and not isSyntax) then
+        if (not first or range.offset >= first)
+        and (range.names and range.names[name] or not range.names and not isSyntax) then
             if range.mode == 'disable' then
                 count = count + 1
             elseif range.mode == 'enable' then

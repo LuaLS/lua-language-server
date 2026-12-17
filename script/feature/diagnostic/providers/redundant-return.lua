@@ -1,69 +1,45 @@
 local guide = require 'parser.guide'
+local returnVisitor = require 'feature.diagnostic.return-visitor'
 
---- 查找包含指定位置的最内层块。
----@param ast LuaParser.Ast
----@param offset integer
----@return integer?
-local function enclosingBlock(ast, offset)
-    local found, foundSize
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'block' then
-            local start, finish = guide.getRange(ast, node)
-            if start <= offset and offset <= finish then
-                local size = finish - start
-                if not foundSize or size < foundSize then
-                    found, foundSize = node, size
-                end
-            end
-        end
-    end
-    return found
-end
-
---- 判断块是否为某函数的函数体。
----@param ast LuaParser.Ast
----@param block integer
+---@async
+---@param param Feature.Diagnostic.Param
+---@param owner integer
+---@param statement integer
 ---@return boolean
-local function isFunctionBody(ast, block)
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'function' then
-            local parameters = ast.first[node]
-            if parameters and ast.next[parameters] == block then
-                return true
-            end
-        end
-    end
-    return false
+local function makesExitExplicit(param, owner, statement)
+    local vm, uri = param.scope.vm, param.uri
+    local flow = vm:getGraph(uri)?.returnFlows[owner]
+    return flow ~= nil
+       and ls.util.arrayHas(flow.returns, statement)
+       and returnVisitor.missingExitCode(vm, uri, param.ast, owner, flow) == 'implicit-return'
 end
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function redundantReturnProvider(param, callback)
+    local checkpoint = ls.await.step(500)
     local ast = param.ast
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'return' and not ast.first[node] then
-            local start = guide.getRange(ast, node)
-            local block = enclosingBlock(ast, start)
-            if block and isFunctionBody(ast, block) then
-                local last
-                local child = ast.first[block]
-                while child do
-                    last = child
-                    child = ast.next[child]
-                end
-                if last == node then
-                    local _, finish = guide.getRange(ast, node)
-                    callback {
-                        code    = 'redundant-return',
-                        level   = 0,
-                        start   = start,
-                        finish  = finish,
-                        message = 'Redundant return.',
-                        tags    = { ls.spec.DiagnosticTag.Unnecessary },
-                    }
-                end
-            end
+    for _, node in ipairs(param.nodes['function'] or {}) do
+        checkpoint()
+        local parameters = ast.first[node]
+        local body = parameters and ast.next[parameters]
+        local last = body and ast.first[body]
+        while last and ast.next[last] do
+            checkpoint()
+            last = ast.next[last]
+        end
+        if  last and ast.kind[last] == 'return' and not ast.first[last]
+        and not makesExitExplicit(param, node, last) then
+            local start, finish = guide.getRange(ast, last)
+            callback {
+                code    = 'redundant-return',
+                level   = 0,
+                start   = start,
+                finish  = finish,
+                message = ~'Redundant return.',
+                tags    = { ls.spec.DiagnosticTag.Unnecessary },
+            }
         end
     end
 end

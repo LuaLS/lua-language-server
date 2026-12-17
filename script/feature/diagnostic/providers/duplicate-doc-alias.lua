@@ -28,7 +28,9 @@ local function duplicateDocAliasProvider(param, callback)
     ---@type table<string, true>
     local partial = {}
 
+    local checkpoint = ls.await.step(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         local name, nameNode, isAlias
         if kind == 'class' then
             name = ast.data[node]
@@ -66,14 +68,16 @@ local function duplicateDocAliasProvider(param, callback)
     end
 
     for name, group in pairs(aliasDefs) do
+        checkpoint()
         if not partial[name] and (defCount[name] or 0) >= 2 then
             for _, pos in ipairs(group) do
+                checkpoint()
                 callback {
                     code    = 'duplicate-doc-alias',
                     level   = 0,
                     start   = pos.start,
                     finish  = pos.finish,
-                    message = 'Duplicate alias `{}`.' % { name },
+                    message = ~'Duplicate alias `{}`.' % { name },
                 }
             end
         end

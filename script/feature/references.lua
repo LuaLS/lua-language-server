@@ -1,4 +1,9 @@
 local guide = require 'parser.guide'
+local navigation = require 'feature.navigation'
+local writeTargets = require 'feature.write-targets'
+local declarationKinds = navigation.declarationKinds
+local fieldKinds = navigation.fieldKinds
+local localLocations = navigation.localLocations
 
 ---@class Feature.References.Param
 ---@field uri Uri
@@ -27,6 +32,20 @@ function ls.feature.references(uri, offset, includeDeclaration)
     if not snapshot or not document or not scope then
         return {}
     end
+    return ls.feature.referencesInScope(scope, uri, offset, includeDeclaration)
+end
+
+--- 在指定项目的语义上下文中收集引用。
+---@param scope Scope
+---@param uri Uri
+---@param offset integer
+---@param includeDeclaration? boolean
+---@return Location[]
+function ls.feature.referencesInScope(scope, uri, offset, includeDeclaration)
+    local snapshot, document = scope.vm:getCurrentSnapshot(uri), scope.documents[uri]
+    if not snapshot or not document then
+        return {}
+    end
     ---@type Feature.References.Param
     local param = {
         uri = uri,
@@ -53,66 +72,29 @@ function ls.feature.provider.references(callback, priority)
     end
 end
 
-local declarationKinds = {
-    ['name']         = true,
-    ['param']        = true,
-    ['vararg-param'] = true,
-}
+local typeReferences = require 'vm.type-references'
 
-local fieldKinds = {
-    ['field']       = true,
-    ['safe-field']  = true,
-    ['method']      = true,
-    ['safe-method'] = true,
-}
+ls.feature.provider.references(function (param, action)
+    local ast = param.snapshot
+    for _, id in ipairs(param.sources) do
+        local kind = ast.kind[id]
+        if kind == 'cat-name' or kind == 'cat-see-name' or kind == 'class' or kind == 'cat-entry-name' then
+            local name = ast.data[id]
+            local start = guide.getRange(ast, id)
+            if type(name) ~= 'string' or param.offset > start + #name then return end
+            local matches = typeReferences(param.vm, param.uri, id, param.includeDeclaration)
+            for uri, nodes in pairs(matches or {}) do
+                for _, node in ipairs(nodes) do
+                    local at = guide.getRange(param.vm.files[uri], node)
+                    action.push { uri = uri, range = { at, at + #name } }
+                end
+            end
+            return
+        end
+    end
+end)
 
 local symbolKinds = { 'read', 'name', 'param', 'vararg-param', 'field', 'safe-field', 'method', 'safe-method', 'table-name' }
-
---- 查找包含指定位置的最内层表构造。
----@param ast LuaParser.Ast
----@param offset integer
----@return integer?
-local function enclosingTable(ast, offset)
-    local found, foundSize
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'table' then
-            local start, finish = guide.getRange(ast, node)
-            if start <= offset and offset <= finish then
-                local size = finish - start
-                if not foundSize or size < foundSize then
-                    found, foundSize = node, size
-                end
-            end
-        end
-    end
-    return found
-end
-
---- 查找以指定表构造为初值的局部声明。
----@param ast LuaParser.Ast
----@param tableNode integer
----@return integer?
-local function tableOwner(ast, tableNode)
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'local' then
-            local name = ast.first[node]
-            if ast.kind[name] == 'cat-attributes' then
-                name = ast.next[name]
-            end
-            local first = name
-            local value = name
-            while ast.kind[value] == 'name' do
-                value = ast.next[value]
-            end
-            while value do
-                if value == tableNode then
-                    return first
-                end
-                value = ast.next[value]
-            end
-        end
-    end
-end
 
 --- 查找光标处最内层的符号节点。
 ---@param param Feature.References.Param
@@ -124,31 +106,6 @@ local function findSymbolNode(param)
             return nodeId
         end
     end
-end
-
---- 收集赋值目标与函数声明名节点，用于区分声明性出现。
----@param ast LuaParser.Ast
----@return table<integer, true>
-local function writeTargets(ast)
-    local targets = {}
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'assign' then
-            local target = ast.first[node]
-            for _ = 1, ast.data[node] do
-                if not target then
-                    break
-                end
-                targets[target] = true
-                target = ast.next[target]
-            end
-        elseif kind == 'function-declaration' or kind == 'global-function' or kind == 'local-function' then
-            local target = ast.first[node]
-            if target and not fieldKinds[ast.kind[target]] then
-                targets[target] = true
-            end
-        end
-    end
-    return targets
 end
 
 ---@param prefix (string|number|boolean)[]
@@ -318,32 +275,13 @@ findReferenceNode = function (param)
     end
     return nodeId
 end
-
----@param param Feature.References.Param
----@param nodeId integer
----@param action Feature.ProviderActions<Location>
----@return fun(start: integer, finish: integer)
----@return integer start
----@return integer finish
-local function localLocations(param, nodeId, action)
-    local start, finish = guide.getRange(param.snapshot, nodeId)
-    local originRange = { start, finish }
-    return function (targetStart, targetFinish)
-        action.push {
-            uri = param.uri,
-            range = { targetStart, targetFinish },
-            originRange = originRange,
-        }
-    end, start, finish
-end
-
 ls.feature.provider.references(function (param, action)
     local nodeId = param.referenceNode
     if not nodeId then
         return
     end
     local ast = param.snapshot
-    local graph = param.vm:getGraph(param.uri)
+    local graph = param.vm:getBindings(param.uri)
     local originStart, originFinish = guide.getRange(ast, nodeId)
     local originRange = { originStart, originFinish }
     local globalName = graph and ls.vm.sharedGlobalName(graph, ast, nodeId)
@@ -373,7 +311,7 @@ ls.feature.provider.references(function (param, action)
     end
     local graph = param.vm:getGraph(param.uri)
     local push, originStart, originFinish = localLocations(param, nodeId, action)
-    local targets = writeTargets(ast)
+    local targets = writeTargets.get(ast)
 
     ---@param receiver integer
     ---@return integer? declaration
@@ -464,8 +402,7 @@ ls.feature.provider.references(function (param, action)
                         and ast.kind[otherReceiver] == 'read'
                         and not graph?.definitions?[otherReceiver]
                         then
-                            local tableNode = enclosingTable(ast, guide.getRange(ast, node))
-                            local owner = tableNode and tableOwner(ast, tableNode)
+                            local owner = navigation.tableOwner(ast, graph, guide.getRange(ast, node))
                             sameReceiver = owner ~= nil and owner == receiverDeclaration
                         end
                     elseif otherReceiver and ast.kind[otherReceiver] == 'read' then
@@ -474,17 +411,16 @@ ls.feature.provider.references(function (param, action)
                     else
                         sameReceiver = false
                     end
-                    if sameReceiver and (param.includeDeclaration or not targets[node]) then
+                    if sameReceiver and (param.includeDeclaration or not targets.assignments[node]) then
                         push(guide.getRange(ast, otherName))
                     end
                 end
             elseif nodeKind == 'table-name' and ast.data[node] == key then
                 if receiverDeclaration
                 and type(key) == 'string'
-                and (param.includeDeclaration or not targets[node])
+                and (param.includeDeclaration or not targets.assignments[node])
                 then
-                    local tableNode = enclosingTable(ast, guide.getRange(ast, node))
-                    local owner = tableNode and tableOwner(ast, tableNode)
+                    local owner = navigation.tableOwner(ast, graph, guide.getRange(ast, node))
                     if owner ~= nil and owner == receiverDeclaration then
                         local start = guide.getRange(ast, node)
                         push(start, start + #key)
@@ -496,8 +432,7 @@ ls.feature.provider.references(function (param, action)
 
     if kind == 'table-name' then
         local key = ast.data[nodeId]
-        local tableNode = enclosingTable(ast, originStart)
-        local owner = tableNode and tableOwner(ast, tableNode)
+        local owner = navigation.tableOwner(ast, graph, originStart)
         if key ~= nil and owner then
             collectFields(key, owner, nil)
         end
@@ -544,7 +479,7 @@ ls.feature.provider.references(function (param, action)
                     end
                 end
                 for source, targetAst in pairs(param.vm.files) do
-                    local targetGraph = param.vm:getGraph(source)
+                    local targetGraph
                     for target, targetKind in ipairs(targetAst.kind) do
                         if targetKind == 'field' or targetKind == 'safe-field'
                         or targetKind == 'method' or targetKind == 'safe-method' then
@@ -553,6 +488,7 @@ ls.feature.provider.references(function (param, action)
                             if targetName and targetAst.data[targetName] == key then
                                 local targetSharedName, targetPath
                                 if type(targetReceiver) == 'number' then
+                                    targetGraph = targetGraph or param.vm:getGraph(source)
                                     targetSharedName, targetPath = sharedGlobalFieldPath(
                                         param.vm,
                                         source,
@@ -677,13 +613,13 @@ ls.feature.provider.references(function (param, action)
         return
     end
     local environment = graph?.environments?[nodeId]
-    local targets = writeTargets(ast)
+    local targets = writeTargets.get(ast)
     for node, nodeKind in ipairs(ast.kind) do
         if nodeKind == 'read'
         and ast.data[node] == name
         and not graph?.definitions?[node]
         and graph?.environments?[node] == environment
-        and (param.includeDeclaration or not targets[node])
+        and (param.includeDeclaration or not targets.assignments[node] and not targets.functions[node])
         then
             push(guide.getRange(ast, node))
         end

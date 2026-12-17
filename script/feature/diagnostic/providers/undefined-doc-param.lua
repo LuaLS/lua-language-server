@@ -3,11 +3,14 @@ local textUtil = require 'feature.diagnostic.text'
 local annotationScope = require 'feature.diagnostic.annotation-scope'
 
 --- 收集方法声明对应的函数节点。
+---@async
 ---@param ast LuaParser.Ast
 ---@return table<integer, true>
 local function collectMethodFunctions(ast)
     local methods = {}
+    local checkpoint = ls.await.step(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'function-declaration' then
             local target = ast.first[node]
             local value = target and ast.next[target]
@@ -26,22 +29,59 @@ end
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function undefinedDocParamProvider(param, callback)
-    local ast, text = param.ast, param.text
-    local annotations = annotationScope.build(ast, text)
+    local ast = param.ast
+    local annotations = annotationScope.get(param)
     local methods = collectMethodFunctions(ast)
+    local checkpoint = ls.await.step(500)
+    ---@param parent integer
+    ---@param paramSet table<string, true>
+    local function checkAsync(parent, paramSet)
+        local child = ast.first[parent]
+        while child do
+            if ast.kind[child] == 'cat-async-param' and not paramSet[ast.data[child]] then
+                local start, finish = guide.getRange(ast, child)
+                callback {
+                    code = 'undefined-doc-param',
+                    level = 0,
+                    start = start,
+                    finish = finish,
+                    message = ~'Undefined param `{}`.' % { ast.data[child] },
+                }
+            end
+            child = ast.next[child]
+        end
+    end
     for node, kind in ipairs(ast.kind) do
-        if kind == 'function' then
+        checkpoint()
+        if kind == 'cat-async-params' then
+            local group = ast.next[node]
+            if ast.kind[group] == 'cat-generics' then
+                group = ast.next[group]
+            end
+            local paramSet = {}
+            local entry = ast.first[group]
+            while ast.kind[group] == 'cat-params' and entry do
+                local name = ast.first[entry]
+                if ast.kind[name] == 'cat-entry-name' then
+                    paramSet[ast.data[name]] = true
+                end
+                entry = ast.next[entry]
+            end
+            checkAsync(node, paramSet)
+        elseif kind == 'function' then
             local parameters = ast.first[node]
             local start = guide.getRange(ast, node)
-            local row = textUtil.rowOf(text, start)
+            local row = textUtil.rowOf(param, start)
             local group = annotationScope.groupAbove(annotations, row)
-            if parameters and group then
+            local attached = ast.asyncFunctions[node]
+            if parameters and (group or attached) then
                 local paramSet = {}
                 if methods[node] then
                     paramSet.self = true
                 end
                 local parameter = ast.first[parameters]
                 while parameter do
+                    checkpoint()
                     local name
                     if ast.kind[parameter] == 'vararg-param' then
                         paramSet['...'] = true
@@ -53,8 +93,14 @@ local function undefinedDocParamProvider(param, callback)
                     end
                     parameter = ast.next[parameter]
                 end
-                for _, annotation in ipairs(annotations.groups[group]) do
-                    if ast.kind[annotation] == 'cat-param' then
+                if attached then
+                    checkAsync(attached, paramSet)
+                end
+                for _, annotation in ipairs(annotations.groups[group] or {}) do
+                    checkpoint()
+                    if ast.kind[annotation] == 'cat-async' and annotation ~= attached then
+                        checkAsync(annotation, paramSet)
+                    elseif ast.kind[annotation] == 'cat-param' then
                         local entry = ast.first[annotation]
                         local keyNode = entry and ast.first[entry]
                         if keyNode and ast.kind[keyNode] == 'cat-entry-name' then
@@ -66,7 +112,7 @@ local function undefinedDocParamProvider(param, callback)
                                     level   = 0,
                                     start   = start,
                                     finish  = finish,
-                                    message = 'Undefined param `{}`.' % { name },
+                                    message = ~'Undefined param `{}`.' % { name },
                                 }
                             end
                         end

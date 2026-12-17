@@ -127,7 +127,7 @@ SHALL NOT 报「未定义字段」。
 
 ### Requirement: 以 noreturn 调用结尾的 `if` 分支不参与后续收窄合并
 
-`if` 的某个分支以「永不正常返回的调用」结尾时（`---@noreturn` 函数，或推断为 `noreturn` 的函数），
+`if` 的某个分支以「永不正常返回的调用」结尾时（`---@return never` 函数，或推断为 `noreturn` 的函数），
 该分支的流 SHALL NOT 参与 `if` 之后的收窄合并；合并时 SHALL 只取该分支守护后的另一侧，
 与以 `return` / `goto` / `break` / `continue` 结尾的分支同待遇。
 

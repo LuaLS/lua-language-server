@@ -8,23 +8,24 @@ local TAG_UNNECESSARY = ls.spec.DiagnosticTag.Unnecessary
 ---@param callback fun(diag: Feature.Diagnostic)
 local function redundantValueProvider(param, callback)
     local ast = param.ast
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'local' or kind == 'global' or kind == 'assign' then
-            local targets, values = assignment.split(ast, node)
-            if #values > #targets then
-                local message = 'Only has {} variables, but you set {} values.'
-                    % { #targets, #values }
-                for index = #targets + 1, #values do
-                    local start, finish = guide.getRange(ast, values[index])
-                    callback {
-                        code    = 'redundant-value',
-                        level   = 0,
-                        start   = start,
-                        finish  = finish,
-                        message = message,
-                        tags    = { TAG_UNNECESSARY },
-                    }
-                end
+    local checkpoint = ls.await.step(500)
+    for _, node in ipairs(param.nodes.assignments) do
+        checkpoint()
+        local targets, values = assignment.split(ast, node)
+        if #values > #targets then
+            local message = ~'Only has {} variables, but you set {} values.'
+                % { #targets, #values }
+            for index = #targets + 1, #values do
+                checkpoint()
+                local start, finish = guide.getRange(ast, values[index])
+                callback {
+                    code    = 'redundant-value',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = message,
+                    tags    = { TAG_UNNECESSARY },
+                }
             end
         end
     end

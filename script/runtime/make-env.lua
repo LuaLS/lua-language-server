@@ -17,7 +17,7 @@ local function findRoot()
     assert(currentPath, 'Can not find root path')
     local rootPath = fs.path(currentPath:sub(2)):parent_path():parent_path():parent_path():string()
     if rootPath == '' or rootPath == '.' then
-        rootPath = fs.current_path():string()
+        rootPath = fs.absolute(fs.path(arg[0])):parent_path():string()
     end
     rootPath = rootPath:gsub('[/\\]', package.config:sub(1, 1))
     return rootPath
@@ -33,7 +33,7 @@ ls.env.META_PATH   = ls.util.expandPath(ls.args.METAPATH, ls.env)
 if ls.args.TEST then
     ls.env.LOG_FILE = ls.util.expandPath('$LOG_PATH/test.log', ls.env)
 else
-    ls.env.LOG_FILE = ls.util.expandPath(ls.args.LOGFILE, ls.env)
+    ls.env.LOG_FILE = ls.util.expandPath(ls.args.LOGFILE or '$LOG_PATH/service.log', ls.env)
 end
 ls.env.ROOT_URI    = ls.uri.encode(ls.env.ROOT_PATH)
 ls.env.LOG_URI     = ls.uri.encode(ls.env.LOG_PATH)

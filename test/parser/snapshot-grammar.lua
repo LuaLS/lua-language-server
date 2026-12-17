@@ -94,6 +94,11 @@ do
     assert(start == #'-- 中文\r\n' and finish == #'-- 中文\r\nreturn 1')
 end
 
+---@param ast LuaParser.Ast
+---@param index integer
+---@param code string
+---@param prefix string
+---@param token string
 local function expectError(ast, index, code, prefix, token)
     local diagnostic = assert(ast.errors[index], code)
     assert(diagnostic.code == code, diagnostic.code)

@@ -7,7 +7,9 @@ local function trailingSpaceProvider(param, callback)
     local ast = param.ast
     local text = param.text
     local pos = 1
+    local checkpoint = ls.await.step(500)
     while pos <= #text do
+        checkpoint()
         local lineEnd = text:find('[\r\n]', pos)
         local lineText
         if lineEnd then
@@ -18,6 +20,7 @@ local function trailingSpaceProvider(param, callback)
         if #lineText > 0 and (lineText:sub(-1) == ' ' or lineText:sub(-1) == '\t') then
             local first = 1
             for i = #lineText, 1, -1 do
+                checkpoint()
                 local ch = lineText:sub(i, i)
                 if ch ~= ' ' and ch ~= '\t' then
                     first = i + 1
@@ -32,7 +35,7 @@ local function trailingSpaceProvider(param, callback)
                     level   = 0,
                     start   = start,
                     finish  = finish,
-                    message = first == 1 and 'Line contains only whitespace.' or 'Trailing whitespace.',
+                    message = first == 1 and ~'Line contains only whitespace.' or ~'Trailing whitespace.',
                     tags    = { ls.spec.DiagnosticTag.Unnecessary },
                 }
             end

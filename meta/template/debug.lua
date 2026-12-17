@@ -165,10 +165,11 @@ function debug.sethook(thread, hook, mask, count) end
 function debug.setlocal(thread, level, index, value) end
 
 ---#DES 'debug.setmetatable'
----@generic T
+---@generic T, MT: table|nil
+---@overload fun(value: T): T
 ---@param value T
----@param meta? table
----@return T value
+---@param meta MT
+---@return WithFallback<T, MT['__index']>
 function debug.setmetatable(value, meta) end
 
 ---#DES 'debug.setupvalue'

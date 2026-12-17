@@ -5,6 +5,17 @@ local assignment = require 'feature.diagnostic.assignment'
 ---@class Feature.Helper
 ls.feature.helper = {}
 
+--- 在签名首行末尾标明当前调用目标尚未解析。
+---@param label string
+---@return string
+function ls.feature.helper.unresolvedSignature(label)
+    local first = label:find('\n', 1, true)
+    if not first then
+        return label .. ' -- unresolved'
+    end
+    return label:sub(1, first - 1) .. ' -- unresolved' .. label:sub(first)
+end
+
 --- 取得文档当前版本的解析快照与作用域，版本不一致时返回 nil。
 ---@async
 ---@param uri Uri
@@ -117,8 +128,10 @@ function ls.feature.helper.getTableAssignmentType(vm, uri, ast, sources, tableNo
     return nil, false
 end
 
----@alias Feature.CustomModule { uri: Uri, path: string, searcher: string, name?: string }
+---@alias Feature.CustomModule { uri: Uri, path: string, searcher: string, name?: string, documentation?: table }
 ---@class Feature.CustomContext
+---@field uri? Uri
+---@field node? Feature.SourceNode # 当前实参的源码节点
 ---@field text string
 ---@field prefix? string
 ---@field findModules fun(name: string): Feature.CustomModule[]
@@ -171,17 +184,20 @@ end
 ---@param body string
 ---@param event 'hover'|'completion'
 ---@return Feature.CustomCallback?
-local function customEditor(body, event)
-    local chunk = load('local c = ...\n' .. body, '=custom ' .. event, 't', {})
-    if not chunk then
-        return nil
-    end
-    return function (context)
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+local function customEditor(body, event, vm, declaration)
+    ---@param context Feature.CustomContext
+    ---@return table?
+    local function provide(context)
         if event == 'hover' then
-            local ok, result = pcall(chunk, { text = context.text, findModules = context.findModules })
-            if ok and type(result) == 'table' and type(result.label) == 'string'
-            and type(result.description) == 'string' and result.description ~= '' then
-                return { label = result.label, description = result.description }
+            local ok, result = require 'metaprogram.runtime'.alias(vm, declaration.uri, declaration.node, event, body, context.uri or declaration.uri, {
+                node = context.node,
+                text = context.text,
+                findModules = context.findModules,
+            })
+            if ok and type(result) == 'table' and type(result.label) == 'string' then
+                return require 'metaprogram.markup'.hover(result.label, result.description)
             end
             return nil
         end
@@ -189,7 +205,8 @@ local function customEditor(body, event)
         for name, id in pairs(ls.spec.CompletionItemKind) do
             kind[name] = id
         end
-        local ok, result = pcall(chunk, {
+        local ok, result = require 'metaprogram.runtime'.alias(vm, declaration.uri, declaration.node, event, body, context.uri or declaration.uri, {
+            node = context.node,
             text = context.text,
             prefix = context.prefix,
             completeModules = context.completeModules,
@@ -209,11 +226,13 @@ local function customEditor(body, event)
             end
             local documentation = item.documentation
             if documentation ~= nil then
-                if  type(documentation) ~= 'table' or documentation.kind ~= 'markdown'
-                or  type(documentation.value) ~= 'string' then
-                    return nil
+                if type(documentation) == 'table' and documentation.kind == 'markdown' then
+                    documentation = documentation.value
                 end
-                documentation = { kind = 'markdown', value = documentation.value }
+                local markup = require 'metaprogram.markup'
+                local value = markup.render(documentation)
+                if not value then return nil end
+                documentation = { kind = 'markdown', value = value }
             end
             items[index] = { label = item.label, kind = item.kind, detail = item.detail, documentation = documentation }
             count = count + 1
@@ -222,18 +241,20 @@ local function customEditor(body, event)
             return items
         end
     end
+    return provide
 end
 
 ---@param body string
 ---@return Feature.CustomCallback?
-local function customDefinition(body)
-    local chunk = load('local c = ...\n' .. body, '=custom definition', 't', {})
-    if not chunk then
-        return nil
-    end
-    return function (context)
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+local function customDefinition(body, vm, declaration)
+    ---@param context Feature.CustomContext
+    ---@return table?
+    local function provide(context)
         local modules, locations = {}, {}
-        local ok, result = pcall(chunk, {
+        local ok, result = require 'metaprogram.runtime'.alias(vm, declaration.uri, declaration.node, 'definition', body, context.uri or declaration.uri, {
+            node = context.node,
             text = context.text,
             findModules = function (name)
                 local matches = context.findModules(name)
@@ -276,6 +297,7 @@ local function customDefinition(body)
             return targets
         end
     end
+    return provide
 end
 
 ---@param vm VM
@@ -284,7 +306,8 @@ end
 ---@return Feature.CustomCallback?
 ---@return Uri? aliasUri
 ---@return integer? aliasNode
-local function aliasCallback(vm, value, event)
+---@param seen? table<string, boolean>
+local function aliasCallback(vm, value, event, seen)
     local alias = ls.vm.asType(value)
     for _, declaration in ipairs(alias?.aliases or {}) do
         local ast = vm:getCurrentSnapshot(declaration.uri)
@@ -293,9 +316,9 @@ local function aliasCallback(vm, value, event)
             if body then
                 if vm.enableCustomAliases or vm.trustedCustomSnapshots[ast] then
                     if event == 'definition' then
-                        return customDefinition(body), declaration.uri, declaration.node
+                        return customDefinition(body, vm, declaration), declaration.uri, declaration.node
                     end
-                    return customEditor(body, event == 'hover' and 'hover' or 'completion'),
+                    return customEditor(body, event == 'hover' and 'hover' or 'completion', vm, declaration),
                            declaration.uri, declaration.node
                 end
                 return nil
@@ -303,6 +326,19 @@ local function aliasCallback(vm, value, event)
             local callback = customAliases[ast]?[declaration.node]?[event]
             if callback then
                 return callback, declaration.uri, declaration.node
+            end
+        end
+    end
+    if not alias?.aliases then return end
+    seen = seen or {}
+    for _, declaration in ipairs(alias.aliases) do
+        local key = declaration.uri .. '#' .. declaration.node
+        if not seen[key] then
+            seen[key] = true
+            local base = ls.vm.aliasBase(vm, declaration, alias)
+            if base then
+                local callback, uri, node = aliasCallback(vm, base, event, seen)
+                if callback then return callback, uri, node end
             end
         end
     end
@@ -539,7 +575,7 @@ function ls.feature.helper.customLocalDefinition(vm, uri, node)
     local graph = vm:getGraph(uri)
     local binding = graph?.definitions[node]
     local declared = binding and graph?.declaredTypes[binding]
-    if not graph or not declared then
+    if not graph or not binding or not declared then
         return nil
     end
     local declaredType = ls.vm.evaluateType(vm, uri, declared)
@@ -549,14 +585,17 @@ function ls.feature.helper.customLocalDefinition(vm, uri, node)
     end
     local sources = graph.valueReads[node]
     if sources == nil and not graph.reassignedLocals[binding] and not graph.capturedWrites[binding] then
-        sources = { binding }
+        ---@type integer[]
+        local initialSources = { binding }
+        sources = initialSources
     end
-    if not sources then
+    if type(sources) ~= 'table' then
         return nil, callback, aliasUri, aliasNode
     end
+    local readSources = sources
     local text = vm:withEvaluation(function (context)
         local known
-        for _, source in ipairs(sources) do
+        for _, source in ipairs(readSources) do
             local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
             if not complete or type(value) ~= 'string' or known ~= nil and known ~= value then
                 return nil
@@ -573,9 +612,12 @@ end
 ---@param uri Uri
 ---@param text string
 ---@param prefix? string
+---@param node? Feature.SourceNode
 ---@return Feature.CustomContext
-function ls.feature.helper.customArgumentContext(scope, uri, text, prefix)
+function ls.feature.helper.customArgumentContext(scope, uri, text, prefix, node)
     return {
+        uri = uri,
+        node = node,
         text = text,
         prefix = prefix,
         findModules = function (name)
@@ -583,6 +625,7 @@ function ls.feature.helper.customArgumentContext(scope, uri, text, prefix)
             local results = {}
             for i, target in ipairs(uris) do
                 results[i] = { uri = target, path = scope:getRelativePath(target) or target, searcher = searchers[i] }
+                results[i].documentation = require 'metaprogram.markup'.module(results[i])
             end
             return results
         end,
@@ -593,6 +636,7 @@ function ls.feature.helper.customArgumentContext(scope, uri, text, prefix)
                     uri = match.uri, path = scope:getRelativePath(match.uri) or match.uri,
                     searcher = match.searcher, name = match.name,
                 }
+                results[i].documentation = require 'metaprogram.markup'.module(results[i])
             end
             return results
         end,
@@ -650,6 +694,7 @@ function ls.feature.helper.pushNavigationSources(vm, uri, node, sources, push)
         return
     end
     local start, finish = guide.getRange(assert(vm.files[uri]), node)
+    ---@type Range
     local originRange = { start, finish }
     for source, nodes in pairs(sources) do
         local ast = assert(vm.files[source])
@@ -716,7 +761,7 @@ end
 ---@field hasLabel fun(label: string): boolean
 ---@field hasWord fun(word: string): boolean
 
----@return Feature.ProviderActions<any>
+---@return Feature.Provider<any>
 function ls.feature.helper.providers()
     local queue = ls.tools.pqueue.create()
 

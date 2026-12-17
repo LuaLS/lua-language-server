@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+const binary = resolve('bin', process.platform === 'win32' ? 'lua-language-server.exe' : 'lua-language-server')
+mkdirSync('tmp', { recursive: true })
+const cwd = mkdtempSync(resolve('tmp', 'cli-'))
+const root = 'sample project'
+const save = (file, text) => writeFileSync(join(cwd, file), text)
+const load = file => readFileSync(join(cwd, file), 'utf8')
+const report = () => JSON.parse(load('checks.json'))
+
+function run(args, status = 0) {
+    const result = spawnSync(binary, args, { cwd, timeout: 20000, encoding: 'utf8' })
+    assert.ifError(result.error)
+    assert.equal(result.status, status, JSON.stringify({ args, stderr: result.stderr, stdout: result.stdout.slice(0, 500) }))
+    assert.doesNotMatch(result.stderr, /stack traceback/)
+    if (status === 2) assert.ok(result.stderr)
+    else assert.equal(result.stderr, '')
+    return result.stdout
+}
+
+try {
+    const help = run(['--help'])
+    for (const flag of ['--build-config', '--check-level', '--check-format', '--check-out-path', '--visualize', '--lua-ver']) {
+        assert.ok(help.includes(flag), flag)
+    }
+    assert.match(run(['--version']), /^\d+\.\d+\.\d+/)
+    for (const args of [['--check'], ['--check', ''], ['--doc', ''], ['--check=no-file'], ['--check=.', '--check-level=wrong'],
+        ['--check=.', '--check-format=unknown'], ['--visualize'], ['--visualize=missing.lua']]) run(args, 2)
+
+    for (const folder of ['skip', 'server', 'client', 'shared']) mkdirSync(join(cwd, root, folder), { recursive: true })
+    const check = ['--check', root, '--logpath=logs', '--metapath=meta', '--mem-limit=2']
+    const file = root + '/server/main.lua'
+    const prefix = 'print("中文😀", '
+    save(file, prefix + 'Missing)\nlocal unused = 1\n')
+    save(root + '/.luarc.jsonc', '{"workspace.ignoreDir":["skip"], "[./client]":{"diagnostics.enable":false}}')
+    save(root + '/skip/bad.lua', 'local =\n')
+    save(root + '/client/main.lua', 'print(Unknown)\n')
+    assert.match(run(check, 1), /main\.lua:1:\d+: Warning \[undefined-global\]/)
+    assert.equal(run([...check, '--check-out-path=checks.json', '--quiet'], 1), '')
+    const [uri] = Object.keys(report())
+    assert.ok(uri.endsWith('/server/main.lua'))
+    assert.equal(Object.keys(report()).length, 1)
+    assert.deepEqual(report()[uri].map(d => d.code), ['undefined-global'])
+    assert.deepEqual(report()[uri][0].range.start, { line: 0, character: prefix.length })
+    run([...check, '--check_format=json', '--checklevel=Hint', '--num_threads=1'], 1)
+    assert.ok(JSON.parse(load('logs/check.json'))[uri].some(d => d.code === 'unused-local'))
+    run([...check, '--check-level', 'Error', '--check_out_path', 'checks.json'])
+    assert.deepEqual(report(), {})
+    save('base.json', '{"diagnostics.disable":["undefined-global"]}')
+    run([...check, '--config-path=base.json'])
+    run(['--check=' + root, '--configpath=base.json', '--log-path=logs', '--meta-path=meta', '--num-threads=2'])
+    run([...check, '--doc=api'], 2)
+    run([...check, '--config-path=no-file'], 2)
+    run([...check, '--check-out-path=' + root], 2)
+    run([...check, '--mem-limit=oops'], 2)
+    run([...check, '--num-threads=0'], 2)
+    save(file, 'local =\n')
+    run([...check, '--check-level=Error', '--check-format=json', '--check-out-path=checks.json'], 1)
+    assert.equal(report()[uri][0].severity, 1)
+    save(file, 'local a = "quoted \\"text\\""\nreturn a\n')
+    const dot = run(['--visualize', file, '--lua-ver=Lua 5.5'])
+    assert.match(dot, /^digraph AST \{/)
+    assert.match(dot, /n\d+ -> n\d+/)
+    assert.equal(run(['--visualize=' + file, '--lua_ver=Lua 5.5']), dot)
+    run(['--visualize=' + file, '--lua-ver=wrong'], 2)
+
+    save(root + '/.luarc.jsonc', '{"workspace.folders":["server","client"],"workspace.shared":["shared"]}')
+    save(root + '/orphan.lua', 'local =\n')
+    save(file, 'ServerOnly = Shared\n')
+    save(root + '/shared/lib.lua', 'Shared = 1\nprint(Missing)\n')
+    save(root + '/client/main.lua', 'print(Shared, ServerOnly)\n')
+    run([...check, '--check-out-path=checks.json'], 1)
+    const results = report()
+    assert.deepEqual(Object.keys(results).map(uri => uri.split('/').slice(-2).join('/')).sort(), ['client/main.lua', 'shared/lib.lua'])
+    for (const list of Object.values(results)) assert.deepEqual(list.map(d => d.code), ['undefined-global'])
+    mkdirSync(join(cwd, 'api'))
+    const api = [
+        '--- A user profile.',
+        '---@class Profile',
+        '---@field id integer',
+        'local Profile = {}',
+        'function Profile:save() end',
+        '---@alias Status string|integer',
+        '--- Looks up a user.',
+        '---@param id integer',
+        '---@return string',
+        'function Lookup(id) return tostring(id) end',
+        'local Hidden = 1',
+        'Hidden = 2',
+        'App = {}',
+        'function App.start() end',
+    ].join('\n')
+    save('api/example.lua', api)
+    run(['--doc=api', '--doc-out-path', 'api docs'])
+    const docs = JSON.parse(load('api docs/doc.json'))
+    const named = name => docs.find(d => d.name === name)
+    assert.ok(named('Profile')?.fields.some(f => f.name === 'id' && f.extends.view === 'integer'), JSON.stringify(named('Profile')))
+    assert.ok(named('Profile').fields.some(f => f.name === 'save'))
+    assert.match(named('Status').defines[0].extends.view, /integer/)
+    assert.ok(named('App')?.fields.some(f => f.name === 'start'), JSON.stringify(named('App')))
+    assert.ok(!named('Hidden'))
+    assert.equal(named('Lookup')?.desc, 'Looks up a user.')
+    const fn = named('Lookup').defines[0]
+    assert.equal(fn.file, 'example.lua')
+    assert.equal(fn.extends.args[0].name, 'id')
+    assert.equal(fn.extends.returns[0].view, 'string')
+    assert.ok(docs.some(d => d.type === 'luals.config' && d.DOC))
+    assert.match(load('api docs/doc.md'), /# Lookup/)
+    save('api/example.lua', 'NewGlobal = true\n')
+    run(['--doc_update=api docs'])
+    assert.match(load('api docs/doc.md'), /# NewGlobal/)
+    assert.doesNotMatch(load('api docs/doc.md'), /# Lookup/)
+    run(['--doc', 'api', '--doc_out_path=legacy'])
+    assert.equal(load('api docs/doc.json'), load('legacy/doc.json'))
+    run(['--doc-update=missing'], 2)
+    console.log('CLI help, version, diagnostics, DOT and documentation passed')
+} finally {
+    rmSync(cwd, { recursive: true, force: true })
+}

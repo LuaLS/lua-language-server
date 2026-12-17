@@ -48,7 +48,7 @@ ls.feature.provider.completion(function (param, action)
         return
     end
     local ast, text = param.snapshot, param.document.text
-    local line = text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local indent, pad = line:match('^([ \t]*)%-%-%-( ?)$')
     if not indent or not pad then
         return

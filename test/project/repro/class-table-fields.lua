@@ -1,18 +1,18 @@
--- `---@class X` + 多次声明/多次绑定字面量（含经 `setmetatable` 的装配写法）：
--- 绑定值推断出来的字段只算「读取可见性」，不是赋值要求 —— 既不该报未定义字段，
--- 也不该把「缺了另一次绑定的字段」算成赋值不匹配。
--- 同族 = 目标工程 `script/plugins/ffi/init.lua` 的 85 / 88 / 340 / 348
+-- 原型的方法通过显式接收者声明实例字段；同名类的另一处绑定不改变原型自身的字段。
+-- 文件末尾保留同名类绑定不同字面量的对照。
 
 ---@class repro.builder
 local builder = { switch_ast = 1 }
 
-function builder:getAsts()
+---@param self repro.builder.instance
+function builder.getAsts(self)
     print(self.globalAsts)
 end
 
 ---@param codes string
 local function compile(codes)
-    ---@class repro.builder
+    ---@class repro.builder.instance: repro.builder
+    ---@field globalAsts table
     local b = setmetatable({ globalAsts = {}, cacheEnums = {} }, { __index = builder })
     print(b.globalAsts)
     print(b.cacheEnums)

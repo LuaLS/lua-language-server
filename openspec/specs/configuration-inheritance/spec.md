@@ -1,0 +1,276 @@
+# 配置继承
+
+## Purpose
+
+规定客户端与启动配置如何形成基础配置，哪些设置可以在目标范围生效，项目工作区如何配置标准库，目录配置如何继承和撤销映射项，以及何时使用默认值。所有允许按目录继承的数组使用相同的增删和排序语法，配置中原有的运算符和路径仍能作为普通字符串使用。
+
+## Requirements
+
+### Requirement: 基础配置按配置项覆盖
+
+合并客户端配置与启动参数指定的配置时，启动配置提供的同名配置项 SHALL 整体替换客户端的值。客户端独有的配置项 SHALL 保留。
+
+#### Scenario: 启动配置与客户端提供不同的数组
+- **GIVEN** 客户端设置 `diagnostics.disable` 为 `["unused-local"]`，并设置 `diagnostics.enable` 为 `false`
+- **WHEN** 启动配置只设置 `diagnostics.disable` 为 `["unused-function"]`
+- **THEN** 基础配置的禁用列表 SHALL 只有 `unused-function`，`diagnostics.enable` SHALL 仍为 `false`
+
+### Requirement: VS Code 的 Lua 设置以窗口为单位
+
+扩展清单中生成的 Lua 设置 SHALL 统一声明为 `window`。向 VS Code 请求 `Lua` 和 `files.associations` 时，语言服务 SHALL 省略 `scopeUri`，使同一窗口的各项目取得相同的客户端基础配置。目录差异 SHALL 由 `.luarc.json` 或 `.luarc.jsonc` 表达。仅从根配置读取的 `workspace.folders` SHALL 在目录配置 Schema 中提供，SHALL NOT 注册为 VS Code 设置。
+
+#### Scenario: 多根窗口共享客户端配置但分别应用目录设置
+- **GIVEN** VS Code 同时打开 `server` 与 `client`，工作区设置启用诊断
+- **WHEN** 两个项目载入或刷新配置，且 `client/.luarc.json` 关闭诊断
+- **THEN** 两个项目请求客户端配置时 SHALL 都省略目录地址
+- **AND** `server` SHALL 保持诊断开启，`client` SHALL 关闭诊断
+
+### Requirement: 命令行生成扩展设置和目录配置 Schema
+
+语言服务 SHALL 支持独立命令 `--build-config`，根据当前配置模板生成 VS Code 设置、中英文说明以及适用于 `.luarc.json` 和 `.luarc.jsonc` 的中英文 Schema。生成命令 SHALL 在完成后直接退出，不启动 LSP。
+
+#### Scenario: 更新已有扩展目录
+- **GIVEN** 目标目录中的 `package.json` 已定义命令和其他设置
+- **WHEN** 以 `--build-config=<目录>` 或 `--build-config <目录>` 执行生成命令
+- **THEN** 工具 SHALL 更新 Lua 设置、保留原有命令和其他设置，并以 0 退出
+- **AND** 未指定输出目录时 SHALL 使用当前目录下的 `tmp/config/`
+
+#### Scenario: 已有配置无法解析
+- **WHEN** 目标目录中的扩展清单或设置译文不是有效的 JSON 对象
+- **THEN** 工具 SHALL 报告出错文件并以非零状态退出，原文件 SHALL 保持不变
+
+### Requirement: 目录配置优先于启动配置和客户端配置
+
+语言服务 SHALL 在客户端配置和 `--configpath` 指定的配置合并后，从客户端工作区根目录到目标文件所在目录依次应用 `.luarc.json` 或 `.luarc.jsonc` 中的普通设置。目录配置 SHALL 优先于基础配置。普通目录设置之间，同一标量以最近的有效目录设置为准，映射和数组继续遵循各自的继承规则。
+
+#### Scenario: 目录覆盖启动配置，移除设置后恢复基础值
+- **GIVEN** 客户端将 `runtime.unicodeName` 设为 `false`，启动配置将其设为 `true`
+- **WHEN** 工作区根目录的 `.luarc.jsonc` 将该项设为 `false`
+- **THEN** 工作区内没有更近设置的文件 SHALL 使用 `false`
+- **AND** 删除根目录中的该项后，这些文件 SHALL 恢复使用启动配置的 `true`
+
+### Requirement: 配置项按作用范围参与合并
+
+语言服务 SHALL 在合并每一层配置前，按配置项允许的来源与目标范围逐项判断。超出范围的设置 SHALL NOT 覆盖或清除已继承的值，也 SHALL NOT 影响同一配置块中其他有效项。有效项 SHALL 继续按该层的优先级和结构规则合并。
+
+#### Scenario: 普通子目录只能覆盖允许按目录设置的项
+- **GIVEN** 工作区未拆分，根配置指定 `Lua 5.4` 并启用诊断
+- **WHEN** `server/.luarc.json` 将 `runtime.version` 设为 `Lua 5.5` 并关闭诊断
+- **THEN** `server/db/query.lua` SHALL 使用 `Lua 5.4` 并关闭诊断，`client/main.lua` SHALL 使用 `Lua 5.4` 并启用诊断
+
+### Requirement: Lua 版本由项目工作区统一确定
+
+`Lua.runtime.version` SHALL 沿用基础配置和客户端工作区根配置的优先级。拆分后，子工作区根配置可覆盖继承的版本。客户端工作区根配置中的路径规则只有在目标目录规范化后恰好是已声明的项目工作区根目录时，才可为该工作区指定版本。普通目录、单个文件、共享源码和依赖库的配置 SHALL NOT 单独改变版本。
+
+同一项目 Scope 的全部 Root SHALL 使用该工作区的 Lua 版本解析普通代码、检查版本兼容性并生成标准库声明。版本变更后，三者 SHALL 使用同一新版本。元编程块 SHALL 继续按 Lua 5.5 解析。
+
+#### Scenario: 同一条目录规则在拆分工作区后才能改变版本
+- **GIVEN** 项目使用 `Lua 5.4`，根配置在 `[./tools]` 中指定 `Lua 5.5` 并关闭诊断
+- **WHEN** `tools/` 是普通目录
+- **THEN** `tools/build.lua` SHALL 使用 `Lua 5.4` 并关闭诊断
+- **WHEN** 根配置将 `workspace.folders` 设为 `[".", "./tools"]`
+- **THEN** 工具工作区 SHALL 使用 `Lua 5.5` 并保持诊断关闭，主工作区 SHALL 仍使用 `Lua 5.4`
+
+#### Scenario: 文件规则只能修改允许按文件设置的项
+- **GIVEN** 工作区使用 `Lua 5.4` 并启用诊断
+- **WHEN** 根配置在 `[./build.lua]` 中指定 `Lua 5.5` 并关闭诊断
+- **THEN** `build.lua` SHALL 使用 `Lua 5.4` 并关闭诊断，其他文件 SHALL 继续使用 `Lua 5.4` 并启用诊断
+
+#### Scenario: 同一份共享源码随挂载工作区使用不同版本
+- **GIVEN** 服务端使用 `Lua 5.4`，客户端使用 `Lua 5.5`，两者通过 `workspace.shared` 挂载 `shared/`
+- **WHEN** `shared/.luarc.json` 指定 `LuaJIT`
+- **THEN** 对同一份 `shared/utils.lua`，服务端 SHALL 按 `Lua 5.4` 解析并提供对应的标准库，客户端 SHALL 按 `Lua 5.5` 解析并提供对应的标准库
+
+### Requirement: 项目工作区可按库或函数禁用或弃用内置声明
+
+`Lua.runtime.builtin` SHALL 与 `Lua.runtime.version` 使用相同的工作区作用范围。语言服务 SHALL 保留现有库名和 `default`、`enable`、`disable` 配置值，并支持对整库或单个函数设置 `disable` 和 `deprecated`。这些设置 SHALL 仅作用于项目的内置声明，SHALL NOT 限制用户提供的同名声明或改变元编程沙盒的权限。
+
+#### Scenario: 禁用整库和单个函数
+- **GIVEN** 项目使用 Lua 5.4，没有同名用户声明
+- **WHEN** 工作区将 `runtime.builtin` 设为 `{"debug": "disable", "os.execute": "disable"}`
+- **THEN** 补全、悬浮和定义跳转 SHALL 不再提供 `debug` 库和 `os.execute` 的内置声明，`os.clock` SHALL 仍可用
+- **WHEN** 项目自行声明 `os.execute`
+- **THEN** 查询 SHALL 使用项目定义的签名和位置，撤销项目声明后 SHALL NOT 恢复被禁用的内置声明
+
+#### Scenario: 弃用单个函数时保留类型和文档
+- **GIVEN** 工作区启用弃用诊断，将 `os.exit` 设为 `deprecated`
+- **WHEN** 项目引用内置的 `os.exit`
+- **THEN** 该函数 SHALL 仍可补全，悬浮 SHALL 保留签名和文档，调用的返回类型 SHALL 仍为 `never`
+- **AND** 使用处 SHALL 按弃用诊断规则报告，`os.clock` SHALL 不受该设置影响
+
+#### Scenario: 弃用整库时保留其中的函数
+- **GIVEN** 工作区启用弃用诊断，将 `os` 库设为 `deprecated`
+- **WHEN** 项目使用内置的 `os.clock` 和 `os.time`
+- **THEN** 两处使用均 SHALL 保留对应的函数签名和类型推断，并按弃用诊断规则报告
+
+#### Scenario: 同版本工作区采用不同的标准库
+- **GIVEN** 服务端和客户端使用相同的 Lua 版本、语言和编码，共同挂载一份源码，只有服务端禁用 `os.execute`
+- **WHEN** 分别在两个工作区查询共享源码中的 `os.execute`
+- **THEN** 只有客户端 SHALL 提供该内置声明，结果 SHALL 与工作区加载和查询顺序无关
+- **AND** 撤销服务端的限制后，两端 SHALL 都能使用默认声明
+
+### Requirement: 拆分后的子工作区继承项目根目录的普通设置
+
+当客户端工作区拆分为多个项目工作区时，各子工作区 SHALL 继续从客户端工作区根目录逐层继承符合各配置项作用范围的普通设置。子工作区的标量、映射和数组 SHALL 沿用目录配置的合并规则。一个子工作区的设置 SHALL NOT 改变兄弟工作区的有效配置。
+
+#### Scenario: 服务端覆盖版本并追加禁用项，客户端沿用根配置
+- **GIVEN** `project/` 拆分为 `server/` 和 `client/`，根目录的 `.luarc.json` 指定 `Lua 5.4` 并禁用 `unused-local`，没有其他设置干预
+- **WHEN** `server/.luarc.json` 指定 `LuaJIT`，并将 `diagnostics.disable` 设为 `["unused-function"]`
+- **THEN** `server/main.lua` SHALL 使用 `LuaJIT`，禁用列表 SHALL 为 `["unused-local", "unused-function"]`
+- **AND** `client/main.lua` SHALL 使用 `Lua 5.4`，禁用列表 SHALL 为 `["unused-local"]`
+
+#### Scenario: 根配置更新后保留子工作区的显式覆盖
+- **GIVEN** 项目根目录为 `server/` 和 `client/` 指定 `Lua 5.4`，仅 `server/` 显式指定 `LuaJIT`
+- **WHEN** 根目录将版本改为 `Lua 5.5`
+- **THEN** `client/` SHALL 使用 `Lua 5.5`，`server/` SHALL 继续使用 `LuaJIT`
+- **AND** 移除 `server/` 的版本设置后，`server/` SHALL 继承根目录最新的 `Lua 5.5`
+
+### Requirement: 子工作区继承库列表并按声明目录解析路径
+
+拆分后，各子工作区 SHALL 继承客户端工作区根目录的 `Lua.workspace.library`。子工作区根目录 SHALL 能按数组继承规则调整自己的挂载列表。普通子目录、路径规则和外部库的配置 SHALL NOT 改变挂载列表。
+
+库列表中添加或移除的相对路径 SHALL 以声明该项的配置文件所在目录为基准。增删和去重 SHALL 比较规范化后的路径。展开上层列表时 SHALL NOT 以子工作区目录重新解析已继承的路径。
+
+#### Scenario: 不同根目录声明相同的相对路径
+- **GIVEN** `project/` 拆分为 `server/` 和 `client/`，`project/.luarc.json` 的库列表为 `["./lib"]`
+- **WHEN** `server/.luarc.json` 的库列表也为 `["./lib"]`，`client/` 没有单独配置库
+- **THEN** 服务端 SHALL 依次挂载 `project/lib/` 和 `project/server/lib/`，客户端 SHALL 仅挂载 `project/lib/`
+
+#### Scenario: 子工作区重复添加或移除同一共享库
+- **GIVEN** `project/.luarc.json` 的库列表为 `["./shared"]`，`server/` 和 `client/` 都继承该列表
+- **WHEN** `server/.luarc.json` 的库列表为 `["../shared", "./lib"]`
+- **THEN** 服务端 SHALL 只挂载一次 `project/shared/`，随后挂载 `project/server/lib/`
+- **WHEN** 服务端将列表改为 `["- ../shared", "./lib"]`
+- **THEN** 服务端 SHALL 只挂载 `project/server/lib/`，客户端 SHALL 仍挂载 `project/shared/`
+
+#### Scenario: 普通子目录不能修改挂载列表
+- **GIVEN** `server/` 是子工作区，已继承 `project/shared/`，`server/src/` 是普通目录
+- **WHEN** `server/src/.luarc.json` 将库列表设为 `["- ...", "./other"]`
+- **THEN** 服务端 SHALL 继续挂载 `project/shared/`，SHALL NOT 因此挂载 `project/server/src/other/`
+
+### Requirement: 外部库继承挂载它的工作区根配置
+
+对通过 `Lua.workspace.library` 挂载的工作区外部目录，语言服务 SHALL 将库根目录视为工作区根目录的直接子目录来合并配置。库内各级目录 SHALL 能通过自己的配置调整允许按目录设置的项。语言服务 SHALL NOT 从库根目录向磁盘上的父目录继续查找配置。库内配置 SHALL NOT 更改工作区挂载列表。
+
+#### Scenario: 库继承项目设置并补充自己的配置
+- **GIVEN** 项目挂载 `../shared`，根配置将 `runtime.version` 设为 `Lua 5.5`，`diagnostics.globals` 为 `["Game"]`
+- **WHEN** `shared/.luarc.json` 仅将 `diagnostics.globals` 设为 `["Shared"]`
+- **THEN** `shared/utils.lua` SHALL 使用 `Lua 5.5` 和 `["Game", "Shared"]`，项目自身的全局白名单 SHALL 仍为 `["Game"]`
+- **AND** 库在 `shared/sub/.luarc.jsonc` 中指定 `Lua 5.4` 时，`shared/sub/util.lua` 和 `shared/utils.lua` SHALL 仍使用 `Lua 5.5`
+
+#### Scenario: 项目路径规则覆盖库内规则
+- **GIVEN** 外部库自己的路径规则为 `utils.lua` 设置诊断等级，挂载项目的路径规则为同一文件的同一诊断设置不同等级
+- **WHEN** 查询该工作区中 `utils.lua` 的有效配置
+- **THEN** 项目的路径规则 SHALL 优先，移除项目规则后 SHALL 恢复库内规则的等级
+
+#### Scenario: 两个工作区挂载同一外部库
+- **GIVEN** 工作区 A 和 B 分别指定 `Lua 5.4` 和 `Lua 5.5`，共同挂载的外部库根配置指定 `LuaJIT`，库的磁盘父目录另有版本设置
+- **WHEN** 两个工作区查询同一库文件的配置
+- **THEN** A SHALL 使用 `Lua 5.4`，B SHALL 使用 `Lua 5.5`，结果与查询顺序无关
+- **AND** A 改变根配置或撤销挂载后，B 的查询结果 SHALL 保持不变
+
+### Requirement: 匹配文件的路径规则优先于普通目录设置
+
+目录配置 SHALL 支持以方括号包围相对路径来指定配置块。路径以声明该块的配置文件所在目录为基准。语言服务 SHALL 在普通目录设置合并后应用匹配的路径规则，沿用标量覆盖、映射和数组继承规则。路径规则 SHALL NOT 扩大配置项的适用范围。
+
+#### Scenario: 根配置为指定的子工作区设置运行版本
+- **GIVEN** 根配置将 `workspace.folders` 设为 `["./server", "./client", "./server-tools"]`，默认使用 `Lua 5.4`，`server/.luarc.json` 的普通设置指定 `Lua 5.5`
+- **WHEN** 根配置在 `[./server]` 中将 `runtime.version` 设为 `LuaJIT`
+- **THEN** `server/main.lua` 和 `server/db/query.lua` SHALL 使用 `LuaJIT`，`client/main.lua` 和 `server-tools/main.lua` SHALL 仍使用 `Lua 5.4`
+- **AND** 将该规则改写为 `[./server/]` 时结果 SHALL 保持不变，移除规则后服务端 SHALL 恢复使用 `Lua 5.5`
+
+#### Scenario: 项目覆盖第三方库的普通目录设置
+- **GIVEN** `thirdparty/.luarc.json` 将 `diagnostics.enable` 设为 `true` 并将 `runtime.unicodeName` 设为 `true`
+- **WHEN** 项目根目录的 `.luarc.json` 在 `[./thirdparty/]` 中将 `diagnostics.enable` 设为 `false`
+- **THEN** `thirdparty/lib/init.lua` SHALL 关闭诊断并保留 `runtime.unicodeName` 的值 `true`，`thirdparty-extra/init.lua` SHALL 不受此规则影响
+- **AND** 移除该路径规则后，`thirdparty/lib/init.lua` SHALL 恢复库自身的诊断设置
+
+#### Scenario: 项目只调整一个文件的诊断
+- **GIVEN** `src/.luarc.jsonc` 在 `[./generated.lua]` 中将 `diagnostics.disable` 设为 `["unused-local"]`
+- **WHEN** 查询 `src/generated.lua` 和 `src/sub/generated.lua` 的配置
+- **THEN** 这条规则 SHALL 只对 `src/generated.lua` 生效
+
+### Requirement: 重叠的路径规则按声明目录和目标范围依次合并
+
+多个路径规则同时命中时，语言服务 SHALL 先按声明所在目录从内向外逐层合并。同一份配置内 SHALL 从较宽的目标目录到较窄的子目录依次合并，最后应用精确文件规则。结果 SHALL 与 JSON 对象中键的书写顺序无关。各规则未覆盖的配置项 SHALL 保留。
+
+#### Scenario: 外层项目的目录规则覆盖库内的精确文件规则
+- **GIVEN** `thirdparty/.luarc.json` 在 `[./other.lua]` 中启用诊断并将 `runtime.unicodeName` 设为 `true`
+- **WHEN** 工作区根目录的 `.luarc.json` 在 `[./thirdparty/]` 中关闭诊断
+- **THEN** `thirdparty/other.lua` SHALL 关闭诊断并保留 `runtime.unicodeName` 的值 `true`
+
+#### Scenario: 同一配置内为子目录和单个文件设置例外
+- **GIVEN** 同一份配置在 `[./thirdparty/]` 中关闭诊断，在 `[./thirdparty/core/]` 中启用诊断，在 `[./thirdparty/core/generated.lua]` 中关闭诊断
+- **WHEN** 分别按正序和逆序书写这三个键
+- **THEN** 两次查询中 `thirdparty/core/main.lua` SHALL 都启用诊断，`thirdparty/other.lua` 和 `thirdparty/core/generated.lua` SHALL 都关闭诊断
+
+### Requirement: 映射中的空值撤销继承，默认值最后补齐
+
+目录配置合并时，省略映射键 SHALL 保留上层的值，显式 `null` SHALL 删除该键在此前各层合并得到的值。后续目录 SHALL 能重新指定该键。所有显式配置合并完成后，只有缺失项 SHALL 回退到默认值。
+
+#### Scenario: 删除一个映射键并在下级重新设置
+- **GIVEN** 基础配置中某映射项为 `"a"`，根目录将它改为 `"b"`
+- **WHEN** 子目录将该项设为 `null`，孙目录将其设为 `"c"`
+- **THEN** 子目录该项 SHALL 按缺失处理，不再取 `"a"` 或 `"b"`，孙目录 SHALL 使用 `"c"`
+- **AND** 移除子目录的 `null` 设置后，子目录 SHALL 重新继承 `"b"`
+
+#### Scenario: 显式值不触发默认值回退
+- **WHEN** 目录配置将 `window.progressBar` 设为 `false`，将 `runtime.path` 设为 `["- ..."]`
+- **THEN** 合并结果 SHALL 保留 `false` 和空搜索路径数组，不得重新填入默认开关或搜索路径
+
+### Requirement: 数组按结构继承上层的有效值
+
+允许按目录配置的数组 SHALL 使用相同的合并规则。默认在本层数组开头展开上层有效数组。单独的 `"..."` SHALL 指定展开位置，`"- ..."` SHALL 屏蔽整个上层数组。
+
+#### Scenario: 子目录默认追加或保留原值
+- **GIVEN** 上层有效数组为 `["a", "b"]`
+- **WHEN** 子目录配置 `["c"]` 或 `[]`
+- **THEN** 结果 SHALL 分别为 `["a", "b", "c"]` 和 `["a", "b"]`
+
+#### Scenario: 指定搜索路径的展开位置
+- **GIVEN** 上层 `runtime.path` 为 `["?.lua", "?/init.lua"]`
+- **WHEN** 子目录配置 `["server/?.lua", "...", "shared/?.lua"]`
+- **THEN** 结果 SHALL 为 `["server/?.lua", "?.lua", "?/init.lua", "shared/?.lua"]`
+
+#### Scenario: 整体替换或清空
+- **GIVEN** 上层有效数组为 `["a", "b"]`
+- **WHEN** 子目录配置 `["- ...", "c"]` 或 `["- ..."]`
+- **THEN** 结果 SHALL 分别为 `["c"]` 和 `[]`
+
+### Requirement: 用空格区分增删指令和普通值
+
+仅当字符串以正号或负号紧跟一个普通空格（U+0020）开头时，合并器 SHALL 将其识别为增删指令。`"+ xxx"` SHALL 按字面量添加 `"xxx"`，`"- xxx"` SHALL 移除 `"xxx"`，其中 `"- ..."` 保留为屏蔽继承的指令。上层已经合并的值 SHALL NOT 在下层重新解释为指令。
+
+#### Scenario: 非标准符号与增删指令共存
+- **GIVEN** 上层 `runtime.nonstandardSymbol` 为 `["!", "-="]`
+- **WHEN** 子目录配置 `["- -=", "+=", "+ *="]`
+- **THEN** 结果 SHALL 为 `["!", "+=", "*="]`
+
+#### Scenario: 字面量跨目录保留
+- **GIVEN** 本层用 `["+ ...", "+ - x"]` 向空数组追加两个字符串
+- **WHEN** 下级目录继承该数组并添加 `"y"`
+- **THEN** 结果 SHALL 为 `["...", "- x", "y"]`
+
+### Requirement: 数组不重复添加已有的值
+
+普通添加、显式添加和展开上层数组 SHALL 遵循相同的去重规则。按展开顺序添加值时，如果结果中已有相同的值，合并器 SHALL 保留其当前位置，SHALL NOT 再次插入该值。
+
+#### Scenario: 本层和父层都包含相同值
+- **GIVEN** 上层有效数组为 `["a", "b"]`
+- **WHEN** 子目录配置 `["a", "+ b", "c", "+ c"]`
+- **THEN** 结果 SHALL 为 `["a", "b", "c"]`
+
+#### Scenario: 先列出上层数组中的某一项
+- **GIVEN** 上层有效数组为 `["a", "b", "c"]`
+- **WHEN** 子目录配置 `["c", "..."]`
+- **THEN** 结果 SHALL 为 `["c", "a", "b"]`，展开到上层的 `"c"` 时 SHALL 保留本层已经确定的位置
+
+### Requirement: 配置项改名后长期兼容旧名
+
+配置项改名时，语言服务 SHALL 维护旧名到当前名称的兼容映射。所有原本接受该项的配置来源 SHALL 继续接受旧名。配置补全和新生成的配置示例 SHALL 使用当前名称。
+
+#### Scenario: 仅使用旧配置名
+- **GIVEN** 配置项只发生改名，配置文件仍使用旧名
+- **WHEN** 加载或刷新配置
+- **THEN** 有效值、作用范围和继承行为 SHALL 与在同一位置使用当前名称一致
+- **AND** 用户 SHALL 无需修改原有配置文件

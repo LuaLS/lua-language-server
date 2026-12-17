@@ -6,43 +6,23 @@ local globalScope = require 'feature.diagnostic.global-scope'
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unknownCastVariableProvider(param, callback)
     local ast = param.ast
-    local graph = param.scope.vm:getGraph(param.uri)
-    local scope = globalScope.build(ast)
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'cat-cast' then
-            local target = ast.first[node]
-            while ast.kind[target] == 'field' or ast.kind[target] == 'paren' do
-                target = ast.first[target]
-            end
-            if target and ast.kind[target] == 'read' then
-                local name = ast.data[target]
-                local vm = param.scope.vm
-                local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, target)
-                if not complete then
-                    goto continue
-                end
-                local writes
-                if environment == vm.environment then
-                    writes = vm:getSharedEnvironmentWrites(param.uri, target, name)
-                elseif vm:getEnvironmentNameDeclarationStatus(param.uri, target) ~= 'missing' then
-                    goto continue
-                end
-                if  name ~= '_ENV'
-                and not (graph and graph.definitions[target])
-                and not next(writes or {})
-                and globalScope.isNewGlobal(ast, scope, graph?.definitions, target, name) then
-                    local start, finish = guide.getRange(ast, target)
-                    callback {
-                        code    = 'unknown-cast-variable',
-                        level   = 0,
-                        start   = start,
-                        finish  = finish,
-                        message = 'Undefined variable `{}`.' % { name },
-                    }
-                end
+    local checkpoint = ls.await.step(500)
+    for _, node in ipairs(param.nodes['cat-cast'] or {}) do
+        checkpoint()
+        local source = ast.first[node]
+        if source then
+            local target = globalScope.missingCastTarget(param, source)
+            if target then
+                local start, finish = guide.getRange(ast, target)
+                callback {
+                    code    = 'unknown-cast-variable',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = ~'Undefined variable `{}`.' % { ast.data[target] },
+                }
             end
         end
-        ::continue::
     end
 end
 

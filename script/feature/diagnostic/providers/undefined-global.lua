@@ -1,3 +1,4 @@
+local writeTargets = require 'feature.write-targets'
 local guide = require 'parser.guide'
 local globalScope = require 'feature.diagnostic.global-scope'
 
@@ -5,6 +6,7 @@ local globalScope = require 'feature.diagnostic.global-scope'
 ---@param name string
 ---@return boolean
 local function isDefined(vm, name)
+    if ls.vm.signatureGlobals(vm, name, '') then return true end
     for uri, nodes in pairs(vm:getDeclarations('global:' .. name) or {}) do
         local graph = assert(vm:getGraph(uri))
         local ast = assert(vm.files[uri])
@@ -30,7 +32,7 @@ end
 ---@param uri Uri
 ---@param graph VM.Graph
 ---@param node integer
----@return boolean
+---@return boolean?
 local function isSharedAtRead(vm, uri, graph, node)
     local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, uri, node)
     return complete and environment == vm.environment
@@ -46,21 +48,17 @@ local function undefinedGlobalProvider(param, callback)
     if not graph then
         return
     end
-    local globals = globalScope.build(ast)
+    local globals = globalScope.get(param)
     local allowed = ls.util.arrayToHash(param.scope.config:get(param.uri, 'Lua.diagnostics.globals') or {})
     local patterns = param.scope.config:get(param.uri, 'Lua.diagnostics.globalsRegex') or {}
-    local castTargets = {}
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'cat-cast' and ast.first[node] then
-            castTargets[ast.first[node]] = true
-        end
-    end
-    for node, kind in ipairs(ast.kind) do
-        if kind ~= 'read'
-        or not isSharedAtRead(vm, param.uri, graph, node)
+    local checkpoint = ls.await.step(500)
+    local targets = writeTargets.getAsync(ast, checkpoint)
+    for _, node in ipairs(param.nodes['read'] or {}) do
+        checkpoint()
+        if  not isSharedAtRead(vm, param.uri, graph, node)
         or graph.globalWrites[node]
         or graph.fieldWritesByNode[node]
-        or castTargets[node] then
+        or targets.casts[node] then
             goto continue
         end
         local name = ast.data[node]
@@ -81,7 +79,7 @@ local function undefinedGlobalProvider(param, callback)
             level   = 0,
             start   = start,
             finish  = finish,
-            message = 'Undefined global `{}`.' % { name },
+            message = ~'Undefined global `{}`.' % { name },
         }
         ::continue::
     end
@@ -97,34 +95,20 @@ local function undefinedEnvChildProvider(param, callback)
     if not graph then
         return
     end
-    local targets = {}
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'assign' then
-            local target = ast.first[node]
-            for _ = 1, ast.data[node] do
-                if not target then
-                    break
-                end
-                targets[target] = true
-                target = ast.next[target]
-            end
-        elseif kind == 'function-declaration' or kind == 'global-function' or kind == 'cat-cast' then
-            local target = ast.first[node]
-            if target then
-                targets[target] = true
-            end
-        end
-    end
-    for node, kind in ipairs(ast.kind) do
+    local checkpoint = ls.await.step(500)
+    local targets = writeTargets.getAsync(ast, checkpoint)
+    local beforeQuery = ls.await.step(1)
+    for _, node in ipairs(param.nodes['read'] or {}) do
+        checkpoint()
         local binding = graph.environmentBindings[node]
         local annotation = binding and (graph.declaredTypes[binding] or graph.classTypes[binding])
         local sources = binding and graph.valueReads[node] or nil
         if not binding then
             sources = graph.implicitEnvironmentReads[node]
         end
-        if kind == 'read' and sources == false then
+        if sources == false then
             annotation = nil
-        elseif kind == 'read' and sources and #sources > 0 then
+        elseif sources and #sources > 0 then
             local missing = true
             local firstAnnotation
             for _, source in ipairs(sources) do
@@ -135,6 +119,7 @@ local function undefinedEnvChildProvider(param, callback)
                     break
                 end
                 firstAnnotation = firstAnnotation or annotationNode
+                beforeQuery()
                 local declared, resolved = ls.vm.evaluateType(vm, param.uri, annotationNode)
                 local _, _, status = ls.vm.evaluateTypeField(vm, declared, ast.data[node], param.uri)
                 if not resolved or status ~= 'missing' then
@@ -144,7 +129,9 @@ local function undefinedEnvChildProvider(param, callback)
             end
             annotation = missing and firstAnnotation or nil
         end
-        if kind == 'read' and annotation and not targets[node] then
+        if  annotation
+        and not targets.assignments[node] and not targets.functions[node] and not targets.casts[node] then
+            beforeQuery()
             local base, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, node)
             if complete and base ~= vm.environment then
                 local value, resolved = ls.vm.evaluateType(vm, param.uri, annotation)
@@ -163,7 +150,7 @@ local function undefinedEnvChildProvider(param, callback)
                             level = 0,
                             start = start,
                             finish = finish,
-                            message = 'Undefined environment field `{}`.' % { ast.data[node] },
+                            message = ~'Undefined environment field `{}`.' % { ast.data[node] },
                         }
                     end
                 end

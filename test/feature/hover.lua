@@ -248,6 +248,32 @@ N.xxx = 1
     lt.assertEquals(localHover.items[1]?.label, '(field) N.xxx: any')
 end)
 
+TEST_HOVER([[
+local M = {}
+---@generic T
+---@param input T
+---@return T
+function M.start(input) return input end
+local old = M.start
+---@type $old
+function M.start(...) return old(...) end
+return M.<?start?>('hello')
+]], {
+    '(field) M.start: function',
+    "function M.start(input: 'hello')\n  -> 'hello'",
+})
+
+TEST_HOVER([[
+---@generic T
+---@param x T
+---@return T
+local function identity(x) end
+return (<?identity?>)('hello')
+]], {
+    'local identity: function',
+    "function identity(x: 'hello')\n  -> 'hello'",
+})
+
 TEST_FRAME('return <?BoundGeneric?>', function (catched, uri, scope)
     local other = scope.uri / 'generic-signature.lua'
     local file <close> = ls.file.setServerText(other, [[
@@ -558,7 +584,18 @@ end
 <?x?>(1, 2)
 ]], {
     'local x: function',
-    'function x(a: any, b: any)',
+    'function x(a: integer, b: integer)',
+})
+
+TEST_HOVER([[
+local function <?identity?>(x)
+    print(x.id)
+    return x
+end
+identity { id = 1 }
+]], {
+    'local identity: function',
+    'function identity(x: { id: 1 })\n  -> { id: 1 }',
 })
 
 TEST_HOVER([[
@@ -569,7 +606,7 @@ end
 <?wrap?>()
 ]], {
     'local wrap: function',
-    'function wrap()',
+    'function wrap()\n  -> unknown?',
 })
 
 TEST_HOVER([[
@@ -598,6 +635,11 @@ end
 
 -- 字段读取
 TEST_HOVER([[
+GlobalConfig.section.value = 1
+print(<?GlobalConfig?>.section)
+]], 'global GlobalConfig: { section: { value: 1 } }')
+
+TEST_HOVER([[
 local t = {}
 t.<?x?> = 1
 ]], '(field) t.x: 1')
@@ -614,7 +656,7 @@ print(<?GlobalConfig?>)
 
 TEST_HOVER([[
 GlobalConfig.section.value = 1
-print(<?GlobalConfig.section?>)
+print(GlobalConfig.<?section?>)
 ]], 'global GlobalConfig.section: { value: 1 }')
 
 TEST_HOVER([[
@@ -636,7 +678,7 @@ function M.<?run?>() end
 TEST_HOVER([[
 M = {}
 function M.run() end
-print(<?M.run?>())
+print(M.<?run?>())
 ]], {
     'global M.run: function',
     'function M.run()',
@@ -795,7 +837,7 @@ end
 <?x?>(1, 2, 3)
 ]], {
     'local x: function',
-    'function x(a: any, ...: any)',
+    'function x(a: integer, ...: any)',
 })
 
 TEST_HOVER([[
@@ -1047,7 +1089,7 @@ function t:test()
 end
 ]], {
     'local self: A',
-    '(class) A {\n    x: integer,\n    test: function,\n}',
+    '(class) A {\n    test: function,\n    x: integer,\n}',
 })
 
 TEST_HOVER([[
@@ -1155,7 +1197,7 @@ TEST_HOVER([[
 local <?x?>
 ]], {
     'local x: Child',
-    '(class) Child {\n    name: string,\n    id: integer,\n}',
+    '(class) Child {\n    id: integer,\n    name: string,\n}',
 })
 
 TEST_HOVER([[
@@ -1270,6 +1312,29 @@ local <?f?>
 ]], 'local f: function')
 
 TEST_HOVER([[
+---@alias UserId integer
+---@alias(transparent) Resolved UserId
+---@param id Resolved
+---@return Resolved
+local function <?find?>(id) end
+]], {
+    'local find: function',
+    'function find(id: UserId)\n  -> UserId',
+})
+
+TEST_HOVER([[
+---@alias UserId integer
+---@alias(transparent) Resolved UserId
+---@class User
+---@field id Resolved
+---@type User
+local <?user?>
+]], {
+    'local user: User',
+    '(class) User {\n    id: UserId,\n}',
+})
+
+TEST_HOVER([[
 ---@alias uri string
 
 ---@type uri
@@ -1298,7 +1363,7 @@ end
 <?x?>(1, 2, 3, 4, 5, 6, 7)
 ]], {
     'local x: function',
-    'function x(a: any, ...: any)',
+    'function x(a: integer, ...: any)',
 })
 
 TEST_HOVER([[
@@ -1825,9 +1890,14 @@ a.<?b?> = 10 * 60
 ]], 'global a.b: 600')
 
 TEST_HOVER([[
----@type { x: string, y: number, z: boolean }
+---@type { z: boolean, y: number, x: string }
 local <?t?>
 ]], 'local t: {\n    x: string,\n    y: number,\n    z: boolean,\n}')
+
+TEST_HOVER([[
+---@type { z: { y: integer, b?: boolean }, _last: string, a: integer }
+local <?r?>
+]], 'local r: {\n    a: integer,\n    z: { b?: boolean, y: integer },\n    _last: string,\n}')
 
 TEST_HOVER([[
 local <?x?> = {
@@ -2209,7 +2279,7 @@ print(<?mt?>)
 ]], function (catched, uri)
     local expected = {
         { 'local plain: PlainChild', '(class) PlainChild {\n    get: function,\n    update: function,\n}' },
-        { 'local class: Child', '(class) Child {\n    own: number,\n    get: function,\n    update: function,\n}' },
+        { 'local class: Child', '(class) Child {\n    get: function,\n    own: number,\n    update: function,\n}' },
         { 'local instance: Base', '(class) Base {\n    get: function,\n}' },
         { 'local derived: Child', '(class) Child {\n    get: function,\n}' },
         { 'local mt: Base', '(class) Base {\n    get: function,\n    init: function,\n    update: function,\n}' },
@@ -2264,7 +2334,7 @@ TEST_HOVER([[
 local <?t?>
 ]], {
     'local t: B',
-    '(class) B {\n    y: string,\n    x: string,\n}',
+    '(class) B {\n    x: string,\n    y: string,\n}',
 })
 
 TEST_HOVER([[
@@ -2367,7 +2437,7 @@ TEST_HOVER([[
 <?t?> = {}
 ]], {
     'global t: A',
-    '(class) A {\n    x: number,\n    y: number,\n    shared: string,\n}',
+    '(class) A {\n    shared: string,\n    x: number,\n    y: number,\n}',
 })
 
 TEST_HOVER([[
@@ -2946,7 +3016,7 @@ local <?x?>
 TEST_HOVER([[
 ---@type { name: string, count: integer }
 local <?x?>
-]], 'local x: {\n    name: string,\n    count: integer,\n}')
+]], 'local x: {\n    count: integer,\n    name: string,\n}')
 
 TEST_HOVER([[
 ---@type [string, integer]
@@ -3037,7 +3107,7 @@ local <?x?>
 TEST_HOVER([[
 ---@type { name: string, count: integer }
 local <?x?>
-]], 'local x: {\n    name: string,\n    count: integer,\n}')
+]], 'local x: {\n    count: integer,\n    name: string,\n}')
 TEST_HOVER([[
 ---@type [string, integer]
 local <?x?>

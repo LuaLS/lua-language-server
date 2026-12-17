@@ -70,105 +70,70 @@ local function sameSet(left, right)
     return true
 end
 
---- 计算各流点到读点的后必经点，即沿该点到读点的所有路径都会执行的点。
+--- 收集不经过指定覆盖点就能到达读点的流点。
 ---@param point VM.FlowPoint 读点
----@param visited table<VM.FlowPoint, true> 能到达读点的流点
+---@param blocked VM.FlowPoint
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
----@return table<VM.FlowPoint, table<VM.FlowPoint, true>>
-local function solvePostDominators(point, visited, predecessors)
-    local successors = {}
-    for current in pairs(visited) do
+---@return table<VM.FlowPoint, true>
+local function collectBypassPoints(point, blocked, predecessors)
+    local visited = {}
+    local pending = {}
+    if point ~= blocked then
+        visited[point] = true
+        pending[1] = point
+    end
+    while #pending > 0 do
+        local current = table.remove(pending)
         for _, previous in ipairs(predecessors[current] or {}) do
-            if visited[previous] then
-                local list = successors[previous]
-                if not list then
-                    list = {}
-                    successors[previous] = list
-                end
-                list[#list+1] = current
+            if previous ~= blocked and not visited[previous] then
+                visited[previous] = true
+                pending[#pending+1] = previous
             end
         end
     end
-    local pdom = { [point] = { [point] = true } }
-    for current in pairs(visited) do
-        if current ~= point then
-            local all = {}
-            for candidate in pairs(visited) do
-                all[candidate] = true
-            end
-            pdom[current] = all
-        end
-    end
-    local changed = true
-    while changed do
-        changed = false
-        for current in pairs(visited) do
-            if current ~= point then
-                local result
-                for _, following in ipairs(successors[current] or {}) do
-                    local known = pdom[following]
-                    if known then
-                        if not result then
-                            result = {}
-                            for item in pairs(known) do
-                                result[item] = true
-                            end
-                        else
-                            for item in pairs(result) do
-                                if not known[item] then
-                                    result[item] = nil
-                                end
-                            end
-                        end
-                    end
-                end
-                result = result or {}
-                result[current] = true
-                if not sameSet(result, pdom[current]) then
-                    pdom[current] = result
-                    changed = true
-                end
-            end
-        end
-    end
-    return pdom
+    return visited
 end
 
---- 计算进入各流点前在所有路径上都已执行的字段写入。
+--- 同时求出所有路径都执行的字段写入，以及至少有一条路径能到达写入的流点。
 ---@param reached VM.FlowPoint[]
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param entry VM.FlowPoint
 ---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
+---@param hasWrites table<VM.FlowPoint, true> 包含本点写入，由调用方初始化
 ---@return table<VM.FlowPoint, table<VM.FieldWrite, true>?>
-local function solveDefiniteWrites(reached, predecessors, entry, pointWrites)
+local function solveFieldWrites(reached, predecessors, entry, pointWrites, hasWrites)
     local definite = { [entry] = {} }
     local changed = true
     while changed do
         changed = false
         for _, point in ipairs(reached) do
-            if point ~= entry then
-                local result
-                for _, previous in ipairs(predecessors[point] or {}) do
-                    local known = definite[previous]
-                    if known then
-                        local merged = {}
-                        for write in pairs(known) do
-                            merged[write] = true
-                        end
-                        for _, write in ipairs(pointWrites[previous] or {}) do
-                            merged[write] = true
-                        end
-                        if not result then
-                            result = merged
-                        else
-                            for write in pairs(result) do
-                                if not merged[write] then
-                                    result[write] = nil
-                                end
+            local result
+            for _, previous in ipairs(predecessors[point] or {}) do
+                if not hasWrites[point] and hasWrites[previous] then
+                    hasWrites[point] = true
+                    changed = true
+                end
+                local known = point ~= entry and definite[previous]
+                if known then
+                    local merged = {}
+                    for write in pairs(known) do
+                        merged[write] = true
+                    end
+                    for _, write in ipairs(pointWrites[previous] or {}) do
+                        merged[write] = true
+                    end
+                    if not result then
+                        result = merged
+                    else
+                        for write in pairs(result) do
+                            if not merged[write] then
+                                result[write] = nil
                             end
                         end
                     end
                 end
+            end
+            if point ~= entry then
                 result = result or {}
                 if not sameSet(result, definite[point]) then
                     definite[point] = result
@@ -180,6 +145,14 @@ local function solveDefiniteWrites(reached, predecessors, entry, pointWrites)
     return definite
 end
 
+--- 固定键只可能被同键或动态键覆盖。动态键在求值前仍需和所有写入比较。
+---@alias VM.FlowWriteIndex {
+---    all: VM.FieldWrite[],
+---    dynamic: VM.FieldWrite[],
+---    group: table<VM.FieldWrite, VM.FieldWrite[]>,
+---    hasWrites: table<VM.FlowPoint, true>,
+---}
+
 --- 收集读点可达的字段写入；无法证明必然执行时标记为条件写入。
 ---@param point VM.FlowPoint
 ---@param order integer 读事件在流点中的序号
@@ -187,12 +160,17 @@ end
 ---@param pointWrites table<VM.FlowPoint, VM.FieldWrite[]>
 ---@param definite table<VM.FlowPoint, table<VM.FieldWrite, true>?>
 ---@param entryPoint VM.FlowPoint
+---@param index VM.FlowWriteIndex
 ---@return VM.FlowReadWrite[]
-local function collectFieldWrites(point, order, predecessors, pointWrites, definite, entryPoint)
+local function collectFieldWrites(point, order, predecessors, pointWrites, definite, entryPoint, index)
+    if not index.hasWrites[point] then
+        return {}
+    end
     local collected = {}
     local ranks = {}
     local writePoints = {}
     local writeOrders = {}
+    ---@type VM.FlowEvent[]
     local events = point.events or {}
     for index = order - 1, 1, -1 do
         local event = events[index]
@@ -205,30 +183,37 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
     end
     local required = definite[point] or {}
     local visited = { [point] = true }
+    -- 每层只遍历入队时已经存在的节点，首次访问的层数就是最短距离。
     local pending = { point }
-    local distance = 0
-    while #pending > 0 do
+    local cursor, distance = 1, 0
+    while cursor <= #pending do
         distance = distance + 1
-        local following = {}
-        for _, current in ipairs(pending) do
-            for _, previous in ipairs(predecessors[current] or {}) do
-                if not visited[previous] then
+        local last = #pending
+        for i = cursor, last do
+            for _, previous in ipairs(predecessors[pending[i]] or {}) do
+                if index.hasWrites[previous] and not visited[previous] then
                     visited[previous] = true
-                    for offset, write in ipairs(pointWrites[previous] or {}) do
-                        if collected[write] == nil then
-                            collected[write] = not required[write] or write.loop ~= nil
-                            ranks[write] = distance
-                            writePoints[write] = previous
-                            writeOrders[write] = offset
+                    pending[#pending+1] = previous
+                    local writes = pointWrites[previous]
+                    if writes then
+                        for offset, write in ipairs(writes) do
+                            if collected[write] == nil then
+                                collected[write] = not required[write] or write.loop ~= nil
+                                ranks[write] = distance
+                                writePoints[write] = previous
+                                writeOrders[write] = offset
+                            end
                         end
                     end
-                    following[#following+1] = previous
                 end
             end
         end
-        pending = following
+        cursor = last + 1
     end
-    local pdom = solvePostDominators(point, visited, predecessors)
+    if not next(collected) then
+        return {}
+    end
+    local bypassPoints = {}
     local coverage
     local blocked = {}
     for write in pairs(collected) do
@@ -261,31 +246,43 @@ local function collectFieldWrites(point, order, predecessors, pointWrites, defin
             end
         end
     end
-    local covers = {}
-    for write, conditional in pairs(collected) do
-        if not conditional then
-            covers[#covers+1] = write
-        end
-    end
-    local writes = {}
-    for write, conditional in pairs(collected) do
-        local coveredBy
+    ---@param write VM.FieldWrite
+    ---@param covers VM.FieldWrite[]
+    ---@param coveredBy? table<VM.FieldWrite, true>
+    ---@return table<VM.FieldWrite, true>?
+    local function collectCovers(write, covers, coveredBy)
         local writePoint = writePoints[write]
         local writeOrder = writeOrders[write]
         for _, cover in ipairs(covers) do
-            if cover ~= write then
+            if cover ~= write and collected[cover] == false then
                 local coverPoint = writePoints[cover]
                 local covered
                 if coverPoint == writePoint then
                     covered = writeOrders[cover] > writeOrder
-                else
-                    covered = pdom[writePoint][coverPoint] == true
+                elseif coverPoint == point or definite[coverPoint]?[write] then
+                    covered = true
+                elseif ranks[cover] < ranks[write] then
+                    local bypass = bypassPoints[coverPoint]
+                    if not bypass then
+                        bypass = collectBypassPoints(point, coverPoint, predecessors)
+                        bypassPoints[coverPoint] = bypass
+                    end
+                    covered = not bypass[writePoint]
                 end
                 if covered then
                     coveredBy = coveredBy or {}
                     coveredBy[cover] = true
                 end
             end
+        end
+        return coveredBy
+    end
+    local writes = {}
+    for write, conditional in pairs(collected) do
+        local group = index.group[write]
+        local coveredBy = collectCovers(write, group or index.all)
+        if group and #index.dynamic > 0 then
+            coveredBy = collectCovers(write, index.dynamic, coveredBy)
         end
         writes[#writes+1] = {
             write = write,
@@ -324,7 +321,7 @@ local function collectCrossFunctionWriteSources(graph)
                 [declaration] = true,
             }
         end
-        local included = includedByDeclaration[declaration]
+        local included = assert(includedByDeclaration[declaration])
         if not included[source] then
             sources[#sources+1] = source
             included[source] = true
@@ -333,10 +330,7 @@ local function collectCrossFunctionWriteSources(graph)
     for target in pairs(graph.implicitEnvironmentWrites) do
         addSource(target)
     end
-    for target in pairs(graph.declaredInitializers) do
-        addSource(target)
-    end
-    for target in pairs(graph.declaredReturnSlots) do
+    for target in pairs(graph.localWriteTargets) do
         addSource(target)
     end
     for _, sources in pairs(sourcesByDeclaration) do
@@ -354,18 +348,518 @@ local function crossFunctionWriteSources(graph, declaration)
         sourcesByDeclaration = collectCrossFunctionWriteSources(graph)
         graph.crossFunctionWriteSources = sourcesByDeclaration
     end
-    return sourcesByDeclaration[declaration] or { declaration }
+    local sources = sourcesByDeclaration[declaration]
+    if not sources then
+        sources = { declaration }
+        sourcesByDeclaration[declaration] = sources
+    end
+    return sources
+end
+
+---@alias VM.ClosureReadProof { declaration: integer, sites: integer[] }
+---@alias VM.ClosureProofSites table<integer, table<integer, boolean>>
+---@alias VM.ClosureReadProofs {
+---    functions: table<integer, integer>,
+---    reads: table<integer, VM.ClosureReadProof>,
+---    sites: VM.ClosureProofSites,
+---    tableUses?: VM.FlowTableUses,
+---    singleDeclarations: table<integer, boolean>,
+--- }
+
+--- 通过可追踪的局部闭包读取，收集需要证明初始化的调用或逃逸位置。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@return VM.ClosureReadProofs
+function ls.vm.collectClosureReadProofs(ast, graph)
+    local functions, owners = {}, {}
+    for source, initializer in pairs(graph.declaredInitializers) do
+        if type(initializer) == 'number' and ast.kind[initializer] == 'function' then
+            local declaration = graph.definitions[source] or source
+            local owner = graph.localOwners[declaration]
+            if owner and not graph.capturedWrites[declaration] then
+                local stable = source == declaration and not graph.reassignedLocals[declaration]
+                if source ~= declaration and graph.declaredInitializers[declaration] == nil then
+                    local sources = crossFunctionWriteSources(graph, declaration)
+                    stable = #sources == 2 and sources[2] == source
+                end
+                if stable then
+                    functions[declaration] = initializer
+                    owners[initializer] = owner
+                end
+            end
+        end
+    end
+    local uses = {}
+    for read, declaration in pairs(graph.definitions) do
+        local closure = functions[declaration]
+        if closure and graph.readOwners[read] and not graph.localWriteTargets[read] then
+            local reads = uses[closure] or {}
+            reads[#reads+1] = read
+            uses[closure] = reads
+        end
+    end
+
+    ---@type VM.ClosureReadProofs
+    local proofs = { functions = functions, reads = {}, sites = {}, singleDeclarations = {} }
+    ---@type table<integer, table<integer, VM.ClosureReadProof|false>>
+    local cache = {}
+    for read, declaration in pairs(graph.definitions) do
+        local closure = graph.readOwners[read]
+        local owner = graph.localOwners[declaration]
+        if  not graph.localWriteTargets[read]
+        and graph.reassignedLocals[declaration]
+        and not graph.capturedWrites[declaration]
+        and graph.declaredInitializers[declaration] == nil
+        and graph.declaredReturnSlots[declaration] == nil
+        and owner and closure and closure ~= owner then
+            local byDeclaration = cache[closure] or {}
+            cache[closure] = byDeclaration
+            local proof = byDeclaration[declaration]
+            if proof == nil then
+                local pending, visited, sites = { closure }, { [closure] = true }, {}
+                while #pending > 0 do
+                    local current = table.remove(pending)
+                    if owners[current] ~= owner then
+                        local parent = graph.functionParents[current]
+                        if parent == owner then
+                            sites[#sites+1] = current
+                        elseif parent and not visited[parent] then
+                            visited[parent] = true
+                            pending[#pending+1] = parent
+                        end
+                    else
+                        for _, use in ipairs(uses[current] or {}) do
+                            local caller = graph.readOwners[use]
+                            if caller == owner then
+                                sites[#sites+1] = use
+                            elseif not visited[caller] then
+                                visited[caller] = true
+                                pending[#pending+1] = caller
+                            end
+                        end
+                    end
+                end
+                if #sites > 0 then
+                    proof = { declaration = declaration, sites = sites }
+                    proofs.singleDeclarations[declaration] = false
+                    for _, site in ipairs(sites) do
+                        local initialized = proofs.sites[site] or {}
+                        initialized[declaration] = false
+                        proofs.sites[site] = initialized
+                    end
+                else
+                    proof = false
+                end
+                byDeclaration[declaration] = proof
+            end
+            if proof then
+                proofs.reads[read] = proof
+            end
+        end
+    end
+    return proofs
+end
+
+--- 排除在闭包首次可能被观察前已覆盖的初值，保留其余赋值。
+---@param graph VM.Graph
+---@param proofs VM.ClosureReadProofs
+function ls.vm.applyClosureReadProofs(graph, proofs)
+    for read, proof in pairs(proofs.reads) do
+        local declaration = proof.declaration
+        local sources = graph.valueReads[read]
+        if proofs.singleDeclarations[declaration] and sources and #sources > 1 and sources[1] == declaration then
+            local initialized = true
+            for _, site in ipairs(proof.sites) do
+                if not proofs.sites[site][declaration] then
+                    initialized = false
+                    break
+                end
+            end
+            if initialized then
+                graph.valueReads[read] = { table.unpack(sources, 2) }
+            end
+        end
+    end
+end
+
+---@param point VM.FlowPoint
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@return boolean
+local function canReenter(point, predecessors)
+    local visited, pending = {}, { point }
+    while #pending > 0 do
+        local current = table.remove(pending)
+        for _, previous in ipairs(predecessors[current] or {}) do
+            if previous == point then
+                return true
+            end
+            if not visited[previous] then
+                visited[previous] = true
+                pending[#pending+1] = previous
+            end
+        end
+    end
+    return false
+end
+
+---@param point VM.FlowPoint
+---@param order integer
+---@param entry VM.FlowPoint
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@param declaration integer
+---@param captured boolean
+---@param implicit boolean
+---@param parameterInitial? boolean
+---@return integer[]|false
+---@return VM.FlowPoint? origin
+---@return table<integer, VM.FlowPoint>? origins
+local function localSourcesAtRead(point, order, entry, predecessors, declaration, captured, implicit, parameterInitial)
+    local pointSource, pointUncertain = lastLocalEffect(point, declaration, captured, order)
+    if pointSource or pointUncertain then
+        return pointSource and { pointSource } or false
+    end
+    local uncertain = captured and hasCallBefore(point, order)
+    local origin
+    local visited, sources, pending = {}, {}, { point }
+    while #pending > 0 and not uncertain do
+        local current = table.remove(pending)
+        if not visited[current] then
+            visited[current] = true
+            if current == entry then
+                if implicit then
+                    sources[0] = true
+                elseif parameterInitial then
+                    sources[declaration] = entry
+                    origin = entry
+                else
+                    uncertain = true
+                    break
+                end
+            end
+            for _, previous in ipairs(predecessors[current] or {}) do
+                local source, effectUncertain = lastLocalEffect(previous, declaration, captured)
+                if source then
+                    sources[source] = previous
+                    if source == declaration then
+                        origin = previous
+                    end
+                elseif effectUncertain then
+                    uncertain = true
+                    break
+                else
+                    pending[#pending+1] = previous
+                end
+            end
+        end
+    end
+    local ordered = {}
+    for source in pairs(sources) do
+        ordered[#ordered+1] = source
+    end
+    table.sort(ordered)
+    return not uncertain and ordered or false, origin, not implicit and sources or nil
+end
+
+---@param origin VM.FlowPoint
+---@param declaration integer
+---@param guard integer
+---@return table<VM.FlowPoint, boolean>
+local function collectUnwrittenPaths(origin, declaration, guard)
+    local reached, pending = { [origin] = true }, { origin }
+    while #pending > 0 do
+        local point = table.remove(pending)
+        local knownNil = reached[point]
+        if point ~= origin then
+            if point.casts?[guard] then
+                knownNil = false
+            end
+            for _, event in ipairs(point.events or {}) do
+                if event.kind == 'write' then
+                    if event.declaration == declaration then
+                        goto continue
+                    end
+                    if event.declaration == guard then
+                        knownNil = false
+                    end
+                end
+            end
+        end
+        for _, edge in ipairs(point.edges) do
+            local comparison = edge.subject
+            local excludesNil = edge.comparisonEqual and type(comparison) == 'table' and comparison.subject == guard
+            if edge.target ~= origin and not (knownNil and excludesNil) then
+                local previous = reached[edge.target]
+                local outgoing = knownNil and not edge.clear
+                if previous == nil or (previous and not outgoing) then
+                    reached[edge.target] = outgoing
+                    pending[#pending+1] = edge.target
+                end
+            end
+        end
+        ::continue::
+    end
+    return reached
+end
+
+---@param build VM.FlowBuild
+---@param origin VM.FlowPoint
+---@param point VM.FlowPoint
+---@param declaration integer
+---@param unwrittenPaths table<integer, table<integer, table<VM.FlowPoint, boolean>>>
+---@return boolean
+local function guardExcludesInitialSource(build, origin, point, declaration, unwrittenPaths)
+    local graph = build.graph
+    if build.ast.kind[origin.node] ~= 'local' or graph.capturedWrites[declaration] then
+        return false
+    end
+    for _, event in ipairs(origin.events or {}) do
+        local guard = event.declaration
+        if  event.kind == 'write'
+        and guard and event.source == guard
+        and build.comparisons[guard]
+        and not graph.capturedWrites[guard]
+        and graph.declaredInitializers[guard] == nil
+        and graph.declaredReturnSlots[guard] == nil then
+            local byGuard = unwrittenPaths[declaration] or {}
+            unwrittenPaths[declaration] = byGuard
+            local reached = byGuard[guard] or collectUnwrittenPaths(origin, declaration, guard)
+            byGuard[guard] = reached
+            if reached[point] == nil then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+---@param origin VM.FlowPoint
+---@param declaration integer
+---@param guards table<VM.FlowEdge, true>
+---@return table<VM.FlowPoint, true>
+local function collectUnguardedPaths(origin, declaration, guards)
+    local reached, pending = { [origin] = true }, { origin }
+    while #pending > 0 do
+        local point = table.remove(pending)
+        if point == origin or not lastLocalEffect(point, declaration, false) then
+            for _, edge in ipairs(point.edges) do
+                if not guards[edge] and not reached[edge.target] then
+                    reached[edge.target] = true
+                    pending[#pending+1] = edge.target
+                end
+            end
+        end
+    end
+    return reached
+end
+
+---@param origin VM.FlowPoint
+---@param declaration integer
+---@param guard VM.FlowInitialCallGuard
+---@param cache table<VM.FlowEdge, table<VM.FlowPoint, true>>
+---@return table<VM.FlowPoint, true>
+local function unguardedCallPaths(origin, declaration, guard, cache)
+    local paths = cache[guard.edge]
+    if not paths then
+        paths = collectUnguardedPaths(origin, declaration, { [guard.edge] = true })
+        cache[guard.edge] = paths
+    end
+    return paths
+end
+
+---@param graph VM.Graph
+---@param owner integer
+---@param entry VM.FlowPoint
+---@param reached VM.FlowPoint[]
+---@param guards table<integer, VM.FlowInitialCallGuard[]>
+---@param cache table<VM.FlowEdge, table<VM.FlowPoint, true>>
+---@param creationFacts VM.FlowCreationFacts
+local function recordParameterCreationGuards(graph, owner, entry, reached, guards, cache, creationFacts)
+    local sites
+    for declaration, comparisons in pairs(guards) do
+        if graph.localOwners[declaration] == owner and graph.parameters[declaration] then
+            if not sites then
+                sites = {}
+                for _, point in ipairs(reached) do
+                    for _, event in ipairs(point.events or {}) do
+                        if event.kind == 'closure' then
+                            local closure = assert(event.node)
+                            local points = sites[closure] or {}
+                            points[#points+1] = point
+                            sites[closure] = points
+                        end
+                    end
+                end
+            end
+            for _, guard in ipairs(comparisons) do
+                local unguarded = unguardedCallPaths(entry, declaration, guard, cache)
+                for closure, points in pairs(sites) do
+                    for _, point in ipairs(points) do
+                        if unguarded[point] then
+                            goto continue
+                        end
+                    end
+                    local creation = creationFacts[closure]
+                    local initial = creation.initialCalls or {}
+                    local facts = initial[declaration] or {}
+                    facts[#facts+1] = guard.comparison
+                    initial[declaration] = facts
+                    creation.initialCalls = initial
+                    ::continue::
+                end
+            end
+        end
+    end
+end
+
+---@alias VM.FlowTableUses { captured: table<integer, true>, safeReads: table<integer, true> }
+
+--- 局部表的闭包捕获和读取方式只依赖绑定。所有函数共用本次分析的扫描结果。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@return VM.FlowTableUses
+local function collectTableUses(ast, graph)
+    local captured, safeReads = {}, {}
+    for parent, first in pairs(ast.first) do
+        local child = first
+        while child do
+            local root = graph.definitions[child]
+            if root and ast.kind[child] == 'read' and ast.kind[graph.declaredInitializers[root]] == 'table' then
+                if graph.readOwners[child] ~= graph.localOwners[root] then
+                    captured[root] = true
+                end
+                local kind = ast.kind[parent]
+                if (kind == 'field' or kind == 'safe-field') and first == child
+                or kind == 'unary' and ast.data[parent] == '#' then
+                    safeReads[child] = true
+                end
+            end
+            child = ast.next[child]
+        end
+    end
+    return { captured = captured, safeReads = safeReads }
+end
+
+--- 对可证明尚未逃逸的表，限制动态写入失效的字段事实范围。
+---@param build VM.FlowBuild
+---@param entry VM.FlowPoint
+---@param owner integer
+---@param proofs VM.ClosureReadProofs
+function ls.vm.restrictUnescapedFieldWrites(build, entry, owner, proofs)
+    local graph, ast = build.graph, build.ast
+    local points, seen = { entry }, { [entry] = true }
+    local candidates = {}
+    local index = 1
+    while points[index] do
+        local point = points[index]
+        index = index + 1
+        for _, event in ipairs(point.events or {}) do
+            local root = event.isolatedRoot
+            if root then
+                if graph.localOwners[root] == owner then
+                    candidates[root] = true
+                else
+                    event.isolatedRoot = nil
+                end
+            end
+        end
+        for _, edge in ipairs(point.edges) do
+            if not seen[edge.target] then
+                seen[edge.target] = true
+                points[#points+1] = edge.target
+            end
+        end
+    end
+    if not next(candidates) then
+        return
+    end
+    local uses = proofs.tableUses or collectTableUses(ast, graph)
+    proofs.tableUses = uses
+    for root in pairs(candidates) do
+        local pending = uses.captured[root] and { entry } or {}
+        local reached = uses.captured[root] and { [entry] = true } or {}
+        for _, point in ipairs(points) do
+            for _, event in ipairs(point.events or {}) do
+                local read = event.kind == 'read' and event.node
+                if read and graph.definitions[read] == root and not uses.safeReads[read] then
+                    if not reached[point] then
+                        pending[#pending+1] = point
+                        reached[point] = true
+                    end
+                    break
+                end
+            end
+        end
+        local cursor = 1
+        while pending[cursor] do
+            local point = pending[cursor]
+            cursor = cursor + 1
+            for _, event in ipairs(point.events or {}) do
+                if event.isolatedRoot == root then
+                    event.isolatedRoot = nil
+                end
+            end
+            for _, edge in ipairs(point.edges) do
+                if not reached[edge.target] then
+                    reached[edge.target] = true
+                    pending[#pending+1] = edge.target
+                end
+            end
+        end
+    end
 end
 
 --- 记录局部读点的可达写入来源。
----@param graph VM.Graph
+---@param build VM.FlowBuild
+---@param owner integer
 ---@param entry VM.FlowPoint
 ---@param reached VM.FlowPoint[]
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
-function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
+---@param proofs VM.ClosureReadProofs
+---@param nonNilGuards table<integer, table<VM.FlowEdge, true>>
+---@param callGuards table<integer, VM.FlowInitialCallGuard[]>
+---@param creationFacts VM.FlowCreationFacts
+function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proofs, nonNilGuards, callGuards, creationFacts)
+    local graph = build.graph
+    local unwrittenPaths = {}
+    local unguardedPaths = {}
+    local callPaths = {}
+    recordParameterCreationGuards(graph, owner, entry, reached, callGuards, callPaths, creationFacts)
+    local writesCapturedHere = {}
+    local singleDeclarations = proofs.singleDeclarations
+    local hasClosureProofs = next(singleDeclarations) ~= nil
     for _, point in ipairs(reached) do
-        for _, entryRead in ipairs(ls.vm.flowPointReads(point)) do
-            local read = entryRead.node
+        if hasClosureProofs then
+            local single
+            for order, event in ipairs(point.events or {}) do
+                local declaration = event.declaration
+                if  event.kind == 'write'
+                and declaration and event.source == declaration
+                and singleDeclarations[declaration] ~= nil then
+                    if single == nil then
+                        single = not canReenter(point, predecessors)
+                    end
+                    singleDeclarations[declaration] = single
+                elseif event.node and proofs.sites[event.node] then
+                    local capturedLocals = proofs.sites[event.node]
+                    for captured in pairs(capturedLocals) do
+                        if graph.localOwners[captured] == owner then
+                            local sources = localSourcesAtRead(point, order, entry, predecessors, captured, false, false)
+                            if sources and #sources > 0 then
+                                local initialized = true
+                                for _, source in ipairs(sources) do
+                                    if source == captured then
+                                        initialized = false
+                                        break
+                                    end
+                                end
+                                capturedLocals[captured] = initialized
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        for order, read in ls.vm.nextFlowRead, point, 0 do
             local declaration = graph.definitions[read] or graph.environmentBindings[read]
             local implicit = not declaration and graph.environments[read] ~= nil
             if implicit then
@@ -378,51 +872,79 @@ function ls.vm.readLocalWrites(graph, entry, reached, predecessors)
             local localOwner = graph.localOwners[declaration]
             local readOwner = graph.readOwners[read]
             if localOwner and readOwner and localOwner ~= readOwner then
-                results[read] = crossFunctionWriteSources(graph, declaration)
+                local sources = crossFunctionWriteSources(graph, declaration)
+                local selfWrite = #sources == 2 and sources[1] == declaration and sources[2]
+                if selfWrite and graph.declaredInitializers[selfWrite] == readOwner then
+                    results[read] = { selfWrite }
+                else
+                    local writtenHere = writesCapturedHere[declaration]
+                    if writtenHere == nil then
+                        writtenHere = false
+                        for index = 2, #sources do
+                            if graph.readOwners[sources[index]] == owner then
+                                writtenHere = true
+                                break
+                            end
+                        end
+                        writesCapturedHere[declaration] = writtenHere
+                    end
+                    if writtenHere then
+                        local direct = localSourcesAtRead(point, order, entry, predecessors, declaration, true, false)
+                        if direct and #direct > 0 then
+                            sources = direct
+                        else
+                            local initialized = localSourcesAtRead(point, order, entry, predecessors, declaration, false, false)
+                            if initialized and #initialized > 0 then
+                                sources = { table.unpack(sources, 2) }
+                            end
+                        end
+                    end
+                    results[read] = sources
+                end
                 goto continue
             end
             if not graph.reassignedLocals[declaration] then
                 goto continue
             end
-            local captured = graph.capturedWrites[declaration] == true
-            local pointSource, pointUncertain = lastLocalEffect(point, declaration, captured, entryRead.order)
-            if pointSource or pointUncertain then
-                results[read] = pointSource and { pointSource } or false
-                goto continue
-            end
-            local uncertain = captured and hasCallBefore(point, entryRead.order)
-            local visited, sources, pending = {}, {}, { point }
-            while #pending > 0 and not uncertain do
-                local current = table.remove(pending)
-                if not visited[current] then
-                    visited[current] = true
-                    if current == entry then
-                        if implicit then
-                            sources[0] = true
-                        else
-                            uncertain = true
-                            break
-                        end
-                    end
-                    for _, previous in ipairs(predecessors[current] or {}) do
-                        local source, effectUncertain = lastLocalEffect(previous, declaration, captured)
-                        if source then
-                            sources[source] = true
-                        elseif effectUncertain then
-                            uncertain = true
-                            break
-                        else
-                            pending[#pending+1] = previous
+            local sources, origin, origins = localSourcesAtRead(
+                point, order, entry, predecessors, declaration,
+                graph.capturedWrites[declaration] == true, implicit,
+                callGuards[declaration] ~= nil and graph.parameters[declaration] ~= nil
+            )
+            if origin and sources and #sources > 1 and sources[1] == declaration then
+                if guardExcludesInitialSource(build, origin, point, declaration, unwrittenPaths) then
+                    sources = { table.unpack(sources, 2) }
+                elseif not implicit then
+                    for _, guard in ipairs(callGuards[declaration] or {}) do
+                        local unguarded = unguardedCallPaths(origin, declaration, guard, callPaths)
+                        if not unguarded[point] then
+                            local flow = graph.flowReads[read] or {}
+                            local comparisons = flow.initialCallComparisons or {}
+                            comparisons[#comparisons+1] = guard.comparison
+                            flow.initialCallComparisons = comparisons
+                            graph.flowReads[read] = flow
                         end
                     end
                 end
             end
-            local ordered = {}
-            for source in pairs(sources) do
-                ordered[#ordered+1] = source
+            local guards = nonNilGuards[declaration]
+            if guards and origins and sources and #sources > 1 then
+                for _, source in ipairs(sources) do
+                    local unguarded = unguardedPaths[source]
+                    if not unguarded then
+                        unguarded = collectUnguardedPaths(origins[source], declaration, guards)
+                        unguardedPaths[source] = unguarded
+                    end
+                    if not unguarded[point] then
+                        local flow = graph.flowReads[read] or {}
+                        local nonNil = flow.nonNilSources or {}
+                        nonNil[source] = true
+                        flow.nonNilSources = nonNil
+                        graph.flowReads[read] = flow
+                    end
+                end
             end
-            table.sort(ordered)
-            results[read] = not uncertain and ordered or false
+            results[read] = sources
             ::continue::
         end
     end
@@ -442,6 +964,7 @@ local function collectFieldRebindings(point, order, predecessors, declaration, r
     ---@param current VM.FlowPoint
     ---@param limit integer
     local function visit(current, limit)
+        ---@type VM.FlowEvent[]
         local events = current.events or {}
         for index = limit - 1, 1, -1 do
             local event = events[index]
@@ -469,63 +992,167 @@ local function collectFieldRebindings(point, order, predecessors, declaration, r
     return sources
 end
 
+local function linearCallWrites(build, entry, reached, predecessors, returnedTables, exits)
+    local graph, ast = build.graph, build.ast
+    if not graph.callWrites or reached[1] ~= entry or exits and #exits > 1 then
+        return false
+    end
+    local finish
+    for index, point in ipairs(reached) do
+        local parents = predecessors[point]
+        if index == 1 and parents and next(parents)
+        or index > 1 and (not parents or parents[1] ~= reached[index - 1] or parents[2]) then
+            return false
+        end
+        for _, event in ipairs(point.events or {}) do
+            local write = event.write
+            if event.kind == 'field-write' and write then
+                if not write.effect or write.loop or not write.finish or finish and finish >= write.finish then
+                    return false
+                end
+                finish = write.finish
+            end
+        end
+    end
+    if not finish then return false end
+    local writes = {}
+    local published = false
+    local common = {}
+    for _, point in ipairs(reached) do
+        graph.flowCheckpoint?()
+        for _, event in ipairs(point.events or {}) do
+            if event.kind == 'field-write' and event.write then
+                if published then
+                    writes = table.move(writes, 1, #writes, 1, {})
+                    published = false
+                end
+                writes[#writes+1] = { write = event.write }
+                common[event.write] = true
+            elseif event.kind == 'read' and #writes > 0 then
+                local node = assert(event.node)
+                local kind = ast.kind[node]
+                if kind == 'field' or kind == 'safe-field' or returnedTables[node] then
+                    graph.fieldReadWrites[node] = writes
+                    local receiver = ast.first[node]
+                    if receiver and ast.kind[receiver] == 'read' then
+                        graph.fieldReadWrites[receiver] = writes
+                    end
+                    published = true
+                end
+            end
+        end
+    end
+    return true, exits and #exits == 1 and common or nil
+end
+
 --- 记录每个字段读点可达的写入，供字段求值与状态查询复用。
----@param build VM.FlowBuild
+---@param build { ast: LuaParser.Ast, graph: VM.Graph }
 ---@param entry VM.FlowPoint
 ---@param reached VM.FlowPoint[]
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
-function ls.vm.readFieldWrites(build, entry, reached, predecessors)
+---@param returnedTables table<integer, true>
+---@param exits? VM.FlowPoint[]
+---@return table<VM.FieldWrite, true>? exitWrites
+function ls.vm.readFieldWrites(build, entry, reached, predecessors, returnedTables, exits)
+    local linear, common = linearCallWrites(build, entry, reached, predecessors, returnedTables, exits)
+    if linear then return common end
     local ast = build.ast
     local graph = build.graph
     local pointWrites = {}
-    local total = 0
+    ---@type VM.FlowWriteIndex
+    local writeIndex = { all = {}, dynamic = {}, group = {}, hasWrites = {} }
+    ---@type table<VM.FlowKey, VM.FieldWrite[]>
+    local groups = {}
     for _, point in ipairs(reached) do
         local writes
         for _, event in ipairs(point.events or {}) do
             if event.kind == 'field-write' and event.write then
                 writes = writes or {}
-                writes[#writes+1] = event.write
+                local write, key = event.write, event.key
+                writes[#writes+1] = write
+                writeIndex.all[#writeIndex.all+1] = write
+                if key == nil then
+                    writeIndex.dynamic[#writeIndex.dynamic+1] = write
+                else
+                    local group = groups[key] or {}
+                    groups[key] = group
+                    group[#group+1] = write
+                    writeIndex.group[write] = group
+                end
             end
         end
         if writes then
             pointWrites[point] = writes
-            total = total + #writes
+            writeIndex.hasWrites[point] = true
         end
     end
-    if total == 0 then
+    if #writeIndex.all == 0 then
         return
     end
-    local definite = solveDefiniteWrites(reached, predecessors, entry, pointWrites)
+    local definite = solveFieldWrites(reached, predecessors, entry, pointWrites, writeIndex.hasWrites)
     for _, point in ipairs(reached) do
+        -- 同一点内两次字段写入之间的可达写入相同。带接收者重绑定信息的列表不能共享。
+        graph.flowCheckpoint?()
+        local shared
         for index, event in ipairs(point.events or {}) do
-            if event.kind == 'read' then
+            if event.kind == 'field-write' then
+                shared = nil
+            elseif event.kind == 'read' then
                 local node = assert(event.node)
                 local kind = ast.kind[node]
                 if kind == 'field' or kind == 'safe-field'
-                or kind == 'read' and not graph.definitions[node] then
-                    local writes = collectFieldWrites(
-                        point, index, predecessors, pointWrites, definite, entry
-                    )
-                    graph.fieldReadWrites[node] = writes
+                or kind == 'read' and (not graph.definitions[node] or returnedTables[node]) then
                     local receiver = ast.first[node]
                     local declaration = ast.kind[receiver] == 'read' and graph.definitions[receiver]
                     local sources = receiver and graph.valueReads[receiver]
-                    if declaration and sources and not graph.capturedWrites[declaration]
-                    and not graph.castReads[receiver] and not graph.declaredTypes[declaration] then
-                        for _, candidate in ipairs(writes) do
-                            local target = ast.first[candidate.write.target]
+                    local rebind = declaration and sources and not graph.capturedWrites[declaration]
+                        and not graph.castReads[receiver] and not graph.declaredTypes[declaration]
+                    shared = shared or collectFieldWrites(
+                        point, index, predecessors, pointWrites, definite, entry, writeIndex
+                    )
+                    local writes = shared
+                    if rebind then
+                        for i, candidate in ipairs(shared) do
+                            local target = candidate.write.receiver or ast.first[candidate.write.target]
                             local writeSources = target and graph.valueReads[target]
                             if target and not candidate.conditional and ast.kind[target] == 'read'
                             and graph.definitions[target] == declaration
                             and writeSources and #writeSources > 1 and not graph.castReads[target] then
-                                candidate.rebindings = collectFieldRebindings(
-                                    point, index, predecessors, declaration, target
-                                )
+                                if writes == shared then
+                                    writes = table.move(shared, 1, #shared, 1, {})
+                                end
+                                writes[i] = {
+                                    write = candidate.write,
+                                    rank = candidate.rank,
+                                    coveredBy = candidate.coveredBy,
+                                    coverage = candidate.coverage,
+                                    rebindings = collectFieldRebindings(point, index, predecessors, declaration, target),
+                                }
                             end
                         end
+                    end
+                    graph.fieldReadWrites[node] = writes
+                    if graph.callWrites and receiver and ast.kind[receiver] == 'read' then
+                        graph.fieldReadWrites[receiver] = writes
                     end
                 end
             end
         end
+    end
+    if exits and #exits > 0 then
+        local common = {}
+        for write in pairs(definite[exits[1]] or {}) do
+            local required = true
+            for index = 2, #exits do
+                if not definite[exits[index]]?[write] then
+                    required = false
+                    break
+                end
+            end
+            if required then
+                common[write] = true
+            end
+        end
+        return common
     end
 end

@@ -8,10 +8,9 @@ local setmetatable = setmetatable
 local M = {}
 M.__index = M
 
----@package
 ---@param text string
-function M:parse(text)
-    self._text = text
+---@return integer[]
+local function collectLineStarts(text)
     local lineStarts = { 0 }
     local pos = 1
     while true do
@@ -27,15 +26,23 @@ function M:parse(text)
             pos = p + 1
         end
     end
-    self._lineStarts = lineStarts
+    return lineStarts
+end
+
+---@package
+---@param text string
+function M:parse(text)
+    self._text = text
+    self._lineStarts = collectLineStarts(text)
 end
 
 --- 将偏移位置（0-based）转换为行列（0-based）
+---@param self PositionConverter
 ---@param offset integer # 字节位置
 ---@param encoding? Encoder.Encoding
 ---@return integer row # 第一行是0
 ---@return integer col # 第一列是0，根据编码的光标位置
-function M:offsetToPosition(offset, encoding)
+function M.offsetToPosition(self, offset, encoding)
     local lineStarts = self._lineStarts
 
     if offset < 0 then
@@ -88,11 +95,12 @@ function M:offsetToPosition(offset, encoding)
 end
 
 --- 将行列（0-based）转换为偏移位置（0-based）
+---@param self PositionConverter
 ---@param row integer # 第一行是0
 ---@param col integer # 第一列是0，根据编码的光标位置
 ---@param encoding? Encoder.Encoding
 ---@return integer offset # 字节位置
-function M:positionToOffset(row, col, encoding)
+function M.positionToOffset(self, row, col, encoding)
     local lineStarts = self._lineStarts
 
     if row < 0 then
@@ -148,9 +156,10 @@ end
 ---@param text string
 ---@return PositionConverter
 local function parse(text)
-    local self = setmetatable({}, M)
-    self:parse(text)
-    return self
+    return setmetatable({
+        _text = text,
+        _lineStarts = collectLineStarts(text),
+    }, M)
 end
 
 return {

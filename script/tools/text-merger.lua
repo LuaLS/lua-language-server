@@ -116,9 +116,10 @@ function M:_applyChange(change)
 end
 
 --- 应用内容变更数组
+---@param self TextMerge
 ---@param changes LSP.TextDocumentContentChangeEvent[]
 ---@return self
-function M:applyChanges(changes)
+function M.applyChanges(self, changes)
     if not changes then
         return self
     end

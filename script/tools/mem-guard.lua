@@ -49,11 +49,13 @@ function m.enable(memLimitGB)
     end
 
     -- 故意覆盖内存护栏用的协程包装（不是重复定义）
+    ---@type $rawCreate
     ---@diagnostic disable-next-line: duplicate-set-field
     coroutine.create = function (f)
         return attach(rawCreate(f))
     end
 
+    ---@type $coroutine.wrap
     ---@diagnostic disable-next-line: duplicate-set-field
     coroutine.wrap = function (f)
         local co = attach(rawCreate(f))

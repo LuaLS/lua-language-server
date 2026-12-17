@@ -3,10 +3,13 @@ collectgarbage('param', 'minormul', 20)
 collectgarbage('param', 'minormajor', 100)
 collectgarbage('param', 'majorminor', 20)
 
----@class never
----@field never never
-
 require 'luals'
+
+local exitCode = require 'cli'.run()
+if exitCode ~= nil then
+    os.exit(exitCode, true)
+end
+
 require 'master'
 
 if ls.args.TEST then
@@ -36,6 +39,10 @@ ls.scope.watchFiles()
 
 local languageServer = require 'language-server'
 ls.server = languageServer.create()
-ls.server:start()
+if ls.args.SOCKET > 0 then
+    ls.server:start { transport = 'socket', port = ls.args.SOCKET }
+else
+    ls.server:start()
+end
 
 ls.eventLoop.start(nil, log.error)

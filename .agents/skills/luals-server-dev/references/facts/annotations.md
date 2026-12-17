@@ -1,5 +1,12 @@
 # 事实台账：注解诊断
 
+## 函数体内的受约束泛型和重载接收者
+
+- 断言：直接泛型形参在函数体内按约束读取，带重载时读取实现签名。冒号方法的重载显式包含 self 时，普通变参和命名变参均从接收者之后计数，点号声明保留第一个实参。
+- 证据：`test/feature/diagnostic-vm.lua` 覆盖表约束下合法传表、错误传整数、显式接收者的缺参边界，以及字符串和整数变参的正反例。修改前表参数分别读成 T 和 nil，冒号重载的第二个变参读成了第一个字符串。
+- 代码：`script/vm/signature.lua`、`script/vm/semantic.lua`、`script/feature/diagnostic/signature-info.lua`。
+- 状态：成立（2026-12-12）。
+
 ## F1 注解按连续注释行分组，`@class` 节点范围只覆盖类名
 
 - 断言：顶层注解通过 `ast.annotationGroups[注解节点]` 关联到注释分组，连续注释行（含无标签的 `---` 文档行）保持同组，空行或代码行断开分组；分组只挂在注解根节点上，其内部子节点没有分组。`---@class` 注解的节点为 `class` 类型，`ast.data` 为类名，范围只有类名的 token；属性、泛型与基础类型是它的子节点（`cat-attributes`、`cat-generics`、基础类型表达式）。`circle-doc-class` 诊断采用 class 节点范围，不延伸到继承类型表达式。`---@alias` 为 `cat-alias`，首子节点是 `cat-entry-name` 名称。注解类型名统一为 `cat-name`，含反引号的模板名保存在 `ast.data` 里。
@@ -11,6 +18,10 @@
 
 - 断言：函数的 `@param`/`@return` 注解只有在分组最后一个注解的结束行等于函数起始行减一时才视为该函数的签名注解；分组内有 `---` 文档行仍保持同组，但分组末行与函数之间存在空行或其它注释时不归属。`@param` 的单个注解只有一个 `cat-param-entry`，名称是首子节点 `cat-entry-name`；`@return` 的多个类型是多个 `cat-return-entry`，各对应一个返回值。方法语法声明的函数没有隐式 `self` 形参节点，判定文档参数时需要显式补充。
 - 证据：`test/feature/diagnostic-vm.lua`（`undefined-doc-param` 的未定义与已定义对照、方法 `self`、`incomplete-signature-doc` 的缺参数与多返回值）。
+
+2026-12-12 补充：返回语句的唯一表达式为函数字面量时，上方签名注解绑定到该函数。`test/feature/diagnostic-vm.lua` 验证可选返回不再报 `implicit-return`，而必填返回落尾会报 `missing-return`。
+
+调用实参的独立注解组：`@return` 紧贴直接函数字面量实参时按组内顺序声明返回槽，交给同一签名检查。行尾注解、隔空行、先遇到非函数实参都不建立归属；注解也不传入内层回调。`test/feature/diagnostic-vm.lua` 验证这些边界及多槽位的必需返回检查。实现由 `script/parser/expression.lua` 记录归属、`script/vm/ast.lua` 绑定到函数签名，不从调用方类型推定显式注解。
 - 代码：`script/feature/diagnostic/providers/undefined-doc-param.lua`、`script/feature/diagnostic/providers/incomplete-signature-doc.lua`；行号比较使用 `script/feature/diagnostic/text.lua` 的 `rowOf`。
 - 状态：成立（2026-12-03）。
 
@@ -20,6 +31,8 @@
 - 证据：`test/parser/snapshot.lua`、`test/feature/diagnostic-vm.lua`（两种行尾写法、同行不同函数、非函数块、重载、同步调用点）。
 - 代码：`script/parser/init.lua`、`script/parser/expression.lua`、`script/vm/signature.lua`。
 - 状态：成立（2026-12-03）。目标工程的现有扫描入口仅报告语法错误，`await-in-sync` 基线不可测。
+- 前置标记：紧贴 `return` 的 `---@async` 可绑定唯一直接返回的函数字面量，函数体中嵌套的同步回调不影响归属。证据：`test/feature/diagnostic-vm.lua`；目标工程 `a58fc7b01` 复扫只移除 5 条 `await-in-sync`。
+- 调用标记：紧贴调用或续行方法链的 `---@async` 识别该调用唯一的直接函数字面量参数，标记不传播到内层回调或后续链节。证据：`test/feature/diagnostic-vm.lua`；目标工程再移除 7 条 `await-in-sync`，该码清零。
 
 ## F4 泛型签名返回记录的具名字段保留来源
 
@@ -48,3 +61,16 @@
 - 证据：`test/feature/diagnostic-vm.lua`（精确标记无注解全局函数声明范围）。
 - 代码：`script/feature/diagnostic/providers/missing-global-doc.lua` 使用函数声明节点范围。
 - 状态：成立（2026-12-05）；按确认结果兼容旧回归范围。
+
+## Custom 签名转发与接收者
+
+- 断言：`Constructor<T, Method>` 通过通用成员查询和签名变换转发方法的参数，省略接收者，返回目标类型。冒号方法的隐式接收者不占参数槽，点号方法或函数类型可以显式提供首槽 `self`。未知方法或循环引用不生成签名。
+- 证据：`test/vm/forward-signature.lua` 验证可选参数、变参、重载、跨文件泛型约束及其替换和撤销。`test/feature/constructor.lua` 使用生成的内置库检查悬浮、签名帮助、参数数量和错误类型位置。
+- 代码：`script/vm/annotation.lua` 提供 `c.member` 和 `c.signature`。`script/vm/signature.lua` 重建独立返回槽，`script/vm/signature-overload.lua` 处理重载及可调用值。原始调用诊断直接拒绝包裹签名的别名，改为通过 VM 解析后，错误参数会被报告。
+- 状态：成立。
+
+## 运算符声明（2026-12-14）
+
+- `test/vm/operator.lua` 验证独立声明、原生计算、原方向优先、反向回退、类内简写、继承、类表调用和泛型返回。仅凭结构可赋值会把普通加法和拼接误判为无关类的运算，操作数必须保留类声明身份。
+- `test/feature/diagnostic-vm.lua` 验证未知名称及比较返回类型定位，兼容省略参数的类内声明。
+- `test/vm/operator.lua` 验证声明为 number 的操作数也优先执行内建数值规则。无法确定整数或浮点时保留 number，位运算为 integer，普通除法为 float。

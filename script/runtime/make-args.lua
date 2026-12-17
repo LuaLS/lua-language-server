@@ -3,17 +3,29 @@ local platform  = require 'bee.platform'
 
 --启动时的命令行参数
 ---@class LuaLS.Args
+---@field HELP? boolean
+---@field VERSION? boolean
+---@field CHECK_FORMAT? string
+---@field QUIET? boolean
+---@field NUM_THREADS? integer
+---@field VISUALIZE? string
+---@field LUA_VER? string
+---@field DOC_OUT_PATH? string
+---@field DOC_UPDATE? boolean|string
 ls.args = {
     -- 指定日志输出目录，默认为 `./log`
     LOGPATH = '$ROOT_PATH/log',
     -- 指定meta文件的生成目录，默认为 `./meta`
     METAPATH = '$ROOT_PATH/meta',
     -- 初始日志路径
-    LOGFILE = '$LOG_PATH/service.log',
+    ---@type string|false
+    LOGFILE = false,
     -- 是否为开发模式
     DEVELOP = false,
     -- 追踪RPC
     TRACE_RPC = false,
+    -- 可选的本机 Tracy 性能采集
+    TRACY = false,
     -- 调试器端口号，默认为 11411
     DBGPORT = 11411,
     -- 调试器地址，默认为 '127.0.0.1'
@@ -42,7 +54,8 @@ ls.args = {
     ---@type 'Error' | 'Warning' | 'Information' | 'Hint'
     CHECKLEVEL = 'Warning',
     -- 诊断报告生成的文件路径（json），默认为 `$LOGPATH/check.json`
-    CHECK_OUT_PATH = '$LOGPATH/check.json',
+    ---@type string|false
+    CHECK_OUT_PATH = false,
 
     -- 命令行：生成文档
     DOC = '',
@@ -73,4 +86,17 @@ ls.args = {
     ---@type boolean|string
     BASELINE = false,
 }
-ls.util.tableMerge(ls.args, argparser.parse(arg, true))
+local parsed = argparser.parse(arg, true)
+for name, key in pairs {
+    CHECK_LEVEL = 'CHECKLEVEL',
+    CONFIG_PATH = 'CONFIGPATH',
+    LOG_PATH = 'LOGPATH',
+    LOG_LEVEL = 'LOGLEVEL',
+    META_PATH = 'METAPATH',
+} do
+    if parsed[name] ~= nil then
+        parsed[key] = parsed[name]
+    end
+end
+ls.util.tableMerge(ls.args, parsed)
+return parsed

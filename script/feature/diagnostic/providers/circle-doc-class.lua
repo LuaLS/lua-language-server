@@ -8,35 +8,39 @@ local function circleDocClassProvider(param, callback)
     local ast = param.ast
     local classNodes = {}
     local extendsMap = {}
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'class' then
-            local name = ast.data[node]
-            classNodes[name] = node
-            local bases = {}
-            for _, base in ipairs(docType.classBases(ast, node)) do
-                local target = base
-                while ast.kind[target] == 'cat-paren' do
-                    local child = ast.first[target]
-                    if not child then
-                        break
-                    end
-                    target = child
+    local checkpoint = ls.await.step(500)
+    for _, node in ipairs(param.nodes['class'] or {}) do
+        checkpoint()
+        local name = ast.data[node]
+        classNodes[name] = node
+        local bases = {}
+        for _, base in ipairs(docType.classBases(ast, node)) do
+            checkpoint()
+            local target = base
+            while ast.kind[target] == 'cat-paren' do
+                local child = ast.first[target]
+                if not child then
+                    break
                 end
-                if ast.kind[target] == 'cat-name' then
-                    bases[#bases+1] = ast.data[target]
-                end
+                target = child
             end
-            if #bases > 0 then
-                extendsMap[name] = bases
+            if ast.kind[target] == 'cat-name' then
+                bases[#bases+1] = ast.data[target]
             end
+        end
+        if #bases > 0 then
+            extendsMap[name] = bases
         end
     end
     for name, node in pairs(classNodes) do
+        checkpoint()
         local visited = { [name] = true }
+        ---@async
         ---@param current string
         ---@return boolean
         local function walk(current)
             for _, next in ipairs(extendsMap[current] or {}) do
+                checkpoint()
                 if next == name then
                     return true
                 end
@@ -56,7 +60,7 @@ local function circleDocClassProvider(param, callback)
                 level   = 0,
                 start   = start,
                 finish  = finish,
-                message = 'Circle of doc class `{}`.' % { name },
+                message = ~'Circle of doc class `{}`.' % { name },
             }
         end
     end

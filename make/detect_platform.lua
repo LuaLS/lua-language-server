@@ -49,6 +49,7 @@ local ARCH <const> = {
     x86_64 = 'x64',
     i686 = 'ia32',
     arm64 = 'arm64',
+    aarch64 = 'arm64',
 }
 
 local function detectArch()

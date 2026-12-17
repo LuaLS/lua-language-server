@@ -39,6 +39,28 @@ See [installation instructions on our website](https://luals.github.io/#install)
 [![Install for NeoVim](https://img.shields.io/badge/NeoVim-Install-blue?style=for-the-badge&logo=neovim "Install for NeoVim")](https://luals.github.io/#neovim-install)
 [![Other](https://img.shields.io/badge/Other-Install-blue?style=for-the-badge&logo=windowsterminal "Install for command line")](https://luals.github.io/#other-install)
 
+### Command line
+
+Run `lua-language-server --help` for the available commands and `--version` for the server version.
+
+```sh
+lua-language-server --check=. --check-level=Warning
+lua-language-server --check=. --check-format=json --check-out-path=check.json --quiet
+lua-language-server --doc=. --doc-out-path=docs
+lua-language-server --doc-update=docs
+lua-language-server --visualize=example.lua --lua-ver="Lua 5.4" > ast.dot
+```
+
+`--check` checks project and shared sources. It loads dependencies and the standard library for analysis. Diagnostics restricted to open files also run on the selected sources. Choose `Error`, `Warning` (default), `Information` or `Hint` as the minimum severity. A successful check returns 0, findings return 1 and command or report errors return 2. The JSON report maps file URIs to diagnostics with zero-based UTF-16 ranges. Its default location is `check.json` in the log directory. `--num-threads` controls parser workers.
+
+`--doc` exports project declarations to `doc.json` and `doc.md`. `--doc-update` uses the project path saved in `doc.json`. `--visualize` writes Graphviz DOT for a Lua syntax tree to standard output.
+
+Use hyphens in new command lines. Legacy spellings such as `--checklevel`, `--check_format` and `--doc_update` still work.
+
+### Generate editor settings and JSON schemas
+
+Run `lua-language-server --build-config` to generate VS Code settings, English and Simplified Chinese translations, and JSON schemas for `.luarc.json` and `.luarc.jsonc` in `tmp/config/`. Use `--build-config=<directory>` to [update an existing extension manifest](tools/README.md) in place.
+
 ### Community Install Methods
 The install methods below are maintained by community members.
 
@@ -82,13 +104,14 @@ The language server had **opt-in** telemetry that collected usage data and sent 
 ## Contributors
 ![GitHub Contributors Image](https://contrib.rocks/image?repo=sumneko/lua-language-server)
 
-## Credit
+## Credits
 Software that the language server (or the development of it) uses:
 
 * [bee.lua](https://github.com/actboy168/bee.lua)
 * [luamake](https://github.com/actboy168/luamake)
 * [LPegLabel](https://github.com/sqmedeiros/lpeglabel)
 * [LuaParser](https://github.com/LuaLS/LuaParser)
+* [Tracy](https://github.com/wolfpld/tracy) for optional performance profiling
 * [ScreenToGif](https://github.com/NickeManarin/ScreenToGif)
 * [vscode-languageclient](https://github.com/microsoft/vscode-languageserver-node)
 * [lua.tmbundle](https://github.com/textmate/lua.tmbundle)

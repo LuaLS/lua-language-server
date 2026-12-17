@@ -3,10 +3,12 @@ local guide = require 'parser.guide'
 ---@alias Feature.Diagnostic.Declaration { start: integer, node?: integer, name?: string }
 
 --- 收集每个块直接声明的局部名，含参数与循环变量。
+---@async
 ---@param ast LuaParser.Ast
 ---@return table<integer, Feature.Diagnostic.Declaration[]>
 local function collectDeclarations(ast)
     local declarations = {}
+    local checkpoint = ls.await.step(500)
 
     ---@param block? integer
     ---@param name? integer
@@ -25,10 +27,12 @@ local function collectDeclarations(ast)
         }
     end
 
+    ---@async
     ---@param block integer
     local function scanBlock(block)
         local statement = ast.first[block]
         while statement do
+            checkpoint()
             local kind = ast.kind[statement]
             if kind == 'local' then
                 local name = ast.first[statement]
@@ -36,6 +40,7 @@ local function collectDeclarations(ast)
                     name = ast.next[name]
                 end
                 while name and ast.kind[name] == 'name' do
+                    checkpoint()
                     add(block, name)
                     name = ast.next[name]
                 end
@@ -48,6 +53,7 @@ local function collectDeclarations(ast)
 
     scanBlock(ast.root)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if kind == 'block' or kind == 'do' then
             scanBlock(node)
         elseif kind == 'function' then
@@ -55,6 +61,7 @@ local function collectDeclarations(ast)
             local body = parameters and ast.next[parameters]
             local parameter = parameters and ast.first[parameters]
             while parameter do
+                checkpoint()
                 local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
                 add(body, name)
                 parameter = ast.next[parameter]
@@ -64,6 +71,7 @@ local function collectDeclarations(ast)
             local body
             local names = {}
             while child do
+                checkpoint()
                 if ast.kind[child] == 'name' then
                     names[#names+1] = child
                 end
@@ -106,12 +114,15 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function redefinedLocalProvider(param, callback)
     local ast = param.ast
+    local checkpoint = ls.await.step(500)
     for _, declarations in pairs(collectDeclarations(ast)) do
+        checkpoint()
         table.sort(declarations, function (a, b)
             return a.start < b.start
         end)
         local seen = {}
         for _, declaration in ipairs(declarations) do
+            checkpoint()
             local node = declaration.node
             local name = node and ast.data[node] or declaration.name
             if name then
@@ -123,7 +134,7 @@ local function redefinedLocalProvider(param, callback)
                             level   = 0,
                             start   = start,
                             finish  = finish,
-                            message = 'Redefined local `{}`.' % { name },
+                            message = ~'Redefined local `{}`.' % { name },
                         }
                     end
                 else

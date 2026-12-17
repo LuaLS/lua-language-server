@@ -9,6 +9,55 @@ local escapes = {
     ['\\'] = '\\', ['"'] = '"', ["'"] = "'", ['`'] = '`',
 }
 
+---@param text string
+---@param boundary integer # 反斜杠的 1 基下标
+---@return integer cursor
+---@return string? value
+---@return integer? minimum
+local function decodeEscape(text, boundary)
+    local escapeStart = boundary + 1
+    local escape = text:sub(escapeStart, escapeStart)
+    local value = escapes[escape]
+    local minimum
+    local cursor = escapeStart + #escape
+    if escape == '\r' or escape == '\n' then
+        local following = text:sub(cursor, cursor)
+        if (following == '\r' or following == '\n') and following ~= escape then
+            cursor = cursor + 1
+        end
+        value = '\n'
+    elseif escape == 'z' then
+        cursor = text:match('^%s*()', cursor)
+        value = ''
+    elseif escape == 'x' then
+        local digits = text:match('^%x%x', cursor)
+        local byte = digits and tonumber(digits, 16)
+        if byte then
+            cursor = cursor + 2
+            value = string.char(byte)
+            minimum = 2
+        end
+    elseif escape == 'u' then
+        local digits, finish = text:match('^{0*(%x+)}()', cursor)
+        if digits then
+            cursor = finish
+            local codepoint = #digits <= 8 and tonumber(digits, 16)
+            minimum = codepoint and codepoint > 0x10FFFF and codepoint <= 0x7FFFFFFF and 4 or 3
+            if codepoint and codepoint <= 0x7FFFFFFF then
+                value = utf8.char(codepoint)
+            end
+        end
+    elseif escape:match('%d') then
+        local digits = text:match('^%d%d?%d?', escapeStart)
+        cursor = escapeStart + #digits
+        local byte = tonumber(digits)
+        if byte and byte <= 255 then
+            value = string.char(byte)
+        end
+    end
+    return cursor, value, minimum
+end
+
 --- 扫描短字符串并解码转义，遇到错误时通过回调报告。
 ---@param text string
 ---@param start integer # 开引号的零基字节偏移
@@ -32,45 +81,8 @@ function Lexer:scanShortString(text, start, quote, minor, report)
             return table.concat(pieces), boundary - 1
         end
 
-        local escapeStart = boundary + 1
-        local escape = text:sub(escapeStart, escapeStart)
-        local value = escapes[escape]
-        local minimum
-        cursor = escapeStart + #escape
-        if escape == '\r' or escape == '\n' then
-            local following = text:sub(cursor, cursor)
-            if (following == '\r' or following == '\n') and following ~= escape then
-                cursor = cursor + 1
-            end
-            value = '\n'
-        elseif escape == 'z' then
-            cursor = text:match('^%s*()', cursor)
-            value = ''
-        elseif escape == 'x' then
-            local digits = text:match('^%x%x', cursor)
-            if digits then
-                cursor = cursor + #digits
-                value = string.char(tonumber(digits, 16))
-                minimum = 2
-            end
-        elseif escape == 'u' then
-            local digits, finish = text:match('^{0*(%x+)}()', cursor)
-            if digits then
-                cursor = finish
-                local codepoint = #digits <= 8 and tonumber(digits, 16)
-                minimum = codepoint and codepoint > 0x10FFFF and codepoint <= 0x7FFFFFFF and 4 or 3
-                if codepoint and codepoint <= 0x7FFFFFFF then
-                    value = utf8.char(codepoint)
-                end
-            end
-        elseif escape:match('%d') then
-            local digits = text:match('^%d%d?%d?', escapeStart)
-            cursor = escapeStart + #digits
-            local byte = tonumber(digits)
-            if byte and byte <= 255 then
-                value = string.char(byte)
-            end
-        end
+        local value, minimum
+        cursor, value, minimum = decodeEscape(text, boundary)
         if minimum and minor < minimum then
             report('unsupported-version-symbol', text:sub(boundary, cursor - 1), boundary - 1)
         end
@@ -267,11 +279,13 @@ end
 ---@param body string
 ---@return table<string, string>? sections
 ---@return integer? invalid # 无效段标记的零基偏移
-function Lexer:splitCustomAlias(body)
+---@param starts? table<string, integer>
+function Lexer:splitCustomAlias(body, starts)
     local tokens = self:parse(body)
     local sections = {}
     local allowed = { value = true, definition = true, hover = true, completion = true }
-    local section, contentStart
+    ---@type { name: string, start: integer }?
+    local section
     local function ignoreError() end
     while true do
         local token, _, start = tokens:peek()
@@ -286,7 +300,7 @@ function Lexer:splitCustomAlias(body)
                 if not name then
                     name, nextLine = body:match('^@([%a_][%w_]*)[ \t]*()$', start + 1)
                 end
-                if name and nextLine then
+                if name and type(nextLine) == 'number' then
                     local lineStart = start + 1
                     while lineStart > 1 and body:sub(lineStart - 1, lineStart - 1):match('[ \t]') do
                         lineStart = lineStart - 1
@@ -294,15 +308,19 @@ function Lexer:splitCustomAlias(body)
                     local previous = body:sub(lineStart - 1, lineStart - 1)
                     if lineStart == 1 or previous == '\n' or previous == '\r' then
                         if section then
-                            sections[section] = body:sub(contentStart, lineStart - 1)
+                            sections[section.name] = body:sub(section.start, lineStart - 1)
                         elseif body:sub(1, lineStart - 1):find('%S') then
                             return nil, start
                         end
                         if not allowed[name] or sections[name] then
                             return nil, start
                         end
-                        section = name
-                        contentStart = body:match('^\r\n()', nextLine) or body:match('^[\r\n]()', nextLine) or nextLine
+                        local _, newlineEnd = body:find('^\r\n', nextLine)
+                        if not newlineEnd then
+                            _, newlineEnd = body:find('^[\r\n]', nextLine)
+                        end
+                        section = { name = name, start = newlineEnd and newlineEnd + 1 or nextLine }
+                        if starts then starts[name] = section.start end
                     end
                 end
             end
@@ -310,9 +328,10 @@ function Lexer:splitCustomAlias(body)
         end
     end
     if section then
-        sections[section] = body:sub(contentStart)
+        sections[section.name] = body:sub(section.start)
     elseif body:find('%S') then
         sections.value = body
+        if starts then starts.value = 1 end
     end
     return sections
 end
@@ -605,6 +624,41 @@ end
 ---@return boolean
 function API.isWord(str)
     return Lexer.Word:match(str) == #str + 1
+end
+
+---@alias Lexer.StringSpan { first: integer, after: integer, start: integer, finish: integer }
+
+--- 记录字面量的内容起点和转义边界。解码值从 1 计数，源码从 0 计数，终点均不包含。
+---@param raw string # 含引号或长括号的字面量原文
+---@return Lexer.StringSpan[]
+function API.stringSpans(raw)
+    local content = raw:match('^%[=*%[\r?\n?()')
+    local base = (content or 2) - 1
+    ---@type Lexer.StringSpan[]
+    local spans = { { first = 1, after = 1, start = base, finish = base } }
+
+    ---@param start integer
+    ---@param finish integer
+    ---@param length integer
+    local function record(start, finish, length)
+        local previous = spans[#spans]
+        local first = previous.after + start - previous.finish
+        spans[#spans+1] = { first = first, after = first + length, start = start, finish = finish }
+    end
+
+    if content then
+        for pos in raw:gmatch('()\r\n', content) do
+            record(pos - 1, pos + 1, 1)
+        end
+    else
+        local slash = raw:find('\\', 2, true)
+        while slash do
+            local cursor, value = decodeEscape(raw, slash)
+            record(slash - 1, cursor - 1, value and #value or 0)
+            slash = raw:find('\\', cursor, true)
+        end
+    end
+    return spans
 end
 
 return API

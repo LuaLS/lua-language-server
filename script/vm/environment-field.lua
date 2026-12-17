@@ -1,0 +1,610 @@
+local guide = require 'parser.guide'
+
+--- 把基础表值已有的字段并入写入树；无法确定字段时报告不完整。
+---@param tree table
+---@param value? VM.Value
+---@return boolean
+local function seedFieldTree(tree, value)
+    if value == nil then
+        return true
+    end
+    if type(value) == 'table' and getmetatable(value) == nil then
+        for key, fieldValue in pairs(value) do
+            if type(key) ~= 'string' and type(key) ~= 'number' then
+                return false
+            end
+            tree[key] = { value = fieldValue, leaf = true }
+        end
+        return true
+    end
+    local abstract = ls.vm.asType(value)
+    if not abstract or abstract.type ~= 'table' or abstract.array or abstract.tuple then
+        return false
+    end
+    if abstract.fields then
+        for _, field in ipairs(abstract.fields) do
+            tree[field.name] = { value = field.value, leaf = true }
+        end
+    end
+    if abstract.indexers then
+        for _, field in ipairs(abstract.indexers) do
+            local key = field.key
+            if type(key) == 'string' or type(key) == 'number' then
+                tree[key] = { value = field.value, leaf = true }
+            else
+                return false
+            end
+        end
+    elseif abstract.indexer then
+        local key = abstract.indexer[1]
+        if type(key) == 'string' or type(key) == 'number' then
+            tree[key] = { value = abstract.indexer[2], leaf = true }
+        else
+            return false
+        end
+    end
+    return true
+end
+
+--- 沿写入路径取下层节点；遇到基础表值的叶节点时展开为子节点。
+---@param node table
+---@param key string|number|boolean
+---@return table?
+local function descendFieldTree(node, key)
+    local child = node[key]
+    if not child then
+        child = {}
+        node[key] = child
+        return child
+    end
+    if child.leaf ~= true then
+        return child
+    end
+    local value = child.value
+    if type(value) ~= 'table' or getmetatable(value) ~= nil then
+        return nil
+    end
+    local expanded = {}
+    for innerKey, innerValue in pairs(value) do
+        if type(innerKey) ~= 'string' and type(innerKey) ~= 'number' then
+            return nil
+        end
+        expanded[innerKey] = { value = innerValue, leaf = true }
+    end
+    node[key] = expanded
+    return expanded
+end
+
+local ownerKey = {}
+
+---@param plan VM.SharedFieldPlan
+---@param owners table
+---@param uri Uri
+---@param entries VM.GlobalFieldWrite[]
+---@param source Uri
+---@param name string
+---@param first integer
+---@param last integer
+local function collectFieldWrites(plan, owners, uri, entries, source, name, first, last)
+    local levels = plan.levels
+    local covered = {}
+    for i = #entries, 1, -1 do
+        local entry = entries[i]
+        if entry.name ~= name or entry.finish <= first or entry.finish > last then
+            goto continue
+        end
+        local path = entry.path
+        local node = covered
+        for index, key in ipairs(path) do
+            if node[key] == true then
+                goto continue
+            end
+            if index == #path then
+                node[key] = true
+            else
+                node[key] = node[key] or {}
+                node = node[key]
+            end
+        end
+        local owner = owners
+        for _, key in ipairs(path) do
+            owner[key] = owner[key] or {}
+            owner = owner[key]
+        end
+        if owner[ownerKey] then
+            if owner[ownerKey] ~= uri then
+                plan.conflicts[path[1]] = true
+            end
+            goto continue
+        end
+        owner[ownerKey] = source
+        while #levels < #path do
+            levels[#levels+1] = {}
+        end
+        local level = levels[#path]
+        level[#level+1] = { source = source, entry = entry }
+        ::continue::
+    end
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param source Uri
+---@param entry VM.GlobalFieldWrite
+---@return VM.Value?
+---@return boolean
+local function sharedMemberValue(context, uri, source, entry)
+    if type(entry.initializer) ~= 'number' then
+        return nil, true
+    end
+    local node = entry.initializer
+    local ast = assert(context.vm.files[source])
+    if ast.kind[node] == 'read' then
+        local graph = assert(context.vm:getBindings(source))
+        local binding = graph.definitions[node]
+        local initializer = binding and graph.declaredInitializers[binding]
+        if  ast.kind[initializer] == 'function'
+        and not graph.declaredTypes[binding]
+        and not graph.castTargets[binding]
+        and not graph.reassignedLocals[binding]
+        and not graph.capturedWrites[binding]
+        and graph.localOwners[binding] == ast.root
+        and graph.fieldWritesByNode[entry.target]?.scope == ast.root
+        and not graph.fieldWritesByNode[entry.target]?.conditional then
+            return ls.vm.evaluateNode(context, source, initializer)
+        end
+    end
+    local value, complete = ls.vm.evaluateNode(context, source, node, entry.returnIndex)
+    if complete and source ~= uri and type(value) == 'table' and not getmetatable(value) then
+        local graph = assert(context.vm:getBindings(source))
+        local binding = graph.definitions[node]
+        local class = binding and graph.classTypes[binding]
+        if class and not graph.reassignedLocals[binding] then
+            return ls.vm.evaluateType(context.vm, source, class)
+        end
+    end
+    return value, complete
+end
+
+---@class VM.SharedFieldPlan
+---@field bases { source: Uri, write: VM.GlobalWrite, declared?: integer }[]
+---@field levels { source: Uri, entry: VM.GlobalFieldWrite }[][]
+---@field conflicts table<string|number|boolean, true>
+
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@param writes? table<Uri, integer>
+---@param offset integer
+---@return VM.SharedFieldPlan
+local function planFieldWrites(vm, uri, name, writes, offset)
+    local declarations = vm:getDeclarations('global:' .. name) or {}
+    local sources = {}
+    for source in pairs(writes or { [uri] = true }) do
+        sources[#sources+1] = source
+    end
+    table.sort(sources, function (a, b)
+        if a == uri or b == uri then
+            return a == uri and b ~= uri
+        end
+        return a < b
+    end)
+    ---@type VM.SharedFieldPlan
+    local plan = { bases = {}, levels = {}, conflicts = {} }
+    local owners = {}
+    for _, source in ipairs(sources) do
+        local graph = vm:getBindings(source)
+        local base, baseNode
+        for _, node in ipairs(declarations[source] or {}) do
+            local write = graph?.globalWrites?[node]
+            if  write
+            and not graph?.globalFieldWritesByNode?[node]
+            and (source ~= uri or write.finish <= offset)
+            and (not base or base.finish <= write.finish)
+            then
+                base, baseNode = write, node
+            end
+        end
+        if base then
+            plan.bases[#plan.bases+1] = { source = source, write = base, declared = graph?.declaredTypes[baseNode] }
+        end
+        if graph?.globalFieldWrites then
+            local last = source == uri and offset or math.maxinteger
+            collectFieldWrites(plan, owners, uri, graph.globalFieldWrites, source, name, base?.finish or -1, last)
+        end
+    end
+    return plan
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param plan VM.SharedFieldPlan
+---@param fieldKey? string
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
+    if plan.conflicts[fieldKey] or not fieldKey and next(plan.conflicts) then
+        return nil, false
+    end
+    local vm = context.vm
+    local tree = {}
+    local found = #plan.levels > 0
+    for _, item in ipairs(plan.bases) do
+        local source, base, declared = item.source, item.write, item.declared
+        local value
+        local complete = true
+        if declared then
+            value, complete = ls.vm.evaluateType(vm, source, declared)
+        elseif base.initializer == false then
+            complete = false
+        elseif type(base.initializer) == 'number' then
+            local initializer = base.initializer
+            ---@cast initializer integer
+            local sourceAst = assert(vm.files[source])
+            if fieldKey and sourceAst.kind[initializer] == 'table' then
+                value, complete = ls.vm.evaluateTable(context, source, sourceAst, initializer, fieldKey)
+            else
+                value, complete = ls.vm.evaluateNode(context, source, initializer, base.returnIndex)
+            end
+        end
+        if not complete then
+            return nil, false
+        end
+        if not seedFieldTree(tree, value) then
+            return nil, false
+        end
+        if next(tree) then
+            found = true
+        end
+    end
+    for _, level in ipairs(plan.levels) do
+        for _, pending in ipairs(level) do
+            local source, entry = pending.source, pending.entry
+            if fieldKey and entry.path[1] ~= fieldKey then
+                goto continue
+            end
+            local node = tree
+            for index = 1, #entry.path - 1 do
+                local child = descendFieldTree(node, entry.path[index])
+                if not child then
+                    return nil, false
+                end
+                node = child
+            end
+            local key = entry.path[#entry.path]
+            local value, complete = sharedMemberValue(context, uri, source, entry)
+            if not complete then
+                return nil, false
+            end
+            node[key] = { value = value, leaf = true }
+            ::continue::
+        end
+    end
+    if not found then
+        return nil, true
+    end
+    local build
+    ---@param child table
+    ---@return VM.Value
+    local function childValue(child)
+        if child.leaf == true then
+            return child.value
+        end
+        return build(child)
+    end
+    ---@param node table
+    ---@return VM.Value
+    function build(node)
+        local names, indexes = {}, {}
+        for key in pairs(node) do
+            if type(key) == 'string' then
+                names[#names+1] = key
+            else
+                indexes[#indexes+1] = key
+            end
+        end
+        table.sort(names, ls.util.stringLess)
+        table.sort(indexes)
+        local fields = {}
+        local indexers = {}
+        for _, key in ipairs(indexes) do
+            indexers[#indexers+1] = {
+                key = key,
+                value = childValue(node[key]),
+            }
+        end
+        for _, key in ipairs(names) do
+            fields[#fields+1] = {
+                name = key,
+                value = childValue(node[key]),
+            }
+        end
+        if #indexers > 0 then
+            local result = ls.vm.createMultiIndexTable(indexers)
+            if #fields > 0 then
+                result.fields = fields
+            end
+            return result
+        end
+        return ls.vm.createRecord(fields)
+    end
+    return build(tree), true
+end
+
+---@param context VM.Evaluation
+---@param targetUri Uri
+---@param target integer
+---@param fieldKey? string
+---@return VM.Value? value
+---@return boolean complete
+local function evaluateGlobalWrite(context, targetUri, target, fieldKey)
+    local vm = context.vm
+    local graph = vm:getBindings(targetUri)
+    local declared = graph?.declaredTypes?[target]
+    if declared then
+        return ls.vm.evaluateType(vm, targetUri, declared)
+    end
+    local write = graph?.globalWrites?[target] or graph?.fieldWritesByNode[target] or graph?.confirmedGlobals?[target]
+    if not write or write.initializer == false then
+        return nil, false
+    end
+    if write.initializer == true then
+        return nil, true
+    end
+    local value, complete = ls.vm.evaluateNode(context, targetUri, write.initializer, write.returnIndex)
+    if fieldKey and not complete then
+        local ast = assert(vm.files[targetUri])
+        if ast.kind[write.initializer] == 'table' then
+            return ls.vm.evaluateTable(context, targetUri, ast, write.initializer, fieldKey)
+        end
+    end
+    return value, complete
+end
+
+---@class VM.SharedFieldCache
+---@field uri? Uri
+---@field finish integer
+---@field plan? VM.SharedFieldPlan
+---@field fields table<string, VM.Value>
+---@field whole? VM.Value
+
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@param offset integer
+---@return VM.SharedFieldCache?
+local function sharedFieldCache(vm, uri, name, offset)
+    local members = vm:getDeclarations('global-member:' .. name)
+    if not members or vm:getDeclarations('field-write:' .. name)
+    or vm:getDeclarations('write-key:' .. name) and vm:getDeclarations('writes:declaration') then
+        return nil
+    end
+    local declarations = vm:getDeclarations('global:' .. name)?[uri]
+    local source, finish = nil, 0
+    if declarations or members[uri] then
+        local graph = assert(vm:getBindings(uri))
+        if next(graph.implicitEnvironmentWrites) then return nil end
+        source = uri
+        for _, node in ipairs(declarations or {}) do
+            local write = graph.globalWrites?[node]
+            if write and write.finish <= offset and write.finish > finish then
+                finish = write.finish
+            end
+        end
+        for _, entry in ipairs(graph.globalFieldWrites or {}) do
+            if entry.name == name and entry.finish <= offset and entry.finish > finish then
+                finish = entry.finish
+            end
+        end
+    end
+    local cache = vm.sharedFieldValues[name]
+    if not cache or cache.uri ~= source or cache.finish ~= finish then
+        cache = { uri = source, finish = finish, fields = {} }
+        vm.sharedFieldValues[name] = cache
+    end
+    return cache
+end
+
+--- 读取共享环境中在该位置可见的字段值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@param offset? integer
+---@param fieldKey? string 仅展开该字段及其子路径
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fieldKey)
+    local vm = context.vm
+    if vm.resolveEnvironment then
+        local value, complete = vm.resolveEnvironment(context, uri, nodeId, name)
+        if complete ~= nil then return value, complete end
+    end
+    local ast = assert(vm.files[uri])
+    offset = offset or guide.getRange(ast, nodeId)
+    local cache = sharedFieldCache(vm, uri, name, offset)
+    if cache then
+        local cached = cache.whole or cache.fields[fieldKey]
+        if cached then
+            return cached, true
+        end
+    end
+    local function readTable(writes)
+        local plan = cache?.plan or planFieldWrites(vm, uri, name, writes, offset)
+        if cache then
+            cache.plan = plan
+        end
+        local value, complete = evaluateGlobalFieldTable(context, uri, plan, fieldKey)
+        if cache and complete and value ~= nil then
+            if fieldKey then
+                cache.fields[fieldKey] = value
+            else
+                cache.whole = value
+            end
+        end
+        return value, complete
+    end
+    if cache?.plan then
+        return readTable()
+    end
+    local writes = vm:getSharedEnvironmentWrites(uri, nodeId, name, offset)
+    if not writes then
+        return evaluateGlobalFieldTable(context, uri, planFieldWrites(vm, uri, name, nil, offset), fieldKey)
+    end
+    for source, target in pairs(writes) do
+        local sourceGraph = vm:getBindings(source)
+        local fieldWrite = sourceGraph?.globalFieldWritesByNode?[target]
+        if fieldWrite and fieldWrite.name == name then
+            return readTable(writes)
+        else
+            local baseWrite = sourceGraph?.globalWrites?[target]
+                or sourceGraph?.fieldWritesByNode?[target]
+            local baseFinish = baseWrite?.finish
+            for _, entry in ipairs(sourceGraph?.globalFieldWrites or {}) do
+                if  entry.name == name
+                and (source ~= uri or entry.finish <= offset)
+                and (not baseFinish or baseFinish < entry.finish) then
+                    return readTable(writes)
+                end
+            end
+        end
+    end
+    local target = writes[uri]
+    if target then
+        return evaluateGlobalWrite(context, uri, target, fieldKey)
+    end
+    -- 文件之间没有执行顺序。多个来源必须都恢复到同一个函数对象。
+    local value, found
+    for source, node in pairs(writes) do
+        local candidate, complete = evaluateGlobalWrite(context, source, node, fieldKey)
+        if not complete then
+            return nil, false
+        end
+        if found and (not ls.vm.isFunctionSignature(candidate) or not rawequal(value, candidate)) then
+            return nil, false
+        end
+        value, found = candidate, true
+    end
+    return value, true
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param target integer
+---@return boolean
+local function mayUseSharedEnvironment(context, uri, target)
+    local environment, complete = ls.vm.evaluateReadEnvironment(context, uri, target)
+    if not complete then
+        return false
+    end
+    if environment == context.vm.environment then
+        return true
+    end
+    local members = ls.vm.asUnion(environment)
+    if members then
+        for _, member in members:each() do
+            if member == context.vm.environment then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--- 先匹配写入的名称，再求接收者，避免为无关字段展开整张全局表。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param target integer
+---@param name string
+---@return boolean
+local function writesEnvironmentName(context, uri, ast, target, name)
+    if ast.kind[target] == 'read' then
+        return ast.data[target] == name and mayUseSharedEnvironment(context, uri, target)
+    end
+    local receiver = ast.kind[target] == 'field' and ast.first[target]
+    if not receiver or ast.data[ast.next[receiver]] ~= name then
+        return false
+    end
+    local value, complete = ls.vm.evaluateNode(context, uri, receiver)
+    return complete and value == context.vm.environment
+end
+
+--- 应用共享环境裸名读点可达的类型转换。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
+    local receiver = ast.first[nodeId]
+    local name = ast.kind[nodeId] == 'read' and ast.data[nodeId]
+              or receiver and ast.data[ast.next[receiver]]
+    if not context.vm:getBindings(uri)?.environmentCastNames[name] then
+        return value, true
+    end
+    local writes = context.vm:getGraph(uri)?.fieldReadWrites[nodeId]
+    if not writes then
+        return value, true
+    end
+    local casts = ls.vm.createUnion()
+    local matched, coverage = {}, nil
+    for _, entry in ipairs(writes) do
+        local write = entry.write
+        if write.castActions and writesEnvironmentName(context, uri, ast, write.target, name) then
+            local skip = false
+            local conditionalWrite = false
+            for _, other in ipairs(writes) do
+                if not other.write.castActions and other.write.finish > write.finish
+                and writesEnvironmentName(context, uri, ast, other.write.target, name) then
+                    if other.conditional then
+                        conditionalWrite = true
+                    else
+                        skip = true
+                    end
+                end
+            end
+            if skip then
+                goto continue
+            end
+            local old, complete = ls.vm.evaluateNode(context, uri, write.target)
+            if not complete then
+                return nil, false
+            end
+            local cast
+            cast, complete = ls.vm.applyCastSequence(context.vm, uri, ast, old, write.castActions)
+            if not complete then
+                return nil, false
+            end
+            if entry.conditional then
+                casts:add(cast)
+                matched[write] = true
+                coverage = entry.coverage
+            elseif conditionalWrite then
+                local members = ls.vm.createUnion()
+                members:add(value)
+                members:add(cast)
+                value = members:result()
+            else
+                value = cast
+            end
+        end
+        ::continue::
+    end
+    if casts.n > 0 then
+        local allCovered = coverage ~= nil
+        for write in pairs(coverage or {}) do
+            if not matched[write] then
+                allCovered = false
+                break
+            end
+        end
+        if not allCovered then
+            casts:add(value)
+        end
+        value = casts:result()
+    end
+    return value, true
+end

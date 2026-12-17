@@ -2,6 +2,62 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
+## 类工厂候选与首次补全耗时（2026-12-16）
+
+- 断言：查询字符串字面量对应的类工厂候选时，稳定别名指向的普通函数可以只做词法绑定。函数补上 `@declareclass` 或局部变量被重赋值给类工厂后，仍识别新的类。全局名的直接写入按发布代复用，读点位置、来源歧义和文件撤回仍参与选择。
+- 证据：`test/vm/class-factory.lua` 检查普通函数和稳定别名不会触发流分析，并覆盖上述两种变更。`test/vm/cache.lua` 检查字段写入、同文件先后顺序、不同来源冲突与撤回。`test/vm/flow.lua` 检查分支覆盖关系和同一段内不同接收者的重绑定来源。
+- 代码：`script/vm/ast.lua`、`script/vm/class-factory.lua` 复用唯一静态函数的查找，不能排除类工厂时保留签名求值。`script/vm/flow-read.lua` 复用同一流点两次写入之间的可达写入，只为需要重绑定信息的读取复制候选。`script/feature/diagnostic/init.lua` 按文件诊断轮次整理节点，`different-requires` 先分段准备有实参调用的文件，再逐个查询签名。
+- 对照：Windows 同一宿主、工作区和文件内容，基线进程通过 `package.preload` 加载 `a8fa982af` 的对应模块。每项各起两个新进程，第一轮旧版在前，第二轮新版在前，串行运行。仅单独定位热点时采集 Lua 指令栈，计时轮次不加载采样脚本。
+- stdio LSP 在注册完成后打开 `script/language-server/capability/language-features/completion-options.lua`。首次补全从 882.8、955.4 毫秒降至 123.7、132.3 毫秒。每轮再连续编辑六次，改后补全 4.0 至 16.4 毫秒，悬浮和定义断言通过。四次均收到 468 个文件的 469 次诊断推送，编辑文件最终版本为 7。改后日志仍有 122、131 毫秒的连续执行区间。
+- CLI 使用 `--check=. --check-format=json --check-out-path=tmp/cli-self-check.json --mem-limit=2`，每次独立输出与日志。431 个文件默认等级均为零条。墙钟从 20.99、24.27 秒降至 18.84、22.28 秒，进程 CPU 时间从 21.72、24.95 秒降至 19.75、22.86 秒。进程峰值工作集从 287、295 MiB 降至 278、281 MiB，最长未让出时间从 801、884 毫秒降至 376、561 毫秒。另加 `--check-level=Hint` 对照，115 条诊断的 JSON 逐字节相同。
+- 状态：本仓库首次补全长时间占用明显缩短。两轮样本仅反映本次负载，不能据此估计其他工程或长期驻留内存。CLI 的跨文件首次收集仍有长时间片。
+
+## 共享全局表的写入收集耗时（2026-12-16）
+
+- 断言：同一根名在相同可见范围内重试未完成的求值，可以复用已排序的来源、按层组织的写入和冲突信息。外部同路径冲突不妨碍读取独立字段，当前文件的同路径写入优先。撤回冲突来源后结果更新。
+- 证据：`test/vm/cache.lua` 覆盖上述冲突、读点换序、替换快照、未完成的整表和局部函数导出。具有返回注解的稳定函数导出无需为来源文件构建流分析。重赋值、显式类型和 `@cast` 分别保留更新后的函数、声明类型和转换类型。
+- 代码：`script/vm/environment-field.lua` 整理写入路径并在求值前识别冲突。`script/vm/field.lua` 在整表构造确定不能完成时停止收集写入，单独查询一个字段时仍按键匹配。
+- Windows 本机串行执行 `--check=. --check-format=json --check-out-path=tmp/cli-self-check.json --mem-limit=2`，按轮次隔离日志和输出。修改前两次墙钟 35.15、33.88 秒，修改后 19.54、19.71 秒，均为 431 个文件，默认 Warning 及以上为零。进程峰值工作集改前一次约 270 MiB，改后约 275、272 MiB。最长未让出时间分别从 1242、1218 毫秒降至 735、734 毫秒。自检包含启动与加载，不能代替编辑器请求延迟或 GC 后堆测量。
+- 单独采样显示重复整理共享全局表写入是主要开销之一。首次调用的长时间片涉及基础类型的类工厂候选验证、共享成员初始化和跨文件流分析。首个文件下的 `different-requires` 时间包含工作区首次收集。
+- 试过：按写入文件分别保留结果的一次自检为 36.32 秒，未采用。沿多级静态路径进一步隔离旁支，可以求出部分先前不完整的方法，但试验版自检出现 259 条诊断，包含试验代码自身问题和新暴露的判空、参数类型等诊断。未逐条定性，未合入这项语义变化。
+- 状态：整仓自检耗时已恢复。首轮长时间片仍存在。
+
+## 共享全局表的未完成字段影响其他成员（2026-12-16）
+
+- 修复前：VS Code 中 `main.lua` 第 20 行的 `package.searchpath` 悬浮显示 `[candidate]`。在独立 LSP 会话中只加载 Lua 5.5 标准库和原文 `main.lua` 时无此标记。加入本仓库 `test.lua`、`make/bootstrap.lua`、`tools/locale.lua`、`tools/build-doc.lua` 和 `tools/build-config.lua` 后复现。
+- 证据：复用 `test/lsp/stdio-restoration.mjs` 的会话入口，将下列两行分别放在两个文件中，第三个文件查询函数悬浮、调用结果和参数诊断。
+
+```lua
+package.path = package.path .. 'a'
+package.path = package.path .. 'b'
+```
+
+```lua
+local result = package.searchpath('vm', '?.lua')
+return result, package.searchpath(42, '?.lua')
+```
+
+- 两行写入在同一文件时，首个返回值为 `string | nil`，数字实参报告 `param-type-mismatch`。拆分后函数悬浮带候选标记，返回值为 `any`，参数诊断消失。分文件写入两个固定字符串也正常。单独加载 `tools/build-config.lua` 也能复现，临时夹具将其 `root` 改为字符串常量后恢复。
+- 反例：只在另一个文件给 `package` 的无关字段赋值为未解析调用的结果，同样触发回退。定义跳转仍指向标准库，签名帮助也带候选标记。将这次写入移到另一张表则恢复。换成用户声明的全局表和带签名的函数也复现。
+- 原因：`script/vm/environment-field.lua` 的 `evaluateGlobalFieldTable` 逐项计算可见写入，任一初始化值未完成即返回未完成。跨文件读取还会经过 `script/vm/semantic.lua` 的递归保护。`script/vm/field.lua` 的 `evaluateField` 在接收者未完成时先于成员查询返回。`evaluateForNavigation` 和签名帮助可借用 `script/vm/ast.lua` 的 `getCandidateSignature`，该结果不参与调用求值。
+- 修复后：上述独立 LSP 会话中，两种布局均得到 `string | nil`，参数误用均报告 `param-type-mismatch`。加入五个实际源文件时 `package.path` 仍为 `string`，悬浮和签名帮助直接显示 `package.searchpath` 签名。动态键未解析且存在唯一可借用的函数声明时，二者均保留返回列表，首行末尾显示 `-- unresolved`。
+- 证据：`test/vm/cache.lua` 覆盖局部遮蔽、读点、冲突、文件替换及跨文件方法。`test/feature/partial-signature.lua` 核对调用结果、参数诊断和展示标记。共享全局表按首个静态字符串键限制写入范围，未确定结果不进入完整值缓存。
+- 状态：已修复上述反例。
+
+## 打开被忽略的标准库模板会污染项目全局绑定（2026-12-16）
+
+- 断言：在 `d72016c61` 的 server 工作区，`.luarc.json` 忽略 `/meta` 且关闭被忽略文件的诊断。仅打开 `meta/template/basic.lua` 就会使普通项目文件同时看到模板与生成版标准库的全局函数。关闭它后恢复。
+- 证据：Windows x64，VS Code 关闭该标签页后 24 个文件的 52 条 Warning 全部消失。独立 stdio 服务在同一次会话中依次拉取 `workspace/diagnostic`、按磁盘原文发送 `textDocument/didOpen` 后再次拉取、发送 `textDocument/didClose` 后再次拉取。报告的 URI 数为 457、458、457，非 Hint 数为 0、52、0。中间的 52 条与原面板的文件、行、列、诊断码逐项吻合。
+- 证据：分别在 `script/feature/diagnostic/providers/different-requires.lua`、`script/runtime/make-env.lua` 和 `script/tools/path-table.lua` 查询 `type`、`assert` 和 `error`。打开期间三者的定义目标同时包含模板和 `meta/Lua 5.5 auto utf-8/basic.lua`，悬浮均为 `any`。打开前和关闭后都只指向生成版，悬浮恢复函数签名。
+- 代码：`script/scope/scope.lua` 的 `testUri` 和 `watchFiles` 按路径归属发布打开文件。`script/feature/diagnostic/init.lua` 对忽略文件自身的诊断过滤不能阻止发布。`script/vm/environment-field.lua` 的 `evaluateEnvironmentField` 遇到不同来源的函数对象时无法确定唯一值。
+- 状态：已复现，未修复。
+
+## 名称依赖和文件诊断复用（2026-12-15）
+
+- `test/vm/cache.lua` 核对未命中后增删声明、别名回退、传递及循环依赖。`test/feature/diagnostic/push.lua` 对比缓存和重新查询，新增、改名和撤回声明后缺失类型报告分别撤销、恢复、恢复。无关局部编辑保留原结果。
+- `script/vm/dependencies.lua` 在替换索引前传播依赖。`script/feature/diagnostic/file.lua` 将文件诊断版本与求值缓存分开判断。新增或删除文件和未完整追踪的副作用仍保守失效。
+- `test/feature/references/init.lua` 验证没有声明的类型使用位置、排除同名局部和泛型、默认环境与局部环境隔离。上述回归通过。
+
 ## S1 新VM 可独立加载目录并测量求值
 
 - 断言：目录测试不启动 LSP，递归发布 Lua 文件后，再在同一求值上下文内查询快照。默认夹具显式断言跨文件求值结果；外部目录的完成数表示查询覆盖情况，不表示语义正确率。
@@ -43,7 +99,7 @@
 
 - 断言：可见的同名别名求值取联合，若同名类可见则只取类。类的直接字段优先于继承字段，跨文件普通同键按文件名和 URI 顺序取第一项，反转发布次序不改变结果。类贡献换代立即更新后续查询；别名有循环时不缓存部分联合。普通签名按声明文件解析类型，并保留固定返回中的 `nil` 空槽。
 - 证据：`test/vm/evaluation.lua`、`test/vm/cache.lua`。新用例分别在接入前失败于同名别名未完成、后续声明字段未完成、签名参数退回 `any`；接入后 `--test vm` 和当前启用的全量测试通过。内置目录仍为 2 个文件、0 条语法错误、3/3 个查询完成，返回类型 `integer`。目标工程语义诊断改前、改后、移除和新增均不可测。
-- 代码：`script/vm/ast.lua` 的命名类型声明收集、`script/vm/semantic.lua` 的 `evaluateType`、`evaluateClassField` 与 `declaredSignature`。
+- 代码：`script/vm/ast.lua` 的命名类型声明收集、`script/vm/annotation.lua` 的 `evaluateType`、`script/vm/class-field.lua` 的 `evaluateClassField` 与 `script/vm/signature.lua` 的 `declaredSignature`。
 - 状态：成立。
 
 ## S6 内置类型经注解、别名和普通签名共享求值
@@ -139,16 +195,16 @@
 
 ## S19 泛型 for 的元素类型
 
-- 断言：`for x, y in next do` 与 `for x, y in pairs() do` 的循环变量取迭代函数返回的对应位置（`1`、`2`）；迭代值不是签名时保持未知。
-- 证据：`test/vm/coder.lua`。修复前循环变量读值为 `nil`。
-- 代码：`script/vm/ast.lua` 的 `bindFor` 记录 `loopVariables`（变量→迭代表达式与位置），`script/vm/signature.lua` 的 `evaluateLoopVariable` 求值。
-- 状态：成立。
+- 断言：`for x, y in next do` 与 `for x, y in pairs() do` 的循环变量取迭代函数返回的对应位置（`1`、`2`）；迭代值不是签名时保持未知。循环体内首槽排除停止迭代的 `nil`，保留 `false`；不以此收窄其他槽。
+- 证据：`test/vm/coder.lua`（原行为修复前循环变量读值为 `nil`）；`test/vm/evaluation.lua` 断言首槽 `false | nil` 得到 `false`；`test/feature/diagnostic-vm.lua` 断言只报告可空的第二槽。
+- 代码：`script/vm/ast.lua` 的 `bindFor` 记录 `loopVariables`（变量→迭代表达式与位置），`script/vm/signature-overload.lua` 的 `evaluateLoopVariable` 求值。
+- 状态：成立；首槽修复后无探针项目报告 342 → 339。
 
 ## S20 `---@type` 作用于全局赋值目标
 
 - 断言：`---@type fun(): (boolean, number)` 后 `F = xxx`，读取 `F` 得到该签名，`R1, R2 = F()` 按位置得 `boolean`、`number`；泛型函数类型按实参实例化（`fun<T>(x: T): T[]` → `1[]`）。多目标赋值时尾调用按显式右值个数偏移取返回位。
 - 证据：`test/vm/coder.lua`。修复前全局赋值目标不绑定声明类型，读取与调用均不完成。
-- 代码：`script/vm/ast.lua` 的 `bindBlock`（`declaredTypeKinds` 含 `cat-function`，赋值目标按位置绑定）与 `bindAssignment`（`position - valueCount + 1` 槽位），`script/vm/field.lua` 的 `evaluateEnvironmentField` 优先返回声明类型。
+- 代码：`script/vm/ast.lua` 的 `bindBlock`（`declaredTypeKinds` 含 `cat-function`，赋值目标按位置绑定）与 `bindAssignment`（`position - valueCount + 1` 槽位），`script/vm/environment-field.lua` 的 `evaluateEnvironmentField` 优先返回声明类型。
 - 状态：成立。
 
 ## S21 `---@generic` 声明式签名
@@ -333,3 +389,8 @@
   touch 该文件后消失；目标工程侧同一现象见[诊断实践纪要](../../../../docs/diagnostic-history.md)第二十四轮（缓存 30 条 vs 重算 63 条）
 - 代码：`script/feature/diagnostic/file.lua` 的 `refreshNow`（缓存判断在 task 体内）
 - 状态：成立（2026-09-30）
+
+## 静态全局写入的最近来源（2026-12-12）
+
+- 断言：相同 VM 代数内，没有该名候选写入的两个文件可共享各来源末次静态写入的节点。来源文件内部读点可能只能看见前一次写入，甚至看不到写入。通过环境别名的字段写入不能复用这份静态结果。
+- 证据：`test/vm/cache.lua` 对比两个调用方、首个写入之前及两次写入之间，继续验证替换、移除和通过局部环境别名重新写入。见 `script/vm/ast.lua` 与 `script/vm/vm.lua`。

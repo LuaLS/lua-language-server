@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
+local returnVisitor = require 'feature.diagnostic.return-visitor'
 
 --- 判断签名是否接受该返回槽的值。
 ---@param signature VM.Signature
@@ -7,7 +8,11 @@ local info = require 'feature.diagnostic.signature-info'
 ---@param actual VM.Value?
 ---@return boolean accepted
 ---@return string? expectedView
-local function accepts(signature, index, actual)
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param comparisons? table
+local function accepts(signature, index, actual, vm, uri, node, comparisons)
     if signature.canInferReturns then
         return true
     end
@@ -19,27 +24,31 @@ local function accepts(signature, index, actual)
     if not expect then
         return true
     end
-    if ls.vm.canCast(actual, expect) == false then
+    if ls.vm.canAssign(vm, uri, node, actual, expect, comparisons) == false then
         return false, view
     end
     return true
 end
 
 --- 收集 `return` 语句贡献的槽位；末位调用按返回值展开。
+---@async
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param statement integer
+---@param checkpoint async fun()
 ---@return { node: integer, value: VM.Value?, complete: boolean }[]
-local function returnSlots(vm, uri, ast, statement)
+local function returnSlots(vm, uri, ast, statement, checkpoint)
     local values = info.returnValues(ast, statement)
     local slots = {}
     for index, expression in ipairs(values) do
+        checkpoint()
         local kind = ast.kind[expression]
         if index == #values and ls.vm.isCall(kind) then
             local pack = info.returnPack(vm, uri, expression)
             if pack then
                 for slotIndex = 1, pack.n do
+                    checkpoint()
                     local value, exists = info.packSlot(pack, slotIndex)
                     slots[#slots+1] = { node = expression, value = value, complete = exists }
                 end
@@ -78,51 +87,56 @@ end
 local function returnTypeMismatchProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'function' then
-            local value = vm:evaluate(uri, node)
-            local signatures = {}
-            info.each(value, function (signature)
-                signatures[#signatures+1] = signature
-            end)
-            if #signatures > 0 then
-                local parameters = ast.first[node]
-                local body = parameters and ast.next[parameters]
-                local statement = body and ast.first[body]
-                while statement do
-                    if ast.kind[statement] == 'return' then
-                        local slots = returnSlots(vm, uri, ast, statement)
-                        for index, slot in ipairs(slots) do
-                            if slot.complete then
-                                local rejected = true
-                                local expectedView
-                                for _, signature in ipairs(signatures) do
-                                    local accepted, view = accepts(signature, index, slot.value)
-                                    if accepted then
-                                        rejected = false
-                                        break
-                                    end
-                                    expectedView = expectedView or view
+    local checkpoint = ls.await.step(500)
+    local beforeQuery = ls.await.step(1)
+    for _, node in ipairs(param.nodes['function'] or {}) do
+        checkpoint()
+        beforeQuery()
+        local value = vm:evaluate(uri, node)
+        local signatures = {}
+        info.each(value, function (signature)
+            signatures[#signatures+1] = signature
+        end)
+        if #signatures > 0 then
+            local parameters = ast.first[node]
+            local body = parameters and ast.next[parameters]
+            if body then
+                ---@async
+                ---@param statement integer
+                local function checkReturn(statement)
+                    local slots = returnSlots(vm, uri, ast, statement, checkpoint)
+                    for index, slot in ipairs(slots) do
+                        checkpoint()
+                        if slot.complete then
+                            local rejected = true
+                            local expectedView
+                            for _, signature in ipairs(signatures) do
+                                checkpoint()
+                                local accepted, view = accepts(signature, index, slot.value, vm, uri, slot.node, param.comparisons)
+                                if accepted then
+                                    rejected = false
+                                    break
                                 end
-                                if rejected and expectedView then
-                                    local start, finish = guide.getRange(ast, slot.node)
-                                    callback {
-                                        code    = 'return-type-mismatch',
-                                        level   = 0,
-                                        start   = start,
-                                        finish  = finish,
-                                        message = 'Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.'
-                                            % { index, expectedView, ls.vm.viewValue(slot.value) },
-                                    }
-                                end
+                                expectedView = expectedView or view
+                            end
+                            if rejected and expectedView then
+                                local start, finish = guide.getRange(ast, slot.node)
+                                callback {
+                                    code    = 'return-type-mismatch',
+                                    level   = 0,
+                                    start   = start,
+                                    finish  = finish,
+                                    message = ~'Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.'
+                                        % { index, expectedView, ls.vm.viewValue(slot.value) },
+                                }
                             end
                         end
                     end
-                    statement = ast.next[statement]
                 end
+                returnVisitor.each(ast, body, checkReturn)
             end
         end
     end
 end
 
-ls.feature.provider.diagnostic(returnTypeMismatchProvider)
+ls.feature.provider.diagnostic(returnTypeMismatchProvider, 'return-type-mismatch')

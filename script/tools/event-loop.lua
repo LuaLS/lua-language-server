@@ -57,31 +57,38 @@ function M.runTask(errorHandler)
     end
 end
 
+local normal = {}
+local background = {}
+
 ---@private
 ---@param max integer
 ---@param errorHandler fun(err: any)
 ---@return boolean # 是否还有剩余任务
 function M.runDelayQueue(max, errorHandler)
-    local queue = M.delayQueue
-    if not queue then
-        return false
-    end
-    for i = 1, max do
-        if not queue[i] then
-            break
+    local front, back = 1, 1
+    for _ = 1, max do
+        local callback = normal[front]
+        if callback then
+            front = front + 1
+        else
+            callback = background[back]
+            if not callback then
+                break
+            end
+            back = back + 1
         end
-        xpcall(queue[i], errorHandler)
+        xpcall(callback, errorHandler)
         for j = 1, #M.highTasks do
             xpcall(M.highTasks[j], errorHandler)
         end
     end
-    if not queue[max + 1] then
-        M.delayQueue = nil
-        return false
+    if front > 1 then
+        normal = table.move(normal, front, #normal, 1, {})
     end
-    M.delayQueue = {}
-    table.move(queue, max + 1, #queue, 1, M.delayQueue)
-    return true
+    if back > 1 then
+        background = table.move(background, back, #background, 1, {})
+    end
+    return #normal > 0 or #background > 0
 end
 
 ---@param callback fun()
@@ -94,11 +101,12 @@ function M.addHighTask(callback)
     M.highTasks[#M.highTasks+1] = callback
 end
 
-function M.addDelayQueue(callback)
-    if not M.delayQueue then
-        M.delayQueue = {}
-    end
-    M.delayQueue[#M.delayQueue+1] = callback
+--- 在下一轮按优先级恢复任务。
+---@param callback fun()
+---@param low? boolean
+function M.addDelayQueue(callback, low)
+    local queue = low and background or normal
+    queue[#queue+1] = callback
 end
 
 function M.markBusy()

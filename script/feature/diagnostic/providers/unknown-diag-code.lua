@@ -15,26 +15,28 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unknownDiagCodeProvider(param, callback)
     local ast = param.ast
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'cat-diagnostic' then
-            local modeNode = ast.first[node]
-            local child = modeNode and ast.next[modeNode]
-            while child do
-                if ast.kind[child] == 'cat-diagnostic-name' then
-                    local name = ast.data[child]
-                    if name and not validCodes[name] then
-                        local start, finish = guide.getRange(ast, child)
-                        callback {
-                            code    = 'unknown-diag-code',
-                            level   = 0,
-                            start   = start,
-                            finish  = finish,
-                            message = 'Unknown diagnostic code `{}`.' % { name },
-                        }
-                    end
+    local checkpoint = ls.await.step(500)
+    local names = require 'metaprogram.registry'.diagnosticNames(param.scope.vm)
+    for _, node in ipairs(param.nodes['cat-diagnostic'] or {}) do
+        checkpoint()
+        local modeNode = ast.first[node]
+        local child = modeNode and ast.next[modeNode]
+        while child do
+            checkpoint()
+            if ast.kind[child] == 'cat-diagnostic-name' then
+                local name = ast.data[child]
+                if name and not validCodes[define.canonicalName(name)] and not names[name] then
+                    local start, finish = guide.getRange(ast, child)
+                    callback {
+                        code    = 'unknown-diag-code',
+                        level   = 0,
+                        start   = start,
+                        finish  = finish,
+                        message = ~'Unknown diagnostic code `{}`.' % { name },
+                    }
                 end
-                child = ast.next[child]
             end
+            child = ast.next[child]
         end
     end
 end

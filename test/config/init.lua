@@ -25,6 +25,7 @@ do
     local severity = template['Lua.diagnostics.severity']
     assert(severity:checker { ['unused-local'] = 'Error' })
     assert(not severity:checker { ['unused-local'] = 'Fatal' })
+    assert(severity:checker(42) == false)
     assert(severity:loader { ['unused-local'] = 'Warning!' }['unused-local'] == 'Warning!')
 
     assert(template['Lua.diagnostics.groupSeverity']:checker { unused = 'Fallback' })
@@ -185,17 +186,103 @@ do
 end
 
 do
+    -- 没有文档模板时客户端与命令行共享相同内容，有模板时按链接模式隔离。
+    local server, get = ls.server, ls.locale.get
+    local builder = New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8')
+    local plain = builder:getCacheKey()
+    local options = { viewDocument = false }
+    ls.server = { client = { params = { initializationOptions = options } } }
+    ls.locale.get = function (key)
+        return key
+    end
+    local fallback = builder:getCacheKey()
+    local missing = builder:createViewDocument('assert')
+    local templates = {
+        HOVER_DOCUMENT_LUA55 = 'web/{}',
+        HOVER_NATIVE_DOCUMENT_LUA55 = 'native/{}',
+        HOVER_VIEW_DOCUMENTS = 'Docs',
+    }
+    ls.locale.get = function (key)
+        return templates[key] or get(key)
+    end
+    local web = builder:getCacheKey()
+    local link = builder:createViewDocument('assert')
+    options.viewDocument = true
+    local native = builder:getCacheKey()
+    local text = builder:convertLink('$type.')
+    ls.server, ls.locale.get = server, get
+    lt.assertEquals(fallback, plain)
+    lt.assertEquals(missing, nil)
+    assert(plain ~= web and web ~= native and native ~= plain)
+    lt.assertEquals(link, '[Docs](web/pdf-assert)')
+    lt.assertEquals(text, '[type](native/pdf-type).')
+end
+
+do
+    local resources = {}
+    for _, language in ipairs { 'en-us', 'zh-cn' } do
+        resources[language] = dofile(ls.env.ROOT_PATH .. '/locale/' .. language .. '/meta.lua')
+    end
+    for _, file in ipairs(assert(ls.afs.getChilds(ls.env.ROOT_URI / 'meta' / 'template'))) do
+        local templateText = assert(ls.fs.read(file))
+        for key in templateText:gmatch "%-%-%-#DES%u*%s*%(?%s*'([^']+)'" do
+            for language, entries in pairs(resources) do
+                assert(type(entries[key]) == 'string' and entries[key] ~= '', language .. '/' .. key)
+            end
+        end
+    end
+    local server, language = ls.server, ls.args.LOCALE
+    local options = { viewDocument = false }
+    ls.server = { client = { params = { initializationOptions = options } } }
+    ls.args.LOCALE = 'auto'
+    ls.locale.select('zh-CN')
+    local zh = New 'MetaBuilder' ('Lua 5.3', 'auto', 'utf-8')
+    ls.locale.select('en-US')
+    local en = New 'MetaBuilder' ('Lua 5.3', 'auto', 'utf-8')
+    local source = "---#DES 'print'\n---#DESTAIL 'cgopt.collect'"
+    local chinese, english = zh:compileFile(source), en:compileFile(source)
+    assert(chinese:find('接收任意数量的参数', 1, true))
+    assert(chinese:find('[查看文档](https://cloudwu.github.io/lua53doc/manual.html#pdf-print)', 1, true))
+    assert(english:find('Receives any number of arguments', 1, true))
+    assert(english:find('[View documentation](https://www.lua.org/manual/5.3/manual.html#pdf-print)', 1, true))
+    assert(english:find('Performs a full garbage-collection cycle.', 1, true))
+    options.viewDocument = true
+    assert(zh:createViewDocument('print'):find('zh-cn/53/manual.html/pdf-print', 1, true))
+    assert(en:createViewDocument('print'):find('en-us/53/manual.html/pdf-print', 1, true))
+    local buffer = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/string.buffer.lua'))
+    local enBuffer = New 'MetaBuilder' ('LuaJIT', 'en-us', 'utf-8'):compileFile(buffer)
+    local zhBuffer = New 'MetaBuilder' ('LuaJIT', 'zh-cn', 'utf-8'):compileFile(buffer)
+    assert(enBuffer:find('Creates a new buffer object.', 1, true))
+    assert(zhBuffer:find('创建新的缓冲区对象。', 1, true))
+    assert(zhBuffer:find('可写空间的字节数', 1, true))
+    assert(not zhBuffer:find('pdf-string.buffer', 1, true))
+    lt.assertEquals(zhBuffer:gsub('%-%-%-[^\n]*', ''), (enBuffer:gsub('%-%-%-[^\n]*', '')))
+    ls.server = server
+    local builder = require 'scope.meta-builder'
+    local zhDir = builder.compile('Lua 5.5', 'zh_CN', 'utf-8')
+    local enDir = builder.compile('Lua 5.5', 'auto', 'utf-8')
+    assert(zhDir ~= enDir)
+    assert(ls.fs.read(zhDir / 'basic.lua'):find('接收任意数量的参数', 1, true))
+    assert(ls.fs.read(enDir / 'basic.lua'):find('Receives any number of arguments', 1, true))
+    ls.args.LOCALE = 'zh-cn'
+    ls.locale.select('en-US')
+    lt.assertEquals(builder.compile('Lua 5.5', 'auto', 'utf-8'), zhDir)
+    ls.args.LOCALE = language
+    ls.locale.select()
+end
+
+do
     -- 运行时版本决定自动补全使用的标准库目录
     scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.3')
     scope:buildRoots({})
     local metaRoot
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             metaRoot = root
         end
     end
     local metaPath = metaRoot and tostring(ls.uri.decode(metaRoot.uri)) or 'no meta root'
-    assert(metaRoot and ls.util.stringEndWith(metaPath, 'Lua 5.3 auto utf-8'), metaPath)
+    assert(metaRoot and ls.util.stringEndWith(metaPath, 'Lua 5.3 ' .. ls.locale.resolve() .. ' utf-8'), metaPath)
     scope.roots = {}
     scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
 
@@ -203,12 +290,12 @@ do
     scope:buildRoots({})
     local lua55Root
     for _, root in ipairs(scope.roots) do
-        if root.kind == 'meta' then
+        if root.kind == 'builtin' then
             lua55Root = root
         end
     end
     local lua55Path = lua55Root and tostring(ls.uri.decode(lua55Root.uri)) or 'no meta root'
-    assert(lua55Root and ls.util.stringEndWith(lua55Path, 'Lua 5.5 auto utf-8'), lua55Path)
+    assert(lua55Root and ls.util.stringEndWith(lua55Path, 'Lua 5.5 ' .. ls.locale.resolve() .. ' utf-8'), lua55Path)
     scope.roots = {}
     scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
 end
@@ -238,3 +325,83 @@ do
     lt.assertEquals(unicode[1], 'unicode-name')
     lt.assertEquals(#errorCodes('local 中文字段 = 1', { unicodeName = true }), 0)
 end
+
+do
+    local root = 'file:///project'
+    local server = root / 'server'
+    local file = server / 'sub/mod.lua'
+    local config = ls.config.create(server)
+    config:setRoots(root, { 'file:///shared' })
+    config:applyClientConfig { ['runtime.path'] = { 'client' }, ['diagnostics.enable'] = true }
+    config.overrides = { ['Lua.runtime.path'] = { 'base' }, ['Lua.diagnostics.enable'] = true }
+    config:applyRC(root / '.luarc.json', {
+        ['diagnostics.disable'] = { 'one', 'two' },
+        ['diagnostics.severity'] = { ['unused-local'] = 'Warning', ['undefined-global'] = 'Error' },
+        ['runtime.path'] = { 'head', '...', 'head', '+ ...', '+ - x' },
+        ['runtime.nonstandardSymbol'] = { '+=', '-=', '!=' },
+        ['workspace.library'] = { './lib', '../shared' },
+        ['[./server/]'] = { ['runtime.version'] = 'Lua 5.5' },
+        ['[./server/sub/mod.lua]'] = { ['diagnostics.enable'] = false },
+        ['[./server/sub]'] = { ['diagnostics.enable'] = true },
+    })
+    config:applyRC(server / '.luarc.jsonc', {
+        ['runtime.version'] = 'Lua 5.4',
+        ['runtime.path'] = { 'tail' },
+        ['runtime.nonstandardSymbol'] = { '- !=', '- -=' },
+        ['diagnostics.disable'] = { '- one', 'three' },
+        ['diagnostics.severity'] = { ['unused-local'] = ls.json.null },
+        ['workspace.library'] = { './lib', '../../shared' },
+        ['[./sub/mod.lua]'] = { ['diagnostics.enable'] = true },
+    })
+    config:applyRC(server / 'sub/.luarc.json', {
+        ['runtime.version'] = 'Lua 5.1',
+        ['workspace.library'] = { '- ...' },
+        ['[./mod.lua]'] = { ['runtime.version'] = 'Lua 5.3' },
+    })
+    lt.assertEquals(config.configMap[root].rules[1].target, server)
+    lt.assertEquals(config:get(file, 'Lua.runtime.version'), 'Lua 5.5')
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.enable'), false)
+    lt.assertEquals(config:get(file, 'Lua.runtime.path'), { 'head', 'base', '...', '- x', 'tail' })
+    lt.assertEquals(config:get(file, 'Lua.runtime.nonstandardSymbol'), { '+=' })
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.disable'), { 'two', 'three' })
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.severity'), { ['undefined-global'] = 'Error' })
+    lt.assertEquals(config:get(file, 'Lua.workspace.library'), { root / 'lib', 'file:///shared', server / 'lib' })
+    config:applyRC('file:///shared/.luarc.json', {
+        ['runtime.version'] = 'Lua 5.1',
+        ['diagnostics.disable'] = { '- ...', 'external' },
+    })
+    lt.assertEquals(config:get('file:///shared/a.lua', 'Lua.runtime.version'), 'Lua 5.5')
+    lt.assertEquals(config:get('file:///shared/a.lua', 'Lua.diagnostics.disable'), { 'external' })
+    lt.assertEquals(config:get('file:///shared-more/a.lua', 'Lua.diagnostics.disable'), nil)
+    config:removeRC(server / '.luarc.jsonc')
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.disable'), { 'one', 'two' })
+    lt.assertEquals(config:get(file, 'Lua.diagnostics.severity')['unused-local'], 'Warning')
+end
+
+do
+    local builder = require 'scope.meta-builder'
+    local restricted = builder.compile('Lua 5.5', 'auto', 'utf-8', {
+        debug = 'disable',
+        ['os.execute'] = 'disable',
+        ['os.exit'] = 'deprecated',
+        math = 'deprecated',
+        ['math.floor'] = 'disable',
+        ['math.ceil'] = 'enable',
+    })
+    local ordinary = builder.compile('Lua 5.5', 'auto', 'utf-8')
+    assert(restricted ~= ordinary)
+    local mathText = assert(ls.fs.read(restricted / 'math.lua'))
+    assert(mathText:find('%-%-%-@deprecated%s+function math%.abs'))
+    assert(not mathText:find('function math.floor', 1, true))
+    assert(mathText:find('function math.ceil', 1, true))
+    assert(not mathText:find('%-%-%-@deprecated%s+function math%.ceil'))
+    local osText = assert(ls.fs.read(restricted / 'os.lua'))
+    assert(not osText:find('function os.execute', 1, true))
+    assert(osText:find('function os.clock', 1, true))
+    assert(osText:find('%-%-%-@deprecated%s+function os%.exit'))
+    assert(osText:find('%-%-%-@return never%s+%-%-%-@deprecated%s+function os%.exit'))
+    assert(not ls.fs.read(restricted / 'debug.lua'):find('function debug', 1, true))
+    assert(ls.fs.read(ordinary / 'os.lua'):find('function os.execute', 1, true))
+end
+
+test.require 'test.config.compatibility'

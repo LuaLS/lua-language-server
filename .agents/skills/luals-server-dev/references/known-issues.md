@@ -1,7 +1,6 @@
-# 已知问题 / 待办
+# 旧引擎问题排查记录
 
-> 本文件只放**未收敛的排查过程**；已经定性的「事实」（断言 + 证据 + 状态）统一登记在
-> `references/facts/<能力>.md`（`状态: 未满足(open)` 就是待办入口，由 `--test tools.facts` 校验引用）。
+> 历史参考：下文保留快照重构前的触发样例、排查和测量，不作为当前待办。现行问题以[事实台账](./facts/)和[V4 任务清单](../../../docs/v4-tasks.md)为准。
 
 - **加载期内存爆炸已根治（2026-09-20）**：元凶不是 node/tracer，而是 **parser 里同一位置的注释被反复解析**。
   - **触发文件**：`d:\github\vscode-lua\server\meta\default utf8\CS.lua`（659KB / 14408 行，
@@ -28,7 +27,7 @@
     （master 侧 `attempt to index a nil value (local 'result')`）→ **该文件完全不被索引**（静默丢失）。
   - **修法**：`script/parser/ast/cats/exp.lua` 的 `parseCatIndex` 先解析下标、成功后才创建
     `CatIndex` 节点；下标解析失败时按**数组**处理（产出 `CatArray`，即 `{[integer]: T}`，
-    见 architecture.md「类型语义约定」），错误照常上报。`float[*,*]` 于是等价于 `float[]`
+    见[旧引擎类型语义记录](./architecture.md#旧引擎类型语义与实现记录历史参考)），错误照常上报。`float[*,*]` 于是等价于 `float[]`
     （取值得到 `float`，不是 `float | nil`）。
   - **回归**：`test/coder/type-annotation.lua`（`TEST_INDEX` 含该注解，断言 `f` 的类型是
     `fun(results: float[])`）与 `test/parser/ast/cat.lua`（断言产出 1 个 `catarray`、0 个 `catindex`）；

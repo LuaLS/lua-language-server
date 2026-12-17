@@ -1,6 +1,6 @@
 # Diagnostic Feature 详情
 
-> 本文档是 `AGENTS.md` 第 13 节的展开。诊断改动的完整实现约束在这里；AGENTS.md 只保留入口摘要。
+> 历史参考：下文记录旧 AST、VirtualFile 与 Coder 的诊断实现，不是现行开发入口。当前流程见[诊断工作流程](../../../docs/diagnostic-workflow.md)，现行语义边界见[事实台账](./facts/)，代码入口为 `script/feature/diagnostic/init.lua`。
 
 ## 里程碑
 
@@ -81,7 +81,7 @@
 - `diagnosticProvider`：`interFileDependencies=false`、`workspaceDiagnostics=false`。
 - **状态模型（重要）**：每个文件的诊断状态存在 `vfile.diagnostic`（`Feature.Diagnostic.File`，懒创建）。贡献者模型：`contribute(items)` 添加一批诊断并返回 dispose 函数，`refresh()` 跑文件诊断（先 dispose 旧文件贡献，`version == vfile.version` 时跳过重跑）。push 与 pull 都经 `refresh()` 触发，`schedulePush()` 防抖后 `push()` 合并所有贡献 → 排序去重（merge.lua）→ 对比 `self.results` → 变化则更新并 `publishDiagnostics`。不要自维护诊断缓存表。
 - **Task 模型（重要）**：push 防抖用 `ls.task`（`File.schedulePush` 里 reject 旧 task）；`Feature.Diagnostic.Scope:fetchAll()` 批量诊断也用 task 维护。不要用 `await.setID`/`await.close`（本分支无此 API）。
-- **Task 让出（重要）**：`Task:delay()`（内部 `ls.await.sleep(0)`，非 yieldable 时静默 no-op）+ `ls.task.newThrottledDelayer(factor)`（计数到 factor 才真正让出一次），供耗时诊断 provider 循环内让出。测试模式需加载 `language-server.task`（`test.lua` 已加 `require`）。
+- **协作让出**。单次让出用 `Task:delay()`。诊断扫描在循环外调用 `ls.await.step(500)` 取得计步闭包，在循环内直接调用它。批量处理可传入本次步数。见[调度约定](./task-await-progress.md)。
 - **push 触发时机（重要）**：单文件诊断无延迟，仅 0.1s 防抖（`File` 内 `DELAY`），不读 workspace 延迟配置（工作区诊断未实现）。文件变化 → `onDidChange` → `File:refresh`；文件删除 → `onDidRemove` → `File:dispose`；`ls.scope.onDidLoad` → 对 scope 下所有 vfile 重新 `refresh`。
 - **scope 就绪（重要）**：`scope.ready` 在 reload 协程真正完成时才置 true，完成时 `ls.scope.onDidLoad:fire(scope)`。`File.refresh` 与 `scope.watchFiles` 的 `onDidChange` 索引都先 `ls.scope.waitReady(uri)`，避免配置加载前用默认 `Lua.runtime.version` 编译（否则 Lua 5.5 语法被 5.4 规则误报）。
 - `unused-local` 豁免：`_`、`_ENV`、`isGlobal`、`<close>`、local function 名（parent=function）、for 循环变量（parent=for）；以 `#loc.gets==0` 判未读。

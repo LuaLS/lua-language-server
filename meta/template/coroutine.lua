@@ -55,9 +55,9 @@ function coroutine.running() end
 function coroutine.status(co) end
 
 ---#DES 'coroutine.wrap'
----@generic R: any[]
----@param f async fun(...):...R
----@return async fun(...):...R
+---@generic ...R
+---@param f async fun(...): (...R)
+---@return async fun(...): (...R)
 ---@nodiscard
 function coroutine.wrap(f) end
 

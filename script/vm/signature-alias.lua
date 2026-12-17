@@ -3,6 +3,40 @@ local annotation = require 'vm.annotation'
 ---@class VM.SignatureInference
 local Inference = Class 'VM.SignatureInference'
 
+--- 显式实参在使用点反推，默认表达式只能引用声明中位于它前面的形参。
+---@param scope VM.SignatureInferenceScope
+---@param uri Uri
+---@param parameters string[]
+---@param defaults? table<integer, integer>
+---@param arguments integer[]
+---@return VM.SignatureInferenceScope?
+function Inference:genericArgumentScope(scope, uri, parameters, defaults, arguments)
+    if #arguments > #parameters then
+        return nil
+    end
+    local target = { uri = uri, generics = {}, forwardings = {} }
+    for index, parameter in ipairs(parameters) do
+        local node = arguments[index]
+        local source = scope
+        if not node then
+            node = defaults?[index]
+            if not node then
+                return nil
+            end
+            source = target
+            -- 先固定默认值可见的映射，再加入当前参数，避免自引用递归。
+            target = { uri = uri, generics = {}, forwardings = {} }
+            for name, forwarding in pairs(source.forwardings) do
+                target.generics[name] = true
+                target.forwardings[name] = forwarding
+            end
+        end
+        target.generics[parameter] = true
+        target.forwardings[parameter] = { scope = source, node = node }
+    end
+    return target
+end
+
 ---@param scope VM.SignatureInferenceScope
 ---@param nodeId integer
 ---@param actual? VM.Value
@@ -27,32 +61,15 @@ function Inference:inferGenericAliasArgument(scope, nodeId, actual, tableLiteral
         return false
     end
     for _, alias in ipairs(aliases) do
-        if #alias.parameters ~= #argumentNodes then
-            return false
-        end
-    end
-    for _, alias in ipairs(aliases) do
         local declaration = alias.declaration
         local aliasAst = assert(vm.files[declaration.uri])
         local _, body = annotation.genericAliasBody(aliasAst, declaration.node)
         if not body then
             return false
         end
-        local aliasScope = {
-            uri = declaration.uri,
-            generics = {},
-            parent = scope,
-            forwardings = {},
-        }
-        for name, value in pairs(scope.generics) do
-            aliasScope.generics[name] = value
-        end
-        for index, parameter in ipairs(alias.parameters) do
-            aliasScope.generics[parameter] = true
-            aliasScope.forwardings[parameter] = {
-                scope = scope,
-                node = argumentNodes[index],
-            }
+        local aliasScope = self:genericArgumentScope(scope, declaration.uri, alias.parameters, alias.defaults, argumentNodes)
+        if not aliasScope then
+            return false
         end
         local key = '{}:{}' % { declaration.uri, declaration.node }
         if self.aliasPath[key] then

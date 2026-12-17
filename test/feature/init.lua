@@ -66,7 +66,7 @@ end
 
 ---@async
 ---@param script string
----@param callback fun(catched: table, uri: Uri, scope: Scope): any
+---@param callback async fun(catched: table, uri: Uri, scope: Scope): any
 ---@param config? table<string, any>
 ---@return any
 ---@return table|string
@@ -99,8 +99,12 @@ function TEST_FRAME(script, callback, config)
     return result, catched
 end
 
+test.require 'test.feature.source-node'
 test.require 'test.feature.hover'
 test.require 'test.feature.definition'
+test.require 'test.feature.constructor'
+test.require 'test.feature.partial-signature'
+test.require 'test.feature.class-factory'
 test.require 'test.feature.completion-vm'
 test.require 'test.feature.completion-postfix'
 test.require 'test.feature.references'
@@ -108,4 +112,15 @@ test.require 'test.feature.implementation'
 test.require 'test.feature.diagnostic.deprecated-meta'
 test.require 'test.feature.diagnostic-vm'
 test.require 'test.feature.diagnostic.pull'
+test.require 'test.feature.meta-calls'
+test.require 'test.feature.metaprogram'
+test.require 'test.feature.meta-format'
+test.require 'test.feature.meta-editor'
+test.require 'test.feature.meta-resources'
+test.require 'test.feature.meta-exports'
+test.require 'test.feature.diagnostic.different-requires'
 test.require 'test.feature.diagnostic.push'
+
+test.require 'test.feature.diagnostic.compatibility'
+
+test.require 'test.feature.diagnostic.closed-table'

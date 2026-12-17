@@ -22,6 +22,7 @@ end
 ---@param callback fun(...)
 ---@return function unsubscribe
 function M:once(callback)
+    ---@type function
     local unsubscribe
     unsubscribe = self:on(function (...)
         unsubscribe()
@@ -31,7 +32,8 @@ function M:once(callback)
 end
 
 function M:fire(...)
-    for _, callback in ipairs(self.events) do
+    local listeners = table.move(self.events, 1, #self.events, 1, {})
+    for _, callback in ipairs(listeners) do
         xpcall(callback, log.error, ...)
     end
 end

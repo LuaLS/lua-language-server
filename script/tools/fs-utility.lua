@@ -6,13 +6,21 @@ local pcall        = pcall
 local pairs        = pairs
 local setmetatable = setmetatable
 local next         = next
-local ipairs       = ipairs
 local tostring     = tostring
 local tableSort    = table.sort
 
 _ENV = nil
 
 ---@alias fsu.path string|bee.fspath|fsu.dummyfs
+
+---@param path fsu.path
+---@return string
+local function pathString(path)
+    if type(path) == 'string' then
+        return path
+    end
+    return path:string()
+end
 
 ---@class fsu
 local m = {}
@@ -22,11 +30,7 @@ local m = {}
 ---@return string?
 ---@return string?
 function m.loadFile(path, keepBom)
-    if type(path) ~= 'string' then
-        ---@diagnostic disable-next-line: undefined-field
-        path = path:string()
-    end
-    local f, e = ioOpen(path, 'rb')
+    local f, e = ioOpen(pathString(path), 'rb')
     if not f then
         return nil, e
     end
@@ -50,10 +54,7 @@ end
 ---@return boolean
 ---@return string?
 function m.saveFile(path, content)
-    if type(path) ~= 'string' then
-        path = path:string()
-    end
-    local f, e = ioOpen(path, "wb")
+    local f, e = ioOpen(pathString(path), "wb")
 
     if f then
         f:write(content)
@@ -118,7 +119,7 @@ dfs.__index = dfs
 dfs.type = 'dummy'
 dfs.path = ''
 
----@param t { [string]: string }
+---@param t? table
 ---@return fsu.dummyfs
 function m.dummyFS(t)
     return setmetatable({
@@ -130,10 +131,11 @@ function dfs:__tostring()
     return 'dummy:' .. tostring(self.path)
 end
 
-function dfs:__div(filename)
-    if type(filename) ~= 'string' then
-        filename = filename:string()
-    end
+---@param self fsu.dummyfs
+---@param path fsu.path
+---@return fsu.dummyfs
+function dfs.__div(self, path)
+    local filename = pathString(path)
     local new = m.dummyFS(self.files)
     if self.path:sub(-1):match '[^/\\]' then
         new.path = self.path .. '\\' .. filename
@@ -168,7 +170,9 @@ function dfs:_filename()
     return self.path:match '[^/\\]+$'
 end
 
-function dfs:parent_path()
+---@param self fsu.dummyfs
+---@return fsu.dummyfs
+function dfs.parent_path(self)
     local new = m.dummyFS(self.files)
     if self.path:find('[/\\]') then
         new.path = self.path:gsub('[/\\]+[^/\\]*$', '')
@@ -178,7 +182,9 @@ function dfs:parent_path()
     return new
 end
 
-function dfs:filename()
+---@param self fsu.dummyfs
+---@return fsu.dummyfs
+function dfs.filename(self)
     local new = m.dummyFS(self.files)
     new.path = self:_filename()
     return new
@@ -218,13 +224,16 @@ function dfs:isDirectory()
     return false
 end
 
+--- 删除虚拟文件或目录，仅在实际删除时返回成功。
+---@return boolean
 function dfs:remove()
     local dir = self:_open(-2)
     local filename = self:_filename()
-    if not filename then
-        return
+    if type(dir) ~= 'table' or not filename or dir[filename] == nil then
+        return false
     end
     dir[filename] = nil
+    return true
 end
 
 function dfs:exists()
@@ -257,25 +266,28 @@ function dfs:createDirectories(path)
     return true
 end
 
-function dfs:saveFile(path, text)
+---@param self fsu.dummyfs
+---@param path? fsu.path
+---@param text string
+---@return boolean
+---@return string?
+function dfs.saveFile(self, path, text)
     if not path then
         return false, 'no path'
     end
-    if type(path) ~= 'string' then
-        path = path:string()
-    end
+    local pathText = pathString(path)
     local temp = m.dummyFS(self.files)
-    temp.path = path
+    temp.path = pathText
     local dir = temp:_open(-2)
     if not dir then
-        return false, '无法打开:' .. path
+        return false, '无法打开:' .. pathText
     end
     local filename = temp:_filename()
     if not filename then
-        return false, '无法打开:' .. path
+        return false, '无法打开:' .. pathText
     end
     if type(dir[filename]) == 'table' then
-        return false, '无法打开:' .. path
+        return false, '无法打开:' .. pathText
     end
     dir[filename] = text
     return true
@@ -343,8 +355,9 @@ local function fsRemove(path, state)
     local suc, res = pcall(fs.remove, path)
     if not suc then
         state.err[#state.err+1] = res
+        return false
     end
-    state.del[#state.del+1] = path:string()
+    return res
 end
 
 local function fsExists(path, state)
@@ -369,7 +382,7 @@ local function fsSave(path, text, state)
     if path.type == 'dummy' then
         ---@cast path -bee.fspath
         local dir = path:_open(-2)
-        if not dir then
+        if type(dir) ~= 'table' then
             state.err[#state.err+1] = '无法打开:' .. path:string()
             return false
         end
@@ -383,6 +396,7 @@ local function fsSave(path, text, state)
             return false
         end
         dir[filename] = text
+        return true
     else
         local suc, err = m.saveFile(path, text)
         if suc then
@@ -586,12 +600,14 @@ local function fileSync(source, target, state)
 end
 
 --- 文件列表
+---@param state? table
+---@return table
 function m.fileList(state)
-    state = state or buildState(state)
+    local active = state or buildState(state)
     local keyMap = {}
     local fileList = {}
     local function computeKey(path)
-        local abpath = fsAbsolute(path, state)
+        local abpath = fsAbsolute(path, active)
         if not abpath then
             return nil
         end
@@ -681,13 +697,14 @@ function m.scanDirectory(dir, callback)
 end
 
 ---@param dir fsu.path
----@return fun(): bee.fspath
+---@return fun(): bee.fspath|fsu.dummyfs|nil
 function m.listDirectory(dir)
     if dir.type == 'dummy' then
         ---@cast dir fsu.dummyfs
         return dir:listDirectory()
     else
         if type(dir) == 'string' then
+            ---@cast dir string
             dir = fs.path(dir)
         end
         ---@cast dir bee.fspath

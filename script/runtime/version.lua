@@ -23,11 +23,13 @@ local M = {}
 ---@param rootPath string
 ---@return string
 function M.getVersion(rootPath)
-    if not M.version then
-        M.version = loadVersion(rootPath) or '<Unknown>'
+    local version = M.version
+    if not version then
+        version = loadVersion(rootPath) or '<Unknown>'
+        M.version = version
     end
 
-    return M.version
+    return version
 end
 
 return M

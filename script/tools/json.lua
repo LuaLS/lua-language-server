@@ -80,7 +80,9 @@ else
 end
 
 -- json.encode --
+---@type table<table, true?>
 local statusVisited
+---@type string[]
 local statusBuilder
 
 local encode_map = {}
@@ -270,10 +272,15 @@ json._encode_string = encode_string
 
 -- json.decode --
 
+---@type string
 local statusBuf
+---@type integer
 local statusPos
+---@type integer
 local statusTop
+---@type boolean[]
 local statusAry = {}
+---@type table[]
 local statusRef = {}
 
 local function find_line()
@@ -293,6 +300,8 @@ local function find_line()
     end
 end
 
+---@param msg string
+---@return never
 local function decode_error(msg)
     error(string_format("ERROR: %s at line %d col %d", msg, find_line()), 2)
 end
@@ -310,6 +319,8 @@ local function next_byte()
     return -1
 end
 
+---@param c string
+---@return boolean?
 local function consume_byte(c)
     local _, pos = string_find(statusBuf, c, statusPos)
     if pos then
@@ -322,6 +333,7 @@ local function expect_byte(c)
     local _, pos = string_find(statusBuf, c, statusPos)
     if not pos then
         decode_error(string_format("expected '%s'", string_sub(c, #c)))
+        return
     end
     statusPos = pos
 end
@@ -334,15 +346,18 @@ local function decode_unicode_escape(s)
     return utf8_char(tonumber(s, 16))
 end
 
+---@return string?
 local function decode_string()
     local has_unicode_escape = false
     local has_escape = false
     local i = statusPos + 1
     while true do
-        i = string_find(statusBuf, '[%z\1-\31\\"]', i)
-        if not i then
+        local found = string_find(statusBuf, '[%z\1-\31\\"]', i)
+        if not found then
             decode_error "expected closing quote for string"
+            return
         end
+        i = found
         local x = string_byte(statusBuf, i)
         if x < 32 then
             statusPos = i
@@ -515,7 +530,7 @@ local function decode_item()
         ref[#ref+1] = decode()
     else
         expect_byte '^[ \t\r\n]*"'
-        local key = decode_string()
+        local key = assert(decode_string())
         expect_byte "^[ \t\r\n]*:"
         statusPos = statusPos + 1
         ref[key] = decode()

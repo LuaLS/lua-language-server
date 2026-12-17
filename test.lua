@@ -39,16 +39,19 @@ local function testRequire(modname)
     local path, err = package.searchpath(modname, package.path)
     if not path then
         error('module not found: ' .. modname .. '\n' .. (err or ''), 2)
+        return
     end
     local f, ferr = io.open(path, 'r')
     if not f then
         error('cannot open: ' .. path .. '\n' .. (ferr or ''), 2)
+        return
     end
     local src = f:read('*a')
     f:close()
     local chunk, lerr = load(src, '@' .. path, 't')
     if not chunk then
         error(lerr, 2)
+        return
     end
     package.loaded[modname] = false
     package.loaded[modname] = chunk()
@@ -56,7 +59,7 @@ local function testRequire(modname)
 end
 
 --- 带过滤器的 require，只有 modname 匹配过滤器时才执行
----@param modname string
+---@param modname ModName
 function test.require(modname)
     local selected = not test.filter
                   or modname == test.filter
@@ -109,6 +112,13 @@ ls.await.call(function ()
         test.require 'test.file'
         test.require 'test.config'
         test.require 'test.lsp.capability'
+        test.require 'test.lsp.progress'
+        test.require 'test.lsp.related'
+        test.require 'test.lsp.navigation'
+        test.require 'test.lsp.completion'
+        test.require 'test.lsp.whitespace'
+        test.require 'test.lsp.incremental'
+        test.require 'test.lsp.value-cache'
         test.require 'test.lsp.hover'
         test.require 'test.feature'
         if test.filter and not test.loadedAnyFile then

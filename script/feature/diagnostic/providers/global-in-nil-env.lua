@@ -9,8 +9,10 @@ local function globalInNilEnvProvider(param, callback)
     if not graph then
         return
     end
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'read' and not graph.definitions[node] then
+    local checkpoint = ls.await.step(500)
+    for _, node in ipairs(param.nodes['read'] or {}) do
+        checkpoint()
+        if not graph.definitions[node] then
             local environment = graph.environments[node]
             if type(environment) == 'number' and ast.kind[environment] == 'nil' then
                 local start, finish = guide.getRange(ast, node)
@@ -20,13 +22,13 @@ local function globalInNilEnvProvider(param, callback)
                     level   = 0,
                     start   = start,
                     finish  = finish,
-                    message = 'Invalid global (`_ENV` is `nil`).',
+                    message = ~'Invalid global (`_ENV` is `nil`).',
                     related = {
                         {
                             uri     = uri,
                             start   = environmentStart,
                             finish  = environmentFinish,
-                            message = 'The `_ENV` is set to `nil` here.',
+                            message = ~'The `_ENV` is set to `nil` here.',
                         },
                     },
                 }

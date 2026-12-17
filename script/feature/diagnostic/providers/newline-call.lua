@@ -15,7 +15,9 @@ end
 local function newlineCallProvider(param, callback)
     local ast, text = param.ast, param.text
     local accessBases = {}
+    local checkpoint = ls.await.step(500)
     for node, kind in ipairs(ast.kind) do
+        checkpoint()
         if isAccess(kind) then
             local base = ast.first[node]
             if base then
@@ -23,8 +25,9 @@ local function newlineCallProvider(param, callback)
             end
         end
     end
-    for node, kind in ipairs(ast.kind) do
-        if (kind == 'call' or kind == 'safe-call') and accessBases[node] then
+    for _, node in ipairs(param.nodes.calls) do
+        checkpoint()
+        if accessBases[node] then
             local callee = ast.first[node]
             local argument = callee and ast.next[callee]
             if callee and argument and not ast.next[argument] then
@@ -32,14 +35,14 @@ local function newlineCallProvider(param, callback)
                 local position = textUtil.nextCode(text, calleeFinish)
                 if  position
                 and text:sub(position + 1, position + 1) == '('
-                and textUtil.rowOf(text, calleeFinish) ~= textUtil.rowOf(text, position) then
+                and textUtil.rowOf(param, calleeFinish) ~= textUtil.rowOf(param, position) then
                     local _, callFinish = guide.getRange(ast, node)
                     callback {
                         code    = 'newline-call',
                         level   = 0,
                         start   = calleeStart,
                         finish  = callFinish,
-                        message = 'Will be interpreted as `{}{}`. It may be necessary to add a `,`.'
+                        message = ~'Will be interpreted as `{}{}`. It may be necessary to add a `,`.'
                             % {
                                 text:sub(calleeStart + 1, calleeFinish),
                                 text:sub(position + 1, callFinish),

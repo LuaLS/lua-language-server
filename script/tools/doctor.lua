@@ -65,14 +65,33 @@ local function isInteger(obj)
     end
 end
 
-local function getTostring(obj)
+---@alias Doctor.ToStringLevel 'all' | 'onlylua' | 'none'
+---@type Doctor.ToStringLevel
+local tableLevel = 'all'
+---@type Doctor.ToStringLevel
+local userdataLevel = 'all'
+
+---@param obj table|userdata
+---@param level Doctor.ToStringLevel
+---@return string?
+local function getTostring(obj, level)
     local mt = getmetatable(obj)
     if not mt then
         return nil
     end
+    local name = rawget(mt, '__name')
+    if type(name) ~= 'string' then
+        name = nil
+    end
+    if level == 'none' then
+        return name
+    end
     local toString = rawget(mt, '__tostring')
     if not toString then
         return nil
+    end
+    if level == 'onlylua' and (type(toString) ~= 'function' or getinfo(toString, 'S').what == 'C') then
+        return name
     end
     local suc, str = pcall(toString, obj)
     if not suc then
@@ -80,6 +99,9 @@ local function getTostring(obj)
     end
     if type(str) ~= 'string' then
         return nil
+    end
+    if #str > 100 then
+        return str:sub(1, 100) .. '...(len=' .. #str .. ')'
     end
     return str
 end
@@ -117,15 +139,16 @@ local function formatName(obj)
         return 'string:' .. str
     elseif tp == 'function' then
         local info = getinfo(obj, 'S')
-        if info.what == 'c' then
-            return formatObject(obj, 'function', 'C')
+        if info.what == 'C' then
+            return formatObject(obj, 'function', '=[C]')
         elseif info.what == 'main' then
             return formatObject(obj, 'function', 'main')
         else
             return formatObject(obj, 'function', ('%s:%d-%d'):format(info.source, info.linedefined, info.lastlinedefined))
         end
     elseif tp == 'table' then
-        local id = getTostring(obj)
+        local id = getTostring(obj, tableLevel)
+                or rawget(obj, '__class__')
         if not id then
             if obj == _G then
                 id = '_G'
@@ -139,7 +162,7 @@ local function formatName(obj)
             return formatObject(obj, 'table')
         end
     elseif tp == 'userdata' then
-        local id = getTostring(obj)
+        local id = getTostring(obj, userdataLevel)
         if id then
             return formatObject(obj, 'userdata', id)
         else
@@ -155,6 +178,7 @@ local _private = {}
 ---@generic T
 ---@param o T
 ---@return T
+---@overload fun(o: nil|false): nil
 local function private(o)
     if not o then
         return nil
@@ -178,12 +202,26 @@ m._exclude = nil
 ---@private
 m._lastCache = nil
 
+--- 设置表与用户数据在快照中的字符串转换策略。
+---@param toStringTable Doctor.ToStringLevel
+---@param toStringUserdata Doctor.ToStringLevel
+m.toString = private(function (toStringTable, toStringUserdata)
+    tableLevel = toStringTable
+    userdataLevel = toStringUserdata
+end)
+
+---@alias Doctor.StringInfo { count: integer, totalSize: integer, largeStrings: string[] }
+---@alias Doctor.Snapshot { root: table, stringInfo: Doctor.StringInfo }
+
 --- 获取内存快照，生成一个内部数据结构。
 --- 一般不用这个API，改用 report 或 catch。
+---@overload fun(): table
+---@overload fun(detailed: true): Doctor.Snapshot
+---@param detailed? boolean
 ---@return table
-m.snapshot = private(function ()
+m.snapshot = private(function (detailed)
     if m._lastCache then
-        return m._lastCache
+        return detailed and m._lastCache or m._lastCache.root
     end
 
     local exclude = {}
@@ -195,6 +233,7 @@ m.snapshot = private(function ()
     ---@generic T
     ---@param o T
     ---@return T
+    ---@overload fun(o: nil|false): nil
     local function private(o)
         if not o then
             return nil
@@ -207,6 +246,26 @@ m.snapshot = private(function ()
 
     local find
     local mark = private {}
+    local originFormatName = formatName
+    local formatCache = private {}
+
+    local function formatName(obj)
+        if obj == nil or obj ~= obj then
+            return originFormatName(obj)
+        end
+        if not formatCache[obj] then
+            formatCache[obj] = originFormatName(obj)
+        end
+        return formatCache[obj]
+    end
+
+    local function isGCObject(v)
+        local tp = type(v)
+        return tp == 'table'
+            or tp == 'userdata'
+            or tp == 'function'
+            or tp == 'thread'
+    end
 
     local function findTable(t, result)
         result = result or {}
@@ -227,7 +286,7 @@ m.snapshot = private(function ()
             if not wk then
                 local keyInfo = find(k)
                 if keyInfo then
-                    if wv then
+                    if wv and isGCObject(v) then
                         find(v)
                         local valueResults = mark[v]
                         if valueResults then
@@ -249,7 +308,7 @@ m.snapshot = private(function ()
             if not wv then
                 local valueInfo = find(v)
                 if valueInfo then
-                    if wk then
+                    if wk and isGCObject(k) then
                         find(k)
                         local keyResults = mark[k]
                         if keyResults then
@@ -273,7 +332,7 @@ m.snapshot = private(function ()
         if MTInfo then
             result[#result+1] = private {
                 type = 'metatable',
-                name = '',
+                name = formatName(mt),
                 info = MTInfo,
             }
         end
@@ -320,7 +379,7 @@ m.snapshot = private(function ()
         if MTInfo then
             result[#result+1] = private {
                 type = 'metatable',
-                name = '',
+                name = formatName(getmetatable(u)),
                 info = MTInfo,
             }
         end
@@ -414,6 +473,12 @@ m.snapshot = private(function ()
         return result
     end
 
+    local stringInfo = private {
+        count = 0,
+        totalSize = 0,
+        largeStrings = private {},
+    }
+
     function find(obj)
         if mark[obj] then
             return mark[obj]
@@ -434,6 +499,13 @@ m.snapshot = private(function ()
         elseif tp == 'thread' then
             mark[obj] = private {}
             mark[obj] = findThread(obj, mark[obj])
+        elseif tp == 'string' then
+            stringInfo.count = stringInfo.count + 1
+            stringInfo.totalSize = stringInfo.totalSize + #obj
+            if #obj >= 10000 then
+                stringInfo.largeStrings[#stringInfo.largeStrings+1] = obj
+            end
+            return nil
         else
             return nil
         end
@@ -477,10 +549,11 @@ m.snapshot = private(function ()
             info = find(mt),
         }
     end
+    local snapshot = { root = result, stringInfo = stringInfo }
     if m._cache then
-        m._lastCache = result
+        m._lastCache = snapshot
     end
-    return result
+    return detailed and snapshot or result
 end)
 
 --- 遍历虚拟机，寻找对象的引用。
@@ -513,7 +586,7 @@ m.catch = private(function (...)
             end
         end
     end
-    local report = m.snapshot()
+    local report = m.snapshot(true).root
     local path =   {}
     local result = {}
     local mark =   {}
@@ -558,14 +631,24 @@ m.catch = private(function (...)
 end)
 
 ---@alias Doctor.Report {point: string, count: integer, name: string, childs: integer}
+---@class Doctor.DetailedReport
+---@field report Doctor.Report[]
+---@field stringInfo Doctor.StringInfo
+---@field weakTableInfo { totalSize: integer, tables: { name: string, point: string, size: integer }[] }
+---@field gcTableInfo { tables: { name: string, point: string, gc: string }[] }
 
 --- 生成一个内存快照的报告。
 --- 你应当将其输出到一个文件里再查看。
----@return Doctor.Report[]
-m.report = private(function ()
-    local snapshot = m.snapshot()
+---@overload fun(): Doctor.Report[]
+---@overload fun(detailed: true): Doctor.DetailedReport
+---@param detailed? boolean
+---@return Doctor.Report[]|Doctor.DetailedReport
+m.report = private(function (detailed)
+    local snapshot = m.snapshot(true)
     local cache = {}
     local mark = {}
+    local weakTableInfo = { totalSize = 0, tables = {} }
+    local gcTableInfo = { tables = {} }
 
     local function scan(t)
         local obj = t.info.object
@@ -583,6 +666,29 @@ m.report = private(function ()
                     name   = formatName(obj),
                     childs = #t.info,
                 }
+                if detailed and (tp == 'table' or tp == 'userdata') then
+                    local mt = getmetatable(obj)
+                    if mt and tp == 'table' and rawget(mt, '__mode') then
+                        local size = 0
+                        for _ in next, obj do
+                            size = size + 1
+                        end
+                        weakTableInfo.totalSize = weakTableInfo.totalSize + size
+                        weakTableInfo.tables[#weakTableInfo.tables+1] = {
+                            name = cache[point].name,
+                            point = point,
+                            size = size,
+                        }
+                    end
+                    local gc = mt and rawget(mt, '__gc')
+                    if gc then
+                        gcTableInfo.tables[#gcTableInfo.tables+1] = {
+                            name = cache[point].name,
+                            point = point,
+                            gc = formatName(gc),
+                        }
+                    end
+                end
             end
             cache[point].count = cache[point].count + 1
         end
@@ -594,10 +700,18 @@ m.report = private(function ()
         end
     end
 
-    scan(snapshot)
+    scan(snapshot.root)
     local list = {}
     for _, info in pairs(cache) do
         list[#list+1] = info
+    end
+    if detailed then
+        return {
+            report = list,
+            stringInfo = snapshot.stringInfo,
+            weakTableInfo = weakTableInfo,
+            gcTableInfo = gcTableInfo,
+        }
     end
     return list
 end)
@@ -615,10 +729,10 @@ end)
 m.compare = private(function (old, new)
     local newHash = {}
     local ret = {}
-    for _, info in ipairs(new) do
+    for _, info in ipairs(new.report or new) do
         newHash[info.point] = info
     end
-    for _, info in ipairs(old) do
+    for _, info in ipairs(old.report or old) do
         if newHash[info.point] then
             ret[#ret + 1] = {
                 old = info,

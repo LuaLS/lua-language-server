@@ -1,5 +1,17 @@
 ---@class Feature.Diagnostic.Define
 local M = {}
+local registry = require 'metaprogram.registry'
+
+local function info(scope, name)
+    local builtin = M.diagnosticDatas[name]
+    if builtin then return builtin end
+    local entry = scope.vm and registry.get(scope.vm)?.diagnostic[name]?[1]
+    if entry then
+        return { severity = entry.options.severity or 'Warning', status = entry.options.status or 'None',
+            group = entry.options.group }
+    end
+    return nil
+end
 
 M.DiagnosticSeverity = ls.spec.DiagnosticSeverity
 
@@ -10,6 +22,16 @@ M.DiagnosticSeverity = ls.spec.DiagnosticSeverity
 
 M.diagnosticDatas  = {}
 M.diagnosticGroups = {}
+M.metaRules = { ['missing-local-export-doc'] = true }
+
+local compatibility = require 'config.compatibility'
+
+--- 配置和源码抑制兼容旧名，诊断与编辑操作统一使用当前名称。
+---@param name string
+---@return string
+function M.canonicalName(name)
+    return (compatibility.resolve(compatibility.codes, name))
+end
 
 ---@param names string[]
 ---@return fun(info: Feature.Diagnostic.Info)
@@ -33,6 +55,7 @@ end
 ---@param name string
 ---@return string[]
 function M.getGroups(name)
+    name = M.canonicalName(name)
     local groups = {}
     for groupName, names in pairs(M.diagnosticGroups) do
         if names[name] then
@@ -50,7 +73,7 @@ M.register {
     'unused-vararg',
     'trailing-space',
     'redundant-return',
-    'code-after-break',
+    'unreachable-code',
 } {
     group    = 'unused',
     severity = 'Hint',
@@ -74,8 +97,17 @@ M.register {
 }
 
 M.register {
+    'slow-metaprogram',
+} {
+    group    = 'luadoc',
+    severity = 'Information',
+    status   = 'Any',
+}
+
+M.register {
     'duplicate-doc-param',
     'unknown-diag-code',
+    'metaprogram',
     'undefined-doc-param',
     'duplicate-doc-alias',
     'unknown-cast-variable',
@@ -185,6 +217,7 @@ M.register {
 
 M.register {
     'await-in-sync',
+    'not-yieldable',
 } {
     group    = 'await',
     severity = 'Warning',
@@ -193,16 +226,10 @@ M.register {
 
 -- 上游 master 已有、本仓库尚未实现的诊断码：
 -- 只参与「未知诊断码」识别与配置键（分组/等级/状态与 master 保持一致），不产生报告
-M.register {
-    'unreachable-code',
-} {
-    group    = 'unused',
-    severity = 'Hint',
-    status   = 'Opened',
-}
 
 M.register {
     'missing-return',
+    'implicit-return',
     'missing-fields',
 } {
     group    = 'unbalanced',
@@ -222,6 +249,7 @@ M.register {
 
 M.register {
     'unknown-operator',
+    'invalid-operator',
 } {
     group    = 'luadoc',
     severity = 'Warning',
@@ -262,16 +290,9 @@ M.register {
     status   = 'Any',
 }
 
-M.register {
-    'not-yieldable',
-} {
-    group    = 'await',
-    severity = 'Warning',
-    status   = 'None',
-}
 
 M.register {
-    'no-unknown',
+    'cannot-infer-type',
 } {
     group    = 'strong',
     severity = 'Warning',
@@ -307,8 +328,9 @@ M.register {
 ---@param name string
 ---@return integer
 function M.getSeverity(scope, uri, name)
+    name = M.canonicalName(name)
     local severityConfig = scope.config:get(uri, 'Lua.diagnostics.severity') or {}
-    local data = M.diagnosticDatas[name]
+    local data = info(scope, name)
     local severity = severityConfig[name] or (data and data.severity) or 'Warning'
     if severity:sub(-1) == '!' then
         return M.DiagnosticSeverity[severity:sub(1, -2)]
@@ -316,7 +338,9 @@ function M.getSeverity(scope, uri, name)
 
     local groupSeverity = scope.config:get(uri, 'Lua.diagnostics.groupSeverity') or {}
     local groupLevel
-    for _, groupName in ipairs(M.getGroups(name)) do
+    local groups = M.getGroups(name)
+    if data?.group then groups[#groups+1] = data.group end
+    for _, groupName in ipairs(groups) do
         local gseverity = groupSeverity[groupName]
         if gseverity and gseverity ~= 'Fallback' then
             local level = M.DiagnosticSeverity[gseverity]
@@ -336,15 +360,18 @@ end
 ---@param name string
 ---@return string
 function M.getFileStatus(scope, uri, name)
+    name = M.canonicalName(name)
     local statusConfig = scope.config:get(uri, 'Lua.diagnostics.neededFileStatus') or {}
-    local data = M.diagnosticDatas[name]
+    local data = info(scope, name)
     local status = statusConfig[name] or (data and data.status) or 'Any'
     if status:sub(-1) == '!' then
         return status:sub(1, -2)
     end
 
     local groupFileStatus = scope.config:get(uri, 'Lua.diagnostics.groupFileStatus') or {}
-    for _, groupName in ipairs(M.getGroups(name)) do
+    local groups = M.getGroups(name)
+    if data?.group then groups[#groups+1] = data.group end
+    for _, groupName in ipairs(groups) do
         local gstatus = groupFileStatus[groupName]
         if gstatus and gstatus ~= 'Fallback' then
             return gstatus

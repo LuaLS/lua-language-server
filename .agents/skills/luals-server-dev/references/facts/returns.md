@@ -2,6 +2,26 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 声明不正常返回（2026-12-13）
+
+- 断言：固定返回槽显式声明 `never` 时，稳定局部调用没有正常后继。常规零返回值函数仍可继续执行。变参尾槽、可选值或仍有可用值的联合不截断路径。重载只在对应签名上保留终止标记。
+- 证据：`test/vm/narrowing.lua`、`test/vm/evaluation.lua`、`test/feature/diagnostic-vm.lua`。
+- 状态：成立。未覆盖任意表达式求值后的反向收窄。
+
+## 诊断：分支和循环中的返回类型
+
+- 断言：`return-type-mismatch` 检查所属函数内分支、循环及嵌套块的返回语句，不把内层函数的返回归到外层签名；末位调用的联合返回槽仍按原契约检查。
+- 证据：`test/feature/diagnostic-vm.lua` 的分支、`do`、`while`、内层函数隔离及联合返回包装用例。修复前分支用例应有两条报告，实际为零；修复后精确位置断言通过。
+- 代码：`script/feature/diagnostic/providers/return-type-mismatch.lua` 复用 `script/feature/diagnostic/return-visitor.lua`，与返回数量诊断共享遍历边界。
+- 状态：成立。目标扫描新发现 `doctor` 两个泛型助手允许空返回的签名问题；另一个 `lazytable` 动态键守卫报告通过等价的局部变量写法规避，不据此声称动态键字段收窄已补齐。
+
+## 诊断：元文件中的空声明桩
+
+- 断言：生成标准库根下或顶层带 `---@meta` 的文件中，不对空函数体报告 `missing-return`；元文件中有实现的函数和普通文件中的空函数仍按返回契约检查。
+- 证据：`test/feature/diagnostic-vm.lua` 的元文件空桩与非空包装函数对照。目标工程 `a58fc7b01` 复扫只移除 Bee 元文件的 47 条 `missing-return`。
+- 代码：`script/feature/diagnostic/providers/missing-return.lua`。
+- 状态：成立。
+
 ## VM：固定返回槽保留基础组合类型
 
 - 断言：直接 `---@return` 的可选、联合、交集及字面量进入固定返回槽；明确的 `nil` 和 `false` 是完整结果，未解析的联合成员使调用结果未完成。
@@ -422,6 +442,13 @@
 - 边界：行尾 `---@async` 仍只绑定到解析器能唯一确定的函数边界；表构造字段前置注解只标记函数字面量，不将该标记泄漏到后续字段。
 - 状态：成立（2026-12-03）；受限于上述边界。
 
+## VM：声明签名直接读取注解节点
+
+- 断言：带尾注的 `@return` 仍在子链中保留全部返回条目及其顺序；声明签名沿该链读取返回槽，泛型与标记按同一快照的注解分组索引读取，无需为每个函数或返回注解重新遍历整份 AST。
+- 证据：`test/parser/snapshot.lua` 验证双返回条目和尾注并存，改前失败；`test/vm/coder.lua` 验证带尾注的声明签名仍能推断各返回槽；`test/feature/diagnostic-vm.lua` 验证原有泛型及 `async`、`nodiscard` 标记行为。
+- 代码：`script/parser/cats.lua` 保留返回条目尾节点；`script/vm/signature.lua` 沿子链读取返回槽，按不可变 AST 快照弱缓存注解分组。
+- 状态：成立（2026-12-11）；全量启用测试通过。
+
 ## 诊断：签名槽位计数与 nil 兼容性
 
 - 断言：最少实参数量取从右往左第一个不可 `nil` 的形参下标；形参未注解按 `any`、基础非空类型名（`boolean`/`string`/`integer`/`float`/`number`/`table`/`function`/`thread`/`userdata`）不可 `nil`，其余按可能 `nil`。最多实参数量为形参数量，变参签名视为无限。`missing-return-value` 的必要数量统计 spread 之前非可选且不可 `nil` 的固定注解槽；函数类型的 variadic/spread 尾槽不计入，普通 LuaDoc 变参签名记录固定前缀长度；纯变参签名最低必需数为 0。函数类型未写返回列表时最少必需数与返回槽上限均为 0；函数声明未注解返回时仍由 `canInferReturns` 表示未知。返回槽上限和调用展开仍把 `...` 总数视为未知。重载返回数量不同时，函数体返回满足任一已知签名的最小必需数量即可。末位实参为调用时，按实参匹配重载后以仍匹配结果的最小保证返回数展开；若任一仍匹配候选的返回数未知，则整体跳过缺参诊断；带固定前缀的 `...` 变参返回也按总数未知处理。函数体推断完成且至少一条可达路径上所有返回均无值时，签名单独记录推断返回数为 0，不改变原 `any` 返回类型视图；末位调用以展开数量替换其实参占位。方法调用按隐式 `self` 平移最少/最多数量。
@@ -444,9 +471,23 @@
 - 边界：变参返回的调用按一个 `any` 槽参与类型检查；展开数量未知的实参不参与缺少参数判断，即使旧版会将无匹配签名的调用按一个实参计数。
 - 状态：成立（2026-12-05）。
 
-## 诊断：函数可能自然落尾时缺少必需返回
+## 诊断：函数自然落尾区分返回契约与显式退出
 
-- 断言：`missing-return` 只在 VM `returnFlows[node].fallsThrough` 为真且函数保证至少返回一个槽时报告。显式签名使用 `signature-info.requiredReturns`；未注解函数按可达 `return` 语句的最低保证数量判断，裸 `return` 或无法确定的末位调用使最低数为 0，没有可达 `return` 时不从空体推断返回要求。可空签名槽不要求显式返回；meta 根中的空函数体不报告。循环可零次执行而导致自然落尾时报告；确定不落尾的循环与已知 `noreturn` 调用不报告。
-- 证据：`test/feature/diagnostic-vm.lua`（空函数必需签名、条件分支落尾与完整分支、可能零次执行的循环、确定不退出的循环、显式 `noreturn`、可空返回槽、未注解函数及裸 `return` 的最低保证数；循环迭代器返回例同时精确断言空 stub 与循环后落尾位置）。
-- 代码：`script/feature/diagnostic/providers/missing-return.lua`；`script/vm/flow.lua` 的 `returnFlows`。
-- 状态：成立（2026-12-05）；`bin\\lua-language-server.exe --test feature.diagnostic-vm` 通过。按已确认的 flow 落尾语义，循环可能跳过时报告，即使旧版对循环体各分支均返回的例子不报告。
+- 断言：两条诊断只报告正常可达的自然落尾。显式签名要求必需返回时报告 `missing-return`；可空签名不要求显式返回。未声明返回契约时，任一可达出口带值且另有路径自然落尾，报告 `implicit-return`（默认 Warning，可单独关闭）。裸 `return` 与 `return nil` 的出口不报告；裸返回不掩盖其他自然落尾。只有零值或未知返回数量的调用、不可达返回及内层函数的返回不作带值证据。确定不落尾的循环与已知 `noreturn` 不报告。对用于明确无值出口的尾部裸 `return` 不同时报告 `redundant-return`。
+- 证据：`test/feature/diagnostic-vm.lua`（两码区分与精确范围、级别、独立关闭、可空返回契约、裸或显式 nil 与自然落尾共存、零值或未知调用、不可达分支、嵌套函数和 `noreturn`）；`test/vm/evaluation.lua`（自然落尾的返回推断仍保留 `nil`）。
+- 代码：`script/feature/diagnostic/return-visitor.lua`、`script/feature/diagnostic/providers/missing-return.lua`、`script/feature/diagnostic/providers/redundant-return.lua`；复用 `script/vm/flow.lua` 的 `returnFlows` 和正常出口复核。
+- 状态：成立（2026-12-11）；全量启用测试通过。
+
+## 诊断：返回的局部新表保留固定键写入证据
+
+- 断言：函数返回由自身未重绑的局部直接构造的原始表时，外部针对缺失字符串键的存在性与同文件定义查询可以沿同一张表的可达返回读点查找固定键写入。条件赋值或右值尚未解析也可提供存在性证据，不据此假定字段已赋值，也不改变普通值求值。
+- 证据：`test/feature/diagnostic-vm.lua` 的返回表用例覆盖提前读取、条件写入、未知右值、动态键、只写 `nil` 及返回前和调用后清空；`test/feature/definition/types.lua` 验证多出口中的定义跳转。
+- 代码：`script/vm/flow.lua`、`script/vm/flow-read.lua` 记录选定返回读点的可达写入；`script/vm/signature.lua` 关联表来源；`script/vm/field.lua` 补查存在性和定义。
+- 状态：成立；无探针项目报告 352 → 342，`test/ltest.lua` 的 `touch` 已不报未定义，未写入的 `shell` 仍报告。
+
+## 原样返回与唯一使用点（2026-12-15）
+
+- 断言：未标注局部函数原样返回同一形参时，各次调用可以分别保留字面量。只有一次直接使用时，函数与形参可以展示该次传入的表字段。第二处使用使形参回到通用类型，撤回第二处使用恢复表字段。显式回调签名提供入口字段。
+- 证据：`test/vm/function-context.lua`、`test/feature/hover.lua` 的 identity 用例。
+- 代码：`script/vm/signature-context.lua`、`script/vm/signature.lua`。
+- 状态：定向测试通过。

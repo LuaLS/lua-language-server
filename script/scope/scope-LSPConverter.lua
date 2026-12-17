@@ -16,9 +16,12 @@ function M:location(...)
     if not range then
         -- fun(self, location: Location)
         local location = ...
+        ---@cast location Location
         uri = location.uri
         range = location.range
     end
+    ---@cast uri Uri
+    ---@cast range LSP.Range | Range
 
     local document = self.scope:getDocument(uri)
     if not document then
@@ -34,6 +37,7 @@ function M:locationLink(...)
     -- fun(self, uri: Uri, targetRange: LSP.Range | Range, targetSelectionRange: LSP.Range | Range, originRange: LSP.Range | Range)
     local uri, targetRange = ...
     if targetRange then
+        ---@cast uri Uri
         local document = self.scope:getDocument(uri)
         if not document then
             return nil
@@ -43,8 +47,8 @@ function M:locationLink(...)
     end
     -- fun(self, location: Location)
     local location = ...
-    uri = location.uri
-    local document = self.scope:getDocument(uri)
+    ---@cast location Location
+    local document = self.scope:getDocument(location.uri)
     if not document then
         return nil
     end

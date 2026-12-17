@@ -1,4 +1,7 @@
 ls.capability.register('exit', function (server)
+    if server.options?.transport == 'socket' then
+        server.transport.io:close()
+    end
     if server.status == 'shutdown' then
         os.exit(0)
     else

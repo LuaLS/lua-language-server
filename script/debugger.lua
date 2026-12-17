@@ -1,3 +1,5 @@
+local fs = require 'bee.filesystem'
+
 local INSIDERS = false
 
 local function searchDebugger(luaDebugs, tag)
@@ -5,12 +7,19 @@ local function searchDebugger(luaDebugs, tag)
         tag = tag .. "-insiders"
     end
     local isWindows = package.config:sub(1,1) == "\\"
-    local extensionPath = (isWindows and os.getenv "USERPROFILE" or os.getenv "HOME") .. "/.vscode"..tag.."/extensions"
-    local command = isWindows and ("dir /B " .. extensionPath:gsub("/", "\\") .. " 2>nul") or ("ls -1 " .. extensionPath .. " 2>/dev/null")
-    for name in io.popen(command):lines() do
+    local home = isWindows and os.getenv "USERPROFILE" or os.getenv "HOME"
+    if not home then
+        return
+    end
+    local extensionPath = fs.path(home) / (".vscode" .. tag) / "extensions"
+    if not fs.is_directory(extensionPath) then
+        return
+    end
+    for path in fs.pairs(extensionPath) do
+        local name = path:filename():string()
         local a, b, c = name:match "^actboy168%.lua%-debug%-(%d+)%.(%d+)%.(%d+)"
-        if a then
-            luaDebugs[#luaDebugs+1] = { a * 10000 + b * 100 + c, extensionPath .. "/" .. name }
+        if a and fs.is_directory(path) then
+            luaDebugs[#luaDebugs+1] = { a * 10000 + b * 100 + c, path:string() }
         end
     end
 end

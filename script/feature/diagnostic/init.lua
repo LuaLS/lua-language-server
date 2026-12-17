@@ -1,5 +1,6 @@
 local define  = require 'feature.diagnostic.define'
 local disable = require 'feature.diagnostic.disable'
+local track = require 'feature.diagnostic.generation'
 
 ---@class Feature.Diagnostic.Related
 ---@field uri Uri
@@ -14,63 +15,64 @@ local disable = require 'feature.diagnostic.disable'
 ---@field finish integer
 ---@field message string
 ---@field data? string
----@field tags? integer[]
+---@field fromParser? true
+---@field tags? LSP.DiagnosticTag[]
 ---@field related? Feature.Diagnostic.Related[]
 
 ---@class Feature.Diagnostic.Param
+---@field comparisons? table
 ---@field uri Uri
 ---@field scope Scope
 ---@field document Document
 ---@field ast LuaParser.Ast
+---@field nodes Feature.Diagnostic.Nodes
+---@field positionConverter PositionConverter
+---@field annotations? Feature.Diagnostic.AnnotationScope
+---@field getCallable async fun(node: integer): VM.Value?
+---@field blocks? Feature.Diagnostic.BlockScope
+---@field globals? Feature.Diagnostic.GlobalScope
 ---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
 ---@field text string
 
 ---@alias Feature.Diagnostic.Provider async fun(param: Feature.Diagnostic.Param, callback: fun(diag: Feature.Diagnostic))
 
----@type Feature.Diagnostic.Provider[]
+---@type { callback: Feature.Diagnostic.Provider, source: string, code?: string }[]
 local providers = {}
 
----@param callback async Feature.Diagnostic.Provider
-function ls.feature.provider.diagnostic(callback)
-    providers[#providers+1] = callback
+---@param callback Feature.Diagnostic.Provider
+---@param code? string
+function ls.feature.provider.diagnostic(callback, code)
+    providers[#providers+1] = {
+        callback = callback,
+        code = code,
+        source = debug.getinfo(2, 'S').short_src,
+    }
 end
 
 ---@param scope Scope
 ---@param uri Uri
----@param diag Feature.Diagnostic
+---@param code string
 ---@param opened boolean
 ---@return boolean
-local function acceptSemantic(scope, uri, diag, opened)
-    local status = define.getFileStatus(scope, uri, diag.code)
-    if status == 'None' then
-        return false
-    end
-    if status == 'Opened' and not opened then
-        return false
-    end
-    diag.level = define.getSeverity(scope, uri, diag.code)
-    return true
+local function acceptsFile(scope, uri, code, opened)
+    local status = define.getFileStatus(scope, uri, code)
+    return status ~= 'None' and (opened or status ~= 'Opened')
 end
 
----@async
+---@param scope Scope
 ---@param uri Uri
----@param partialPush? fun(item: Feature.Diagnostic)
----@return Feature.Diagnostic[]
-function ls.feature.diagnostic(uri, partialPush)
-    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
-    if not snapshot or not document or not scope then
-        return {}
-    end
+---@param opened boolean
+---@return boolean
+---@async
+local function enabled(scope, uri, opened)
     if not scope.config:get(uri, 'Lua.diagnostics.enable') then
-        return {}
+        return false
     end
     local scheme = ls.uri.split(uri)
     local enableScheme = scope.config:get(uri, 'Lua.diagnostics.enableScheme')
     if not ls.util.arrayHas(enableScheme, scheme) then
-        return {}
+        return false
     end
-
-    local opened = document.file:isOpenedByClient()
 
     ---@param option string
     ---@return boolean
@@ -87,56 +89,259 @@ function ls.feature.diagnostic(uri, partialPush)
 
     local root = scope:findRoot(uri)
     if root and root.kind == 'library' and isDisabledByFileStatus('Lua.diagnostics.libraryFiles') then
-        return {}
+        return false
     end
     if scope:isIgnored(uri) and isDisabledByFileStatus('Lua.diagnostics.ignoredFiles') then
-        return {}
+        return false
     end
 
-    local text = document.text
-    local disableRanges = disable.buildRanges(snapshot, text)
+    return true
+end
 
-    local disables = ls.util.arrayToHash(scope.config:get(uri, 'Lua.diagnostics.disable') or {})
+---@param document Document
+---@param scope Scope
+---@param uri Uri
+---@param snapshot LuaParser.Ast
+---@return fun(diag: Feature.Diagnostic, isSyntax: boolean, inBlock?: boolean): boolean
+local function makeFilter(document, scope, uri, snapshot)
     local positionConverter = document.positionConverter
+    local disableRanges = disable.buildRanges(snapshot, positionConverter)
 
-    ---@type Feature.Diagnostic.Param
-    local param = {
-        uri      = uri,
-        scope    = scope,
-        document = document,
-        ast      = snapshot,
-        errors   = snapshot.errors,
-        text     = text,
-    }
+    local disables = {}
+    for _, code in ipairs(scope.config:get(uri, 'Lua.diagnostics.disable') or {}) do
+        disables[define.canonicalName(code)] = true
+    end
 
-    local function isDisabled(diag, isSyntax)
+    return function (diag, isSyntax, inBlock)
+        if inBlock then return false end
         if disables[diag.code] then
             return true
         end
         local row = positionConverter:offsetToPosition(diag.start)
         return disable.isDisabled(disableRanges, row, diag.code, isSyntax)
     end
+end
+
+local function comparisons(config, uri)
+    return {
+        strictInteger = config:get(uri, 'Lua.type.castNumberToInteger') == false,
+        weakUnion = config:get(uri, 'Lua.type.weakUnionCheck'),
+        weakNil = config:get(uri, 'Lua.type.weakNilCheck'),
+    }
+end
+
+---@class Feature.Diagnostic.Nodes
+---@field [string] integer[]
+---@field calls integer[]
+---@field assignments integer[]
+
+---@async
+---@param ast LuaParser.Ast
+---@return Feature.Diagnostic.Nodes
+local function indexNodes(ast)
+    local calls, assignments = {}, {}
+    local nodes = { calls = calls, assignments = assignments }
+    local checkpoint = ls.await.step(500)
+    for node, kind in ipairs(ast.kind) do
+        checkpoint()
+        local group = nodes[kind]
+        if not group then
+            group = {}
+            nodes[kind] = group
+        end
+        group[#group+1] = node
+        if kind == 'call' or kind == 'safe-call' then
+            calls[#calls+1] = node
+        elseif kind == 'local' or kind == 'global' or kind == 'assign' then
+            assignments[#assignments+1] = node
+        end
+    end
+    return nodes
+end
+
+local metaChecks = {
+    ['assign-type-mismatch'] = true, ['param-type-mismatch'] = true,
+    ['return-type-mismatch'] = true, ['missing-parameter'] = true,
+    ['redundant-parameter'] = true, ['missing-return'] = true,
+    ['missing-return-value'] = true, ['redundant-return-value'] = true,
+}
+
+---@async
+---@param param Feature.Diagnostic.Param
+---@param accept fun(diag: Feature.Diagnostic, inBlock?: boolean)
+---@param opened boolean
+local function checkBlocks(param, accept, opened)
+    local vm, uri = param.scope.vm, param.uri
+    local entries = vm.meta?.files[uri]
+    if not entries then return end
+    local scope = require 'metaprogram.registry'.editor(vm)
+    local inner = scope.vm
+    local ast = inner.files[uri]
+    local checks = {
+        scope = {
+            vm = inner, config = param.scope.config,
+            findRoot = function (_, source) return param.scope:findRoot(source) end,
+        },
+        comparisons = comparisons(param.scope.config, uri),
+        uri = uri, document = param.document, text = param.text,
+        ast = ast, nodes = indexNodes(ast), errors = ast.errors, positionConverter = param.positionConverter,
+        getCallable = function (node)
+            return ls.vm.resolveCallable(inner, inner:evaluate(uri, node))
+        end,
+    }
+    local ranges = disable.buildRanges(ast, param.positionConverter)
+    local function emit(diag)
+        local row = param.positionConverter:offsetToPosition(diag.start)
+        for _, entry in ipairs(entries) do
+            local b = entry.block
+            if diag.start >= b.start and diag.start <= b.bodyStart + #b.body then
+                if not disable.isDisabled(ranges, row, diag.code, false, b.bodyStart) then
+                    accept(diag, true)
+                end
+                return
+            end
+        end
+    end
+    require('metaprogram.host').checkNames(vm, inner, uri, entries, emit)
+    require('metaprogram.capabilities')(vm, inner, entries, emit)
+    for _, provider in ipairs(providers) do
+        local name = provider.code
+        if name and metaChecks[name] and acceptsFile(param.scope, uri, name, opened) then
+            provider.callback(checks, emit)
+        end
+    end
+end
+
+---@async
+---@param uri Uri
+---@param partialPush? fun(item: Feature.Diagnostic)
+---@return Feature.Diagnostic[]
+function ls.feature.diagnostic(uri, partialPush)
+    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    if not snapshot or not document or not scope then
+        return {}
+    end
+    local opened = scope.checkAllFiles or document.file:isOpenedByClient()
+    if not enabled(scope, uri, opened) then
+        return {}
+    end
+    local isDisabled = makeFilter(document, scope, uri, snapshot)
+    local text = document.text
+    local positionConverter = document.positionConverter
+
+    -- 多条规则查询同一个调用。未解析出签名也只在本轮文件诊断内复用。
+    local callees = {}
+    local beforeQuery = ls.await.step(1)
+    ---@async
+    ---@param node integer
+    ---@return VM.Value?
+    local function getCallable(node)
+        local cached = callees[node]
+        if cached ~= nil then
+            return cached or nil
+        end
+        beforeQuery()
+        local value = scope.vm:evaluate(uri, node)
+        local callable = ls.vm.resolveCallable(scope.vm, value)
+        callees[node] = callable or false
+        return callable
+    end
+
+    local task = ls.task.getCurrentTask()
+    if task then
+        track(scope.vm, task)
+    end
+    ---@type Feature.Diagnostic.Param
+    local param = {
+        uri      = uri,
+        scope    = scope,
+        document = document,
+        ast      = snapshot,
+        nodes    = indexNodes(snapshot),
+        comparisons = comparisons(scope.config, uri),
+        getCallable = getCallable,
+        positionConverter = positionConverter,
+        errors   = snapshot.errors,
+        text     = text,
+    }
 
     local results = {}
-    local function accept(diag)
+    local accepted = {}
+    local function accept(diag, inBlock)
+        diag.code = define.canonicalName(diag.code)
         local isSyntax = diag.data == 'syntax'
-        if isDisabled(diag, isSyntax) then
+        if isDisabled(diag, isSyntax, inBlock) then
             return
         end
         if not isSyntax then
-            if not acceptSemantic(scope, uri, diag, opened) then
+            if not acceptsFile(scope, uri, diag.code, opened) then
                 return
             end
+            diag.level = define.getSeverity(scope, uri, diag.code)
+            local starts = accepted[diag.code]
+            if not starts then
+                starts = {}
+                accepted[diag.code] = starts
+            end
+            if starts[diag.start] then
+                return
+            end
+            starts[diag.start] = true
         end
         results[#results+1] = diag
         partialPush?(diag)
     end
 
     for _, provider in ipairs(providers) do
-        provider(param, accept)
+        -- 只让就绪的前台任务先运行，避免补全等待解析时阻塞整个后台队列。
+        task?:delay()
+        local zone <close> = ls.tracy and ls.tracy.zone(provider.source)
+        local started = os.clock()
+        if not provider.code or acceptsFile(scope, uri, provider.code, opened) then
+            provider.callback(param, accept)
+        end
+        local elapsed = os.clock() - started
+        if elapsed > 0.1 then
+            log.debug('诊断累计耗时（含让出） {%.3f}s：{}，{}' % {
+                elapsed,
+                provider.source,
+                uri,
+            })
+        end
     end
 
+    checkBlocks(param, accept, opened)
+    require 'metaprogram.providers'.diagnostic(param, accept, function (name)
+        return (not define.diagnosticDatas[name] or define.metaRules[name]) and acceptsFile(scope, uri, name, opened)
+    end)
     return results
+end
+
+local syntax = require 'feature.diagnostic.providers.syntax'
+
+---@async
+---@param scope Scope
+---@param document Document
+---@param diagnostic Feature.Diagnostic.File
+local function previewSyntax(scope, document, diagnostic)
+    local uri = document.file.uri
+    if not enabled(scope, uri, true) then
+        return
+    end
+    local snapshot = scope:awaitSyntaxSnapshot(uri)
+    if not snapshot or not document.file:isOpenedByClient() or document.diagnostic ~= diagnostic then
+        return
+    end
+    local results = {}
+    if #snapshot.errors > 0 then
+        local isDisabled = makeFilter(document, scope, uri, snapshot)
+        syntax.collect(uri, snapshot, function (diag)
+            if not isDisabled(diag, true) then
+                results[#results+1] = diag
+            end
+        end)
+    end
+    diagnostic:pushPartial(results)
 end
 
 ls.file.onDidChange:on(function (uri)
@@ -150,9 +355,21 @@ ls.file.onDidChange:on(function (uri)
                 diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
                 document.diagnostic = diagnostic
             end
-            diagnostic:refreshThrottle(1)
+            local opened = document.file:isOpenedByClient()
+            diagnostic:refreshAfter(opened and 0.35 or 1)
+            scope.diagnostic?:schedule(opened and 'OnChange' or 'OnSave')
+            if opened then
+                ---@async
+                ls.await.call(function ()
+                    previewSyntax(scope, document, diagnostic)
+                end)
+            end
         end
     end
+end)
+
+ls.file.onDidRemove:on(function (uri)
+    ls.scope.find(uri)?.diagnostic?:schedule('OnSave')
 end)
 
 ---@param scope Scope
@@ -160,7 +377,15 @@ ls.scope.onDidLoad:on(function (scope)
     if not scope.diagnostic then
         scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
     end
-    scope.diagnostic:refreshNow()
+    if scope.config:get(scope.uri, 'Lua.diagnostics.workspaceDelay') >= 0 then
+        scope.diagnostic:refreshAfter(0.05)
+    else
+        for _, document in pairs(scope.documents) do
+            if document.file:isOpenedByClient() then
+                ls.file.onDidChange:fire(document.file.uri)
+            end
+        end
+    end
 end)
 
 
@@ -168,12 +393,13 @@ require 'feature.diagnostic.file'
 require 'feature.diagnostic.scope'
 
 -- 已迁移到新 VM 快照入口的诊断
-require 'feature.diagnostic.providers.syntax'
+require 'feature.diagnostic.providers.binding'
 require 'feature.diagnostic.providers.empty-block'
 require 'feature.diagnostic.providers.trailing-space'
 require 'feature.diagnostic.providers.redundant-return'
-require 'feature.diagnostic.providers.code-after-break'
+require 'feature.diagnostic.providers.unreachable-code'
 require 'feature.diagnostic.providers.unknown-diag-code'
+require 'feature.diagnostic.providers.operator'
 require 'feature.diagnostic.providers.duplicate-doc-param'
 require 'feature.diagnostic.providers.duplicate-doc-alias'
 require 'feature.diagnostic.providers.duplicate-doc-field'
@@ -183,7 +409,12 @@ require 'feature.diagnostic.providers.unused-label'
 require 'feature.diagnostic.providers.unused-vararg'
 require 'feature.diagnostic.providers.redefined-local'
 require 'feature.diagnostic.providers.duplicate-index'
+require 'feature.diagnostic.providers.duplicate-set-field'
 require 'feature.diagnostic.providers.unknown-cast-variable'
+require 'feature.diagnostic.providers.cast-type-mismatch'
+require 'feature.diagnostic.providers.cannot-infer-type'
+require 'feature.diagnostic.providers.ambiguity-1'
+require 'feature.diagnostic.providers.different-requires'
 require 'feature.diagnostic.providers.newline-call'
 require 'feature.diagnostic.providers.newfield-call'
 require 'feature.diagnostic.providers.undefined-doc-name'
@@ -205,10 +436,13 @@ require 'feature.diagnostic.providers.global-in-nil-env'
 require 'feature.diagnostic.providers.deprecated'
 require 'feature.diagnostic.providers.missing-parameter'
 require 'feature.diagnostic.providers.redundant-parameter'
+require 'feature.diagnostic.providers.missing-fields'
 require 'feature.diagnostic.providers.missing-return'
 require 'feature.diagnostic.providers.missing-return-value'
 require 'feature.diagnostic.providers.redundant-return-value'
 require 'feature.diagnostic.providers.undefined-field'
+require 'feature.diagnostic.providers.invisible'
+require 'feature.diagnostic.providers.inject-field'
 require 'feature.diagnostic.providers.need-check-nil'
 require 'feature.diagnostic.providers.assign-type-mismatch'
 require 'feature.diagnostic.providers.param-type-mismatch'

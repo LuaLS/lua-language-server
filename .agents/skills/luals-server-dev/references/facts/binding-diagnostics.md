@@ -1,8 +1,71 @@
 # 事实台账：绑定阶段诊断
 
-## 当前 LSP 接入边界（2026-12-11）
+## 未使用的函数与变参的淡化范围（2026-12-16）
 
-常规 LSP 已接入部分 `Feature.Diagnostic` 诊断；`VM.Graph.bindingDiagnostics` 目前仍未由 feature 诊断层消费。下方 F1/F2 的“LSP 消费者尚未接入”仅指绑定阶段诊断，不代表整个 LSP 诊断通道未接入。
+- 断言：`unused-function` 从 `local` 覆盖到配对的 `end`，不含后续语句。`unused-vararg` 覆盖完整变参声明，包含 Lua 5.5 的可选名称。两条诊断的范围重叠时，LSP 仍分别发送 `Unnecessary` 标签。
+- 反例：函数本身被使用、变参只被赋值时，变参诊断不会覆盖函数体。
+- 证据：`test/feature/diagnostic-vm.lua` 的完整声明范围与命名变参用例，`test/lsp/stdio-restoration.mjs` 的单文件推送用例。
+- 代码：`script/feature/diagnostic/providers/unused-function.lua` 和 `script/feature/diagnostic/providers/unused-vararg.lua`。
+- 状态：成立。
+
+## CLI 检查的文件状态和等级（2026-12-16）
+
+- 断言：项目检查对匹配的源码应用 `Opened` 规则，按最终诊断等级过滤。默认 Warning 会过滤 `unused-local`，传入 `--check-level=Hint` 时能看到该提示。语法错误在 Error 下保留。JSON 坐标与 LSP 的 UTF-16 范围一致。
+- 反例：被排除目录中的语法错误和关闭诊断的路径规则内的未定义全局名均不报告。前次报告非空但提高等级后不再有匹配项，结果必须覆盖为空对象。
+- 证据：`test/tools/cli.mjs` 的独立进程回归，含共享目录、中文与 emoji 列号。当前工作区运行 `--check=. --check-format=json --check-out-path=tmp/cli-self-check.json --mem-limit=2` 返回 0，默认阈值未报告诊断。
+- 代码：`script/cli/project.lua`、`script/cli/check.lua`、`script/feature/diagnostic/init.lua`。
+- 状态：已满足。
+
+## 元编程慢执行诊断（2026-12-15）
+
+- 断言：单次初始化或回调的协程运行时间超过 50,000 μs 时报告 `slow-metaprogram`，默认等级为 Information。每个入口的每个阶段只报告一次峰值及超限次数。普通回调的范围覆盖正文首行，初始化覆盖块头名称。
+- 反例：A 运行 2 ms、恢复 B 运行 10 ms、A 再运行 3 ms 时，A 的 wall 为 15 ms，运行时间为 5 ms。单次运行正好 50 ms、仅 wall 超限或多次短调用合计超过阈值均不报告。取消挂起的回调不计次。
+- 证据：`test/vm/clock.lua`、`test/feature/metaprogram.lua`、`test/feature/meta-resources.lua`、`test/lsp/capability.lua`、`test/lsp/stdio-restoration.mjs`。
+- 代码：`script/tools/await.lua` 通知切出的协程与切入的协程，`script/metaprogram/performance.lua` 统一累计单调时钟的微秒差值并生成 CodeLens 和诊断。
+- 状态：成立。Windows x64 定向测试及两组 stdio 回归通过。
+
+## 元编程诊断和资源查询（2026-12-15）
+
+- 断言：同一诊断 ID 的候选按稳定顺序选取。运行期报错丢弃本次提交，不切换到备用实现。移除所选声明后剩余实现才接管。声明无效期间仍可解析抑制注解的名称。
+- 反例：相同的字符串底层类型不能替代形参的别名身份。只查找模块的参数不计入多名称加载。缺参保留下标，显式传入 nil 还保留实参节点。
+- 证据：`test/feature/metaprogram.lua`、`test/feature/meta-calls.lua`、`test/feature/meta-format.lua`、`test/feature/diagnostic/different-requires.lua`。资源测试见 `test/feature/meta-resources.lua` 和 `test/lsp/stdio-restoration.mjs`。
+- 代码：`script/metaprogram/registry.lua` 收集声明，`script/metaprogram/providers.lua` 缓冲本次结果，`script/metaprogram/resources.lua` 记录类型求值依赖。
+- 状态：成立。已验证仅修改外部资源时，透明别名的悬浮类型随之更新。
+
+## 解析错误的范围过滤（2026-12-14）
+
+- 断言：同范围和完全被上一条保留范围包含的解析错误仅显示首条。连续跳过的错误不改变比较基准。绑定错误仍独立输出。
+- 证据：`test/feature/diagnostic/pull.lua` 中半写的括号表达式在 AST 中保留两条错误，语法快报与完整诊断均只显示 `miss-exp`。`test/feature/diagnostic/push.lua` 中五个范围在过滤后保留首条、部分重叠和分离的三条。
+- 代码：`script/feature/diagnostic/providers/syntax.lua` 的 `collect` 按解析顺序过滤，保留原始错误列表。
+- 状态：成立，定向和全量测试通过。
+
+## 类表导出时的必填字段（2026-12-12）
+
+- 断言：主块直接导出局部类表或其具名字段时，按可达的实际值检查必填字段。允许初始化期间暂缺。可选、允许空值、条件写入、未知调用和重绑新表不报。元文件跳过，字典索引签名不要求每个键存在。
+- 证据：`test/feature/diagnostic-vm.lua` 的 Exported 覆盖精确范围、显式空值只报一次、别名、补写和放行场景。
+- 代码：`script/feature/diagnostic/providers/missing-fields.lua` 遍历主块返回点，`script/vm/field.lua` 的 getMissingExportFields 查询实际字段状态。
+- 状态：成立，全量测试通过。
+
+## 跨文件弃用与工作区诊断范围（2026-12-12）
+
+- 断言：字段定义由来源 URI 和该快照的节点号共同定位。当前快照中同号节点的弃用标记不能污染外部字段。声明替换后下一轮立即按新快照匹配。
+- 证据：`test/feature/diagnostic-vm.lua` 的 LocalRecord 和 OtherRecord 在修复前误报一次，修复后依次为 0、1、0，且命中外部字段读取位置。`test/feature/diagnostic/push.lua` 覆盖重复 URI、扫描与文档重叠、取消及换代。
+- 代码：`script/feature/diagnostic/providers/deprecated.lua` 按快照索引声明；`script/feature/diagnostic/scope.lua` 对 URI 求并集后排序。块作用域和显式全局声明按文件诊断复用。
+- 状态：成立，定向及全量测试通过。
+
+## 工作区诊断中的模块候选复用（2026-12-12）
+
+- 断言：同一模块的候选可共享。排除当前文件和按距离排序必须逐调用方执行。文件集、快照代次或搜索配置变化后，旧命中和空结果均失效。
+- 证据：`test/project/require-path.lua` 覆盖增删、不同调用文件及严格模式切换；`test/feature/definition/init.lua` 覆盖首次未找到后发布模块、增加同名候选及移除候选；`test/project/snapshot.lua` 验证完整扫描。
+- 代码：`script/scope/require-path.lua` 的 collectCandidates、pathCache 和 searchFiles。参考 v3 的 workspace/require-path.lua 中 findUrisByRequireName，按 v4 的配置指纹和快照代次失效。
+- 状态：成立。仅依赖 invalidateVisiblePaths 会在直接发布新快照时复用旧空结果，已有跳转定义回归可检出。
+
+## F14 绑定错误与语义诊断独立输出（2026-12-12）
+
+- 断言：六类绑定错误保持编译错误级别和同文件关联位置；只接受显式点名禁用。语义报告按码与起点保留首条，不覆盖同范围的绑定错误。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/feature/diagnostic/pull.lua`、`test/feature/diagnostic/push.lua` 覆盖绑定规则、禁用、UTF-8/16、冷热缓存及同范围三条报告。跳转找不到标签时标记标签名，不包含跳转关键字。
+- 代码：`script/feature/diagnostic/providers/binding.lua` 消费当前图，`script/feature/diagnostic/init.lua` 先过滤后去重。下方未接入说明为历史状态。
+- 状态：成立。换代时挂起的工作区和文件任务取消，未发布贡献和定时器清空；触发换代的任务自身也不再继续。无报告的块扫描同样可以让出和取消。
 
 ## F13 局部环境重绑的多路径注解
 
@@ -17,6 +80,8 @@
 - 证据：`test/feature/diagnostic-vm.lua` 覆盖构造键、裸名与显式环境写入、局部别名、类型字段、动态键、条件写入、重绑和快照替换；修复前值为 `nil` 的已声明字段误报。
 - 代码：`script/vm/field.lua` 结合 VM 类型声明、表字段来源和可达写入查询声明状态；`script/feature/diagnostic/providers/unknown-cast-variable.lua` 按环境身份消费状态。
 - 状态：成立（2026-12-08）；目标工程语义诊断入口未恢复，基线不可测。
+
+2026-12-11 补充：局部绑定和 `_ENV` 无需查询全局环境即可跳过 `unknown-cast-variable`。原有回归通过；当前项目中该 provider 的 0.802 秒慢项不再超过 0.1 秒日志阈值。
 
 ## F11 重绑环境字段读写及未定义诊断
 
@@ -97,3 +162,20 @@
 - 证据：`test/feature/diagnostic-vm.lua` 的弃用字段正反例及字段方法正例；`test/feature/diagnostic/deprecated-meta.lua` 验证真实 scope meta root 中只对弃用字段报告。
 - 代码：`script/feature/diagnostic/providers/deprecated.lua` 收集 `cat-field` 键节点并通过 `VM:getFieldDefinitions` 与读写点字段来源匹配；跨快照声明复用 `collectDeprecated`，保持字段级弃用范围；字段赋值目标不计入普通写点排除集合。
 - 状态：成立（2026-12-06）；`feature.diagnostic-vm` 与 `feature.diagnostic.deprecated-meta` 定向测试通过，真实 scope meta root 的字段范围已验收。
+
+## 跨文档关联位置和协议刷新（2026-12-13）
+
+- 同一字节偏移在不同文档中的行列不能共享。关联目标位于第二行的中文和非 BMP 字符之后时，UTF-8 列为 10，UTF-16 列为 4。目标已不存在则略过。
+- 修改全局声明后，在 OnSave 模式下，消费文件的旧诊断保留到保存后清空。OnChange 会按配置延迟重算。关闭临时文件发送空报告。仅声明 pull 的客户端不接收 publishDiagnostics。
+- 证据见 `test/lsp/related.lua`、`test/lsp/stdio-restoration.mjs`、`test/feature/diagnostic/pull.lua`。
+
+## 推断缺口与 ID 迁移（2026-12-14）
+
+- `test/feature/diagnostic-vm.lua` 覆盖未标注形参、回调上下文、显式 any、局部初始化失败和直接别名转发。默认关闭，旧配置、抑制和等级使用 no-unknown 仍生效，显式新键优先。
+- `test/feature/completion-vm.lua` 验证诊断名称补全写入 cannot-infer-type。
+
+## 异步回调传播（2026-12-14）
+
+- `test/parser/snapshot.lua` 和 `test/feature/diagnostic-vm.lua` 分别验证属性与尾注、传播形参的名字与位置、内联类型、方法、受保护调用、递归包装函数和行内提示开关。显式传播契约优先于直接调用推断，存储回调不传播。
+- `script/feature/async.lua` 共用调用签名与实参判断。只有行内提示可以继续沿普通调用链查找。重写标准库函数时应保留原签名，见 `script/tools/mem-guard.lua` 的两个协程包装。
+- `test/lsp/stdio-restoration.mjs` 验证标准行内提示以 paddingRight 留白，扩展接口沿用 V3 的类别 0 和文本尾空格。

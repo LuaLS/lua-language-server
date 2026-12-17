@@ -6,22 +6,23 @@ local assignment = require 'feature.diagnostic.assignment'
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unbalancedAssignmentsProvider(param, callback)
     local ast = param.ast
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'local' or kind == 'global' or kind == 'assign' then
-            local targets, values = assignment.split(ast, node)
-            if  values[1]
-            and #targets > #values
-            and not assignment.expands(ast, values) then
-                for index = #values + 1, #targets do
-                    local start, finish = guide.getRange(ast, targets[index])
-                    callback {
-                        code    = 'unbalanced-assignments',
-                        level   = 0,
-                        start   = start,
-                        finish  = finish,
-                        message = 'The value is assigned as `nil` because the number of values is not enough.',
-                    }
-                end
+    local checkpoint = ls.await.step(500)
+    for _, node in ipairs(param.nodes.assignments) do
+        checkpoint()
+        local targets, values = assignment.split(ast, node)
+        if  values[1]
+        and #targets > #values
+        and not assignment.expands(ast, values) then
+            for index = #values + 1, #targets do
+                checkpoint()
+                local start, finish = guide.getRange(ast, targets[index])
+                callback {
+                    code    = 'unbalanced-assignments',
+                    level   = 0,
+                    start   = start,
+                    finish  = finish,
+                    message = ~'The value is assigned as `nil` because the number of values is not enough.',
+                }
             end
         end
     end

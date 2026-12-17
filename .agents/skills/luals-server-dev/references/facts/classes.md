@@ -2,23 +2,52 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 类身份和字段访问方向（2026-12-15）
+
+- 断言：整数派生类可以沿继承链用作父类或整数，不接受反向赋值和兄弟类型。非 shape 类的类型实参参与比较。读取和写入声明分别继承，只读声明会截断继承来的写入能力。
+- 证据：`test/vm/type-compatibility.lua` 的 PlayerId、PlayerTag、DogReader 和 DogWriter，`test/feature/diagnostic-vm.lua` 的 Timeout、Locked 和 Child。`test/vm/class-factory.lua` 比较 Example 的原型和实例。
+- 代码：`script/vm/class-identity.lua`、`script/vm/class-field.lua`、`script/vm/type.lua`。
+- 状态：定向测试通过。
+
+## 自举中的全局类导航（2026-12-12）
+
+- 断言：悬浮按光标所在的标识符展示。全局变量有直接声明时，成员写入不会成为根变量的定义。跨文件静态路径按根名和各级键匹配。同文件重写父表后，旧初始化项失效。同深度存在多个外部来源时不按遍历顺序猜测。局部遮蔽和非共享环境不借用全局结果。
+- 断言：导航可以查询唯一写入、表构造中单个具名字段的类型及其来源，再沿接收者的类或模块类型查询方法。部分初始化值只用于导航，不能写回普通求值缓存。全局类预览合并显式声明、初始化项及跨文件方法，单个未解析成员显示 any。多处直接赋值只有显式声明类型一致时才采用共同类型。同组诊断指令保留前置类型注解。
+- 证据：`test/feature/definition/init.lua` 的 Registry、Configuration、Service 和 Channel 用例覆盖定义范围、悬浮、重绑、遮蔽和类型冲突。`test/feature/hover.lua` 的 GlobalConfig 分别点选根和字段。实机从 `main.lua` 第 12 行三个标识符分别跳转到 `script/luals.lua` 第 12 行、`script/runtime/make-args.lua` 第 6 行和第 52 行。
+- 代码：`script/vm/ast.lua` 的 getGlobalFieldSource、getDefinitions 和 getClassTypeDeclaration，`script/vm/field.lua` 的 evaluateForNavigation，以及 `script/feature/hover/providers.lua` 的展示分派。
+- 状态：成立。自项目 308 份源码快照，test-project 诊断 22.012 秒，0 Error、0 Warning、0 Information、70 Hint。
+
+## 局部类表的字段读取与模块导出
+
+- 断言：原表和别名在绑定所在函数内按显式字段声明读取。闭包从声明类型开始，只用本函数内的条件和写入收窄。模块导出原表得到类类型，保留可解析的额外成员和来源。重绑新表不继承原声明。
+- 证据：`test/vm/cache.lua` 的 Bound、`test/feature/definition/init.lua` 的 ExportContract 和 `test/vm/evaluation.lua` 的 EventSink。
+- 代码：`script/vm/ast.lua` 索引初始化表，`script/vm/field.lua` 区分声明、原始字段和模块导出，`script/vm/semantic.lua` 在所属函数内跳过字段收窄。
+- 状态：成立（2026-12-12）。
+
+## 类字段写入的类型注解
+
+- 断言：类实例读到带显式类型的类字段写入时，按注解求值。初始化为 nil 的惰性字段仍保留声明的读取类型。
+- 证据：`test/feature/diagnostic-vm.lua` 的 LazyFields 用例，以及项目扫描中的 Document.words 和 Document.positionConverter。
+- 代码：`script/vm/field.lua` 的字段分派和 `script/vm/class-field.lua` 的类字段写入求值。
+- 状态：成立（2026-12-12）。
+
 ## VM 类字段枚举（悬浮用）
 
 - 断言：`VM:getClassFieldViews` 按类声明顺序列出具名字段，合并 `---@field`、`---@class X: { ... }` 基表与继承链，泛型实参按声明绑定；任一声明无法枚举时返回 nil，调用方不再展示类条目。注解类型名与类值悬浮据此追加 `(class) Name { field: type, }` 条目。
 - 证据：`test/feature/hover.lua` 的 `(class) A`、`(class) C { field: any }` 与 `(class) Child { name, id }` 用例。
-- 代码：`script/vm/field.lua` 的 `classFieldNames`、`getClassFieldViews` 与 `VM:getClassFieldViews`；`script/feature/hover.lua` 的 `pushClassView` 与 `cat-name` 悬浮入口。
+- 代码：`script/vm/class-field.lua` 的 `classFieldNames`、`getClassFieldViews` 与 `script/vm/field.lua` 的 `VM:getClassFieldViews`；`script/feature/hover/providers.lua` 的 `pushClassView` 与 `cat-name` 悬浮入口。
 - 状态：成立；类值悬浮合并初始化表字段见下条，`(alias)` 条目由注解类型名悬浮提供。
 
 ## VM 无初值局部的 `---@class` 声明类型
 
-- 断言：`---@class C` 注解组紧跟的、没有初值的 `local x` 声明按类类型求值（`local x: C` 加 `(class)` 条目）；有初值的局部仍按初始化值求值，不走类声明。
+- 断言：`---@class C` 注解组紧跟的、没有初值的 `local x` 声明按类类型求值（`local x: C` 加 `(class)` 条目）；有初值的局部变量本身保留初始化值。显式字段读取和模块导出规则见上文。
 - 证据：`test/feature/hover.lua` 的 `---@class Class` + `---@field` + `local t` 用例；`test/vm/type-value.lua` 的类加字面量表用例保持通过。
 - 代码：`script/vm/ast.lua` 的 `bindBlock` 在注解组内记录 `class` 注解并写入 `graph.declaredTypes`；`script/vm/annotation.lua` 的 `evaluateType` 接受 `class` 节点。
 - 状态：成立（2026-12-03）。
 
 ## VM 带初值局部的 `---@class` 悬浮合并
 
-- 断言：`---@class C` 组内的带初值 `local x` 悬浮时类型显示为 `C`，`(class)` 条目先列类声明字段，再合并初始化表里的字面量字段（同名以类声明为准）；求值本身仍按初始化表，不受影响。
+- 断言：`---@class C` 组内的带初值 `local x` 悬浮时类型显示为 `C`，`(class)` 条目先列类声明字段，再合并初始化表里的字面量字段（同名以类声明为准）；内部仍保留原表身份。
 - 证据：`test/feature/hover.lua` 的 `local x = { b = 1 }` 与 `@field a number` 合并用例；`test/vm/type-value.lua` 类加字面量表用例保持通过。
 - 代码：`script/vm/ast.lua` 的 `graph.classTypes` 记录声明到类注解；`script/feature/hover.lua` 的 `pushDeclaredClassView`。
 - 状态：成立（2026-12-03）。
@@ -33,7 +62,7 @@
      由绑定值推断出来的字段**不是**赋值要求 —— 否则「同名类多次声明、各自绑定部分字段」的
      装配写法会互相要求对方缺的字段。
 - 证据：
-  - `test/project/repro/class-table-fields.lua` —— 目标工程 `plugins/ffi/init.lua` 的形状
+  - 历史基线 `688e8c889` 的 `test/project/repro/class-table-fields.lua` —— 目标工程 `plugins/ffi/init.lua` 的形状
     （同名 `---@class` 两次 + 第二次经 `setmetatable({...}, { __index = builder })`），修前
     `self.globalAsts` / `b.globalAsts` / `b.cacheEnums` 误报未定义字段，且两次绑定互相报
     `assign-type-mismatch`；现在整个文件 0 诊断
@@ -70,6 +99,7 @@
   - `---@class` + 字面量缺 `---@field` 字段**不报**（`{ y = 1 }` vs `---@field x integer`）：
     `Table:onCanBeCast` 对空表/开放字面量本就不判；本轮只把「推断字段」从要求里去掉，没放宽声明字段
 - 状态：成立（2026-09-28）
+- 当前 v4 边界：原型方法的隐式接收者不借用同名类其他实例的字段。当前工作区的复现用显式实例接收者表明该方法的调用契约；`test/feature/diagnostic-vm.lua` 保留直接访问原型缺失字段的反例。
 
 ## F2 `setmetatable(t, { __index = X })` 的 `__index` 分量没进返回值（未满足）
 
@@ -92,3 +122,104 @@
 - 证据：`test/vm/evaluation.lua`、`test/feature/definition/types.lua`。
 - 代码：`script/vm/field.lua`、`script/vm/ast.lua`。
 - 状态：成立（2026-12-04）。
+
+## 原始局部类表读取显式声明字段
+
+- 断言：局部类表或其方法接收者仍是声明的初始表时，原始表缺失的字段可查类声明，包括有可见性标记的泛型类字段；拼错的字段及重绑后普通表的缺失字段仍可报错。
+- 证据：`test/feature/diagnostic-vm.lua`；类方法的两个报告缩减为一个精确拼写反例，重绑反例仍通过。
+- 代码：`script/vm/field.lua` 的字段求值和定义查询共用初始表身份检查。
+- 状态：成立（2026-12-11）。
+
+2026-12-12 补充：绑定器区分实际引用隐式接收者的 `self` 与普通变量。隐式接收者的记录字段求值在确认原始表缺失字段后可用声明字段取值，且不影响原始类表的普通访问。`test/feature/diagnostic-vm.lua` 覆盖声明字段满足方法返回契约、未声明字段仍报错；`test/vm/evaluation.lua` 的原始原型表未实现重载方法的反例保持未完成。外部目标 `a58fc7b01` 的 `workspace/scope.lua` 三条相关返回和参数误报消失。
+
+## 原始局部类表的别名字段
+
+- 断言：同文件的局部别名仍指向用于初始化类绑定的表构造时，可读到该类显式声明的字段并跳到声明处。拼错字段、把别名重绑到另一张表，以及从无关联的类绑定借用字段不成立。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/feature/definition/types.lua`；目标 `script/parser/compile.lua:941、960` 的 `State.ENVMode` 误报移除。
+- 代码：`script/vm/table.lua` 保留表构造节点，`script/vm/field.lua` 用节点匹配原类绑定，只查询声明字段，不借用跨方法写入。
+- 状态：成立。目标的 `parser.state` 需声明 `ENVMode`；初始化后的取值只可能为 `@fenv` 或 `_ENV`。
+
+补充：从表字段读回同文件的原始类表时，存在性和定义也可沿原构造找到显式字段声明。`test/feature/diagnostic-vm.lua` 验证自引用、读点早于写入和重绑到另一张表；`test/feature/definition/types.lua` 验证跳转到 LuaDoc。普通求值不凭声明假定后续写入已执行。目标 `tools/lua51.lua` 将 `package` 写成字面键后，同一源码有无此修复对账为 220 → 219，只移除一个 `undefined-field`。
+
+## 具名方法使用所属类的实际泛型参数
+
+- 断言：在类实例上取得由字段写入定义的方法时，参数、返回和重载签名都使用该实例的泛型实参。方法自己声明的同名泛型仍按方法的约束求值；实例间不互相污染。
+- 证据：`test/feature/diagnostic-vm.lua` 的 `Box<string>` 与 `Box<integer>` 双实例，以及重载、返回值和同名泛型的精确反例。
+- 代码：`script/vm/field.lua` 将类绑定经字段写入求值传入 `script/vm/signature.lua`，共享签名的外层绑定规则。
+- 状态：成立（2026-12-11）；同一项目复扫 778 → 766 条。
+
+## 原始局部类表的跨方法字段存在性
+
+- 断言：未重绑的局部类表及其方法接收者可从其他方法的类绑定写入确认字段存在，并跳转到写入处；普通求值不据此假定写入已执行。拼错字段与重绑后写入新表的字段不能用这条规则消除原表的未定义字段报告。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/feature/definition/types.lua`。
+- 代码：`script/vm/field.lua` 在原始表身份检查后，仅为存在性和定义查询补查类绑定写入。
+- 状态：成立；同一项目复扫 766 → 716 条。
+
+## 包装返回的局部类表
+
+- 断言：类绑定的初始化式经调用返回时，如果仍求得同一文件生成的原始表，且读取的表和初始化表身份一致，则与直接绑定表一样查询该绑定的字段存在性和定义。普通读取不假定其他方法执行过；同名类的另一张表不能提供字段证据。
+- 证据：`test/feature/diagnostic-vm.lua` 的泛型包装、拼写及同名类反例；`test/feature/definition/types.lua` 的原绑定写入跳转。诊断改前多出一条 `item`。
+- 代码：`script/vm/field.lua` 用 `evaluateLocalSource` 统一处理字面量与调用返回槽位，再验证原始表来源和身份。
+- 状态：成立；当前项目诊断 356 → 352 条。
+
+## 显式实例接收者不扩充原型字段
+
+- 断言：原型方法可以为显式 `self` 形参声明独立的实例类型。方法体读取该实例的声明字段，原型自身不能读取实例字段；显式原型类实参与不相容的实例形参仍报告参数类型错误。
+- 证据：`test/feature/diagnostic-vm.lua` 覆盖实例调用、实例字段拼写错误、明确标注的原型实参和原型缺字段；`script/tools/glob.lua` 的实例字段报告 28 → 0，原有两条重定义报告不变。
+- 状态：成立。该契约不改变未标注的隐式 `self` 或开放表的相容性。
+
+2026-12-12 补充：冒号定义的 `@param self` 也能给方法体中的隐式接收者单独声明实例类型，不扩充原型字段，也不把 `self` 加入显式参数槽。绑定锚点为注解参数名。`test/feature/diagnostic-vm.lua` 验证实例字段写入、拼错字段、原型隔离及普通实参的错误范围；修复前实例字段多报一条，修复后只保留反例。
+
+## 同名类绑定的表初始化字段
+
+- 断言：普通类声明直接绑定的初始化表贡献具名字段和字符串字面量键。合并后的类可按需查询单项，显式契约与已有写入优先。仅声明类型的实例不扩充类。
+- 证据：`test/vm/type-value.lua` 的 Constructed、`test/feature/definition/init.lua` 的 Person。修复前其他实例上的两个字段均报 undefined-field，修复后均可读取、补全并跳到工厂里的初始化字段。
+- 代码：`script/vm/class-initializer.lua` 在绑定图中按声明记录字段节点，`script/vm/class-field.lua` 复用类查询顺序，`script/vm/table.lua` 单独求对应初始化项。
+- 状态：成立。另有返回值边界，工厂先创建空表再逐项写入时，带类标注的其他实例能读取写入，实际返回的原表在调用方读取仍可能显示 nil。沿用 returns.md 中“返回的局部新表保留固定键写入证据”的约定，尚未扩展返回点的普通值推断。
+
+## 同名类的扩展和实例写入
+
+- 断言：项目可以补充内置类的成员。父类仍在声明文件中绑定，用户读取时沿继承关系合并可见扩展。对同类另一张局部表的单独写入不属于共享声明。
+- 证据：`test/project/type-visibility.lua` 实际加载 `builtin.lua` 与 `string.lua`，验证 `string` 继承 `stringlib` 时的补全、字段定义、覆盖和撤销。`test/feature/diagnostic-vm.lua` 中两个 Box 表的反例仍报告 `itme` 与 `extra` 两处 undefined-field。
+- 代码：`script/vm/type-visibility.lua` 选择声明，`script/vm/class-field.lua` 处理继承，`script/vm/field.lua` 将局部表的写入查询限定在原绑定。
+- 状态：成立。
+
+## 类工厂的声明与注入字段
+
+- 断言：仅靠字符串泛型返回值或 `@type` 不能把写入注册为具名类成员。标记 `@declareclass name` 的工厂在局部初始化调用提供字面量类名时，直接写入及隐式接收者写入都能成为类成员。同组私有字段保留在创建出的类上。
+- 证据：`test/vm/class-factory.lua` 覆盖非首参数、别名、同名遮蔽、局部类、动态名称和撤销。`test/feature/class-factory.lua` 通过模块转发工厂，核对字段跳转、内外部补全与真实 Class 库声明。
+- 代码：`script/vm/ast.lua` 预收集字符串候选，`script/vm/class-factory.lua` 按函数签名确认，`script/vm/type-visibility.lua` 合并可见声明，`script/vm/class-field.lua` 查找注入字段。
+- 状态：成立。未增加按工厂名称识别的配置。
+
+2026-12-13 补充：类名形参直接使用反引号泛型时，注入字段中对应的类型实参绑定到创建的类。`test/vm/class-factory.lua` 验证两个类的接收者类型与成员读取，`test/feature/class-factory.lua` 核对真实 Class 库。表类型内的 `fun(self: T): any, boolean?` 只解析出一个函数返回槽，用 `fun(self: T): (any, boolean?)` 可以保留两个。
+
+## 类成员来源与写入诊断（2026-12-13）
+
+- 断言：普通类的类表、初始化项及方法的隐式接收者可以贡献成员。外部实例可写入已有成员或匹配索引签名的键。同名局部变量和外部实例的写入不扩展类。全局类的隐式接收者按方法声明处绑定。
+- 断言：精确类限制初始化项、类表和接收者写入，允许在类表上声明冒号方法。未声明的写入不能通过自身成为已知成员。类属性括号与标签之间允许空格。
+- 证据：`test/feature/diagnostic-vm.lua` 的 Extensible、Strict、Locked 和 GlobalObject，`test/vm/class-factory.lua` 的 GlobalExtensible 跨文件读取。
+- 代码：`script/vm/ast.lua`、`script/vm/class-initializer.lua`、`script/vm/field.lua`、`script/feature/diagnostic/providers/inject-field.lua`。
+- 状态：成立。动态键和接收者契约不确定时不报告。
+
+## 成员可见性（2026-12-14）
+
+- `test/feature/diagnostic-vm.lua` 覆盖成员声明文件、同类方法、类表、子类、字符串索引，组合权限按并集计算。不同文件中的同名类不会自动共享 package 权限。
+- `test/feature/completion-vm.lua` 核对同类方法与外部实例的候选差异。`test/feature/class-factory.lua` 核对注入字段归属生成类，工厂定义文件不替代类身份。
+
+## 调用写入和字段回退（2026-12-15）
+
+- `test/vm/signature-writes.lua` 覆盖局部别名、分支写入、重绑、普通赋值覆盖、同名函数遮蔽和先构建流图再补全。标准库与自定义函数使用同一份签名写入规则。共享全局声明只接受已确认写入共享环境的字面量键，私有环境和动态键不贡献全局名。
+- `test/vm/type-value.lua` 通过生成的标准库检查原表的 `false` 遮蔽后备字段、缺失时读取后备字段及原始读取。递归匿名节点和共享子节点在提交后冻结。
+
+## 跨文件签名写入的候选筛选（2026-12-15）
+
+- 断言：仅字符串相同，键位置不符、缺少必需的值或接收者节点不受支持时，查询不为这些调用所在的文件建立绑定图。名称明确不匹配或调用位于函数体内时，无需为此完成流分析。
+- 反例：另一个文件将原先不匹配的名称绑定到写入函数后，原调用可以写入共享环境。先发布调用，再补充键位于首个形参的签名，局部别名仍能命中。撤销别名或签名后相应声明消失。
+- 证据：`test/vm/signature-writes.lua` 的 Candidate 和 Installed，检查图的创建、全局名可见性和字段读取值。
+- 代码：`script/vm/signature-writes.lua` 的 globalWriteGraph、prepareSignatureWrites 和 signatureGlobals。
+- 状态：成立。筛选只排除不可能的写入，命中的调用仍需检查流、实际签名及共享环境身份。
+
+## 递归实参与继承（2026-12-15）
+
+- `test/vm/type-compatibility.lua` 的 Stream、Nested、Consume 和 Produce 验证递归类型与继承代入。比较期间按声明、代次、原型标记和实参复用成员，交替比较不同实参仍区分正反方向。
+- `test/vm/narrowing.lua` 的 PlayerId 经重载返回值排除字符串后仍为派生类。中间类改为继承字符串或撤销后，后代不再满足数字约束。

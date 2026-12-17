@@ -13,25 +13,15 @@ local function copySet(source)
     return result
 end
 
----@param state VM.FlowComparisonState
----@return VM.FlowComparisonState
-local function copyState(state)
-    local result = {}
-    for subject, restriction in pairs(state) do
-        result[subject] = {
-            included = restriction.included and copySet(restriction.included),
-            excluded = copySet(restriction.excluded),
-        }
-    end
-    return result
-end
-
 ---@param left table<VM.FlowKey, true>?
 ---@param right table<VM.FlowKey, true>?
 ---@return boolean
 local function sameSet(left, right)
+    if left == right then
+        return true
+    end
     if not left or not right then
-        return left == right
+        return false
     end
     for value in pairs(left) do
         if not right[value] then
@@ -46,36 +36,19 @@ local function sameSet(left, right)
     return true
 end
 
----@param left VM.FlowComparisonState
----@param right? VM.FlowComparisonState
----@return boolean
-local function sameState(left, right)
-    if not right then
-        return false
-    end
-    for subject, restriction in pairs(left) do
-        local other = right[subject]
-        if  not other
-        or  not sameSet(restriction.included, other.included)
-        or  not sameSet(restriction.excluded, other.excluded) then
-            return false
-        end
-    end
-    return true
-end
-
 ---@param left VM.FlowComparisonRestriction
 ---@param right VM.FlowComparisonRestriction
 ---@return VM.FlowComparisonRestriction
 local function mergeRestrictions(left, right)
-    if left.included and right.included then
-        local included = copySet(left.included)
-        for value in pairs(right.included) do
+    local leftIncluded, rightIncluded = left.included, right.included
+    if leftIncluded and rightIncluded then
+        local included = copySet(leftIncluded)
+        for value in pairs(rightIncluded) do
             included[value] = true
         end
         return { included = included, excluded = {} }
     end
-    if not left.included and not right.included then
+    if not leftIncluded and not rightIncluded then
         local excluded = {}
         for value in pairs(left.excluded) do
             if right.excluded[value] then
@@ -84,13 +57,24 @@ local function mergeRestrictions(left, right)
         end
         return { excluded = excluded }
     end
-    local wide = left.included and right or left
-    local included = assert(left.included or right.included)
+    local wide = leftIncluded and right or left
+    local included = assert(leftIncluded or rightIncluded)
     local excluded = copySet(wide.excluded)
     for value in pairs(included) do
         excluded[value] = nil
     end
     return { excluded = excluded }
+end
+
+-- 缺少某个 subject 表示没有限制。状态可由多条边共享，只在发生变化时复制。
+---@param state VM.FlowComparisonState
+---@return VM.FlowComparisonState
+local function copyState(state)
+    local result = {}
+    for subject, restriction in pairs(state) do
+        result[subject] = restriction
+    end
+    return result
 end
 
 ---@param state VM.FlowComparisonState
@@ -99,84 +83,107 @@ end
 ---@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowSubject): boolean
 ---@return VM.FlowComparisonState
 local function stateOnEdge(state, point, edge, invalidates)
-    local result = copyState(state)
-    for subject in pairs(result) do
-        if edge.clear or invalidates(point, subject) then
-            result[subject] = { excluded = {} }
+    local result = state
+    if edge.clear then
+        result = {}
+    else
+        for subject in pairs(state) do
+            if invalidates(point, subject) then
+                if result == state then
+                    result = copyState(state)
+                end
+                result[subject] = nil
+            end
         end
     end
-    local isEqual = edge.comparisonEqual
     local comparison = type(edge.subject) == 'table' and edge.subject.subject and edge.subject
-    if comparison then
-        local restriction = result[comparison.subject]
-        if isEqual then
-            result[comparison.subject] = { included = { [comparison.value] = true }, excluded = {} }
-        elseif restriction.included then
-            restriction.included[comparison.value] = nil
-            if not next(restriction.included) then
-                result[comparison.subject] = { excluded = { [comparison.value] = true } }
-            end
+    if not comparison then
+        return result
+    end
+    if result == state then
+        result = copyState(state)
+    end
+    local subject, value = comparison.subject, comparison.value
+    local restriction = result[subject]
+    if edge.comparisonEqual then
+        result[subject] = { included = { [value] = true }, excluded = {} }
+    elseif restriction and restriction.included then
+        local included = copySet(restriction.included)
+        included[value] = nil
+        if next(included) then
+            result[subject] = { included = included, excluded = {} }
         else
-            restriction.excluded[comparison.value] = true
+            result[subject] = { excluded = { [value] = true } }
+        end
+    else
+        local excluded = restriction and copySet(restriction.excluded) or {}
+        excluded[value] = true
+        result[subject] = { excluded = excluded }
+    end
+    return result
+end
+
+--- 合流只保留两条路径都有的限制。返回原对象表示读点无需再次传播。
+---@param previous? VM.FlowComparisonState
+---@param incoming VM.FlowComparisonState
+---@return VM.FlowComparisonState
+local function join(previous, incoming)
+    if not previous then
+        return incoming
+    end
+    if previous == incoming then
+        return previous
+    end
+    local result = previous
+    for subject, left in pairs(previous) do
+        local right = incoming[subject]
+        if left ~= right then
+            local merged = right and mergeRestrictions(left, right)
+            if not merged
+            or not sameSet(left.included, merged.included)
+            or not sameSet(left.excluded, merged.excluded) then
+                if result == previous then
+                    result = copyState(previous)
+                end
+                if merged and (merged.included or next(merged.excluded)) then
+                    result[subject] = merged
+                else
+                    result[subject] = nil
+                end
+            end
         end
     end
     return result
 end
 
---- 计算各可达读点的字面量比较限制。
+--- 只传播发生变化的前驱。已到达的路径保存在目标点，不重复扫描所有前驱。
 ---@param graph VM.Graph
 ---@param entry VM.FlowPoint
----@param predecessors table<VM.FlowPoint, VM.FlowPredecessor[]>
 ---@param comparisons VM.FlowComparisons
 ---@param canFollow fun(graph: VM.Graph, point: VM.FlowPoint, edge: VM.FlowEdge): boolean
 ---@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowSubject): boolean
 ---@return table<VM.FlowPoint, VM.FlowComparisonState>
-function M.solve(graph, entry, predecessors, comparisons, canFollow, invalidates)
-    local initial = {}
-    for subject in pairs(comparisons) do
-        initial[subject] = { excluded = {} }
-    end
-    if not next(initial) then
+function M.solve(graph, entry, comparisons, canFollow, invalidates)
+    if not next(comparisons) then
         return {}
     end
-    local inputs = { [entry] = initial }
-    local outputs = {}
+    local inputs = { [entry] = {} }
     local pending = { entry }
     local queued = { [entry] = true }
     while #pending > 0 do
         local point = table.remove(pending)
         queued[point] = nil
         local output = inputs[point]
-        if not sameState(output, outputs[point]) then
-            outputs[point] = output
-            for _, edge in ipairs(point.edges) do
-                local target = edge.target
-                if target ~= entry and canFollow(graph, point, edge) then
-                    local combined
-                    for _, predecessor in ipairs(predecessors[target] or {}) do
-                        local previous = outputs[predecessor.point]
-                        if previous then
-                            local incoming = stateOnEdge(previous, predecessor.point, predecessor.edge, invalidates)
-                            if combined then
-                                for subject, restriction in pairs(combined) do
-                                    combined[subject] = mergeRestrictions(restriction, incoming[subject])
-                                end
-                            else
-                                combined = incoming
-                            end
-                        end
-                    end
-                    if combined and inputs[target] then
-                        for subject, restriction in pairs(combined) do
-                            combined[subject] = mergeRestrictions(restriction, inputs[target][subject])
-                        end
-                    end
-                    if combined and not sameState(combined, inputs[target]) then
-                        inputs[target] = combined
-                        if not queued[target] then
-                            queued[target] = true
-                            pending[#pending+1] = target
-                        end
+        for _, edge in ipairs(point.edges) do
+            local target = edge.target
+            if target ~= entry and canFollow(graph, point, edge) then
+                local incoming = stateOnEdge(output, point, edge, invalidates)
+                local combined = join(inputs[target], incoming)
+                if combined ~= inputs[target] then
+                    inputs[target] = combined
+                    if not queued[target] then
+                        queued[target] = true
+                        pending[#pending+1] = target
                     end
                 end
             end

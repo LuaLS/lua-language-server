@@ -87,6 +87,8 @@ return SharedSymbol
     end
 
     check(uri, marks['!'][1][1], true, readerMarks['!'])
+    lt.assertEquals(not scope.vm.graphs[reader]?.flowReady, true)
+    lt.assertEquals(not scope.vm.graphs[isolated]?.flowReady, true)
     check(reader, readerMarks['!'][1][1], false, readerMarks['!'])
 
     local updated, updatedMarks = test.catch([[
@@ -309,4 +311,33 @@ return t.<?x?>
         ranges[#ranges+1] = result.range
     end
     assert(founded({ marks['!'][1], marks['?'][1] }, ranges))
+end)
+
+TEST_FRAME([[
+---@type <?FuturePlayer?>
+local x
+]], function (marks, uri, scope)
+    local vm = scope.vm
+    local b, c = scope.uri / 'future-b.lua', scope.uri / 'future-c.lua'
+    local parse = require 'parser'.parse
+    vm:publish(b, parse([[
+---@type FuturePlayer
+local y
+local FuturePlayer = 1
+---@generic FuturePlayer
+---@param player FuturePlayer
+local function take(player) end
+]]))
+    local at = marks['?'][1][1]
+    local function count(n)
+        lt.assertEquals(#ls.feature.references(uri, at, false), n)
+    end
+    count(2)
+    assert(#ls.feature.definition(uri, at) == 0)
+    vm:publish(c, parse('---@class FuturePlayer'))
+    count(2)
+    lt.assertEquals(#ls.feature.references(uri, at, true), 3)
+    vm:publish(c, nil)
+    count(2)
+    vm:publish(b, nil)
 end)

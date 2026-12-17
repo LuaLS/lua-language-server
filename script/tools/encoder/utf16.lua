@@ -36,12 +36,15 @@ local function utf16next(s, n, tobyte)
     if n > #s then
         return
     end
+    if n == #s then
+        return n+1
+    end
     local code1 = tobyte(s, n)
     if code1 < 0xD800 or code1 >= 0xE000 then
         return n+2, code1
     elseif code1 >= 0xD800 and code1 < 0xDC00 then
         n = n + 2
-        if n > #s then
+        if n >= #s then
             return n --invaild
         end
         local code2 = tobyte(s, n)

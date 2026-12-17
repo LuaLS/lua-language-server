@@ -32,6 +32,7 @@ local function writeLog(name, timeStamp, level, sourceStr, message)
     return log:write(fullMessage)
 end
 
+---@type Log
 ---@diagnostic disable-next-line: lowercase-global
 log = New 'Log' {
     clock = function ()
@@ -41,14 +42,10 @@ log = New 'Log' {
         return time.time() // 1000
     end,
     path = ls.env.LOG_FILE,
+    captureStartup = not ls.args.TEST and not ls.args.LOGFILE,
     level = ls.args.LOGLEVEL,
     print = function (timeStamp, level, sourceStr, message)
         writeLog('master', timeStamp, level, sourceStr, message)
-        if level == 'error' or level == 'fatal' then
-            if ls.server then
-                ls.server.client:logMessage('Error', message)
-            end
-        end
         return true
     end
 }
@@ -71,6 +68,13 @@ ls.eventLoop.addTask(function ()
     end
 end)
 
+if ls.args.TRACY then
+    ls.tracy = require 'tools.tracy' (ls.env.ROOT_PATH)
+    if ls.tracy then
+        log.info('Tracy enabled')
+    end
+end
+
 log.info('Lua Lsp startup!')
 log.info('LUALS:', ls.env.ROOT_URI)
 log.info('LOGPATH:', ls.env.LOG_URI)
@@ -92,7 +96,7 @@ local function reportStatus()
     lines[#lines+1] = '  Scope Count: {}' % { #ls.scope.all }
     lines[#lines+1] = '  File Count: {} / {}' % { ls.util.countTable(ls.file.all), ls.util.countTable(ls.file.traceMap) }
     lines[#lines+1] = '  Document Count: {}' % { ls.util.countTable(document.traceDocumentMap) }
-    lines[#lines+1] = '  AST Count: {}' % { ls.util.countTable(document.traceAstMap) }
+    lines[#lines+1] = '  AST Count: {}' % { ls.scope.countSnapshots() }
     lines[#lines+1] = '=============================='
     log.info(table.concat(lines, '\n'))
 end

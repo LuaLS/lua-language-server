@@ -1,14 +1,49 @@
 local guide = require 'parser.guide'
+local diagnostic = require 'feature.diagnostic.define'
 local word = require 'feature.completion.word'
 local isIdentChar = word.isIdentChar
 local matchesWord = word.matchesWord
 local metadata = require 'feature.completion.metadata'
 
+ls.feature.provider.completion(require 'metaprogram.editor'.complete)
+
+local blockHeads = { 'alias', 'const', 'definition', 'diagnostic', 'function', 'hover' }
+
+ls.feature.provider.completion(function (param, action)
+    if not param.inComment then
+        return
+    end
+    local ast = param.snapshot
+    local text = param.document.text
+    for _, source in ipairs(param.sources) do
+        if ast.kind[source] == 'comment' and ast.data[source] == 'long' then
+            local start = guide.getRange(ast, source)
+            local marker, nameStart, after = text:match('^%-%-%[=*%[()@@?@?[ \t]*()[%w_]*()', start + 1)
+            if not marker or param.offset < marker or param.offset >= after then
+                return
+            end
+            local prefix = text:sub(nameStart, param.offset)
+            for _, name in ipairs(blockHeads) do
+                if name:sub(1, #prefix) == prefix then
+                    local label = '@@@' .. name
+                    action.push {
+                        label = label,
+                        kind = ls.spec.CompletionItemKind.Event,
+                        filterText = text:sub(marker, nameStart - 1) .. name,
+                        textEdit = { start = marker - 1, finish = after - 1, newText = label },
+                    }
+                end
+            end
+            return
+        end
+    end
+end)
+
 ls.feature.provider.completion(function (param, action)
     if not param.inComment or param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local prefix = line:match('^%s*%-%-([#%a]*)$')
     if not prefix then
         return
@@ -42,7 +77,7 @@ ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local prefix = line:match('^%s*%-%-%-@([%a%-]*)$')
     if not prefix then
         return
@@ -52,9 +87,9 @@ ls.feature.provider.completion(function (param, action)
         finish = finish + 1
     end
     local tags = {
-        'alias', 'as', 'async', 'cast', 'class', 'deprecated', 'diagnostic',
-        'enum', 'field', 'generic', 'meta', 'module', 'nodiscard', 'noreturn',
-        'overload', 'param', 'return', 'see', 'type', 'vararg', 'version',
+        'alias', 'as', 'async', 'cast', 'class', 'declareclass', 'deprecated', 'diagnostic',
+        'enum', 'field', 'generic', 'meta', 'module', 'nodiscard',
+        'operator', 'overload', 'param', 'return', 'see', 'tag', 'type', 'vararg', 'version',
     }
     for _, tag in ipairs(tags) do
         if tag:sub(1, #prefix) == prefix then
@@ -76,7 +111,7 @@ ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local owner, expression = line:match('^%s*%-%-%-@class%s+([%w_%.]+)%s*:%s*(.*)$')
     local seeExpression = line:match('^%s*%-%-%-@see%s+([%w_%.]*)$')
     if not expression then
@@ -132,7 +167,7 @@ ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local indexedReceiver, indexedPrefix = line:match("^%s*%-%-%-@cast%s+(.+)%[['\"]([%w_]*)$")
     if indexedReceiver then
         local receiverOffset = param.offset - #indexedPrefix - 3
@@ -153,13 +188,12 @@ ls.feature.provider.completion(function (param, action)
             local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
             for name in pairs(names) do
                 if name:sub(1, #indexedPrefix) == indexedPrefix then
-                    local detail, documentation = metadata.getFieldCompletionMetadata(param.scope, records[name])
+                    local info = metadata.getFieldCompletionMetadata(records[name])
                     action.push {
                         label = name,
                         kind = ls.spec.CompletionItemKind.Field,
                         textEdit = { start = param.offset - #indexedPrefix, finish = finish, newText = name },
-                        detail = detail,
-                        documentation = documentation,
+                        metadata = info,
                     }
                 end
             end
@@ -184,13 +218,12 @@ ls.feature.provider.completion(function (param, action)
             local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
             for name in pairs(names) do
                 if name:sub(1, #prefix) == prefix then
-                    local detail, documentation = metadata.getFieldCompletionMetadata(param.scope, records[name])
+                    local info = metadata.getFieldCompletionMetadata(records[name])
                     action.push {
                         label = name,
                         kind = ls.spec.CompletionItemKind.Field,
                         textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
-                        detail = detail,
-                        documentation = documentation,
+                        metadata = info,
                     }
                 end
             end
@@ -243,13 +276,12 @@ ls.feature.provider.completion(function (param, action)
     for name in pairs(globalNames) do
         if not locals[name] and matchesWord(name, target) then
             local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
-            local detail, documentation = metadata.getGlobalCompletionMetadata(param.scope, candidates)
+            local info = metadata.getGlobalCompletionMetadata(candidates)
             action.push {
                 label = name,
                 kind = ls.spec.CompletionItemKind.Variable,
                 textEdit = { start = param.offset - #target, finish = finish, newText = name },
-                detail = detail,
-                documentation = documentation,
+                metadata = info,
             }
         end
     end
@@ -260,7 +292,7 @@ ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
-    local line = param.document.text:sub(1, param.offset):match('[^\r\n]*$') or ''
+    local line = param.lineLeft
     local prefix = line:match('^%s*%-%-%-@param%s+([%w_%.]*)$')
     if not prefix then
         return
@@ -315,5 +347,43 @@ ls.feature.provider.completion(function (param, action)
                 textEdit = { start = param.offset - #prefix, finish = finish, newText = name },
             }
         end
+    end
+end)
+
+ls.feature.provider.completion(function (param, action)
+    if not param.inLuaDoc then
+        return
+    end
+    local codes = param.lineLeft:match('^%s*%-%-%-@diagnostic%s+[%a%-]+%s*:%s*([%w_%,%s%-]*)$')
+    local prefix = codes and codes:match('([%w_%-]*)$')
+    if not prefix then
+        return
+    end
+    local finish = param.offset
+    local text = param.document.text
+    while text:sub(finish + 1, finish + 1):match('[%w_%-]') do
+        finish = finish + 1
+    end
+    local used = {}
+    for code in codes:gmatch('([%w_%-]+)%s*,') do
+        used[diagnostic.canonicalName(code)] = true
+    end
+    local function push(code)
+        code = diagnostic.canonicalName(code)
+        if not used[code] and code:sub(1, #prefix) == prefix then
+            used[code] = true
+            action.push {
+                label = code,
+                kind = ls.spec.CompletionItemKind.Value,
+                textEdit = { start = param.offset - #prefix, finish = finish, newText = code },
+            }
+        end
+    end
+    for code in pairs(diagnostic.diagnosticDatas) do
+        push(code)
+    end
+    local names = require 'metaprogram.registry'.diagnosticNames(param.vm)
+    for code in pairs(names) do
+        push(code)
     end
 end)

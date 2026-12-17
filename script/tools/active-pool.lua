@@ -1,21 +1,28 @@
 local lk = require 'tools.linked-table'
 
 ---@class ActivePool
+---@field private rules [integer, number][]
 local M = {}
 M.__index = M
 
----@param rules [integer, number][] # array of [keepNum, aliveTime]
-function M:init(rules)
-    self.rules = {}
-    self.nodes = lk.create()
-    self.timeMap = {}
-
+---@param rules [integer, number][]
+---@return [integer, number][]
+local function sortRules(rules)
+    local sorted = {}
     for i, rule in ipairs(rules) do
-        self.rules[i] = rule
+        sorted[i] = rule
     end
-    table.sort(self.rules, function (a, b)
+    table.sort(sorted, function (a, b)
         return a[1] > b[1]
     end)
+    return sorted
+end
+
+---@param rules [integer, number][] # array of [keepNum, aliveTime]
+function M:init(rules)
+    self.rules = sortRules(rules)
+    self.nodes = lk.create()
+    self.timeMap = {}
 end
 
 ---@param obj any
@@ -26,9 +33,10 @@ function M:push(obj, time)
     self.timeMap[obj] = time
 end
 
+---@param self ActivePool
 ---@param time number
 ---@param onTimeUp? fun(obj: any)
-function M:update(time, onTimeUp)
+function M.update(self, time, onTimeUp)
     local timeUps = {}
     for i, rule in ipairs(self.rules) do
         local keepNum   = rule[1]
@@ -75,9 +83,11 @@ local API = {}
 ---@param rules [integer, number][] # array of [keepNum, aliveTime]
 ---@return ActivePool
 function API.create(rules)
-    local ap = setmetatable({}, M)
-    ap:init(rules)
-    return ap
+    return setmetatable({
+        rules = sortRules(rules),
+        nodes = lk.create(),
+        timeMap = {},
+    }, M)
 end
 
 return API

@@ -4,18 +4,18 @@
 
 ### Requirement: 同名声明按类与别名分别合并
 
-对于当前查询可见且受支持的非泛型声明，若有同名 class，解析 SHALL 只选 class，并合并其声明字段和继承关系；否则 SHALL 将各同名 alias 结果取联合。局部类型声明 SHALL NOT 泄漏到其他文件。无可见声明时，普通类型名 SHALL 仍作为同名的不透明名义类型求值，不得绑定不可见声明、替换为 `any` 或 `nil`；未定义名称由独立诊断报告。
+对于当前查询可见且受支持的非泛型声明，先按可见性选择名称所属层。同层有同名 class 时，解析 SHALL 合并所有可见同名 class 的声明字段和继承关系。选中 alias 时 SHALL 只联合命中层的同名 alias。局部类型声明 SHALL NOT 泄漏到其他文件。无可见声明时，普通类型名 SHALL 仍作为同名的不透明名义类型求值，不得绑定不可见声明、替换为 `any` 或 `nil`；未定义名称由独立诊断报告。
 
 #### Scenario: 类合并不同字段与基类
 - **WHEN** 两个可见的同名 class 分别声明不同字段并继承不同的具名基类
 - **THEN** 查询 SHALL 能读取两个类声明的字段以及两个基类提供的字段；重复继承或继承环 SHALL NOT 导致查询无限重复
 
 #### Scenario: 同名别名取联合
-- **WHEN** 两个可见的同名 alias 分别指向 `integer` 和 `string`
+- **WHEN** 同一命中层的两个同名 alias 分别指向 `integer` 和 `string`
 - **THEN** 该名称 SHALL 解析为 `integer | string`
 
 #### Scenario: 类优先于同名别名
-- **WHEN** 同一个名称同时有可见的 alias 和 class
+- **WHEN** 同一层中同一个名称同时有可见的 alias 和 class
 - **THEN** 该名称 SHALL 只解析为合并后的类，不把 alias 值并入结果
 
 #### Scenario: 局部声明不跨文件合并
@@ -27,3 +27,67 @@
 - **WHEN** 一个函数返回由多个文件贡献的同名 alias，随后移除所有贡献
 - **THEN** 新查询 SHALL 返回该名称的不透明名义类型，而非旧别名联合或未完成结果
 - **AND** 再次发布该名称的声明后，新查询 SHALL 解析到当前声明
+
+## ADDED Requirements
+
+### Requirement: 通用内置类型按声明来源隔离
+
+通用内置自定义类型 SHALL 使用大驼峰名称并全局公开。解析类型引用时 SHALL 优先选择本文件局部声明。用户全局别名 SHALL 依所属 Root 分层查找，同一 Scope 内的用户全局类 SHALL 跨所有可见 Root 合并。标准库内部的类型引用 SHALL NOT 绑定到用户提供的声明。
+
+#### Scenario: 项目代码覆盖内置类型
+- **WHEN** 项目文件引用与通用内置类型同名的类型
+- **THEN** 解析 SHALL 优先选择本文件的局部声明，其次选择用户全局声明，最后选择内置默认声明。用户文件中的 `@meta` SHALL NOT 将其归入内置库 Root。
+
+#### Scenario: 同名别名优先使用本 Root 的声明
+- **WHEN** 用户文件没有同名局部类型，Workspace 和多个 Library 都定义同名全局别名
+- **THEN** 各文件 SHALL 只联合本 Root 的同名别名
+- **AND** 撤销本 Root 的全部同名别名后，查询 SHALL 联合其他用户 Root 的同名别名，所有用户 Root 均未命中时才回退到内置默认声明
+
+#### Scenario: 同名类跨用户 Root 扩展
+- **WHEN** 同一 Scope 的 Library 声明全局类 `Player` 的字段 `name`，Workspace 通过同名类声明增加字段 `score`
+- **THEN** 两个 Root 中的类型引用 SHALL 均能读取这两个字段，定义查询 SHALL 指向各字段的贡献位置
+- **AND** 撤销 Workspace 的扩展后，两个 Root 的新查询 SHALL 只保留 Library 的贡献
+
+#### Scenario: 用户扩展内置类及其父类
+- **WHEN** 内置 `string` 继承 `stringlib`，项目为两者分别补充成员
+- **THEN** 字符串实例 SHALL 能读取两处扩展及未覆盖的标准方法，库表 SHALL NOT 获得仅声明在子类上的方法
+- **AND** 同名声明字段 SHALL 优先使用较高优先级的贡献，撤销覆盖后 SHALL 恢复原有成员
+- **AND** 标准库内部的类型引用 SHALL NOT 反向引入项目扩展
+
+#### Scenario: 自定义加载函数复用内置模块类型
+- **WHEN** 用户签名使用未被遮蔽的 `ModName` 和 `Module<T>`
+- **THEN** 模块名编辑器查询和返回类型推断 SHALL 使用调用文件的模块解析上下文
+
+#### Scenario: 用户覆盖与标准库绑定隔离
+- **WHEN** 用户重新定义 `ModName` 或 `Module<T>`
+- **THEN** 标准库声明的 `require` 签名 SHALL 继续绑定标准库自身的模块类型，项目签名中的同名引用按项目可见层级选择
+
+#### Scenario: 带标注的工厂声明具名类
+- **WHEN** 局部变量直接由带 `@declareclass name` 的函数调用初始化，对应形参收到字符串字面量
+- **THEN** VM SHALL 按调用位置的实际函数绑定和实参登记类名，引用可跳至该字面量，直接字段及冒号方法内的隐式接收者写入 SHALL 作为该类贡献
+- **AND** 同名但无标注的函数、动态名称及撤销标注后的调用 SHALL NOT 产生隐式声明
+- **AND** 同一变量已有同名显式声明时 SHALL 保留单一声明位置及其局部可见性
+
+#### Scenario: 工厂声明私有字段
+- **WHEN** `@declareclass` 后跟同组 `@field private` 声明
+- **THEN** 每个创建的类 SHALL 获得该字段，在类声明所在文件补全并可定位到工厂字段声明
+- **AND** 外部文件的实例补全 SHALL NOT 公开该私有字段，公开字段仍可用
+
+#### Scenario: 工厂注入字段引用类名形参的泛型
+- **WHEN** 同一工厂以字符串字面量创建两个类，类名形参使用直接的反引号泛型模板，注入字段类型引用该泛型
+- **THEN** 字段中的泛型 SHALL 分别绑定到对应类及其合并成员，不得泄漏到另一类
+- **AND** 索引表中函数参数引用该泛型时 SHALL 保留接收者类型和括号内的全部返回槽
+
+### Requirement: 项目类型名只允许静态注册
+
+项目类型名 SHALL 来自源码或 meta 文件中可静态收集的声明。元编程 SHALL 能根据类型参数按需构造结果类型，SHALL NOT 将类型参数、资源内容或求值结果中的名称动态注册为项目类型名。
+
+#### Scenario: 按名称参数推导字段不引入同名声明
+- **WHEN** 项目没有声明 `User`，用户定义的泛型别名以字符串字面量类型 `'User'` 为参数，从资源中推导字段
+- **THEN** 该次实例化 SHALL 提供推导出的字段
+- **AND** 在实例化之前和之后查询普通类型名 `User`，均 SHALL 保留未声明名称的行为
+
+#### Scenario: 显式别名公开动态求值的类型
+- **WHEN** meta 文件声明全局别名 `User`，指向按表名从资源中推导字段的泛型别名实例
+- **THEN** 其他可见文件 SHALL 能直接通过 `User` 读取推导出的字段，无需预先查询该实例
+- **AND** 撤销唯一的 `User` 声明后，再次求值该实例 SHALL NOT 恢复该名称的声明

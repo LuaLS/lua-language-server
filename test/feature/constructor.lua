@@ -1,0 +1,216 @@
+TEST_FRAME([[
+---@class Product
+---@field id integer
+local Product = {}
+---@param name string
+---@param count? integer
+function Product:setup(name, count) end
+---@type Constructor<Product, 'setup'>
+local make
+local item = make('ok', 2)
+make('ok')
+make(false)
+make()
+make('name', 1, 2)
+---@overload Constructor<Product, 'setup'>
+local function build(...) end
+local other = build('ok')
+build(42)
+---@class Builder
+---@overload Constructor<Product, 'setup'>
+---@type Builder
+local builder
+builder(true)
+return item.id
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local builtin = scope.roots[2].uri / 'builtin.lua'
+    local library <close> = ls.file.setServerText(builtin, assert(ls.afs.read(builtin)))
+    assert(scope:awaitSnapshot(builtin))
+    local document = assert(scope:getDocument(uri))
+    local ast = assert(document.ast)
+    local text = document.text
+    local value, complete = scope.vm:getMainReturn(uri)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
+    local help = assert(ls.feature.calls.help(scope, uri, ast, text, assert(text:find(', 2', 1, true))))
+    lt.assertEquals(help.activeParameter, 1)
+    local signature = help.signatures[1]
+    lt.assertEquals(signature.parameters, { { label = 'name' }, { label = 'count' } })
+    local hover = assert(ls.feature.hover(uri, assert(text:find("make('ok'", 1, true))))
+    for _, label in ipairs { signature.label, hover.value } do
+        assert(label:find('name: string', 1, true), label)
+        assert(label:find('count?: integer', 1, true), label)
+        assert(label:find('-> Product', 1, true), label)
+        assert(not label:find('self', 1, true), label)
+    end
+    local factory = assert(ls.feature.calls.help(scope, uri, ast, text, assert(text:find("'ok')\nbuild", 1, true))))
+    assert(factory.signatures[1].label:find('-> Product', 1, true), factory.signatures[1].label)
+    local result = assert(ls.feature.hover(uri, assert(text:find('other', 1, true))))
+    assert(result.value:find('other: Product', 1, true), result.value)
+    local classHelp = assert(ls.feature.calls.help(scope, uri, ast, text, assert(text:find('true)', 1, true))))
+    lt.assertEquals(classHelp.signatures[1].parameters, signature.parameters)
+    local classHover = assert(ls.feature.hover(uri, assert(text:find('builder(true)', 1, true))))
+    assert(classHover.value:find('builder: Builder', 1, true), classHover.value)
+    assert(classHover.value:find('-> Product', 1, true), classHover.value)
+    local file = document.file
+    ls.file.setClientText(uri, text, file.clientVersion + 1)
+    local mismatches = {}
+    local missing, redundant = 0, 0
+    for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
+        if diagnostic.code == 'param-type-mismatch' then
+            mismatches[#mismatches+1] = diagnostic.start
+        elseif diagnostic.code == 'missing-parameter' then
+            missing = missing + 1
+        elseif diagnostic.code == 'redundant-parameter' then
+            redundant = redundant + 1
+        end
+    end
+    file:removeByClient()
+    table.sort(mismatches)
+    lt.assertEquals(mismatches, {
+        assert(text:find('false', 1, true)) - 1,
+        assert(text:find('42', 1, true)) - 1,
+        assert(text:find('true)', 1, true)) - 1,
+    })
+    lt.assertEquals(missing, 1)
+    lt.assertEquals(redundant, 1)
+    scope.vm:publish(builtin, nil)
+    scope.roots = {}
+end)
+
+TEST_FRAME([[
+---@class BaseWidget
+local BaseWidget = {}
+---@param name string
+function BaseWidget:__init(name) end
+
+---@class Widget: BaseWidget
+---@overload Constructor<Widget, '__alloc'>
+---@field id integer
+local Widget = {}
+---@param size integer
+function Widget:__alloc(size) end
+
+---@type Widget
+local class
+local allocated = class(23)
+local item = New 'Widget'
+local id = item.id
+local made = item('hello')
+item()
+item(false)
+local gc = New 'GCHost'
+local bind = gc:bindGC({})
+local host = gc()
+gc(1)
+
+---@generic T
+---@param className `T`
+---@return Constructor<T, '__init', fun(): T> & T
+local function allocate(className) end
+local second = allocate('Widget')
+local secondId = second.id
+second('world')
+
+---@generic T = integer
+---@param v? T
+---@return T
+local function choose(v) end
+local choice = choose()
+local explicit = choose('test')
+return made.id
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local root = scope.roots[1]
+    local builtin = scope.roots[2].uri / 'builtin.lua'
+    local packageUri = scope.roots[2].uri / 'package.lua'
+    local library <close> = ls.file.setServerText(builtin, assert(ls.afs.read(builtin)))
+    local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
+    local class = root.uri / 'class.lua'
+    local gc = root.uri / 'gc.lua'
+    local globals = root.uri / 'globals.lua'
+    local classSource <close> = assert(io.open('script/class.lua', 'rb'))
+    local gcSource <close> = assert(io.open('script/tools/gc.lua', 'rb'))
+    local classFile <close> = ls.file.setServerText(class, classSource:read('a'))
+    local gcFile <close> = ls.file.setServerText(gc, gcSource:read('a'))
+    local globalFile <close> = ls.file.setServerText(globals, [[
+Class = require 'class'.declare
+New = require 'class'.new
+]])
+    local paths = { builtin, packageUri, class, globals, gc }
+    for _, path in ipairs(paths) do
+        root.uriSet[path] = true
+        assert(scope:awaitSnapshot(path))
+    end
+    local document = assert(scope:getDocument(uri))
+    local ast = assert(document.ast)
+    local text = document.text
+    local function at(token)
+        return assert(text:find(token, 1, true))
+    end
+    local function hover(token, expected)
+        local result = assert(ls.feature.hover(uri, at(token)), token)
+        assert(result.value:find(expected, 1, true), token .. ' ' .. result.value)
+    end
+    hover('allocated =', 'Widget')
+    hover('item =', 'Widget')
+    hover('made =', 'Widget')
+    hover('host =', 'GCHost')
+    hover('choice =', 'integer')
+    hover('explicit =', 'test')
+    for _, token in ipairs { 'item.id', 'second.id', 'gc:bindGC' } do
+        local name, key = token:match('(%w+)[.:](%w+)')
+        local pos = at(token) + #name
+        local labels = {}
+        local found = false
+        for _, candidate in ipairs(ls.feature.completion(uri, pos)) do
+            labels[#labels+1] = candidate.label
+            if candidate.label == key or candidate.label == key .. '(obj)' then
+                found = true
+            end
+        end
+        assert(found, token .. " " .. table.concat(labels, ", "))
+        local defs = ls.feature.definition(uri, pos + 1)
+        assert(#defs > 0, token)
+        lt.assertEquals(defs[1].uri, name == 'gc' and gc or uri)
+    end
+    local function help(token)
+        local result = assert(ls.feature.calls.help(scope, uri, ast, text, at(token)), token)
+        lt.assertEquals(#result.signatures, 1, token)
+        return result.signatures[1]
+    end
+    lt.assertEquals(help('23)').parameters, { { label = 'size' } })
+    for _, token in ipairs { "'hello'", "'world'" } do
+        local signature = help(token)
+        lt.assertEquals(signature.parameters, { { label = 'name' } })
+        assert(signature.label:find('-> Widget', 1, true), signature.label)
+    end
+    lt.assertEquals(#help('1)').parameters, 0)
+    local defaultHelp = help('()\nlocal explicit')
+    assert(defaultHelp.label:find('-> integer', 1, true), defaultHelp.label)
+    hover('choose()', 'integer')
+    local result, complete = scope.vm:getMainReturn(uri)
+    assert(complete)
+    lt.assertEquals(ls.vm.viewValue(result), 'integer')
+    local file = document.file
+    ls.file.setClientText(uri, text, file.clientVersion + 1)
+    local errors = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'missing-parameter' or diag.code == 'param-type-mismatch'
+        or diag.code == 'redundant-parameter' then
+            errors[diag.code] = (errors[diag.code] or 0) + 1
+        end
+    end
+    file:removeByClient()
+    lt.assertEquals(errors, {
+        ['missing-parameter'] = 1,
+        ['param-type-mismatch'] = 1,
+        ['redundant-parameter'] = 1,
+    })
+    for _, path in ipairs(paths) do
+        scope.vm:publish(path, nil)
+        root.uriSet[path] = nil
+    end
+    scope.roots = {}
+end)

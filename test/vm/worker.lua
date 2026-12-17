@@ -7,7 +7,7 @@ do
     local worker = require 'parser.worker'
     ---@type fun(method: string, input: VM.ParseInput): LuaParser.Ast?
     local resolve = worker.resolve
-    local result = resolve('unknown', { text = '' })
+    local result = resolve('unknown', { text = '', version = 1, configRevision = 1 })
     lt.assertEquals(result, nil)
 end
 
@@ -61,8 +61,8 @@ local function awaitControlledRequest()
 end
 
 local controlledWorker = { awaitRequest = awaitControlledRequest }
-local function startParse(vm, version, configRevision)
-    vm:setParseState('a.lua', version, configRevision)
+local function startParse(vm, version, configRevision, prefix)
+    vm:setParseState('a.lua', version, configRevision, prefix)
     local request = coroutine.create(function ()
         return vm:parseSnapshot(controlledWorker, 'a.lua', {
             text = '',
@@ -127,4 +127,61 @@ do
     vm:publish('a.lua', nil)
     finishParse(pending, stale, false)
     lt.assertEquals(vm.files['a.lua'], nil)
+end
+
+-- 同一轮求值期间排队的局部读取和外部写入一起发布，不能保留旧的全局值。
+do
+    local vm = newVM()
+    local prefix = 'local v = answer\n'
+    vm:publish('b.lua', snapshot.parse('answer = 1'))
+    finishParse(startParse(vm, 1, 1), snapshot.parse(prefix), true)
+    local name = vm:getDeclarations('v')['a.lua'][1]
+    local read = vm.files['a.lua'].next[name]
+    lt.assertEquals(vm:evaluate('a.lua', read), 1)
+    local generation = vm.generation
+    local pending = startParse(vm, 2, 1, #prefix)
+    vm:withEvaluation(function ()
+        finishParse(pending, snapshot.parse(prefix .. 'local probe = v'), true)
+        vm:publish('b.lua', snapshot.parse('answer = 2'))
+        lt.assertEquals(vm:evaluate('a.lua', read), 1)
+    end)
+    lt.assertEquals(vm.generation, generation + 1)
+    lt.assertEquals(vm:evaluate('a.lua', read), 2)
+end
+
+-- 后台流分析尚未完成时，其他查询只能看到此前的词法图或前台生成的完整图。
+do
+    local vm = newVM()
+    local uri = 'sliced.lua'
+    local ast = snapshot.parse('local x = 1\nreturn x')
+    local function start()
+        vm:publish(uri, nil)
+        vm:publish(uri, ast)
+        local lexical = assert(vm:getBindings(uri))
+        local steps = 0
+        local job = ls.task.create():executeSync(function (task) ---@async
+            return vm:prepareGraph(uri, function () ---@async
+                steps = steps + 1
+                if steps == 2 then
+                    task:delay()
+                end
+            end)
+        end)
+        assert(not job.resolved and not lexical.flowReady and vm.graphs[uri] == lexical)
+        return job
+    end
+
+    local canceled = start()
+    canceled:cancel()
+    assert(not vm.graphs[uri].flowReady)
+    local foreground = start()
+    local graph = assert(vm:getGraph(uri))
+    assert(foreground:await() == graph and vm.graphs[uri] == graph)
+    local stale = start()
+    vm:publish(uri, snapshot.parse('return 2'))
+    assert(not stale:await() and not vm.graphs[uri])
+    lt.assertEquals(vm:getMainReturn(uri), 2)
+    local ready = assert(start():await())
+    assert(ready.flowReady and not ready.flowCheckpoint and vm.graphs[uri] == ready)
+    lt.assertEquals(vm:getMainReturn(uri), 1)
 end

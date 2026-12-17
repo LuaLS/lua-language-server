@@ -1,36 +1,73 @@
 # eval-context Specification
 
 ## Purpose
-TBD - created by archiving change eval-context-unify. Update Purpose after archive.
+
+保证一次求值中的语法快照、声明索引和缓存保持一致。嵌套查询共享递归保护，编辑产生的新快照在求值退出后发布，避免复用未完成或过期的结果。
 
 ## Requirements
 
+### Requirement: 扫描循环按步数协作让出
+
+`ls.await.step(interval)` SHALL 返回独立的计步闭包。调用时默认消耗一步，可传入本次处理的整数步数，非正步数不消耗。达到间隔时，闭包 SHALL 在可让出的协程内让出一次并保留余数。
+
+#### Scenario: 批量处理跨过多个间隔
+- **GIVEN** 两个间隔为 5 的计步器分别已累计 4 步
+- **WHEN** 第一个计步器再消耗 13 步
+- **THEN** 它 SHALL 只让出一轮，恢复后还需 3 步才再次让出
+- **AND** 第二个计步器 SHALL 仍在下一步让出
+
+#### Scenario: 在检查点取消任务
+- **WHEN** 任务正在计步器触发的让出点等待恢复，调用方取消了该任务
+- **THEN** 迟到的唤醒 SHALL NOT 继续执行后续循环
+
 ### Requirement: 求值期间不做缓存失效
 
-一次求值（值推导 / 遍历）从进入到结束期间 SHALL NOT 生效任何缓存失效
-（`flushCacheNow` 及其级联）。失效 SHALL 被推迟到该次求值结束后的静默点**批量**生效。
-依据：失效与求值交错会让"同一逻辑节点"换身份，基于身份的环保护失效（实测 147k 层递归）。
+一次求值 SHALL 使用同一代 AST、声明索引和语义缓存。文件快照发生变化或撤销时，主线程 SHALL 在求值静默点一起发布快照与声明索引，只更新受影响文件的绑定图。能证明安全时可保留未受影响的求值结果，否则 SHALL 清除整代求值缓存。
 
 #### Scenario: 求值中登记的失效不打断本次求值
+- **WHEN** 求值过程中登记了要发布的 AST 变更
+- **THEN** 该求值 SHALL NOT 混用两代数据；新快照 SHALL 在该求值完成或取消退出后生效
 
-- **WHEN** 求值过程中某处登记了缓存失效（如写收窄值触发的 `flushCache`）
-- **THEN** 本次求值 SHALL 继续用同一批节点对象完成；失效 SHALL 在该次求值结束后才生效
+#### Scenario: 更新一个文件的共享声明
+- **WHEN** 文件 A 引用 B 的类型声明，B 更新该声明，A 的源码未变
+- **THEN** A 的 AST 和词法绑定图可以复用，但新查询 SHALL 使用 B 当前的声明和求值结果
+
+#### Scenario: 不影响先前结果的末尾编辑
+- **WHEN** 文件末尾新增简单局部读取，VM 能证明旧读点的依赖不变
+- **THEN** 保留的求值结果 SHALL 与基于新快照的全新分析一致
 
 #### Scenario: 嵌套求值共享同一次求值期
-
-- **WHEN** 求值 A 导致求值 B（如 `value` → `get` → `value`）
-- **THEN** B SHALL 属于同一次求值期：期间不得失效，且 A 的环保护状态对 B 可见
+- **WHEN** 求值 A 导致求值 B
+- **THEN** B SHALL 属于同一次求值期，A 的环保护状态对 B 可见
 
 #### Scenario: 求值异常退出不留下"永久锁"
-
 - **WHEN** 求值过程中抛出异常
-- **THEN** 求值期 SHALL 被正确退出（锁计数归零），后续求值仍能正常生效失效
+- **THEN** 求值期 SHALL 正确退出，之后仍可发布待生效的变更
+
+### Requirement: 名称引用和查询依赖不以声明存在为前提
+
+对可静态识别的跨文件名称，宿主 SHALL 按名称保留引用候选，允许从尚无声明的使用处查找引用。引用结果 SHALL 遵守名称种类、作用域、可见性和实际绑定。名称查询即使未命中也 SHALL 按文件去重记录反向依赖。可见声明集合变化时，宿主 SHALL 用名称依赖定位可能受影响的文件，并沿文件依赖传播失效。增量结果 SHALL 与重新加载一致。
+
+#### Scenario: 首次查询时尚无声明
+- **GIVEN** 同一项目的 A 和 B 各自引用尚未声明的类型名 `Player`，C 有同名局部变量
+- **WHEN** 文件已发布，尚未执行工作区诊断，从 A 的类型名查找引用
+- **THEN** 结果 SHALL 包含 A 和 B 的类型引用，排除 C 的局部变量
+- **AND** 查找引用 SHALL NOT 产生虚构的类型声明或定义位置
+
+#### Scenario: 未命中后新增和撤回声明
+- **GIVEN** A 对 `Player` 的类型查询未命中，B 依赖 A 的查询结果
+- **WHEN** C 新增可见的 `Player` 类型声明，随后撤回，A 和 B 的文本均未变化
+- **THEN** 每次变化后 A 和 B 的相关类型结果与诊断 SHALL 与全新分析一致
+- **AND** 撤回声明后 A 中仍存在的名称引用 SHALL 仍可查找
+
+#### Scenario: 已有候选变化
+- **GIVEN** A 从其他 Root 找到一个类型别名，本 Root 尚无同名别名
+- **WHEN** 本 Root 新增同名别名
+- **THEN** A SHALL 按当前可见性重新选择本 Root 的声明，不得继续复用先前命中的结果
 
 ### Requirement: 环保护用身份键集合表达
 
-求值期的环保护 SHALL 用**按节点身份**记录的集合表达：
-跨节点路径用 `visited`，同一节点重入用 `inProgress`；它们 SHALL 随求值上下文一路可见
-（嵌套调用继承，无需逐层显式传参）。
+求值期的环保护 SHALL 按节点身份识别递归路径和重入。同一次求值的嵌套查询 SHALL 共享该上下文，互相独立的请求不得复用递归中的临时状态。
 
 #### Scenario: 自引用节点返回占位而不是再次求值
 
@@ -40,7 +77,7 @@ TBD - created by archiving change eval-context-unify. Update Purpose after archi
 #### Scenario: 跨节点互递归能收敛
 
 - **WHEN** `union` / `intersection` / `table` 之间形成引用环（每个都请求对方的值）
-- **THEN** 求值 SHALL 终止（不依赖事后 `logOverflow` 兜底），结果 SHALL 是全部可达成员的一个稳定近似
+- **THEN** 求值 SHALL 终止，结果 SHALL 是全部可达成员的一个稳定近似
 
 ### Requirement: 只缓存完成态
 
@@ -54,20 +91,15 @@ SHALL NOT 进入缓存、SHALL NOT 作为最终值向外暴露（对外要么等
 
 ### Requirement: 求值入口整段包在一次求值期内
 
-产出类型求值的 LSP 入口 SHALL 把该入口内的整段 feature 求值放在**同一次求值期**内执行：
-求值期间登记的缓存失效 SHALL 推迟到该请求的求值期结束后生效。
-已包住的入口集合：hover、completion、按文件诊断、definition、references、implementation。
-依据：这些入口的 provider 会读 `vm:getNode` / `variable:getEquivalentLocations` / `node.value`
-等即触发求值；不包住时失效可在求值中途生效，节点换身份会让基于身份的环保护失效
-（实测先例：147k 层递归，见 `facts/returns.md` F2）。
+悬浮、补全、文件诊断、定义、引用和实现查询在同一次语义求值中 SHALL 使用一致的快照。期间登记的失效 SHALL 推迟到求值结束后的静默点生效。
 
 #### Scenario: 跳转请求期间的失效不打断本次求值
 
 - **WHEN** `textDocument/definition` / `references` / `implementation` 的 provider 在求值中途
-  登记了缓存失效（如写收窄值触发的 `flushCache`）
+  登记了缓存失效
 - **THEN** 该请求 SHALL 用同一批节点对象完成本次求值；失效 SHALL 在该请求的求值期结束后才生效
 
 #### Scenario: 请求求值异常退出不留下永久锁
 
 - **WHEN** 跳转入口的求值过程中抛出异常
-- **THEN** 求值期 SHALL 被正确退出（锁计数归零），后续请求仍能正常生效失效
+- **THEN** 求值期 SHALL 被正确退出，后续请求仍能使用新快照

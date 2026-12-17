@@ -3,12 +3,13 @@
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
+---@param fieldKey? string 只求该名称对应的成员
 ---@return table? value
 ---@return boolean complete
-function ls.vm.evaluateTable(context, uri, ast, nodeId)
+function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
     local result = {}
     local fields = {}
-    context.vm.tableSources[result] = { uri = uri, fields = fields }
+    context.vm.tableSources[result] = { uri = uri, node = nodeId, fields = fields }
     local index = 0
     local field = ast.first[nodeId]
     while field do
@@ -16,6 +17,9 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId)
         local child = ast.first[field]
         local key
         if kind == 'table-item' then
+            if fieldKey then
+                goto continue
+            end
             index = index + 1
             key = index
             if not ast.next[field] and ast.kind[child] == 'varargs' then
@@ -50,12 +54,17 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId)
             end
             child = ast.next[child]
         end
-        local value, complete = ls.vm.evaluateNode(context, uri, child)
-        if not complete then
+        if not fieldKey or key == fieldKey then
+            local value, complete = ls.vm.evaluateNode(context, uri, child)
+            if not complete then
+                return nil, false
+            end
+            result[key] = value
+            fields[key] = kind == 'table-index' and ast.first[field] or field
+        elseif type(key) == 'table' then
             return nil, false
         end
-        result[key] = value
-        fields[key] = kind == 'table-index' and ast.first[field] or field
+        ::continue::
         field = ast.next[field]
     end
     return result, true
@@ -127,4 +136,25 @@ function ls.vm.getTableArrayElements(value)
         elements:add(nil)
     end
     return elements
+end
+
+--- 按字段注解或初始化表达式求单个表成员，不依赖同表其他成员。
+---@param vm VM
+---@param uri Uri
+---@param field integer
+---@param bindings? table<string, VM.ValuePack?>
+---@return VM.Value?
+---@return boolean
+function ls.vm.evaluateTableField(vm, uri, field, bindings)
+    local ast = assert(vm.files[uri])
+    for _, annotation in ipairs(ast.tableFieldAnnotations[field] or {}) do
+        if ast.kind[annotation] == 'cat-type' and ast.first[annotation] then
+            return ls.vm.evaluateType(vm, uri, ast.first[annotation], nil, bindings)
+        end
+    end
+    local child = ast.first[field]
+    if ast.kind[field] == 'table-index' then
+        child = ast.next[child]
+    end
+    return vm:evaluate(uri, child)
 end

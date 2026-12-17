@@ -112,7 +112,7 @@ end
 
 local function skip_comment(b)
     if b ~= 47 --[[ '/' ]] then
-        return
+        return false
     end
     local c = string_byte(statusBuf, statusPos + 1)
     if c == 42 --[[ '*' ]] then
@@ -134,6 +134,7 @@ local function skip_comment(b)
         end
         return true
     end
+    return false
 end
 
 local function next_byte()
@@ -409,7 +410,7 @@ end
 
 local function split(s)
     local r = {}
-    s:gsub("[^/]+", function (w)
+    local _ = s:gsub("[^/]+", function (w)
         r[#r+1] = w:gsub("~1", "/"):gsub("~0", "~")
     end)
     return r
@@ -459,6 +460,8 @@ local function query(ast, path)
     return query_(ast, split_path(path), 1)
 end
 
+---@param str string
+---@return integer?
 local function del_first_empty_line(str)
     local pos = str:match("()[ \t]*$")
     if pos then
@@ -469,6 +472,8 @@ local function del_first_empty_line(str)
     end
 end
 
+---@param str string
+---@return integer?
 local function del_last_empty_line(str)
     local pos = str:match("^[ \t]*()")
     if pos then

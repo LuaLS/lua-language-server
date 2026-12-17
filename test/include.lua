@@ -85,12 +85,12 @@ function math.min(x, ...) end
 ]]
 
 test.includeCodes['pcall'] = [[
----@overload fun<R: any[]>(f: async fun(...):(...R), ...any):true, ...R
----@overload fun(f: async fun(), ...any):false, string
+---@overload async[f] fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
+---@overload async[f] fun(f: async fun(), ...any):false, string
 function pcall(...) end
 
----@overload fun<R: any[]>(f: async fun(...):(...R), msgh: function, ...any):true, ...R
----@overload fun(f: async fun(), msgh: function, ...any):false, string
+---@overload async[f] fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
+---@overload async[f] fun(f: async fun(), msgh: function, ...any):false, string
 function xpcall(...) end
 ]]
 
@@ -104,9 +104,9 @@ function tonumber(e) end
 test.includeCodes['cowrap'] = [[
 coroutine = {}
 
----@generic R: any[]
----@param f async fun(...):...R
----@return async fun(...):...R
+---@generic ...R
+---@param f async fun(...): (...R)
+---@return async fun(...): (...R)
 ---@nodiscard
 function coroutine.wrap(f) end
 ]]
@@ -297,10 +297,13 @@ test.includeCodes['iolib'] = [[
 ---@field stderr any
 ]]
 
+---@alias Test.IncludeFields { uri: Uri, file: File, scope: Scope }
+
 local includeMethods = {}
 includeMethods.__index = includeMethods
 
-function includeMethods:close()
+---@param self Test.IncludeFields
+function includeMethods.close(self)
     self.scope.vm:publish(self.uri, nil)
     self.scope.vm:flushPublications()
     self.file:remove()

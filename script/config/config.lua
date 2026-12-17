@@ -1,3 +1,4 @@
+local compatibility = require 'config.compatibility'
 local template = require 'config.template'
 
 ---@class Config
@@ -10,12 +11,20 @@ function M:__init(root)
     self.configMap = ls.fs.newMap()
     ---@type table<string, any>
     self.clientMap = {}
+    ---@type table<string, any>
+    self.overrides = {}
+    self.clientRoot = root
+    self.mounts = {}
+    self.effective = {}
 end
 
 ---@param uri Uri
 ---@return boolean changed
 function M:loadRC(uri)
     local content = ls.fs.read(uri)
+    if not content and ls.util.stringEndWith(uri, '/.luarc.json') then
+        content = ls.fs.read(uri .. 'c')
+    end
     if not content then
         return false
     end
@@ -29,8 +38,27 @@ function M:loadRC(uri)
     return self:applyRC(uri, res)
 end
 
+--- 按配置文件所在目录解析相对路径并折叠点段。
+---@param dir Uri
+---@param path string
+---@return Uri
+function M:resolvePath(dir, path)
+    local prefix, base = dir:match('^(%a[%w+.-]*://[^/]*)(.*)$')
+    local parts = {}
+    for item in ((base or dir) .. '/' .. path):gmatch('[^/\\]+') do
+        if item == '..' then
+            if #parts > 0 and not (#parts == 1 and parts[1]:lower():match('^%a%%3a$')) then
+                parts[#parts] = nil
+            end
+        elseif item ~= '.' then
+            parts[#parts+1] = item
+        end
+    end
+    return ls.uri.normalize((prefix or '') .. '/' .. table.concat(parts, '/'))
+end
+
 local function makeLookInto(setter)
-    local keys = {}
+    local keys, values = {}, {}
 
     ---@param field any
     local function lookInto(field)
@@ -39,12 +67,12 @@ local function makeLookInto(setter)
             key = 'Lua.' .. key
         end
         if type(field) ~= 'table' then
-            setter(key, field)
+            values[key] = field
             return
         end
         local _, dotCount = key:gsub('%.', '')
         if dotCount >= 2 then
-            setter(key, field)
+            values[key] = field
             return
         end
         for k, v in pairs(field) do
@@ -54,7 +82,12 @@ local function makeLookInto(setter)
         end
     end
 
-    return lookInto
+    return function (data)
+        lookInto(data)
+        for key, value in pairs(compatibility.canonicalize(compatibility.keys, values)) do
+            setter(key, value)
+        end
+    end
 end
 
 ---@param uri Uri
@@ -62,12 +95,38 @@ end
 ---@return boolean changed
 function M:applyRC(uri, data)
     local dirUri = ls.fs.parent(uri)
+    self.effective = {}
     local oldPack = self.configMap[dirUri]
     local newPack = {}
     self.configMap[dirUri] = newPack
+    local ordinary, rules = {}, {}
+    for name, block in pairs(data) do
+        local path = type(name) == 'string' and name:match('^%[(.+)%]$')
+        if path and type(block) == 'table' then
+            local target = self:resolvePath(dirUri, path)
+            local rule = { target = target, path = path, pack = {} }
+            makeLookInto(function (key, value)
+                if template[key] then
+                    rule.pack[key] = value
+                end
+            end)(block)
+            rules[#rules+1] = rule
+        else
+            ordinary[name] = block
+        end
+    end
+    if #rules > 0 then
+        table.sort(rules, function (a, b)
+            if #a.target ~= #b.target then
+                return #a.target < #b.target
+            end
+            return a.path < b.path
+        end)
+        newPack.rules = rules
+    end
     makeLookInto(function (key, value)
         self:set(dirUri, key, value)
-    end)(data)
+    end)(ordinary)
     if next(newPack) == nil then
         self.configMap[dirUri] = nil
     end
@@ -77,6 +136,7 @@ end
 ---@param uri Uri
 ---@return boolean changed
 function M:removeRC(uri)
+    self.effective = {}
     local dirUri = ls.fs.parent(uri)
     local oldPack = self.configMap[dirUri]
     if not oldPack then
@@ -88,6 +148,7 @@ end
 
 ---@param data table
 function M:applyClientConfig(data)
+    self.effective = {}
     self.clientMap = {}
     makeLookInto(function (key, value)
         self:setClient(key, value)
@@ -102,6 +163,23 @@ local function normalize(key, value)
     if not unit then
         return value
     end
+    if type(value) == 'table' then
+        if unit.name == 'Array' and #value > 0 then
+            return value
+        end
+        if unit.name == 'Hash' then
+            local map = {}
+            for id, item in pairs(value) do
+                if item == ls.json.null or unit:checker { [id] = item } then
+                    map[id] = item
+                end
+            end
+            if key == 'Lua.diagnostics.severity' or key == 'Lua.diagnostics.neededFileStatus' then
+                return compatibility.canonicalize(compatibility.codes, map)
+            end
+            return map
+        end
+    end
     if unit:checker(value) then
         return unit:loader(value)
     end
@@ -112,9 +190,11 @@ end
 ---@param key string
 ---@param value any
 function M:set(uri, key, value)
+    self.effective = {}
     if not ls.util.stringStartWith(key, 'Lua.') then
         key = 'Lua.' .. key
     end
+    key = compatibility.resolve(compatibility.keys, key)
     if value == nil then
         local pack = self.configMap[uri]
         if pack then
@@ -137,16 +217,40 @@ end
 ---@param key string
 ---@param value any
 function M:setClient(key, value)
-    if not ls.util.stringStartWith(key, 'Lua.') then
+    self.effective = {}
+    if not template[key] and not ls.util.stringStartWith(key, 'Lua.') then
         key = 'Lua.' .. key
     end
+    key = compatibility.resolve(compatibility.keys, key)
     self.clientMap[key] = normalize(key, value)
+end
+
+--- 加载命令行指定的配置，解析失败时保留上次有效值。
+---@param uri Uri
+function M:loadOverride(uri)
+    self.effective = {}
+    local content = ls.fs.read(uri)
+    if not content then
+        self.overrides = {}
+        return
+    end
+    local ok, data = pcall(ls.json.decode_jsonc, content)
+    if not ok or type(data) ~= 'table' then
+        log.warn('Invalid configuration file', uri)
+        return
+    end
+    local pack = {}
+    makeLookInto(function (key, value)
+        pack[key] = normalize(key, value)
+    end)(data)
+    self.overrides = pack
 end
 
 ---@param uri Uri
 ---@param key string
 ---@return any
 function M:getRaw(uri, key)
+    key = compatibility.resolve(compatibility.keys, key)
     local pack = self.configMap[uri]
     if not pack then
         return nil
@@ -154,35 +258,205 @@ function M:getRaw(uri, key)
     return pack[key]
 end
 
+local mountKeys = {
+    ['Lua.workspace.shared'] = true,
+    ['Lua.workspace.library'] = true,
+}
+local workspaceKeys = {
+    ['Lua.runtime.version'] = true,
+    ['Lua.runtime.builtin'] = true,
+}
+
+local function under(uri, root)
+    return uri == root or root == '' or ls.util.stringStartWith(uri, root .. '/', ls.env.IGNORE_CASE)
+end
+
+local function pathItem(dir, item)
+    if item == '' or item:find('^%$') then
+        return item
+    end
+    if ls.uri.isFile(item) then
+        return ls.uri.normalize(item)
+    end
+    if item:find('^%a:[/\\]') or item:sub(1, 1) == '/' then
+        return ls.uri.normalize(ls.uri.encode(item))
+    end
+    return M:resolvePath(dir, item)
+end
+
+local function mergeArray(key, unit, parent, incoming, dir)
+    local result, seen, explicit = {}, {}, false
+    local function add(item)
+        if not seen[item] then
+            seen[item] = true
+            result[#result+1] = item
+        end
+    end
+    local function inherit()
+        for _, item in ipairs(parent or {}) do
+            add(item)
+        end
+    end
+    for _, item in ipairs(incoming) do
+        if item == '...' or item == '- ...' then
+            explicit = true
+        end
+    end
+    if not explicit then
+        inherit()
+    end
+    for _, item in ipairs(incoming) do
+        if item == '...' then
+            inherit()
+        elseif item ~= '- ...' and type(item) == 'string' then
+            local prefix = item:sub(1, 2)
+            if prefix == '+ ' or prefix == '- ' then
+                item = item:sub(3)
+            end
+            if key == 'Lua.diagnostics.disable' then
+                item = compatibility.resolve(compatibility.codes, item)
+            end
+            if unit.sub:checker(item) then
+                item = dir and pathItem(dir, item) or unit.sub:loader(item)
+                if prefix == '- ' then
+                    if seen[item] then
+                        for i, v in ipairs(result) do
+                            if v == item then
+                                table.remove(result, i)
+                                break
+                            end
+                        end
+                        seen[item] = nil
+                    end
+                else
+                    add(item)
+                end
+            end
+        end
+    end
+    return result
+end
+
+--- 设置配置继承的客户端根和附加源码目录。
+---@param clientRoot Uri
+---@param mounts Uri[]
+function M:setRoots(clientRoot, mounts)
+    self.clientRoot = clientRoot
+    self.mounts = mounts
+    self.effective = {}
+end
+
+local function directories(config, uri)
+    local list = {}
+    local function append(current, root)
+        local reverse = {}
+        while current and under(current, root) do
+            if config.configMap[current] then
+                reverse[#reverse+1] = current
+            end
+            if current == root then
+                break
+            end
+            local parent = ls.fs.parent(current)
+            if parent == current then
+                break
+            end
+            current = parent
+        end
+        for i = #reverse, 1, -1 do
+            list[#list+1] = reverse[i]
+        end
+    end
+    local root = config.root
+    if not root then
+        return list
+    end
+    if under(uri, root) then
+        append(uri, config.clientRoot)
+    else
+        for _, mount in ipairs(config.mounts) do
+            if under(uri, mount) then
+                append(root, config.clientRoot)
+                append(uri, mount)
+                return list
+            end
+        end
+        return nil
+    end
+    return list
+end
+
 ---@param uri Uri?
 ---@param key string
 ---@return any
 function M:get(uri, key)
-    if uri and uri ~= '' then
-        if not ls.util.stringStartWith(uri, self.root, ls.env.IGNORE_CASE) then
-            return nil
-        end
-        local currentUri = uri
-        while #currentUri >= #self.root do
-            local value = self:getRaw(currentUri, key)
-            if value ~= nil then
-                return value
-            end
-            currentUri = ls.fs.parent(currentUri)
-        end
-    end
-    local clientValue = self.clientMap[key]
-    if clientValue ~= nil then
-        return clientValue
-    end
+    key = compatibility.resolve(compatibility.keys, key)
     local unit = template[key]
-    if unit then
-        return unit.default
+    local target = uri and uri ~= '' and uri or self.root or ''
+    local cached = self.effective[target]
+    if cached and cached[key] ~= nil then
+        return cached[key]
     end
-    return nil
+    local dirs = directories(self, target)
+    if not dirs then
+        return nil
+    end
+    local result
+    local function apply(value, dir, rule)
+        if value == nil then
+            return
+        end
+        if dir then
+            if key == 'Lua.workspace.folders' and (rule or dir ~= self.clientRoot)
+            or mountKeys[key] and (rule or dir ~= self.root and dir ~= self.clientRoot)
+            or workspaceKeys[key] and (rule and (dir ~= self.clientRoot or rule ~= self.root)
+                                    or not rule and dir ~= self.root and dir ~= self.clientRoot) then
+                return
+            end
+        end
+        if rule then
+            value = normalize(key, value)
+        end
+        if unit?.name == 'Array' then
+            result = mergeArray(key, unit, result, value, (mountKeys[key] or key == 'Lua.workspace.folders') and (dir or self.clientRoot) or nil)
+        elseif unit?.name == 'Hash' then
+            result = result or {}
+            for id, item in pairs(value) do
+                if item == ls.json.null then
+                    result[id] = nil
+                else
+                    result[id] = item
+                end
+            end
+        else
+            result = value
+        end
+    end
+    if self.overrides[key] ~= nil then
+        apply(self.overrides[key])
+    else
+        apply(self.clientMap[key])
+    end
+    for _, dir in ipairs(dirs) do
+        apply(self.configMap[dir][key], dir)
+    end
+    for i = #dirs, 1, -1 do
+        local dir = dirs[i]
+        for _, rule in ipairs(self.configMap[dir].rules or {}) do
+            if under(target, rule.target) or workspaceKeys[key] and rule.target == self.root then
+                apply(rule.pack[key], dir, rule.target)
+            end
+        end
+    end
+    if result == nil then
+        result = unit?.default
+    end
+    cached = cached or {}
+    cached[key] = result
+    self.effective[target] = cached
+    return result
 end
 
----@class Config.API
 ls.config = {}
 
 ---@param root Uri

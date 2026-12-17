@@ -101,3 +101,8 @@ Software that the language server (or the development of it) uses:
 * [json.lua](https://github.com/actboy168/json.lua)
 * [EmmyLuaCodeStyle](https://github.com/CppCXY/EmmyLuaCodeStyle)
 * [inspect.lua](https://github.com/kikito/inspect.lua)
+
+## Related
+
+[Lua Virtualizer](https://www.pelock.com/products/lua-virtualizer) — virtualize/obfuscate Lua before release; [VS Code extension](https://github.com/PELock/Lua-Virtualizer-VSCode-Extension).
+

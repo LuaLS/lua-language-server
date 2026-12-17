@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-const binary = resolve('bin', process.platform === 'win32' ? 'lua-language-server.exe' : 'lua-language-server')
+const binary = resolve('bin', process.platform === 'win32' ? 'luals.exe' : 'luals')
 for (const mode of ['exit', 'disconnect']) {
     const root = mkdtempSync(join(tmpdir(), 'lsp-'))
     const server = spawn(binary, ['--socket=17423', '--logpath=' + root], { stdio: 'inherit', timeout: 8000 })

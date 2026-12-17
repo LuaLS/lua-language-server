@@ -7,12 +7,14 @@ on:
   push:
     branches:
       - master
+      - '4.0.0'
       - 'v*.*.*'
     tags:
       - "*"
   pull_request:
     branches:
       - master
+      - '4.0.0'
 
 env:
   PROJECT: lua-language-server
@@ -40,6 +42,15 @@ jobs:
 
       - name: Build
         run: luamake -platform ${{ matrix.platform }}
+
+      - name: Check server executable
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            ./bin/luals.exe --version
+          else
+            ./bin/luals --version
+          fi
 
       - name: Setting up workflow variables
         id: vars
@@ -80,11 +91,9 @@ jobs:
           path: |
             ${{ env.BIN_DIR }}
             main.lua
-            debugger.lua
             LICENSE
             changelog.md
             locale
-            doc
             meta
             script
 
@@ -99,7 +108,7 @@ jobs:
           mkdir -p ${STAGING}
 
           # Copying binary and runtime files to staging area
-          cp -r main.lua debugger.lua LICENSE changelog.md locale meta script ${{ env.BIN_DIR }} ${STAGING}
+          cp -r main.lua LICENSE changelog.md locale meta script ${{ env.BIN_DIR }} ${STAGING}
 
           # Creating release assets
           pushd "${STAGING}/" >/dev/null
@@ -119,7 +128,7 @@ jobs:
           PKG_SUBMOD_NAME="${{ env.PROJECT }}-${{ steps.vars.outputs.PKG_VERSION }}-submodules.zip"
           PKG_SUBMOD_PATH="${STAGING}/$PKG_SUBMOD_NAME"
 
-          zip -r $PKG_SUBMOD_PATH ./ -x "*.git*" -x "*.vscode*" -x "build*" -x "${{ env.BIN_DIR }}*" -x "${STAGING}*" -x "3rd/json.lua*" -x "log*" -x "ci_staging*"
+          zip -r $PKG_SUBMOD_PATH ./ -x "*.git*" -x "*.vscode*" -x "build*" -x "${{ env.BIN_DIR }}*" -x "${STAGING}*" -x "tmp*" -x "log*" -x "ci_staging*"
 
           echo PKG_SUBMOD_PATH=${PKG_SUBMOD_PATH} >> $GITHUB_OUTPUT
 

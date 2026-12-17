@@ -1,7 +1,7 @@
 local fs = require 'bee.filesystem'
 local M = {}
 
-local usage = [[Usage: lua-language-server [command] [options]
+local usage = [[Usage: luals [command] [options]
 
   --help                         Show this help and exit
   --version                      Print the server version

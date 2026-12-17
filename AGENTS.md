@@ -57,8 +57,8 @@
 - VM：[init.lua](script/vm/init.lua) 声明 `ls.vm` 并统一加载模块；[vm.lua](script/vm/vm.lua) 管理发布、声明索引及缓存，[ast.lua](script/vm/ast.lua) 负责绑定，[semantic.lua](script/vm/semantic.lua) 负责基础求值，[field.lua](script/vm/field.lua) 负责字段查找，[flow.lua](script/vm/flow.lua) 负责当前的局部判空收窄，[flow-read.lua](script/vm/flow-read.lua) 负责读点可达的局部与字段写入，[type.lua](script/vm/type.lua) 负责抽象类型。
 - 尚未恢复的 LSP 功能见[LSP 恢复待办](.agents/docs/lsp-restoration-tasklist.md)和[V4 任务清单](.agents/docs/v4-tasks.md)。历史预期仅供对照；若与现行设计冲突，先讨论，不照搬旧行为。语义功能应复用 VM 查询，不自行扫描文本推断语义。
 - 新机器执行 [make.bat](make.bat) 所示步骤构建仓库自带的宿主。宿主支持本分支的 Lua 扩展，不用上游发布版替代；只改 Lua 脚本不用重编译，不运行 `PreCompile` 或 `Compile` 任务。
-- 在 `server` 根目录运行 `bin\lua-language-server.exe --test <suite>`；不带筛选器会运行当前启用的全部套件。AST、基础语义、流分析分别验收；事实台账引用用 `--test tools.facts` 校验。
-- 目录夹具用 `bin\lua-language-server.exe --test project.snapshot --mem-limit=2`。经授权测试其他目录时，传 `--test-project=<实际路径>`，不要并发运行多个扫描进程。目录求值完成数不等于诊断数。
+- 在 `server` 根目录运行 `bin\luals.exe --test <suite>`；不带筛选器会运行当前启用的全部套件。AST、基础语义、流分析分别验收；事实台账引用用 `--test tools.facts` 校验。
+- 目录夹具用 `bin\luals.exe --test project.snapshot --mem-limit=2`。经授权测试其他目录时，传 `--test-project=<实际路径>`，不要并发运行多个扫描进程。目录求值完成数不等于诊断数。
 - 临时调试输出只放 `tmp/`。
 
 ## 代码约定

@@ -52,8 +52,8 @@
 ## 用户文档与仓库说明
 
 - [README](../../README.md)：上游项目介绍和通用功能概览。
-- [变更日志](../../changelog.md)、[发布检查清单](../../RELEASE-CHECKLIST.md)与[主题令牌说明](../../theme-tokens.md)：发布及仓库级说明。
-- `doc/`：各语言的用户配置文档。
+- [变更日志](../../changelog.md)和[主题令牌说明](../../theme-tokens.md)记录版本与编辑器着色信息。
+- [配置生成工具](../../tools/README.md)说明如何从当前模板生成编辑器设置和目录配置 Schema。
 
 ## 维护边界
 

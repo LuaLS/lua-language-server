@@ -15,7 +15,7 @@ writeFileSync(join(root, 'disk.lua'), disk)
 const folder = pathToFileURL(root).href.replace(/^file:\/\/\/([A-Za-z]):/, (_, drive) => 'file:///' + drive.toLowerCase() + '%3A')
 const uri = folder + '/disk.lua'
 const textDocument = { uri }
-const binary = process.platform === 'win32' ? 'lua-language-server.exe' : 'lua-language-server'
+const binary = process.platform === 'win32' ? 'luals.exe' : 'luals'
 const args = ['--mem-limit=2', '--logpath=' + temp]
 const trace = process.argv.includes('--tracy')
 if (trace) args.push('--tracy')

@@ -8,9 +8,9 @@
 
 1. 修改前先查看 VS Code「问题」面板的 Error、Warning 和 Information，确认本轮相关项；不处理 Hint，也不处理带 `Unnecessary` 标签的 Information。
 2. 先核对源码、注解和当前 VM/feature 契约，再判断诊断是代码问题还是实现问题。
-3. 修复诊断行为时，在 `test/feature/diagnostic-vm.lua` 或对应的现行套件添加回归；运行最小相关测试及 `bin\lua-language-server.exe --test tools.facts`。
+3. 修复诊断行为时，在 `test/feature/diagnostic-vm.lua` 或对应的现行套件添加回归；运行最小相关测试及 `bin\luals.exe --test tools.facts`。
 4. 修改收尾时重新查看问题面板，按本轮范围复查并如实记录仍未解决的项。若重启 LuaLS，先按 [VS Code 问题面板与 LuaLS 日志](../skills/luals-server-dev/references/workflow-and-style.md#vs-code-问题面板与-luals-日志) 核对全局诊断是否完成，不以重启后瞬间的面板结果为准。
-5. 不运行已移除的外部诊断扫描或探针。用 `bin\lua-language-server.exe --test project.snapshot --test-project=<实际路径> --mem-limit=2` 串行测量指定项目：加载项目、配置库及生成的标准库后，运行当前工作区诊断聚合，分别记录诊断数量、耗时和 GC 后堆内存。这是测试模式的测量入口，不替代 VS Code「问题」面板，也不代表尚未接入的诊断已覆盖。对照 v3 前须统一文件范围、配置和诊断覆盖。
+5. 不运行已移除的外部诊断扫描或探针。用 `bin\luals.exe --test project.snapshot --test-project=<实际路径> --mem-limit=2` 串行测量指定项目：加载项目、配置库及生成的标准库后，运行当前工作区诊断聚合，分别记录诊断数量、耗时和 GC 后堆内存。这是测试模式的测量入口，不替代 VS Code「问题」面板，也不代表尚未接入的诊断已覆盖。对照 v3 前须统一文件范围、配置和诊断覆盖。
    需要逐条分诊时，在同一命令后加 `--loglevel=verb`，从 `log/test.log`（或 `--logpath` 指定目录内的 `test.log`）查看按文件记录的诊断明细，不另启 LSP 或加临时探针。
 
 ## 历史记录：外部目标工程诊断流程（2026-09）

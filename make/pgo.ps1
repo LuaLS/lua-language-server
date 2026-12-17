@@ -22,7 +22,7 @@ try {
         Write-Warning 'MSVC profile runtime pgort140.dll was not found.'
         exit 1
     }
-    $options = @('build', 'lua-language-server', 'copy_bootstrap', 'copy_vcrt',
+    $options = @('build', 'luals', 'copy_bootstrap', 'copy_vcrt',
                  '-platform', 'win32-x64', '-builddir', $build, '-vcrtdir', "$build/bin",
                  '-j', $Jobs, '-notest')
     & $LuaMake @options -ldflags "/GENPROFILE $database"
@@ -31,7 +31,7 @@ try {
     $env:Path = (Split-Path -Parent $runtime) + ';' + $originalPath
     $env:VCPROFILE_PATH = (Resolve-Path -LiteralPath "$build/bin").Path
     Copy-Item -LiteralPath 'make/bootstrap.lua' -Destination "$build/bin/main.lua"
-    $exe = "$build/bin/lua-language-server.exe"
+    $exe = "$build/bin/luals.exe"
     & $exe "$PWD/main.lua" --test vm --mem-limit=2
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     if (!(Get-ChildItem -LiteralPath "$build/bin" -Filter "$name!*.pgc")) {
@@ -48,7 +48,7 @@ try {
             Copy-Item -LiteralPath $dll.FullName -Destination 'bin'
         }
     }
-    Copy-Item -LiteralPath $exe -Destination 'bin/lua-language-server-pgo.exe'
+    Copy-Item -LiteralPath $exe -Destination 'bin/luals-pgo.exe'
 }
 finally {
     $env:Path = $originalPath

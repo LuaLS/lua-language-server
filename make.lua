@@ -75,7 +75,7 @@ lm:source_set 'luals_native' {
     deps = "source_lua",
 }
 
-lm:executable "lua-language-server" {
+lm:executable "luals" {
     deps = {
         "source_bee",
         "source_lua",
@@ -91,7 +91,7 @@ lm:executable "lua-language-server" {
     sources = "make/modules.cpp",
     windows = {
         sources = {
-            "make/lua-language-server.rc",
+            "make/luals.rc",
         }
     },
     defines = {
@@ -106,9 +106,9 @@ lm:executable "lua-language-server" {
 local platform = require 'bee.platform'
 local exe      = platform.os == 'windows' and ".exe" or ""
 
-lm:copy "copy_lua-language-server" {
-    inputs = "$bin/lua-language-server" .. exe,
-    outputs = "bin/lua-language-server" .. exe,
+lm:copy "copy_luals" {
+    inputs = "$bin/luals" .. exe,
+    outputs = "bin/luals" .. exe,
 }
 
 lm:copy "copy_bootstrap" {
@@ -123,8 +123,8 @@ lm:msvc_copydll 'copy_vcrt' {
 
 lm:phony "all" {
     deps = {
-        "lua-language-server",
-        "copy_lua-language-server",
+        "luals",
+        "copy_luals",
         "copy_bootstrap",
     },
     windows = {
@@ -142,20 +142,20 @@ if lm.notest then
 end
 
 lm:rule "run-bee-test" {
-    args = { "$bin/lua-language-server" .. exe, "$in" },
+    args = { "$bin/luals" .. exe, "$in" },
     description = "Run test: $in.",
     pool = "console",
 }
 
 lm:rule "run-unit-test" {
-    args = { "bin/lua-language-server" .. exe, "--test" },
+    args = { "bin/luals" .. exe, "--test" },
     description = "Run test: $in.",
     pool = "console",
 }
 
 lm:build "bee-test" {
     rule = "run-bee-test",
-    deps = { "lua-language-server", "copy_script" },
+    deps = { "luals", "copy_script" },
     inputs = "3rd/bee.lua/test/test.lua",
 }
 

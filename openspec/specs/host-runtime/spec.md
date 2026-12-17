@@ -6,6 +6,15 @@
 
 ## Requirements
 
+### Requirement: 宿主可执行文件名
+
+默认构建与发布包 SHALL 使用相同的宿主文件名。
+
+#### Scenario: 启动语言服务器
+- **WHEN** 用户从构建目录或解压后的发布包启动宿主
+- **THEN** Windows 的可执行文件 SHALL 为 `bin/luals.exe`
+- **AND** Linux 和 macOS 的可执行文件 SHALL 为 `bin/luals`
+
 ### Requirement: 按目标架构选择宿主加速
 
 构建系统 SHALL 只在构建目录中的 Lua 源码副本上应用补丁。宿主构建 SHALL 保持仓库锁定的 bee.lua 子模块和现有 Lua API，不要求调用方声明表布局。
@@ -23,7 +32,7 @@
 
 #### Scenario: 单独启用 Windows x64 的 PGO
 - **WHEN** 显式执行 Windows x64 的 MSVC 性能剖析引导优化脚本
-- **THEN** 脚本 SHALL 用本轮 VM 测试训练，重新链接后运行完整测试，通过后单独输出 `bin/lua-language-server-pgo.exe`
+- **THEN** 脚本 SHALL 用本轮 VM 测试训练，重新链接后运行完整测试，通过后单独输出 `bin/luals-pgo.exe`
 - **AND** 脚本 SHALL 保留默认宿主可执行文件，常规构建不依赖训练数据
 
 ### Requirement: 保持 Lua 遍历与元编程中断语义

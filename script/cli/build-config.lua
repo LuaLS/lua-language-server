@@ -150,7 +150,7 @@ end
 ---@param extra? string
 ---@return integer
 function M.run(output, extra)
-    local usage = 'Usage: lua-language-server --build-config[=<output-directory>]\nDefault: tmp/config'
+    local usage = 'Usage: luals --build-config[=<output-directory>]\nDefault: tmp/config'
     if output == '--help' and not extra then
         print(usage)
         return 0

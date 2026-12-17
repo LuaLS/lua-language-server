@@ -4,12 +4,12 @@
 从 server 根目录运行。
 
 ```powershell
-bin\lua-language-server.exe --test
-bin\lua-language-server.exe --test parser
-bin\lua-language-server.exe --test vm
-bin\lua-language-server.exe --test vm.coder
-bin\lua-language-server.exe --test feature.completion-vm
-bin\lua-language-server.exe --test feature.completion-postfix
+bin\luals.exe --test
+bin\luals.exe --test parser
+bin\luals.exe --test vm
+bin\luals.exe --test vm.coder
+bin\luals.exe --test feature.completion-vm
+bin\luals.exe --test feature.completion-postfix
 ```
 
 ## 测试工作流
@@ -46,7 +46,7 @@ bin\lua-language-server.exe --test feature.completion-postfix
 
 ## Windows 本机 Tracy 性能采集
 
-默认关闭。需要当前 Windows x64 服务构建产生的 `build/bin/lua-language-server.lib` 和项目自带的 Lua 5.5 头文件。从 server 根目录执行以下命令。
+默认关闭。需要当前 Windows x64 服务构建产生的 `build/bin/luals.lib` 和项目自带的 Lua 5.5 头文件。从 server 根目录执行以下命令。
 
 ```powershell
 pwsh -NoProfile -File make/build-tracy.ps1
@@ -80,7 +80,7 @@ tmp/tracy-win/tracy-csvexport.exe tmp/completion.tracy
 逐条分诊时，在 server 根目录运行（将 `<实际路径>` 换成待扫描项目的绝对路径）：
 
 ```powershell
-bin\lua-language-server.exe --test project.snapshot "--test-project=<实际路径>" --mem-limit=2 --loglevel=verb
+bin\luals.exe --test project.snapshot "--test-project=<实际路径>" --mem-limit=2 --loglevel=verb
 ```
 
 在 `log/test.log` 中查找「工作区诊断明细」，每个有诊断的文件记录 URI 和 `ls.inspect` 格式的完整诊断列表，其中 `start` / `finish` 是源码字节偏移。指定 `--logpath` 后改读该目录的 `test.log`。终端继续显示汇总；只为取明细不另启 LSP、不添加临时探针。
@@ -110,7 +110,7 @@ Lua 堆上限由 `ls.args.MEM_LIMIT`（默认 10GB）控制，护栏实现是 `s
 
 - **批量扫描一律显式传 `--mem-limit=2`**：默认 10GB 远超机器承受范围，加载型爆炸会先吃光机器才触发。
 - **不要并发跑多个扫描/测试进程**：上限叠加（2026-09-18 实测两个 meta 扫描并发 → 机器内存耗尽）；
-  重试前先用 `Get-CimInstance Win32_Process -Filter "Name='lua-language-server.exe'"` 确认没有残留 `--test` 进程。
+  重试前先用 `Get-CimInstance Win32_Process -Filter "Name='luals.exe'"` 确认没有残留 `--test` 进程。
 - 以下旧引擎扫描命令仅供历史资料对照，当前分支没有对应测试入口，不要执行：
 - 需要观察峰值时用看门狗：启动扫描进程后轮询其 WorkingSet，超阈值自动 kill 并打印峰值。
   本仓库 `tmp/` 下留有这轮用的脚本（`scan-guard.ps1` / `variant-scan.ps1` / `prefix-sweep.ps1` / `cs-shrink.ps1`），
@@ -127,7 +127,7 @@ Lua 堆上限由 `ls.args.MEM_LIMIT`（默认 10GB）控制，护栏实现是 `s
 看门狗核心（PowerShell，`$Project` 为待扫目录）：
 
 ```powershell
-$p = Start-Process -FilePath 'bin\lua-language-server.exe' -PassThru -NoNewWindow `
+$p = Start-Process -FilePath 'bin\luals.exe' -PassThru -NoNewWindow `
      -ArgumentList @('--test', 'project.snapshot', "--test-project=$Project", '--mem-limit=2')
 $peak = 0
 while (-not $p.HasExited) {

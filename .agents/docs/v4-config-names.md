@@ -10,21 +10,21 @@
 | --- | --- | --- |
 | `diagnostics.globalsRegex` | `diagnostics.globalNamePatterns` | [全局名检查](../../script/feature/diagnostic/providers/undefined-global.lua#L54)用 Lua 字符串模式。名称中的 Regex 容易让人套用正则表达式语法。说明中应明确写出 Lua 模式，保留现有匹配规则。 |
 | `workspace.ignoreDir` | `workspace.ignorePatterns` | [工作区扫描](../../script/scope/load.lua#L74)把这些条目交给 gitignore 匹配器，文件和目录都能排除。 |
-| `hint.setType` | `hint.localType` | [类型提示](../../script/feature/calls.lua#L142)分别处理局部声明和形参。与 `hint.paramType` 配对，避免让人期待每次重新赋值都显示提示。[旧文档](../../doc/zh-cn/config.md#L1520)的范围更宽，若恢复赋值提示需重评。 |
+| `hint.setType` | `hint.localType` | [类型提示](../../script/feature/calls.lua#L142)分别处理局部声明和形参。与 `hint.paramType` 配对，避免让人期待每次重新赋值都显示提示。[旧文档](https://github.com/LuaLS/lua-language-server/blob/454e527de89dc6d7fa88a9f9a4373211a70461dd/doc/zh-cn/config.md#L1520)的范围更宽，若恢复赋值提示需重评。 |
 | `diagnostics.neededFileStatus` | `diagnostics.fileStatus` | [按诊断 ID 指定检查范围](../../script/feature/diagnostic/define.lua#L368)，与 `groupFileStatus` 对应。保留原有取值、分组优先级、感叹号和[逐项继承](../../openspec/specs/diagnostic-configuration/spec.md#requirement-目录间的诊断映射按诊断-id-继承)。 |
 
 ## 结合当前行为取舍
 
 - **模块搜索与库挂载。** [后续反馈](https://github.com/LuaLS/lua-language-server/issues/1404#issuecomment-1844776290)指出 `runtime.path` 与 `workspace.library` 容易混淆。前者用模板把[模块名解析为文件路径](../../script/scope/require-path.lua#L134)，可与 `runtime.pathStrict` 成对考虑 `runtime.requirePath` 和 `runtime.requirePathStrict`。后者[挂载外部依赖目录](../../script/scope/load.lua#L533)，和 `workspace.shared`、`workspace.folders` 分工明确，单改复数收益小。`completion.requireSeparator` 也参与实际模块查找，调整分组时可以一起评估 `runtime.requireSeparator`。
 - **诊断开关。** [#1364](https://github.com/LuaLS/lua-language-server/issues/1364)讨论的合并或删除涉及行为。保留 `disable`、`severity`、`groupSeverity`、`groupFileStatus` 的独立含义。#1404 写作 `diagnostics.ignoreFiles`，当前键为 `diagnostics.ignoredFiles`。它与 `libraryFiles` 都有[启用、仅打开、禁用三种取值](../../script/config/template.lua#L313)，建议保留，避免改成像布尔开关的动词。提案里的拼写不能单独证明旧版本曾接受它。
-- **协议过滤。** `diagnostics.enableScheme` 可考虑 `diagnostics.enabledSchemes`，表示允许诊断的 URI 协议列表。[旧文档](../../doc/zh-cn/config.md#L361)的 `diagnostics.disableScheme` 列出排除项，旧模板默认排除 `git`，当前模板默认仅允许 `file`。直接把旧数组改名会反转含义。历史迁移需单独评估，见提交 `783e54c36`、`5cb5c38da` 和[当前过滤逻辑](../../script/feature/diagnostic/init.lua#L71)。
+- **协议过滤。** `diagnostics.enableScheme` 可考虑 `diagnostics.enabledSchemes`，表示允许诊断的 URI 协议列表。[旧文档](https://github.com/LuaLS/lua-language-server/blob/454e527de89dc6d7fa88a9f9a4373211a70461dd/doc/zh-cn/config.md#L361)的 `diagnostics.disableScheme` 列出排除项，旧模板默认排除 `git`，当前模板默认仅允许 `file`。直接把旧数组改名会反转含义。历史迁移需单独评估，见提交 `783e54c36`、`5cb5c38da` 和[当前过滤逻辑](../../script/feature/diagnostic/init.lua#L71)。
 - **工作区调度。** `diagnostics.workspaceDelay` 可考虑 `workspaceDelayMs`，保留工作区范围和[负值控制调度](../../script/feature/diagnostic/scope.lua#L35)的语义。`workspaceRate` 按百分比[调整文件间等待](../../script/feature/diagnostic/scope.lua#L118)，文档需说明它不能保证固定的 CPU 占用率。
 - **输入时格式化。** `typeFormat.config` 可考虑 `format.onType`，与 `format.defaultConfig` 放在一起，减少对“类型格式化”的误解。[当前入口](../../script/language-server/capability/language-features/formatting.lua#L53)在输入换行时使用它。
 
 ## 先核对功能，再定名
 
-- 依据[旧配置说明](../../doc/zh-cn/config.md#L71)，`completion.displayContext` 控制预览行数，`hover.enumsLimit` 控制显示的类型数量，`hover.previewFields` 控制预览字段数。恢复相同语义时可考虑 `completion.previewLines`、`hover.maxTypes`、`hover.maxFields`。只把 preview 换成 peek 仍看不出值是数量。
-- [预加载限制](../../doc/zh-cn/config.md#L2243)中 `workspace.maxPreload` 是文件数，`workspace.preloadFileSize` 是单文件大小。建议保留预加载范围，如 `maxPreloadFiles`。大小限制需先核对实际单位，避免误解为所有打开文件的硬上限。
+- 依据[旧配置说明](https://github.com/LuaLS/lua-language-server/blob/454e527de89dc6d7fa88a9f9a4373211a70461dd/doc/zh-cn/config.md#L71)，`completion.displayContext` 控制预览行数，`hover.enumsLimit` 控制显示的类型数量，`hover.previewFields` 控制预览字段数。恢复相同语义时可考虑 `completion.previewLines`、`hover.maxTypes`、`hover.maxFields`。只把 preview 换成 peek 仍看不出值是数量。
+- [预加载限制](https://github.com/LuaLS/lua-language-server/blob/454e527de89dc6d7fa88a9f9a4373211a70461dd/doc/zh-cn/config.md#L2243)中 `workspace.maxPreload` 是文件数，`workspace.preloadFileSize` 是单文件大小。建议保留预加载范围，如 `maxPreloadFiles`。大小限制需先核对实际单位，避免误解为所有打开文件的硬上限。
 - `workspace.checkThirdParty` 描述检测与应用策略，`workspace.userThirdParty` 提供配置目录。参考 [#1384](https://github.com/LuaLS/lua-language-server/issues/1384) 和[独立库的反例](https://github.com/LuaLS/lua-language-server/issues/1404#issuecomment-1201421006)，可考虑 `thirdPartyPolicy` 和 `thirdPartyConfigDirs`。改名时新旧键都要纳入[工作区信任检查](./v4-tasks.md#第三方库配置的工作区信任)。
 - `doc.regengine` 的枚举是 `glob` 和 `lua`，可考虑 `doc.patternSyntax`。`addonRepositoryPath` 和 `addonManager.repositoryPath` 名称相近，核对客户端的实际用途后再判断能否兼容。
 - [稳定推断](./v4-design.md#稳定推断统一启用)已废弃 `type.inferParamType`。其他类型项需区分[诊断严格度和推断预算](./v4-design.md#类型检查严格度与推断)。[插件系统暂缓](./v4-handoff-2026-12-15.md#L26)，保留模板项不代表恢复插件加载。#1404 提及的 `runtime.special` 已[废弃](./v4-design.md#自定义函数的调用行为)，不为它新增别名。

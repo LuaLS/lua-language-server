@@ -30,7 +30,7 @@ argument-hint: '请描述你要修改的子系统或功能，例如 parser 语�
 两个工作区目前都运行 v4。默认日志目录在 D:\Github\vscode-lua-new\server\log，自举窗口写 file_d%3A_Github_vscode-lua-new_server.log（verb），旧项目窗口写 file_d%3A_Github_vscode-lua_server.log（trace 且开启 --trace-rpc）。service.log 只作启动入口。切换窗口或重启后，可在当前 Lua 文件请求一次 MCP 悬浮，核对初始化工作区、服务端根目录、请求位置和响应。当前重写分支启动日志仍显示 3.7.3，不能只凭版本字符串判断。按 URI 取最后一次 publishDiagnostics（空数组清除旧结果），必要时用下述 test-project 串行复现。
 
 ## 开发规则
-- 从 server 根目录运行测试：`bin\lua-language-server.exe --test <suite-or-file>`。
+- 从 server 根目录运行测试：`bin\luals.exe --test <suite-or-file>`。
 - 正常功能开发不要运行 `PreCompile` 或 `Compile` 任务。
 - 改动保持小而聚焦，避免无关重构和整仓格式化。
 - 临时调试输出统一放到 `tmp/`。

@@ -8,9 +8,9 @@
 			"request": "launch",
 			"stopOnEntry": false,
 			"program": "${workspaceFolder}/main.lua",
-			"luaexe": "${workspaceFolder}/bin/lua-language-server",
+			"luaexe": "${workspaceFolder}/bin/luals",
 			"windows": {
-				"luaexe": "${workspaceFolder}/bin/lua-language-server.exe",
+				"luaexe": "${workspaceFolder}/bin/luals.exe",
 			},
 			"luaVersion": "lua55",
 			"sourceCoding": "utf8",
@@ -36,9 +36,9 @@
 			"request": "launch",
 			"stopOnEntry": false,
 			"program": "${workspaceFolder}/main.lua",
-			"luaexe": "${workspaceFolder}/bin/lua-language-server",
+			"luaexe": "${workspaceFolder}/bin/luals",
 			"windows": {
-				"luaexe": "${workspaceFolder}/bin/lua-language-server.exe"
+				"luaexe": "${workspaceFolder}/bin/luals.exe"
 			},
 			"luaVersion": "lua55",
 			"sourceCoding": "utf8",
@@ -94,9 +94,9 @@
 			"request": "launch",
 			"stopOnEntry": false,
 			"program": "${workspaceFolder}/main.lua",
-			"luaexe": "${workspaceFolder}/bin/lua-language-server",
+			"luaexe": "${workspaceFolder}/bin/luals",
 			"windows": {
-				"luaexe": "${workspaceFolder}/bin/lua-language-server.exe",
+				"luaexe": "${workspaceFolder}/bin/luals.exe",
 			},
 			"luaVersion": "lua55",
 			"sourceCoding": "utf8",
@@ -119,27 +119,8 @@
 			"type": "lua",
 			"request": "launch",
 			"stopOnEntry": false,
-			"luaexe": "${workspaceFolder}/bin/lua-language-server",
+			"luaexe": "${workspaceFolder}/bin/luals",
 			"program": "${workspaceRoot}/tools/locale.lua",
-			"cpath": "${workspaceFolder}/bin/?.dll;${workspaceFolder}/bin/?.so",
-			"console": "integratedTerminal",
-			"internalConsoleOptions": "openOnSessionStart",
-			"arg": [
-			],
-			"luaVersion": "lua-latest",
-			"sourceCoding": "utf8",
-			"outputCapture": [
-				"print",
-				"stderr",
-			],
-		},
-		{
-			"name": "🀄build-doc",
-			"type": "lua",
-			"request": "launch",
-			"stopOnEntry": false,
-			"luaexe": "${workspaceFolder}/bin/lua-language-server",
-			"program": "${workspaceRoot}/tools/build-doc.lua",
 			"cpath": "${workspaceFolder}/bin/?.dll;${workspaceFolder}/bin/?.so",
 			"console": "integratedTerminal",
 			"internalConsoleOptions": "openOnSessionStart",
@@ -158,7 +139,7 @@
 			"request": "launch",
 			"stopOnEntry": false,
 			"program": "${workspaceRoot}/main.lua",
-			"luaexe": "${workspaceFolder}/bin/lua-language-server",
+			"luaexe": "${workspaceFolder}/bin/luals",
 			"cpath": null,
 			"arg": [
 				"--check",
@@ -177,7 +158,7 @@
 			"request": "launch",
 			"stopOnEntry": false,
 			"program": "${workspaceRoot}/main.lua",
-			"luaexe": "${workspaceFolder}/bin/lua-language-server",
+			"luaexe": "${workspaceFolder}/bin/luals",
 			"cpath": null,
 			"arg": [
 				"--doc",

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const binary = resolve('bin', process.platform === 'win32' ? 'lua-language-server.exe' : 'lua-language-server')
+const binary = resolve('bin', process.platform === 'win32' ? 'luals.exe' : 'luals')
 const uriOf = path => pathToFileURL(path).href.replace(/^file:\/\/\/([A-Za-z]):/, (_, drive) => 'file:///' + drive.toLowerCase() + '%3A')
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const pos = (line, character) => ({ line, character })

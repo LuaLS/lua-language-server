@@ -3,7 +3,7 @@
 使用语言服务的命令行入口生成扩展设置与目录配置 Schema。以下示例在 server 仓库根目录执行。
 
 ```powershell
-bin\lua-language-server.exe --build-config
+bin\luals.exe --build-config
 ```
 
 默认输出到当前目录下的 `tmp/config/`。可用 `--build-config=tmp/extension` 或 `--build-config "tmp/my extension"` 指定输出目录。目标目录中已有的扩展清单和译文会原地更新，建议运行后检查差异。生成成功退出码为 0，参数错误、清单解析失败或无法写入时返回非零退出码。用 `--build-config --help` 查看用法。
@@ -18,4 +18,4 @@ bin\lua-language-server.exe --build-config
 
 VS Code 的 Lua 设置统一使用 `window` 作用域。各项目或目录的差异写进目录配置。只有根配置可以用 `workspace.folders` 划分工作区。Schema 支持嵌套键、点分键、路径规则、数组继承操作及用 `null` 撤销映射项。目录与项目根的实际归属由服务端判断。
 
-配置的类型、枚举和默认值来自[配置模板](../script/config/template.lua)。说明来自[英文](../locale/en-us/setting.lua)和[简体中文](../locale/zh-cn/setting.lua)资源。配置改名时维护[兼容映射](../script/config/compatibility.lua)。修改后运行 `bin\lua-language-server.exe --test tools.configuration` 和 `node test/tools/configuration-cli.mjs`，再执行生成命令。
+配置的类型、枚举和默认值来自[配置模板](../script/config/template.lua)。说明来自[英文](../locale/en-us/setting.lua)和[简体中文](../locale/zh-cn/setting.lua)资源。配置改名时维护[兼容映射](../script/config/compatibility.lua)。修改后运行 `bin\luals.exe --test tools.configuration` 和 `node test/tools/configuration-cli.mjs`，再执行生成命令。

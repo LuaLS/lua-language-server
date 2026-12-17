@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-const binary = resolve('bin', process.platform === 'win32' ? 'lua-language-server.exe' : 'lua-language-server')
+const binary = resolve('bin', process.platform === 'win32' ? 'luals.exe' : 'luals')
 mkdirSync('tmp', { recursive: true })
 const cwd = mkdtempSync(resolve('tmp', 'cli-'))
 const root = 'sample project'

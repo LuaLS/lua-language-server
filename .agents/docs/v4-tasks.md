@@ -98,6 +98,7 @@
 
 ### Lua 5.5 宿主加速
 
+- [x] 将 Windows 宿主改名为 `bin/luals.exe`，其他平台使用 `bin/luals`。同步构建、调试、测试和发布入口，移除失效的子模块引用和旧版配置文档生成脚本。
 - [x] 在 Windows 和 Linux x64 上对照普通构建与[加速构建](./v4-design.md#lua-55-宿主加速)，验证遍历、调试钩子、元编程中断和全量 LuaLS 测试。按本仓库 CI 命令运行默认构建，两个平台的 bee.lua 测试均无失败。
 - [x] 用 Windows x64 的独立 PGO 脚本跑通 VM 训练、重新链接和全量测试，保持默认可执行文件独立。
 - [x] [三种宿主的九轮实测](../skills/luals-server-dev/references/facts/eval-context.md#lua-55-宿主加速2026-12-17)覆盖首次完整诊断、重复拉取、空闲回收以及独立源码副本上的悬浮、编辑和撤销。

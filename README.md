@@ -43,18 +43,18 @@ See [installation instructions on our website](https://luals.github.io/#install)
 
 Run `luamake` from the repository root with submodules initialized. Release builds for x64 on Windows, Linux and macOS apply the [Lua 5.5 performance patch](make/lua55-perf.patch) to a build-local source copy. Windows x64 also uses a [small allocation pool](make/lua55-pool.patch). Run `luamake -noperf` to disable both optimizations. Debug builds, AddressSanitizer builds and other architectures skip them automatically.
 
-For an optional profile-guided build on Windows x64 with MSVC, run `pwsh -File ./make/pgo.ps1`. The script uses the bundled LuaMake by default. Pass `-LuaMake` to select another executable. It trains on the VM tests and runs the full suite before writing `bin/lua-language-server-pgo.exe` alongside the default executable.
+For an optional profile-guided build on Windows x64 with MSVC, run `pwsh -File ./make/pgo.ps1`. The script uses the bundled LuaMake by default. Pass `-LuaMake` to select another executable. It trains on the VM tests and runs the full suite before writing `bin/luals-pgo.exe` alongside the default executable.
 
 ### Command line
 
-Run `lua-language-server --help` for the available commands and `--version` for the server version.
+The executable is `bin/luals.exe` on Windows and `bin/luals` on Linux and macOS. Run `luals --help` for the available commands and `luals --version` for the server version.
 
 ```sh
-lua-language-server --check=. --check-level=Warning
-lua-language-server --check=. --check-format=json --check-out-path=check.json --quiet
-lua-language-server --doc=. --doc-out-path=docs
-lua-language-server --doc-update=docs
-lua-language-server --visualize=example.lua --lua-ver="Lua 5.4" > ast.dot
+luals --check=. --check-level=Warning
+luals --check=. --check-format=json --check-out-path=check.json --quiet
+luals --doc=. --doc-out-path=docs
+luals --doc-update=docs
+luals --visualize=example.lua --lua-ver="Lua 5.4" > ast.dot
 ```
 
 `--check` checks project and shared sources. It loads dependencies and the standard library for analysis. Diagnostics restricted to open files also run on the selected sources. Choose `Error`, `Warning` (default), `Information` or `Hint` as the minimum severity. A successful check returns 0, findings return 1 and command or report errors return 2. The JSON report maps file URIs to diagnostics with zero-based UTF-16 ranges. Its default location is `check.json` in the log directory. `--num-threads` controls parser workers.
@@ -65,7 +65,7 @@ Use hyphens in new command lines. Legacy spellings such as `--checklevel`, `--ch
 
 ### Generate editor settings and JSON schemas
 
-Run `lua-language-server --build-config` to generate VS Code settings, English and Simplified Chinese translations, and JSON schemas for `.luarc.json` and `.luarc.jsonc` in `tmp/config/`. Use `--build-config=<directory>` to [update an existing extension manifest](tools/README.md) in place.
+Run `luals --build-config` to generate VS Code settings, English and Simplified Chinese translations, and JSON schemas for `.luarc.json` and `.luarc.jsonc` in `tmp/config/`. Use `--build-config=<directory>` to [update an existing extension manifest](tools/README.md) in place.
 
 ### Community Install Methods
 The install methods below are maintained by community members.

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-const executable = resolve('bin', process.platform === 'win32' ? 'lua-language-server.exe' : 'lua-language-server')
+const executable = resolve('bin', process.platform === 'win32' ? 'luals.exe' : 'luals')
 mkdirSync('tmp', { recursive: true })
 const cwd = mkdtempSync(resolve('tmp', 'cli-config-'))
 const output = join(cwd, 'tmp', 'config')
@@ -19,7 +19,7 @@ function run(args, expected = 0) {
 }
 
 try {
-    assert.match(run(['--build-config', '--help']).stdout, /^Usage: lua-language-server --build-config/)
+    assert.match(run(['--build-config', '--help']).stdout, /^Usage: luals --build-config/)
     assert.match(run(['--build-config='], 1).stderr, /Usage/)
     assert.match(run(['--build-config', 'extra', 'argument'], 1).stderr, /Usage/)
     assert.match(run(['--build-config=extra', 'argument'], 1).stderr, /Usage/)

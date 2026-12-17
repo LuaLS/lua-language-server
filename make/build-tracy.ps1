@@ -8,7 +8,7 @@ if (!(Test-Path -LiteralPath $src)) {
     if ($LASTEXITCODE) { throw 'Cannot fetch Tracy' }
 }
 if ((git -C $src rev-parse HEAD) -ne $revision) { throw "Expected Tracy $revision in $src" }
-$lib = Join-Path $root 'build\bin\lua-language-server.lib'
+$lib = Join-Path $root 'build\bin\luals.lib'
 if (!(Test-Path -LiteralPath $lib)) { throw "Missing server import library $lib" }
 if (!(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
     $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

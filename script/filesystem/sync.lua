@@ -46,6 +46,18 @@ function FileSystem.getType(uri)
     return nil
 end
 
+--- 按输入顺序批量读取文件字节数，无法获取时返回负值。
+---@param uris Uri[]
+---@return integer[]
+function FileSystem.fileSizes(uris)
+    local sizes = {}
+    for i, uri in ipairs(uris) do
+        local ok, bytes = pcall(fs.file_size, fs.path(ls.uri.decode(uri)))
+        sizes[i] = ok and bytes or -1
+    end
+    return sizes
+end
+
 ---@param uri Uri
 ---@return string?
 function FileSystem.read(uri)

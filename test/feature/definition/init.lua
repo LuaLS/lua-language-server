@@ -56,6 +56,7 @@ test.require 'test.feature.definition.special'
 test.require 'test.feature.definition.bug'
 test.require 'test.feature.definition.types'
 test.require 'test.feature.definition.record-alias'
+test.require 'test.feature.definition.builtin-tools'
 
 TEST_FRAME([=[
 --[[@@@hover meta_bad-id]]
@@ -210,7 +211,7 @@ return create
     end
     assert(names.name and names.age and not names.unrelated)
     for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
-        assert(diagnostic.code ~= 'undefined-field')
+        assert(diagnostic.code ~= 'type-undefined-field')
     end
     file:setServerText('---@class Person\nlocal second = { name = "Bob" }\n' .. text)
     assert(scope:awaitSnapshot(source))
@@ -225,6 +226,7 @@ end)
 TEST_FRAME('', function (_, uri, scope)
     scope:buildRoots({})
     local root, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
     local packageUri = meta.uri / 'package.lua'
     local library <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
     assert(scope:awaitSnapshot(packageUri))
@@ -311,7 +313,7 @@ return api
     user:setClientText(loader, 1)
     local checked = false
     for _, diagnostic in ipairs(ls.feature.diagnostic(caller)) do
-        if diagnostic.code == 'need-check-nil' then
+        if diagnostic.code == 'type-need-check-nil' then
             lt.assertEquals(diagnostic.start, assert(loader:find('data.path', 1, true)) - 1)
             checked = true
         end
@@ -319,11 +321,11 @@ return api
     user:removeByClient()
     assert(checked)
     local reference = hover("local loader = require", 'require')
-    assert(reference[2].label:find('Module<T>', 1, true))
+    assert(reference[2].label:find('Lua.Module<T>', 1, true))
     local unresolved = hover("local api = require 'missing_module'", 'require')
-    assert(unresolved[2].label:find("Module<'missing_module'>", 1, true))
+    assert(unresolved[2].label:find("Lua.Module<'missing_module'>", 1, true))
     local missing = hover("local api = require 'missing_module'", 'api')
-    lt.assertEquals(missing[1].label, "local api: Module<'missing_module'>")
+    lt.assertEquals(missing[1].label, "local api: Lua.Module<'missing_module'>")
     check('return alias', 'result.x', 'integer')
     check('t.x = 3\nreturn t', 'result.x', 'integer')
     check('t.x = nil\nreturn t', 'result.x', 'integer')
@@ -458,6 +460,7 @@ end)
 TEST_FRAME('', function (_, _, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
     local packageUri = meta.uri / 'package.lua'
     local packageText = assert(ls.afs.read(packageUri))
     local packageFile <close> = ls.file.setServerText(packageUri, packageText)
@@ -487,9 +490,9 @@ return m.x
     lt.assertEquals(value, 42)
     local loader = workspace.uri / 'loader.lua'
     local loaderCode = [[
----@generic T: ModName
+---@generic T: Lua.ModName
 ---@param name T
----@return Module<T>
+---@return Lua.Module<T>
 function lazyrequire(name) end
 ]]
     local loaderFile <close> = ls.file.setServerText(loader, loaderCode)
@@ -519,7 +522,7 @@ function lazyrequire(name) end
         workspace.uriSet[uri] = nil
         scope.vm:publish(uri, nil)
     end
-    loaderFile:setServerText('---@alias ModName integer\n---@alias Module<T> boolean\n' .. loaderCode)
+    loaderFile:setServerText('---@alias Lua.ModName integer\n---@alias Lua.Module<T> boolean\n' .. loaderCode)
     assert(scope:awaitSnapshot(loader))
     local function typeSource(name)
         local text = assert(scope:getDocument(loader)).text
@@ -528,9 +531,9 @@ function lazyrequire(name) end
         lt.assertEquals(#places, 1)
         return places[1].uri
     end
-    lt.assertEquals(typeSource('ModName'), loader)
+    lt.assertEquals(typeSource('Lua.ModName'), loader)
     local document = assert(scope:getDocument(loader))
-    local selected = assert(ls.feature.rename.target(scope, document.ast, document.text, assert(document.text:find('ModName'))))
+    local selected = assert(ls.feature.rename.target(scope, document.ast, document.text, assert(document.text:find('Lua.ModName', 1, true))))
     local edits = assert(ls.feature.rename.locations(scope, loader, selected, 'ProjectName', { delay = function () end }))
     lt.assertEquals(#edits, 2)
     for _, edit in ipairs(edits) do
@@ -539,27 +542,27 @@ function lazyrequire(name) end
     checkLoader(callerCode, caller, callerFile, target, 42)
     loaderFile:setServerText(loaderCode)
     assert(scope:awaitSnapshot(loader))
-    lt.assertEquals(typeSource('ModName'), packageUri)
-    lt.assertEquals(typeSource('Module'), packageUri)
+    lt.assertEquals(typeSource('Lua.ModName'), tools.uri)
+    lt.assertEquals(typeSource('Lua.Module'), tools.uri)
 
     loaderFile:setServerText([[
----@generic T: RequireName
+---@generic T: Lua.RequireName
 ---@param name T
----@return Module<T>
+---@return Lua.Module<T>
 function lazyrequire(name) end
 
----@param name ModName
+---@param name Lua.ModName
 ---@return false
 function findOnly(name) end
 ]])
     assert(scope:awaitSnapshot(loader))
-    lt.assertEquals(typeSource('RequireName'), packageUri)
-    lt.assertEquals(typeSource('ModName'), packageUri)
-    local constraint = assert(packageText:find('generic T: RequireName', 1, true)) + #'generic T: '
+    lt.assertEquals(typeSource('Lua.RequireName'), packageUri)
+    lt.assertEquals(typeSource('Lua.ModName'), tools.uri)
+    local constraint = assert(packageText:find('generic T: Lua.RequireName', 1, true)) + #'generic T: '
     local declaration = ls.feature.definition(packageUri, constraint)
     lt.assertEquals(#declaration, 1)
     lt.assertEquals(declaration[1].uri, packageUri)
-    lt.assertEquals(declaration[1].range[1], assert(packageText:find('RequireName', 1, true)) - 1)
+    lt.assertEquals(declaration[1].range[1], assert(packageText:find('Lua.RequireName', 1, true)) - 1)
     checkLoader(customCode, caller, callerFile, target, 42)
     checkLoader("return findOnly 'sample'", caller, callerFile, target, false)
     checkLoader(callerCode, caller, callerFile, target, 42)
@@ -690,10 +693,11 @@ if flag then return { x = 1 } end
 
     leafFile:setServerText('return { x = false }')
     assert(scope:awaitSnapshot(leaf))
-    local changedPackage = packageText:gsub('return c%.moduleReturn%(c%.args%.T%)', "return c.moduleReturn('leaf')")
-    assert(changedPackage ~= packageText)
-    packageFile:setServerText(changedPackage)
-    assert(scope:awaitSnapshot(packageUri))
+    local toolsText = assert(ls.afs.read(tools.uri))
+    local changedTools = toolsText:gsub('return c%.moduleReturn%(c%.args%.T%)', "return c.moduleReturn('leaf')")
+    assert(changedTools ~= toolsText)
+    tools.file:setServerText(changedTools)
+    assert(scope:awaitSnapshot(tools.uri))
     results = ls.feature.definition(caller, offset)
     lt.assertEquals(#results, 1)
     lt.assertEquals(results[1].uri, leaf)
@@ -703,8 +707,8 @@ if flag then return { x = 1 } end
     value, complete = scope.vm:getMainReturn(caller)
     lt.assertEquals(complete, true)
     lt.assertEquals(value, false)
-    packageFile:setServerText(packageText)
-    assert(scope:awaitSnapshot(packageUri))
+    tools.file:setServerText(toolsText)
+    assert(scope:awaitSnapshot(tools.uri))
     lt.assertEquals(#ls.feature.definition(caller, offset), 1)
     lt.assertEquals(#ls.feature.definition(caller, moduleOffset), 1)
 

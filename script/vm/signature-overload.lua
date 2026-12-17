@@ -1,8 +1,10 @@
 ---@class VM.OverloadSet
+---@field groupedParameters? true
 ---@field [table] boolean?
 ---@field signatures VM.Signature[]
 
 ---@class VM.CallArguments
+---@field incompleteTail? boolean
 ---@field arguments VM.ValuePack
 ---@field tableLiterals table<integer, true?>
 ---@field tableValueNodes table<table, integer>
@@ -187,6 +189,11 @@ function ls.vm.resolveCallable(vm, value)
     end
     if ls.vm.isFunctionSignature(value) then
         ---@cast value VM.Signature|VM.OverloadSet
+        if value.parameterAlternatives then
+            local group = ls.vm.createOverloadSet(ls.vm.parameterSignatures(value))
+            group.groupedParameters = true
+            return group
+        end
         return value
     end
     if vm.declarations['operator:call'] then
@@ -474,6 +481,24 @@ local function eachLiteralOverload(callee, visit)
     return true
 end
 
+--- 只有一个重载能返回目标字面量时，取其形参类型。
+---@param callee? VM.Value
+---@param tag string
+---@return VM.Value?
+function ls.vm.uniqueLiteralParameter(callee, tag)
+    local result, count = nil, 0
+    local complete = eachLiteralOverload(callee, function (parameter, literal)
+        if literal == tag then
+            result = parameter
+            count = count + 1
+        end
+    end)
+    if complete and count == 1 then
+        return result
+    end
+    return nil
+end
+
 --- 从单实参的字面量返回重载中取得比较允许的参数类型。
 ---@param callee? VM.Value
 ---@param argument? VM.Value
@@ -708,7 +733,9 @@ local function recordTableValue(ast, tableValueNodes, value, node)
     while ast.kind[node] == 'paren' do
         node = ast.first[node]
     end
-    if  type(value) == 'table'
+    if ls.vm.asType(value)?.tuple or ls.vm.asUnion(value) then
+        tableValueNodes[value] = node
+    elseif type(value) == 'table'
     and getmetatable(value) == nil
     and not ls.vm.asType(value)
     and not ls.vm.asUnion(value)
@@ -722,6 +749,18 @@ end
 ---@param tail VM.ValuePack
 ---@return VM.ValuePack
 function ls.vm.appendCallTail(arguments, tail)
+    local prefixes = arguments.alternatives
+    if prefixes then
+        if not ls.vm.canCombinePacks(prefixes, tail.alternatives) then
+            tail = table.move(tail, 1, tail.n, 1, { n = tail.n, variadic = tail.variadic })
+        end
+        local combinations = {}
+        for _, prefix in ipairs(prefixes) do
+            local copy = table.move(prefix, 1, prefix.n, 1, { n = prefix.n })
+            combinations[#combinations+1] = ls.vm.appendCallTail(copy, tail)
+        end
+        return ls.vm.mergeReturnPacks(combinations)
+    end
     if not tail.alternatives then
         for index = 1, tail.n do
             arguments.n = arguments.n + 1
@@ -775,6 +814,7 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
         tableLiterals[1] = isTableLiteral(ast, receiverNode)
         recordTableValue(ast, tableValueNodes, receiver, receiverNode)
     end
+    local offset = arguments.n
     local argument = ast.next[callee]
     while argument do
         local following = ast.next[argument]
@@ -808,6 +848,9 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
             recordTableValue(ast, tableValueNodes, value, argument)
         end
         argument = following
+    end
+    if not incompleteArgument then
+        arguments = ls.vm.projectPackReads(context.vm, uri, ast, ast.next[callee], offset, arguments)
     end
     return {
         arguments = arguments,
@@ -1038,19 +1081,17 @@ end
 ---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
 ---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@param strict? boolean
+---@param incompleteTail? boolean
 ---@return VM.Signature[]?
-local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric, strict)
+local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric, strict, incompleteTail)
     local feasible = {}
     local argumentMin = arguments.variadic and arguments.n - 1 or arguments.n
     for _, signature in ipairs(signatures) do
         local minimum, maximum = parameterRange(signature, resolveGeneric, checkExpression)
-        if (arguments.variadic or arguments.n >= minimum)
+        if (incompleteTail or arguments.variadic or arguments.n >= minimum)
         and (not maximum or argumentMin <= maximum) then
             feasible[#feasible+1] = signature
         end
-    end
-    if #feasible == 0 then
-        return strict and {} or signatures
     end
     local candidates = {}
     local specialBySignature = {}
@@ -1062,7 +1103,13 @@ local function selectOverloadSignatures(signatures, arguments, checkExpression, 
         end
     end
     if #candidates == 0 then
-        return strict and {} or signatures
+        return strict and {} or ls.vm.preferLiteralSignatures(signatures, arguments)
+    end
+    if not strict and #candidates > 1 then
+        candidates = ls.vm.preferLiteralSignatures(candidates, arguments)
+    end
+    if incompleteTail or #candidates == 1 then
+        return candidates
     end
     local distance = math.huge
     for _, signature in ipairs(candidates) do
@@ -1216,7 +1263,9 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
             originals[full] = signature
         end
     end
-    local selected = selectOverloadSignatures(projected or signatures, call.arguments, checkExpression, resolveGeneric, strict)
+    local selected = selectOverloadSignatures(
+        projected or signatures, call.arguments, checkExpression, resolveGeneric, strict, call.incompleteTail
+    )
     if originals and selected then
         for index, signature in ipairs(selected) do
             selected[index] = originals[signature] or signature
@@ -1269,7 +1318,7 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
             groups[#groups+1] = value.signatures
         elseif ls.vm.isSignature(value) then
             ---@cast value VM.Signature
-            groups[#groups+1] = { value }
+            groups[#groups+1] = value.parameterAlternatives and ls.vm.parameterSignatures(value) or { value }
         else
             local overloads, ok = ls.vm.classCallOverloads(context.vm, value)
             if not ok then
@@ -1303,6 +1352,7 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
             end
         end
         local candidate = {
+            incompleteTail = incompleteArgument == arguments.n,
             arguments = arguments,
             tableLiterals = call.tableLiterals,
             tableValueNodes = call.tableValueNodes,
@@ -1313,7 +1363,8 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
                 return nil, false
             end
             for _, signature in ipairs(signatures) do
-                local full = ls.vm.signatureForCall(context.vm, signature, false)
+                local active = ls.vm.forwardedSignature(context, uri, ast, callee, signature, candidate)
+                local full = ls.vm.signatureForCall(context.vm, active, false)
                 local entry = ls.vm.signatureParameterAt(full, argumentIndex)
                 if entry then
                     local value = entryValue(entry)
@@ -1639,59 +1690,6 @@ function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
         end
     end
     return value, true
-end
-
---- 按同一重载调用的兄弟返回槽收窄当前读值。
----@param vm VM
----@param uri Uri
----@param graph VM.Graph
----@param nodeId integer
----@param value? VM.Value
----@return VM.Value? narrowed
-function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
-    local flow = graph.flowReads[nodeId]
-    local declaration = graph.definitions[nodeId]
-    if not declaration
-    or graph.reassignedLocals[declaration]
-    or graph.capturedWrites[declaration]
-    or graph.castReads[nodeId] then
-        return value
-    end
-    local slot = graph.returnSlots[nodeId]
-        or graph.returnSlots[declaration]
-        or graph.declaredReturnSlots[declaration]
-    local returnFacts = flow?.returnFacts
-    if not slot or not returnFacts then
-        return value
-    end
-    local pack = vm.values[uri]?[slot.call]
-    local alternatives = pack?.alternatives
-    if not alternatives then
-        return value
-    end
-    local members = ls.vm.createUnion()
-    local matched
-    for _, alternative in ipairs(alternatives) do
-        local allowed = true
-        for related, wantTruthy in pairs(returnFacts) do
-            local relatedSlot = graph.returnSlots[related] or graph.declaredReturnSlots[related]
-            if relatedSlot?.call == slot.call then
-                local _, matches = ls.vm.filterTruth(alternative[relatedSlot.index], wantTruthy)
-                if matches == false then
-                    allowed = false
-                    break
-                end
-            end
-        end
-        if allowed then
-            matched = true
-            members:add(alternative[slot.index])
-        end
-    end
-    if matched then
-        return members:result()
-    end
-    return value
 end
 
 ---@class VM.SignatureOverloadAPI

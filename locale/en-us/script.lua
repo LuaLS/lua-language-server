@@ -56,7 +56,6 @@ return {
     ["Operator `{}` requires an enclosing class or explicit operands."] = "Operator `{}` requires an enclosing class or explicit operands.",
     ["Previous field definition."] = "Previous field definition.",
     ["Redefined local `{}`."] = "Redefined local `{}`.",
-    ["Redundant return."] = "Redundant return.",
     ["The `_ENV` is set to `nil` here."] = "The `_ENV` is set to `nil` here.",
     ["The constant is declared here."] = "The constant is declared here.",
     ["The jump skips this local declaration."] = "The jump skips this local declaration.",
@@ -87,6 +86,7 @@ return {
     ["Unexpected field name."] = "Unexpected field name.",
     ["Unfinished comment."] = "Unfinished comment.",
     ["Unfinished string."] = "Unfinished string.",
+    ["Diagnostic `{}` has been removed."] = "Diagnostic `{}` has been removed.",
     ["Unknown diagnostic code `{}`."] = "Unknown diagnostic code `{}`.",
     ["Unknown operator `{}`."] = "Unknown operator `{}`.",
     ["Unknown syntax error."] = "Unknown syntax error.",
@@ -97,4 +97,6 @@ return {
     ["Will be interpreted as `{}{}`. It may be necessary to add a `,` or `;`."] = "Will be interpreted as `{}{}`. It may be necessary to add a `,` or `;`.",
     ["Will be interpreted as `{}{}`. It may be necessary to add a `,`."] = "Will be interpreted as `{}{}`. It may be necessary to add a `,`.",
     ["`...` should be the last arg."] = "`...` should be the last arg.",
+    ["Standard library member `{}` is unavailable in {}. Supported runtimes include {}."] = "Standard library member `{}` is unavailable in {}. Supported runtimes include {}.",
+    ["Requires {} {}, but this workspace uses {}."] = "Requires {} {}, but this workspace uses {}.",
 }

@@ -223,3 +223,23 @@
 
 - `test/vm/type-compatibility.lua` 的 Stream、Nested、Consume 和 Produce 验证递归类型与继承代入。比较期间按声明、代次、原型标记和实参复用成员，交替比较不同实参仍区分正反方向。
 - `test/vm/narrowing.lua` 的 PlayerId 经重载返回值排除字符串后仍为派生类。中间类改为继承字符串或撤销后，后代不再满足数字约束。
+
+## 实例字段的行尾类型注解（2026-12-16）
+
+- 证据：VS Code 自举工作区中，`script/feature/diagnostic/providers/assign-type-mismatch.lua:30` 的 `vm` 悬浮为 `VM`，`vm.tableSources` 与 `source` 均为 `any`。字段定义能跳转到 `script/vm/vm.lua:91` 和 `:125`。初始化行尾标有 `table<table, VM.TableSource>`，重置时未另标类型。
+- 对照：同一类中只有一次直接赋值的 `trustedCustomSnapshots` 也显示为 `any`。用空表初始化并带行尾类型的 `moduleConsumers` 在类预览里只显示 `table`。无注解的弱表局部变量在 `script/vm/union.lua:304` 显示为 `any`，在 `script/metaprogram/node.lua:3` 显示为 `{}`。
+- 代码：`script/vm/ast.lua` 的 bindAssignment 在创建字段写入时保存前置类型，后续行尾类型只回填 declaredTypes。`script/vm/class-field.lua` 的 findWrites 查询 fieldWritesByNode 中的 declaredType，缺失时对右侧求值，任一写入未完成就返回未完成。`script/feature/hover/providers.lua` 的 viewType 将未完成结果显示为 `any`。
+- 状态：未满足(open)。已确认行尾类型未同步到字段写入。两处弱表调用的推断差异尚未定位。
+
+## 实例字段的行尾注解复核（2026-12-16）
+
+- 断言：显式类型参与字段写入查询，无注解的重置不覆盖同一字段的声明类型。索引键不能完成求值时，稳定局部变量可显示单一索引声明的预览，不将预览作为完整结果写回。
+- 证据：`test/vm/signature-pack.lua` 覆盖初始化加重置、类键、可空联合键和预览前后未完成状态。重载当前服务后，VS Code 在 assign-type-mismatch.lua 第 30 行显示 vm.tableSources 为 { [table]: VM.TableSource }，source 为 VM.TableSource | nil，第 32 行 source.uri 为 Uri。
+- 代码：`script/vm/ast.lua`、`script/vm/class-field.lua`、`script/vm/field.lua`、`script/feature/hover/providers.lua`。
+- 状态：原例已闭合。未声明类型的弱表在不同调用点的推断差异仍独立保留。
+
+## 命名权限与共享声明（2026-12-17）
+
+- 显式公开的字段和方法在匹配私有命名规则时仍可见。仅声明读写方向或只读的字段仍匹配名称。多规则同时命中按 private、protected、package 的顺序选择。
+- 证据见 `test/feature/diagnostic/member-names.lua`。同一份 AST 在两个 VM 中按各自的配置返回补全和访问权限。`test/lsp/stdio-restoration.mjs` 覆盖未编辑源码时修改和撤销目录配置。
+- 代码见 `script/vm/member-names.lua`、`script/vm/ast.lua`、`script/vm/class-field.lua`。

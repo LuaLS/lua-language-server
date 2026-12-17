@@ -13,7 +13,7 @@ local getregistry    = debug.getregistry
 local getmetatable   = debug.getmetatable
 local getupvalue     = debug.getupvalue
 ---@diagnostic disable-next-line: deprecated
-local getuservalue   = debug.getuservalue or debug.getfenv
+local getuservalue   = debug.getuservalue or rawget(debug, 'getfenv')
 local getlocal       = debug.getlocal
 local getinfo        = debug.getinfo
 local maxinterger    = 10000
@@ -42,7 +42,7 @@ local function getPoint(obj)
             end
         end
         local name = tostring(obj)
-        if ts then
+        if mt and ts then
             rawset(mt, '__tostring', ts)
         end
         return name:match(': (.+)')

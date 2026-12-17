@@ -18,12 +18,103 @@
 - **WHEN** 普通函数的参数注解引用声明文件的局部命名类型，另一文件读取该函数签名
 - **THEN** 该参数的类型 SHALL 按声明文件求得，不受调用方同名局部类型影响
 
+### Requirement: 无返回注解的函数保留可达返回值组合
+
+函数没有显式返回契约时，VM SHALL 在推断签名时保留各条可达返回路径的返回值组合，供直接转发和[关联收窄](../snapshot-local-nil-narrowing/spec.md#requirement-同一次调用的多个返回值按条件关联收窄)使用。各位置的联合类型 SHALL NOT 取代原始组合。显式返回契约仍 SHALL 优先。
+
+#### Scenario: 不同返回语句中的状态码与结果保持对应
+- **GIVEN** 未标注返回类型的函数在两个可达分支分别返回 `'ok', 42` 和 `'error', 'missing'`
+- **WHEN** 调用方用 `status` 和 `value` 接收这次调用的结果，判断 `status == 'ok'`
+- **THEN** 真分支的 `value` SHALL 只来自返回 `42` 的路径，假分支 SHALL 只来自返回 `'missing'` 的路径
+
+#### Scenario: 无返回注解的包装函数转发全部结果
+- **GIVEN** 被调用函数的候选返回值为 `(true, integer)` 和 `(false, string)`
+- **WHEN** 包装函数没有返回注解，直接返回该调用的全部结果
+- **THEN** 包装函数的调用方 SHALL 仍能根据第一个返回值的真假将第二个返回值分别收窄为 `integer` 和 `string`
+
+### Requirement: 固定元组在签名中按位置展开
+
+函数签名的形参列表和返回值列表 SHALL 支持用 `...` 展开固定元组。每个元组元素 SHALL 按原顺序占一个位置，包括显式的 `nil`。展开 SHALL 保留前后其他固定项的位置关系。未展开的元组 SHALL 仍占一个位置。形参列表展开固定元组的联合时，VM SHALL 按完整的形参组合匹配实参，签名提示 SHALL 根据已输入的实参筛选候选组合。普通别名和元编程生成的元组 SHALL 遵守相同规则。
+
+#### Scenario: 元组展开成固定数量的形参
+- **GIVEN** 别名 `Pair` 表示元组 `[integer, string]`
+- **WHEN** 签名以 `...Pair` 声明形参
+- **THEN** 签名 SHALL 接受两个固定形参，依次要求 `integer` 和 `string`，不产生变长尾部
+
+#### Scenario: 返回元组与展开元组
+- **GIVEN** 元编程别名根据类型实参生成元组 `[integer, nil, string]`
+- **WHEN** 签名在一个固定的 `boolean` 返回值之前展开该元组
+- **THEN** 调用 SHALL 依次返回 `integer`、`nil`、`string`、`boolean` 四个值
+- **AND** 去掉展开标记时 SHALL 返回元组和 `boolean` 两个值
+
+#### Scenario: 形参列表展开固定元组的联合
+- **GIVEN** 普通别名或元编程别名 `EventArgs` 表示 `['login', integer] | ['chat', string]`，函数在形参列表中展开 `...EventArgs`
+- **WHEN** 调用方输入第一个实参 `'login'` 或 `'chat'`
+- **THEN** 第二个参数的签名提示 SHALL 分别为 `integer` 或 `string`
+- **AND** 调用检查 SHALL 接受登录事件与整数、聊天事件与字符串两种组合，SHALL 拒绝登录事件与字符串、聊天事件与整数的交叉组合
+
+#### Scenario: 返回值列表展开固定元组的联合
+- **GIVEN** 普通别名或元编程别名 `Result` 表示 `[true, integer] | [false, string]`
+- **WHEN** 函数在返回值列表中展开 `...Result`
+- **THEN** 调用 SHALL 保留 `(true, integer)` 和 `(false, string)` 两组候选，供转发和[关联收窄](../snapshot-local-nil-narrowing/spec.md#requirement-同一次调用的多个返回值按条件关联收窄)使用
+- **AND** 转发全部返回值时 SHALL NOT 产生 `(true, string)` 或 `(false, integer)` 组合
+
+### Requirement: 关联变量重新传参或返回时保留组合
+
+同一次调用的多个返回值分别绑定到稳定的局部变量，或函数签名为多个稳定形参声明了关联时，VM SHALL 在这些变量一起作为实参或返回值时，按当前分支仍有效的候选组合和实际表达式顺序求值。关联 SHALL 沿用[返回值与形参的失效规则](../snapshot-local-nil-narrowing/spec.md#requirement-函数体内按形参组合关联收窄)。不同调用或独立声明的联合类型 SHALL NOT 仅因各位置类型相同而建立关联。
+
+#### Scenario: 拆开事件后重新传参
+- **GIVEN** 接收函数返回 `('login', integer)` 或 `('chat', string)`，发送函数接受这两组形参
+- **WHEN** 调用方用两个局部变量接收同一次调用的事件名和数据，再原样传给发送函数
+- **THEN** 调用检查 SHALL 接受这两组实参，SHALL NOT 因交叉组合而报告类型不匹配
+
+#### Scenario: 函数将关联形参作为多个值返回
+- **GIVEN** 函数的两个形参来自上述事件组合，函数没有显式返回契约
+- **WHEN** 函数依次返回事件名和数据
+- **THEN** 调用方 SHALL 仍能根据事件名收窄数据类型
+
+#### Scenario: 分别读取两次调用的结果
+- **WHEN** 事件名和数据分别来自接收函数的两次独立调用
+- **THEN** 判断事件名 SHALL NOT 收窄另一次调用的数据，重新传参时也 SHALL NOT 将两者视为同一组结果
+
+### Requirement: 打包再完整解包保留返回值组合
+
+签名将参数包保存为元组时，VM SHALL 为每组候选实参保留一个完整的元组。按签名将未改写的元组完整展开为返回值时，VM SHALL 恢复各组候选，供[关联收窄](../snapshot-local-nil-narrowing/spec.md#requirement-同一次调用的多个返回值按条件关联收窄)使用。标准库与自定义函数 SHALL 遵循相同规则。对打包结果的写入 SHALL 沿用已有的字段写入和失效规则。
+
+#### Scenario: 打包并解包保护调用的结果
+- **GIVEN** 被保护函数成功时返回 `User`，调用方用 `table.pack` 保存 `pcall` 的全部返回值
+- **WHEN** 调用方用 `table.unpack` 从第一项解包到表的 `n` 所指定的末项，将结果赋给 `ok` 和 `user`
+- **THEN** 在 `ok` 成立的分支，`user` SHALL 为 `User`，失败分支的错误对象 SHALL NOT 混入该类型
+
+#### Scenario: 自定义函数打包和解包两组结果
+- **GIVEN** 同一次调用可能返回 `(true, integer)` 或 `(false, string)`，自定义函数的签名分别声明参数包的保存与完整展开
+- **WHEN** 调用方将结果打包后完整解包
+- **THEN** 解包结果 SHALL 保留原来的两组候选，SHALL NOT 产生 `(true, string)` 或 `(false, integer)` 组合
+- **AND** 若在解包前将第二项覆盖为布尔值，判断第一项时 SHALL NOT 根据原来的组合把第二项收窄为整数或字符串
+
+### Requirement: 数组只允许在签名列表末尾展开
+
+函数签名 SHALL 只允许在形参列表或返回值列表的最后一项用 `...` 展开数组类型。展开结果 SHALL 保留前面的固定项，并以数组元素类型表示零个或多个后续值。通过类型实参或别名得到的数组 SHALL 遵守相同的位置限制。
+
+#### Scenario: 固定项之后展开数组
+- **GIVEN** 别名 `Names` 表示 `string[]`
+- **WHEN** 形参列表以一个整数形参开头，最后一项为 `...Names`
+- **THEN** 签名 SHALL 接受一个整数及其后的零个或多个字符串
+- **WHEN** 返回值列表为 `(boolean, ...Names)`
+- **THEN** 第一个返回值 SHALL 为 `boolean`，后续变长部分的元素类型 SHALL 为 `string`
+
+#### Scenario: 数组展开后还有其他项
+- **GIVEN** `Names` 表示 `string[]`
+- **WHEN** 形参列表或返回值列表在 `...Names` 后还有一项
+- **THEN** 语言服务 SHALL 拒绝在该位置展开数组
+- **AND** 将 `Names` 改成固定元组 `[string, string]` 后，同一位置 SHALL 允许展开
+
 ### Requirement: 自定义调用行为由实际绑定的声明提供
 
 语言服务 SHALL 根据调用点绑定的函数签名及其引用的类型声明提供调用行为。已废弃的 `Lua.runtime.special` SHALL NOT 改变绑定结果、注入签名或按名称赋予函数额外行为。
 
 #### Scenario: 只接收模块名的函数保留自己的返回值
-- **GIVEN** 自定义函数的参数类型为内置 `ModName`，返回类型为 `false`，旧配置将该函数映射为 `require`
+- **GIVEN** 自定义函数的参数类型为内置 `Lua.ModName`，返回类型为 `false`，旧配置将该函数映射为 `require`
 - **WHEN** 用户为实参请求模块补全、悬浮和定义跳转，并查询调用结果
 - **THEN** 实参 SHALL 提供模块名交互，调用结果 SHALL 仍为 `false`
 - **AND** 删除旧映射后，上述结果 SHALL 保持不变
@@ -33,6 +124,80 @@
 - **WHEN** 调用方传入可能为空的局部变量，随后读取该变量
 - **THEN** 该变量的类型 SHALL 仍包含 `nil`
 - **AND** 在签名上为该形参显式声明真值收窄后，正常返回路径上的读取 SHALL 排除 `nil`，与旧映射是否存在无关
+
+### Requirement: 从回调签名推断转发参数包
+
+当包装函数的签名用同一泛型包表示回调形参和转发实参时，VM SHALL 从已知的回调签名推断形参包，按原顺序保留参数名、类型、可选性和变参信息。转发实参 SHALL 按该包检查，SHALL NOT 放宽回调已声明的形参类型。回调的返回值包 SHALL 从本次调用匹配的回调签名取得。
+
+#### Scenario: 自定义包装函数转发参数和返回值
+- **GIVEN** 包装函数声明为 `fun<...P, ...R>(f: fun(...P): (...R), ...P): (...R)`，传入的回调接受 `id: integer` 和 `name?: string`，依次返回 `boolean` 和 `integer`
+- **WHEN** 调用方在回调之后只传入一个整数
+- **THEN** 签名提示 SHALL 保留两个形参的名称和类型，第二个形参可省略，调用结果 SHALL 依次为 `boolean` 和 `integer`
+- **AND** 将该整数换成字符串时 SHALL 在转发实参处报告类型不匹配
+
+### Requirement: 转发实参参与回调的泛型推断和重载选择
+
+包装函数的签名明确转发参数时，VM SHALL 按直接调用回调的规则，用转发实参选择重载、实例化泛型并取得对应的返回值组合。语言服务 SHALL 在转发实参的源码位置提供回调签名声明的补全和定义跳转。该规则 SHALL 同时适用于标准库和用户声明的包装函数。
+
+#### Scenario: 通过 pcall 加载可选模块
+- **GIVEN** 调用文件可解析模块 `player`，该模块返回带有 `login` 成员的表
+- **WHEN** 调用方用 `ok, mod` 接收 `pcall(require, 'player')` 的结果
+- **THEN** 模块名位置 SHALL 提供与同一文件直接调用 `require` 一致的模块补全和定义跳转
+- **AND** 在 `ok` 成立的分支，`mod` SHALL 具有直接加载该模块得到的类型，成员补全 SHALL 包含 `login`
+
+#### Scenario: 同一包装函数按转发实参选择不同重载
+- **GIVEN** 自定义包装函数转发回调的全部参数和返回值，回调的两个重载分别接受字面量 `'id'` 和 `'name'`，对应返回 `integer` 和 `string`
+- **WHEN** 两个调用点分别转发 `'id'` 和 `'name'`
+- **THEN** 调用结果 SHALL 分别为 `integer` 和 `string`，交换查询顺序后结果 SHALL 保持不变
+
+### Requirement: 从唯一读点的转发实参推断回调形参
+
+未重绑的局部函数只有一个读点，且在该处作为回调传给包装函数时，若能从包装函数的签名独立确定参数转发关系，VM SHALL 按位置用可独立求出的转发实参类型推断未标注的回调形参。显式形参注解（包括 `any`）SHALL 优先。若推断依赖该形参自身，VM SHALL 放弃该位置的反推，SHALL NOT 在包装函数和回调之间反复求解。
+
+#### Scenario: 通过 pcall 转发记录
+- **GIVEN** 局部函数 `handle` 只有一个未标注的形参 `data`，返回该表的 `id` 字段
+- **WHEN** 唯一读点通过 `pcall` 向它转发一个含整数字段 `id` 的表
+- **THEN** 函数和形参悬浮 SHALL 展示含该字段的表类型，函数体内的成员补全 SHALL 提供 `id`
+- **AND** 在保护调用成功的分支，回调的返回值 SHALL 保留该字段的整数类型
+
+#### Scenario: 自定义包装函数中的唯一读点发生变化
+- **GIVEN** 自定义包装函数的签名声明了相同的参数转发关系，局部回调从唯一读点的转发实参获得形参类型
+- **WHEN** 增加第二处回调使用，再撤销这次修改
+- **THEN** 仅由唯一读点提供的类型信息 SHALL 先撤回再恢复，交换查询顺序后结果 SHALL 与全新分析一致
+
+### Requirement: 参数转发不传播回调的收窄效果
+
+VM SHALL NOT 仅凭参数转发关系将回调的 `@narrow` 应用于调用方传入的变量。包装函数自身声明的收窄规则和[返回值之间的关联收窄](../snapshot-local-nil-narrowing/spec.md#requirement-同一次调用的多个返回值按条件关联收窄) SHALL 继续生效。
+
+#### Scenario: 保护调用成功时区分原实参与返回值
+- **GIVEN** 局部变量 `value` 的类型为 `string | nil`，调用方用 `ok, name` 接收 `pcall(assert, value)` 的结果
+- **WHEN** 在 `ok` 成立的分支读取 `value` 和 `name`，没有其他收窄条件
+- **THEN** `value` SHALL 保持 `string | nil`，`name` SHALL 为 `string`
+
+### Requirement: pcall 按回调签名检查转发参数
+
+标准库 `pcall` 的声明 SHALL 表达首个实参之后的参数转发关系。回调形参可确定时，语言服务 SHALL 按回调签名提供转发位置的参数提示和类型检查。转发实参 SHALL NOT 放宽回调已声明的形参类型。该行为 SHALL 来自实际绑定的签名。
+
+#### Scenario: 转发实参与已声明的回调形参不相容
+- **GIVEN** `loadPlayer` 的形参为 `id: integer`，调用方把它作为标准库 `pcall` 的第一个实参
+- **WHEN** 用户在第二个实参位置请求参数提示
+- **THEN** 提示 SHALL 包含 `id: integer`
+- **AND** 在该位置传入字符串 SHALL 在该实参上报告类型不匹配，传入整数 SHALL 通过该项检查
+
+### Requirement: 保护调用区分成功结果与错误对象
+
+标准库签名 SHALL 为 `pcall` 和 `xpcall` 分别保留成功和失败两组返回值。成功时 SHALL 在 `true` 后转发被保护函数的全部返回值。`pcall` 失败时 SHALL 返回 `false` 和类型为 `any` 的错误对象。`xpcall` 失败且错误处理函数正常返回时，第二个返回值 SHALL 取错误处理函数的首个返回值类型，后续返回值 SHALL NOT 转发。
+
+#### Scenario: pcall 的错误对象不影响成功分支
+- **GIVEN** 被保护函数返回 `integer` 和 `string`，调用方用 `ok, value, name` 接收 `pcall` 的结果
+- **WHEN** 根据 `ok` 的真假分别读取 `value` 和 `name`
+- **THEN** 成功分支 SHALL 依次得到 `integer` 和 `string`
+- **AND** 失败分支 SHALL 依次得到 `any` 和 `nil`
+
+#### Scenario: xpcall 的错误处理函数返回多个值
+- **GIVEN** 错误处理函数的首个返回值类型为 `{ message: string }`，第二个为 `integer`
+- **WHEN** 调用方用 `ok, result, extra` 接收 `xpcall` 的结果，在失败分支读取后两个变量
+- **THEN** `result.message` SHALL 为 `string`，`extra` SHALL 为 `nil`
 
 ### Requirement: 签名声明的字段写入按表对象身份生效
 
@@ -140,7 +305,7 @@ VM SHALL 在满足各自推断条件时统一启用简单泛型推断和唯一�
 
 ### Requirement: 唯一使用位置提供局部函数的形参上下文
 
-未重绑的局部函数只有一个可确定的使用位置时，VM SHALL 允许未标注形参从直接调用的实参或接收方独立可确定的回调签名获得类型。显式标注 SHALL 优先。
+未重绑的局部函数只有一个可确定的使用位置时，VM SHALL 允许未标注形参从直接调用的实参、接收方独立可确定的回调签名或按签名转发的实参获得类型。显式标注 SHALL 优先。
 
 #### Scenario: 原样返回的形参同时用于字段读取
 - **WHEN** 局部函数读取形参的字段后原样返回该形参，唯一调用传入带该字段的表
@@ -151,3 +316,70 @@ VM SHALL 在满足各自推断条件时统一启用简单泛型推断和唯一�
 - **WHEN** 增加第二处使用，随后撤销
 - **THEN** 函数定义处的悬浮 SHALL 先恢复通用签名，再恢复唯一读点提供的具体签名。形参悬浮和补全 SHALL 同步撤回再恢复相应信息，各次调用的泛型实例保持独立
 - **AND** 增量更新后的悬浮、补全和诊断 SHALL 与相同源码的全新分析一致
+
+### Requirement: 未注解形参从一致的直接调用或入口转发获得类型
+
+VM SHALL 保留显式注解和唯一使用位置的推断。没有函数签名注解时，VM 可用下列证据补充函数体内的形参类型及悬浮，SHALL NOT 将证据作为新的调用限制写回原始签名。
+
+#### Scenario: 多次直接调用的同一位置有一致的简单类型
+- **GIVEN** 局部函数未重绑，全部读点均为可直接定位的非递归调用
+- **WHEN** 某个位置每次都提供同种基础字面量，或同一可解析具名类型的稳定变量
+- **THEN** 该形参 SHALL 获得一致的入口类型，调用返回值中可证明的泛型关系 SHALL 继续逐次实例化
+- **AND** 某次缺参、类型冲突、出现间接使用或重绑时，VM SHALL 撤回这项证据
+
+#### Scenario: 首句将形参直接转交给有声明的局部函数
+- **WHEN** 函数没有可观察到的局部读点，首句直接调用或返回稳定的局部函数调用，某个形参只在实参列表中直接转交一次，接收位置是显式声明的简单必填类型
+- **THEN** 该形参 SHALL 允许使用接收位置的类型
+- **AND** 条件调用、可选或泛型接收位置、重载歧义和显式选择的 `any` SHALL NOT 被这项规则改窄
+
+### Requirement: 未注解局部函数保留可验证的返回关系
+
+VM SHALL 按当前快照中绑定的表达式和已解析签名识别单一直接返回的关系。显式契约 SHALL 优先。查询和预热 SHALL 共用同一 VM 的推断结果，放弃已经过期的预热任务。
+
+#### Scenario: 唯一形参的固定字段原样返回
+- **WHEN** 函数体仅直接返回该形参的一个具名字段，两次调用分别传入字段类型不同的表
+- **THEN** 调用 SHALL 分别得到对应的字段值，函数悬浮 SHALL 展示字段与返回值共用的类型参数。唯一读点能够确定字段时，悬浮 SHALL 展示具体值
+- **AND** 动态键、改写、分支、多返回项或仅访问字段后返回整个形参 SHALL NOT 建立这一关系
+
+#### Scenario: 断言包装在正常返回后收窄
+- **GIVEN** 包装函数只向外层调用传入内层分类结果与字符串字面量相等的比较，以及原样转发的第二形参
+- **WHEN** 外层声明能证明真值分支原样返回实参、假值分支不返回并收窄首参，内层单实参重载中只有一项返回目标字面量
+- **THEN** 正常返回时首槽 SHALL 为真，第二槽 SHALL 保留消息，省略时为 `nil`。对稳定局部函数的独立调用之后，首个局部实参的联合类型 SHALL 按命中的分类收窄
+- **AND** 仅部分路径调用、实参被覆盖、绑定失效或匹配歧义时 SHALL NOT 沿用无依据的收窄。等价声明改名后 SHALL 保持相同行为
+
+### Requirement: 标准库按版本声明垃圾收集模式切换参数
+
+标准库的 `collectgarbage` 模式切换重载 SHALL 按所选 Lua 版本声明生效的参数。Lua 5.5 接受但忽略的尾部实参 SHALL NOT 作为可选参数或变参出现在这两种模式的签名中。
+
+#### Scenario: Lua 5.5 只传模式名
+- **WHEN** 项目使用 Lua 5.5，所选模式为 `incremental` 或 `generational`
+- **THEN** 对应重载 SHALL 只声明一个必填的模式参数，返回切换前的模式
+- **AND** 查询或修改收集器参数 SHALL 由独立的 `param` 重载表达
+
+#### Scenario: Lua 5.4 保留切换时的调参能力
+- **WHEN** 项目使用 Lua 5.4
+- **THEN** `incremental` 重载 SHALL 在模式名后保留三个可选整数参数，`generational` 重载 SHALL 保留两个可选整数参数
+
+### Requirement: 调用重载优先匹配确定的字面量
+
+普通调用 SHALL 先保留数量和类型均相容的完整重载。在这些重载中，VM SHALL 按实参顺序优先保留与确定字面量匹配的字面量形参或纯字面量联合，再比较参数数量距离和已有的类型精确度。没有确定字面量时 SHALL 保留原有优先级。
+
+#### Scenario: 可选尾参不降低字面量匹配的优先级
+- **GIVEN** 两个重载分别接收一个字符串，或特定字符串字面量及可选的整数
+- **WHEN** 只传入该字符串字面量
+- **THEN** VM SHALL 选择带可选尾参的重载。显式的数字、布尔值和 `nil` 字面量也遵循同一顺序
+
+#### Scenario: 合法的宽签名优先于不合法的字面量签名
+- **GIVEN** 字面量重载只接收一个模式名，另一个重载接收字符串和整数
+- **WHEN** 调用传入该模式名和一个整数
+- **THEN** 返回值和活动签名 SHALL 取第二个重载，参数诊断 SHALL NOT 把合法的整数标为多余
+
+#### Scenario: 没有完整匹配时按已知字面量恢复
+- **WHEN** 所有重载都不接受完整调用，但已知实参能按字面量区分重载
+- **THEN** 返回值推断、签名帮助和参数检查 SHALL 使用相应的候选，按该组形参检查缺参、多参和不相容的实参
+- **AND** 若字面量无法区分重载，普通调用 SHALL 保留原有回退。严格匹配 SHALL NOT 将不合法的调用视为成功
+- **AND** 末位裸变参的长度不确定，参数检查 SHALL NOT 将其当作恰好一个值。被括号包裹的变参 SHALL 按一个值处理
+
+#### Scenario: 补全尚未完成的实参
+- **WHEN** 用户正在输入最后一个实参
+- **THEN** 补全 SHALL 保留需要更多后续实参的可行重载，按已知的字面量筛选后续选项

@@ -85,12 +85,12 @@ function math.min(x, ...) end
 ]]
 
 test.includeCodes['pcall'] = [[
----@overload async[f] fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
----@overload async[f] fun(f: async fun(), ...any):false, string
+---@overload async[f] fun<...P, ...R>(f: async fun(...P): (...R), ...P): (true, ...R)
+---@overload async[f] fun<...P>(f: async fun(...P), ...P): (false, any)
 function pcall(...) end
 
----@overload async[f] fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
----@overload async[f] fun(f: async fun(), msgh: function, ...any):false, string
+---@overload async[f] fun<...P, ...R>(f: async fun(...P): (...R), msgh: function, ...P): (true, ...R)
+---@overload async[f] fun<...P, H>(f: async fun(...P), msgh: fun(err: any): H, ...P): (false, H)
 function xpcall(...) end
 ]]
 
@@ -156,7 +156,7 @@ function table.unpack(list, i, j) end
 test.includeCodes['require'] = [[
 ---@generic T: string
 ---@param modname T
----@return Module<T>
+---@return Lua.Module<T>
 function require(modname) end
 ]]
 
@@ -310,6 +310,17 @@ function includeMethods.close(self)
 end
 
 includeMethods.__close = includeMethods.close
+
+--- 加载生成的内置文件，关闭夹具时撤回快照。
+---@async
+---@param scope Scope
+---@param uri Uri
+---@return Test.IncludeFields
+function test.openBuiltin(scope, uri)
+    local file = ls.file.setServerText(uri, assert(ls.afs.read(uri)))
+    assert(scope:awaitSnapshot(uri))
+    return setmetatable({ uri = uri, file = file, scope = scope }, includeMethods)
+end
 
 --- 根据测试标记创建独立的预定义代码片段文件。
 ---@param script string

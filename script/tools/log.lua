@@ -80,8 +80,8 @@ end
 ---@field traceback? (fun(message: string, level: integer): string) # 获取堆栈的函数，默认为debug.traceback
 
 ---@param path string
----@param mode openmode
----@return file*?
+---@param mode Lua.OpenMode
+---@return Lua.File?
 ---@return string? errmsg
 local function ioOpen(path, mode)
     if not io then

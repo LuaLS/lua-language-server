@@ -100,8 +100,8 @@ return {
     ["config.type.castNumberToInteger"] = "Allow a number to be assigned to an integer.",
     ["config.type.checkTableShape"] = "Check the structure of tables against the target type.",
     ["config.type.inferParamType"] = "Parameter inference is automatic. This setting has no effect in V4.",
-    ["config.type.inferTableSize"] = "Maximum number of fields to analyze when inferring a table type.",
-    ["config.type.maxUnionVariants"] = "Maximum number of alternatives in a union type.",
+    ["config.type.inferTableSize"] = "LuaLS manages the inference budget automatically. This legacy setting has no effect.",
+    ["config.type.maxUnionVariants"] = "LuaLS manages the inference budget automatically. This legacy setting has no effect.",
     ["config.type.weakNilCheck"] = "Relax checks for possibly nil values.",
     ["config.type.weakUnionCheck"] = "Relax compatibility checks for union types.",
     ["config.typeFormat.config"] = "Formatting options applied while typing.",
@@ -120,4 +120,5 @@ return {
     ["config.workspace.shared"] = "Source directories shared by multiple projects. Each project analyzes them in its own context.",
     ["config.workspace.useGitIgnore"] = "Respect `.gitignore` when scanning the workspace.",
     ["config.workspace.userThirdParty"] = "Directories containing custom third-party library settings.",
+    ["config.runtime.libraryVersions"] = "Versions of libraries used by this workspace. Map each library name to a dotted version string such as `11.4`. Omitted libraries are not checked.",
 }

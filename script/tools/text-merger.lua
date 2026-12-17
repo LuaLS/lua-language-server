@@ -37,7 +37,7 @@ local function getLeft(text, char, encoding)
     if char >= length then
         return text
     end
-    return text:sub(1, encoder.offset(enc, text, char + 1) - 1)
+    return text:sub(1, (encoder.offset(enc, text, char + 1) or #text + 1) - 1)
 end
 
 local function getRight(text, char, encoding)
@@ -52,7 +52,7 @@ local function getRight(text, char, encoding)
     if char >= length then
         return ''
     end
-    return text:sub(encoder.offset(enc, text, char + 1))
+    return text:sub(encoder.offset(enc, text, char + 1) or #text + 1)
 end
 
 local function mergeRows(rows, change, encoding)

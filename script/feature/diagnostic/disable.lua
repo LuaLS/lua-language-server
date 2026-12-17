@@ -72,7 +72,7 @@ function M.isDisabled(ranges, row, name, isSyntax, first)
             break
         end
         if (not first or range.offset >= first)
-        and (range.names and range.names[name] or not range.names and not isSyntax) then
+        and (range.names and define.matchesAny(range.names, name) or not range.names and not isSyntax) then
             if range.mode == 'disable' then
                 count = count + 1
             elseif range.mode == 'enable' then

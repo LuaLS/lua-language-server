@@ -24,7 +24,34 @@
 
 ### Requirement: 目录间的诊断映射按诊断 ID 继承
 
-`Lua.diagnostics.neededFileStatus` 和 `Lua.diagnostics.severity` SHALL 分别按诊断 ID 从被检查文件所在目录沿配置继承关系向上查找。对同一配置项中的同一 ID，最近目录的显式设置 SHALL 优先。子目录配置其他 ID 时 SHALL NOT 遮蔽父目录对该 ID 的设置。
+对每个诊断 ID，`Lua.diagnostics.neededFileStatus` 和 `Lua.diagnostics.severity` SHALL 分别选择有匹配项的最高优先级配置层，再在该层内按匹配精度选择，精确 ID 优先于 glob。普通目录设置 SHALL 就近优先，匹配的路径规则 SHALL 沿用[配置继承](../configuration-inheritance/spec.md)规定的优先级。高优先级层只配置其他诊断时 SHALL NOT 遮蔽当前 ID 的继承值。
+
+#### Scenario: 子目录的 glob 覆盖父目录的精确等级
+- **GIVEN** 根目录在 `diagnostics.severity` 中将 `unused-local` 设为 `Error`，`vendor/.luarc.json` 将 `unused-*` 设为 `Hint`
+- **WHEN** 查询 `vendor/a.lua` 和 `src/a.lua` 的 `unused-local` 等级
+- **THEN** 两处 SHALL 分别为 `Hint` 和 `Error`
+- **AND** 移除子目录的 glob 后，`vendor/a.lua` SHALL 恢复为 `Error`
+
+#### Scenario: 同一层的精确等级优先于 glob
+- **GIVEN** 同一配置块在 `diagnostics.severity` 中将 `unused-*` 设为 `Hint`，将 `unused-local` 设为 `Error`
+- **WHEN** 分别以两种键顺序读取该配置
+- **THEN** `unused-local` SHALL 始终为 `Error`，`unused-function` SHALL 始终为 `Hint`
+
+#### Scenario: 同层多个 glob 匹配时优先采用非通配符字符更多的模式
+- **GIVEN** 同一 `diagnostics.severity` 对象将 `unused-*` 设为 `Warning`，将 `*-local` 设为 `Error`
+- **WHEN** 查询 `unused-local` 的等级
+- **THEN** `unused-*` 有七个非通配符字符，`*-local` 有六个，等级 SHALL 为 `Warning`
+
+#### Scenario: 同层等精度 glob 使用固定顺序
+- **GIVEN** 同一 `diagnostics.neededFileStatus` 对象将 `unused-*` 设为 `Opened`，将 `*-vararg` 设为 `Any`
+- **WHEN** 交换两个键的书写顺序并重新加载配置
+- **THEN** 对 `unused-vararg` 选取的生效范围 SHALL 保持一致，不依赖对象遍历顺序
+- **AND** 在同层为 `unused-vararg` 指定精确值后 SHALL 使用该值
+
+#### Scenario: 外层项目的路径规则用 glob 覆盖库内的精确设置
+- **GIVEN** 根目录的 `[./vendor/]` 在 `diagnostics.neededFileStatus` 中将 `unused-*` 设为 `Opened`，`vendor/.luarc.json` 的 `[./a.lua]` 将 `unused-local` 设为 `Any`
+- **WHEN** 查询 `vendor/a.lua` 的 `unused-local` 生效范围
+- **THEN** 该诊断 SHALL 使用外层项目指定的 `Opened`
 
 #### Scenario: 父子目录分别启用不同的诊断
 - **GIVEN** `check-api` 和 `check-sql` 默认均关闭，根目录将 `check-api` 设为 `Any`，`server/` 只将 `check-sql` 设为 `Any`，没有其他设置干预
@@ -44,7 +71,7 @@
 - **AND** `client/` 中两条诊断 SHALL 仍为 `Warning`
 
 #### Scenario: 子目录撤销所有上层对单条诊断的等级设置
-- **GIVEN** 一条诊断的默认等级为 `Warning`，客户端设为 `Hint`，根目录设为 `Error`，没有分组或其他设置干预
+- **GIVEN** 一条诊断的默认等级为 `Warning`，客户端设为 `Hint`，根目录设为 `Error`，没有其他设置干预
 - **WHEN** 子目录在 `diagnostics.severity` 中将该诊断 ID 的值设为 `null`
 - **THEN** 该诊断 SHALL 使用 `Warning`，其他诊断 ID 的等级 SHALL 保持原有继承结果
 
@@ -63,9 +90,52 @@
 - **THEN** 该列表 SHALL 只包含 `unused-function`，根目录和兄弟目录的配置 SHALL 保持不变
 - **AND** 撤销屏蔽并保留本层条目后，该列表 SHALL 再次包含两项
 
-### Requirement: 诊断 ID 与语法错误码改名后保留兼容映射
+### Requirement: 语义诊断按 ID 前缀和 glob 批量配置
 
-每次调整诊断 ID 或语法错误码时，语言服务 SHALL 维护历史名称到当前名称的映射。原本接受这些名称的配置与源码抑制入口 SHALL 长期兼容旧名。补全、快速修复生成的内容、当前用法文档和 LSP 诊断输出 SHALL 统一使用当前名称。
+内置语义诊断 SHALL 使用表达用途的分类前缀。语言服务 SHALL 按诊断 ID 匹配 `Lua.diagnostics.disable`、`Lua.diagnostics.severity` 和 `Lua.diagnostics.neededFileStatus` 中的精确名称与 glob。内置和元编程诊断 SHALL 共用该机制，批量配置 SHALL NOT 要求独立的分组声明。新配置与补全 SHALL 使用上述三个入口。
+
+#### Scenario: 用同一模式调整一类诊断的等级和生效范围
+- **GIVEN** 项目将 `unused-*` 的等级设为 `Warning`，生效范围设为 `Opened`
+- **WHEN** 检查含未使用局部变量和未使用函数的文件
+- **THEN** 两条诊断 SHALL 在文件打开时以 `Warning` 报告，关闭后不再按此规则报告，其他类别的诊断 SHALL 不受影响
+
+#### Scenario: 元编程诊断无需单独声明分组
+- **GIVEN** 项目通过元编程注册 `myproject-invalid-event` 和 `myproject-invalid-path`，均未声明 `group`
+- **WHEN** 用户在配置或抑制注解中使用 `myproject-*`
+- **THEN** 两条诊断 SHALL 均可匹配该模式，不需要预先注册组名
+
+#### Scenario: 通过兼容层读取旧分组设置
+- **GIVEN** 旧项目设置了 `Lua.diagnostics.groupSeverity` 或 `Lua.diagnostics.groupFileStatus`
+- **WHEN** 服务端读取旧配置
+- **THEN** 兼容层 SHALL 按原有组成员及普通诊断改名映射转换设置，保留对应诊断的等级或生效范围
+- **AND** 旧 `unused` 组对 `trailing-space` 和 `unreachable-code` 所指规则的设置 SHALL 仍然生效，即使它们的 ID 不匹配 `unused-*`
+
+### Requirement: 编译期错误使用统一前缀
+
+解析阶段和绑定阶段报告的编译期错误 SHALL 统一以 `syntax-` 开头。解析错误 SHALL 沿用解析器的完整错误名，绑定错误 SHALL 使用小写、连字符分词的名称。前缀只影响对外错误码，诊断内容和源码位置 SHALL 保持不变。
+
+#### Scenario: 解析和绑定错误使用同一前缀
+- **WHEN** 解析器分别报告缺少表达式、缺少结束符、循环外的 break 和无效字符串转义
+- **THEN** 对外错误码 SHALL 分别为 `syntax-expected-expression`、`syntax-expected-end`、`syntax-break-outside-loop` 和 `syntax-invalid-string-escape`
+- **WHEN** 绑定阶段发现给常量赋值
+- **THEN** 对外错误码 SHALL 为 `syntax-set-const`
+
+### Requirement: 配置和抑制注解按诊断 ID 匹配 glob
+
+`Lua.diagnostics.disable` 和源码诊断抑制注解 SHALL 支持使用 `*` 匹配诊断 ID 中的任意字符序列。显式模式 SHALL 同时适用于普通诊断和带 `syntax-` 前缀的编译期错误。无参数禁用注解 SHALL 保留对编译期错误的报告。
+
+#### Scenario: 批量禁用并精确恢复
+- **WHEN** 源码先按 `unused-*` 禁用诊断，再按 `unused-function` 恢复
+- **THEN** 此次禁用 SHALL 不再影响 `unused-function`，其他匹配的诊断 SHALL 仍被禁用
+
+#### Scenario: 显式禁用模式与无参数禁用的区别
+- **WHEN** 同一文件包含普通诊断和编译期错误
+- **THEN** 在各自的生效范围内，禁用 `syntax-*` SHALL 只抑制编译期错误，显式禁用 `*` SHALL 抑制两类诊断
+- **AND** 无参数的 `@diagnostic disable` SHALL 只抑制普通诊断
+
+### Requirement: 普通诊断 ID 与语法错误码的改名兼容规则
+
+普通诊断 ID 改名时，语言服务 SHALL 维护历史名称到当前名称的映射。原本接受这些名称的配置与源码抑制入口 SHALL 长期兼容普通诊断的旧名。语法错误码改名后，禁用配置与源码抑制注解无需兼容旧码。两类诊断的补全、快速修复生成的内容、当前用法文档和 LSP 诊断输出 SHALL 统一使用当前名称。
 
 #### Scenario: 使用旧 ID 配置和抑制诊断
 - **GIVEN** 用户通过 `no-unknown` 配置诊断等级，并在其中一个位置用旧 ID 抑制该诊断
@@ -76,7 +146,22 @@
 #### Scenario: 已改名的语法错误码
 - **WHEN** 客户端收到已改名的语法错误
 - **THEN** LSP 诊断 SHALL 使用当前错误码，SHALL NOT 为兼容旧码重复上报同一错误
-- **AND** 原本支持按该错误码配置或抑制的入口 SHALL 继续接受旧码
+- **AND** 原本支持按错误码抑制的配置与源码注解 SHALL 支持当前错误码，旧码不要求继续生效
+
+### Requirement: 移除冗余空返回提示并标明失效的抑制注解
+
+语言服务 SHALL NOT 再提供内置诊断 `redundant-return`。旧配置 SHALL 继续接受该名称，不将它映射到其他诊断。源码抑制注解引用已移除且没有当前声明的该 ID 时，语言服务 SHALL 在名称范围内通过 `unknown-diag-code` 提示诊断已移除。诊断名补全、生成的配置候选和内置诊断输出 SHALL NOT 包含该 ID。
+
+#### Scenario: 函数末尾显式空返回
+- **WHEN** 没有必需返回值的函数以空 `return` 结束
+- **THEN** 语言服务 SHALL NOT 将该语句标记为冗余
+- **WHEN** 声明必须返回一个数字的函数以空 `return` 结束
+- **THEN** 语言服务 SHALL 保留 `missing-return-value`，不再同时提示删除该语句
+
+#### Scenario: 旧抑制注解不影响返回值数量检查
+- **GIVEN** 用户已在配置和下一行抑制注解中禁用 `redundant-return`
+- **WHEN** 函数返回了超过声明上限的值
+- **THEN** 语言服务 SHALL 在多出的值处报告 `redundant-return-value`，在抑制注解的 `redundant-return` 处报告 `unknown-diag-code`，并说明诊断已移除
 
 ### Requirement: 淡化未使用的局部函数和变参
 

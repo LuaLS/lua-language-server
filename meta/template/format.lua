@@ -1,6 +1,6 @@
 ---@meta _
 
---[[@@@diagnostic invalid-format-tag { status = 'Any', group = 'luadoc' }
+--[[@@@diagnostic doc-invalid-format-tag { status = 'Any' }
 for func, tag in functionsWithTag('$Format') do
     if not func:paramIndex(tag.text) then
         push(tag, 'Unknown format parameter.')
@@ -8,7 +8,7 @@ for func, tag in functionsWithTag('$Format') do
 end
 ]]
 
---[[@@@diagnostic invalid-format { status = 'Any', group = 'type-check' }
+--[[@@@diagnostic type-invalid-format { status = 'Any' }
 for call, tag in callsWithTag('$Format') do
     local arg, index = call:arg(tag.text)
     local value = arg?:asString()?:viewLiteral()

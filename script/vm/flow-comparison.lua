@@ -236,6 +236,8 @@ local function filterComparison(value, literal, equal)
     return result, true
 end
 
+M.filter = filterComparison
+
 --- 按读点仍有效的字面量比较限制收窄类型。
 ---@param graph VM.Graph
 ---@param nodeId integer

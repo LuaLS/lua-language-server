@@ -85,6 +85,7 @@ end)
 TEST_FRAME('', function (_, _, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
     local packageUri = meta.uri / 'package.lua'
     local moduleUri = workspace.uri / 'test.lua'
     local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
@@ -585,6 +586,23 @@ end
 ]], {
     'local x: function',
     'function x(a: integer, b: integer)',
+})
+
+TEST_HOVER([[
+local function <?get?>(data) return data.id end
+local a = get { id = 1 }
+local b = get { id = 'text' }
+]], {
+    'local get: function',
+    'function get<T>(data: { id: T })\n  -> T',
+})
+
+TEST_HOVER([[
+local function <?get?>(data) return data.id end
+local a = get { id = 1 }
+]], {
+    'local get: function',
+    'function get(data: { id: 1 })\n  -> 1',
 })
 
 TEST_HOVER([[
@@ -2073,7 +2091,7 @@ local function f()
 end
 local ok, a, b = pcall(f)
 print(<?a?>)
-]], 'local a: 1 | string')
+]], 'local a: 1 | any')
 
 TEST_HOVER([[
 --!include pcall
@@ -2092,7 +2110,7 @@ end
 local function msgh(err) end
 local ok, a, b = xpcall(f, msgh)
 print(<?a?>)
-]], 'local a: 1 | string')
+]], 'local a: 1 | any')
 
 TEST_HOVER([[
 --!include cowrap

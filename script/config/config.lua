@@ -1,5 +1,13 @@
 local compatibility = require 'config.compatibility'
 local template = require 'config.template'
+local diagnostic = require 'config.diagnostic'
+
+local diagnosticLayers = {}
+local diagnosticKeys = {}
+for key, group in pairs(diagnostic.groupKeys) do
+    diagnosticKeys[key] = true
+    diagnosticKeys[group] = true
+end
 
 ---@class Config
 local M = Class 'Config'
@@ -264,6 +272,7 @@ local mountKeys = {
 }
 local workspaceKeys = {
     ['Lua.runtime.version'] = true,
+    ['Lua.runtime.libraryVersions'] = true,
     ['Lua.runtime.builtin'] = true,
 }
 
@@ -402,7 +411,10 @@ function M:get(uri, key)
         return nil
     end
     local result
+    local rank = 0
+    local layers
     local function apply(value, dir, rule)
+        rank = rank + 1
         if value == nil then
             return
         end
@@ -420,6 +432,10 @@ function M:get(uri, key)
         if unit?.name == 'Array' then
             result = mergeArray(key, unit, result, value, (mountKeys[key] or key == 'Lua.workspace.folders') and (dir or self.clientRoot) or nil)
         elseif unit?.name == 'Hash' then
+            if diagnosticKeys[key] and next(value) then
+                layers = layers or {}
+                layers[#layers+1] = { rank = rank, values = value }
+            end
             result = result or {}
             for id, item in pairs(value) do
                 if item == ls.json.null then
@@ -452,9 +468,35 @@ function M:get(uri, key)
         result = unit?.default
     end
     cached = cached or {}
+    if layers then
+        cached[diagnosticLayers] = cached[diagnosticLayers] or {}
+        cached[diagnosticLayers][key] = layers
+    end
     cached[key] = result
     self.effective[target] = cached
     return result
+end
+
+--- 按诊断 ID 查询分层配置，保留旧分组的兼容设置。
+---@param uri Uri
+---@param key string
+---@param name string
+---@param group? string
+---@return string?
+function M:getDiagnostic(uri, key, name, group)
+    local groupKey = diagnostic.groupKeys[key]
+    if not groupKey then
+        return nil
+    end
+    self:get(uri, key)
+    if group then
+        self:get(uri, groupKey)
+    end
+    local layers = self.effective[uri ~= '' and uri or self.root or '']?[diagnosticLayers]
+    if not layers then
+        return nil
+    end
+    return diagnostic.select(layers[key], name, layers[groupKey], group)
 end
 
 ls.config = {}

@@ -2545,6 +2545,79 @@ return choose(1)
 ]], 'narrow')
 
 expectReturn([[
+---@overload fun(opt: string): 'short'
+---@overload fun(opt: 'start', n?: integer): 'literal'
+local function run(...) end
+return run('start')
+]], 'literal')
+
+expectReturn([[
+---@overload fun(opt: 'stop'): false
+---@overload fun(opt: string, n: integer): true
+local function run(...) end
+return run('stop', 123)
+]], true)
+
+expectReturn([[
+---@alias Mode 'start' | 'stop'
+---@overload fun(opt: 'set', name: string, n?: integer): 'setting'
+---@overload fun(opt: Mode): 'mode'
+local function run(...) end
+return run('stop', 160, 144, 11)
+]], 'mode')
+
+expectReturn([[
+---@overload fun(opt: 'stop'): 'mode'
+---@overload fun(opt: 'set', name: string): 'setting'
+local function run(...) end
+return run('set')
+]], 'setting')
+
+expectReturn([[
+---@overload fun(id: integer, flag: boolean): 'short'
+---@overload fun(id: 1, flag: false, n?: integer): 'literal'
+local function run(...) end
+return run(1, false)
+]], 'literal')
+
+expectReturnType([[
+---@overload fun(opt: 'stop'): 'mode'
+---@overload fun(opt: 'set', name: string): 'setting'
+local function run(...) end
+return run('unknown', 1)
+]], '"mode" | "setting"')
+
+expectReturn([[
+---@overload fun(flag: boolean): 'short'
+---@overload fun(flag: false, other?: any): 'off'
+local function run(...) end
+return run(false)
+]], 'off')
+
+expectReturn([[
+---@overload fun(id: integer): 'short'
+---@overload fun(id: 42, other?: string): 'literal'
+local function run(...) end
+return run(42)
+]], 'literal')
+
+expectReturnType([[
+---@overload fun(tag: 'left'): 'first'
+---@overload fun(tag: 'right'): 'second'
+local function run(...) end
+---@type 'left' | 'right'
+local tag
+return run(tag)
+]], '"first" | "second"')
+
+expectReturn([[
+---@overload fun(value: any): 'broad'
+---@overload fun(value: nil, message?: string): 'nil'
+local function run(...) end
+return run(nil)
+]], 'nil')
+
+expectReturn([[
 ---@overload fun(value: number): 'short'
 ---@overload fun(value: integer, other?: string): 'narrow'
 local function choose(value, other) end

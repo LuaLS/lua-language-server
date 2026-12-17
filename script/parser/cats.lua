@@ -22,6 +22,7 @@ local builtinTypes = {
     truly        = true,
     unknown      = true,
     userdata     = true,
+    lightuserdata = true,
 }
 
 --- 将一条 LuaCats 注解解析并挂入 AST 快照，返回注解根节点。
@@ -229,7 +230,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             if  (kind == 'cat-param-entry' or kind == 'cat-param')
             and packKind == 'Word'
             and offset + packStart == finish
-            and not builtinTypes[packName] then
+            and not builtinTypes[packName]
+            and tokens:peek(1) ~= '.'
+            and tokens:peek(1) ~= '<'
+            and tokens:peek(1) ~= '[' then
                 tokens:next()
                 finish = offset + packStart + #packName
                 pack = add('cat-param-pack', offset + packStart, finish, packName)
@@ -631,7 +635,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             if colon then
                 finish = offset + colon - 1
                 while true do
-                    local nameStart, name, following = text:match('^[ \t,]*()([%a_][%w_%-]*)()', colon)
+                    local nameStart, name, following = text:match('^[ \t,]*()([%a_*][%w_%-%*]*)()', colon)
                     if not name then
                         break
                     end

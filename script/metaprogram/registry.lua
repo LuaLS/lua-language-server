@@ -177,7 +177,7 @@ local function register(vm, registry, entry)
     if not options or options.status and options.status ~= 'Any' and options.status ~= 'None'
     and options.status ~= 'Opened' or options.severity and not ({
         Error = true, Warning = true, Information = true, Hint = true,
-    })[options.severity] or options.group and type(options.group) ~= 'string'
+    })[options.severity]
     or options.links and type(options.links) ~= 'table' then
         entry.invalidOptions = true
         return

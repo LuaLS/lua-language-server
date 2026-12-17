@@ -326,18 +326,29 @@ local function narrowCallAssertions(vm, uri, graph, nodeId, value)
     if not calls then
         return value
     end
-    local narrowed, matches = ls.vm.filterTruth(value, true)
-    if matches == nil or matches and rawequal(narrowed, value) then
-        return value
-    end
     local ast = assert(vm.files[uri])
     for _, assertion in ipairs(calls) do
-        local callee, complete = vm:evaluate(uri, assert(ast.first[assertion.call]))
-        if complete and hasTruthAssertion(callee, assertion.index) then
-            if not matches then
-                return ls.vm.typeValue('never')
+        if assertion.wrapper then
+            local callee, complete = vm:evaluate(uri, assert(ast.first[assertion.call]))
+            local constraint = complete and ls.vm.isSignature(callee) and callee?.assertedType
+            if constraint then
+                local expanded, ready = ls.vm.expandAliases(value)
+                if ready then
+                    local narrowed = intersectAssertion(expanded, constraint)
+                    if narrowed.n > 0 then
+                        value = narrowed:result()
+                    end
+                end
             end
-            return narrowed
+        else
+            local narrowed, matches = ls.vm.filterTruth(value, true)
+            if matches ~= nil and not (matches and rawequal(narrowed, value)) then
+                local callee, complete = vm:evaluate(uri, assert(ast.first[assertion.call]))
+                if complete and hasTruthAssertion(callee, assertion.index) then
+                    if not matches then return ls.vm.typeValue('never') end
+                    value = narrowed
+                end
+            end
         end
     end
     return value

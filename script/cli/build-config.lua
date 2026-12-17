@@ -36,11 +36,15 @@ local function mergeSettings(groups)
             return false
         end
         for key in pairs(group.properties or {}) do
-            owners[key] = group
-            local section = key:match('^Lua%.([^.]+)%.')
-            if section then
-                sections[section] = sections[section] or group
-                first = first or group
+            if schema.isDeprecated(key) then
+                group.properties[key] = nil
+            else
+                owners[key] = group
+                local section = key:match('^Lua%.([^.]+)%.')
+                if section then
+                    sections[section] = sections[section] or group
+                    first = first or group
+                end
             end
         end
     end

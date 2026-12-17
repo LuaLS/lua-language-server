@@ -132,7 +132,8 @@ local function read(vm, declaration, request, path, raw)
     local scope = vm.metaScope
     if not scope or request.expired() then return nil end
     local uri, root = resolve(scope, declaration, path)
-    if not uri or request.fileOnly and key(uri) ~= key(request.uri) then return nil end
+    if not uri or not root then return nil end
+    if request.fileOnly and key(uri) ~= key(request.uri) then return nil end
     if not vm.resources then vm.resources = ls.fs.newMap() end
     local record = vm.resources[uri] or {}
     vm.resources[uri] = record

@@ -11,6 +11,10 @@
 ---@field genericPacks? table<string, true>
 ---@field genericDefaults? table<string, integer>
 ---@field outerBindings? table<string, VM.ValuePack?>
+---@field forwarding? VM.Forwarding
+---@field forwardedParameters? { first: integer, signature: VM.Signature }
+---@field parameterAlternatives? VM.SignatureEntry[][]
+---@field returnAlternatives? VM.ValuePack[]
 ---@field variadic? boolean
 ---@field variadicName? string
 ---@field variadicType? string
@@ -342,6 +346,12 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings, kee
     local sourceType = keepSourceType and nodeId
     nodeId = unwrapSignatureType(ast, nodeId)
     local mode = ast.data[entry]
+    if packName and not generics[packName] and not nodeId then
+        local value, complete = ls.vm.evaluateNamedType(vm, uri, packName)
+        if complete then
+            return { type = packName, value = value, variadic = true }
+        end
+    end
     if packName then
         generics[packName] = generics[packName] or true
         return {
@@ -505,7 +515,8 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
         group = ast.next[group]
     end
     signature.outerBindings = unshadowedBindings(bindings, signature.generics)
-    return signature, true
+    signature.forwarding = ls.vm.forwardingOf(ast, signature)
+    return ls.vm.expandSignaturePacks(signature)
 end
 
 --- 从类型注解构造函数签名，可代入外层泛型。
@@ -820,14 +831,17 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
     if ast.kind[variadicType] == 'cat-param-pack' then
         packName = ast.data[variadicType]
         variadicType = ast.next[variadicType]
-        generics[packName] = generics[packName] or true
-        parameters[#parameters+1] = {
-            name = '...',
-            type = packName,
-            generic = true,
-            genericPack = true,
-            variadic = true,
-        }
+        if not variadicType and not genericPacks[packName] and #vm:getTypeDeclarations(uri, packName) > 0 then
+            local value, complete = ls.vm.evaluateNamedType(vm, uri, packName)
+            if not complete then return nil, false end
+            parameters[#parameters+1] = { type = packName, value = value, variadic = true }
+            generics[packName] = nil
+        else
+            generics[packName] = generics[packName] or true
+            parameters[#parameters+1] = {
+                name = '...', type = packName, generic = true, genericPack = true, variadic = true,
+            }
+        end
         variadic = false
     end
     local variadicTyped, variadicComplete = signatureTypeEntry(vm, uri, ast, variadicType, generics, nil, outerBindings)
@@ -866,7 +880,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
             end
         end
     end
-    return {
+    return ls.vm.expandSignaturePacks {
         [signatureKind] = true,
         uri = uri,
         node = nodeId,
@@ -889,7 +903,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
         asyncParameters = asyncParameters,
         nodiscard = nodiscard,
         noReturn = noReturn,
-    }, true
+    }
 end
 
 --- 从函数声明注解构造基础签名。
@@ -1457,6 +1471,9 @@ function Inference:inferTypeArguments(arguments, tableLiterals, incompleteArgume
         local name = parameter.generic and parameter.type or nil
         local actual = ls.vm.selectPackValue(arguments, index)
         if actual == nil and parameter.optional and not parameter.variadic then
+            if signature.inferredParams?[slot] then
+                self.bindings[parameter.type] = { n = 1 }
+            end
             goto continue
         end
         if parameter.typeNameExpression then
@@ -1607,6 +1624,8 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         variadicType = signature.variadicType,
         noReturn = signature.noReturn,
         inferredReturnCount = signature.inferredReturnCount,
+        returnAlternatives = signature.returnAlternatives,
+        passthrough = signature.passthrough,
         variadicReturns = signature.variadicReturns,
         variadicReturnPrefix = signature.variadicReturnPrefix,
         async = signature.async,
@@ -1647,7 +1666,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
             end
         end
     end
-    return instance
+    return ls.vm.expandSignaturePacks(instance)
 end
 
 ---@param signature VM.Signature
@@ -1670,12 +1689,30 @@ local function getReturnPack(signature)
             if value == nil then
                 value = ls.vm.typeValue(result.type)
             end
-            results.n = results.n + 1
-            results[results.n] = value
+            if results.alternatives then
+                results = ls.vm.appendCallTail(results, { value, n = 1 })
+                results.signature = signature
+            else
+                results.n = results.n + 1
+                results[results.n] = value
+            end
             if result.spread or result.variadic then
                 results.variadic = true
             end
         end
+    end
+    local passthrough = signature.passthrough
+    if signature.returnAlternatives and passthrough then
+        results.alternatives = {}
+        for index, branch in ipairs(signature.returnAlternatives) do
+            local copy = table.move(branch, 1, branch.n, 1, { n = branch.n })
+            for slot in pairs(passthrough) do
+                copy[slot] = results[slot]
+            end
+            results.alternatives[index] = copy
+        end
+    else
+        results.alternatives = signature.returnAlternatives or results.alternatives
     end
     return results
 end
@@ -1733,10 +1770,25 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
         end
         return ls.vm.mergeReturnPacks(results), true
     end
+    if signature.forwarding then
+        signature = ls.vm.forwardedSignature(context, uri, ast, callee, signature, call)
+        if not next(signature.generics) then return getReturnPack(signature), true end
+    end
     local inference = New 'VM.SignatureInference' (context.vm, signature)
     local bindings, packs = inference:inferTypeArguments(arguments, call.tableLiterals or {})
     if not bindings or not packs then
         return nil, false
+    end
+    if signature.projectedField then
+        local actual = ls.vm.selectPackValue(arguments, 1)
+        local literal = call.tableLiterals?[1]
+        if not literal and type(actual) == 'table' and not getmetatable(actual) then
+            local resolved, ready = ls.vm.evaluateTableValue(context, uri, ast, actual, call.tableValueNodes, nil, callee)
+            if not ready then return nil, false end
+            actual = resolved
+        end
+        local member = ls.vm.projectArgumentField(context.vm, actual, signature.projectedField, literal)
+        bindings.T = { member, n = 1 }
     end
     for _, entry in ipairs(signature.returns) do
         local constraint = signature.generics[entry.type]
@@ -1755,14 +1807,22 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
                 if not complete then
                     return nil, false
                 end
-                local abstract = ls.vm.asType(value)
-                local tuple = abstract?.tuple
-                local array = abstract?.array
-                if tuple then
-                    packs[entry.type] = tuple
-                elseif array then
-                    packs[entry.type] = { array[1], n = 1, variadic = true }
-                elseif abstract?.fields then
+                local sequence = ls.vm.expandSequence(value, true)
+                if sequence then
+                    local node = call.tableValueNodes?[binding[1]]
+                    if not node then
+                        local argument = ast.next[callee]
+                        for index, parameter in ipairs(signature.parameters) do
+                            if parameter.generic and parameter.type == entry.type and arguments[index] then
+                                node = call.tableValueNodes?[arguments[index]] or argument
+                                break
+                            end
+                            argument = ast.next[argument]
+                        end
+                    end
+                    packs[entry.type] = ls.vm.sequenceAtRead(context, uri, ast, node, sequence)
+                    if not packs[entry.type] then return nil, false end
+                elseif ls.vm.asType(value)?.fields then
                     packs[entry.type] = { n = 0 }
                 else
                     return nil, false
@@ -1917,6 +1977,10 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId, bindings)
         signature, complete = declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
     end
     if signature then
+        signature.forwarding = signature.forwarding or ls.vm.forwardingOf(ast, signature)
+        if signature.parameterAlternatives and #signature.returns == 0 then
+            signature.canInferReturns = true
+        end
         signature.node = nodeId
         signature.name = graph.functionNames?[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
@@ -2067,6 +2131,11 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
     inferring = inferring or {}
     context.inferring[uri] = inferring
     inferring[nodeId] = true
+    local body = graph.bodySignatures[nodeId]
+    if body and ls.vm.inferBodySignature(context, uri, body, signature) then
+        inferring[nodeId] = nil
+        return
+    end
     local packs = {}
     local returnedTables = {}
     local unresolved = displayOnly and {} or nil
@@ -2106,10 +2175,7 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
                     complete = false
                     break
                 end
-                for index = 1, value.n do
-                    values.n = values.n + 1
-                    values[values.n] = value[index]
-                end
+                values = ls.vm.appendCallTail(values, value)
                 if value.variadic then
                     values.n = values.n + 1
                     values.unknownFrom = values.n
@@ -2122,6 +2188,9 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
         end
         if not complete then
             break
+        end
+        if not displayOnly then
+            values = ls.vm.projectPackReads(context.vm, uri, ast, ast.first[statement], 0, values)
         end
         packs[#packs+1] = values
     end
@@ -2159,6 +2228,9 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
             local value = members:result()
             returns[index] = { type = ls.vm.valueType(value), value = value }
         end
+    end
+    if not displayOnly and count > 1 and (#packs > 1 or packs[1].alternatives) then
+        signature.returnAlternatives = ls.vm.mergeReturnPacks(packs).alternatives
     end
     signature.returns = returns
     signature.returnsInferred = true

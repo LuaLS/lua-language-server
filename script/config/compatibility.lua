@@ -3,8 +3,39 @@ local M = {}
 ---@type table<string, string>
 M.keys = {}
 
+---@type table<string, boolean>
+M.retiredCodes = {
+    ['redundant-return'] = true,
+}
+
 ---@type table<string, string>
 M.codes = {
+    ['assign-type-mismatch'] = 'type-assign-mismatch',
+    ['param-type-mismatch'] = 'type-param-mismatch',
+    ['return-type-mismatch'] = 'type-return-mismatch',
+    ['cast-type-mismatch'] = 'type-cast-mismatch',
+    ['cast-local-type'] = 'type-cast-local',
+    ['undefined-field'] = 'type-undefined-field',
+    ['need-check-nil'] = 'type-need-check-nil',
+    ['inject-field'] = 'type-inject-field',
+    ['missing-fields'] = 'type-missing-fields',
+    ['missing-return-value'] = 'type-missing-return-value',
+    ['redundant-return-value'] = 'type-redundant-return-value',
+    ['duplicate-doc-param'] = 'doc-duplicate-param',
+    ['duplicate-doc-field'] = 'doc-duplicate-field',
+    ['duplicate-doc-alias'] = 'doc-duplicate-alias',
+    ['undefined-doc-name'] = 'doc-undefined-name',
+    ['undefined-doc-class'] = 'doc-undefined-class',
+    ['undefined-doc-param'] = 'doc-undefined-param',
+    ['circle-doc-class'] = 'doc-circle-class',
+    ['incomplete-signature-doc'] = 'doc-incomplete-signature',
+    ['missing-global-doc'] = 'doc-missing-global',
+    ['unknown-cast-variable'] = 'doc-unknown-cast-variable',
+    ['unknown-operator'] = 'doc-unknown-operator',
+    ['invalid-operator'] = 'doc-invalid-operator',
+    ['invalid-format-tag'] = 'doc-invalid-format-tag',
+    ['invalid-format'] = 'type-invalid-format',
+    ['missing-local-export-doc'] = 'doc-missing-local-export',
     ['no-unknown'] = 'cannot-infer-type',
     ['code-after-break'] = 'unreachable-code',
 }

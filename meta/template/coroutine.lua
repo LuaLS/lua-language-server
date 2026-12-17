@@ -1,7 +1,7 @@
 ---@meta coroutine
 
 ---#DES 'coroutine'
----@class coroutinelib
+---@class Lua.CoroutineLib
 coroutine = {}
 
 ---#DES 'coroutine.create'
@@ -17,14 +17,14 @@ function coroutine.create(f) end
 ---@nodiscard
 function coroutine.isyieldable(co) end
 ---#else
----@version >5.2
+---@version 5.3, JIT
 ---#DES 'coroutine.isyieldable'
 ---@return boolean
 ---@nodiscard
 function coroutine.isyieldable() end
 ---#end
 
----@version >5.4
+---@version 5.4, 5.5
 ---#DES 'coroutine.close'
 ---@param co thread
 ---@return boolean noerror
@@ -38,9 +38,14 @@ function coroutine.close(co) end
 ---@return ... any
 function coroutine.resume(co, val1, ...) end
 
+---#if VERSION == 5.1 then
+---#DES 'coroutine.running<5.1'
+---@return thread? running
+---#else
 ---#DES 'coroutine.running'
 ---@return thread running
 ---@return boolean ismain
+---#end
 ---@nodiscard
 function coroutine.running() end
 
@@ -55,9 +60,9 @@ function coroutine.running() end
 function coroutine.status(co) end
 
 ---#DES 'coroutine.wrap'
----@generic ...R
----@param f async fun(...): (...R)
----@return async fun(...): (...R)
+---@generic ...P, ...R
+---@param f async fun(...P): (...R)
+---@return async fun(...P): (...R)
 ---@nodiscard
 function coroutine.wrap(f) end
 

@@ -321,7 +321,6 @@ Array<string>
 * ``"redefined-label"``
 * ``"redefined-local"``
 * ``"redundant-parameter"``
-* ``"redundant-return"``
 * ``"redundant-return-value"``
 * ``"redundant-value"``
 * ``"return-type-mismatch"``
@@ -527,7 +526,6 @@ object<string, string>
     /*
     * code-after-break
     * empty-block
-    * redundant-return
     * trailing-space
     * unreachable-code
     * unused-function
@@ -656,7 +654,6 @@ object<string, string>
     /*
     * code-after-break
     * empty-block
-    * redundant-return
     * trailing-space
     * unreachable-code
     * unused-function
@@ -898,7 +895,6 @@ object<string, string>
     /*
     Enable diagnostics for return statements which are not needed because the function would exit on its own.
     */
-    "redundant-return": "Opened",
     /*
     Enable diagnostics for return statements which return an extra value which is not specified by a return annotation.
     */
@@ -1167,7 +1163,6 @@ object<string, string>
     /*
     Enable diagnostics for return statements which are not needed because the function would exit on its own.
     */
-    "redundant-return": "Hint",
     /*
     Enable diagnostics for return statements which return an extra value which is not specified by a return annotation.
     */

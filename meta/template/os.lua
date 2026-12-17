@@ -1,7 +1,7 @@
 ---@meta os
 
 ---#DES 'os'
----@class oslib
+---@class Lua.OsLib
 os = {}
 
 ---#DES 'os.clock'
@@ -9,7 +9,7 @@ os = {}
 ---@nodiscard
 function os.clock() end
 
----@class osdate
+---@class Lua.OsDate
 ---#DES 'osdate.year'
 ---@field year  integer|string
 ---#DES 'osdate.month'
@@ -30,7 +30,7 @@ function os.clock() end
 ---@field isdst boolean
 
 ---#DES 'os.date'
----@overload fun(format: "*t", time?: integer):osdate
+---@overload fun(format: "*t"|"!*t", time?: integer):Lua.OsDate
 ---@overload fun(format?: string, time?: integer):string
 ---@param format? string
 ---@param time?   integer
@@ -40,19 +40,24 @@ function os.date(format, time) end
 ---#DES 'os.difftime'
 ---@param t2 integer
 ---@param t1 integer
----@return integer
+---@return number
 ---@nodiscard
 function os.difftime(t2, t1) end
 
+---#if DISABLED 'io' and VERSION > 5.1 then
+---@alias Lua.ExitCode "exit"|"signal"
+---#end
+
 ---#DES 'os.execute'
----#if VERSION <= 5.1 and not JIT then
+---#if VERSION == 5.1 then
 ---@param command? string
 ---@return integer code
 function os.execute(command) end
 ---#else
----@param command? string
+---@overload fun(): boolean
+---@param command string
 ---@return boolean?  suc
----@return exitcode? exitcode
+---@return Lua.ExitCode? exitcode
 ---@return integer?  code
 function os.execute(command) end
 ---#end
@@ -61,7 +66,7 @@ function os.execute(command) end
 ---#DES 'os.exit<5.1'
 ---@param code? integer
 ---@return never
-function os.exit(code, close) end
+function os.exit(code) end
 ---#else
 ---#DES 'os.exit>5.2'
 ---@param code?  boolean|integer
@@ -78,18 +83,20 @@ function os.getenv(varname) end
 
 ---#DES 'os.remove'
 ---@param filename string
----@return boolean suc
+---@return boolean? suc
 ---@return string? errmsg
+---@return integer? code
 function os.remove(filename) end
 
 ---#DES 'os.rename'
 ---@param oldname string
 ---@param newname string
----@return boolean suc
+---@return boolean? suc
 ---@return string? errmsg
+---@return integer? code
 function os.rename(oldname, newname) end
 
----@alias localecategory
+---@alias Lua.LocaleCategory
 ---| "all"
 ---| "collate"
 ---| "ctype"
@@ -99,11 +106,11 @@ function os.rename(oldname, newname) end
 
 ---#DES 'os.setlocale'
 ---@param locale    string|nil
----@param category? localecategory
----@return string localecategory
+---@param category? Lua.LocaleCategory
+---@return string? localecategory
 function os.setlocale(locale, category) end
 
----@class osdateparam
+---@class Lua.OsDateParam
 ---#DES 'osdate.year'
 ---@field year  integer|string
 ---#DES 'osdate.month'
@@ -124,7 +131,7 @@ function os.setlocale(locale, category) end
 ---@field isdst boolean?
 
 ---#DES 'os.time'
----@param date? osdateparam
+---@param date? Lua.OsDateParam
 ---@return integer
 ---@nodiscard
 function os.time(date) end

@@ -34,6 +34,54 @@
 - **WHEN** 语言服务按新配置加载项目
 - **THEN** 语言服务 SHALL 将 `tools/` 作为第三个独立工作区进行项目分析
 
+### Requirement: 自动预加载保留文件数量和单文件大小限制
+
+语言服务 SHALL 保留 `Lua.workspace.maxPreload` 和 `Lua.workspace.preloadFileSize`，默认值分别为 5000 个文件和 500 KB。两项限制 SHALL 只约束服务端自主扫描时的预加载。客户端主动打开文件时，语言服务 SHALL NOT 仅因达到预加载上限而拒绝分析该文件。
+
+#### Scenario: 超出文件数上限时稳定选择文件
+- **GIVEN** 同一项目的文件、挂载和有效配置保持不变，符合预加载条件的文件数超过 `workspace.maxPreload`
+- **WHEN** 重复扫描，目录枚举顺序或并发读取和解析的完成顺序不同
+- **THEN** 自动预加载的文件集合 SHALL 保持一致，且数量 SHALL NOT 超过配置上限
+
+#### Scenario: 客户端主动打开未被预加载的文件
+- **GIVEN** 一个普通项目文件因超过单文件大小限制或文件数已达上限而未被预加载
+- **WHEN** 客户端发送该文件的 `textDocument/didOpen`
+- **THEN** 语言服务 SHALL 按正常打开流程处理该文件，用户无须提高预加载上限
+
+### Requirement: 主动打开被忽略文件时隔离语义并继承配置
+
+工作区 SHALL NOT 因为客户端打开或编辑其忽略的文件而将文件发布到该工作区的 VM。没有其他有效项目归属的被忽略文件 SHALL 按文件创建独立 Scope 和 VM，沿用忽略它的工作区对该文件生效的配置，包括路径规则。独立 Scope SHALL 加载相应的标准库和公共工具类型，SHALL NOT 扫描项目源码或挂载该工作区的 `workspace.library` 和 `workspace.shared`。
+
+#### Scenario: 同时打开同一忽略目录下的两个文件
+- **GIVEN** 工作区忽略 `vendor/`，其中 `a.lua` 和 `b.lua` 分别定义不同的全局变量和类型
+- **WHEN** 客户端依次打开这两个文件并编辑其中一个
+- **THEN** 每个文件 SHALL 支持自身的悬浮、补全和定义跳转，项目和另一个独立文件 SHALL 看不到该文件贡献的声明
+- **AND** 关闭其中一个文件后 SHALL 释放其单文件 Scope，另一个文件的查询 SHALL 继续可用
+
+#### Scenario: 保留工作区专门为忽略文件设置的规则
+- **GIVEN** 工作区指定 Lua 版本、非标准语法和 `diagnostics.ignoredFiles`，并通过路径规则调整被忽略文件的诊断
+- **WHEN** 用户打开该文件
+- **THEN** 独立 Scope SHALL 使用该路径的有效语法和诊断配置，仍按被忽略文件判断诊断是否启用
+- **AND** 这些配置 SHALL NOT 使项目、共享源码或依赖库的声明进入该文件的 VM
+
+### Requirement: 状态栏按名称显示内置库和随附库
+
+工作区悬浮列表 SHALL 用目录名展示生成的标准库，用库名展示 LuaLS 安装目录下的依赖库。项目根目录和外部库 SHALL 保留完整路径。简化名称 SHALL 仅影响展示。
+
+#### Scenario: 同时挂载内置库和外部库
+- **WHEN** 工作区包含内置标准库、LuaLS 目录下的 `3rd/bee.lua/meta` 和外部依赖库
+- **THEN** 标准库 SHALL 显示生成目录名，随附库 SHALL 显示 `bee.lua`，外部库 SHALL 显示完整路径
+
+### Requirement: VS Code 状态栏汇总独立文件
+
+状态栏启用时，VS Code 工作区列表 SHALL 将所有单文件 Scope 合并展示在一个“独立文件”分类中。分组 SHALL 仅影响展示，SHALL NOT 合并不同文件的配置、Scope 或 VM。
+
+#### Scenario: 被忽略文件与工作区外文件同时打开
+- **WHEN** 同时打开一个被忽略文件和一个不属于任何工作区的文件
+- **THEN** 状态栏 SHALL 只显示一个“独立文件”分类，普通项目 SHALL 仍分别列出
+- **WHEN** 逐个关闭这些独立文件
+- **THEN** 只要还有独立文件，分类 SHALL 保留，最后一个独立文件关闭后 SHALL 不再显示该分类
+
 ### Requirement: 父工作区自动排除嵌套工作区
 
 同一份 `workspace.folders` 列出的目录存在嵌套关系时，项目文件 SHALL 归属于包含它的最内层工作区，与列表顺序无关。父工作区 SHALL 在项目扫描和后续文件变更处理中自动排除嵌套工作区的目录。该规则 SHALL 保留显式库挂载、目录配置继承和元编程的客户端工作区读取范围。

@@ -228,7 +228,7 @@ end
             errors[#errors+1] = diag.message
         elseif diag.code == 'missing-return' then
             missing[#missing+1] = { diag.start, diag.finish }
-        elseif diag.code == 'param-type-mismatch' then
+        elseif diag.code == 'type-param-mismatch' then
             mismatches[#mismatches+1] = { diag.start, diag.finish }
         end
     end
@@ -313,9 +313,9 @@ return values, table.<?create?>(<?'invalid'?>, 2)
 
         local missing, mismatches = {}, {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-            if diag.code == 'undefined-field' then
+            if diag.code == 'type-undefined-field' then
                 missing[#missing+1] = { diag.start, diag.finish }
-            elseif diag.code == 'param-type-mismatch' then
+            elseif diag.code == 'type-param-mismatch' then
                 mismatches[#mismatches+1] = { diag.start, diag.finish }
             end
         end
@@ -334,6 +334,38 @@ return values, table.<?create?>(<?'invalid'?>, 2)
         scope.roots = {}
     end)
 end
+
+TEST_FRAME([[
+local function count(...)
+    return select('#', ...)
+end
+local n = select('#', 1, 2)
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local root
+    for _, item in ipairs(scope.roots) do
+        if item.kind == 'builtin' then
+            root = item
+            break
+        end
+    end
+    local basic <close> = test.openBuiltin(scope, assert(root).uri / 'basic.lua')
+    local ast = assert(scope:awaitSnapshot(uri))
+    local calls = 0
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'call' then
+            local value, complete = scope.vm:evaluate(uri, node)
+            lt.assertEquals(complete, true)
+            lt.assertEquals(ls.vm.valueType(value), 'integer')
+            calls = calls + 1
+        end
+    end
+    lt.assertEquals(calls, 2)
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diag.code ~= 'redundant-parameter', diag.message)
+    end
+    scope.roots = {}
+end)
 
 TEST_FRAME([[
 collectgarbage('param', 'pause', 200)
@@ -365,7 +397,7 @@ collectgarbage('not-an-opt')
     end
     local mismatches = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-        if diag.code == 'param-type-mismatch' then
+        if diag.code == 'type-param-mismatch' then
             mismatches[#mismatches+1] = diag
         end
     end
@@ -398,6 +430,7 @@ end
 
     local basicUri = metaRoot.uri / 'basic.lua'
     local ioUri = metaRoot.uri / 'io.lua'
+    local tools <close> = test.openBuiltin(scope, metaRoot.uri / 'tools.lua')
     local packageUri = metaRoot.uri / 'package.lua'
     local basicFile <close> = ls.file.setServerText(basicUri, assert(ls.afs.read(basicUri)))
     local ioFile <close> = ls.file.setServerText(ioUri, assert(ls.afs.read(ioUri)))
@@ -414,7 +447,7 @@ end
         ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
     end
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-        assert(diag.code ~= 'param-type-mismatch', 'param-type-mismatch should NOT fire: {}' % { diag.message })
+        assert(diag.code ~= 'type-param-mismatch', 'param-type-mismatch should NOT fire: {}' % { diag.message })
     end
 
     for _, metaUri in ipairs(metaUris) do

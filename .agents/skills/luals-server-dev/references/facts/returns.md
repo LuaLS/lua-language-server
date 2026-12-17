@@ -2,6 +2,20 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 未注解函数的签名回放（2026-12-16）
+
+- 断言：只保留原形参注解时，仍有 105/252 个样本函数含未知返回槽。条件分支由其他参数控制时，直接采用下游形参契约可把合法输入推窄。
+- 证据：[签名盲测、布尔联合计分与条件调用反例](../../../../docs/v4-trial-2026-12-16.md#未注解函数的签名盲测)。正反序查询的形参与返回槽类型名一致。递归函数 `next_byte` 的内部推断完成标志有差异。
+- 代码：`script/vm/signature.lua` 的 `inferReturns`、`signatureForDisplay`，`script/vm/signature-context.lua` 的 `contextParameter` 和 `script/vm/signature-overload.lua` 的 `signatureForCall`。
+- 状态：独立实验。原注解只作为对照，名称匹配不等价于语义正确。未改变正式推断策略。
+
+## 尾部空返回与旧诊断 ID（2026-12-16）
+
+- 断言：函数末尾空返回不再产生内置 `redundant-return`。声明必需返回值时仍报告 `missing-return-value`。旧配置和下一行抑制注解都不抑制 `redundant-return-value`。旧注解中的名称单独报告 `unknown-diag-code`，文案指出诊断已移除。
+- 证据：`test/feature/diagnostic-vm.lua` 覆盖未注解、必需、可选和变参返回值以及旧 ID。旧抑制注解与多余返回值同时存在时，验证两个范围和已移除提示的文案。移除前空返回在字节范围 23 至 29 触发一条 Hint，移除后为零条。`test/feature/completion-vm.lua` 和 `test/tools/configuration.lua` 验证诊断名补全、扩展设置及中英文配置 schema。
+- 代码：`script/config/compatibility.lua` 把已移除的 ID 与改名映射分开，`script/feature/diagnostic/providers/unknown-diag-code.lua` 对该历史名称提供已移除提示。
+- 状态：成立（2026-12-16）。
+
 ## 声明不正常返回（2026-12-13）
 
 - 断言：固定返回槽显式声明 `never` 时，稳定局部调用没有正常后继。常规零返回值函数仍可继续执行。变参尾槽、可选值或仍有可用值的联合不截断路径。重载只在对应签名上保留终止标记。
@@ -475,7 +489,7 @@
 
 - 断言：两条诊断只报告正常可达的自然落尾。显式签名要求必需返回时报告 `missing-return`；可空签名不要求显式返回。未声明返回契约时，任一可达出口带值且另有路径自然落尾，报告 `implicit-return`（默认 Warning，可单独关闭）。裸 `return` 与 `return nil` 的出口不报告；裸返回不掩盖其他自然落尾。只有零值或未知返回数量的调用、不可达返回及内层函数的返回不作带值证据。确定不落尾的循环与已知 `noreturn` 不报告。对用于明确无值出口的尾部裸 `return` 不同时报告 `redundant-return`。
 - 证据：`test/feature/diagnostic-vm.lua`（两码区分与精确范围、级别、独立关闭、可空返回契约、裸或显式 nil 与自然落尾共存、零值或未知调用、不可达分支、嵌套函数和 `noreturn`）；`test/vm/evaluation.lua`（自然落尾的返回推断仍保留 `nil`）。
-- 代码：`script/feature/diagnostic/return-visitor.lua`、`script/feature/diagnostic/providers/missing-return.lua`、`script/feature/diagnostic/providers/redundant-return.lua`；复用 `script/vm/flow.lua` 的 `returnFlows` 和正常出口复核。
+- 代码：`script/feature/diagnostic/return-visitor.lua`、`script/feature/diagnostic/providers/missing-return.lua`（当时另有冗余空返回检查，2026-12-16 已移除）；复用 `script/vm/flow.lua` 的 `returnFlows` 和正常出口复核。
 - 状态：成立（2026-12-11）；全量启用测试通过。
 
 ## 诊断：返回的局部新表保留固定键写入证据
@@ -491,3 +505,11 @@
 - 证据：`test/vm/function-context.lua`、`test/feature/hover.lua` 的 identity 用例。
 - 代码：`script/vm/signature-context.lua`、`script/vm/signature.lua`。
 - 状态：定向测试通过。
+
+## 字面量重载与参数检查（2026-12-16）
+
+- 断言：字面量重载带有可选尾参时胜过同样合法的普通字符串单参重载。若只有宽签名能接受完整调用，使用宽签名。没有合法重载时，确定的模式名仍能选出旧模式返回值，并将诊断定位到缺参的调用或多余、类型错误的实参。没有字面量命中时保留原有回退。
+- 反例：旧版数量检查对所有重载取上下限，导致三个多余实参中只报告最后一个。只改重载排序仍会漏报。单独改参数检查又暴露了正式模板中计数重载漏写变参的问题。末位裸变参可能为空，也可能提供多个值，括号中的变参只传一个值。
+- 证据：`test/vm/evaluation.lua`、`test/feature/diagnostic/signature-pack.lua`、`test/feature/completion-vm.lua`、`test/feature/diagnostic/deprecated-meta.lua`。
+- 代码：`script/vm/signature-overload.lua`、`script/vm/signature-literal.lua`、`script/feature/diagnostic/signature-info.lua`、`meta/template/basic.lua`。
+- 状态：求值、补全、参数诊断和生成标准库的定向测试通过。

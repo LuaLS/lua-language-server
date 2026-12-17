@@ -266,7 +266,7 @@ local function deprecatedProvider(param, callback)
             if deprecated then
                 local rangeNode = node
                 if kind == 'field' or kind == 'method' then
-                    rangeNode = ast.next[ast.first[node]]
+                    rangeNode = ast.next[ast.first[node]] or node
                 end
                 local start, finish = guide.getRange(ast, rangeNode)
                 callback {

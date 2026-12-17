@@ -1,4 +1,5 @@
 local define  = require 'feature.diagnostic.define'
+local compatibility = require 'config.compatibility'
 local disable = require 'feature.diagnostic.disable'
 local track = require 'feature.diagnostic.generation'
 
@@ -29,6 +30,7 @@ local track = require 'feature.diagnostic.generation'
 ---@field positionConverter PositionConverter
 ---@field annotations? Feature.Diagnostic.AnnotationScope
 ---@field getCallable async fun(node: integer): VM.Value?
+---@field parameterOverloads? table<integer, VM.OverloadSet>
 ---@field blocks? Feature.Diagnostic.BlockScope
 ---@field globals? Feature.Diagnostic.GlobalScope
 ---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
@@ -114,7 +116,7 @@ local function makeFilter(document, scope, uri, snapshot)
 
     return function (diag, isSyntax, inBlock)
         if inBlock then return false end
-        if disables[diag.code] then
+        if define.matchesAny(disables, diag.code) then
             return true
         end
         local row = positionConverter:offsetToPosition(diag.start)
@@ -159,12 +161,12 @@ local function indexNodes(ast)
     return nodes
 end
 
-local metaChecks = {
+local metaChecks = compatibility.canonicalize(compatibility.codes, {
     ['assign-type-mismatch'] = true, ['param-type-mismatch'] = true,
     ['return-type-mismatch'] = true, ['missing-parameter'] = true,
     ['redundant-parameter'] = true, ['missing-return'] = true,
     ['missing-return-value'] = true, ['redundant-return-value'] = true,
-}
+})
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -191,11 +193,12 @@ local function checkBlocks(param, accept, opened)
     }
     local ranges = disable.buildRanges(ast, param.positionConverter)
     local function emit(diag)
+        diag.code = define.canonicalName(diag.code)
         local row = param.positionConverter:offsetToPosition(diag.start)
         for _, entry in ipairs(entries) do
             local b = entry.block
             if diag.start >= b.start and diag.start <= b.bodyStart + #b.body then
-                if not disable.isDisabled(ranges, row, diag.code, false, b.bodyStart) then
+                if not disable.isDisabled(ranges, row, diag.code, define.isSyntax(diag.code), b.bodyStart) then
                     accept(diag, true)
                 end
                 return
@@ -206,7 +209,7 @@ local function checkBlocks(param, accept, opened)
     require('metaprogram.capabilities')(vm, inner, entries, emit)
     for _, provider in ipairs(providers) do
         local name = provider.code
-        if name and metaChecks[name] and acceptsFile(param.scope, uri, name, opened) then
+        if name and metaChecks[define.canonicalName(name)] and acceptsFile(param.scope, uri, name, opened) then
             provider.callback(checks, emit)
         end
     end
@@ -243,6 +246,7 @@ function ls.feature.diagnostic(uri, partialPush)
         beforeQuery()
         local value = scope.vm:evaluate(uri, node)
         local callable = ls.vm.resolveCallable(scope.vm, value)
+        callable = ls.vm.callSiteParameters(scope.vm, uri, snapshot, node, callable)
         callees[node] = callable or false
         return callable
     end
@@ -269,7 +273,7 @@ function ls.feature.diagnostic(uri, partialPush)
     local accepted = {}
     local function accept(diag, inBlock)
         diag.code = define.canonicalName(diag.code)
-        local isSyntax = diag.data == 'syntax'
+        local isSyntax = diag.data == 'syntax' and define.isSyntax(diag.code)
         if isDisabled(diag, isSyntax, inBlock) then
             return
         end
@@ -312,6 +316,7 @@ function ls.feature.diagnostic(uri, partialPush)
 
     checkBlocks(param, accept, opened)
     require 'metaprogram.providers'.diagnostic(param, accept, function (name)
+        name = define.canonicalName(name)
         return (not define.diagnosticDatas[name] or define.metaRules[name]) and acceptsFile(scope, uri, name, opened)
     end)
     return results
@@ -396,7 +401,6 @@ require 'feature.diagnostic.scope'
 require 'feature.diagnostic.providers.binding'
 require 'feature.diagnostic.providers.empty-block'
 require 'feature.diagnostic.providers.trailing-space'
-require 'feature.diagnostic.providers.redundant-return'
 require 'feature.diagnostic.providers.unreachable-code'
 require 'feature.diagnostic.providers.unknown-diag-code'
 require 'feature.diagnostic.providers.operator'
@@ -434,6 +438,7 @@ require 'feature.diagnostic.providers.discard-returns'
 require 'feature.diagnostic.providers.await-in-sync'
 require 'feature.diagnostic.providers.global-in-nil-env'
 require 'feature.diagnostic.providers.deprecated'
+require 'feature.diagnostic.providers.version-mismatch'
 require 'feature.diagnostic.providers.missing-parameter'
 require 'feature.diagnostic.providers.redundant-parameter'
 require 'feature.diagnostic.providers.missing-fields'

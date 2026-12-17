@@ -5,6 +5,7 @@ return item.x, item.y, item.tag
 ]], function (_, uri, scope)
     scope:buildRoots({})
     local root = scope.roots[1]
+    local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
     local builtin = scope.roots[2].uri / 'package.lua'
     local library <close> = ls.file.setServerText(builtin, assert(ls.afs.read(builtin)))
     local factory = root.uri / 'factory.lua'

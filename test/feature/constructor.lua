@@ -5,26 +5,26 @@ local Product = {}
 ---@param name string
 ---@param count? integer
 function Product:setup(name, count) end
----@type Constructor<Product, 'setup'>
+---@type Lua.Constructor<Product, 'setup'>
 local make
 local item = make('ok', 2)
 make('ok')
 make(false)
 make()
 make('name', 1, 2)
----@overload Constructor<Product, 'setup'>
+---@overload Lua.Constructor<Product, 'setup'>
 local function build(...) end
 local other = build('ok')
 build(42)
 ---@class Builder
----@overload Constructor<Product, 'setup'>
+---@overload Lua.Constructor<Product, 'setup'>
 ---@type Builder
 local builder
 builder(true)
 return item.id
 ]], function (_, uri, scope)
     scope:buildRoots({})
-    local builtin = scope.roots[2].uri / 'builtin.lua'
+    local builtin = scope.roots[2].uri / 'tools.lua'
     local library <close> = ls.file.setServerText(builtin, assert(ls.afs.read(builtin)))
     assert(scope:awaitSnapshot(builtin))
     local document = assert(scope:getDocument(uri))
@@ -58,7 +58,7 @@ return item.id
     local mismatches = {}
     local missing, redundant = 0, 0
     for _, diagnostic in ipairs(ls.feature.diagnostic(uri)) do
-        if diagnostic.code == 'param-type-mismatch' then
+        if diagnostic.code == 'type-param-mismatch' then
             mismatches[#mismatches+1] = diagnostic.start
         elseif diagnostic.code == 'missing-parameter' then
             missing = missing + 1
@@ -86,7 +86,7 @@ local BaseWidget = {}
 function BaseWidget:__init(name) end
 
 ---@class Widget: BaseWidget
----@overload Constructor<Widget, '__alloc'>
+---@overload Lua.Constructor<Widget, '__alloc'>
 ---@field id integer
 local Widget = {}
 ---@param size integer
@@ -107,7 +107,7 @@ gc(1)
 
 ---@generic T
 ---@param className `T`
----@return Constructor<T, '__init', fun(): T> & T
+---@return Lua.Constructor<T, '__init', fun(): T> & T
 local function allocate(className) end
 local second = allocate('Widget')
 local secondId = second.id
@@ -123,7 +123,7 @@ return made.id
 ]], function (_, uri, scope)
     scope:buildRoots({})
     local root = scope.roots[1]
-    local builtin = scope.roots[2].uri / 'builtin.lua'
+    local builtin = scope.roots[2].uri / 'tools.lua'
     local packageUri = scope.roots[2].uri / 'package.lua'
     local library <close> = ls.file.setServerText(builtin, assert(ls.afs.read(builtin)))
     local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
@@ -197,7 +197,7 @@ New = require 'class'.new
     ls.file.setClientText(uri, text, file.clientVersion + 1)
     local errors = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-        if diag.code == 'missing-parameter' or diag.code == 'param-type-mismatch'
+        if diag.code == 'missing-parameter' or diag.code == 'type-param-mismatch'
         or diag.code == 'redundant-parameter' then
             errors[diag.code] = (errors[diag.code] or 0) + 1
         end
@@ -205,7 +205,7 @@ New = require 'class'.new
     file:removeByClient()
     lt.assertEquals(errors, {
         ['missing-parameter'] = 1,
-        ['param-type-mismatch'] = 1,
+        ['type-param-mismatch'] = 1,
         ['redundant-parameter'] = 1,
     })
     for _, path in ipairs(paths) do

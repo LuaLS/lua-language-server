@@ -6,6 +6,23 @@ local lastReporting
 ---@type Timer?
 local lastTimer
 
+---@param root Scope.Root
+---@return string
+local function rootLabel(root)
+    local path = ls.uri.decode(root.uri)
+    if root.kind == 'builtin' then
+        return ls.path.basename(path)
+    end
+    if root.kind == 'library' and ls.uri.relativePath(root.uri, ls.env.ROOT_URI) then
+        local name = ls.path.basename(path)
+        if name == 'meta' then
+            return ls.path.basename(ls.path.dirname(path))
+        end
+        return name
+    end
+    return path
+end
+
 local function makeToolTips()
     local document = require 'scope.document'
     local lines = {}
@@ -15,10 +32,23 @@ local function makeToolTips()
     lines[#lines+1] = '语法树数量：{}' % { ls.scope.countSnapshots() }
 
     lines[#lines+1] = '工作区：'
-    for i, scope in ipairs(ls.scope.all) do
-        lines[#lines+1] = ('%d. %s'):format(i, scope.name)
-        for _, root in ipairs(scope.roots) do
-            lines[#lines+1] = '  - ' .. ls.uri.decode(root.uri)
+    local projects = 0
+    local files = {}
+    for _, scope in ipairs(ls.scope.all) do
+        if scope.standalone then
+            files[#files+1] = ls.uri.decode(scope.uri)
+        else
+            projects = projects + 1
+            lines[#lines+1] = '{}. {}' % { projects, scope.name }
+            for _, root in ipairs(scope.roots) do
+                lines[#lines+1] = '  - ' .. rootLabel(root)
+            end
+        end
+    end
+    if #files > 0 then
+        lines[#lines+1] = '{}. 独立文件' % { projects + 1 }
+        for _, path in ipairs(files) do
+            lines[#lines+1] = '  - ' .. path
         end
     end
 

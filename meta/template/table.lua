@@ -1,7 +1,7 @@
 ---@meta table
 
 ---#DES 'table'
----@class tablelib
+---@class Lua.TableLib
 table = {}
 
 ---#DES 'table.concat'
@@ -13,14 +13,13 @@ table = {}
 ---@nodiscard
 function table.concat(list, sep, i, j) end
 
----#if VERSION >= 5.5 then
+---@version 5.5
 ---#DES 'table.create'
 ---@param nseq integer
 ---@param nrec? integer
 ---@return table
 ---@nodiscard
 function table.create(nseq, nrec) end
----#end
 
 ---#DES 'table.insert'
 ---@generic T
@@ -30,14 +29,14 @@ function table.create(nseq, nrec) end
 ---@param value T
 function table.insert(list, pos, value) end
 
----@version <5.1
+---@version 5.1, JIT
 ---#DES 'table.maxn'
 ---@param table table
 ---@return integer
 ---@nodiscard
 function table.maxn(table) end
 
----@version >5.3
+---@version 5.3, 5.4, 5.5, JIT
 ---#DES 'table.move'
 ---@generic T: table
 ---@param a1  T
@@ -48,7 +47,7 @@ function table.maxn(table) end
 ---@return T a2
 function table.move(a1, f, e, t, a2) end
 
----@version >5.2, JIT
+---@version 5.2, 5.3, 5.4, 5.5
 ---#DES 'table.pack'
 ---@param ...T any
 ---@return T & { n: integer }
@@ -57,10 +56,19 @@ function table.pack(...) end
 
 ---#DES 'table.remove'
 ---@generic T
+---@overload fun(list: T[]): T
 ---@param list T[]
----@param pos? integer
----@return T
+---@param pos integer
+---@return T?
 function table.remove(list, pos) end
+
+---@version 5.1
+---#DES 'table.setn'
+---@deprecated
+---@param list table
+---@param n integer
+---@return never
+function table.setn(list, n) end
 
 ---#DES 'table.sort'
 ---@generic T
@@ -68,7 +76,7 @@ function table.remove(list, pos) end
 ---@param comp? fun(a: T, b: T):boolean
 function table.sort(list, comp) end
 
----@version >5.2, JIT
+---@version 5.2, 5.3, 5.4, 5.5
 ---#DES 'table.unpack'
 ---@generic T: any[]
 ---@param list T
@@ -78,25 +86,25 @@ function table.sort(list, comp) end
 ---@nodiscard
 function table.unpack(list, i, j) end
 
----@version <5.1, JIT
+---@version 5.1, JIT
 ---#DES 'table.foreach'
 ---@generic T
 ---@param list any
----@param callback fun(key: string, value: any):T|nil
+---@param callback fun(key: any, value: any):T|nil
 ---@return T|nil
 ---@deprecated
 function table.foreach(list, callback) end
 
----@version <5.1, JIT
+---@version 5.1, JIT
 ---#DES 'table.foreachi'
 ---@generic T
 ---@param list any
----@param callback fun(key: string, value: any):T|nil
+---@param callback fun(key: integer, value: any):T|nil
 ---@return T|nil
 ---@deprecated
 function table.foreachi(list, callback) end
 
----@version <5.1, JIT
+---@version 5.1, JIT
 ---#DES 'table.getn'
 ---@generic T
 ---@param list T[]

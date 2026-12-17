@@ -363,3 +363,9 @@
 - 证据：`test/feature/diagnostic-vm.lua` 的 duplicate-set-field 定向用例。
 - 代码：`script/feature/diagnostic/providers/duplicate-set-field.lua`。
 - 状态：成立。只在能直接确定接收者和字段名时检查。
+
+## 比较和动态下标的计算预算（2026-12-17）
+
+- 在 5,000 个目标成员中仅最后一项匹配，比较返回未确定。复用同一个比较上下文再查首项，返回相容。已有决定性反例时仍可返回不相容。
+- 1,024 项数组的动态整数下标读取未完成。交换查询顺序后，首尾固定下标仍分别读出整数和字符串。
+- 证据见 `test/vm/budget.lua`、`test/feature/diagnostic/compatibility.lua`。代码见 `script/vm/type.lua`、`script/vm/field.lua`。

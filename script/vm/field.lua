@@ -1,3 +1,5 @@
+local ARRAY_ELEMENT_LIMIT = 512
+
 local guide = require 'parser.guide'
 ---@type VM.AnnotationHelpers
 local annotation = require 'vm.annotation'
@@ -55,8 +57,8 @@ local function evaluateIndexTableField(abstract, key, queryStatus)
             return evaluateIndexTableField(abstract, member, queryStatus)
         end)
     end
-    if isDynamicFieldKey(key) then
-        assert(key ~= nil)
+    if key == nil then return nil, not queryStatus, 'missing' end
+    if isDynamicFieldKey(key) or ls.vm.asType(key)?.classes then
         local fields = abstract.indexers or {}
         if abstract.indexer then
             fields = { { key = abstract.indexer[1], value = abstract.indexer[2] } }
@@ -356,9 +358,10 @@ end
 ---@param base table
 ---@param currentFunctionOnly? boolean
 ---@param requireCertain? boolean
+---@param sequence? boolean
 ---@return VM.ReachableFieldWrite[]? writes
 ---@return boolean complete
-local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunctionOnly, requireCertain)
+local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunctionOnly, requireCertain, sequence)
     local graph = assert(context.vm:getGraph(uri))
     local offset = guide.getRange(ast, nodeId)
     local readScope = graph.fieldReadScopes[nodeId] or ast.root
@@ -408,7 +411,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
                 end
             end
             matches = memberMatch
-            local readReceiver = ast.first[nodeId]
+            local readReceiver = sequence and nodeId or ast.first[nodeId]
             local readBinding = readReceiver and ast.kind[readReceiver] == 'read' and graph.definitions[readReceiver]
             local writeBinding = receiver and ast.kind[receiver] == 'read' and graph.definitions[receiver]
             local readSources = readReceiver and graph.valueReads[readReceiver]
@@ -436,6 +439,12 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
                     conditional = not sameRead
                 end
             end
+        end
+        if sequence then
+            local binding = graph.definitions[nodeId]
+            local direct = binding and graph.definitions[receiver] == binding and not graph.reassignedLocals[binding]
+            if not direct and not rawequal(writtenBase, base) then return true end
+            matches, unknownBase = true, false
         end
         if unknownBase or matches then
             local writtenKey, complete
@@ -796,14 +805,25 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         return value, complete, status
     end
     local candidates, seen = {}, {}
-    for candidate in pairs(base) do
+    local elements = 0
+    local function collect(candidate)
+        if type(candidate) == 'number' then
+            elements = elements + 1
+            if elements > ARRAY_ELEMENT_LIMIT and canMatch(key, candidate) ~= false then
+                return false
+            end
+        end
         candidates[#candidates+1] = candidate
         seen[candidate] = true
+        return true
+    end
+    for candidate in pairs(base) do
+        if not collect(candidate) then return nil, false, 'unknown' end
     end
     for _, write in ipairs(writes) do
-        if not isDynamicFieldKey(write.key) and not ls.vm.asUnion(write.key) and not seen[write.key] then
-            candidates[#candidates+1] = write.key
-            seen[write.key] = true
+        if not isDynamicFieldKey(write.key) and not ls.vm.asUnion(write.key)
+        and not seen[write.key] and not collect(write.key) then
+            return nil, false, 'unknown'
         end
     end
     local keyOrder = { number = 1, string = 2, boolean = 3 }
@@ -884,6 +904,46 @@ local function attachExportRecord(vm, class, record)
             class.exportRecord = record
         end
     end
+end
+
+--- 解包前按实际表读点应用数值键的可达写入，不修改共享类型。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node? integer
+---@param pack VM.ValuePack
+---@return VM.ValuePack?
+function ls.vm.sequenceAtRead(context, uri, ast, node, pack)
+    if ast.kind[node] ~= 'read' then return pack end
+    local graph = context.vm:getGraph(uri)
+    if not graph or not graph.fieldReadWrites[node] and #graph.fieldWrites == 0 then return pack end
+    local base, complete = ls.vm.evaluateNode(context, uri, node)
+    if not complete or type(base) ~= 'table' then return nil end
+    local writes = relevantFieldWrites(context, uri, ast, node, base, nil, nil, true)
+    if not writes then return nil end
+    local keys = {}
+    for _, write in ipairs(writes) do
+        if type(write.key) == 'number' then
+            keys[write.key] = true
+        elseif isDynamicFieldKey(write.key) or ls.vm.asUnion(write.key) or write.key == 'n' then
+            return nil
+        end
+    end
+    if not next(keys) then return pack end
+    local updated = {}
+    for i, branch in ipairs(pack.alternatives or { pack }) do
+        local copy = table.move(branch, 1, branch.n, 1, { n = branch.n, variadic = branch.variadic })
+        for key in pairs(keys) do
+            if key >= 1 and key <= branch.n then
+                local value, ready = evaluateRawField(context, uri, ast, node, branch, key, false, { writes = writes })
+                if not ready then return nil end
+                copy[key] = value
+            end
+        end
+        updated[i] = copy
+    end
+    if #updated == 1 then return updated[1] end
+    return ls.vm.mergeReturnPacks(updated)
 end
 
 --- 将当前读点的普通表值及可确定字段写入抽象为记录或固定元组。
@@ -2077,6 +2137,27 @@ function M:getGlobalClassInitializer(uri, binding)
     return fields
 end
 
+--- 为键求值未完成的局部索引读取提供声明预览，不发布为语义结果。
+---@param uri Uri
+---@param declaration integer
+---@return VM.Value?
+function M:getIndexReadPreview(uri, declaration)
+    local ast = self.files[uri]
+    local graph = self:getGraph(uri)
+    if not ast or not graph or graph.reassignedLocals[declaration] or graph.capturedWrites[declaration]
+    or graph.declaredTypes[declaration] then return nil end
+    local node = graph.declaredInitializers[declaration]
+    if ast.kind[node] ~= 'field' or ast.kind[ast.next[ast.first[node]]] == 'field-name' then return nil end
+    local value, complete = self:evaluate(uri, ast.first[node])
+    if not complete then return nil end
+    local abstract = ls.vm.asType((ls.vm.expandAliases(value)))
+    if not abstract?.indexer or abstract.fields or abstract.indexers then return nil end
+    local members = ls.vm.createUnion()
+    members:add(abstract.indexer[2])
+    members:add(nil)
+    return members:result()
+end
+
 --- 导航允许从唯一的静态写入取得展示值。共享表的其他文件仍可能补写成员，
 --- 因而不能把该初始化值当作完整的读点值存入流分析缓存。
 ---@param uri Uri
@@ -2102,6 +2183,16 @@ function M:evaluateForNavigation(uri, nodeId, forHover)
         return value, true
     end
     if forHover then
+        local receiver = ast.first[nodeId]
+        local declaration = ast.kind[receiver] == 'read' and self:getBindings(uri)?.definitions[receiver]
+        if declaration and ast.kind[nodeId] == 'field' then
+            local preview = self:getIndexReadPreview(uri, declaration)
+            if preview then
+                local base = ls.vm.splitNil(preview)
+                local member, ready = ls.vm.evaluateTypeField(self, base, ast.data[ast.next[receiver]], uri)
+                if ready then return member, true, true end
+            end
+        end
         local candidate = self:getCandidateSignature(uri, nodeId)
         if candidate then
             return candidate, true, true

@@ -1,9 +1,9 @@
----#if VERSION ~= 5.2 then DISABLE() end
+---#LIBRARY '5.2'
 ---@meta bit32
 
 ---@version 5.2
 ---#DES 'bit32'
----@class bit32lib
+---@class Lua.Bit32Lib
 bit32 = {}
 
 ---#DES 'bit32.arshift'
@@ -14,6 +14,7 @@ bit32 = {}
 function bit32.arshift(x, disp) end
 
 ---#DES 'bit32.band'
+---@param ... integer
 ---@return integer
 ---@nodiscard
 function bit32.band(...) end
@@ -25,16 +26,19 @@ function bit32.band(...) end
 function bit32.bnot(x) end
 
 ---#DES 'bit32.bor'
+---@param ... integer
 ---@return integer
 ---@nodiscard
 function bit32.bor(...) end
 
 ---#DES 'bit32.btest'
+---@param ... integer
 ---@return boolean
 ---@nodiscard
 function bit32.btest(...) end
 
 ---#DES 'bit32.bxor'
+---@param ... integer
 ---@return integer
 ---@nodiscard
 function bit32.bxor(...) end
@@ -52,6 +56,7 @@ function bit32.extract(n, field, width) end
 ---@param v integer
 ---@param field  integer
 ---@param width? integer
+---@return integer
 ---@nodiscard
 function bit32.replace(n, v, field, width) end
 

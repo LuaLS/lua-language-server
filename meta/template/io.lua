@@ -1,16 +1,16 @@
 ---@meta io
 
 ---#DES 'io'
----@class iolib
+---@class Lua.IoLib
 ---#DES 'io.stdin'
----@field stdin  file*
+---@field stdin  Lua.File
 ---#DES 'io.stdout'
----@field stdout file*
+---@field stdout Lua.File
 ---#DES 'io.stderr'
----@field stderr file*
+---@field stderr Lua.File
 io = {}
 
----@alias openmode
+---@alias Lua.OpenMode
 ---| "r"   # ---#DESTAIL 'openmode.r'
 ---| "w"   # ---#DESTAIL 'openmode.w'
 ---| "a"   # ---#DESTAIL 'openmode.a'
@@ -25,147 +25,217 @@ io = {}
 ---| "a+b" # ---#DESTAIL 'openmode.a+b'
 
 ---#DES 'io.close'
----@param file? file*
+---@param file? Lua.File
 ---@return boolean?  suc
----@return exitcode? exitcode
+---@return Lua.ExitCode? exitcode
 ---@return integer?  code
 function io.close(file) end
 
 ---#DES 'io.flush'
+---@return boolean? success
+---@return string? errmsg
+---@return integer? code
 function io.flush() end
 
 ---#DES 'io.input'
----@overload fun():file*
----@param file string|file*
+---@overload fun():Lua.File
+---@param file string|Lua.File
+---@return Lua.File
 function io.input(file) end
 
+---@alias Lua.LineIterator fun(): (any, ...: any)
+
+---#if VERSION >= 5.4 then
+---#DES 'io.lines>5.4'
+---#else
 ---#DES 'io.lines'
----@param filename string?
----@param ... readmode
----@return fun():any, ...
+---#end
+---#if VERSION == 5.1 and not JIT then
+---@param filename? string
+---@return Lua.LineIterator
+function io.lines(filename) end
+---#elseif VERSION >= 5.4 then
+---@overload fun(): Lua.LineIterator
+---@overload fun(filename: nil, ...: Lua.ReadMode): Lua.LineIterator
+---@overload fun(filename: string, ...: Lua.ReadMode): (Lua.LineIterator, nil, nil, Lua.File)
+function io.lines(...) end
+---#else
+---@param filename? string
+---@param ... Lua.ReadMode
+---@return Lua.LineIterator
 function io.lines(filename, ...) end
+---#end
 
 ---#DES 'io.open'
 ---@param filename string
----@param mode?    openmode
----@return file*?
+---@param mode?    Lua.OpenMode
+---@return Lua.File?
 ---@return string? errmsg
+---@return integer? code
 ---@nodiscard
 function io.open(filename, mode) end
 
 ---#DES 'io.output'
----@overload fun():file*
----@param file string|file*
+---@overload fun():Lua.File
+---@param file string|Lua.File
+---@return Lua.File
 function io.output(file) end
 
----@alias popenmode
+---@alias Lua.PopenMode
 ---| "r" # ---#DESTAIL 'popenmode.r'
 ---| "w" # ---#DESTAIL 'popenmode.w'
 
 ---#DES 'io.popen'
 ---@param prog  string
----@param mode? popenmode
----@return file*?
+---@param mode? Lua.PopenMode
+---@return Lua.File?
 ---@return string? errmsg
 function io.popen(prog, mode) end
 
 ---#DES 'io.read'
----@alias ReadOption integer | "l" | "L" | "n" | "a"
----@param ... ReadOption
----@return any
----@return ... any
+---@alias Lua.ReadOption Lua.ReadMode
+---@overload fun(): string?
+---@overload fun(format: integer): string?
+---#if VERSION >= 5.3 or JIT then
+---@overload fun(format: 'n'|'*n'): number?
+---@overload fun(format: 'a'|'*a'): string
+---@overload fun(format: 'l'|'*l'|'L'|'*L'): string?
+---#elseif VERSION == 5.2 then
+---@overload fun(format: '*n'): number?
+---@overload fun(format: '*a'): string
+---@overload fun(format: '*l'|'*L'): string?
+---#else
+---@overload fun(format: '*n'): number?
+---@overload fun(format: '*a'): string
+---@overload fun(format: '*l'): string?
+---#end
+---@overload fun(first: Lua.ReadMode, second: Lua.ReadMode, ...: Lua.ReadMode): (any, ...: any)
 ---@nodiscard
 function io.read(...) end
 
 ---#DES 'io.tmpfile'
----@return file*
+---@return Lua.File
 ---@nodiscard
 function io.tmpfile() end
 
----@alias filetype
+---@alias Lua.FileType
 ---| "file"        # ---#DESTAIL 'filetype.file'
 ---| "closed file" # ---#DESTAIL 'filetype.closed file'
----| `nil`         # ---#DESTAIL 'filetype.nil'
+---| nil         # ---#DESTAIL 'filetype.nil'
 
 ---#DES 'io.type'
----@param file file*
----@return filetype
+---@param file any
+---@return Lua.FileType
 ---@nodiscard
 function io.type(file) end
 
 ---#DES 'io.write'
----@return file*
+---@param ... string|number
+---#if VERSION == 5.1 then
+---@return boolean? success
+---#else
+---@return Lua.File? file
+---#end
 ---@return string? errmsg
+---@return integer? code
 function io.write(...) end
 
 ---#DES 'file'
----@class file*
+---@class Lua.File
 local file = {}
 
----@alias readmode integer|string
----#if VERSION >= 5.3 then
+---@alias Lua.ReadMode integer
+---| "*n" # ---#DESTAIL 'readmode.n'
+---| "*a" # ---#DESTAIL 'readmode.a'
+---| "*l" # ---#DESTAIL 'readmode.l'
+---#if VERSION >= 5.2 or JIT then
+---| "*L" # ---#DESTAIL 'readmode.L'
+---#end
+---#if VERSION >= 5.3 or JIT then
 ---| "n"  # ---#DESTAIL 'readmode.n'
 ---| "a"  # ---#DESTAIL 'readmode.a'
 ---| "l"  # ---#DESTAIL 'readmode.l'
 ---| "L"  # ---#DESTAIL 'readmode.L'
----#else
----| "*n" # ---#DESTAIL 'readmode.n'
----| "*a" # ---#DESTAIL 'readmode.a'
----| "*l" # ---#DESTAIL 'readmode.l'
----#if JIT then
----| "*L" # ---#DESTAIL 'readmode.L'
----#end
 ---#end
 
----@alias exitcode "exit"|"signal"
+---@alias Lua.ExitCode "exit"|"signal"
 
 ---#DES 'file:close'
 ---@return boolean?  suc
----@return exitcode? exitcode
+---@return Lua.ExitCode? exitcode
 ---@return integer?  code
 function file:close() end
 
 ---#DES 'file:flush'
+---@return boolean? success
+---@return string? errmsg
+---@return integer? code
 function file:flush() end
 
 ---#DES 'file:lines'
----@param ... readmode
----@return fun():any, ...
+---#if VERSION == 5.1 and not JIT then
+---@return Lua.LineIterator
+function file:lines() end
+---#else
+---@param ... Lua.ReadMode
+---@return Lua.LineIterator
 function file:lines(...) end
+---#end
 
 ---#DES 'file:read'
----@param ... readmode
----@return any
----@return ... any
+---@overload fun(): string?
+---@overload fun(format: integer): string?
+---#if VERSION >= 5.3 or JIT then
+---@overload fun(format: 'n'|'*n'): number?
+---@overload fun(format: 'a'|'*a'): string
+---@overload fun(format: 'l'|'*l'|'L'|'*L'): string?
+---#elseif VERSION == 5.2 then
+---@overload fun(format: '*n'): number?
+---@overload fun(format: '*a'): string
+---@overload fun(format: '*l'|'*L'): string?
+---#else
+---@overload fun(format: '*n'): number?
+---@overload fun(format: '*a'): string
+---@overload fun(format: '*l'): string?
+---#end
+---@overload fun(first: Lua.ReadMode, second: Lua.ReadMode, ...: Lua.ReadMode): (any, ...: any)
 ---@nodiscard
 function file:read(...) end
 
----@alias seekwhence
+---@alias Lua.SeekWhence
 ---| "set" # ---#DESTAIL 'seekwhence.set'
 ---| "cur" # ---#DESTAIL 'seekwhence.cur'
 ---| "end" # ---#DESTAIL 'seekwhence.end'
 
 ---#DES 'file:seek'
----@param whence? seekwhence
+---@param whence? Lua.SeekWhence
 ---@param offset? integer
----@return integer offset
+---@return integer? offset
 ---@return string? errmsg
 function file:seek(whence, offset) end
 
----@alias vbuf
+---@alias Lua.VBuf
 ---| "no"   # ---#DESTAIL 'vbuf.no'
 ---| "full" # ---#DESTAIL 'vbuf.full'
 ---| "line" # ---#DESTAIL 'vbuf.line'
 
 ---#DES 'file:setvbuf'
----@param mode vbuf
+---@param mode Lua.VBuf
 ---@param size? integer
+---@return boolean? success
+---@return string? errmsg
+---@return integer? code
 function file:setvbuf(mode, size) end
 
 ---#DES 'file:write'
 ---@param ... string|number
----@return file*?
+---#if VERSION == 5.1 then
+---@return boolean? success
+---#else
+---@return Lua.File? file
+---#end
 ---@return string? errmsg
+---@return integer? code
 function file:write(...) end
 
 return io

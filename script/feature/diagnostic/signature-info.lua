@@ -50,6 +50,27 @@ function M.parameterOffset(vm, signature, method)
     return method and hasDeclaredReceiverParameter(vm, signature) and 1 or 0
 end
 
+--- 为同一调用的数量和类型检查复用本轮选出的参数签名。
+---@async
+---@param param Feature.Diagnostic.Param
+---@param callee integer
+---@return VM.Value?
+function M.forArguments(param, callee)
+    local cached = param.parameterOverloads?[callee]
+    if cached then
+        return cached
+    end
+    local value = param.getCallable(callee)
+    if not ls.vm.isOverloadSet(value) then
+        return value
+    end
+    ---@cast value VM.OverloadSet
+    local selected = ls.vm.literalCallParameters(param.scope.vm, param.uri, param.ast, callee, value)
+    param.parameterOverloads = param.parameterOverloads or {}
+    param.parameterOverloads[callee] = selected
+    return selected
+end
+
 --- 遍历值中的全部函数签名。
 ---@async
 ---@param value? VM.Value
@@ -90,7 +111,7 @@ local nonNilableTypes = {
 ---@return boolean
 function M.nilable(entry)
     local value = entry.value
-    if value then
+    if value ~= nil then
         local _, _, hasNil, complete = ls.vm.splitNil(value)
         if not complete then
             return true
@@ -322,7 +343,7 @@ end
 ---@return VM.Value? value
 ---@return string? view
 function M.expectedOf(entry)
-    if entry.value then
+    if entry.value ~= nil then
         return entry.value, ls.vm.viewValue(entry.value)
     end
     local name = entry.type

@@ -3,6 +3,7 @@
 TEST_FRAME("return require <!'sample'!>", function (marks, uri, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
     local packageUri = meta.uri / 'package.lua'
     local library <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
     assert(scope:awaitSnapshot(packageUri))
@@ -39,15 +40,15 @@ function loadByName(mode, path) end
 
     local prefix = "local load = loadByName\nreturn load('lua', "
     local argument = "'sample.init'"
-    setType('ModName')
+    setType('Lua.ModName')
     otherFile:setServerText(prefix .. argument .. ')')
     assert(scope:awaitSnapshot(other))
     check(uri, {})
     check(other, {})
-    setType('RequireName')
+    setType('Lua.RequireName')
     check(uri, { { marks['!'][1][1], marks['!'][1][2] } })
     check(other, { { #prefix, #prefix + #argument } })
-    setType('ModName')
+    setType('Lua.ModName')
     check(uri, {})
     check(other, {})
 
@@ -70,8 +71,8 @@ inspect 'sample.init'
     check(uri, {})
 
     local overloaded = [[
----@overload fun(mode: 'load', name: RequireName)
----@overload fun(mode: 'find', name: ModName)
+---@overload fun(mode: 'load', name: Lua.RequireName)
+---@overload fun(mode: 'find', name: Lua.ModName)
 local function access(mode, name) end
 ]]
     otherFile:setServerText(overloaded .. "access('find', 'sample.init')")

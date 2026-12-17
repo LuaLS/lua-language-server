@@ -213,7 +213,9 @@ do
     ls.server, ls.locale.get = server, get
     lt.assertEquals(fallback, plain)
     lt.assertEquals(missing, nil)
-    assert(plain ~= web and web ~= native and native ~= plain)
+    lt.assertEquals(plain, 'Lua 5.5 ' .. builder.language .. ' utf-8')
+    lt.assertEquals(web, plain .. ' web')
+    lt.assertEquals(native, plain .. ' native')
     lt.assertEquals(link, '[Docs](web/pdf-assert)')
     lt.assertEquals(text, '[type](native/pdf-type).')
 end
@@ -340,7 +342,11 @@ do
         ['runtime.path'] = { 'head', '...', 'head', '+ ...', '+ - x' },
         ['runtime.nonstandardSymbol'] = { '+=', '-=', '!=' },
         ['workspace.library'] = { './lib', '../shared' },
-        ['[./server/]'] = { ['runtime.version'] = 'Lua 5.5' },
+        ['runtime.libraryVersions'] = { love = '11.4', sdk = '1.0' },
+        ['[./server/]'] = {
+            ['runtime.version'] = 'Lua 5.5',
+            ['runtime.libraryVersions'] = { love = '11.10' },
+        },
         ['[./server/sub/mod.lua]'] = { ['diagnostics.enable'] = false },
         ['[./server/sub]'] = { ['diagnostics.enable'] = true },
     })
@@ -354,12 +360,14 @@ do
         ['[./sub/mod.lua]'] = { ['diagnostics.enable'] = true },
     })
     config:applyRC(server / 'sub/.luarc.json', {
+        ['runtime.libraryVersions'] = { love = '12.0' },
         ['runtime.version'] = 'Lua 5.1',
         ['workspace.library'] = { '- ...' },
         ['[./mod.lua]'] = { ['runtime.version'] = 'Lua 5.3' },
     })
     lt.assertEquals(config.configMap[root].rules[1].target, server)
     lt.assertEquals(config:get(file, 'Lua.runtime.version'), 'Lua 5.5')
+    lt.assertEquals(config:get(file, 'Lua.runtime.libraryVersions'), { love = '11.10', sdk = '1.0' })
     lt.assertEquals(config:get(file, 'Lua.diagnostics.enable'), false)
     lt.assertEquals(config:get(file, 'Lua.runtime.path'), { 'head', 'base', '...', '- x', 'tail' })
     lt.assertEquals(config:get(file, 'Lua.runtime.nonstandardSymbol'), { '+=' })
@@ -371,6 +379,7 @@ do
         ['diagnostics.disable'] = { '- ...', 'external' },
     })
     lt.assertEquals(config:get('file:///shared/a.lua', 'Lua.runtime.version'), 'Lua 5.5')
+    lt.assertEquals(config:get('file:///shared/a.lua', 'Lua.runtime.libraryVersions').love, '11.10')
     lt.assertEquals(config:get('file:///shared/a.lua', 'Lua.diagnostics.disable'), { 'external' })
     lt.assertEquals(config:get('file:///shared-more/a.lua', 'Lua.diagnostics.disable'), nil)
     config:removeRC(server / '.luarc.jsonc')

@@ -151,7 +151,7 @@ function M.checkNames(vm, inner, uri, entries, emit)
             local receiver = ast.first[id]
             local library = fields[hostName(receiver)]
             local key = ast.next[receiver]
-            if library and ast.kind[key] == 'field-name' and not library[ast.data[key]] then
+            if library and key and ast.kind[key] == 'field-name' and not library[ast.data[key]] then
                 local start, finish = guide.getRange(ast, key)
                 emit {
                     start = start, finish = finish, level = 0, code = 'undefined-field',

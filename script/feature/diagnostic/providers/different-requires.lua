@@ -35,7 +35,7 @@ end
 ---@return Feature.ModuleLoads?
 local function getIndex(scope)
     local vm = scope.vm
-    local declarations = vm:getAliasDeclarations('RequireName')
+    local declarations = vm:getAliasDeclarations('Lua.RequireName')
     if not declarations then return nil end
     local index = indexes[scope]
     if index and index.generation == vm.generation and index.values == vm.valueGeneration

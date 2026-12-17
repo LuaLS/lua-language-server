@@ -129,10 +129,17 @@ for _, name in ipairs { 'builtin.lua', 'string.lua' } do
     local uri = builtin / name
     publish(uri, assert(ls.afs.read(uri)))
 end
+publish(caller, 'return string')
+local libraryType = ls.vm.evaluateNamedType(vm, caller, 'Lua.StringLib')
+lt.assertEquals(ls.vm.canCast('text', libraryType), false)
+lt.assertEquals(ls.vm.canCast(ls.vm.typeValue('string'), libraryType), false)
+local libraryRead = assert(vm.files[caller]).first[vm.files[caller].first[vm.files[caller].root]]
+local libraryValue = vm:evaluate(caller, libraryRead)
+lt.assertEquals(ls.vm.canAssign(vm, caller, libraryRead, libraryValue, libraryType), true, ls.vm.viewValue(libraryValue))
 publish(project, [[
 ---@class string
 ---@field trim fun(self: string): boolean
----@class stringlib
+---@class Lua.StringLib
 ---@field extra fun(self: string): integer
 ]])
 publish(caller, "return ('text'):sub(1)")
@@ -162,7 +169,7 @@ local definitions = assert(vm:getClassFieldDefinitions(caller, 'string', 'extra'
 assert(definitions[project])
 assert(not vm:getClassFieldDefinitions(standard, 'string', 'extra'))
 publish(project, [[
----@class stringlib
+---@class Lua.StringLib
 ---@field sub fun(self: string, index: integer): boolean
 ]])
 publish(caller, "return ('text'):sub(1)")

@@ -166,6 +166,35 @@ local function argumentSlots(vm, uri, ast, arguments, checkpoint)
 end
 
 ---@async
+local function groupedMismatch(vm, uri, ast, callee, slots, signatures, method, comparisons)
+    local call = vm:withEvaluation(function (context)
+        return ls.vm.evaluateCallArguments(context, uri, ast, callee)
+    end)
+    if not call then return nil end
+    local offset = method and 1 or 0
+    for _, pack in ipairs(call.arguments.alternatives or { call.arguments }) do
+        local candidates = signatures
+        for index, slot in ipairs(slots) do
+            local actual = ls.vm.selectPackValue(pack, index + offset)
+            local matches = {}
+            local expected
+            for _, signature in ipairs(candidates) do
+                local position = index + info.parameterOffset(vm, signature, method)
+                local accepted, view = accepts(vm, uri, signature, position, actual, comparisons, slot.node)
+                if accepted then
+                    matches[#matches+1] = signature
+                else
+                    expected = expected or view
+                end
+            end
+            if #matches == 0 then return index, expected end
+            candidates = matches
+        end
+    end
+    return nil
+end
+
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function paramTypeMismatchProvider(param, callback)
@@ -180,27 +209,36 @@ local function paramTypeMismatchProvider(param, callback)
         if arguments[1] then
             local callee = ast.first[node]
             local methodCall = info.isMethodCall(ast, node)
-            local value = callee and param.getCallable(callee)
+            local value = callee and info.forArguments(param, callee)
             local signatures = {}
             info.each(value, function (signature)
                 signatures[#signatures+1] = signature
             end)
             if #signatures > 0 then
                 local slots = argumentSlots(vm, uri, ast, arguments, checkpoint)
+                local mismatch, expected
+                if value?.groupedParameters then
+                    mismatch, expected = groupedMismatch(vm, uri, ast, callee, slots, signatures, methodCall, comparisons)
+                end
                 for index, slot in ipairs(slots) do
                     checkpoint()
                     if slot.complete then
-                        local accepted, expectedView = acceptsAcrossSignatures(
-                            vm,
-                            uri,
-                            signatures,
-                            index,
-                            slot.value,
-                            methodCall,
-                            comparisons,
-                            checkpoint,
-                            slot.node
-                        )
+                        local accepted, expectedView
+                        if value?.groupedParameters then
+                            accepted, expectedView = index ~= mismatch, expected
+                        else
+                            accepted, expectedView = acceptsAcrossSignatures(
+                                vm,
+                                uri,
+                                signatures,
+                                index,
+                                slot.value,
+                                methodCall,
+                                comparisons,
+                                checkpoint,
+                                slot.node
+                            )
+                        end
                         if not accepted and expectedView then
                             local start, finish = guide.getRange(ast, slot.node)
                             callback {

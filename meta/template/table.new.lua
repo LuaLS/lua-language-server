@@ -1,4 +1,4 @@
----#if not JIT then DISABLE() end
+---#LIBRARY('JIT', true)
 ---@meta table.new
 
 ---@version JIT

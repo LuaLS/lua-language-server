@@ -108,6 +108,7 @@ The language server had **opt-in** telemetry that collected usage data and sent 
 Software that the language server (or the development of it) uses:
 
 * [bee.lua](https://github.com/actboy168/bee.lua)
+* [ltask](https://github.com/cloudwu/ltask) for the standalone [cross-project scheduling experiment](.agents/docs/v4-trial-2026-12-16.md#跨项目语义并行实验)
 * [luamake](https://github.com/actboy168/luamake)
 * [LPegLabel](https://github.com/sqmedeiros/lpeglabel)
 * [LuaParser](https://github.com/LuaLS/LuaParser)

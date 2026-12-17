@@ -405,7 +405,7 @@ end
 ---@generic T
 ---@param name `T`
 ---@param tbl? table
----@return T & Constructor<T, '__init', fun(): T>
+---@return T & Lua.Constructor<T, '__init', fun(): T>
 function M.new(name, tbl)
     local class = M._classes[name]
     if not class then

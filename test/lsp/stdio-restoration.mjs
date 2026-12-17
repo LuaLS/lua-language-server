@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 
 const binary = resolve('bin', process.platform === 'win32' ? 'lua-language-server.exe' : 'lua-language-server')
 const uriOf = path => pathToFileURL(path).href.replace(/^file:\/\/\/([A-Za-z]):/, (_, drive) => 'file:///' + drive.toLowerCase() + '%3A')
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const pos = (line, character) => ({ line, character })
 
 async function session(encoding, mode, scenario) {
@@ -32,6 +33,35 @@ async function session(encoding, mode, scenario) {
     writeFileSync(join(root, 'modules', 'util.lua'), 'return {}\n')
     const second = join(temp, 'second')
     const library = join(temp, 'library')
+    if (mode === 'preload') {
+        mkdirSync(join(library, 'sample'), { recursive: true })
+        writeFileSync(join(library, 'sample', 'addon.lua'), 'FromAddon = 7')
+        writeFileSync(join(root, '.luarc.json'), JSON.stringify({
+            'workspace.maxPreload': 1,
+            'workspace.preloadFileSize': 1,
+            'workspace.library': ['${addons}/sample'],
+        }))
+        writeFileSync(join(root, '00-large.lua'), 'FromLarge = 8'.padEnd(1000))
+        writeFileSync(join(root, '01-first.lua'), 'FromFirst = 9\n---@class PreloadedClass\n---@field _secret integer\n---@field public _visible integer\nPreloadedClass = {}')
+        writeFileSync(join(root, '02-extra.lua'), 'FromExtra = 10')
+    }
+    if (mode === 'ignored') {
+        mkdirSync(library)
+        mkdirSync(join(root, 'vendor'))
+        mkdirSync(second)
+        writeFileSync(join(library, 'lib.lua'), 'LibraryOnly = true')
+        writeFileSync(join(second, 'shared.lua'), 'SharedOnly = true')
+        writeFileSync(join(root, '.luarc.json'), JSON.stringify({
+            'workspace.ignoreDir': ['vendor'],
+            'workspace.library': [library],
+            'workspace.shared': [second],
+            'runtime.version': 'Lua 5.5',
+            'runtime.nonstandardSymbol': ['?.'],
+            'runtime.builtin': { package: 'disable' },
+            'diagnostics.ignoredFiles': 'Enable',
+            '[./vendor/a.lua]': { 'diagnostics.ignoredFiles': 'Disable' },
+        }))
+    }
     if (mode === 'split') {
         for (const dir of ['server', 'client', 'shared']) mkdirSync(join(root, dir))
         writeFileSync(join(root, '.luarc.jsonc'), JSON.stringify({
@@ -63,7 +93,11 @@ async function session(encoding, mode, scenario) {
     const args = ['--mem-limit=2', '--logpath=' + temp]
     if (extended) {
         writeFileSync(join(root, 'override.jsonc'), '{"Lua.runtime.unicodeName":true}')
-        writeFileSync(join(root, '.luarc.jsonc'), '{"runtime.unicodeName":false,"window.progressBar":false}')
+        mkdirSync(library)
+        writeFileSync(join(root, '.luarc.jsonc'), JSON.stringify({
+            'runtime.unicodeName': false, 'window.progressBar': false,
+            'workspace.library': [resolve('3rd/bee.lua/meta'), library],
+        }))
         args.push('--configpath=override.jsonc')
     }
     const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'inherit'] })
@@ -173,11 +207,13 @@ async function session(encoding, mode, scenario) {
                 ...(mode === 'pull' || mode === 'fault-pull' ? { diagnostic: {} } : {}),
             },
         }
-        const initializationOptions = extended ? { statusBar: true, languageConfiguration: true, fixIndents: true, useSemanticByRange: true, codeLensViewReferences: true } : undefined
-        const workspaceFolders = mode === 'multi' ? [{ uri: folder, name: 'first' }, { uri: uriOf(second), name: 'second' }] : undefined
+        const initializationOptions = mode === 'preload' ? { addonsPath: library } : extended ? { statusBar: true, languageConfiguration: true, fixIndents: true, useSemanticByRange: true, codeLensViewReferences: true } : undefined
+        const workspaceFolders = mode === 'multi' ? [{ uri: folder, name: 'first' }, { uri: uriOf(second), name: 'second' }]
+            : mode === 'ignored' ? [{ uri: folder, name: 'workspace' }] : undefined
         const locale = mode.startsWith('fault-') ? 'zh-CN' : undefined
         const clientInfo = mode === 'multi' ? { name: 'Visual Studio Code - Insiders' } : undefined
-        const init = await request('initialize', { processId: process.pid, capabilities, rootUri, initializationOptions, workspaceFolders, locale, clientInfo })
+        const init = await request('initialize', { processId: process.pid, capabilities, rootUri,
+            initializationOptions: mode === 'ignored' ? { statusBar: true } : initializationOptions, workspaceFolders, locale, clientInfo })
         if (extended) {
             assert.equal(init.capabilities.semanticTokensProvider.full, undefined)
             assert.equal(init.capabilities.semanticTokensProvider.range, true)
@@ -224,7 +260,7 @@ async function session(encoding, mode, scenario) {
         console.log(mode, encoding, 'first hover + definition', Math.round(performance.now() - start), 'ms')
         if (mode !== 'watch' && mode !== 'failure') assert.ok(!events.some(e => e.method === 'workspace/configuration'))
         assert.ok(!events.some(e => e.method === 'window/workDoneProgress/create'))
-        if (!extended) assert.ok(!events.some(e => e.method === '$/status/show'))
+        if (!extended && mode !== 'ignored') assert.ok(!events.some(e => e.method === '$/status/show'))
         const change = (text, version) => notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] })
         await scenario({ choose: index => { actionIndex = index }, request, notify, events, waitFor, change, uri, folder, textDocument, root, disk, second, library, pid: child.pid })
         notify('textDocument/didClose', { textDocument })
@@ -251,6 +287,62 @@ async function session(encoding, mode, scenario) {
         rmSync(temp, { recursive: true, force: true })
     }
 }
+
+await session('utf-16', 'preload', async ({ request, notify, change, folder, root, library, textDocument }) => {
+    change("return FromFirst,\nFromLarge,\nFromExtra,\nFromAddon,\nrequire '02-extra'", 2)
+    async function definition(line) {
+        const links = await request('textDocument/definition', { textDocument, position: pos(line, line === 4 ? 12 : line ? 2 : 9) })
+        return links?.[0]?.targetUri
+    }
+    assert.equal(await definition(0), folder + '/01-first.lua')
+    assert.equal(await definition(3), uriOf(join(library, 'sample', 'addon.lua')))
+    for (const [line, name] of [[1, '00-large.lua'], [2, '02-extra.lua']]) {
+        const uri = folder + '/' + name
+        const text = readFileSync(join(root, name), 'utf8')
+        assert.equal(await definition(line), undefined)
+        if (line === 2) assert.equal(await definition(4), undefined)
+        notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'lua', text } })
+        const hover = await request('textDocument/hover', { textDocument: { uri }, position: pos(0, 3) })
+        assert.ok(hover?.contents.value.includes(name === '00-large.lua' ? 'FromLarge' : 'FromExtra'))
+        assert.equal(await definition(line), uri)
+        if (line === 2) assert.equal(await definition(4), uri)
+        notify('textDocument/didClose', { textDocument: { uri } })
+        assert.equal(await definition(line), undefined)
+        if (line === 2) assert.equal(await definition(4), undefined)
+    }
+    assert.equal(await definition(0), folder + '/01-first.lua')
+    async function expectLarge(selected) {
+        for (let i = 0; i < 60; ++i) {
+            if (Boolean(await definition(1)) === selected && Boolean(await definition(0)) !== selected) return
+            await delay(30)
+        }
+        assert.fail('stale preload selection after file resize')
+    }
+    writeFileSync(join(root, '00-large.lua'), 'FromLarge = 8')
+    await expectLarge(true)
+    writeFileSync(join(root, '00-large.lua'), 'FromLarge = 8'.padEnd(1000))
+    await expectLarge(false)
+    change('---@type PreloadedClass\nlocal obj\nreturn obj._secret, FromExtra', 3)
+    const configPath = join(root, '.luarc.json')
+    const config = JSON.parse(readFileSync(configPath, 'utf8'))
+    async function expectSettings(hidden, extra) {
+        for (let i = 0; i < 60; ++i) {
+            const result = await request('textDocument/completion', { textDocument, position: pos(2, 11) })
+            const names = (result?.items ?? result ?? []).map(item => item.label)
+            const links = await request('textDocument/definition', { textDocument, position: pos(2, 23) })
+            if (names.includes('_visible') && names.includes('_secret') === !hidden
+                && Boolean(links?.length) === extra) return
+            await delay(30)
+        }
+        assert.fail('stale member visibility or preload limit after configuration reload')
+    }
+    await expectSettings(false, false)
+    writeFileSync(configPath, JSON.stringify({ ...config, 'workspace.maxPreload': 2, 'doc.privateName': ['_*'] }))
+    await expectSettings(true, true)
+    writeFileSync(configPath, JSON.stringify(config))
+    await expectSettings(false, false)
+    console.log('preload, addon definitions and visibility reload passed')
+})
 
 await session('utf-16', 'startup', async ({ request, textDocument, folder }) => {
     const [definition] = await request('textDocument/definition', { textDocument, position: pos(0, 18) })
@@ -293,7 +385,7 @@ await session('utf-16', 'pull', async ({ request, notify, events, textDocument, 
 
 const source = "---@class Thing\n---@field field string\nlocal obj = { field = 'abc', color = '#AABBCC' }\n---@param value integer\nfunction obj:show(value, ...)\n    local answer = value\n    return answer\nend\nlocal function test(arg) ---@async\n    return obj:show(arg, 2)\nend\nlocal z = test(1)\nreturn obj.field\n"
 
-async function editing({ request, notify, change, uri, folder, textDocument, waitFor, root }) {
+async function editing({ request, notify, change, uri, folder, textDocument, waitFor, root, library }) {
     const doc = (method, params = {}) => request('textDocument/' + method, { textDocument, ...params })
     const run = (command, arg = {}) => request('workspace/executeCommand', { command: 'lua.' + command, arguments: [{ uri, ...arg }] })
     const all = { start: pos(0, 0), end: pos(13, 0) }
@@ -301,6 +393,13 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     const register = await waitFor('client/registerCapability', p => p.registrations[0]?.method === 'workspace/didChangeConfiguration')
     assert.ok(register.registrations[0].id)
     await waitFor('$/status/show', () => true)
+    const { tooltip } = await waitFor('$/status/report', p => p.tooltip.includes('utf-8'))
+    const roots = tooltip.split('\n').filter(line => line.startsWith('  - ')).map(line => line.slice(4))
+    assert.ok(roots.includes(root), tooltip)
+    const bundled = uriOf(library).startsWith(uriOf(resolve('.')) + '/')
+    assert.ok(roots.includes(bundled ? 'library' : library), tooltip)
+    assert.ok(roots.includes('bee.lua'), tooltip)
+    assert.match(tooltip, /^  - Lua 5\.\d (?:zh-cn|en-us) utf-8 web$/m)
     await waitFor('$/languageConfiguration', p => p.id === 'lua' && p.configuration.onEnterRules.length > 3)
     assert.equal(await run('getConfig', { key: 'Lua.runtime.unicodeName' }), false)
     assert.equal(await run('getConfig', { key: 'Lua.window.progressBar' }), false)
@@ -432,7 +531,6 @@ await session('utf-16', 'failure', async ({ request }) => {
     await assert.rejects(request('textDocument/hover', {}), { code: -32602 })
 })
 
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 await session('utf-16', 'meta-types', async ({ request, change, textDocument, root }) => {
     const path = join(root, 'skill.type')
@@ -595,6 +693,75 @@ await session('utf-8', 'schedule', async ({ request, notify, change, uri, folder
     console.log('completion', Math.round(performance.now() - completion), 'ms')
     notify('textDocument/didClose', { textDocument: { uri: other } })
     await diagnostic(other, p => p.diagnostics.length === 0)
+})
+
+await session('utf-16', 'ignored', async ({ request, folder, events, notify, waitFor, change, uri, root }) => {
+    const a = folder + '/vendor/a.lua'
+    const b = folder + '/vendor/b.lua'
+    const outside = uriOf(join(root, '..', 'outside.lua'))
+    const open = (uri, text) => notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'lua', text } })
+    const close = uri => notify('textDocument/didClose', { textDocument: { uri } })
+    const config = (uri, key) => request('workspace/executeCommand', { command: 'lua.getConfig', arguments: [{ uri, key: 'Lua.' + key }] })
+    const query = (uri, method, line, character) => request('textDocument/' + method, { textDocument: { uri }, position: pos(line, character) })
+    const lookup = (uri, line) => query(uri, 'definition', line, 9)
+    const source = (name, other, value) => [
+        '---@class ' + name + 'Type', name + ' = { member = true }',
+        'local result = ' + name + '.member', 'local x = ' + other,
+        'local y = SharedGlobal', 'local z = LibraryOnly', 'local w = SharedOnly',
+        'local p = package', '---@type Partial<' + name + 'Type>', 'local optional',
+        'local answer = ' + value, '---@type ' + other + 'Type', 'local missing', 'return answer',
+    ].join('\n')
+    const check = async (file, value) => {
+        assert.ok((await query(file, 'hover', 13, 9)).contents.value.includes(String(value)))
+        const list = await query(file, 'completion', 2, 'local result = LocalOne.me'.length)
+        assert.ok((list.items ?? list).some(item => item.label === 'member'))
+        assert.equal((await query(file, 'definition', 2, 17))[0].targetUri, file)
+        for (const line of [3, 4, 5, 6, 7]) assert.equal(await query(file, 'definition', line, 12), null)
+        assert.ok((await query(file, 'definition', 8, 11))?.length)
+        assert.equal(await query(file, 'definition', 11, 11), null)
+    }
+    const status = async names => {
+        const { tooltip } = await waitFor('$/status/report', p => ['a.lua', 'b.lua', 'outside.lua'].every(
+            name => p.tooltip.includes(name) === names.includes(name)))
+        assert.equal(tooltip.match(/^\d+\. 独立文件$/gm)?.length ?? 0, names.length ? 1 : 0)
+        assert.match(tooltip, /^1\. workspace$/m)
+        events.splice(0)
+    }
+    open(a, source('LocalOne', 'LocalTwo', 41))
+    open(b, source('LocalTwo', 'LocalOne', 52))
+    open(outside, 'return SharedGlobal')
+    change('local a = LocalOne\nreturn LocalTwo', 2)
+    await check(a, 41)
+    await check(b, 52)
+    assert.equal(await config(a, 'runtime.version'), 'Lua 5.5')
+    assert.ok((await config(b, 'runtime.nonstandardSymbol')).includes('?.'))
+    assert.equal(await config(a, 'diagnostics.ignoredFiles'), 'Disable')
+    assert.equal(await config(b, 'diagnostics.ignoredFiles'), 'Enable')
+    assert.equal(await config(outside, 'runtime.version'), 'Lua 5.4')
+    assert.equal(await lookup(outside, 0), null)
+    assert.equal(await query(uri, 'definition', 0, 12), null)
+    assert.equal(await lookup(uri, 1), null)
+    await status(['a.lua', 'b.lua', 'outside.lua'])
+    notify('textDocument/didChange', { textDocument: { uri: a, version: 2 }, contentChanges: [{ text: source('LocalOne', 'LocalTwo', 63) }] })
+    await check(a, 63)
+    await check(b, 52)
+    assert.equal(await query(uri, 'definition', 0, 12), null)
+    close(a)
+    await status(['b.lua', 'outside.lua'])
+    await check(b, 52)
+    close(outside)
+    await status(['b.lua'])
+    const rc = join(root, '.luarc.json')
+    const original = readFileSync(rc, 'utf8')
+    writeFileSync(rc, '{}')
+    await status([])
+    assert.equal((await lookup(uri, 1))[0].targetUri, b)
+    writeFileSync(rc, original)
+    await status(['b.lua'])
+    assert.equal(await lookup(uri, 1), null)
+    await check(b, 52)
+    close(b)
+    await status([])
 })
 
 await session('utf-16', 'split', async ({ request, folder, events, choose, notify, waitFor }) => {

@@ -66,7 +66,23 @@
 
 ### Requirement: 通用内置类型按声明来源隔离
 
-通用内置自定义类型 SHALL 使用大驼峰名称并全局公开。解析类型引用时 SHALL 优先选择本文件局部声明。用户全局别名 SHALL 依所属 Root 分层查找，同一 Scope 内的用户全局类 SHALL 跨所有可见 Root 合并。标准库内部的类型引用 SHALL NOT 绑定到用户提供的声明。
+内置工具类型 SHALL 使用大驼峰名称。高频通用工具 SHALL 直接以全局名称公开，特定用途或具有 Lua 特色的工具 SHALL 使用 `Lua.` 前缀公开。解析类型引用时 SHALL 优先选择本文件局部声明。用户全局别名 SHALL 依所属 Root 分层查找，同一 Scope 内的用户全局类 SHALL 跨所有可见 Root 合并。标准库内部的类型引用 SHALL NOT 绑定到用户提供的声明。
+
+#### Scenario: 工具类型按用途公开
+- **WHEN** 项目在注解中引用工具类型，且没有同名用户声明
+- **THEN** `Partial`、`Required`、`Readonly`、`Pick`、`Omit` SHALL 可直接使用
+- **AND** 字段回退、原表成员查询和构造签名转发 SHALL 分别使用 `Lua.WithFallback`、`Lua.RawMember` 和 `Lua.Constructor`
+- **AND** 联合、交集和差集 SHALL 沿用原生类型运算，标准库 SHALL NOT 为已有差集运算另行声明同义工具类型 `Exclude`
+
+#### Scenario: 公共工具类型独立加载
+- **WHEN** 项目通过 `Lua.runtime.builtin` 禁用全部运行时库
+- **THEN** 全局和 `Lua.` 前缀的公共工具类型 SHALL 仍可用于项目注解、补全和类型求值
+- **AND** 加载工具类型 SHALL NOT 引入被禁用的库表或函数
+
+#### Scenario: 二级工具类型与项目声明隔离
+- **WHEN** 项目声明 `WithFallback` 并引用 `Lua.WithFallback`
+- **THEN** 两个名称 SHALL 独立解析，用户可直接使用内置的二级名称
+- **AND** 即使项目另行声明 `Lua.WithFallback`，标准库的 `setmetatable` 与 `debug.setmetatable` 签名 SHALL 继续引用内置声明
 
 #### Scenario: 项目代码覆盖内置类型
 - **WHEN** 项目文件引用与通用内置类型同名的类型
@@ -82,18 +98,23 @@
 - **THEN** 两个 Root 中的类型引用 SHALL 均能读取这两个字段，定义查询 SHALL 指向各字段的贡献位置
 - **AND** 撤销 Workspace 的扩展后，两个 Root 的新查询 SHALL 只保留 Library 的贡献
 
-#### Scenario: 用户扩展内置类及其父类
-- **WHEN** 内置 `string` 继承 `stringlib`，项目为两者分别补充成员
-- **THEN** 字符串实例 SHALL 能读取两处扩展及未覆盖的标准方法，库表 SHALL NOT 获得仅声明在子类上的方法
+#### Scenario: 标准库专属类型使用 Lua 前缀
+- **WHEN** 标准库声明库表类型及库专属的类和别名
+- **THEN** 这些类型 SHALL 使用 `Lua.` 前缀，例如 `Lua.StringLib`、`Lua.TableLib`、`Lua.MathLib`、`Lua.CoroutineLib` 和 `Lua.DebugLib`
+- **AND** 运行时库表名称、VM 基础类型名称及通用全局工具类型名称 SHALL 保持不变
+
+#### Scenario: 用户分别扩展字符串和标准库表
+- **WHEN** 内置 `string` 的成员查找回退到 `Lua.StringLib`，项目为两者分别补充成员
+- **THEN** 字符串实例 SHALL 能读取两处扩展及未覆盖的标准方法，库表 SHALL NOT 获得仅声明在字符串类型上的方法
 - **AND** 同名声明字段 SHALL 优先使用较高优先级的贡献，撤销覆盖后 SHALL 恢复原有成员
 - **AND** 标准库内部的类型引用 SHALL NOT 反向引入项目扩展
 
 #### Scenario: 自定义加载函数复用内置模块类型
-- **WHEN** 用户签名使用未被遮蔽的 `ModName` 和 `Module<T>`
+- **WHEN** 用户签名使用未被遮蔽的 `Lua.ModName` 和 `Lua.Module<T>`
 - **THEN** 模块名编辑器查询和返回类型推断 SHALL 使用调用文件的模块解析上下文
 
 #### Scenario: 用户覆盖与标准库绑定隔离
-- **WHEN** 用户重新定义 `ModName` 或 `Module<T>`
+- **WHEN** 用户重新定义 `Lua.ModName` 或 `Lua.Module<T>`
 - **THEN** 标准库声明的 `require` 签名 SHALL 继续绑定标准库自身的模块类型，项目签名中的同名引用按项目可见层级选择
 
 #### Scenario: 带标注的工厂声明具名类

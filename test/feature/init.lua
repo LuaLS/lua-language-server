@@ -122,5 +122,9 @@ test.require 'test.feature.diagnostic.different-requires'
 test.require 'test.feature.diagnostic.push'
 
 test.require 'test.feature.diagnostic.compatibility'
+test.require 'test.feature.diagnostic.member-names'
 
 test.require 'test.feature.diagnostic.closed-table'
+test.require 'test.feature.diagnostic.signature-pack'
+test.require 'test.feature.diagnostic.version'
+test.require 'test.feature.stdlib'

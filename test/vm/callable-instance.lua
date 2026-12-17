@@ -1,8 +1,8 @@
 local parser = require 'parser'
 local vm = ls.vm.create(true)
 local uri = 'instance.lua'
-local library <close> = assert(io.open('meta/template/builtin.lua', 'rb'))
-vm:publish('builtin.lua', parser.parse(library:read('a')))
+local library <close> = assert(io.open('meta/template/tools.lua', 'rb'))
+vm:publish('tools.lua', parser.parse(library:read('a')))
 
 local function evaluate(code)
     local ast = parser.parse(code)
@@ -16,7 +16,7 @@ local function evaluate(code)
 end
 
 local function constructor(declarations, parameters)
-    return evaluate(declarations .. '\n---@type Constructor<' .. parameters .. '>\nlocal make\nreturn make')
+    return evaluate(declarations .. '\n---@type Lua.Constructor<' .. parameters .. '>\nlocal make\nreturn make')
 end
 
 local empty = '---@class Empty'

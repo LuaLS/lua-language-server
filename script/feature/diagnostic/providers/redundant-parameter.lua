@@ -13,7 +13,7 @@ local function redundantParameterProvider(param, callback)
         local arguments = info.arguments(ast, node)
         if arguments[1] then
             local callee = ast.first[node]
-            local value = callee and param.getCallable(callee)
+            local value = callee and info.forArguments(param, callee)
             local method = info.isMethodCall(ast, node)
             local maxParameters
             local unbounded = false
@@ -33,11 +33,14 @@ local function redundantParameterProvider(param, callback)
             local found = info.each(value, collectMaximum)
             if found and not unbounded and maxParameters then
                 local callArgs = #arguments
+                if ast.kind[arguments[callArgs]] == 'varargs' then
+                    callArgs = callArgs - 1
+                end
                 if callArgs > maxParameters then
                     local startIndex = maxParameters + 1
                     local message = ~'This function expects a maximum of {} argument(s) but instead it is receiving {}.'
                         % { maxParameters, callArgs }
-                    for index = startIndex, #arguments do
+                    for index = startIndex, callArgs do
                         checkpoint()
                         local start, finish = guide.getRange(ast, arguments[index])
                         callback {

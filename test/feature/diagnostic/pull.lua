@@ -80,7 +80,7 @@ local function checkDocument(_, uri, scope)
     lt.assertEquals(report.kind, ls.spec.DocumentDiagnosticReportKind.Full)
     lt.assertEquals(#report.items, 2)
     lt.assertEquals(report.items[1].code, 'undefined-global')
-    lt.assertEquals(report.items[2].code, 'break-outside')
+    lt.assertEquals(report.items[2].code, 'syntax-break-outside-loop')
     lt.assertEquals(report.items[2].range, {
         start = { line = 1, character = 0 },
         ['end'] = { line = 1, character = 5 },
@@ -108,7 +108,7 @@ local function checkDocument(_, uri, scope)
     assert(changed.resultId ~= report.resultId, 'expected workspace changes to invalidate the document result')
     lt.assertEquals(changed.kind, ls.spec.DocumentDiagnosticReportKind.Full)
     lt.assertEquals(#changed.items, 1)
-    lt.assertEquals(changed.items[1].code, 'break-outside')
+    lt.assertEquals(changed.items[1].code, 'syntax-break-outside-loop')
     dependencyFile:remove()
     scope.vm:publish(dependencyUri, nil)
     scope.vm:flushPublications()
@@ -129,7 +129,7 @@ local function checkWorkspace(_, uri)
     lt.assertEquals(report.kind, ls.spec.DocumentDiagnosticReportKind.Full)
     assert(type(report.resultId) == 'string')
     lt.assertEquals(#report.items, 1)
-    lt.assertEquals(report.items[1].code, 'break-outside')
+    lt.assertEquals(report.items[1].code, 'syntax-break-outside-loop')
     lt.assertEquals(report.items[1].range, {
         start = { line = 0, character = 0 },
         ['end'] = { line = 0, character = 5 },
@@ -161,7 +161,7 @@ local function checkBinding(_, uri)
         }, encoding)
         lt.assertEquals(#report.items, 1)
         local jump = report.items[1]
-        lt.assertEquals(jump.code, 'jump-local-scope')
+        lt.assertEquals(jump.code, 'syntax-jump-local-scope')
         lt.assertEquals(jump.severity, ls.spec.DiagnosticSeverity.Error)
         lt.assertEquals(jump.range, {
             start = { line = 0, character = prefix },
@@ -232,7 +232,7 @@ TEST_FRAME('break', function (_, uri, scope)
     scope.loaded = true
     scope:checkReady()
     local report = assert(pull:await())
-    lt.assertEquals(report.items[1].code, 'break-outside')
+    lt.assertEquals(report.items[1].code, 'syntax-break-outside-loop')
     scope.loaded = false
     scope.ready = false
 end)
@@ -275,7 +275,7 @@ TEST_FRAME('local x =', function (_, uri, scope)
     local preview = pull(empty.resultId)
     assert(preview.kind == 'full')
     lt.assertEquals(#preview.items, 1)
-    lt.assertEquals(preview.items[1].code, 'miss-exp')
+    lt.assertEquals(preview.items[1].code, 'syntax-expected-expression')
     local initial = assert(file.lastResults)
     for _, item in ipairs(initial) do
         assert(item.fromParser)
@@ -292,7 +292,7 @@ TEST_FRAME('local x =', function (_, uri, scope)
             parserCodes[#parserCodes+1] = item.code
         end
     end
-    lt.assertEquals(parserCodes, { 'miss-exp' })
+    lt.assertEquals(parserCodes, { 'syntax-expected-expression' })
     lt.assertEquals(#snapshot.errors, 2)
     lt.assertEquals(pull(final.resultId).kind, 'unchanged')
     assert(file.refreshTask == completed)

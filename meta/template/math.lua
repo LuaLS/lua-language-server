@@ -1,12 +1,14 @@
 ---@meta math
 
 ---#DES 'math'
----@class mathlib
+---@class Lua.MathLib
 ---#DES 'math.huge'
 ---@field huge       number
----#if VERSION >= 5.3 then
+---#if AVAILABLE('math.maxinteger', '5.3, 5.4, 5.5') then
 ---#DES 'math.maxinteger'
 ---@field maxinteger integer
+---#end
+---#if AVAILABLE('math.mininteger', '5.3, 5.4, 5.5') then
 ---#DES 'math.mininteger'
 ---@field mininteger integer
 ---#end
@@ -48,7 +50,7 @@ function math.atan(y) end
 function math.atan(y, x) end
 ---#end
 
----@version <5.2
+---@version 5.1, 5.2, JIT
 ---#DES 'math.atan2'
 ---@param y number
 ---@param x number
@@ -68,7 +70,7 @@ function math.ceil(x) end
 ---@nodiscard
 function math.cos(x) end
 
----@version <5.2
+---@version 5.1, 5.2, JIT
 ---#DES 'math.cosh'
 ---@param x number
 ---@return number
@@ -100,18 +102,18 @@ function math.floor(x) end
 ---@nodiscard
 function math.fmod(x, y) end
 
----@version <5.2
+---@version 5.1, 5.2, 5.5, JIT
 ---#DES 'math.frexp'
 ---@param x number
 ---@return number m
----@return number e
+---@return integer e
 ---@nodiscard
 function math.frexp(x) end
 
----@version <5.2
+---@version 5.1, 5.2, 5.5, JIT
 ---#DES 'math.ldexp'
 ---@param m number
----@param e number
+---@param e integer
 ---@return number
 ---@nodiscard
 function math.ldexp(m, e) end
@@ -125,13 +127,13 @@ function math.log(x) end
 ---#else
 ---#DES 'math.log>5.2'
 ---@param x     number
----@param base? integer
+---@param base? number
 ---@return number
 ---@nodiscard
 function math.log(x, base) end
 ---#end
 
----@version <5.1
+---@version 5.1, JIT
 ---#DES 'math.log10'
 ---@param x number
 ---@return number
@@ -154,6 +156,15 @@ function math.max(x, ...) end
 ---@nodiscard
 function math.min(x, ...) end
 
+---@version 5.1
+---#DES 'math.mod'
+---@deprecated
+---@param x number
+---@param y number
+---@return number
+---@nodiscard
+function math.mod(x, y) end
+
 ---#DES 'math.modf'
 ---@param x number
 ---@return integer
@@ -161,7 +172,7 @@ function math.min(x, ...) end
 ---@nodiscard
 function math.modf(x) end
 
----@version <5.2
+---@version 5.1, 5.2, JIT
 ---#DES 'math.pow'
 ---@param x number
 ---@param y number
@@ -188,10 +199,12 @@ function math.random(m, n) end
 ---#DES 'math.randomseed>5.4'
 ---@param x? integer
 ---@param y? integer
+---@return integer x
+---@return integer y
 function math.randomseed(x, y) end
 ---#else
 ---#DES 'math.randomseed<5.3'
----@param x integer
+---@overload fun(x: integer)
 function math.randomseed(x) end
 ---#end
 
@@ -201,7 +214,7 @@ function math.randomseed(x) end
 ---@nodiscard
 function math.sin(x) end
 
----@version <5.2
+---@version 5.1, 5.2, JIT
 ---#DES 'math.sinh'
 ---@param x number
 ---@return number
@@ -220,20 +233,21 @@ function math.sqrt(x) end
 ---@nodiscard
 function math.tan(x) end
 
----@version <5.2
+---@version 5.1, 5.2, JIT
 ---#DES 'math.tanh'
 ---@param x number
 ---@return number
 ---@nodiscard
 function math.tanh(x) end
 
----@version >5.3
+---@version 5.3, 5.4, 5.5
 ---#DES 'math.tointeger'
 ---@param x any
 ---@return integer?
 ---@nodiscard
 function math.tointeger(x) end
 
+---@version 5.3, 5.4, 5.5
 ---#DES 'math.type'
 ---@param x any
 ---@return
@@ -243,6 +257,7 @@ function math.tointeger(x) end
 ---@nodiscard
 function math.type(x) end
 
+---@version 5.3, 5.4, 5.5
 ---#DES 'math.ult'
 ---@param m integer
 ---@param n integer

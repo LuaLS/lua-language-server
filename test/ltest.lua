@@ -825,7 +825,7 @@ local coverage = {}; do
         end
         if prefix == "@" then
             local f = assert(io.open(source:sub(2)))
-            ---@cast f file*
+            ---@cast f Lua.File
             source = f:read "a"
             f:close()
         end

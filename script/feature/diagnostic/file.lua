@@ -147,9 +147,10 @@ function M:refreshNow(callback)
             track(scope.vm, task)
             local version = document.version
             local opened = document.file:isOpenedByClient()
-            if self.fullResults and self:isCurrent(document) then
-                self.contributions = table.move(self.fullResults, 1, #self.fullResults, 1, {})
-                task:resolve(self.fullResults)
+            local cached = self.fullResults
+            if cached and self:isCurrent(document) then
+                self.contributions = table.move(cached, 1, #cached, 1, {})
+                task:resolve(cached)
                 return
             end
             self:stop()

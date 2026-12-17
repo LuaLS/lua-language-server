@@ -217,6 +217,8 @@
 
 - **整数相容性与数值范围（2026-12-14，备忘，未定案）**
 
+  2026-12-17 复核。下文是 12 月 14 日的状态。当前诊断已读取整数转换开关，[回归](../../test/feature/diagnostic/closed-table.lua#L65)覆盖未知数字传参和切换开关时悬浮不变。其余数值边界仍按原备忘保留。
+
   V3 的 `script/vm/type.lua` 在关闭 `Lua.type.castNumberToInteger` 后仍检查具体数值能否精确转为整数。V4 的 [类型比较](../../script/vm/type.lua) 已用 `math.tointeger` 判断已知数字，允许 `1.0`，拒绝 `1.5`。当前 `canCast` 也放行值未知的 `number` 和 `float`。配置模板保留了这个开关，V4 的比较逻辑尚未读取它。可对照 [相容性测试](../../test/vm/type-compatibility.lua) 和 [诊断测试](../../test/feature/diagnostic-vm.lua) 中的 `tonumber(v) or 0` 用例。
 
   后续评估让开关只控制无法确定具体值的数字。已知值在两种设置下都按能否精确表示为整数检查。检查时保留原始数值种类，Lua 函数可通过 `math.type` 区分 `1.0` 和 `1`。按[目标 Lua 的转换规则](https://www.lua.org/manual/5.4/manual.html#3.4.3)考虑整数范围，核对宿主与目标整数位宽、Lua 版本、无穷、NaN、常量折叠和联合类型。开关不应意外改变子类型、索引选择、重载排序或其他工作区的缓存结果。

@@ -27,6 +27,14 @@ function ls.afs.getType(uri)
     return reader:awaitRequest('getType', { uri })
 end
 
+--- 由文件线程批量读取预加载候选的字节数。
+---@async
+---@param uris Uri[]
+---@return integer[]
+function ls.afs.fileSizes(uris)
+    return reader:awaitRequest('fileSizes', { uris })
+end
+
 ---@async
 ---@param uri Uri
 ---@return string?

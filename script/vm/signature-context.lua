@@ -1,5 +1,7 @@
 ---@class VM.Graph
 ---@field uniqueCalls? table<integer, VM.UniqueCall>
+---@field directCalls? table<integer, integer[]>
+---@field entryCalls? table<integer, integer>
 ---@field capturedTableWrites? table<integer, true>
 
 ---@alias VM.UniqueCall { callee: integer, position: integer }
@@ -9,14 +11,72 @@
 
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
+---@param fn integer
+---@return integer?
+local function entryCallee(ast, graph, fn)
+    local statement = ast.first[ast.next[ast.first[fn]]]
+    if ast.kind[statement] == 'return' then
+        statement = ast.first[statement]
+    end
+    if ast.kind[statement] ~= 'call' then return nil end
+    local callee = ast.first[statement]
+    if ast.kind[callee] ~= 'read' then return nil end
+    local declaration = graph.definitions[callee]
+    local target = graph.declaredInitializers[declaration]
+    if not target or not graph.signatures[target] or graph.reassignedLocals[declaration]
+    or graph.capturedWrites[declaration] or graph.castReads[callee] then
+        return nil
+    end
+    return callee
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param fn integer
+---@param callee integer
+---@param index integer
+---@return VM.Value?
+local function forwardedInput(vm, uri, ast, graph, fn, callee, index)
+    local arg = ast.next[callee]
+    local position, found = 1, nil
+    while arg do
+        local slot = graph.parameters[graph.definitions[arg]]
+        if ast.kind[arg] == 'read' and slot and slot.functionNode == fn and slot.index == index then
+            if found or graph.castReads[arg] then return nil end
+            found = position
+        end
+        position = position + 1
+        arg = ast.next[arg]
+    end
+    if not found then return nil end
+    local target = graph.declaredInitializers[graph.definitions[callee]]
+    local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, target)
+    if not complete or not ls.vm.isSignature(signature) then return nil end
+    ---@cast signature VM.Signature
+    local entry = signature.parameters[found]
+    if not entry or entry.optional or entry.variadic or entry.generic or entry.expression
+    or not entry.sourceType or ast.kind[entry.sourceType] ~= 'cat-name' then
+        return nil
+    end
+    if entry.type == 'any' or entry.type == 'unknown' or entry.type == 'never' then return nil end
+    return entry.value or ls.vm.typeValue(entry.type)
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
 ---@return table<integer, VM.UniqueCall>
 local function indexUses(ast, graph)
-    local uses, sites = {}, {}
+    local uses, sites, direct = {}, {}, {}
     for read, declaration in pairs(graph.definitions) do
         local fn = graph.declaredInitializers[declaration]
-        if ast.kind[fn] == 'function' and ast.kind[read] == 'read'
-        and not graph.reassignedLocals[declaration] and not graph.capturedWrites[declaration] then
-            uses[fn] = uses[fn] and 0 or read
+        if ast.kind[fn] == 'function' and ast.kind[read] == 'read' then
+            if graph.reassignedLocals[declaration] or graph.capturedWrites[declaration] then
+                uses[fn] = 0
+            else
+                uses[fn] = (uses[fn] or 0) + 1
+            end
         end
     end
     for call, kind in ipairs(ast.kind) do
@@ -26,8 +86,15 @@ local function indexUses(ast, graph)
             while current do
                 local declaration = graph.definitions[current]
                 local fn = graph.declaredInitializers[declaration]
-                if fn and uses[fn] == current and graph.readOwners[current] ~= fn then
-                    sites[fn] = { callee = callee, position = index }
+                if fn and uses[fn] and ast.kind[current] == 'read' and graph.readOwners[current] ~= fn then
+                    if uses[fn] == 1 then
+                        sites[fn] = { callee = callee, position = index }
+                    elseif uses[fn] > 1 and index == 0 and kind == 'call'
+                    and not graph.castReads[current] and not graph.signatures[fn] and not graph.bodySignatures[fn] then
+                        local calls = direct[fn] or {}
+                        calls[#calls+1] = callee
+                        direct[fn] = calls
+                    end
                 end
                 current = ast.next[current]
                 index = index + 1
@@ -46,6 +113,19 @@ local function indexUses(ast, graph)
         end
     end
     graph.capturedTableWrites = mutable
+    for fn, calls in pairs(direct) do
+        if #calls ~= uses[fn] then direct[fn] = nil end
+    end
+    for fn in pairs(graph.functionParents) do
+        if not uses[fn] and not graph.signatures[fn] and not graph.bodySignatures[fn] then
+            local callee = entryCallee(ast, graph, fn)
+            if callee then
+                graph.entryCalls = graph.entryCalls or {}
+                graph.entryCalls[fn] = callee
+            end
+        end
+    end
+    graph.directCalls = direct
     graph.uniqueCalls = sites
     return sites
 end
@@ -131,7 +211,67 @@ function ls.vm.inferPassthrough(ast, graph, fn, signature)
     end
 end
 
---- 从唯一直接调用或已知回调签名中查询未标注形参的入口值。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@return string?
+local function inputType(vm, uri, ast, graph, node)
+    local kind = ast.kind[node]
+    if kind == 'integer' or kind == 'float' or kind == 'string' or kind == 'boolean' then
+        return kind
+    end
+    if kind ~= 'read' then return nil end
+    local declaration = graph.definitions[node]
+    if not declaration or graph.reassignedLocals[declaration] or graph.capturedWrites[declaration]
+    or graph.castReads[node] then
+        return nil
+    end
+    local slot = graph.parameters[declaration]
+    local source = slot?.typeNode or graph.declaredTypes[declaration]
+    if ast.kind[source] ~= 'cat-name' then return nil end
+    local name = ast.data[source]
+    if not name or name == 'any' or name == 'unknown' or name == 'never' or name == 'nil' then
+        return nil
+    end
+    if slot then
+        local annotation = graph.signatures[slot.functionNode]
+        if not annotation or ls.vm.hasOverloads(ast, annotation) then return nil end
+        local signature, ready = ls.vm.evaluateDeclaredSignature(vm, uri, ast, slot.functionNode, annotation)
+        local entry = signature?.parameters[slot.index]
+        if not ready or not entry or entry.generic or entry.optional or entry.expression then return nil end
+    end
+    if not ls.vm.isBasicType(name) and #vm:getTypeDeclarations(uri, name) == 0 then return nil end
+    return name
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param calls integer[]
+---@param index integer
+---@return VM.Value?
+local function commonArgument(vm, uri, ast, graph, calls, index)
+    local agreed
+    for _, callee in ipairs(calls) do
+        local node = callee
+        for _ = 1, index do
+            node = ast.next[node]
+            if not node then return nil end
+        end
+        local name = inputType(vm, uri, ast, graph, node)
+        if not name or agreed and agreed ~= name then return nil end
+        agreed = name
+    end
+    if not agreed then return nil end
+    local value, complete = ls.vm.evaluateNamedType(vm, uri, agreed)
+    if complete then return value end
+    return nil
+end
+
+--- 从唯一使用位置或所有一致的直接调用中查询未标注形参的入口值。
 ---@param vm VM
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -143,6 +283,14 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
     local sites = graph.uniqueCalls or indexUses(ast, graph)
     local site = sites[fn]
     if not site then
+        local calls = graph.directCalls?[fn]
+        if calls then
+            return commonArgument(vm, uri, ast, graph, calls, index)
+        end
+        local entry = graph.entryCalls?[fn]
+        if entry then
+            return forwardedInput(vm, uri, ast, graph, fn, entry, index)
+        end
         return nil
     end
     if site.position == 0 then
@@ -163,8 +311,18 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
         end
     else
         local callee, complete = vm:evaluate(uri, site.callee)
-        if complete and callee and ls.vm.isSignature(callee) then
+        if complete and callee then
             local offset = ast.kind[site.callee] == 'method' and 1 or 0
+            local position = ls.vm.forwardedPosition(callee, site.position + offset, index)
+            if position then
+                local node = site.callee
+                for _ = 1, position - offset do node = ast.next[node] end
+                if node then
+                    local value, resolved = vm:evaluate(uri, node)
+                    if resolved then return value end
+                end
+            end
+            if not ls.vm.isSignature(callee) then return nil end
             local callback = callee.parameters[site.position + offset]?.value
             if callback and ls.vm.isSignature(callback) then
                 local entry = callback?.parameters[index]
@@ -195,7 +353,7 @@ function ls.vm.contextSignature(vm, signature)
     for index, entry in ipairs(signature.parameters) do
         if signature.inferredParams?[index] or entry.type == 'any' and not entry.sourceType then
             local value = ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
-            if value ~= nil then
+            if value ~= nil and not (signature.inferredParams?[index] and graph.directCalls?[fn]) then
                 if not copy then
                     copy = ls.util.tableMerge({}, signature)
                     copy.parameters = ls.util.tableMerge({}, signature.parameters)
@@ -223,6 +381,19 @@ function ls.vm.contextSignature(vm, signature)
                     end
                 end
             end
+        end
+    end
+    if signature.projectedField then
+        if copy then
+            local field = ls.vm.projectArgumentField(vm, copy.parameters[1].value, signature.projectedField)
+            copy.generics.T = nil
+            copy.returns[1] = { type = ls.vm.valueType(field), value = field }
+        else
+            copy = ls.util.tableMerge({}, signature)
+            copy.parameters = { {
+                name = signature.parameters[1].name,
+                type = '{ ' .. signature.projectedField .. ': T }',
+            } }
         end
     end
     return copy or signature

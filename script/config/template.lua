@@ -243,6 +243,7 @@ local template = {
                                                 'utf16le',
                                                 'utf16be',
                                             },
+    ['Lua.runtime.libraryVersions']         = Type.Hash(Type.String, Type.String) >> {},
     ['Lua.runtime.builtin']                 = Type.Hash(
                                                 Type.String,
                                                 Type.String >> 'default' << {
@@ -447,6 +448,10 @@ local template = {
 }
 
 template['Lua.type.inferParamType'].deprecated = true
+template['Lua.type.maxUnionVariants'].deprecated = true
+template['Lua.type.inferTableSize'].deprecated = true
+template['Lua.diagnostics.groupSeverity'].deprecated = true
+template['Lua.diagnostics.groupFileStatus'].deprecated = true
 
 return setmetatable(template, {
     __index = function (self, key)

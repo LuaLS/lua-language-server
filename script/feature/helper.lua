@@ -352,6 +352,11 @@ end
 ---@return Uri? aliasUri
 ---@return integer? aliasNode
 local function argumentCallback(vm, signature, index, event)
+    local source = signature.forwardedParameters
+    if source and index >= source.first then
+        index = index - source.first + 1
+        signature = source.signature
+    end
     local slot = signature.parameters[index]
     local uri = signature.uri
     if not slot or not uri then
@@ -462,6 +467,7 @@ function ls.feature.helper.customArgument(scope, uri, ast, sources, offset, even
                             return nil
                         end
 
+                        value = ls.vm.callSiteParameters(scope.vm, uri, ast, callee, ls.vm.resolveCallable(scope.vm, value))
                         if ls.vm.isSignature(value) then
                             ---@cast value VM.Signature
                             local callback = argumentCallback(scope.vm, value, index, event)

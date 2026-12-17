@@ -1,3 +1,4 @@
+local memberNames = require 'vm.member-names'
 local relocateWhitespace = require 'parser.whitespace'
 local valueCache = require 'vm.value-cache'
 local registry = require 'metaprogram.registry'
@@ -6,11 +7,12 @@ local registry = require 'metaprogram.registry'
 ---@alias VM.Declarations table<Uri, integer[]>
 ---@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, returns?: integer[] }
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
----@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, inferring: table<Uri, table<integer, true>> }
+---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, forwarding?: table<VM.Signature, true>, inferring: table<Uri, table<integer, true>> }
 
 ---@class VM
 ---@field files table<Uri, LuaParser.Ast?>
 ---@field metaScope? Scope
+---@field memberPermissions table<Uri, VM.MemberPermissions?>
 ---@field resolveEnvironment? fun(context: VM.Evaluation, uri: Uri, node: integer, name: string): VM.Value?, boolean?
 ---@field metaFaults? table[]
 ---@field meta? { files: table<Uri, table[]>, registry?: table, names?: table<string, table[]>, editor?: { vm: VM } }
@@ -95,6 +97,7 @@ function M:__init(enableCustomAliases, resolveModule)
     self.evaluations = {}
     self.declarations = {}
     self.fileDeclarations = {}
+    self.memberPermissions = {}
     self.directGlobalWrites = {}
     self.latestGlobalWrites = {}
     self.sharedFieldValues = {}
@@ -200,6 +203,7 @@ function M:flushPublications()
                 end
             end
             self.fileDeclarations[uri] = change.declarations
+            self.memberPermissions[uri] = change.permissions
             self.graphs[uri] = change.request?.bindings
             registry.update(self, uri, change.ast)
             self.files[uri] = change.ast
@@ -232,7 +236,11 @@ local function queuePublication(self, uri, ast, request)
     if not self.pending[uri] and self.files[uri] == ast then
         return
     end
-    self.pending[uri] = { ast = ast, declarations = ast and self:collectDeclarations(ast), request = request }
+    local declarations, permissions
+    if ast then
+        declarations, permissions = self:collectDeclarations(ast, memberNames.forFile(self.metaScope?.config, uri))
+    end
+    self.pending[uri] = { ast = ast, declarations = declarations, permissions = permissions, request = request }
     if next(self.evaluations) == nil then
         self:flushPublications()
     end

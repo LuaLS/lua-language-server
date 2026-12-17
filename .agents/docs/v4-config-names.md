@@ -31,6 +31,8 @@
 
 ## 模板覆盖范围
 
+以下为当时的直接引用统计。最新的[配置使用盘点](./v4-config-usage.md)另行核对了动态取键、兼容层和生成清单。
+
 以 `51213181a` 的[服务端模板](../../script/config/template.lua#L211)为准，共 94 项。逐项在 `script/` 其余受 Git 管理的 Lua 文件中查找带引号的完整键名，54 项有直接引用，40 项未找到。这里的引用包括配置处理和特性读取。动态组装的键、客户端使用和功能是否完整需要另行核实。未命中不能作为删除依据。编辑器提供的 `files.*`、`editor.*` 不在 LuaLS 改名范围内。
 
 | 分组 | 有直接引用 | 未找到直接引用 |
@@ -55,3 +57,40 @@
 | `doc` | — | `privateName`、`protectedName`、`packageName`、`regengine` |
 | 根级 | — | `docScriptPath`、`addonRepositoryPath` |
 | `addonManager` | — | `enable`、`repositoryPath`、`repositoryBranch` |
+
+## 已实施的诊断 ID 迁移
+
+以下为 2026-12-16 的现行[兼容映射](../../script/config/compatibility.lua)。旧普通诊断名仍可用于配置和抑制，补全、快速修复与协议输出采用现名。编译期错误统一使用 `syntax-`，不兼容旧的语法错误码。已移除的 `redundant-return` 不再参与检查。
+
+`diagnostics.disable`、`diagnostics.severity` 和 `diagnostics.neededFileStatus` 支持星号通配。先按配置来源选取命中层，同层精确 ID 优先，多个模式按非星号字符数降序、模式字典序升序选择。旧分组输入按[原成员表](../../script/config/diagnostic.lua)兼容。源码注解省略名称时保留编译期错误，显式 `*` 包含编译期错误。
+
+| 旧 ID | 现 ID |
+| --- | --- |
+| `assign-type-mismatch` | `type-assign-mismatch` |
+| `param-type-mismatch` | `type-param-mismatch` |
+| `return-type-mismatch` | `type-return-mismatch` |
+| `cast-type-mismatch` | `type-cast-mismatch` |
+| `cast-local-type` | `type-cast-local` |
+| `undefined-field` | `type-undefined-field` |
+| `need-check-nil` | `type-need-check-nil` |
+| `inject-field` | `type-inject-field` |
+| `missing-fields` | `type-missing-fields` |
+| `missing-return-value` | `type-missing-return-value` |
+| `redundant-return-value` | `type-redundant-return-value` |
+| `duplicate-doc-param` | `doc-duplicate-param` |
+| `duplicate-doc-field` | `doc-duplicate-field` |
+| `duplicate-doc-alias` | `doc-duplicate-alias` |
+| `undefined-doc-name` | `doc-undefined-name` |
+| `undefined-doc-class` | `doc-undefined-class` |
+| `undefined-doc-param` | `doc-undefined-param` |
+| `circle-doc-class` | `doc-circle-class` |
+| `incomplete-signature-doc` | `doc-incomplete-signature` |
+| `missing-global-doc` | `doc-missing-global` |
+| `unknown-cast-variable` | `doc-unknown-cast-variable` |
+| `unknown-operator` | `doc-unknown-operator` |
+| `invalid-operator` | `doc-invalid-operator` |
+| `invalid-format-tag` | `doc-invalid-format-tag` |
+| `invalid-format` | `type-invalid-format` |
+| `missing-local-export-doc` | `doc-missing-local-export` |
+| `no-unknown` | `cannot-infer-type` |
+| `code-after-break` | `unreachable-code` |

@@ -19,12 +19,12 @@ local function concat(...)
         local value = select(i, ...)
         if type(value) == 'string' then
             parts[#parts+1] = { kind = 'text', value = value, extra = '' }
-        elseif documents[value] then
-            for _, item in ipairs(documents[value]) do
+        else
+            local fragments = documents[value]
+            if not fragments then return nil end
+            for _, item in ipairs(fragments) do
                 parts[#parts+1] = item
             end
-        else
-            return nil
         end
     end
     local token = {}

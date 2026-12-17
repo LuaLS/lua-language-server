@@ -2,6 +2,7 @@ local guide = require 'parser.guide'
 local define = require 'feature.diagnostic.define'
 local syntax = require 'feature.diagnostic.providers.syntax'
 
+local retiredCodes = require 'config.compatibility'.retiredCodes
 local validCodes = {}
 for name in pairs(define.diagnosticDatas) do
     validCodes[name] = true
@@ -25,14 +26,17 @@ local function unknownDiagCodeProvider(param, callback)
             checkpoint()
             if ast.kind[child] == 'cat-diagnostic-name' then
                 local name = ast.data[child]
-                if name and not validCodes[define.canonicalName(name)] and not names[name] then
+                local code = name and define.canonicalName(name)
+                if code and not code:find('*', 1, true) and not validCodes[code] and not names[name] then
                     local start, finish = guide.getRange(ast, child)
+                    local message = retiredCodes[code] and ~'Diagnostic `{}` has been removed.'
+                                 or ~'Unknown diagnostic code `{}`.'
                     callback {
                         code    = 'unknown-diag-code',
                         level   = 0,
                         start   = start,
                         finish  = finish,
-                        message = ~'Unknown diagnostic code `{}`.' % { name },
+                        message = message % { name },
                     }
                 end
             end

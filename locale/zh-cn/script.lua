@@ -56,7 +56,6 @@ return {
     ["Operator `{}` requires an enclosing class or explicit operands."] = "运算符 `{}` 需要所属类或显式指定的操作数。",
     ["Previous field definition."] = "上一次字段定义在这里。",
     ["Redefined local `{}`."] = "重新定义了局部变量 `{}`。",
-    ["Redundant return."] = "多余的返回语句。",
     ["The `_ENV` is set to `nil` here."] = "`_ENV` 在此处被设为 `nil`。",
     ["The constant is declared here."] = "常量在此处声明。",
     ["The jump skips this local declaration."] = "该跳转跳过了此处的局部变量声明。",
@@ -87,6 +86,7 @@ return {
     ["Unexpected field name."] = "字段名不符合预期。",
     ["Unfinished comment."] = "注释未结束。",
     ["Unfinished string."] = "字符串未结束。",
+    ["Diagnostic `{}` has been removed."] = "诊断 `{}` 已移除。",
     ["Unknown diagnostic code `{}`."] = "未知的诊断代码 `{}`。",
     ["Unknown operator `{}`."] = "未知的运算符 `{}`。",
     ["Unknown syntax error."] = "未知的语法错误。",
@@ -97,4 +97,6 @@ return {
     ["Will be interpreted as `{}{}`. It may be necessary to add a `,` or `;`."] = "此处会被解析为 `{}{}`，可能需要添加 `,` 或 `;`。",
     ["Will be interpreted as `{}{}`. It may be necessary to add a `,`."] = "此处会被解析为 `{}{}`，可能需要添加 `,`。",
     ["`...` should be the last arg."] = "`...` 必须是最后一个参数。",
+    ["Standard library member `{}` is unavailable in {}. Supported runtimes include {}."] = "标准库成员 `{}` 在当前运行时 {} 中不可用。可用版本包括 {}。",
+    ["Requires {} {}, but this workspace uses {}."] = "需要 {} {}，当前工作区使用的版本为 {}。",
 }

@@ -1,5 +1,6 @@
 local writeTargets = require 'feature.write-targets'
 local guide = require 'parser.guide'
+local builtinVersion = require 'feature.diagnostic.builtin-version'
 
 --- 判断接收者能否按已知字段检查：类或注解记录，以及普通表值的具名字段读取。
 ---@param value? VM.Value
@@ -34,7 +35,7 @@ local function undefinedFieldProvider(param, callback)
                 if receiver then
                     base, complete = vm:evaluate(uri, receiver)
                 end
-                if complete and isCheckable(base, kind) then
+                if receiver and complete and isCheckable(base, kind) then
                     beforeQuery()
                     local status = vm:getFieldStatus(uri, node)
                     if status == 'missing' then
@@ -44,7 +45,8 @@ local function undefinedFieldProvider(param, callback)
                             level   = 0,
                             start   = start,
                             finish  = finish,
-                            message = ~'Undefined field `{}`.' % { ast.data[key] },
+                            message = builtinVersion.field(param, receiver, ast.data[key])
+                                   or ~'Undefined field `{}`.' % { ast.data[key] },
                         }
                     end
                 end

@@ -81,7 +81,7 @@ function Catalog.lookup(name, path) end
     lt.assertEquals(ls.vm.viewValue(result), 'string | nil')
     local errors = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri) or {}) do
-        if diag.code == 'param-type-mismatch' then
+        if diag.code == 'type-param-mismatch' then
             errors[#errors+1] = doc.text:sub(diag.start + 1, diag.finish)
         end
     end
@@ -90,7 +90,7 @@ function Catalog.lookup(name, path) end
     scope.vm:publish(left, nil)
     scope.vm:publish(right, nil)
     scope.vm:flushPublications()
-end, { ['Lua.diagnostics.neededFileStatus'] = { ['param-type-mismatch'] = 'Any' } })
+end, { ['Lua.diagnostics.neededFileStatus'] = { ['type-param-mismatch'] = 'Any' } })
 
 TEST_FRAME('return Registry.<?create?>(42)', function (marks, uri, scope)
     local lib = scope.uri / 'factory.lua'

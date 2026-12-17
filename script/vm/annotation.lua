@@ -1017,10 +1017,25 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
     end
     ---@type table<table, VM.RecordField>
     local handles = {}
+    local function copyField(handle, attribute, enabled)
+        local field = handles[handle] or ls.vm.customFieldValue(handle)
+        if not field then return nil end
+        local result, copy = {}, ls.util.tableMerge({}, field)
+        copy[attribute] = enabled
+        handles[result] = copy
+        return result
+    end
     local incompleteFields = false
     local ok, result = require 'metaprogram.runtime'.alias(vm, declarationUri, target, 'value', body, callUri or declarationUri, {
         args = args,
         value = customLiteral,
+        literal = function (node)
+            local value, complete = resolve(node)
+            if complete and (type(value) == 'number' or type(value) == 'string' or type(value) == 'boolean') then
+                return value
+            end
+            return nil
+        end,
         moduleReturn = moduleReturn,
         type = function (name)
             if ls.vm.isCustomNode(name) then
@@ -1087,6 +1102,16 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
             return wrap(ls.vm.createOverloadSet(signatures))
         end,
         array = ls.vm.customArray,
+        tuple = function (nodes)
+            if type(nodes) ~= 'table' then return nil end
+            local values = { n = #nodes }
+            for index, node in ipairs(nodes) do
+                local value, complete = ls.vm.unwrapCustomNode(node)
+                if not complete then return nil end
+                values[index] = value
+            end
+            return wrap(ls.vm.createTuple(values))
+        end,
         fallback = function (raw, base)
             local value, complete = resolve(raw)
             if not complete then return nil end
@@ -1128,11 +1153,19 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
             return nextField
         end,
         optional = function (handle)
+            return copyField(handle, 'optional', true)
+        end,
+        required = function (handle)
+            return copyField(handle, 'optional', nil)
+        end,
+        readonly = function (handle)
+            return copyField(handle, 'readonly', true)
+        end,
+        matchesKey = function (handle, key)
             local field = handles[handle] or ls.vm.customFieldValue(handle)
-            if not field then return nil end
-            local optional = {}
-            handles[optional] = { name = field.name, value = field.value, optional = true, sources = field.sources }
-            return optional
+            local expected, complete = resolve(key)
+            if not field or not complete then return false end
+            return ls.vm.isSubtype(field.name, expected)
         end,
         record = function (entries)
             local fields, names = {}, {}

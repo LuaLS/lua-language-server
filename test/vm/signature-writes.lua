@@ -160,6 +160,7 @@ expect('return Game.id', '31')
 do
     require 'scope.meta-builder'
     vm = ls.vm.create(true)
+    publish('tools', assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools.lua')))
     local basic = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/basic.lua'))
     publish('main', [[
 local t = {}

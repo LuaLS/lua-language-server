@@ -2,8 +2,14 @@ local basicTypes = {
     ['any'] = true, ['unknown'] = true, ['truly'] = true, ['falsy'] = true, ['never'] = true,
     ['nil'] = true, ['boolean'] = true, ['string'] = true,
     ['integer'] = true, ['float'] = true, ['number'] = true, ['imaginary'] = true,
-    ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true,
+    ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true, ['lightuserdata'] = true,
 }
+
+--- 复制内核类型名和布尔字面量，供当前作用域合并可见声明。
+---@return table<string, true>
+function ls.vm.basicTypeNames()
+    return ls.util.tableMerge({ ['true'] = true, ['false'] = true }, basicTypes)
+end
 
 local anyValue = ls.vm.createType('any')
 

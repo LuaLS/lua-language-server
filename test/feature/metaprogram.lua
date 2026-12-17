@@ -9,14 +9,14 @@ return 'help'
     local a, b = scope.uri / 'a.lua', scope.uri / 'b.lua'
     local parse = require 'parser'.parse
     local first = [=[
---[[@@@diagnostic duplicate-id { status = 'Any', severity = 'Hint', group = 'first' }
+--[[@@@diagnostic duplicate-id { status = 'Any', severity = 'Hint' }
 push(document:range(0, 1), 'a')
 push(document:range(2, 3), 'second')
 return 'ignored'
 ]]
 ]=]
     local other = [=[
---[[@@@diagnostic duplicate-id { status = 'Any', severity = 'Information', group = 'other' }
+--[[@@@diagnostic duplicate-id { status = 'Any', severity = 'Information' }
 push(document:range(0, 1), 'b')
 ]]
 ]=]
@@ -24,9 +24,9 @@ push(document:range(0, 1), 'b')
         local entries = registry.get(vm).diagnostic['duplicate-id']
         assert(entries and not not entries[1].conflict == duplicate)
         if duplicate then
-            assert(entries[2].conflict and entries[1].options.group == 'first')
+            assert(entries[2].conflict and entries[1].options.severity == 'Hint')
         else
-            assert(not entries[2] and entries[1].options.group == 'other')
+            assert(not entries[2] and entries[1].options.severity == 'Information')
         end
         local results = {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do

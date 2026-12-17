@@ -1,3 +1,4 @@
+local memberNames = require 'vm.member-names'
 local mergeVisibility = require 'parser.visibility'
 local guide = require 'parser.guide'
 local classInitializer = require 'vm.class-initializer'
@@ -42,7 +43,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field declaredTypes table<integer, integer?>
 ---@field classTypes table<integer, integer>
 ---@field tableClassBindings table<integer, integer>
----@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer, invoked?: true }>
+---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer, invoked?: true, grouped?: true }>
 ---@field loopVariables table<integer, { index: integer, iterator?: integer, numericControls?: integer }>
 ---@field declaredInitializers table<integer, integer|false|nil>
 ---@field flowReads table<integer, VM.FlowRead?>
@@ -391,9 +392,12 @@ end
 
 --- 收集快照对跨文件声明索引的贡献。
 ---@param ast LuaParser.Ast
+---@param matchName? VM.MemberMatcher
 ---@return table<string, integer[]>
-function VM:collectDeclarations(ast)
+---@return VM.MemberPermissions?
+function VM:collectDeclarations(ast, matchName)
     local declarations = {}
+    local permissions, explicitMethods
     ---@param name string
     ---@param nodeId integer
     local function add(name, nodeId)
@@ -411,14 +415,21 @@ function VM:collectDeclarations(ast)
             local name = ast.data[nodeId]
             if type(name) == 'string' then add('type-use:' .. name, nodeId) end
         elseif kind == 'cat-field' then
-            local modifier = ast.first[nodeId]
-            if ast.kind[modifier] == 'cat-visibility' and ast.data[modifier] ~= 'public' then
-                local name = ast.data[ast.first[ast.next[modifier]]]
-                if type(name) == 'string' then
-                    add('restricted:' .. name, nodeId)
+            local entry, visibility = memberNames.field(ast, nodeId)
+            local key = ast.first[entry]
+            if type(ast.data[key]) == 'string' then
+                local name = ast.data[key]
+                if not visibility and matchName and ast.kind[key] == 'cat-entry-name' then
+                    visibility = matchName(name)
+                    if visibility then
+                        permissions = permissions or {}
+                        permissions[entry] = visibility
+                    end
                 end
+                if visibility and visibility ~= 'public' then add('restricted:' .. name, nodeId) end
             end
-        elseif kind == 'cat-private' or kind == 'cat-protected' or kind == 'cat-package' then
+        elseif kind == 'cat-private' or kind == 'cat-protected' or kind == 'cat-package'
+        or matchName and kind == 'cat-public' then
             local statement = ast.next[nodeId]
             while statement and ast.annotationGroups[statement] do
                 statement = ast.next[statement]
@@ -426,12 +437,21 @@ function VM:collectDeclarations(ast)
             if ast.kind[statement] == 'function-declaration' or ast.kind[statement] == 'global-function' then
                 local member = ast.first[statement]
                 local name = ast.data[ast.next[ast.first[member]]]
-                if type(name) == 'string' then
+                if matchName and member then
+                    explicitMethods = explicitMethods or {}
+                    explicitMethods[member] = true
+                end
+                if kind ~= 'cat-public' and type(name) == 'string' then
                     add('restricted:' .. name, member)
                 end
             end
         elseif kind == 'cat-operator' and ast.data[nodeId] then
             add('operator:' .. ast.data[nodeId], nodeId)
+        elseif kind == 'cat-version' then
+            local payload = ast.data[ast.first[nodeId]]
+            if type(payload) == 'string' and payload:find('^%s*[%a_][%w_.%-]*%s+') then
+                add('version:declaration', nodeId)
+            end
         elseif kind == 'cat-writes' then
             add('writes:declaration', nodeId)
         elseif kind == 'call' then
@@ -524,7 +544,16 @@ function VM:collectDeclarations(ast)
                 local key = receiver and ast.next[receiver]
                 if (ast.kind[target] == 'field' or ast.kind[target] == 'method')
                 and type(ast.data[key]) == 'string' then
-                    add('field-write:' .. ast.data[key], target)
+                    local name = ast.data[key]
+                    add('field-write:' .. name, target)
+                    if matchName and not explicitMethods?[target] then
+                        local visibility = matchName(name)
+                        if visibility then
+                            permissions = permissions or {}
+                            permissions[target] = visibility
+                            add('restricted:' .. name, target)
+                        end
+                    end
                 end
             end
         end
@@ -543,7 +572,7 @@ function VM:collectDeclarations(ast)
         end
         statement = ast.next[statement]
     end
-    return declarations
+    return declarations, permissions
 end
 
 local bindBlock
@@ -705,6 +734,7 @@ local function bindFunction(ast, nodeId, locals, graph, implicitSelf)
                 parameterIndex = parameterIndex + 1
                 bindings.parameters[name] = {
                     functionNode = nodeId,
+                    grouped = ast.kind[signature] == 'cat-function' or nil,
                     index = parameterIndex,
                     typeNode = parameterTypes[ast.data[name]],
                 }
@@ -1270,6 +1300,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                         implicitSelf = graph.definitions[receiver]
                     end
                     bindExpression(ast, functionNode, locals, graph, implicitSelf)
+                    ls.vm.bindBodySignature(ast, graph, functionNode)
                 end
             else
                 bindExpression(ast, child, locals, graph)
@@ -1468,6 +1499,10 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             local target = firstLocalName(ast, trailingTarget)
             if target then
                 graph.declaredTypes[target] = ast.first[statement] or statement
+                local write = graph.fieldWritesByNode[target]
+                if write then
+                    write.declaredType = graph.declaredTypes[target]
+                end
             end
         end
         if group ~= behaviorGroup then
@@ -1566,6 +1601,7 @@ function Graph:__init(ast, parent)
         self.functionTags         = parent.functionTags
         self.noReturnSignatures   = parent.noReturnSignatures
         self.narrowSignatures     = parent.narrowSignatures
+        self.bodySignatures       = parent.bodySignatures
         self.typeReads            = parent.typeReads
         self.castReads            = parent.castReads
         self.castTargets          = parent.castTargets
@@ -1608,6 +1644,7 @@ function Graph:__init(ast, parent)
     self.functionTags         = {}
     self.noReturnSignatures   = {}
     self.narrowSignatures     = {}
+    self.bodySignatures       = {}
     self.typeReads            = {}
     self.castReads            = {}
     self.castTargets          = {}

@@ -1,7 +1,9 @@
 ---@meta string
 
+---@class string: Lua.StringLib
+
 ---#DES 'string'
----@class stringlib
+---@class Lua.StringLib
 string = {}
 
 ---#DES 'string.byte'
@@ -13,11 +15,10 @@ string = {}
 function string.byte(s, i, j) end
 
 ---#DES 'string.char'
----@param byte integer
 ---@param ... integer
 ---@return string
 ---@nodiscard
-function string.char(byte, ...) end
+function string.char(...) end
 
 ---#DES 'string.dump'
 ---#if VERSION >= 5.3 or JIT then
@@ -51,6 +52,15 @@ function string.find(s, pattern, init, plain) end
 ---@return string
 ---@nodiscard
 function string.format(s, ...) end
+
+---@version 5.1
+---#DES 'string.gfind'
+---@deprecated
+---@param s string|number
+---@param pattern string|number
+---@return fun(): (string|integer, ...: string|integer)
+---@nodiscard
+function string.gfind(s, pattern) end
 
 ---#DES 'string.gmatch'
 ---#if VERSION <= 5.3 then
@@ -97,17 +107,15 @@ function string.lower(s) end
 ---@nodiscard
 function string.match(s, pattern, init) end
 
----@version >5.3
+---@version 5.3, 5.4, 5.5
 ---#DES 'string.pack'
 ---@param fmt string
----@param v1  string|number
----@param v2? string|number
 ---@param ... string|number
 ---@return string binary
 ---@nodiscard
-function string.pack(fmt, v1, v2, ...) end
+function string.pack(fmt, ...) end
 
----@version >5.3
+---@version 5.3, 5.4, 5.5
 ---#DES 'string.packsize'
 ---@param fmt string
 ---@return integer
@@ -145,13 +153,39 @@ function string.reverse(s) end
 ---@nodiscard
 function string.sub(s, i, j) end
 
----@version >5.3
+---#if AVAILABLE('string.unpack', '5.3, 5.4, 5.5') then
+--[[@@@ alias(transparent) Lua.UnpackResults<F>
+local fmt = c.literal(c.args.F)
+if type(fmt) ~= 'string' then return c.array(c.type 'any') end
+local fields = {}
+local align = false
+for option in fmt:gmatch('(.)%d*') do
+    if align then
+        align = false
+    elseif option == 'X' then
+        align = true
+    elseif option:match('[bBhHlLjJTiI]') then
+        fields[#fields+1] = c.type 'integer'
+    elseif option:match('[fdn]') then
+        fields[#fields+1] = c.type 'number'
+    elseif option:match('[czs]') then
+        fields[#fields+1] = c.type 'string'
+    elseif not option:match('[<>=!x ]') then
+        return c.array(c.type 'any')
+    end
+end
+fields[#fields+1] = c.type 'integer'
+return c.tuple(fields)
+]]
+---#end
+
+---@version 5.3, 5.4, 5.5
 ---#DES 'string.unpack'
----@param fmt  string
+---@generic F: string
+---@param fmt  F
 ---@param s    string
 ---@param pos? integer
----@return ... any
----@return integer offset
+---@return ...Lua.UnpackResults<F>
 ---@nodiscard
 function string.unpack(fmt, s, pos) end
 

@@ -13,8 +13,31 @@ local zh = json.decode(files['package.nls.zh-cn.json'])
 local rc = json.decode(files['luarc.schema.json'])
 local cn = json.decode(files['luarc.zh-cn.schema.json'])
 
+local libraryVersions = 'Lua.runtime.libraryVersions'
+lt.assertEquals(props[libraryVersions].type, 'object')
+lt.assertEquals(props[libraryVersions].additionalProperties.type, 'string')
+lt.assertEquals(rc.definitions[libraryVersions].additionalProperties.anyOf, { { type = 'string' }, { type = 'null' } })
+
 for name, unit in pairs(template) do
-    if name:match '^Lua%.' then
+    if unit.deprecated then
+        assert(not props[name])
+        assert(rc.definitions[name])
+        local sectionName, field = name:match('^Lua%.([^.]+)%.(.+)$')
+        for _, localized in ipairs { rc, cn } do
+            local definition = localized.definitions[name]
+            assert(definition.deprecated and definition.doNotSuggest)
+            for _, object in ipairs { localized, localized.definitions.rule } do
+                local section = object.properties[sectionName]
+                assert(not object.properties[sectionName .. '.' .. field])
+                assert(not section.properties[field])
+                local ref = { ['$ref'] = '#/definitions/' .. name }
+                lt.assertEquals(object.patternProperties['^' .. sectionName .. '\\.' .. field .. '$'], ref)
+                lt.assertEquals(object.patternProperties['^Lua$'].patternProperties['^' .. sectionName .. '\\.' .. field .. '$'], ref)
+                lt.assertEquals(object.patternProperties['^Lua\\.' .. sectionName .. '\\.' .. field .. '$'], ref)
+                lt.assertEquals(section.patternProperties['^' .. field .. '$'], ref)
+            end
+        end
+    elseif name:match '^Lua%.' then
         local key = name:sub(5)
         local id = 'config.' .. key
         local def = rc.definitions[name]
@@ -47,8 +70,11 @@ end
 assert(not files['luarc.schema.json']:find('%%config%.'))
 assert(not files['luarc.zh-cn.schema.json']:find('%%config%.'))
 assert(not props['Lua.workspace.folders'])
-assert(props['Lua.type.inferParamType'].deprecationMessage)
-assert(rc.definitions['Lua.type.inferParamType'].deprecated)
+for _, field in ipairs { 'inferParamType', 'maxUnionVariants', 'inferTableSize' } do
+    local name = 'Lua.type.' .. field
+    assert(not props[name])
+    assert(rc.definitions[name].deprecated)
+end
 assert(json.isObject(props['Lua.format.defaultConfig'].default))
 assert(not json.isObject(props['Lua.workspace.shared'].default))
 lt.assertEquals(props['Lua.runtime.pluginArgs'].anyOf[1].items.type, 'string')
@@ -56,6 +82,32 @@ lt.assertEquals(props['Lua.nameStyle.config'].additionalProperties.anyOf[2].item
 lt.assertEquals(rc.definitions['Lua.workspace.checkThirdParty'].anyOf[2].type, 'boolean')
 assert(props['Lua.diagnostics.severity'].properties['cannot-infer-type'])
 assert(not props['Lua.diagnostics.severity'].properties['no-unknown'])
+for _, properties in ipairs { props, rc.definitions, cn.definitions } do
+    local disable = properties['Lua.diagnostics.disable'].items.anyOf
+    lt.assertEquals(disable[2].type, 'string')
+    local names = ls.util.arrayToHash(disable[1].enum)
+    for _, code in ipairs {
+        'syntax-expected-expression', 'syntax-expected-end', 'syntax-break-outside-loop',
+        'syntax-invalid-string-escape', 'syntax-set-const',
+    } do
+        assert(names[code], code)
+    end
+    for _, old in ipairs { 'miss-exp', 'miss-end', 'break-outside', 'err-esc', 'set-const', 'SET_CONST' } do
+        assert(not names[old], old)
+    end
+    for old in pairs(compatibility.codes) do
+        local current = compatibility.resolve(compatibility.codes, old)
+        assert(not names[old] and names[current], old)
+        for _, key in ipairs { 'Lua.diagnostics.severity', 'Lua.diagnostics.neededFileStatus' } do
+            local choices = properties[key].properties
+            assert(not choices[old] and choices[current], old)
+        end
+    end
+end
+for _, name in ipairs { 'package.json', 'luarc.schema.json', 'luarc.zh-cn.schema.json' } do
+    assert(not files[name]:find('"redundant-return"', 1, true), name)
+    assert(files[name]:find('"type-redundant-return-value"', 1, true), name)
+end
 lt.assertEquals(rc.definitions['Lua.diagnostics.severity'].additionalProperties.anyOf[2].type, 'null')
 local rule = rc.definitions.rule
 assert(rule.properties['diagnostics.enable'])
@@ -85,8 +137,8 @@ local merged = assert(builder.build {
         "contributes": {
             "commands": [{"command": "keep"}],
             "configuration": [
-                {"title": "Lua", "properties": {"Lua.runtime.version": {}, "other.setting": {"type": "string"}}},
-                {"title": "Workspace", "properties": {"Lua.workspace.library": {"scope": "resource"}}}
+                {"title": "Lua", "properties": {"Lua.runtime.version": {}, "Lua.diagnostics.groupSeverity": {}, "Lua.type.inferParamType": {}, "Lua.type.maxUnionVariants": {}, "Lua.type.inferTableSize": {}, "other.setting": {"type": "string"}}},
+                {"title": "Workspace", "properties": {"Lua.workspace.library": {"scope": "resource"}, "Lua.diagnostics.groupFileStatus": {}}}
             ]
         }
     }]],
@@ -94,6 +146,13 @@ local merged = assert(builder.build {
 })
 local updated = json.decode(merged['package.json'])
 local groups = updated.contributes.configuration
+for _, group in ipairs(groups) do
+    assert(not group.properties['Lua.diagnostics.groupSeverity'])
+    assert(not group.properties['Lua.diagnostics.groupFileStatus'])
+    assert(not group.properties['Lua.type.inferParamType'])
+    assert(not group.properties['Lua.type.maxUnionVariants'])
+    assert(not group.properties['Lua.type.inferTableSize'])
+end
 lt.assertEquals(updated.name, 'extension')
 lt.assertEquals(updated.contributes.commands[1].command, 'keep')
 lt.assertEquals(groups[1].properties['other.setting'].type, 'string')

@@ -38,7 +38,7 @@ end
 ---@param s        string
 ---@param n        integer
 ---@param i?       integer
----@return integer
+---@return integer?
 function M.offset(encoding, s, n, i)
     i = i or 1
     if encoding == 'utf-16'

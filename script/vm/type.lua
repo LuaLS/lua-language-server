@@ -523,7 +523,7 @@ local basicTypes = {
     ['any'] = true, ['unknown'] = true, ['never'] = true, ['nil'] = true,
     ['integer'] = true, ['float'] = true, ['number'] = true, ['imaginary'] = true,
     ['boolean'] = true, ['string'] = true,
-    ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true,
+    ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true, ['lightuserdata'] = true,
 }
 local integerType = ls.vm.createType 'integer'
 
@@ -879,6 +879,7 @@ local function tupleSourceSlot(source, sourceType, index)
 end
 
 local CAST_DEPTH_LIMIT = 64
+local UNION_STEP_LIMIT = 4096
 local compareTypes
 
 --- 判断源基础类型能否转到目标类型；尚未支持或规则未定时返回 nil。
@@ -894,6 +895,7 @@ canCast = function (source, target, strict, seen, depth)
         return true
     end
     seen = seen or {}
+    if depth == 0 then seen.unionSteps = nil end
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
     local sourceMembers = ls.vm.asUnion(source)
@@ -912,6 +914,8 @@ canCast = function (source, target, strict, seen, depth)
             if not strict and seen.weakNil and basicKind(item, ls.vm.asType(item)) == 'nil' then
                 goto continue
             end
+            seen.unionSteps = (seen.unionSteps or 0) + 1
+            if seen.unionSteps > UNION_STEP_LIMIT then return nil end
             local compatible = canCast(item, target, strict, seen, depth + 1)
             if weak and compatible then return true end
             if not weak and compatible == false then return false end
@@ -924,6 +928,8 @@ canCast = function (source, target, strict, seen, depth)
     if targetMembers then
         local complete = true
         for index = 1, targetMembers.n do
+            seen.unionSteps = (seen.unionSteps or 0) + 1
+            if seen.unionSteps > UNION_STEP_LIMIT then return nil end
             local compatible = canCast(source, targetMembers[index], strict, seen, depth + 1)
             if compatible then
                 return true
@@ -1383,11 +1389,25 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
         })
     end
     local origin = type(value) == 'table' and vm.tableSources[value]
-    if origin and origin.uri == uri then
-        local binding = vm:getGraph(uri)?.tableClassBindings[origin.node]
-        local class = binding and vm:getGraph(uri)?.classTypes[binding]
+    if ast.kind[node] == 'read' and ls.vm.asType(target)?.classes and type(value) == 'table' then
+        local name = ls.vm.sharedGlobalName(assert(vm:getBindings(uri)), ast, node)
+        if name then
+            local writes = vm:getSharedEnvironmentWrites(uri, node, name)
+            local source, binding = next(writes or {})
+            if source and not next(writes, source) then
+                local class = vm:getBindings(source)?.classTypes[binding]
+                if class then
+                    value = ls.vm.evaluateNamedType(vm, source, vm.files[source].data[class]) or value
+                end
+            end
+        end
+    end
+    if origin then
+        local graph = vm:getBindings(origin.uri)
+        local binding = graph?.tableClassBindings[origin.node]
+        local class = binding and graph?.classTypes[binding]
         if class then
-            value = ls.vm.evaluateNamedType(vm, uri, ast.data[class]) or value
+            value = ls.vm.evaluateNamedType(vm, origin.uri, vm.files[origin.uri].data[class]) or value
         end
     end
     return compareTypes(value, target, false, comparisons)

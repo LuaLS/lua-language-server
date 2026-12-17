@@ -17,7 +17,7 @@ do
     syntax.collect(test.rootUri / 'syntax.lua', ast, function (item)
         codes[#codes+1] = item.code
     end)
-    lt.assertEquals(codes, { 'miss-exp', 'expected-then', 'miss-end' })
+    lt.assertEquals(codes, { 'syntax-expected-expression', 'syntax-expected-then', 'syntax-expected-end' })
     lt.assertEquals(#ast.errors, 5)
 end
 
@@ -94,9 +94,9 @@ return x
     assert(n.method == 'textDocument/publishDiagnostics', tostring(n.method))
     assert(n.params.uri == uri, tostring(n.params.uri))
     lt.assertEquals(#n.params.diagnostics, 2)
-    assert(n.params.diagnostics[1].code == 'break-outside', tostring(n.params.diagnostics[1].code))
+    assert(n.params.diagnostics[1].code == 'syntax-break-outside-loop', tostring(n.params.diagnostics[1].code))
     local jump = n.params.diagnostics[2]
-    lt.assertEquals(jump.code, 'jump-local-scope')
+    lt.assertEquals(jump.code, 'syntax-jump-local-scope')
     lt.assertEquals(jump.severity, ls.spec.DiagnosticSeverity.Error)
     lt.assertEquals(jump.range, {
         start = { line = 1, character = 11 },
@@ -191,7 +191,7 @@ TEST_FRAME('break', function (_, uri, scope)
     end)
     assert(short:await())
     local results = assert(fresh:await())
-    assert(results[1].code == 'break-outside' and file.generation == scope.vm.generation)
+    assert(results[1].code == 'syntax-break-outside-loop' and file.generation == scope.vm.generation)
 end)
 
 TEST_FRAME('local x = 1', function (_, uri, scope)
@@ -229,12 +229,12 @@ TEST_FRAME('break', function (_, uri, scope)
             pending = file:refreshNow()
             assert(scope.activeCompletions == 2)
             -- 补全仍在等待时，后台诊断可以继续推进。
-            assert(pending:await()[1].code == 'break-outside')
+            assert(pending:await()[1].code == 'syntax-break-outside-loop')
         end
         assert(pending.resolved and scope.activeCompletions == 1)
     end
     local results = assert(pending:await())
-    assert(results[1].code == 'break-outside' and scope.activeCompletions == 0)
+    assert(results[1].code == 'syntax-break-outside-loop' and scope.activeCompletions == 0)
 end)
 
 ---@async
@@ -293,7 +293,7 @@ TEST_FRAME('goto missing', function (_, uri, scope)
     local results = assert(file:refreshNow():await())
     local cached = file:refreshNow():await()
     assert(results == cached and #results == 3, ls.inspect(results))
-    assert(results[1].code == 'no-visible-label')
+    assert(results[1].code == 'syntax-no-visible-label')
     assert(results[2].code == 'undefined-global' and results[2].finish == 12)
     assert(results[3].code == 'unused-local')
     local pushed = assert(file.lastResults)
@@ -345,7 +345,7 @@ TEST_FRAME('---@type FutureRecord\nlocal t\nreturn t', function (_, uri, scope)
         lt.assertEquals(cached, actual)
         local count = 0
         for _, item in ipairs(actual) do
-            if item.code == 'undefined-doc-name' then count = count + 1 end
+            if item.code == 'doc-undefined-name' then count = count + 1 end
         end
         lt.assertEquals(count, missing)
         return cached
@@ -365,4 +365,4 @@ TEST_FRAME('---@type FutureRecord\nlocal t\nreturn t', function (_, uri, scope)
     compare(1)
     vm:publish(unrelated, nil)
     vm:publish(builtin, nil)
-end, { ['Lua.diagnostics.neededFileStatus'] = { ['undefined-doc-name'] = 'Any' } })
+end, { ['Lua.diagnostics.neededFileStatus'] = { ['doc-undefined-name'] = 'Any' } })

@@ -1,7 +1,9 @@
 require 'config'
+require 'scope'
 
 local compatibility = require 'config.compatibility'
 local template = require 'config.template'
+local define = require 'feature.diagnostic.define'
 local root = test.rootUri
 local child = root / 'child'
 local file = child / 'main.lua'
@@ -41,6 +43,31 @@ do
     config:loadOverride(override)
     assert(config:get(file, current) == 10)
 
+    local function checkOldValues(parameter, variants, size)
+        lt.assertEquals(config:get(file, 'Lua.type.inferParamType'), parameter)
+        lt.assertEquals(config:get(file, 'Lua.type.maxUnionVariants'), variants)
+        lt.assertEquals(config:get(file, 'Lua.type.inferTableSize'), size)
+    end
+    config:applyClientConfig { type = { inferParamType = false, maxUnionVariants = 12, inferTableSize = 13 } }
+    checkOldValues(false, 12, 13)
+    assert(ls.fs.write(override, '{"type":{"inferParamType":true,"maxUnionVariants":14,"inferTableSize":15}}'))
+    config:loadOverride(override)
+    checkOldValues(true, 14, 15)
+    assert(config:applyRC(rc, { type = { inferParamType = false, maxUnionVariants = 16, inferTableSize = 17 } }))
+    checkOldValues(false, 16, 17)
+    assert(config:removeRC(rc))
+    checkOldValues(true, 14, 15)
+
+    local severity = 'Lua.diagnostics.severity'
+    config:setClient(severity, { ['unused-local'] = 'Error', ['other'] = 'Hint' })
+    assert(ls.fs.write(override, '{"diagnostics.severity":{"unused-*":"Warning"}}'))
+    config:loadOverride(override)
+    assert(config:getDiagnostic(file, severity, 'unused-local') == 'Warning')
+    assert(config:getDiagnostic(file, severity, 'other') == nil)
+    assert(ls.fs.write(override, '{"fixture.first":10}'))
+    config:loadOverride(override)
+    assert(config:getDiagnostic(file, severity, 'unused-local') == 'Error')
+
     assert(config:applyRC(rc, { [current] = 11, [first] = 12, ['[child]'] = { [second] = 13 } }))
     assert(config:get(root, current) == 11)
     assert(config:get(file, current) == 13)
@@ -61,14 +88,14 @@ do
     local status = 'Lua.diagnostics.neededFileStatus'
     local disable = 'Lua.diagnostics.disable'
     local old = 'no-unknown'
-    local id = 'cannot-infer-type'
+    local id = define.canonicalName('cannot-infer-type')
     config:applyClientConfig {
         [severity] = { [id] = 'Error', [old] = 'Hint' },
         [status] = { [id] = 'Any' },
         [disable] = { id, old, 'code-after-break' },
     }
     assert(config:get(file, severity)[id] == 'Error')
-    lt.assertEquals(config:get(file, disable), { id, 'unreachable-code' })
+    lt.assertEquals(config:get(file, disable), { id, define.canonicalName('unreachable-code') })
     config:applyRC(rc, {
         [severity] = { [old] = 'Information!' },
         [status] = { [old] = 'None!' },
@@ -86,4 +113,122 @@ do
     lt.assertEquals(config:get(file, status), {})
     lt.assertEquals(config:get(file, disable), { id })
     assert(config:get(root, severity)[id] == 'Information!')
+end
+
+do
+    assert(define.matches('unused-*', 'unused-local'))
+    assert(define.matches('my*event*', 'myproject-event'))
+    assert(define.matches('*a**a', 'aa'))
+    assert(not define.matches('*a*a', 'a'))
+    assert(not define.matches('a*b', 'a-b-suffix'))
+    assert(not define.matches('a.b*', 'a-b'))
+    assert(define.matchesAny({ ['syntax-*'] = true }, 'syntax-expected-expression'))
+    assert(not define.matchesAny({ ['syntax-*'] = true }, 'unused-local'))
+    assert(define.matches('*', 'syntax-set-const'))
+    assert(define.matches('*', 'unused-local'))
+    assert(define.matches('no-unknown', 'cannot-infer-type'))
+
+    local config = ls.config.create(root)
+    local disable = 'Lua.diagnostics.disable'
+    config:set(root, disable, { 'unused-*', 'syntax-*' })
+    config:set(child, disable, { '- syntax-*', '+ myproject-*' })
+    lt.assertEquals(config:get(file, disable), { 'unused-*', 'myproject-*' })
+    lt.assertEquals(config:get(root, disable), { 'unused-*', 'syntax-*' })
+end
+
+do
+    local project = root / 'diagnostic-config'
+    local vendor = project / 'vendor'
+    local source = vendor / 'a.lua'
+    local scope <close> = ls.scope.create('diagnostic-config', project)
+    local config = scope.config
+    local severity = 'Lua.diagnostics.severity'
+    local status = 'Lua.diagnostics.neededFileStatus'
+    local level = ls.spec.DiagnosticSeverity
+    local function check(name, expectedLevel, expectedStatus)
+        lt.assertEquals(define.getSeverity(scope, source, name), expectedLevel)
+        lt.assertEquals(define.getFileStatus(scope, source, name), expectedStatus)
+    end
+
+    config:setClient(severity, { ['unused-local'] = 'Information' })
+    config:set(project, severity, { ['unused-local'] = 'Error', ['unused-*'] = 'Warning' })
+    config:set(project, status, { ['unused-local'] = 'Any' })
+    check('unused-local', level.Error, 'Any')
+    check('unused-function', level.Warning, 'Opened')
+    config:set(vendor, severity, { ['unused-*'] = 'Hint', ['*-local'] = 'Error' })
+    config:set(vendor, status, { ['unused-*'] = 'None', ['*-vararg'] = 'Any' })
+    check('unused-local', level.Hint, 'None')
+    check('unused-vararg', level.Hint, 'Any')
+    config:set(vendor, status, { ['*-vararg'] = 'Any', ['unused-*'] = 'None' })
+    check('unused-vararg', level.Hint, 'Any')
+    config:set(vendor, status, { ['unused-*'] = 'None', ['unused-vararg'] = 'Opened', ['*-vararg'] = 'Any' })
+    check('unused-vararg', level.Hint, 'Opened')
+    lt.assertEquals(define.getSeverity(scope, project / 'main.lua', 'unused-local'), level.Error)
+    config:set(vendor, severity, { ['myproject-*'] = 'Hint' })
+    config:set(vendor, status, { ['myproject-*'] = 'Opened' })
+    check('unused-local', level.Error, 'Any')
+    check('myproject-invalid-event', level.Hint, 'Opened')
+    check('myproject-invalid-path', level.Hint, 'Opened')
+    config:set(vendor, severity, { ['unused-local'] = ls.json.null })
+    config:set(vendor, status, { ['unused-local'] = ls.json.null })
+    check('unused-local', level.Hint, 'Opened')
+    check('unused-function', level.Warning, 'Opened')
+
+    config:applyRC(vendor / '.luarc.json', {
+        ['[./a.lua]'] = {
+            [status] = { ['unused-local'] = 'Any' },
+            [severity] = { ['unused-local'] = 'Error' },
+        },
+    })
+    config:applyRC(project / '.luarc.json', {
+        ['[./vendor/]'] = {
+            [status] = { ['unused-*'] = 'Opened' },
+            [severity] = { ['unused-*'] = 'Warning' },
+        },
+    })
+    check('unused-local', level.Warning, 'Opened')
+    config:removeRC(project / '.luarc.json')
+    check('unused-local', level.Error, 'Any')
+    config:removeRC(vendor / '.luarc.json')
+    check('unused-local', level.Information, 'Opened')
+
+    local oldSeverity = 'Lua.diagnostics.groupSeverity'
+    local oldStatus = 'Lua.diagnostics.groupFileStatus'
+    config:set(project, oldSeverity, { unused = 'Error', ['type-check'] = 'Information' })
+    config:set(project, oldStatus, { unused = 'None', ['type-check'] = 'Any' })
+    check('type-assign-mismatch', level.Information, 'Any')
+    check('assign-type-mismatch', level.Information, 'Any')
+    config:set(vendor, severity, { ['type-*'] = 'Hint' })
+    config:set(vendor, status, { ['type-*'] = 'None' })
+    check('type-assign-mismatch', level.Hint, 'None')
+    check('assign-type-mismatch', level.Hint, 'None')
+    config:set(vendor, severity, {
+        ['assign-type-mismatch'] = 'Information',
+        ['type-assign-mismatch'] = 'Error',
+        ['type-*'] = 'Warning',
+    })
+    config:set(vendor, status, {
+        ['type-*'] = 'None',
+        ['type-assign-mismatch'] = 'Opened',
+        ['assign-type-mismatch'] = 'Any',
+    })
+    check('type-assign-mismatch', level.Error, 'Opened')
+    check('assign-type-mismatch', level.Error, 'Opened')
+    config:set(vendor, severity, nil)
+    config:set(vendor, status, nil)
+    check('trailing-space', level.Error, 'None')
+    check('unreachable-code', level.Error, 'None')
+    check('code-after-break', level.Error, 'None')
+    config:set(project, severity, { ['trailing-space'] = 'Warning!', ['unused-local'] = 'Warning' })
+    config:set(project, status, { ['trailing-space'] = 'Any!', ['unused-local'] = 'Any' })
+    check('trailing-space', level.Warning, 'Any')
+    check('unused-local', level.Error, 'None')
+    config:set(vendor, severity, { ['unused-*'] = 'Hint' })
+    config:set(vendor, status, { ['unused-*'] = 'Opened' })
+    check('unused-local', level.Hint, 'Opened')
+    config:set(vendor, severity, nil)
+    config:set(vendor, status, nil)
+    config:set(vendor, oldSeverity, { unused = 'Fallback' })
+    config:set(vendor, oldStatus, { unused = 'Fallback' })
+    check('unused-local', level.Warning, 'Any')
 end

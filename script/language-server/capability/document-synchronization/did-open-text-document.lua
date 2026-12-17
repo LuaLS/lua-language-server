@@ -8,6 +8,9 @@ ls.capability.register('textDocument/didOpen', function (server, params, task)
     local uri = params.textDocument.uri
     local text = params.textDocument.text
 
+    for _, scope in ipairs(ls.scope.all) do
+        scope:checkOpenedUri(uri)
+    end
     if server.addFolder and not ls.scope.find(uri) then
         server:addFolder(uri, uri, true)
     end

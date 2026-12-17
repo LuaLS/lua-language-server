@@ -10,38 +10,63 @@ arg = {}
 ---@narrow v
 function assert(v, ...) end
 
----@alias gcoptions
+---@alias Lua.GcOptions
 ---| "collect"      # ---#DESTAIL 'cgopt.collect'
 ---| "stop"         # ---#DESTAIL 'cgopt.stop'
 ---| "restart"      # ---#DESTAIL 'cgopt.restart'
 ---| "count"        # ---#DESTAIL 'cgopt.count'
+---#if VERSION >= 5.5 then
+---| "step"         # ---#DESTAIL 'cgopt.step>5.5'
+---#else
 ---| "step"         # ---#DESTAIL 'cgopt.step'
+---#end
+---#if VERSION >= 5.2 or JIT then
 ---| "isrunning"    # ---#DESTAIL 'cgopt.isrunning'
----#if VERSION >= 5.4 then
+---#end
+---#if VERSION == 5.2 or VERSION >= 5.4 then
 ---| "incremental"  # ---#DESTAIL 'cgopt.incremental'
 ---| "generational" # ---#DESTAIL 'cgopt.generational'
 ---#end
----#if VERSION >= 5.5 then
----| "param"        # ---#DESTAIL 'cgopt.param'
+---#if VERSION == 5.2 then
+---| "setmajorinc"  # ---#DESTAIL 'cgopt.setmajorinc'
 ---#end
----#if VERSION < 5.4 then
+---#if VERSION < 5.5 then
 ---| "setpause"     # ---#DESTAIL 'cgopt.setpause'
 ---| "setstepmul"   # ---#DESTAIL 'cgopt.setstepmul'
+---#else
+---| "param"        # ---#DESTAIL 'cgopt.param'
+
+---@alias Lua.GcParam 'minormul'|'majorminor'|'minormajor'|'pause'|'stepmul'|'stepsize'
 ---#end
 
----#if VERSION >= 5.4 then
----#DES 'collectgarbage'
----@param opt? gcoptions
----@param ... any
----@return any
-function collectgarbage(opt, ...) end
+---#if VERSION >= 5.5 then
+---#DES 'collectgarbage>5.5'
 ---#else
 ---#DES 'collectgarbage'
----@param opt? gcoptions
----@param arg? integer
----@return any
-function collectgarbage(opt, arg) end
 ---#end
+---@overload fun(opt?: 'collect'|'stop'|'restart'): integer
+---@overload fun(opt: 'step', size?: integer): boolean
+---#if VERSION == 5.2 then
+---@overload fun(opt: 'count'): (number, integer)
+---@overload fun(opt: 'setmajorinc', value?: integer): integer
+---@overload fun(opt: 'incremental'|'generational'): integer
+---#else
+---@overload fun(opt: 'count'): number
+---#end
+---#if VERSION >= 5.2 or JIT then
+---@overload fun(opt: 'isrunning'): boolean
+---#end
+---#if VERSION < 5.5 then
+---@overload fun(opt: 'setpause'|'setstepmul', value?: integer): integer
+---#end
+---#if VERSION == 5.4 then
+---@overload fun(opt: 'incremental', pause?: integer, stepmul?: integer, stepsize?: integer): 'incremental'|'generational'
+---@overload fun(opt: 'generational', minormul?: integer, majormul?: integer): 'incremental'|'generational'
+---#elseif VERSION >= 5.5 then
+---@overload fun(opt: 'incremental'|'generational'): 'incremental'|'generational'
+---@overload fun(opt: 'param', name: Lua.GcParam, value?: integer): integer
+---#end
+function collectgarbage(opt, ...) end
 
 ---#DES 'dofile'
 ---@param filename? string
@@ -55,10 +80,17 @@ function dofile(filename) end
 function error(message, level) end
 
 ---#DES '_G'
----@class _G
+---@class Lua.Global
 _G = _ENV
 
----@version 5.1
+---@version 5.1, JIT
+---#DES 'gcinfo'
+---@deprecated
+---@return integer
+---@nodiscard
+function gcinfo() end
+
+---@version 5.1, JIT
 ---#DES 'getfenv'
 ---@param f? integer|async fun(...):...
 ---@return table
@@ -66,8 +98,11 @@ _G = _ENV
 function getfenv(f) end
 
 ---#DES 'getmetatable'
+---#if not DISABLED 'string' then
+---@overload fun(object: string): table
+---#end
 ---@param object any
----@return table metatable
+---@return table? metatable
 ---@nodiscard
 function getmetatable(object) end
 
@@ -79,7 +114,7 @@ function getmetatable(object) end
 ---@return integer i
 function ipairs(t) end
 
----@alias loadmode
+---@alias Lua.LoadMode
 ---| "b"  # ---#DESTAIL 'loadmode.b'
 ---| "t"  # ---#DESTAIL 'loadmode.t'
 ---| "bt" # ---#DESTAIL 'loadmode.bt'
@@ -96,7 +131,7 @@ function load(func, chunkname) end
 ---#DES 'load>5.2'
 ---@param chunk      string|function
 ---@param chunkname? string
----@param mode?      loadmode
+---@param mode?      Lua.LoadMode
 ---@param env?       table
 ---@return function?
 ---@return string?   error_message
@@ -114,7 +149,7 @@ function loadfile(filename) end
 ---#else
 ---#DES 'loadfile'
 ---@param filename? string
----@param mode?     loadmode
+---@param mode?     Lua.LoadMode
 ---@param env?      table
 ---@return function?
 ---@return string?  error_message
@@ -122,7 +157,7 @@ function loadfile(filename) end
 function loadfile(filename, mode, env) end
 ---#end
 
----@version 5.1
+---@version 5.1, JIT
 ---#DES 'loadstring'
 ---@param text       string
 ---@param chunkname? string
@@ -131,13 +166,13 @@ function loadfile(filename, mode, env) end
 ---@nodiscard
 function loadstring(text, chunkname) end
 
----@version 5.1
----@param proxy boolean|table|userdata
+---@version 5.1, JIT
+---@param proxy? boolean|table|userdata
 ---@return userdata
 ---@nodiscard
 function newproxy(proxy) end
 
----@version 5.1
+---@version 5.1, JIT
 ---#DES 'module'
 ---@param name string
 ---@param ...  any
@@ -157,20 +192,22 @@ function next(table, index) end
 ---@param t T
 ---@return fun<K, V>(table: table<K, V>, index?: K): (K, V - nil)
 ---@return T
+---@return nil
 function pairs(t) end
 
 ---#DES 'pcall'
 ---#if VERSION == 5.1 and not JIT then
----@overload fun<...R>(f: fun(...): (...R)): (true, ...R)
----@overload fun(f: fun()):false, string
+---@overload fun<...P, ...R>(f: fun(...P): (...R), ...P): (true, ...R)
+---@overload fun<...P>(f: fun(...P), ...P): (false, any)
 ---@param f function
+---@param ... any
 ---@return boolean success
 ---@return any result
 ---@return ... any
-function pcall(f) end
+function pcall(f, ...) end
 ---#else
----@overload async[f] fun<...R>(f: async fun(...): (...R), ...any): (true, ...R)
----@overload async[f] fun(f: async fun(), ...any):false, string
+---@overload async[f] fun<...P, ...R>(f: async fun(...P): (...R), ...P): (true, ...R)
+---@overload async[f] fun<...P>(f: async fun(...P), ...P): (false, any)
 ---@async f
 ---@param f     async fun(...):...
 ---@param arg1? any
@@ -192,21 +229,15 @@ function print(...) end
 ---@nodiscard
 function rawequal(v1, v2) end
 
---[[@@@ alias(transparent) RawMember<T, K>
-local member, status = c.member(c.raw(c.args.T), c.args.K)
-if member then return member end
-if status == 'missing' then return c.value(nil) end
-return c.type 'any'
-]]
-
 ---#DES 'rawget'
 ---@generic T: table, K
 ---@param table T
 ---@param index K
----@return RawMember<T, K>
+---@return Lua.RawMember<T, K>
 ---@nodiscard
 function rawget(table, index) end
 
+---@version 5.2, 5.3, 5.4, 5.5
 ---#DES 'rawlen'
 ---@param v table|string
 ---@return integer len
@@ -223,7 +254,7 @@ function rawlen(v) end
 function rawset(table, index, value) end
 
 ---#DES 'select'
----@overload fun(index: "#"):integer
+---@overload fun(index: "#", ...):integer
 ---@overload fun<T: any[]>(index: integer, ...T):...T
 ---@param index integer|"#"
 ---@param ...   any
@@ -231,7 +262,7 @@ function rawset(table, index, value) end
 ---@nodiscard
 function select(index, ...) end
 
----@version 5.1
+---@version 5.1, JIT
 ---#DES 'setfenv'
 ---@param f     async fun(...):...|integer
 ---@param table table
@@ -239,7 +270,7 @@ function select(index, ...) end
 function setfenv(f, table) end
 
 
----@class metatable
+---@class Lua.Metatable
 ---@field __mode 'v'|'k'|'kv'|nil
 ---@field __metatable any|nil
 ---@field __tostring (fun(t):string)|nil
@@ -268,26 +299,22 @@ function setfenv(f, table) end
 ---@field __index table|(fun(t,k):any)|nil
 ---@field __newindex table|fun(t,k,v)|nil
 ---@field __call (fun(t,...):...)|nil
----#if VERSION > 5.1 or VERSION == JIT then
+---#if VERSION >= 5.2 then
 ---@field __pairs (fun(t):(fun(t,k,v):any,any))|nil
 ---#end
----#if VERSION == JIT or VERSION == 5.2 then
+---#if VERSION == 5.2 then
 ---@field __ipairs (fun(t):(fun(t,k,v):(integer|nil),any))|nil
 ---#end
 ---#if VERSION >= 5.4 then
 ---@field __close (fun(t,errobj):any)|nil
 ---#end
 
---[[@@@ alias(transparent) WithFallback<T, F>
-return c.fallback(c.args.T, c.args.F)
-]]
-
 ---#DES 'setmetatable'
 ---@generic T: table, MT: table|nil, V
----@overload fun(table: T, metatable: { __index: fun(self: T, key: any): V }): WithFallback<T, { [any]: V }>
+---@overload fun(table: T, metatable: { __index: fun(self: T, key: any): V }): Lua.WithFallback<T, { [any]: V }>
 ---@param table      T
 ---@param metatable  MT
----@return WithFallback<T, MT['__index']>
+---@return Lua.WithFallback<T, MT['__index']>
 function setmetatable(table, metatable) end
 
 ---#DES 'tonumber'
@@ -303,7 +330,7 @@ function tonumber(e) end
 ---@nodiscard
 function tostring(v) end
 
----@alias type
+---@alias Lua.Type
 ---| "nil"
 ---| "number"
 ---| "string"
@@ -312,14 +339,14 @@ function tostring(v) end
 ---| "function"
 ---| "thread"
 ---| "userdata"
----#if VERSION == JIT then
+---#if JIT then
 ---| "cdata"
 ---#end
 
 ---#DES 'type'
----#if VERSION == JIT then
+---#if JIT then
 ---@param v any
----@return type type
+---@return Lua.Type type
 ---#else
 ---@overload fun(v: nil): 'nil'
 ---@overload fun(v: boolean): 'boolean'
@@ -346,16 +373,16 @@ _VERSION = "Lua 5.4"
 _VERSION = "Lua 5.5"
 ---#end
 
----@version >5.4
+---@version 5.4, 5.5
 ---#DES 'warn'
 ---@param message string
----@param ...     any
+---@param ...     string
 function warn(message, ...) end
 
 ---#if VERSION == 5.1 and not JIT then
 ---#DES 'xpcall=5.1'
 ---@overload fun<...R>(f: fun(...): (...R), err: function): (true, ...R)
----@overload fun(f: fun(), err: function):false, string
+---@overload fun<H>(f: fun(), err: fun(err: any): H): (false, H)
 ---@param f   function
 ---@param err function
 ---@return boolean success
@@ -364,8 +391,8 @@ function warn(message, ...) end
 function xpcall(f, err) end
 ---#else
 ---#DES 'xpcall>5.2'
----@overload async[f] fun<...R>(f: async fun(...): (...R), msgh: function, ...any): (true, ...R)
----@overload async[f] fun(f: async fun(), msgh: function, ...any):false, string
+---@overload async[f] fun<...P, ...R>(f: async fun(...P): (...R), msgh: function, ...P): (true, ...R)
+---@overload async[f] fun<...P, H>(f: async fun(...P), msgh: fun(err: any): H, ...P): (false, H)
 ---@async f
 ---@param f     async fun(...):...
 ---@param msgh  function
@@ -377,7 +404,7 @@ function xpcall(f, err) end
 function xpcall(f, msgh, arg1, ...) end
 ---#end
 
----@version 5.1
+---@version 5.1, JIT
 ---#DES 'unpack'
 ---@generic T: any[]
 ---@param list T

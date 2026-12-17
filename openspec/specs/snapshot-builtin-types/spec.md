@@ -6,6 +6,30 @@
 
 ## Requirements
 
+### Requirement: 基础类型独立于标准库声明
+
+VM SHALL 直接提供基础类型及其类型关系。没有加载标准库 meta 时，基础类型仍 SHALL 可用于注解解析、类型名补全和类型检查。标准库与用户声明 SHALL 可以扩展基础类型的成员，不改变基础类型的值域。
+
+#### Scenario: 未加载标准库
+- **WHEN** 工作区没有加载任何标准库 meta，用户在注解中使用 `integer`、`number`、`string` 和 `table`
+- **THEN** 类型名补全 SHALL 提供这些名称，注解 SHALL 不产生未定义类型诊断
+- **AND** 整数 SHALL 满足数字类型要求，泛型表 SHALL 仍按键和值的类型检查
+
+#### Scenario: 扩展声明的生命周期
+- **WHEN** 项目为 `string` 添加方法，随后撤回该声明
+- **THEN** 添加时字符串实例 SHALL 能查到该方法，撤回后 SHALL 不再提供该声明贡献的成员
+- **AND** 两次查询中的基础类型 `string` SHALL 均可用
+
+### Requirement: 基础类型的成员回退不传递类型身份
+
+为 VM 内置基础类型声明成员来源时，VM SHALL 通过通用字段回退查询来源类型的成员，SHALL NOT 据此把基础类型视为来源类型的子类。VM 固有的基础类型关系和[普通类继承基础类型](../class-fields/spec.md#requirement-基础类型沿继承链传递)的规则 SHALL 保持不变。
+
+#### Scenario: 字符串可用库表成员但不能代替库表
+- **GIVEN** 标准库为 `string` 声明了到 `Lua.StringLib` 的成员回退
+- **WHEN** 在字符串值上查询 `sub`，并检查要求传入 `Lua.StringLib` 的形参
+- **THEN** 字符串值 SHALL 能查到 `sub` 的库声明
+- **AND** 传入字符串值 SHALL 不满足该形参的类型要求，传入标准库表 `string` SHALL 满足要求
+
 ### Requirement: 内置类型保留各自的值域
 
 VM 的共享类型解析 SHALL 识别 `any`、`unknown`、`truly`、`falsy` 和 `never`。`any` 表示任意值类型，`unknown` 排除 `nil`，`truly` 排除 `nil` 和 `false`；这三者 SHALL 保持独立的开放类型，不展开成具体类型列表。`falsy` SHALL 表示 `false | nil`；`never` SHALL 表示空类型，而非 `nil` 或未完成。

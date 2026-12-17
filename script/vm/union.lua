@@ -331,11 +331,12 @@ function customMethods.addField(self, handle)
     local value = customValues[self]
     local names = building[value]
     local field = fieldValues[handle]
-    if not names or not field or names[field.name] then
+    local fields = ls.vm.asType(value)?.fields
+    if not names or not fields or not field or names[field.name] then
         return false
     end
     names[field.name] = true
-    value.fields[#value.fields+1] = field
+    fields[#fields+1] = field
     return true
 end
 

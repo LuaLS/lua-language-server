@@ -1,42 +1,47 @@
 ---@class MetaBuilder
+---@field library? string
+---@field builtin? table<string, string>
+---@field unavailable table<string, string>
 local M = Class 'MetaBuilder'
 
 ---@param version 'Lua 5.1' | 'Lua 5.2' | 'Lua 5.3' | 'Lua 5.4' | 'Lua 5.5' | 'LuaJIT'
 ---@param language 'en-us' | 'zh-cn' | string
 ---@param encoding Encoder.Encoding
 function M:__init(version, language, encoding)
+    self.unavailable = {}
     self.version  = version
     self.language = ls.locale.resolve(language)
     self.encoding = encoding
 end
 
---- 获取当前 Lua 版本的文档链接格式键。
+--- 获取当前 Lua 版本的文档链接格式键和缓存目录使用的链接模式。
 ---@return string?
+---@return 'native'|'web'|nil
 function M:getDocFormater()
     if not ls.server then
-        return nil
+        return nil, nil
     end
     local minor = self.version:match '^Lua 5%.([1-5])$'
     local version = minor and '5' .. minor or self.version == 'LuaJIT' and 'JIT'
     if not version then
-        return nil
+        return nil, nil
     end
     local native = ls.server.client.params.initializationOptions?['viewDocument']
     local prefix = native and 'HOVER_NATIVE_DOCUMENT_LUA' or 'HOVER_DOCUMENT_LUA'
     local key = prefix .. version
     -- 缺少文档模板时，本地化接口会返回键名本身。
     if ls.locale.get(key, self.language) == key then
-        return nil
+        return nil, nil
     end
-    return key
+    return key, native and 'native' or 'web'
 end
 
 --- 命令行、原生链接和网页链接生成的注释不同，不能共用同一组文件。
 ---@return string
 function M:getCacheKey()
     local key = table.concat({ self.version, self.language, self.encoding }, ' ')
-    local format = self:getDocFormater()
-    return format and key .. ' ' .. format or key
+    local _, mode = self:getDocFormater()
+    return mode and key .. ' ' .. mode or key
 end
 
 function M:convertLink(text)
@@ -82,9 +87,68 @@ function M:createViewDocument(name)
     }
 end
 
+---@param builder MetaBuilder
+---@param name string
+---@param versions string
+---@param moduleOnly? boolean
+---@return boolean
+local function available(builder, name, versions, moduleOnly)
+    local mode = builder.builtin?[name]
+    if mode == 'disable' then return false end
+    if mode == 'enable' or mode == 'deprecated' then return true end
+    local runtime = builder.version == 'LuaJIT' and 'JIT' or builder.version:sub(5)
+    for option in versions:gmatch '[^, %s]+' do
+        if option == runtime then return true end
+    end
+    if not moduleOnly then
+        builder.unavailable[name] = versions:gsub('JIT', 'LuaJIT'):gsub('5%.%d', 'Lua %0')
+    end
+    return false
+end
+
+---@param builder MetaBuilder
+---@param text string
+---@param library string
+---@return string
+local function filterBuiltins(builder, text, library)
+    local policy = builder.builtin
+    local mode = policy?[library]
+    local output, comments = {}, {}
+    local versions
+    for line in (text .. '\n'):gmatch('([^\n]*)\n') do
+        if line:find('^%s*%-%-') or versions and line:match('^%s*$') then
+            versions = line:match('^%-%-%-@version%s+([^\r]+)') or versions
+            comments[#comments+1] = line
+        else
+            local name = line:match('^function%s+([%w_%.:]+)%s*%(')
+                      or line:match('^([%w_%.]+)%s*=')
+            local status = name and policy?[name]
+            if status == 'default' then status = nil end
+            if status ~= 'disable' and (not versions or not name or name == library or available(builder, name, versions)) then
+                for _, comment in ipairs(comments) do
+                    output[#output+1] = comment
+                end
+                if name and (status or mode) == 'deprecated' then
+                    output[#output+1] = '---@deprecated'
+                end
+                output[#output+1] = line
+            end
+            comments = {}
+            versions = nil
+        end
+    end
+    for _, line in ipairs(comments) do
+        output[#output+1] = line
+    end
+    return table.concat(output, '\n')
+end
+
 ---@param script string
 ---@return string
 function M:compileFile(script)
+    local library = self.library or script:match('%-%-%-@meta%s+([%w_%.]+)') or '_'
+    if library ~= 'tools' and self.builtin?[library] == 'disable' then return '' end
+    local disabled = false
     local middleBuf = {}
     local compileBuf = {}
 
@@ -163,7 +227,14 @@ function M:compileFile(script)
                 compileBuf[#compileBuf+1] = '---@deprecated\n'
             end
         end,
-        DISABLE = function ()
+        DISABLED = function (library)
+            return self.builtin?[library] == 'disable'
+        end,
+        AVAILABLE = function (name, versions, moduleOnly)
+            return available(self, name, versions, moduleOnly)
+        end,
+        LIBRARY = function (versions, moduleOnly)
+            disabled = not available(self, library, versions, moduleOnly)
         end
     }, { __index = _ENV })
 
@@ -173,58 +244,33 @@ function M:compileFile(script)
     if not suc then
         log.debug('MiddleScript:\n', middleScript)
     end
+    if disabled then return '' end
     local text = table.concat(compileBuf)
-    return text
+    if library == 'tools' then return text end
+    return filterBuiltins(self, text, library)
 end
 
 ---@class MetaBuilder.API
-local function filterBuiltins(text, library, policy)
-    if not policy then
-        return text
-    end
-    local mode = policy[library]
-    if mode == 'disable' then
-        return ''
-    end
-    local output, comments = {}, {}
-    for line in (text .. '\n'):gmatch('([^\n]*)\n') do
-        local name = line:match('^function%s+([%w_%.:]+)%s*%(')
-        if line:find('^%s*%-%-') then
-            comments[#comments+1] = line
-        else
-            local status = name and (policy[name] or mode)
-            if status ~= 'disable' then
-                for _, comment in ipairs(comments) do
-                    output[#output+1] = comment
-                end
-                if status == 'deprecated' then
-                    output[#output+1] = '---@deprecated'
-                end
-                output[#output+1] = line
-            end
-            comments = {}
-        end
-    end
-    for _, comment in ipairs(comments) do
-        output[#output+1] = comment
-    end
-    return table.concat(output, '\n')
-end
-
 local API = {}
+
+---@type table<Uri, table<string, string>>
+API.unavailable = {}
 
 ---@package
 API.compiled = {}
 
----@type table<Uri, string>
-local packageSources = {}
+---@type table<Uri, Uri[]>
+API.generated = {}
 
---- 核对输入是否为服务端生成的标准库 package 源码。
+---@type table<Uri, string>
+local toolSources = {}
+
+--- 按生成路径和完整内容核对提供内置元编程别名的源码。
 ---@param uri Uri
 ---@param text string
 ---@return boolean
 function API.isTrustedPackageSource(uri, text)
-    return packageSources[uri] == text
+    return toolSources[uri] == text
 end
 
 ---@async
@@ -235,6 +281,7 @@ end
 ---@param builtin? table<string, string>
 function API.compile(version, language, encoding, builtin)
     local builder = New 'MetaBuilder' (version, language, encoding)
+    builder.builtin = builtin
     local key = builder:getCacheKey()
     local policy = {}
     for name, value in pairs(builtin or {}) do
@@ -264,6 +311,9 @@ function API.compile(version, language, encoding, builtin)
         return targetDir
     end
 
+    local files = {}
+    API.generated[targetDir] = files
+    API.unavailable[targetDir] = builder.unavailable
     for _, sourceFile in ipairs(sourceFiles) do
         local fileName = ls.fs.relative(sourceFile, sourceDir)
         local targetFile = targetDir / fileName
@@ -274,13 +324,14 @@ function API.compile(version, language, encoding, builtin)
             goto continue
         end
 
+        builder.library = fileName:gsub('^/+', ''):gsub('%.lua$', '')
         local compiledContent = builder:compileFile(content)
-        if #policy > 0 then
-            local library = fileName:gsub('^/+', ''):gsub('%.lua$', '')
-            compiledContent = filterBuiltins(compiledContent, library, builtin)
+        local isTool = sourceFile == (sourceDir / 'tools.lua')
+        if isTool or sourceFile == (sourceDir / 'string.lua') then
+            toolSources[targetFile] = compiledContent
         end
-        if sourceFile == (sourceDir / 'package.lua') or sourceFile == (sourceDir / 'basic.lua') then
-            packageSources[targetFile] = compiledContent
+        if compiledContent ~= '' then
+            files[#files+1] = targetFile
         end
         -- 多个服务与项目测试共享标准库目录。避免重复写入触发其他工作区的文件监听。
         if ls.afs.read(targetFile) ~= compiledContent then

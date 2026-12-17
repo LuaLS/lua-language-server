@@ -1,8 +1,8 @@
----#if not JIT then DISABLE() end
+---#LIBRARY 'JIT'
 ---@meta jit
 
 ---@version JIT
----@class jitlib
+---@class Lua.JitLib
 ---@field version     string
 ---@field version_num number
 ---@field os          'Windows'|'Linux'|'OSX'|'BSD'|'POSIX'|'Other'
@@ -12,32 +12,44 @@ jit = {}
 ---@overload fun(...):...
 ---@param func       function|boolean
 ---@param recursive? boolean
-function jit.on(func, recursive)
-end
+function jit.on(func, recursive) end
 
 ---@overload fun(...):...
 ---@param func       function|boolean
 ---@param recursive? boolean
-function jit.off(func, recursive)
-end
+function jit.off(func, recursive) end
 
 ---@overload fun(...):...
 ---@overload fun(tr: number)
 ---@param func       function|boolean
 ---@param recursive? boolean
-function jit.flush(func, recursive)
-end
+function jit.flush(func, recursive) end
 
 ---@return boolean status
 ---@return ... string
 ---@nodiscard
-function jit.status()
-end
+function jit.status() end
 
+---#DES 'jit.attach'
+---@param callback function
+---@param event? string
+function jit.attach(callback, event) end
+
+---#DES 'jit.security'
+---@param option 'strhash'|'strid'|'mcode'|'prng'
+---@return integer
+function jit.security(option) end
+
+---#DES 'jit.prngstate'
+---@param state? integer[]
+---@return integer[]
+function jit.prngstate(state) end
+
+---#if not DISABLED 'jit.opt' then
 jit.opt = {}
 
 ---@param ... any flags
-function jit.opt.start(...)
-end
+function jit.opt.start(...) end
+---#end
 
 return jit

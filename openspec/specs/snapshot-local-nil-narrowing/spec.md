@@ -138,6 +138,65 @@ VM SHALL 按同一局部绑定和固定字面量键识别字段判空事实，�
 - **WHEN** `box.uri` 的原类型为 `string | nil`，且 `if not box.uri then return end` 后读取 `box['uri']`
 - **THEN** 在没有可能修改该字段的操作时，字段读值 SHALL 为 `string`
 
+### Requirement: 同一次调用的多个返回值按条件关联收窄
+
+多个稳定的局部绑定来自同一次调用时，VM SHALL 根据其中一个返回值的真假条件，或它与字符串、数字、布尔值、`nil` 字面量的 `==`、`~=` 比较，筛选原始返回值组合。字面量位于比较的任一侧时 SHALL 得到相同结果。读取其他返回值时，VM SHALL 只排除与当前分支条件确定不相容的组合，保留读点已有的有效收窄。重载、元组联合展开和[函数体推断](../luacats-function-signatures/spec.md#requirement-无返回注解的函数保留可达返回值组合)产生的候选 SHALL 遵守相同规则。不同调用的返回值 SHALL NOT 相互收窄。
+
+#### Scenario: 分支筛选元组联合的返回值
+- **GIVEN** 同一次调用将 `(true, integer)` 或 `(false, string)` 赋给 `ok` 和 `value`
+- **WHEN** 以 `ok` 为条件，读取两侧及两个分支均可达的合流点上的 `value`
+- **THEN** 真分支 SHALL 得到 `integer`，假分支 SHALL 得到 `string`，合流后 SHALL 得到 `integer | string`
+
+#### Scenario: 用字符串状态码筛选结果
+- **GIVEN** 同一次调用将 `('ok', integer)` 或 `('error', string)` 赋给 `status` 和 `value`
+- **WHEN** 以 `status == 'ok'` 为条件
+- **THEN** 真分支的 `value` SHALL 为 `integer`，假分支 SHALL 为 `string`
+- **AND** 改用 `'ok' ~= status` 后两侧的类型 SHALL 对调
+
+#### Scenario: 判断后一个返回值收窄前一个返回值
+- **GIVEN** 同一次调用将 `(string, 0)` 或 `(nil, 1)` 赋给 `data` 和 `code`
+- **WHEN** 在 `code ~= 0` 的分支提前返回
+- **THEN** 后续读点的 `data` SHALL 为 `string`
+
+#### Scenario: 精确区分两个假值
+- **GIVEN** 同一次调用将 `(false, integer)` 或 `(nil, string)` 赋给 `flag` 和 `value`
+- **WHEN** 分别检查 `flag == false`、`flag == nil` 和 `not flag` 成立时的 `value`
+- **THEN** 三个读点 SHALL 依次得到 `integer`、`string` 和 `integer | string`
+
+#### Scenario: 状态码不能排除候选时保留已有的判空结果
+- **GIVEN** 同一次调用可能返回 `('ok', integer)` 或 `(string, string | nil)`，分别由 `status` 和 `value` 接收
+- **WHEN** 先排除 `value == nil` 的路径，再在 `status == 'ok'` 成立时读取 `value`
+- **THEN** 两组候选都可能返回 `'ok'`，该读点 SHALL 保留 `integer | string`
+
+#### Scenario: 重载的一个候选缺少第二个返回值
+- **GIVEN** 同一次调用的两个重载分别返回 `true` 和 `(false, string)`，局部变量 `ok` 和 `err` 接收结果
+- **WHEN** 以 `ok` 为条件分别读取 `err`
+- **THEN** 真分支 SHALL 得到 `nil`，假分支 SHALL 得到 `string`
+
+#### Scenario: 相关变量不再保留同一次调用的原值
+- **GIVEN** 局部变量 `ok` 和 `value` 接收同一次调用的返回值
+- **WHEN** 任一相关变量被重新赋值、可能由闭包改写或被显式类型转换注解覆盖
+- **THEN** VM SHALL NOT 再用这两个变量之间的原有关联收窄读点
+
+### Requirement: 函数体内按形参组合关联收窄
+
+当函数签名提供多组形参组合时，VM SHALL 在函数体内保留各组形参之间的对应关系。判断任一稳定形参时，VM SHALL 按[多返回值的关联收窄规则](#requirement-同一次调用的多个返回值按条件关联收窄)筛选组合，用仍可能成立的组合收窄其他稳定形参的读点。真假判断、字面量比较、分支合流和写入失效 SHALL 遵守相同规则。VM SHALL NOT 仅凭各形参分别声明的联合类型推定它们之间存在关联。
+
+#### Scenario: 判断事件名收窄事件数据
+- **GIVEN** 函数通过[元组联合展开](../luacats-function-signatures/spec.md#scenario-形参列表展开固定元组的联合)声明两组形参 `('login', integer)` 和 `('chat', string)`，按位置绑定到 `event` 和 `data`
+- **WHEN** 函数体判断 `event` 是否等于 `'login'`
+- **THEN** 真分支的 `data` SHALL 为 `integer`，假分支 SHALL 为 `string`，两个分支都可达的合流点 SHALL 为 `integer | string`
+
+#### Scenario: 判断后一个形参收窄前一个形参
+- **GIVEN** 签名声明两组形参 `(integer, true)` 和 `(string, false)`，按位置绑定到 `value` 和 `ok`
+- **WHEN** 函数体在 `ok` 为假时提前返回
+- **THEN** 后续读点的 `value` SHALL 为 `integer`
+
+#### Scenario: 相关形参不再保留入口值
+- **GIVEN** 形参 `event` 和 `data` 来自同一组候选
+- **WHEN** 任一形参被重新赋值、可能由闭包改写或被 `@cast` 覆盖
+- **THEN** VM SHALL NOT 再用这两个形参之间的入口关联收窄读点
+
 ### Requirement: 短路表达式按实际执行路径传播事实并返回操作数
 
 `and` SHALL 只在左侧为真时执行右侧，`or` SHALL 只在左侧为假时执行右侧。条件位置 SHALL 分别合流到真假出口，值位置 SHALL 合流到表达式之后。右侧读点 SHALL 使用仍有效的局部和固定字段事实；被跳过的调用 SHALL NOT 清除字段事实。结果 SHALL 为选中操作数的单个值，两侧均可能返回时 SHALL 合并可作为短路结果的左值成员和右侧首值，确定跳过右侧时 SHALL NOT 求取右侧。

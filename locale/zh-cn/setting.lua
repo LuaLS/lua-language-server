@@ -100,8 +100,8 @@ return {
     ["config.type.castNumberToInteger"] = "允许将数值赋给整数类型。",
     ["config.type.checkTableShape"] = "按目标类型检查表结构。",
     ["config.type.inferParamType"] = "参数类型已自动推断。此设置在 V4 中不再生效。",
-    ["config.type.inferTableSize"] = "推断表类型时分析的字段数上限。",
-    ["config.type.maxUnionVariants"] = "联合类型的分支数上限。",
+    ["config.type.inferTableSize"] = "推断预算由 LuaLS 统一管理，旧设置不再生效。",
+    ["config.type.maxUnionVariants"] = "推断预算由 LuaLS 统一管理，旧设置不再生效。",
     ["config.type.weakNilCheck"] = "放宽对可能为空的值的检查。",
     ["config.type.weakUnionCheck"] = "放宽联合类型的兼容性检查。",
     ["config.typeFormat.config"] = "输入代码时使用的格式化选项。",
@@ -120,4 +120,5 @@ return {
     ["config.workspace.shared"] = "多个项目共享的源码目录。各项目在自己的上下文中分析这些文件。",
     ["config.workspace.useGitIgnore"] = "扫描工作区时遵循 `.gitignore`。",
     ["config.workspace.userThirdParty"] = "存放自定义第三方库配置的目录。",
+    ["config.runtime.libraryVersions"] = "当前工作区使用的库版本。将库名映射到以点分隔的版本字符串，例如 `11.4`。未配置的库不进行版本检查。",
 }

@@ -3,77 +3,6 @@ local guide = require 'parser.guide'
 ---@class Feature.Diagnostic.Syntax
 local M = {}
 
-local codeMap = {
-    LOCAL_LIMIT          = 'local-limit',
-    REDEFINED_LABEL      = 'redefined-label',
-    NO_VISIBLE_LABEL     = 'no-visible-label',
-    JUMP_LOCAL_SCOPE     = 'jump-local-scope',
-    SET_CONST            = 'set-const',
-    GLOBAL_NOT_DECLARED  = 'global-not-declared',
-    ['break-outside-loop']    = 'break-outside',
-    ['expected-expression']   = 'miss-exp',
-    ['expected-end']          = 'miss-end',
-    ['invalid-string-escape'] = 'err-esc',
-}
-
-local parserCodes = {
-    'ambiguous-call',
-    'branch-after-else',
-    'break-outside-loop',
-    'expected-attribute-name',
-    'expected-call-arguments',
-    'expected-cat-attribute-end',
-    'expected-cat-close-bracket',
-    'expected-cat-close-paren',
-    'expected-cat-diagnostic-mode',
-    'expected-cat-function-delimiter',
-    'expected-cat-generic-end',
-    'expected-cat-index-type',
-    'expected-cat-integer',
-    'expected-cat-type',
-    'expected-cat-type-delimiter',
-    'expected-close-angle',
-    'expected-close-brace',
-    'expected-close-bracket',
-    'expected-close-paren',
-    'expected-do',
-    'expected-equals',
-    'expected-end',
-    'expected-expression',
-    'expected-field-name',
-    'expected-for-name',
-    'expected-for-operator',
-    'expected-function-name',
-    'expected-global-name',
-    'expected-label-end',
-    'expected-label-name',
-    'expected-local-name',
-    'expected-open-paren',
-    'expected-parameter',
-    'expected-single-for-name',
-    'expected-table-separator',
-    'expected-then',
-    'expected-until',
-    'invalid-assignment-target',
-    'invalid-custom-alias-section',
-    'invalid-numeric-for-range',
-    'invalid-string-escape',
-    'keyword-field-name',
-    'malformed-number',
-    'nested-long-string',
-    'nonstandard-symbol',
-    'parameter-after-varargs',
-    'statement-after-return',
-    'unfinished-comment',
-    'unfinished-string',
-    'unfinished-cat-string',
-    'unsupported-statement',
-    'unsupported-version-symbol',
-    'unknown-attribute',
-    'unicode-name',
-    'varargs-outside-function',
-}
-
 local messages = {
     ['local-limit']            = 'More than 200 local variables are active in this function.',
     ['redefined-label']        = 'A label with this name is already visible.',
@@ -81,10 +10,10 @@ local messages = {
     ['jump-local-scope']       = 'This jump enters the scope of a local variable.',
     ['set-const']              = 'Cannot assign to a constant variable.',
     ['global-not-declared']    = 'This global variable has not been declared.',
-    ['break-outside']          = '<break> not inside a loop.',
-    ['miss-exp']               = '<exp> expected.',
-    ['miss-end']               = 'Miss corresponding `end`.',
-    ['err-esc']                = 'Invalid escape sequence.',
+    ['break-outside-loop']          = '<break> not inside a loop.',
+    ['expected-expression']               = '<exp> expected.',
+    ['expected-end']               = 'Miss corresponding `end`.',
+    ['invalid-string-escape']                = 'Invalid escape sequence.',
     ['expected-then']          = 'Expected `then`.',
     ['expected-close-brace']   = 'Missed symbol `}`.',
     ['expected-close-bracket'] = 'Missed symbol `]`.',
@@ -103,27 +32,16 @@ local messages = {
 
 --- 已知的语法诊断码集合，供 `---@diagnostic` 校验。
 ---@type table<string, true>
-M.validCodes = {}
-for code in pairs(messages) do
-    M.validCodes[code] = true
-end
-for _, code in pairs(codeMap) do
-    M.validCodes[code] = true
-end
-for _, code in ipairs(parserCodes) do
-    M.validCodes[codeMap[code] or code] = true
-end
+M.validCodes = require 'feature.diagnostic.syntax-codes'
 
 --- 把解析或绑定错误码映射为对外诊断码与消息。
 ---@param code string
 ---@return string public
 ---@return string message
 function M.describe(code)
-    local public = codeMap[code] or code
-    local message = messages[public]
-        or messages[code]
-        or 'Unknown syntax error.'
-    return public, ls.locale.get(message) or message
+    local name = code:lower():gsub('_', '-')
+    local message = messages[name] or 'Unknown syntax error.'
+    return 'syntax-' .. name, ls.locale.get(message) or message
 end
 
 --- 按编译错误的级别与禁用规则输出诊断。
@@ -132,7 +50,7 @@ end
 ---@param start integer
 ---@param finish integer
 ---@param message string
----@param related? Feature.Diagnostic.Related[]
+---@param related? Feature.Diagnostic.Related[]|nil
 ---@param fromParser? true
 function M.push(callback, code, start, finish, message, related, fromParser)
     ---@type Feature.Diagnostic
@@ -186,6 +104,7 @@ function M.collect(uri, ast, callback)
         end
         previous = err
         local code, message = M.describe(err.code)
+        ---@type Feature.Diagnostic.Related[]?
         local related
         if err.related then
             related = {{

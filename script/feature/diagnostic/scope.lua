@@ -125,6 +125,7 @@ refreshWorkspace = function (self, resume)
                 end
             end
             track(scope.vm, task)
+            local checkpoint = ls.await.step(16)
             local total = #uris
             prog:setMessage('{}/{}' % { 0, total })
 
@@ -156,6 +157,9 @@ refreshWorkspace = function (self, resume)
                             return
                         end
                         results[uri] = fileResults
+                        if not self.awaitingReport then
+                            ls.vm.prepareFunctionSignatures(scope.vm, uri, checkpoint)
+                        end
                     end
                 end
 

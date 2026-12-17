@@ -169,7 +169,7 @@ end
 ---@param uri Uri
 ---@return table<string, true>
 function VM:getTypeCompletionNames(uri)
-    local names = {}
+    local names = ls.vm.basicTypeNames()
     local priority = rootOf(self, uri).priority
     local hasFactories = self.declarations['factory:declaration']
     for key, sources in pairs(self.declarations) do

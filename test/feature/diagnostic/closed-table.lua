@@ -2,9 +2,9 @@
 local function check(text, expected, settings)
     local config = settings or {}
     config['Lua.diagnostics.neededFileStatus'] = {
-        ['assign-type-mismatch'] = 'Any',
-        ['param-type-mismatch'] = 'Any',
-        ['return-type-mismatch'] = 'Any',
+        ['type-assign-mismatch'] = 'Any',
+        ['type-param-mismatch'] = 'Any',
+        ['type-return-mismatch'] = 'Any',
     }
     TEST_FRAME(text, function (_, uri, scope)
         local found = {}
@@ -30,7 +30,7 @@ opts.timeout = 'bad'
 opts.timout = nil
 local open = {}
 open.extra = true
-]], { 'assign-type-mismatch/timout', "assign-type-mismatch/'other'", 'assign-type-mismatch/timeout' })
+]], { 'type-assign-mismatch/timout', "type-assign-mismatch/'other'", 'type-assign-mismatch/timeout' })
 
 check([[
 ---@alias Options { timeout?: integer, [any]: never }
@@ -52,8 +52,8 @@ local function pass(opts)
     return opts
 end
 ]], {
-    'assign-type-mismatch/a', 'param-type-mismatch/wrong',
-    'param-type-mismatch/{ timeout = 5, debug = true }', 'return-type-mismatch/wrong',
+    'type-assign-mismatch/a', 'type-param-mismatch/wrong',
+    'type-param-mismatch/{ timeout = 5, debug = true }', 'type-return-mismatch/wrong',
 })
 
 local number = [[
@@ -63,7 +63,7 @@ local function take(i) return i end
 local function f(n) return take(n) end
 ]]
 check(number, {}, { ['Lua.type.castNumberToInteger'] = true })
-check(number, { 'param-type-mismatch/n' }, { ['Lua.type.castNumberToInteger'] = false })
+check(number, { 'type-param-mismatch/n' }, { ['Lua.type.castNumberToInteger'] = false })
 
 local union = [[
 ---@param n integer
@@ -75,8 +75,8 @@ local function use(maybe, mixed)
     take(mixed)
 end
 ]]
-check(union, { 'param-type-mismatch/maybe', 'param-type-mismatch/mixed' })
-check(union, { 'param-type-mismatch/mixed' }, { ['Lua.type.weakNilCheck'] = true })
+check(union, { 'type-param-mismatch/maybe', 'type-param-mismatch/mixed' })
+check(union, { 'type-param-mismatch/mixed' }, { ['Lua.type.weakNilCheck'] = true })
 check(union, {}, { ['Lua.type.weakUnionCheck'] = true })
 
 TEST_FRAME(number, function (_, uri, scope)
@@ -88,12 +88,12 @@ TEST_FRAME(number, function (_, uri, scope)
         scope.config:set(scope.uri, 'Lua.type.castNumberToInteger', allow)
         local mismatch = false
         for _, d in ipairs(ls.feature.diagnostic(uri)) do
-            if d.code == 'param-type-mismatch' then mismatch = true end
+            if d.code == 'type-param-mismatch' then mismatch = true end
         end
         lt.assertEquals(mismatch, not allow)
         lt.assertEquals(ls.feature.hover(uri, n).value, first)
     end
 end, {
     ['Lua.type.castNumberToInteger'] = true,
-    ['Lua.diagnostics.neededFileStatus'] = { ['param-type-mismatch'] = 'Any' },
+    ['Lua.diagnostics.neededFileStatus'] = { ['type-param-mismatch'] = 'Any' },
 })

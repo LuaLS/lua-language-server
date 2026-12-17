@@ -5,11 +5,16 @@ local config = require 'cli.configuration'
 local util = require 'utility'
 local M = {}
 
+--- 判断配置项是否只保留旧配置读取能力。
+---@param name string
+---@return boolean
+function M.isDeprecated(name)
+    return config[name]?.deprecationMessage ~= nil
+end
+
 local diagnosticMaps = {
     ['Lua.diagnostics.severity'] = define.diagnosticDatas,
     ['Lua.diagnostics.neededFileStatus'] = define.diagnosticDatas,
-    ['Lua.diagnostics.groupSeverity'] = define.diagnosticGroups,
-    ['Lua.diagnostics.groupFileStatus'] = define.diagnosticGroups,
 }
 
 ---@param name string
@@ -26,9 +31,11 @@ local function property(name, source)
             prop.properties[code] = prop.additionalProperties
         end
     elseif name == 'Lua.diagnostics.disable' then
+        local names = util.tableMerge({}, define.diagnosticDatas)
+        util.tableMerge(names, require 'feature.diagnostic.syntax-codes')
         prop.items = {
             type = 'string',
-            anyOf = { { enum = util.getTableKeys(define.diagnosticDatas, true) }, { type = 'string' } },
+            anyOf = { { enum = util.getTableKeys(names, true) }, { type = 'string' } },
         }
     end
     return prop
@@ -39,7 +46,7 @@ end
 function M.settings()
     local result = {}
     for name, source in pairs(config) do
-        if name ~= 'Lua.workspace.folders' then
+        if name ~= 'Lua.workspace.folders' and not M.isDeprecated(name) then
             result[name] = property(name, source)
         end
     end
@@ -174,7 +181,7 @@ local function settingsObject(rule)
     root.patternProperties = {}
     for name in pairs(config) do
         if not rule or not rootOnly[name] then
-            addSetting(root, sections, name, name, false)
+            addSetting(root, sections, name, name, M.isDeprecated(name))
         end
     end
     for alias in pairs(compatibility.keys) do
@@ -185,6 +192,12 @@ local function settingsObject(rule)
     end
     local prefix = rule and '#/definitions/rule/properties/' or '#/properties/'
     local lua = object()
+    lua.patternProperties = {}
+    for key, ref in pairs(root.patternProperties) do
+        if key:sub(1, 5) ~= '^Lua\\' then
+            lua.patternProperties[key] = ref
+        end
+    end
     for key, ref in pairs(root.properties) do
         lua.properties[key] = ref
     end

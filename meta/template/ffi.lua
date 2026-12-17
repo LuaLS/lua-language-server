@@ -1,25 +1,25 @@
----#if not JIT then DISABLE() end
+---#LIBRARY('JIT', true)
 ---@meta ffi
 
----@class ffi.namespace*: table
+---@class Lua.FfiNamespace: table
 ---@field [string] function
 
----@class ffi.ctype*: userdata
----@overload fun(init?: any, ...): ffi.cdata*
----@overload fun(nelem?: integer, init?: any, ...): ffi.cdata*
+---@class Lua.FfiCType: userdata
+---@overload fun(init?: any, ...): Lua.FfiCData
+---@overload fun(nelem?: integer, init?: any, ...): Lua.FfiCData
 local ctype
 
----@class ffi.cdecl*: string
----@class ffi.cdata*: userdata
----@alias ffi.ct*     ffi.ctype*|ffi.cdecl*|ffi.cdata*
----@class ffi.cb*:    ffi.cdata*
+---@class Lua.FfiCDecl: string
+---@class Lua.FfiCData: userdata
+---@alias Lua.FfiType     Lua.FfiCType|Lua.FfiCDecl|Lua.FfiCData
+---@class Lua.FfiCallback:    Lua.FfiCData
 local cb
----@class ffi.VLA*:   userdata
----@class ffi.VLS*:   userdata
+---@class Lua.FfiVLA:   userdata
+---@class Lua.FfiVLS:   userdata
 
 ---@version JIT
----@class ffilib
----@field C    ffi.namespace*
+---@class Lua.FfiLib
+---@field C    Lua.FfiNamespace
 ---@field os   string
 ---@field arch string
 local ffi = {}
@@ -30,52 +30,52 @@ function ffi.cdef(def, params, ...) end
 
 ---@param name    string
 ---@param global? boolean
----@return ffi.namespace* clib
+---@return Lua.FfiNamespace clib
 ---@nodiscard
 function ffi.load(name, global) end
 
----@overload fun(ct: ffi.ct*, init: any, ...)
----@param ct     ffi.ct*
+---@overload fun(ct: Lua.FfiType, init: any, ...)
+---@param ct     Lua.FfiType
 ---@param nelem? integer
 ---@param init?  any
----@return ffi.cdata* cdata
+---@return Lua.FfiCData cdata
 ---@nodiscard
 function ffi.new(ct, nelem, init, ...) end
 
----@param ct      ffi.ct*
+---@param ct      Lua.FfiType
 ---@param params? any
----@return ffi.ctype* ctype
+---@return Lua.FfiCType ctype
 ---@nodiscard
 function ffi.typeof(ct, params, ...) end
 
----@param ct   ffi.ct*
+---@param ct   Lua.FfiType
 ---@param init any
----@return ffi.cdata* cdata
+---@return Lua.FfiCData cdata
 ---@nodiscard
 function ffi.cast(ct, init) end
 
----@param ct        ffi.ct*
+---@param ct        Lua.FfiType
 ---@param metatable table
----@return ffi.ctype* ctype
+---@return Lua.FfiCType ctype
 function ffi.metatype(ct, metatable) end
 
----@param cdata     ffi.cdata*
+---@param cdata     Lua.FfiCData
 ---@param finalizer? function
----@return ffi.cdata* cdata
+---@return Lua.FfiCData cdata
 function ffi.gc(cdata, finalizer) end
 
----@param ct     ffi.ct*
+---@param ct     Lua.FfiType
 ---@param nelem? integer
 ---@return integer|nil size
 ---@nodiscard
 function ffi.sizeof(ct, nelem) end
 
----@param ct ffi.ct*
+---@param ct Lua.FfiType
 ---@return integer align
 ---@nodiscard
 function ffi.alignof(ct) end
 
----@param ct    ffi.ct*
+---@param ct    Lua.FfiType
 ---@param field string
 ---@return integer  ofs
 ---@return integer? bpos
@@ -83,7 +83,7 @@ function ffi.alignof(ct) end
 ---@nodiscard
 function ffi.offsetof(ct, field) end
 
----@param ct  ffi.ct*
+---@param ct  Lua.FfiType
 ---@param obj any
 ---@return boolean status
 ---@nodiscard
@@ -109,6 +109,11 @@ function ffi.copy(dst, src, len) end
 ---@param len integer
 ---@param c?  any
 function ffi.fill(dst, len, c) end
+
+---#DES 'ffi.typeinfo'
+---@param id integer
+---@return table?
+function ffi.typeinfo(id) end
 
 ---@param param string
 ---@return boolean status

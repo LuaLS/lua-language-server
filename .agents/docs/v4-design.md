@@ -36,7 +36,15 @@
 
 ### 稳定推断统一启用
 
-满足既定条件的推断能力统一启用，避免同一份源码因工作区开关而具有不同的推断结果。[参数推断](../../openspec/specs/luacats-function-signatures/spec.md#requirement-稳定的参数推断统一启用)沿用[简单泛型和唯一读点](#函数签名与唯一读点)的条件。需要保持宽泛类型的形参可显式标注 `any`。旧配置 `Lua.type.inferParamType` 按废弃项处理，已有取值不改变推断。计算预算另行评估。
+满足既定条件的推断能力统一启用，避免同一份源码因工作区开关而具有不同的推断结果。[参数推断](../../openspec/specs/luacats-function-signatures/spec.md#requirement-稳定的参数推断统一启用)沿用[简单泛型和唯一读点](#函数签名与唯一读点)的条件。需要保持宽泛类型的形参可显式标注 `any`。旧配置 `Lua.type.inferParamType` 按废弃项处理，已有取值不改变推断。计算预算由内核统一管理。
+
+### 内核管理推断预算
+
+[联合类型比较与数组推断](../../openspec/specs/eval-context/spec.md#requirement-内核统一管理联合类型比较与数组推断预算)的预算由内核根据实际性能数据调整。按[废弃配置兼容规则](../../openspec/specs/configuration-inheritance/spec.md#scenario-旧推断预算只保留输入兼容)接收 `Lua.type.maxUnionVariants` 和 `Lua.type.inferTableSize`，旧值不再控制计算量。
+
+V3 在比较联合类型时可以只检查前若干个分支。若唯一匹配的分支恰好排在后面，就可能误报。V4 在证据足够时仍可提前结束，[比较](../../script/vm/type.lua#L898)未得出结论时保留不确定状态。数组的动态下标需要汇总可能的元素类型，预算不足时放宽结果。可以直接定位的固定下标仍按具体位置求值，避免先前的动态查询降低精度。
+
+依据[规模实测](./v4-config-usage.md#性能与内存复核)，一次顶层比较最多递归检查 4,096 个联合分支，嵌套比较共用计数。动态下标汇总表中数值键时采用 512 项上限。超限时分别返回不确定或未完成，固定下标先走直接读取。这两个数字是可随测量结果调整的内核常量。
 
 ## 类与普通表的相容性
 
@@ -66,6 +74,14 @@ options.timout = 10
 兜底索引也约束[整表相容性](../../openspec/specs/class-fields/spec.md#scenario-传入已经包含额外字段的表)。赋值、传参和返回时，目标已声明的具名字段按各自的类型检查，其余能确定存在的键再检查目标的兜底索引。这样，提前构造配置表再传入也能发现拼错的字段。该限制由目标类型声明，普通开放表的规则保持不变。
 
 [来源可能还有其他字段](../../openspec/specs/class-fields/spec.md#scenario-来源的额外字段是否存在尚不确定)时，只有能确定存在被禁止的额外字段才据此判为不相容。来源无需声明同样的兜底索引，也无需沿调用链证明字段集合完整。这样可以避免普通表经形参转发时仅因信息有限产生误报。目标已声明字段的必填性和类型仍按原有规则检查。
+
+### 基础类型与标准库声明
+
+[基础类型及其关系](../../openspec/specs/snapshot-builtin-types/spec.md#requirement-基础类型独立于标准库声明)由 VM 统一提供。类型注解、类型名补全和相容性检查都要能在没有标准库 meta 的环境中工作。删除 [builtin 模板](../../meta/template/builtin.lua)里仅用于重复定义基础类型的旧声明，避免要求两处同步维护同一规则。
+
+标准库和用户可以通过声明为基础类型补充成员和运算。扩展的来源和可见性仍随实际加载的声明变化。普通库函数的行为继续由签名、注解或元编程表达。
+
+VM 内置的基础类型单独处理[成员回退与类型身份](../../openspec/specs/snapshot-builtin-types/spec.md#requirement-基础类型的成员回退不传递类型身份)。例如，字符串通过通用字段回退复用 `Lua.StringLib` 的成员，但接受库表的形参不能因此接受字符串。回退关系由声明提供，VM 不按库名分派。反向的情形仍按普通继承处理，例如用户类派生自 `integer` 时保留整数的类型关系。
 
 ### 基础类型沿继承链传递
 
@@ -137,6 +153,12 @@ end
 
 每个方向独立确定类型、可见性和定义来源。先按该方向查找声明，再检查访问权限。沿用[成员访问检查](../../script/vm/class-field.lua#L659)，子类有私有写入声明时，外部赋值不能绕过它去使用父类的公开写入声明。这不影响继承公开的读取声明。
 
+## 按命名约定补充成员可见性
+
+项目可能已有统一的成员命名约定。在性能开销可接受的前提下，保留[按名称设置可见性](../../openspec/specs/class-fields/spec.md#requirement-按项目命名约定补充成员可见性)的四个配置项。以 V3 的 `script/vm/visible.lua` 为兼容参照，先看声明的显式权限，再按声明处的配置匹配。旧版在多个模式命中时依次优先采用 `private`、`protected`、`package`。
+
+通过[性能复核](./v4-config-usage.md#性能与内存复核)后，保留这四项配置。[匹配器](../../script/vm/member-names.lua)随有效配置失效，每组规则缓存最多 2,048 个名称，未配置时跳过匹配。[声明登记](../../script/vm/ast.lua)同时更新受限名称索引，将隐式权限存入所属 VM 的文件记录。仅指定读写方向或只读时仍可按名称补充权限。[类字段索引](../../script/vm/class-field.lua)对有隐式权限的文件以该记录为缓存键，其余文件沿用语法快照。共享 AST 不携带项目配置。
+
 ## 类的只读字段
 
 `readonly` 是可以与可见性组合的[字段属性](../../openspec/specs/class-fields/spec.md#requirement-只读字段只允许在表构造式中初始化)。表构造式可以按声明类型提供初值。表构造完成后，对该字段的赋值都应报告诊断，包括在构造函数或本类方法中的第一次赋值。
@@ -196,7 +218,17 @@ end
 identity { id = 1 }
 ```
 
-唯一读点下，函数名和形参悬浮都展示带 `id` 的表，成员补全也提供该字段。再增加一个使用位置，函数定义处恢复通用签名，撤回仅由第一次调用推断的形参信息。悬浮不能改写通用签名。暂缓从字段操作生成泛型约束和高阶回调联合求解。
+唯一读点下，函数名和形参悬浮都展示带 `id` 的表，成员补全也提供该字段。再增加一个使用位置，函数定义处恢复通用签名，撤回仅由第一次调用推断的形参信息。悬浮不能改写通用签名。从字段操作生成一般泛型约束和高阶回调联合求解仍暂缓。
+
+### 主线程上的未注解函数推断
+
+V4 保留主线程推断未注解函数签名的方案，暂不为这项工作增加语义子线程。V4 和 V3 原样输入的全程耗时中位数分别增加约 1.0% 和 0.6%，完整回收后两组 Lua 堆都只多约 0.21 MiB。前台查询和后台协程可以直接复用同一份语义缓存。
+
+[主规格](../../openspec/specs/luacats-function-signatures/spec.md#requirement-未注解局部函数保留可验证的返回关系)只扩展几种证据明确的情况。绑定时给直接返回字段或断言结果的局部函数保存节点位置。求值时才核实被调对象的重载和收窄声明。字段类型随每次调用的实参解析，断言只描述正常返回，不推导所有失败路径都不可达。实现和反例见[函数体关系](../../script/vm/signature-body.lua)和[回归测试](../../test/vm/signature-body.lua)。
+
+[形参上下文](../../script/vm/signature-context.lua)按文件延迟索引。多个直接读点按位置取完全一致的简单类型。没有局部读点的函数可参考首句中直接接收实参的显式声明。两者都不下发新的实参检查要求，也不反复求解调用图。显式注解、已有泛型关系和唯一读点保留各自的用途。
+
+前台直接查询当前 VM。后台在工作区诊断刷新单个文件后，若没有等待中的诊断报告，才对已有流图中未缓存的未注解函数分段预热。协程让出后重新核对 VM 代次、快照和绑定图。无需复制项目、发布额外快照或跨线程传输语义值。成本与命中范围见[双项目盲测](./v4-trial-2026-12-16.md#主线程签名推断与文件大小倍率)。
 
 ## 签名声明的字段写入
 
@@ -249,6 +281,12 @@ return Game.id
 
 扩展需求优先通过声明、meta 文件和[沙盒元编程](../../openspec/specs/metaprogram/spec.md)解决。独立 Plugin、解析前文本转换、写入 AST 以及从配置加载自定义服务端代码均暂缓。深度定制可以自行 fork。分词器改动仍是[待评估备忘](../../openspec/changes/rewrite-ast-vm/design.md#分词器直接识别字符串和注释备忘待评估)。
 
+### Plugin 解析前文本转换（暂缓）
+
+更正[早期备忘](../../openspec/changes/rewrite-ast-vm/design.md#plugin-解析前文本转换暂缓)中的钩子位置。若以后恢复 `OnSetText`，转换只作用于各 Scope 的 [Document](../../script/scope/document.lua#L72) 供解析器使用的分析文本。[File](../../script/file/file.lua#L39) 仍提供原文，打开时取 `clientText`，否则取 `serverText`。转换结果不写回这两份文本、编辑器或磁盘。
+
+同一文件可以由[不同 Scope 的文档](../../script/scope/scope.lua#L312)分别分析。转换后的文本和双向位置映射随各自的文档版本保存，避免一个工作区的转换影响另一个工作区。客户端增量编辑始终基于原文，诊断、跳转和编辑范围映射回原文。
+
 ## 自定义函数的调用行为
 
 V4 废弃 `Lua.runtime.special`。调用行为由[实际绑定的函数签名](../../openspec/specs/luacats-function-signatures/spec.md#requirement-自定义调用行为由实际绑定的声明提供)提供。用户可以在源码或 meta 文件中声明需要的行为，必要时复用元编程。旧配置不再赋予同名函数特殊行为，也不自动生成等效声明。
@@ -256,10 +294,10 @@ V4 废弃 `Lua.runtime.special`。调用行为由[实际绑定的函数签名](.
 例如，[仓库配置](../../.luarc.json)曾将 [`test.require`](../../test.lua#L63) 映射为 `require`。该函数按过滤条件运行测试，不返回所加载的模块。迁移时只需修改形参注解。
 
 ```lua
----@param modname ModName
+---@param modname Lua.ModName
 ```
 
-[`ModName`](../../meta/template/package.lua#L7) 提供模块名补全、悬浮和定义跳转。真正返回模块的加载函数可以另外用泛型和 `Module<T>` 声明返回类型。自定义断言可以通过[收窄注解](../../meta/template/basic.lua#L10)表达正常返回后的事实。
+[`Lua.ModName`](../../meta/template/package.lua#L7) 提供模块名补全、悬浮和定义跳转。真正返回模块的加载函数可以另外用泛型和 `Lua.Module<T>` 声明返回类型。自定义断言可以通过[收窄注解](../../meta/template/basic.lua#L10)表达正常返回后的事实。
 
 ## 元编程构造匿名类型
 
@@ -286,9 +324,130 @@ return node
 
 作者可以每次重新构造，也可以在同一入口的 `cache` 中保存根节点，按需复用整棵结构或其中的子节点。复用遵守快照失效规则。无需为生成的字段分配独立的符号 ID，节点复用本身也不提供引用查找或重命名所需的源码绑定。
 
+## 标准库专属类型的公开名称
+
+[标准库专属类型](../../openspec/specs/luacats-named-type-merging/spec.md#scenario-标准库专属类型使用-lua-前缀)统一使用 `Lua.` 前缀，覆盖库表、库专属的类和别名。该约定只作用于类型名称，运行时库表仍使用原名。基础类型和通用全局工具类型保留短名称。
+
+例如，`string` 在类型位置指字符串值，在表达式位置可以指标准库表，库表的类型名为 `Lua.StringLib`。字符串值通过标准库提供的 `__index` 查到库表成员。成员可见性与调用参数分别判断，冒号调用时仍需将接收者计入实参。[用户扩展测试](../../test/project/type-visibility.lua#L132)中的 `trim` 和 `extra` 是测试声明，用于区分扩展的归属。
+
+## 工具类型的公开名称
+
+[工具类型按用途公开](../../openspec/specs/luacats-named-type-merging/spec.md#scenario-工具类型按用途公开)。联合、交集和差集已有原生语法，不再增设同义工具类型。差集按 [VM 的子类型判断](../../script/vm/annotation.lua#L308)移除确定匹配的成员，保留不能确定的成员。
+
+高频、跨场景使用的工具类型直接放在全局，包括 `Partial`、`Required`、`Readonly`、`Pick` 和 `Omit`。专门用途的工具类型使用 `Lua.` 前缀，包括 `Lua.WithFallback`、`Lua.RawMember` 和 `Lua.Constructor`。这样用户自定义的短名称仍可独立使用，也减少日后迁移公开名称的成本。
+
+公开名称与实现方式分开。优先复用元编程，类型引用沿用已有的声明可见性和来源隔离规则。
+
+[公共工具类型独立加载](../../openspec/specs/luacats-named-type-merging/spec.md#scenario-公共工具类型独立加载)。名称前缀不决定加载条件。全局的 `Partial` 和带前缀的 `Lua.WithFallback`、`Lua.RawMember`、`Lua.Constructor`、`Lua.ModName`、`Lua.Module` 等工具都可由用户声明复用。工作区禁用某个运行时库时，仍然提供这些工具，库表和仅属于该库的声明则跟随库配置。这样禁用 `package` 的宿主仍可为自定义加载函数提供模块查询，`debug` 的声明也无需依赖 `basic` 提供字段回退。
+
+## 回调参数转发
+
+使用[两个泛型包](../../openspec/specs/luacats-function-signatures/spec.md#requirement-从回调签名推断转发参数包)表示参数与返回值。以下只展示 `pcall` 成功分支的转发关系，省略异步标记。
+
+```lua
+---@overload fun<...P, ...R>(f: fun(...P): (...R), ...P): (true, ...R)
+```
+
+从 `f` 的形参推断 `P`，在外层形参列表的末尾展开，供参数提示和检查使用。把本次调用得到的返回值包 `R` 展开在成功标记之后。两个包的名称均由声明者选择，自定义包装函数也可使用同样的写法。
+
+当 `f` 是泛型函数或有多个重载时，[转发实参决定本次回调的返回类型](../../openspec/specs/luacats-function-signatures/spec.md#requirement-转发实参参与回调的泛型推断和重载选择)。签名明确转发关系后，按转发顺序取得实参，复用[普通调用的重载选择和签名实例化](../../script/vm/signature-overload.lua#L1449)，再把结果用于外层签名。推断沿这个方向进行，无需在包装函数和回调之间反复求解。保留调用文件和各实参的源码位置，使 `pcall` 转发给 `require` 的模块名沿用直接调用时的解析上下文。
+
+[标准库 `pcall`](../../meta/template/basic.lua#L162) 已用泛型包传递成功时的返回值。对[转发给回调的实参](../../openspec/specs/luacats-function-signatures/spec.md#requirement-pcall-按回调签名检查转发参数)，回调签名提供期望类型，后续实参按位置接受检查。若把传错的实参也合并进回调的形参要求，原本应报告的不匹配就会消失。转发关系由签名表达，VM 沿用通用调用规则。
+
+[从唯一读点的转发实参推断回调形参](../../openspec/specs/luacats-function-signatures/spec.md#requirement-从唯一读点的转发实参推断回调形参)时，先从包装函数的签名确定哪一个实参传给哪一个形参。对未标注的形参，沿用[唯一读点](#函数签名与唯一读点)的规则，直接查询对应的实参表达式。
+
+```lua
+local function handle(data)
+    return data.id
+end
+
+local ok, id = pcall(handle, { id = 1 })
+```
+
+这里无需先求出 `handle` 的返回类型，就能从表构造式确定 `data` 的类型，进而推断成功分支的 `id`。如果实参类型又依赖正在推断的形参，就放弃这次反推。这样既能为函数体提供补全，也能避免为求出形参类型而反复实例化整个调用。
+
+[参数转发不传播回调的收窄效果](../../openspec/specs/luacats-function-signatures/spec.md#requirement-参数转发不传播回调的收窄效果)。参数和返回值的类型关系无法证明回调何时执行，例如定时器可以先保存回调和实参。`pcall` 的成功和失败分支都按返回值组合收窄，成功标记不会把回调的收窄效果传给原实参。要让回调的 `@narrow` 影响原实参，还需描述回调正常返回的条件并追踪实参在此期间的写入，暂缓这项扩展。
+
+### 保护调用的错误对象
+
+[保护调用的失败结果](../../openspec/specs/luacats-function-signatures/spec.md#requirement-保护调用区分成功结果与错误对象)由标准库签名描述。Lua 允许抛出表等非字符串值，`pcall` 用 `any` 表示错误对象，避免沿调用链追踪可能抛出的值。`xpcall` 有显式的错误处理函数，可以从它的首个返回值取得更具体的类型。通过[多返回值的关联收窄](#多返回值的关联收窄)区分成功与失败，使成功分支保留被保护函数的返回类型。
+
+## 调用重载的字面量优先级
+
+[普通重载选择](../../openspec/specs/luacats-function-signatures/spec.md#requirement-调用重载优先匹配确定的字面量)先验证整次调用。一个参数的字面量签名不应挤掉能合法接收两个实参的宽签名。多个候选都合法时，先从左到右用确定字面量区分候选，再按数量距离和类型精确度消歧。普通的 `integer` 与 `number` 重载仍遵循原规则，无需提前对更多候选两两比较。
+
+没有完整匹配时，[字面量筛选](../../script/vm/signature-literal.lua)从全部候选恢复。前面确定的模式优先于后面碰巧与其他模式相符的选项。未命中任何字面量时保留原有回退。严格匹配不启用错误恢复。补全当前末位实参时，暂不要求后续形参已经填完。
+
+[参数检查](../../script/feature/diagnostic/signature-info.lua)在文件的单轮诊断中按调用点复用筛选结果，避免缺参、多参和类型检查各自求值。遇到多组可能的实参序列时保留原有组合检查。其他诊断仍能取得完整调用声明。
+
+## 元编程生成返回类型包
+
+[别名求值环境](../../script/vm/annotation.lua)提供 `c.literal(node)` 读取可确定的字符串、数字和布尔字面量，`c.tuple(nodes)` 按节点顺序构造元组。空值使用包装节点占位。标准库的 [Lua.UnpackResults](../../meta/template/string.lua) 按格式生成结果与下一读取位置。格式未知时保留变长结果。格式选项见 [Lua 5.5 手册](https://www.lua.org/manual/5.5/manual.html#6.5.2)。
+
+[固定元组展开](../../openspec/specs/luacats-function-signatures/spec.md#requirement-固定元组在签名中按位置展开)由签名中的 `...` 指定。元编程别名可以直接生成元组，普通类型位置保留元组本身，展开时才把各元素依次放进形参或返回值列表。元组长度已知，因此展开后仍能确定后续固定项的位置。例如，`string.unpack` 可把解码结果展开在前，把下一个读取位置保留在末尾。
+
+[形参列表展开固定元组的联合](../../openspec/specs/luacats-function-signatures/spec.md#scenario-形参列表展开固定元组的联合)时，每个元组提供一组完整的形参。以事件通知为例，事件名决定第二个参数的类型。
+
+```lua
+---@alias EventArgs ['login', integer] | ['chat', string]
+---@type fun(...EventArgs)
+local emit
+
+emit('login', 123)
+emit('login', 'hello') -- 第二个参数应为整数
+```
+
+逐个位置合并类型会丢失事件名和参数之间的对应关系。调用检查和签名提示复用[重载选择](../../script/vm/signature-overload.lua#L1155)，根据已输入的实参筛选整组候选。元编程生成的事件声明也能使用这一规则。
+
+[函数体内按形参组合关联收窄](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#requirement-函数体内按形参组合关联收窄)时，候选来自函数签名。以上面的 `EventArgs` 为例，接收方可以通过事件名确定数据类型。
+
+```lua
+---@type fun(...EventArgs)
+local function handle(event, data)
+    if event == 'chat' then
+        print(data:upper())
+    end
+end
+```
+
+只有签名提供多组形参时才需要跟踪关联。每个形参按位置对应各组的同一项，分支内复用[多返回值的关联收窄](#多返回值的关联收窄)筛选候选。这样在 `chat` 分支中能取得字符串成员，也无需为普通签名中的独立联合类型枚举组合。
+
+[数组展开](../../openspec/specs/luacats-function-signatures/spec.md#requirement-数组只允许在签名列表末尾展开)只能放在形参或返回值列表末尾。数组长度未知，展开后无法为后续项确定位置。末尾展开可沿用[数组约束泛型的处理](../../script/vm/signature.lua#L1741)，保留固定前缀，用元素类型描述变长尾部。例如，`string.unpack` 的解码结果只有在长度已知时才能展开在固定的读取位置之前。
+
+[元编程返回类型包](../../openspec/specs/metaprogram/spec.md#requirement-元编程可根据类型实参生成返回类型包)让声明根据类型实参决定一次调用返回多少个值以及各自的类型。例如，二进制解码函数可根据格式字面量计算解码结果。格式规则由元编程声明提供，签名在调用处代入类型实参，再将展开结果交给现有的多返回值处理流程。生成一个带多个返回值的函数签名和为当前调用生成多个返回值是两种操作，已有的 `c.signature` 负责前者。
+
+### 多返回值的关联收窄
+
+展开元组联合时，每个元组形成一组完整的候选返回值。先逐个位置求联合会丢掉成功标记和结果之间的对应关系。[返回包合并](../../script/vm/signature-overload.lua#L1349)已为重载保留候选组合，[流分析](../../script/vm/flow.lua#L1192)按同一次调用的稳定局部绑定记录真假条件。元组联合复用这条路径，按[关联收窄规则](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#requirement-同一次调用的多个返回值按条件关联收窄)在读点筛选候选，沿用原有的写入失效和分支合流规则。
+
+[关联变量重新传参或返回时保留组合](../../openspec/specs/luacats-function-signatures/spec.md#requirement-关联变量重新传参或返回时保留组合)。例如，接收和发送函数都使用前面的 `EventArgs`，增加中间变量后仍然只会传入两组合法的事件。
+
+```lua
+local event, data = receive()
+emit(event, data)
+```
+
+利用[绑定图记录的调用与返回位置](../../script/vm/ast.lua#L969)或签名提供的形参组合，按本次传参或返回的顺序取出各候选中的值。保留当前分支的筛选结果和实际传出的值数，包括局部赋值时补入的 `nil`。不同来源各自保留类型信息，避免枚举它们之间的笛卡尔积。
+
+[打包再完整解包保留返回值组合](../../openspec/specs/luacats-function-signatures/spec.md#requirement-打包再完整解包保留返回值组合)。例如，`loadUser` 正常返回 `User` 时，下面的成功分支仍能补全用户字段。
+
+```lua
+local result = table.pack(pcall(loadUser))
+local ok, user = table.unpack(result, 1, result.n)
+if ok then
+    print(user.name)
+end
+```
+
+[泛型包绑定](../../script/vm/signature.lua#L1330)已按候选分别构造元组。打包时用元组联合表示各组结果，完整解包时复用元组联合展开，避免按位置合并后再组合出不存在的结果。关联来自读点上仍然有效的元组类型，表被修改后沿用字段写入的失效规则。自定义函数可用同样的签名表达这一关系。
+
+没有显式返回契约时，[签名推断](../../script/vm/signature.lua#L2061)按可达的 `return` 收集结果。签名在保留逐位置联合类型的同时，保存[各条路径的返回值组合](../../openspec/specs/luacats-function-signatures/spec.md#requirement-无返回注解的函数保留可达返回值组合)。末尾调用展开时也要保留原有候选。调用点复用推断出的签名，无需为每次调用重新分析函数体。
+
+字面量比较也可以筛选同一次调用的候选组合。沿用[字面量比较](../../script/vm/flow-comparison.lua#L200)的相容判断，分别处理 `nil` 和 `false`。例如，状态码等于 `'ok'` 时，声明为任意字符串的候选仍然可能命中。筛选结果与读点已有的约束共同生效，避免[旧版间接收窄覆盖判空结果](./diagnostic-history.md#L466)的问题。
+
 ## 元编程构造字段回退类型
 
-标准库和用户的原型继承函数都可以通过[元编程](../../openspec/specs/metaprogram/spec.md#requirement-元编程可构造字段回退类型)指定原表类型和后备类型。标准库在 `setmetatable` 的返回类型中表达 `__index` 提供的成员。VM 按类型提供[通用字段查询](../../openspec/specs/vm-field-lookup/spec.md#requirement-普通读取按原表优先的顺序查找字段)，不按函数名称分派。`c.fallback` 组合两层类型，`c.raw` 取得原表。标准库用 `WithFallback` 和 `RawMember` 表达。
+标准库和用户的原型继承函数都可以通过[元编程](../../openspec/specs/metaprogram/spec.md#requirement-元编程可构造字段回退类型)指定原表类型和后备类型。标准库在 `setmetatable` 的返回类型中表达 `__index` 提供的成员。VM 按类型提供[通用字段查询](../../openspec/specs/vm-field-lookup/spec.md#requirement-普通读取按原表优先的顺序查找字段)，不按函数名称分派。`c.fallback` 组合两层类型，`c.raw` 取得原表。对应的公开工具类型为 `Lua.WithFallback` 和 `Lua.RawMember`。
 
 ```lua
 local t = setmetatable({ x = false }, { __index = { x = 'default', y = 1 } })
@@ -320,6 +479,12 @@ local b = setmetatable({}, { __index = Player })
 普通项目和元编程采用独立的 Scope。元编程按 Lua 5.5 和沙盒可用的标准库检查。共享函数和常量按词法作用域、可见共享声明、宿主 API 的顺序查找，显式 `api` 只提供当前入口允许的能力。诊断、悬浮和定义入口独立注册。入口之间不共享可变的用户缓存。
 
 同一个入口同时只运行一次，后台语义诊断让位于前台交互请求。语义快照变化清空入口缓存，注册周期独立于普通源码版本。异常记录、性能统计和语义缓存的清理条件各自独立。详细背景见[元编程设计原文](../../openspec/changes/rewrite-ast-vm/design.md#统一元编程环境2026-12-15首轮实现)。
+
+### 元编程 API 的兼容策略
+
+V4 正式发布初期，元编程 API 暂不承诺向后兼容。接口可根据实际使用反馈调整，第三方库随源码分发的元编程代码可能需要适配新版 LuaLS。[配置名和诊断 ID 的兼容规则](#v4-命名与长期兼容)保持不变。
+
+正式上线并运行一段时间后，根据第三方库的使用情况评估何时开始按 LuaLS 大版本提供兼容保证。切换后，除明确标记为实验性的接口外，届时公开的元编程 API 在后续 4.x 版本中保持向后兼容，已废弃的接口仍可使用。切换时间尚未确定。
 
 ### 元编程按源文件解析
 
@@ -364,9 +529,17 @@ return {
 
 ## V4 命名与长期兼容
 
-V4 统一整理[配置名](../../openspec/specs/configuration-inheritance/spec.md#requirement-配置项改名后长期兼容旧名)、[诊断 ID 和语法错误码](../../openspec/specs/diagnostic-configuration/spec.md#requirement-诊断-id-与语法错误码改名后保留兼容映射)。仅对确有必要的项目改名。每次改名同步维护兼容映射，保留所有仍需接受的历史名称，后续再次改名也要能从原名解析到当前名称。
+V4 统一整理[配置名](../../openspec/specs/configuration-inheritance/spec.md#requirement-配置项改名后长期兼容旧名)、[诊断 ID 和语法错误码](../../openspec/specs/diagnostic-configuration/spec.md#requirement-普通诊断-id-与语法错误码的改名兼容规则)。仅对确有必要的项目改名。配置项和普通诊断改名时同步维护兼容映射，后续再次改名也要能从原名解析到当前名称。
 
-用户已有配置和源码抑制注解可继续使用旧名。补全、快速修复、日常文档和 LSP 输出使用当前名称。迁移说明列出新旧对照，方便按诊断代码筛选结果的 CI 和其他客户端更新匹配规则。兼容旧输入不改变已经确认的功能废弃决定。
+普通诊断的已有配置和源码抑制注解可继续使用旧名。考虑到单独抑制语法错误的需求较少，语法错误码改名时无需为禁用配置和源码抑制注解维护旧码映射。补全、快速修复、日常文档和 LSP 输出使用当前名称。迁移说明列出新旧对照，方便按诊断代码筛选结果的 CI 和其他客户端更新匹配规则。兼容旧输入不改变已经确认的功能废弃决定。
+
+[编译期错误](../../openspec/specs/diagnostic-configuration/spec.md#requirement-编译期错误使用统一前缀)统一在对外错误码上添加 `syntax-`。解析阶段使用完整名称，绑定阶段把内部常量转为小写连字符形式。这样[诊断抑制](../../openspec/specs/diagnostic-configuration/spec.md#requirement-配置和抑制注解按诊断-id-匹配-glob)只需要匹配同一套 ID。配置和源码注解都能用 `syntax-*` 选中编译期错误，用 `*` 选中全部诊断。无参数禁用注解保留原有行为，继续报告编译期错误。
+
+[语义诊断按用途组织 ID](../../openspec/specs/diagnostic-configuration/spec.md#requirement-语义诊断按-id-前缀和-glob-批量配置)，例如 `unused-*`、`type-*`、`doc-*`。禁用列表、诊断等级和文件生效范围使用同一套 ID 匹配规则，源码抑制也能复用这些模式。元编程作者通过名称前缀组织自己的诊断，取消独立的 `group` 声明机制。
+
+旧 `groupSeverity` 和 `groupFileStatus` 仅用于兼容输入。转换时需要保留旧分组与成员的对应关系，再解析普通诊断的改名映射。例如原来的 `unused` 组还包括 `empty-block`、`trailing-space` 和 `unreachable-code`，直接把组名拼成 `unused-*` 会遗漏这些设置。
+
+[移除冗余空返回提示](../../openspec/specs/diagnostic-configuration/spec.md#requirement-移除冗余空返回提示并标明失效的抑制注解)。函数末尾写明空返回可以表达意图。签名要求返回值时，提示删除返回语句还可能误导用户。保留返回值数量和自然落尾检查。已移除的 `redundant-return` 单独登记在[兼容表](../../script/config/compatibility.lua)中，不映射到 `redundant-return-value` 或其他活动诊断。旧配置可以保留。源码抑制注解引用已移除且当前无定义的名称时，使用 `unknown-diag-code` 提示该诊断已移除，方便用户清理无效注解。仍有兼容映射的旧名称继续生效。
 
 [现有诊断映射](../../script/feature/diagnostic/define.lua#L27)中的两组名称可作为回归基线。
 
@@ -383,6 +556,12 @@ V4 统一整理[配置名](../../openspec/specs/configuration-inheritance/spec.m
 
 诊断按最终级别筛选，共享文件在每个项目上下文分别检查，内容相同的诊断合并。V4 通过 `--num-threads` 调整快照解析线程池，主线程复用每个项目的 VM。文档导出使用 V4 的绑定索引和类型查询，保留可供更新命令定位源码的 `luals.config` 信息。旧版命令行拼写仍可使用，导出格式无需复刻 V3 的内部节点结构，也无需加载旧版自定义导出脚本。可视化直接遍历快照节点和父子边。
 
+## 公开配置的取舍
+
+V4 优先为用户需要主动选择的行为提供设置。已有合理统一行为时，优先采用该行为，避免为每个实现细节增加开关。[配置使用盘点](./v4-config-usage.md)用于查找待核对项。没有服务端读取点的设置还可能由客户端使用，或属于尚未迁移的功能，不能据此直接废弃。
+
+[隐藏已废弃设置](../../openspec/specs/configuration-inheritance/spec.md#requirement-精简公开设置并兼容已废弃的配置)时保留旧配置的读取路径。仅改名的设置仍映射到当前名称。旧诊断分组仍按兼容规则生效，已统一启用的[参数推断](#稳定推断统一启用)则接受并忽略旧开关。生成扩展清单与目录配置 Schema 时分别检查设置页可见性和旧配置兼容性。
+
 ## 配置来源与默认值
 
 VS Code 以整个窗口为客户端配置边界。扩展的 Lua 设置使用 [`window` 作用域](https://code.visualstudio.com/api/references/contribution-points#contributes.configuration)，保留用户与远程默认值，工作区可覆盖，多根窗口不再为每个文件夹单独覆盖。服务端向 VS Code 请求设置时省略 `scopeUri`。其他 LSP 客户端仍可按原有方式提供目录配置。项目与目录差异统一写在 `.luarc.json` 或 `.luarc.jsonc`，使它们与项目一起迁移。扩展清单和目录配置 Schema 由[同一工具](../../tools/README.md)从服务端模板生成，根配置专用的 `workspace.folders` 只进入目录配置 Schema。
@@ -392,7 +571,7 @@ VS Code 以整个窗口为客户端配置边界。扩展的 Lua 设置使用 [`w
 1. 先合并客户端配置和启动参数指定的配置，冲突时启动配置优先。此步按配置项整体覆盖，数组不拼接，映射不逐项合并。
 2. 以合并结果为基础，从客户端工作区根目录到目标文件所在目录依次应用普通目录设置。各层按[配置继承规则](../../openspec/specs/configuration-inheritance/spec.md)处理。映射中未写的键沿用上层值，显式 `null` 删除对应键，不再向更低优先级来源查找。更深的目录仍可重新设置该键。
 3. 从目标文件所在目录向客户端工作区根目录逐层应用匹配的[路径规则](#按路径指定配置)。每份配置内先合并范围较大的规则，再合并更具体的规则。
-4. 合并结束后只给缺失项补默认值。保留显式 `false` 和合并得到的空数组。诊断等级没有配置值时，继续按诊断分组和规则声明确定等级。
+4. 合并结束后只给缺失项补默认值。保留显式 `false` 和合并得到的空数组。诊断等级没有匹配的配置值时，使用规则声明的默认等级。
 
 **兼容性变化。** V3 `3.19.4` 与此前的 [Config:get](../../script/config/config.lua) 优先采用 `--configpath` 中已有的配置项，见 [LSP-03 历史验收](./lsp-restoration-tasklist.md#2026-12-13-恢复验收)。新规则允许目录配置覆盖启动配置。[stdio 用例](../../test/lsp/stdio-restoration.mjs#L274)中启动配置将 `runtime.unicodeName` 设为 `true`，目录配置设为 `false`，现在验证结果为 `false`。
 
@@ -424,6 +603,57 @@ VS Code 以整个窗口为客户端配置边界。扩展的 Lua 设置使用 [`w
 - `deprecated` 保留内置声明、签名、文档和类型推断，使用处沿用[弃用诊断](../../script/feature/diagnostic/providers/deprecated.lua)。示例中 [`os.exit`](../../meta/template/os.lua#L60) 仍保留 `never` 返回类型。
 
 [配置模板](../../script/config/template.lua)保留已有键值，扩展函数名和 `deprecated`，并在[生成标准库](../../script/scope/load.lua#L501)时应用工作区的有效配置。生成内容不同的工作区不能共用同一份[缓存和生成目录](../../script/scope/meta-builder.lua#L34)。VM 继续根据可见声明求值。
+
+### 标准库成员的版本提示
+
+[保留适用版本](../../openspec/specs/configuration-inheritance/spec.md#requirement-保留标准库成员的版本信息)便于解释为什么当前版本没有某个成员。默认补全和类型求值仍使用当前工作区的可见声明。引用未解析且能确认属于标准库时，才参考[跨版本信息](./v4-stdlib-2026-12-16.md#成员可用性)。同名局部变量、项目补充的实现或宿主禁用的成员不能仅凭名字判为版本不符。
+
+工作区版本会影响所有文件的语法和标准库。单处引用不足以判断项目要更换运行时，暂不恢复由这类提示直接改写 `Lua.runtime.version` 的快速修复。
+
+标准库在[生成阶段](../../script/scope/meta-builder.lua)按显式运行时集合筛选，同一库的共同部分保留在一份模板中。LuaJIT 独立匹配，允许同一成员在不连续的版本中出现。库和成员开关先于默认集合生效。生成目录分别保存可见文件清单和缺失成员的适用版本，模块专用声明不作为缺失的全局名。签名、重载和参数包表达调用行为，格式串决定的返回序列沿用元编程。
+
+### 第三方库版本
+
+[工作区选用的版本](../../openspec/specs/configuration-inheritance/spec.md#requirement-工作区声明第三方库版本)由项目在 `.luarc.json` 中声明。VS Code 使用带 `Lua.` 前缀的同名设置。
+
+```json
+{
+    "runtime.libraryVersions": {
+        "love": "11.4",
+        "myEngine": "2.3.1"
+    }
+}
+```
+
+库作者在目标声明上写明库名和条件。
+
+```lua
+---@version love >=11.4
+function love.render() end
+```
+
+库名按原样匹配。支持精确版本及 `=`、`==`、`<`、`<=`、`>`、`>=` 单个比较。版本逐段比较，因此 `11.10` 高于 `11.4`，而 `11.4.0` 和 `11.4` 相等。暂不解释预发布标签、通配符或复合范围。库未配置、版本无法比较或定义不唯一时不提示。
+
+第三方库声明保留在当前作用域。VM 索引带库名的版本注解，[诊断](../../script/feature/diagnostic/providers/version-mismatch.lua)按定义位置匹配声明，读取当前工作区配置。只缓存快照上的条件，切换工作区或修改版本不复用匹配结果。内置模板中的运行时列表不参加这一检查。
+
+### 垃圾收集模式切换签名
+
+[跨版本实测](./v4-stdlib-2026-12-16.md#collectgarbage)确认，Lua 5.5 能执行旧式调用，但额外实参不会改变设置。为避免签名帮助误导用户，[模式切换重载](../../openspec/specs/luacats-function-signatures/spec.md#requirement-标准库按版本声明垃圾收集模式切换参数)只声明模式名，调参由 `param` 表达。Lua 5.4 的调参实参仍有效，保留在各模式的重载中。
+
+## Addon 与库路径
+
+[Addon 复用外部库挂载](../../openspec/specs/configuration-inheritance/spec.md#requirement-addon-通过库路径挂载)。VS Code 扩展负责发现可安装的包、安装和管理。客户端向语言服务提供当前环境下的 Addon 根目录。项目将库目录写入 `workspace.library`，使用 `${addons}` 引用该根目录。不同开发者可以共用项目配置。
+
+```json
+{
+    "workspace.library": ["${addons}/love2d/library"],
+    "runtime.libraryVersions": { "love": "11.5" }
+}
+```
+
+示例中的子目录取决于 Addon 的实际布局。挂载目录和选用 API 版本分别生效。服务端按普通依赖库加载声明与元编程代码，沿用工作区的可见性和信任规则。版本配置只用于声明检查，不负责选择或下载安装包。无需引入包清单、依赖求解或新的 `workspace.addons` 配置。
+
+服务端在库路径开头展开 `${addons}`。优先使用初始化选项 `addonsPath`，其次读取启动配置、客户端设置中的 `Lua.addonRepositoryPath`，最后兼容初始化选项 `storagePath` 下的 `addonManager/addons`。没有可用根目录时跳过该项。后缀按文件系统路径处理，拒绝父目录跳转。
 
 ## 外部库的配置继承
 
@@ -487,7 +717,11 @@ VS Code 以整个窗口为客户端配置边界。扩展的 Lua 设置使用 [`w
 
 ## 目录间的诊断配置继承
 
-[诊断配置](../../openspec/specs/diagnostic-configuration/spec.md)按诊断 ID 继承。对存在配置继承关系的父子目录，`Lua.diagnostics.neededFileStatus` 和 `Lua.diagnostics.severity` 分别查找每个 ID 的最近设置。子目录只调整一条规则时，其他规则继续沿用上层设置。当前 [Config:get](../../script/config/config.lua) 对映射逐项合并。
+[诊断配置](../../openspec/specs/diagnostic-configuration/spec.md)先看配置来源，同层再看匹配精度。`Lua.diagnostics.neededFileStatus` 和 `Lua.diagnostics.severity` 分别按诊断 ID 选择优先级最高的匹配层。普通目录设置就近优先，[路径规则](#按路径指定配置)仍由外层项目优先。同一层内，精确 ID 优先于 glob。这样子目录可以用 `unused-*` 批量覆盖父目录给 `unused-local` 单设的等级，也可以在本层为它另开例外。
+
+等级和生效范围保留对象形式。同层有多个 glob 匹配时，优先选非通配符字符更多的模式，数量相同则由实现按固定顺序选择。无需推断模式间的包含关系，也无需用户排列规则。需要明确结果时可在同层写出精确 ID。
+
+客户端与启动配置仍按[配置来源与默认值](#配置来源与默认值)先做整项覆盖。后续合并要保留匹配项所属的配置层。仅凭 [Config:get](../../script/config/config.lua) 逐键合并后的映射，无法区分精确 ID 来自父目录还是与 glob 同层。禁用列表继续按[数组规则](#目录间的数组配置继承)继承。
 
 ## 目录间的数组配置继承
 
@@ -561,11 +795,23 @@ VS Code 以整个窗口为客户端配置边界。扩展的 Lua 设置使用 [`w
 
 当前 [Scope:findRoot](../../script/scope/scope.lua#L399) 在同一 Scope 内选择路径最具体的 Root，[扫描](../../script/scope/load.lua#L186)和[文件监听](../../script/scope/load.lua#L304)据此区分项目文件与库文件。拆分后，两个项目分属不同 Scope，扫描和文件变更也要遵守同一条工作区边界。
 
-## 主动打开被忽略文件的备忘
+## 自动预加载限制
+
+[文件数与单文件大小限制](../../openspec/specs/workspace-context/spec.md#requirement-自动预加载保留文件数量和单文件大小限制)分别控制服务端主动扫描大量源码和单个大文件的成本。保留这两项设置及现有默认值。相同项目和配置在达到上限时应选中相同的一组文件，避免扫描顺序改变可见声明。[加载流程](../../script/scope/load.lua#L206)先收集候选再并发读取，可以按稳定顺序选择候选，避免用异步任务完成顺序分配名额。
+
+客户端主动打开文件表示用户需要编辑该文件，不受自动预加载上限阻挡。仅因超限而跳过的文件不因此被标为忽略文件。命中忽略规则的文件仍按[独立作用域规则](#主动打开被忽略文件)处理。
+
+[扫描实现](../../script/scope/preload.lua)按挂载顺序让项目和共享源码共用名额，各根内按 URI 排序。沿用 V3 的十进制 KB 和边界，磁盘字节数达到上限即跳过，不占文件名额。内置库、外部依赖库和显式 CLI 全量检查不受限。仅因超限跳过的文件主动打开时暂时加入模块路径，关闭后撤销。
+
+## 主动打开被忽略文件
 
 工作区忽略的文件可能是与项目无关的脚本。过去在打开期间临时把它们纳入项目 VM，会让项目看到这些脚本中的全局变量和类型声明。
 
-拟沿用[单文件模式](#根配置拆分工作区)。客户端对被忽略的文件发送 `textDocument/didOpen` 时，每个文件各自使用独立的 Scope 和 VM，保留文件内的编辑查询。打开和编辑都不把该文件发布到忽略它的工作区 VM。同时打开的多个被忽略文件也互不共享声明。
+被忽略且没有其他有效项目归属的文件沿用[单文件模式](#根配置拆分工作区)。客户端发送 `textDocument/didOpen` 时，每个文件各自使用独立的 Scope 和 VM，保留文件内的编辑查询。打开和编辑都不把该文件发布到忽略它的工作区 VM。同时打开的多个被忽略文件也互不共享声明，关闭时分别释放。
+
+[配置继承与语义隔离](../../openspec/specs/workspace-context/spec.md#requirement-主动打开被忽略文件时隔离语义并继承配置)分别处理。按文件路径读取工作区的有效设置，保留 Lua 版本、非标准语法、标准库配置、诊断设置和专门为该路径编写的规则。保留被忽略的身份以判断 `Lua.diagnostics.ignoredFiles`。提供相应标准库和公共工具类型，不扫描项目源码，也不继承项目的共享源码和依赖库挂载。
+
+[VS Code 状态栏](../../script/language-server/status.lua#L9)的工作区列表把所有单文件 Scope 汇总到一个“独立文件”分类，包括主动打开的被忽略文件、工作区外文件和拆分后没有被任何项目接纳的文件。各文件仍独立解析配置和管理生命周期。
 
 实施时需一起核对[打开文档](../../script/language-server/capability/document-synchronization/did-open-text-document.lua#L11)、[文件归属](../../script/scope/scope.lua#L278)和[文档变更](../../script/scope/scope.lua#L620)。当前路径归属判断未检查忽略规则，变更也会刷新已经持有该文档的 Scope。
 

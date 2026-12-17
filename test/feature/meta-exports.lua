@@ -1,6 +1,6 @@
 local file <close> = assert(io.open('meta/template/builtin.lua', 'rb'))
 local builtin = file:read('a')
-local rule = 'missing-local-export-doc'
+local rule = 'doc-missing-local-export'
 local enabled = { ['Lua.diagnostics.neededFileStatus'] = { [rule] = 'Any' } }
 
 ---@async

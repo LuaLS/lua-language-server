@@ -142,6 +142,21 @@
 - **THEN** 读取 SHALL 仍然可用，写入 SHALL 报告访问权限不足
 - **AND** 撤销子类写入声明后，公开写入 SHALL 恢复，读取来源 SHALL 保持不变
 
+### Requirement: 按项目命名约定补充成员可见性
+
+在通过性能验收后，语言服务 SHALL 保留 `Lua.doc.privateName`、`Lua.doc.protectedName`、`Lua.doc.packageName` 和 `Lua.doc.regengine`。未显式指定可见性的字段和方法 SHALL 允许按声明所在位置的有效配置匹配名称。显式可见性 SHALL 优先于命名约定。没有配置名称模式时，语言服务 SHALL 跳过模式匹配。
+
+#### Scenario: 项目按字段名前缀约定私有成员
+- **GIVEN** 项目将 `doc.privateName` 设为 `["_*"]`，使用默认的 glob 语法
+- **WHEN** 类中的字段或方法名称以下划线开头且未显式指定可见性
+- **THEN** 补全和访问诊断 SHALL 与显式声明该成员为私有时一致
+- **AND** 同样命名但显式声明为公开的字段 SHALL 保持公开
+
+#### Scenario: 共享源码使用不同的命名约定
+- **GIVEN** 两个工作区挂载同一份声明，只有一个工作区按名称将该成员视为私有
+- **WHEN** 分别查询该成员或撤销其中一方的命名约定
+- **THEN** 各工作区 SHALL 按各自的有效配置判断可见性，结果 SHALL 与分别重新加载一致
+
 ### Requirement: 只读字段只允许在表构造式中初始化
 
 类字段的 `readonly` 属性 SHALL 独立于可见性。表构造式 SHALL 允许为只读字段提供符合声明类型的初值。表构造完成后，对该字段的赋值 SHALL 报告只读诊断。显式只读声明 SHALL 阻止继承同名字段的写入声明。

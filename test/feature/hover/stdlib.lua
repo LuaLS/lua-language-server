@@ -55,7 +55,7 @@ local function expectReturnHover(labels)
     return check
 end
 
-local checkPcallHover = expectReturnHover { 'local ok: true | false', 'local a: 1 | string', "local b: 'a' | nil" }
+local checkPcallHover = expectReturnHover { 'local ok: true | false', 'local a: 1 | any', "local b: 'a' | nil" }
 
 TEST_FRAME([[
 --!include pcall

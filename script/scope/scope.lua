@@ -9,6 +9,8 @@ require 'file'
 ---@field checkAllFiles? boolean
 ---@field snapshotThreads? integer
 ---@field standalone? boolean
+---@field configProject? Scope
+---@field projectRevision? integer
 ---@field overrideUri? Uri
 ---@field loadingProgress? Progress
 ---@field loadCancelled? boolean
@@ -84,6 +86,7 @@ function M:__init(name, uri, fs)
     self.config = ls.config.create(self.uri)
     self.clientRoot = uri
     self.excludedProjects = {}
+    self.ignoredUris = ls.fs.newMap()
 
     ---@type Uri[]
     self.uris = {}
@@ -134,15 +137,24 @@ function M:reload(options)
     self.ready  = false
     ---@async
     ls.await.call(function ()
-        if ls.args.CONFIGPATH ~= '' then
+        if self.configProject then
+            local project = self.configProject
+            self.projectRevision = project.configRevision
+            self.config = ls.config.create(project.uri)
+            for key, value in pairs(project.config.clientMap) do
+                self.config.clientMap[key] = value
+            end
+            self.config.overrides = project.config.overrides
+            self.config:setRoots(project.clientRoot, {})
+        elseif ls.args.CONFIGPATH ~= '' then
             self.overrideUri = self:resolveLibraryUri(ls.args.CONFIGPATH)
             local override = self.overrideUri
             if override then
                 self.config:loadOverride(override)
             end
         end
-        if self.uri and not self.standalone then
-            local current = self.uri
+        if self.uri and (not self.standalone or self.configProject) then
+            local current = self.configProject and ls.fs.parent(self.uri) or self.uri
             while current do
                 local rc = current / '.luarc.json'
                 if ls.fs.getType(rc) or ls.fs.getType(rc .. 'c') then
@@ -150,7 +162,7 @@ function M:reload(options)
                 else
                     self.config:removeRC(rc)
                 end
-                if current == self.clientRoot then
+                if current == (self.configProject?.clientRoot or self.clientRoot) then
                     break
                 end
                 local parent = ls.fs.parent(current)
@@ -224,13 +236,16 @@ function M:reload(options)
         end
         local retained = ls.util.arrayToHash(result.uris)
         for uri, document in pairs(self.documents) do
-            if not retained[uri] and not self.apiDocuments[uri] and not document.file:isOpenedByClient() then
-                Delete(document)
-                self.vm:publish(uri, nil)
-                self.wordIndex:markRemoved(uri)
+            if not retained[uri] and not self.apiDocuments[uri]
+            and (self.ignoredUris[uri] or self.preloadExcluded?[uri] or not document.file:isOpenedByClient()) then
+                if self.ignoredUris[uri] or not document.file:isOpenedByClient() then
+                    Delete(document)
+                    self.vm:publish(uri, nil)
+                    self.wordIndex:markRemoved(uri)
+                end
                 local owned = false
                 for _, other in ipairs(ls.scope.all) do
-                    if other ~= self and other.documents[uri] then
+                    if other ~= self and other.documents[uri] and not other.preloadExcluded?[uri] then
                         owned = true
                         break
                     end
@@ -242,6 +257,15 @@ function M:reload(options)
         end
         if self.standalone then
             self:getDocument(self.uri)
+        else
+            for uri, file in pairs(ls.file.all) do
+                if file:isOpenedByClient() and not retained[uri] and self:testUri(uri) then
+                    self:awaitSnapshot(uri)
+                    if not class.isValid(self) or self.configRevision ~= revision then
+                        return
+                    end
+                end
+            end
         end
         self.uris = result.uris
         self.loaded = true
@@ -281,6 +305,9 @@ function M:testUri(uri)
     if self.apiDocuments[uri] then
         return 'include'
     end
+    if self.ignoredUris[uri] then
+        return nil
+    end
     local root = self:findRoot(uri)
     if root then
         return root.kind == 'workspace' and 'workspace' or 'include'
@@ -310,10 +337,14 @@ end
 ---@param uri Uri
 ---@return Document?
 function M:getDocument(uri)
-    local file = ls.file.get(uri)
-    if not file then
+    if self.ignoredUris[uri] then
         return nil
     end
+    local file = ls.file.get(uri)
+    if not file or self.preloadExcluded?[uri] and not file:isOpenedByClient() then
+        return nil
+    end
+    if self.preloadExcluded then self:trackPreloadOpen(uri, true) end
     local document = self.documents[file.uri]
     if not document then
         ---@type Document
@@ -447,6 +478,9 @@ end
 ---@param uri Uri
 ---@return boolean
 function M:isIgnored(uri)
+    if self.configProject and uri == self.uri then
+        return true
+    end
     local root = self:findRoot(uri)
     if root?.kind == 'builtin' then
         local workspace = self.roots[1]
@@ -513,6 +547,19 @@ function ls.scope.create(name, uri, fs)
 end
 
 local contexts = ls.fs.newMap()
+
+--- 查找为独立文件提供配置的最内层项目。
+---@param uri Uri
+---@return Scope?
+function ls.scope.ignoredProject(uri)
+    local project
+    for _, scope in ipairs(ls.scope.all) do
+        if scope.ignoredUris[uri] and (not project or #scope.uri > #project.uri) then
+            project = scope
+        end
+    end
+    return project
+end
 
 --- 在已挂载共享文件的项目中切换当前编辑上下文。
 ---@param uri Uri
@@ -591,6 +638,15 @@ function ls.scope.watchFiles()
     ls.eventLoop.addTask(ls.scope.pollWatchers)
 
     local function update(scope, uri)
+        if scope.preloadExcluded?[uri] and not ls.file.isOpenedByClient(uri) then
+            scope:trackPreloadOpen(uri, false)
+            if scope.documents[uri] then
+                Delete(scope.documents[uri])
+                scope.vm:publish(uri, nil)
+                scope.wordIndex:markRemoved(uri)
+            end
+            return
+        end
         scope.wordIndex:markDirty(uri)
         local document = scope:getDocument(uri)
         if not document then
@@ -633,6 +689,7 @@ function ls.scope.watchFiles()
 
     ls.file.onDidRemove:on(function (uri)
         for _, scope in ipairs(ls.scope.all) do
+            scope:trackPreloadOpen(uri, false)
             if scope.vm.files[uri] or scope.documents[uri] then
                 scope.wordIndex:markRemoved(uri)
                 scope.vm:publish(uri, nil)

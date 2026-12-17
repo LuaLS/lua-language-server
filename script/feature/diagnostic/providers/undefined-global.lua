@@ -1,5 +1,6 @@
 local writeTargets = require 'feature.write-targets'
 local guide = require 'parser.guide'
+local builtinVersion = require 'feature.diagnostic.builtin-version'
 local globalScope = require 'feature.diagnostic.global-scope'
 
 ---@param vm VM
@@ -79,7 +80,8 @@ local function undefinedGlobalProvider(param, callback)
             level   = 0,
             start   = start,
             finish  = finish,
-            message = ~'Undefined global `{}`.' % { name },
+            message = builtinVersion.global(param.scope, name)
+                   or ~'Undefined global `{}`.' % { name },
         }
         ::continue::
     end

@@ -847,6 +847,10 @@ local function nameItems(param, nodeId)
             prefix = 'local'
         end
     end
+    if not complete and declaration then
+        local preview = vm:getIndexReadPreview(uri, declaration)
+        if preview ~= nil then value, complete = preview, true end
+    end
     local classNode = graph.classTypes?[declaration or nodeId]
     value = ls.vm.displayValue(value)
     local typeText = viewType(value, complete)

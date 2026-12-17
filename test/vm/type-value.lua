@@ -1382,6 +1382,8 @@ do
     local template = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/basic.lua'))
     local basic = New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(template)
     vm:publish('basic', snapshot.parse(basic))
+    local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools.lua'))
+    vm:publish('tools', snapshot.parse(tools))
     local function query(expression, expected)
         local code = [[
 local t = setmetatable({ x = false }, { __index = { x = 'default', y = 1 } })
@@ -1398,8 +1400,8 @@ return ]] .. expression
     local performance = require 'metaprogram.performance'
     local function titles()
         local result = {}
-        performance.lenses(vm, 'basic', function (offset, title)
-            assert(offset >= 0 and offset < #basic)
+        performance.lenses(vm, 'tools', function (offset, title)
+            assert(offset >= 0 and offset < #tools)
             result[#result+1] = title
         end)
         return result
@@ -1518,6 +1520,81 @@ return derived
             lt.assertEquals(ls.vm.canCast(value, parent), true)
         end
     end
-    vm:publish('basic', snapshot.parse(''))
+    vm:publish('tools', snapshot.parse(''))
     lt.assertEquals(titles(), {})
+end
+
+do
+    local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools.lua'))
+    local vm = ls.vm.create(true)
+    vm:publish('tools', snapshot.parse(tools))
+    ---@param expression string
+    ---@return table<string, VM.RecordField>
+    local function fields(expression)
+        local ast = publishCode(vm, [[
+---@alias Item { id: integer, title?: string }
+---@type ]] .. expression .. [[
+
+local item
+return item
+]])
+        local value = vm:evaluate('test.lua', returnRead(ast))
+        local expanded = ls.vm.expandAliases(value)
+        local result = {}
+        for _, field in ipairs(assert(ls.vm.asType(expanded)?.fields)) do
+            result[field.name] = field
+        end
+        return result
+    end
+    local partial = fields('Partial<Item>')
+    assert(partial.id.optional and partial.title.optional)
+    assert(not fields('Required<Item>').title.optional)
+    local frozen = fields('Readonly<Item>')
+    assert(frozen.id.readonly and frozen.title.readonly)
+    local picked = fields("Pick<Item, 'title'>")
+    assert(picked.title.optional and not picked.id)
+    local omitted = fields("Omit<Item, 'title'>")
+    assert(omitted.id and not omitted.title)
+    lt.assertEquals(ls.vm.viewValue(omitted.id.value), 'integer')
+    assert(not fields('Item').id.optional and not fields('Item').id.readonly)
+end
+
+local generatedTuple = [=[
+--[[@@@ alias(transparent) Results<T>
+return c.tuple { c.args.T, c.value(nil), c.type 'string' }
+]]
+---@type fun<T>(v: T): (...Results<T>, boolean)
+local decode
+local first, middle, last, suffix = decode(42)
+local second = decode('ok')
+]=]
+for name, expected in pairs { first = '42', middle = 'nil', last = 'string', suffix = 'boolean', second = '"ok"' } do
+    expectReturnView(generatedTuple .. 'return ' .. name, expected, nil, true)
+end
+
+do
+    local vm = ls.vm.create(true)
+    local template = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/string.lua'))
+    local code = New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(template)
+    vm:publish('lib', snapshot.parse(code))
+    local ast = publishCode(vm, [[
+local i, f, s, z, offset = string.unpack('<!4I2xXifc4z', bytes)
+local j, nextPos = string.unpack('d', bytes)
+---@type string
+local fmt
+local dynamic = string.unpack(fmt, bytes)
+return i, f, s, z, offset, j, nextPos, dynamic
+]])
+    local expected = { i = 'integer', f = 'number', s = 'string', z = 'string', offset = 'integer',
+        j = 'number', nextPos = 'integer', dynamic = 'any' }
+    for id = #ast.kind, 1, -1 do
+        local name = ast.data[id]
+        if ast.kind[id] == 'read' and expected[name] then
+            local value, ready = vm:evaluate('test.lua', id)
+            lt.assertEquals(ready, true, name)
+            lt.assertEquals(ls.vm.viewValue(value), expected[name], name)
+            expected[name] = nil
+        end
+    end
+    lt.assertEquals(expected, {})
 end

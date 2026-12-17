@@ -11,7 +11,7 @@ local function missingParameterProvider(param, callback)
     for _, node in ipairs(param.nodes.calls) do
         checkpoint()
         local callee = ast.first[node]
-        local value = callee and param.getCallable(callee)
+        local value = callee and info.forArguments(param, callee)
         local method = info.isMethodCall(ast, node)
         local minParameters
         ---@async
@@ -30,8 +30,8 @@ local function missingParameterProvider(param, callback)
             local arguments = info.arguments(ast, node)
             local callArgs = #arguments
             local last = arguments[#arguments]
-            local known = true
-            if last then
+            local known = ast.kind[last] ~= 'varargs'
+            if last and known then
                 local expanded = info.expandedReturns(vm, uri, ast, last)
                 if expanded then
                     callArgs = callArgs - 1 + expanded

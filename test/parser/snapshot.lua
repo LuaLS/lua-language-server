@@ -1326,7 +1326,7 @@ do
     local firstField = ast.first[constructor]
     local secondField = ast.next[firstField]
     local thirdField = ast.next[secondField]
-    local annotations = ast.tableFieldAnnotations[firstField]
+    local annotations = assert(ast.tableFieldAnnotations[firstField])
     assert(ast.kind[annotations[1]] == 'class')
     assert(ast.kind[annotations[2]] == 'cat-field')
     assert(ast.next[annotations[1]] == annotations[2])

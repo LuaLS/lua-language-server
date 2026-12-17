@@ -81,9 +81,51 @@
 - **WHEN** `shared/.luarc.json` 指定 `LuaJIT`
 - **THEN** 对同一份 `shared/utils.lua`，服务端 SHALL 按 `Lua 5.4` 解析并提供对应的标准库，客户端 SHALL 按 `Lua 5.5` 解析并提供对应的标准库
 
+### Requirement: 保留标准库成员的版本信息
+
+语言服务 SHALL 保留标准库成员适用的运行时版本。默认补全 SHALL 只提供当前工作区可用的内置成员。仅在其他版本可用的成员 SHALL NOT 因保留版本信息而参与当前工作区的类型求值。
+
+#### Scenario: 手动使用其他版本的标准库成员
+- **GIVEN** 工作区使用 Lua 5.4 的默认标准库，项目没有为标准库表补充同名字段
+- **WHEN** 用户请求 `table` 的成员补全
+- **THEN** 默认内置候选 SHALL NOT 包含 Lua 5.5 引入的 `create`
+- **WHEN** 用户手动引用 `table.create`
+- **THEN** 语言服务 SHALL 提示该成员在 Lua 5.5 中可用，SHALL NOT 为这次引用提供直接改写工作区运行时版本的快速修复
+
+#### Scenario: 当前工作区已提供同名成员
+- **WHEN** 项目提供当前版本缺少的同名成员，或当前工作区的有效标准库声明已提供该成员
+- **THEN** 语言服务 SHALL 使用可见声明，SHALL NOT 因其他版本的记录提示版本不匹配
+
+### Requirement: 工作区声明第三方库版本
+
+`Lua.runtime.libraryVersions` SHALL 按库名保存当前工作区使用的版本字符串，与 `Lua.runtime.version` 具有相同的配置作用域。库作者 SHALL 能通过带库名的 `@version` 为声明指定版本条件。版本按点分隔的非负十进制整数逐段比较，缺失的末尾段按零处理。
+
+#### Scenario: 版本不满足时保留声明
+- **GIVEN** 工作区为 `love` 配置了版本 `11.3`，目标声明要求该库至少为 `11.4`
+- **WHEN** 用户读取可唯一定位到该声明的符号
+- **THEN** 语言服务 SHALL 在引用处报告 `version-mismatch`，说明库名、版本条件和当前版本
+- **AND** 声明 SHALL 继续参与补全、类型查询和定义跳转，同名但来源不同的符号 SHALL NOT 继承该限制
+
+#### Scenario: 按工作区判断同一个共享文件
+- **GIVEN** 同一个文件引用要求 `love` 至少为 `11.4` 的声明
+- **WHEN** 切换到配置为 `11.10`、`11.4.0` 或没有配置该库版本的工作区
+- **THEN** 该引用 SHALL NOT 报告版本不匹配
+- **AND** 普通子目录、单个文件和外部依赖内的设置 SHALL NOT 覆盖工作区选定的库版本
+
 ### Requirement: 项目工作区可按库或函数禁用或弃用内置声明
 
-`Lua.runtime.builtin` SHALL 与 `Lua.runtime.version` 使用相同的工作区作用范围。语言服务 SHALL 保留现有库名和 `default`、`enable`、`disable` 配置值，并支持对整库或单个函数设置 `disable` 和 `deprecated`。这些设置 SHALL 仅作用于项目的内置声明，SHALL NOT 限制用户提供的同名声明或改变元编程沙盒的权限。
+`Lua.runtime.builtin` SHALL 与 `Lua.runtime.version` 使用相同的工作区作用范围。语言服务 SHALL 保留现有库名和 `default`、`enable`、`disable` 配置值，并支持对整库或单个函数设置 `disable` 和 `deprecated`。这些设置 SHALL 仅作用于项目的内置运行时声明，SHALL NOT 限制公共工具类型、用户提供的同名声明或改变元编程沙盒的权限。
+
+#### Scenario: 禁用模块库后自定义加载函数仍可使用模块工具类型
+- **GIVEN** 项目禁用 `package`，自定义加载函数以 `Lua.ModName` 约束模块名，以 `Lua.Module<T>` 声明返回类型
+- **WHEN** 用户编辑该函数的模块名实参，随后查询调用结果
+- **THEN** 模块名补全、悬浮、定义跳转和模块首返回值推断 SHALL 仍然可用
+- **AND** 内置的 `package` 表和 `require` 函数 SHALL 保持禁用
+
+#### Scenario: 禁用基础库后其他库仍可使用字段回退
+- **WHEN** 项目禁用 `basic` 并保留 `debug`
+- **THEN** `debug.setmetatable` 的返回签名 SHALL 仍可引用公共类型 `Lua.WithFallback`
+- **AND** 内置全局函数 `setmetatable` SHALL 保持禁用
 
 #### Scenario: 禁用整库和单个函数
 - **GIVEN** 项目使用 Lua 5.4，没有同名用户声明
@@ -147,6 +189,16 @@
 - **GIVEN** `server/` 是子工作区，已继承 `project/shared/`，`server/src/` 是普通目录
 - **WHEN** `server/src/.luarc.json` 将库列表设为 `["- ...", "./other"]`
 - **THEN** 服务端 SHALL 继续挂载 `project/shared/`，SHALL NOT 因此挂载 `project/server/src/other/`
+
+### Requirement: Addon 通过库路径挂载
+
+客户端负责 Addon 安装与管理，并向语言服务提供本机的 Addon 根目录。语言服务 SHALL 在 `Lua.workspace.library` 中按客户端提供的目录展开 `${addons}` 路径前缀，沿用普通外部依赖库的挂载规则。语言服务 SHALL NOT 根据库路径或 `Lua.runtime.libraryVersions` 自动安装或更新 Addon。
+
+#### Scenario: 两台机器使用相同的项目配置
+- **GIVEN** 项目在 `workspace.library` 中声明 `${addons}/love2d/library`，两个客户端分别提供各自的 Addon 根目录
+- **WHEN** 语言服务加载项目
+- **THEN** 各自的工作区 SHALL 挂载本机根目录下的 `love2d/library`，项目配置无须存储任一机器的绝对路径
+- **AND** 已配置的第三方库版本 SHALL 继续只影响声明的版本检查
 
 ### Requirement: 外部库继承挂载它的工作区根配置
 
@@ -264,6 +316,28 @@
 - **GIVEN** 上层有效数组为 `["a", "b", "c"]`
 - **WHEN** 子目录配置 `["c", "..."]`
 - **THEN** 结果 SHALL 为 `["c", "a", "b"]`，展开到上层的 `"c"` 时 SHALL 保留本层已经确定的位置
+
+### Requirement: 精简公开设置并兼容已废弃的配置
+
+已确认废弃的配置项 SHALL 从 VS Code 设置页隐藏。语言服务 SHALL 继续接受原有来源中的合法旧配置。配置项仅改名时 SHALL 沿用旧名映射规则。旧值是否影响行为 SHALL 遵循对应功能的兼容约定。
+
+#### Scenario: 生成设置时隐藏废弃项
+- **GIVEN** 旧版扩展清单已包含废弃的 `Lua.type.inferParamType`
+- **WHEN** 运行 `--build-config` 更新该清单或生成新清单
+- **THEN** 生成的 VS Code 设置页 SHALL NOT 展示该开关
+- **AND** 中英文目录配置 Schema SHALL 继续接受旧键，标记其已废弃且不在补全中推荐
+
+#### Scenario: 旧设置的兼容行为各自保留
+- **GIVEN** 项目仍配置旧诊断分组和 `type.inferParamType`
+- **WHEN** 加载或刷新配置
+- **THEN** 旧诊断组的设置 SHALL 按诊断配置兼容规则参与选择
+- **AND** 省略、开启或关闭旧参数推断开关 SHALL 得到相同的参数推断结果
+
+#### Scenario: 旧推断预算只保留输入兼容
+- **GIVEN** 已废弃的 `Lua.type.maxUnionVariants` 和 `Lua.type.inferTableSize` 仍出现在旧配置中
+- **WHEN** 分别加载、修改或移除这两个键
+- **THEN** 语言服务 SHALL 接受合法旧值，SHALL NOT 据此改变内核预算、类型推断或诊断结果
+- **AND** VS Code 设置页 SHALL 隐藏这两个键，中英文目录配置 Schema SHALL 接受旧键并标为废弃且不推荐补全
 
 ### Requirement: 配置项改名后长期兼容旧名
 

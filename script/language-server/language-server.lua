@@ -196,6 +196,9 @@ function M:addFolder(uri, name, standalone, group)
     end
     local scope = ls.scope.create(name, uri, ls.afs)
     scope.standalone = standalone
+    if standalone then
+        scope.configProject = ls.scope.ignoredProject(uri)
+    end
     if group then
         scope.clientRoot = group.root
         scope.config:setRoots(group.root, {})
@@ -243,9 +246,15 @@ end
 function M:reconcileFolders()
     for i = #self.scopes, 1, -1 do
         local scope = self.scopes[i]
-        if scope and scope.standalone and (not ls.file.isOpenedByClient(scope.uri) or ls.scope.find(scope.uri) ~= scope) then
-            table.remove(self.scopes, i)
-            scope:remove()
+        if scope and scope.standalone then
+            local project = ls.scope.ignoredProject(scope.uri)
+            if not ls.file.isOpenedByClient(scope.uri) or ls.scope.find(scope.uri) ~= scope
+            or scope.configProject ~= project then
+                table.remove(self.scopes, i)
+                scope:remove()
+            elseif project and scope.projectRevision ~= project.configRevision then
+                scope:reload({})
+            end
         end
     end
     for uri, file in pairs(ls.file.all) do
@@ -284,6 +293,9 @@ end
 ---@param scope Scope
 ---@return boolean
 function M:loadClientConfig(scope)
+    if scope.configProject then
+        return true
+    end
     if not self.client.capabilities.workspace?.configuration then
         if self.settings then
             scope.config:applyClientConfig(self.settings)

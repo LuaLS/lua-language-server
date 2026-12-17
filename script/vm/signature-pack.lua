@@ -1,0 +1,257 @@
+--- 限制独立序列相乘的规模，始终完整保留单个序列的候选。
+---@param left? table[]
+---@param right? table[]
+---@return boolean
+function ls.vm.canCombinePacks(left, right)
+    return not left or not right or #left * #right <= 128
+end
+
+--- 将元组联合按完整的值序列展开，数组只能提供最后一个变长项。
+---@param value? VM.Value
+---@param last boolean
+---@return VM.ValuePack?
+---@return boolean valid
+function ls.vm.expandSequence(value, last)
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then return nil, false end
+    local union = ls.vm.asUnion(expanded)
+    if union then
+        local packs = {}
+        for _, member in union:each() do
+            local pack, valid = ls.vm.expandSequence(member, last)
+            if not pack then return nil, valid end
+            packs[#packs+1] = pack
+        end
+        return ls.vm.mergeReturnPacks(packs), true
+    end
+    local abstract = ls.vm.asType(expanded)
+    if abstract?.tuple then
+        return abstract.tuple, true
+    end
+    if abstract?.array then
+        if not last then return nil, false end
+        return { abstract.array[1], n = 1, variadic = true }, true
+    end
+    return nil, true
+end
+
+local function appendEntries(entries, pack)
+    for index = 1, pack.n do
+        local value = pack[index]
+        entries[#entries+1] = {
+            type = ls.vm.valueType(value),
+            value = value, bound = true,
+            variadic = pack.variadic and index == pack.n or nil,
+        }
+    end
+end
+
+--- 展开签名中的确定序列，保留联合形参的每一个完整分支。
+---@param signature VM.Signature
+---@return VM.Signature?
+---@return boolean complete
+function ls.vm.expandSignaturePacks(signature)
+    local entries, variants
+    for index, entry in ipairs(signature.parameters) do
+        local pack = entry.pack
+        if not pack and entry.variadic and entry.value ~= nil then
+            local valid
+            pack, valid = ls.vm.expandSequence(entry.value, index == #signature.parameters)
+            if not valid then return nil, false end
+        end
+        if pack then
+            entries = entries or table.move(signature.parameters, 1, index-1, 1, {})
+            if pack.alternatives and ls.vm.canCombinePacks(variants, pack.alternatives) then
+                local nextVariants = {}
+                for _, prefix in ipairs(variants or { entries }) do
+                    for _, alternative in ipairs(pack.alternatives) do
+                        local expanded = table.move(prefix, 1, #prefix, 1, {})
+                        appendEntries(expanded, alternative)
+                        nextVariants[#nextVariants+1] = expanded
+                    end
+                end
+                variants = nextVariants
+            elseif variants then
+                for _, sequence in ipairs(variants) do
+                    appendEntries(sequence, pack)
+                end
+            end
+            appendEntries(entries, pack)
+        elseif entries then
+            entries[#entries+1] = entry
+            for _, sequence in ipairs(variants or {}) do
+                sequence[#sequence+1] = entry
+            end
+        end
+    end
+    if entries then
+        signature.parameters = entries
+        signature.parameterAlternatives = variants
+    end
+    for index, entry in ipairs(signature.returns) do
+        if entry.spread and not entry.pack and entry.value ~= nil then
+            local pack, valid = ls.vm.expandSequence(entry.value, index == #signature.returns)
+            if not valid then return nil, false end
+            if pack then
+                entry = ls.util.tableMerge({}, entry)
+                signature.returns[index] = entry
+                entry.pack = pack
+            end
+        end
+        if entry.pack?.variadic and index < #signature.returns then return nil, false end
+        if entry.pack and not entry.pack.variadic and signature.variadicReturnPrefix == index - 1 then
+            signature.variadicReturns = nil
+            signature.variadicReturnPrefix = nil
+        end
+    end
+    return signature, true
+end
+
+--- 按形参组合构造可独立匹配的签名。
+---@param signature VM.Signature
+---@return VM.Signature[]
+function ls.vm.parameterSignatures(signature)
+    local variants = {}
+    for index, parameters in ipairs(signature.parameterAlternatives or {}) do
+        local variant = ls.util.tableMerge({}, signature)
+        variant.parameterAlternatives = nil
+        variant.parameters = parameters
+        variants[index] = variant
+    end
+    return variants
+end
+
+--- 返回稳定绑定的调用结果位置或具有关联声明的形参位置。
+---@param graph VM.Graph
+---@param declaration integer
+---@return integer? origin
+---@return integer? index
+---@return boolean? parameter
+function ls.vm.packPosition(graph, declaration)
+    local slot = graph.returnSlots[declaration] or graph.declaredReturnSlots[declaration]
+    if slot then return slot.call, slot.index end
+    local param = graph.parameters[declaration]
+    if param?.grouped then
+        return param.functionNode, param.index, true
+    end
+end
+
+local function alternativesOf(vm, uri, graph, origin, parameter)
+    if not parameter then
+        return vm.values[uri]?[origin]?.alternatives
+    end
+    local signature = ls.vm.evaluateFunction(vm, uri, vm.files[uri], graph, origin)
+    local variants = signature?.parameterAlternatives
+    if not variants then return nil end
+    local alternatives = {}
+    for index, parameters in ipairs(variants) do
+        local pack = { n = #parameters }
+        for i, entry in ipairs(parameters) do
+            local value = entry.value
+            if value == nil then value = ls.vm.typeValue(entry.type) end
+            pack[i] = value
+        end
+        alternatives[index] = pack
+    end
+    return alternatives
+end
+
+local function allowed(pack, facts)
+    if not facts then return true end
+    for index, condition in pairs(facts) do
+        if not ls.vm.matchesPackCondition(ls.vm.selectPackValue(pack, index), condition) then
+            return false
+        end
+    end
+    return true
+end
+
+--- 根据同组位置的条件选择可达路径，随后由当前读点继续收窄。
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param nodeId integer
+---@param value? VM.Value
+---@return VM.Value?
+function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
+    local facts = graph.flowReads[nodeId]?.returnFacts
+    if not facts or graph.castReads[nodeId] then return value end
+    local declaration = graph.definitions[nodeId]
+    local origin, index, parameter = ls.vm.packPosition(graph, declaration)
+    if not origin then return value end
+    local alternatives = alternativesOf(vm, uri, graph, origin, parameter)
+    if not alternatives then return value end
+    local members = ls.vm.createUnion()
+    local count = 0
+    for _, pack in ipairs(alternatives) do
+        if allowed(pack, facts) then
+            count = count + 1
+            members:add(ls.vm.selectPackValue(pack, index))
+        end
+    end
+    if count == 0 or count == #alternatives then return value end
+    return members:result()
+end
+
+--- 将同源的稳定读点按表达式顺序投影到实参或返回值，独立来源不相乘。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param first? integer
+---@param offset integer
+---@param values VM.ValuePack
+---@return VM.ValuePack
+function ls.vm.projectPackReads(vm, uri, ast, first, offset, values)
+    if not ast.next[first] then return values end
+    local reads, current = 0, first
+    while current and reads < 2 do
+        if ast.kind[current] == 'read' then reads = reads + 1 end
+        current = ast.next[current]
+    end
+    if reads < 2 then return values end
+    local graph = vm:getGraph(uri)
+    if not graph then return values end
+    local origin, parameter, positions
+    local node, index = first, offset + 1
+    while node do
+        local decl = ast.kind[node] == 'read' and graph.definitions[node]
+        if decl and not graph.reassignedLocals[decl] and not graph.capturedWrites[decl] and not graph.castReads[node] then
+            local source, slot, param = ls.vm.packPosition(graph, decl)
+            if source and (not origin or source == origin) then
+                origin, parameter = source, param
+                positions = positions or {}
+                positions[#positions+1] = { target = index, source = slot, read = node }
+            end
+        end
+        index = index + 1
+        node = ast.next[node]
+    end
+    if not positions or #positions < 2 then return values end
+    local variants = alternativesOf(vm, uri, graph, origin, parameter)
+    if not variants then return values end
+    local packs = {}
+    for _, pack in ipairs(variants) do
+        local projected
+        for _, position in ipairs(positions) do
+            local nodeId = position.read
+            if not allowed(pack, graph.flowReads[nodeId]?.returnFacts) then
+                projected = nil
+                break
+            end
+            local value = ls.vm.selectPackValue(pack, position.source)
+            local filtered, matches = ls.vm.narrowRead(graph, nodeId, value)
+            if matches then
+                filtered, matches = ls.vm.narrowComparisons(graph, nodeId, filtered)
+            end
+            if not matches or ls.vm.asType(filtered)?.type == 'never' then
+                projected = nil
+                break
+            end
+            projected = projected or table.move(values, 1, values.n, 1, { n = values.n, variadic = values.variadic })
+            projected[position.target] = filtered
+        end
+        if projected then packs[#packs+1] = projected end
+    end
+    if #packs == 0 then return values end
+    return ls.vm.mergeReturnPacks(packs)
+end

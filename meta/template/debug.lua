@@ -1,10 +1,10 @@
 ---@meta debug
 
 ---#DES 'debug'
----@class debuglib
+---@class Lua.DebugLib
 debug = {}
 
----@class debuginfo
+---@class Lua.DebugInfo
 ---@field name            string
 ---@field namewhat        string
 ---@field source          string
@@ -13,7 +13,9 @@ debug = {}
 ---@field lastlinedefined integer
 ---@field what            string
 ---@field currentline     integer
+---#if VERSION >= 5.2 then
 ---@field istailcall      boolean
+---#end
 ---@field nups            integer
 ---#if VERSION >= 5.2 or JIT then
 ---@field nparams         integer
@@ -24,12 +26,15 @@ debug = {}
 ---@field ftransfer       integer
 ---@field ntransfer       integer
 ---#end
+---#if VERSION >= 5.5 then
+---@field extraargs       integer
+---#end
 ---@field activelines     table
 
 ---#DES 'debug.debug'
 function debug.debug() end
 
----@version 5.1
+---@version 5.1, JIT
 ---#DES 'debug.getfenv'
 ---@param o any
 ---@return table
@@ -38,17 +43,24 @@ function debug.getfenv(o) end
 
 ---#DES 'debug.gethook'
 ---@param co? thread
----@return function hook
+---@return function? hook
+---#if VERSION >= 5.4 then
+---@return string? mask
+---@return integer? count
+---#else
 ---@return string mask
 ---@return integer count
+---#end
 ---@nodiscard
 function debug.gethook(co) end
 
----@alias infowhat string
+---@alias Lua.InfoWhat string
 ---| "n"     # ---#DESTAIL 'infowhat.n'
 ---| "S"     # ---#DESTAIL 'infowhat.S'
 ---| "l"     # ---#DESTAIL 'infowhat.l'
+---#if VERSION >= 5.2 then
 ---| "t"     # ---#DESTAIL 'infowhat.t'
+---#end
 ---#if VERSION <= 5.1 and not JIT then
 ---| "u" # ---#DESTAIL 'infowhat.u<5.1'
 ---#else
@@ -61,11 +73,11 @@ function debug.gethook(co) end
 ---| "L"     # ---#DESTAIL 'infowhat.L'
 
 ---#DES 'debug.getinfo'
----@overload fun(f: integer|function, what?: infowhat):debuginfo
+---@overload fun(f: integer|function, what?: Lua.InfoWhat):Lua.DebugInfo
 ---@param thread thread
 ---@param f      integer|async fun(...):...
----@param what?  infowhat
----@return debuginfo
+---@param what?  Lua.InfoWhat
+---@return Lua.DebugInfo
 ---@nodiscard
 function debug.getinfo(thread, f, what) end
 
@@ -93,7 +105,7 @@ function debug.getlocal(thread, f, index) end
 
 ---#DES 'debug.getmetatable'
 ---@param object any
----@return table metatable
+---@return table? metatable
 ---@nodiscard
 function debug.getmetatable(object) end
 
@@ -118,7 +130,8 @@ function debug.getupvalue(f, up) end
 ---@return boolean
 ---@nodiscard
 function debug.getuservalue(u, n) end
----#elseif VERSION >= 5.2 or JIT then
+---#else
+---@version 5.2, 5.3
 ---#DES 'debug.getuservalue<5.3'
 ---@param u userdata
 ---@return any
@@ -126,6 +139,7 @@ function debug.getuservalue(u, n) end
 function debug.getuservalue(u) end
 ---#end
 
+---@version 5.4
 ---#DES 'debug.setcstacklimit'
 ---@deprecated
 ---@param limit integer
@@ -133,25 +147,25 @@ function debug.getuservalue(u) end
 function debug.setcstacklimit(limit) end
 
 ---#DES 'debug.setfenv'
----@version 5.1
+---@version 5.1, JIT
 ---@generic T
 ---@param object T
 ---@param env    table
 ---@return T object
 function debug.setfenv(object, env) end
 
----@alias hookmask string
+---@alias Lua.HookMask string
 ---| "c" # ---#DESTAIL 'hookmask.c'
 ---| "r" # ---#DESTAIL 'hookmask.r'
 ---| "l" # ---#DESTAIL 'hookmask.l'
 
 ---#DES 'debug.sethook'
----@overload fun(hook: (async fun(...):...), mask: hookmask, count?: integer)
+---@overload fun(hook: (async fun(...):...), mask: Lua.HookMask, count?: integer)
 ---@overload fun(thread: thread):...
 ---@overload fun(...):...
 ---@param thread thread
 ---@param hook   async fun(...):...
----@param mask   hookmask
+---@param mask   Lua.HookMask
 ---@param count? integer
 function debug.sethook(thread, hook, mask, count) end
 
@@ -164,12 +178,22 @@ function debug.sethook(thread, hook, mask, count) end
 ---@return string name
 function debug.setlocal(thread, level, index, value) end
 
+---#if VERSION == 5.1 then
+---#DES 'debug.setmetatable<5.1'
+---#else
 ---#DES 'debug.setmetatable'
+---#end
+---#if VERSION == 5.1 then
+---@param value any
+---@param meta table|nil
+---@return boolean
+---#else
 ---@generic T, MT: table|nil
 ---@overload fun(value: T): T
 ---@param value T
 ---@param meta MT
----@return WithFallback<T, MT['__index']>
+---@return Lua.WithFallback<T, MT['__index']>
+---#end
 function debug.setmetatable(value, meta) end
 
 ---#DES 'debug.setupvalue'
@@ -184,9 +208,10 @@ function debug.setupvalue(f, up, value) end
 ---@param udata userdata
 ---@param value any
 ---@param n?    integer
----@return userdata udata
+---@return userdata? udata
 function debug.setuservalue(udata, value, n) end
----#elseif VERSION >= 5.2 or JIT then
+---#else
+---@version 5.2, 5.3
 ---#DES 'debug.setuservalue<5.3'
 ---@param udata userdata
 ---@param value any
@@ -203,7 +228,7 @@ function debug.setuservalue(udata, value) end
 ---@nodiscard
 function debug.traceback(thread, message, level) end
 
----@version >5.2, JIT
+---@version 5.2, 5.3, 5.4, 5.5, JIT
 ---#DES 'debug.upvalueid'
 ---@param f async fun(...):...
 ---@param n integer
@@ -211,7 +236,7 @@ function debug.traceback(thread, message, level) end
 ---@nodiscard
 function debug.upvalueid(f, n) end
 
----@version >5.2, JIT
+---@version 5.2, 5.3, 5.4, 5.5, JIT
 ---#DES 'debug.upvaluejoin'
 ---@param f1 async fun(...):...
 ---@param n1 integer

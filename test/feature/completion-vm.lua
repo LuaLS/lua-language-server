@@ -42,6 +42,7 @@ table.sort(ids, fun<??>)
     assert(metaRoot)
     local metaFiles = {}
     local metaUris = {
+        metaRoot.uri / 'tools.lua',
         metaRoot.uri / 'basic.lua',
         metaRoot.uri / 'io.lua',
         metaRoot.uri / 'os.lua',
@@ -148,6 +149,7 @@ require 'p<??>'
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
     local packageUri = meta.uri / 'package.lua'
     local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
     assert(scope:awaitSnapshot(packageUri))
@@ -714,6 +716,26 @@ object:choose('<??>')
     lt.assertEquals(#results, 2)
     lt.assertEquals(results[1].label, "'alpha'")
     lt.assertEquals(results[2].label, "'beta'")
+end)
+
+TEST_FRAME([[
+---@overload fun(tag: 'stop')
+---@overload fun(tag: 'set', key: 'pause' | 'step', n?: integer)
+---@overload fun(tag: 'other', key: 'extra')
+local function run(...) end
+run('<??>')
+run('set', '<??>')
+]], function (marks, uri)
+    for index, expected in ipairs { { "'other'", "'set'", "'stop'" }, { "'pause'", "'step'" } } do
+        local labels = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][index][1])) do
+            if item.kind == ls.spec.CompletionItemKind.EnumMember then
+                labels[#labels+1] = item.label
+            end
+        end
+        table.sort(labels)
+        lt.assertEquals(labels, expected)
+    end
 end)
 
 TEST_FRAME([[
@@ -2705,6 +2727,7 @@ api.<??>
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local root, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
     local packageUri = meta.uri / 'package.lua'
     local moduleUri = root.uri / 'demo.lua'
     root.uriSet[moduleUri] = true
@@ -6403,6 +6426,7 @@ end)
 TEST_FRAME('', function (_, _, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
     local packageUri = meta.uri / 'package.lua'
     local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
     assert(scope:awaitSnapshot(packageUri))
@@ -6501,6 +6525,7 @@ TEST_FRAME([[
     for _, item in ipairs(items) do
         assert(item.label ~= 'no-unknown' and item.label ~= 'cannot-infer-type')
         assert(item.label ~= 'code-after-break' and item.label ~= 'unreachable-code')
+        assert(item.label ~= 'redundant-return')
         if item.label == 'unused-local' then
             found = true
         end

@@ -1,7 +1,7 @@
 local comparisonFlow = require 'vm.flow-comparison'
 
 ---@alias VM.FlowKey string|number|boolean
----@alias VM.FlowKeyedSubject { root: integer, key: VM.FlowKey, typeNode?: integer, call?: integer, argument?: integer, noReturn?: true }
+---@alias VM.FlowKeyedSubject { root: integer, key: VM.FlowKey, typeNode?: integer, call?: integer, argument?: integer, noReturn?: true, wrapper?: true }
 ---@alias VM.FlowFields table<integer, table<VM.FlowKey, VM.FlowKeyedSubject>>
 ---@alias VM.FlowTypes table<integer, table<string, VM.FlowKeyedSubject>>
 ---@alias VM.FlowValueSubject integer|VM.FlowKeyedSubject
@@ -10,10 +10,11 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@alias VM.FlowSubject VM.FlowValueSubject|VM.FlowComparison
 ---@alias VM.FlowFieldComparison { key: VM.FlowKey, value: VM.FlowKey, equal: boolean }
 ---@alias VM.FlowCallComparison { call: integer, value: VM.FlowKey, equal: boolean }
----@alias VM.FlowCallAssertion { call: integer, index: integer }
+---@alias VM.FlowCallAssertion { call: integer, index: integer, wrapper?: true }
 ---@alias VM.FlowTerminalFact { call: integer, fact: integer }
 ---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean }
----@alias VM.FlowRead { root?: integer, fact?: integer, nonNilSources?: table<integer, true>, initialCallComparisons?: VM.FlowCallComparison[], comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], callComparisons?: VM.FlowCallComparison[], callAssertions?: VM.FlowCallAssertion[], terminalFacts?: VM.FlowTerminalFact[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, boolean> }
+---@alias VM.PackCondition { fact?: integer, restriction?: VM.FlowComparisonRestriction }
+---@alias VM.FlowRead { root?: integer, fact?: integer, nonNilSources?: table<integer, true>, initialCallComparisons?: VM.FlowCallComparison[], comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], callComparisons?: VM.FlowCallComparison[], callAssertions?: VM.FlowCallAssertion[], terminalFacts?: VM.FlowTerminalFact[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, VM.PackCondition> }
 ---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean, comparisonEqual?: boolean }
 ---@alias VM.FlowCastAction { node: integer, key: string, mode: 'replace'|'add'|'remove' }
 ---@alias VM.FlowCastSequence VM.FlowCastAction[]
@@ -863,6 +864,13 @@ local function buildFlow(build, root, jumps, exit)
                     local signature = graph.narrowSignatures[target]
                     if signature then
                         collectArgumentAssertions(build, after, child, signature)
+                    elseif target and graph.bodySignatures[target]?.guard and kind == 'call' then
+                        local argument = ast.next[child]
+                        local declaration = ast.kind[argument] == 'read' and graph.definitions[argument]
+                        if declaration and not graph.capturedWrites[declaration] then
+                            local subject = { root = declaration, key = statement, call = statement, argument = 1, wrapper = true }
+                            after.assertions = { [subject] = truthy }
+                        end
                     elseif not target and kind == 'call' and ast.kind[child] == 'read'
                     and not ls.vm.hasSafeChain(ast, statement) then
                         collectArgumentAssertions(build, after, child, nil, statement)
@@ -1188,46 +1196,40 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
                         graph.typeReads[read] = nodes
                     end
                 end
-                ---@type { call: integer, index: integer }?
-                local slot = graph.returnSlots[subject] or graph.declaredReturnSlots[subject]
-                if graph.reassignedLocals[subject]
-                or graph.capturedWrites[subject]
-                or castOverridden[subject] then
-                    slot = nil
-                end
-                if slot then
-                    for related, relatedFact in pairs(point.facts or {}) do
-                        local relatedSlot
-                        if type(related) == 'number' then
-                            relatedSlot = graph.returnSlots[related] or graph.declaredReturnSlots[related]
+                local origin = ls.vm.packPosition(graph, subject)
+                if origin and not graph.reassignedLocals[subject]
+                and not graph.capturedWrites[subject] and not castOverridden[subject] then
+                    local function condition(related)
+                        if type(related) ~= 'number' or related == subject
+                        or graph.reassignedLocals[related] or graph.capturedWrites[related]
+                        or castOverridden[related] or invalidReturnFacts[read]?[related] then
+                            return nil
                         end
-                        if  relatedSlot?.call == slot.call
-                        and related ~= subject
-                        and not graph.reassignedLocals[related]
-                        and not graph.capturedWrites[related]
-                        and not castOverridden[related] then
-                            local allowed = relatedFact & all
-                            local wantTruthy
-                            if allowed == truthy then
-                                wantTruthy = true
-                            elseif allowed == falsy then
-                                wantTruthy = false
-                            end
-                            if wantTruthy ~= nil then
-                                local invalid = invalidReturnFacts[read] or {}
-                                if not invalid[related] then
-                                    local facts = flowRead.returnFacts or {}
-                                    local previous = facts[related]
-                                    if previous == nil then
-                                        facts[related] = wantTruthy
-                                        flowRead.returnFacts = facts
-                                    elseif previous ~= wantTruthy then
-                                        facts[related] = nil
-                                        invalid[related] = true
-                                        invalidReturnFacts[read] = invalid
-                                    end
+                        local source, index = ls.vm.packPosition(graph, related)
+                        if source ~= origin then return nil end
+                        local facts = flowRead.returnFacts or {}
+                        flowRead.returnFacts = facts
+                        facts[index] = facts[index] or {}
+                        return facts[index], index
+                    end
+                    for related, relatedFact in pairs(point.facts or {}) do
+                        if relatedFact & all ~= all then
+                            local item, index = condition(related)
+                            if item then
+                                if item.fact and item.fact ~= relatedFact then
+                                    flowRead.returnFacts[index] = nil
+                                    invalidReturnFacts[read] = invalidReturnFacts[read] or {}
+                                    invalidReturnFacts[read][related] = true
+                                else
+                                    item.fact = relatedFact
                                 end
                             end
+                        end
+                    end
+                    for related, restriction in pairs(comparisonInputs[point] or {}) do
+                        local item = condition(related)
+                        if item then
+                            item.restriction = restriction
                         end
                     end
                 end
@@ -1259,7 +1261,7 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden)
                         local call, argument = keyedSubject.call, keyedSubject.argument
                         if call and argument and not mutatesBefore(point, keyedSubject, order) then
                             local calls = flowRead.callAssertions or {}
-                            calls[#calls+1] = { call = call, index = argument }
+                            calls[#calls+1] = { call = call, index = argument, wrapper = keyedSubject.wrapper }
                             flowRead.callAssertions = calls
                         elseif call and keyedSubject.noReturn and not mutatesBefore(point, keyedSubject, order) then
                             local facts = flowRead.terminalFacts or {}
@@ -2141,6 +2143,30 @@ local function filterValue(value, fact)
         return value, matches
     end
     return narrowed, matches
+end
+
+--- 检查候选位置能否满足同组读点的真假及字面量条件。
+---@param value? VM.Value
+---@param condition VM.PackCondition
+---@return boolean
+function ls.vm.matchesPackCondition(value, condition)
+    if condition.fact then
+        local narrowed, matches = filterValue(value, condition.fact)
+        if matches == false then return false end
+        if matches then value = narrowed end
+    end
+    local restriction = condition.restriction
+    if not restriction then return true end
+    for literal in pairs(restriction.excluded) do
+        local narrowed, complete = comparisonFlow.filter(value, literal, false)
+        if complete and ls.vm.asType(narrowed)?.type == 'never' then return false end
+    end
+    if not restriction.included then return true end
+    for literal in pairs(restriction.included) do
+        local narrowed, complete = comparisonFlow.filter(value, literal, true)
+        if not complete or ls.vm.asType(narrowed)?.type ~= 'never' then return true end
+    end
+    return false
 end
 
 --- 使用已证实不返回的调用排除读点的可空路径。

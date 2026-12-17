@@ -1,3 +1,4 @@
+local memberNames = require 'vm.member-names'
 ---@type VM.AnnotationHelpers
 local annotation = require 'vm.annotation'
 local fieldKey = require 'vm.field-key'
@@ -10,8 +11,9 @@ local isDynamicFieldKey = fieldKey.isDynamicFieldKey
 ---@param hidePrivate? boolean
 ---@param nonPublicEntries? table<integer, LuaParser.Visibility>
 ---@param directions? table<integer, string>
+---@param permissions? VM.MemberPermissions
 ---@return integer[]
-local function collectFieldEntries(ast, classNode, hidePrivate, nonPublicEntries, directions)
+local function collectFieldEntries(ast, classNode, hidePrivate, nonPublicEntries, directions, permissions)
     local entries = {}
     if ast.kind[classNode] == 'string' then
         return entries
@@ -31,19 +33,12 @@ local function collectFieldEntries(ast, classNode, hidePrivate, nonPublicEntries
             break
         end
         if ast.kind[annotation] == 'cat-field' then
-            local entry = ast.first[annotation]
-            if ast.kind[entry] == 'cat-visibility' then
-                local visibility = ast.data[entry]
-                if hidePrivate and (visibility == 'private' or visibility == 'private,package') then
-                    entry = nil
-                else
-                    entry = ast.next[entry]
-                end
-                if nonPublicEntries and entry and visibility ~= 'public' then
+            local entry, visibility = memberNames.field(ast, annotation)
+            visibility = visibility or permissions?[entry]
+            if entry and not (hidePrivate and (visibility == 'private' or visibility == 'private,package')) then
+                if nonPublicEntries and visibility and visibility ~= 'public' then
                     nonPublicEntries[entry] = visibility
                 end
-            end
-            if entry then
                 if directions then
                     directions[entry] = ast.data[annotation]
                 end
@@ -57,18 +52,20 @@ end
 
 --- 只复用快照内的声明位置。泛型绑定和字段值仍按查询上下文计算。
 ---@alias VM.FieldIndex { all: integer[], named: table<string, integer[]>, nonPublic: table<integer, LuaParser.Visibility>, hasIndex: boolean }
----@type table<LuaParser.Ast, table<integer, VM.FieldIndex>>
+---@type table<LuaParser.Ast | VM.MemberPermissions, table<integer, VM.FieldIndex>>
 local entriesBySnapshot = setmetatable({}, { __mode = 'k' })
 
 ---@param ast LuaParser.Ast
 ---@param classNode integer
 ---@param hidePrivate? boolean
+---@param permissions? VM.MemberPermissions
 ---@return VM.FieldIndex
-local function fieldIndex(ast, classNode, hidePrivate)
-    local classes = entriesBySnapshot[ast]
+local function fieldIndex(ast, classNode, hidePrivate, permissions)
+    local cacheKey = permissions or ast
+    local classes = entriesBySnapshot[cacheKey]
     if not classes then
         classes = {}
-        entriesBySnapshot[ast] = classes
+        entriesBySnapshot[cacheKey] = classes
     end
     -- 节点号为正，负号区分继承时隐藏私有字段的视图。
     local id = hidePrivate and -classNode or classNode
@@ -76,7 +73,7 @@ local function fieldIndex(ast, classNode, hidePrivate)
     if not index then
         local nonPublic = {}
         local directions = {}
-        local all = collectFieldEntries(ast, classNode, hidePrivate, nonPublic, directions)
+        local all = collectFieldEntries(ast, classNode, hidePrivate, nonPublic, directions, permissions)
         local named = {}
         local hasIndex = false
         for _, entry in ipairs(all) do
@@ -97,8 +94,8 @@ local function fieldIndex(ast, classNode, hidePrivate)
     return index
 end
 
-local function fieldEntries(ast, classNode, hidePrivate)
-    return fieldIndex(ast, classNode, hidePrivate).all
+local function fieldEntries(ast, classNode, hidePrivate, permissions)
+    return fieldIndex(ast, classNode, hidePrivate, permissions).all
 end
 
 ---@param ast LuaParser.Ast
@@ -107,13 +104,14 @@ end
 ---@param hidePrivate? boolean
 ---@param trackNonPublic? boolean
 ---@param options? VM.ClassFieldOptions
+---@param permissions? VM.MemberPermissions
 ---@return integer|false|nil
 ---@return boolean? optional
 ---@return integer? nameNode
 ---@return integer[]? overloads
 ---@return LuaParser.Visibility? nonPublic
-local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, options)
-    local index = fieldIndex(ast, classNode, hidePrivate)
+local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, options, permissions)
+    local index = fieldIndex(ast, classNode, hidePrivate, permissions)
     local entries = index.named[key]
     if not entries then
         return nil
@@ -340,7 +338,7 @@ end
 ---@return LuaParser.Visibility?
 local function classViewWriteVisibility(vm, source, node, mode)
     local graph = assert(vm:getBindings(source))
-    local visibility = graph.fieldWritesByNode[node]?.methodVisibility
+    local visibility = vm.memberPermissions[source]?[node] or graph.fieldWritesByNode[node]?.methodVisibility
     if visibility then
         return visibility
     end
@@ -387,7 +385,7 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                         return false
                     end
                 end
-                for _, entry in ipairs(fieldEntries(ast, declaration.node, hidePrivate)) do
+                for _, entry in ipairs(fieldEntries(ast, declaration.node, hidePrivate, vm.memberPermissions[declaration.uri])) do
                     local mode = ast.data[entry]
                     local keyNode = ast.first[entry]
                     if mode == 'index' or mode == 'index-optional' then
@@ -675,7 +673,8 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     end
                 else
                     field, optional, nameNode, overloads, nonPublic = declaredField(
-                        ast, declaration.node, key, hideInheritedPrivate and target.parent ~= nil, hideNonPublic or canAccess ~= nil, options
+                        ast, declaration.node, key, hideInheritedPrivate and target.parent ~= nil, hideNonPublic or canAccess ~= nil,
+                        options, vm.memberPermissions[source]
                     )
                 end
             end
@@ -807,12 +806,24 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                         return nil, false, 'found'
                     end
                     local inferred = ls.vm.createUnion()
+                    local annotated = false
+                    for source, nodes in pairs(writes) do
+                        local graph = vm:getBindings(source)
+                        for _, node in ipairs(nodes) do
+                            if graph?.fieldWritesByNode[node]?.declaredType then
+                                annotated = true
+                                break
+                            end
+                        end
+                        if annotated then break end
+                    end
                     for source, nodes in pairs(writes) do
                         for _, node in ipairs(nodes) do
                             local graph = vm:getBindings(source)
                             local declared = graph?.fieldWritesByNode[node]?.declaredType
                             local class = graph?.classTypes[node]
                             local value, resolved
+                            if annotated and not declared then goto continue end
                             if class then
                                 value, resolved = ls.vm.evaluateNamedType(vm, source, vm.files[source].data[class])
                             elseif declared then
@@ -824,6 +835,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                                 return nil, false, 'found'
                             end
                             inferred:add(value)
+                            ::continue::
                         end
                     end
                     return inferred:result(), true, 'found'
@@ -1025,10 +1037,9 @@ local function getClassFieldViews(context, classes, arguments, includeWrites, cl
                 local annotation = ast.next[target.node]
                 while group and annotation and ast.annotationGroups[annotation] == group do
                     if ast.kind[annotation] == 'cat-field' then
-                        local entry = ast.first[annotation]
-                        if ast.kind[entry] == 'cat-visibility'
-                        and (ast.data[entry] == 'private' or ast.data[entry] == 'private,package') then
-                            local keyEntry = ast.next[entry]
+                        local keyEntry, permission = memberNames.field(ast, annotation)
+                        permission = permission or vm.memberPermissions[target.uri]?[keyEntry]
+                        if permission == 'private' or permission == 'private,package' then
                             local key = keyEntry and ast.first[keyEntry]
                             if ast.kind[key] == 'cat-entry-name'
                             and ast.data[key] == name then

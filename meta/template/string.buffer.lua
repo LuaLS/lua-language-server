@@ -1,48 +1,53 @@
----#if not JIT then DISABLE() end
+---#LIBRARY('JIT', true)
 ---@meta string.buffer
+
+---#if not AVAILABLE('ffi', 'JIT', true) then
+---@class Lua.FfiCData: userdata
+---#end
 
 ---@version JIT
 ---#DES('string.buffer', false)
+---@class Lua.StringBufferLib
 local buffer = {}
 
 ---#DES('string.buffer.object', false)
 ---@version JIT
----@class string.buffer : table
+---@class Lua.StringBuffer : table
 local buf = {}
 
 ---#DES('string.buffer.data', false)
----@alias string.buffer.data string|number|table
+---@alias Lua.StringBufferData string|number|table
 
 
 ---#DES('string.buffer:put', false)
----@param data string.buffer.data
----@param ...? string.buffer.data
----@return string.buffer
+---@param data Lua.StringBufferData
+---@param ...? Lua.StringBufferData
+---@return Lua.StringBuffer
 function buf:put(data, ...) end
 
 
 ---#DES('string.buffer:putf', false)
 ---@param format string
----@param ...    string.buffer.data
----@return string.buffer
+---@param ...    Lua.StringBufferData
+---@return Lua.StringBuffer
 function buf:putf(format, ...) end
 
 
 ---#DES('string.buffer:putcdata', false)
----@param cdata ffi.cdata*
+---@param cdata Lua.FfiCData
 ---@param len   integer
----@return string.buffer
+---@return Lua.StringBuffer
 function buf:putcdata(cdata, len) end
 
 
 ---#DES('string.buffer:set', false)
----@param str string.buffer.data
----@return string.buffer
----@overload fun(self:string.buffer, cdata:ffi.cdata*, len:integer):string.buffer
+---@param str Lua.StringBufferData
+---@return Lua.StringBuffer
+---@overload fun(self:Lua.StringBuffer, cdata:Lua.FfiCData, len:integer):Lua.StringBuffer
 function buf:set(str) end
 
 ---#DES('string.buffer:reset', false)
----@return string.buffer
+---@return Lua.StringBuffer
 function buf:reset() end
 
 
@@ -52,20 +57,20 @@ function buf:free() end
 
 ---#DES('string.buffer:reserve', false)
 ---@param size integer
----@return ffi.cdata* ptr # ---#DESTAIL 'string.buffer:reserve.ptr'
+---@return Lua.FfiCData ptr # ---#DESTAIL 'string.buffer:reserve.ptr'
 ---@return integer len    # ---#DESTAIL 'string.buffer:reserve.len'
 function buf:reserve(size) end
 
 
 ---#DES('string.buffer:commit', false)
 ---@param used integer
----@return string.buffer
+---@return Lua.StringBuffer
 function buf:commit(used) end
 
 
 ---#DES('string.buffer:skip', false)
 ---@param len integer
----@return string.buffer
+---@return Lua.StringBuffer
 function buf:skip(len) end
 
 ---#DES('string.buffer:get', false)
@@ -80,29 +85,29 @@ function buf:tostring() end
 
 
 ---#DES('string.buffer:ref', false)
----@return ffi.cdata* ptr # ---#DESTAIL 'string.buffer:ref.ptr'
+---@return Lua.FfiCData ptr # ---#DESTAIL 'string.buffer:ref.ptr'
 ---@return integer len # ---#DESTAIL 'string.buffer:ref.len'
 function buf:ref() end
 
 ---#DES('string.buffer:encode', false)
----@param obj string.buffer.data
----@return string.buffer
+---@param obj Lua.StringBufferData
+---@return Lua.StringBuffer
 function buf:encode(obj) end
 
 
 ---#DES('string.buffer:decode', false)
----@return string.buffer.data|nil obj
+---@return Lua.StringBufferData|nil obj
 function buf:decode() end
 
 
 ---#DES('string.buffer.encode', false)
----@param obj string.buffer.data
+---@param obj Lua.StringBufferData
 ---@return string
 function buffer.encode(obj) end
 
 ---#DES('string.buffer.decode', false)
 ---@param str string
----@return string.buffer.data|nil obj
+---@return Lua.StringBufferData|nil obj
 function buffer.decode(str) end
 
 
@@ -110,12 +115,12 @@ function buffer.decode(str) end
 
 ---#DES('string.buffer.new', false)
 ---@param size? integer
----@param options? string.buffer.serialization.opts
----@return string.buffer
+---@param options? Lua.StringBufferOptions
+---@return Lua.StringBuffer
 function buffer.new(size, options) end
 
 ---#DES('string.buffer.serialization.opts', false)
----@class string.buffer.serialization.opts
+---@class Lua.StringBufferOptions
 ---@field dict string[]
 ---@field metatable table[]
 

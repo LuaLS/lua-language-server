@@ -80,16 +80,16 @@ return 'actual'
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         types[diag.code] = text:sub(diag.start+1, diag.finish)
     end
-    lt.assertEquals(types['return-type-mismatch'], "'actual'")
-    lt.assertEquals(types['param-type-mismatch'], "'bad'")
+    lt.assertEquals(types['type-return-mismatch'], "'actual'")
+    lt.assertEquals(types['type-param-mismatch'], "'bad'")
     assert(ls.feature.hover(uri, 0).value:find('actual'))
     local editor = require 'metaprogram.registry'.editor(scope.vm)
     assert(editor.vm.files[uri] ~= scope.vm.files[uri])
     assert(editor.vm.files[uri].version == 'Lua 5.5')
 end, {
     ['Lua.diagnostics.neededFileStatus'] = {
-        ['return-type-mismatch'] = 'Any',
-        ['param-type-mismatch'] = 'Any',
+        ['type-return-mismatch'] = 'Any',
+        ['type-param-mismatch'] = 'Any',
     },
 })
 
@@ -110,17 +110,17 @@ return math.random()
     local text = scope:getDocument(uri).text
     local issues = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-        if diag.code == 'undefined-global' or diag.code == 'undefined-field' then
+        if diag.code == 'undefined-global' or diag.code == 'type-undefined-field' then
             issues[diag.start+1] = diag.code
         end
     end
     lt.assertEquals(issues, {
         [text:find("print('c')", 1, true)] = 'undefined-global',
-        [text:find('random', 1, true)] = 'undefined-field',
+        [text:find('random', 1, true)] = 'type-undefined-field',
     })
 end, {
     ['Lua.diagnostics.disable'] = { 'undefined-global' },
-    ['Lua.diagnostics.neededFileStatus'] = { ['undefined-field'] = 'Any' },
+    ['Lua.diagnostics.neededFileStatus'] = { ['type-undefined-field'] = 'Any' },
 })
 
 TEST_FRAME([=[
@@ -141,7 +141,7 @@ return 1, 'ok'
         local text = scope:getDocument(uri).text
         local actual = {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-            if diag.code == 'param-type-mismatch' then
+            if diag.code == 'type-param-mismatch' then
                 actual[#actual+1] = text:sub(diag.start+1, diag.finish)
             end
         end
@@ -152,7 +152,7 @@ return 1, 'ok'
     check('string, string', {})
     scope.vm:publish(other, nil)
 end, {
-    ['Lua.diagnostics.neededFileStatus'] = { ['param-type-mismatch'] = 'Any' },
+    ['Lua.diagnostics.neededFileStatus'] = { ['type-param-mismatch'] = 'Any' },
 })
 
 TEST_FRAME([=[

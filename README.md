@@ -10,11 +10,13 @@
 
 The Lua language server provides various language features for Lua to make development easier and faster. With nearly a million installs in Visual Studio Code, it is the most popular extension for Lua language support.
 
-[See our website for more info](https://luals.github.io).
+**4.0.0 preview** · [Breaking changes and migration (中文)](doc/v4/README.md) · [Type system (中文)](doc/v4/type-system.md) · [Configuration and Addons (中文)](doc/v4/configuration.md)
+
+The [website](https://luals.github.io) documents the 3.x release. Check the preview guides above for changes in 4.0.0.
 
 ## Features
 
-- ⚙️ Supports `Lua 5.4`, `Lua 5.3`, `Lua 5.2`, `Lua 5.1`, and `LuaJIT`
+- ⚙️ Supports `Lua 5.5`, `Lua 5.4`, `Lua 5.3`, `Lua 5.2`, `Lua 5.1`, and `LuaJIT`
 - 📄 Over 20 supported [annotations](https://luals.github.io/wiki/annotations/) for documenting your code
 - ↪ Go to definition
 - 🦺 Dynamic [type checking](https://luals.github.io/wiki/type-checking/)
@@ -26,8 +28,7 @@ The Lua language server provides various language features for Lua to make devel
 - 🖊️ Autocompletion
 - 📚 Support for [libraries](https://luals.github.io/wiki/settings/#workspacelibrary)
 - 💅 [Code formatting](https://luals.github.io/wiki/formatter/)
-- 💬 [Spell checking](https://luals.github.io/wiki/diagnostics/#spell-check)
-- 🛠️ Custom [plugins](https://luals.github.io/wiki/plugins/)
+- 🧰 [Generic types and utility types](doc/v4/type-system.md)
 - 📖 [Documentation Generation](https://luals.github.io/wiki/export-docs/)
 
 ## Install

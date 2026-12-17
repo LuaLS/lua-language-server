@@ -1,5 +1,44 @@
 # 提交者审查意见与 Tasklist
 
+## 2026-12-17 发布路径续审
+
+固定目标 `a9552ed8da10832a112a0e16c50e3b6c9212f496`。本次只审查[台账](code-review-log.md#2026-12-17-发布路径续审)列出的入口。既有事项状态不变。
+
+### 阻塞
+
+本轮未确认新增的代码阻塞。正式发布仍需校准版本来源、跨平台 CI 和扩展使用的程序路径，见[发布清单](v4-release.md)。旧版本号的解析规则在基线已经存在。
+
+### 应修
+
+#### CR-030 配置生成命令放在通用选项后静默进入 LSP
+
+- [ ] 待修。`script/cli/init.lua:36-42,61-71`、`main.lua:8-13`。在空目录运行 `luals --log-path=logs --build-config=conf`。独立 Windows 包在标准输入 EOF 时退出 0，未生成 `conf/package.json`。只传 `--build-config=conf` 则生成成功。
+- 根因与影响。配置生成只特判第一个参数。通用解析已得到 `BUILD_CONFIG`，分派表仍未处理它，调用方可能把空结果当作成功，标准输入保持打开时还会进入服务循环。
+- 验收。解析到独立命令后必须执行或明确报错。若不允许其他参数，给出用法并非零退出。扩展 `test/tools/configuration-cli.mjs`，覆盖前置通用参数、多个命令冲突和空路径，保留独立生成时的原始路径及旧拼写。
+
+#### CR-031 Socket 参数不合法时主入口抛出类型异常
+
+- [ ] 待修。`main.lua:42`、`script/runtime/argparser.lua:35-62`。`luals --socket` 传入布尔值，`luals --socket=abc` 传入字符串。二者均返回 1 并在比较数值时输出 Lua 调用栈。脚本无法得到正常的参数错误。
+- 验收。启动服务前校验显式传入的值，错误输入输出用法并非零退出，不创建监听、不输出调用栈。缺省 stdio 和有效本地套接字的退出、断连测试继续通过。
+
+### 建议
+
+#### CR-032 帮助误将本地套接字写成 TCP
+
+- [ ] 待修。`script/cli/init.lua:28` 声称使用 TCP，`script/transport/socket.lua:13-22` 实际在日志目录的 `unix/<数字>` 创建本地套接字。`3.19.4:script/proto/proto.lua:270-274` 同样为本地传输。按帮助配置 TCP 的客户端无法连接。
+- 验收。纠正帮助文本，在 `test/tools/cli.mjs` 校验描述，保留 `test/lsp/socket.mjs` 的退出与断连验证。无需改变传输协议。
+
+#### CR-033 旧设置的生成说明仍暗示会触发检测和执行
+
+- [ ] 待修。`locale/en-us/setting.lua:57,113,122` 与 `locale/zh-cn/setting.lua:57,113,122` 通过 `script/cli/configuration.lua:125` 输出 `docScriptPath`、`workspace.checkThirdParty`、`workspace.userThirdParty`。用 `--build-config` 从空目录生成，说明仍指向旧行为。服务端不执行旧导出脚本，也没有检测流程。
+- 验收。参照 `runtime.plugin` 的做法，说明兼容状态与迁移路径。核对中英文清单和两份 Schema，引导用户显式挂载 `workspace.library`。保留对旧输入的兼容。
+
+### 待确认
+
+- [ ] 扩展安装或卸载 Addon 时是否通知服务端重新加载。`script/scope/load.lua:644-663` 只为已存在目录建根，`script/language-server/capability/workspace/did-change-configuration.lua:24-31` 可触发重载。首次缺失且位于项目外的目录没有自己的监听，不能仅依据声明跳转通过就判定之后的安装会生效。此项需要真实客户端联调，尚未认定为扩展缺陷。
+
+## 早期审查目标
+
 目标：`1d313718cb7de1a0bda46ab33d1e71c8bcd49c58`。基线到目标的净变更已按模块审查；本轮发现的 2 项应修均已修复并通过定向验证。`CR-023` 在该目标已验证关闭，其余既有事项状态不变。覆盖范围与验证见 [审阅台账](./code-review-log.md)。
 
 ## 2026-12-12 自举前结构审查

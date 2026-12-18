@@ -1,8 +1,9 @@
 local arrayFlow = require 'vm.flow-array'
+local collectCapturedWrites = require 'vm.flow-captured-writes'
 local comparisonFlow = require 'vm.flow-comparison'
 
 ---@alias VM.FlowKey string|number|boolean
----@alias VM.FlowKeyedSubject { root: integer, key: VM.FlowKey, arrayKeys?: VM.FlowKey[], typeNode?: integer, call?: integer, argument?: integer, noReturn?: true, wrapper?: true, guardedComparison?: VM.FlowCallComparison }
+---@alias VM.FlowKeyedSubject { root: integer, key: VM.FlowKey, hasFieldTests?: true, fieldCall?: integer, shortCircuit?: true, arrayKeys?: VM.FlowKey[], typeNode?: integer, call?: integer, argument?: integer, noReturn?: true, wrapper?: true, guardedComparison?: VM.FlowCallComparison }
 ---@alias VM.FlowFields table<integer, table<VM.FlowKey, VM.FlowKeyedSubject>>
 ---@alias VM.FlowTypes table<integer, table<string, VM.FlowKeyedSubject>>
 ---@alias VM.FlowValueSubject integer|VM.FlowKeyedSubject
@@ -10,7 +11,7 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@alias VM.FlowComparisons table<VM.FlowValueSubject, VM.FlowComparison[]>
 ---@alias VM.FlowSubject VM.FlowValueSubject|VM.FlowComparison
 ---@alias VM.FlowFieldComparison { key: VM.FlowKey, value: VM.FlowKey, equal: boolean }
----@alias VM.FlowCallComparison { call: integer, value: VM.FlowKey, equal: boolean, guard?: integer }
+---@alias VM.FlowCallComparison { call: integer, value: VM.FlowKey, equal: boolean, guard?: integer, shortCircuit?: 'receiver'|'field' }
 ---@alias VM.FlowCallAssertion { call: integer, index: integer, wrapper?: true }
 ---@alias VM.FlowTerminalFact { call: integer, fact: integer }
 ---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean }
@@ -24,7 +25,12 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@alias VM.FlowPredecessor { point: VM.FlowPoint, edge: VM.FlowEdge }
 ---@alias VM.FlowInitialCallGuard { edge: VM.FlowEdge, comparison: VM.FlowCallComparison }
 ---@alias VM.ReturnFlow { returns: integer[], fallsThrough: boolean, fallthroughCalls?: integer[] }
----@alias VM.FlowCreationFact { truth: table<integer, integer?>, calls: table<integer, table<VM.FlowComparison, boolean>>, initialCalls?: table<integer, VM.FlowCallComparison[]> }
+---@alias VM.FlowCreationFact {
+---    truth: table<integer, integer?>,
+---    calls: table<integer, table<VM.FlowComparison, boolean>>,
+---    initialCalls?: table<integer, VM.FlowCallComparison[]>,
+---    casts?: VM.FlowCastState,
+--- }
 ---@alias VM.FlowCreationFacts table<integer, VM.FlowCreationFact>
 ---@alias VM.FlowTerminalGuard { call: integer, entry: VM.FlowPoint, callEntry: VM.FlowPoint, skipped: VM.FlowPoint, join: VM.FlowPoint }
 
@@ -33,6 +39,7 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---    graph: VM.Graph,
 ---    arrays?: VM.FlowKeyedSubject[],
 ---    fields: VM.FlowFields,
+---    writtenKeys?: table<VM.FlowKey, true>,
 ---    comparisons: VM.FlowComparisons,
 ---    types: VM.FlowTypes,
 ---    terminalGuards?: VM.FlowTerminalGuard[],
@@ -148,7 +155,7 @@ local function subjectOf(build, node, create, executedChain)
     if kind == 'read' then
         return graph.definitions[node]
     end
-    if kind ~= 'field' and not (executedChain and kind == 'safe-field') then
+    if kind ~= 'field' and kind ~= 'method' and not (executedChain and kind == 'safe-field') then
         return nil
     end
     local receiver = ast.first[node]
@@ -189,10 +196,24 @@ local function comparisonSubjectOf(build, node, literal)
     if ast.kind[callee] == 'method' or not argument or ast.next[argument] then
         return nil
     end
-    local root = subjectOf(build, argument)
-    if type(root) == 'number' then
+    while ast.kind[argument] == 'paren' do argument = ast.first[argument] end
+    local receiver
+    if ast.kind[argument] == 'binary' and ast.data[argument] == 'and' then
+        local left = ast.first[argument]
+        receiver = subjectOf(build, left)
+        if type(receiver) ~= 'number' then return nil end
+        argument = ast.next[left]
+    end
+    local root = subjectOf(build, argument, true)
+    if type(root) == 'number' and not receiver then
         return { root = root, key = node, call = node }
     end
+    if type(root) ~= 'table' or receiver and receiver ~= root.root
+    or build.graph.capturedWrites[root.root] then
+        return nil
+    end
+    root.hasFieldTests = true
+    return { root = root.root, key = root.key, fieldCall = node, shortCircuit = receiver and true or nil }
 end
 
 ---@param ast LuaParser.Ast
@@ -371,9 +392,17 @@ local function addTargetWrite(build, point, target)
         while ast.kind[node] == 'paren' do
             node = ast.first[node]
         end
+        local source = ast.kind[node] == 'read' and graph.definitions[node]
+        while ast.kind[node] == 'binary' and (ast.data[node] == 'or' or ast.data[node] == '??') do
+            local left = ast.first[node]
+            local right = ast.next[left]
+            while ast.kind[left] == 'paren' do left = ast.first[left] end
+            if graph.definitions[left] == declaration then break end
+            node = right
+            while ast.kind[node] == 'paren' do node = ast.first[node] end
+        end
         local value, isLiteral = literalOf(ast, node)
         local kind = ast.kind[node]
-        local source = kind == 'read' and graph.definitions[node]
         if kind == 'table' or kind == 'function' or isLiteral and value ~= nil then
             point.writeFacts = point.writeFacts or {}
             point.writeFacts[declaration] = true
@@ -411,6 +440,11 @@ local function addTargetWrite(build, point, target)
                 root = localId
                 build.hasIsolatedWrites = true
             end
+        end
+        if write and key ~= nil and graph.definitions[receiver] then
+            local written = build.writtenKeys or {}
+            written[key] = true
+            build.writtenKeys = written
         end
         addFieldWrite(point, key, write, root)
     elseif kind == 'read' and not declaration then
@@ -510,7 +544,8 @@ local function evaluateChainFlow(build, point, node, skipped)
     if isCall(kind) then
         addEvent(point, { kind = 'call', node = node, callee = stableFunction(build, receiver) })
     end
-    if kind == 'field' or kind == 'safe-field' then
+    if kind == 'field' or kind == 'safe-field'
+    or kind == 'method' and ast.kind[ast.first[node]] == 'read' then
         addEvent(point, { kind = 'read', node = node })
     end
     return point
@@ -583,7 +618,8 @@ function evaluateFlow(build, point, node)
             addEvent(point, { kind = 'field-write', key = key or nil, write = write })
         end
     end
-    if kind == 'field' or kind == 'read' then
+    if kind == 'field' or kind == 'read'
+    or kind == 'method' and ast.kind[ast.first[node]] == 'read' then
         addEvent(point, { kind = 'read', node = node })
     end
     return point
@@ -929,7 +965,7 @@ local function buildFlow(build, root, jumps, exit)
                 local target = kind == 'call' and stableFunction(build, child) or nil
                 local terminal = graph.noReturnSignatures[target]
                 if not terminal and build.terminates and kind == 'call' and not ls.vm.hasSafeChain(ast, statement) then
-                    terminal = build.terminates(statement)
+                    terminal = build.terminates?(statement)
                 end
                 if kind ~= 'return' and not terminal then
                     local signature = graph.narrowSignatures[target]
@@ -1042,11 +1078,11 @@ local function invalidates(point, subject)
 end
 
 ---@param point VM.FlowPoint
----@param subject VM.FlowSubject
+---@param subject VM.FlowValueSubject
 ---@return boolean
 local function invalidatesComparison(point, subject)
     return point.casts?[subject] ~= nil
-        or type(subject) == 'table' and subject.call ~= nil and point.casts?[subject.root] ~= nil
+        or type(subject) == 'table' and (subject.call or subject.fieldCall) and point.casts?[subject.root] ~= nil
         or invalidates(point, subject)
 end
 
@@ -1064,6 +1100,17 @@ local function callMayRebindLocal(graph, point, subject, limit)
 end
 
 ---@param graph VM.Graph
+---@param subject VM.FlowSubject
+---@param fact? integer
+---@return integer?
+local function nonNilAfterCall(graph, subject, fact)
+    if fact and fact & nilBit == 0 and fact & nonNil ~= 0 and graph.nonNilCapturedWrites?[subject] then
+        return nonNil
+    end
+    return nil
+end
+
+---@param graph VM.Graph
 ---@param point VM.FlowPoint
 ---@param edge VM.FlowEdge
 ---@param subject VM.FlowSubject
@@ -1072,7 +1119,8 @@ end
 local function factOnEdge(graph, point, edge, subject, fact)
     local constraint = point.assertions?[subject] or (subject == edge.subject and edge.fact or nil)
     if callMayRebindLocal(graph, point, subject) then
-        return nil
+        if edge.clear or point.casts?[subject] or invalidates(point, subject) then return nil end
+        return nonNilAfterCall(graph, subject, fact)
     elseif edge.clear or point.casts?[subject]?[1]?.mode == 'replace' then
         fact = nil
     elseif invalidates(point, subject) then
@@ -1123,9 +1171,18 @@ end
 ---@param graph VM.Graph
 ---@param entry VM.FlowPoint
 ---@param exits? table<VM.FlowPoint, true>
+---@param creation? VM.FlowCreationFact
 ---@return VM.FlowPoint[]
-local function solveFacts(graph, entry, exits)
-    entry.facts = {}
+local function solveFacts(graph, entry, exits, creation)
+    local initial = {}
+    entry.facts = initial
+    if creation and next(graph.castTargets) then
+        for declaration, fact in pairs(creation.truth) do
+            if graph.castTargets[declaration] then
+                initial[declaration] = fact
+            end
+        end
+    end
     local pending = { entry }
     local reached = { entry }
     while #pending > 0 do
@@ -1218,9 +1275,15 @@ local function recordTerminalGuardFacts(build)
         local reached = solveFacts(build.graph, guard.entry, { [guard.callEntry] = true, [guard.skipped] = true })
         local assertions
         for root, fact in pairs(guard.skipped.facts or {}) do
-            if type(root) == 'number' and not build.graph.capturedWrites[root] and fact & nilBit == 0 then
-                assertions = assertions or {}
-                assertions[{ root = root, key = guard.call, call = guard.call, noReturn = true }] = fact
+            if type(root) == 'number' and fact & nilBit == 0 then
+                local retained = fact
+                if build.graph.capturedWrites[root] then
+                    retained = nonNilAfterCall(build.graph, root, fact)
+                end
+                if retained then
+                    assertions = assertions or {}
+                    assertions[{ root = root, key = guard.call, call = guard.call, noReturn = true }] = retained
+                end
             elseif type(root) == 'table' and type(root.subject) == 'table' and root.subject.call
             and not build.graph.capturedWrites[root.root] and (fact == truthy or fact == falseBit) then
                 assertions = assertions or {}
@@ -1255,6 +1318,41 @@ function ls.vm.nextFlowRead(point, order)
 end
 
 ---@param build VM.FlowBuild
+---@param point VM.FlowPoint
+---@param subject VM.FlowKeyedSubject
+---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
+---@return integer?
+local function fieldSource(build, point, subject, predecessors)
+    for _ = 1, 12 do
+        local incoming = predecessors[point]
+        if not incoming or #incoming ~= 1 then return nil end
+        point = incoming[1]
+        if point.casts?[subject] then return nil end
+        if point.firstCall or point.firstFieldWrite or point.firstWrite then
+            local events = assert(point.events)
+            for i = #events, 1, -1 do
+                local event = events[i]
+                if event.kind == 'call'
+                or event.kind == 'write' and event.declaration == subject.root
+                or event.kind == 'clear-fields' and (not event.isolatedRoot or event.isolatedRoot == subject.root) then
+                    return nil
+                end
+                if event.kind == 'field-write' and (event.key == subject.key or event.key == nil) then
+                    local write = event.write
+                    local source = write?.initializer
+                    if  write and type(source) == 'number' and (write.returnIndex or 1) == 1
+                    and not write.effect and not write.castActions and not write.opaqueTable
+                    and subjectOf(build, write.target) == subject then
+                        return source
+                    end
+                    return nil
+                end
+            end
+        end
+    end
+end
+
+---@param build VM.FlowBuild
 ---@param comparisonInputs table<VM.FlowPoint, VM.FlowComparisonState>
 ---@param reached VM.FlowPoint[]
 ---@param castOverridden table<integer, true>
@@ -1266,25 +1364,14 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
     local types = build.types
     local invalidReturnFacts = {}
     for _, point in ipairs(reached) do
-        local incoming = predecessors[point]
-        local events = incoming and #incoming == 1 and incoming[1].events
-        local last = events and events[#events]
-        local write = last and last.kind == 'field-write' and last.write
         for order, read in ls.vm.nextFlowRead, point, 0 do
-            local subject = subjectOf(build, read)
-            local source
-            if  write and ast.kind[read] == 'field' and ast.kind[write.target] == 'field'
-            and type(write.initializer) == 'number' and (write.returnIndex or 1) == 1
-            and not write.effect and not write.castActions and not write.opaqueTable then
-                subject = subject or subjectOf(build, read, true)
-                if subject and subject == subjectOf(build, write.target) then
-                    source = write.initializer
-                end
-            end
+            local assigned = build.writtenKeys and (ast.kind[read] == 'field' or ast.kind[read] == 'method')
+                and build.writtenKeys[fieldKey(ast, ast.first[read])]
+            local subject = subjectOf(build, read, assigned)
             local ordered = subject == nil or not mutatesBefore(point, subject, order)
             local flowRead = graph.flowReads[read] or {}
-            if source and ordered then
-                flowRead.fieldSource = source
+            if assigned and ordered and type(subject) == 'table' then
+                flowRead.fieldSource = fieldSource(build, point, subject, predecessors)
             end
             if type(subject) == 'number' then
                 local known = types[subject]
@@ -1339,8 +1426,8 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                 end
             end
             local fact = subject and ordered and point.facts?[subject]
-            if fact and callMayRebindLocal(graph, point, subject, order) then
-                fact = nil
+            if subject and fact and callMayRebindLocal(graph, point, subject, order) then
+                fact = nonNilAfterCall(graph, subject, fact)
             end
             local canUseComparison = type(subject) == 'number' or ordered
             local known = subject and canUseComparison and comparisons[subject]
@@ -1356,11 +1443,15 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                     flowRead.root = comparison.root
                 end
             end
+            if ordered and type(subject) == 'table' and subject.hasFieldTests then
+                flowRead.callComparisons = comparisonFlow.fieldCalls(subject, comparisonInputs[point], comparisons)
+            end
             if type(subject) == 'number' then
                 for keyedSubject, keyedFact in pairs(point.facts or {}) do
                     if  type(keyedSubject) == 'table'
                     and keyedSubject.root == subject
                     and not keyedSubject.arrayKeys
+                    and not keyedSubject.typeNode
                     and keyedSubject.key ~= nil
                     then
                         local call, argument = keyedSubject.call, keyedSubject.argument
@@ -1398,11 +1489,13 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                         for _, comparison in ipairs(list) do
                             local included = keyedRestriction?.included?[comparison.value]
                             local excluded = keyedRestriction?.excluded[comparison.value]
-                            if keyedSubject.call then
-                                if ordered and (included or excluded) then
+                            if keyedSubject.call or keyedSubject.fieldCall then
+                                if ordered and (included or excluded)
+                                and (keyedSubject.call or keyedSubject.shortCircuit and not mutatesBefore(point, keyedSubject, order)) then
                                     local callFacts = flowRead.callComparisons or {}
                                     callFacts[#callFacts+1] = {
-                                        call = keyedSubject.call,
+                                        call = keyedSubject.call or keyedSubject.fieldCall,
+                                        shortCircuit = keyedSubject.shortCircuit and 'receiver' or nil,
                                         value = comparison.value,
                                         equal = included == true,
                                     }
@@ -1529,9 +1622,16 @@ end
 ---@param entry VM.FlowPoint
 ---@param reached VM.FlowPoint[]
 ---@param predecessors table<VM.FlowPoint, VM.FlowPredecessor[]>
+---@param inherited? VM.FlowCastState
 ---@return table<VM.FlowPoint, VM.FlowCastState>
-local function solveCastStates(graph, entry, reached, predecessors)
+local function solveCastStates(graph, entry, reached, predecessors, inherited)
     local subjects, known = {}, {}
+    if inherited then
+        for subject in pairs(inherited) do
+            subjects[#subjects+1] = subject
+            known[subject] = true
+        end
+    end
     for _, point in ipairs(reached) do
         for subject in pairs(point.casts or {}) do
             if not known[subject] then
@@ -1547,7 +1647,7 @@ local function solveCastStates(graph, entry, reached, predecessors)
     local function emptyState()
         local state = {}
         for _, subject in ipairs(subjects) do
-            state[subject] = { {} }
+            state[subject] = inherited?[subject] or { {} }
         end
         return state
     end
@@ -1682,7 +1782,9 @@ end
 ---@param predecessors table<VM.FlowPoint, VM.FlowPoint[]>
 ---@param comparisonInputs table<VM.FlowPoint, VM.FlowComparisonState>
 ---@param creationFacts VM.FlowCreationFacts
-local function recordCreationFacts(build, reached, predecessors, comparisonInputs, creationFacts)
+---@param castInputs? table<VM.FlowPoint, VM.FlowCastState>
+---@param castCaptures? table<integer, table<integer, true>>
+local function recordCreationFacts(build, reached, predecessors, comparisonInputs, creationFacts, castInputs, castCaptures)
     local graph = build.graph
     ---@type table<integer, table<VM.FlowPoint, true>>?
     local laterWrites
@@ -1715,32 +1817,56 @@ local function recordCreationFacts(build, reached, predecessors, comparisonInput
         end
         return seen[point] == true
     end
+    ---@param needed? table<integer, true>
+    ---@param point VM.FlowPoint
+    ---@param declaration integer
+    ---@return boolean
+    local function canCaptureCast(needed, point, declaration)
+        return needed?[declaration] == true
+           and (not graph.reassignedLocals[declaration] or not canWriteAgain(point, declaration))
+    end
+
     for _, point in ipairs(reached) do
         for _, event in ipairs(point.events or {}) do
             if event.kind == 'closure' then
                 local closure = assert(event.node)
                 local captured = creationFacts[closure]
+                local needed = castCaptures?[closure]
                 local facts = point.facts or {}
                 local restrictions = comparisonInputs[point] or {}
                 ---@param subject integer
                 ---@param fact? integer
                 ---@return integer?
                 local function captureTruth(subject, fact)
+                    if graph.castTargets[subject] then
+                        return canCaptureCast(needed, point, subject) and fact or nil
+                    end
                     if stableCapture(graph, subject) then
                         return fact
                     end
                     if fact and fact & nilBit == 0 and fact & nonNil ~= 0
-                    and not graph.capturedWrites[subject] and not graph.castTargets[subject]
-                    and not canWriteAgain(point, subject) then
+                    and not graph.capturedWrites[subject] and not canWriteAgain(point, subject) then
                         return nonNil
                     end
                     return nil
                 end
                 if captured then
+                    if captured.casts then
+                        for declaration, alternatives in pairs(captured.casts) do
+                            if castInputs?[point]?[declaration] ~= alternatives
+                            or not canCaptureCast(needed, point, declaration) then
+                                captured.casts[declaration] = nil
+                            end
+                        end
+                    end
                     for declaration, fact in pairs(captured.truth) do
                         captured.truth[declaration] = mergeFacts(fact, captureTruth(declaration, facts[declaration]))
                     end
-                    for _, calls in pairs(captured.calls) do
+                    for declaration, calls in pairs(captured.calls) do
+                        if graph.castTargets[declaration] and not canCaptureCast(needed, point, declaration) then
+                            captured.calls[declaration] = nil
+                            goto continue
+                        end
                         for comparison, equal in pairs(calls) do
                             local restriction = restrictions[comparison.subject]
                             local present = equal and restriction?.included?[comparison.value]
@@ -1749,23 +1875,36 @@ local function recordCreationFacts(build, reached, predecessors, comparisonInput
                                 calls[comparison] = nil
                             end
                         end
+                        ::continue::
                     end
                 else
                     captured = { truth = {}, calls = {} }
                     creationFacts[closure] = captured
+                    if needed and castInputs then
+                        for declaration in pairs(needed) do
+                            local alternatives = castInputs[point]?[declaration]
+                            if alternatives and (#alternatives > 1 or #alternatives[1] > 0)
+                            and canCaptureCast(needed, point, declaration) then
+                                captured.casts = captured.casts or {}
+                                captured.casts[declaration] = alternatives
+                            end
+                        end
+                    end
                     for subject, fact in pairs(facts) do
                         if type(subject) == 'number' then
                             captured.truth[subject] = captureTruth(subject, fact)
                         end
                     end
                     for subject, restriction in pairs(restrictions) do
-                        if type(subject) == 'table' and subject.call and stableCapture(graph, subject.root) then
+                        local declaration = type(subject) == 'number' and subject or subject.call and subject.root
+                        if declaration and (canCaptureCast(needed, point, declaration)
+                        or type(subject) == 'table' and stableCapture(graph, declaration)) then
                             for _, comparison in ipairs(build.comparisons[subject]) do
                                 local included = restriction.included?[comparison.value]
                                 if included or restriction.excluded[comparison.value] then
-                                    local calls = captured.calls[subject.root] or {}
+                                    local calls = captured.calls[declaration] or {}
                                     calls[comparison] = included == true
-                                    captured.calls[subject.root] = calls
+                                    captured.calls[declaration] = calls
                                 end
                             end
                         end
@@ -1774,6 +1913,32 @@ local function recordCreationFacts(build, reached, predecessors, comparisonInput
             end
         end
     end
+end
+
+---@param build VM.FlowBuild
+---@param creation? VM.FlowCreationFact
+---@return VM.FlowComparisonState?
+local function inheritedComparisons(build, creation)
+    if not creation or not next(build.graph.castTargets) then return nil end
+    local initial
+    for declaration, guards in pairs(creation.calls) do
+        if not build.graph.castTargets[declaration] then goto continue end
+        for comparison, equal in pairs(guards) do
+            local subject = comparison.subject
+            comparisonOf(build.comparisons, subject, comparison.value, comparison.order)
+            initial = initial or {}
+            local restriction = initial[subject] or { excluded = {} }
+            if equal then
+                restriction.included = restriction.included or {}
+                restriction.included[comparison.value] = true
+            else
+                restriction.excluded[comparison.value] = true
+            end
+            initial[subject] = restriction
+        end
+        ::continue::
+    end
+    return initial
 end
 
 ---@param ast LuaParser.Ast
@@ -1835,7 +2000,7 @@ local function applyCreationFacts(ast, graph, creationFacts)
                     graph.flowReads[read] = flowRead
                 end
             end
-        elseif owner and localOwner and owner ~= localOwner
+        elseif owner and localOwner and owner ~= localOwner and not graph.castTargets[declaration]
         and ast.data[read] == ast.data[declaration] then
             while owner and graph.fieldScopeParents[owner] ~= localOwner do
                 owner = graph.fieldScopeParents[owner]
@@ -1887,12 +2052,14 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         ls.vm.restrictUnescapedFieldWrites(build, entry, owner, proofs)
     end
     recordTerminalGuardFacts(build)
-    local reached = solveFacts(graph, entry)
+    local creation = creationFacts[owner]
+    local reached = solveFacts(graph, entry, nil, creation)
     local returns = {}
     local trackEffects = owner == ast.root and graph.callWrites
     local exits = (callBlocks or trackEffects) and {} or nil
     local fallsThrough = false
-    local castPredecessors
+    local inherited = creation?.casts
+    local castPredecessors = inherited and #jumps > 0 and {} or nil
     for _, point in ipairs(reached) do
         if build.arrays and point.firstCall then
             arrayFlow.recordArguments(build, point)
@@ -1980,16 +2147,25 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         fallthroughCalls = fallthroughCalls,
     }
 
+    local guards = inheritedComparisons(build, creation)
     for _, known in pairs(build.comparisons) do
         table.sort(known, function (left, right)
             return left.order < right.order
         end)
     end
     local comparisonInputs = comparisonFlow.solve(
-        graph, entry, build.comparisons, canFollow, invalidatesComparison
+        graph, entry, build.comparisons, canFollow, invalidatesComparison, guards
     )
+    local castInputs
     if castPredecessors then
-        local castInputs = solveCastStates(graph, entry, reached, castPredecessors)
+        castInputs = solveCastStates(graph, entry, reached, castPredecessors, inherited)
+    elseif inherited then
+        castInputs = {}
+        for _, point in ipairs(reached) do
+            castInputs[point] = inherited
+        end
+    end
+    if castInputs then
         recordCastReads(build, reached, castInputs)
     end
     local castOverridden = {}
@@ -2000,7 +2176,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         end
     end
     recordReadFacts(build, comparisonInputs, reached, castOverridden, predecessors)
-    recordCreationFacts(build, reached, predecessors, comparisonInputs, creationFacts)
+    recordCreationFacts(build, reached, predecessors, comparisonInputs, creationFacts, castInputs, proofs.castCaptures)
     ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proofs,
         not clearsFacts and nonNilGuards or {}, not clearsFacts and callGuards or {}, creationFacts)
     local returnedTables = {}
@@ -2035,6 +2211,7 @@ local emptyFunctionFlow = { returns = {}, fallsThrough = true }
 ---@param graph VM.Graph
 ---@param previous? VM.PreviousFlow
 function ls.vm.analyzeFlow(ast, graph, previous)
+    graph.nonNilCapturedWrites = collectCapturedWrites(ast, graph)
     local proofs = ls.vm.collectClosureReadProofs(ast, graph)
     local creationFacts = {}
     local fieldCalls = ls.vm.findRootFieldCalls(ast, graph)
@@ -2054,7 +2231,7 @@ function ls.vm.analyzeFlow(ast, graph, previous)
                 local reads = eligible and eligible[node]
                 local creation = creationFacts[node]
                 if graph.inheritedFlows?[graph.functionParents[node]]
-                or creation and (next(creation.truth) or next(creation.calls) or creation.initialCalls) then
+                or creation and (next(creation.truth) or next(creation.calls) or creation.initialCalls or creation.casts) then
                     graph.inheritedFlows = graph.inheritedFlows or {}
                     graph.inheritedFlows[node] = true
                     reads = nil
@@ -2082,6 +2259,7 @@ function ls.vm.analyzeFlow(ast, graph, previous)
     end
     ls.vm.applyDeferredRootFieldWrites(ast, graph)
     graph.crossFunctionWriteSources = nil
+    graph.nonNilCapturedWrites = nil
 end
 
 ---@class VM

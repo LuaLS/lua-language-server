@@ -368,6 +368,7 @@ end
 ---    sites: VM.ClosureProofSites,
 ---    tableUses?: VM.FlowTableUses,
 ---    singleDeclarations: table<integer, boolean>,
+---    castCaptures?: table<integer, table<integer, true>>,
 --- }
 
 --- 通过可追踪的局部闭包读取，收集需要证明初始化的调用或逃逸位置。
@@ -424,6 +425,19 @@ function ls.vm.collectClosureReadProofs(ast, graph)
     for read, declaration in pairs(graph.definitions) do
         local closure = graph.readOwners[read]
         local owner = graph.localOwners[declaration]
+        if owner and closure and closure ~= owner and graph.castTargets[declaration]
+        and not graph.capturedWrites[declaration] then
+            local captures = proofs.castCaptures or {}
+            proofs.castCaptures = captures
+            local current = closure
+            while current and current ~= owner do
+                local needed = captures[current] or {}
+                if needed[declaration] then break end
+                needed[declaration] = true
+                captures[current] = needed
+                current = graph.functionParents[current]
+            end
+        end
         if  not graph.localWriteTargets[read]
         and graph.reassignedLocals[declaration]
         and not graph.capturedWrites[declaration]
@@ -457,7 +471,7 @@ function ls.vm.collectClosureReadProofs(ast, graph)
                         end
                     end
                 end
-                if #sites > 0 then
+                if #sites > 0 or #crossFunctionWriteSources(graph, declaration) == 2 then
                     proof = { declaration = declaration, sites = sites }
                     proofs.singleDeclarations[declaration] = graph.parameters[declaration] ~= nil
                     for _, site in ipairs(sites) do
@@ -485,7 +499,8 @@ function ls.vm.applyClosureReadProofs(graph, proofs)
     for read, proof in pairs(proofs.reads) do
         local declaration = proof.declaration
         local sources = graph.valueReads[read]
-        if proofs.singleDeclarations[declaration] and sources and #sources > 1 and sources[1] == declaration then
+        if #proof.sites > 0 and proofs.singleDeclarations[declaration]
+        and sources and #sources > 1 and sources[1] == declaration then
             local initialized = true
             for _, site in ipairs(proof.sites) do
                 if not proofs.sites[site][declaration] then

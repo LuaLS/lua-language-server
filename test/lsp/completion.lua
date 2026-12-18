@@ -231,7 +231,7 @@ do
     edit(3, 18, 18, 'get')
     lt.assertEquals(resolve(server, initial).detail, 'integer')
     local filtered = assert(query(3, 21).getName)
-    lt.assertEquals(filtered.textEdit.range, {
+    lt.assertEquals(filtered.textEdit?.range, {
         start = { line = 3, character = 18 },
         ['end'] = { line = 3, character = 21 },
     })
@@ -327,7 +327,7 @@ do
     edit(0, 6, 6, 'loc')
     local postfix = assert(query(0, 9)['local'])
     assert(postfix.additionalTextEdits and scope.vm.files[uri] == ast)
-    lt.assertEquals(postfix.textEdit.newText, 'local $1 = value$0')
+    lt.assertEquals(postfix.textEdit?.newText, 'local $1 = value$0')
     base('if true ')
     edit(0, 8, 8, 'then')
     lt.assertEquals(query(0, 12)['then .. end'].textEdit.newText, 'then\n\t$0\nend')

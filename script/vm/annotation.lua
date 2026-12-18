@@ -565,6 +565,78 @@ local function evaluateFunctionTypeCall(vm, ast, uri, nodeId, arguments, seen, c
     return ls.vm.evaluateType(vm, uri, returnType, seen, callBindings, callUri)
 end
 
+---@param uri Uri
+---@param field VM.RecordFieldNode
+---@param value? VM.Value
+---@return VM.RecordField
+local function recordEntry(uri, field, value)
+    local optional = field.optional or value == nil or nil
+    local union = ls.vm.asUnion(value)
+    if union then
+        for index = 1, union.n do
+            if union[index] == nil then
+                optional = true
+                if union.n == 2 then
+                    value = union[3 - index]
+                else
+                    local members = ls.vm.createUnion()
+                    table.move(union, 1, index - 1, 1, members)
+                    table.move(union, index + 1, union.n, index, members)
+                    members.n = union.n - 1
+                    value = members:result()
+                end
+                break
+            end
+        end
+    end
+    return {
+        name = field.name,
+        value = value,
+        optional = optional,
+        sources = { [uri] = { field.nameNode } },
+    }
+end
+
+---@param key? VM.Value
+---@return VM.Union?
+local function optionalIndexKeys(key)
+    local keys = ls.vm.asUnion(key)
+    if not keys then return nil end
+    for i = 1, keys.n do
+        if keys[i] == nil then return keys end
+    end
+    return nil
+end
+
+---@param vm VM
+---@param uri Uri
+---@param base? VM.Value
+---@param key? VM.Value
+---@return VM.Value?
+---@return boolean
+local function annotationIndex(vm, uri, base, key)
+    local keys = optionalIndexKeys(key)
+    if keys then
+        local values = ls.vm.createUnion()
+        for _, member in keys:each() do
+            local value, complete = annotationIndex(vm, uri, base, member)
+            if not complete then return nil, false end
+            values:add(value)
+        end
+        return values:result(), true
+    end
+    if key == nil then
+        local expanded, known = ls.vm.expandAliases(base)
+        local map = known and ls.vm.asType(expanded)
+        if map and (map.indexer or map.indexers) then
+            local value, complete, _, exact = ls.vm.findIndexField(map, nil)
+            if exact then return value, complete end
+        end
+    end
+    local value, complete = ls.vm.evaluateTypeField(vm, base, key, uri)
+    return value, complete
+end
+
 --- 在声明文件中解析注解类型，按需代入泛型绑定。
 ---@param vm VM
 ---@param uri Uri
@@ -664,7 +736,9 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             if not valueComplete then
                 return nil, false
             end
-            return ls.vm.createIndexTable(key, value), true
+            local result = ls.vm.createIndexTable(key, value)
+            result.declaredContainer = true
+            return result, true
         end
         local declarations, isClass, pending = vm:getTypeDeclarations(uri, name)
         if pending then return nil, false end
@@ -728,8 +802,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         if not keyComplete then
             return nil, false
         end
-        local fieldValue, fieldComplete = ls.vm.evaluateTypeField(vm, base, key, uri)
-        return fieldValue, fieldComplete
+        return annotationIndex(vm, uri, base, key)
     end
 
     local indexFields = ls.vm.indexTableFieldNodes(ast, nodeId or nil)
@@ -766,12 +839,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
                 if not complete then
                     return nil, false
                 end
-                entries[index] = {
-                    name = field.name,
-                    value = value,
-                    optional = field.optional,
-                    sources = { [uri] = { field.nameNode } },
-                }
+                entries[index] = recordEntry(uri, field, value)
             end
             result.fields = entries
         end
@@ -788,12 +856,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             if not complete then
                 return nil, false
             end
-            fields[index] = {
-                name = field.name,
-                value = value,
-                optional = field.optional,
-                sources = { [uri] = { field.nameNode } },
-            }
+            fields[index] = recordEntry(uri, field, value)
         end
         local result = ls.vm.createRecord(fields)
         if nodeId then
@@ -806,7 +869,9 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         if not complete then
             return nil, false
         end
-        return ls.vm.createArray(element), true
+        local result = ls.vm.createArray(element)
+        result.declaredContainer = true
+        return result, true
     end
     if kind == 'cat-tuple' then
         local slots = { n = 0 }

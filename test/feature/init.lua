@@ -101,6 +101,7 @@ end
 
 test.require 'test.feature.source-node'
 test.require 'test.feature.hover'
+test.require 'test.feature.hover.class-call'
 test.require 'test.feature.definition'
 test.require 'test.feature.file-path'
 test.require 'test.feature.symbol-link'
@@ -128,6 +129,7 @@ test.require 'test.feature.diagnostic.compatibility'
 test.require 'test.feature.diagnostic.member-names'
 
 test.require 'test.feature.diagnostic.closed-table'
+test.require 'test.feature.diagnostic.nil-field'
 test.require 'test.feature.diagnostic.signature-pack'
 test.require 'test.feature.diagnostic.version'
 test.require 'test.feature.stdlib'

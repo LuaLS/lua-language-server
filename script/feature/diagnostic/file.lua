@@ -33,7 +33,7 @@ M.generation = -1
 M.workspaceGeneration = -1
 M.configRevision = -1
 M.opened = false
----@package
+---@public
 ---@type Feature.Diagnostic[]?
 M.fullResults = nil
 

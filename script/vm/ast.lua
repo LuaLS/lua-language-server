@@ -32,7 +32,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@alias VM.FieldWrite { confirmedAt?: integer, receiver?: integer, effect?: VM.WriteEffect, keyNode?: integer, target: integer, finish: integer, initializer: integer|boolean, returnIndex?: integer, scope: integer, conditional?: boolean, loop?: integer, castActions?: VM.FlowCastAction[], methodVisibility?: LuaParser.Visibility, declaredType?: integer, opaqueTable?: true }
 
 ---@class VM.Graph
----@field fieldWriteRoots? table<string, true>
+---@field fieldWriteRoots table<string, true>
 ---@field flowReady boolean
 ---@field inheritedFlows? table<integer, true>
 ---@field sharedClasses? table<integer, true>
@@ -48,13 +48,16 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field parameters table<integer, { functionNode: integer, index: integer, typeNode?: integer, invoked?: true, grouped?: true }>
 ---@field loopVariables table<integer, { index: integer, iterator?: integer, numericControls?: integer }>
 ---@field declaredInitializers table<integer, integer|false|nil>
+---@field constantLocals table<integer, true>
 ---@field flowReads table<integer, VM.FlowRead?>
+---@field assumedInitializations? table<integer, true>
 ---@field valueReads table<integer, integer[]|false?>
 ---@field typeReads table<integer, integer[]?>
 ---@field castReads table<integer, VM.FlowCastSequence[]?>
 ---@field castTargets table<integer, true?>
 ---@field environmentCastNames table<string, true?>
 ---@field capturedWrites table<integer, true?>
+---@field nonNilCapturedWrites? table<integer, boolean?>
 ---@field reassignedLocals table<integer, true?>
 ---@field localWriteTargets table<integer, true>
 ---@field outerLocals? table<string, integer|false>
@@ -73,7 +76,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field narrowSignatures table<integer, table<integer, VM.NarrowArgument>?>
 ---@field returnSlots table<integer, { call: integer, index: integer }>
 ---@field declaredReturnSlots table<integer, { call: integer, index: integer }>
----@field fieldWrites? VM.FieldWrite[]
+---@field fieldWrites VM.FieldWrite[]
 ---@field fieldWritesByNode table<integer, VM.FieldWrite>
 ---@field fieldReadWrites table<integer, VM.FlowReadWrite[]>
 ---@field rootFieldCallWrites? VM.FieldWrite[]
@@ -89,9 +92,9 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field implicitEnvironment? integer|false
 ---@field implicitEnvironmentReads table<integer, integer[]|false?>
 ---@field implicitEnvironmentWrites table<integer, true?>
----@field globalWrites? table<integer, VM.GlobalWrite>
----@field globalFieldWrites? VM.GlobalFieldWrite[]
----@field globalFieldWritesByNode? table<integer, VM.GlobalFieldWrite>
+---@field globalWrites table<integer, VM.GlobalWrite>
+---@field globalFieldWrites VM.GlobalFieldWrite[]
+---@field globalFieldWritesByNode table<integer, VM.GlobalFieldWrite>
 ---@field flowCheckpoint? fun()
 ---@field bindingDiagnostics { code: string, node: integer, relatedNode?: integer }[]
 ---@field labelTargets? table<integer, integer>
@@ -442,9 +445,14 @@ function VM:collectDeclarations(ast, matchName)
             while statement and ast.annotationGroups[statement] do
                 statement = ast.next[statement]
             end
-            if ast.kind[statement] == 'function-declaration' or ast.kind[statement] == 'global-function' then
-                local member = ast.first[statement]
+            local member = ast.first[statement]
+            local assigned = ast.kind[statement] == 'assign' and ast.data[statement] == 1 and ast.kind[member] == 'field'
+            if assigned or ast.kind[statement] == 'function-declaration' or ast.kind[statement] == 'global-function' then
                 local name = ast.data[ast.next[ast.first[member]]]
+                if assigned and type(name) == 'string' then
+                    permissions = permissions or {}
+                    permissions[member] = mergeVisibility(permissions[member], kind:sub(5))
+                end
                 if matchName and member then
                     explicitMethods = explicitMethods or {}
                     explicitMethods[member] = true
@@ -1215,6 +1223,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             graph.fieldScopeHasJumps[graph.fieldWriteScope] = true
         end
         if kind == 'local' or kind == 'global' then
+            local prefixConst = ast.kind[child] == 'prefix-attribute' and ast.data[child] == 'const'
             child = firstLocalName(ast, statement)
             local value = child
             while ast.kind[value] == 'name' do
@@ -1270,6 +1279,10 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                         graph.initializers[child] = valueNode
                     end
                     graph.declaredInitializers[child] = value
+                    local attribute = ast.first[child]
+                    if prefixConst or ast.kind[attribute] == 'attribute' and ast.data[attribute] == 'const' then
+                        graph.constantLocals[child] = true
+                    end
                     if value and graph.classTypes[child] and valueKind == 'table' then
                         graph.tableClassBindings[value] = child
                     end
@@ -1636,6 +1649,7 @@ function Graph:__init(ast, parent)
         self.environmentCastNames = parent.environmentCastNames
         self.returnSlots          = parent.returnSlots
         self.declaredInitializers = parent.declaredInitializers
+        self.constantLocals       = parent.constantLocals
         self.declaredReturnSlots  = parent.declaredReturnSlots
         self.fieldWrites          = parent.fieldWrites
         self.fieldWritesByNode    = parent.fieldWritesByNode
@@ -1697,6 +1711,7 @@ function Graph:__init(ast, parent)
     self.fieldScopeHasJumps   = {}
     self.fieldWriteScope      = ast.root
     self.declaredInitializers = {}
+    self.constantLocals       = {}
     self.declaredReturnSlots  = {}
     self.declaredTypes        = {}
     self.classTypes           = {}
@@ -2029,6 +2044,10 @@ local function getDirectGlobalBinding(vm, uri, nodeId, name, forClass)
             and (not latest or latest.finish <= write.finish) then
                 latest, latestTarget = write, target
             end
+        end
+        if not latest and source == uri then
+            local target = vm:getLaterGlobalWrite(uri, nodeId, name, offset)
+            if target then return uri, target end
         end
         if latest then
             if source == uri then
@@ -2714,6 +2733,35 @@ local function collectSharedEnvironmentWritesAt(vm, uri, offset, name)
     return writes, reusable
 end
 
+--- 查询函数可沿用的唯一全局赋值，排除顶层读点和赋值自身。
+---@param uri Uri
+---@param nodeId integer
+---@param name string
+---@param offset integer
+---@return integer?
+function VM:getLaterGlobalWrite(uri, nodeId, name, offset)
+    local target = self:getSoleGlobalWrite(uri, name)
+    if not target then return nil end
+    local ast = assert(self.files[uri])
+    if guide.getRange(ast, target) <= offset then return nil end
+    local graph = assert(self:getBindings(uri))
+    local read = nodeId
+    if ast.kind[read] == 'field' or ast.kind[read] == 'index' then
+        read = ast.first[read]
+        if ast.data[read] ~= '_ENV' then return nil end
+    end
+    local owner = graph.readOwners[read]
+    if not owner or owner == ast.root or graph.environments[read] ~= true then return nil end
+    local visible = collectSharedEnvironmentWritesAt(self, uri, offset, name)
+    for source, nodes in pairs(visible or {}) do
+        local bindings = assert(self:getBindings(source))
+        for _, node in ipairs(nodes) do
+            if bindings.globalFieldWritesByNode?[node]?.name ~= name then return nil end
+        end
+    end
+    return target
+end
+
 --- 判断全局名是否有共享环境中的声明来源，不受当前读点限制。
 ---@param uri Uri
 ---@param name string
@@ -2738,7 +2786,12 @@ local function collectSharedEnvironmentWrites(vm, uri, nodeId, name, offset)
         end
         offset = guide.getRange(ast, nodeId)
     end
-    return collectSharedEnvironmentWritesAt(vm, uri, offset, name)
+    local writes, reusable = collectSharedEnvironmentWritesAt(vm, uri, offset, name)
+    if writes and not reusable and not writes[uri] then
+        local target = vm:getLaterGlobalWrite(uri, nodeId, name, offset)
+        if target then writes[uri] = { target } end
+    end
+    return writes, reusable
 end
 
 --- 核对环境别名的直接赋值，查声明时允许晚写，查值时遵守读点顺序。

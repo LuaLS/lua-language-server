@@ -38,7 +38,7 @@ TEST_FRAME('', function (_, caller, scope)
             if item.label == 'config/game.lua' then
                 lt.assertEquals(item.kind, ls.spec.CompletionItemKind.File)
                 lt.assertEquals(item.detail, scope:getRelativePath(expected[1]))
-                lt.assertEquals(item.textEdit.newText, item.label)
+                lt.assertEquals(item.textEdit?.newText, item.label)
                 count = count + 1
             end
         end

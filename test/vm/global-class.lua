@@ -239,3 +239,94 @@ function engine.tools.start() end
     end
     lt.assertEquals(status, { 'missing', 'unknown', 'missing', 'missing' })
 end
+
+do
+    local vm = newVM()
+    local function define(annotation, initial)
+        publishCode(vm, 'manager.lua', [[
+---@class Manager
+{}local M = make()
+function M:init()
+    self.hero = {}
+end
+]] % { annotation, initial })
+    end
+    define('', 'nil')
+    publishCode(vm, 'globals.lua', [[
+_G = _ENV
+_G.UI = _G.UI or make() ---@type Manager
+_G.Other = make() ---@type Manager
+]])
+    local ast = publishCode(vm, 'read.lua', 'return UI.hero, Other.hero')
+    local first = returnRead(ast)
+    local function expect(expected, other)
+        local function view(node)
+            local value, complete = vm:evaluate('read.lua', node)
+            lt.assertEquals(complete, true)
+            return ls.vm.viewValue(value)
+        end
+        lt.assertEquals(view(first), expected)
+        lt.assertEquals(view(ast.next[first]), other or 'any')
+    end
+    lt.assertEquals(vm:getFieldStatus('read.lua', first), 'found')
+    expect('any')
+    publishCode(vm, 'writer.lua', 'local function set() UI.hero = 42 end')
+    expect('42')
+    publishCode(vm, 'unrelated.lua', 'local UI = {}\nUI.hero = "private"')
+    expect('42')
+    publishCode(vm, 'unrelated.lua', 'local _ENV = { UI = {} }\nUI.hero = "private"')
+    expect('42')
+    publishCode(vm, 'other.lua', 'UI.hero = false')
+    expect('any')
+    vm:publish('other.lua', nil)
+    expect('42')
+    publishCode(vm, 'writer.lua', 'UI.hero = false')
+    expect('false')
+    publishCode(vm, 'writer.lua', '---@type string?\nUI.hero = make()')
+    expect('string | nil')
+    publishCode(vm, 'writer.lua', 'UI.hero = nil')
+    expect('nil')
+    publishCode(vm, 'writer.lua', 'UI.hero = 42')
+    define('---@field hero string?\n', 'nil')
+    expect('string | nil', 'string | nil')
+    define('---@field hero nil\n', 'nil')
+    expect('nil', 'nil')
+    define('', 'false')
+    expect('false', 'false')
+    define('', 'nil')
+    vm:publish('writer.lua', nil)
+    expect('any')
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'class.lua', [[
+---@class Slot
+local M = {}
+function M:clear()
+    self.data = nil
+end
+]])
+    local function expect(code, expected)
+        local ast = publishCode(vm, 'read.lua', code)
+        local value, complete = vm:evaluate('read.lua', returnRead(ast))
+        lt.assertEquals(complete, true, code)
+        lt.assertEquals(ls.vm.viewValue(value), expected, code)
+    end
+    local root = '---@type Slot\nGlobalSlot = make()\n'
+    local set = 'GlobalSlot.data = 42\n'
+    local read = 'return GlobalSlot.data'
+    expect(root .. set .. read, '42')
+    expect(root .. set .. 'GlobalSlot.data = nil\n' .. read, 'nil')
+    expect(root .. set .. root .. read, 'any')
+    expect(root .. set .. 'if flag then GlobalSlot.data = 3 end\n' .. read, 'any')
+    expect('---@type Slot\nlocal s = make()\ns.data = 42\nreturn s.data', '42')
+    expect('---@type Slot\nlocal s = make()\ns.data = nil\nreturn s.data', 'nil')
+    expect(root .. read, 'any')
+    publishCode(vm, 'init.lua', set)
+    expect(root .. read, '42')
+    publishCode(vm, 'init.lua', root .. set .. root)
+    expect(read, 'any')
+    publishCode(vm, 'init.lua', root .. set)
+    expect(read, '42')
+end

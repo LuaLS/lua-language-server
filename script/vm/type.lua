@@ -1,3 +1,5 @@
+local constructor = require 'vm.constructor-check'
+
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, factoryGeneric?: string, classBindings?: table<string, VM.ValuePack> }
 ---@alias VM.RecordField { name: string, value: VM.Value?, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
 ---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, sources?: VM.Declarations }
@@ -5,6 +7,7 @@
 ---@class VM.Type
 ---@field type string
 ---@field array? VM.ValuePack
+---@field declaredContainer? true # 注解明确声明了数组元素或字典条目的类型
 ---@field nonEmpty? VM.Type # 非空约束对应的普通数组类型
 ---@field tuple? VM.ValuePack
 ---@field indexer? VM.ValuePack
@@ -124,7 +127,7 @@ end
 
 --- 按具体键查找索引声明，精确匹配优先于类型匹配。
 ---@param abstract VM.Type
----@param key VM.Value
+---@param key? VM.Value
 ---@param prefer? fun(left: VM.IndexField, right: VM.IndexField): boolean 宽窄不明确时的优先关系
 ---@return VM.Value? value
 ---@return boolean complete
@@ -692,9 +695,28 @@ end
 ---@param abstract? VM.Type
 ---@param seen table<any, any>
 ---@param asSource? boolean
+---@param required? VM.RecordField[]
 ---@return VM.RecordField[]?
-local function comparisonFields(value, abstract, seen, asSource)
+local function comparisonFields(value, abstract, seen, asSource, required)
     local classes = abstract?.classes
+    if required and classes and abstract then
+        local fields = {}
+        local cache
+        if #classes > 0 and not abstract.fallback and not abstract.exportRecord then
+            cache = childMap(comparisonKey(value, seen), 'publicFields')
+        end
+        for _, target in ipairs(required) do
+            local field = cache?[target.name]
+            if field == nil then
+                local member, complete = ls.vm.getPublicRecordField(abstract, target.name)
+                if not complete then return nil end
+                field = member or false
+                if cache then cache[target.name] = field end
+            end
+            if field then fields[#fields+1] = field end
+        end
+        return fields
+    end
     if not classes or #classes == 0 or abstract?.fallback or abstract?.exportRecord then
         return recordFields(value, abstract, asSource)
     end
@@ -716,6 +738,7 @@ end
 ---@param seen table<any, any>
 ---@param depth integer
 ---@return boolean?
+---@return VM.FieldMismatch?
 local function compareRecordFields(source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth)
     local sourceKey = comparisonKey(source, seen)
     local targetKey = comparisonKey(target, seen)
@@ -728,11 +751,12 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
         seen[sourceKey] = targets
     end
     targets[targetKey] = true
-    local function finish(result)
+    local function finish(result, mismatch)
         targets[targetKey] = nil
         if not next(targets) then
             seen[sourceKey] = nil
         end
+        if mismatch then return result, mismatch end
         return result
     end
 
@@ -762,7 +786,13 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
             if sourceField.writeOnly and not targetField.writeOnly then
                 return finish(false)
             end
-            local compatible = targetField.writeOnly or canCast(sourceField.value, expected, strict, seen, depth + 1)
+            local compatible = targetField.writeOnly
+            local mismatch
+            if not compatible then
+                compatible, mismatch = constructor.field(
+                    canCast, source, targetField.name, sourceField.value, expected, strict, seen, depth + 1
+                )
+            end
             if not partialClass and not targetField.readonly then
                 if sourceField.readonly then
                     return finish(false)
@@ -779,7 +809,7 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
                 end
             end
             if compatible == false then
-                return finish(false)
+                return finish(false, mismatch)
             end
             if compatible ~= true then
                 complete = false
@@ -909,6 +939,7 @@ local compareTypes
 ---@param seen? table<any, any>
 ---@param depth? integer
 ---@return boolean?
+---@return VM.FieldMismatch?
 canCast = function (source, target, strict, seen, depth)
     depth = depth or 0
     if depth >= CAST_DEPTH_LIMIT then
@@ -947,21 +978,24 @@ canCast = function (source, target, strict, seen, depth)
     end
     if targetMembers then
         local complete = true
+        local failure, ambiguous
         for index = 1, targetMembers.n do
             seen.unionSteps = (seen.unionSteps or 0) + 1
             if seen.unionSteps > UNION_STEP_LIMIT then return nil end
-            local compatible = canCast(source, targetMembers[index], strict, seen, depth + 1)
+            local compatible, mismatch = canCast(source, targetMembers[index], strict, seen, depth + 1)
             if compatible then
                 return true
             end
             if compatible == nil then
                 complete = false
+            elseif mismatch then
+                if failure then ambiguous = true end
+                failure = mismatch
             end
         end
-        if complete then
-            return false
-        end
-        return nil
+        if not complete then return nil end
+        if failure and not ambiguous then return false, failure end
+        return false
     end
 
     if targetType?.type == 'truly' and not targetType?.classes and not targetType?.aliases then
@@ -1047,25 +1081,7 @@ canCast = function (source, target, strict, seen, depth)
         if not targetType then
             return nil
         end
-        local complete = true
-        for key, sourceValue in pairs(source) do
-            local targetValue, resolved, found = ls.vm.findIndexField(targetType, key)
-            if not resolved then
-                complete = false
-            elseif found then
-                local compatible = compareTypes(sourceValue, targetValue, strict, seen, depth + 1)
-                if compatible == false then
-                    return false
-                end
-                if compatible ~= true then
-                    complete = false
-                end
-            end
-        end
-        if complete then
-            return true
-        end
-        return nil
+        return constructor.entries(compareTypes, source, targetType, strict, seen, depth + 1)
     end
     if targetType?.nonEmpty and not sourceType?.nonEmpty then
         return false
@@ -1114,9 +1130,11 @@ canCast = function (source, target, strict, seen, depth)
             if not known then
                 complete = false
             else
-                local compatible = compareTypes(value, targetTuple[index], strict, seen, depth + 1)
+                local compatible, mismatch = constructor.field(
+                    compareTypes, source, index, value, targetTuple[index], strict, seen, depth + 1
+                )
                 if compatible == false then
-                    return false
+                    return false, mismatch
                 end
                 if compatible ~= true then
                     complete = false
@@ -1137,7 +1155,8 @@ canCast = function (source, target, strict, seen, depth)
             return false
         end
         local constructing = seen.constructing?[source] == true
-        if not ls.vm.classAttribute(targetType, 'shape') then
+        local shape = ls.vm.classAttribute(targetType, 'shape')
+        if not shape then
             if sourceType?.classes then
                 local base = ls.vm.classBase(sourceType, targetType)
                 if not base or sourceType.prototype ~= targetType.prototype then
@@ -1166,7 +1185,7 @@ canCast = function (source, target, strict, seen, depth)
         if not targetFields then
             return nil
         end
-        local sourceFields = comparisonFields(source, sourceType, seen, true)
+        local sourceFields = comparisonFields(source, sourceType, seen, true, shape and targetFields or nil)
         if not sourceFields then
             if from == 'table' then
                 return nil
@@ -1197,7 +1216,7 @@ canCast = function (source, target, strict, seen, depth)
         if not targetFields then
             return nil
         end
-        local sourceFields = comparisonFields(source, sourceType, seen, true)
+        local sourceFields = comparisonFields(source, sourceType, seen, true, targetFields)
         if not sourceFields then
             local from = basicKind(source, sourceType)
             if from == 'any' or from == 'unknown' or from == 'never' then
@@ -1251,13 +1270,7 @@ canCast = function (source, target, strict, seen, depth)
             end
             return nil
         elseif type(source) == 'table' and getmetatable(source) == nil then
-            values, count = {}, 0
-            for key, value in pairs(source) do
-                if type(key) == 'number' and key >= 1 and math.tointeger(key) then
-                    count = count + 1
-                    values[count] = value
-                end
-            end
+            return constructor.entries(compareTypes, source, targetType, strict, seen, depth + 1)
         end
         if values then
             local complete = true
@@ -1330,6 +1343,7 @@ end
 ---@param seen? table<any, any>
 ---@param depth? integer
 ---@return boolean?
+---@return VM.FieldMismatch?
 compareTypes = function (source, target, strict, seen, depth)
     if depth and depth >= CAST_DEPTH_LIMIT then
         return true
@@ -1371,6 +1385,7 @@ end
 ---@param target? VM.Value
 ---@param comparisons? table<any, any>
 ---@return boolean?
+---@return VM.FieldMismatch?
 function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
     local ast = vm.files[uri]
     if not ast then
@@ -1379,39 +1394,17 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
     while ast.kind[node] == 'paren' do
         node = ast.first[node]
     end
-    if vm.graphs[uri]?.flowReads[node]?.nonEmpty then
+    local graph = vm.graphs[uri]
+    if graph?.flowReads[node]?.nonEmpty then
         target = ls.vm.arrayParameter(target, true)
     end
+    if constructor.isInteger(ast, node, value, graph) and constructor.acceptsInteger(target) then return true end
     if ast.kind[node] == 'table' and type(value) == 'table' then
-        local constructors = {}
-        local function mark(tableNode, current)
-            if not tableNode or type(current) ~= 'table' or constructors[current] then
-                return
-            end
-            constructors[current] = true
-            local field, position = ast.first[tableNode], 0
-            while field do
-                local child = ast.first[field]
-                local key = ast.data[field]
-                if ast.kind[field] == 'table-item' then
-                    position = position + 1
-                    key = position
-                elseif ast.kind[field] == 'table-index' then
-                    key = ast.data[child]
-                    child = ast.next[child]
-                end
-                if ast.kind[child] == 'table' and key ~= nil then
-                    local member = rawget(current, key)
-                    if type(member) == 'table' and vm.tableSources[member]?.node == child then
-                        mark(child, member)
-                    end
-                end
-                field = ast.next[field]
-            end
-        end
-        mark(node, value)
         return compareTypes(value, target, false, {
-            constructing = constructors,
+            constructing = { [value] = true },
+            sources = vm.tableSources,
+            ast = ast,
+            graph = graph,
             strictInteger = comparisons?.strictInteger,
             weakUnion = comparisons?.weakUnion,
             weakNil = comparisons?.weakNil,

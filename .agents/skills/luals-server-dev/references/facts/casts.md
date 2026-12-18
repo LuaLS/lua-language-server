@@ -116,3 +116,11 @@
 
 - `test/parser/snapshot.lua` 验证 `@cast` 目标与匿名表类型用空白分隔时，目标为读取节点，表属于独立的转换项。修复前目标被解析为 Lua 的省略括号调用。
 - `test/vm/narrowing.lua` 验证嵌套表中索引后读取字段得到 integer，字段转换为字符串字面量后保留字面量类型。
+
+## 非空断言与连续访问（2026-12-19）
+
+- 证据：`a8122ebcf` 的本仓 stdio LSP。形参 o 的可选字段 item 为 Item，数组形参 list 的元素为可空 Item。`---@cast o.item -?` 和 `---@cast o.item -nil` 后读取字段都得到 Item，`---@cast list[1] -?` 对固定下标有效。与 `test/vm/narrowing.lua` 中固定字段的转换行为一致。
+- 反例：下标为整数形参 i 时，`---@cast list[i] -?` 后读取同一下标仍为 `Item | nil`。`---@cast find() -?` 后再次调用也仍为 `Item | nil`。使用 `find() --[[@as Item]].id` 可读到整数，后续独立调用仍可空。把行内的 Item 换成 `-?` 或 `-nil` 均报 `syntax-expected-cat-integer`。
+- 对照：可选字段类型含 Item 和 false 时，语句式 `-?` 与 `-nil` 都保留 `Item | false`。`assert(o.item)` 的结果只有 Item，后续独立读取原字段仍为 `Item | false | nil`。
+- 代码：`script/parser/cats.lua` 的 `parseCast` 支持增减转换，`@as` 解析类型表达式。`script/vm/semantic.lua` 的 `applyCastSequence` 处理语句式转换，标准库 `meta/template/basic.lua` 通过真值签名声明 assert。
+- 状态：实测现状。未修改语法或诊断范围。

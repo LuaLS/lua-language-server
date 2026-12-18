@@ -14,7 +14,8 @@ ls.capability.register('textDocument/didChange', function (server, params, task)
     if ls.file.isOpenedByClient(uri) then
         ls.file.applyClientChanges(uri, changes, version, server.positionEncoding)
         local change = changes[1]
-        if #changes ~= 1 or not change?.range or not server.client?.params?.initializationOptions?.fixIndents
+        local range = change?.range
+        if #changes ~= 1 or not range or not server.client?.params?.initializationOptions?.fixIndents
         or not change?.text:match('^\r?\n[ \t]+\r?\n$') then
             return
         end
@@ -24,7 +25,7 @@ ls.capability.register('textDocument/didChange', function (server, params, task)
             return
         end
         local converter = document:makeLSPConverter(server.positionEncoding)
-        local at = converter:at(change.range.start)
+        local at = converter:at(range.start)
         local last = at + #change.text
         local before = document.text:sub(1, at):match('[ \t]+$')
         local after = document.text:sub(last + 1):match('^[ \t]+')

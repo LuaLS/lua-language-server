@@ -134,7 +134,7 @@ printf(fmt, 'x')
         if diag.code == 'format-argument' then
             lt.assertEquals(diag.level, 3)
             lt.assertEquals(text:sub(diag.start+1, diag.finish), 'fmt')
-            local related = diag.related[1]
+            local related = assert(diag.related)[1]
             lt.assertEquals(text:sub(related.start+1, related.finish), '\\x25s')
             found = true
         end
@@ -214,15 +214,18 @@ return Label
     local registered = publish(lib, valid).diagnostic['shared-options'][1]
     assert(registered.options.status == 'Any')
     local options = registered.options
-    local constant = vm.meta.files[lib][1].exports
+    local function entry(source)
+        return assert(vm.meta?.files[source]?[1])
+    end
+    local constant = entry(lib).exports
     assert(ls.feature.hover(uri, 0).value:find('private', 1, true))
     publish(lib, valid .. '\nlocal x = 1')
-    assert(constant == vm.meta.files[lib][1].exports and options == registered.options)
+    assert(constant == entry(lib).exports and options == registered.options)
     publish(prefer, valid:gsub('Any', 'Opened'))
     assert(registered.options.status == 'Opened')
-    assert(vm.meta.files[lib][1].conflict and vm.meta.files[prefer][1].conflict)
+    assert(entry(lib).conflict and entry(prefer).conflict)
     publish(prefer, valid:gsub("status = 'Any'", 'status = Later'))
-    assert(registered.options.status == 'Any' and not vm.meta.files[lib][1].conflict)
+    assert(registered.options.status == 'Any' and not entry(lib).conflict)
     assert(not publish(lib, nil).diagnostic['shared-options'])
     assert(publish(prefer, valid).diagnostic['shared-options'][1] == registered)
     publish(prefer, nil)
@@ -307,7 +310,8 @@ external('x')
         if diag.code == 'metaprogram' then warnings = warnings + 1 end
     end
     assert(warnings == 1 and #accepted == 2)
-    assert(not accepted[1].related and accepted[2].related[1].uri == lib)
+    local first, second = assert(accepted[1]), assert(accepted[2])
+    assert(not first.related and second.related?[1]?.uri == lib)
     local vm = scope.vm
     local request = { expired = function () return false end }
     local generation = vm.generation
@@ -585,7 +589,7 @@ error('alias failure')
         require('metaprogram.faults').diagnostics(vm, uri, function (d) errors[#errors+1] = d end)
         lt.assertEquals(#errors, 1)
         lt.assertEquals(source:sub(errors[1].start + 1, errors[1].finish), "error('alias failure')")
-        local entry = vm.metaAliases[ast]['hover' .. id]
+        local entry = assert(vm.metaAliases)[ast]['hover' .. id]
         local prefix = source:sub(1, errors[1].start)
         lt.assertEquals(entry.firstLine, 1 + select(2, prefix:gsub('\n', '')))
     end

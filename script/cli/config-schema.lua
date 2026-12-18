@@ -96,9 +96,10 @@ local function localize(name, prop, messages)
     prop.description = translate(prop.markdownDescription)
     prop.markdownDescription = nil
     if prop.markdownEnumDescriptions then
-        prop.enumDescriptions = {}
+        local descriptions = {}
+        prop.enumDescriptions = descriptions
         for i, text in ipairs(prop.markdownEnumDescriptions) do
-            prop.enumDescriptions[i] = translate(text)
+            descriptions[i] = translate(text)
         end
         prop.markdownEnumDescriptions = nil
     end

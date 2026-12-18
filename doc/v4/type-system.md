@@ -80,6 +80,32 @@ return duration
 
 `shape` 控制两个值能否按字段匹配。`exact` 控制类从哪些定义获得成员。精确类依赖显式声明和类表上的冒号方法。声明可见性时可以使用 `public`、`protected`、`private` 或 `package`。可见性与是否允许写入分别检查。
 
+### 读取写入的子类
+
+同一函数里，给普通字段写入子类后，只要 LuaLS 能确定该赋值仍然有效，再读取时就能看到子类。需要在另一个函数或文件里保留这种信息时，给字段加上 `(narrow)`。
+
+```lua
+---@class Animal
+---@class Dog: Animal
+---@field breed string
+
+---@class Home
+---@field (narrow) pet Animal
+---@type Home
+local home = getHome()
+
+---@param dog Dog
+local function adopt(dog)
+    home.pet = dog
+end
+
+local function breed()
+    return home.pet.breed
+end
+```
+
+这里 `breed` 可以补全 `Dog` 的字段。其他 `Home` 实例仍按各自的写入推断。多个已知子类会合成联合类型。接收者重绑、来源不明或候选过多时，LuaLS 会回到声明类型。写入仍按 `Animal` 检查。可选字段仍要判空。带 `get` 或 `set` 的属性按读取声明处理。
+
 ## 函数与控制流
 
 函数类型中的括号用于标明返回列表。在下例中，回调返回两个值。第一个是字符串，第二个是整数。

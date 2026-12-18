@@ -35,14 +35,15 @@ return skill
         return ls.vm.expandAliases(value)
     end
     assert(hover():find(name, 1, true))
-    assert(not vm.resources[path].affectsTypes)
+    local initial = assert(vm.resources?[path])
+    assert(not initial.affectsTypes)
     local old = vm.values
     resources.changed(scope, path)
     assert(vm.values == old)
     assert(hover():find(name, 1, true))
     lt.assertEquals(typeName(), name)
     lt.assertEquals(reads, 2)
-    assert(vm.resources[path].affectsTypes)
+    assert(vm.resources?[path]?.affectsTypes)
     assert(not ls.file.get(path) and not scope.documents[path])
     name = 'IceBolt'
     resources.changed(scope, path)
@@ -178,16 +179,17 @@ TEST_FRAME('', function (_, uri, scope)
     local view = resources.view(vm, uri, request)
     local old = vm.values
     assert(not view:readDiskBytes('Assets/names.json'))
-    assert(vm.resources[target].affectsTypes)
+    assert(vm.resources?[target]?.affectsTypes)
     content = 'added'
     resources.changed(scope, changes)
     assert(old ~= vm.values)
     lt.assertEquals(view:readDiskBytes('Assets/names.json'), content)
     request.types = false
     lt.assertEquals(view:readServerText('Assets/./names.json'), content)
-    assert(vm.resources[target].affectsTypes)
+    assert(vm.resources?[target]?.affectsTypes)
     resources.clear(vm, false)
-    assert(vm.resources[target].affectsTypes and not vm.resources[target].bytes)
+    local retained = assert(vm.resources?[target])
+    assert(retained.affectsTypes and not retained.bytes)
     old = vm.values
     resources.changed(scope, changes / 'names.json')
     assert(vm.values ~= old)

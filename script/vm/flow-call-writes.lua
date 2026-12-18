@@ -496,6 +496,121 @@ local function collectFunctionSites(ast, graph, blocks, functions, writers)
     return observations, creations
 end
 
+---@param ast LuaParser.Ast
+---@param node integer
+---@return integer
+local function callbackRoot(ast, node)
+    while true do
+        local kind = ast.kind[node]
+        if kind ~= 'paren' and kind ~= 'field' and kind ~= 'method'
+        and kind ~= 'safe-field' and kind ~= 'safe-method' then
+            return node
+        end
+        node = ast.first[node]
+    end
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param proofs VM.ClosureReadProofs
+---@return table<integer, true>
+local function deferredCallbackSites(ast, graph, proofs)
+    local invoked, passed = {}, {}
+    ---@param iterator integer
+    ---@param callee integer
+    ---@param argument? integer
+    local function collect(iterator, callee, argument)
+        while ast.kind[callee] == 'paren' do callee = ast.first[callee] end
+        local fn = ast.kind[callee] == 'function' and callee or proofs.functions[graph.definitions[callee]]
+        local param = fn and ast.first[ast.first[fn]]
+        while argument and ast.kind[argument] ~= 'block' do
+            local site = callbackRoot(ast, argument)
+            if proofs.sites[site] then
+                passed[site] = { iterator = iterator, param = param }
+            end
+            argument = ast.next[argument]
+            param = ast.next[param]
+        end
+    end
+    for node, kind in ipairs(ast.kind) do
+        if ls.vm.isCall(kind) then
+            local callee = ast.first[node]
+            if not callee then goto continue end
+            local root = callbackRoot(ast, callee)
+            local binding = graph.definitions[root]
+            if binding and graph.readOwners[root] == graph.localOwners[binding] then
+                if graph.parameters[binding] then invoked[binding] = true end
+                local iterator = graph.loopVariables[binding]?.iterator
+                if iterator then invoked[iterator] = true end
+            end
+            collect(node, callee, ast.next[callee])
+        elseif kind == 'for-in' then
+            local iterator = ast.first[node]
+            while ast.kind[iterator] == 'name' do iterator = ast.next[iterator] end
+            if iterator then collect(iterator, iterator, ast.next[iterator]) end
+        end
+        ::continue::
+    end
+    local deferred = {}
+    for site, use in pairs(passed) do
+        if not invoked[use.param] and not invoked[use.iterator] then
+            deferred[site] = true
+        end
+    end
+    return deferred
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param blocks table<integer, VM.FlowLocalCallBlock>
+---@param proofs VM.ClosureReadProofs
+local function applyForwardLocals(ast, graph, blocks, proofs)
+    local defined, deferred
+    ---@param declaration integer
+    ---@return boolean
+    local function alwaysDefined(declaration)
+        local block = blocks[graph.localOwners[declaration]]
+        if not block or #block.exits == 0 then return false end
+        for _, exit in ipairs(block.exits) do
+            if overwrittenBefore(block, declaration, exit, 1) ~= 'written' then
+                return false
+            end
+        end
+        return true
+    end
+
+    for read, proof in pairs(proofs.reads) do
+        local declaration = proof.declaration
+        local sources = graph.valueReads[read]
+        if not proofs.singleDeclarations[declaration]
+        or not sources or #sources ~= 2 or sources[1] ~= declaration
+        or not graph.localWriteTargets[sources[2]] or ast.kind[graph.declaredInitializers[sources[2]]] == 'nil'
+        or graph.parameters[declaration] or graph.loopVariables[declaration]
+        or graph.declaredTypes[declaration] or graph.castTargets[declaration] then
+            goto continue
+        end
+        defined = defined or {}
+        if defined[declaration] == nil then
+            defined[declaration] = alwaysDefined(declaration)
+        end
+        if not defined[declaration] then goto continue end
+        local assumed = false
+        for _, site in ipairs(proof.sites) do
+            if not proofs.sites[site][declaration] then
+                deferred = deferred or deferredCallbackSites(ast, graph, proofs)
+                if not deferred[site] then goto continue end
+                assumed = true
+            end
+        end
+        graph.valueReads[read] = { sources[2] }
+        if assumed then
+            graph.assumedInitializations = graph.assumedInitializations or {}
+            graph.assumedInitializations[declaration] = true
+        end
+        ::continue::
+    end
+end
+
 --- 对稳定局部函数调用，证明已发生覆盖声明初值的写入，不把调用变成精确赋值。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
@@ -627,4 +742,5 @@ function ls.vm.applyLocalCallWrites(ast, graph, blocks, proofs)
             end
         end
     end
+    applyForwardLocals(ast, graph, blocks, proofs)
 end

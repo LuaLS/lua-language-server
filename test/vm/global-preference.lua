@@ -131,3 +131,52 @@ function resolve(name) end
     publish(vm, 'broad.lua', 'if flag then function resolve(name) end end')
     lt.assertEquals(read(vm, 'resolve("ok")'), nil)
 end
+
+do
+    local vm = ls.vm.create()
+    local uri = 'entry.lua'
+    local function check(code, expected)
+        local ast = publish(vm, uri, code)
+        local actual = {}
+        local graph = assert(vm:getBindings(uri))
+        local first
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'read' and ast.data[node] == 'Object' and not graph.fieldWritesByNode[node] then
+                first = first or node
+                local value, complete = vm:evaluate(uri, node)
+                actual[#actual+1] = complete and ls.vm.viewValue(value) or 'incomplete'
+            end
+        end
+        lt.assertEquals(actual, expected, code)
+        return first
+    end
+
+    local reader = 'local function read() return Object end\n'
+    local init = 'local function init() Object = 42 end\n'
+    local readNode = check(reader .. init, { '42' })
+    local target = vm:getSoleGlobalWrite(uri, 'Object')
+    lt.assertEquals(vm:getDefinitions(uri, readNode), { [uri] = { target } })
+    lt.assertEquals(vm:getSharedEnvironmentWrites(uri, readNode, 'Object'), { [uri] = target })
+    check(init .. reader, { '42' })
+    check('local function reset() local old = Object; Object = 2; return old end', { '2' })
+    check('local before = Object\n' .. reader .. 'Object = false', { 'nil', 'false' })
+    check(reader .. 'Object = nil', { 'nil' })
+    check(reader .. '---@type string?\nObject = make()', { 'string | nil' })
+    check(reader .. 'local function init() Object = Object or {} end', { 'table', 'nil' })
+    check(reader .. 'local function init() Object = false end', { 'false' })
+    check(reader .. 'local function init() _ENV.Object = 23 end', { '23' })
+    check('local env = _ENV\nenv.Object = 3\n' .. reader .. init, { '3' })
+    check('local function read() local Object = 6 return Object end\n' .. init, { '6' })
+    check('local function reset() Object = Object or {} end', { 'nil' })
+    check('local function read() local _ENV = { Object = 9 } return Object end\n' .. init, { '9' })
+    check(reader .. 'local function init() local _ENV = {} Object = 42 end', { 'nil' })
+    check('Object = 1\n' .. reader .. init, { '1' })
+    check(reader .. 'Object = 1\nObject = 2', { 'nil' })
+    local original = check(reader .. init, { '42' })
+    publish(vm, 'conflict.lua', 'Object = false')
+    lt.assertEquals(vm:evaluate(uri, original), false)
+    vm:publish('conflict.lua', nil)
+    lt.assertEquals(vm:evaluate(uri, original), 42)
+    check(reader .. 'Object = "updated"', { '"updated"' })
+    check(reader, { 'nil' })
+end

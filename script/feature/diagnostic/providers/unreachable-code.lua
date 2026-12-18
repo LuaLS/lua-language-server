@@ -39,13 +39,14 @@ local function excludesReturn(param, graph, signature, call)
     if signature.noReturn then
         return true
     end
-    if not signature.narrowArguments or not signature.uri then
+    local narrow = signature.narrowArguments
+    if not narrow or not signature.uri then
         return false
     end
     local vm, ast = param.scope.vm, param.ast
     local offset = signatures.parameterOffset(vm, signature, signatures.isMethodCall(ast, call))
     for index, node in ipairs(signatures.arguments(ast, call)) do
-        local assertion = signature.narrowArguments[index + offset]
+        local assertion = narrow[index + offset]
         local source = assertion and literalSource(ast, graph, node)
         if assertion and source then
             local value, complete = vm:evaluate(param.uri, source)

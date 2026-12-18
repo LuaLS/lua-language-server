@@ -349,6 +349,55 @@ local function mayReferToTable(value, base)
     return false
 end
 
+--- 判断一次写入是否比当前写入执行得更晚；同一流点内按源码位置取舍。
+---@param candidate VM.ReachableFieldWrite
+---@param current VM.ReachableFieldWrite
+---@return boolean
+local function laterWrite(candidate, current)
+    if candidate.rank and current.rank and candidate.rank ~= current.rank then
+        return candidate.rank < current.rank
+    end
+    return (candidate.finish or 0) > (current.finish or 0)
+end
+
+---@param key? VM.Value
+---@return boolean
+local function dynamicRawKey(key)
+    return type(key) == 'table' and (isDynamicFieldKey(key) or ls.vm.asType(key)?.classes ~= nil or ls.vm.isFunctionSignature(key))
+end
+
+---@param graph VM.Graph
+---@param ast LuaParser.Ast
+---@param read integer
+---@param writes VM.ReachableFieldWrite[]
+---@return VM.ReachableFieldWrite?
+local function stableKeyWrite(graph, ast, read, writes)
+    local receiver = ast.first[read]
+    local key = ast.next[receiver]
+    if ast.kind[key] ~= 'read' or ast.kind[receiver] ~= 'read' then return nil end
+    local binding = graph.definitions[key]
+    local owner = graph.definitions[receiver]
+    if not binding or not owner or graph.reassignedLocals[binding] or graph.capturedWrites[binding]
+    or graph.reassignedLocals[owner] or graph.capturedWrites[owner] then
+        return nil
+    end
+    local scope = graph.fieldReadScopes[read] or ast.root
+    local cover
+    for _, entry in ipairs(writes) do
+        local write = entry.write
+        if not entry.conditional and not entry.unknownBase and entry.initializer ~= false and write.scope == scope
+        and not write.effect and not write.castActions then
+            local target = ast.first[write.target]
+            local index = ast.next[target]
+            if graph.definitions[index] == binding and graph.definitions[target] == owner
+            and (not cover or laterWrite(entry, cover)) then
+                cover = entry
+            end
+        end
+    end
+    return cover
+end
+
 ---@alias VM.ReachableFieldWrite { key: VM.Value, write: VM.FieldWrite, initializer: integer|false, returnIndex?: integer, finish: integer, loop?: integer, conditional?: true, unknownBase?: true, rank?: integer, coveredBy?: table<VM.FieldWrite, true> }
 
 ---@param context VM.Evaluation
@@ -645,7 +694,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             return evaluateRawField(context, uri, ast, nodeId, base, member, queryStatus, { includeNilWrites = includeNilWrites, atReturn = atReturn })
         end)
     end
-    local dynamic = isDynamicFieldKey(key)
+    local dynamic = dynamicRawKey(key)
     local writes = options?.writes or relevantFieldWrites(context, uri, ast, nodeId, base, options?.captured)
     if not writes then
         return nil, false, 'unknown'
@@ -657,7 +706,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         if rawequal(left, right) then
             return true
         end
-        if isDynamicFieldKey(left) or isDynamicFieldKey(right)
+        if dynamicRawKey(left) or dynamicRawKey(right)
         or ls.vm.asUnion(left) or ls.vm.asUnion(right) then
             if left == nil then
                 return false
@@ -666,25 +715,17 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         end
         return false
     end
-    --- 判断一次写入是否比当前写入执行得更晚；同一流点内按源码位置取舍。
-    ---@param candidate table
-    ---@param current table
-    ---@return boolean
-    local function laterWrite(candidate, current)
-        if candidate.rank and current.rank and candidate.rank ~= current.rank then
-            return candidate.rank < current.rank
-        end
-        return (candidate.finish or 0) > (current.finish or 0)
-    end
     ---@param candidate? VM.Value
+    ---@param stable? VM.ReachableFieldWrite
     ---@return VM.Value? value
     ---@return boolean complete
     ---@return boolean uncertain
     ---@return boolean written
-    local function readCandidate(candidate)
+    local function readCandidate(candidate, stable)
         local matching = {}
-        local cover
+        local cover = stable
         for _, write in ipairs(writes) do
+            if write == stable then goto continue end
             local matched
             if atReturn then
                 matched = not write.write.castActions and rawequal(candidate, write.key)
@@ -698,8 +739,8 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                 if write.unknownBase or write.initializer == false then
                     return nil, false, true, false
                 end
-                if  not write.conditional
-                and not isDynamicFieldKey(write.key)
+                if  not stable and not write.conditional
+                and not dynamicRawKey(write.key)
                 and not ls.vm.asUnion(write.key)
                 and rawequal(candidate, write.key)
                 then
@@ -710,6 +751,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                     matching[#matching+1] = write
                 end
             end
+            ::continue::
         end
         local values = ls.vm.createUnion()
         local uncertain = false
@@ -718,7 +760,9 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         for _, write in ipairs(matching) do
             local overwritten
             if cover and not write.loop then
-                if write.coveredBy then
+                if stable and not write.conditional and write.write.scope == stable.write.scope then
+                    overwritten = laterWrite(stable, write)
+                elseif write.coveredBy then
                     overwritten = write.coveredBy[cover.write] == true
                 elseif not write.rank then
                     overwritten = cover.finish > write.finish
@@ -864,6 +908,14 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             or 'unknown'
         return value, complete, status
     end
+    if not atReturn and #writes > 0 then
+        local cover = stableKeyWrite(assert(context.vm:getGraph(uri)), ast, nodeId, writes)
+        if cover then
+            local value, complete, uncertain = readCandidate(key, cover)
+            local status = queryStatus and complete and not uncertain and rawFieldStatus(value) or 'unknown'
+            return value, complete, status
+        end
+    end
     local candidates, seen = {}, {}
     local elements = 0
     local function collect(candidate)
@@ -881,7 +933,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         if not collect(candidate) then return nil, false, 'unknown' end
     end
     for _, write in ipairs(writes) do
-        if not isDynamicFieldKey(write.key) and not ls.vm.asUnion(write.key)
+        if not dynamicRawKey(write.key) and not ls.vm.asUnion(write.key)
         and not seen[write.key] and not collect(write.key) then
             return nil, false, 'unknown'
         end
@@ -915,7 +967,7 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         end
     end
     for _, write in ipairs(writes) do
-        if isDynamicFieldKey(write.key) or ls.vm.asUnion(write.key) then
+        if dynamicRawKey(write.key) or ls.vm.asUnion(write.key) then
             local matched = canMatch(key, write.key)
             if matched == nil or matched and (write.initializer == false or write.unknownBase) then
                 return nil, false, 'unknown'
@@ -1271,10 +1323,11 @@ end
 ---@param key? VM.Value
 ---@param queryStatus? boolean
 ---@param uri? Uri
+---@param node? integer
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-local function evaluateAbstractField(vm, abstract, key, queryStatus, uri)
+local function evaluateAbstractField(vm, abstract, key, queryStatus, uri, node)
     if abstract.fallback then
         return ls.vm.readFallback(vm, uri, abstract, key)
     end
@@ -1316,7 +1369,8 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus, uri)
     end
     local classes = abstract.classes or basicTypeClasses(vm, uri, abstract)
     if classes then
-        return evaluateClassField(vm, classes, key, queryStatus, abstract.arguments, abstract.prototype and { prototype = true } or nil)
+        return evaluateClassField(vm, classes, key, queryStatus, abstract.arguments,
+            abstract.prototype and { prototype = true } or nil, uri, node)
     end
     return nil, false, 'unknown'
 end
@@ -1341,12 +1395,57 @@ local function evaluateValueField(vm, uri, base, key, queryStatus)
     return nil, false, 'unknown'
 end
 
+---@param abstract VM.Type
+---@param key? VM.Value
+---@return VM.Value?
+---@return 'element'|'field'|nil
+local function declaredEntry(abstract, key)
+    if key == nil then return nil, nil end
+    local union = ls.vm.asUnion(key)
+    if union then
+        local expected, direction
+        for index = 1, union.n do
+            local value, mode = declaredEntry(abstract, union[index])
+            if not mode or index > 1 and (direction ~= mode or not ls.vm.sameTypeMember(value, expected)) then
+                return nil, nil
+            end
+            expected, direction = value, mode
+        end
+        return expected, direction
+    end
+    local kind = ls.vm.asType(key)?.type
+    if kind == 'any' or kind == 'unknown' or kind == 'never' then
+        return nil, nil
+    end
+    local array = abstract.array
+    if array then
+        if type(key) == 'number' then
+            if key < 1 or not math.tointeger(key) then return nil, nil end
+        elseif not ls.vm.isSubtype(key, ls.vm.typeValue('integer')) then
+            return nil, nil
+        end
+        return array[1], 'element'
+    end
+    if abstract.fields then
+        if kind == 'string' then return nil, nil end
+        local value, known, status = evaluateRecordField(abstract.fields, key, false)
+        if known and status == 'found' then return value, 'field' end
+    end
+    if abstract.indexer or abstract.indexers then
+        if kind and ls.vm.hasNeverFallback(abstract) then return nil, nil end
+        local value, known, found = ls.vm.findIndexField(abstract, key)
+        if known and found then return value, 'element' end
+    end
+    return nil, nil
+end
+
 --- 查询字段写入目标的声明类型。
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
 ---@return VM.Value? value
 ---@return boolean complete
+---@return 'readonly'|'field'|'set'|'element'|nil direction
 function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
     return vm:withEvaluation(function (context)
         local ast = assert(vm.files[uri])
@@ -1384,13 +1483,10 @@ function ls.vm.getFieldExpectedValue(vm, uri, nodeId)
                 return value, known, directional and 'set' or 'field'
             end
         end
-        if abstract and not abstract.classes and ls.vm.hasNeverFallback(abstract)
-        and key ~= nil and (type(key) == 'string' or type(key) == 'number' or type(key) == 'boolean') then
-            for _, field in ipairs(abstract.fields or {}) do
-                if field.name == key then return field.value, true, 'field' end
-            end
-            local expected, known, found = ls.vm.findIndexField(abstract, key)
-            if known and found then return expected, true, 'field' end
+        if abstract and not abstract.classes and not abstract.inferredFields
+        and (abstract.declaredContainer or abstract.typeSources or ls.vm.hasNeverFallback(abstract)) then
+            local expected, direction = declaredEntry(abstract, key)
+            if direction then return expected, true, direction end
         end
         local expected, known = ls.vm.evaluateTypeField(vm, base, key, uri)
         return expected, known
@@ -1428,6 +1524,34 @@ function ls.vm.evaluateTypeField(vm, base, key, uri)
         return values:result(), true, found and 'found' or 'missing'
     end
     return evaluateValueField(vm, uri, expanded, key)
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param class VM.TypeDeclaration
+---@param key string
+---@return integer?
+local function forwardClassMember(context, uri, ast, node, class, key)
+    local graph = assert(context.vm:getGraph(uri))
+    local scope = graph.fieldReadScopes[node]
+    if not scope or scope == ast.root or graph.fieldScopeHasJumps[ast.root] then return nil end
+    local member
+    for _, target in ipairs(context.vm.fileDeclarations[uri]?['field-write:' .. key] or {}) do
+        local write = graph.fieldWritesByNode[target]
+        local receiver = ast.first[target]
+        if write and ast.kind[receiver] == 'read' and graph.classTypes[graph.definitions[receiver]] == class.node then
+            local init = write.initializer
+            if member or write.scope ~= ast.root or write.conditional or write.loop
+            or type(init) ~= 'number' or (ast.kind[init] ~= 'function' and ast.kind[init] ~= 'table')
+            or guide.getRange(ast, target) <= guide.getRange(ast, node) then
+                return nil
+            end
+            member = init
+        end
+    end
+    return member
 end
 
 ---@param context VM.Evaluation
@@ -1474,7 +1598,7 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
     end
     local abstract = ls.vm.asType(base)
     if abstract then
-        local value, complete, status = evaluateAbstractField(context.vm, abstract, key, queryStatus, uri)
+        local value, complete, status = evaluateAbstractField(context.vm, abstract, key, queryStatus, uri, nodeId)
         if not queryStatus and complete then
             local graph = context.vm:getGraph(uri)
             local castValues = ls.vm.createUnion()
@@ -1618,6 +1742,13 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
         rawStatus = checkedStatus
     end
     if rawStatus == 'missing' then
+        if localClass and type(key) == 'string' then
+            local member = forwardClassMember(context, uri, ast, nodeId, localClass, key)
+            if member then
+                local result, resolved = ls.vm.evaluateNode(context, uri, member)
+                return result, resolved, 'found'
+            end
+        end
         if localClass and type(key) == 'string' and annotation.declarationBody(ast, localClass.node) then
             local method, resolved, methodStatus = evaluateClassField(context.vm, { localClass }, key, false, nil, {
                 source = 'writes',
@@ -1831,7 +1962,7 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     local value, resolved, status, skipNarrowing
     local declarations = classes or type(key) == 'string' and binding and context.vm:getBoundClasses(uri, uri, binding.node)
     if declarations then
-        value, resolved, status = evaluateClassField(context.vm, declarations, key, queryStatus, nil, { source = 'declarations' })
+        value, resolved, status = evaluateClassField(context.vm, declarations, key, queryStatus, nil, { source = 'declarations' }, uri, nodeId)
         if not classes and origin and resolved and not queryStatus and status == 'found' and type(base) == 'table' then
             local graph = assert(context.vm:getGraph(uri))
             -- 绑定所在函数内按契约读取。闭包只叠加自身的可达写入和条件。
@@ -2352,9 +2483,11 @@ function M:getIndexReadPreview(uri, declaration)
     local value, complete = self:evaluate(uri, ast.first[node])
     if not complete then return nil end
     local abstract = ls.vm.asType((ls.vm.expandAliases(value)))
-    if not abstract?.indexer or abstract.fields or abstract.indexers then return nil end
+    if not abstract or abstract.fields or abstract.indexers then return nil end
+    local indexer = abstract.indexer
+    if not indexer then return nil end
     local members = ls.vm.createUnion()
-    members:add(abstract.indexer[2])
+    members:add(indexer[2])
     members:add(nil)
     return members:result()
 end
@@ -3470,7 +3603,7 @@ local function fieldInitializers(vm, uri, receiverId)
         and type(write.initializer) == 'number' then
             local receiver = ast.first[target]
             local name = receiver and ast.data[ast.next[receiver]]
-            if name then
+            if receiver and name then
                 local other, fields = ls.vm.fieldPathRoot(ast, receiver)
                 if other and fields and ast.data[other] == ast.data[root]
                 and ls.vm.fieldPathsEqual(path or {}, fields) then

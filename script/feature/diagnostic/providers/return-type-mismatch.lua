@@ -1,4 +1,4 @@
-local guide = require 'parser.guide'
+local assignment = require 'feature.diagnostic.assignment'
 local info = require 'feature.diagnostic.signature-info'
 local returnVisitor = require 'feature.diagnostic.return-visitor'
 
@@ -8,6 +8,7 @@ local returnVisitor = require 'feature.diagnostic.return-visitor'
 ---@param actual VM.Value?
 ---@return boolean accepted
 ---@return string? expectedView
+---@return VM.FieldMismatch?
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
@@ -24,8 +25,9 @@ local function accepts(signature, index, actual, vm, uri, node, comparisons)
     if not hasExpected then
         return true
     end
-    if ls.vm.canAssign(vm, uri, node, actual, expect, comparisons) == false then
-        return false, view
+    local ok, mismatch = ls.vm.canAssign(vm, uri, node, actual, expect, comparisons)
+    if ok == false then
+        return false, view, mismatch
     end
     return true
 end
@@ -109,26 +111,26 @@ local function returnTypeMismatchProvider(param, callback)
                         checkpoint()
                         if slot.complete then
                             local rejected = true
-                            local expectedView
+                            local expectedView, detail, fieldView, ambiguous
                             for _, signature in ipairs(signatures) do
                                 checkpoint()
-                                local accepted, view = accepts(signature, index, slot.value, vm, uri, slot.node, param.comparisons)
+                                local accepted, view, mismatch = accepts(signature, index, slot.value, vm, uri, slot.node, param.comparisons)
                                 if accepted then
                                     rejected = false
                                     break
                                 end
                                 expectedView = expectedView or view
+                                if mismatch then
+                                    if detail then ambiguous = true end
+                                    detail, fieldView = mismatch, view
+                                end
                             end
+                            if ambiguous then detail = nil end
+                            if detail then expectedView = fieldView end
                             if rejected and expectedView then
-                                local start, finish = guide.getRange(ast, slot.node)
-                                callback {
-                                    code    = 'return-type-mismatch',
-                                    level   = 0,
-                                    start   = start,
-                                    finish  = finish,
-                                    message = ~'Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.'
-                                        % { index, expectedView, ls.vm.viewValue(slot.value) },
-                                }
+                                local message = ~'Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.'
+                                    % { index, expectedView, ls.vm.viewValue(slot.value) }
+                                callback(assignment.mismatch(ast, 'return-type-mismatch', slot.node, message, detail))
                             end
                         end
                     end

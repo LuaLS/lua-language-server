@@ -571,43 +571,38 @@ local function sharedFieldCache(vm, uri, name, offset)
     end
     local cache = vm.sharedFieldValues[name]
     if not cache or cache.uri ~= source or cache.finish ~= finish then
-        cache = { uri = source, finish = finish, fields = {} }
-        vm.sharedFieldValues[name] = cache
+        ---@type VM.SharedFieldCache
+        local fresh = { uri = source, finish = finish, fields = {} }
+        vm.sharedFieldValues[name] = fresh
+        return fresh
     end
     return cache
 end
 
 ---@param context VM.Evaluation
 ---@param uri Uri
----@param nodeId integer
----@param name string
----@param offset integer
----@return VM.Type?
-local function laterGlobalClass(context, uri, nodeId, name, offset)
+---@param target integer
+---@param fieldKey? string
+---@return VM.Value?
+---@return boolean
+local function evaluateLaterGlobalWrite(context, uri, target, fieldKey)
     local vm = context.vm
-    local target = vm:getSoleGlobalWrite(uri, name)
-    if not target then return nil end
     local graph = assert(vm:getBindings(uri))
-    local write = graph.globalWrites?[target]
-    local owner = graph.readOwners[nodeId]
     local ast = assert(vm.files[uri])
-    if not owner or owner == ast.root or not write or write.conditional or write.finish <= offset then
-        return nil
-    end
-    local initializer = write.initializer
+    local declared = graph.declaredTypes[target]
+    if declared then return ls.vm.evaluateType(vm, uri, declared) end
+    local initializer = graph.globalWrites[target].initializer
     local binding = ast.kind[initializer] == 'read' and graph.definitions[initializer]
-    local class = graph.declaredTypes[target] or graph.classTypes[target]
+    local class = graph.classTypes[target]
     if not class and binding and not graph.reassignedLocals[binding] and not graph.capturedWrites[binding] then
         class = graph.classTypes[binding] or graph.declaredTypes[binding]
     end
-    local value, complete
     if class then
-        value, complete = ls.vm.evaluateType(vm, uri, class)
-    elseif ls.vm.isCall(ast.kind[initializer]) then
-        value, complete = evaluateGlobalWrite(context, uri, target)
+        local value, complete = ls.vm.evaluateType(vm, uri, class)
+        local abstract = complete and ls.vm.asType(value)
+        if abstract and abstract.classes then return abstract, true end
     end
-    local abstract = complete and ls.vm.asType(value)
-    if abstract and abstract.classes then return abstract end
+    return evaluateGlobalWrite(context, uri, target, fieldKey)
 end
 
 --- 读取共享环境中在该位置可见的字段值。
@@ -627,8 +622,8 @@ function ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, offset, fiel
     end
     local ast = assert(vm.files[uri])
     offset = offset or guide.getRange(ast, nodeId)
-    local later = laterGlobalClass(context, uri, nodeId, name, offset)
-    if later then return later, true end
+    local later = vm:getLaterGlobalWrite(uri, nodeId, name, offset)
+    if later then return evaluateLaterGlobalWrite(context, uri, later, fieldKey) end
     local cache = sharedFieldCache(vm, uri, name, offset)
     if cache then
         local cached = cache.whole

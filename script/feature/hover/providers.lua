@@ -267,6 +267,7 @@ local function callSignatures(param, callee, signatures, overload)
                 local candidates = ls.vm.selectCallOverloadSignatures(context, param.uri, ast, callee, signatures, {
                     arguments = arguments,
                     tableLiterals = call.tableLiterals,
+                    integerLiterals = call.integerLiterals,
                     tableValueNodes = call.tableValueNodes,
                 })
                 if not candidates then
@@ -301,6 +302,8 @@ end
 ---@param target integer
 ---@param candidate? boolean
 local function pushSignatures(items, value, param, target, candidate)
+    local receiver = ls.vm.asType(value)
+    if receiver?.aliases then receiver = ls.vm.asType(ls.vm.expandAliases(value)) end
     value = ls.vm.resolveCallable(param.vm, value)
     local signatures
     local overload = ls.vm.isOverloadSet(value)
@@ -330,12 +333,16 @@ local function pushSignatures(items, value, param, target, candidate)
         end
     end
     local seen = {}
-    local labels = signatures[#signatures]?.fieldDepth and {}
+    local labels = (signatures[#signatures]?.fieldDepth or receiver?.classes) and {}
     for _, signature in ipairs(signatures) do
+        if signature.constructorView and receiver?.classes and not receiver.prototype
+        and not receiver.callSignatures then
+            goto continue
+        end
         local label = viewHoverSignature(param, signature)
         local description = docs.signature(param.scope, signature)
         if labels then
-            if signature.fieldDepth and labels[label] and (not description or seen[description]) then
+            if (signature.fieldDepth or receiver?.classes) and labels[label] and (not description or seen[description]) then
                 goto continue
             end
             labels[label] = true

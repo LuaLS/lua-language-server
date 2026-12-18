@@ -17,6 +17,7 @@ M.codes = {
     ['cast-local-type'] = 'type-cast-local',
     ['undefined-field'] = 'type-undefined-field',
     ['need-check-nil'] = 'type-need-check-nil',
+    ['type-possible-early-call'] = 'type-assumed-initialized',
     ['inject-field'] = 'type-inject-field',
     ['missing-fields'] = 'type-missing-fields',
     ['missing-return-value'] = 'type-missing-return-value',

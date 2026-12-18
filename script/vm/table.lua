@@ -105,7 +105,7 @@ function ls.vm.iterationTable(context, uri, ast, node, base, iterator)
     local source = context.vm.tableSources[base]
     if not source or not next(iterator.generics) then return nil end
     local signatureAst = context.vm.files[iterator.uri]
-    local parameter = iterator.parameters[1]?.expression
+    local parameter = iterator.parameters?[1]?.expression
     if not parameter or not signatureAst then return nil end
     local array = signatureAst.kind[parameter] == 'cat-array'
     if not array and not ls.vm.indexTableNodes(signatureAst, parameter) then return nil end

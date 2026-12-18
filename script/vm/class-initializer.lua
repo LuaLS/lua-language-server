@@ -1,3 +1,5 @@
+local guide = require 'parser.guide'
+
 local M = {}
 
 --- 只对无条件直接初始化为表的全局写入返回类声明，保留别名指向的对象身份。
@@ -131,6 +133,136 @@ function M.lookup(vm, targets, key, queryStatus, onDefinitions)
     end
     local value, complete = ls.vm.evaluateTableField(vm, owner.declaration.uri, field, owner.bindings)
     return value, complete, 'found'
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@param receiver integer
+---@param key string
+---@return integer?
+---@return boolean? conditional
+local function reachableWrite(ast, graph, node, receiver, key)
+    local binding = graph.definitions[receiver]
+    if binding and (graph.reassignedLocals[binding] or graph.capturedWrites[binding]) then return nil end
+    local latest, uncertain
+    for _, entry in ipairs(graph.fieldReadWrites[node] or {}) do
+        local write = entry.write
+        local target = write.target
+        local object = ast.first[target]
+        local field = object and ast.next[object]
+        if  write.scope == graph.fieldReadScopes[node]
+        and ast.kind[object] == 'read' and ast.data[object] == ast.data[receiver]
+        and graph.definitions[object] == binding
+        and (binding or graph.environments[object] == true)
+        and (ast.kind[field] == 'field-name' or ast.kind[field] == 'string')
+        and ast.data[field] == key
+        and (not latest or write.finish > latest.finish) then
+            latest, uncertain = write, entry.conditional
+        end
+    end
+    if latest then return latest.target, uncertain end
+end
+
+---@param graph VM.Graph
+---@param nodes? integer[]
+---@param offset integer
+---@param finish? integer
+---@return boolean
+local function rebound(graph, nodes, offset, finish)
+    local initialized = false
+    for _, candidate in ipairs(nodes or {}) do
+        local root = graph.globalWrites?[candidate]
+        if root and root.finish <= offset then
+            if finish and root.finish > finish or not finish and initialized then return true end
+            initialized = true
+        end
+    end
+    return false
+end
+
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param key string
+---@return Uri?
+---@return integer?
+local function instanceWrite(vm, uri, node, key)
+    local ast = assert(vm.files[uri])
+    local receiver = ast.first[node]
+    if not receiver or ast.kind[receiver] ~= 'read' then return nil end
+    local current = assert(vm:getGraph(uri))
+    local name = ls.vm.sharedGlobalName(current, ast, receiver)
+    if not name and not current.definitions[receiver] then return nil end
+    local target, conditional = reachableWrite(ast, current, node, receiver, key)
+    if conditional then return nil end
+    if not name then return uri, target end
+
+    local members = vm:getDeclarations('global:' .. name)
+    if not members then return nil end
+    local offset = guide.getRange(ast, node)
+    local finish = target and current.fieldWritesByNode[target]?.finish
+    if rebound(current, members[uri], offset, finish) then return nil end
+    if target then return uri, target end
+
+    local scope = current.fieldReadScopes[node]
+    local owner
+    for source, nodes in pairs(vm:getDeclarations('field-write:' .. key) or {}) do
+        if members[source] then
+            local graph = assert(vm:getBindings(source))
+            for _, candidate in ipairs(nodes) do
+                local write = graph.globalFieldWritesByNode?[candidate]
+                if  write and write.name == name and #write.path == 1 and write.path[1] == key
+                and (source ~= uri or graph.fieldWritesByNode[candidate]?.scope ~= scope
+                    and (write.finish <= offset or scope ~= ast.root and guide.getRange(ast, candidate) > offset)) then
+                    if target then return nil end
+                    if rebound(graph, members[source], source == uri and offset or math.maxinteger, write.finish) then
+                        return nil
+                    end
+                    owner, target = source, candidate
+                end
+            end
+        end
+    end
+    return owner, target
+end
+
+--- 仅由隐式接收者写入空值的字段，优先读取具体实例的赋值。
+---@param vm VM
+---@param writes VM.Declarations
+---@param key string
+---@param uri? Uri
+---@param node? integer
+---@return VM.Value?
+function M.readPlaceholder(vm, writes, key, uri, node)
+    for source, nodes in pairs(writes) do
+        local ast = assert(vm.files[source])
+        local graph = assert(vm:getBindings(source))
+        for _, target in ipairs(nodes) do
+            local write = graph.fieldWritesByNode[target]
+            if not write or ast.kind[write.initializer] ~= 'nil' or not graph.implicitMethodReads[ast.first[target]] then
+                return nil
+            end
+            if uri == source and node and graph.implicitMethodReads[ast.first[node]]
+            and graph.fieldReadScopes[node] == write.scope and write.finish <= guide.getRange(ast, node) then
+                return nil
+            end
+        end
+    end
+    if uri and node then
+        local source, target = instanceWrite(vm, uri, node, key)
+        if source and target then
+            local declared = vm:getBindings(source)?.fieldWritesByNode[target]?.declaredType
+            local value, complete
+            if declared then
+                value, complete = ls.vm.evaluateType(vm, source, declared)
+            else
+                value, complete = vm:evaluateFieldWrite(source, target)
+            end
+            if complete then return value end
+        end
+    end
+    return ls.vm.typeValue('any')
 end
 
 return M

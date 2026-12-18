@@ -352,9 +352,10 @@ function M.update(vm, uri, ast)
         require 'metaprogram.faults'.update(vm, uri, ls.util.arrayToHash(entries))
     end
     state.files[uri] = blocks and entries or nil
-    if state.editor then
+    local editor = state.editor
+    if editor then
         local snapshot = blocks and require('parser.meta-snapshot')(entries) or nil
-        state.editor.vm:publish(uri, snapshot)
+        editor.vm:publish(uri, snapshot)
     end
     state.registry = nil
     state.names = nil

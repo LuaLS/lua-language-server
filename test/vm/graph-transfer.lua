@@ -110,7 +110,7 @@ do
     local data = transfer.pack(graph, batch)
     local restored = assert(transfer.receive(data, batch))
     assert(native.endGraphTransfer(batch) == 0)
-    assert(restored.packedColumns.fieldReadWrites)
+    assert(restored.packedColumns?.fieldReadWrites)
     assert(restored.readOwners == restored.fieldReadScopes)
     local first = restored.fieldReadWrites[1]
     local all = restored.fieldReadWrites[2]

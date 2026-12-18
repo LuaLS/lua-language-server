@@ -80,6 +80,32 @@ You can initialize `id` when creating the object. A later write gives a type dia
 
 `shape` controls matching by fields. `exact` controls which declarations contribute members. An exact class uses explicit fields and colon methods on the class table. Member visibility can be `public`, `protected`, `private` or `package`. Visibility and write access are separate checks.
 
+### Reading a subclass from a field
+
+When you store a subclass in a field, LuaLS can use that subclass on later reads in the same function if the write still applies. Use `(narrow)` to consider writes in other functions or files.
+
+```lua
+---@class Animal
+---@class Dog: Animal
+---@field breed string
+
+---@class Home
+---@field (narrow) pet Animal
+---@type Home
+local home = getHome()
+
+---@param dog Dog
+local function adopt(dog)
+    home.pet = dog
+end
+
+local function breed()
+    return home.pet.breed
+end
+```
+
+Here, completion in `breed` includes the fields of `Dog`. Each `Home` has its own writes. Several known subclasses form a union. LuaLS falls back to the declared type if the receiver changes, a source is unknown, or there are too many candidates. It still checks writes against `Animal`. Optional fields can still be nil. Properties with `get` or `set` keep their declared read type.
+
 ## Functions and control flow
 
 Parentheses mark the list of results in a function type. This callback returns a string and an integer.

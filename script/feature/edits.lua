@@ -61,6 +61,82 @@ function M.spaces(ast, text)
     return ranges
 end
 
+local define = require 'feature.diagnostic.define'
+local registry = require 'metaprogram.registry'
+
+---@param ast LuaParser.Ast
+---@param pc PositionConverter
+---@return table<integer, integer> extended
+---@return table<integer, true> protected
+local function suppressionLines(ast, pc)
+    local extended, protected = {}, {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'comment' or kind == 'string' then
+            local start, finish = guide.getRange(ast, node)
+            local row = pc:offsetToPosition(finish - 1)
+            while row > 0 and pc:positionToOffset(row, 0) > start do
+                protected[row] = true
+                row = row - 1
+            end
+        elseif kind == 'cat-diagnostic' then
+            local mode = ast.first[node]
+            if ast.data[mode] == 'disable-next-line' then
+                local child = ast.next[mode]
+                while child and ast.kind[child] == 'cat-diagnostic-name' do
+                    local _, finish = guide.getRange(ast, child)
+                    extended[pc:offsetToPosition(finish) + 1] = finish
+                    child = ast.next[child]
+                end
+            end
+        end
+    end
+    return extended, protected
+end
+
+--- 为本次代码动作生成去重的单行和文件诊断抑制编辑。
+---@param ast LuaParser.Ast
+---@param document Document
+---@return fun(code: string, start: integer, offer: fun(title: string, offset: integer, text: string))
+function M.diagnosticDisables(ast, document)
+    local text, pc = document.text, document.positionConverter
+    local newline = text:match('\r\n') or text:match('[\r\n]') or '\n'
+    local top = text:sub(1, 3) == '\xEF\xBB\xBF' and 3 or 0
+    local shebang = text:sub(top + 1, top + 2) == '#!'
+    if shebang then top = pc:positionToOffset(1, 0) end
+    local vm = document.scope?.vm
+    local blocks = vm?.meta?.files[document.file.uri]
+    local extended, protected = suppressionLines(ast, pc)
+    local seen = {}
+    return function (code, start, offer)
+        if not code:match('^[%a_][%w_%-]*$') then return end
+        code = define.canonicalName(code)
+        if not define.diagnosticDatas[code] and not syntax.validCodes[code]
+        and not (vm and registry.diagnosticNames(vm)[code]) then return end
+        local row = pc:offsetToPosition(start)
+        if row == 0 and shebang then return end
+        for _, entry in ipairs(blocks or {}) do
+            local block = entry.block
+            if block.start <= start and start <= block.bodyStart + #block.body then return end
+        end
+        local rows = seen[code]
+        if rows and rows[row] then return end
+        local first = row == 0 and top or pc:positionToOffset(row, 0)
+        local title = ~'Disable `{}` on this line' % { code }
+        if extended[row] then
+            offer(title, extended[row], ', ' .. code)
+        elseif not protected[row] then
+            local indent = text:match('^[ \t]*', first + 1)
+            offer(title, first, '{}---@diagnostic disable-next-line: {}{}' % { indent, code, newline })
+        end
+        if not rows then
+            rows = {}
+            seen[code] = rows
+            offer(~'Disable `{}` in this file' % { code }, top, '---@diagnostic disable: {}{}' % { code, newline })
+        end
+        rows[row] = true
+    end
+end
+
 local defaultOperation = require 'feature.default-operation'
 
 --- 找出二元运算与 or 默认值之间可加括号的子表达式。

@@ -1,4 +1,4 @@
-local guide = require 'parser.guide'
+local assignment = require 'feature.diagnostic.assignment'
 local info = require 'feature.diagnostic.signature-info'
 
 --- 判断签名是否接受该实参。
@@ -10,6 +10,7 @@ local info = require 'feature.diagnostic.signature-info'
 ---@param comparisons table<any, any>
 ---@return boolean accepted
 ---@return string? expectedView
+---@return VM.FieldMismatch?
 ---@param argument integer
 local function accepts(vm, uri, signature, index, actual, comparisons, argument)
     local entry = ls.vm.signatureParameterAt(signature, index)
@@ -20,8 +21,9 @@ local function accepts(vm, uri, signature, index, actual, comparisons, argument)
     if not hasExpected then
         return true
     end
-    if ls.vm.canAssign(vm, uri, argument, actual, expect, comparisons) == false then
-        return false, view
+    local ok, mismatch = ls.vm.canAssign(vm, uri, argument, actual, expect, comparisons)
+    if ok == false then
+        return false, view, mismatch
     end
     return true
 end
@@ -37,6 +39,7 @@ end
 ---@param checkpoint async fun()
 ---@return boolean accepted
 ---@return string? expectedView
+---@return VM.FieldMismatch?
 ---@param argument integer
 ---@param hasNext boolean
 local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint, argument, hasNext)
@@ -53,30 +56,36 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
     ---@param narrow? boolean
     ---@return boolean accepted
     ---@return string? expectedView
+    ---@return VM.FieldMismatch?
     local function acceptsWhole(value, narrow)
-        local expectedView
+        local expectedView, mismatch, fieldView, ambiguous
         local count = 0
         for _, signature in ipairs(signatures) do
             checkpoint()
-            local accepted, view = acceptsSignature(signature, value)
+            local accepted, view, detail = acceptsSignature(signature, value)
             if accepted then
                 if not narrow then return true end
                 count = count + 1
                 signatures[count] = signature
             else
                 expectedView = expectedView or view
+                if detail then
+                    if mismatch then ambiguous = true end
+                    mismatch, fieldView = detail, view
+                end
             end
         end
         if count > 0 then
             for i = count + 1, #signatures do signatures[i] = nil end
             return true
         end
+        if mismatch and not ambiguous then return false, fieldView, mismatch end
         return false, expectedView
     end
 
     local narrow = hasNext and #signatures > 1 and not ls.vm.asUnion(actual)
                and ls.vm.asType(actual)?.type ~= 'boolean'
-    local accepted, expectedView = acceptsWhole(actual, narrow)
+    local accepted, expectedView, detail = acceptsWhole(actual, narrow)
     if accepted then
         return true
     end
@@ -102,7 +111,7 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
         if complete and ls.vm.asType(expanded)?.type == 'boolean' then
             return acceptsMember(expanded)
         end
-        return false, expectedView
+        return false, expectedView, detail
     end
     for memberIndex = 1, members.n do
         local memberAccepted, view = acceptsMember(members[memberIndex])
@@ -174,6 +183,35 @@ local function groupedMismatch(vm, uri, ast, callee, slots, signatures, method, 
 end
 
 ---@async
+---@param vm VM
+---@param signatures VM.Signature[]
+---@param method boolean
+---@param index integer
+---@param actual? VM.Value
+---@param checkpoint async fun()
+---@return string?
+local function literalMismatch(vm, signatures, method, index, actual, checkpoint)
+    if #signatures < 2 then return nil end
+    local seen, names, count = {}, {}, 0
+    for _, signature in ipairs(signatures) do
+        checkpoint()
+        local position = index + info.parameterOffset(vm, signature, method)
+        local name = ls.vm.signatureParameterAt(signature, position)?.value
+        if type(name) ~= 'string' then return nil end
+        if not seen[name] then
+            seen[name] = true
+            count = count + 1
+            if count <= 3 then names[count] = ls.vm.viewValue(name) end
+        end
+    end
+    if count < 2 then return nil end
+    if count > 3 then names[4] = '…' end
+    return ~'No overload accepts `{}` here. Expected one of {} string literals ({}).' % {
+        ls.vm.viewValue(actual), count, table.concat(names, ', '),
+    }
+end
+
+---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function paramTypeMismatchProvider(param, callback)
@@ -202,11 +240,11 @@ local function paramTypeMismatchProvider(param, callback)
                 for index, slot in ipairs(slots) do
                     checkpoint()
                     if slot.complete then
-                        local accepted, expectedView
+                        local accepted, expectedView, detail
                         if value?.groupedParameters then
                             accepted, expectedView = index ~= mismatch, expected
                         else
-                            accepted, expectedView = acceptsAcrossSignatures(
+                            accepted, expectedView, detail = acceptsAcrossSignatures(
                                 vm,
                                 uri,
                                 signatures,
@@ -220,17 +258,11 @@ local function paramTypeMismatchProvider(param, callback)
                             )
                         end
                         if not accepted and expectedView then
-                            local start, finish = guide.getRange(ast, slot.node)
-                            callback {
-                                code    = 'param-type-mismatch',
-                                level   = 0,
-                                start   = start,
-                                finish  = finish,
-                                message = ~'Cannot assign `{}` to parameter `{}`.' % {
-                                    ls.vm.viewValue(slot.value),
-                                    expectedView,
-                                },
-                            }
+                            local message = literalMismatch(vm, signatures, methodCall, index, slot.value, checkpoint)
+                                         or ~'Cannot assign `{}` to parameter `{}`.' % {
+                                             ls.vm.viewValue(slot.value), expectedView,
+                                         }
+                            callback(assignment.mismatch(ast, 'param-type-mismatch', slot.node, message, detail))
                         end
                     end
                 end

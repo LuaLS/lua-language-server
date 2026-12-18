@@ -235,6 +235,51 @@ local function expectReturnView(code, expected, options, enableCustomAliases)
 end
 
 expectReturnView([[
+---@alias Labels { [nil]: 'absent', ['nil']: 'text', [number]: 'number' }
+---@generic T
+---@param x T
+---@return Labels[T]
+local function label(x) end
+return label(nil)
+]], '"absent"')
+
+expectReturnView([[
+---@alias Labels { [nil]: 'absent', ['nil']: 'text' }
+---@alias Label<T> Labels[T]
+---@type Label<'nil'>
+local value
+return value
+]], '"text"')
+
+expectReturnView([[
+---@alias Labels { [nil]: 'absent' }
+---@alias Label<T> Labels[T]
+---@type Label<nil>
+local value
+return value
+]], '"absent"')
+
+expectReturnView([[
+---@alias Labels { [number]: 'number', [nil]: 'absent' }
+---@type Labels[number?]
+local value
+return value
+]], '"number" | "absent"')
+
+expectReturnView([[
+---@alias Labels { [number]: 'number' }
+---@type Labels[nil]
+local value
+return value
+]], 'nil')
+
+expectReturnView([[
+---@type { [nil]: 'absent' }
+local values
+return values[nil]
+]], 'nil')
+
+expectReturnView([[
 ---@enum Values
 local values = { x = 1, y = 2, z = 3 }
 ---@type Values

@@ -55,11 +55,11 @@ local function getRight(text, char, encoding)
     return text:sub(encoder.offset(enc, text, char + 1) or #text + 1)
 end
 
-local function mergeRows(rows, change, encoding)
-    local startLine = change.range['start'].line + 1
-    local startChar = change.range['start'].character
-    local endLine   = change.range['end'].line + 1
-    local endChar   = change.range['end'].character
+local function mergeRows(rows, change, range, encoding)
+    local startLine = range['start'].line + 1
+    local startChar = range['start'].character
+    local endLine   = range['end'].line + 1
+    local endChar   = range['end'].character
 
     local insertRows = splitRows(change.text)
     local newEndLine = startLine + #insertRows - 1
@@ -99,7 +99,8 @@ end
 ---@private
 ---@param change LSP.TextDocumentContentChangeEvent
 function M:_applyChange(change)
-    if not change.range then
+    local range = change.range
+    if not range then
         self._textCache = change.text
         self._rows = nil
         return
@@ -111,7 +112,7 @@ function M:_applyChange(change)
         self._rows = rows
     end
 
-    mergeRows(rows, change, self._encoding)
+    mergeRows(rows, change, range, self._encoding)
     self._textCache = nil
 end
 

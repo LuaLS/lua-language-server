@@ -104,7 +104,7 @@ end
 function M:__init(option)
     self.maxSize = option.maxSize
     self.level   = option.level
-    self.clock = option.clock
+    self.clock = option.clock or os.clock
     ---@private
     self.option = option
     if option.captureStartup then
@@ -257,18 +257,19 @@ end
 
 ---@param message string
 function M:write(message)
-    if not self.file or not self.enable then
+    local file = self.file
+    if not file or not self.enable then
         return
     end
     self.usedSize = self.usedSize + #message
     if self.usedSize > self.maxSize then
-        self.file:write('[REACH MAX SIZE]!')
+        file:write('[REACH MAX SIZE]!')
         self:close()
     else
         local startup = self.startup
         if startup and self.usedSize <= 1024 * 1024 then
             startup[#startup+1] = message
         end
-        self.file:write(message)
+        file:write(message)
     end
 end

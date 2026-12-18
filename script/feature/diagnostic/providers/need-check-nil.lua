@@ -28,21 +28,25 @@ local function needCheckNilProvider(param, callback)
     local vm = param.scope.vm
     local graph = vm:getGraph(uri)
 
+    if not graph then return end
     -- 接收者求值远比枚举节点昂贵，单独限制连续求值次数。
     local beforeQuery = ls.await.step(16)
     ---@async
     ---@param read integer
     local function check(read)
-        if ast.kind[read] ~= 'read' or not (graph and graph.definitions[read]) then
-            return
-        end
-        local declaration = graph.definitions[read]
+        local kind = ast.kind[read]
+        local direct = kind == 'read'
+        if not direct and kind ~= 'field' and kind ~= 'method' then return end
+        local root = direct and read or ast.first[read]
+        if not root or ast.kind[root] ~= 'read' then return end
+        local declaration = graph.definitions[root]
+        if not declaration or not direct and ls.vm.getFixedFieldKey(ast, root) == nil then return end
         beforeQuery()
         local value, valueComplete = vm:evaluate(uri, read)
         if not valueComplete then
             return
         end
-        if value == nil
+        if direct and value == nil
         and graph.initializers[declaration] == nil
         and graph.declaredInitializers[declaration] == nil
         and (graph.parameters[declaration]
@@ -51,6 +55,7 @@ local function needCheckNilProvider(param, callback)
         or  graph.namedVarargParameters[declaration]) then
             return
         end
+        if not direct and value == nil and vm:getFieldStatus(uri, read) ~= 'found' then return end
         if explicitlyNilable(value) then
             local start, finish = guide.getRange(ast, read)
             callback {
@@ -81,3 +86,23 @@ local function needCheckNilProvider(param, callback)
 end
 
 ls.feature.provider.diagnostic(needCheckNilProvider)
+
+---@async
+---@param param Feature.Diagnostic.Param
+---@param callback fun(diag: Feature.Diagnostic)
+local function assumedInitializedProvider(param, callback)
+    local declarations = param.scope.vm:getGraph(param.uri)?.assumedInitializations
+    if not declarations then return end
+    for declaration in pairs(declarations) do
+        local start, finish = guide.getRange(param.ast, declaration)
+        callback {
+            code    = 'type-assumed-initialized',
+            level   = 0,
+            start   = start,
+            finish  = finish,
+            message = ~'LuaLS assumes `{}` is initialized when the closure runs.' % { param.ast.data[declaration] },
+        }
+    end
+end
+
+ls.feature.provider.diagnostic(assumedInitializedProvider, 'type-assumed-initialized')

@@ -244,7 +244,7 @@ print(x)
     ls.await.sleep(0.5)
 
     local notifications = withMockServer(function ()
-        document.diagnostic:contribute {
+        assert(document.diagnostic):contribute {
             code    = 'new',
             level   = 1,
             start   = 0,

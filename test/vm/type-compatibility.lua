@@ -263,6 +263,15 @@ lt.assertEquals(canCast(incompatibleRecord, requiredRecord), false)
 lt.assertEquals(canCast(unknownTable, requiredRecord), nil)
 lt.assertEquals(canCast(optionalRecord, requiredRecord), false)
 lt.assertEquals(canCast(optionalRecord, optionalRecord), true)
+for _, declaration in ipairs { 'f?: integer', 'f: integer?', 'f: integer | nil' } do
+    local target = returnedValue('---@type { ' .. declaration .. ' }\nlocal value\nreturn value')
+    directions(target, optionalRecord, true, true)
+    lt.assertEquals(canCast(emptyRecord, target), true, declaration)
+    lt.assertEquals(canCast(literalRecord, target), true, declaration)
+    lt.assertEquals(canCast(incompatibleRecord, target), false, declaration)
+    lt.assertEquals(canCast(target, requiredRecord), false, declaration)
+end
+lt.assertEquals(canCast(emptyRecord, returnedValue('---@type { f: any }\nlocal value\nreturn value')), false)
 lt.assertEquals(canCast(dynamicKeyRecord, requiredRecord), false)
 lt.assertEquals(canCast(dynamicKeyRecord, optionalRecord), nil)
 lt.assertEquals(canCast(dynamicKeyWithKnownField, requiredRecord), nil)
@@ -652,6 +661,68 @@ do
     lt.assertEquals(canCast(named 'Guest', named 'Mutable'), false)
     lt.assertEquals(canCast({ id = 1 }, named 'View'), true)
     lt.assertEquals(canCast({ id = 1 }, named 'Mutable'), false)
+end
+
+do
+    local vm = ls.vm.create()
+    local ast = snapshot.parse [[
+---@class (shape) PublicView
+---@field RequestRemove fun(id: integer)
+local View = {}
+function View:Extra() end
+---@alias ViewRecord { RequestRemove: fun(id: integer) }
+---@alias CountRecord { count?: integer }
+---@class Source
+local Source = {}
+---@param id integer
+function Source:RequestRemove(id) end
+Source.count = 'wrong'
+---@class Child: Source
+---@class Wrong
+local Wrong = {}
+---@param id string
+function Wrong:RequestRemove(id) end
+---@class Hidden
+local Hidden = {}
+---@private
+function Hidden:RequestRemove(id) end
+---@class Protected
+---@field protected RequestRemove fun(id: integer)
+---@class Internal
+---@field package RequestRemove fun(id: integer)
+---@class Empty
+---@class (shape) Read
+---@field (get) value integer
+---@class (shape) Write
+---@field (set) value integer
+---@class ReadOnly
+---@field (get) value integer
+---@field (private, set) value integer
+---@class WriteOnly
+---@field (private, get) value integer
+---@field (set) value integer
+]]
+    lt.assertEquals(#ast.errors, 0)
+    vm:publish('members', ast)
+    local function check(from, to, expected)
+        local source = ls.vm.evaluateNamedType(vm, 'members', from)
+        local target = ls.vm.evaluateNamedType(vm, 'members', to)
+        lt.assertEquals(canCast(source, target), expected, from .. ' → ' .. to)
+    end
+    for _, target in ipairs { 'PublicView', 'ViewRecord' } do
+        for _, name in ipairs { 'Source', 'Child' } do
+            check(name, target, true)
+        end
+        for _, name in ipairs { 'Wrong', 'Hidden', 'Protected', 'Internal', 'Empty' } do
+            check(name, target, false)
+        end
+    end
+    check('Source', 'CountRecord', false)
+    check('Empty', 'CountRecord', true)
+    check('ReadOnly', 'Read', true)
+    check('ReadOnly', 'Write', false)
+    check('WriteOnly', 'Read', false)
+    check('WriteOnly', 'Write', true)
 end
 
 do

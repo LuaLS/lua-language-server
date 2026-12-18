@@ -40,7 +40,7 @@
 - [x] 对照 V3 3.19.4 核对 [meta 文件的诊断豁免](../../openspec/specs/diagnostic-configuration/spec.md#requirement-声明文件中的宿主约定)。恢复未用函数、未用变参与跨文件宿主全局约定的两条豁免，保留普通 Lua 空函数的检查。
 - [x] [闭包判空后读取外层稍后写入的字段](../../openspec/specs/ast-snapshot/spec.md#scenario-闭包判空后读取外层稍后写入的字段)只放宽字段存在性检查，保留读点求值和未保护的提前读取检查。
 - [x] 核对[跨文件导出类](../../openspec/specs/ast-snapshot/spec.md#scenario-跨文件导出类与无注解调用同时写入)与全局声明的优先级，保留定义来源。在 DM44 验证函数头悬浮范围、[补全列表与候选详情](../../openspec/specs/snapshot-hover/spec.md#requirement-补全列表与候选详情)、连续输入及签名提示。
-- [ ] 继续评估生命周期、实例级写入和回调转存。实例在其他文件初始化时不能污染整个类，回调表转存后不能默认回调从未提前执行。明确继承初始化器的项目约定后再考虑扩展推断。
+- [ ] 继续评估生命周期和实例级写入。实例在其他文件初始化时不能污染整个类。除符合前置声明规则的局部变量外，回调表转存后不能默认回调从未提前执行。明确继承初始化器的项目约定后再考虑扩展推断。
 
 - [x] 以 `luals` 命令行为 AI 和无 IDE 工作流提供后台工作区查询。保留无参数启动 LSP 的入口，通过初始化响应提示 `luals help`，避免把提示文字写进协议流。后台增删工作区，短命令退出后仍能复用已加载的索引。见[命令手册](../../doc/v4/cli.md)和[隔离集成测试](../../test/tools/session.mjs)。
 - [x] 验证[打开工作区默认复用会话](../../openspec/specs/command-line/spec.md#requirement-打开工作区默认复用会话)。覆盖编辑器已打开、并发首次打开、加载中重试、相对与绝对路径指向同一目标、目录检查代为打开及显式新建。核对返回编号、实例数和索引启动次数。
@@ -346,6 +346,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ## 类与普通表的相容性
 
+- [x] [整数字面量构造派生类](../../openspec/specs/class-fields/spec.md#scenario-整数字面量直接构造整数派生类)与[表构造式的错误定位](../../openspec/specs/diagnostic-configuration/spec.md#requirement-表构造式的类型不匹配定位到字段值)已覆盖重载筛选、赋值、传参和返回值。另行验证[显式局部常量](../../openspec/specs/class-fields/spec.md#scenario-显式局部常量保留整数字面量的构造能力)的直接初值和闭包读取，对照普通整数变量、计算结果、同级类和多个候选指向不同字段的情况。
 - [x] [相容性测试](../../test/vm/type-compatibility.lua#L627)已区分普通表传给 `shape` 和非 `shape` 目标、同级派生类以及子类收紧写入权限。[构造检查](../../test/feature/diagnostic-vm.lua#L9227)覆盖嵌套新表、已有表和透传。
 - [ ] 用字段完全相同的 `Player`、`Item` 和 `shape` 类 `HasId` 交换方向。按[目标类型](./v4-design.md#类与普通表的相容性)核对赋值、传参和返回值，包括同类、直接和间接继承、无关类以及子类收紧写入权限。
 - [ ] 对照普通表和 `shape` 类作为来源或目标的结果。验证已有普通表即使字段齐全也不能传给非 `shape` 类。目标按字段检查时，覆盖满足要求、缺少必填字段、字段类型错误和显式读写方向不相容。核对移除目标的 `shape` 后结果及时更新。
@@ -427,6 +428,26 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 - [x] 按[显式约束检查泛型返回值](../../openspec/specs/luacats-function-signatures/spec.md)。在[诊断测试](../../test/feature/diagnostic-vm.lua)验证闭包包装、表复制、违反约束的反例和调用点类型保留。
 - [x] 复查 DM44 的缓存包装函数与对象回收函数。缓存包装和成功返回对象的四处警告已撤回，两个无约束泛型的空返回也不再报告。对象失效时显式返回 nil 的两条警告保留。
+
+## 固定字段作为重载调用的检查对象
+
+- [x] 通过[单实参重载调用检查固定字段](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-单实参重载调用检查固定字段)的 VM 和诊断回归。覆盖同一接收者短路、比较两侧互换、点号与固定下标、分支合流、未知调用、字段写入和闭包边界。
+
+## 闭包写入与非空事实
+
+- [x] 按[闭包只能写入非空值](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-闭包只能写入非空值)核对跨语句、同一表达式内的调用和终止分支，覆盖可选形参、重绑、闭包清空和布尔值改变。用 DM44 试改副本验证判空前后的悬浮和诊断。
+
+## 闭包继承局部转换
+
+- [x] 按[闭包创建点规则](../../openspec/specs/ast-snapshot/spec.md#scenario-闭包继承创建点的局部转换和收窄)继承稳定局部的转换及收窄。覆盖嵌套闭包、分支、同名遮蔽、内层覆盖和创建后重绑。复核 DM44 `MercSystem.lua` 的两处闭包悬浮和判空诊断。
+
+## 闭包引用前置声明的局部函数
+
+- [x] 按[前置声明规则](../../openspec/specs/ast-snapshot/spec.md#scenario-闭包引用前置声明的局部函数)处理局部回调转存和提前注册。复查 DM44 原始 `serialization.lua` 的 13 个回调内读点和 3 个辅助函数内读点，16 条警告均不再出现，无需项目改序或补注解。对照提前调用、提前传出、迭代器立即调用、条件定义及显式清空，核对悬浮与诊断。
+
+- [x] 实现[前置声明的执行顺序提示](../../openspec/specs/diagnostic-configuration/spec.md#requirement-提示闭包读取依赖的初始化顺序)。在 DM44 中打开 `serialization.lua` 验证 `decode` 的 16 个读点共用一条声明处 Hint。验证关闭文件、抑制提示、普通互相递归和可证明赋值顺序的对照，不改变读点类型。
+- [x] 将规则推广到唯一赋值的非函数局部变量。用 DM44 的 `timer` 和 `unsubscribe` 核对悬浮及提示，保留实际赋值结果的可空性。
+- [x] 接入[单行和文件级诊断快速修复](../../openspec/specs/diagnostic-configuration/spec.md#requirement-通过快速修复抑制诊断)，通过真实 LSP 请求验证编辑、同名去重、已有单行抑制、语法诊断和修改后的悬浮。
 
 ## 数组非空收窄与取队首
 
@@ -696,3 +717,56 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 - [ ] 插件端对照 `08941a0`，将 `Lua.workspace.userThirdParty` 加入 `capabilities.untrustedWorkspaces.restrictedConfigurations`，验证打包后的清单。
 - [ ] 恢复第三方库配置时独立核对客户端信任状态。对照 v3 的 `test/tclient/tests/library-trust.lua`，受限模式只用内置 JSON，跳过外部目录及 Lua 配置。初次加载和配置刷新都不能弹窗或自动应用外部设置。验证显式授权、拒绝、非布尔授权、仅传旧标志以及不管理信任的客户端。
+
+## 已声明字段的实例收窄
+
+- [x] 实现[普通字段的函数内收窄与 narrow 属性](../../openspec/specs/class-fields/spec.md#requirement-按实例收窄字段的读取类型)。用同类不同实例、连续更换子类、跨文件多处赋值、来源撤回和访问器转换验证读写边界。核对悬浮、补全、诊断与 DM44 的计算和内存成本。
+
+## 普通表字段的可选与可空写法
+
+- [x] 统一[可选和可空字段](../../openspec/specs/class-fields/spec.md#requirement-普通表字段的可选与可空写法等价)在赋值、传参、返回和缺失字段检查中的行为。覆盖直接构造和已有表，核对其他必填字段与非空错误类型仍报告。复查 DM44 中 ElkReporter 的调用。
+
+## 公开结构的来源成员
+
+- [x] 实现[公开结构的来源成员检查](../../openspec/specs/class-fields/spec.md#requirement-公开结构按来源的公开成员检查)。验证冒号方法、推断字段、可选字段类型冲突、非公开成员和分方向的访问权限。复查 DM44 中 EvilsoulPopupUI 的传参，区分同一行另一个可空实参的诊断。
+
+## 函数签名不匹配的诊断信息
+
+- [x] 对照 DM44 的 mover.lua 第 196 行。检查可空回调字段的赋值诊断能否展开两边的参数签名，明确指出原回调接收移动器和单位，新回调接收单位 ID。保留现有类型检查。
+
+## 动态字符串与字面量重载
+
+- [x] 按[字面量重载的严格检查规则](../../openspec/specs/luacats-function-signatures/spec.md#scenario-仅有字符串字面量重载时严格检查动态名称)改善无匹配时的提示。DM44 的 y3/util/object.lua 第 63 行传入普通 string，y3/meta/event.lua 为 Game.event 声明了 218 个字面量重载。保留不匹配警告，避免提示只有“游戏-初始化”可用。覆盖已知字面量、拼错的字面量、动态字符串以及显式通用重载。
+
+## DM44 悬浮展示
+
+- [x] 修复计时器说明文字被放大加粗的问题。截图为 `y3.ltimer`，复现于 game2/ts_lib/manager/ApiManager2.lua 第 199 行。另在 game2/ts_lib/lualib_extend/bezier_trajectory.lua 第 252 行核对了 `y3.timer`。Markdown 悬浮在说明段落后紧接一行 `---`，导致末段被解释成二级标题。分隔段落时留出空行，验证多行说明、单行“玩家”、代码块与纯文本响应。
+- [x] 排查 `LOCAL_PLAYER` 实例的悬浮内容。ApiManager2.lua 第 198 行实测类型为 Player，出现两条带参数的类调用签名、三条重复的无参签名，类预览还列出 LOCAL_PLAYER 自身。对照 global_main.lua 第 34 行的赋值与 y3/object/runtime_object/player.lua 的类重载，核对实例、原型、继承重载及字段来源，保留真正可调用的实例签名。
+
+## 命名类的断言收窄
+
+- [x] 核对现有 `@narrow` 对命名类的正常返回收窄。独立 LSP 用例中，Summon 继承 Unit，稳定局部函数的形参 u 声明为 Unit，并用 `@narrow u Summon` 约束实参。直接调用后读取实参，原类型为 Unit、Summon 或 any 时悬浮均为 never。检查命名类型解析与交集计算，避免错误的 never 掩盖后续诊断。此项只涉及已有断言语义。
+
+## 调用结果与参数的关联收窄
+
+- [x] 对照[三种声明与方法判断](v4-design.md#从调用结果反推实参类型待评估)重新评估 `type`、`type2`、`type3`。核对直接调用、稳定局部保存结果、别名展开、空值与字符串标签的区别、LuaJIT 的 `cdata`、比较补全及重绑失效。复核标准库选型前保留现有声明。
+- [x] 保留 [Unit.is 的泛型索引演示](v4-design.md#泛型索引演示候选)，供类型系统文档或发布演示选用。展示不同接收者得到的布尔字面量集合。若用于 `class.isInstanceOf`，先验证反引号泛型、继承、空值、未知类名与动态字符串，确保所有合法调用都返回布尔类型。
+- [x] 验证现有声明能否同时覆盖 `getType`、带标签参数的 `is` 和布尔方法 `IsSummon`。覆盖冒号与显式传入接收者、联合与开放基类、单向保证、宽返回重载、动态标签和未命中调用。核对已有命名类交集问题，记录大型重载集及映射的耗时、内存。暂未决定新增语法。
+- [x] 回到 DM44 的 `MonsterActor.lua` 第 10、20 行，分别核对 `IsSummon` 之后的技能 ID 和 `IsMercSummon` 之后的配置 ID。区分直接方法判断和包装函数的效果，不能因技能 ID 不符排除召唤物。
+
+[隔离原型的结果](v4-guard-20261219.md)覆盖以上四项调研。反推仍未启用。保留标准库重载与类库布尔签名。是否推广单向保证、如何限制求值时构造大重载集的成本，留到采用原型前决定。
+
+- [x] 单独修正调研中复现的[类型索引空键](../../openspec/specs/ast-snapshot/spec.md#scenario-类型索引保留显式的空类型键)正向求值，保留运行时表的查找规则。
+
+## 普通表的稳定局部键
+
+- [x] 按[稳定局部键规则](../../openspec/specs/ast-snapshot/spec.md#scenario-同一稳定局部变量作为普通表的键)修复[函数签名与类实例键的读取](../skills/luals-server-dev/references/facts/narrowing.md#函数签名与类实例作为动态键2026-12-19)。覆盖重复写入、清空、遮蔽、重绑、闭包写入、分支绕过和不同键可能相同的情况。复核 DM44 的 NPBehave/tools/util.lua 第 22 行，区分缓存值丢失和回调声明的相容性。对比固定键与大量动态写入的耗时和内存。
+
+## 显式表类型的写入诊断
+
+- [x] 补齐[数组、字典和普通记录的写入检查](../skills/luals-server-dev/references/facts/type-check.md#显式表类型的写入检查2026-12-19)。针对有明确声明且键能确定命中约束的写入，复用赋值相容性检查。覆盖固定和动态键、类字段里的容器、直接表构造和已有表，避免把推断出的普通表初值当成永久写入约束。核对只读、访问器和 `never` 兜底的既有行为，比较项目诊断数量、耗时和内存。
+- [x] 验证[数组与字典的删除规则](../../openspec/specs/class-fields/spec.md#requirement-显式表类型的元素写入与删除)。三项连续数组从头依次写入 `nil`，每一步都不报警。覆盖单独删除中间项、直接清空末项、倒序循环删除、动态下标、可空元素和整数键字典。检查删除后旧的非空事实失效，写入非空错误类型仍报警。复查 `script/class.lua` 的初始化调用列表和 DM44 的 y3/tools/gc.lua。
+
+## 一层固定字段和下标的判空诊断
+
+- [x] 按[判空范围](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#requirement-判空诊断覆盖一层固定字段和下标)补齐[连续访问漏报](../skills/luals-server-dev/references/facts/type-check.md#连续访问中的可空接收者2026-12-19)。核对直接访问与局部中转、隐式 self、固定字符串及数字下标、可空函数调用、判空与失效、可选链及未完成求值。多层字段、动态键和调用结果暂不扩大检查。复扫 DM44 清理副本，按来源检查新增警告，对比诊断耗时和内存。

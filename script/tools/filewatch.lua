@@ -196,9 +196,10 @@ end
 ---@param ... FileWatch.Event
 ---@return FileWatch
 function M:event(...)
-    self._events = {}
+    local events = {}
+    self._events = events
     for i = 1, select('#', ...) do
-        self._events[select(i, ...)] = true
+        events[select(i, ...)] = true
     end
     return self
 end

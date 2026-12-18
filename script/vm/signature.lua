@@ -26,6 +26,7 @@
 ---@field asyncParameters? table<string, true>
 ---@field nodiscard? true
 ---@field narrowArguments? table<integer, VM.NarrowArgument>
+---@field constructorView? true # 工厂类上返回自身实例的类重载
 ---@field classFactory? { index: integer, node: integer, generic?: string }
 ---@field canInferReturns? true
 ---@field returnsInferred? true
@@ -464,6 +465,7 @@ end
 ---@return VM.Signature? signature
 ---@return boolean complete
 local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGenerics, outerGenericPacks, outerDefaults)
+    local genericPacks = {}
     ---@type VM.Signature
     local signature = {
         [signatureKind] = true,
@@ -472,14 +474,14 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
         parameters      = {},
         returns         = {},
         generics        = {},
-        genericPacks    = {},
+        genericPacks    = genericPacks,
         async           = ast.data[nodeId] and true or nil,
         noReturn        = ls.vm.declaresNeverReturn(ast, nodeId),
     }
     for name, constraint in pairs(outerGenerics or {}) do
         if usesGeneric(ast, nodeId, { [name] = constraint }) then
             signature.generics[name] = constraint
-            signature.genericPacks[name] = outerGenericPacks?[name]
+            genericPacks[name] = outerGenericPacks?[name]
             if outerDefaults?[name] then
                 signature.genericDefaults = signature.genericDefaults or {}
                 signature.genericDefaults[name] = outerDefaults[name]
@@ -497,7 +499,7 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
             if kind == 'cat-generics' then
                 local name, constraint, default = ls.vm.genericParameter(ast, entry)
                 signature.generics[name] = constraint or true
-                signature.genericPacks[name] = ast.data[entry] == 'pack' and true or nil
+                genericPacks[name] = ast.data[entry] == 'pack' and true or nil
                 if default or signature.genericDefaults then
                     signature.genericDefaults = signature.genericDefaults or {}
                     signature.genericDefaults[name] = default
@@ -1839,6 +1841,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
             local pack, complete = evaluateSignature(context, uri, ast, callee, signature, {
                 arguments = alternative,
                 tableLiterals = call.tableLiterals,
+                integerLiterals = call.integerLiterals,
                 tableValueNodes = call.tableValueNodes,
             })
             if not complete or not pack then
@@ -2523,10 +2526,11 @@ function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstr
     end
     local generics = #genericNames > 0 and '<' .. table.concat(genericNames, ', ') .. '>' or ''
     local prefix = signature.async and 'async ' or ''
-    if signature.asyncParameters then
+    local asyncParameters = signature.asyncParameters
+    if asyncParameters then
         local names = {}
         for _, entry in ipairs(signature.parameters) do
-            if entry.name and signature.asyncParameters[entry.name] then
+            if entry.name and asyncParameters[entry.name] then
                 names[#names+1] = entry.name
             end
         end

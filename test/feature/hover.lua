@@ -14,6 +14,19 @@ print('value')
 end)
 
 TEST_FRAME([[
+local decode
+register(function () return <?decode?>(1) end)
+---@param code integer
+---@return string
+function decode(code) end
+]], function (marks, uri)
+    local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    assert(hover.value:find('code: integer', 1, true), hover.value)
+    assert(hover.value:find('string', 1, true), hover.value)
+    assert(not hover.value:find('nil', 1, true), hover.value)
+end)
+
+TEST_FRAME([[
 local function outer()
     return <?function?>(arg)
         <?if?> <?arg?> <?then?> return arg <?end?>

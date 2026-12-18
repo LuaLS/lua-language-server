@@ -1,4 +1,28 @@
+local guide = require 'parser.guide'
 local M = {}
+
+--- 追加构造式中失败的字段路径，并定位到最内层字段值。
+---@param ast LuaParser.Ast
+---@param code string
+---@param node integer
+---@param message string
+---@param mismatch? VM.FieldMismatch
+---@return Feature.Diagnostic
+function M.mismatch(ast, code, node, message, mismatch)
+    if mismatch then
+        local lines = { message }
+        while mismatch do
+            node = mismatch.node
+            lines[#lines+1] = ~'Field `{}` expects `{}`, but got `{}`.' % {
+                mismatch.key, ls.vm.viewValue(mismatch.expected), ls.vm.viewValue(mismatch.actual),
+            }
+            mismatch = mismatch.cause
+        end
+        message = table.concat(lines, '\n')
+    end
+    local start, finish = guide.getRange(ast, node)
+    return { code = code, level = 0, start = start, finish = finish, message = message }
+end
 
 --- 拆分声明或赋值语句的目标与值序列。
 ---@param ast LuaParser.Ast

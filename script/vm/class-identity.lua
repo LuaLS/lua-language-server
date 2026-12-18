@@ -69,14 +69,15 @@ end
 ---@param active table<Uri, table<integer, boolean>>
 ---@return VM.Type?
 local function findBase(source, target, active)
-    if not source.classes then
+    local classes = source.classes
+    if not classes then
         if not target and ls.vm.isBasicType(source.type) then
             return source
         end
         return nil
     end
     if target and source.type == target.type then
-        for _, a in ipairs(source.classes) do
+        for _, a in ipairs(classes) do
             for _, b in ipairs(target.classes or {}) do
                 if a.uri == b.uri and a.node == b.node then
                     return source
@@ -84,7 +85,7 @@ local function findBase(source, target, active)
             end
         end
     end
-    local first = source.classes[1]
+    local first = classes[1]
     if not first or active[first.uri]?[first.node] then
         return nil
     end

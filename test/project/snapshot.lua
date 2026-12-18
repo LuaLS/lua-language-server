@@ -134,7 +134,7 @@ end
 start = os.clock()
 wallStart = time.monotonic()
 scope.diagnostic = New 'Feature.Diagnostic.Scope' (scope)
-local diagnostics, diagnosticError = scope.diagnostic:refreshNow():await()
+local diagnostics, diagnosticError = assert(scope.diagnostic):refreshNow():await()
 assert(diagnostics, diagnosticError)
 local diagnosticTime = os.clock() - start
 local diagnosticWallTime = (time.monotonic() - wallStart) / 1000

@@ -80,7 +80,7 @@ end
 ---@param state VM.FlowComparisonState
 ---@param point VM.FlowPoint
 ---@param edge VM.FlowEdge
----@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowSubject): boolean
+---@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowValueSubject): boolean
 ---@return VM.FlowComparisonState
 local function stateOnEdge(state, point, edge, invalidates)
     local result = state
@@ -161,13 +161,14 @@ end
 ---@param entry VM.FlowPoint
 ---@param comparisons VM.FlowComparisons
 ---@param canFollow fun(graph: VM.Graph, point: VM.FlowPoint, edge: VM.FlowEdge): boolean
----@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowSubject): boolean
+---@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowValueSubject): boolean
+---@param initial? VM.FlowComparisonState
 ---@return table<VM.FlowPoint, VM.FlowComparisonState>
-function M.solve(graph, entry, comparisons, canFollow, invalidates)
+function M.solve(graph, entry, comparisons, canFollow, invalidates, initial)
     if not next(comparisons) then
         return {}
     end
-    local inputs = { [entry] = {} }
+    local inputs = { [entry] = initial or {} }
     local pending = { entry }
     local queued = { [entry] = true }
     while #pending > 0 do
@@ -190,6 +191,36 @@ function M.solve(graph, entry, comparisons, canFollow, invalidates)
         end
     end
     return inputs
+end
+
+--- 收集当前固定字段读点仍然有效的调用结果比较。
+---@param field VM.FlowKeyedSubject
+---@param state? VM.FlowComparisonState
+---@param comparisons VM.FlowComparisons
+---@return VM.FlowCallComparison[]?
+function M.fieldCalls(field, state, comparisons)
+    if not state then return nil end
+    local calls
+    for test, restriction in pairs(state) do
+        if type(test) == 'table' and test.fieldCall and test.root == field.root and test.key == field.key then
+            for _, comparison in ipairs(comparisons[test]) do
+                local included = restriction.included?[comparison.value]
+                if included or restriction.excluded[comparison.value] then
+                    calls = calls or {}
+                    calls[#calls+1] = {
+                        call = test.fieldCall,
+                        value = comparison.value,
+                        equal = included == true,
+                        shortCircuit = test.shortCircuit and 'field' or nil,
+                    }
+                end
+            end
+        end
+    end
+    if calls and #calls > 1 then
+        table.sort(calls, function (a, b) return a.call < b.call end)
+    end
+    return calls
 end
 
 ---@param value? VM.Value

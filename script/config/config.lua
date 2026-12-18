@@ -55,7 +55,8 @@ function M:resolvePath(dir, path)
     local parts = {}
     for item in ((base or dir) .. '/' .. path):gmatch('[^/\\]+') do
         if item == '..' then
-            if #parts > 0 and not (#parts == 1 and parts[1]:lower():match('^%a%%3a$')) then
+            local first = parts[1]
+            if first and not (#parts == 1 and first:lower():match('^%a%%3a$')) then
                 parts[#parts] = nil
             end
         elseif item ~= '.' then

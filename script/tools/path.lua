@@ -77,6 +77,7 @@ local function append(parts, absolute, path)
                 parts[#parts+1] = part
             end
         elseif part ~= '.' then
+            ---@cast part string
             parts[#parts+1] = part
         end
     end

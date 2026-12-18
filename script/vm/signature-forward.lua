@@ -40,7 +40,8 @@ local function forwardedCall(call, first)
     if call.tableLiterals then
         table.move(call.tableLiterals, first, values.n, 1, literals)
     end
-    return { arguments = tail, tableLiterals = literals, tableValueNodes = call.tableValueNodes }
+    local integers = call.integerLiterals and table.move(call.integerLiterals, first, values.n, 1, {})
+    return { arguments = tail, tableLiterals = literals, integerLiterals = integers, tableValueNodes = call.tableValueNodes }
 end
 
 local function specialize(context, uri, ast, callee, signature, call, forwarding)
@@ -104,10 +105,11 @@ end
 function ls.vm.forwardedSignature(context, uri, ast, callee, signature, call)
     local forwarding = signature.forwarding
     if not forwarding or context.forwarding?[signature] then return signature end
-    context.forwarding = context.forwarding or {}
-    context.forwarding[signature] = true
+    local active = context.forwarding or {}
+    context.forwarding = active
+    active[signature] = true
     local result = specialize(context, uri, ast, callee, signature, call, forwarding)
-    context.forwarding[signature] = nil
+    active[signature] = nil
     return result
 end
 

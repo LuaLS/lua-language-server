@@ -130,7 +130,7 @@ table.sort(ids, fun<??>)
         end
     end
     assert(comparator)
-    lt.assertEquals(comparator.textEdit.newText, 'function (${1:a}, ${2:b})\n\t$0\nend')
+    lt.assertEquals(comparator.textEdit?.newText, 'function (${1:a}, ${2:b})\n\t$0\nend')
     for _, file in ipairs(metaFiles) do
         scope.vm:publish(file.uri, nil)
         metaRoot.uriSet[file.uri] = nil
@@ -503,9 +503,9 @@ object.choose('<??>')
         local enums = {}
         for _, item in ipairs(results) do
             if item.kind == ls.spec.CompletionItemKind.EnumMember then
-                enums[#enums+1] = { item.label, item.textEdit.newText }
-                lt.assertEquals(item.textEdit.start, offset)
-                lt.assertEquals(item.textEdit.finish, offset)
+                enums[#enums+1] = { item.label, assert(item.textEdit).newText }
+                lt.assertEquals(item.textEdit?.start, offset)
+                lt.assertEquals(item.textEdit?.finish, offset)
             end
         end
         if case.inString then
@@ -630,8 +630,8 @@ choose('<??>')
     lt.assertEquals(results[1].kind, ls.spec.CompletionItemKind.EnumMember)
     lt.assertEquals(results[2].kind, ls.spec.CompletionItemKind.EnumMember)
     for _, item in ipairs(results) do
-        lt.assertEquals(item.textEdit.start, marks['?'][1][1])
-        lt.assertEquals(item.textEdit.finish, marks['?'][1][1])
+        lt.assertEquals(item.textEdit?.start, marks['?'][1][1])
+        lt.assertEquals(item.textEdit?.finish, marks['?'][1][1])
     end
 end)
 
@@ -1205,7 +1205,7 @@ use(<??>)
     local found = {}
     for _, item in ipairs(results) do
         if item.kind == ls.spec.CompletionItemKind.EnumMember then
-            found[item.label] = item.textEdit.newText
+            found[item.label] = assert(item.textEdit).newText
         end
     end
     lt.assertEquals(found['CONST.X'], 'CONST.X')
@@ -1267,7 +1267,7 @@ use(CON<??>)
     local found = {}
     for _, item in ipairs(results) do
         if item.kind == ls.spec.CompletionItemKind.EnumMember then
-            found[item.label] = item.textEdit.newText
+            found[item.label] = assert(item.textEdit).newText
         end
     end
     lt.assertEquals(found['CONST.X'], 'CONST.X')
@@ -1621,7 +1621,7 @@ TEST_FRAME([[
         found[item.label] = item
     end
     assert(found.Candidate and found.CandidateAlias)
-    lt.assertEquals(found.Candidate.textEdit, {
+    lt.assertEquals(found.Candidate?.textEdit, {
         start = marks['?'][1][1] - 3,
         finish = marks['?'][1][1] + 6,
         newText = 'Candidate',
@@ -1653,7 +1653,7 @@ TEST_FRAME([[
         found[item.label] = item
     end
     assert(found.first and not found.next)
-    lt.assertEquals(found.first.textEdit, {
+    lt.assertEquals(found.first?.textEdit, {
         start = marks['?'][1][1] - 1,
         finish = marks['?'][1][1] + 4,
         newText = 'first',
@@ -1777,7 +1777,7 @@ local localCandidate = 2
         found[item.label] = item
     end
     assert(found.localCandidate, 'localCandidate missing')
-    lt.assertEquals(found.localCandidate.textEdit, {
+    lt.assertEquals(found.localCandidate?.textEdit, {
         start = marks['?'][1][1] - 2,
         finish = marks['?'][1][1] + 12,
         newText = 'localCandidate',
@@ -1794,7 +1794,7 @@ end
         found[item.label] = item
     end
     assert(found.parameterCandidate)
-    lt.assertEquals(found.parameterCandidate.textEdit, {
+    lt.assertEquals(found.parameterCandidate?.textEdit, {
         start = marks['?'][1][1] - 5,
         finish = marks['?'][1][1] + 13,
         newText = 'parameterCandidate',
@@ -1936,7 +1936,7 @@ local obj
         found[item.label] = item
     end
     assert(found.alpha and not found.beta)
-    lt.assertEquals(found.alpha.textEdit, {
+    lt.assertEquals(found.alpha?.textEdit, {
         start = marks['?'][1][1] - 2,
         finish = marks['?'][1][1] + 3,
         newText = 'alpha',
@@ -1952,7 +1952,7 @@ local obj = { nested = { alpha = 1, beta = 2 } }
         found[item.label] = item
     end
     assert(found.alpha and not found.beta)
-    lt.assertEquals(found.alpha.textEdit, {
+    lt.assertEquals(found.alpha?.textEdit, {
         start = marks['?'][1][1] - 2,
         finish = marks['?'][1][1] + 3,
         newText = 'alpha',
@@ -1980,7 +1980,7 @@ local key = 'nested'
         found[item.label] = item
     end
     assert(found.alpha and not found.beta)
-    lt.assertEquals(found.alpha.textEdit, {
+    lt.assertEquals(found.alpha?.textEdit, {
         start = marks['?'][1][1] - 2,
         finish = marks['?'][1][1] + 3,
         newText = 'alpha',
@@ -2182,7 +2182,7 @@ TEST_FRAME([[
         found[item.label] = item
     end
     assert(found['Package.Type'])
-    lt.assertEquals(found['Package.Type'].textEdit, {
+    lt.assertEquals(found['Package.Type']?.textEdit, {
         start = marks['?'][1][1] - #'Package.',
         finish = marks['?'][1][1],
         newText = 'Package.Type',
@@ -2198,7 +2198,7 @@ TEST_FRAME([[
         found[item.label] = item
     end
     assert(found.ZedType)
-    lt.assertEquals(found.ZedType.textEdit, {
+    lt.assertEquals(found.ZedType?.textEdit, {
         start = marks['?'][1][1] - 2,
         finish = marks['?'][1][1],
         newText = 'ZedType',
@@ -2804,7 +2804,7 @@ host%sbi<??>
         for _, item in ipairs(items) do
             lt.assertEquals(item.label, case[2])
             lt.assertEquals(item.insertText, case[3])
-            lt.assertEquals(item.textEdit.newText, case[3])
+            lt.assertEquals(item.textEdit?.newText, case[3])
         end
     end, { ['Lua.completion.callSnippet'] = 'Replace' })
 end
@@ -3354,7 +3354,7 @@ local t = { <??> }
     local labels = {}
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
         if item.kind == ls.spec.CompletionItemKind.Property then
-            found[item.label] = item.textEdit.newText
+            found[item.label] = assert(item.textEdit).newText
             labels[#labels+1] = item.label
         end
     end
@@ -3370,7 +3370,7 @@ f {<??>}
     local found = {}
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
         if item.kind == ls.spec.CompletionItemKind.Property then
-            found[item.label] = item.textEdit.newText
+            found[item.label] = assert(item.textEdit).newText
         end
     end
     lt.assertEquals(found, { required = 'required', ['optional?'] = 'optional' })
@@ -3425,7 +3425,7 @@ f {<??>}
     local found = {}
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
         if item.kind == ls.spec.CompletionItemKind.Property then
-            found[item.label] = item.textEdit.newText
+            found[item.label] = assert(item.textEdit).newText
         end
     end
     lt.assertEquals(found, { x = 'x', ['y?'] = 'y', z = 'z' })
@@ -3616,7 +3616,7 @@ f {<??>}
     local found = {}
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
         if item.kind == ls.spec.CompletionItemKind.Property then
-            found[item.label] = item.textEdit.newText
+            found[item.label] = assert(item.textEdit).newText
         end
     end
     lt.assertEquals(found, { value = 'value' })
@@ -3895,7 +3895,7 @@ values.<??>
         end
     end
     assert(found)
-    lt.assertEquals(found.textEdit.newText, '[1]')
+    lt.assertEquals(found.textEdit?.newText, '[1]')
 end)
 
 TEST_FRAME([[
@@ -4298,7 +4298,7 @@ use(<??>)
         end
     end
     assert(found)
-    lt.assertEquals(found.textEdit.newText, 'function (${1:first}, ...)\n\t$0\nend')
+    lt.assertEquals(found.textEdit?.newText, 'function (${1:first}, ...)\n\t$0\nend')
 end)
 
 TEST_FRAME([[
@@ -4649,7 +4649,7 @@ emit:on('<??>')
     local found = {}
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
         if item.kind == ls.spec.CompletionItemKind.EnumMember then
-            found[item.label] = item.textEdit.newText
+            found[item.label] = assert(item.textEdit).newText
         end
     end
     lt.assertEquals(found, {
@@ -4828,13 +4828,13 @@ for _, case in ipairs {
             end
         end
         lt.assertEquals(#items, label and 2 or 1, script)
-        lt.assertEquals(items[1].label, keyword, script)
-        lt.assertEquals(items[1].kind, ls.spec.CompletionItemKind.Keyword, script)
+        lt.assertEquals(items[1]?.label, keyword, script)
+        lt.assertEquals(items[1]?.kind, ls.spec.CompletionItemKind.Keyword, script)
         if label then
-            lt.assertEquals(items[2].label, label, script)
-            lt.assertEquals(items[2].kind, ls.spec.CompletionItemKind.Snippet, script)
-            lt.assertEquals(items[2].insertTextFormat, 2, script)
-            lt.assertEquals(items[2].textEdit, {
+            lt.assertEquals(items[2]?.label, label, script)
+            lt.assertEquals(items[2]?.kind, ls.spec.CompletionItemKind.Snippet, script)
+            lt.assertEquals(items[2]?.insertTextFormat, 2, script)
+            lt.assertEquals(items[2]?.textEdit, {
                 start = marks['!'][1][1],
                 finish = marks['!'][1][2],
                 newText = snippet,
@@ -6392,9 +6392,9 @@ GGG<??>
     for _, item in ipairs(results) do
         found[item.label] = item
     end
-    lt.assertEquals(found.GGG.kind, ls.spec.CompletionItemKind.Field)
-    lt.assertEquals(found['GGG()'].kind, ls.spec.CompletionItemKind.Function)
-    lt.assertEquals(found['GGG()'].insertText, 'GGG')
+    lt.assertEquals(found.GGG?.kind, ls.spec.CompletionItemKind.Field)
+    lt.assertEquals(found['GGG()']?.kind, ls.spec.CompletionItemKind.Function)
+    lt.assertEquals(found['GGG()']?.insertText, 'GGG')
 end, { ['Lua.completion.callSnippet'] = 'Disable' })
 
 expectCompletion([[
@@ -6567,7 +6567,7 @@ local function f(x) end
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
         assert(item.label ~= 'no-unknown')
         if item.label == 'cannot-infer-type' then
-            found = item.textEdit.newText
+            found = assert(item.textEdit).newText
         end
     end
     lt.assertEquals(found, 'cannot-infer-type')
@@ -6591,7 +6591,7 @@ return other.<??>name
     for index, mark in ipairs(marks['?']) do
         local found = {}
         for _, item in ipairs(ls.feature.completion(uri, mark[1])) do
-            found[item.textEdit.newText] = true
+            found[assert(item.textEdit).newText] = true
         end
         lt.assertEquals(found.secret or false, index == 1)
         lt.assertEquals(found.hidden or false, index == 1)

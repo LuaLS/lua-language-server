@@ -72,10 +72,11 @@ end
 function M.clear(vm, reset)
     local resources = vm.resources
     if not resources then return end
-    vm.resources = ls.fs.newMap()
+    local kept = ls.fs.newMap()
+    vm.resources = kept
     for uri, record in pairs(resources) do
         if not reset and record.affectsTypes then
-            vm.resources[uri] = { affectsTypes = true, serverText = record.serverText }
+            kept[uri] = { affectsTypes = true, serverText = record.serverText }
         end
     end
     for _, record in pairs(resources) do notify(record) end

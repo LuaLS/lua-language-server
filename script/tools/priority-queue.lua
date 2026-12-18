@@ -34,11 +34,12 @@ end
 function M.toArray(self)
     if not self.orderedValues then
         local scores = self.scores
-        self.orderedValues = {}
+        local values = {}
+        self.orderedValues = values
         for value in pairs(scores) do
-            self.orderedValues[#self.orderedValues+1] = value
+            values[#values+1] = value
         end
-        table.sort(self.orderedValues, function (a, b)
+        table.sort(values, function (a, b)
             local scoreA = scores[a]
             local scoreB = scores[b]
             if scoreA == scoreB then

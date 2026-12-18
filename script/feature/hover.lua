@@ -134,7 +134,7 @@ function ls.feature.hover(uri, offset)
     local markdown = ls.tools.markdown.create()
     for index, item in ipairs(items) do
         if index > 1 then
-            markdown:appendText('---')
+            markdown:appendText(items[index-1].description and '\n---' or '---')
         end
         if item.label ~= '' then
             markdown:append('lua', item.label)

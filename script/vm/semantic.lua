@@ -125,6 +125,13 @@ local function intersectAssertionMember(value, constraint)
     if left == 'truly' then
         return intersectAssertionMember(constraint, value)
     end
+    if ls.vm.asType(constraint)?.classes then
+        local accepts = ls.vm.isSubtype(value, constraint)
+        if accepts then return value, true end
+        local narrower = ls.vm.isSubtype(constraint, value)
+        if narrower then return constraint, true end
+        return value, accepts == nil or narrower == nil
+    end
     if left == right then
         if right == 'boolean' and type(constraint) == 'boolean' then
             if type(value) == 'boolean' then
@@ -189,8 +196,23 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
     for _, fact in ipairs(comparisons) do
         local callee, complete = vm:evaluate(uri, assert(ast.first[fact.call]))
         if complete and (not fact.guard or ls.vm.isTerminalCall(vm, uri, fact.guard)) then
-            local constraint, matched = ls.vm.comparedCallParameter(callee, value, fact.value, fact.equal)
-            if matched then
+            local argument = value
+            if fact.shortCircuit then
+                local possible = ls.vm.createUnion()
+                if fact.shortCircuit == 'field' then possible:add(value) end
+                possible:add(nil)
+                possible:add(false)
+                argument = possible:result()
+            end
+            local constraint, matched = ls.vm.comparedCallParameter(callee, argument, fact.value, fact.equal)
+            if matched and fact.shortCircuit then
+                local _, skipped = ls.vm.filterTruth(constraint, false)
+                if skipped ~= false then matched = false end
+            end
+            if matched and fact.shortCircuit == 'receiver' then
+                local present, hasValue = ls.vm.filterTruth(value, true)
+                if hasValue then value = present end
+            elseif matched then
                 local expanded, resolved = ls.vm.expandAliases(value)
                 if resolved then
                     local narrowed = intersectAssertion(expanded, constraint)
@@ -372,9 +394,12 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     if source and ls.vm.asUnion(value) then
         local assigned, known = vm:evaluate(uri, source)
         if known and assigned ~= nil and select(2, ls.vm.filterNil(assigned, true)) == false then
-            local present, matches = ls.vm.filterNil(value, false)
-            if matches then
-                narrowed = present
+            local _, _, direction = ls.vm.getFieldExpectedValue(vm, uri, nodeId)
+            if direction ~= 'set' and direction ~= 'readonly' then
+                local present, matches = ls.vm.filterNil(value, false)
+                if matches then
+                    narrowed = present
+                end
             end
         end
     end

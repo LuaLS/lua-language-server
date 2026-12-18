@@ -37,6 +37,60 @@ end
 return name
 ]], 'string | nil')
 
+expectFieldReturnType([[
+---@type integer?
+local flag
+---@type boolean
+local enabled
+if flag == nil then
+    flag = enabled and 1 or 0
+end
+return flag
+]], 'integer')
+
+expectFieldReturnType([[
+---@type boolean?
+local flag
+if flag == nil then
+    flag = enabled or (other or false)
+end
+return flag
+]], 'boolean')
+
+expectFieldReturnType([[
+---@type integer?
+local flag
+---@type integer?
+local other
+if flag == nil then
+    flag = other ?? 0
+end
+return flag
+]], 'integer', { version = 'Lua 5.1', jit = true, enableLuaJITExtensions = true })
+
+expectFieldReturnType([[
+---@type table?
+local value
+value = (value) or false
+return value
+]], 'table | nil')
+
+for _, update in ipairs {
+    'if flag == nil then flag = enabled and 1 or nil end',
+    'if flag == nil then flag = enabled and 1 or other end',
+    'if flag == nil and enabled then flag = enabled and 1 or 0 end',
+    'if flag == nil then flag = enabled and 1 or 0 end\nflag = other',
+} do
+    expectFieldReturnType(([[
+---@type integer?
+local flag
+---@type integer?
+local other
+{}
+return flag
+]]) % { update }, 'integer | nil')
+end
+
 for _, update in ipairs {
     'if enabled then replacement = nil end\nname = replacement',
     'if enabled then name = replacement end',
@@ -84,6 +138,50 @@ local function expectFieldReads(code, expected, options)
         end
     end
     lt.assertEquals(index, #expected, code)
+end
+
+do
+    local classify = [[
+---@overload fun(x: nil): 'absent'
+---@overload fun(x: boolean): 'boolean'
+---@overload fun(x: table): 'object'
+local function classify(x) end
+---@type { part?: table, other?: table }
+local data
+]]
+    expectFieldReads(classify .. [[
+if classify(data and data.part) == 'object' then
+    local part = data['part']
+    local other = data.other
+    consume()
+    return data.part
+end
+return data.part
+]], { 'table | nil', 'table', 'table | nil', 'table | nil', 'table | nil' })
+    expectFieldReads(classify .. [[
+if classify(data.part) == 'object' then
+    consume(data.part, mutate(), data.part)
+end
+]], { 'table | nil', 'table', 'table | nil' })
+    expectFieldReads(classify .. [[
+if classify(data.part) == 'object' then
+    local function later()
+        return data.part
+    end
+end
+]], { 'table | nil', 'table | nil' })
+    expectFieldReads(classify .. [[
+if classify(data.part) == 'absent' then
+    return data.part
+end
+return data.part
+]], { 'table | nil', 'nil', 'table' })
+    expectFieldReads(classify .. [[
+if classify(data.part) == 'object' then
+    data.other = nil
+    return data.part
+end
+]], { 'table | nil', 'table' })
 end
 
 expectFieldReturnType([[
@@ -1032,6 +1130,65 @@ local function expectReadTypes(code, expected, options, name)
 end
 
 do
+    local function checkSetter(setter, expected)
+        expectReadTypes([[
+---@type fun()?
+local value
+local function use(run)
+    if not value then return end
+    run()
+    local after = value
+    return after
+end
+]] .. setter, { expected }, nil, 'after')
+    end
+    checkSetter([[
+---@param f fun()
+local function set(f) value = f end
+]], 'function')
+    checkSetter([[
+local function set() value = function() end end
+]], 'function')
+    for _, setter in ipairs {
+        'local function set(f) value = f end',
+        '---@param f fun()?\nlocal function set(f) value = f end',
+        '---@param f? fun()\nlocal function set(f) value = f end',
+        '---@param f any\nlocal function set(f) value = f end',
+        '---@overload fun()\n---@param f fun()\nlocal function set(f) value = f end',
+        '---@param f fun()\nlocal function set(f) f = nil; value = f end',
+        '---@param f fun()\nlocal function set(f) value = f end\nlocal function clear() value = nil end',
+        'local function set() value = get() end',
+    } do
+        checkSetter(setter, 'function | nil')
+    end
+end
+
+expectReadTypes([[
+---@type boolean?
+local value
+local function set() value = false end
+local function use(run)
+    if value then
+        print(run(), value)
+        return value
+    end
+end
+]], { 'boolean | nil', 'boolean | nil', 'boolean', 'boolean' })
+
+expectReadTypes([[
+---@type boolean?
+local value
+local function set() value = true end
+local function use(run)
+    if value then
+        value = nil
+        run()
+        return value
+    end
+end
+]], { 'boolean | nil', 'boolean | nil', 'true', 'boolean | nil' })
+
+do
     local options = { version = 'Lua 5.1', jit = true, enableLuaJITExtensions = true }
     local prefix = '---@param value string?\nlocal function f(value)\n'
     expectReadTypes(prefix .. 'return value ? value : value end', { 'string | nil', 'string', 'nil' }, options)
@@ -1641,6 +1798,34 @@ check(nil, value)
 return value
 ]], { 'string | false | nil', 'string | false | nil' })
 
+do
+    local assertion = [[
+---@class Unit
+---@class Summon: Unit
+---@class Pet: Summon
+---@class Hero: Unit
+---@param checked Unit
+---@narrow checked Summon
+local function requireSummon(checked) end
+]]
+    for _, case in ipairs {
+        { 'Unit', 'Summon' },
+        { 'Summon', 'Summon' },
+        { 'any', 'Summon' },
+        { 'Pet', 'Pet' },
+        { 'Hero | Summon', 'Summon' },
+        { 'Hero', 'Hero' },
+    } do
+        expectReadTypes(assertion .. '---@type ' .. case[1] .. [[
+
+local value
+requireSummon(value)
+return value
+]], { case[1], case[2] })
+    end
+end
+
+
 local stringAssertion = [[
 ---@narrow checked string
 local function check(checked) end
@@ -2069,6 +2254,116 @@ value = nil
 return value
 ]], 'CastBase | CastDerived')
 
+do
+    local vm = newVM()
+    local function expectCaptured(body, expected)
+        local code = '---@param value string?\nlocal function test(value)\n' .. body .. '\nend'
+        local ast = snapshot.parse(code)
+        lt.assertEquals(#ast.errors, 0, code)
+        vm:publish('cast.lua', ast)
+        local count = 0
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'return' and ast.data[ast.first[node]] == 'value' then
+                local result, complete = vm:evaluate('cast.lua', ast.first[node])
+                lt.assertEquals(complete, true, code)
+                count = count + 1
+                lt.assertEquals(ls.vm.viewValue(result), expected[count], code)
+            end
+        end
+        lt.assertEquals(count, #expected, code)
+    end
+    expectCaptured([[
+---@cast value string
+return function () return value end
+]], { 'string' })
+    expectCaptured([[
+if value then
+    local before = function () return value end
+    ---@cast value number?
+    local after = function () return value end
+    if value then
+        return function () return function () return value end end
+    end
+end
+]], { 'string', 'number | nil', 'number' })
+    expectCaptured([[
+---@cast value string
+return function ()
+    ---@cast value +?
+    local child = function () return value end
+    ---@cast value integer
+    return value
+end
+]], { 'string | nil', 'integer' })
+    expectCaptured([[
+if value then
+    return function ()
+        ---@cast value string?
+        return value
+    end
+end
+]], { 'string | nil' })
+    expectCaptured([[
+if flag then
+    ---@cast value string
+end
+return function () return value end
+]], { 'string | nil' })
+    expectCaptured([[
+---@cast value string
+if value == 'ok' then
+    return function () return value end
+end
+]], { '"ok"' })
+    expectCaptured([[
+---@overload fun(v: number): 'number'
+---@overload fun(v: string): 'string'
+local function category(v) end
+---@cast value string | number
+if category(value) == 'string' then
+    local function first() return function () return value end end
+    local function second()
+        ---@cast value number
+        return value
+    end
+end
+]], { 'string', 'number' })
+    expectCaptured([[
+local function read() return value end
+---@cast value string
+return read
+]], { 'string | nil' })
+    expectCaptured([[
+---@cast value string
+local function read() return value end
+---@cast value number
+return read
+]], { 'string' })
+    expectCaptured([[
+---@cast value string
+return function (value)
+    return value
+end
+]], { 'any' })
+    expectCaptured([[
+value = other
+---@cast value string
+return function () return value end
+]], { 'string' })
+    expectCaptured([[
+---@cast value string
+local function read() return value end
+if flag then value = nil end
+return read
+]], { 'string | nil' })
+    expectCaptured([[
+---@cast value string
+local function read() return value end
+local function reset() value = nil end
+return read, reset
+]], { 'string | nil' })
+end
+
 expectReadTypes([[
 ---@type table?
 local value
@@ -2408,6 +2703,21 @@ local function outer(source, value)
 end
 
 expectReadTypes([[
+---@class PlayerId: integer
+
+---@overload fun(id: string): string
+---@overload fun(id: PlayerId): boolean
+local function lookup(id) end
+local id <const> = 123
+do
+    local value = lookup(123)
+    print(value)
+end
+local value = lookup(id)
+return value
+]], { 'boolean', 'boolean' })
+
+expectReadTypes([[
 ---@class EntityId: integer
 ---@class PlayerId: EntityId
 ---@overload fun(v: number): 'number'
@@ -2418,3 +2728,74 @@ local value
 if category(value) == 'string' then return end
 return value
 ]], { 'PlayerId | string', 'PlayerId' })
+
+do
+    local vm = newVM()
+    local function check(source, nullable)
+        local ast = snapshot.parse(source)
+        lt.assertEquals(#ast.errors, 0, source)
+        vm:publish('forward.lua', ast)
+        local count = 0
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'call' and ast.data[ast.first[node]] == 'later' then
+                local callee, complete = vm:evaluate('forward.lua', ast.first[node])
+                lt.assertEquals(complete, true, source)
+                local signature, present, hasNil = ls.vm.splitNil(callee)
+                lt.assertEquals(hasNil, nullable, source)
+                assert(present and ls.vm.isSignature(signature), source)
+                lt.assertEquals(signature.parameters[1].type, 'integer', source)
+                lt.assertEquals(signature.returns[1].type, 'string', source)
+                count = count + 1
+            end
+        end
+        lt.assertEquals(count, 1, source)
+    end
+    local prefix = [[
+local later
+local function read() return later(1) end
+]]
+    local definition = [[
+---@param value integer
+---@return string
+function later(value) return read() end
+]]
+    check(prefix .. definition, false)
+    check(prefix .. 'register(read)\n' .. definition, false)
+    check(prefix .. 'register(read)\nread()\n' .. definition, true)
+    check(prefix .. 'register(read)\n' .. definition, false)
+end
+
+do
+    local vm = newVM()
+    local function check(source, expected, assumed)
+        local ast = snapshot.parse(source)
+        lt.assertEquals(#ast.errors, 0, source)
+        vm:publish('forward.lua', ast)
+        local graph = assert(vm:getGraph('forward.lua'))
+        local count = 0
+        for read, declaration in pairs(graph.definitions) do
+            if ast.data[read] == 'item' and not graph.localWriteTargets[read] then
+                local value, complete = vm:evaluate('forward.lua', read)
+                lt.assertEquals(complete, true, source)
+                lt.assertEquals(ls.vm.viewValue(value), expected, source)
+                lt.assertEquals(graph.assumedInitializations?[declaration], assumed, source)
+                count = count + 1
+            end
+        end
+        lt.assertEquals(count, 1, source)
+    end
+    local prefix = [[
+---@return string
+local function create() end
+local item
+local function read() return item end
+]]
+    check(prefix .. 'register(read)\nitem = create()', 'string', true)
+    check(prefix .. 'item = create()\nregister(read)', 'string')
+    check(prefix .. 'item = create()', 'string')
+    check(prefix .. 'register(read)\nread()\nitem = create()', 'nil | string')
+    check(prefix .. 'register(read)\nif flag then item = create() end', 'nil | string')
+    check(prefix .. 'register(read)\nitem = create()\nitem = nil', 'nil | string')
+    check(prefix .. 'register(read)\nitem = false', 'false', true)
+    check(prefix .. 'register(read)\nitem = create()', 'string', true)
+end

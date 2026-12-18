@@ -516,20 +516,21 @@ m.snapshot = private(function (detailed)
     end
 
     -- TODO: Lua 5.1中，主线程与_G都不在注册表里
+    local info = find(registry) or {}
     local result = private {
         name = formatName(registry),
         type = 'root',
-        info = find(registry),
+        info = info,
     }
     if not registry[1] then
-        result.info[#result.info+1] = private {
+        info[#info+1] = private {
             type = 'thread',
             name = 'main',
             info = findMainThread(),
         }
     end
     if not registry[2] then
-        result.info[#result.info+1] = private {
+        info[#info+1] = private {
             type = '_G',
             name = '_G',
             info = find(_G),
@@ -543,7 +544,7 @@ m.snapshot = private(function (detailed)
         ['function']  = getmetatable(function () end),
         ['thread']    = getmetatable(ccreate(function () end)),
     } do
-        result.info[#result.info+1] = private {
+        info[#info+1] = private {
             type = 'metatable',
             name = name,
             info = find(mt),

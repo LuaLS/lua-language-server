@@ -1,0 +1,75 @@
+local nonNilNames = {
+    ['boolean'] = true, ['integer'] = true, ['number'] = true, ['string'] = true,
+    ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true,
+}
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param source integer
+---@return boolean
+local function requiredParameter(ast, graph, source)
+    local parameter = graph.parameters[source]
+    local node = parameter?.typeNode
+    if not node or parameter.grouped or graph.reassignedLocals[source] or graph.castTargets[source] then
+        return false
+    end
+    while ast.kind[node] == 'cat-paren' or ast.kind[node] == 'cat-described' do
+        node = ast.first[node]
+    end
+    local kind = ast.kind[node]
+    if kind ~= 'cat-function' and kind ~= 'cat-array' and kind ~= 'cat-table'
+    and kind ~= 'cat-tuple' and not (kind == 'cat-name' and nonNilNames[ast.data[node]]) then
+        return false
+    end
+    local annotation = graph.signatures[parameter.functionNode]
+    local group = ast.annotationGroups[annotation]
+    local required = false
+    while group and annotation and ast.annotationGroups[annotation] == group do
+        if ast.kind[annotation] == 'cat-overload' then return false end
+        if ast.kind[annotation] == 'cat-param' then
+            local entry = ast.first[annotation]
+            while entry do
+                if ast.next[ast.first[entry]] == parameter.typeNode then
+                    required = ast.data[entry] ~= 'optional'
+                end
+                entry = ast.next[entry]
+            end
+        end
+        annotation = ast.next[annotation]
+    end
+    return required
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param target integer
+---@return boolean
+local function nonNilWrite(ast, graph, target)
+    local node = graph.declaredInitializers[target]
+    if not node then return false end
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    local kind = ast.kind[node]
+    if kind == 'read' then
+        local source = graph.definitions[node]
+        return source ~= nil and requiredParameter(ast, graph, source)
+    end
+    return kind == 'function' or kind == 'table' or kind == 'string'
+        or kind == 'integer' or kind == 'float' or kind == 'boolean'
+end
+
+--- 汇总可能被闭包重绑的局部变量，只有每次写入都确定非空时才保留判空结果。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@return table<integer, boolean>?
+return function (ast, graph)
+    if not next(graph.capturedWrites) then return nil end
+    local writes = {}
+    for target in pairs(graph.localWriteTargets) do
+        local declaration = graph.definitions[target]
+        if declaration and graph.capturedWrites[declaration] and not graph.castTargets[declaration]
+        and writes[declaration] ~= false then
+            writes[declaration] = nonNilWrite(ast, graph, target)
+        end
+    end
+    return writes
+end

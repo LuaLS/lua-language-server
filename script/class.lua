@@ -366,6 +366,7 @@ function M.declare(name, super, superInit)
         return self
     end
 
+    ---@cast class Class.Base
     M._classes[name] = class
 
     setmetatable(class, mt)
@@ -722,7 +723,8 @@ function Config.init(self)
     end
     self.inited = true
     self:getInitOrder() -- 触发循环继承检查并构建 initOrder 缓存
-    self.extendsKeys = {}
+    local extendsKeys = {}
+    self.extendsKeys = extendsKeys
 
     local class = M._classes[self.name]
     for _, info in ipairs(self.extendsList) do
@@ -738,19 +740,19 @@ function Config.init(self)
         --复制父类的字段与 getter 和 setter
         for k, v in pairs(extends) do
             if not class[k] and not k:match '^__' then
-                self.extendsKeys[k] = true
+                extendsKeys[k] = true
                 class[k] = v
             end
         end
         for k, v in pairs(extends.__getter) do
             if not class.__getter[k] then
-                self.extendsKeys[k] = true
+                extendsKeys[k] = true
                 class.__getter[k] = v
             end
         end
         for k, v in pairs(extends.__setter) do
             if not class.__setter[k] then
-                self.extendsKeys[k] = true
+                extendsKeys[k] = true
                 class.__setter[k] = v
             end
         end

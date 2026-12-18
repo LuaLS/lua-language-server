@@ -933,6 +933,10 @@ end
 
 local m = {}
 
+function m.format(className, methodName)
+    return className.."."..methodName
+end
+
 local function split(str)
     local r = {}
     str:gsub("[^\n]+", function (w) r[#r+1] = w end)
@@ -1321,10 +1325,6 @@ function m.test(name)
     instanceSet[name] = instance
     instanceSet[#instanceSet+1] = name
     return instance
-end
-
-function m.format(className, methodName)
-    return className.."."..methodName
 end
 
 local function touch(file)

@@ -1,18 +1,39 @@
-local guide = require 'parser.guide'
 local assignment = require 'feature.diagnostic.assignment'
 
----@param value VM.Value
----@param short string
----@return string
-local function distinguish(value, short)
-    if ls.vm.asType(value)?.prototype then
-        return '(prototype) ' .. short
+---@param value? VM.Value
+---@return string?
+local function callbackView(value)
+    local union = ls.vm.asUnion(value)
+    if union and union.n == 2 then
+        for index = 1, 2 do
+            if union[index] == nil then
+                local view = callbackView(union[3 - index])
+                if view then return view .. ' | nil' end
+            end
+        end
     end
     if ls.vm.isSignature(value) then
         ---@cast value VM.Signature
         return (ls.vm.viewSignature(value):gsub('%s*\n%s*', ' '))
     end
-    return short
+    return nil
+end
+
+---@param actual? VM.Value
+---@param expected? VM.Value
+---@return string
+local function assignmentMessage(actual, expected)
+    local source, destination = ls.vm.viewValue(actual), ls.vm.viewValue(expected)
+    if source == destination then
+        if ls.vm.asType(actual)?.prototype then source = '(prototype) ' .. source end
+        if ls.vm.asType(expected)?.prototype then destination = '(prototype) ' .. destination end
+    end
+    local from = callbackView(actual)
+    if from then
+        local to = callbackView(expected)
+        if to then source, destination = from, to end
+    end
+    return ~'Cannot assign `{}` to `{}`.' % { source, destination }
 end
 
 --- 比较一次赋值的实际值与声明类型。
@@ -49,23 +70,12 @@ local function checkAssignment(param, callback, target, valueNode, declared)
             valueNode, actual = source.node, original
         end
     end
-    local ok = ls.vm.canAssign(vm, uri, valueNode, actual, expect, param.comparisons)
+    local ok, mismatch = ls.vm.canAssign(vm, uri, valueNode, actual, expect, param.comparisons)
     if ok ~= false then
         return
     end
-    local source, destination = ls.vm.viewValue(actual), ls.vm.viewValue(expect)
-    if source == destination then
-        source = distinguish(actual, source)
-        destination = distinguish(expect, destination)
-    end
-    local start, finish = guide.getRange(ast, target)
-    callback {
-        code    = 'assign-type-mismatch',
-        level   = 0,
-        start   = start,
-        finish  = finish,
-        message = ~'Cannot assign `{}` to `{}`.' % { source, destination },
-    }
+    local message = assignmentMessage(actual, expect)
+    callback(assignment.mismatch(ast, 'assign-type-mismatch', target, message, mismatch))
 end
 
 ---@async
@@ -123,19 +133,22 @@ local function assignTypeMismatchProvider(param, callback)
                     local vm = param.scope.vm
                     local expected, known, direction = ls.vm.getFieldExpectedValue(vm, param.uri, current)
                     local blocked = direction == 'readonly'
-                    if blocked or known and (direction == 'set' or direction == 'field') then
+                    if blocked or known and direction then
                         local actual, complete = vm:evaluate(param.uri, value)
-                        if blocked or complete and (direction == 'set' or actual ~= nil)
-                        and ls.vm.canAssign(vm, param.uri, value, actual, expected, param.comparisons) == false then
-                            local start, finish = guide.getRange(ast, ast.next[ast.first[current]])
-                            callback {
-                                code = 'assign-type-mismatch',
-                                level = 0,
-                                start = start,
-                                finish = finish,
-                                message = blocked and ~'Cannot assign to a read-only field.'
-                                    or ~'Cannot assign `{}` to `{}`.' % { ls.vm.viewValue(actual), ls.vm.viewValue(expected) },
-                            }
+                        local ok, mismatch
+                        if not blocked and complete and (direction == 'set' or actual ~= nil) then
+                            local assigned = actual
+                            if direction == 'element' and (ls.vm.asUnion(actual) or ls.vm.asType(actual)?.aliases) then
+                                local present, hasValue, hasNil = ls.vm.splitNil(actual)
+                                if hasNil and hasValue then assigned = present end
+                            end
+                            ok, mismatch = ls.vm.canAssign(vm, param.uri, value, assigned, expected, param.comparisons)
+                        end
+                        if blocked or ok == false then
+                            local message = blocked and ~'Cannot assign to a read-only field.'
+                                or assignmentMessage(actual, expected)
+                            local target = ast.next[ast.first[current]]
+                            callback(assignment.mismatch(ast, 'assign-type-mismatch', target, message, mismatch))
                         end
                     end
                 end

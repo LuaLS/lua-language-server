@@ -3,6 +3,7 @@ local memberNames = require 'vm.member-names'
 local annotation = require 'vm.annotation'
 local fieldKey = require 'vm.field-key'
 local initializer = require 'vm.class-initializer'
+local narrow = require 'vm.field-narrow'
 local fieldOverload = require 'vm.class-overload'
 local matchesDynamicField = fieldKey.matchesDynamicField
 local isDynamicFieldKey = fieldKey.isDynamicFieldKey
@@ -41,7 +42,18 @@ local function collectFieldEntries(ast, classNode, hidePrivate, nonPublicEntries
                     nonPublicEntries[entry] = visibility
                 end
                 if directions then
-                    directions[entry] = ast.data[annotation]
+                    local direction = ast.data[annotation]
+                    if not direction and ast.first[annotation] ~= entry then
+                        local child = ast.first[ast.first[annotation]]
+                        while child do
+                            if ast.data[child] == 'narrow' then
+                                direction = 'narrow'
+                                break
+                            end
+                            child = ast.next[child]
+                        end
+                    end
+                    directions[entry] = direction
                 end
                 entries[#entries+1] = entry
             end
@@ -52,7 +64,7 @@ local function collectFieldEntries(ast, classNode, hidePrivate, nonPublicEntries
 end
 
 --- 只复用快照内的声明位置。泛型绑定和字段值仍按查询上下文计算。
----@alias VM.FieldIndex { all: integer[], named: table<string, integer[]>, nonPublic: table<integer, LuaParser.Visibility>, hasIndex: boolean }
+---@alias VM.FieldIndex { all: integer[], named: table<string, integer[]>, directions: table<integer, string>, nonPublic: table<integer, LuaParser.Visibility>, hasIndex: boolean }
 ---@type table<LuaParser.Ast | VM.MemberPermissions, table<integer, VM.FieldIndex>>
 local entriesBySnapshot = setmetatable({}, { __mode = 'k' })
 
@@ -112,18 +124,19 @@ end
 ---@return integer[]? overloads
 ---@return LuaParser.Visibility? nonPublic
 ---@return boolean? accessor
+---@return string? mode
 local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, options, permissions)
     local index = fieldIndex(ast, classNode, hidePrivate, permissions)
     local entries = index.named[key]
     if not entries then
         return nil
     end
-    local field, optional, nameNode, overloads, nonPublic, accessor
+    local field, optional, nameNode, overloads, nonPublic, accessor, mode
     for _, entry in ipairs(entries) do
         local name = ast.first[entry]
         local value = ast.next[name] or false
         local direction = index.directions[entry]
-        if direction then
+        if direction and direction ~= 'narrow' then
             options?.onDirection?(direction)
             if options?.prototype and direction ~= 'readonly'
             or options?.writing and direction == 'get'
@@ -135,6 +148,7 @@ local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, o
             field, optional, nameNode = value, ast.data[entry] == 'optional', name
             nonPublic = trackNonPublic and index.nonPublic[entry] or nil
             accessor = direction == 'get' or direction == 'set'
+            mode = direction
         end
         if ast.kind[field] == 'cat-function' and ast.kind[value] == 'cat-function' then
             overloads = overloads or {}
@@ -142,7 +156,7 @@ local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, o
         end
         ::continue::
     end
-    return field, optional, nameNode, overloads, nonPublic, accessor
+    return field, optional, nameNode, overloads, nonPublic, accessor, mode
 end
 
 ---@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, injectedOwner?: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type, group?: integer }
@@ -549,11 +563,13 @@ end
 ---@param queryStatus? boolean
 ---@param arguments? VM.ValuePack
 ---@param options? VM.ClassFieldOptions
+---@param readUri? Uri
+---@param readNode? integer
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
 ---@return true? hidden
-local function evaluateClassField(vm, classes, key, queryStatus, arguments, options)
+local function evaluateClassField(vm, classes, key, queryStatus, arguments, options, readUri, readNode)
     local declaredOnly = options?.source == 'declarations'
     local writesOnly = options?.source == 'writes'
     local onDefinitions = options?.onDefinitions
@@ -675,7 +691,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             local declaration = target.declaration
             local source = declaration.uri
             local ast = assert(vm.files[source])
-            local field, optional, nameNode, overloads, nonPublic, accessor
+            local field, optional, nameNode, overloads, nonPublic, accessor, mode
             local base = not target.shape and ast.kind[declaration.node] == 'class'
                 and annotation.declarationBody(ast, declaration.node)
             local shapeField
@@ -689,7 +705,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                         end
                     end
                 else
-                    field, optional, nameNode, overloads, nonPublic, accessor = declaredField(
+                    field, optional, nameNode, overloads, nonPublic, accessor, mode = declaredField(
                         ast, declaration.node, key, hideInheritedPrivate and target.parent ~= nil,
                         methods ~= nil or hideNonPublic or canAccess ~= nil,
                         not methods and options or nil, vm.memberPermissions[source]
@@ -752,6 +768,10 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     members:add(value)
                     members:add(nil)
                     value = members:result()
+                end
+                if  complete and nameNode and readUri and readNode and type(key) == 'string' and not options?.writing
+                and (not mode or mode == 'narrow') and not options?.prototype then
+                    value = narrow.read(vm, readUri, readNode, key, value, mode == 'narrow')
                 end
                 return value, complete, 'found'
             end
@@ -893,6 +913,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     inferred:add(value)
                     ::continue::
                 end
+            end
+            if inferred.n == 1 and inferred[1] == nil and not annotated then
+                return initializer.readPlaceholder(vm, selectedWrites, key, readUri, readNode), true, 'found'
             end
             if inferred.n > 0 then
                 return inferred:result(), true, 'found'
@@ -1147,10 +1170,13 @@ end
 ---@return VM.FieldStatus
 ---@param both? boolean
 ---@param prototype? boolean
-local function record(vm, classes, name, arguments, aliasVisits, source, both, prototype)
+---@param publicOnly? boolean
+local function record(vm, classes, name, arguments, aliasVisits, source, both, prototype, publicOnly)
     local sources, optional, accessor, readonly
-    local value, resolved, status = evaluateClassField(vm, classes, name, false, arguments, {
+    local value, resolved, status, hidden = evaluateClassField(vm, classes, name, false, arguments, {
         prototype = prototype,
+        hideNonPublic = publicOnly,
+        viewWrites = publicOnly and 'all' or nil,
         onDirection = function (direction)
             if direction == 'readonly' then
                 readonly = true
@@ -1173,6 +1199,7 @@ local function record(vm, classes, name, arguments, aliasVisits, source, both, p
         local write, complete, writeStatus = evaluateClassField(vm, classes, name, false, arguments, {
             writing = true,
             source = 'declarations',
+            hideNonPublic = publicOnly,
             aliasVisits = aliasVisits,
             onDirection = function (direction)
                 if direction == 'readonly' then
@@ -1182,7 +1209,7 @@ local function record(vm, classes, name, arguments, aliasVisits, source, both, p
         })
         if complete and writeStatus == 'found' and not blocked then
             field.write = write
-            if status == 'missing' then
+            if status == 'missing' or hidden then
                 field.writeOnly = true
                 field.value = write
                 resolved = true
@@ -1192,11 +1219,25 @@ local function record(vm, classes, name, arguments, aliasVisits, source, both, p
         end
     end
     if not resolved then
-        return nil, status
+        return nil, hidden and 'missing' or status
     end
     field.accessor = accessor
     field.readonly = field.readonly or readonly
     return field, status
+end
+
+--- 为结构比较按名读取公开成员，包括由赋值推断的字段和方法。
+---@param source VM.Type
+---@param name string
+---@return VM.RecordField?
+---@return boolean complete
+function ls.vm.getPublicRecordField(source, name)
+    local owner = source.owner
+    if not owner or owner.valueGeneration ~= source.generation or not source.classes then
+        return nil, false
+    end
+    local field, status = record(owner, source.classes, name, source.arguments, nil, nil, true, source.prototype, true)
+    return field, field ~= nil or status == 'missing'
 end
 
 return {

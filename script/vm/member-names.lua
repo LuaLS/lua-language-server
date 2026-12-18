@@ -72,7 +72,7 @@ local function field(ast, annotation)
     if ast.kind[modifier] ~= 'cat-visibility' then return modifier end
     local entry = ast.next[modifier]
     local visibility = ast.data[modifier]
-    if visibility == 'public' and ast.data[annotation] then
+    if visibility == 'public' and ast.first[modifier] then
         local child = ast.first[modifier]
         while child do
             if ast.data[child] == 'public' then return entry, 'public' end

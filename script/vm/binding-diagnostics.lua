@@ -166,7 +166,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
             local child = ast.first[statement]
             if kind == 'label' and child then
                 local nameNode = child
-                graph.labelTargets[nameNode] = nameNode
+                assert(graph.labelTargets)[nameNode] = nameNode
                 local name = ast.data[nameNode]
                 local previous = scope.labels[name]
                 if previous then
@@ -443,7 +443,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
             local nameNode = assert(ast.first[jump.node])
             addDiagnostic(graph, 'NO_VISIBLE_LABEL', nameNode)
         else
-            graph.labelTargets[ast.first[jump.node]] = label.node
+            assert(graph.labelTargets)[ast.first[jump.node]] = label.node
             local _, labelFinish = guide.getRange(ast, label.statement)
             local jumpLocals = {}
             for _, localNode in ipairs(jump.locals) do

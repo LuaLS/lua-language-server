@@ -494,7 +494,7 @@
 
 ## 诊断：函数自然落尾区分返回契约与显式退出
 
-- 断言：两条诊断只报告正常可达的自然落尾。显式签名要求必需返回时报告 `missing-return`；可空签名不要求显式返回。未声明返回契约时，任一可达出口带值且另有路径自然落尾，报告 `implicit-return`（默认 Warning，可单独关闭）。裸 `return` 与 `return nil` 的出口不报告；裸返回不掩盖其他自然落尾。只有零值或未知返回数量的调用、不可达返回及内层函数的返回不作带值证据。确定不落尾的循环与已知 `noreturn` 不报告。对用于明确无值出口的尾部裸 `return` 不同时报告 `redundant-return`。
+- 断言：两条诊断只报告正常可达的自然落尾。显式签名要求必需返回时报告 `missing-return`；可空签名不要求显式返回。未声明返回契约时，任一可达出口带值且另有路径自然落尾，报告 `implicit-return`（2026-12-19 默认等级从 Warning 改为 Hint，可单独配置或关闭）。裸 `return` 与 `return nil` 的出口不报告；裸返回不掩盖其他自然落尾。只有零值或未知返回数量的调用、不可达返回及内层函数的返回不作带值证据。确定不落尾的循环与已知 `noreturn` 不报告。对用于明确无值出口的尾部裸 `return` 不同时报告 `redundant-return`。
 - 证据：`test/feature/diagnostic-vm.lua`（两码区分与精确范围、级别、独立关闭、可空返回契约、裸或显式 nil 与自然落尾共存、零值或未知调用、不可达分支、嵌套函数和 `noreturn`）；`test/vm/evaluation.lua`（自然落尾的返回推断仍保留 `nil`）。
 - 代码：`script/feature/diagnostic/return-visitor.lua`、`script/feature/diagnostic/providers/missing-return.lua`（当时另有冗余空返回检查，2026-12-16 已移除）；复用 `script/vm/flow.lua` 的 `returnFlows` 和正常出口复核。
 - 状态：成立（2026-12-11）；全量启用测试通过。

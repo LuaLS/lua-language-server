@@ -386,6 +386,85 @@ await session('utf-8', 'single', async ({ change, waitFor, uri }) => {
     assert.deepEqual(vararg.tags, [1])
     assert.deepEqual(vararg.range, { start: pos(0, 17), end: pos(0, 20) })
 })
+await session('utf-16', 'pull', async ({ request, change, textDocument }) => {
+    const code = 'type-assumed-initialized'
+    const lines = [
+        '#!/usr/bin/env lua',
+        '---@param callback fun()',
+        '---@return string',
+        'local function create(callback) end',
+        'do',
+        '    local timer',
+        '    timer = create(function () return timer:lower() end)',
+        'end',
+    ]
+    const check = async (source, version) => {
+        change(source, version)
+        return (await request('textDocument/diagnostic', { textDocument })).items
+    }
+    const actions = (diag, only = 'quickfix') => request('textDocument/codeAction', {
+        textDocument, range: diag.range, context: { only: [only], diagnostics: [diag, diag] },
+    })
+    const edit = action => action.edit.documentChanges[0].edits[0]
+    const source = lines.join('\r\n')
+    const items = await check(source, 2)
+    const hint = items.find(d => d.code === code)
+    assert.equal(hint.message, 'LuaLS assumes `timer` is initialized when the closure runs.')
+    assert.equal(hint.severity, 4)
+    assert.equal(hint.tags, undefined)
+    assert.deepEqual(hint.range, { start: pos(5, 10), end: pos(5, 15) })
+    const fixes = await actions(hint)
+    assert.equal(fixes.length, 2)
+    for (const action of fixes) {
+        assert.equal(action.kind, 'quickfix')
+        assert.equal(action.edit.documentChanges[0].textDocument.version, 2)
+        assert.deepEqual(action.diagnostics, [hint])
+    }
+    const [line, file] = fixes.map(edit)
+    assert.deepEqual(line, { range: { start: pos(5, 0), end: pos(5, 0) }, newText: '    ---@diagnostic disable-next-line: ' + code + '\r\n' })
+    assert.deepEqual(file, { range: { start: pos(1, 0), end: pos(1, 0) }, newText: '---@diagnostic disable: ' + code + '\r\n' })
+    assert.equal((await actions({ ...hint, source: 'Other' }))?.length ?? 0, 0)
+    assert.equal((await actions({ ...hint, code: 'bad\ncode' }))?.length ?? 0, 0)
+    assert.equal((await actions(hint, 'refactor'))?.length ?? 0, 0)
+    const apply = ({ range, newText }) => lines.map((s, i) => i === range.start.line ? newText + s : s).join('\r\n')
+    for (const [i, fix] of [line, file].entries()) {
+        const updated = await check(apply(fix), 3 + i)
+        assert.ok(!updated.some(d => [code, 'type-need-check-nil', 'unknown-diag-code'].includes(d.code)))
+        const hover = await request('textDocument/hover', { textDocument, position: pos(7, 39) })
+        assert.match(hover.contents.value, /string/)
+        assert.doesNotMatch(hover.contents.value, /nil/)
+    }
+    const previous = '---@diagnostic disable-next-line: unused-local'
+    const globals = await check(previous + '\nlocal x = UnknownGlobal', 5)
+    const diag = globals.find(d => d.code === 'undefined-global')
+    const [extend, top] = (await actions(diag)).map(edit)
+    const end = pos(0, previous.length)
+    assert.deepEqual(extend, { range: { start: end, end }, newText: ', undefined-global' })
+    assert.equal(top.newText, '---@diagnostic disable: undefined-global\n')
+    assert.deepEqual(await check(previous + extend.newText + '\nlocal x = UnknownGlobal', 6), [])
+    const pair = ['FirstMissing()', 'SecondMissing()']
+    const unknowns = (await check(pair.join('\n'), 7)).filter(d => d.code === 'undefined-global')
+    assert.equal(unknowns.length, 2)
+    const all = await request('textDocument/codeAction', {
+        textDocument, range: { start: pos(0, 0), end: pos(1, pair[1].length) },
+        context: { only: ['quickfix'], diagnostics: unknowns },
+    })
+    assert.equal(all.length, 3)
+    const suppress = all.map(edit).find(e => e.range.start.line === 1)
+    const one = await check(pair[0] + '\n' + suppress.newText + pair[1], 8)
+    assert.deepEqual(one.map(d => d.range.start.line), [0])
+    assert.deepEqual(await check(top.newText + pair.join('\n'), 9), [])
+    const bad = 'local broken = )'
+    const syntax = (await check(bad, 10)).find(d => d.code.startsWith('syntax-'))
+    const [hideSyntax] = (await actions(syntax)).map(edit)
+    assert.equal(hideSyntax.newText, '---@diagnostic disable-next-line: ' + syntax.code + '\n')
+    assert.ok(!(await check(hideSyntax.newText + bad, 11)).some(d => d.code === syntax.code))
+    const multiline = 'local text = [[first\nsecond]]; Missing(text)'
+    const inside = (await check(multiline, 12)).find(d => d.code === 'undefined-global')
+    assert.deepEqual((await actions(inside)).map(edit), [top])
+    console.log('forward locals and diagnostic quick fixes passed')
+})
+
 await session('utf-16', 'pull', async ({ request, notify, events, textDocument, folder }) => {
     const added = { uri: folder + '/nested', name: 'nested' }
     const folders = (added, removed) => notify('workspace/didChangeWorkspaceFolders', { event: { added, removed } })

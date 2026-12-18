@@ -151,9 +151,10 @@ end
 function M.alias(vm, source, id, event, body, uri, c)
     local ast = vm.files[source]
     if not ast then return false end
-    vm.metaAliases = vm.metaAliases or ls.util.weakKTable()
-    local entries = vm.metaAliases[ast] or {}
-    vm.metaAliases[ast] = entries
+    local aliases = vm.metaAliases or ls.util.weakKTable()
+    vm.metaAliases = aliases
+    local entries = aliases[ast] or {}
+    aliases[ast] = entries
     local key = event .. id
     local entry = entries[key]
     if not entry then

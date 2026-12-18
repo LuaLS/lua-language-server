@@ -59,3 +59,8 @@
 - 证据：`test/feature/hover.lua`、`test/lsp/completion.lua`、`test/feature/completion-vm.lua`。在 DM44 的 Insiders 窗口输入成员前缀，确认候选右侧类型、函数中文说明、接受补全和随后的参数提示。CLI 对同一会话的控制关键字查询无悬浮结果。
 - 代码：`script/feature/hover.lua`、`script/feature/documentation.lua`、`script/feature/completion/metadata.lua`、`script/language-server/capability/language-features/completion-resolve.lua`。
 - 状态：定向测试和编辑器复查通过。
+
+## 说明段落与类调用签名（2026-12-19）
+
+- `test/feature/hover/class-call.lua` 区分工厂原型、实例、交集函数、调用操作符和继承重载。工厂实例不再展示返回实例的构造重载。真正可调用的实例仍有签名。相同标签和说明只显示一次。
+- DM44 清理副本 stdio LSP 对照了 ApiManager2.lua 的 198、199 行和 bezier_trajectory.lua 的 252 行。LOCAL_PLAYER 的类型为 Player，预览不再列出私有的 LOCAL_PLAYER，原型仍有构造签名。Markdown 在说明文字与分隔线之间留空行，单行和多行说明都不会成为 Setext 标题。纯文本没有新增 Markdown 分隔线。

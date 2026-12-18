@@ -123,9 +123,17 @@ M.register {
 
 M.register {
     'redefined-local',
+    'type-assumed-initialized',
 } {
     severity = 'Hint',
     status   = 'Opened',
+}
+
+M.register {
+    'implicit-return',
+} {
+    severity = 'Hint',
+    status   = 'Any',
 }
 
 M.register {
@@ -257,7 +265,6 @@ M.register {
 
 M.register {
     'missing-return',
-    'implicit-return',
     'missing-fields',
 } {
     severity = 'Warning',

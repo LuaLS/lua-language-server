@@ -54,10 +54,11 @@ function M:beginGraphBatch(count)
     end
     local pool = parserPool(self)
     if pool.num > 1 then
-        self.graphBatch = New 'Scope.GraphBatch' (self, pool)
+        local batch = New 'Scope.GraphBatch' (self, pool)
+        self.graphBatch = batch
         if ls.server and native.packSnapshotColumn and self.config:get(self.uri, 'Lua.diagnostics.enable')
         and self.config:get(self.uri, 'Lua.diagnostics.workspaceRate') >= 100 then
-            self.graphBatch.shared = true
+            batch.shared = true
         end
     end
 end

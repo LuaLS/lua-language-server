@@ -232,9 +232,10 @@ end
 function ls.vm.signatureGlobals(vm, name, uri, offset)
     local candidates = vm:getDeclarations('write-key:' .. name)
     if not candidates or not vm:getDeclarations('writes:declaration') then return nil end
-    vm.checkingWrites = vm.checkingWrites or {}
-    if vm.checkingWrites[name] then return nil end
-    vm.checkingWrites[name] = true
+    local checking = vm.checkingWrites or {}
+    if checking[name] then return nil end
+    vm.checkingWrites = checking
+    checking[name] = true
     local results
     for source, calls in pairs(candidates) do
         local ast = assert(vm.files[source])
@@ -260,6 +261,6 @@ function ls.vm.signatureGlobals(vm, name, uri, offset)
         end
         ::continue::
     end
-    vm.checkingWrites[name] = nil
+    checking[name] = nil
     return results
 end

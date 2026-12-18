@@ -143,7 +143,7 @@ function M.diagnostic(param, accept, enabled)
     end
     run('diagnostic', param, accept, enabled)
     require 'metaprogram.faults'.diagnostics(vm, param.uri, accept)
-    for _, entry in ipairs(vm.meta.files[param.uri] or {}) do
+    for _, entry in ipairs(vm.meta?.files[param.uri] or {}) do
         issue(entry, accept)
         performance.diagnostics(entry, accept)
     end

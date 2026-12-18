@@ -184,11 +184,15 @@ ls.capability.register('textDocument/codeAction', function (server, params, task
             edit = workspaceEdit.make(server, { [uri] = { { range = range, newText = text } } }),
         }
     end
-    local allErrors
+    local allErrors, disable
+    local quickfix = not params.context.only or ls.util.arrayHas(params.context.only, 'quickfix')
     for _, diag in ipairs(params.context.diagnostics) do
-        if owner and diag.code == 'metaprogram' and (not diag.source or diag.source == 'Lua')
-        and (not params.context.only or ls.util.arrayHas(params.context.only, 'quickfix')) then
-            local at = converter:at(diag.range.start)
+        if not quickfix then break end
+        if type(diag.code) ~= 'string' or diag.source and diag.source ~= 'Lua' then goto continue end
+        local start, finish = converter:at(diag.range.start), converter:at(diag.range['end'])
+        if start > last or finish < first then goto continue end
+        if owner and diag.code == 'metaprogram' then
+            local at = start
             require 'metaprogram.faults'.diagnostics(owner.vm, uri, function (item)
                 if item.start ~= at or item.message ~= diag.message then return end
                 local function offer(title, command)
@@ -204,12 +208,14 @@ ls.capability.register('textDocument/codeAction', function (server, params, task
                 end
             end)
         end
-        if diag.code == 'trailing-space' and (not diag.source or diag.source == 'Lua') then
-            local start, finish = converter:at(diag.range.start), converter:at(diag.range['end'])
-            if start <= last and finish >= first and document.text:sub(start + 1, finish):match('^[ \t]+$') then
-                add('删除行末空白', 'quickfix', diag.range, '', diag)
-            end
+        if diag.code == 'trailing-space' and document.text:sub(start + 1, finish):match('^[ \t]+$') then
+            add('删除行末空白', 'quickfix', diag.range, '', diag)
         end
+        disable = disable or edits.diagnosticDisables(ast, document)
+        disable(diag.code, start, function (title, offset, text)
+            add(title, 'quickfix', converter:range(offset, offset), text, diag)
+        end)
+        ::continue::
     end
     if last > first then
         local selected = document.text:sub(first + 1, last)

@@ -225,6 +225,7 @@ local template = {
     ['Lua.runtime.pathStrict']              = Type.Boolean >> false,
     ['Lua.runtime.meta']                    = Type.String >> '${version} ${language} ${encoding}',
     ['Lua.runtime.unicodeName']             = Type.Boolean,
+    ['Lua.runtime.enableLuaJITExtensions']  = Type.Boolean >> false,
     ['Lua.runtime.nonstandardSymbol']       = Type.Array(Type.String << {
                                                 '//', '/**/',
                                                 '`',
@@ -233,7 +234,9 @@ local template = {
                                                 '||', '&&', '!', '!=',
                                                 'continue',
                                                 '|lambda|',
-                                                '?.', '?:', '?[', '?(',
+                                                '?.', '?.(', '?.[', '?:', '?[', '?(',
+                                                '??', 'ternary', '~>>', '~>>=', '..=', '~=',
+                                                'const', '->', 'number_underscore',
                                             }),
     ['Lua.runtime.plugin']                  = Type.Or(Type.String, Type.Array(Type.String)) ,
     ['Lua.runtime.pluginArgs']              = Type.Or(Type.Array(Type.String), Type.Hash(Type.String, Type.String)),

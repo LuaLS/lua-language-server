@@ -968,6 +968,15 @@ local function expectReadTypes(code, expected, options, name)
     lt.assertEquals(index, #expected, code)
 end
 
+do
+    local options = { version = 'Lua 5.1', jit = true, enableLuaJITExtensions = true }
+    local prefix = '---@param value string?\nlocal function f(value)\n'
+    expectReadTypes(prefix .. 'return value ? value : value end', { 'string | nil', 'string', 'nil' }, options)
+    expectReadTypes(prefix .. 'return value ?? value end', { 'string | nil', 'nil' }, options)
+    expectReadTypes(prefix .. 'return !value || value end', { 'string | nil', 'string' }, options)
+    expectReadTypes(prefix .. 'return value != nil && value end', { 'string | nil', 'string' }, options)
+end
+
 local branchAssignment = [[
 ---@type any
 local input

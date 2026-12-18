@@ -40,12 +40,13 @@ Please help me move this project from V3 to V4. Follow https://github.com/LuaLS/
 
 The tables omit `Lua.`. Some old settings still pass schema validation even though their behavior changed.
 
+If you use `runtime.enableLuaJITExtensions` with `runtime.version` set to `LuaJIT`, keep both settings. See [LuaJIT syntax extensions](configuration.en.md#luajit-syntax-extensions) for individual options.
+
 ### Removed keys
 
 | V3 key | Migration |
 | --- | --- |
 | `runtime.special` | The declaration defines what a call does. Use [`Lua.ModName` and `Lua.Module<T>`](type-system.en.md#custom-loaders) for module names and return types |
-| `runtime.enableLuaJITExtensions` | This switch is absent in the preview. Check how your code parses. `runtime.nonstandardSymbol` covers specific supported symbols only |
 | `workspace.dofileRoots` | There is no separate search root for `dofile`. `workspace.library` makes declarations visible but does not restore path jumps or return types for `dofile` |
 | `completion.requireFunction` | Auto import writes `require`. Edit the call if you use a custom loader |
 | `completion.maxSuggestCount` | The new completion code has no setting for the old limit |

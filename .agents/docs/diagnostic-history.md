@@ -2,6 +2,8 @@
 
 ## VM 重写
 
+- 2026-12-18 [LuaJIT 扩展常量](../skills/luals-server-dev/references/facts/binding-diagnostics.md)已覆盖同名重声明、捕获后写入和常量函数写入。标准 Lua 只读局部变量的遮蔽规则保持不变。
+
 - 2026-12-18 [实参末尾的空返回](../skills/luals-server-dev/references/facts/returns.md)与记录分号修复后，重放 618 条 V3 历史类型用例。两个读点的类型变化均符合原断言，其余 616 条与 V4 首轮结果一致。
 
 - 2026-12-18 [复合赋值及重复方法](../skills/luals-server-dev/references/facts/binding-diagnostics.md)和[记录字段分隔](../skills/luals-server-dev/references/facts/annotations.md)已对照 V3 差异复测。含故意错误的 46 份样例由 30 条降到 25 条，保留未抑制的重复定义。

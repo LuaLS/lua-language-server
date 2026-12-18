@@ -6,6 +6,31 @@
 
 ## Requirements
 
+### Requirement: 按运行时配置启用 LuaJIT 扩展语法
+
+解析器 SHALL 在 `runtime.version` 为 `LuaJIT` 且 `runtime.enableLuaJITExtensions` 为真时启用 V3 的扩展语法集合。开关 SHALL 默认为假。各版本均 SHALL 支持通过 `runtime.nonstandardSymbol` 独立启用单项，且总开关 SHALL 保留显式配置的其他语法。同时启用相互冲突的语法时，行为未定义。以下场景均以语法不冲突为前提。
+
+#### Scenario: 总开关与单项独立生效
+- **WHEN** 仅选择 LuaJIT，或在其他版本只打开总开关
+- **THEN** 解析器 SHALL 对未单独启用的扩展语法报告语法诊断
+- **WHEN** 用户只选择 `number_underscore` 和 `??`
+- **THEN** 数字分隔符和空值合并 SHALL 可用，三元表达式和箭头函数仍需另行启用
+
+#### Scenario: 兼容 V3 的语法组合
+- **WHEN** LuaJIT 项目开启总开关
+- **THEN** 快照 SHALL 支持带点号的安全访问和调用、空值合并、三元表达式、算术右移、复合赋值、逻辑别名、常量声明、循环继续、箭头函数及数字分隔符
+- **AND** 不带点号的安全调用、索引及方法、额外的注释语法和反引号字符串 SHALL 仍由各自的非标准符号控制
+
+#### Scenario: 扩展语法区分上下文
+- **WHEN** 同一文件用 `~=` 做语句中的异或赋值和表达式中的不等比较
+- **THEN** 解析器 SHALL 区分两种用途，VM SHALL 只对复合赋值写回结果
+- **AND** 空值合并 SHALL 保留左侧的假值，三元表达式 SHALL 保留被选分支的假值和空值
+- **AND** `const` 与 `continue` SHALL 仍可作标识符使用，扩展常量在有效作用域内被写入或重新声明时 SHALL 报告诊断
+
+#### Scenario: 编辑中切换扩展开关
+- **WHEN** 客户端修改已打开文件所在项目的扩展开关
+- **THEN** 语法诊断、定义和悬浮 SHALL 使用新选项重新解析的快照，无需编辑文件
+
 ### Requirement: 文件语法快照可序列化
 
 解析产物 SHALL 是可序列化的文件快照，以快照内节点 ID 表达节点信息和结构。字节位置 SHALL 与结构分存并对应同一快照；主线程 SHALL 能在不重建整棵对象树的情况下读取结构和位置。

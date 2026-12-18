@@ -486,6 +486,9 @@ function M:makeCompileOptions(uri)
     if version == 'LuaJIT' then
         options.version = 'Lua 5.1'
         options.jit = true
+        if self.config:get(uri, 'Lua.runtime.enableLuaJITExtensions') then
+            options.enableLuaJITExtensions = true
+        end
     elseif version and version ~= 'Lua 5.4' then
         options.version = version
     end

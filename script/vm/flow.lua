@@ -379,7 +379,7 @@ local function addTargetWrite(build, point, target)
         end
     end
     local kind = ast.kind[target]
-    if kind == 'field' or kind == 'method' then
+    if kind == 'field' or kind == 'safe-field' or kind == 'method' then
         local write = graph.fieldWritesByNode[target]
         if not write and graph.globalWrites?[target] then
             local global = graph.globalWrites[target]
@@ -417,6 +417,8 @@ end
 local function shortCircuit(ast, node)
     if ast.kind[node] == 'binary' then
         local operator = ast.data[node]
+        if operator == '&&' then return 'and' end
+        if operator == '||' then return 'or' end
         if operator == 'and' or operator == 'or' then
             return operator
         end
@@ -520,6 +522,34 @@ function evaluateFlow(build, point, node)
         addEvent(point, { kind = 'closure', node = node })
         return point
     end
+    if ast.kind[node] == 'ternary' then
+        local condition = ast.first[node]
+        local yes = ast.next[condition]
+        local no = ast.next[yes]
+        ---@type VM.FlowPoint
+        local whenTrue = { edges = {} }
+        ---@type VM.FlowPoint
+        local whenFalse = { edges = {} }
+        ---@type VM.FlowPoint
+        local joined = { edges = {} }
+        branch(build, point, condition, whenTrue, whenFalse)
+        connect(evaluateFlow(build, whenTrue, yes), joined)
+        connect(evaluateFlow(build, whenFalse, no), joined)
+        return joined
+    end
+    if ast.kind[node] == 'binary' and ast.data[node] == '??' then
+        local left = ast.first[node]
+        ---@type VM.FlowPoint
+        local right = { edges = {} }
+        ---@type VM.FlowPoint
+        local joined = { edges = {} }
+        local subject = subjectOf(build, left, true)
+        point = evaluateFlow(build, point, left)
+        connect(point, joined, subject, nonNil)
+        connect(point, right, subject, nilBit)
+        connect(evaluateFlow(build, right, ast.next[left]), joined)
+        return joined
+    end
     if shortCircuit(ast, node) then
         ---@type VM.FlowPoint
         local joined = { edges = {} }
@@ -614,7 +644,8 @@ end
 function branch(build, point, condition, onTrue, onFalse, checkFacts)
     checkFacts = checkFacts or build.unreachable ~= nil
     local ast = build.ast
-    while ast.kind[condition] == 'paren' or ast.kind[condition] == 'unary' and ast.data[condition] == 'not' do
+    while ast.kind[condition] == 'paren'
+       or ast.kind[condition] == 'unary' and (ast.data[condition] == 'not' or ast.data[condition] == '!') do
         if ast.kind[condition] == 'unary' then
             onTrue, onFalse = onFalse, onTrue
         end
@@ -670,7 +701,7 @@ function branch(build, point, condition, onTrue, onFalse, checkFacts)
         connect(point, onFalse, subject, falsy, nil, checkFacts)
         return
     end
-    if kind == 'binary' and (operator == '~=' or operator == '==') then
+    if kind == 'binary' and (operator == '~=' or operator == '!=' or operator == '==') then
         local right = ast.next[left]
         local value, isLiteral = literalOf(ast, right)
         local literalNode = right
@@ -2206,6 +2237,15 @@ end
 ---@return boolean? matches
 function ls.vm.filterTruth(value, wantTruthy)
     return filterValue(value, wantTruthy and (truthy | openRead) or falsy)
+end
+
+--- 按是否为 nil 筛选空值合并表达式的左值。
+---@param value? VM.Value
+---@param wantNil boolean
+---@return VM.Value? value
+---@return boolean? matches
+function ls.vm.filterNil(value, wantNil)
+    return filterValue(value, wantNil and nilBit or (nonNil | openRead))
 end
 
 --- 按读点仍有效的流事实收窄类型，冲突时保留原值。

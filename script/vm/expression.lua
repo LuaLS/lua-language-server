@@ -1,3 +1,5 @@
+local aliases = { ['&&'] = 'and', ['||'] = 'or', ['!'] = 'not', ['!='] = '~=' }
+
 local unaryOperators = {
     ['~'] = function (value) return ~value end,
     ['-'] = function (value) return -value end,
@@ -16,6 +18,10 @@ local binaryOperators = {
     ['~'] = function (left, right) return left ~ right end,
     ['<<'] = function (left, right) return left << right end,
     ['>>'] = function (left, right) return left >> right end,
+    ['~>>'] = function (left, right)
+        local signed = ((left & 0xFFFFFFFF) ~ 0x80000000) - 0x80000000
+        return signed // (1 << (right & 31))
+    end,
 }
 
 ---@param context VM.Evaluation
@@ -26,9 +32,10 @@ local binaryOperators = {
 ---@return VM.Value? value
 ---@return boolean complete
 local function evaluateLogical(context, uri, rightNode, operator, left)
+    local filter = operator == '??' and ls.vm.filterNil or ls.vm.filterTruth
     local wantTruthy = operator == 'or'
-    local kept, maySkip = ls.vm.filterTruth(left, wantTruthy)
-    local _, mayContinue = ls.vm.filterTruth(left, not wantTruthy)
+    local kept, maySkip = filter(left, wantTruthy)
+    local _, mayContinue = filter(left, not wantTruthy)
     if maySkip == nil or mayContinue == nil then
         return nil, false
     end
@@ -137,7 +144,7 @@ local function operate(context, uri, operator, left, right, unary)
     if not numeric(leftType) or not numeric(rightType) then
         return ls.vm.evaluateOperator(context, uri, operator, { left, right, n = 2 })
     end
-    local bitwise = operator == '&' or operator == '|' or operator == '~' or operator == '<<' or operator == '>>'
+    local bitwise = operator == '&' or operator == '|' or operator == '~' or operator == '<<' or operator == '>>' or operator == '~>>'
     local resultType = 'integer'
     if not bitwise then
         if operator == '/' or operator == '^' or leftType == 'float' or rightType == 'float' then
@@ -184,7 +191,25 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     if kind == 'paren' then
         return left, true
     end
-    if operator == 'and' or operator == 'or' or operator == 'not' then
+    if kind == 'ternary' then
+        local yes = ast.next[child]
+        local no = ast.next[yes]
+        local _, takeYes = ls.vm.filterTruth(left, true)
+        local _, takeNo = ls.vm.filterTruth(left, false)
+        if takeYes == nil or takeNo == nil then return nil, false end
+        if not takeYes and not takeNo then return ls.vm.typeValue('never'), true end
+        if not takeYes then return ls.vm.evaluateNode(context, uri, no) end
+        if not takeNo then return ls.vm.evaluateNode(context, uri, yes) end
+        local a, aComplete = ls.vm.evaluateNode(context, uri, yes)
+        local b, bComplete = ls.vm.evaluateNode(context, uri, no)
+        if not aComplete or not bComplete then return nil, false end
+        local members = ls.vm.createUnion()
+        members:add(a)
+        members:add(b)
+        return members:result(), true
+    end
+    operator = aliases[operator] or operator
+    if operator == 'and' or operator == 'or' or operator == 'not' or operator == '??' then
         return evaluateLogical(context, uri, ast.next[child], operator, left)
     end
     left, complete = ls.vm.expandAliases(left)

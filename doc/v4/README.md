@@ -40,12 +40,13 @@
 
 下表省略 `Lua.` 前缀。目录配置能通过 Schema 校验，并不保证旧行为仍会执行。
 
+使用 LuaJIT 扩展语法的项目可以保留原有的 `runtime.version` 和 `runtime.enableLuaJITExtensions`。也可以[逐项启用扩展语法](configuration.md#luajit-扩展语法)。
+
 ### 已移除的配置项
 
 | V3 配置 | 迁移方式 |
 | --- | --- |
 | `runtime.special` | 函数行为随声明绑定。用 [`Lua.ModName` 和 `Lua.Module<T>`](type-system.md#给自己的加载函数加注解) 描述模块名与加载结果 |
-| `runtime.enableLuaJITExtensions` | 预览版没有该总开关。先在目标版本检查现有文件。`runtime.nonstandardSymbol` 只涉及已支持的单项，不能直接等价替换 |
 | `workspace.dofileRoots` | 无专用搜索根。`workspace.library` 只解决声明可见性，不能恢复 `dofile` 的路径跳转和返回类型 |
 | `completion.requireFunction` | 自动导入生成 `require`。自定义加载函数需手动调整调用名 |
 | `completion.maxSuggestCount` | 新的候选收集不使用 V3 上限，无对应配置 |

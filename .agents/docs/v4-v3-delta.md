@@ -45,4 +45,10 @@ V3 相对分叉点增加的 18 个设置中，V4 清单缺少 `runtime.enableLua
 - `1f0e0f028` 后重放 618 例。与首轮相比只有两处提取的类型变化，`common.lua:3183` 中分号后的字段由 `any` 变为 `number`，`param_match.lua:55` 的尾部空返回由 `number` 变为 `boolean`，均符合原断言。其余 616 处结果保持原样，仍有首轮所列的差异。
 - 详细取舍见[交接](v4-handoff-2026-12-18.md)。
 
+### LuaJIT 扩展语法复测
+
+- 恢复 `runtime.enableLuaJITExtensions`，更新 `runtime.nonstandardSymbol`。原表中的 `~>>` 按 V3 的算术右移处理。配置和单项列表见[配置指南](../../doc/v4/configuration.md#luajit-扩展语法)。
+- 按 `3.19.4:test/parser_test/luajit_ext.lua` 的配置提取 121 份正反例，加上该版本的 14 份 LuaJIT 源码样本。直接解析与 `--check` 分别核对有无语法错误，均为 135 份符合预期。该对照不要求其他诊断为零，也不验证运行时能执行这些扩展。
+- 常驻回归覆盖解析、配置生成、求值、收窄和诊断。`test/lsp/stdio-restoration.mjs` 在已打开的同一文档中切换开关，核对语法诊断、定义位置和悬浮结果。
+
 首轮结果固定在上述提交，后续变化以[发布清单](v4-release.md)和[审查任务](code-review-tasks.md)为准。

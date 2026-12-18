@@ -67,6 +67,30 @@ local function expectReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+do
+    local options = { version = 'Lua 5.1', jit = true, enableLuaJITExtensions = true }
+    expectReturn('return false ?? 7', false, options)
+    expectReturn('return nil ?? 7', 7, options)
+    expectReturn('return true ? false : 1', false, options)
+    expectReturn('return true ? nil : 1', nil, options)
+    expectReturn('return false ? 1 : true ? 2 : 3', 2, options)
+    expectReturn('return false || true ? 3 : 4', 3, options)
+    expectReturn('return !1 && 2 || 3', 3, options)
+    expectReturnType('return 1 != 2', 'boolean', options)
+    expectReturnType('return 1 ~= 1', 'boolean', options)
+    expectReturn('return 0xFF_FF ~>> 8', 255, options)
+    expectReturn('return 0x8000_0000 ~>> 33', -1073741824, options)
+    expectReturn('local i = -8; i ~>>= 2; return i', -2, options)
+    expectReturn('local t = { x = 1 }; t?.x += 2; return t.x', 3, options)
+    expectReturn('local t = {}; t?.["x"] = 4; return t.x', 4, options)
+    expectReturn('local i = 5; i ~= 3; return i', 6, options)
+    expectReturnType('local s = "a"; s ..= "b"; return s', 'string', options)
+    expectReturn('const i = 0__x__1__0; return i', 16, options)
+    expectReturn('local f = || -> 11; return f()', 11, options)
+    expectReturn('local f = x -> x; return f(12)', 12, options)
+    expectReturn('const function f() return 13 end; return f()', 13, options)
+end
+
 -- 其他文件临时替换后恢复原函数，读取者仍能取得同一份签名。
 do
     local vm = newVM()

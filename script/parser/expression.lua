@@ -1,10 +1,10 @@
 local guide = require 'parser.guide'
 
 local binaryLevel = {
-    ['or'] = 1, ['||'] = 1,
+    ['or'] = 1, ['||'] = 1, ['??'] = 1,
     ['and'] = 2, ['&&'] = 2,
     ['<='] = 3, ['>='] = 3, ['<'] = 3, ['>'] = 3, ['~='] = 3, ['=='] = 3, ['!='] = 3,
-    ['|'] = 4, ['~'] = 5, ['&'] = 6, ['<<'] = 7, ['>>'] = 7,
+    ['|'] = 4, ['~'] = 5, ['&'] = 6, ['<<'] = 7, ['>>'] = 7, ['~>>'] = 7,
     ['..'] = 8, ['+'] = 9, ['-'] = 9,
     ['*'] = 10, ['//'] = 10, ['/'] = 10, ['%'] = 10,
     ['^'] = 12,
@@ -33,12 +33,13 @@ local rightAssociative = { ['..'] = true, ['^'] = true }
 ---@field parseComment fun(start: integer, token: string): integer?
 ---@field attachTrailingAsync fun(annotation: integer, start: integer)
 ---@field parseInlineAnnotation fun(payload: string, offset: integer, start: integer, finish: integer): integer?
----@field assignmentOperator fun(token?: string, position?: integer): (string?, integer?)
+---@field assignmentOperator fun(token?: string, position?: integer, statement?: boolean): (string?, integer?)
+---@field shortFunction fun(start: integer, token: string): integer
 ---@field functionBody fun(start: integer, finish: integer): integer
 ---@field allowsVarargs fun(): boolean
 
 ---@class LuaParser.SnapshotExpressions
----@field parse fun(minimum?: integer): integer? # 解析完整表达式。
+---@field parse fun(minimum?: integer, noMethod?: boolean, statement?: boolean): integer? # 解析完整表达式。
 ---@field list fun(previous?: integer, finish: integer): (integer?, integer) # 解析并链接逗号分隔的表达式。
 ---@field fieldAccess fun(base: integer, token: string, position: integer, start: integer, safe?: boolean): integer # 解析字段或方法访问。
 ---@field term fun(): integer? # 仅解析一个表达式项及其后缀。
@@ -75,7 +76,7 @@ local function create(context)
     ---@param start integer
     ---@return integer?
     local function numberLiteral(start)
-        local kind, value, finish, suffix = lexer:scanNumber(text, tokens, start, context.jit, report)
+        local kind, value, finish, suffix = lexer:scanNumber(text, tokens, start, context.jit, report, nonstandard.number_underscore)
         if not kind or not finish then
             return nil
         end
@@ -98,7 +99,7 @@ local function create(context)
         return add('string', start, finish, value)
     end
 
-    ---@type fun(minimum?: integer): integer?
+    ---@type fun(minimum?: integer, noMethod?: boolean, statement?: boolean): integer?
     local expression
 
     ---@param start integer
@@ -307,7 +308,12 @@ local function create(context)
                 report('expected-expression', token, start)
             end
             return literal
+        elseif (token == '|' or token == '||') and (nonstandard['->'] or nonstandard['|lambda|']) then
+            return context.shortFunction(start, token)
         elseif kind == 'Word' and not isReserved(token) then
+            if nonstandard['->'] and tokens:peek(1) == '->' then
+                return context.shortFunction(start, token)
+            end
             tokens:next()
             return add('read', start, start + #token, token)
         else
@@ -488,27 +494,58 @@ local function create(context)
         return false
     end
 
+    ---@param position integer
+    ---@return string? token
+    ---@return integer? start
+    local function safeSuffix(position)
+        local following, _, at = tokens:peek(1)
+        if at ~= position + 1 then return end
+        if following == '.' then
+            local token, _, start = tokens:peek(2)
+            local symbol = '?.'
+            if token == '[' and not text:find('^%[=*%[', start + 1) then
+                symbol = '?.['
+            elseif token == '(' or token == '{' or token == '"' or token == "'" or token == '[' then
+                symbol = '?.('
+            elseif token ~= ':' then
+                token, start = following, at
+            end
+            if not nonstandard[symbol] then
+                report('nonstandard-symbol', symbol, position)
+            end
+            tokens:next(token == '.' and 1 or 2)
+            return token, start
+        end
+        if following == ':' or following == '[' or following == '(' then
+            local symbol = '?' .. following
+            if not nonstandard[symbol] then
+                if nonstandard.ternary then return end
+                report('nonstandard-symbol', symbol, position)
+            end
+            tokens:next()
+            return following, at
+        end
+    end
+
     ---@param callee integer
     ---@param allowsSuffix boolean
+    ---@param noMethod? boolean
     ---@return integer
-    local function suffixes(callee, allowsSuffix)
+    local function suffixes(callee, allowsSuffix, noMethod)
         local start = guide.getRange(ast, callee)
         local pendingAsync
         while true do
             local token, _, position = expressionPeek()
             local finish
             local safe = false
-            if allowsSuffix and token == '?' then
-                local following, _, followingStart = tokens:peek(1)
-                if  followingStart and followingStart == position + 1
-                and (following == '.' or following == ':' or following == '[' or following == '(') then
-                    local symbol = '?' .. following
-                    if not nonstandard[symbol] then
-                        report('nonstandard-symbol', symbol, position)
-                    end
-                    tokens:next()
-                    token, position, safe = following, followingStart, true
+            if allowsSuffix and token == '?' and position then
+                local following, at = safeSuffix(position)
+                if following and at then
+                    token, position, safe = following, at, true
                 end
+            end
+            if noMethod and token == ':' and not safe then
+                return callee
             end
             local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
             if token == '--' then
@@ -530,7 +567,7 @@ local function create(context)
                 return callee
             elseif not method
             and    (token == '.' or token == ':'
-                 or (token == '[' and (safe or not text:find('^%[=*%[', position + 1)))) then
+                 or (token == '[' and not text:find('^%[=*%[', position + 1))) then
                 ---@cast position -nil
                 callee = fieldAccess(callee, token, position, start, safe)
                 pendingAsync = token == ':' and pendingAsync or nil
@@ -591,11 +628,12 @@ local function create(context)
         end
     end
 
+    ---@param noMethod? boolean
     ---@return integer?
-    local function term()
+    local function term(noMethod)
         local value = primary()
         if value then
-            return suffixes(value, ast.kind[value] == 'read' or ast.kind[value] == 'paren')
+            return suffixes(value, ast.kind[value] == 'read' or ast.kind[value] == 'paren', noMethod)
         end
     end
 
@@ -624,7 +662,30 @@ local function create(context)
         return nil
     end
 
-    function expression(minimum)
+    ---@param condition integer
+    ---@param start integer
+    ---@param noMethod? boolean
+    ---@return integer
+    local function ternary(condition, start, noMethod)
+        tokens:next()
+        local yes = expression(nil, true)
+        local separator, _, position = expressionPeek()
+        if separator ~= ':' then
+            report('expected-colon', separator, position)
+            return condition
+        end
+        tokens:next()
+        local no = expression(nil, noMethod)
+        if not yes or not no then return condition end
+        local _, finish = guide.getRange(ast, no)
+        local node = add('ternary', start, finish)
+        ast.first[node] = condition
+        ast.next[condition] = yes
+        ast.next[yes] = no
+        return node
+    end
+
+    function expression(minimum, noMethod, statement)
         local token, _, start = expressionPeek()
         local left
         if token and unary[token] then
@@ -632,10 +693,10 @@ local function create(context)
             tokens:next()
             if aliases[token] and not nonstandard[token] then
                 report('nonstandard-symbol', token, start)
-            elseif token == '~' then
+            elseif token == '~' and not context.jit then
                 requireVersion(3, token, start)
             end
-            local operand = expression(unaryLevel)
+            local operand = expression(unaryLevel, noMethod)
             local finish = start + #token
             if operand then
                 local _, operandFinish = guide.getRange(ast, operand)
@@ -644,7 +705,7 @@ local function create(context)
             left = add('unary', start, finish, token)
             ast.first[left] = operand
         else
-            left = term()
+            left = term(noMethod)
             if not left then
                 return nil
             end
@@ -670,7 +731,10 @@ local function create(context)
                     until operator ~= '--' or not operatorStart
                 end
             end
-            if context.assignmentOperator(operator, operatorStart) then
+            if operator == '?' and not minimum and nonstandard.ternary then
+                return ternary(left, leftStart, noMethod)
+            end
+            if context.assignmentOperator(operator, operatorStart, statement) then
                 return left
             end
             local shift = false
@@ -691,13 +755,13 @@ local function create(context)
             if shift then
                 tokens:next()
             end
-            if (level >= 4 and level <= 7) or operator == '//' then
+            if operator == '//' or (level >= 4 and level <= 7 and not context.jit and operator ~= '~>>') then
                 requireVersion(3, operator, operatorStart)
             end
-            if aliases[operator] and not nonstandard[operator] then
+            if (aliases[operator] or operator == '??' or operator == '~>>') and not nonstandard[operator] then
                 report('nonstandard-symbol', operator, operatorStart)
             end
-            local right = expression(rightAssociative[operator] and level or level + 1)
+            local right = expression(rightAssociative[operator] and level or level + 1, noMethod)
             local finish = operatorStart + #operator
             if right then
                 local _, rightFinish = guide.getRange(ast, right)

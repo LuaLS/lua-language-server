@@ -6,6 +6,7 @@ local relatedMessages = {
     REDEFINED_LABEL  = 'The previous label is defined here.',
     JUMP_LOCAL_SCOPE = 'The jump skips this local declaration.',
     SET_CONST        = 'The constant is declared here.',
+    DECLARE_CONST    = 'The constant is declared here.',
 }
 
 ---@async

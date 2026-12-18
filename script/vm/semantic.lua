@@ -958,7 +958,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
         end
         return ls.vm.evaluateType(self, uri, ast.first[annotation])
     end
-    if kind == 'paren' or kind == 'unary' or kind == 'binary' or kind == 'assignment-operator' then
+    if kind == 'paren' or kind == 'unary' or kind == 'binary' or kind == 'ternary' or kind == 'assignment-operator' then
         return ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     end
     if kind == 'field' or kind == 'method' or kind == 'safe-field' or kind == 'safe-method' then

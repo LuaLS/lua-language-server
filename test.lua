@@ -107,6 +107,7 @@ ls.await.call(function ()
         test.require 'test.parser.syntax_check'
         test.require 'test.parser.snapshot'
         test.require 'test.parser.snapshot-grammar'
+        test.require 'test.parser.luajit-extensions'
         test.require 'test.vm'
         test.require 'test.project'
         test.require 'test.file'

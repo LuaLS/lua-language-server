@@ -132,6 +132,12 @@ local function annotationName(ast, nodeId, nameNode)
     return ast.data[nameNode or attributes], fileLocal
 end
 
+---@param kind string
+---@return boolean
+local function isFieldTarget(kind)
+    return kind == 'field' or kind == 'safe-field' or kind == 'index'
+end
+
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@return string? name
@@ -511,7 +517,7 @@ function VM:collectDeclarations(ast, matchName)
                 end
                 local receiver = ast.first[target]
                 local key = receiver and ast.next[receiver]
-                if (ast.kind[target] == 'field' or ast.kind[target] == 'index')
+                if isFieldTarget(ast.kind[target])
                 and (ast.kind[key] == 'field-name' or ast.kind[key] == 'string')
                 and type(ast.data[key]) == 'string' then
                     add('field-write:' .. ast.data[key], target)
@@ -1036,7 +1042,7 @@ local function bindAssignment(ast, statement, locals, graph, declaredType)
                 graph.implicitEnvironment = initializer
             end
         end
-        if graph.globalFieldWrites and (ast.kind[target] == 'field' or ast.kind[target] == 'index') then
+        if graph.globalFieldWrites and isFieldTarget(ast.kind[target]) then
             local root, path = environmentRoot(ast, target)
             if root and path and ast.data[root] and graph.environments[root] == true then
                 local entry = {
@@ -1078,7 +1084,7 @@ local function bindAssignment(ast, statement, locals, graph, declaredType)
         elseif graph.fieldWrites and ((ast.kind[target] == 'read'
             and not graph.definitions[target]
             and ast.data[target] ~= '_ENV')
-            or ast.kind[target] == 'field' or ast.kind[target] == 'index') then
+            or isFieldTarget(ast.kind[target])) then
             local write = {
                 target = target,
                 finish = finish,

@@ -170,24 +170,27 @@ end
 ---@param start integer
 ---@param jit? boolean
 ---@param report LuaParser.SnapshotReport
+---@param separators? boolean
 ---@return string?
 ---@return number? value
 ---@return integer? finish
 ---@return string? suffix
-function Lexer:scanNumber(text, tokens, start, jit, report)
+function Lexer:scanNumber(text, tokens, start, jit, report, separators)
     local cursor = start + 1
-    local hex = text:find('^0[xX]', cursor) ~= nil
-    local binary = text:find('^0[bB]', cursor) ~= nil
+    local hex = text:match(separators and '^0_*[xX]()' or '^0[xX]()', cursor)
+    local binary = text:match(separators and '^0_*[bB]()' or '^0[bB]()', cursor)
     local digits = hex and '%x' or binary and '[01]' or '%d'
-    if hex or binary then
-        cursor = cursor + 2
+    if separators then
+        digits = hex and '[%x_]' or binary and '[01_]' or '[%d_]'
     end
+    cursor = hex or binary or cursor
     cursor = text:match('^' .. digits .. '*()', cursor)
     local integerEnd = cursor
     if not binary then
         cursor = text:match('^%.' .. digits .. '*()', cursor) or cursor
         local exponent = hex and '[pP]' or '[eE]'
-        cursor = text:match('^' .. exponent .. '[+-]?%d*()', cursor) or cursor
+        local power = separators and '[+-]?[%d_]*()' or '[+-]?%d*()'
+        cursor = text:match('^' .. exponent .. power, cursor) or cursor
     end
     local suffixStart = cursor
     local suffix = text:match('^[iI]', cursor)
@@ -197,6 +200,9 @@ function Lexer:scanNumber(text, tokens, start, jit, report)
               or text:match('^[lL][lL]', cursor)
     end
     local spelling = text:sub(start + 1, cursor - 1)
+    if separators then
+        spelling = spelling:gsub('_', '')
+    end
     local imaginary = suffix == 'i' or suffix == 'I'
     local value
     if binary then
@@ -340,7 +346,12 @@ Lexer.Sp = l.S' \t\v\f'
 Lexer.Nl = l.P'\r\n' + l.S'\r\n'
 Lexer.Number = l.R'09'^1
 Lexer.Word   = l.R('AZ', 'az', '__', '\x80\xff') * l.R('AZ', 'az', '09', '__', '\x80\xff')^0
-Lexer.Symbol = l.P'=='
+Lexer.Symbol = l.P'~>>='
+            +  l.P'~>>'
+            +  l.P'..='
+            +  l.P'->'
+            +  l.P'??'
+            +  l.P'=='
             +  l.P'~='
             +  l.P'--'
             -- non-standard:

@@ -36,6 +36,8 @@
 
 ### Addon 联调
 
+[后续方案](v4-design.md#addon-与库路径)已确定由 LuaLS 管理 Addon，暂缓实施。下表记录当前预览版的联调情况。
+
 现行[分工](../../openspec/specs/configuration-inheritance/spec.md#requirement-addon-通过库路径挂载)由扩展管理安装与启用，服务端按普通库目录加载声明。[旧版 Addon 指南](https://luals.github.io/wiki/addons/)中内置库、自动检测和插件部分不能照搬。已按扩展调用参数复现[库配置在刷新后失效](v4-feature-review.md#扩展和-addon)。未操作实际安装服务或用户的 Addon 数据。
 
 | 环节 | 目前证据 | 下一次验收 |

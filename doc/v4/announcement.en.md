@@ -145,7 +145,6 @@ I left out the `Lua.` prefix.
 | `workspace.dofileRoots` | You can't set search paths for `dofile` now. `workspace.library` loads declarations. It won't bring back path jumps or return types for `dofile` |
 | `completion.requireFunction` | Auto import writes `require`. Change the name by hand if you use your own loader |
 | `completion.maxSuggestCount` | The new code doesn't use the old limit. You can't set one yet |
-| `runtime.enableLuaJITExtensions` | This switch is missing in the preview. Please try parsing your code before you switch |
 
 I used `runtime.special` myself. LuaLS has a function called `test.require`. I want to complete test file names. It doesn't even return a module.
 

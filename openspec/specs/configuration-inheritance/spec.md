@@ -192,13 +192,34 @@
 
 ### Requirement: Addon 通过库路径挂载
 
-客户端负责 Addon 安装与管理，并向语言服务提供本机的 Addon 根目录。语言服务 SHALL 在 `Lua.workspace.library` 中按客户端提供的目录展开 `${addons}` 路径前缀，沿用普通外部依赖库的挂载规则。语言服务 SHALL NOT 根据库路径或 `Lua.runtime.libraryVersions` 自动安装或更新 Addon。
+客户端可以向语言服务提供本机的 Addon 根目录。语言服务 SHALL 在 `Lua.workspace.library` 中按可用的 Addon 根目录展开 `${addons}` 路径前缀，沿用普通外部依赖库的挂载规则。语言服务 SHALL NOT 根据库路径或 `Lua.runtime.libraryVersions` 自动安装或更新 Addon。
 
 #### Scenario: 两台机器使用相同的项目配置
 - **GIVEN** 项目在 `workspace.library` 中声明 `${addons}/love2d/library`，两个客户端分别提供各自的 Addon 根目录
 - **WHEN** 语言服务加载项目
 - **THEN** 各自的工作区 SHALL 挂载本机根目录下的 `love2d/library`，项目配置无须存储任一机器的绝对路径
 - **AND** 已配置的第三方库版本 SHALL 继续只影响声明的版本检查
+
+### Requirement: LuaLS 统一管理 Addon
+
+LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举、更新和移除命令。VS Code 扩展 SHALL 复用 LuaLS 的管理能力提供界面。项目通过 `Lua.workspace.addons` 声明启用的 Addon。语言服务 SHALL 在打开项目或刷新配置时提示缺失的包，SHALL NOT 因读取项目配置而自动下载安装或更新包。
+
+#### Scenario: 无编辑器时按项目安装缺失的包
+- **GIVEN** 项目配置列出了两个 Addon，其中一个已安装
+- **WHEN** 用户在项目目录显式执行不带包名的 Addon 安装命令
+- **THEN** LuaLS SHALL 只安装缺失的包，无需启动 VS Code
+- **AND** 在相同环境中重新运行项目检查时 SHALL 可以使用两个包的声明
+
+#### Scenario: 同一安装在不同项目分别启用
+- **GIVEN** 编辑器打开的根目录拆分为服务端和客户端两个项目，只有客户端声明启用某个已安装的 Addon
+- **WHEN** 用户刷新无关设置或重启语言服务
+- **THEN** 仅客户端项目 SHALL 加载该 Addon 提供的库路径和附加设置
+- **AND** 显式配置的项目设置 SHALL 优先于 Addon 提供的设置
+
+#### Scenario: 停用不影响其他配置来源
+- **GIVEN** Addon 提供的部分库路径或数组项也由用户或另一个已启用的 Addon 提供
+- **WHEN** 项目停用该 Addon
+- **THEN** 语言服务 SHALL 只撤回该 Addon 的配置贡献，保留其他来源提供的值
 
 ### Requirement: 外部库继承挂载它的工作区根配置
 

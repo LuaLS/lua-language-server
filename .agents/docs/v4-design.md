@@ -624,6 +624,12 @@ V4 优先为用户需要主动选择的行为提供设置。已有合理统一�
 
 [隐藏已废弃设置](../../openspec/specs/configuration-inheritance/spec.md#requirement-精简公开设置并兼容已废弃的配置)时保留旧配置的读取路径。仅改名的设置仍映射到当前名称。旧诊断分组仍按兼容规则生效，已统一启用的[参数推断](#稳定推断统一启用)则接受并忽略旧开关。生成扩展清单与目录配置 Schema 时分别检查设置页可见性和旧配置兼容性。
 
+### LuaJIT 扩展语法
+
+保留 V3 的 `runtime.enableLuaJITExtensions`，默认关闭。不同 LuaJIT 分支的语法不同，仅切换运行时不会开启整组扩展。Scope 传递有效版本、布尔开关和用户的 `runtime.nonstandardSymbol`，解析时合并到本次快照的符号集合，不修改继承列表。各版本都可独立选用单项。多项语法冲突时行为未定义，不约定优先级。具体集合见[配置指南](../../doc/v4/configuration.md#luajit-扩展语法)。
+
+短函数沿用普通函数的参数、作用域和返回节点。扩展常量沿用局部声明和只读检查，另保留声明来源以区分对同名遮蔽的限制。空值合并不能用逻辑或替代，三元表达式也不能降级成逻辑与和逻辑或的组合，两者分别保留空值和真假分支的控制流。
+
 ## 配置来源与默认值
 
 VS Code 以整个窗口为客户端配置边界。扩展的 Lua 设置使用 [`window` 作用域](https://code.visualstudio.com/api/references/contribution-points#contributes.configuration)，保留用户与远程默认值，工作区可覆盖，多根窗口不再为每个文件夹单独覆盖。服务端向 VS Code 请求设置时省略 `scopeUri`。其他 LSP 客户端仍可按原有方式提供目录配置。项目与目录差异统一写在 `.luarc.json` 或 `.luarc.jsonc`，使它们与项目一起迁移。扩展清单和目录配置 Schema 由[同一工具](../../tools/README.md)从服务端模板生成，根配置专用的 `workspace.folders` 只进入目录配置 Schema。
@@ -704,6 +710,24 @@ function love.render() end
 
 ## Addon 与库路径
 
+### 目标设计（已确认，暂缓实施）
+
+[LuaLS 统一管理 Addon](../../openspec/specs/configuration-inheritance/spec.md#requirement-luals-统一管理-addon)。LuaLS 提供搜索、安装、列举、更新和移除能力。VS Code 的 Addon Manager 负责界面。其他编辑器和 CI 可以直接使用 CLI，无需运行 VS Code。
+
+安装决定本机有哪些包，启用由各项目的 `workspace.addons` 决定。例如只在客户端项目的 `.luarc.json` 中声明所需的包。
+
+```json
+{
+    "workspace.addons": ["love2d", "luassert"]
+}
+```
+
+打开项目时发现缺包只提示。用户显式执行安装命令时才下载。不指定包名时按项目清单补齐缺失项。首版不做依赖求解和版本锁定。`runtime.libraryVersions` 继续只用于 API 版本检查。
+
+每个启用的 Addon 独立提供库路径和附加配置，项目显式配置优先。刷新或重启时从项目声明重建这些配置层。停用时只撤回该包的贡献，避免按值删除用户或其他包提供的相同项。现有临时配置在客户端刷新后丢失的情况见[联调记录](v4-feature-review.md#扩展和-addon)。
+
+### 当前预览版
+
 [Addon 复用外部库挂载](../../openspec/specs/configuration-inheritance/spec.md#requirement-addon-通过库路径挂载)。VS Code 扩展负责发现可安装的包、安装和管理。客户端向语言服务提供当前环境下的 Addon 根目录。项目将库目录写入 `workspace.library`，使用 `${addons}` 引用该根目录。不同开发者可以共用项目配置。
 
 ```json
@@ -713,7 +737,7 @@ function love.render() end
 }
 ```
 
-示例中的子目录取决于 Addon 的实际布局。挂载目录和选用 API 版本分别生效。服务端按普通依赖库加载声明与元编程代码，沿用工作区的可见性和信任规则。版本配置只用于声明检查，不负责选择或下载安装包。无需引入包清单、依赖求解或新的 `workspace.addons` 配置。
+示例中的子目录取决于 Addon 的实际布局。挂载目录和选用 API 版本分别生效。服务端按普通依赖库加载声明与元编程代码，沿用工作区的可见性和信任规则。版本配置只用于声明检查，不负责选择或下载安装包。当前预览版尚不读取 `workspace.addons`。
 
 服务端在库路径开头展开 `${addons}`。优先使用初始化选项 `addonsPath`，其次读取启动配置、客户端设置中的 `Lua.addonRepositoryPath`，最后兼容初始化选项 `storagePath` 下的 `addonManager/addons`。没有可用根目录时跳过该项。后缀按文件系统路径处理，拒绝父目录跳转。
 

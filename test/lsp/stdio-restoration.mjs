@@ -207,7 +207,7 @@ async function session(encoding, mode, scenario) {
                 ...(mode === 'function-docs' ? { completion: { completionItem: {
                     documentationFormat: ['markdown'], resolveSupport: { properties: ['detail', 'documentation'] },
                 } } } : {}),
-                ...(mode === 'pull' || mode === 'fault-pull' ? { diagnostic: {} } : {}),
+                ...(mode === 'pull' || mode === 'fault-pull' || mode === 'luajit-extensions' ? { diagnostic: {} } : {}),
             },
         }
         const initializationOptions = mode === 'preload' ? { addonsPath: library } : extended ? { statusBar: true, languageConfiguration: true, fixIndents: true, useSemanticByRange: true, codeLensViewReferences: true } : undefined
@@ -590,6 +590,30 @@ await session('utf-16', 'compound-assignment', async ({ request, notify, change,
     assert.match(await hover(), /\b3\b/)
     change('local n = 1\nn += 4\nreturn n', 3)
     assert.match(await hover(), /\b5\b/)
+})
+
+await session('utf-16', 'luajit-extensions', async ({ request, notify, change, textDocument }) => {
+    const configure = async runtime => {
+        notify('workspace/didChangeConfiguration', { settings: { Lua: { runtime } } })
+        await request('workspace/symbol', { query: 'test' })
+    }
+    const diagnostics = async () => (await request('textDocument/diagnostic', { textDocument })).items
+        .filter(item => item.code.startsWith('syntax-'))
+    change('const n = 1_024\nlocal result = n ~>> 1\nreturn result', 2)
+    await configure({ version: 'LuaJIT' })
+    assert.ok((await diagnostics()).length)
+    await configure({ version: 'LuaJIT', enableLuaJITExtensions: true })
+    assert.deepEqual(await diagnostics(), [])
+    const [link] = await request('textDocument/definition', { textDocument, position: pos(1, 15) })
+    assert.deepEqual(link.targetSelectionRange.start, pos(0, 6))
+    const hover = await request('textDocument/hover', { textDocument, position: pos(2, 7) })
+    assert.match(hover.contents.value, /\b512\b/)
+    await configure({ version: 'LuaJIT', enableLuaJITExtensions: false })
+    assert.ok((await diagnostics()).length)
+    change('return 1_024', 3)
+    assert.ok((await diagnostics()).length)
+    await configure({ version: 'Lua 5.4', nonstandardSymbol: ['number_underscore'] })
+    assert.deepEqual(await diagnostics(), [])
 })
 
 await session('utf-16', 'function-docs', async ({ request, change, textDocument }) => {

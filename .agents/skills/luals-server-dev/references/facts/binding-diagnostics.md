@@ -1,8 +1,15 @@
 # 事实台账：绑定阶段诊断
 
+## LuaJIT 扩展常量（2026-12-18）
+
+- 断言：扩展常量及常量函数的写入报告 `syntax-set-const`。内层局部声明、函数名、参数和循环变量与可见扩展常量同名时报告 `syntax-declare-const`，关联位置指向该常量。
+- 反例：离开常量所在块后同名声明合法。标准 Lua 的局部只读属性不禁止内层同名声明。
+- 证据：`test/feature/diagnostic-vm.lua` 的 LuaJIT 常量赋值及重声明范围，`test/vm/evaluation.lua` 的常量与函数读取。
+- 代码：`script/parser/init.lua`、`script/vm/binding-diagnostics.lua` 和 `script/feature/diagnostic/providers/binding.lua`。
+
 ## 复合赋值读写同一目标（2026-12-18）
 
-- 断言：启用相应非标准符号后，局部变量的复合赋值读取旧值再写回。左侧可跳转原声明，后续读点取得新值。更新右侧后，悬浮结果也更新。
+- 断言：启用相应非标准符号后，局部变量的复合赋值读取旧值再写回。已知为表的接收者通过安全字段或安全下标写入后，后续字段读取能取得新值。左侧可跳转原声明，后续读点取得新值。更新右侧后，悬浮结果也更新。
 - 反例：常量目标仍报告 `syntax-set-const`。内层同名局部变量不会修改外层。修复前左侧报告 `undefined-global` 且后续读点仍是初值。
 - 证据：`test/vm/evaluation.lua` 的连续写入、自引用、字段、下标、右移和调用返回值，`test/feature/diagnostic-vm.lua` 的绑定与常量写入，`test/lsp/stdio-restoration.mjs` 的定义及编辑后悬浮。
 - 代码：`script/vm/ast.lua`、`script/vm/flow.lua`、`script/vm/expression.lua` 和 `script/vm/binding-diagnostics.lua`。

@@ -145,7 +145,6 @@ Lua 版本只能按工作区设。不能单独给某个文件换版本。打开�
 | `workspace.dofileRoots` | 目前不能给 `dofile` 单独配搜索目录。加进 `workspace.library` 能加载声明，但不会恢复按路径跳转和返回值推断 |
 | `completion.requireFunction` | 自动导入现在写的是 `require`。用自己的加载函数时，得手动改一下 |
 | `completion.maxSuggestCount` | 新的补全没沿用原来的数量上限。暂时不能自己设 |
-| `runtime.enableLuaJITExtensions` | 预览版没有这个总开关。用到扩展语法的项目请先试一下解析结果 |
 
 我自己就用过 `runtime.special`。LuaLS 里有个 `test.require`。我只想让它补全测试文件名。它压根不返回模块。
 

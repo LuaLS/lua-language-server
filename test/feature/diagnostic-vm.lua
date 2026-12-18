@@ -317,6 +317,20 @@ local i <const> = 1
 return i
 ]], { 'syntax-set-const' }, { ['Lua.runtime.nonstandardSymbol'] = { '+=' } }, 'syntax-set-const', true)
 
+do
+    local config = { ['Lua.runtime.version'] = 'LuaJIT', ['Lua.runtime.enableLuaJITExtensions'] = true }
+    expectDiagnostics('const x = 1; local function f() <?x?> = 2 end', { 'syntax-set-const' }, config, 'syntax-set-const', true)
+    expectDiagnostics('const function f() end; <?f?> = nil', { 'syntax-set-const' }, config, 'syntax-set-const', true)
+    for _, declaration in ipairs {
+        'local <?x?> = 2', 'local function <?x?>() end', 'local function f(<?x?>) end',
+        'for <?x?> = 1, 2 do end', 'do const <?x?> = 2 end',
+    } do
+        expectDiagnostics('const x = 1; ' .. declaration, { 'syntax-declare-const' }, config, 'syntax-declare-const', true)
+    end
+    expectDiagnostics('do const x = 1 end; local x = 2', {}, config, 'syntax-declare-const')
+    expectDiagnostics('local x <const> = 1; do local x = 2 end', {}, nil, 'syntax-declare-const')
+end
+
 expectDiagnostics('goto missing', {}, { ['Lua.diagnostics.disable'] = { 'syntax-no-visible-label' } })
 
 do

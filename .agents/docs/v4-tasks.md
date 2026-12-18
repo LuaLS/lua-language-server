@@ -7,13 +7,14 @@
 ## 4.0.0 发布
 
 - [x] 完成[分叉后 V3 重要变更首轮核对](v4-v3-delta.md)，已区分实测、静态核对和设计取舍。
-- [ ] 按核对结果分批移植并回归，优先确认 LuaJIT 扩展语法、`runtime.enableLuaJITExtensions` 和 `runtime.nonstandardSymbol` 的兼容范围。确定后再更新中英文迁移说明。
+- [x] 按 V3 恢复 `runtime.enableLuaJITExtensions` 和单项扩展语法，更新[中英文配置指南](../../doc/v4/configuration.md#luajit-扩展语法)与迁移表。解析、CLI 和编辑中切换开关的结果见[复测](v4-v3-delta.md#luajit-扩展语法复测)。
+- [ ] 继续按核对结果分批移植并回归其他 V3 差异。
 
 - [x] 在仓库维护[中文](../../doc/v4/README.md)和[英文](../../doc/v4/README.en.md)正式手册。迁移对照、[配置](../../doc/v4/configuration.md)、[类型系统](../../doc/v4/type-system.md)和[元编程](../../doc/v4/metaprogramming.md)分开维护。移除已过时的着色图表。
 - [x] 将供作者发布的新闻 Issue 分为[中文稿](../../doc/v4/announcement.md)和[英文稿](../../doc/v4/announcement.en.md)。使用第一人称短句，介绍虚拟工作区、类型系统和元编程。新闻自身列出破坏性变更，详细用法链接到正式手册。
 - [x] [编辑器功能核对](v4-feature-review.md)已复测函数说明、成员补全、新注解着色、导出文档和编辑后诊断。保留重载 FFI 入口并记录风险，见[审查清单](code-review-tasks.md)。
 - [x] 已将中英文指南接入 CLI 帮助，并在扩展里提供预览后复制的两条咒语。
-- [ ] 按[交接](v4-handoff-2026-12-18.md)确认 Addon 持久化、LuaJIT 兼容、回调推断和扩展传输，再按[发布清单](v4-release.md)验收最终代码的跨平台包、覆盖安装与回退。保留 Wiki 和官网的 V3 入口。
+- [ ] 按[交接](v4-handoff-2026-12-18.md)确认回调推断和扩展传输，再按[发布清单](v4-release.md)验收最终代码的跨平台包、覆盖安装与回退。保留 Wiki 和官网的 V3 入口。
 
 ## 不依赖 IDE 的后台查询服务
 
@@ -236,7 +237,8 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 按[废弃配置的验收条件](../../openspec/specs/configuration-inheritance/spec.md#requirement-精简公开设置并兼容已废弃的配置)统一生成。[清单与双语 Schema](../../test/tools/configuration.lua)、[输入来源](../../test/config/compatibility.lua)和[旧值语义](../../test/feature/diagnostic/compatibility.lua)通过回归。
 - [x] 确认保留[自动预加载限制](./v4-design.md#自动预加载限制)。文件数量与单文件大小的默认值分别为 5000 和 500 KB，客户端主动打开文件不受这两项限制。
 - [x] [项目扫描](../../script/scope/preload.lua)接入两个上限。[目录回归](../../test/project/preload.lua)核对枚举与读取顺序、临界值、库目录和显式全量检查。[stdio 回归](../../test/lsp/stdio-restoration.mjs)验证超限文件主动打开和关闭、大小变化、模块路径与配置重载。
-- [x] 确认 [Addon 与库路径](./v4-design.md#addon-与库路径)的分工。扩展管理安装，客户端提供 Addon 根目录，服务端按普通依赖库加载。
+- [x] 预览版按[现有分工](./v4-design.md#当前预览版)由扩展管理安装，客户端提供 Addon 根目录，服务端按普通依赖库加载。
+- [ ] [LuaLS 统一管理 Addon](./v4-design.md#addon-与库路径)已确认，暂缓实施。提供独立 CLI，扩展只提供界面。接入 `workspace.addons` 和按包区分来源的配置层。验收无编辑器按项目补装、缺包提示、刷新与重启、虚拟工作区隔离、停用后保留用户及其他包的同名设置。
 - [x] 接入 [Addon 路径](../../openspec/specs/configuration-inheritance/spec.md#requirement-addon-通过库路径挂载)。[路径测试](../../test/project/addons.lua)覆盖不同客户端的根目录、旧版路径和特殊字符，stdio 会话验证库声明跳转。
 - [ ] 第三方库识别备忘。关键词匹配暂维持未启用，避免仅因同名标识符提示应用配置。后续单独评估文件名识别、旧配置的兼容范围及[工作区信任](#第三方库配置的工作区信任)。
 

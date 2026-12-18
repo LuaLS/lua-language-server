@@ -14,7 +14,12 @@ local reserved = {
 
 local compound = {
     ['+='] = true, ['-='] = true, ['*='] = true, ['/='] = true, ['//='] = true,
-    ['%='] = true, ['^='] = true, ['&='] = true, ['|='] = true,
+    ['%='] = true, ['^='] = true, ['&='] = true, ['|='] = true, ['..='] = true, ['~>>='] = true,
+}
+local jitSymbols = {
+    '+=', '-=', '*=', '/=', '//=', '%=', '^=', '|=', '&=', '<<=', '>>=', '~>>=', '..=', '~=',
+    '||', '&&', '!', '!=', 'continue', '?.', '?.(', '?.[', '??', 'ternary', '~>>',
+    'const', '->', 'number_underscore',
 }
 local identifiers = { name = true, read = true, param = true, ['field-name'] = true, ['label-name'] = true }
 local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until'] = true }
@@ -42,7 +47,13 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field asyncFunctions table<integer, integer?>
 ---@field customSections table<integer, table<string, string?>?>
 
----@alias LuaParser.CompileOptions { version?: string, jit?: boolean, unicodeName?: boolean, nonestandardSymbols?: string[] }
+---@class (shape) LuaParser.CompileOptions
+---@field version? string
+---@field jit? boolean
+---@field enableLuaJITExtensions? boolean
+---@field unicodeName? boolean
+---@field nonestandardSymbols? string[]
+---@field nonstandardSymbols? string[]
 
 --- 将 Lua 源码解析成带位置和语法错误的 AST 快照。
 ---@param text string
@@ -61,7 +72,12 @@ local function parse(text, options, termOnly, destination)
     end
     ---@type table<string, boolean>
     local nonstandard = {}
-    for _, symbol in ipairs(options?.nonestandardSymbols or {}) do
+    if options?.jit and options?.enableLuaJITExtensions then
+        for _, symbol in ipairs(jitSymbols) do
+            nonstandard[symbol] = true
+        end
+    end
+    for _, symbol in ipairs(options?.nonstandardSymbols or options?.nonestandardSymbols or {}) do
         nonstandard[symbol] = true
     end
     local tokens = lexer:parse(text)
@@ -311,10 +327,11 @@ local function parse(text, options, termOnly, destination)
 
     ---@param token? string
     ---@param position? integer
+    ---@param statement? boolean
     ---@return string? operator
     ---@return integer? tokenCount
-    local function assignmentOperator(token, position)
-        if token and (token == '=' or compound[token]) then
+    local function assignmentOperator(token, position, statement)
+        if token and (token == '=' or compound[token] or statement and token == '~=' and nonstandard[token]) then
             return token, 1
         end
         if token == '<' or token == '>' then
@@ -335,7 +352,7 @@ local function parse(text, options, termOnly, destination)
         while true do
             count = count + 1
             local kind = ast.kind[target]
-            if kind ~= 'read' and kind ~= 'field' then
+            if kind ~= 'read' and kind ~= 'field' and kind ~= 'safe-field' then
                 local targetStart, targetFinish = guide.getRange(ast, target)
                 report('invalid-assignment-target', text:sub(targetStart + 1, targetFinish), targetStart)
             end
@@ -355,7 +372,7 @@ local function parse(text, options, termOnly, destination)
             finish = targetFinish
         end
         local equal, _, equalStart = peek()
-        local operator, tokenCount = assignmentOperator(equal, equalStart)
+        local operator, tokenCount = assignmentOperator(equal, equalStart, true)
         if operator then
             if operator ~= '=' and not nonstandard[operator] then
                 report('nonstandard-symbol', operator, equalStart)
@@ -653,11 +670,11 @@ local function parse(text, options, termOnly, destination)
     local function jumpStatement(keyword, start)
         tokens:next()
         local finish = start + #keyword
-        if keyword == 'break' then
+        if keyword == 'break' or keyword == 'continue' then
             if not inLoop then
-                report('break-outside-loop', keyword, start)
+                report(keyword .. '-outside-loop', keyword, start)
             end
-            return add('break', start, finish)
+            return add(keyword, start, finish)
         end
         if not options?.jit then
             requireVersion(2, keyword, start)
@@ -687,15 +704,17 @@ local function parse(text, options, termOnly, destination)
     end
 
     ---@param start integer
+    ---@param delimiter? string
     ---@return integer list
     ---@return integer finish
     ---@return boolean closed
     ---@return boolean hasVarargs
-    local function parameters(start)
+    local function parameters(start, delimiter)
+        delimiter = delimiter or ')'
         local finish = start + 1
         local first, previous
         local hasVarargs = false
-        if expressionPeek() ~= ')' then
+        if expressionPeek() ~= delimiter then
             while true do
                 local token, kind, position = expressionPeek()
                 local parameter
@@ -743,12 +762,12 @@ local function parse(text, options, termOnly, destination)
             end
         end
         local closing, _, closeStart = expressionPeek()
-        local closed = closing == ')'
+        local closed = closing == delimiter
         if closed then
             tokens:next()
             finish = closeStart + 1
         else
-            report('expected-close-paren', closing, closeStart)
+            report(delimiter == '|' and 'expected-close-pipe' or 'expected-close-paren', closing, closeStart)
         end
         local list = add('params', start, finish)
         ast.first[list] = first
@@ -824,6 +843,63 @@ local function parse(text, options, termOnly, destination)
         return nodeId
     end
 
+    ---@param start integer
+    ---@param token string
+    ---@return integer
+    local function shortFunction(start, token)
+        tokens:next()
+        local finish = start + #token
+        local node = add('function', start, finish)
+        local params, varargs
+        if token == '|' then
+            local closed
+            params, finish, closed, varargs = parameters(start, '|')
+            if not closed then
+                ast.first[node] = params
+                guide.setRange(ast, node, start, finish)
+                return node
+            end
+        else
+            params = add('params', start, finish)
+            if token ~= '||' then
+                ast.first[params] = add('param', start, finish, token)
+            end
+        end
+        ast.first[node] = params
+        local arrow, _, position = expressionPeek()
+        if arrow == '->' then
+            tokens:next()
+            finish = position + 2
+        elseif nonstandard['->'] then
+            report('expected-arrow', arrow, position)
+        end
+        recordBoundary(node, finish)
+        local outerLoop, outerVarargs = inLoop, allowsVarargs
+        inLoop, allowsVarargs = false, varargs or false
+        local first, _, bodyStart = expressionPeek()
+        local body
+        if first == 'do' then
+            tokens:next()
+            body, finish = bodyBlock(bodyStart + 2)
+            finish = closeBlock(node, start, finish, 'end')
+        else
+            local value = expressions.parse()
+            if value then
+                finish = select(2, guide.getRange(ast, value))
+            end
+            local at = value and bodyStart or finish
+            body = add('block', at, finish)
+            local result = add('return', at, finish)
+            ast.first[body] = result
+            ast.first[result] = value
+            guide.setRange(ast, node, start, finish)
+        end
+        inLoop, allowsVarargs = outerLoop, outerVarargs
+        ast.next[params] = body
+        recordBoundary(node, finish)
+        return node
+    end
+
     local function functionStatement(start, statementKind)
         local isLocal = statementKind == 'local-function'
         local functionStart = assert(tokens:consume('function'))
@@ -873,11 +949,20 @@ local function parse(text, options, termOnly, destination)
         end
         local opening, _, position = expressionPeek()
         if opening == 'function' then
+            if keyword == 'const' then
+                local statement = functionStatement(start, 'local-function')
+                ast.data[statement] = 'const'
+                return statement
+            end
             return functionStatement(start, keyword .. '-function')
         end
         local finish = start + #keyword
         local prefix
-        if opening == '<' then
+        local isConst = keyword == 'const'
+        if isConst then
+            keyword = 'local'
+            prefix = add('prefix-attribute', start, finish, 'const')
+        elseif opening == '<' then
             ---@cast position -nil
             prefix, finish = attribute('prefix-attribute', position, keyword)
             opening, _, position = peek()
@@ -904,12 +989,18 @@ local function parse(text, options, termOnly, destination)
                 end
             end
         end
-        local statement = add(keyword, start, finish)
+        local statement = add(keyword, start, finish, isConst and 'const' or nil)
         ast.first[statement] = prefix or first
         if prefix then
             ast.next[prefix] = first
         end
         return statement
+    end
+
+    local function isContinue()
+        local token, kind = tokens:peek(1)
+        return not token or kind == 'NL' or token == ';' or token == ')' or blockEnd[token]
+            or token == '--' or token == '/*' or token == '//' and nonstandard['//']
     end
 
     local function startsGlobalDeclaration(token)
@@ -1013,7 +1104,8 @@ local function parse(text, options, termOnly, destination)
                         pendingAsyncGroup, pendingAsync = group, statement
                     end
                 end
-            elseif token == 'local' or startsGlobalDeclaration(token) then
+            elseif token == 'local' or startsGlobalDeclaration(token)
+            or     (token == 'const' and nonstandard.const and select(2, tokens:peek(1)) == 'Word') then
                 statement = declaration(token, start)
                 if not statement then
                     recover(stopAtBlockEnd)
@@ -1047,15 +1139,13 @@ local function parse(text, options, termOnly, destination)
             elseif token == 'for' then
                 statement = forStatement(start)
             elseif (token == 'goto' and (gotoKeyword or select(2, tokens:peek(1)) == 'Word'))
-            or     token == '::' or token == 'break' then
+            or     token == '::' or token == 'break'
+            or     (token == 'continue' and nonstandard.continue and isContinue()) then
                 statement = jumpStatement(token, start)
-            elseif token == 'continue' and nonstandard.continue then
-                tokens:next()
-                statement = add('continue', start, start + #token)
             elseif token == '(' or (kind == 'Word' and not isReserved(token)) then
-                statement = expressions.parse()
+                statement = expressions.parse(nil, false, true)
                 local following, _, position = peek()
-                if statement and (following == ',' or assignmentOperator(following, position)) then
+                if statement and (following == ',' or assignmentOperator(following, position, true)) then
                     statement = assignment(statement)
                 elseif not statement
                 or     (ast.kind[statement] ~= 'call' and ast.kind[statement] ~= 'safe-call') then
@@ -1162,6 +1252,7 @@ local function parse(text, options, termOnly, destination)
         parseInlineAnnotation = parseInlineAnnotation,
         assignmentOperator    = assignmentOperator,
         functionBody          = functionBody,
+        shortFunction         = shortFunction,
         allowsVarargs         = function ()
             return allowsVarargs
         end,

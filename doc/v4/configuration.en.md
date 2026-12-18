@@ -79,6 +79,33 @@ Set the Lua version at the project root. The default is Lua 5.4. You can control
 
 Here the built-ins no longer provide `debug` or `os.execute`. `os.exit` keeps its signature and docs. With deprecation diagnostics enabled, its uses get a warning. The project can still provide declarations with these names. Utility types load separately. These settings affect analysis only. They cannot restrict what the Lua runtime can do.
 
+### LuaJIT syntax extensions
+
+Some LuaJIT forks add syntax. If your runtime supports these extensions, put this in the project’s `.luarc.json`. The switch is off by default. It only takes effect with `LuaJIT`. It changes how LuaLS reads your code.
+
+```json
+{
+  "runtime.version": "LuaJIT",
+  "runtime.enableLuaJITExtensions": true
+}
+```
+
+```lua
+const limit = 1_000
+local getLimit = obj -> obj?.limit ?? limit
+```
+
+For just a few features, leave the switch off and use `"runtime.nonstandardSymbol": ["??", "number_underscore"]`. This also works with other Lua versions. The switch enables all groups below and keeps your explicit list.
+
+- Safe access and calls use `?.` (including `?.:`), `?.[` and `?.(`.
+- `??` falls back only on nil. Use `ternary` for conditional expressions. The logical aliases are `!`, `!=`, `&&` and `||`.
+- `~>>` is an arithmetic right shift. Compound assignments include `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `^=`, `&=`, `|=`, `<<=`, `>>=`, `~>>=`, `..=` and `~=`. In an expression, `~=` still means “not equal”.
+- `const`, `continue`, `->` and `number_underscore` enable constant declarations, loop control, short functions and digit separators.
+
+The forms `?[`, `?(` and `?:` need their own entries. The switch does not enable extra comment styles or backtick strings.
+
+**Conflicting syntax**　Enabling conflicting syntax extensions together results in undefined behavior. This also applies when one comes from the LuaJIT switch and the other from `runtime.nonstandardSymbol`. If you need only one, leave the switch off and enable it by name.
+
 ## Order of settings
 
 1. Start with the client settings. For each key, the JSON or JSONC file passed to `--config-path` replaces the entire client value.

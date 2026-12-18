@@ -114,8 +114,14 @@ assert(rule.properties['diagnostics.enable'])
 assert(not rule.properties['workspace.shared'])
 assert(not rule.properties.workspace.properties.folders)
 assert(not rule.properties.workspace.properties.library)
+local jitSwitch = 'Lua.runtime.enableLuaJITExtensions'
+lt.assertEquals(props[jitSwitch].default, false)
+lt.assertEquals(rc.definitions[jitSwitch].default, false)
 local symbols = rc.definitions['Lua.runtime.nonstandardSymbol'].items.enum
-for _, token in ipairs { '...', '- ...', '+=', '+ +=', '- +=' } do
+for _, token in ipairs {
+    '...', '- ...', '+=', '+ +=', '- +=', '?.(', '?.[', '??', 'ternary',
+    '~>>', '~>>=', '..=', '~=', 'const', '->', 'number_underscore',
+} do
     assert(ls.util.arrayHas(symbols, token))
 end
 assert(not ls.util.arrayHas(props['Lua.runtime.nonstandardSymbol'].items.enum, '...'))

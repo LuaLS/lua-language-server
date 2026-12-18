@@ -22,12 +22,14 @@ local function copyArray(source)
     return result
 end
 
----@param source table<integer, true>
----@return table<integer, true>
+---@alias VM.LocalConstants table<integer, true|'const'>
+
+---@param source VM.LocalConstants
+---@return VM.LocalConstants
 local function copyLocalSet(source)
     local result = {}
-    for key in pairs(source) do
-        result[key] = true
+    for key, value in pairs(source) do
+        result[key] = value
     end
     return result
 end
@@ -108,8 +110,22 @@ end
 
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
+---@param bindings table<string, integer|false>
+---@param constants VM.LocalConstants
+---@param node integer
+local function declareLocal(ast, graph, bindings, constants, node)
+    local name = ast.data[node]
+    local previous = bindings[name]
+    if previous and constants[previous] == 'const' then
+        addDiagnostic(graph, 'DECLARE_CONST', node, previous)
+    end
+    bindings[name] = node
+end
+
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
 ---@param functionNode? integer
----@param parentConstants table<integer, true>
+---@param parentConstants VM.LocalConstants
 ---@param globals VM.GlobalDeclarations
 ---@param parentBindings table<string, integer|false>
 ---@param localReferences table<integer, integer[]>
@@ -133,7 +149,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
         local name = ast.kind[parameter] == 'param' and parameter or ast.first[parameter]
         if name then
             activeLocals[#activeLocals+1] = name
-            bindings[ast.data[name]] = name
+            declareLocal(ast, graph, bindings, constants, name)
         end
         parameter = ast.next[parameter]
     end
@@ -194,9 +210,9 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
                 end
                 for _, declaration in ipairs(names) do
                     locals[#locals+1] = declaration
-                    localBindings[ast.data[declaration]] = declaration
+                    declareLocal(ast, graph, localBindings, localConstants, declaration)
                     if prefixConst or hasConstAttribute(ast, declaration) then
-                        localConstants[declaration] = true
+                        localConstants[declaration] = ast.data[statement] == 'const' and 'const' or true
                     end
                 end
             elseif kind == 'global' and versionMinor >= 5 then
@@ -241,7 +257,10 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
                 local functionNode = child and ast.next[child]
                 if child then
                     locals[#locals+1] = child
-                    localBindings[ast.data[child]] = child
+                    declareLocal(ast, graph, localBindings, localConstants, child)
+                    if ast.data[statement] == 'const' then
+                        localConstants[child] = 'const'
+                    end
                 end
                 walkFunction(ast, graph, functionNode, localConstants, copyGlobals(localGlobals), localBindings, localReferences)
             elseif kind == 'function-declaration' then
@@ -336,7 +355,7 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
                 while loopName and ast.kind[loopName] == 'name' do
                     firstLoopName = firstLoopName or loopName
                     loopLocals[#loopLocals+1] = loopName
-                    loopBindings[ast.data[loopName]] = loopName
+                    declareLocal(ast, graph, loopBindings, loopConstants, loopName)
                     loopName = ast.next[loopName]
                 end
                 while loopName and ast.kind[loopName] ~= 'block' do

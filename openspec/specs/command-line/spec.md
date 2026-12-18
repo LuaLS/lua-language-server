@@ -13,6 +13,11 @@
 #### Scenario: 查看帮助和版本
 - **WHEN** 分别执行 `--help` 和 `--version`
 - **THEN** 前者 SHALL 列出支持的命令与参数，后者 SHALL 输出服务版本，两者 SHALL 以 0 退出
+- **AND** 帮助 SHALL 在命令概要附近提供配置和迁移指南的完整网址，提示 AI 从该指南开始。打印帮助 SHALL NOT 访问网络或启动语言服务
+
+#### Scenario: 本地套接字参数无效
+- **WHEN** 显式传入的 `--socket` 缺值或不是正整数
+- **THEN** 命令 SHALL 提示正确用法并以非零状态退出，不创建监听，不打印调用栈。省略该选项时仍使用标准输入输出
 
 #### Scenario: 原有诊断脚本沿用已有选项
 - **WHEN** 使用 `--checklevel`、`--check_format`、`--check_out_path`、`--num_threads`

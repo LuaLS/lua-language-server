@@ -23,9 +23,16 @@ function run(args, status = 0) {
 
 try {
     const help = run(['--help'])
+    assert.match(help, /setup or migration from V3/)
+    for (const name of ['README.md', 'README.en.md']) {
+        assert.ok(help.includes('https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/' + name))
+    }
     for (const flag of ['--build-config', '--check-level', '--check-format', '--check-out-path', '--visualize', '--lua-ver']) {
         assert.ok(help.includes(flag), flag)
     }
+    assert.match(help, /--socket=.*local socket.*unix\//)
+    assert.doesNotMatch(help, /TCP/)
+    for (const value of ['', '=abc', '=true', '=0', '=-2', '=1.2']) run(['--socket' + value], 2)
     const version = run(['--version']).trimEnd()
     assert.match(version, /^\d+\.\d+\.\d+/)
     assert.equal(version, readFileSync('VERSION', 'utf8').trimEnd())

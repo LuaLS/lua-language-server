@@ -23,16 +23,37 @@ try {
     assert.match(run(['--build-config='], 1).stderr, /Usage/)
     assert.match(run(['--build-config', 'extra', 'argument'], 1).stderr, /Usage/)
     assert.match(run(['--build-config=extra', 'argument'], 1).stderr, /Usage/)
+    assert.match(run(['--log-path=logs', '--build-config='], 1).stderr, /Usage/)
+    for (const other of ['--check=.', '--doc=.', '--test']) {
+        assert.match(run([other, '--build-config=extra'], 2).stderr, /only one command/)
+        assert.match(run(['--build-config=extra', other], 2).stderr, /only one command/)
+    }
     assert.deepEqual(readdirSync(cwd), [])
+    for (const name of ['001', 'false']) {
+        run(['--log-path=logs', '--build-config', name])
+        assert.deepEqual(readdirSync(join(cwd, name)).sort(), names)
+    }
 
     run(['--build-config'])
     assert.deepEqual(readdirSync(output).sort(), names)
     const manifest = JSON.parse(readFileSync(join(output, 'package.json'), 'utf8'))
     assert.equal(manifest.contributes.configuration.properties['Lua.runtime.version'].scope, 'window')
+    for (const suffix of ['', '.zh-cn']) {
+        const read = file => JSON.parse(readFileSync(join(output, file), 'utf8'))
+        const settings = read('package.nls' + suffix + '.json')
+        const schema = read('luarc' + suffix + '.schema.json')
+        for (const key of ['docScriptPath', 'workspace.checkThirdParty', 'workspace.userThirdParty']) {
+            const message = settings['config.' + key]
+            assert.match(message, key === 'docScriptPath' ? /--doc/ : /workspace\.library/)
+            assert.equal(schema.definitions['Lua.' + key].description, message)
+        }
+    }
     const target = 'extension settings'
     for (const args of [
         ['--build-config=' + target],
         ['--build_config=' + target],
+        ['--log-path=logs', '--build-config=' + target],
+        ['--locale', 'en-us', '--build_config', target, '--log-path=logs'],
         ['--build-config', target],
         [resolve('tools/build-config.lua'), target],
         [resolve('tools/configuration.lua'), target],

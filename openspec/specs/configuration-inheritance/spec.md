@@ -31,7 +31,7 @@
 
 #### Scenario: 更新已有扩展目录
 - **GIVEN** 目标目录中的 `package.json` 已定义命令和其他设置
-- **WHEN** 以 `--build-config=<目录>` 或 `--build-config <目录>` 执行生成命令
+- **WHEN** 以 `--build-config=<目录>` 或 `--build-config <目录>` 执行生成命令，前后可包含通用选项
 - **THEN** 工具 SHALL 更新 Lua 设置、保留原有命令和其他设置，并以 0 退出
 - **AND** 未指定输出目录时 SHALL 使用当前目录下的 `tmp/config/`
 

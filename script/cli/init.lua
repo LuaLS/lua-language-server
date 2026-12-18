@@ -3,6 +3,10 @@ local M = {}
 
 local usage = [[Usage: luals [command] [options]
 
+For setup or migration from V3, ask your AI assistant to start with this guide.
+  English  https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md
+  中文     https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md
+
   --help                         Show this help and exit
   --version                      Print the server version
   --check=<directory>            Check a Lua workspace
@@ -25,7 +29,7 @@ local usage = [[Usage: luals [command] [options]
   --meta-path=<directory>        Generated standard library directory
   --locale=<language>            Diagnostic language
   --mem-limit=<GB>               Lua heap limit for project commands and tests
-  --socket=<port>                Start the language server over TCP
+  --socket=<id>                  Listen on a local socket at <log-path>/unix/<id>
 
 Use --name=value or --name value. Without a command the server starts over stdio.]]
 
@@ -33,15 +37,10 @@ Use --name=value or --name value. Without a command the server starts over stdio
 ---@param args? table<string, ArgParser.Value>
 ---@return integer?
 function M.run(args)
-    local output = arg[1]?:match('^%-%-build[-_]config=(.*)$')
-    if output then
-        return require 'cli.build-config'.run(output, arg[2])
-    end
-    if arg[1] == '--build-config' or arg[1] == '--build_config' then
-        return require 'cli.build-config'.run(arg[2], arg[3])
-    end
-
     args = args or require 'runtime.make-args'
+    if args.BUILD_CONFIG ~= nil and args.HELP then
+        return require 'cli.build-config'.run('--help')
+    end
     if args.HELP then
         print(usage)
         return 0
@@ -52,6 +51,7 @@ function M.run(args)
         return 0
     end
     local handlers = {
+        BUILD_CONFIG = 'cli.build-config',
         CHECK = 'cli.check',
         DOC = 'cli.doc',
         DOC_UPDATE = 'cli.doc',
@@ -60,7 +60,7 @@ function M.run(args)
     local handler
     for key, module in pairs(handlers) do
         if args[key] ~= nil then
-            if handler or args.TEST or args.BUILD_CONFIG ~= nil then
+            if handler or args.TEST then
                 io.stderr:write('Specify only one command at a time.\n')
                 return 2
             end
@@ -68,7 +68,15 @@ function M.run(args)
         end
     end
     if not handler then
+        if args.SOCKET ~= nil
+        and (math.type(args.SOCKET) ~= 'integer' or args.SOCKET <= 0) then
+            io.stderr:write('Usage: luals --socket=<positive integer>\n')
+            return 2
+        end
         return nil
+    end
+    if handler == 'cli.build-config' then
+        return require(handler).runCommand(arg)
     end
     local code, err = require(handler).run()
     if err then

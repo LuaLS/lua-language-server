@@ -167,4 +167,24 @@ function M.run(output, extra)
     return 0
 end
 
+--- 从命令行保留原始目录名，避免数字或布尔值转换改变路径。
+---@param argv string[]
+---@return integer
+function M.runCommand(argv)
+    local parser = require 'runtime.argparser'
+    local output
+    local i = 1
+    while argv[i] do
+        local key, _, consumed = parser.parseOne(argv[i], argv[i+1])
+        if not key then
+            return M.run(nil, argv[i])
+        end
+        if key:upper():gsub('-', '_') == 'BUILD_CONFIG' then
+            output = argv[i]:match('=(.*)$') or (consumed and argv[i+1] or nil)
+        end
+        i = i + (consumed and 2 or 1)
+    end
+    return M.run(output)
+end
+
 return M

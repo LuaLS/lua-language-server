@@ -135,6 +135,8 @@ Lua 版本只能按工作区设。不能单独给某个文件换版本。打开�
 
 还要检查一下 `workspace.library`。以前能用的 `${workspaceFolder}`、`${workspaceFolder:name}`、`${env:NAME}`、`$NAME` 和 `~`，现在服务端不会帮你展开。比如我的库在项目隔壁，直接填 `../sdk` 就行。用 `${addons}` 的话，要让客户端或启动配置提供根目录。现在不会猜 VS Code 的存储路径了。
 
+`workspace.dofileRoots` 还在。注释里的 `lua://` 链接也能用了，现在还可以直接在注释里按 F12。
+
 ### 哪些配置没了？
 
 下面都省略了 `Lua.`。
@@ -142,7 +144,6 @@ Lua 版本只能按工作区设。不能单独给某个文件换版本。打开�
 | V3 | 现在怎么办 |
 | --- | --- |
 | `runtime.special` | 以前靠名字认函数。同名函数可能干完全不同的事，所以现在看声明。下面有例子 |
-| `workspace.dofileRoots` | 目前不能给 `dofile` 单独配搜索目录。加进 `workspace.library` 能加载声明，但不会恢复按路径跳转和返回值推断 |
 | `completion.requireFunction` | 自动导入现在写的是 `require`。用自己的加载函数时，得手动改一下 |
 | `completion.maxSuggestCount` | 新的补全没沿用原来的数量上限。暂时不能自己设 |
 
@@ -342,7 +343,7 @@ showId(t)          -- type-param-mismatch
 
 - 现在只有英语和简体中文。V3 的日语、繁体中文、拉美西班牙语和巴西葡萄牙语还没搬过来。
 - `spell-check`、`name-style-check`、`codestyle-check` 目前不会报。`files.exclude` 也别当作 LuaLS 的排除列表，请用 `workspace.ignoreDir`。
-- [回调和重写方法](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/type-system.md#形参推断)可以少写一些注解了。光看其他参数分不清重载，或者没填泛型参数时，可能还是 `any`。旧的 `lua://` 符号链接也可能跳不过去。
+- [回调和重写方法](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/type-system.md#形参推断)可以少写一些注解了。光看其他参数分不清重载，或者没填泛型参数时，可能还是 `any`。
 - Addon 刚启用时能用，刷新配置后可能又没了。可以先把声明目录写进 `.luarc.json` 的 `workspace.library`。
 - VS Code 导出文档现在走命令行。记得先保存文件。重载 FFI 的按钮还在，点了会失败。
 

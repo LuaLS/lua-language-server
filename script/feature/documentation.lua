@@ -135,6 +135,7 @@ function M.signature(scope, signature, withParameters)
     end
     local text = table.concat(lines, '\n'):match('^%s*(.-)%s*$')
     local params = withParameters and annotation and parameters(ast, annotation) or nil
+    text = require 'feature.symbol-link'.render(scope, uri, annotation or node, text)
     return text ~= '' and text or nil, params
 end
 

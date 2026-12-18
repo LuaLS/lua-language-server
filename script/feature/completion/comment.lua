@@ -6,6 +6,7 @@ local matchesWord = word.matchesWord
 local metadata = require 'feature.completion.metadata'
 
 ls.feature.provider.completion(require 'metaprogram.editor'.complete)
+ls.feature.provider.completion(require 'feature.symbol-link'.completion)
 
 local blockHeads = { 'alias', 'const', 'definition', 'diagnostic', 'function', 'hover' }
 

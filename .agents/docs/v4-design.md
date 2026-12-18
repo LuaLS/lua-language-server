@@ -385,6 +385,10 @@ V4 废弃 `Lua.runtime.special`。调用行为由[实际绑定的函数签名](.
 
 [文件加载](../../openspec/specs/luacats-named-type-merging/spec.md#scenario-文件加载函数复用路径与文件返回类型)也用元编程分别表达路径查询和文件返回类型。标准库的 `dofile` 和 `loadfile` 都声明文件路径，`dofile` 另行声明返回关系。项目可给自己的函数复用这些类型，VM 无需识别函数名。相对文件路径按照 [`workspace.dofileRoots` 和调用方虚拟工作区根目录](../../openspec/specs/workspace-context/spec.md#requirement-文件加载路径按调用方项目工作区解析)查找，与 `require` 的模块名和路径模板分开。
 
+`Lua.FilePath` 用 `c.findFiles` 和 `c.completeFiles` 查询当前项目已收录的文件。项目目录内的搜索根保留原有归属，外部搜索根复用配置库的扫描和监听。`Lua.FileReturn<T>` 用 `c.fileReturn` 观察首个目标，复用模块首返回值的循环保护和文件依赖失效机制。
+
+[文档符号链接](../../openspec/specs/snapshot-hover/spec.md#requirement-文档注释中的-lua-符号链接)复用注释所属文件的局部绑定和可见声明。悬浮文档只将唯一目标改写为可点击的文件位置，多处定义由源文件的定义请求列出。
+
 ## 元编程构造匿名类型
 
 元编程可以自由创建匿名表、记录、字段和数组，再把它们嵌套成完整的类型。表中的键只属于该层结构。下面沿用旧版 V4 的写法说明[目标行为](../../openspec/specs/metaprogram/spec.md)，`c.table` 与 `c.field` 可直接构造匿名结构，`c.record` 也能接收新建字段。

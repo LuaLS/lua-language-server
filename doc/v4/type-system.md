@@ -265,6 +265,36 @@ local price = lib.price  -- 42
 
 `runTest` 和 `import` 是两个声明示例。项目里已经有实现时，把注解写在实现上方就够了。项目里没有这些函数时，仅添加声明不会给运行时增加加载能力。
 
+### 按文件路径加载
+
+`Lua.FilePath` 为文件名提供补全、悬浮和跳转。`loadfile` 只需要这个注解，它返回编译后的函数或错误信息。要像 `dofile` 那样取得文件的首返回值，再用 `Lua.FileReturn<T>` 关联路径和结果。
+
+```lua
+---@generic T: Lua.FilePath
+---@param path T
+---@return Lua.FileReturn<T>
+local function readConfig(path)
+    return dofile(path)
+end
+
+local config = readConfig('config/game.lua')
+```
+
+若[搜索顺序](configuration.md#文件搜索目录)中的首个匹配文件返回一个表，`config` 可以补全这个表的字段。LuaLS 从源码推断类型，不执行目标脚本。
+
+### 文档中的符号链接
+
+在文档注释中输入 `lua://` 后可以补全符号名。在目标名称上按 F12 可跳转。若定义唯一，悬浮说明会将方括号里的文字链接到定义所在行。
+
+```lua
+---@class Player
+local Player = {}
+function Player:login() end
+
+---参见[登录](lua://Player.login)
+local function start() end
+```
+
 ## 在声明文件里计算类型
 
 需要从字面量、字段或项目资源计算结果时，参见[元编程](metaprogramming.md)。其中包括按键选择返回类型、[实现可选字段](metaprogramming.md#自己写一个-partial)和[计算多个返回值](metaprogramming.md#一个类型可以展开成多个返回值)。

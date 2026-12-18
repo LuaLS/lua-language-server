@@ -114,5 +114,6 @@ If the format is only known as `string`, the declaration returns an array of `an
 | --- | --- |
 | Visit, select or change fields | [`Partial`, `Pick` and `Readonly`](../../meta/template/tools.lua) |
 | Resolve modules, definitions and hover | [`Lua.Module` and `Lua.ModName`](../../meta/template/tools.lua) |
+| Load files by path | [`Lua.FilePath` and `Lua.FileReturn<T>`](../../meta/template/tools.lua) use `c.findFiles`, `c.completeFiles` and `c.fileReturn` |
 | Look up missing fields in another type | [`Lua.WithFallback`](../../meta/template/tools.lua) |
 | Build results from a format string | [`Lua.UnpackResults`](../../meta/template/string.lua#L157) |

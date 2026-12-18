@@ -27,6 +27,15 @@ async function session(encoding, mode, scenario) {
         writeFileSync(join(root, 'globals.lua'), 'ExternalAnswer = 42\n')
     }
     writeFileSync(join(root, 'disk.lua'), disk)
+    if (mode === 'links') {
+        writeFileSync(join(root, 'player.lua'), [
+            '---@class Player', 'local Player = {}', 'function Player:login() end',
+        ].join('\n'))
+        writeFileSync(join(root, 'api.lua'), [
+            'local function helper() end', '---[登录😀](lua://Player.login) [内部](lua://helper)',
+            'function OpenGame() end',
+        ].join('\n'))
+    }
     if (mode === 'meta-types') writeFileSync(join(root, 'skill.type'), 'integer')
     writeFileSync(join(root, 'example.lua'), 'function SharedGlobal() end\nreturn {}\n')
     mkdirSync(join(root, 'modules'))
@@ -64,9 +73,21 @@ async function session(encoding, mode, scenario) {
     }
     if (mode === 'split') {
         for (const dir of ['server', 'client', 'shared']) mkdirSync(join(root, dir))
+        mkdirSync(library)
+        writeFileSync(join(library, '配置 1.lua'), 'return { id = 300 }')
+        writeFileSync(join(root, 'config.lua'), 'return { id = 0 }')
+        for (const [dir, id] of [['server', 100], ['client', 200]]) {
+            writeFileSync(join(root, dir, 'config.lua'), 'return { id = ' + id + ' }')
+            writeFileSync(join(root, dir, 'call.lua'), [
+                "local cfg = dofile('config.lua')",
+                "local ext = dofile('配置 1.lua')",
+                'return cfg.id, ext.id',
+            ].join('\n'))
+        }
         writeFileSync(join(root, '.luarc.jsonc'), JSON.stringify({
             'workspace.folders': ['./server', './client', './server/'],
             'workspace.shared': ['./shared'],
+            'workspace.dofileRoots': ['../library'],
             '[./server]': { 'runtime.version': 'Lua 5.5' },
         }))
         writeFileSync(join(root, 'server', 'types.lua'), '---@alias PlayerId integer\nGame = 101\nServerOnly = true\n')
@@ -193,7 +214,7 @@ async function session(encoding, mode, scenario) {
         }
         await assert.rejects(request('textDocument/hover', {}), { code: -32002 })
         const rootUri = mode === 'single' ? null : mode === 'failure' ? pathToFileURL(root).href : folder
-        const contentFormat = mode === 'meta-markdown' ? 'markdown' : 'plaintext'
+        const contentFormat = mode === 'meta-markdown' || mode === 'links' ? 'markdown' : 'plaintext'
         const capabilities = {
             general: { positionEncodings: [encoding] },
             workspace: {
@@ -583,6 +604,42 @@ for (const encoding of ['utf-8', 'utf-16']) {
     })
 }
 
+await session('utf-16', 'links', async ({ request, folder, change, textDocument }) => {
+    await request('workspace/symbol', { query: 'OpenGame' })
+    const api = folder + '/api.lua'
+    const player = folder + '/player.lua'
+    const prefix = '---[登录😀](lua://'
+    change('local function helper() end\nOpenGame()', 2)
+    const hover = await request('textDocument/hover', { textDocument, position: pos(1, 2) })
+    assert.ok(hover.contents.value.includes('[登录😀](' + player + '#3)'), hover.contents.value)
+    assert.ok(hover.contents.value.includes('[内部](' + api + '#1)'), hover.contents.value)
+    const [link] = await request('textDocument/definition', {
+        textDocument: { uri: api }, position: pos(1, prefix.length + 9),
+    })
+    assert.equal(link.targetUri, player)
+    assert.deepEqual(link.targetSelectionRange.start, pos(2, 16))
+    assert.deepEqual(link.originSelectionRange.start, pos(1, prefix.length))
+    for (const [index, part] of ['', 'Player.', 'Player.lo'].entries()) {
+        change(prefix + part, index + 3)
+        const position = pos(0, prefix.length + part.length)
+        const context = part ? { triggerKind: 1 } : { triggerKind: 2, triggerCharacter: '/' }
+        const results = await request('textDocument/completion', { textDocument, position, context })
+        const label = part ? 'Player.login' : 'Player'
+        const item = (results.items ?? results).find(i => i.label === label)
+        assert.ok(item)
+        assert.equal(item.textEdit.newText, label)
+        assert.deepEqual(item.textEdit.range, { start: pos(0, prefix.length), end: position })
+    }
+    const context = { triggerKind: 2, triggerCharacter: '/' }
+    const path = "dofile('modules/"
+    change(path + "')", 6)
+    const files = await request('textDocument/completion', { textDocument, position: pos(0, path.length), context })
+    assert.ok((files.items ?? files).some(item => item.label === 'modules/util.lua'))
+    change('return 42 /', 7)
+    const division = await request('textDocument/completion', { textDocument, position: pos(0, 11), context })
+    assert.deepEqual(division?.items ?? division ?? [], [])
+})
+
 await session('utf-16', 'compound-assignment', async ({ request, notify, change, textDocument }) => {
     notify('workspace/didChangeConfiguration', { settings: { Lua: { runtime: { nonstandardSymbol: ['+='] } } } })
     await request('workspace/symbol', { query: 'test' })
@@ -966,8 +1023,26 @@ await session('utf-16', 'ignored', async ({ request, folder, events, notify, wai
     await status([])
 })
 
-await session('utf-16', 'split', async ({ request, folder, events, choose, notify, waitFor }) => {
+await session('utf-16', 'split', async ({ request, folder, library, events, choose, notify, waitFor }) => {
     await request('workspace/symbol', { query: 'Game' })
+    for (const [dir, id] of [['server', 100], ['client', 200]]) {
+        const textDocument = { uri: folder + '/' + dir + '/call.lua' }
+        const doc = (method, position) => request('textDocument/' + method, { textDocument, position })
+        const localPath = textDocument.uri.replace('call.lua', 'config.lua')
+        const external = uriOf(join(library, '配置 1.lua'))
+        for (const [line, target] of [[0, localPath], [1, external]]) {
+            const at = pos(line, 21)
+            assert.deepEqual((await doc('definition', at)).map(link => link.targetUri), [target])
+            const description = (await doc('hover', at)).contents.value
+            assert.ok(description.includes(line ? '配置 1.lua' : 'config.lua'), description)
+            assert.ok(description.includes(line ? '/library' : '/' + dir), description)
+            const completion = await doc('completion', at)
+            const label = line ? '配置 1.lua' : 'config.lua'
+            assert.ok((completion.items ?? completion).some(item => item.label === label))
+        }
+        assert.ok((await doc('hover', pos(2, 12))).contents.value.includes(String(id)))
+        assert.ok((await doc('hover', pos(2, 20))).contents.value.includes('300'))
+    }
     const uri = folder + '/shared/utils.lua'
     const text = '---@type PlayerId\nlocal id\nreturn Game, id, ServerOnly\n'
     notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'lua', text } })

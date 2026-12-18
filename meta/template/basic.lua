@@ -69,7 +69,9 @@ function assert(v, ...) end
 function collectgarbage(opt, ...) end
 
 ---#DES 'dofile'
----@param filename? string
+---@generic T: Lua.FilePath
+---@param filename? T
+---@return Lua.FileReturn<T>
 ---@return ... any
 function dofile(filename) end
 
@@ -141,14 +143,14 @@ function load(chunk, chunkname, mode, env) end
 
 ---#if VERSION <= 5.1 and not JIT then
 ---#DES 'loadfile'
----@param filename? string
+---@param filename? Lua.FilePath
 ---@return function?
 ---@return string?  error_message
 ---@nodiscard
 function loadfile(filename) end
 ---#else
 ---#DES 'loadfile'
----@param filename? string
+---@param filename? Lua.FilePath
 ---@param mode?     Lua.LoadMode
 ---@param env?      table
 ---@return function?

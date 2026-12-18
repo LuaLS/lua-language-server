@@ -116,6 +116,7 @@ return {
     ["config.workspace.ignoreDir"] = "Files and directories to skip when scanning. Uses `.gitignore` patterns.",
     ["config.workspace.ignoreSubmodules"] = "Skip Git submodules when scanning.",
     ["config.workspace.library"] = "External dependency directories. Relative paths are resolved from the declaring configuration.",
+    ["config.workspace.dofileRoots"] = "Search directories for dofile and loadfile, in order. Relative paths start at the declaring configuration. The project root is searched last.",
     ["config.workspace.maxPreload"] = "Maximum number of files to preload.",
     ["config.workspace.preloadFileSize"] = "Maximum size of a file to preload, in KB.",
     ["config.workspace.shared"] = "Source directories shared by multiple projects. Each project analyzes them in its own context.",

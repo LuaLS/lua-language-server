@@ -102,6 +102,8 @@ end
 test.require 'test.feature.source-node'
 test.require 'test.feature.hover'
 test.require 'test.feature.definition'
+test.require 'test.feature.file-path'
+test.require 'test.feature.symbol-link'
 test.require 'test.feature.constructor'
 test.require 'test.feature.partial-signature'
 test.require 'test.feature.class-factory'

@@ -27,14 +27,14 @@ local callTip = '无法确定上界时，max 为 math.huge，请勿直接用作 
 
 local aliasInputs = {
     value = {
-        args = 'table', value = 'function', literal = 'function', moduleReturn = 'function', type = 'function',
+        args = 'table', value = 'function', literal = 'function', moduleReturn = 'function', fileReturn = 'function', type = 'function',
         member = 'function', signature = 'function', array = 'function', tuple = 'function', fields = 'function',
         optional = 'function', required = 'function', readonly = 'function',
         matchesKey = 'function', record = 'function',
     },
-    hover = { node = 'Node', text = 'string', findModules = 'function' },
-    completion = { node = 'Node', text = 'string', prefix = 'string', completeModules = 'function', kind = 'table' },
-    definition = { node = 'Node', text = 'string', findModules = 'function', definition = 'function' },
+    hover = { node = 'Node', text = 'string', findModules = 'function', findFiles = 'function' },
+    completion = { node = 'Node', text = 'string', prefix = 'string', completeModules = 'function', completeFiles = 'function', kind = 'table' },
+    definition = { node = 'Node', text = 'string', findModules = 'function', findFiles = 'function', definition = 'function' },
 }
 local aliasEditors = setmetatable({}, { __mode = 'k' })
 

@@ -11,6 +11,7 @@ require 'metaprogram.resources'.listen()
 require 'scope.preload'
 require 'scope.load'
 require 'scope.require-path'
+require 'scope.file-path'
 require 'scope.document'
 require 'scope.word-index'
 require 'scope.scope-LSPConverter'

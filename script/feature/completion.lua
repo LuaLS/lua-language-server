@@ -166,6 +166,11 @@ function ls.feature.completion(uri, offset, options)
             end
         end
     end
+    local comment = not view and inComment(snapshot, offset)
+    if options?.context?.triggerCharacter == '/' and not inString and not comment
+    and scope.config:get(uri, 'Lua.completion.postfix') ~= '/' then
+        return {}
+    end
     ---@type Feature.Completion.Param
     local param = {
         uri = uri,
@@ -184,7 +189,7 @@ function ls.feature.completion(uri, offset, options)
         sourcesAtCursor = sourcesAtCursor,
         lineLeft = lineLeft,
         scanner = New 'Feature.TextScanner' (text, offset),
-        inComment = not view and inComment(snapshot, offset),
+        inComment = comment,
         inLuaDoc = lineLeft:match('^%s*%-%-%-') ~= nil,
         inString = inString,
     }

@@ -649,13 +649,14 @@ function Scope:buildRoots(options)
 
     local libraries = not self.standalone and self.config:get(self.uri, 'Lua.workspace.library')
     local shared = not self.standalone and self.config:get(self.uri, 'Lua.workspace.shared')
+    local fileRoots = not self.standalone and self.config:get(self.uri, 'Lua.workspace.dofileRoots')
 
     local seen = ls.fs.newMap()
     for _, root in ipairs(self.roots) do
         seen[root.uri] = true
     end
 
-    for _, group in ipairs { { 'shared', shared }, { 'library', libraries } } do
+    for _, group in ipairs { { 'shared', shared }, { 'library', libraries }, { 'library', fileRoots, search = true } } do
         for _, path in ipairs(group[2] or {}) do
             local uri
             if group[1] == 'library' then
@@ -663,7 +664,7 @@ function Scope:buildRoots(options)
             else
                 uri = self:resolveLibraryUri(path)
             end
-            if uri and not seen[uri] then
+            if uri and not seen[uri] and not (group.search and self:findRoot(uri)) then
                 seen[uri] = true
                 if self.fs.getType(uri) == 'directory' then
                     self.roots[#self.roots+1] = New 'Scope.Root' (self, group[1], uri, self.fs, self.config)

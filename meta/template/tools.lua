@@ -67,6 +67,38 @@ return c.signature(method, { omitReceiver = true, returns = { c.args.T } })
 return c.moduleReturn(c.args.T)
 ]]
 
+--[[@@@ alias(transparent) Lua.FileReturn<T>
+return c.fileReturn(c.args.T)
+]]
+
+--[[@@@ alias Lua.FilePath string
+@definition
+return c.findFiles(c.text):map(c.definition)
+@hover
+local matches = c.findFiles(c.text)
+local description
+for i = 1, #matches do
+    local item = matches[i].documentation
+    description = description and markdown.concat(description, item) or item
+end
+if description then
+    return { label = '文件', description = description }
+end
+@completion
+local matches = c.completeFiles(c.prefix)
+local items = {}
+for i = 1, #matches do
+    local match = matches[i]
+    items[i] = {
+        label = match.name,
+        kind = c.kind.File,
+        detail = match.path,
+        documentation = match.documentation,
+    }
+end
+return items
+]]
+
 --[[@@@ alias Lua.ModName string
 @definition
 return c.findModules(c.text):map(c.definition)

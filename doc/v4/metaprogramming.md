@@ -118,5 +118,6 @@ function string.unpack(fmt, s, pos) end
 | --- | --- |
 | 遍历、筛选或修改字段 | [`Partial`、`Pick`、`Readonly`](../../meta/template/tools.lua) |
 | 从模块名计算返回类型，提供跳转和悬浮 | [`Lua.Module`、`Lua.ModName`](../../meta/template/tools.lua) |
+| 按路径加载文件 | [`Lua.FilePath`、`Lua.FileReturn<T>`](../../meta/template/tools.lua) 分别使用 `c.findFiles`、`c.completeFiles` 和 `c.fileReturn` |
 | 缺失字段从另一类型读取 | [`Lua.WithFallback`](../../meta/template/tools.lua) |
 | 按格式串构造返回值 | [`Lua.UnpackResults`](../../meta/template/string.lua#L157) |

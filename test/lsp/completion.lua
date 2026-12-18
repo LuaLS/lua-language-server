@@ -22,6 +22,7 @@ local function client(properties, markdown)
     }, 'utf-16', server)
     local provider = assert(result.capabilities.completionProvider)
     assert(provider.resolveProvider and ls.util.arrayHas(provider.triggerCharacters, '@'))
+    assert(ls.util.arrayHas(provider.triggerCharacters, '/'))
     return server
 end
 

@@ -1037,6 +1037,17 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
             return nil
         end,
         moduleReturn = moduleReturn,
+        fileReturn = function (path)
+            if ls.vm.isCustomNode(path) then
+                path = ls.vm.unwrapCustomNode(path)
+            end
+            if not callUri or type(path) ~= 'string' then return nil end
+            local target = vm.metaScope?:findFilesByPath(path, true)?[1]
+            if not target then return nil end
+            vm:observeFile(callUri, target.uri)
+            local value, complete = vm:getModuleReturn(target.uri)
+            return complete and wrap(value) or nil
+        end,
         type = function (name)
             if ls.vm.isCustomNode(name) then
                 local complete

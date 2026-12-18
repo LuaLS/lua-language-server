@@ -286,6 +286,8 @@ function ls.feature.provider.definition(callback, priority)
     end
 end
 
+ls.feature.provider.definition(require 'feature.symbol-link'.definition)
+
 ls.feature.provider.definition(function (param, action)
     local node, callback = ls.feature.helper.customArgument(
         param.scope, param.uri, param.snapshot, param.sources, param.offset, 'definition'
@@ -327,6 +329,10 @@ ls.feature.provider.definition(function (param, action)
     local result = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, text, nil, source))
     if not result then
         return
+    end
+    if (result.uri or #result > 0) and param.snapshot.kind[node] == 'string'
+    and classMemberKinds[param.snapshot.kind[param.lexicalNode]] then
+        param.lexicalNode = nil
     end
     for index, location in ipairs(result.uri and { result } or result) do
         location.originUri = param.uri

@@ -19,7 +19,7 @@ function M.options(scopes)
             triggers[#triggers+1] = char
         end
     end
-    for char in ('\t\n.:(\'"[,#*@|=-{ +?'):gmatch('.') do
+    for char in ('\t\n.:(\'"[,#*@|=-{ +?/'):gmatch('.') do
         add(char)
     end
     if scopes and #scopes > 0 then

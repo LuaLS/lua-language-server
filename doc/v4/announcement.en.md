@@ -135,6 +135,8 @@ You can set the Lua version per workspace. You can't change it for just one file
 
 Check `workspace.library` too. The server no longer expands `${workspaceFolder}`, `${workspaceFolder:name}`, `${env:NAME}`, `$NAME` or `~` there. If my SDK is next to my project, I just use `../sdk`. For `${addons}`, give LuaLS a root through the client or startup config. It won't guess the VS Code storage path.
 
+You can still use `workspace.dofileRoots`. I also brought back `lua://` links. You can now press F12 on the name in the comment.
+
 ### Which settings are gone?
 
 I left out the `Lua.` prefix.
@@ -142,7 +144,6 @@ I left out the `Lua.` prefix.
 | V3 | What to do now |
 | --- | --- |
 | `runtime.special` | Two functions with the same name can do different things. I now look at the declaration. See below |
-| `workspace.dofileRoots` | You can't set search paths for `dofile` now. `workspace.library` loads declarations. It won't bring back path jumps or return types for `dofile` |
 | `completion.requireFunction` | Auto import writes `require`. Change the name by hand if you use your own loader |
 | `completion.maxSuggestCount` | The new code doesn't use the old limit. You can't set one yet |
 
@@ -342,7 +343,7 @@ The old names below still work in settings and comments. You can use `type-*` to
 
 - I have English and Simplified Chinese so far. Japanese, Traditional Chinese, Latin American Spanish and Brazilian Portuguese aren't ready yet.
 - `spell-check`, `name-style-check` and `codestyle-check` don't run yet. Use `workspace.ignoreDir` to skip files in LuaLS. Don't rely on `files.exclude`.
-- [Callbacks and overrides](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/type-system.en.md#parameter-inference) need fewer types now. If LuaLS can't pick an overload, you may still get `any`. This can also happen if you leave out type arguments. Old `lua://` links may fail too.
+- [Callbacks and overrides](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/type-system.en.md#parameter-inference) need fewer types now. If LuaLS can't pick an overload, you may still get `any`. This can also happen if you leave out type arguments.
 - Addons may stop working when settings reload. For now, put the library path in `workspace.library` in `.luarc.json`.
 - VS Code now uses the CLI to export docs. Save your files first. The button to reload FFI is still there, but it will fail.
 

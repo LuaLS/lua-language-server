@@ -265,6 +265,36 @@ local price = lib.price  -- 42
 
 If a function already exists, put the annotations above its implementation. A declaration alone cannot load a module at runtime.
 
+### Loading by file path
+
+`Lua.FilePath` adds completion, hover and navigation to file names. This is enough for `loadfile`, which returns a compiled function or an error. For a function like `dofile`, use `Lua.FileReturn<T>` to get the first value returned by the file.
+
+```lua
+---@generic T: Lua.FilePath
+---@param path T
+---@return Lua.FileReturn<T>
+local function readConfig(path)
+    return dofile(path)
+end
+
+local config = readConfig('config/game.lua')
+```
+
+If the [first matching file](configuration.en.md#file-search-directories) returns a table, completion on `config` lists its fields. LuaLS reads the source without running the script.
+
+### Symbol links in comments
+
+Type a symbol name after `lua://` in a doc comment to get completion. Press F12 on the name to go to its definition. If the target is unique, hover links the text in brackets to that line.
+
+```lua
+---@class Player
+local Player = {}
+function Player:login() end
+
+---See [Sign in](lua://Player.login)
+local function start() end
+```
+
 ## Computing types in a declaration file
 
 See [metaprogramming](metaprogramming.en.md) for results based on literal values, fields and project files. The examples cover [optional fields](metaprogramming.en.md#implementing-partial) and [multiple results](metaprogramming.en.md#multiple-results).

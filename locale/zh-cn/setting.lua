@@ -116,6 +116,7 @@ return {
     ["config.workspace.ignoreDir"] = "扫描时忽略的文件和目录，使用 `.gitignore` 语法。",
     ["config.workspace.ignoreSubmodules"] = "扫描时跳过 Git 子模块。",
     ["config.workspace.library"] = "外部依赖库目录。相对路径以声明该项的配置文件所在目录为基准。",
+    ["config.workspace.dofileRoots"] = "按顺序查找 dofile 和 loadfile 文件的目录。相对路径以声明该项的配置文件所在目录为基准，最后查找项目根目录。",
     ["config.workspace.maxPreload"] = "预加载文件数上限。",
     ["config.workspace.preloadFileSize"] = "预加载单个文件的大小上限，单位为 KB。",
     ["config.workspace.shared"] = "多个项目共享的源码目录。各项目在自己的上下文中分析这些文件。",

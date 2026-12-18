@@ -42,12 +42,13 @@
 
 使用 LuaJIT 扩展语法的项目可以保留原有的 `runtime.version` 和 `runtime.enableLuaJITExtensions`。也可以[逐项启用扩展语法](configuration.md#luajit-扩展语法)。
 
+`workspace.dofileRoots` 可以保留。LuaLS 先按配置的[文件搜索目录](configuration.md#文件搜索目录)查找，再查当前项目根目录。文档注释里的[符号链接](type-system.md#文档中的符号链接)支持补全、悬浮链接和 F12 跳转。
+
 ### 已移除的配置项
 
 | V3 配置 | 迁移方式 |
 | --- | --- |
 | `runtime.special` | 函数行为随声明绑定。用 [`Lua.ModName` 和 `Lua.Module<T>`](type-system.md#给自己的加载函数加注解) 描述模块名与加载结果 |
-| `workspace.dofileRoots` | 无专用搜索根。`workspace.library` 只解决声明可见性，不能恢复 `dofile` 的路径跳转和返回类型 |
 | `completion.requireFunction` | 自动导入生成 `require`。自定义加载函数需手动调整调用名 |
 | `completion.maxSuggestCount` | 新的候选收集不使用 V3 上限，无对应配置 |
 
@@ -83,7 +84,7 @@ print(name, count)
 
 具名 `@meta` 声明优先于同名路径。它只使用声明中的模块名。普通模块先按 `runtime.path` 中的模板顺序查找，同模板内再比较距离。详见[模块声明](type-system.md#模块声明)。
 
-V3 的 `@module` 变量注解在预览版中可能缺失模块类型和跳转。加载函数能返回模块时，在其签名中关联参数与结果。只需要静态类型时，给变量标明具体导出类型。`@source` 指向外部源码时，跳转可能停在 Lua 声明。旧 `lua://` 符号链接也需复核。
+V3 的 `@module` 变量注解在预览版中可能缺失模块类型和跳转。加载函数能返回模块时，在其签名中关联参数与结果。只需要静态类型时，给变量标明具体导出类型。`@source` 指向外部源码时，跳转可能停在 Lua 声明。
 
 ### 标准库类型对照
 

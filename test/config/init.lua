@@ -342,6 +342,7 @@ do
         ['runtime.path'] = { 'head', '...', 'head', '+ ...', '+ - x' },
         ['runtime.nonstandardSymbol'] = { '+=', '-=', '!=' },
         ['workspace.library'] = { './lib', '../shared' },
+        ['workspace.dofileRoots'] = { './scripts' },
         ['runtime.libraryVersions'] = { love = '11.4', sdk = '1.0' },
         ['[./server/]'] = {
             ['runtime.version'] = 'Lua 5.5',
@@ -357,6 +358,7 @@ do
         ['diagnostics.disable'] = { '- one', 'three' },
         ['diagnostics.severity'] = { ['unused-local'] = ls.json.null },
         ['workspace.library'] = { './lib', '../../shared' },
+        ['workspace.dofileRoots'] = { './scripts', '../scripts' },
         ['[./sub/mod.lua]'] = { ['diagnostics.enable'] = true },
     })
     config:applyRC(server / 'sub/.luarc.json', {
@@ -374,6 +376,7 @@ do
     lt.assertEquals(config:get(file, 'Lua.diagnostics.disable'), { 'two', 'three' })
     lt.assertEquals(config:get(file, 'Lua.diagnostics.severity'), { ['undefined-global'] = 'Error' })
     lt.assertEquals(config:get(file, 'Lua.workspace.library'), { root / 'lib', 'file:///shared', server / 'lib' })
+    lt.assertEquals(config:get(file, 'Lua.workspace.dofileRoots'), { root / 'scripts', server / 'scripts' })
     config:applyRC('file:///shared/.luarc.json', {
         ['runtime.version'] = 'Lua 5.1',
         ['diagnostics.disable'] = { '- ...', 'external' },

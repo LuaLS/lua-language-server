@@ -136,6 +136,8 @@ end
 ---@field prefix? string
 ---@field findModules fun(name: string): Feature.CustomModule[]
 ---@field completeModules fun(prefix: string): Feature.CustomModule[]
+---@field findFiles fun(path: string): Feature.CustomModule[]
+---@field completeFiles fun(prefix: string): Feature.CustomModule[]
 ---@alias Feature.CustomCallback fun(context: Feature.CustomContext): any
 ---@class Feature.CustomAlias
 ---@field definition? Feature.CustomCallback
@@ -195,6 +197,7 @@ local function customEditor(body, event, vm, declaration)
                 node = context.node,
                 text = context.text,
                 findModules = context.findModules,
+                findFiles = context.findFiles,
             })
             if ok and type(result) == 'table' and type(result.label) == 'string' then
                 return require 'metaprogram.markup'.hover(result.label, result.description)
@@ -210,6 +213,7 @@ local function customEditor(body, event, vm, declaration)
             text = context.text,
             prefix = context.prefix,
             completeModules = context.completeModules,
+            completeFiles = context.completeFiles,
             kind = kind,
         })
         if not ok or type(result) ~= 'table' then
@@ -253,27 +257,28 @@ local function customDefinition(body, vm, declaration)
     ---@return table?
     local function provide(context)
         local modules, locations = {}, {}
+        local function handles(matches)
+            local candidates = {}
+            for i, match in ipairs(matches) do
+                local candidate = {}
+                modules[candidate] = match.uri
+                candidates[i] = candidate
+            end
+            return {
+                map = function (_, callback)
+                    local mapped = {}
+                    for i, candidate in ipairs(candidates) do
+                        mapped[i] = assert(callback(candidate))
+                    end
+                    return mapped
+                end,
+            }
+        end
         local ok, result = require 'metaprogram.runtime'.alias(vm, declaration.uri, declaration.node, 'definition', body, context.uri or declaration.uri, {
             node = context.node,
             text = context.text,
-            findModules = function (name)
-                local matches = context.findModules(name)
-                local candidates = {}
-                for i, match in ipairs(matches) do
-                    local candidate = {}
-                    modules[candidate] = match.uri
-                    candidates[i] = candidate
-                end
-                return {
-                    map = function (_, callback)
-                        local mapped = {}
-                        for i, candidate in ipairs(candidates) do
-                            mapped[i] = assert(callback(candidate))
-                        end
-                        return mapped
-                    end,
-                }
-            end,
+            findModules = function (name) return handles(context.findModules(name)) end,
+            findFiles = function (name) return handles(context.findFiles(name)) end,
             definition = function (candidate)
                 local location = {}
                 locations[location] = { uri = assert(modules[candidate]), range = { 0, 0 } }
@@ -621,11 +626,19 @@ end
 ---@param node? Feature.SourceNode
 ---@return Feature.CustomContext
 function ls.feature.helper.customArgumentContext(scope, uri, text, prefix, node)
+    local function describe(matches)
+        for _, match in ipairs(matches) do
+            match.documentation = require 'metaprogram.markup'.module(match)
+        end
+        return matches
+    end
     return {
         uri = uri,
         node = node,
         text = text,
         prefix = prefix,
+        findFiles = function (path) return describe(scope:findFilesByPath(path)) end,
+        completeFiles = function (partial) return describe(scope:completeFilePath(partial)) end,
         findModules = function (name)
             local uris, searchers = scope:searchFiles(name, uri)
             local results = {}

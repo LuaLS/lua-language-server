@@ -42,12 +42,13 @@ The tables omit `Lua.`. Some old settings still pass schema validation even thou
 
 If you use `runtime.enableLuaJITExtensions` with `runtime.version` set to `LuaJIT`, keep both settings. See [LuaJIT syntax extensions](configuration.en.md#luajit-syntax-extensions) for individual options.
 
+Keep `workspace.dofileRoots`. LuaLS searches the [listed directories](configuration.en.md#file-search-directories) in order, then the project root. [Symbol links](type-system.en.md#symbol-links-in-comments) in doc comments support completion, hover links and F12.
+
 ### Removed keys
 
 | V3 key | Migration |
 | --- | --- |
 | `runtime.special` | The declaration defines what a call does. Use [`Lua.ModName` and `Lua.Module<T>`](type-system.en.md#custom-loaders) for module names and return types |
-| `workspace.dofileRoots` | There is no separate search root for `dofile`. `workspace.library` makes declarations visible but does not restore path jumps or return types for `dofile` |
 | `completion.requireFunction` | Auto import writes `require`. Edit the call if you use a custom loader |
 | `completion.maxSuggestCount` | The new completion code has no setting for the old limit |
 
@@ -83,7 +84,7 @@ print(name, count)
 
 A named `@meta` declaration takes priority over a path with the same module name. The file only uses its declared name. Other files follow the order of templates in `runtime.path`. Distance breaks ties within a template. See [module declarations](type-system.en.md#module-declarations).
 
-The old `@module` annotation on a variable can lose its type and jump target. Link the name to the result in the loader signature, or give the variable an explicit export type. A jump with `@source` may stop at the Lua declaration instead of opening the external source. Check old `lua://` symbol links too.
+The old `@module` annotation on a variable can lose its type and jump target. Link the name to the result in the loader signature, or give the variable an explicit export type. A jump with `@source` may stop at the Lua declaration instead of opening the external source.
 
 ### Standard library types
 

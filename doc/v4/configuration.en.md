@@ -45,10 +45,25 @@ A virtual workspace lets the editor open one root and LuaLS analyze several inde
 | `workspace.folders` | Independent projects in one repository | Each project has its own globals, types and runtime settings |
 | `workspace.shared` | Source under active development in several projects | Each project analyzes it with its own settings. CLI checks include these files |
 | `workspace.library` | Dependencies, SDKs and declaration files | They provide definitions and types. CLI checks exclude them from project source |
+| `workspace.dofileRoots` | Scripts loaded by file name | Search in list order, then try the current project root |
 
 An external library inherits the settings of the project that mounted it. It can use folder configs for settings allowed at that level. LuaLS stops at the library root when looking up configs on disk. A library cannot change the project's list of mounts. Opening an ignored file gives it a separate scope. Adjust the ignore rules if other files need its declarations.
 
 **Verify the split** — Define a server-only global. Check that completion in `client` leaves it out. Jump to the same definition in `shared` from each project. If it uses a standard library function, check the Lua version in each project.
+
+### File search directories
+
+Set `workspace.dofileRoots` in the project or workspace root config. Each relative directory starts at the config file that lists it. External directories are loaded as libraries.
+
+```json
+{
+  "workspace.dofileRoots": ["./scripts", "../sdk"]
+}
+```
+
+For `config/game.lua`, LuaLS tries `scripts/config/game.lua`, `../sdk/config/game.lua`, then `config/game.lua` in the current project. In a split workspace the last step uses only the caller's project. Completion keeps the first match. Hover and Go to Definition list matches in order.
+
+This setting applies to `dofile`, `loadfile` and [custom file loaders](type-system.en.md#loading-by-file-path). It leaves the Lua process's working directory unchanged. Module lookup for `require` still uses `runtime.path`.
 
 ### Library paths
 

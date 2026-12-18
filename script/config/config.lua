@@ -267,6 +267,7 @@ function M:getRaw(uri, key)
 end
 
 local mountKeys = {
+    ['Lua.workspace.dofileRoots'] = true,
     ['Lua.workspace.shared'] = true,
     ['Lua.workspace.library'] = true,
 }

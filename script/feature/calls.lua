@@ -20,6 +20,20 @@ local function signatures(scope, uri, ast, callee, allowCandidate)
         local fallback = allowCandidate and not complete
         if fallback then
             value = scope.vm:getCandidateSignature(uri, callee)
+            if not value then
+                local signature = ls.vm.unresolvedTupleSignature(scope.vm, uri, callee, function (owner, node)
+                    local document = scope:getDocument(owner)
+                    local snapshot = scope.vm.files[owner]
+                    if not document or not snapshot or document.ast ~= snapshot then
+                        return nil
+                    end
+                    local start, finish = guide.getRange(snapshot, node)
+                    return document.text:sub(start + 1, finish)
+                end)
+                if signature then
+                    return { signature }, 1, true
+                end
+            end
         else
             value = ls.vm.resolveCallable(scope.vm, value)
         end

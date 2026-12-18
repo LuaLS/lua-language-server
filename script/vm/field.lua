@@ -396,6 +396,12 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
             return true
         end
         local abstract = ls.vm.asType(writtenBase)
+        if write.methodVisibility and abstract?.classes then
+            local owner = graph.definitions[receiver]
+            if owner and graph.classTypes[owner] and not graph.declaredInitializers[owner] and not graph.reassignedLocals[owner] then
+                return true
+            end
+        end
         local unknownBase = not baseComplete
             or abstract and (abstract.type == 'any' or abstract.type == 'unknown'
                 or abstract.type == 'table' or abstract.classes ~= nil)
@@ -906,6 +912,36 @@ local function attachExportRecord(vm, class, record)
     end
 end
 
+--- 收集迭代开始前的确定写入，保留已删除的键。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param base table
+---@return table<any, VM.Value[]>? changes
+---@return boolean complete
+function ls.vm.iterationWrites(context, uri, ast, node, base)
+    local graph = assert(context.vm:getGraph(uri))
+    local count = graph.fieldWrites and #graph.fieldWrites or 0
+    if graph.rootFieldCallWrites then count = count + #graph.rootFieldCallWrites end
+    if count == 0 and not graph.fieldReadWrites[node] then return nil, true end
+    if count > 128 then return nil, false end
+    local writes = relevantFieldWrites(context, uri, ast, node, base, nil, true)
+    if not writes or #writes > 32 then return nil, false end
+    if #writes == 0 then return nil, true end
+    local changes = {}
+    for _, write in ipairs(writes) do
+        local key = write.key
+        if type(key) == 'table' or key ~= key then return nil, false end
+        if not changes[key] then
+            local value, ready = evaluateRawField(context, uri, ast, node, base, key, false, { writes = writes })
+            if not ready then return nil, false end
+            changes[key] = { value }
+        end
+    end
+    return changes, true
+end
+
 --- 解包前按实际表读点应用数值键的可达写入，不修改共享类型。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -1321,10 +1357,11 @@ end
 ---@param base? VM.Value
 ---@param key? VM.Value
 ---@param queryStatus? boolean
+---@param localClass? VM.TypeDeclaration
 ---@return VM.Value? value
 ---@return boolean complete
 ---@return VM.FieldStatus status
-local function evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+local function evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus, localClass)
     if type(base) ~= 'table' then
         return evaluateValueField(context.vm, uri, base, key, queryStatus)
     end
@@ -1500,6 +1537,15 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
         rawStatus = checkedStatus
     end
     if rawStatus == 'missing' then
+        if localClass and type(key) == 'string' and annotation.declarationBody(ast, localClass.node) then
+            local method, resolved, methodStatus = evaluateClassField(context.vm, { localClass }, key, false, nil, {
+                source = 'writes',
+                viewWrites = 'inherited-methods',
+            })
+            if methodStatus == 'found' then
+                return method, resolved, methodStatus
+            end
+        end
         local classes = basicTypeClasses(context.vm, uri, base)
         if classes then
             local declared, resolved, declaredStatus = evaluateClassField(context.vm, classes, key, queryStatus)
@@ -1725,7 +1771,8 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
         and isMissingDefaultGlobalKey(context, uri, ast, ast.next[receiver]) then
             key = ls.vm.typeValue('integer')
         end
-        value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus)
+        local localClass = not queryStatus and stable and binding or nil
+        value, resolved, status = evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus, localClass)
     end
     if status == 'missing' and binding and (queryStatus and stable or not declarations) then
         local member, memberComplete, memberStatus = evaluateClassField(context.vm, { binding }, key, queryStatus, nil, {

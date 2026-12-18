@@ -108,6 +108,11 @@ VM SHALL 支持从文件快照和节点身份查询语义，无需 LSP 请求或
 - **THEN** VM SHALL 由 `value` 推断 `T = 42`，将形参实例化为 `42` 和 `42 | nil`，再从实例化后的签名依次读取 `42 | nil`、`42 | false` 和 `42`
 - **AND** VM SHALL NOT 修改原签名或读取函数体
 
+#### Scenario: 枚举声明名悬浮
+- **WHEN** 光标位于 `@enum` 或 `@enum(key)` 的声明名上
+- **THEN** 悬浮 SHALL 显示 `(enum)` 和声明名，范围仅覆盖名称，表尚未写完也可显示
+- **AND** 类型引用 SHALL 仍按别名解析为表值或表键的联合，普通别名 SHALL NOT 标为枚举
+
 #### Scenario: 泛型别名替换并参与调用反推
 - **WHEN** `Box<T>` 定义为 `{ value: T }`，`Outer<T>` 定义为 `Inner<T>`，且 `ABC<K>` 定义为 `K`
 - **THEN** 查询 `Box<string>.value` SHALL 得到 `string`；经嵌套别名接收的数组 SHALL 能反推出调用方泛型；`ABC<T>` 接收 `1` SHALL 推断 `T = 1`

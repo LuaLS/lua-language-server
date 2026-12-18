@@ -150,6 +150,7 @@ M.register {
     'duplicate-doc-alias',
     'unknown-cast-variable',
     'undefined-doc-name',
+    'doc-type-argument-count',
     'undefined-doc-class',
     'doc-field-no-class',
     'circle-doc-class',

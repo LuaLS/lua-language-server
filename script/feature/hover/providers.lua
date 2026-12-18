@@ -174,7 +174,7 @@ local function viewRecord(abstract, seen, multiline)
     end
     for _, field in ipairs(orderedFields(fields)) do
         entries[#entries+1] = '{}{}: {}' % {
-            field.name,
+            ls.vm.viewFieldName(field.name, true),
             field.optional and '?' or '',
             viewMember(field.value),
         }
@@ -525,7 +525,7 @@ local function formatClassView(name, views)
     end
     local lines = { '(class) ' .. name .. ' {' }
     for _, field in ipairs(orderedFields(views)) do
-        lines[#lines+1] = '    {}: {},' % { field.name, field.view }
+        lines[#lines+1] = '    {}: {},' % { ls.vm.viewFieldName(field.name, true), field.view }
     end
     lines[#lines+1] = '}'
     return table.concat(lines, '\n')
@@ -682,6 +682,10 @@ local function annotationItems(param, nodeId)
     local kind = ast.kind[nodeId]
     ---@type Feature.Hover.Item[]
     local items = {}
+    if kind == 'cat-entry-name' then
+        items[1] = { label = '(enum) ' .. ast.data[nodeId] }
+        return items
+    end
     if kind == 'cat-see-name' then
         local name = ast.data[nodeId]
         if type(name) == 'string' then
@@ -915,7 +919,7 @@ local function registerHover(kinds, collect)
 end
 
 registerHover({ string = true, integer = true, float = true }, literalItems)
-registerHover({ ['cat-name'] = true, ['cat-see-name'] = true }, annotationItems)
+registerHover({ ['cat-name'] = true, ['cat-entry-name'] = true, ['cat-see-name'] = true }, annotationItems)
 registerHover({ ['function'] = true }, functionItems)
 registerHover({ ['field-name'] = true }, fieldItems)
 registerHover({

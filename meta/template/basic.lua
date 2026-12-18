@@ -344,10 +344,6 @@ function tostring(v) end
 ---#end
 
 ---#DES 'type'
----#if JIT then
----@param v any
----@return Lua.Type type
----#else
 ---@overload fun(v: nil): 'nil'
 ---@overload fun(v: boolean): 'boolean'
 ---@overload fun(v: number): 'number'
@@ -356,6 +352,8 @@ function tostring(v) end
 ---@overload fun(v: function): 'function'
 ---@overload fun(v: thread): 'thread'
 ---@overload fun(v: userdata): 'userdata'
+---#if JIT then
+---@overload fun(v: cdata): 'cdata'
 ---#end
 ---@nodiscard
 function type(v) end

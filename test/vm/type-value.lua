@@ -1281,6 +1281,10 @@ local value = 123i
 return value
 ]], '0+123i', { jit = true })
 
+expectReturnView('return 1LL', 'cdata', { jit = true })
+expectReturnView('return 18446744073709551615ULL', 'cdata', { jit = true })
+expectReturnView('return -0x7fLL', 'cdata', { jit = true })
+
 expectReturnView([[
 local value = -1i
 return value

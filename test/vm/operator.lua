@@ -57,6 +57,56 @@ check([[
 local b
 return b + 1
 ]], 'string')
+local box = [[
+---@class Box<T>
+---@operator add(Box): T
+local box
+---@type Box<string>
+local a
+---@type Box<integer>
+local b
+]]
+check(box .. 'return a + a', 'string')
+check(box .. 'return b + b', 'integer')
+check(box .. 'return a + b')
+check(box .. [[
+---@class TextBox: Box<string>
+---@type TextBox
+local child
+return child + a
+]], 'string')
+check([[
+---@class Box<Box>
+---@operator add(Box): Box
+---@type Box<string>
+local a
+return a + 'x'
+]], 'string')
+check([[
+---@class Pair<K, V>
+---@operator add(other: Pair): V
+---@type Pair<integer, string>
+local a
+return a + a
+]], 'string')
+check([[
+---@class Box<T = integer>
+---@operator add(Box): T
+---@type Box<string>
+local a
+---@type Box<integer>
+local b
+return a + b
+]], 'string')
+check([[
+---@class Box<T>
+---@operator add(Box<integer>): T
+---@type Box<string>
+local a
+---@type Box<integer>
+local b
+return a + b
+]], 'string')
 check([[
 ---@class Parent
 ---@class Child: Parent

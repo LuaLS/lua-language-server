@@ -71,7 +71,8 @@ end
 ---@return boolean accepted
 ---@return string? expectedView
 ---@param argument integer
-local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint, argument)
+---@param hasNext boolean
+local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, methodCall, comparisons, checkpoint, argument, hasNext)
     ---@async
     local function acceptsSignature(signature, actualValue)
         local parameterIndex = index + info.parameterOffset(vm, signature, methodCall)
@@ -82,22 +83,33 @@ local function acceptsAcrossSignatures(vm, uri, signatures, index, actual, metho
     end
     ---@async
     ---@param value? VM.Value
+    ---@param narrow? boolean
     ---@return boolean accepted
     ---@return string? expectedView
-    local function acceptsWhole(value)
+    local function acceptsWhole(value, narrow)
         local expectedView
+        local count = 0
         for _, signature in ipairs(signatures) do
             checkpoint()
             local accepted, view = acceptsSignature(signature, value)
             if accepted then
-                return true
+                if not narrow then return true end
+                count = count + 1
+                signatures[count] = signature
+            else
+                expectedView = expectedView or view
             end
-            expectedView = expectedView or view
+        end
+        if count > 0 then
+            for i = count + 1, #signatures do signatures[i] = nil end
+            return true
         end
         return false, expectedView
     end
 
-    local accepted, expectedView = acceptsWhole(actual)
+    local narrow = hasNext and #signatures > 1 and not ls.vm.asUnion(actual)
+               and ls.vm.asType(actual)?.type ~= 'boolean'
+    local accepted, expectedView = acceptsWhole(actual, narrow)
     if accepted then
         return true
     end
@@ -236,7 +248,8 @@ local function paramTypeMismatchProvider(param, callback)
                                 methodCall,
                                 comparisons,
                                 checkpoint,
-                                slot.node
+                                slot.node,
+                                index < #slots
                             )
                         end
                         if not accepted and expectedView then

@@ -2,7 +2,7 @@
 ---@meta string.buffer
 
 ---#if not AVAILABLE('ffi', 'JIT', true) then
----@class Lua.FfiCData: userdata
+---@class Lua.FfiCData: cdata
 ---#end
 
 ---@version JIT

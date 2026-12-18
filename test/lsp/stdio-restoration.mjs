@@ -207,7 +207,7 @@ async function session(encoding, mode, scenario) {
                 ...(mode === 'function-docs' ? { completion: { completionItem: {
                     documentationFormat: ['markdown'], resolveSupport: { properties: ['detail', 'documentation'] },
                 } } } : {}),
-                ...(mode === 'pull' || mode === 'fault-pull' || mode === 'luajit-extensions' ? { diagnostic: {} } : {}),
+                ...(['pull', 'fault-pull', 'luajit-extensions', 'callback'].includes(mode) ? { diagnostic: {} } : {}),
             },
         }
         const initializationOptions = mode === 'preload' ? { addonsPath: library } : extended ? { statusBar: true, languageConfiguration: true, fixIndents: true, useSemanticByRange: true, codeLensViewReferences: true } : undefined
@@ -595,6 +595,73 @@ await session('utf-16', 'compound-assignment', async ({ request, notify, change,
     assert.match(await hover(), /\b5\b/)
 })
 
+await session('utf-16', 'callback', async ({ request, notify, change, textDocument }) => {
+    const doc = (method, position) => request('textDocument/' + method, { textDocument, position })
+    const first = "---@overload fun(tag: 'a', cb: fun(e: { id: integer, age: number }))"
+    const second = "---@overload fun(tag: 'b', cb: fun(e: { id: string, text: string }))"
+    change([
+        first, second, 'local function on(...) end',
+        '---@param n integer', 'local function take(n) end',
+        "on('a', function(e)", '    take(e.id)', 'end',
+    ].join('\n'), 2)
+    const check = async (version, tag) => {
+        if (version > 2) {
+            notify('textDocument/didChange', {
+                textDocument: { ...textDocument, version },
+                contentChanges: [{ range: { start: pos(5, 4), end: pos(5, 5) }, text: tag }],
+            })
+        }
+        const numeric = tag === 'a'
+        const diagnostics = async () => {
+            const { items } = await doc('diagnostic')
+            assert.deepEqual(items.filter(i => i.code === 'type-param-mismatch').map(i => i.range.start),
+                numeric ? [] : [pos(6, 9)])
+        }
+        if (!numeric) await diagnostics()
+        const at = pos(6, 11)
+        const hover = await doc('hover', at)
+        assert.match(hover.contents.value, numeric ? /integer/ : /string/)
+        const [definition] = await doc('definition', at)
+        assert.deepEqual(definition.targetSelectionRange.start,
+            numeric ? pos(0, first.indexOf('id:')) : pos(1, second.indexOf('id:')))
+        const result = await doc('completion', at)
+        const labels = (result.items ?? result).map(item => item.label)
+        assert.ok(labels.includes('id'))
+        assert.ok(labels.includes(numeric ? 'age' : 'text'))
+        assert.ok(!labels.includes(numeric ? 'text' : 'age'))
+        if (numeric) await diagnostics()
+    }
+    await check(2, 'a')
+    await check(3, 'b')
+    await check(4, 'a')
+
+    const method = [
+        '---@class Parent', '---@field id integer', 'local Parent = {}',
+        '---@generic T', '---@param self T', '---@param callback fun(value: T)',
+        '---@param n integer', '---@return T', 'function Parent:work(callback, n) end',
+        '---@class Child: Parent', '---@field flag boolean', 'local Child = {}',
+    ]
+    for (const [index, owner] of ['Child', 'Parent', 'Child'].entries()) {
+        const call = 'local result = ' + owner + ':work(function(input)'
+        change([...method, call, '    return input.id', 'end, 1)', 'return result'].join('\n'), 5 + index)
+        const hover = async position => (await doc('hover', position)).contents.value
+        assert.ok((await hover(pos(12, call.indexOf('input')))).includes('input: ' + owner))
+        assert.ok((await hover(pos(15, 7))).includes('result: ' + owner))
+        const at = pos(13, 17)
+        const completion = await doc('completion', at)
+        const fields = (completion.items ?? completion).map(item => item.label)
+        assert.ok(fields.includes('id'))
+        assert.equal(fields.includes('flag'), owner === 'Child')
+        const [definition] = await doc('definition', at)
+        assert.deepEqual(definition.targetSelectionRange.start, pos(1, 10))
+        const help = await doc('signatureHelp', pos(14, 5))
+        assert.equal(help.activeParameter, 1)
+        assert.equal(help.signatures[0].parameters.length, 2)
+        assert.ok(help.signatures[0].label.includes('-> ' + owner))
+        assert.deepEqual((await doc('diagnostic')).items.filter(item => item.code.startsWith('type-')), [])
+    }
+})
+
 await session('utf-16', 'luajit-extensions', async ({ request, notify, change, textDocument }) => {
     const configure = async runtime => {
         notify('workspace/didChangeConfiguration', { settings: { Lua: { runtime } } })
@@ -613,7 +680,19 @@ await session('utf-16', 'luajit-extensions', async ({ request, notify, change, t
     assert.match(hover.contents.value, /\b512\b/)
     await configure({ version: 'LuaJIT', enableLuaJITExtensions: false })
     assert.ok((await diagnostics()).length)
-    change('return 1_024', 3)
+    change([
+        '---@param value string|cdata|userdata',
+        'local function inspect(value)',
+        "    if type(value) == 'string' then return value end",
+        "    if type(value) == 'cdata' then return value end",
+        '    return value',
+        'end',
+    ].join('\n'), 3)
+    for (const [line, column, expected] of [[2, 43, 'string'], [3, 42, 'cdata'], [4, 11, 'userdata']]) {
+        const info = await request('textDocument/hover', { textDocument, position: pos(line, column) })
+        assert.equal(info.contents.value.match(/value: ([^\r\n]+)/)?.[1], expected, info.contents.value)
+    }
+    change('return 1_024', 4)
     assert.ok((await diagnostics()).length)
     await configure({ version: 'Lua 5.4', nonstandardSymbol: ['number_underscore'] })
     assert.deepEqual(await diagnostics(), [])

@@ -329,7 +329,7 @@ local function withFactoryFields(vm, classes, key)
 end
 
 --- 列出类声明链上的具名记录字段，按声明顺序去重。
----@alias VM.ClassViewWrites 'methods' | 'global-and-methods' | 'all'
+---@alias VM.ClassViewWrites 'methods' | 'inherited-methods' | 'global-and-methods' | 'all'
 
 ---@param vm VM
 ---@param source Uri
@@ -525,7 +525,7 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
     return names, writeOwners
 end
 
----@alias VM.ClassFieldSource 'declarations'|'writes'
+---@alias VM.ClassFieldSource 'declarations'|'writes'|'annotations'
 ---@alias VM.ClassFieldOptions {
 ---    writing?: boolean,
 ---    prototype?: boolean,
@@ -771,7 +771,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             return nil, false, 'unknown'
         end
         for _, target in ipairs(pendingIndexes) do
-            local declaration = target and target.declaration
+            local declaration = target and (viewWrites ~= 'inherited-methods' or target.parent) and target.declaration
             if target and declaration and (declaration.binding or vm.files[declaration.uri]?.kind[declaration.node] == 'class') then
                 local writes = vm:getClassFieldWrites(declaration, key, viewWrites == 'global-and-methods', options?.prototype)
                 if writes and viewWrites then
@@ -812,8 +812,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                         return nil, false, 'found'
                     end
                     local inferred = ls.vm.createUnion()
-                    local annotated = false
+                    local annotated = options?.source == 'annotations'
                     for source, nodes in pairs(writes) do
+                        if annotated then break end
                         local graph = vm:getBindings(source)
                         for _, node in ipairs(nodes) do
                             if graph?.fieldWritesByNode[node]?.declaredType then
@@ -821,7 +822,6 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                                 break
                             end
                         end
-                        if annotated then break end
                     end
                     for source, nodes in pairs(writes) do
                         for _, node in ipairs(nodes) do
@@ -844,9 +844,14 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                             ::continue::
                         end
                     end
-                    return inferred:result(), true, 'found'
+                    if inferred.n > 0 then
+                        return inferred:result(), true, 'found'
+                    end
                 end
             end
+        end
+        if options?.source == 'annotations' then
+            return nil, false, 'missing'
         end
         if not viewWrites or viewWrites == 'all' then
             return initializer.lookup(vm, pendingIndexes, key, queryStatus, onDefinitions)

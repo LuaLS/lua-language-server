@@ -133,6 +133,16 @@ end
 return identity(42), identity('hello')
 ```
 
+类和别名的尾部类型参数有默认值时可以省略。例如下面的 `Pair<string>` 等价于 `Pair<string, string>`。
+
+```lua
+---@alias Pair<A, B = A> { first: A, second: B }
+---@type Pair<string>
+local names
+```
+
+缺少必填类型实参或实参过多时，`doc-type-argument-count` 会在类型名上标出允许的数量和实际数量。普通表可以写 `table`。指定索引类型时要同时写键和值，例如 `table<string, integer>`。需要单独关闭此检查时，将诊断名加入 `diagnostics.disable`。
+
 类的泛型实参也参与相容性判断。只需要更新几个字段时，可以从原类型派生出更新参数的类型，省去重复维护字段清单。
 
 ```lua
@@ -154,7 +164,39 @@ return patch
 
 这些工具类型由[随包声明](../../meta/template/tools.lua)提供。例如 `Partial` 通过元编程遍历类型参数的字段，将每个字段设为可选，再组合成新的记录类型。计算结果供类型检查和编辑器查询使用，不需要在业务 Lua 中加载这些函数。
 
-显式注解优先。缺少注解时，LuaLS 可以从局部函数的唯一直接调用或唯一回调使用处推断形参。能够证明参数被原样返回时，不同调用可以分别保留各自的结果类型。推断不稳定或函数有多种用途时，建议显式说明签名。
+### 形参推断
+
+形参上写出的类型优先，包括 `any`。缺少注解时，LuaLS 可以从局部函数的唯一直接调用或唯一回调使用处推断形参。能够证明参数被原样返回时，不同调用可以分别保留各自的结果类型。
+
+直接传入匿名函数时，LuaLS 也会读取接收方声明的回调签名。下面的事件名选中了第一条重载，所以补全会列出 `id`，它的类型是 `integer`。
+
+```lua
+---@overload fun(event: 'login', cb: fun(e: { id: integer }))
+---@overload fun(event: 'chat', cb: fun(e: { text: string }))
+local function on(...) end
+
+on('login', function(e) print(e.id) end)
+```
+
+若其他实参无法确定重载，LuaLS 不会根据回调函数体猜测。子类重写方法时，未标注的形参可以沿用基类 `@field` 或字段 `@type` 声明的签名。
+
+如果多个重载在同一位置接受不同类型，实现内部的形参会取这些类型的联合。调用处仍要匹配一条完整的重载，返回值也由匹配的重载决定。
+
+方法可以用 `@param self T` 让泛型 `T` 跟随调用者。下面的 `value` 和 `result` 都是 `Child`。换成父类调用，两者就是 `Parent`。用冒号调用时，签名提示只列出 `callback`。
+
+```lua
+---@class Parent
+local Parent
+---@generic T
+---@param self T
+---@param callback fun(value: T)
+---@return T
+function Parent:visit(callback) end
+
+---@class Child: Parent
+local Child
+local result = Child:visit(function(value) end)
+```
 
 ### 迁移特殊函数
 

@@ -1699,6 +1699,24 @@ local <?x?>
 ]], 'local x: A')
 
 TEST_HOVER([[
+---@enum <?Values?>
+local t = { x = 1, y = 2 }
+]], '(enum) Values')
+
+TEST_HOVER([[
+---@enum(key) <?Keys?>
+local t = { ["\xC2"] = 1 }
+]], '(enum) Keys')
+
+TEST_HOVER([[
+---@enum <?Pending?>
+]], '(enum) Pending')
+
+TEST_HOVER([[
+---@alias <?Plain?> 1|2
+]], {})
+
+TEST_HOVER([[
 ---@type A
 local <?f?>
 

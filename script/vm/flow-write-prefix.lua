@@ -98,7 +98,7 @@ function M.branches(build, entry, reached, predecessors, pointWrites, all)
     end
 end
 
---- 对执行顺序与源码一致的单一路径共享写入序列，无法证明时交由通用流分析处理。
+--- 对必经的顺序写入及其后的只读分支共享写入序列。
 ---@param build { ast: LuaParser.Ast, graph: VM.Graph }
 ---@param entry VM.FlowPoint
 ---@param reached VM.FlowPoint[]
@@ -112,25 +112,41 @@ function M.collect(build, entry, reached, predecessors, returnedTables, exits)
     if reached[1] ~= entry or exits and #exits > 1 then
         return false
     end
-    local finish
+    local exit = exits and exits[1]
+    local finish, lastWriter
+    local readOnlyTail = false
     local onlyEffects = graph.callWrites ~= nil
     for index, point in ipairs(reached) do
         local parents = predecessors[point]
-        if index == 1 and parents and next(parents)
-        or index > 1 and (not parents or parents[1] ~= reached[index - 1] or parents[2]) then
-            return false
+        if index == 1 and parents and next(parents) then return false end
+        if index > 1 and not parents?[1] then return false end
+        if index > 1 and not readOnlyTail and (parents[1] ~= reached[index - 1] or parents[2]) then
+            if not lastWriter or onlyEffects then return false end
+            for i = 1, lastWriter - 1 do
+                local previous = reached[i]
+                local edges = previous.edges
+                if not edges or #edges ~= 1
+                or edges[1].target ~= reached[i + 1]
+                or previous == exit then
+                    return false
+                end
+            end
+            readOnlyTail = true
         end
         for _, event in ipairs(point.events or {}) do
             local write = event.write
             if event.kind == 'field-write' and write then
-                if not canAppend(build, write, finish) then return false end
+                if readOnlyTail or not canAppend(build, write, finish) then return false end
                 if not write.effect then onlyEffects = false end
+                lastWriter = index
                 finish = write.finish
             end
         end
     end
     if not finish then return true end
-    if not onlyEffects and exits and exits[1] and exits[1] ~= reached[#reached] then return false end
+    if not readOnlyTail and not onlyEffects and exit and exit ~= reached[#reached] then
+        return false
+    end
     local writes = {}
     local visible
     local common = exits and #exits == 1 and {} or nil

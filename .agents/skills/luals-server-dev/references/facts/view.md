@@ -3,6 +3,20 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 枚举声明名与元组签名（2026-12-18）
+
+- 断言：两种枚举的声明名悬浮显示 `(enum)`，类型仍按键或值取联合。固定元组形参显示各槽类型并占一个位置。唯一普通函数声明中的元组求值失败时，可用原文提示并标记 `-- unresolved`，不改变调用求值。
+- 证据：`test/feature/hover.lua` 覆盖普通别名和没有表的枚举声明，`test/vm/type-value.lua` 核对两种联合。`test/feature/partial-signature.lua` 核对活动参数、嵌套元组、重赋值、多处定义和提示前后的求值结果。`test/lsp/stdio-completion.mjs` 核对名称范围和增量修改后标记的消失与恢复。
+- 代码：`script/feature/hover.lua`、`script/feature/hover/providers.lua`、`script/feature/calls.lua`、`script/vm/signature.lua`。
+- 状态：成立。
+
+## Lua 字符串的非法 UTF-8 字节（2026-12-18）
+
+- 断言：字符串变量悬浮、类字段和枚举候选中的非法字节以三位十进制 Lua 转义显示。正常中文和表情保持原文。原有的反斜杠和引号先按字面量规则转义，避免把新增的转义再次转义。字符串值和字段查找仍使用原始字节。
+- 证据：`test/vm/evaluation.lua` 把两种引号下的显示结果重新解析，覆盖孤立续字节、截断序列、代理项、越界编码、紧随数字和已有反斜杠。`test/lsp/stdio-completion.mjs` 严格解码每条响应，核对变量和类字段悬浮、枚举候选、已有引号内的插入文本及字段过滤文本。修复前严格解码报 `ERR_ENCODING_INVALID_ENCODED_DATA`。
+- 代码：`script/utility.lua`、`script/vm/value.lua`、`script/feature/hover/providers.lua`、`script/feature/completion.lua`、`script/feature/completion/string.lua`。
+- 状态：成立。
+
 ## 源码节点的原文和字符串范围（2026-12-14）
 
 - 断言：解码值中的字节区间可映射回字面量原文。转义产生多个字节时，选中其中一部分也覆盖整个原始转义。变量实参保留调用处的变量名及范围。

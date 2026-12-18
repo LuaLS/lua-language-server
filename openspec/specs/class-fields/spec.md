@@ -81,6 +81,13 @@
 - **THEN** 检查 SHALL 报告 `param-type-mismatch`，反向传参也 SHALL 报告类型不匹配
 - **AND** 传入 `Handle<'player'>` 实例时 SHALL 通过检查
 
+#### Scenario: 泛型类内二元运算符的同类简写
+- **GIVEN** 泛型类 `Box<T>` 的类内加法运算符只写了另一个操作数的类型 `Box`，返回类型为 `T`
+- **WHEN** 左右两个实例的类型均为 `Box<string>`
+- **THEN** VM SHALL 以左侧实例绑定的类型实参补全同类操作数，结果为 `string`
+- **AND** `Box<string>` 和 `Box<integer>` SHALL NOT 因简写而相容
+- **AND** 显式写出的类型实参或可用的类默认实参 SHALL 优先于简写
+
 #### Scenario: 子类固定父类的类型实参
 - **GIVEN** `PlayerHandle` 继承非 `shape` 类 `Handle<'player'>`，父类的字段均未引用类型参数
 - **WHEN** 分别将 `PlayerHandle` 实例赋给 `Handle<'player'>` 和 `Handle<'item'>` 类型的变量

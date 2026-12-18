@@ -231,6 +231,6 @@ V4 no longer reads V3's `LLS_*` environment variables. Pass the options below. `
 | Completion and hints | `completion.displayContext`, `completion.autoRequire`, `completion.showParams`, `hint.arrayIndex` and `hint.semicolon` have no effect yet |
 | Exclusions | `diagnostics.unusedLocalExclude` cannot skip variable names. Disable `unused-local` by path if needed. To skip project files use `workspace.ignoreDir`. Avoid relying on `files.exclude` |
 | Other checks | `spell-check`, `name-style-check` and `codestyle-check` do not run yet. `spell.dict` and `nameStyle.config` will not restore them. Keep your previous CI checks if you depend on them |
-| Inference | Some method overrides, inline callbacks and generics without type arguments can give `any`. Add explicit types when needed |
+| Inference | [Callbacks and overrides](type-system.en.md#parameter-inference) can use declared signatures. Ambiguous overloads and missing type arguments may still give `any`. Add explicit types when needed |
 | Extension | A config refresh can undo a temporary Addon selection. List the library folder in the project config. The FFI reload command remains in the UI but the server cannot run it |
 | Languages | English and Simplified Chinese are available. Japanese, Traditional Chinese, Latin American Spanish and Brazilian Portuguese are pending |

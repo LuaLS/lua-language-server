@@ -209,3 +209,78 @@ host.bind(host, print)
     local label = help.signatures[1].label
     assert(label:find('self: CreatedHost', 1, true), label)
 end)
+
+---@async
+local function expectTupleHelp(code, expected, active)
+    TEST_FRAME(code, function (marks, uri, scope)
+        local doc = assert(scope:getDocument(uri))
+        local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][1][1]), code)
+        local signature = help.signatures[help.activeSignature + 1]
+        lt.assertEquals(signature.activeParameter, active, code)
+        lt.assertEquals(help.activeParameter, active, code)
+        lt.assertEquals(signature.label, expected, code)
+    end)
+end
+
+expectTupleHelp([[
+---@param a [any, any]
+---@param b any
+function X(a, b) end
+X({ 1, 2 }, <?3?>)
+]], 'function X(a: [any, any], b: any)', 1)
+
+expectTupleHelp([[
+---@param a any
+---@param b [any, any]
+---@param c any
+function X(a, b, c) end
+X(1, { 2, 3 }<??>, 4)
+]], 'function X(a: any, b: [any, any], c: any)', 1)
+
+expectTupleHelp([[
+---@param a [table<any>, {[1]:any,[2]:any}]
+function X(a) end
+X({ { 1 }, { 2, 3 } }<??>)
+]], 'function X(a: [table<any>, {[1]:any,[2]:any}]) -- unresolved', 0)
+
+expectTupleHelp([=[
+---@param pair [string, [integer, nil]]
+local function nested(pair) end
+nested(<??>)
+]=], 'function nested(pair: [string, [integer, nil]])', 0)
+
+TEST_FRAME([[
+---@param pair [table<any>, string]
+---@return integer
+local function legacy(pair) end
+return legacy(<??>)
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local _, before = scope.vm:getMainReturn(uri)
+    assert(not before)
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][1][1]))
+    lt.assertEquals(help.signatures[1].label, 'function legacy(pair: [table<any>, string]) -- unresolved\n  -> integer')
+    local _, after = scope.vm:getMainReturn(uri)
+    assert(not after)
+end)
+
+TEST_FRAME([[
+---@param pair [table<any>, string]
+local function legacy(pair) end
+legacy = missing
+legacy(<??>)
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    assert(not ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][1][1]))
+end)
+
+TEST_FRAME([[
+---@param pair [table<any>, integer]
+function legacy(pair) end
+---@param pair [table<any>, string]
+function legacy(pair) end
+legacy(<??>)
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    assert(not ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][1][1]))
+end)

@@ -5,6 +5,7 @@
 
 ---@class VM.CallArguments
 ---@field incompleteTail? boolean
+---@field contextArgument? integer # 仅用其他实参确定此位置的回调签名
 ---@field arguments VM.ValuePack
 ---@field tableLiterals table<integer, true?>
 ---@field tableValueNodes table<table, integer>
@@ -252,7 +253,7 @@ function ls.vm.signatureForCall(vm, signature, colon)
     if colon then
         copy.parameters = table.move(args, 2, #args, 1, {})
     else
-        copy.parameters = table.move(args, 1, #args, 2, { { name = 'self', type = 'any' } })
+        copy.parameters = table.move(args, 1, #args, 2, { signature.receiver or { name = 'self', type = 'any' } })
     end
     return copy
 end
@@ -903,9 +904,10 @@ end
 ---@param checkExpression? fun(signature: VM.Signature, parameter: VM.SignatureEntry, actual?: VM.Value): boolean?
 ---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@param strict? boolean
+---@param contextArgument? integer
 ---@return boolean
 ---@return table<integer, boolean> special
-local function matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict)
+local function matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument)
     local special = {}
     local count = arguments.n
     if arguments.variadic then
@@ -920,6 +922,7 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
             end
             return false, special
         end
+        if index == contextArgument then goto continue end
         local expected = entryValue(parameter)
         if parameter.generic and not parameter.variadic and resolveGeneric then
             local value, complete = resolveGeneric(signature, parameter)
@@ -956,7 +959,7 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
                     if type(member) == 'table' and ls.vm.isSubtype(member, expected) == false then
                         special[index] = true
                     end
-                elseif not strict and type(member) == 'table' and ls.vm.canCast(expected, member) == true then
+                elseif not strict and type(member) == 'table' and ls.vm.isSubtype(expected, member) == true then
                     matched = true
                     special[index] = true
                 end
@@ -965,6 +968,7 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
         if not matched then
             return false, special
         end
+        ::continue::
     end
     return true, special
 end
@@ -1084,8 +1088,9 @@ end
 ---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@param strict? boolean
 ---@param incompleteTail? boolean
+---@param contextArgument? integer
 ---@return VM.Signature[]?
-local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric, strict, incompleteTail)
+local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric, strict, incompleteTail, contextArgument)
     local feasible = {}
     local argumentMin = arguments.variadic and arguments.n - 1 or arguments.n
     for _, signature in ipairs(signatures) do
@@ -1098,19 +1103,19 @@ local function selectOverloadSignatures(signatures, arguments, checkExpression, 
     local candidates = {}
     local specialBySignature = {}
     for _, signature in ipairs(feasible) do
-        local matched, special = matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict)
+        local matched, special = matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument)
         if matched then
             candidates[#candidates+1] = signature
             specialBySignature[signature] = special
         end
     end
     if #candidates == 0 then
-        return strict and {} or ls.vm.preferLiteralSignatures(signatures, arguments)
+        return (strict or contextArgument) and {} or ls.vm.preferLiteralSignatures(signatures, arguments)
     end
     if not strict and #candidates > 1 then
         candidates = ls.vm.preferLiteralSignatures(candidates, arguments)
     end
-    if incompleteTail or #candidates == 1 then
+    if contextArgument or incompleteTail or #candidates == 1 then
         return candidates
     end
     local distance = math.huge
@@ -1266,7 +1271,7 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
         end
     end
     local selected = selectOverloadSignatures(
-        projected or signatures, call.arguments, checkExpression, resolveGeneric, strict, call.incompleteTail
+        projected or signatures, call.arguments, checkExpression, resolveGeneric, strict, call.incompleteTail, call.contextArgument
     )
     if originals and selected then
         for index, signature in ipairs(selected) do
@@ -1624,6 +1629,8 @@ function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
     if not slot.iterator then
         return nil, false
     end
+    local cached = context.vm.values[uri]?[nodeId]
+    if cached ~= nil then return cached, true end
     local values = { n = 0 }
     local tableLiterals = {}
     local tableValueNodes = {}
@@ -1654,19 +1661,22 @@ function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
     end
 
     local packs = {}
+    local inferred
     for _, alternative in ipairs(values.alternatives or { values }) do
         local iterator = alternative[1]
         if not ls.vm.isFunctionSignature(iterator) then
             return nil, true
         end
+        local state = alternative[2]
+        inferred = ls.vm.iterationTable(context, uri, ast, tableValueNodes[state], state, iterator)
         local call = {
             arguments = {
                 n = 2,
-                [1] = alternative[2],
+                [1] = inferred or state,
                 [2] = alternative[3],
             },
             tableLiterals = {
-                [1] = tableLiterals[2],
+                [1] = not inferred and tableLiterals[2] or nil,
                 [2] = tableLiterals[3],
             },
             tableValueNodes = tableValueNodes,
@@ -1686,10 +1696,21 @@ function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
         local nonNil, hasValue, hasNil, complete = ls.vm.splitNil(value)
         if complete and hasNil then
             if hasValue then
-                return nonNil, true
+                value = nonNil
+            else
+                value = ls.vm.typeValue('never')
             end
-            return ls.vm.typeValue('never'), true
         end
+    end
+    if inferred and #packs == 1 then
+        local cache = context.vm.values[uri] or {}
+        cache[nodeId] = value
+        local following = ast.next[nodeId]
+        while graph.loopVariables[following] do
+            cache[following] = ls.vm.selectPackValue(results, graph.loopVariables[following].index)
+            following = ast.next[following]
+        end
+        context.vm.values[uri] = cache
     end
     return value, true
 end

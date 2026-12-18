@@ -86,6 +86,7 @@ return {
     ["Undefined global `{}`."] = "未定义的全局变量 `{}`。",
     ["Undefined param `{}`."] = "未定义的参数 `{}`。",
     ["Undefined type or alias `{}`."] = "未定义的类型或别名 `{}`。",
+    ["Type `{}` expects {} type argument(s), got {}."] = "类型 `{}` 需要 {} 个类型实参，实际传入了 {} 个。",
     ["Undefined variable `{}`."] = "未定义的变量 `{}`。",
     ["Unexpected block after `else`."] = "`else` 后出现了意外的分支。",
     ["Unexpected field name."] = "字段名不符合预期。",

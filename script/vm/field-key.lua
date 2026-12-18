@@ -20,7 +20,7 @@ local function isDynamicFieldKey(key)
     return keyType == 'integer' or keyType == 'number' or keyType == 'float'
         or keyType == 'string' or keyType == 'boolean' or keyType == 'any' or keyType == 'unknown'
         or keyType == 'table' or keyType == 'function' or keyType == 'thread' or keyType == 'userdata'
-        or keyType == 'lightuserdata'
+        or keyType == 'lightuserdata' or keyType == 'cdata'
 end
 
 return {

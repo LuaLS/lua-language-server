@@ -133,6 +133,16 @@ end
 return identity(42), identity('hello')
 ```
 
+You can omit trailing type arguments with defaults on classes and aliases. Here `Pair<string>` means `Pair<string, string>`.
+
+```lua
+---@alias Pair<A, B = A> { first: A, second: B }
+---@type Pair<string>
+local names
+```
+
+If you pass too many or too few type arguments, `doc-type-argument-count` shows the expected and actual counts on the type name. Use `table` for a plain table. For an indexed table, give both the key and value types, as in `table<string, integer>`. Add the diagnostic name to `diagnostics.disable` to turn off this check.
+
 Type arguments also matter when comparing classes. To accept a partial update, derive a type from the original settings.
 
 ```lua
@@ -154,7 +164,39 @@ return patch
 
 The [bundled definitions](../../meta/template/tools.lua) use metaprogramming. A project can use these types without loading any helper at runtime.
 
-Explicit annotations take priority. A single direct call or a single use as a callback can supply parameter types for a local function. If LuaLS can prove that a parameter returns unchanged, separate calls can keep different result types. Give the function a signature if its uses are ambiguous.
+### Parameter inference
+
+Explicit annotations take priority, including `any`. A single direct call or a single use as a callback can supply parameter types for a local function. If LuaLS can prove that a parameter returns unchanged, separate calls can keep different result types.
+
+An inline function also gets its parameter types from the declared callback signature. Here the event name selects the first overload. Completion offers `id` with type `integer`.
+
+```lua
+---@overload fun(event: 'login', cb: fun(e: { id: integer }))
+---@overload fun(event: 'chat', cb: fun(e: { text: string }))
+local function on(...) end
+
+on('login', function(e) print(e.id) end)
+```
+
+If the other arguments leave the choice open, LuaLS does not use the callback body to pick an overload. An override can get missing parameter types from a base method declared with `@field` or a field annotated with `@type`.
+
+If overloads accept different types at the same position, the implementation sees their union. A call still has to match a complete overload. That overload determines the return types.
+
+Use `@param self T` to bind `T` to the receiver. Here, both `value` and `result` have type `Child`. Calling the same method on `Parent` gives both the type `Parent`. With a colon call, signature help lists only `callback`.
+
+```lua
+---@class Parent
+local Parent
+---@generic T
+---@param self T
+---@param callback fun(value: T)
+---@return T
+function Parent:visit(callback) end
+
+---@class Child: Parent
+local Child
+local result = Child:visit(function(value) end)
+```
 
 ### Migrating special functions
 

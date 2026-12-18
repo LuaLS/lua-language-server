@@ -3,6 +3,21 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 连续写入后的只读循环（2026-12-18）
+
+- 断言：顺序写入同一字段 64 次，读取后改写一次，再进入只读循环。前一读点只能看到前 64 次写入，循环内外均读到最后一次写入，三个读点共享首个写入候选。
+- 反例：条件写入、跳转绕过写入和循环内写入均保留条件候选。
+- 证据：`test/vm/flow.lua`。改前只读循环未复用写入候选。
+- 代码：`script/vm/flow-write-prefix.lua`。
+- 状态：成立。
+
+## LuaJIT 的类型标签与分支收窄（2026-12-18）
+
+- 断言：LuaJIT 的 `type` 和稳定别名可以按九种字面量结果收窄，`cdata` 与 `userdata` 能在两个分支中分开，保留具体的 FFI 类和虚数类型。重赋值丢弃先前的判断，普通同名函数没有该效果。
+- 证据：`test/feature/stdlib.lua` 核对六个运行时的比较补全、JIT 长整数、虚数、FFI 对象和分支。改前 LuaJIT 对字符串只返回 `Lua.Type`。`test/vm/type-compatibility.lua` 区分数字到虚数的赋值和子类型关系。`test/lsp/stdio-restoration.mjs` 切换到 LuaJIT 并关闭扩展语法后，三个读点依次悬浮为 `string`、`cdata`、`userdata`。
+- 代码：`meta/template/basic.lua`、`meta/template/ffi.lua`、`meta/template/string.buffer.lua`、`script/vm/semantic.lua`、`script/vm/type.lua`、`script/vm/signature-overload.lua`。
+- 状态：成立。更新 S19d 中 LuaJIT 使用宽签名的历史结论。
+
 ## 主线程识别未注解的断言包装（2026-12-16）
 
 - 断言：单一直接返回的断言包装在正常返回时得到真值和原消息，省略消息仍有第二槽，值为 `nil`。使用 Lua 5.5 标准库声明或等价的改名声明，独立调用后的表与字符串联合收窄为表。仅条件调用、重写实参、分类标签歧义或替换被调声明时，不保留该收窄。

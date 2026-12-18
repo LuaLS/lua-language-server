@@ -26,6 +26,7 @@ let buffer = Buffer.alloc(0)
 let postfix = '%'
 let waiting
 const pending = new Map()
+const utf8 = new TextDecoder('utf-8', { fatal: true })
 const events = []
 function frame(message) {
     const body = JSON.stringify({ jsonrpc: '2.0', ...message })
@@ -225,6 +226,52 @@ async function run() {
         }
         notify('textDocument/didClose', { textDocument })
     }
+    const raw = '中\\xC27文\\\\194'
+    const escaped = '中\\1947文\\\\194'
+    open(1, [
+        'local value = "' + raw + '"',
+        '---@enum(key) Key',
+        'local keys = { ["' + raw + '"] = 1 }',
+        '---@param key Key',
+        'local function f(key) end',
+        'f()',
+        "f('')",
+        '---@class ByteKeys',
+        'local obj = { ["\\xC2"] = true, ["中文"] = 1 }',
+        'obj.',
+    ].join('\n'))
+    const query = (method, line, character) => request('textDocument/' + method, { textDocument, position: { line, character } })
+    const value = await query('hover', 0, 7)
+    assert.ok(value.contents.value.includes("'" + escaped + "'"), value.contents.value)
+    const enumName = await query('hover', 1, 15)
+    assert.ok(enumName.contents.value.includes('(enum) Key'), enumName.contents.value)
+    assert.deepEqual(enumName.range, { start: { line: 1, character: 14 }, end: { line: 1, character: 17 } })
+    const key = (await query('completion', 5, 2)).find(item => item.kind === 20)
+    assert.equal(key.label, '"' + escaped + '"')
+    assert.equal(key.textEdit.newText, key.label)
+    const quoted = (await query('completion', 6, 3)).find(item => item.kind === 20)
+    assert.equal(quoted.label, "'" + escaped + "'")
+    assert.equal(quoted.textEdit.newText, escaped)
+    const object = await query('hover', 8, 7)
+    assert.ok(object.contents.value.includes('\\194'), object.contents.value)
+    assert.ok(object.contents.value.includes('中文'), object.contents.value)
+    const fields = await query('completion', 9, 4)
+    assert.ok(fields.some(item => item.label.includes('中文')))
+    const field = fields.find(item => item.label === "'\\194'")
+    assert.equal(field.textEdit.newText, "['\\194']")
+    assert.equal(field.filterText, '\\194')
+    notify('textDocument/didClose', { textDocument })
+    const tuple = '---@param pair [table<any>, string]'
+    open(1, ['', tuple, 'local function f(pair) end', 'f()'].join('\n'))
+    const signature = async () => (await query('signatureHelp', 3, 2)).signatures[0].label
+    const legacy = 'function f(pair: [table<any>, string]) -- unresolved'
+    assert.equal(await signature(), legacy)
+    const keyOffset = tuple.indexOf('any')
+    child.stdin.write(changeFrame(2, keyOffset, keyOffset, 'integer, '))
+    assert.equal(await signature(), 'function f(pair: [{ [integer]: any }, string])')
+    child.stdin.write(changeFrame(3, keyOffset, keyOffset + 'integer, '.length, ''))
+    assert.equal(await signature(), legacy)
+    notify('textDocument/didClose', { textDocument })
     postfix = '!'
     notify('workspace/didChangeConfiguration', { settings: {} })
     const removed = await waitFor('client/unregisterCapability', p => p.unregisterations[0].method === 'textDocument/completion')
@@ -256,7 +303,7 @@ const failed = new Promise((_, reject) => {
                 if (end < 0) return
                 const length = Number(buffer.toString('ascii', 0, end).match(/Content-Length: (\d+)/i)[1])
                 if (buffer.length < end + 4 + length) return
-                receive(JSON.parse(buffer.toString('utf8', end + 4, end + 4 + length)))
+                receive(JSON.parse(utf8.decode(buffer.subarray(end + 4, end + 4 + length))))
                 buffer = buffer.subarray(end + 4 + length)
             }
         } catch (error) {

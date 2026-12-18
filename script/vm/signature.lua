@@ -6,6 +6,7 @@
 ---@field node? integer # 创建该函数值的函数字面量或函数类型注解
 ---@field name? string
 ---@field parameters VM.SignatureEntry[]
+---@field receiver? VM.SignatureEntry
 ---@field returns VM.SignatureEntry[]
 ---@field generics table<string, true|integer>
 ---@field genericPacks? table<string, true>
@@ -693,9 +694,10 @@ end
 ---@param nodeId integer
 ---@param annotation? integer
 ---@param bindings? table<string, VM.ValuePack?>
+---@param viewTuple? fun(node: integer): string?
 ---@return VM.Signature? signature
 ---@return boolean complete
-local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
+local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, viewTuple)
     local parameterEntries = annotation and {} or nil
     local returns = {}
     local variadicReturns = false
@@ -783,12 +785,14 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
         ::continue::
     end
     local parameters = {}
+    local explicitSelf = false
     local parameter = ast.first[ast.first[nodeId]]
     local variadic = false
     local variadicName
     while parameter do
         if ast.kind[parameter] == 'param' then
             local name = ast.data[parameter]
+            if name == 'self' then explicitSelf = true end
             local entry = parameterEntries?[name]
             local typeNode = entry and ast.next[ast.first[entry]] or nil
             local typeName = typeNameParameter(ast, typeNode, generics)
@@ -804,7 +808,11 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
                 typed, complete = signatureTypeEntry(vm, uri, ast, typeNode, generics, true, outerBindings)
             end
             if not complete then
-                return nil, false
+                local text = typeNode and ast.kind[typeNode] == 'cat-tuple' and viewTuple?(typeNode)
+                if not text then
+                    return nil, false
+                end
+                typed = { type = text, sourceType = typeNode }
             end
             parameters[#parameters+1] = {
                 name = name,
@@ -824,6 +832,20 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
             end
         end
         parameter = ast.next[parameter]
+    end
+    local receiver
+    local receiverEntry = parameterEntries?.self
+    if receiverEntry and next(generics) then
+        local graph = vm:getBindings(uri)
+        if graph?.methodSignatures[nodeId] then
+            local typeNode = ast.next[ast.first[receiverEntry]]
+            if not explicitSelf and typeNode and isGenericTypeNode(ast, typeNode, generics) then
+                receiver = signatureTypeEntry(vm, uri, ast, typeNode, generics, true, outerBindings)
+                receiver.name = 'self'
+            end
+        elseif graph?.methodOwners[nodeId] and parameters[1]?.name == 'self' and parameters[1]?.generic then
+            receiver = parameters[1]
+        end
     end
     local variadicEntry = parameterEntries?['...']
     local variadicType = variadicEntry and ast.next[ast.first[variadicEntry]] or varargType
@@ -885,6 +907,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
         uri = uri,
         node = nodeId,
         parameters = parameters,
+        receiver = receiver,
         variadic = variadic,
         variadicName = variadicName,
         variadicType = variadicTyped.type,
@@ -904,6 +927,50 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings)
         nodiscard = nodiscard,
         noReturn = noReturn,
     }
+end
+
+--- 仅供签名提示使用，在唯一声明的元组形参求值失败时保留注解原文。
+---@param vm VM
+---@param uri Uri
+---@param callee integer
+---@param viewTuple fun(owner: Uri, node: integer): string?
+---@return VM.Signature?
+function ls.vm.unresolvedTupleSignature(vm, uri, callee, viewTuple)
+    if vm.files[uri]?.kind[callee] ~= 'read' then
+        return nil
+    end
+    local definitions = vm:getDefinitions(uri, callee)
+    if not definitions then
+        return nil
+    end
+    local owner, targets = next(definitions)
+    if not owner or not targets or #targets ~= 1 or next(definitions, owner) then
+        return nil
+    end
+    local ast = assert(vm.files[owner])
+    local graph = assert(vm:getBindings(owner))
+    local declaration = targets[1]
+    if graph.reassignedLocals[declaration] then
+        return nil
+    end
+    local initializer = graph.declaredInitializers[declaration] or graph.globalWrites?[declaration]?.initializer
+    if type(initializer) ~= 'number' or ast.kind[initializer] ~= 'function' then
+        return nil
+    end
+    local annotation = graph.signatures[initializer]
+    if not annotation or ls.vm.hasOverloads(ast, annotation) then
+        return nil
+    end
+    local unresolved = false
+    local signature = declaredSignature(vm, owner, ast, initializer, annotation, nil, function (node)
+        unresolved = true
+        return viewTuple(owner, node)
+    end)
+    if signature and unresolved then
+        signature.name = graph.functionNames?[initializer]
+        return signature
+    end
+    return nil
 end
 
 --- 从函数声明注解构造基础签名。
@@ -1463,6 +1530,13 @@ function Inference:inferTypeArguments(arguments, tableLiterals, incompleteArgume
         end
     end
     local offset = ls.vm.hasImplicitReceiver(vm, signature) and 1 or 0
+    local receiver = signature.receiver
+    if offset == 1 and receiver and arguments.n > 0 and incompleteArgument ~= 1 then
+        local actual = ls.vm.operatorOperand(vm, ls.vm.selectPackValue(arguments, 1))
+        if not self:addCandidate(self.scope, receiver.type, actual) then
+            return nil
+        end
+    end
     for slot, parameter in ipairs(signature.parameters) do
         local index = slot + offset
         if incompleteArgument and (index == incompleteArgument or index > arguments.n) then
@@ -1486,6 +1560,9 @@ function Inference:inferTypeArguments(arguments, tableLiterals, incompleteArgume
             end
         elseif name then
             local constraint = self.constraints[name]
+            if parameter == receiver then
+                actual = ls.vm.operatorOperand(vm, actual)
+            end
             if parameter.variadic then
                 local pack = {
                     n = math.max(arguments.variadic and 1 or 0, arguments.n - index + 1),
@@ -2401,7 +2478,7 @@ function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstr
         local name = entry.name or ''
         local typeName = entry.type
         local displayed = ls.vm.displayValue(entry.value)
-        if entry.bound or not rawequal(displayed, entry.value) then
+        if entry.bound or not rawequal(displayed, entry.value) or ls.vm.asType(displayed)?.tuple then
             typeName = ls.vm.viewValue(displayed, singleQuoted)
         end
         if entry.genericPack then

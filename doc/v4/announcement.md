@@ -342,7 +342,7 @@ showId(t)          -- type-param-mismatch
 
 - 现在只有英语和简体中文。V3 的日语、繁体中文、拉美西班牙语和巴西葡萄牙语还没搬过来。
 - `spell-check`、`name-style-check`、`codestyle-check` 目前不会报。`files.exclude` 也别当作 LuaLS 的排除列表，请用 `workspace.ignoreDir`。
-- 重写方法、内联回调和省略泛型参数的地方，有些类型还会变成 `any`。可以先补上注解。旧的 `lua://` 符号链接也可能跳不过去。
+- [回调和重写方法](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/type-system.md#形参推断)可以少写一些注解了。光看其他参数分不清重载，或者没填泛型参数时，可能还是 `any`。旧的 `lua://` 符号链接也可能跳不过去。
 - Addon 刚启用时能用，刷新配置后可能又没了。可以先把声明目录写进 `.luarc.json` 的 `workspace.library`。
 - VS Code 导出文档现在走命令行。记得先保存文件。重载 FFI 的按钮还在，点了会失败。
 

@@ -411,15 +411,17 @@ TEST_FRAME('---@type FutureRecord\nlocal t\nreturn t', function (_, uri, scope)
     local document = assert(scope:getDocument(uri))
     local file = New 'Feature.Diagnostic.File' (scope, uri)
     ---@async
-    local function compare(missing)
+    local function compare(missing, arity)
         local cached = assert(file:refreshNow():await())
         local actual = ls.feature.diagnostic(uri)
         lt.assertEquals(cached, actual)
-        local count = 0
+        local count, invalid = 0, 0
         for _, item in ipairs(actual) do
             if item.code == 'doc-undefined-name' then count = count + 1 end
+            if item.code == 'doc-type-argument-count' then invalid = invalid + 1 end
         end
         lt.assertEquals(count, missing)
+        lt.assertEquals(invalid, arity or 0)
         return cached
     end
     local original = compare(1)
@@ -429,6 +431,13 @@ TEST_FRAME('---@type FutureRecord\nlocal t\nreturn t', function (_, uri, scope)
     vm:publish(source, parse('---@class FutureRecord'))
     assert(not file:isCurrent(document))
     compare(0)
+    vm:publish(source, parse('---@class FutureRecord<T>'))
+    assert(not file:isCurrent(document))
+    compare(0, 1)
+    vm:publish(source, parse('---@class FutureRecord<T = integer>'))
+    compare(0)
+    vm:publish(source, parse('---@alias FutureRecord<T> T'))
+    compare(0, 1)
     vm:publish(source, parse('---@class ChangedName'))
     compare(1)
     vm:publish(source, parse('---@class FutureRecord'))

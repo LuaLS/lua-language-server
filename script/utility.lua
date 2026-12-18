@@ -475,7 +475,10 @@ local esc = {
     ['\n'] = '\\\n',
 }
 
-local function escapeInvalidUtf8(str)
+--- 保留有效 UTF-8，将每个非法字节写为 Lua 十进制转义。
+---@param str string
+---@return string
+function m.escapeInvalidUtf8(str)
     local _, invalid = utf8Len(str)
     if not invalid then
         return str
@@ -493,7 +496,7 @@ local function escapeInvalidUtf8(str)
 end
 
 function m.viewString(str, quo)
-    str = escapeInvalidUtf8(str)
+    str = m.escapeInvalidUtf8(str)
     if not quo then
         if str:find('[\r\n]') then
             quo = '[['

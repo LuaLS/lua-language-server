@@ -1634,6 +1634,68 @@ expectDiagnostics([[
 ---@type Map<string, <?Unknown?>>
 ]], { 'doc-undefined-name' }, nil, 'doc-undefined-name', true)
 
+do
+    local code = 'doc-type-argument-count'
+    local function checkTypes(source, count)
+        local expected = {}
+        for i = 1, count do expected[i] = code end
+        return expectDiagnostics(source, expected, nil, code, true)
+    end
+    checkTypes([[
+---@class Plain
+---@class Box<T>
+---@type <?Plain?><string>
+---@type <?Box?>
+---@type <?Box?><string, integer>
+---@type Box<integer>
+---@type Box<<?Box?>>
+]], 4)
+    checkTypes([[
+---@class Map<K, V = K>
+---@alias Pair<A, B = string> { first: A, second: B }
+---@alias Default<T = integer> T
+---@type Map<string> | Map<integer, string> | Pair<boolean> | Default
+---@type <?Map?> | <?Pair?><integer, string, string>
+---@class Derived: <?Map?>
+---@field item <?Pair?>
+]], 4)
+    checkTypes([[
+---@type table | table<string, integer> | <?table?><integer>
+---@type <?table?><string, integer, boolean>
+---@type Unknown<string>
+]], 2)
+    checkTypes([[
+---@class Box<T>
+---@operator add(Box): T
+---@operator sub(Box<T>): T
+local box
+---@generic Box
+---@param x Box
+---@return Box
+local function identity(x) return x end
+]], 0)
+    checkTypes([[
+---@class Box<T, V>
+---@type Box<string
+]], 0)
+    checkTypes([[
+---@alias(partial) Choice<T> T
+---@alias(partial) Choice<T, U, V> [T, U, V]
+---@type Choice<string> | Choice<boolean, integer, nil> | <?Choice?><string, number>
+]], 1)
+    checkTypes([[
+---@alias Invoke<T> fun(x: integer): integer
+---@type Invoke(1)
+]], 0)
+    checkTypes([[
+---@class Box<T>
+---@diagnostic disable: doc-undefined-name
+---@type <?Box?>
+---@diagnostic disable: doc-type-argument-count
+---@type Box
+]], 1)
+end
+
 expectDiagnostics([[
 ---@alias B <?AAA?>
 ]], { 'doc-undefined-name' }, nil, nil, true)

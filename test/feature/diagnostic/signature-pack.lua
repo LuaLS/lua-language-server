@@ -21,6 +21,20 @@ local function check(text, expected)
 end
 
 check([[
+---@overload fun(a: string, b: number): boolean
+---@overload fun(a: number, b: string): integer
+local function swap(x, y) end
+swap('a', 1)
+swap(1, 'a')
+swap('a', 'b')
+swap(1, 2)
+swap('a', 3)
+---@type string | number
+local either
+swap(either, 1)
+]], { "'b'", '2' })
+
+check([[
 ---@alias Event ['login', integer] | ['chat', string]
 ---@type fun(...Event)
 local send

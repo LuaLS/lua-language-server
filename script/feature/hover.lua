@@ -52,7 +52,8 @@ local declarationKinds = {
 local function findHoverNode(ast, offset)
     local found, foundStart, foundFinish
     for nodeId, kind in ipairs(ast.kind) do
-        if hoverKinds[kind] then
+        local body = kind == 'cat-entry-name' and ast.kind[ast.next[nodeId]]
+        if hoverKinds[kind] or body == 'cat-enum-values' or body == 'cat-enum-keys' then
             local start, finish = guide.getRange(ast, nodeId)
             if start <= offset and offset <= finish then
                 if  not found

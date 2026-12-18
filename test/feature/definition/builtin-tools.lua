@@ -26,7 +26,7 @@ return value.x
         assert(names[name], name)
         lt.assertEquals(vm:getTypeDeclarations(uri, name)[1]?.uri, tools.uri, name)
     end
-    for _, name in ipairs { 'string', 'number', 'integer', 'boolean', 'true', 'false', 'nil', 'never', 'table', 'lightuserdata' } do
+    for _, name in ipairs { 'string', 'number', 'integer', 'boolean', 'true', 'false', 'nil', 'never', 'table', 'lightuserdata', 'cdata' } do
         assert(names[name], name)
     end
     assert(not names.Exclude and not names['Lua.PackageLib'] and not names['Lua.StringLib'])

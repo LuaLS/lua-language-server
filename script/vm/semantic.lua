@@ -140,6 +140,9 @@ local function intersectAssertionMember(value, constraint)
     if right == 'number' and (left == 'integer' or left == 'float') then
         return value, true
     end
+    if right == 'cdata' and left == 'imaginary' then
+        return value, true
+    end
     if left == 'number' and (right == 'integer' or right == 'float') then
         return constraint, true
     end
@@ -992,6 +995,9 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
         value.real = 0
         value.imag = ast.data[nodeId]
         return value, true
+    end
+    if kind == 'integer' and ast.numberSuffixes[nodeId] then
+        return ls.vm.typeValue('cdata'), true
     end
     if kind == 'integer' or kind == 'float' or kind == 'boolean' or kind == 'nil' or kind == 'string' then
         return ast.data[nodeId], true

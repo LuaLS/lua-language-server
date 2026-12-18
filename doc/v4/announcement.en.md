@@ -342,7 +342,7 @@ The old names below still work in settings and comments. You can use `type-*` to
 
 - I have English and Simplified Chinese so far. Japanese, Traditional Chinese, Latin American Spanish and Brazilian Portuguese aren't ready yet.
 - `spell-check`, `name-style-check` and `codestyle-check` don't run yet. Use `workspace.ignoreDir` to skip files in LuaLS. Don't rely on `files.exclude`.
-- Some method overrides, inline callbacks and generic types with missing type arguments may give you `any`. Try adding the types by hand. Old `lua://` links may fail too.
+- [Callbacks and overrides](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/type-system.en.md#parameter-inference) need fewer types now. If LuaLS can't pick an overload, you may still get `any`. This can also happen if you leave out type arguments. Old `lua://` links may fail too.
 - Addons may stop working when settings reload. For now, put the library path in `workspace.library` in `.luarc.json`.
 - VS Code now uses the CLI to export docs. Save your files first. The button to reload FFI is still there, but it will fail.
 

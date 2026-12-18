@@ -14,7 +14,7 @@ for _, name in pairs(binary) do
     arity[name] = 2
 end
 
----@alias VM.Operator { name: string, signature: integer, owner?: integer, missing: integer, result?: integer, invalid?: string }
+---@alias VM.Operator { name: string, signature: integer, owner?: integer, missing: integer, result?: integer, invalid?: string, sameClassOperand?: true }
 ---@type table<LuaParser.Ast, table<integer, VM.Operator>>
 local cache = setmetatable({}, { __mode = 'k' })
 
@@ -34,11 +34,16 @@ function ls.vm.operatorInfo(ast, node)
     local signature = ast.next[ast.first[node]]
     local group = ast.first[signature]
     local count = 0
+    local operand
     if ast.kind[group] == 'cat-generics' then
         group = ast.next[group]
     end
     if ast.kind[group] == 'cat-params' then
         local param = ast.first[group]
+        operand = ast.first[param]
+        if ast.kind[operand] == 'cat-entry-name' then
+            operand = ast.next[operand]
+        end
         while param do
             count = count + 1
             param = ast.next[param]
@@ -68,6 +73,15 @@ function ls.vm.operatorInfo(ast, node)
         name = name, signature = signature, owner = owner, missing = missing,
         result = result, invalid = invalid,
     }
+    if  owner and missing == 1 and count == 1
+    and ast.kind[operand] == 'cat-name' and ast.data[operand] == ast.data[owner] then
+        local parameters = generic.declarationBody(ast, owner)
+        local first = ast.first[parameters]
+        if ast.kind[parameters] == 'cat-generics' and first then
+            local _, _, default = ls.vm.genericParameter(ast, first)
+            if not default then info.sameClassOperand = true end
+        end
+    end
     entries[node] = info
     return info
 end
@@ -105,6 +119,9 @@ local function bind(vm, source, info, left)
     end
     if not expected then
         return nil
+    end
+    if info.sameClassOperand and bindings and not bindings[name] then
+        bindings = ls.util.tableMerge({ [name] = { expected, n = 1 } }, bindings)
     end
     local signature = ls.vm.evaluateFunctionType(vm, source, info.signature, nil, bindings)
     if signature then

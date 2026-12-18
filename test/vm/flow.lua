@@ -312,6 +312,50 @@ return first, second, third, t.x
     assert(writes[#writes].conditional and writes[#writes - 1].conditional)
 end
 
+-- 大量确定写入后，只有只读的循环才能共享循环前的写入。
+do
+    ---@param tail string
+    ---@return VM
+    ---@return LuaParser.Ast
+    ---@return VM.Graph
+    ---@return integer
+    local function inspect(tail)
+        local vm = newVM()
+        local code = 'local t = {}\n' .. ('t.x = 1\n'):rep(64)
+            .. 'local before = t.x\nt.x = 2\n' .. tail .. '\nreturn t.x'
+        local ast = publishCode(vm, code)
+        local graph = assert(vm:getGraph('test.lua'))
+        local result = ast.first[graph.returnFlows[ast.root].returns[1]]
+        return vm, ast, graph, result
+    end
+    local vm, ast, graph, result = inspect('for k, v in pairs(t) do local inside = t.x end')
+    local writes = graph.fieldReadWrites[result]
+    lt.assertEquals(#writes, 65)
+    lt.assertEquals(vm:evaluate('test.lua', result), 2)
+    local reads = 0
+    for name, field in pairs(graph.declaredInitializers) do
+        if field and (ast.data[name] == 'before' or ast.data[name] == 'inside') then
+            reads = reads + 1
+            local visible = assert(graph.fieldReadWrites[field])
+            lt.assertEquals(vm:evaluate('test.lua', field), ast.data[name] == 'before' and 1 or 2)
+            assert(visible[1] == writes[1])
+        end
+    end
+    lt.assertEquals(reads, 2)
+    for _, tail in ipairs {
+        'if ... then t.x = 3 end',
+        'if ... then goto skip end\nt.x = 3\n::skip::',
+        'for k, v in pairs(t) do t.x = 3 end',
+    } do
+        local _, _, graph, result = inspect(tail)
+        local conditional
+        for _, candidate in ipairs(graph.fieldReadWrites[result]) do
+            if candidate.conditional then conditional = true end
+        end
+        assert(conditional, tail)
+    end
+end
+
 -- 没有可用的局部来源时使用 false。两次写入之间的读点不可看到第二次写入。
 do
     local graph = { definitions = {}, fieldReadWrites = {}, valueReads = { [2] = false } }

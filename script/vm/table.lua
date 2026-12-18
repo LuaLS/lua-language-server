@@ -70,6 +70,98 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
     return result, true
 end
 
+---@param types table<string, true>
+---@param names? string[]
+---@param typed? VM.Value
+---@return VM.Value?
+local function iterationUnion(types, names, typed)
+    if types.any then return ls.vm.typeValue('any') end
+    local members = ls.vm.createUnion()
+    if names and not types.string then
+        table.sort(names, ls.util.stringLess)
+        for _, name in ipairs(names) do members:add(name) end
+    end
+    if types.number then
+        types.integer = nil
+        types.float = nil
+    end
+    for name in ls.util.sortPairs(types, ls.util.stringLess) do
+        members:add(ls.vm.typeValue(name))
+    end
+    if typed then members:add(typed) end
+    if members.n > 0 then return members:result() end
+end
+
+--- 按迭代器的状态形参汇总普通表的键和元素类型。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node? integer
+---@param base? VM.Value
+---@param iterator VM.Signature|VM.OverloadSet
+---@return VM.Type?
+function ls.vm.iterationTable(context, uri, ast, node, base, iterator)
+    if not node or type(base) ~= 'table' or not ls.vm.isSignature(iterator) then return nil end
+    local source = context.vm.tableSources[base]
+    if not source or not next(iterator.generics) then return nil end
+    local signatureAst = context.vm.files[iterator.uri]
+    local parameter = iterator.parameters[1]?.expression
+    if not parameter or not signatureAst then return nil end
+    local array = signatureAst.kind[parameter] == 'cat-array'
+    if not array and not ls.vm.indexTableNodes(signatureAst, parameter) then return nil end
+    local changes, complete = ls.vm.iterationWrites(context, uri, ast, node, base)
+    if not complete then return nil end
+    local cache = array and 'iterationArray' or 'iterationIndex'
+    if not changes and source[cache] then return source[cache] end
+    ---@type table<string, true>, table<string, true>, string[]
+    local keys, values, names = {}, {}, {}
+    local typed
+    local function collect(key, value)
+        if array then
+            if math.type(key) ~= 'integer' or key < 1 then return end
+        elseif type(key) == 'string' then
+            if #names < 32 then
+                names[#names+1] = key
+            else
+                keys.string = true
+            end
+        elseif type(key) == 'number' then
+            keys[math.type(key)] = true
+        elseif type(key) == 'boolean' then
+            keys.boolean = true
+        else
+            keys.any = true
+        end
+        local kind = type(value)
+        if kind ~= 'table' then
+            values[kind == 'number' and math.type(value) or kind] = true
+            return
+        end
+        if values.any then return end
+        local union = ls.vm.asUnion(value)
+        if not union and not ls.vm.asType(value) then
+            values[ls.vm.valueType(value)] = true
+        elseif union and union.n > 32 or typed and not ls.vm.sameTypeMember(typed, value) then
+            values.any = true
+        else
+            typed = value
+        end
+    end
+    for key, value in pairs(base) do
+        if not changes?[key] then collect(key, value) end
+    end
+    if changes then
+        for key, change in pairs(changes) do
+            if change[1] ~= nil then collect(key, change[1]) end
+        end
+    end
+    local value = iterationUnion(values, nil, typed)
+    if not value then return nil end
+    local state = array and ls.vm.createArray(value) or ls.vm.createIndexTable(iterationUnion(keys, names), value)
+    if not changes then source[cache] = state end
+    return state
+end
+
 --- 将已知表构造的键或值收集为普通字面量联合。
 ---@param context VM.Evaluation
 ---@param uri Uri

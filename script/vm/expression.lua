@@ -217,6 +217,9 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
         return nil, false
     end
     if kind == 'unary' then
+        if operator == '-' and ast.kind[child] == 'integer' and ast.numberSuffixes[child] then
+            return left, true
+        end
         return operate(context, uri, operator, left, nil, true)
     end
     local rightNode = ast.next[child]

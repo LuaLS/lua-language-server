@@ -524,6 +524,7 @@ local basicTypes = {
     ['integer'] = true, ['float'] = true, ['number'] = true, ['imaginary'] = true,
     ['boolean'] = true, ['string'] = true,
     ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true, ['lightuserdata'] = true,
+    ['cdata'] = true,
 }
 local integerType = ls.vm.createType 'integer'
 
@@ -1292,7 +1293,10 @@ canCast = function (source, target, strict, seen, depth)
     if not strict and to == 'integer' and (from == 'number' or from == 'float') then
         return not seen.strictInteger
     end
-    if to == 'imaginary' and (from == 'integer' or from == 'float' or from == 'number') then
+    if not strict and to == 'imaginary' and (from == 'integer' or from == 'float' or from == 'number') then
+        return true
+    end
+    if to == 'cdata' and from == 'imaginary' then
         return true
     end
     return from == to or (to == 'number' and (from == 'integer' or from == 'float'))

@@ -237,6 +237,7 @@ return function (param, action, callAnchor)
                 end
                 return '\\{%03d}' % { char:byte() }
             end)
+            escaped = ls.util.escapeInvalidUtf8(escaped)
             if escaped:sub(1, #prefix) ~= prefix then
                 return
             end

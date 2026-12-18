@@ -1,5 +1,51 @@
 # 事实台账：注解诊断
 
+## 显式接收者注解与回调（2026-12-18）
+
+- 断言：方法使用 `@param self T` 时，内联回调和唯一读点的命名回调都取得实际接收者类型。点号和冒号调用的返回值保留子类名。冒号调用第二个显式实参的活动下标为 1。
+- 反例：未注解接收者或回调有两个读点时，示例回调参数仍为 `any`。显式参数注解优先。原表同名字段为 `false` 时保留该值，写入来源不明时不推断继承方法。
+- 证据：`test/vm/function-context.lua`、`test/lsp/stdio-restoration.mjs`。修改前父类调用的命名回调参数是 `any`，修改后为 `Parent`。
+- 代码：`script/vm/signature.lua`、`script/vm/signature-overload.lua`、`script/vm/field.lua`、`script/vm/class-field.lua`。
+- 状态：成立。
+
+## 泛型实参数量（2026-12-18）
+
+- 断言：普通类接收多余实参、泛型类缺少必填实参、别名实参数量不匹配和单实参索引表均在类型名上报告 `doc-type-argument-count`。切换为带默认值的声明后，使用文件的诊断刷新。
+- 反例：同名别名允许 1 或 3 个参数时，只传 2 个仍会报警。类内同类运算符简写、可见泛型名、未知类型与未闭合的实参列表不产生该诊断。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/feature/diagnostic/push.lua`。修改前首组四个错误均无数量提示。
+- 代码：`script/vm/generic.lua`、`script/feature/diagnostic/providers/undefined-doc-name.lua`。
+- 状态：成立。
+
+## 类内泛型运算符简写（2026-12-18）
+
+- 断言：类内二元运算符只写同类名时，缺少的必填类型实参从接收者绑定。继承者使用父类绑定的类型实参。
+- 反例：不同的类型实参不因简写而匹配。类默认值和显式类型实参优先于接收者。
+- 证据：`test/vm/operator.lua`。同一声明分别用字符串和整数实例求值，交叉组合不匹配。
+- 代码：`script/vm/operator.lua`。
+- 状态：成立。
+
+## 泛型迭代器的状态表（2026-12-18）
+
+- 断言：未注解表在索引表迭代器中保留小表的字符串键名，标量值按基础类型合并。数组迭代只接收正整数下标。读点前的删除、替换和新写入改变后一个循环的推断，不影响之前的循环。
+- 反例：空表和不确定的分支写入不提供确定的键值类型。显式索引表注解优先。1024 个字符串键整体宽化为 `string`。
+- 证据：`test/feature/stdlib.lua`。使用标准库和自定义迭代器，按声明顺序和反序读取循环变量。
+- 代码：`script/vm/table.lua`、`script/vm/field.lua`、`script/vm/signature-overload.lua`。
+- 状态：成立。
+
+## 从明确的签名读取未标注形参（2026-12-18）
+
+- 断言：内联回调与唯一读点的命名回调都能从接收方取得参数类型。选择重载时跳过回调，事件名无匹配或多个回调候选无法区分时保留 `any`。显式 `any` 不会被覆盖。可选方法的空值分支不传给形参，跨文件变更或移除声明后，子类的读点和参数声明一起更新。
+- 证据：`test/vm/function-context.lua`、`test/lsp/stdio-restoration.mjs`。同一文档中交替查询诊断与悬浮，字段类型、定义位置、补全和诊断随事件名变化。
+- 代码：`script/vm/signature-context.lua`、`script/vm/class-field.lua`、`script/vm/signature-overload.lua`。
+- 状态：成立。
+
+## 重载实现和调用处的参数类型（2026-12-18）
+
+- 断言：重载实现中未标注的形参按位置取联合。调用两个形参类型顺序相反的重载时，传入两个字符串或两个数字均在第二个实参报告 `type-param-mismatch`。有效调用各自保留原重载的返回类型。
+- 证据：`test/vm/function-context.lua`、`test/feature/diagnostic/signature-pack.lua`。修复前两个错误组合均无诊断。
+- 代码：`script/vm/signature-context.lua`、`script/feature/diagnostic/providers/param-type-mismatch.lua`。
+- 状态：成立。
+
 ## 记录类型字段分隔（2026-12-17）
 
 - 断言：记录内的分号、逗号可以混用，末尾允许分号。修复前分号处报告 `syntax-expected-cat-type-delimiter`，后续字段没有进入记录。

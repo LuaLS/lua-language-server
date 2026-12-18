@@ -193,7 +193,7 @@ function M:getSize()
     return self._size
 end
 
----@param lt LinkedTable
+---@param lt LinkedTable<any>
 ---@param current any
 ---@return any
 local function pairsLeftNode(lt, current)
@@ -204,7 +204,7 @@ local function pairsLeftNode(lt, current)
     return node
 end
 
----@param lt LinkedTable
+---@param lt LinkedTable<any>
 ---@param current any
 ---@return any
 local function pairsRightNode(lt, current)
@@ -216,10 +216,11 @@ local function pairsRightNode(lt, current)
 end
 
 --遍历链表，速度较快，但不支持改变当前节点
+---@param self LinkedTable<T>
 ---@param start? T
 ---@param revert? boolean
----@return fun():T?
----@return LinkedTable
+---@return fun(lt: LinkedTable<T>, current?: T): T?
+---@return LinkedTable<T>
 ---@return T?
 function M:pairsFast(start, revert)
     if revert then
@@ -321,9 +322,10 @@ end
 ---@class LinkedTable.API
 local API = {}
 
----@return LinkedTable
+---@return LinkedTable<any>
 function API.create()
     local lt = setmetatable({}, M)
+    ---@cast lt LinkedTable<any>
     lt:reset()
     return lt
 end

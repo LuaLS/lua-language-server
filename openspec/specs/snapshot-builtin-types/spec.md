@@ -15,6 +15,15 @@ VM SHALL 直接提供基础类型及其类型关系。没有加载标准库 meta
 - **THEN** 类型名补全 SHALL 提供这些名称，注解 SHALL 不产生未定义类型诊断
 - **AND** 整数 SHALL 满足数字类型要求，泛型表 SHALL 仍按键和值的类型检查
 
+#### Scenario: LuaJIT 的 cdata 基础类型
+- **WHEN** 注解使用 `cdata` 或类继承 `cdata`
+- **THEN** VM SHALL 将其与 `userdata`、普通数字区分。LuaJIT 的长整数字面量和虚数 SHALL 满足 `cdata` 类型，虚数 SHALL 保留自身的具体类型
+
+#### Scenario: LuaJIT 的类型标签用于比较和收窄
+- **WHEN** 使用 LuaJIT 标准库签名，比较 `type` 或其稳定别名的返回值与类型标签
+- **THEN** 服务端 SHALL 在标准 Lua 的八种标签之外提供 `cdata`。比较成立和不成立时 SHALL 按重载筛选原有联合成员，保留匹配的 FFI 类身份
+- **AND** 标准 Lua 5.1 至 5.5 的类型标签 SHALL 仍为八种。替换为普通同名函数后 SHALL NOT 依据名称推导收窄
+
 #### Scenario: 扩展声明的生命周期
 - **WHEN** 项目为 `string` 添加方法，随后撤回该声明
 - **THEN** 添加时字符串实例 SHALL 能查到该方法，撤回后 SHALL 不再提供该声明贡献的成员

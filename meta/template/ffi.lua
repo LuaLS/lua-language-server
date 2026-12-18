@@ -4,18 +4,18 @@
 ---@class Lua.FfiNamespace: table
 ---@field [string] function
 
----@class Lua.FfiCType: userdata
+---@class Lua.FfiCType: cdata
 ---@overload fun(init?: any, ...): Lua.FfiCData
 ---@overload fun(nelem?: integer, init?: any, ...): Lua.FfiCData
 local ctype
 
 ---@class Lua.FfiCDecl: string
----@class Lua.FfiCData: userdata
+---@class Lua.FfiCData: cdata
 ---@alias Lua.FfiType     Lua.FfiCType|Lua.FfiCDecl|Lua.FfiCData
 ---@class Lua.FfiCallback:    Lua.FfiCData
 local cb
----@class Lua.FfiVLA:   userdata
----@class Lua.FfiVLS:   userdata
+---@class Lua.FfiVLA:   cdata
+---@class Lua.FfiVLS:   cdata
 
 ---@version JIT
 ---@class Lua.FfiLib
@@ -34,7 +34,7 @@ function ffi.cdef(def, params, ...) end
 ---@nodiscard
 function ffi.load(name, global) end
 
----@overload fun(ct: Lua.FfiType, init: any, ...)
+---@overload fun(ct: Lua.FfiType, init: any, ...): Lua.FfiCData
 ---@param ct     Lua.FfiType
 ---@param nelem? integer
 ---@param init?  any

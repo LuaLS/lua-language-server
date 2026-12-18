@@ -106,7 +106,7 @@ local function checkMembers(vm, version, index)
 end
 
 local function checkReturns(vm, version, expression, ...)
-    local ast = parse('local a,b,c,d=' .. expression .. ' return a,b,c,d', { version = version })
+    local ast = parse('local a,b,c,d=' .. expression .. ' return a,b,c,d', { version = version, jit = version == 'LuaJIT' })
     vm:publish('sample', ast)
     local slots = {}
     for node, kind in ipairs(ast.kind) do
@@ -123,6 +123,31 @@ local function checkReturns(vm, version, expression, ...)
     local expected = { ... }
     for index = #expected + 1, 4 do expected[index] = 'nil' end
     lt.assertEquals(slots, expected, version .. ' ' .. expression)
+end
+
+local function checkIteration(vm, code, expected)
+    local ast = parse(code)
+    assert(#ast.errors == 0)
+    vm:publish('iteration', ast)
+    local graph = assert(vm:getGraph('iteration'))
+    local actual = {}
+    for id in ipairs(ast.kind) do
+        if graph.loopVariables[id] then
+            local value, ready = vm:evaluateDeclaration('iteration', id)
+            assert(ready)
+            actual[#actual+1] = ls.vm.viewValue(value)
+        end
+    end
+    lt.assertEquals(actual, expected)
+    local index = #expected
+    for id = #ast.kind, 1, -1 do
+        if graph.loopVariables[id] then
+            local value, ready = vm:evaluateDeclaration('iteration', id)
+            assert(ready)
+            lt.assertEquals(ls.vm.viewValue(value), expected[index])
+            index = index - 1
+        end
+    end
 end
 
 local gcOptions = {
@@ -145,11 +170,80 @@ for index, version in ipairs(runtimes) do
     end
     vm:flushPublications()
     checkMembers(vm, version, index)
+    if version == 'Lua 5.5' then
+        checkIteration(vm, [[
+local t = { b = 2, a = 1 }
+for k, v in pairs(t) do end
+t.a = nil
+t.b = true
+t.c = false
+for k, v in pairs(t) do end
+]], { '"a" | "b"', 'integer', '"b" | "c"', 'boolean' })
+        checkIteration(vm, [[
+local t = { 'a', 'b' }
+for k, v in pairs(t) do end
+for i, v in ipairs(t) do end
+]], { 'integer', 'string', 'integer', 'string' })
+        checkIteration(vm, [[
+local t = { 'a', 2, flag = true }
+for i, v in ipairs(t) do end
+]], { 'integer', 'integer | string' })
+        checkIteration(vm, [[
+---@type table<string, boolean>
+local t = { a = true }
+for k, v in pairs(t) do end
+for k, v in pairs({}) do end
+]], { 'string', 'boolean', 'any', 'any' })
+        checkIteration(vm, [[
+---@type fun<K, V>(state: table<K, V>, key?: K): (K, V)
+local step
+local t = { b = 1, a = 'x' }
+for k, v in step, t do end
+]], { '"a" | "b"', 'integer | string' })
+        checkIteration(vm, [[
+local function process()
+    local t = { a = 1 }
+    t.a = nil
+    t.b = false
+    for k, v in pairs(t) do end
+end
+]], { '"b"', 'boolean' })
+        checkIteration(vm, [[
+local t = { a = 1 }
+if flag then t.b = true end
+for k, v in pairs(t) do end
+]], { 'any', 'any' })
+        checkIteration(vm, [[
+---@class IterationItem
+local item
+local t = { a = item, b = item }
+for k, v in pairs(t) do end
+]], { '"a" | "b"', 'IterationItem' })
+        checkIteration(vm, [[
+local t = { [false] = 1, [0] = false, a = 'x' }
+for k, v in pairs(t) do end
+]], { '"a" | boolean | integer', 'boolean | integer | string' })
+        local fields = {}
+        for i = 1, 1024 do fields[i] = 'k' .. i .. '=1' end
+        local names = {}
+        for i = 1, 32 do names[i] = '"k' .. i .. '"' end
+        table.sort(names)
+        checkIteration(vm, 'for k, v in pairs({' .. table.concat(fields, ',', 1, 32) .. '}) do end',
+            { table.concat(names, ' | '), 'integer' })
+        checkIteration(vm, 'for k, v in pairs({' .. table.concat(fields, ',') .. '}) do end',
+            { 'string', 'integer' })
+    end
     local function check(expression, ...)
         checkReturns(vm, version, expression, ...)
     end
     local count = index == 2 and 'integer' or 'nil'
+    check("type('text')", '"string"')
+    check('type(1)', '"number"')
     if index == 6 then
+        check('type(42LL)', '"cdata"')
+        check('type(0xffULL)', '"cdata"')
+        check('type(-1LL)', '"cdata"')
+        check('type(1i)', '"cdata"')
         check('bit.tohex(15)', 'string')
         check('bit.band(1)', 'integer')
     elseif index == 2 then
@@ -201,6 +295,7 @@ collectgarbage('<??>')
 collectgarbage('param', '<??>')
 collectgarbage('incremental', 160, 144, 11)
 collectgarbage('param')
+if type(arg) == '<??>' then end
 ]], function (marks, uri, scope)
         scope:buildRoots({})
         local root
@@ -224,6 +319,8 @@ collectgarbage('param')
             lt.assertEquals(actual, expected, version)
         end
         checkOptions(1, gcOptions[index])
+        local tags = 'nil boolean number string table function thread userdata'
+        checkOptions(3, index == 6 and tags .. ' cdata' or tags)
         if index == 5 then checkOptions(2, 'minormul majorminor minormajor pause stepmul stepsize') end
         if index == 4 or index == 5 then
             local issues = {}
@@ -264,6 +361,80 @@ do
     local vm = scope.vm
     vm:flushPublications()
     local sample = scope.uri / 'sample.lua'
+    local function checkJit(code, expected)
+        local ast = parse(code, { version = 'LuaJIT', jit = true })
+        lt.assertEquals(ast.errors, {}, code)
+        vm:publish(sample, ast)
+        local actual = {}
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'return' then
+                local value, complete = vm:evaluate(sample, ast.first[node])
+                assert(complete, code)
+                actual[#actual+1] = ls.vm.viewValue(value)
+            end
+        end
+        lt.assertEquals(actual, expected, code)
+    end
+    checkJit([[
+local tag = type
+---@param x string|number|userdata|cdata
+local function inspect(x)
+    if tag(x) == 'string' then return x end
+    if tag(x) == 'number' then return x end
+    if tag(x) ~= 'cdata' then return x end
+    return x
+end
+]], { 'string', 'number', 'userdata', 'cdata' })
+    checkJit([[
+---@param x Lua.FfiCData|userdata
+local function inspect(x)
+    if type(x) == 'cdata' then return x end
+    return x
+end
+]], { 'Lua.FfiCData', 'userdata' })
+    checkJit([[
+---@param x imaginary|number
+local function inspect(x)
+    if type(x) == 'cdata' then return x end
+    return x
+end
+]], { 'imaginary', 'number' })
+    checkJit([[
+---@param x any
+local function inspect(x)
+    if type(x) == 'cdata' then return x end
+    if type(x) == 'string' then return x end
+end
+]], { 'cdata', 'string' })
+    checkJit([[
+---@param x cdata|userdata
+---@param replacement cdata|userdata
+local function inspect(x, replacement)
+    if type(x) == 'cdata' then
+        x = replacement
+        return x
+    end
+end
+]], { 'cdata | userdata' })
+    checkJit([[
+local function type(_) return 'cdata' end
+---@param x cdata|userdata
+local function inspect(x)
+    if type(x) == 'cdata' then return x end
+end
+]], { '"cdata"', 'cdata | userdata' })
+    checkJit([[
+local ffi = require 'ffi'
+return type(ffi.new('int'))
+]], { '"cdata"' })
+    checkJit([[
+local ffi = require 'ffi'
+return type(ffi.new('int', 42))
+]], { '"cdata"' })
+    checkJit([[
+local ffi = require 'ffi'
+return type(ffi.typeof('int'))
+]], { '"cdata"' })
     for name, members in pairs(modules) do
         local targets = scope:searchFiles(name, sample)
         lt.assertEquals(#targets, 1, name)

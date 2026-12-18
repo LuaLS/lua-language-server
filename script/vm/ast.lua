@@ -1158,6 +1158,9 @@ local function bindFor(ast, kind, child, locals, graph, localCount, localCounter
     end
     local iterator = child
     while child and ast.kind[child] ~= 'block' do
+        if kind == 'for-in' and graph.fieldWriteScope ~= ast.root then
+            graph.fieldReadScopes[child] = graph.fieldWriteScope
+        end
         bindExpression(ast, child, locals, graph)
         child = ast.next[child]
     end

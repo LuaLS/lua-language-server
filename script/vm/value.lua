@@ -3,6 +3,7 @@ local basicTypes = {
     ['nil'] = true, ['boolean'] = true, ['string'] = true,
     ['integer'] = true, ['float'] = true, ['number'] = true, ['imaginary'] = true,
     ['table'] = true, ['function'] = true, ['thread'] = true, ['userdata'] = true, ['lightuserdata'] = true,
+    ['cdata'] = true,
 }
 
 --- 复制内核类型名和布尔字面量，供当前作用域合并可见声明。
@@ -139,7 +140,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
         end
         for _, field in ipairs(fields) do
             entries[#entries+1] = '{}{}: {}' % {
-                field.name,
+                ls.vm.viewFieldName(field.name, singleQuoted),
                 field.optional and '?' or '',
                 viewValue(field.value, seen, singleQuoted, multiline),
             }
@@ -175,7 +176,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
         end
         for _, field in ipairs(fields) do
             entries[#entries+1] = '{}{}: {}' % {
-                field.name,
+                ls.vm.viewFieldName(field.name, singleQuoted),
                 field.optional and '?' or '',
                 viewValue(field.value, seen, singleQuoted, multiline),
             }
@@ -210,11 +211,13 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
     return abstract?.type or 'table'
 end
 
---- 将 `%q` 的双引号字面量转为单引号，保留其转义内容。
+--- 将字符串显示为有效 UTF-8 的 Lua 字面量。
 ---@param value string
+---@param singleQuoted? boolean
 ---@return string
-local function viewString(value)
-    local quoted = '{%q}' % { value }
+local function viewString(value, singleQuoted)
+    local quoted = ls.util.escapeInvalidUtf8('{%q}' % { value })
+    if not singleQuoted then return quoted end
     local output = { "'" }
     local index = 2
     while index < #quoted do
@@ -237,6 +240,15 @@ local function viewString(value)
     end
     output[#output+1] = "'"
     return table.concat(output)
+end
+
+--- 将含非法 UTF-8 字节的字段名显示为可还原的字符串下标。
+---@param name string
+---@param singleQuoted? boolean
+---@return string
+function ls.vm.viewFieldName(name, singleQuoted)
+    if utf8.len(name) then return name end
+    return '[' .. viewString(name, singleQuoted) .. ']'
 end
 
 --- 展示快照值，保留联合成员的顺序；自引用位置展示为类型名。
@@ -276,10 +288,7 @@ function viewValue(value, seen, singleQuoted, multiline, arrayElement)
         return text
     end
     if type(value) == 'string' then
-        if singleQuoted then
-            return viewString(value)
-        end
-        return '{%q}' % { value }
+        return viewString(value, singleQuoted)
     end
     if type(value) == 'number' and math.type(value) == 'float' then
         local text = ('{%.10f}' % { value }):gsub('0+$', '')

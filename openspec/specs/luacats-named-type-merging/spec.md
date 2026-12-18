@@ -113,6 +113,11 @@
 - **WHEN** 用户签名使用未被遮蔽的 `Lua.ModName` 和 `Lua.Module<T>`
 - **THEN** 模块名编辑器查询和返回类型推断 SHALL 使用调用文件的模块解析上下文
 
+#### Scenario: 文件加载函数复用路径与文件返回类型
+- **WHEN** 标准库的 `dofile`、`loadfile` 或自定义加载函数通过签名声明文件路径参数
+- **THEN** 路径补全、悬浮和跳转 SHALL 按调用文件的项目工作区查找文件
+- **AND** `dofile` 和声明相同返回关系的自定义函数 SHALL 能从匹配文件推断返回类型。只有路径注解的函数 SHALL NOT 因路径匹配而自动获得文件返回类型
+
 #### Scenario: 用户覆盖与标准库绑定隔离
 - **WHEN** 用户重新定义 `Lua.ModName` 或 `Lua.Module<T>`
 - **THEN** 标准库声明的 `require` 签名 SHALL 继续绑定标准库自身的模块类型，项目签名中的同名引用按项目可见层级选择

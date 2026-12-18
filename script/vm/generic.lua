@@ -142,6 +142,44 @@ local function genericAliasParameters(vm, declaration)
     return genericParameterNames(ast, group)
 end
 
+---@alias VM.TypeArgumentRange { min: integer, max: integer }
+
+--- 取得可见类型声明允许的实参数量，未定义时返回 nil，无法确定时返回空列表。
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@return VM.TypeArgumentRange[]?
+function ls.vm.typeArgumentRanges(vm, uri, name)
+    local declarations, isClass = vm:getTypeDeclarations(uri, name)
+    if #declarations == 0 then return nil end
+    local ranges = {}
+    for _, declaration in ipairs(declarations) do
+        local ast = vm.files[declaration.uri]
+        if not ast or declaration.factory then return {} end
+        local group
+        if isClass then
+            group = declarationBody(ast, declaration.node)
+        else
+            group = genericAliasBody(ast, declaration.node)
+        end
+        local min, max = 0, 0
+        if ast.kind[group] == 'cat-generics' then
+            local entry = ast.first[group]
+            while entry do
+                if ast.data[entry] == 'pack' or ast.kind[ast.first[entry]] ~= 'cat-entry-name' then
+                    return {}
+                end
+                local default = select(3, ls.vm.genericParameter(ast, entry))
+                max = max + 1
+                if not default then min = max end
+                entry = ast.next[entry]
+            end
+        end
+        ranges[#ranges+1] = { min = min, max = max }
+    end
+    return ranges
+end
+
 --- 解析泛型类声明及其形参名称。
 ---@param vm VM
 ---@param uri Uri

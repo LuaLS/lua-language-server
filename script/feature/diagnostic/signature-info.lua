@@ -104,6 +104,7 @@ local nonNilableTypes = {
     ['function'] = true,
     ['thread']   = true,
     ['userdata'] = true,
+    ['cdata']    = true,
 }
 
 --- 判断形参类型是否可能为 `nil`；未注解时按 `any` 处理。

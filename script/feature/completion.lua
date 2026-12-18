@@ -50,17 +50,24 @@ end
 local isIdentChar = word.isIdentChar
 local matchesWord = word.matchesWord
 
-local isBareFieldName = identifier.valid
+---@param name string
+---@param version string
+---@param unicodeName? boolean
+---@return boolean
+local function isBareFieldName(name, version, unicodeName)
+    return identifier.valid(name, version, unicodeName) and (not unicodeName or utf8.len(name) ~= nil)
+end
 
 ---@param name string
 ---@return string
 local function quoteFieldName(name)
-    return "'" .. name:gsub("[%c\\']", function (char)
+    local escaped = name:gsub("[%c\\']", function (char)
         if char == '\\' or char == "'" then
             return '\\' .. char
         end
         return '\\{%03d}' % { char:byte() }
-    end) .. "'"
+    end)
+    return "'" .. ls.util.escapeInvalidUtf8(escaped) .. "'"
 end
 
 --- 向左吸附到非空白符号，限定补全替换的起点。
@@ -600,7 +607,7 @@ stableProvider(function (param, action)
                         local quoted = quoteFieldName(name)
                         action.push {
                             label = quoted,
-                            filterText = name,
+                            filterText = ls.util.escapeInvalidUtf8(name),
                             kind = ls.spec.CompletionItemKind.Field,
                             textEdit = {
                                 start = dot,
@@ -821,7 +828,7 @@ stableProvider(function (param, action)
                     local quoted = quoteFieldName(name)
                     action.push {
                         label = quoted,
-                        filterText = name,
+                        filterText = ls.util.escapeInvalidUtf8(name),
                         kind = ls.spec.CompletionItemKind.Field,
                         textEdit = { start = start - 1, finish = finish, newText = environmentName .. '[' .. quoted .. ']' },
                     }

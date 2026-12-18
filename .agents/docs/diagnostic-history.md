@@ -1,6 +1,32 @@
 # 诊断实践纪要
 
+## 连续写入后的只读循环
+
+2026-12-18，比较 `7889cc679` 与[共享写入序列](../skills/luals-server-dev/references/facts/narrowing.md)的实现。对一张局部表的同一字段连续赋值 4000 次。每轮分别在新进程中测试改前与改后，取三轮中位数。发布快照后先执行一次完整 GC，仅计量 `getGraph`。内存为相对建图前的 Lua 堆增量，分别在返回时和再次完整 GC 后记录，不能据此推算进程峰值。
+
+| 末尾代码 | 建图毫秒 | 返回时 MiB | GC 后 MiB |
+| --- | --- | --- | --- |
+| 直接返回字段 | 31.47 → 31.40 | 7.62 → 7.62 | 2.23 → 2.23 |
+| 空循环 | 1339.07 → 31.26 | 502.02 → 7.63 | 2.23 → 2.23 |
+| 循环内读取字段 | 5508.50 → 32.04 | 505.66 → 7.63 | 4.93 → 2.23 |
+
+改后一万次写入接只读循环单次建图 77.88 毫秒，返回时增量 20.17 MiB，GC 后增量 6.22 MiB。改前的另一组合成测试在重复建图时观察到约 2 GiB 进程工作集，两者的内存统计口径不同。
+
 ## VM 重写
+
+- 2026-12-18 [泛型接收者](../skills/luals-server-dev/references/facts/annotations.md)按调用绑定。原表缺键时只回退到继承的方法，保留本类写入顺序。[V3 回放](v4-v3-delta.md#泛型接收者复测)中 9 个样例恢复原预期。
+
+- 2026-12-18 [泛型实参数量检查](../skills/luals-server-dev/references/facts/annotations.md)命中 V3 泛型运算符对照中的两个错误注解。修正链表的类型参数和快速迭代器签名后，项目按文件、按诊断代码统计与基线一致。
+
+- 2026-12-18 [类内运算符简写](../skills/luals-server-dev/references/facts/annotations.md)复用接收者的类型实参。[V3 运算符复测](v4-v3-delta.md#泛型运算符复测)确认可空调用判空后恢复推断，普通注解的实参数量错误仍缺少明确诊断。
+
+- 2026-12-18 [迭代器的状态表](../skills/luals-server-dev/references/facts/annotations.md)按形参推断键和元素。函数内循环保留控制表达式的作用域，避免读到已经删除的字段。[五个 V3 悬浮样例](v4-v3-delta.md#未注解表的迭代推断)复测通过。
+
+- 2026-12-18 [LuaJIT 类型标签收窄](../skills/luals-server-dev/references/facts/narrowing.md)复用字面量返回重载。反向匹配改用子类型关系，修正虚数同时匹配数字标签的问题。
+
+- 2026-12-18 [枚举声明名与元组签名](../skills/luals-server-dev/references/facts/view.md)复测通过。旧式单实参表注解所在的元组仅在签名提示中保留原文，未增加调用推断规则。
+
+- 2026-12-18 [回调、方法重写和重载实现](../skills/luals-server-dev/references/facts/annotations.md)补齐缺失的形参类型。参数诊断在同一次调用内保留前序实参匹配的候选，避免不同实参各自匹配不同的重载。
 
 - 2026-12-18 [LuaJIT 扩展常量](../skills/luals-server-dev/references/facts/binding-diagnostics.md)已覆盖同名重声明、捕获后写入和常量函数写入。标准 Lua 只读局部变量的遮蔽规则保持不变。
 

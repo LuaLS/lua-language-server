@@ -86,6 +86,7 @@ return {
     ["Undefined global `{}`."] = "Undefined global `{}`.",
     ["Undefined param `{}`."] = "Undefined param `{}`.",
     ["Undefined type or alias `{}`."] = "Undefined type or alias `{}`.",
+    ["Type `{}` expects {} type argument(s), got {}."] = "Type `{}` expects {} type argument(s), got {}.",
     ["Undefined variable `{}`."] = "Undefined variable `{}`.",
     ["Unexpected block after `else`."] = "Unexpected block after `else`.",
     ["Unexpected field name."] = "Unexpected field name.",

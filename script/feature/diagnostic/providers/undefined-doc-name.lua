@@ -73,16 +73,40 @@ local function insideRanges(ranges, start, finish)
     return false
 end
 
+---@param ranges VM.TypeArgumentRange[]
+---@param count integer
+---@return string?
+local function expectedCounts(ranges, count)
+    for _, range in ipairs(ranges) do
+        if range.min <= count and count <= range.max then return nil end
+    end
+    if #ranges == 0 then return nil end
+    local allowed = {}
+    for _, range in ipairs(ranges) do
+        local text = range.min == range.max and tostring(range.max) or '{}–{}' % { range.min, range.max }
+        allowed[text] = true
+    end
+    return table.concat(ls.util.getTableKeys(allowed, ls.util.stringLess), ', ')
+end
+
+local indexTable = { { min = 2, max = 2 } }
+local closeAngle = string.byte '>'
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function undefinedDocNameProvider(param, callback)
+    if not param.nodes['cat-name'] then return end
     local ast = param.ast
     local vm, uri = param.scope.vm, param.uri
     local types = docType.fileTypes(ast)
     local blocks = blockScope.get(param)
     local generics = collectGenerics(ast, blocks)
     local compactParts = {}
+    local counts = {}
+    local shorthand = {}
+    ---@type table<string, VM.TypeArgumentRange[]|false>
+    local byName = {}
 
     ---@param name string
     ---@param node integer
@@ -109,31 +133,78 @@ local function undefinedDocNameProvider(param, callback)
             for _, part in ipairs(parts or {}) do
                 compactParts[part] = true
             end
+        elseif kind == 'cat-generic' then
+            local head = ast.first[node]
+            if ast.kind[head] == 'cat-name' then
+                local _, finish = guide.getRange(ast, node)
+                if #param.errors == 0 or param.text:byte(finish) == closeAngle then
+                    local count = 0
+                    local arg = ast.next[head]
+                    while arg do
+                        count = count + 1
+                        arg = ast.next[arg]
+                    end
+                    counts[head] = count
+                else
+                    counts[head] = false
+                end
+            end
+        elseif kind == 'cat-call' and ast.first[node] then
+            counts[ast.first[node]] = false
+        elseif kind == 'cat-operator' then
+            local info = ls.vm.operatorInfo(ast, node)
+            if info.sameClassOperand and info.owner then
+                local name = ast.data[info.owner]
+                local ranges = shorthand[name] or {}
+                ranges[#ranges+1] = { guide.getRange(ast, node) }
+                shorthand[name] = ranges
+            end
         end
     end
 
-    for _, node in ipairs(param.nodes['cat-name'] or {}) do
+    for _, node in ipairs(param.nodes['cat-name']) do
         checkpoint()
-        if not compactParts[node] then
-            local name = ast.data[node]
-            if  name ~= '...'
-            and name ~= '_'
-            and name ~= 'self'
-            and not name:find('`', 1, true)
-            and not docType.isDefined(vm, uri, types, name) then
-                local start, finish = guide.getRange(ast, node)
-                if  not insideRanges(skipRanges, start, finish)
-                and not isGeneric(name, node) then
-                    callback {
-                        code    = 'undefined-doc-name',
-                        level   = 0,
-                        start   = start,
-                        finish  = finish,
-                        message = ~'Undefined type or alias `{}`.' % { name },
-                    }
-                end
-            end
+        local name = ast.data[node]
+        if compactParts[node] or name == '...' or name == '_' or name == 'self'
+        or name:find('`', 1, true) then
+            goto continue
         end
+        local count = counts[node]
+        local ranges = byName[name]
+        if ls.vm.isBasicType(name) then
+            if name ~= 'table' or not count then goto continue end
+            ranges = indexTable
+        elseif ranges == nil then
+            ranges = ls.vm.typeArgumentRanges(vm, uri, name) or false
+            byName[name] = ranges
+        end
+        if not ranges then
+            if types[name] then goto continue end
+            local start, finish = guide.getRange(ast, node)
+            if insideRanges(skipRanges, start, finish) or isGeneric(name, node) then goto continue end
+            callback {
+                code    = 'undefined-doc-name',
+                level   = 0,
+                start   = start,
+                finish  = finish,
+                message = ~'Undefined type or alias `{}`.' % { name },
+            }
+        elseif count ~= false then
+            local expected = expectedCounts(ranges, count or 0)
+            if not expected or isGeneric(name, node) then goto continue end
+            local start, finish = guide.getRange(ast, node)
+            if not count and shorthand[name] and insideRanges(shorthand[name], start, finish) then
+                goto continue
+            end
+            callback {
+                code    = 'doc-type-argument-count',
+                level   = 0,
+                start   = start,
+                finish  = finish,
+                message = ~'Type `{}` expects {} type argument(s), got {}.' % { name, expected, count or 0 },
+            }
+        end
+        ::continue::
     end
 end
 

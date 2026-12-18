@@ -7,7 +7,7 @@ local native = require 'luals.native'
 ---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions, batch?: integer, shared?: boolean, uri?: Uri }
 ---@alias VM.ParseWorker Async.Master|Scope.GraphBatch|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): (LuaParser.Ast?, LuaParser.PackedColumns?) }
 ---@alias VM.Declarations table<Uri, integer[]>
----@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, returns?: integer[] }
+---@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, returns?: integer[], iterationIndex?: VM.Type, iterationArray?: VM.Type }
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
 ---@alias VM.Evaluation { vm: VM, thread: thread, active: table<Uri, table<integer, true>>, activeModules: table<Uri, true>, forwarding?: table<VM.Signature, true>, inferring: table<Uri, table<integer, true>> }
 

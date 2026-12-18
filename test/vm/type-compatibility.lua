@@ -76,6 +76,13 @@ directions(1, imaginary, true, false)
 directions(imaginary, imaginary, true, true)
 directions('a', imaginary, false, false)
 
+local cdata = createType 'cdata'
+directions(cdata, createType 'userdata', false, false)
+directions(cdata, number, false, false)
+directions(imaginary, cdata, true, false)
+lt.assertEquals(ls.vm.isSubtype(number, imaginary), false)
+lt.assertEquals(ls.vm.isSubtype(imaginary, cdata), true)
+
 lt.assertEquals(ls.vm.isMoreSpecific(integer, number), true)
 lt.assertEquals(ls.vm.isMoreSpecific(number, integer), false)
 lt.assertEquals(ls.vm.isMoreSpecific(ls.vm.createArray(integer), ls.vm.createArray(number)), true)

@@ -34,6 +34,20 @@
 - **WHEN** 语言服务按新配置加载项目
 - **THEN** 语言服务 SHALL 将 `tools/` 作为第三个独立工作区进行项目分析
 
+### Requirement: 文件加载路径按调用方项目工作区解析
+
+语言服务 SHALL 支持通过 `workspace.dofileRoots` 有序配置文件搜索目录，允许挂载项目以外的库目录。相对路径的搜索 SHALL 先按列表顺序查找，再查调用方当前项目工作区的根目录。文件路径补全、悬浮、跳转和返回类型推断 SHALL 使用同一搜索顺序。
+
+#### Scenario: 文件搜索目录优先于项目根目录
+- **GIVEN** 配置的两个目录和项目根目录都有 `config/game.lua`
+- **WHEN** 通过文件加载函数查询该相对路径
+- **THEN** 第一个配置目录中的文件 SHALL 排在首位，返回类型推断 SHALL 使用首个匹配文件
+
+#### Scenario: 拆分工作区后在各自根目录查找
+- **GIVEN** 客户端目录已拆分为 `server` 和 `client` 两个项目，配置的搜索目录中没有匹配文件
+- **WHEN** 两个项目分别使用相同的相对路径加载文件
+- **THEN** 各项目 SHALL 分别在自己的项目根目录中查找，SHALL NOT 自动回退到客户端目录或另一个项目
+
 ### Requirement: 自动预加载保留文件数量和单文件大小限制
 
 语言服务 SHALL 保留 `Lua.workspace.maxPreload` 和 `Lua.workspace.preloadFileSize`，默认值分别为 5000 个文件和 500 KB。两项限制 SHALL 只约束服务端自主扫描时的预加载。客户端主动打开文件时，语言服务 SHALL NOT 仅因达到预加载上限而拒绝分析该文件。

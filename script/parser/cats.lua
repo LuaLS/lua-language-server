@@ -10,6 +10,7 @@ local operators = {
 local builtinTypes = {
     any          = true,
     boolean      = true,
+    cdata        = true,
     falsy        = true,
     ['function'] = true,
     integer      = true,

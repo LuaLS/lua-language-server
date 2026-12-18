@@ -188,7 +188,7 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
     local ast = assert(vm.files[uri])
     for _, fact in ipairs(comparisons) do
         local callee, complete = vm:evaluate(uri, assert(ast.first[fact.call]))
-        if complete then
+        if complete and (not fact.guard or ls.vm.isTerminalCall(vm, uri, fact.guard)) then
             local constraint, matched = ls.vm.comparedCallParameter(callee, value, fact.value, fact.equal)
             if matched then
                 local expanded, resolved = ls.vm.expandAliases(value)
@@ -368,6 +368,16 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     value = ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     local types = graph.typeReads[nodeId]
     local narrowed = value
+    local source = graph.flowReads[nodeId]?.fieldSource
+    if source and ls.vm.asUnion(value) then
+        local assigned, known = vm:evaluate(uri, source)
+        if known and assigned ~= nil and select(2, ls.vm.filterNil(assigned, true)) == false then
+            local present, matches = ls.vm.filterNil(value, false)
+            if matches then
+                narrowed = present
+            end
+        end
+    end
     if types and not graph.capturedWrites[graph.definitions[nodeId]] then
         for _, typeNode in ipairs(types) do
             local constraint, complete = ls.vm.evaluateType(vm, uri, typeNode)
@@ -398,6 +408,15 @@ local function narrowRead(vm, uri, graph, nodeId, value)
             end
         end
     end
+    local alternatives = graph.castReads[nodeId]
+    local replaced = alternatives and #alternatives == 1 and alternatives[1][1]?.mode == 'replace'
+    if replaced then
+        local complete
+        narrowed, complete = applyCastReads(vm, uri, graph, nodeId, narrowed)
+        if not complete then
+            return nil, false
+        end
+    end
     local result, matches = ls.vm.narrowRead(graph, nodeId, narrowed)
     if matches == nil then
         return nil, false
@@ -407,16 +426,20 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     end
     local asserted = narrowCallAssertions(vm, uri, graph, nodeId, result)
     asserted = ls.vm.narrowTerminalGuards(vm, uri, graph, nodeId, asserted)
-    local cast, complete = applyCastReads(vm, uri, graph, nodeId, asserted)
-    if not complete then
-        return nil, false
+    local cast = asserted
+    if alternatives and not replaced then
+        local complete
+        cast, complete = applyCastReads(vm, uri, graph, nodeId, asserted)
+        if not complete then
+            return nil, false
+        end
     end
     local compared, comparable = ls.vm.narrowComparisons(graph, nodeId, cast)
     if comparable == nil then
         return nil, false
     end
     local callNarrowed = narrowCallComparisons(vm, uri, graph, nodeId, compared)
-    if not graph.castReads[nodeId] and not rawequal(callNarrowed, compared) then
+    if (not alternatives or replaced) and not rawequal(callNarrowed, compared) then
         local filtered, consistent = ls.vm.narrowRead(graph, nodeId, callNarrowed)
         if consistent == nil then
             return nil, false
@@ -700,11 +723,23 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     if sources == false then
         return ls.vm.typeValue('any'), true
     end
+    if not sources and declaration and graph.implicitMethodReads[nodeId] and ast.kind[declaration] == 'read' then
+        local source, class = vm:getClassTypeDeclaration(uri, declaration)
+        if source and class then
+            return ls.vm.evaluateType(vm, source, class)
+        end
+        return ls.vm.evaluateNode(context, uri, declaration)
+    end
     if sources then
         local members = ls.vm.createUnion()
         local nonNilSources = graph.flowReads[nodeId]?.nonNilSources
         for _, source in ipairs(sources) do
-            local value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
+            local value, complete
+            if slot and source == declaration then
+                value, complete = ls.vm.evaluateParameter(vm, uri, ast, graph, declaration)
+            else
+                value, complete = ls.vm.evaluateLocalSource(context, uri, graph, source)
+            end
             if not complete then
                 return nil, false
             end
@@ -797,7 +832,7 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
                 end
                 if resolved == nil then
                     if member == vm.environment then
-                        value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+                        value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, nil, fieldKey)
                         if resolved then
                             value, resolved = ls.vm.applyEnvironmentCasts(context, uri, ast, nodeId, value)
                         end
@@ -815,7 +850,7 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
             return values:result(), true
         end
         if base == vm.environment then
-            local value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+            local value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, nil, fieldKey)
             if not resolved then
                 return nil, false
             end
@@ -878,7 +913,7 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
                     return nil, false
                 end
                 if member == vm.environment then
-                    local value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+                    local value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, nil, fieldKey)
                     if not resolved then
                         return nil, false
                     end
@@ -896,7 +931,7 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
             return values:result(), true
         end
         if base == vm.environment then
-            local value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name)
+            local value, resolved = ls.vm.evaluateEnvironmentField(context, uri, nodeId, name, nil, fieldKey)
             if not resolved then
                 return nil, false
             end
@@ -1007,7 +1042,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     end
     local values = self.values[uri]
     local cached = values?[nodeId]
-    if cached ~= nil then
+    if cached ~= nil and not (fieldKey and ls.vm.asType(cached)?.classes) then
         return cached, true
     end
     local active = context.active[uri] or {}

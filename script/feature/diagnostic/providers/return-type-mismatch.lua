@@ -20,8 +20,8 @@ local function accepts(signature, index, actual, vm, uri, node, comparisons)
     if not entry then
         return true
     end
-    local expect, view = info.expectedOf(entry)
-    if not expect then
+    local expect, view, hasExpected = info.expectedSlot(vm, uri, signature, entry)
+    if not hasExpected then
         return true
     end
     if ls.vm.canAssign(vm, uri, node, actual, expect, comparisons) == false then

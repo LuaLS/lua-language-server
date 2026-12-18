@@ -13,6 +13,24 @@ print('value')
     lt.assertEquals(#otherDeclarations[scope.uri / '__test_include.lua'], 1)
 end)
 
+TEST_FRAME([[
+local function outer()
+    return <?function?>(arg)
+        <?if?> <?arg?> <?then?> return arg <?end?>
+    <?end?>
+end
+]], function (marks, uri)
+    local positions = marks['?']
+    for i, mark in ipairs(positions) do
+        local result = ls.feature.hover(uri, mark[1])
+        if i == 1 or i == 3 then
+            assert(result and result.value:find('arg', 1, true))
+        else
+            lt.assertEquals(result, nil, i)
+        end
+    end
+end)
+
 TEST_FRAME('', function (_, _, scope)
     lt.assertEquals(scope.vm:getDeclarations('global:print'), nil)
     lt.assertEquals(scope.vm:getDeclarations('global:setmetatable'), nil)
@@ -224,6 +242,33 @@ M.<?xxx?> = 1
     assert(scope:awaitSnapshot(usage))
     local hover = ls.feature.hover(usage, usageMarks['?'][1][1])
     lt.assertEquals(hover?.items?[1]?.label, '(field) M.xxx: 1')
+end)
+
+TEST_FRAME([[
+return <?engine?>, engine.<?version?>
+]], function (catched, uri, scope)
+    local first = scope.uri / 'engine-main.lua'
+    local second = scope.uri / 'engine-test.lua'
+    local a <close> = ls.file.setServerText(first, '---@class Engine\nengine = {}\nengine.version = 42')
+    local b <close> = ls.file.setServerText(second, '---@class Engine\nengine = {}')
+    assert(scope:awaitSnapshot(first))
+    assert(scope:awaitSnapshot(second))
+    local hover = assert(ls.feature.hover(uri, catched['?'][1][1]))
+    lt.assertEquals(hover.items[1].label, 'global engine: Engine')
+    local field = assert(ls.feature.hover(uri, catched['?'][2][1]))
+    lt.assertEquals(field.items[1].label, 'global engine.version: 42')
+    local names = {}
+    for _, item in ipairs(ls.feature.completion(uri, catched['?'][2][1])) do
+        names[item.label] = true
+    end
+    assert(names.version)
+    b:setServerText('engine = {}')
+    assert(scope:awaitSnapshot(second))
+    local mixed = assert(ls.feature.hover(uri, catched['?'][1][1]))
+    lt.assertEquals(mixed.items[1].label, 'global engine: Engine')
+    lt.assertEquals(#ls.feature.definition(uri, catched['?'][1][1]), 2)
+    scope.vm:publish(first, nil)
+    scope.vm:publish(second, nil)
 end)
 
 TEST_FRAME([[
@@ -1494,6 +1539,19 @@ TEST_HOVER([[
 ---@class Class
 local <?x?> = class()
 ]], 'local x: Class')
+
+TEST_HOVER([[
+---@class BaseBus
+---@field on fun(self: self, event: string): integer
+---@class Bus: BaseBus
+---@field on fun(self: self, event: string): integer
+---@type Bus
+local bus
+bus:<?on?>('ready')
+]], {
+    '(method) bus.on: function',
+    'function (self: Bus, event: string)\n  -> integer',
+})
 
 TEST_HOVER([[
 ---@overload fun(x: number, y: number): string

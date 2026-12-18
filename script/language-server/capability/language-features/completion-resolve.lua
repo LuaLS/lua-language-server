@@ -64,6 +64,7 @@ ls.file.onDidRemove:on(invalidate)
 ---@field detail boolean
 ---@field documentation boolean
 ---@field markdown boolean
+---@field labelDetails boolean
 
 ---@param server LanguageServer
 ---@param document Document
@@ -95,6 +96,7 @@ function M.begin(server, document, scope, offset)
         detail = detail,
         documentation = documentation,
         markdown = item?.documentationFormat?[1] == 'markdown',
+        labelDetails = item?.labelDetailsSupport == true,
     }
     if detail or documentation then
         local recent = batches[server] or {}
@@ -122,9 +124,17 @@ end
 ---@param info? Feature.Completion.Metadata
 function M.prepare(batch, item, index, info)
     if info then
+        if batch.labelDetails and not item.labelDetails then
+            local description = metadata.labelDescription(info)
+            if description then item.labelDetails = { description = description } end
+        end
+        if item.data == nil and batch.documentation and batch.markdown and #info.values == 1 then
+            local preview = ls.vm.asType(info.values[1])
+            if preview?.classes then info.preview = preview end
+        end
         local detail = item.data == nil and batch.detail and #info.values > 0
-        local documentation = item.data == nil and batch.documentation and next(info.sources) ~= nil
-        metadata.resolve(batch.scope, info, not detail, not documentation)
+        local documentation = item.data == nil and batch.documentation and (info.preview ~= nil or next(info.sources) ~= nil)
+        metadata.resolve(batch.scope, info, not detail, not documentation, batch.markdown)
         item.detail = info.detail
         item.documentation = info.documentation
         if detail or documentation then
@@ -149,7 +159,7 @@ function M.resolve(server, item)
                 return
             end
             local info = entry.info
-            metadata.resolve(batch.scope, info, batch.detail, batch.documentation)
+            metadata.resolve(batch.scope, info, batch.detail, batch.documentation, batch.markdown)
             if batch.detail then
                 item.detail = info.detail
             end

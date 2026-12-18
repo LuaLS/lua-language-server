@@ -1,6 +1,10 @@
 local function setup(path)
     local root = 'file:///addon-project'
-    local fs = { getType = function () return 'directory' end }
+    ---@type FileSystem
+    local fs = {}
+    function fs.getType()
+        return 'directory'
+    end
     local scope = ls.scope.create('addons', root, fs)
     scope.config:setClient('Lua.addonRepositoryPath', path)
     scope.config:applyRC(root / '.luarc.json', {

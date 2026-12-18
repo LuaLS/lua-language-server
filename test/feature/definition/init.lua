@@ -36,6 +36,7 @@ function TEST_DEF(script)
         print('FAILED TEST_DEF:')
         print(script)
         print('Expected:', #catched['!'], 'got:', #(ranges or {}))
+        ---@type string?
         local lastCode = rawget(_G, 'LAST_CODE')
         if type(lastCode) == 'string' then
             ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', lastCode)
@@ -298,7 +299,7 @@ return api
     local call = assert(wrapped:find("require('contract')", 1, true))
     local wrappedView = hover(wrapped, "require('contract')")
     lt.assertEquals(wrappedView[2].label, signature[2].label)
-    local help = assert(ls.feature.calls.help(scope, caller, scope.vm.files[caller], wrapped, call + 8))
+    local help = assert(ls.feature.calls.help(scope, caller, assert(scope.vm.files[caller]), wrapped, call + 8))
     lt.assertEquals(help.signatures[1].label, signature[2].label)
     local foundWrapper = false
     for _, target in ipairs(ls.feature.definition(caller, call)) do
@@ -533,8 +534,8 @@ function lazyrequire(name) end
     end
     lt.assertEquals(typeSource('Lua.ModName'), loader)
     local document = assert(scope:getDocument(loader))
-    local selected = assert(ls.feature.rename.target(scope, document.ast, document.text, assert(document.text:find('Lua.ModName', 1, true))))
-    local edits = assert(ls.feature.rename.locations(scope, loader, selected, 'ProjectName', { delay = function () end }))
+    local selected = assert(ls.feature.rename.target(scope, assert(document.ast), document.text, assert(document.text:find('Lua.ModName', 1, true))))
+    local edits = assert(ls.feature.rename.locations(scope, loader, selected, 'ProjectName', ls.task.create()))
     lt.assertEquals(#edits, 2)
     for _, edit in ipairs(edits) do
         lt.assertEquals(edit.uri, loader)

@@ -17,6 +17,39 @@ end
 ---@field sources VM.Declarations
 ---@field detail? string
 ---@field documentation? string
+---@field preview? VM.Type
+
+---@param value VM.Value
+---@return string?
+local function shortType(value)
+    if ls.vm.isOverloadSet(value) then return 'function' end
+    if ls.vm.isSignature(value) then
+        if value.canInferReturns and not value.returnsInferred then return 'function' end
+        local entry = value.returns[1]
+        if not entry or entry.type == 'any' or #entry.type > 64 or entry.type:find('[\r\n]') then return 'function' end
+        return '→ ' .. entry.type .. (value.returns[2] and ', …' or '')
+    end
+    if type(value) == 'table' and not getmetatable(value) then return 'table' end
+    if type(value) == 'string' then return 'string' end
+    local text = ls.vm.viewBoundValue(value)
+    if #text <= 64 and not text:find('[\r\n]') then return text end
+    local name = ls.vm.asType(value)?.type
+    if name and #name <= 64 and not name:find('[\r\n]') then return name end
+    return nil
+end
+
+--- 首次返回时只展示各来源一致的简短类型，签名正文留到选中候选时再生成。
+---@param info Feature.Completion.Metadata
+---@return string?
+local function labelDescription(info)
+    local first = info.values[1]
+    if first == nil then return nil end
+    local description = shortType(first)
+    for i = 2, #info.values do
+        if description ~= shortType(info.values[i]) then return nil end
+    end
+    return description
+end
 
 ---@param values VM.Value[]
 ---@return string?
@@ -51,12 +84,16 @@ end
 
 ---@param scope Scope
 ---@param sources VM.Declarations
+---@param markdown? boolean
 ---@return string?
-local function formatDocumentation(scope, sources)
+local function formatDocumentation(scope, sources, markdown)
     local documentationSet = {}
     for uri, nodes in pairs(sources) do
         for _, node in ipairs(nodes) do
             local comment = docs.raw(scope, uri, node)
+            if comment and markdown then
+                comment = docs.description(scope, uri, node, comment)
+            end
             if comment then
                 documentationSet[comment] = true
             end
@@ -75,14 +112,24 @@ end
 ---@param info Feature.Completion.Metadata
 ---@param detail boolean
 ---@param documentation boolean
-local function resolve(scope, info, detail, documentation)
+---@param markdown? boolean
+local function resolve(scope, info, detail, documentation, markdown)
     if detail and #info.values > 0 then
         info.detail = formatDetail(info.values)
         info.values = {}
     end
-    if documentation and next(info.sources) then
-        info.documentation = formatDocumentation(scope, info.sources)
+    if documentation and (info.preview or next(info.sources)) then
+        info.documentation = formatDocumentation(scope, info.sources, markdown)
         info.sources = {}
+        local preview = info.preview
+        if preview and preview.classes then
+            local fields = scope.vm:getClassFieldViews(preview.classes, preview.arguments, 'all', nil, true)
+            local text = ls.tools.markdown.create()
+            text:append('lua', docs.classView(preview.type, fields))
+            if info.documentation then text:appendText(info.documentation) end
+            info.documentation = text:string()
+            info.preview = nil
+        end
     end
 end
 
@@ -97,9 +144,19 @@ local function getFieldCompletionMetadata(fields)
     local function addSignature(signature)
         if seen[signature] then return end
         seen[signature] = true
+        local uri, node = signature.uri, signature.node
+        if uri and node and seen[node] then
+            for _, previous in ipairs(signatures) do
+                if  node == previous.node and uri == previous.uri
+                and ls.vm.viewSignature(signature) == ls.vm.viewSignature(previous) then
+                    return
+                end
+            end
+        end
         signatures[#signatures+1] = signature
-        if signature.uri and signature.node then
-            addCompletionSource(sources, signature.uri, signature.node)
+        if uri and node then
+            seen[node] = true
+            addCompletionSource(sources, uri, node)
         end
     end
     for _, field in ipairs(fields or {}) do
@@ -182,6 +239,7 @@ local function getLocalCompletionMetadata(uri, sourceStatement, values)
 end
 
 return {
+    labelDescription = labelDescription,
     resolve = resolve,
     getFieldCompletionMetadata = getFieldCompletionMetadata,
     getGlobalCompletionMetadata = getGlobalCompletionMetadata,

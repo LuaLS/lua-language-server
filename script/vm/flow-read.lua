@@ -376,8 +376,10 @@ end
 ---@return VM.ClosureReadProofs
 function ls.vm.collectClosureReadProofs(ast, graph)
     local functions, owners = {}, {}
+    local callbackTables, containers = {}, {}
     for source, initializer in pairs(graph.declaredInitializers) do
-        if type(initializer) == 'number' and ast.kind[initializer] == 'function' then
+        if type(initializer) == 'number'
+        and (ast.kind[initializer] == 'function' or ast.kind[initializer] == 'table' and ast.first[initializer]) then
             local declaration = graph.definitions[source] or source
             local owner = graph.localOwners[declaration]
             if owner and not graph.capturedWrites[declaration] then
@@ -386,16 +388,28 @@ function ls.vm.collectClosureReadProofs(ast, graph)
                     local sources = crossFunctionWriteSources(graph, declaration)
                     stable = #sources == 2 and sources[2] == source
                 end
-                if stable then
+                if stable and ast.kind[initializer] == 'function' then
                     functions[declaration] = initializer
                     owners[initializer] = owner
+                elseif stable then
+                    local field = ast.first[initializer]
+                    while field do
+                        local value = ast.first[field]
+                        if ast.kind[field] == 'table-index' then value = ast.next[value] end
+                        if ast.kind[value] == 'function' then
+                            callbackTables[declaration] = initializer
+                            containers[value] = initializer
+                            owners[value] = owner
+                        end
+                        field = ast.next[field]
+                    end
                 end
             end
         end
     end
     local uses = {}
     for read, declaration in pairs(graph.definitions) do
-        local closure = functions[declaration]
+        local closure = functions[declaration] or callbackTables[declaration]
         if closure and graph.readOwners[read] and not graph.localWriteTargets[read] then
             local reads = uses[closure] or {}
             reads[#reads+1] = read
@@ -432,7 +446,7 @@ function ls.vm.collectClosureReadProofs(ast, graph)
                             pending[#pending+1] = parent
                         end
                     else
-                        for _, use in ipairs(uses[current] or {}) do
+                        for _, use in ipairs(uses[containers[current] or current] or {}) do
                             local caller = graph.readOwners[use]
                             if caller == owner then
                                 sites[#sites+1] = use
@@ -445,7 +459,7 @@ function ls.vm.collectClosureReadProofs(ast, graph)
                 end
                 if #sites > 0 then
                     proof = { declaration = declaration, sites = sites }
-                    proofs.singleDeclarations[declaration] = false
+                    proofs.singleDeclarations[declaration] = graph.parameters[declaration] ~= nil
                     for _, site in ipairs(sites) do
                         local initialized = proofs.sites[site] or {}
                         initialized[declaration] = false

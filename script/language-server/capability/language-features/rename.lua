@@ -33,6 +33,7 @@ local function declarationKeys(scope, uri, offset)
     return keys
 end
 
+---@async
 local function rename(server, params, task)
     local uri = params.textDocument.uri
     ls.scope.waitReady(uri)

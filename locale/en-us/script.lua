@@ -35,6 +35,7 @@ return {
     ["Expected `->`."] = "Expected `->`.",
     ["Expected `:`."] = "Expected `:`.",
     ["Expected `then`."] = "Expected `then`.",
+    ["Expected a comma or a closing delimiter in the function type."] = "Expected a comma or a closing delimiter in the function type.",
     ["Global variable in lowercase initial, Did you miss `local` or misspell it?"] = "Global variable in lowercase initial, Did you miss `local` or misspell it?",
     ["Invalid escape sequence."] = "Invalid escape sequence.",
     ["Invalid global (`_ENV` is `nil`)."] = "Invalid global (`_ENV` is `nil`).",

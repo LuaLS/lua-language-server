@@ -39,6 +39,44 @@ do
 end
 
 do
+    local original = ls.vm.createUnion()
+    original:add(false)
+    original:add(nil)
+    original:add(0)
+    local copy = ls.vm.createUnion()
+    copy:add(original)
+    copy:add(false)
+    copy:add('end')
+    lt.assertEquals(original.n, 3)
+    lt.assertEquals(copy.n, 4)
+    lt.assertEquals(copy[2], nil)
+    local nonNil, found, optional, complete = ls.vm.splitNil(copy)
+    assert(found and optional and complete)
+    local members = assert(ls.vm.asUnion(nonNil))
+    lt.assertEquals(members.n, 3)
+    lt.assertEquals(members[1], false)
+    lt.assertEquals(members[2], 0)
+    lt.assertEquals(members[3], 'end')
+    local value, present, maybeNil = ls.vm.splitNil(false)
+    assert(value == false and present and not maybeNil)
+    local _, known, nullable = ls.vm.splitNil(ls.vm.typeValue('any'))
+    assert(known and nullable)
+end
+
+do
+    local vm = newVM()
+    local ast = snapshot.parse('return { a = false, b = 1, c = false, d = 1.0, e = "1" }')
+    vm:publish('enum.lua', ast)
+    local value, complete = vm:withEvaluation(ls.vm.evaluateEnumUnion, 'enum.lua', returnRead(ast), false)
+    assert(complete)
+    local members = assert(ls.vm.asUnion(value))
+    lt.assertEquals(members.n, 3)
+    lt.assertEquals(members[1], false)
+    lt.assertEquals(members[2], 1)
+    lt.assertEquals(members[3], '1')
+end
+
+do
     local never = ls.vm.createType 'never'
     local merged = ls.vm.mergeReturnPacks {
         { n = 2, 1, never },
@@ -1149,6 +1187,127 @@ local old = M.start
 M.start = function(...) return old(...) end
 return M.start('ok')
 ]], 'number')
+
+do
+    local events = [[
+---@class Events<T>
+---@field on fun(self: self, name: string, callback: fun(arg: T)): T
+---@field on fun(self: self, name: string, options: table, callback: fun(arg: T)): boolean
+---@field label number
+---@class Game
+---@field on fun(self: Game, name: 'ready', callback: fun(arg: integer)): integer
+---@field label string
+---@class Game: Events<string>
+---@type Game
+local game
+]]
+    expectReturnView(events .. "return game:on('other', function() end)", 'string')
+    expectReturnView(events .. "return game:on('ready', function() end)", 'integer')
+    expectReturnView(events .. "return game:on('other', {}, function() end)", 'boolean')
+    expectReturnView(events .. "return game.on(game, 'other', function() end)", 'string')
+    expectReturnView(events .. 'return game.label', 'string')
+end
+
+do
+    local vm = newVM()
+    vm.resolveTypeRoot = function (uri)
+        return { priority = uri == 'lib' and 0 or 1 }
+    end
+    vm:publish('lib', snapshot.parse([[
+---@class Source
+---@field on fun(event: string): string
+]]))
+    vm:publish('workspace', snapshot.parse([[
+---@class Source
+---@field on fun(event: 'start'): integer
+]]))
+    vm:publish('main', snapshot.parse([[
+---@type Source
+local source
+return source.on
+]]))
+    local value = vm:getMainReturn('main')
+    assert(ls.vm.isSignature(value))
+    lt.assertEquals(value.returns[1].type, 'integer')
+    vm:publish('workspace', nil)
+    value = vm:getMainReturn('main')
+    assert(ls.vm.isSignature(value))
+    lt.assertEquals(value.returns[1].type, 'string')
+end
+
+expectReturnView([[
+---@class Parent
+---@field on fun(group: 'file', event: 'open'): string
+---@class Child: Parent
+---@field on fun(group: 'file', event: 'close'): integer
+---@type Child
+local child
+return child.on('file', 'open')
+]], 'string')
+
+do
+    local vm = newVM()
+    vm:publish('child', snapshot.parse([[
+---@class Child
+---@field on fun(event: 'start'): integer
+---@class Child: Left, Right
+---@type Child
+local child
+return child.on
+]]))
+    local function update(field, count)
+        vm:publish('base', snapshot.parse([[
+---@alias Listener fun(event: 'stop'): string
+---@class Left: Root
+---@class Right: Root
+---@class Root
+]] .. field))
+        local value, ready = vm:getMainReturn('child')
+        lt.assertEquals(ready, true)
+        if count == 1 then
+            lt.assertEquals(ls.vm.isSignature(value), true, field)
+        else
+            assert(ls.vm.isOverloadSet(value))
+            lt.assertEquals(#value.signatures, count, field)
+        end
+    end
+    update('---@field on Listener', 2)
+    update('---@field on number', 1)
+    update('---@field private on fun(): string', 1)
+    update('---@field (get) on fun(): boolean', 1)
+    update('---@field on fun(): boolean', 2)
+end
+
+expectReturnView([[
+---@class Parent
+---@field on fun(self: self, event: string): self
+---@class Child: Parent
+---@field on fun(self: self, event: 'stop'): boolean
+---@type Child
+local child
+return child:on('start')
+]], 'Child')
+
+expectReturnView([[
+---@class ShapeBase
+---@overload fun(x: number): self
+local M = {}
+---@class ShapeChild: ShapeBase
+local N = {}
+---@type ShapeChild
+local shape
+return shape(1)
+]], 'ShapeChild')
+
+expectReturnView([[
+---@class Box<T>
+---@overload fun(): self
+---@field value T
+local M = {}
+---@type Box<string>
+local box
+return box().value
+]], 'string')
 
 local methodWrapper = [[
 local M = {}

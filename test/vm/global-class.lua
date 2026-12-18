@@ -1,0 +1,241 @@
+local snapshot = require 'parser'
+local newVM = ls.vm.create
+local returnRead = require 'test.vm.return-read'
+
+local function publishCode(vm, uri, code)
+    local ast = snapshot.parse(code)
+    lt.assertEquals(#ast.errors, 0, code)
+    vm:publish(uri, ast)
+    return ast
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'globals.lua', [[
+---@class World
+---@type World
+env = _ENV
+]])
+    publishCode(vm, 'service.lua', 'Available = 42')
+    local ast = publishCode(vm, 'usage.lua', 'return env.Available, env.typo')
+    local read = returnRead(ast)
+    lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'found')
+    lt.assertEquals(vm:evaluate('usage.lua', read), 42)
+    lt.assertEquals(vm:getFieldStatus('usage.lua', ast.next[read]), 'missing')
+    publishCode(vm, 'service.lua', '')
+    lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'missing')
+    publishCode(vm, 'other.lua', 'Available.nested = 42')
+    lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'missing')
+    publishCode(vm, 'other.lua', '')
+    publishCode(vm, 'service.lua', 'Available = 42')
+    lt.assertEquals(vm:getFieldStatus('usage.lua', read), 'found')
+    local hidden = publishCode(vm, 'usage.lua', 'local env = {}\nreturn env.Available')
+    lt.assertEquals(vm:getFieldStatus('usage.lua', returnRead(hidden)), 'missing')
+    local guarded = publishCode(vm, 'usage.lua', [[
+local initial = env.flag
+if not env.flag then env.flag = true end
+return initial
+]])
+    for node, kind in ipairs(guarded.kind) do
+        if kind == 'field' and not vm:getGraph('usage.lua').fieldWritesByNode[node] then
+            lt.assertEquals(vm:getFieldStatus('usage.lua', node), 'found')
+        end
+    end
+    local before = vm:evaluate('usage.lua', returnRead(guarded))
+    lt.assertEquals(before, nil)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'debug.lua', 'Service.debug = false')
+    local ast = publishCode(vm, 'service.lua', [[
+---@class Service
+local M = {}
+local early = Service.run
+function M:test()
+    return Service.run, Service.typo
+end
+function M:run() end
+Service = M
+]])
+    local statuses = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' then
+            statuses[#statuses+1] = vm:getFieldStatus('service.lua', node)
+        end
+    end
+    lt.assertEquals(statuses, { 'missing', 'found', 'missing' })
+end
+
+for _, assignment in ipairs {
+    'env.manager = env.manager or make() ---@type Manager',
+    '---@type Manager\nenv.manager = make()',
+    '---@type Manager\nmanager = make()',
+} do
+    local vm = newVM()
+    publishCode(vm, 'manager.lua', [[
+env = _ENV
+---@class Manager
+---@field id integer
+local M = {}
+function M:init()
+    self.items = {}
+end
+local function initialize()
+]] .. assignment .. '\nend')
+    local ast = publishCode(vm, 'reader.lua', 'return manager, manager.id, manager.items, manager.typo')
+    for _, extra in ipairs { '', 'manager.items.last = 1', '' } do
+        publishCode(vm, 'extension.lua', extra)
+        local root = returnRead(ast)
+        local id = ast.next[root]
+        local items = ast.next[id]
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', root)), 'Manager')
+        lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', id)), 'integer')
+        lt.assertEquals(vm:getFieldStatus('reader.lua', items), 'found')
+        lt.assertEquals(vm:getFieldStatus('reader.lua', ast.next[items]), 'missing')
+    end
+end
+
+do
+    local vm = newVM()
+    local read = returnRead(publishCode(vm, 'reader.lua', 'return engine'))
+    local source = '---@class Engine\nengine = {}'
+    publishCode(vm, 'engine.lua', source)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', read)), 'Engine')
+    publishCode(vm, 'test.lua', source)
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('reader.lua', read)), 'Engine')
+    local definitions = assert(vm:getDefinitions('reader.lua', read))
+    assert(definitions['engine.lua'] and definitions['test.lua'])
+    publishCode(vm, 'test.lua', '---@class Other\nengine = {}')
+    local _, complete = vm:evaluate('reader.lua', read)
+    assert(not complete)
+end
+
+do
+    local vm = newVM()
+    local reads = {}
+    for _, key in ipairs { 'engine', 'engine.id', 'engine.version', 'engine.extra', 'engine.run()' } do
+        reads[key] = returnRead(publishCode(vm, key .. '.lua', 'return ' .. key))
+    end
+    local function expect(key, expected)
+        local value, complete = vm:evaluate(key .. '.lua', reads[key])
+        if expected then
+            lt.assertEquals(complete, true, key)
+            lt.assertEquals(ls.vm.viewValue(value), expected, key)
+        else
+            lt.assertEquals(complete, false, key)
+        end
+    end
+    publishCode(vm, 'main.lua', [[
+---@class Engine
+---@field id integer
+engine = {}
+engine.version = 42
+function engine.run() return true end
+]])
+    expect('engine', 'Engine')
+    expect('engine.id', 'integer')
+    expect('engine.version', '42')
+    publishCode(vm, 'second.lua', '---@class Engine\nengine = {}')
+    publishCode(vm, 'extra.lua', 'engine.extra = "ok"')
+    expect('engine', 'Engine')
+    expect('engine.id', 'integer')
+    expect('engine.version', '42')
+    expect('engine.extra', '"ok"')
+    expect('engine.run()', 'true')
+    publishCode(vm, 'nested.lua', [[
+engine.tools = {}
+engine.tools.id = 6
+engine.tools.helper = unknown()
+]])
+    local nested = publishCode(vm, 'nested-reader.lua', 'return engine.tools.id, engine.tools.helper, engine.tools.typo')
+    local id = returnRead(nested)
+    local helper = nested.next[id]
+    assert(vm:getGraph('nested-reader.lua'))
+    local root = nested.first[nested.first[id]]
+    lt.assertEquals(ls.vm.viewValue(vm:evaluate('nested-reader.lua', root)), 'Engine')
+    lt.assertEquals(vm:evaluate('nested-reader.lua', id), 6)
+    lt.assertEquals(vm:getFieldStatus('nested-reader.lua', helper), 'found')
+    lt.assertEquals(vm:getFieldStatus('nested-reader.lua', nested.next[helper]), 'missing')
+    vm:publish('nested.lua', nil)
+    publishCode(vm, 'conflict.lua', 'engine.version = false')
+    local reader = assert(vm.files['engine.version.lua'])
+    local receiver = reader.first[reads['engine.version']]
+    local base, known = vm:evaluate('engine.version.lua', receiver)
+    assert(known and ls.vm.viewValue(base) == 'Engine')
+    expect('engine.version')
+    local _, resolved = vm:evaluateForNavigation('engine.version.lua', reads['engine.version'])
+    assert(not resolved)
+    expect('engine.id', 'integer')
+    vm:publish('conflict.lua', nil)
+    expect('engine.version', '42')
+    publishCode(vm, 'second.lua', '---@class Other\nengine = {}')
+    assert(not vm:getClassTypeDeclaration('engine.lua', reads.engine))
+    publishCode(vm, 'second.lua', '---@class(local) Engine\nengine = {}')
+    assert(not vm:getClassTypeDeclaration('engine.lua', reads.engine))
+    publishCode(vm, 'second.lua', '---@class Engine\nengine = {}\nengine = {}')
+    assert(not vm:getClassTypeDeclaration('engine.lua', reads.engine))
+    vm:publish('second.lua', nil)
+    expect('engine', 'Engine')
+    publishCode(vm, 'main.lua', '---@class Engine\nengine = {}\nengine = 7')
+    vm:publish('extra.lua', nil)
+    expect('engine', '7')
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'main.lua', [[
+---@class Engine
+engine = {}
+engine.util = unknown()
+engine.tools = {}
+engine.tools.command = unknown()
+engine.tools.helper = unknown()
+]])
+    publishCode(vm, 'test.lua', '---@class Engine\nengine = {}\nengine.util = unknown()')
+    local ast = publishCode(vm, 'reader.lua', 'engine.tools.helper.run()\nlocal function f() engine.tools.helper.run() end')
+    assert(vm:getGraph('reader.lua'))
+    local checked = 0
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' then
+            local receiver = ast.first[node]
+            vm:evaluate('reader.lua', receiver)
+            if ast.data[ast.next[receiver]] == 'helper' then
+                lt.assertEquals(vm:getFieldStatus('reader.lua', node), 'found')
+                checked = checked + 1
+            end
+        end
+    end
+    lt.assertEquals(checked, 2)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'owner.lua', [[
+---@class Engine
+engine = {}
+engine.tools = {}
+engine.tools.id = 1
+]])
+    local ast = publishCode(vm, 'reader.lua', [[
+local first = engine.tools.start
+local function run()
+    engine.tools.start()
+    engine.tools.stop()
+    local engine = { tools = {} }
+    engine.tools.start()
+end
+function engine.tools.start() end
+]])
+    local status = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' then
+            local key = ast.data[ast.next[ast.first[node]]]
+            if key == 'start' or key == 'stop' then
+                status[#status+1] = vm:getFieldStatus('reader.lua', node)
+                if #status == 4 then break end
+            end
+        end
+    end
+    lt.assertEquals(status, { 'missing', 'unknown', 'missing', 'missing' })
+end

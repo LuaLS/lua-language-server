@@ -54,29 +54,33 @@ end
 ---@param vm VM
 ---@param uri Uri
 ---@param binding integer
----@return VM.TypeDeclaration?
+---@return VM.TypeDeclaration|false|nil # false 表示已排除，nil 表示尚未完成
+---@return true? pending
 local function resolve(vm, uri, binding)
     local graph = assert(vm:getBindings(uri))
     local ast = assert(vm.files[uri])
     local call = graph.declaredInitializers[binding]
     local callee = ls.vm.isCall(ast.kind[call]) and ast.first[call]
     if not callee or not mayDeclareClass(vm, uri, ast, graph, callee) then
-        return nil
+        return false
     end
     local signature, complete = vm:evaluate(uri, callee)
-    if not complete or not ls.vm.isSignature(signature) then
-        return nil
+    if not complete then
+        return nil, vm.evaluations[coroutine.running()]?.active[uri]?[callee]
+    end
+    if not ls.vm.isSignature(signature) then
+        return false
     end
     ---@cast signature VM.Signature
     local factory = signature.classFactory
     local source = signature.uri
     local literal = ls.vm.factoryNameNode(ast, callee, signature)
     if not factory or not source or not literal then
-        return nil
+        return false
     end
     local explicit = graph.classTypes[binding]
     if explicit and ast.data[explicit] ~= ast.data[literal] then
-        return nil
+        return false
     end
     return {
         uri = uri,
@@ -97,13 +101,14 @@ end
 ---@param binding integer
 ---@param name? string # 通过已绑定的工厂调用查询时无需按名称过滤。
 ---@return VM.TypeDeclaration?
+---@return true? pending
 function VM:getFactoryClass(uri, binding, name)
     if not self.declarations['factory:declaration'] then
         return nil
     end
     if self.factoryGeneration ~= self.generation then
         self.factoryGeneration = self.generation
-        self.factoryClasses = {} ---@type table<Uri, table<integer, VM.TypeDeclaration|false>>
+        self.factoryClasses = {} ---@type table<Uri, table<integer, VM.TypeDeclaration|boolean>>
     end
     local cache = self.factoryClasses[uri]
     if not cache then
@@ -112,9 +117,14 @@ function VM:getFactoryClass(uri, binding, name)
     end
     local declaration = cache[binding]
     if declaration == nil then
-        cache[binding] = false
-        declaration = resolve(self, uri, binding)
-        cache[binding] = declaration or false
+        cache[binding] = true
+        local pending
+        declaration, pending = resolve(self, uri, binding)
+        cache[binding] = declaration
+        if pending then return nil, true end
+    end
+    if declaration == true then
+        return nil, true
     end
     if declaration and (not name or self.files[uri]?.data[declaration.node] == name) then
         return declaration

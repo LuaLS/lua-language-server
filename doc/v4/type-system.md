@@ -160,9 +160,23 @@ return patch
 | `Partial<T>`、`Required<T>` | 将字段统一变为可选或必填 |
 | `Readonly<T>` | 将字段变为只读 |
 | `Pick<T, K>`、`Omit<T, K>` | 按键选择或排除字段 |
+| `Lua.NonEmptyArray<T>` | 要求传入的数组已知非空 |
 | `Lua.WithFallback<T, F>` | 读取时先用原表的非空值，字段缺失或为 `nil` 时再查后备类型 |
 
 这些工具类型由[随包声明](../../meta/template/tools.lua)提供。例如 `Partial` 通过元编程遍历类型参数的字段，将每个字段设为可选，再组合成新的记录类型。计算结果供类型检查和编辑器查询使用，不需要在业务 Lua 中加载这些函数。
+
+`T[]` 可以为空。对局部数组或固定字段中的数组检查长度后，可以在重载中用 `Lua.NonEmptyArray<T>` 匹配已知非空的数组。标准库用它描述 `table.remove` 取队首的情况。
+
+```lua
+---@param queue string[]
+local function take(queue)
+    if #queue == 0 then return end
+    local first = table.remove(queue, 1)
+    local nextItem = table.remove(queue, 1)
+end
+```
+
+`first` 是 `string`。第一次调用可能取走最后一个元素，所以 `nextItem` 是 `string?`。检查长度与取值之间的其他调用也可能改变队列。只知道长度大于零时，无法保证第 2 项存在。对于允许空洞的 `T?[]`，第 1 项也可能是 `nil`。
 
 ### 形参推断
 
@@ -181,6 +195,22 @@ on('login', function(e) print(e.id) end)
 若其他实参无法确定重载，LuaLS 不会根据回调函数体猜测。子类重写方法时，未标注的形参可以沿用基类 `@field` 或字段 `@type` 声明的签名。
 
 如果多个重载在同一位置接受不同类型，实现内部的形参会取这些类型的联合。调用处仍要匹配一条完整的重载，返回值也由匹配的重载决定。
+
+子类可以用 `@field` 给父类的函数补充重载。同一优先级的文件也可以分别给同一个类补充重载。普通字段仍按原来的顺序覆盖。
+
+```lua
+---@class BaseBus
+---@field listen fun(self: BaseBus, name: string, callback: fun(data: string))
+---@class Bus: BaseBus
+---@field listen fun(self: Bus, name: 'ready', callback: fun(data: integer))
+---@type Bus
+local bus
+
+bus:listen('ready', function(data) print(data) end) -- integer
+bus:listen('other', function(data) print(data) end) -- string
+```
+
+这里的 `ready` 选中子类签名。如果传入一个明确要求字符串的回调，LuaLS 会在回调处报错。其他事件仍使用父类签名。
 
 方法可以用 `@param self T` 让泛型 `T` 跟随调用者。下面的 `value` 和 `result` 都是 `Child`。换成父类调用，两者就是 `Parent`。用冒号调用时，签名提示只列出 `callback`。
 

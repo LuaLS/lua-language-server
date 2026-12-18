@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local globalScope = require 'feature.diagnostic.global-scope'
+local meta = require 'feature.diagnostic.meta'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -15,30 +16,6 @@ local function lowercaseGlobalProvider(param, callback)
     end
     local globalsRegex = scope.config:get(uri, 'Lua.diagnostics.globalsRegex') or {}
 
-    local metaUris = {}
-    for _, root in ipairs(scope.roots) do
-        if root.kind == 'builtin' then
-            metaUris[root.uri] = true
-        end
-    end
-
-    ---@param name string
-    ---@return boolean
-    local function isDefinedInMeta(name)
-        local declarations = vm:getDeclarations('global:' .. name)
-        if not declarations then
-            return false
-        end
-        for source in pairs(declarations) do
-            for metaUri in pairs(metaUris) do
-                if source:sub(1, #metaUri) == metaUri then
-                    return true
-                end
-            end
-        end
-        return false
-    end
-
     local graph = vm:getGraph(uri)
     local globals = globalScope.get(param)
     local checkpoint = ls.await.step(500)
@@ -53,8 +30,9 @@ local function lowercaseGlobalProvider(param, callback)
             if ast.kind[target] == 'read' then
                 local name = ast.data[target]
                 if  globalScope.isNewGlobal(ast, globals, graph?.definitions, target, name)
+                and not graph?.classTypes[target]
                 and not globalsSet[name]
-                and not isDefinedInMeta(name) then
+                and not meta.declaresGlobal(scope, name) then
                     local first = name:match('%w')
                     if first and first:match('%l') then
                         local matched = false

@@ -16,6 +16,7 @@ return workspace:readServerText('x')
     local function offset(name)
         return assert(text:find(name, 1, true)) - 1
     end
+    ---@async
     local function target(position)
         local result = assert(ls.feature.definition(uri, position)[1])
         return text:sub(result.range[1]+1, result.range[2])
@@ -26,6 +27,7 @@ return workspace:readServerText('x')
     assert(ls.feature.hover(uri, offset('plus(2)')+1).value:find('amount: integer', 1, true))
     ---@param pos integer
     ---@return table<string, boolean>
+    ---@async
     local function labels(pos)
         local names = {}
         for _, item in ipairs(ls.feature.completion(uri, pos)) do names[item.label] = true end
@@ -52,6 +54,7 @@ return choices
     ---@param name string
     ---@param shift integer
     ---@return table<string, boolean>
+    ---@async
     local function labels(name, shift)
         local pos = assert(text:find(name, 1, true)) - 1 + shift
         local names = {}
@@ -131,6 +134,7 @@ api.push(document:range(0, 1), label)
 ]]
 ]=], function (_, uri, scope)
     local other = scope.uri / 'helpers.lua'
+    ---@async
     local function check(signature, expected)
         scope.vm:publish(other, require('parser').parse([=[
 --[[@@@function getPair(): ]=] .. signature .. [=[
@@ -169,6 +173,7 @@ second()
 ]=], function (_, uri, scope)
     local text = scope:getDocument(uri).text
     local source = scope.uri / 'wrapped.lua'
+    ---@async
     local function inspect(query)
         scope.vm:publish(source, require('parser').parse([=[
 --[[@@@function first()
@@ -225,6 +230,7 @@ local subject
     local text = scope:getDocument(uri).text
     ---@param pos integer
     ---@return table<string, boolean>
+    ---@async
     local function labels(pos)
         local names = {}
         for _, item in ipairs(ls.feature.completion(uri, pos)) do names[item.label] = true end

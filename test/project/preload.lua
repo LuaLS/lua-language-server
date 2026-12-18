@@ -22,6 +22,7 @@ function fs.fileSizes(uris)
     return sizes
 end
 
+---@async
 function fs.read(uri)
     if content[uri] then
         if uri == last then ls.await.sleep(0.01) end

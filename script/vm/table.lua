@@ -194,6 +194,7 @@ function ls.vm.evaluateEnumUnion(context, uri, nodeId, useKeys)
         return left < right
     end)
     local members = ls.vm.createUnion()
+    local seen = {}
     for _, key in ipairs(keys) do
         local member = key
         if not useKeys then
@@ -203,7 +204,11 @@ function ls.vm.evaluateEnumUnion(context, uri, nodeId, useKeys)
         if kind ~= 'string' and kind ~= 'number' and kind ~= 'boolean' then
             return nil, false
         end
-        members:add(member)
+        if not seen[member] then
+            if member == member then seen[member] = true end
+            members.n = members.n + 1
+            members[members.n] = member
+        end
     end
     return members:result(), true
 end

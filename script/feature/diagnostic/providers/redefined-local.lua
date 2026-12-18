@@ -125,7 +125,7 @@ local function redefinedLocalProvider(param, callback)
             checkpoint()
             local node = declaration.node
             local name = node and ast.data[node] or declaration.name
-            if name then
+            if name and name ~= '_' then
                 if seen[name] then
                     if node then
                         local start, finish = guide.getRange(ast, node)

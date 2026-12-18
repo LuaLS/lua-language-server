@@ -1,4 +1,4 @@
-ls.capability.register('$/psi/view', function (_, params, task)
+ls.capability.register('$/psi/view', function (_, params, task) ---@async
     local ast, document = ls.feature.helper.awaitSnapshot(params.uri)
     if ast and document then
         task:resolve { data = ls.feature.structure.tree(ast, document.text) }

@@ -15,10 +15,10 @@ end
 
 ---@param parameter? VM.SignatureEntry
 ---@param actual? VM.Value
----@return boolean
+---@return boolean? # 非字面量约束不作判定
 local function matchesLiteral(parameter, actual)
     if not parameter or not canSpecifyLiteral(parameter) then
-        return false
+        return nil
     end
     local expected = parameter.value
     if type(expected) ~= 'table' then
@@ -26,23 +26,66 @@ local function matchesLiteral(parameter, actual)
     end
     local expanded, complete = ls.vm.expandAliases(expected)
     if not complete then
-        return false
+        return nil
     end
     local union = ls.vm.asUnion(expanded)
     if not union then
+        if type(expanded) == 'table' then return nil end
         return expanded == actual
     end
     local matched = false
     for index = 1, union.n do
         local member = union[index]
         if type(member) == 'table' then
-            return false
+            return nil
         end
         if member == actual then
             matched = true
         end
     end
     return matched
+end
+
+---@param signature VM.Signature
+---@param arguments VM.ValuePack
+---@param contextArgument? integer
+---@return boolean?
+local function matchFieldLiterals(signature, arguments, contextArgument)
+    local count = arguments.variadic and arguments.n - 1 or arguments.n
+    local hit
+    for index = 1, count do
+        if index == contextArgument then goto continue end
+        local actual = ls.vm.selectPackValue(arguments, index)
+        if type(actual) == 'table' then goto continue end
+        local parameter = ls.vm.signatureParameterAt(signature, index)
+        if actual == nil and parameter?.optional then goto continue end
+        local matched = matchesLiteral(parameter, actual)
+        if matched == false then return false end
+        if matched then hit = true end
+        ::continue::
+    end
+    return hit
+end
+
+--- 先用确定的字面量区分继承的函数字段，避免父类宽签名掩盖子类的实参错误。
+---@param signatures VM.Signature[]
+---@param arguments VM.ValuePack
+---@param contextArgument? integer
+---@return VM.Signature[]
+function ls.vm.selectFieldSignatures(signatures, arguments, contextArgument)
+    local depth, selected
+    for _, signature in ipairs(signatures) do
+        local level = signature.fieldDepth or 0
+        if depth and level > depth then break end
+        local hit = matchFieldLiterals(signature, arguments, contextArgument)
+        if hit == false then goto continue end
+        selected = selected or {}
+        selected[#selected+1] = signature
+        if hit then depth = level end
+        ::continue::
+    end
+    if selected and #selected < #signatures then return selected end
+    return signatures
 end
 
 --- 按已知实参从左到右优先保留命中字面量或字面量联合的重载。

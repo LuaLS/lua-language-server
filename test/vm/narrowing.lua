@@ -14,6 +14,45 @@ local function expectFieldReturnType(code, expected, options)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expectFieldReturnType([[
+---@type string?
+local name
+---@type string?
+local replacement
+if not name then
+    if replacement == nil then return end
+    name = (replacement)
+end
+return name
+]], 'string')
+
+expectFieldReturnType([[
+---@type string?
+local name
+---@type string?
+local replacement
+if not name then
+    name = replacement
+end
+return name
+]], 'string | nil')
+
+for _, update in ipairs {
+    'if enabled then replacement = nil end\nname = replacement',
+    'if enabled then name = replacement end',
+    'local function clear() replacement = nil end\nclear()\nname = replacement',
+} do
+    expectFieldReturnType(([[
+---@type string?
+local name
+---@type string?
+local replacement
+if replacement == nil then return end
+{}
+return name
+]]) % { update }, 'string | nil')
+end
+
 local function expectFieldReads(code, expected, options)
     local vm = newVM()
     local ast = snapshot.parse(code, options)
@@ -46,6 +85,20 @@ local function expectFieldReads(code, expected, options)
     end
     lt.assertEquals(index, #expected, code)
 end
+
+expectFieldReturnType([[
+---@type any
+local msg
+---@cast msg {shopList: table<integer, {id: integer}>}
+return msg.shopList[1].id
+]], 'integer')
+
+expectFieldReturnType([[
+---@type { state: string }
+local msg
+---@cast msg.state 'ready'
+return msg.state
+]], '"ready"')
 
 expectFieldReturnType([[
 local object = { value = 1 }
@@ -907,6 +960,16 @@ return first, second
 ]], { 'string | nil', 'string', 'string' }, { nonestandardSymbols = { '?(' } })
 
 expectFieldReads([[
+local t = {}
+local function read()
+    if t.timer then return t.timer end
+end
+register(read)
+t.timer = 42
+return read
+]], { 'unknown', 'truly' })
+
+expectFieldReads([[
 local box = { item = 1 }
 ---@type boolean
 local flag
@@ -976,6 +1039,32 @@ do
     expectReadTypes(prefix .. 'return !value || value end', { 'string | nil', 'string' }, options)
     expectReadTypes(prefix .. 'return value != nil && value end', { 'string | nil', 'string' }, options)
 end
+
+expectReadTypes([[
+---@return integer
+local function normalize(input) end
+local function schedule(value)
+    value = normalize(value or 3)
+    if condition then value = 2 end
+    return function() return value end
+end
+]], { 'any', 'any', 'integer', 'integer | 2' })
+
+expectReadTypes([[
+local function schedule(value)
+    if condition then value = 2 end
+    return function() return value end
+end
+schedule('initial')
+]], { '"initial"', '"initial" | 2' })
+
+expectReadTypes([[
+local function schedule(value)
+    queue(function() return value end)
+    value = 2
+end
+schedule('initial')
+]], { '"initial" | 2', '"initial"' })
 
 local branchAssignment = [[
 ---@type any
@@ -1979,6 +2068,24 @@ expectFieldReturnType(castTypes .. [[
 value = nil
 return value
 ]], 'CastBase | CastDerived')
+
+expectReadTypes([[
+---@type table?
+local value
+---@cast value string?
+if value then
+    use(value)
+end
+]], { 'table | nil', 'string | nil', 'string' })
+
+expectReadTypes([[
+---@type table?
+local value
+if value then
+    ---@cast value string?
+    use(value)
+end
+]], { 'table | nil', 'table', 'string | nil' })
 
 expectReadTypes([[
 ---@type string

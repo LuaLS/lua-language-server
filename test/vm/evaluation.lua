@@ -2991,6 +2991,37 @@ end
 return result
 ]], '0 | number')
 
+for _, version in ipairs { 'Lua 5.1', 'Lua 5.2', 'Lua 5.3', 'Lua 5.4', 'Lua 5.5' } do
+    local integerLoop = version ~= 'Lua 5.1' and version ~= 'Lua 5.2'
+    expectReturnType([[
+local result = 0
+for index = 1, 2.5 do
+    result = index
+end
+return result
+]], integerLoop and '0 | integer' or '0 | number', { version = version })
+end
+
+expectReturnType([[
+---@type number
+local limit
+local result = 0
+for index = 1, limit, 1.0 do
+    result = index
+end
+return result
+]], '0 | number')
+
+expectReturnType([[
+---@type number
+local step
+local result = 0
+for index = 1, 10, step do
+    result = index
+end
+return result
+]], '0 | number')
+
 expectReturnType([[
 ---@type [string, nil, string]
 local values

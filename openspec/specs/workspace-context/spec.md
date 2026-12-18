@@ -93,6 +93,7 @@
 #### Scenario: 默认展示内存
 - **WHEN** 用户悬浮 VS Code 状态栏或查看 `luals status` 的默认文本
 - **THEN** Lua 内存 SHALL 只显示合计值，不拆分主线程和工作线程。进程常驻内存仍单独显示
+- **AND** VS Code 状态栏提示 SHALL 把两项内存分别舍入到整数 MiB。原始字节数以及命令行、日志的精度 SHALL 保持不变
 
 #### Scenario: 查询会话内存
 - **WHEN** 查看 `luals status --json`

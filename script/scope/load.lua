@@ -435,6 +435,7 @@ end
 ---目录出现：用 glob 扫描新目录，将尚未记录的文件加入
 ---@package
 ---@param dirUri Uri
+---@async
 function Root:_expandDirCreate(dirUri)
     if not self.glob then
         return

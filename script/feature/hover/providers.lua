@@ -111,26 +111,7 @@ local function viewTableStructure(value, indent)
     return table.concat(lines, '\n')
 end
 
----@param left { name: string }
----@param right { name: string }
----@return boolean
-local function fieldLess(left, right)
-    return ls.util.stringLess(left.name, right.name)
-end
-
----@generic T
----@param fields T[]
----@return T[]
-local function orderedFields(fields)
-    for i = 2, #fields do
-        if fieldLess(fields[i], fields[i-1]) then
-            local sorted = table.move(fields, 1, #fields, 1, {})
-            table.sort(sorted, fieldLess)
-            return sorted
-        end
-    end
-    return fields
-end
+local orderedFields = docs.orderedFields
 
 ---@param abstract VM.Type
 ---@param seen table<VM.Type|VM.RecordField, true>
@@ -349,14 +330,22 @@ local function pushSignatures(items, value, param, target, candidate)
         end
     end
     local seen = {}
+    local labels = signatures[#signatures]?.fieldDepth and {}
     for _, signature in ipairs(signatures) do
         local label = viewHoverSignature(param, signature)
         local description = docs.signature(param.scope, signature)
+        if labels then
+            if signature.fieldDepth and labels[label] and (not description or seen[description]) then
+                goto continue
+            end
+            labels[label] = true
+        end
         items[#items+1] = {
             label = candidate and ls.feature.helper.unresolvedSignature(label) or label,
             description = not seen[description] and description or nil,
         }
         if description then seen[description] = true end
+        ::continue::
     end
 end
 
@@ -515,21 +504,7 @@ local function evaluateGlobalFieldPath(vm, uri, root, name, path, offset)
     end)
 end
 
---- 渲染类结构展示行。
----@param name string
----@param views? { name: string, view: string }[]
----@return string
-local function formatClassView(name, views)
-    if not views or #views == 0 then
-        return '(class) ' .. name
-    end
-    local lines = { '(class) ' .. name .. ' {' }
-    for _, field in ipairs(orderedFields(views)) do
-        lines[#lines+1] = '    {}: {},' % { ls.vm.viewFieldName(field.name, true), field.view }
-    end
-    lines[#lines+1] = '}'
-    return table.concat(lines, '\n')
-end
+local formatClassView = docs.classView
 
 --- 追加类或别名的结构展示行。
 ---@param items Feature.Hover.Item[]

@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local globalScope = require 'feature.diagnostic.global-scope'
+local meta = require 'feature.diagnostic.meta'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -29,7 +30,8 @@ local function globalElementProvider(param, callback)
             if ast.kind[target] == 'read' then
                 local name = ast.data[target]
                 if  globalScope.isNewGlobal(ast, globals, graph?.definitions, target, name)
-                and not globalsSet[name] then
+                and not globalsSet[name]
+                and not meta.declaresGlobal(scope, name) then
                     local matched = false
                     for _, pattern in ipairs(globalsRegex) do
                         if name:match(pattern) then

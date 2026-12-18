@@ -332,10 +332,10 @@ end
 local syntax = require 'feature.diagnostic.providers.syntax'
 
 ---@async
----@param scope Scope
 ---@param document Document
 ---@param diagnostic Feature.Diagnostic.File
-local function previewSyntax(scope, document, diagnostic)
+local function previewSyntax(document, diagnostic)
+    local scope = diagnostic.scope
     local uri = document.file.uri
     if not enabled(scope, uri, true) then
         return
@@ -373,7 +373,7 @@ ls.file.onDidChange:on(function (uri)
             if opened then
                 ---@async
                 ls.await.call(function ()
-                    previewSyntax(scope, document, diagnostic)
+                    previewSyntax(document, diagnostic)
                 end)
             end
         end

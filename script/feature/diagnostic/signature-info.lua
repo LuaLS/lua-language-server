@@ -358,4 +358,38 @@ function M.expectedOf(entry)
     return value, name
 end
 
+--- 取得参数或返回槽的期望类型，未实例化的泛型按声明约束检查。
+---@param vm VM
+---@param uri Uri
+---@param signature VM.Signature
+---@param entry VM.SignatureEntry
+---@return VM.Value? expect
+---@return string? view
+---@return boolean hasExpected
+function M.expectedSlot(vm, uri, signature, entry)
+    if entry.generic and entry.value == nil then
+        local constraint = signature.generics[entry.type]
+        if type(constraint) ~= 'number' then
+            return nil, nil, false
+        end
+        local expect, complete = ls.vm.evaluateType(
+            vm,
+            signature.uri or uri,
+            constraint,
+            nil,
+            signature.outerBindings
+        )
+        if not complete then
+            return nil, nil, false
+        end
+        local view
+        if expect ~= nil then
+            view = ls.vm.viewValue(expect)
+        end
+        return expect, view, true
+    end
+    local expect, view = M.expectedOf(entry)
+    return expect, view, expect ~= nil
+end
+
 return M

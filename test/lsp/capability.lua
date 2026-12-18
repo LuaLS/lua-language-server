@@ -174,6 +174,7 @@ do
     local converter = scope:makeLSPConverter('utf-8')
     ---@type Range
     local offsets = { 0, 5 }
+    ---@type LSP.Range
     local range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 5 } }
     lt.assertEquals(byteConverter:range(0, 5), range)
     lt.assertEquals(byteConverter:range(offsets), range)

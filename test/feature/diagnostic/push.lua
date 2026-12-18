@@ -2,6 +2,31 @@ local File = require 'feature.diagnostic.file'
 
 require 'language-server.progress'
 
+do
+    local syntax = require 'feature.diagnostic.providers.syntax'
+    local ast = require 'parser'.parse([=[
+---@alias F fun(any...): boolean
+---@type '\q'
+---@cast x[ integer
+local x = 1 --[[@as {id: integer]]
+local y = '\q'
+--[[@@@
+]=])
+    local results = {}
+    syntax.collect(test.rootUri / 'severity.lua', ast, function (item)
+        results[#results+1] = { item.code, item.level }
+    end)
+    local severity = ls.spec.DiagnosticSeverity
+    lt.assertEquals(results, {
+        { 'syntax-expected-cat-function-delimiter', severity.Warning },
+        { 'syntax-invalid-string-escape', severity.Warning },
+        { 'syntax-expected-close-bracket', severity.Warning },
+        { 'syntax-expected-cat-type-delimiter', severity.Warning },
+        { 'syntax-invalid-string-escape', severity.Error },
+        { 'syntax-unfinished-comment', severity.Error },
+    })
+end
+
 -- 只与上一条保留的错误比较，跳过被包含的范围后仍以原范围为准。
 do
     local syntax = require 'feature.diagnostic.providers.syntax'
@@ -210,7 +235,7 @@ TEST_FRAME([[
 local x = 1
 print(x)
 ]], function (_, uri, scope)
-    local document = scope:getDocument(uri)
+    local document = assert(scope:getDocument(uri))
     assert(document)
     document.diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
 

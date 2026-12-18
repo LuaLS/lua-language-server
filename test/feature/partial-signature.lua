@@ -104,11 +104,13 @@ Registry = {
     local doc = assert(scope:getDocument(uri))
     local ast = assert(doc.ast)
     local offset = marks['?'][1][1]
+    ---@async
     local function query()
         local hover = assert(ls.feature.hover(uri, offset))
         local help = ls.feature.calls.help(scope, uri, ast, doc.text, offset + 7)
         return hover.value, help?.signatures[1].label
     end
+    ---@async
     local function diagnostics()
         local list = {}
         for _, diag in ipairs(ls.feature.diagnostic(uri) or {}) do

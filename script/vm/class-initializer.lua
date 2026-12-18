@@ -1,5 +1,22 @@
 local M = {}
 
+--- 只对无条件直接初始化为表的全局写入返回类声明，保留别名指向的对象身份。
+---@param ast LuaParser.Ast?
+---@param graph VM.Graph
+---@param target integer
+---@return integer?
+function M.globalTableClass(ast, graph, target)
+    local class = graph.classTypes[target]
+    if not class then
+        return nil
+    end
+    local write = graph.globalWrites?[target]
+    if write and not write.conditional and ast?.kind[write.initializer] == 'table' then
+        return class
+    end
+    return nil
+end
+
 --- 精确类只允许显式契约和类表上的冒号方法贡献成员。
 ---@param ast LuaParser.Ast
 ---@param node integer

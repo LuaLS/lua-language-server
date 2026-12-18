@@ -19,6 +19,7 @@ local messages = {
     ['expected-close-pipe']    = 'Expected `|`.',
     ['expected-arrow']         = 'Expected `->`.',
     ['expected-colon']         = 'Expected `:`.',
+    ['expected-cat-function-delimiter'] = 'Expected a comma or a closing delimiter in the function type.',
     ['expected-then']          = 'Expected `then`.',
     ['expected-close-brace']   = 'Missed symbol `}`.',
     ['expected-close-bracket'] = 'Missed symbol `]`.',
@@ -49,7 +50,7 @@ function M.describe(code)
     return 'syntax-' .. name, ls.locale.get(message) or message
 end
 
---- 按编译错误的级别与禁用规则输出诊断。
+--- 按错误来源输出语法诊断。
 ---@param callback fun(diag: Feature.Diagnostic)
 ---@param code string
 ---@param start integer
@@ -57,11 +58,12 @@ end
 ---@param message string
 ---@param related? Feature.Diagnostic.Related[]|nil
 ---@param fromParser? true
-function M.push(callback, code, start, finish, message, related, fromParser)
+---@param annotation? true
+function M.push(callback, code, start, finish, message, related, fromParser, annotation)
     ---@type Feature.Diagnostic
     local diagnostic = {
         code    = code,
-        level   = ls.spec.DiagnosticSeverity.Error,
+        level   = annotation and ls.spec.DiagnosticSeverity.Warning or ls.spec.DiagnosticSeverity.Error,
         start   = start,
         finish  = finish,
         message = message,
@@ -104,7 +106,8 @@ end
 function M.collect(uri, ast, callback)
     local previous
     for _, err in ipairs(ast.errors) do
-        if previous and previous.start <= err.start and err.finish <= previous.finish then
+        if previous and previous.annotation == err.annotation
+        and previous.start <= err.start and err.finish <= previous.finish then
             goto continue
         end
         previous = err
@@ -119,7 +122,7 @@ function M.collect(uri, ast, callback)
                 message = ~'This block starts here.',
             }}
         end
-        M.push(callback, code, err.start, err.finish, message, related, true)
+        M.push(callback, code, err.start, err.finish, message, related, true, err.annotation)
         ::continue::
     end
 end

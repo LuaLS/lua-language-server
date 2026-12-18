@@ -100,7 +100,7 @@ local encode_escape_map = {
 
 local decode_escape_set = {}
 local decode_escape_map = {}
-for k, v in next, encode_escape_map do
+for k, v in pairs(encode_escape_map) do
     decode_escape_map[v] = k
     decode_escape_set[string_byte(v, 2)] = true
 end

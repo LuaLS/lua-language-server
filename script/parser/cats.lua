@@ -494,6 +494,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         while true do
             local token, _, position = peek()
             if token == '[' then
+                if nesting == 0 and offset + position > finish
+                and text:find('^%[[%a_][%w_]*%][ \t]*=[^=]', position + 1) then
+                    break
+                end
                 tokens:next()
                 local index = expression(1)
                 local _, indexFinish = guide.getRange(ast, index or left)
@@ -696,7 +700,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             return item
         end
 
-        finish = list(annotation, previous, finish, castItem)
+        finish, previous = list(annotation, previous, finish, castItem)
     end
 
     if tag == 'enum' then
@@ -720,7 +724,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         generics()
         if tag == 'alias' then
             local staticType = tokens:peek() ~= nil
-            finish = list(annotation, previous, finish, function () return expression(1) end)
+            finish, previous = list(annotation, previous, finish, function () return expression(1) end)
             if customBody then
                 local starts = {}
                 local sections, invalid = lexer:splitCustomAlias(customBody, starts)
@@ -742,7 +746,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 end
             end
         elseif consume(':') then
-            finish = list(annotation, previous, finish)
+            finish, previous = list(annotation, previous, finish)
         end
     elseif tag == 'param' or tag == 'field' then
         if tag == 'field' and attributes then
@@ -770,15 +774,14 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     elseif tag == 'return' then
         finish, previous = list(annotation, previous, finish, function () return entry('cat-return-entry', false) end)
     elseif tag == 'generic' then
-        finish = list(annotation, previous, finish, function () return entry('cat-type-parameter', true) end)
+        finish, previous = list(annotation, previous, finish, function () return entry('cat-type-parameter', true) end)
     elseif tag == 'overload' or tag == 'as' then
         addChild(expression(1))
     elseif tag == 'type' or tag == 'vararg' then
-        local typeFinish = list(annotation, previous, finish)
+        finish, previous = list(annotation, previous, finish)
         if tag == 'type' and (not ast.first[annotation] or attributes and not ast.next[attributes]) then
-            report('expected-cat-type', nil, typeFinish)
+            report('expected-cat-type', nil, finish)
         end
-        finish = typeFinish
     elseif tag == 'operator' then
         local name = identifier('cat-operator-name')
         if name then

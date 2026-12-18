@@ -1,39 +1,6 @@
 local guide = require 'parser.guide'
 local info = require 'feature.diagnostic.signature-info'
 
----@param vm VM
----@param uri Uri
----@param signature VM.Signature
----@param entry VM.SignatureEntry
----@return VM.Value? expect
----@return string? view
----@return boolean hasExpected
-local function expectedParameter(vm, uri, signature, entry)
-    if entry.generic and not entry.value then
-        local constraint = signature.generics[entry.type]
-        if type(constraint) ~= 'number' then
-            return nil, nil, false
-        end
-        local expect, complete = ls.vm.evaluateType(
-            vm,
-            signature.uri or uri,
-            constraint,
-            nil,
-            signature.outerBindings
-        )
-        if not complete then
-            return nil, nil, false
-        end
-        local view
-        if expect ~= nil then
-            view = ls.vm.viewValue(expect)
-        end
-        return expect, view, true
-    end
-    local expect, view = info.expectedOf(entry)
-    return expect, view, expect ~= nil
-end
-
 --- 判断签名是否接受该实参。
 ---@param vm VM
 ---@param uri Uri
@@ -49,7 +16,7 @@ local function accepts(vm, uri, signature, index, actual, comparisons, argument)
     if not entry or (actual == nil and entry.optional) then
         return true
     end
-    local expect, view, hasExpected = expectedParameter(vm, uri, signature, entry)
+    local expect, view, hasExpected = info.expectedSlot(vm, uri, signature, entry)
     if not hasExpected then
         return true
     end

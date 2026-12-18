@@ -48,7 +48,10 @@ end
 function M:add(value)
     local union = ls.vm.asUnion(value)
     if union then
-        if union ~= self then
+        if self.n == 0 then
+            table.move(union, 1, union.n, 1, self)
+            self.n = union.n
+        elseif union ~= self then
             for _, member in union:each() do
                 self:add(member)
             end
@@ -102,7 +105,13 @@ function ls.vm.splitNil(value)
     if not complete then
         return nil, false, false, false
     end
-    local union = ls.vm.asUnion(expanded) or { expanded, n = 1 }
+    local union = ls.vm.asUnion(expanded)
+    if not union then
+        if expanded == nil then
+            return ls.vm.createUnion(), false, true, true
+        end
+        return expanded, true, ls.vm.asType(expanded)?.type == 'any', true
+    end
     local result = ls.vm.createUnion()
     local hasNil = false
     for index = 1, union.n do
@@ -113,7 +122,8 @@ function ls.vm.splitNil(value)
             if ls.vm.asType(member)?.type == 'any' then
                 hasNil = true
             end
-            result:add(member)
+            result.n = result.n + 1
+            result[result.n] = member
         end
     end
     return result:result(), result.n > 0, hasNil, true

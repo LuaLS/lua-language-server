@@ -1,6 +1,20 @@
 local guide = require 'parser.guide'
 local assignment = require 'feature.diagnostic.assignment'
 
+---@param value VM.Value
+---@param short string
+---@return string
+local function distinguish(value, short)
+    if ls.vm.asType(value)?.prototype then
+        return '(prototype) ' .. short
+    end
+    if ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        return (ls.vm.viewSignature(value):gsub('%s*\n%s*', ' '))
+    end
+    return short
+end
+
 --- 比较一次赋值的实际值与声明类型。
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
@@ -39,16 +53,18 @@ local function checkAssignment(param, callback, target, valueNode, declared)
     if ok ~= false then
         return
     end
+    local source, destination = ls.vm.viewValue(actual), ls.vm.viewValue(expect)
+    if source == destination then
+        source = distinguish(actual, source)
+        destination = distinguish(expect, destination)
+    end
     local start, finish = guide.getRange(ast, target)
     callback {
         code    = 'assign-type-mismatch',
         level   = 0,
         start   = start,
         finish  = finish,
-        message = ~'Cannot assign `{}` to `{}`.' % {
-            ls.vm.viewValue(actual),
-            ls.vm.viewValue(expect),
-        },
+        message = ~'Cannot assign `{}` to `{}`.' % { source, destination },
     }
 end
 

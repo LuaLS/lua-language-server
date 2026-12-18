@@ -2,6 +2,7 @@ local memberNames = require 'vm.member-names'
 local mergeVisibility = require 'parser.visibility'
 local guide = require 'parser.guide'
 local classInitializer = require 'vm.class-initializer'
+local globalPreference = require 'vm.global-preference'
 
 local declaredTypeKinds = {
     ['cat-name'] = true,
@@ -569,8 +570,11 @@ function VM:collectDeclarations(ast, matchName)
     local statement = ast.first[ast.root]
     while statement do
         local kind = ast.kind[statement]
-        if kind == 'cat-meta' and ast.first[statement] then
-            add('meta:module', ast.first[statement])
+        if kind == 'cat-meta' then
+            add('meta:file', statement)
+            if ast.first[statement] then
+                add('meta:module', ast.first[statement])
+            end
         elseif kind == 'local' then
             local name = firstLocalName(ast, statement)
             while name and ast.kind[name] == 'name' do
@@ -1202,6 +1206,9 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
     local pendingParamsGroup
     local classDeclared
     while statement do
+        if classDeclared and ast.detachedStatements?[statement] then
+            classDeclared = nil
+        end
         local child = ast.first[statement]
         local kind = ast.kind[statement]
         if kind == 'goto' then
@@ -1359,7 +1366,11 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 and    name ~= '_ENV'
                 and    graph.environments[receiver or child] == true then
                     local _, finish = guide.getRange(ast, statement)
-                    graph.globalWrites[child] = { initializer = functionNode, finish = finish }
+                    graph.globalWrites[child] = {
+                        initializer = functionNode,
+                        finish = finish,
+                        conditional = graph.fieldWriteConditional or graph.fieldWriteScope ~= ast.root,
+                    }
                 elseif graph.fieldWrites and (ast.kind[child] == 'field' or ast.kind[child] == 'method') then
                     local _, finish = guide.getRange(ast, statement)
                     local write = {
@@ -1958,18 +1969,57 @@ local function directGlobalWrites(vm, name)
     return indexed
 end
 
+--- 查询当前文件是否拥有共享名称唯一的直接赋值，排除成员写入。
+---@param uri Uri
+---@param name string
+---@return integer?
+function VM:getSoleGlobalWrite(uri, name)
+    if not self:getDeclarations('global:' .. name)?[uri] then return nil end
+    local writes = directGlobalWrites(self, name)
+    local targets = writes?[uri]
+    if targets and #targets == 1 and next(writes) == uri and not next(writes, uri) then
+        return targets[1]
+    end
+end
+
+---@param vm VM
+---@param source Uri
+---@param target integer
+---@return string?
+local function sharedClassName(vm, source, target)
+    local graph = assert(vm:getBindings(source))
+    local class = classInitializer.globalTableClass(vm.files[source], graph, target)
+    if class then
+        local name = vm.files[source].data[class]
+        if name and not graph.localTypes?[name] then
+            return name
+        end
+    end
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param nodeId integer
 ---@param name string
+---@param forClass? boolean
 ---@return Uri? source
 ---@return integer? target
-local function getDirectGlobalBinding(vm, uri, nodeId, name)
+---@return boolean? multiple
+local function getDirectGlobalBinding(vm, uri, nodeId, name, forClass)
+    local writes = directGlobalWrites(vm, name)
+    if not writes then
+        return nil
+    end
+    local shared = forClass and globalPreference.get(vm, uri, name)
+    if shared and shared.class then
+        return shared.source, shared.target, true
+    end
     local ast = assert(vm.files[uri])
     local offset = guide.getRange(ast, nodeId)
     local selectedUri, selectedTarget
     local ambiguous = false
-    for source, candidates in pairs(directGlobalWrites(vm, name) or {}) do
+    local multiple
+    for source, candidates in pairs(writes) do
         local sourceGraph = assert(vm:getBindings(source))
         local latest, latestTarget
         for _, target in ipairs(candidates) do
@@ -1983,15 +2033,23 @@ local function getDirectGlobalBinding(vm, uri, nodeId, name)
         if latest then
             if source == uri then
                 return source, latestTarget
-            elseif selectedTarget then
-                ambiguous = true
+            elseif selectedUri and selectedTarget and latestTarget then
+                local class = forClass and sharedClassName(vm, selectedUri, selectedTarget)
+                if not class or class ~= sharedClassName(vm, source, latestTarget) then
+                    ambiguous = true
+                else
+                    multiple = true
+                    if source < selectedUri then
+                        selectedUri, selectedTarget = source, latestTarget
+                    end
+                end
             else
                 selectedUri, selectedTarget = source, latestTarget
             end
         end
     end
     if not ambiguous then
-        return selectedUri, selectedTarget
+        return selectedUri, selectedTarget, multiple
     end
 end
 
@@ -2182,11 +2240,11 @@ function VM:getClassTypeDeclaration(uri, nodeId)
     if ast and ast.kind[nodeId] == 'read' and graph.environments[nodeId] == true then
         local name = ast.data[nodeId]
         if type(name) == 'string' then
-            local source, target = getDirectGlobalBinding(self, uri, nodeId, name)
+            local source, target, multiple = getDirectGlobalBinding(self, uri, nodeId, name, true)
             if source and target then
                 classNode = self:getBindings(source)?.classTypes[target]
                 if classNode then
-                    return source, classNode, target
+                    return source, classNode, not multiple and target or nil
                 end
             end
         end
@@ -2197,11 +2255,11 @@ function VM:getClassTypeDeclaration(uri, nodeId)
         if receiver and key
         and (ast.kind[key] == 'field-name' or ast.kind[key] == 'string')
         and isSharedEnvironment(self, uri, receiver, {}) then
-            local source, target = getDirectGlobalBinding(self, uri, nodeId, ast.data[key])
+            local source, target, multiple = getDirectGlobalBinding(self, uri, nodeId, ast.data[key], true)
             if source and target then
                 classNode = self:getBindings(source)?.classTypes[target]
                 if classNode then
-                    return source, classNode, target
+                    return source, classNode, not multiple and target or nil
                 end
             end
         else
@@ -2480,9 +2538,9 @@ local function classFieldWrites(self, class, name, includeGlobalPaths, prototype
                     if receiver and ast.kind[receiver] == 'read' then
                         bindingSource, binding = source, graph.definitions[receiver]
                         if graph.implicitMethodReads[receiver] and binding and graph.environments[binding] == true then
-                            bindingSource, binding = getDirectGlobalBinding(self, source, binding, ast.data[binding])
+                            bindingSource, binding = getDirectGlobalBinding(self, source, binding, ast.data[binding], true)
                         elseif not binding and graph.environments[receiver] == true then
-                            bindingSource, binding = getDirectGlobalBinding(self, source, receiver, ast.data[receiver])
+                            bindingSource, binding = getDirectGlobalBinding(self, source, receiver, ast.data[receiver], true)
                         end
                     elseif receiver and includeGlobalPaths and graph.globalFieldWritesByNode?[target] then
                         local pathSource, pathTarget, field = self:getGlobalFieldSource(source, receiver)
@@ -2683,6 +2741,31 @@ local function collectSharedEnvironmentWrites(vm, uri, nodeId, name, offset)
     return collectSharedEnvironmentWritesAt(vm, uri, offset, name)
 end
 
+--- 核对环境别名的直接赋值，查声明时允许晚写，查值时遵守读点顺序。
+---@param uri Uri
+---@param receiver integer
+---@param node integer
+---@param name string
+---@param queryStatus? boolean
+---@return boolean
+function VM:hasEnvironmentMemberValue(uri, receiver, node, name, queryStatus)
+    if not isSharedEnvironment(self, uri, receiver, {}) then return false end
+    local offset
+    if not queryStatus then
+        offset = guide.getRange(assert(self.files[uri]), node)
+    end
+    local writes = collectSharedEnvironmentWritesAt(self, uri, offset, name)
+    for source, targets in pairs(writes or {}) do
+        local graph = assert(self:getBindings(source))
+        for _, target in ipairs(targets) do
+            if graph.globalFieldWritesByNode?[target]?.name ~= name then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 --- 查询各文件在读取点可见的最近共享环境写入。结果只读，可能在同一代内共享。
 ---@param uri Uri
 ---@param nodeId integer
@@ -2861,6 +2944,12 @@ function VM:getDefinitions(uri, nodeId)
         local definitions = self:getFieldDefinitions(uri, nodeId, true)
         local root, path = environmentRoot(ast, nodeId)
         if root and path then
+            if  not source and #path == 1
+            and not graph.definitions[root] and graph.environments[root] == true
+            and (not definitions or not next(definitions)) then
+                local shared = self:getSharedEnvironmentFieldDefinitions(uri, nodeId, ast.data[root], path)
+                if shared then return shared end
+            end
             local offset = guide.getRange(ast, nodeId)
             local locations = {}
             local rootName = ast.data[root]
@@ -3309,13 +3398,15 @@ end
 function VM:getGlobalCompletionInfo(uri, offset, name)
     return self:withEvaluation(function (context)
         local candidates = {}
+        local preferred = globalPreference.get(self, uri, name)
         for source, nodes in pairs(self:getDeclarations('global:' .. name) or {}) do
             local ast = self.files[source]
             local graph = self:getGraph(source)
             if ast and graph then
                 for _, target in ipairs(nodes) do
                     local write = graph.globalWrites?[target]
-                    if write and (source ~= uri or write.finish <= offset) then
+                    if  write and (source ~= uri or write.finish <= offset)
+                    and (not preferred or source == preferred.source and target == preferred.target) then
                         local value, complete = ls.vm.evaluateDeclaration(context, source, target)
                         local node = target
                         local initializer = write.initializer

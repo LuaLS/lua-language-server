@@ -72,6 +72,28 @@ local function excludesReturn(param, graph, signature, call)
     return false
 end
 
+---@param param Feature.Diagnostic.Param
+---@param graph VM.Graph
+---@param callee integer
+---@return boolean
+local function hasReplacement(param, graph, callee)
+    local ast = param.ast
+    if ast.kind[callee] ~= 'field' then return false end
+    local receiver = ast.first[callee]
+    local binding = graph.definitions[receiver]
+    local key = ls.vm.getFixedFieldKey(ast, receiver)
+    if not binding or type(key) ~= 'string' then return false end
+    local targets = param.scope.vm:getDeclarations('field-write:' .. key)?[param.uri]
+    for _, target in ipairs(targets or {}) do
+        local write = graph.fieldWritesByNode[target]
+        if  write and write.scope ~= ast.root and write.scope ~= graph.fieldReadScopes[callee]
+        and graph.definitions[ast.first[target]] == binding and not write.castActions then
+            return true
+        end
+    end
+    return false
+end
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param accept fun(diag: Feature.Diagnostic)
@@ -97,7 +119,10 @@ local function provide(param, accept)
                 terminal = false
             end
         end)
-        return found and terminal
+        if not found or not terminal then
+            return false
+        end
+        return not hasReplacement(param, graph, callee)
     end
     local scope = blocks.get(param)
     local unreachable = {}

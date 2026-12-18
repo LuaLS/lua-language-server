@@ -42,7 +42,7 @@ local rightAssociative = { ['..'] = true, ['^'] = true }
 ---@field parse fun(minimum?: integer, noMethod?: boolean, statement?: boolean): integer? # 解析完整表达式。
 ---@field list fun(previous?: integer, finish: integer): (integer?, integer) # 解析并链接逗号分隔的表达式。
 ---@field fieldAccess fun(base: integer, token: string, position: integer, start: integer, safe?: boolean): integer # 解析字段或方法访问。
----@field term fun(): integer? # 仅解析一个表达式项及其后缀。
+---@field term fun(noMethod?: boolean, castTarget?: boolean): integer? # 仅解析一个表达式项及其后缀。
 ---@field uniqueFunctionArgument fun(callee: integer): integer? # 查找唯一的直接函数字面量参数。
 
 --- 为当前快照创建共用游标的表达式解析器。
@@ -530,8 +530,9 @@ local function create(context)
     ---@param callee integer
     ---@param allowsSuffix boolean
     ---@param noMethod? boolean
+    ---@param castTarget? boolean
     ---@return integer
-    local function suffixes(callee, allowsSuffix, noMethod)
+    local function suffixes(callee, allowsSuffix, noMethod, castTarget)
         local start = guide.getRange(ast, callee)
         local pendingAsync
         while true do
@@ -591,6 +592,10 @@ local function create(context)
                 end
             else
                 local argument
+                if castTarget and not method and (token == '{' or token == '"' or token == "'")
+                and position and text:find('^%s', position) then
+                    return callee
+                end
                 if token == '{' then
                     ---@cast position -nil
                     argument = tableConstructor(position)
@@ -629,11 +634,12 @@ local function create(context)
     end
 
     ---@param noMethod? boolean
+    ---@param castTarget? boolean
     ---@return integer?
-    local function term(noMethod)
+    local function term(noMethod, castTarget)
         local value = primary()
         if value then
-            return suffixes(value, ast.kind[value] == 'read' or ast.kind[value] == 'paren', noMethod)
+            return suffixes(value, ast.kind[value] == 'read' or ast.kind[value] == 'paren', noMethod, castTarget)
         end
     end
 

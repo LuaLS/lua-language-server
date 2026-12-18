@@ -213,7 +213,7 @@ return a[i], a[3]
             assert(diagnostic.code ~= 'assign-type-mismatch')
         end
         local vm = scope.vm
-        local ast = vm.files[uri]
+        local ast = assert(vm.files[uri])
         local read = require 'test.vm.return-read'(ast)
         local result = vm:evaluate(uri, read)
         lt.assertEquals(ls.vm.viewBoundValue(result), '1 | 2 | "tail"')

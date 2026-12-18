@@ -2748,6 +2748,27 @@ return api
 end)
 
 TEST_FRAME([[
+logger.deb<??>
+]], function (marks, uri, scope)
+    local declaration <close> = ls.file.setServerText(scope.uri / 'logger.lua', [[
+---@class Logger
+logger = {}
+]])
+    local members <close> = ls.file.setServerText(scope.uri / 'members.lua', [[
+---@class Logger
+---@field debug fun(...): string
+local Logger = Class 'Logger'
+]])
+    local factory <close> = ls.file.setServerText(scope.uri / 'factory.lua', "logger = new 'Logger' {}")
+    for _, file in ipairs { declaration, members, factory } do
+        assert(scope:awaitSnapshot(file.uri))
+    end
+    local items = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].label, 'debug(...)')
+end)
+
+TEST_FRAME([[
 ---@class OverloadCompletionParent
 OverloadCompletionParent = {}
 ---@overload fun(self: OverloadCompletionParent, input: string)
@@ -6479,7 +6500,12 @@ app.math = require 'modadd'
         lt.assertEquals(#items, 1, code)
         lt.assertEquals(items[1].label, 'add(x)', code)
     end
-    -- 相同路径有两个来源，不能选择其中一个模块。
+    extensionFile:setServerText("app.extra = unknown()\napp.math = require 'modadd'")
+    assert(scope:awaitSnapshot(extension))
+    local shared = ls.feature.completion(caller, #'app.math.')
+    lt.assertEquals(#shared, 1)
+    lt.assertEquals(shared[1].label, 'add(x)')
+    -- 两处写入的值不同，不能选择其中一个模块。
     extensionFile:setServerText('app.extra = unknown()\napp.math = {}')
     assert(scope:awaitSnapshot(extension))
     lt.assertEquals(#ls.feature.completion(caller, #'app.math.'), 0)

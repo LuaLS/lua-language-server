@@ -787,6 +787,18 @@ print(x)
 ]], {})
 
 expectDiagnostics([[
+Consume(1
+    ---@diagnostic disable-next-line: undefined-global
+    , MissingArgument
+    , <?MissingNext?>)
+return {
+    value = true
+    ---@diagnostic disable-next-line: undefined-global
+        and MissingValue,
+}
+]], { 'undefined-global' }, nil, nil, true)
+
+expectDiagnostics([[
 ---@diagnostic disable-next-line: syntax-break-outside-loop
 break
 ]], {})
@@ -1016,6 +1028,14 @@ Consume(x)
 local <?x?> = 2
 Consume(x)
 ]], { 'redefined-local' })
+
+expectDiagnostics([[
+local function f(_, _, _arg, <?_arg?>)
+    local _, value, _ = 1, 2, 3
+    return value, _arg
+end
+Consume(f)
+]], { 'redefined-local' }, nil, 'redefined-local', true)
 
 expectDiagnostics([[
 local function f(a, <?a?>)
@@ -1277,6 +1297,22 @@ end
 ]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
 expectDiagnostics([[
+---@alias(nonempty) Queue<T> T[]
+---@param list Queue<integer>
+local function mustHaveItems(list) end
+---@param list integer[]
+---@param names string[]
+local function test(list, names)
+    if #names > 0 then mustHaveItems(<?names?>) end
+    mustHaveItems(<?list?>)
+    if #list > 0 then
+        mustHaveItems(list)
+        mustHaveItems(<?list?>)
+    end
+end
+]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
 ---@return integer?
 local function read() end
 ---@param n integer
@@ -1303,6 +1339,68 @@ local function check(first, bypass)
     number(<?value?>)
 end
 ]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+TEST_FRAME([[
+--!include require
+local cfg = require 'lookup'
+---@param key string
+---@return string
+local function read(key)
+    return <?cfg.paths[key]?>
+end
+return read
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local root = scope.roots[1]
+    local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
+    local target = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, target.serverText, target.clientVersion + 1)
+    local source = root.uri / 'lookup.lua'
+    root.uriSet[source] = true
+    root.uriSet[uri] = true
+    local file <close> = ls.file.setServerText(source, '')
+    local function check(valueType, count)
+        file:setServerText([[
+---@class PathConfig
+local cfg = {}
+---@type table<string, ]] .. valueType .. [[>
+cfg.paths = {}
+return cfg
+]])
+        assert(scope:awaitSnapshot(source))
+        local found = 0
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'type-return-mismatch' then
+                lt.assertEquals({ diag.start, diag.finish }, marks['?'][1])
+                found = found + 1
+            end
+        end
+        lt.assertEquals(found, count, valueType)
+    end
+    check('string', 0)
+    check('integer', 1)
+    check('string', 0)
+    root.uriSet[source] = nil
+    root.uriSet[uri] = nil
+    scope.vm:publish(source, nil)
+    scope.roots = {}
+end)
+
+expectDiagnostics([[
+local cfg = {}
+---@type table<string, string>
+cfg.paths = {}
+---@param key string
+---@return string
+local function read(key)
+    return cfg.paths[key]
+end
+cfg.paths = 42
+---@return string
+local function after()
+    return <?cfg.paths?>
+end
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
 
 expectDiagnostics([[
 ---@class LazyFields
@@ -2393,6 +2491,81 @@ local function value()
 end
 return value
 ]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
+expectDiagnostics([[
+local function start()
+    local orb = {}
+    orb.finish = function()
+        if orb.timer then orb.timer:remove() end
+        if orb.mover then orb.mover:remove() end
+        Consume(orb.<?timer?>)
+    end
+    Consume(orb.finish)
+    orb.timer = {}
+    if flag then orb.mover = {} end
+end
+return start
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local function start()
+    local t = {}
+    local function stop()
+        if nil == (t.timer) then return end
+        Consume(t.timer)
+        Consume(t.<?timer?>)
+    end
+    t.timer = {}
+    return stop
+end
+return start
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local function start()
+    local t, other = {}, {}
+    local function stop()
+        if t.<?typo?> then Consume(t.<?typo?>) end
+        if t.<?other?> then Consume(t.<?other?>) end
+        if t.<?removed?> then Consume(t.<?removed?>) end
+        if not t.timer then return end
+        Consume(t.timer)
+    end
+    if t.<?timer?> then Consume(t.<?timer?>) end
+    t.timer = {}
+    other.other = {}
+    t.removed = nil
+    return stop
+end
+return start
+]], { 'type-undefined-field', 'type-undefined-field', 'type-undefined-field', 'type-undefined-field',
+      'type-undefined-field', 'type-undefined-field', 'type-undefined-field', 'type-undefined-field' },
+    nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local t = {}
+local function stop()
+    local alias = t
+    if alias.timer ~= nil then
+        local value = alias.timer
+        alias.timer = nil
+        Consume(alias.<?timer?>)
+    end
+end
+t.timer = {}
+return stop
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local t = {}
+local old = t
+local function stop()
+    if old.<?timer?> then Consume(old.<?timer?>) end
+end
+t = {}
+t.timer = {}
+return stop
+]], { 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
 
 expectDiagnostics([[
 local module = {}
@@ -4052,6 +4225,37 @@ local function f(list)
 end
 ]], {}, nil, 'type-need-check-nil')
 
+expectDiagnostics([[
+---@param index integer
+local function use(index) end
+---@param limit number
+local function visit(limit)
+    for i = 1, limit do use(i) end
+    for i = 10, limit, -1 do use(i) end
+    for i = 1, limit, 0.5 do use(<?i?>) end
+end
+return visit
+]], { 'type-param-mismatch' }, { ['Lua.type.castNumberToInteger'] = false }, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+---@param rows table[]
+---@param nextRow? table
+local function refresh(rows, nextRow)
+    for i = 1, #rows do
+        ---@type table?
+        local row = rows[i]
+        if row == nil then
+            if nextRow == nil then break end
+            row = nextRow
+        end
+        Consume(row.name)
+        row = nil
+        Consume(<?row?>.name)
+    end
+end
+return refresh
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
 local anyUpvalueOldCase = [[
 --!include print
 local param
@@ -5198,6 +5402,25 @@ end
 ]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
 expectDiagnostics([[
+---@param n number
+local function wait(n) end
+---@return integer
+local function normalize(input) end
+local function schedule(interval)
+    interval = normalize(interval or 3)
+    if interval < 2 then interval = 2 end
+    local steps = {}
+    steps[1] = function() wait(interval) end
+    return steps
+end
+local function clear(interval)
+    interval = 3
+    queue(function() wait(<?interval?>) end)
+    interval = nil
+end
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
 ---@param value { f: integer }
 local function consume(value) end
 ---@type string
@@ -5824,6 +6047,13 @@ expectDiagnostics([[
 ]], { 'lowercase-global' }, nil, nil, true)
 
 expectDiagnostics([[
+---@class Engine
+engine = {}
+---@type Engine
+<?other?> = engine
+]], { 'lowercase-global' }, nil, nil, true)
+
+expectDiagnostics([[
 --!include print
 local foo = 1
 print(foo)
@@ -5872,6 +6102,73 @@ Consume(foo)
 ]], {}, { ['Lua.diagnostics.globalsRegex'] = { '^foo$' } })
 
 local anyStatusGlobalElement = { ['Lua.diagnostics.neededFileStatus'] = { ['global-element'] = 'Any' } }
+
+expectDiagnostics([[
+---@meta _
+host_path = ''
+local function declaration(...)
+    return 1
+end
+---@param dt number
+function host_tick(dt) end
+host_tick(<?false?>)
+]], { 'type-param-mismatch' }, anyStatusGlobalElement, nil, true)
+
+expectDiagnostics([[
+---@meta
+local <?unused?> = 1
+local function declared(...) end
+]], { 'unused-local' }, nil, nil, true)
+
+expectDiagnostics([[
+local function declared(...) end
+]], { 'unused-function', 'unused-vararg' })
+
+TEST_FRAME([[
+host_tick = function(dt) end
+host_tock = function(dt) end
+]], function (_, uri, scope)
+    local source = scope.uri / 'host-api.lua'
+    local file <close> = ls.file.setServerText(source, '')
+    local function check(code, count)
+        if code then
+            file:setServerText(code)
+            assert(scope:awaitSnapshot(source))
+        else
+            scope.vm:publish(source, nil)
+            scope.vm:flushPublications()
+        end
+        local found = {}
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'global-element' or diag.code == 'lowercase-global' then
+                found[diag.code] = (found[diag.code] or 0) + 1
+                if count == 1 then
+                    lt.assertEquals(diag.start, #'host_tick = function(dt) end\n')
+                end
+            end
+        end
+        lt.assertEquals(found['global-element'], count, code)
+        lt.assertEquals(found['lowercase-global'], count, code)
+    end
+    check('function host_tick(dt) end', 2)
+    check('---@meta\n---@param dt number\nfunction host_tick(dt) end', 1)
+    check('---@meta host\nfunction host_tick(dt) end', 1)
+    check('---@meta host\nlocal host_tick\nhost_tick = 1', 2)
+    check('---@meta\nlocal _ENV = {}\nhost_tick = 1', 2)
+    check('---@meta\nlocal _ENV = _ENV\nhost_tick = 1', 1)
+    check('---@meta\n_ENV = {}\nhost_tick = 1', 2)
+    check('---@meta\nhost_tick.method = true', 2)
+    check('---@meta\nlocal api = {}\napi.host_tick = 1', 2)
+    check('---@meta\n_ENV.host_tick = function(dt) end', 1)
+    check('---@meta\nlocal _ENV = {}\n_ENV.host_tick = function(dt) end', 2)
+    check('---@meta\n_G = _ENV\n_G.host_tick = function(dt) end', 1)
+    check('---@meta\nlocal api = _ENV\napi.host_tick = 1', 1)
+    check('---@meta\nlocal _G = {}\n_G.host_tick = function(dt) end', 2)
+    check('---@meta\nhost_tick = 1', 1)
+    check('host_tick = 1', 2)
+    check('---@meta _\n---@type fun(dt: number)\nhost_tick = nil', 1)
+    check(nil, 2)
+end, anyStatusGlobalElement)
 
 expectDiagnostics([[
 --!include print
@@ -5949,6 +6246,13 @@ bar = 2
 })
 
 expectDiagnostics([[
+for lane = -1, 1 do Consume(lane) end
+for lane = (-1), 1, 1 do Consume(lane) end
+for lane = -1, -3, -1 do Consume(lane) end
+for lane = <?-1, (-3)?> do Consume(lane) end
+]], { 'count-down-loop' }, nil, 'count-down-loop', true)
+
+expectDiagnostics([[
 --!include print
 for i = <?10, 1?> do
     print(i)
@@ -5993,6 +6297,27 @@ local x <close> = 1
 ]], {}, nil, 'close-non-object')
 
 local anyStatusGlobalDoc = { ['Lua.diagnostics.neededFileStatus'] = { ['doc-missing-global'] = 'Any' } }
+
+expectDiagnostics([[
+---@meta _
+---停止读取
+function Stop() end
+---带参数和返回值
+function Echo(<?arg?>)
+    return <?arg?>
+end
+]], { 'doc-missing-global', 'doc-missing-global' }, anyStatusGlobalDoc, 'doc-missing-global', true)
+
+expectDiagnostics([[
+---Description
+function Documented() end
+---Detached
+
+<?function Detached() end?>
+---Actual description
+function DocumentedAgain() end ---Trailing
+<?function Next() end?>
+]], { 'doc-missing-global', 'doc-missing-global' }, anyStatusGlobalDoc, 'doc-missing-global', true)
 
 expectDiagnostics([[
 <?function F()
@@ -6232,7 +6557,80 @@ end
 f()
 ]], {})
 
+expectDiagnostics([[
+---@generic T: table
+---@param result table
+---@param sample T
+---@return T
+local function copy(result, sample)
+    for k, v in pairs(sample) do
+        result[k] = v
+    end
+    return result
+end
+---@generic T: table
+---@param sample T
+---@return T
+local function wrong(sample, empty)
+    if empty then
+        return <?nil?>
+    end
+    return <?123?>
+end
+---@generic F: function
+---@param fn F
+---@return F
+local function wrap(fn)
+    return function (...) return fn(...) end
+end
+---@param id integer
+---@return integer
+local function get(id) return id end
+local wrapped = wrap(get)
+local item = copy({}, { id = 42 })
+---@return string
+local function checkResult()
+    return <?wrapped(item.id)?>
+end
+---@return string
+local function checkField()
+    return <?item.id?>
+end
+]], { 'type-return-mismatch', 'type-return-mismatch', 'type-return-mismatch', 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
+expectDiagnostics([[
+---@enum Kind
+local kind = { Full = 'full', Unchanged = 'unchanged' }
+---@class Report
+---@field kind 'full'
+---@field resultId? string
+---@class RelatedReport: Report
+---@field related? string[]
+---@return RelatedReport
+local function report()
+    return { kind = kind.Full, resultId = '1' }
+end
+---@return RelatedReport
+local function wrong()
+    return <?{ kind = kind.Unchanged, resultId = '1' }?>
+end
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
 local anyStatusAwait = { ['Lua.diagnostics.neededFileStatus'] = { ['await-in-sync'] = 'Any' } }
+
+expectDiagnostics([[
+---@alias OnEvent async fun()
+---@param callback OnEvent
+local function register(callback) end
+---@type async fun()
+local wait
+register(function ()
+    wait()
+    local function sync()
+        <?wait?>()
+    end
+end)
+]], { 'await-in-sync' }, anyStatusAwait, 'await-in-sync', true)
 
 expectDiagnostics([[
 ---@type async fun()
@@ -8235,6 +8633,240 @@ local _ = missing
 ]], {}, nil, 'undefined-env-child')
 
 expectDiagnostics([[
+---@declareclass name
+---@generic T
+---@param name `T`
+---@return T
+function Define(name) end
+local Bucket = Define('Bucket')
+function Bucket:init()
+    self.items = {}
+    for i = 1, 5 do
+        self.items[i] = { value = true }
+    end
+end
+---@param k integer
+function Bucket:get(k)
+    local item = self.items[k]
+    return item.value
+end
+local Empty = Define('Empty')
+function Empty:init()
+    self.items = {}
+end
+---@param k integer
+function Empty:get(k)
+    local item = self.items[k]
+    return <?item?>.value
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+do
+    local diagnostics = expectDiagnostics([[
+---@declareclass name
+---@generic T
+---@param name `T`
+---@return T
+function Define(name) end
+local prototype = Define('Service')
+---@type Service
+local <?instance?> = prototype
+---@type fun(value: string)
+local callback
+---@type fun(value: number)
+local <?wrong?> = callback
+]], { 'type-assign-mismatch', 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
+    assert(diagnostics)
+    assert(diagnostics[1].message:find('(prototype) Service', 1, true))
+    assert(diagnostics[2].message:find('string', 1, true))
+    assert(diagnostics[2].message:find('number', 1, true))
+end
+
+expectDiagnostics([[
+---@class EventBase
+---@field on fun(self: EventBase, name: string, callback: fun(data: string))
+---@class EventChild: EventBase
+---@field on fun(self: EventChild, name: 'ready', callback: fun(data: integer))
+---@type EventChild
+local events
+---@type fun(data: string)
+local text
+---@type fun(data: integer)
+local number
+events:on('other', text)
+events:on('ready', number)
+events:on('ready', <?text?>)
+events:on('other', <?number?>)
+]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+---@class PopupHolder
+---@field popup table?
+---@return table
+local function create() return {} end
+---@param holder PopupHolder
+local function open(holder)
+    holder.popup = create()
+    local popup = holder.popup
+    Consume(popup.x)
+    holder.popup = create()
+    Notify()
+    local changed = holder.popup
+    Consume(<?changed?>.x)
+    if enabled then holder.popup = create() end
+    local maybe = holder.popup
+    Consume(<?maybe?>.x)
+end
+]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+--!include type
+---@return never
+function Stop() end
+---@param value table?
+local function check(value)
+    if type(value) ~= 'table' or value.tag ~= 'ok' then
+        Stop()
+    end
+    return value.x
+end
+---@param value table?
+local function warn(value)
+    if type(value) ~= 'table' then
+        Notify()
+    end
+    return <?value?>.x
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+---@type table?
+local ability
+---@cast ability string?
+if ability then
+    ability:lower()
+end
+<?ability?>:lower()
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+local env = {}
+local other = {}
+Consume(env.<?item?>)
+env.item = env.item or {}
+env.name = env.<?typo?> or ''
+env.value = other.<?value?> or 0
+Consume(env.item)
+]], { 'type-undefined-field', 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local state, other = {}, {}
+local function read()
+    Consume(state.done, other.<?done?>)
+    Consume(state.<?early?>)
+    state.early = true
+end
+local function complete()
+    state.done = true
+end
+]], { 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local state = { timer = nil, ['next'] = nil }
+Consume(state.timer, state.next, state.<?typo?>)
+state.timer = nil
+Consume(state.<?timer?>)
+]], { 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local run
+local methods
+methods = {
+    function () run() end,
+    named = function () run() end,
+    ['indexed'] = function () run() end,
+}
+function run() end
+methods.named()
+]], {}, nil, 'type-need-check-nil')
+
+expectDiagnostics([[
+local run
+local methods = { start = function () <?run?>() end }
+methods.start()
+function run() end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+local run
+local methods = { start = function () <?run?>() end }
+Consume(methods)
+function run() end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+---@class Detached
+---@field name string
+
+local numberValue = 3
+---@class Attached
+---@field name string
+local <?nextValue?> = 4
+Consume(numberValue, nextValue)
+]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
+
+expectDiagnostics([[
+---@return never
+local function abort() end
+---@return integer
+local function read(ok)
+    if ok then
+        return 1
+    else
+        abort()
+    end
+    ---@diagnostic enable: type-param-mismatch
+end
+Consume(read(true))
+]], {}, nil, 'missing-return')
+
+expectDiagnostics([[
+---@class Tooltip
+Tooltip = Tooltip or {}
+Tooltip.items = {}
+function Tooltip:show()
+    Consume(self.items)
+    local self = nil
+    Consume(<?self?>.items)
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+---@class Widget
+---@field item integer
+Widget = {}
+function Widget:show()
+    Consume(self.item, self.<?typo?>)
+end
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local env = _ENV
+env.Direct = 42
+local function init()
+    env['Nested'] = env.Nested or {}
+end
+Consume(Direct, Nested)
+]], {}, nil, 'undefined-global')
+
+expectDiagnostics([[
+local env = _ENV
+env = {}
+env.Hidden = true
+Consume(<?Hidden?>)
+]], { 'undefined-global' }, nil, 'undefined-global', true)
+
+expectDiagnostics([[
 local original = _ENV
 local _ENV = original
 local _ = <?MissingSharedName?>
@@ -8566,6 +9198,23 @@ do
         end
         expectDiagnostics(script, expected, nil, 'type-inject-field', true)
     end
+    check([[
+Keys = Keys or {}
+Keys.Up = 1
+Keys[1] = 'Up'
+Keys.Down = 2
+Keys[2] = 'Down'
+Lib = {}
+function Lib.first() end
+function Lib.second() end
+Lib.tools = {}
+Lib.tools.one = 1
+Lib.tools.two = 2
+---@type { name: string }
+Options = {}
+Options.name = 'ok'
+Options.<?extra?> = true
+]], 1)
     check([[
 ---@class Extensible
 local M = { existing = 1 }
@@ -8979,6 +9628,23 @@ do
         end
         expectDiagnostics(script, expected, nil, rule, true)
     end
+    check([[
+---@return never
+local function stop() end
+local current = { handler = stop }
+local fixed = { handler = stop }
+function current.set(handler)
+    current.handler = handler
+end
+function current.run()
+    current.handler()
+    Consume(1)
+end
+function fixed.run()
+    fixed.handler()
+    <?Consume(2)?>
+end
+]], 1)
     check([[
 local function f(x)
     if x then return 1 else return 2 end

@@ -67,6 +67,8 @@ function M.request(root, id, request, emit, timeout)
     return nil, 'Timed out waiting for session #' .. id
 end
 
+---@param fd bee.socket.fd
+---@param dispatch async fun(request: table, emit: function): (table?, string?)
 local function accept(fd, dispatch)
     local input = ''
     local queue, head, tail = {}, 1, 0
@@ -146,7 +148,7 @@ function M.listen(path, dispatch)
     ls.eventLoop.watch(fd, function ()
         for _ = 1, 16 do
             local peer = fd:accept()
-            if not peer then break end
+            if not peer or peer == true then break end
             accept(peer, dispatch)
         end
     end)

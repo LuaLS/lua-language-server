@@ -4,32 +4,6 @@ local builtinVersion = require 'feature.diagnostic.builtin-version'
 local globalScope = require 'feature.diagnostic.global-scope'
 
 ---@param vm VM
----@param name string
----@return boolean
-local function isDefined(vm, name)
-    if ls.vm.signatureGlobals(vm, name, '') then return true end
-    for uri, nodes in pairs(vm:getDeclarations('global:' .. name) or {}) do
-        local graph = assert(vm:getGraph(uri))
-        local ast = assert(vm.files[uri])
-        for _, node in ipairs(nodes) do
-            if graph.globalWrites?[node] or graph.globalFieldWritesByNode?[node] then
-                return true
-            end
-            if  graph.fieldWritesByNode[node]
-            and ast.kind[node] == 'read'
-            and not graph.definitions[node]
-            then
-                local environment, complete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, uri, node)
-                if complete and environment == vm.environment then
-                    return true
-                end
-            end
-        end
-    end
-    return false
-end
-
----@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
 ---@param node integer
@@ -52,6 +26,7 @@ local function undefinedGlobalProvider(param, callback)
     local globals = globalScope.get(param)
     local allowed = ls.util.arrayToHash(param.scope.config:get(param.uri, 'Lua.diagnostics.globals') or {})
     local patterns = param.scope.config:get(param.uri, 'Lua.diagnostics.globalsRegex') or {}
+    local defined = {}
     local checkpoint = ls.await.step(500)
     local targets = writeTargets.getAsync(ast, checkpoint)
     for _, node in ipairs(param.nodes['read'] or {}) do
@@ -65,8 +40,13 @@ local function undefinedGlobalProvider(param, callback)
         local name = ast.data[node]
         if  name == '_ENV'
         or  allowed[name]
-        or  not globalScope.isNewGlobal(ast, globals, graph.definitions, node, name)
-        or  isDefined(vm, name) then
+        or  not globalScope.isNewGlobal(ast, globals, graph.definitions, node, name) then
+            goto continue
+        end
+        if defined[name] == nil then
+            defined[name] = vm:hasSharedEnvironmentDeclaration(param.uri, name)
+        end
+        if defined[name] then
             goto continue
         end
         for _, pattern in ipairs(patterns) do

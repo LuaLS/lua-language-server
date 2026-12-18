@@ -122,7 +122,7 @@ do
         assert(first.closed and first.id ~= second.id)
         assert(second.task):await()
         assert(second.closed and second.published == #files)
-        lt.assertEquals(scope.vm:getMainReturn(files[1]), 1)
+        lt.assertEquals(scope.vm:getMainReturn(assert(files[1])), 1)
     end
     scope.config:setClient('Lua.diagnostics.workspaceDelay', -1)
     assert(not reload())

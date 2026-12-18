@@ -160,6 +160,8 @@ Suppose the parent sets `diagnostics.disable` to `["unused-local", "unused-funct
 
 Use `diagnostics.severity` and `diagnostics.neededFileStatus` for individual checks. `diagnostics.disable` and suppression comments accept `*`. Suppressions without names leave compile errors visible. To suppress a syntax error, specify its current `syntax-` ID. See the [diagnostic ID map](README.en.md#diagnostic-id-map).
 
+Only syntax problems that prevent Lua from compiling the file are marked as `Error`. Syntax errors in annotations are marked as `Warning`. Their IDs still start with `syntax-`.
+
 Within a single layer, an exact ID takes priority over a pattern. To suppress one check for a single line, put the annotation on the line above it.
 
 ```lua

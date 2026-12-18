@@ -268,14 +268,18 @@ TEST_FRAME('local x =', function (_, uri, scope)
     local file = assert(document.diagnostic)
     assert(not file.refreshTask)
     scope.ready = true
-    document.file:setClientText('local x = MissingName\nlocal y = (', 1)
+    document.file:setClientText('---@alias F fun(any...): boolean\nlocal x = MissingName\nlocal y = (', 1)
     local snapshot = assert(scope:awaitSyntaxSnapshot(uri))
-    lt.assertEquals(#snapshot.errors, 2)
+    lt.assertEquals(#snapshot.errors, 3)
     ls.await.sleep(0.02)
     local preview = pull(empty.resultId)
     assert(preview.kind == 'full')
-    lt.assertEquals(#preview.items, 1)
-    lt.assertEquals(preview.items[1].code, 'syntax-expected-expression')
+    lt.assertEquals(#preview.items, 2)
+    lt.assertEquals(preview.items[1].code, 'syntax-expected-cat-function-delimiter')
+    lt.assertEquals(preview.items[1].message, ~'Expected a comma or a closing delimiter in the function type.')
+    lt.assertEquals(preview.items[1].severity, ls.spec.DiagnosticSeverity.Warning)
+    lt.assertEquals(preview.items[2].code, 'syntax-expected-expression')
+    lt.assertEquals(preview.items[2].severity, ls.spec.DiagnosticSeverity.Error)
     local initial = assert(file.lastResults)
     for _, item in ipairs(initial) do
         assert(item.fromParser)
@@ -286,14 +290,21 @@ TEST_FRAME('local x =', function (_, uri, scope)
     lt.assertEquals(count, 1)
     local final = pull(preview.resultId)
     assert(final.kind == 'full' and #final.items > #preview.items)
+    local levels = {}
+    for _, item in ipairs(final.items) do
+        levels[item.code] = item.severity
+    end
+    for _, item in ipairs(preview.items) do
+        lt.assertEquals(levels[item.code], item.severity)
+    end
     local parserCodes = {}
     for _, item in ipairs(assert(file.lastResults)) do
         if item.fromParser then
             parserCodes[#parserCodes+1] = item.code
         end
     end
-    lt.assertEquals(parserCodes, { 'syntax-expected-expression' })
-    lt.assertEquals(#snapshot.errors, 2)
+    lt.assertEquals(parserCodes, { 'syntax-expected-cat-function-delimiter', 'syntax-expected-expression' })
+    lt.assertEquals(#snapshot.errors, 3)
     lt.assertEquals(pull(final.resultId).kind, 'unchanged')
     assert(file.refreshTask == completed)
     document.file:setClientText('return 1', 2)

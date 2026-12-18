@@ -1,9 +1,11 @@
 local guide = require 'parser.guide'
+local meta = require 'feature.diagnostic.meta'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function unusedFunctionProvider(param, callback)
+    if meta.isFile(param.scope, param.uri) then return end
     local ast = param.ast
     local graph = param.scope.vm:getGraph(param.uri)
     local checkpoint = ls.await.step(500)

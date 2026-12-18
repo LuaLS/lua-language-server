@@ -360,6 +360,7 @@ ls.feature.provider.implementation(function (param, action)
     end
     local graph = param.vm:getGraph(param.uri)
     local push, originStart, originFinish = localLocations(param, nodeId, action)
+    ---@type Range
     local originRange = { originStart, originFinish }
     local collectFields, resolveDeclaration = fieldCollector(param, push)
     if kind == 'table-name' then

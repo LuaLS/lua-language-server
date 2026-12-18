@@ -1,6 +1,7 @@
 local guide = require 'parser.guide'
 local textUtil = require 'feature.diagnostic.text'
 local annotationScope = require 'feature.diagnostic.annotation-scope'
+local documentation = require 'feature.documentation'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -64,7 +65,8 @@ local function missingGlobalDocProvider(param, callback)
                     statement = ast.next[statement]
                 end
 
-                if not hasDoc and not hasParam and not hasReturn then
+                if  not hasDoc and not hasParam and not hasReturn
+                and not documentation.hasDescription(ast, param.text, node) then
                     local functionStart, functionFinish = guide.getRange(ast, node)
                     callback {
                         code    = 'missing-global-doc',

@@ -113,7 +113,7 @@ return function (bytes, report)
     ls.await.setSleepWaker(function (delay)
         sleeping = delay == 0
     end)
-    local co = coroutine.create(function ()
+    local co = coroutine.create(function () ---@async
         ls.await.diagnosticBudget(vm.evaluations)
         for i, uri in ipairs(options.jobs) do
             results[uri] = ls.feature.diagnostic(uri)

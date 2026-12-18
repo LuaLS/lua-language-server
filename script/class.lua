@@ -417,6 +417,7 @@ function M.new(name, tbl)
                 return instance
             end
         elseif type(name) == 'table' then
+            ---@cast name Class.Base
             class = name
             name = class.__name
         else

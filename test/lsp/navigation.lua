@@ -10,7 +10,9 @@ require 'language-server.capability.language-features.document-highlight'
 assert(ls.capability.serverCapabilities.typeDefinitionProvider)
 assert(ls.capability.serverCapabilities.documentHighlightProvider)
 
-for _, encoding in ipairs { 'utf-16', 'utf-8' } do
+---@type Encoder.Encoding[]
+local encodings = { 'utf-16', 'utf-8' }
+for _, encoding in ipairs(encodings) do
     local root = test.rootUri / ('navigation-' .. encoding)
     local scope <close> = ls.scope.create('navigation-' .. encoding, root)
     local kinds = ls.spec.DocumentHighlightKind

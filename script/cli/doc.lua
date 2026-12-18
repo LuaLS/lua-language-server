@@ -159,6 +159,10 @@ local function collect(sections, root, scope, uri, document)
     end
 end
 
+---@param sections table<string, CLI.Doc.Section>
+---@param path string
+---@return string
+---@return string
 local function render(sections, path)
     local docs, lines = {}, {}
     for _, key in ipairs(ls.util.getTableKeys(sections, true)) do

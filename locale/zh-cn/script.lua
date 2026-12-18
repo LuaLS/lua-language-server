@@ -35,6 +35,7 @@ return {
     ["Expected `->`."] = "缺少 `->`。",
     ["Expected `:`."] = "缺少 `:`。",
     ["Expected `then`."] = "缺少 `then`。",
+    ["Expected a comma or a closing delimiter in the function type."] = "函数类型中缺少逗号或右括号。",
     ["Global variable in lowercase initial, Did you miss `local` or misspell it?"] = "全局变量以小写字母开头，是否遗漏了 `local` 或拼写有误？",
     ["Invalid escape sequence."] = "无效的转义序列。",
     ["Invalid global (`_ENV` is `nil`)."] = "全局变量无效，`_ENV` 为 `nil`。",

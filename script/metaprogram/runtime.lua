@@ -13,6 +13,7 @@ local function clear(cache)
     for key in pairs(cache) do cache[key] = nil end
 end
 
+---@async
 local function acquire(entry, thread)
     while entry.owner do
         local current = entry.owner
@@ -80,6 +81,7 @@ end
 ---@param setup? fun(input: table, request: table)
 ---@return boolean
 ---@return any
+---@async
 function M.run(vm, entry, uri, input, setup)
     local generation, epoch = vm.generation, vm.metaEpoch
     local thread = coroutine.running()

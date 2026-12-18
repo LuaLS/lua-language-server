@@ -6,7 +6,7 @@ ls.capability.registerCapability.signatureHelpProvider = {
 }
 ls.capability.registerCapability.inlayHintProvider = { resolveProvider = true }
 
-ls.capability.register('textDocument/signatureHelp', function (server, params, task)
+ls.capability.register('textDocument/signatureHelp', function (server, params, task) ---@async
     local uri = params.textDocument.uri
     local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
     if not scope or not document or not ast or not scope.config:get(uri, 'Lua.signatureHelp.enable') then
@@ -16,6 +16,7 @@ ls.capability.register('textDocument/signatureHelp', function (server, params, t
     task:resolve(ls.feature.calls.help(scope, uri, ast, document.text, at))
 end)
 
+---@async
 local function hints(server, params, task)
     local uri = params.textDocument.uri
     local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
@@ -37,10 +38,12 @@ local function hints(server, params, task)
         else
             local target = hint.uri and scope:getDocument(hint.uri)
             local location
-            if target and target.ast and hint.source and target.ast.positions[hint.source] then
+            local source = hint.source
+            local snapshot = target?.ast
+            if target and snapshot and source and snapshot.positions[source] then
                 location = {
                     uri = hint.uri,
-                    range = target:makeLSPConverter(server.positionEncoding):range(guide.getRange(target.ast, hint.source)),
+                    range = target:makeLSPConverter(server.positionEncoding):range(guide.getRange(snapshot, source)),
                 }
             end
             results[#results+1] = {

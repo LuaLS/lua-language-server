@@ -277,11 +277,13 @@ function M.install(env, param, node, range, declaration)
                 local key = id .. '#' .. position
                 if seen[key] then return end
                 seen[key] = true
-                local file = signature.uri
-                local source = file and vm.files[file]
-                local graph = source and vm:getBindings(file)
-                if graph and signature.node then
-                    local call = wrapCall(param, id, node, source, graph, signature.node)
+                local file, target = signature.uri, signature.node
+                if not file or not target then return end
+                local source = vm.files[file]
+                if not source then return end
+                local graph = vm:getBindings(file)
+                if graph then
+                    local call = wrapCall(param, id, node, source, graph, target)
                     results[#results+1] = { call, position }
                 end
             end, param.getCallable, param.nodes?.calls)

@@ -1102,6 +1102,45 @@ TEST [[
 }
 
 TEST [[
+---@type string, number pair
+---@generic K # key
+---@vararg K extra
+]] {
+    tree = { kind = 'chunk', { kind = 'cat-type',
+        { kind = 'cat-name', data = 'string' }, { kind = 'cat-name', data = 'number' }, { kind = 'cat-tail', data = 'pair' },
+    }, { kind = 'cat-generic',
+        { kind = 'cat-type-parameter', { kind = 'cat-entry-name', data = 'K' } }, { kind = 'cat-tail', data = 'key' },
+    }, { kind = 'cat-vararg', { kind = 'cat-name', data = 'K' }, { kind = 'cat-tail', data = 'extra' } },
+    },
+}
+
+TEST [[
+---@class Child: Parent description
+---@alias Key string description
+---@cast value Key description
+]] {
+    tree = { kind = 'chunk', { kind = 'class', data = 'Child',
+        { kind = 'cat-name', data = 'Parent' }, { kind = 'cat-tail', data = 'description' },
+    }, { kind = 'cat-alias', { kind = 'cat-entry-name', data = 'Key' },
+        { kind = 'cat-name', data = 'string' }, { kind = 'cat-tail', data = 'description' },
+    }, { kind = 'cat-cast', { kind = 'read', data = 'value' },
+        { kind = 'cat-cast-item', { kind = 'cat-name', data = 'Key' } }, { kind = 'cat-tail', data = 'description' },
+    } },
+}
+
+TEST [[
+---@type table [playerId] = data
+---@type T [K]
+---@type T[K]
+]] {
+    tree = { kind = 'chunk', { kind = 'cat-type', { kind = 'cat-name', data = 'table' },
+        { kind = 'cat-tail', data = '[playerId] = data' },
+    }, { kind = 'cat-type', { kind = 'cat-index', { kind = 'cat-name', data = 'T' }, { kind = 'cat-name', data = 'K' } },
+    }, { kind = 'cat-type', { kind = 'cat-index', { kind = 'cat-name', data = 'T' }, { kind = 'cat-name', data = 'K' } },
+    } },
+}
+
+TEST [[
 ---@param item string item description
 ---@see module.sub @ related module
 ]] {
@@ -1286,6 +1325,18 @@ TEST [[
         } },
         { kind = 'cat-name', data = 'number' },
     } } },
+}
+
+TEST [[
+---@cast msg {id: integer}
+]] {
+    tree = { kind = 'chunk', { kind = 'cat-cast', { kind = 'read', data = 'msg' },
+        { kind = 'cat-cast-item', { kind = 'cat-table',
+            { kind = 'cat-table-field',
+                { kind = 'cat-entry-name', data = 'id' }, { kind = 'cat-name', data = 'integer' },
+            },
+        } },
+    } },
 }
 
 TEST [[

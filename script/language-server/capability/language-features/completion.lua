@@ -52,6 +52,7 @@ ls.capability.register('textDocument/completion', function (server, params, task
     -- 让已经排队的编辑和取消先到达，再取当前快照。
     ls.await.sleep(0)
     local added = 0
+    ---@async
     local function collect(stable)
         local zone <close> = ls.tracy and ls.tracy.zone('completion.response')
         return ls.feature.completion(uri, offset, {
@@ -100,6 +101,9 @@ ls.capability.register('textDocument/completion', function (server, params, task
     local batch = resolve.begin(server, document, scope, offset + added)
 
     -- 客户端会自行跟踪输入中的前缀。编辑范围要投影回请求发出时的文本。
+    ---@param first integer
+    ---@param last integer
+    ---@return LSP.Range
     local function range(first, last)
         if added == 0 or last <= offset then
             return converter:range(first, last)
@@ -175,7 +179,12 @@ ls.capability.register('textDocument/completion', function (server, params, task
         return
     end
 
-    task:resolve(lspItems)
+    if  batch.labelDetails and batch.documentation
+    and (trigger == '.' or trigger == ':' or params.context?.triggerKind == 3) then
+        task:resolve { items = lspItems, isIncomplete = true }
+    else
+        task:resolve(lspItems)
+    end
 end)
 
 ls.capability.register('completionItem/resolve', function (server, params, task)

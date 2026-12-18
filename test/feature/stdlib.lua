@@ -1,6 +1,7 @@
 local parse = require 'parser'.parse
 local builder = require 'scope.meta-builder'
 
+---@type ('Lua 5.1' | 'Lua 5.2' | 'Lua 5.3' | 'Lua 5.4' | 'Lua 5.5' | 'LuaJIT')[]
 local runtimes = { 'Lua 5.1', 'Lua 5.2', 'Lua 5.3', 'Lua 5.4', 'Lua 5.5', 'LuaJIT' }
 local libraries = { 'coroutine', 'package', 'string', 'table', 'math', 'bit32', 'bit', 'io', 'os', 'debug', 'utf8', 'jit', 'io.stdout' }
 
@@ -237,6 +238,13 @@ for k, v in pairs(t) do end
         checkReturns(vm, version, expression, ...)
     end
     local count = index == 2 and 'integer' or 'nil'
+    for _, format in ipairs { '*t', '!*t' } do
+        for _, field in ipairs { 'year', 'month', 'day', 'hour', 'min', 'sec', 'wday', 'yday' } do
+            check("os.date('{}').{}" % { format, field }, 'integer')
+        end
+    end
+    check('os.date()', 'string')
+    check("os.date('%Y')", 'string')
     check("type('text')", '"string"')
     check('type(1)', '"number"')
     if index == 6 then
@@ -306,6 +314,7 @@ if type(arg) == '<??>' then end
         local file = assert(ls.file.get(uri))
         ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
         assert(scope:awaitSnapshot(uri))
+        ---@async
         local function checkOptions(position, options)
             local expected, actual = {}, {}
             for name in options:gmatch('%w+') do

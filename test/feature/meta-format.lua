@@ -11,6 +11,7 @@ return run
     local source = rules .. '\n---@tag $Format ftm\nfunction printf(fmt, ...) end'
     local file <close> = ls.file.setServerText(library, source)
     assert(scope:awaitSnapshot(library))
+    ---@async
     local function check(target, code, spelling)
         local count = 0
         for _, diag in ipairs(ls.feature.diagnostic(target)) do

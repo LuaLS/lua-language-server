@@ -247,6 +247,60 @@ for _, expected in ipairs { 'integer', 'string', 'any', 'integer' } do
     lt.assertEquals(ls.vm.viewValue(vm:evaluateDeclaration(uri, declaration)), expected)
 end
 
+do
+    local events = [[
+---@class BaseBus
+---@field listen fun(self: BaseBus, name: string, callback: fun(payload: string))
+---@class Bus: BaseBus
+---@field listen fun(self: Bus, name: 'ready', callback: fun(payload: integer))
+---@type Bus
+local bus
+]]
+    expectInput(events .. "bus:listen('ready', function(input) return input end)", 'integer')
+    expectInput(events .. "bus:listen('other', function(input) return input end)", 'string')
+    vm:publish('events.lua', parse([[
+---@class Bus
+---@field listen fun(self: Bus, name: 'pause', callback: fun(payload: boolean))
+]]))
+    expectInput(events .. "bus:listen('pause', function(input) return input end)", 'boolean')
+    expectInput(events .. "bus:listen('ready', function(input) return input end)", 'integer')
+    vm:publish('events.lua', nil)
+    expectInput(events .. "bus:listen('pause', function(input) return input end)", 'string')
+end
+
+do
+    local events = [[
+---@alias Listener fun(input: integer, ...)
+---@alias OtherListener fun(input: string, ...)
+---@class BaseBus
+---@field listen fun(self: self, name: string, callback: Listener)
+---@class Bus: BaseBus
+---@field listen fun(self: self, name: string, callback: Listener)
+---@type Bus
+local bus
+bus:listen('other', function(input) return input end)
+]]
+    expectInput(events, 'integer')
+    expectInput(events:gsub('callback: Listener', 'callback: OtherListener', 1), 'any')
+end
+
+do
+    local events = [[
+---@declareclass name
+---@param name string
+local function define(name) end
+---@class BaseBus
+---@field on fun(self: self, event: string, callback: fun(data: string))
+---@class Bus: BaseBus
+---@field on fun(self: Bus, event: 'ready', callback: fun(data: integer))
+local bus = define('Bus')
+]]
+    expectInput(events .. "bus:on('ready', function(input) return input end)", 'integer')
+    expectInput(events .. "bus.on(bus, 'ready', function(input) return input end)", 'any')
+    local direct = events:gsub('Bus: BaseBus', 'Bus\n---@field on fun(self: self, event: "reset", callback: fun(data: boolean))')
+    expectInput(direct .. "bus:on('reset', function(input) return input end)", 'boolean')
+end
+
 expectInput([[
 ---@param callback fun(event: integer)
 local function on(callback) end

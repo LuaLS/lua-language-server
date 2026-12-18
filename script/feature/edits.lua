@@ -75,12 +75,16 @@ function M.solve(ast, start, finish)
             local left = ast.first[node]
             local right = ast.next[left]
             local part = defaultOperation(ast, node)
-            if part == left then
-                local at = guide.getRange(ast, ast.next[ast.first[left]])
+            if part and part == left then
+                local operand = ast.next[ast.first[left]]
+                if not operand then return nil end
+                local at = guide.getRange(ast, operand)
                 return { at, last }
             end
             if part and part == right then
-                local _, at = guide.getRange(ast, ast.first[right])
+                local operand = ast.first[right]
+                if not operand then return nil end
+                local _, at = guide.getRange(ast, operand)
                 return { first, at }
             end
         end

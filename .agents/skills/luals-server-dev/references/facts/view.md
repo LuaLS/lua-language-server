@@ -52,3 +52,10 @@
 - 证据：`test/feature/partial-signature.lua` 对照查询前后的原签名、调用结果与诊断，并替换跨文件来源验证冲突和恢复。另见 `test/feature/hover.lua` 的 wrap。
 - 代码：`script/vm/ast.lua` 的 getCandidateSignature 和 `script/vm/signature.lua` 的 signatureForDisplay。占位只进入展示副本。
 - 状态：成立。
+
+## 函数头范围与补全详情（2026-12-18）
+
+- 断言：函数体的控制关键字不展示函数签名。可解析 Markdown 的客户端能在输入成员前缀后查看签名、文档和类字段。相同声明的重复签名折叠，参数类型不同的重载仍分别保留。
+- 证据：`test/feature/hover.lua`、`test/lsp/completion.lua`、`test/feature/completion-vm.lua`。在 DM44 的 Insiders 窗口输入成员前缀，确认候选右侧类型、函数中文说明、接受补全和随后的参数提示。CLI 对同一会话的控制关键字查询无悬浮结果。
+- 代码：`script/feature/hover.lua`、`script/feature/documentation.lua`、`script/feature/completion/metadata.lua`、`script/language-server/capability/language-features/completion-resolve.lua`。
+- 状态：定向测试和编辑器复查通过。

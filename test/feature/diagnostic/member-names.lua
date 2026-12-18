@@ -1,3 +1,4 @@
+---@async
 local function checkInvisible(marks, uri)
     local found = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do

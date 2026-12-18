@@ -2,6 +2,7 @@
 
 ---@class VM.Signature
 ---@field [table] boolean?
+---@field fieldDepth? integer # 合并函数字段时相对首个声明的继承深度
 ---@field uri? Uri
 ---@field node? integer # 创建该函数值的函数字面量或函数类型注解
 ---@field name? string
@@ -1960,6 +1961,9 @@ end
 ---@param value? VM.Value
 ---@return boolean
 function ls.vm.isAsyncCallback(value)
+    if ls.vm.asType(value)?.aliases then
+        value = ls.vm.expandAliases(value)
+    end
     local union = ls.vm.asUnion(value)
     if union then
         for _, member in union:each() do

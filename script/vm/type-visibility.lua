@@ -49,9 +49,12 @@ end
 ---@param bindings integer[]
 ---@param priority integer
 ---@param localOnly? boolean
+---@return true? pending
 local function addFactoryClasses(vm, classes, name, source, bindings, priority, localOnly)
+    local pending
     for _, binding in ipairs(bindings) do
-        local candidate = vm:getFactoryClass(source, binding, name)
+        local candidate, retry = vm:getFactoryClass(source, binding, name)
+        pending = pending or retry
         if candidate then
             if vm.files[source]?.kind[candidate.node] == 'string' then
                 if not localOnly then
@@ -70,13 +73,16 @@ local function addFactoryClasses(vm, classes, name, source, bindings, priority, 
             end
         end
     end
+    return pending
 end
 
 ---@param vm VM
 ---@param name string
 ---@param view? Uri
 ---@return VM.TypeDeclaration[]
+---@return true? pending
 local function globalClasses(vm, name, view)
+    local pending
     local limit = rootOf(vm, view).priority
     local classes = {}
     for source, nodes in pairs(vm:getClassDeclarations(name) or {}) do
@@ -89,12 +95,12 @@ local function globalClasses(vm, name, view)
         for source, bindings in pairs(vm.declarations['factory-call:' .. name] or {}) do
             local priority = rootOf(vm, source).priority
             if priority <= limit then
-                addFactoryClasses(vm, classes, name, source, bindings, priority)
+                pending = addFactoryClasses(vm, classes, name, source, bindings, priority) or pending
             end
         end
     end
     table.sort(classes, comesBefore)
-    return classes
+    return classes, pending
 end
 
 --- 按已绑定的类节点查成员，读取处的同名别名或局部类不能改变原绑定。
@@ -106,7 +112,7 @@ function VM:getBoundClasses(uri, source, node)
     local name = assert(self.files[source]).data[node]
     for _, id in ipairs(self.fileDeclarations[source]?['class:' .. name] or {}) do
         if id == node then
-            return globalClasses(self, name, uri)
+            return (globalClasses(self, name, uri))
         end
     end
     local declarations = self:getTypeDeclarations(source, name)
@@ -118,6 +124,7 @@ end
 ---@param name string
 ---@return VM.TypeDeclaration[] declarations
 ---@return boolean isClass
+---@return true? pending
 function VM:getTypeDeclarations(uri, name)
     self:observeTypeName(uri, name)
     local locals = uri and self:getBindings(uri)?.localTypes?[name]
@@ -128,15 +135,16 @@ function VM:getTypeDeclarations(uri, name)
             local target = ast.kind[node] == 'class' and classes or aliases
             collect(target, uri, { node }, rootOf(self, uri).priority)
         end
+        local pending
         local bindings = self.fileDeclarations[uri]?['factory-call:' .. name]
         if #classes > 0 and bindings then
-            addFactoryClasses(self, classes, name, uri, bindings, rootOf(self, uri).priority, true)
+            pending = addFactoryClasses(self, classes, name, uri, bindings, rootOf(self, uri).priority, true)
         end
-        return #classes > 0 and classes or aliases, #classes > 0
+        return #classes > 0 and classes or aliases, #classes > 0, pending
     end
 
     local root = rootOf(self, uri)
-    local classes = globalClasses(self, name, uri)
+    local classes, pending = globalClasses(self, name, uri)
     local classPriority = classes[1]?.priority
     local aliases = {}
     local selected
@@ -160,9 +168,9 @@ function VM:getTypeDeclarations(uri, name)
     end
     if #aliases > 0 then
         table.sort(aliases, comesBefore)
-        return aliases, false
+        return aliases, false, pending
     end
-    return classes, #classes > 0
+    return classes, #classes > 0, pending
 end
 
 --- 收集当前位置可见的类和别名名称。

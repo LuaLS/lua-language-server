@@ -56,6 +56,13 @@ local function findHoverNode(ast, offset)
         if hoverKinds[kind] or body == 'cat-enum-values' or body == 'cat-enum-keys' then
             local start, finish = guide.getRange(ast, nodeId)
             if start <= offset and offset <= finish then
+                if kind == 'function' then
+                    local params = ast.first[nodeId]
+                    if not params then goto continue end
+                    local _, headerEnd = guide.getRange(ast, params)
+                    finish = headerEnd
+                    if offset > finish then goto continue end
+                end
                 if  not found
                 or  finish - start < foundFinish - foundStart
                 or  finish - start == foundFinish - foundStart and start > foundStart
@@ -64,6 +71,7 @@ local function findHoverNode(ast, offset)
                 end
             end
         end
+        ::continue::
     end
     if found then
         return found, foundStart, foundFinish

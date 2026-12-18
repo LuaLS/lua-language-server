@@ -710,6 +710,7 @@ ls.feature.provider.definition(function (param, action)
         if not definitions then
             return
         end
+        ---@type Range
         local originRange = { originStart, originFinish }
         for uri, nodes in pairs(definitions) do
             local ast = param.vm.files[uri]
@@ -734,6 +735,7 @@ ls.feature.provider.definition(function (param, action)
         value = param.vm:evaluate(param.uri, nodeId)
     end
     local originStart, originFinish = guide.getRange(param.snapshot, nodeId)
+    ---@type Range
     local originRange = { originStart, originFinish }
     local kind = param.snapshot.kind[nodeId]
     eachValueSource(value, kind == 'read' or declarationKinds[kind] == true, function (uri, source)

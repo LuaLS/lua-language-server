@@ -11,29 +11,29 @@ function os.clock() end
 
 ---@class Lua.OsDate
 ---#DES 'osdate.year'
----@field year  integer|string
+---@field year  integer
 ---#DES 'osdate.month'
----@field month integer|string
+---@field month integer
 ---#DES 'osdate.day'
----@field day   integer|string
+---@field day   integer
 ---#DES 'osdate.hour'
----@field hour  integer|string
+---@field hour  integer
 ---#DES 'osdate.min'
----@field min   integer|string
+---@field min   integer
 ---#DES 'osdate.sec'
----@field sec   integer|string
+---@field sec   integer
 ---#DES 'osdate.wday'
----@field wday  integer|string
+---@field wday  integer
 ---#DES 'osdate.yday'
----@field yday  integer|string
+---@field yday  integer
 ---#DES 'osdate.isdst'
 ---@field isdst boolean
 
 ---#DES 'os.date'
 ---@overload fun(format: "*t"|"!*t", time?: integer):Lua.OsDate
----@overload fun(format?: string, time?: integer):string
 ---@param format? string
 ---@param time?   integer
+---@return string
 ---@nodiscard
 function os.date(format, time) end
 

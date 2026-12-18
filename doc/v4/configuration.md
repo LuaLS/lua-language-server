@@ -160,6 +160,8 @@ local getLimit = obj -> obj?.limit ?? limit
 
 `diagnostics.severity` 和 `diagnostics.neededFileStatus` 可以逐个 ID 覆盖。`diagnostics.disable` 和源码抑制注解支持 `*`。普通的无参数抑制不会隐藏编译期错误。确实需要抑制某个语法错误时，写出带 `syntax-` 前缀的 ID。旧名见[迁移表](README.md#普通诊断-id-对照)。
 
+语法诊断中，只有导致 Lua 代码无法编译的问题才是 `Error`。注解写错会报告 `Warning`，诊断 ID 仍以 `syntax-` 开头。
+
 同一层中，精确 ID 优先于通配符。需要启用或禁用单行检查时，可以将抑制注解放到目标行之前。
 
 ```lua

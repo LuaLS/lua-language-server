@@ -1178,3 +1178,27 @@
 - 证据：`test/feature/diagnostic-vm.lua` 中的 unreachable-code 用例。
 - 代码：`script/vm/flow.lua` 和 `script/feature/diagnostic/providers/unreachable-code.lua`。
 - 状态：成立。
+
+## 读点顺序和跨方法写入（2026-12-18）
+
+- `test/vm/narrowing.lua` 中，转换为可空字符串后判真，分支内得到字符串。交换顺序，分支内仍为可空字符串。
+- `test/feature/diagnostic-vm.lua` 复核直接写入再读取可空字段、跨调用及条件合流。动态键写入同一表后，另一方法读取不再确定为空。另一类的同名空表仍报判空。
+- 同一套件覆盖表中回调的延迟初始化、提前传出、终止守卫与可替换处理器。已有未注解参数只排除一种运行时类型的用例仍报判空。
+
+## 闭包读取重赋值的未注解形参（2026-12-18）
+
+- `test/vm/narrowing.lua` 中，形参先由函数返回的整数覆盖，再根据条件赋值为 2，闭包的读值为 `integer | 2`。若同一个形参仅在条件内重写，或者闭包在重写之前传出，唯一直接调用传入的字符串仍是可达来源。修复前条件重写错误地把入口字符串读成 `nil`。
+- `test/feature/diagnostic-vm.lua` 中，将已归一化的形参传给要求数字的函数不报告错误。回调传出后再将形参清空，回调中的实参仍报告 `type-param-mismatch`。
+- `script/vm/flow-read.lua` 按每次函数调用登记形参，沿用闭包的初始化证明。保留入口来源时，`script/vm/semantic.lua` 在读点查询形参值。普通局部声明仍需检查控制流回边。
+
+## 闭包保护外层晚写的字段（2026-12-18）
+
+- `test/feature/diagnostic-vm.lua` 中，闭包先判断计时器和移动器再访问，各有一处外层同名写入。修改前共五条缺字段，修改后只保留分支外未保护的读点。比较两侧互换、提前返回和对象别名均可识别。错别字、不同对象、同层提前读取、写入空值、重绑、清空和调用使保护失效的反例仍报告。
+- `test/vm/narrowing.lua` 中，回调先传出，外层才把字段赋为 42。判空处读作 `unknown`，真分支读作 `truly`。只放宽诊断时真分支曾误算为 `never`。
+
+## 局部变量之间的直接赋值（2026-12-18）
+
+- 断言：先判空再把源局部变量写入另一个带可空声明的局部变量，写入路径保留非空事实。循环内找不到替代值就退出时，退出路径不参与后续读点的合流。来源可能被清空、写入被绕过、闭包写入来源，以及目标事后被清空时仍保留相应的可空性。
+- 证据：`test/vm/narrowing.lua` 的 replacement 与 name，`test/feature/diagnostic-vm.lua` 的 refresh 与 nextRow。
+- 代码：`script/vm/flow.lua` 的 addTargetWrite 和 factOnEdge。
+- 状态：定向测试通过。

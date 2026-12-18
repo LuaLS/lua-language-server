@@ -29,7 +29,7 @@ local function compare()
     local graph = assert(vm:getGraph(uri))
     assert(not vm.previousFlows[uri])
     local fresh = ls.vm.create()
-    fresh:publish(uri, parser.parse(file:getText()))
+    fresh:publish(uri, parser.parse(assert(file:getText())))
     local expected = assert(fresh:getGraph(uri))
     lt.assertEquals(graph.definitions, expected.definitions)
     lt.assertEquals(graph.returnFlows, expected.returnFlows)
@@ -208,7 +208,7 @@ end
 ]])
 a = functions()
 local function pairWrites(graph)
-    local ast = vm.files[uri]
+    local ast = assert(vm.files[uri])
     local x = ast.first[graph.returnFlows[a].returns[1]]
     local y = ast.next[x]
     local writes = assert(graph.fieldReadWrites[x])
@@ -235,7 +235,7 @@ end
 ]])
 a = functions()
 local function orderedWrites(graph)
-    local ast = vm.files[uri]
+    local ast = assert(vm.files[uri])
     local result = ast.first[graph.returnFlows[a].returns[1]]
     local first
     for i = 1, 3 do
@@ -274,7 +274,7 @@ do
     edit(#code, 0, 0, 'local n = 3')
     after = compare()
     assert(before.returnFlows[a] == after.returnFlows[a])
-    local ast = vm.files[uri]
+    local ast = assert(vm.files[uri])
     local first = ast.first[after.returnFlows[a].returns[1]]
     local last = ast.next[first]
     lt.assertEquals(vm:evaluate(uri, first), 20)

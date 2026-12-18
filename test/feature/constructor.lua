@@ -149,6 +149,7 @@ New = require 'class'.new
     local function at(token)
         return assert(text:find(token, 1, true))
     end
+    ---@async
     local function hover(token, expected)
         local result = assert(ls.feature.hover(uri, at(token)), token)
         assert(result.value:find(expected, 1, true), token .. ' ' .. result.value)

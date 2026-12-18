@@ -589,6 +589,7 @@ function M.toPaths(self, path)
     return paths
 end
 
+---@async callback
 ---@param self Glob.Instance
 ---@param root? string
 ---@param callback? fun(path: string)

@@ -12,11 +12,12 @@ file:setClientText(code, 7)
 require 'language-server.capability.lifecycle-messages.initialize'
 
 ---@async
-local function client(properties, markdown)
+local function client(properties, markdown, labels)
     local server = languageServer.create()
     local result = harness.invoke('initialize', {
         capabilities = { textDocument = { completion = { completionItem = {
             resolveSupport = properties and { properties = properties },
+            labelDetailsSupport = labels,
             documentationFormat = markdown and { 'markdown', 'plaintext' } or { 'plaintext' },
         } } } },
     }, 'utf-16', server)
@@ -54,15 +55,18 @@ local eager = assert(candidate(client()))
 lt.assertEquals(eager.detail, '42')
 lt.assertEquals(eager.documentation, '---Variable docs.')
 lt.assertEquals(eager.data, nil)
+lt.assertEquals(eager.labelDetails, nil)
 assert(eager.sortText)
 for _, fields in ipairs { { 'documentation' }, { 'detail' }, { 'detail', 'documentation' } } do
-    local server = client(fields, true)
+    local server = client(fields, true, true)
     local item = assert(candidate(server))
+    lt.assertEquals(item.labelDetails, { description = '42' })
     assert(item.data and not item.metadata)
     lt.assertEquals(item.detail == nil, ls.util.arrayHas(fields, 'detail'))
     lt.assertEquals(item.documentation == nil, ls.util.arrayHas(fields, 'documentation'))
     local resolved = resolve(server, item)
-    lt.assertEquals(resolved.documentation, { kind = 'markdown', value = eager.documentation })
+    lt.assertEquals(resolved.documentation, { kind = 'markdown', value = 'Variable docs.' })
+    lt.assertEquals(resolved.labelDetails, item.labelDetails)
     lt.assertEquals(resolved.detail, eager.detail)
     lt.assertEquals(resolved.sortText, eager.sortText)
     lt.assertEquals(resolved.textEdit, eager.textEdit)
@@ -366,6 +370,50 @@ do
     lt.assertEquals(resolve(server, stale), stale)
     assert(query(3, 18).getName)
     assert(scope.vm.files[uri] ~= ast)
+end
+
+do
+    local editor = client({ 'detail', 'documentation' }, true, true)
+    local body = [[
+---@class Channel
+---@field state integer
+local Channel = {}
+--- 读取消息。
+---@param id integer
+---@return string
+function Channel.get(id) end
+local api = { channel = Channel, version = 1 }
+api.version = 'updated'
+]]
+    ---@async
+    local function query(text, trigger, name)
+        file:setClientText(body .. text, file.clientVersion + 1)
+        local list = harness.invoke('textDocument/completion', {
+            textDocument = { uri = uri },
+            position = { line = 9, character = #text },
+            context = trigger and { triggerKind = 2, triggerCharacter = trigger } or { triggerKind = 3 },
+        }, 'utf-16', editor)
+        assert(list.isIncomplete)
+        for _, item in ipairs(list.items) do
+            if item.label == name or item.label == name .. '(id)' then
+                assert(item.labelDetails and not item.documentation)
+                return resolve(editor, item)
+            end
+        end
+        return nil
+    end
+    local method = assert(query('return Channel.', '.', 'get'))
+    lt.assertEquals(method.labelDetails.description, '→ string')
+    lt.assertEquals(method.documentation.value, '读取消息。')
+    local filtered = assert(query('return Channel.ge', nil, 'get'))
+    lt.assertEquals(filtered.documentation, method.documentation)
+    lt.assertEquals(filtered.detail, method.detail)
+    local field = assert(query('return api.', '.', 'channel'))
+    lt.assertEquals(field.labelDetails.description, 'Channel')
+    assert(field.documentation.value:find('state: integer', 1, true))
+    local version = assert(query('return api.', '.', 'version'))
+    lt.assertEquals(version.labelDetails.description, 'string')
+    lt.assertEquals(version.detail, '"updated"')
 end
 
 scope.config:set(scope.uri, 'Lua.completion.enable', false)

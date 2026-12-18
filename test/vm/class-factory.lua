@@ -38,6 +38,37 @@ end
 count('Example', 0)
 publish('factory.lua', factory)
 count('Example', 1)
+do
+    publish('retry.lua', [[
+local M = Define('ignored', 'Retry')
+function M:get() return 1 end
+]])
+    publish('read-retry.lua', [[
+---@class Retry
+local Retry = {}
+---@type Retry
+local item
+return item.get
+]])
+    local uri = 'retry.lua'
+    local graph = assert(vm:getBindings(uri))
+    local binding = vm.fileDeclarations[uri]['factory-call:Retry'][1]
+    local call = assert(graph.declaredInitializers[binding])
+    local callee = vm.files[uri].first[call]
+    -- 解析工厂自身时，嵌套的类型查询暂时不能再次求值同一节点。
+    vm:withEvaluation(function (context)
+        context.active[uri] = { [callee] = true }
+        assert(not vm:getFactoryClass(uri, binding))
+        local _, ready = vm:getMainReturn('read-retry.lua')
+        assert(not ready)
+        context.active[uri] = nil
+    end)
+    count('Retry', 2)
+    local method, complete = vm:getMainReturn('read-retry.lua')
+    assert(complete and ls.vm.isSignature(method))
+    assert(vm:getClassFieldDefinitions('read.lua', 'Retry', 'get'))
+end
+
 count('ignored', 0)
 assert(vm:getTypeCompletionNames('read.lua').Example)
 local function expect(uri, expected)
@@ -47,6 +78,43 @@ local function expect(uri, expected)
 end
 expect('source.lua', 'Example')
 expect('read.lua', 'integer')
+do
+    publish('a-reset.lua', [[
+---@class SplitStore
+local M = Define('ignored', 'SplitStore')
+function M:clear()
+    self.values = {}
+end
+]])
+    publish('b-init.lua', [[
+---@class SplitStore
+local M = Define('ignored', 'SplitStore')
+function M:__init()
+    ---@type string[]
+    self.values = {}
+end
+]])
+    publish('use-store.lua', [[
+---@type SplitStore
+local store
+return store.values[1]
+]])
+    expect('use-store.lua', 'string')
+    publish('unrelated.lua', [[local other = unknown('SplitStore')]])
+    expect('use-store.lua', 'string')
+    publish('child-store.lua', [[
+---@class ChildStore: SplitStore
+local M = Define('ignored', 'ChildStore')
+function M:clear()
+    self.values = {}
+end
+---@type ChildStore
+local store
+return store.values[1]
+]])
+    expect('child-store.lua', 'nil')
+end
+
 local function check(name, expected, owner)
     local value = ls.vm.evaluateNamedType(vm, 'read.lua', 'Example')
     local field, complete, status = ls.vm.evaluateTypeField(vm, value, name, 'read.lua')

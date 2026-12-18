@@ -99,7 +99,7 @@ async function run() {
             workspace: { configuration: true },
             textDocument: { publishDiagnostics: {}, completion: {
                 dynamicRegistration: true, completionItem: {
-                    snippetSupport: true, documentationFormat: ['markdown'],
+                    snippetSupport: true, documentationFormat: ['markdown'], labelDetailsSupport: true,
                     resolveSupport: { properties: ['detail', 'documentation'] },
                 },
             } },
@@ -122,9 +122,10 @@ async function run() {
     })
     const item = items.find(x => x.label === 'selection')
     assert.ok(item.data && !item.detail && !item.documentation)
+    assert.equal(item.labelDetails.description, '42')
     const details = await request('completionItem/resolve', item)
     assert.equal(details.detail, '42')
-    assert.deepEqual(details.documentation, { kind: 'markdown', value: '---Variable docs.' })
+    assert.deepEqual(details.documentation, { kind: 'markdown', value: 'Variable docs.' })
     assert.deepEqual(await request('completionItem/resolve', item), details)
     // Split a UTF-8 character across writes and deliver the next edit in the same chunk.
     const first = Buffer.from('Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n' + changeFrame(21, 18, 20, '5 -- 注释'))
@@ -163,7 +164,7 @@ async function run() {
     editWord(5, 11, 11, 'c')
     const resolved = await request('completionItem/resolve', growing)
     assert.equal(resolved.detail, '63')
-    assert.equal(resolved.documentation.value, '---Variable docs.')
+    assert.equal(resolved.documentation.value, 'Variable docs.')
     notify('textDocument/didSave', { textDocument })
     await hover('selec')
     assert.deepEqual(await request('completionItem/resolve', growing), growing)

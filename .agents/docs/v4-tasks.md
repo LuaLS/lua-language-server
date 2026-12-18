@@ -32,6 +32,15 @@
 - [x] 完成 [Windows 与 Linux 空闲内存回收实验](./v4-idle-trim.md)。对比系统堆回收、主线程小对象池重排及两者组合，核对编辑后的页数、延长空闲与首次补全。实验后已在 Windows、使用 glibc 的 Linux 和 macOS 启用系统堆回收，保留原有小对象池分配顺序。[空闲回收测试](../../test/lsp/idle-gc.lua)覆盖触发时机、调用失败和旧宿主兼容。
 
 - [x] [会话内存统计](v4-design.md#会话内存统计)覆盖所有常驻线程和临时诊断线程。状态栏、日志和 CLI 采用相同的 Lua 堆合计，进程指标单列。[会话测试](../../test/tools/session.mjs)核对逐线程求和，[诊断测试](../../test/feature/diagnostic/parallel.lua)覆盖完成与取消后的清理。
+- [x] 状态栏中的 Lua 内存和进程常驻内存按整数 MiB 显示，保留原始统计精度。
+- [x] [全局类表](../../openspec/specs/ast-snapshot/spec.md#scenario-全局表跨文件保留绑定的类)在跨文件引用、重复入口和嵌套字段中保留类型。直接绑定类声明的目标免于小写全局诊断。
+- [x] [跨文件全局声明](../../openspec/specs/ast-snapshot/spec.md#scenario-跨文件全局声明的类型优先级)优先采用明确的类型。项目模块加载函数仅声明返回 `unknown` 时保留标准库的 `Lua.Module<T>` 签名。同文件的覆盖仍按读点生效，VM 不按函数名分派。
+- [x] 按规则和源码位置[复核客户端全量诊断](diagnostic-history.md#2026-12-18-客户端全量诊断复核)。修复共享环境声明、嵌套普通表连续写入、类接收者、注解尾注和可证明的读点误报。复测时间与内存。
+- [x] [继承的同名函数字段共同提供重载](../../openspec/specs/luacats-named-type-merging/spec.md#requirement-继承的同名函数字段共同提供重载)。专用事件命中后保留子类的回调约束，其他事件使用父类签名。
+- [x] 对照 V3 3.19.4 核对 [meta 文件的诊断豁免](../../openspec/specs/diagnostic-configuration/spec.md#requirement-声明文件中的宿主约定)。恢复未用函数、未用变参与跨文件宿主全局约定的两条豁免，保留普通 Lua 空函数的检查。
+- [x] [闭包判空后读取外层稍后写入的字段](../../openspec/specs/ast-snapshot/spec.md#scenario-闭包判空后读取外层稍后写入的字段)只放宽字段存在性检查，保留读点求值和未保护的提前读取检查。
+- [x] 核对[跨文件导出类](../../openspec/specs/ast-snapshot/spec.md#scenario-跨文件导出类与无注解调用同时写入)与全局声明的优先级，保留定义来源。在 DM44 验证函数头悬浮范围、[补全列表与候选详情](../../openspec/specs/snapshot-hover/spec.md#requirement-补全列表与候选详情)、连续输入及签名提示。
+- [ ] 继续评估生命周期、实例级写入和回调转存。实例在其他文件初始化时不能污染整个类，回调表转存后不能默认回调从未提前执行。明确继承初始化器的项目约定后再考虑扩展推断。
 
 - [x] 以 `luals` 命令行为 AI 和无 IDE 工作流提供后台工作区查询。保留无参数启动 LSP 的入口，通过初始化响应提示 `luals help`，避免把提示文字写进协议流。后台增删工作区，短命令退出后仍能复用已加载的索引。见[命令手册](../../doc/v4/cli.md)和[隔离集成测试](../../test/tools/session.mjs)。
 - [x] 验证[打开工作区默认复用会话](../../openspec/specs/command-line/spec.md#requirement-打开工作区默认复用会话)。覆盖编辑器已打开、并发首次打开、加载中重试、相对与绝对路径指向同一目标、目录检查代为打开及显式新建。核对返回编号、实例数和索引启动次数。
@@ -331,6 +340,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 在 `severity` 和 `neededFileStatus` 支持 glob，分别验证子目录和外层项目路径规则的批量覆盖、同层精确 ID 优先、重叠模式交换键顺序后结果一致、`null` 重置及移除覆盖后恢复继承。迁移 `groupSeverity`、`groupFileStatus` 的旧输入并核对 `Fallback` 和 `!`。同步设置补全、生成器、配置文档和变更说明。
 
 - [x] 确认编译期错误的 `syntax-` 前缀和[按 ID 批量抑制的规则](../../openspec/specs/diagnostic-configuration/spec.md#requirement-配置和抑制注解按诊断-id-匹配-glob)。显式 `*` 包含编译期错误，无参数禁用保留编译期错误。
+- [x] [按来源区分语法诊断级别](../../openspec/specs/diagnostic-configuration/spec.md#requirement-按来源区分语法诊断级别)。核对注解内嵌表达式、快速诊断与完整诊断、换行指令和 `@cast` 匿名表类型。
 - [x] 更新[解析错误码转换](../../script/feature/diagnostic/providers/syntax.lua)和[绑定错误](../../script/feature/diagnostic/providers/binding.lua)，同步校验、补全、快速修复、LSP 和 CLI 对外名称。语法错误码无需兼容旧名。
 - [x] 在[配置禁用列表](../../script/feature/diagnostic/init.lua#L110)与[源码抑制注解](../../script/parser/cats.lua#L621)支持 glob。核对普通诊断历史 ID 与当前 ID 的匹配，以及[单行、下一行和区间抑制](../../script/feature/diagnostic/disable.lua#L16)与精确 ID 混用时的恢复行为。覆盖 `unused-*`、`syntax-*` 和 `*`。
 
@@ -412,6 +422,16 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] [唯一读点](../../test/vm/function-context.lua#L43)已验证唯一直接调用、局部回调、增加第二处使用再撤销。展示签名不会改写通用签名。[函数声明悬浮](../../test/feature/hover.lua#L591)已展示具体参数和返回类型。
 - [ ] 对照唯一直接调用、内联回调与局部回调，补齐显式 `any`、同名遮蔽、重绑、转存、多处使用、歧义和循环依赖。
 - [ ] 按设计中的 `identity` 示例，验证函数名称在声明处和唯一读点的悬浮均展示具体的参数和返回类型，形参悬浮、字段补全及诊断使用一致的类型。增加第二处使用，检查声明处恢复通用签名、各调用处按各自实参展示。撤销第二处使用，交换查询顺序并与全新分析对照，确认未完成结果不会污染缓存。运行 VM、悬浮、补全、诊断定向测试与全量测试。
+
+## 泛型函数体的返回值检查
+
+- [x] 按[显式约束检查泛型返回值](../../openspec/specs/luacats-function-signatures/spec.md)。在[诊断测试](../../test/feature/diagnostic-vm.lua)验证闭包包装、表复制、违反约束的反例和调用点类型保留。
+- [x] 复查 DM44 的缓存包装函数与对象回收函数。缓存包装和成功返回对象的四处警告已撤回，两个无约束泛型的空返回也不再报告。对象失效时显式返回 nil 的两条警告保留。
+
+## 数组非空收窄与取队首
+
+- [x] 实现[非空事实](../../openspec/specs/snapshot-local-nil-narrowing/spec.md)与[非空数组参数匹配](../../openspec/specs/luacats-function-signatures/spec.md)。[数组回归](../../test/vm/nonempty-array.lua)覆盖局部、固定字段、循环、早退、合流、可空元素、连续移除、别名写入和用户重载。[诊断回归](../../test/feature/diagnostic-vm.lua)核对只接受非空数组的函数。
+- [x] [复查 DM44](diagnostic-history.md#2026-12-18-dm44-非空数组与取队首)。10 处直接取队首中 7 处消除 24 条警告，另 3 处有调用、回调或等待，保留 6 条。两个编号分配器的 3 条间接警告一并消除。已对比全量诊断耗时与内存。
 
 ## 签名声明的字段写入
 

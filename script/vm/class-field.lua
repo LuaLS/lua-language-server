@@ -3,6 +3,7 @@ local memberNames = require 'vm.member-names'
 local annotation = require 'vm.annotation'
 local fieldKey = require 'vm.field-key'
 local initializer = require 'vm.class-initializer'
+local fieldOverload = require 'vm.class-overload'
 local matchesDynamicField = fieldKey.matchesDynamicField
 local isDynamicFieldKey = fieldKey.isDynamicFieldKey
 
@@ -110,13 +111,14 @@ end
 ---@return integer? nameNode
 ---@return integer[]? overloads
 ---@return LuaParser.Visibility? nonPublic
+---@return boolean? accessor
 local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, options, permissions)
     local index = fieldIndex(ast, classNode, hidePrivate, permissions)
     local entries = index.named[key]
     if not entries then
         return nil
     end
-    local field, optional, nameNode, overloads, nonPublic
+    local field, optional, nameNode, overloads, nonPublic, accessor
     for _, entry in ipairs(entries) do
         local name = ast.first[entry]
         local value = ast.next[name] or false
@@ -132,6 +134,7 @@ local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, o
         if field == nil then
             field, optional, nameNode = value, ast.data[entry] == 'optional', name
             nonPublic = trackNonPublic and index.nonPublic[entry] or nil
+            accessor = direction == 'get' or direction == 'set'
         end
         if ast.kind[field] == 'cat-function' and ast.kind[value] == 'cat-function' then
             overloads = overloads or {}
@@ -139,10 +142,10 @@ local function declaredField(ast, classNode, key, hidePrivate, trackNonPublic, o
         end
         ::continue::
     end
-    return field, optional, nameNode, overloads, nonPublic
+    return field, optional, nameNode, overloads, nonPublic, accessor
 end
 
----@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, injectedOwner?: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type }
+---@alias VM.ClassFieldTarget { declaration: VM.TypeDeclaration, injectedOwner?: VM.TypeDeclaration, bindings?: table<string, VM.ValuePack?>, arguments?: VM.ValuePack, parent?: VM.ClassFieldTarget, shape?: VM.Type, group?: integer }
 
 ---@param vm VM
 ---@param target VM.ClassFieldTarget
@@ -601,6 +604,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
     ---@param args? VM.ValuePack
     ---@param parent? VM.ClassFieldTarget
     local function enqueue(declarations, args, parent)
+        local group = #queue + 1
         for _, declaration in ipairs(withFactoryFields(vm, declarations, key)) do
             local ancestor = parent
             while ancestor do
@@ -652,21 +656,28 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             end
             queue[#queue+1] = {
                 declaration = declaration, arguments = args, bindings = bindings,
-                parent = parent, injectedOwner = injectedOwner,
+                parent = parent, injectedOwner = injectedOwner, group = group,
             }
             ::continue::
         end
     end
     enqueue(classes, arguments)
+    ---@type VM.FieldOverloads?
+    local methods
     for _, target in ipairs(queue) do
         if not target then
             unresolvedBase = true
             pendingIndexes[#pendingIndexes+1] = false
         else
+            if methods and (methods.groups[target.group] == false or methods.groups[target.parent?.group] == false) then
+                goto continue
+            end
             local declaration = target.declaration
             local source = declaration.uri
             local ast = assert(vm.files[source])
-            local field, optional, nameNode, overloads, nonPublic
+            local field, optional, nameNode, overloads, nonPublic, accessor
+            local base = not target.shape and ast.kind[declaration.node] == 'class'
+                and annotation.declarationBody(ast, declaration.node)
             local shapeField
             pendingIndexes[#pendingIndexes+1] = target
             if type(key) == 'string' then
@@ -678,20 +689,31 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                         end
                     end
                 else
-                    field, optional, nameNode, overloads, nonPublic = declaredField(
-                        ast, declaration.node, key, hideInheritedPrivate and target.parent ~= nil, hideNonPublic or canAccess ~= nil,
-                        options, vm.memberPermissions[source]
+                    field, optional, nameNode, overloads, nonPublic, accessor = declaredField(
+                        ast, declaration.node, key, hideInheritedPrivate and target.parent ~= nil,
+                        methods ~= nil or hideNonPublic or canAccess ~= nil,
+                        not methods and options or nil, vm.memberPermissions[source]
                     )
                 end
             end
             if not writesOnly and (field ~= nil or shapeField) then
-                if unresolvedBase and (not queryStatus or onDefinitions) then
+                if methods then
+                    if not target.group then goto bases end
+                    local priority = methods.groups[target.group]
+                    if priority and (priority ~= (declaration.priority or 0) or nonPublic or accessor) then
+                        goto bases
+                    end
+                    if nonPublic or accessor then
+                        methods.groups[target.group] = false
+                        goto continue
+                    end
+                elseif unresolvedBase and (not queryStatus or onDefinitions) then
                     return nil, false, 'unknown'
                 end
                 if nonPublic and (not canAccess or not canAccess(target.injectedOwner or declaration, source, nonPublic)) then
                     return nil, false, 'found', true
                 end
-                if onDefinitions then
+                if onDefinitions and not methods then
                     if nameNode then
                         onDefinitions { [source] = { nameNode } }
                     elseif shapeField?.sources then
@@ -705,20 +727,22 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                 if shapeField then
                     value, complete = shapeField.value, true
                     optional = shapeField.optional
-                elseif overloads and #overloads > 1 then
-                    local signatures = {}
-                    for _, node in ipairs(overloads) do
-                        local signature, resolved = ls.vm.evaluateType(vm, source, node, aliasVisits, target.bindings)
-                        if not resolved or not ls.vm.isSignature(signature) then
-                            return nil, false, 'found'
-                        end
-                        signatures[#signatures+1] = ls.vm.bindReceiverType(vm, signature, source, declaration.node)
-                    end
-                    value, complete = ls.vm.createOverloadSet(signatures), true
+                elseif overloads then
+                    value, complete = fieldOverload.evaluate(vm, classes, arguments, target, overloads, aliasVisits)
                 else
                     value, complete = ls.vm.evaluateType(vm, source, field, aliasVisits, target.bindings)
-                    if complete and ast.kind[field] == 'cat-function' and ls.vm.isSignature(value) then
-                        value = ls.vm.bindReceiverType(vm, value, source, declaration.node)
+                end
+                if not options?.writing and not accessor and (methods or base or #queue > 1) then
+                    local collected = complete and fieldOverload.collect(methods, target, value, optional, aliasVisits)
+                    if collected then
+                        methods = collected
+                        goto bases
+                    end
+                    if methods then
+                        local group = assert(target.group)
+                        if methods.groups[group] then goto bases end
+                        methods.groups[group] = false
+                        goto continue
                     end
                 end
                 if onOptional then
@@ -731,8 +755,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                 end
                 return value, complete, 'found'
             end
-            local base = not target.shape and ast.kind[declaration.node] == 'class'
-                and annotation.declarationBody(ast, declaration.node)
+            ::bases::
             while base do
                 local kind = ast.kind[base]
                 if kind == 'cat-name' or kind == 'cat-generic' then
@@ -765,12 +788,28 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                 base = ast.next[base]
             end
         end
+        ::continue::
+    end
+    if methods then
+        local result = methods.merged and ls.vm.createOverloadSet(methods.signatures) or methods.first
+        if onOptional then
+            onOptional(methods.optional == true)
+        elseif methods.optional then
+            local members = ls.vm.createUnion()
+            members:add(result)
+            members:add(nil)
+            return members:result(), true, 'found'
+        end
+        return result, true, 'found'
     end
     local function findWrites()
         if unresolvedBase or type(key) ~= 'string' then
             return nil, false, 'unknown'
         end
+        local selected, selectedWrites
+        local annotated = false
         for _, target in ipairs(pendingIndexes) do
+            if selected and target and target.group ~= selected.group then break end
             local declaration = target and (viewWrites ~= 'inherited-methods' or target.parent) and target.declaration
             if target and declaration and (declaration.binding or vm.files[declaration.uri]?.kind[declaration.node] == 'class') then
                 local writes = vm:getClassFieldWrites(declaration, key, viewWrites == 'global-and-methods', options?.prototype)
@@ -790,31 +829,17 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                             end
                         end
                     end
-                    if not next(visible) and hidden then
+                    if not next(visible) and hidden and not selected then
                         return nil, false, 'found', true
                     end
                     writes = next(visible) and visible or nil
                 end
                 if writes then
-                    if onDefinitions then
-                        local locations = {}
-                        for source, nodes in pairs(writes) do
-                            local ast = assert(vm.files[source])
-                            local names = {}
-                            for index, node in ipairs(nodes) do
-                                names[index] = ast.next[ast.first[node]]
-                            end
-                            locations[source] = names
-                        end
-                        onDefinitions(locations)
-                    end
                     if queryStatus then
-                        return nil, false, 'found'
+                        selected, selectedWrites = target, writes
+                        break
                     end
-                    local inferred = ls.vm.createUnion()
-                    local annotated = options?.source == 'annotations'
                     for source, nodes in pairs(writes) do
-                        if annotated then break end
                         local graph = vm:getBindings(source)
                         for _, node in ipairs(nodes) do
                             if graph?.fieldWritesByNode[node]?.declaredType then
@@ -822,32 +847,55 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                                 break
                             end
                         end
+                        if annotated then break end
                     end
-                    for source, nodes in pairs(writes) do
-                        for _, node in ipairs(nodes) do
-                            local graph = vm:getBindings(source)
-                            local declared = graph?.fieldWritesByNode[node]?.declaredType
-                            local class = graph?.classTypes[node]
-                            local value, resolved
-                            if annotated and not declared then goto continue end
-                            if class then
-                                value, resolved = ls.vm.evaluateNamedType(vm, source, vm.files[source].data[class])
-                            elseif declared then
-                                value, resolved = ls.vm.evaluateType(vm, source, declared, nil, target.bindings)
-                            else
-                                value, resolved = vm:evaluateFieldWrite(source, node, target.bindings)
-                            end
-                            if not resolved then
-                                return nil, false, 'found'
-                            end
-                            inferred:add(value)
-                            ::continue::
-                        end
+                    if annotated or not selected and options?.source ~= 'annotations' then
+                        selected, selectedWrites = target, writes
                     end
-                    if inferred.n > 0 then
-                        return inferred:result(), true, 'found'
-                    end
+                    if annotated then break end
                 end
+            end
+        end
+        if selected and selectedWrites then
+            if onDefinitions then
+                local locations = {}
+                for source, nodes in pairs(selectedWrites) do
+                    local ast = assert(vm.files[source])
+                    local names = {}
+                    for index, node in ipairs(nodes) do
+                        names[index] = ast.next[ast.first[node]]
+                    end
+                    locations[source] = names
+                end
+                onDefinitions(locations)
+            end
+            if queryStatus then
+                return nil, false, 'found'
+            end
+            local inferred = ls.vm.createUnion()
+            for source, nodes in pairs(selectedWrites) do
+                for _, node in ipairs(nodes) do
+                    local graph = vm:getBindings(source)
+                    local declared = graph?.fieldWritesByNode[node]?.declaredType
+                    local class = graph?.classTypes[node]
+                    local value, resolved
+                    if annotated and not declared then goto continue end
+                    if class then
+                        value, resolved = ls.vm.evaluateNamedType(vm, source, vm.files[source].data[class])
+                    elseif declared then
+                        value, resolved = ls.vm.evaluateType(vm, source, declared, nil, selected.bindings)
+                    else
+                        value, resolved = vm:evaluateFieldWrite(source, node, selected.bindings)
+                    end
+                    if not resolved then
+                        return nil, false, 'found'
+                    end
+                    inferred:add(value)
+                    ::continue::
+                end
+            end
+            if inferred.n > 0 then
+                return inferred:result(), true, 'found'
             end
         end
         if options?.source == 'annotations' then

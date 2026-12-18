@@ -110,6 +110,7 @@ TEST_FRAME([[return '中😀\n\x25s']], function (_, uri, scope)
     local node = ls.feature.sourceNode(ast, document.text, id)
     local first, last = ast.data[id]:find('%%s')
     local range = assert(node:stringRange(first, last))
+    ---@type Feature.Diagnostic[]
     local diagnostics = {{
         code = 'invalid-format',
         level = ls.spec.DiagnosticSeverity.Warning,

@@ -160,9 +160,23 @@ return patch
 | `Partial<T>`, `Required<T>` | Make each field optional or required |
 | `Readonly<T>` | Make the fields read-only |
 | `Pick<T, K>`, `Omit<T, K>` | Keep or drop fields by key |
+| `Lua.NonEmptyArray<T>` | Accept an array known to contain at least one item |
 | `Lua.WithFallback<T, F>` | Read a non-nil value from `T` first. For a missing or nil value, look in `F` |
 
 The [bundled definitions](../../meta/template/tools.lua) use metaprogramming. A project can use these types without loading any helper at runtime.
+
+`T[]` can be empty. A length check can prove that a local array or an array stored in a fixed field has at least one item. You can use `Lua.NonEmptyArray<T>` in your own overloads. The standard library uses it for `table.remove` at position 1.
+
+```lua
+---@param queue string[]
+local function take(queue)
+    if #queue == 0 then return end
+    local first = table.remove(queue, 1)
+    local nextItem = table.remove(queue, 1)
+end
+```
+
+`first` is a `string`. The first call may empty the queue, so `nextItem` is a `string?`. A call between the check and the read can also change the queue. A positive length alone does not guarantee an item at position 2. For `T?[]`, even the first item can be `nil`.
 
 ### Parameter inference
 
@@ -181,6 +195,22 @@ on('login', function(e) print(e.id) end)
 If the other arguments leave the choice open, LuaLS does not use the callback body to pick an overload. An override can get missing parameter types from a base method declared with `@field` or a field annotated with `@type`.
 
 If overloads accept different types at the same position, the implementation sees their union. A call still has to match a complete overload. That overload determines the return types.
+
+A subclass can use `@field` to add overloads to a function it inherits. Files with the same priority can also add overloads to the same class. Other fields keep their usual override order.
+
+```lua
+---@class BaseBus
+---@field listen fun(self: BaseBus, name: string, callback: fun(data: string))
+---@class Bus: BaseBus
+---@field listen fun(self: Bus, name: 'ready', callback: fun(data: integer))
+---@type Bus
+local bus
+
+bus:listen('ready', function(data) print(data) end) -- integer
+bus:listen('other', function(data) print(data) end) -- string
+```
+
+Here, `ready` selects the subclass signature. If you pass a callback that requires a string, LuaLS reports an error on the callback. Other events still use the base signature.
 
 Use `@param self T` to bind `T` to the receiver. Here, both `value` and `result` have type `Child`. Calling the same method on `Parent` gives both the type `Parent`. With a colon call, signature help lists only `callback`.
 

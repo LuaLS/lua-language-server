@@ -56,6 +56,7 @@ function table.pack(...) end
 
 ---#DES 'table.remove'
 ---@generic T
+---@overload fun(list: Lua.NonEmptyArray<T>, pos: 1): T
 ---@overload fun(list: T[]): T
 ---@param list T[]
 ---@param pos integer

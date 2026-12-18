@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local meta = require 'feature.diagnostic.meta'
 
 ---@async
 ---@param param Feature.Diagnostic.Param
@@ -6,7 +7,7 @@ local guide = require 'parser.guide'
 local function unusedVarargProvider(param, callback)
     local ast = param.ast
     local parameters = param.nodes['vararg-param']
-    if not parameters then return end
+    if not parameters or meta.isFile(param.scope, param.uri) then return end
     local graph = param.scope.vm:getGraph(param.uri)
     local used = {}
     local checkpoint = ls.await.step(500)

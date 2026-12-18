@@ -25,6 +25,7 @@ return skill
         return { allowed = true, bytes = name }
     end }
     local vm = scope.vm
+    ---@async
     local function hover()
         return assert(ls.feature.hover(uri, 0)).value
     end
@@ -59,7 +60,7 @@ TEST_FRAME('', function (_, uri, scope)
     local request = { uri = uri, expired = function () return false end }
     local view = resources.view(vm, uri, request)
     local calls, finish = 0, {}
-    scope.fs = { readResource = function ()
+    scope.fs = { readResource = function () ---@async
         calls = calls + 1
         local data = ls.await.yield(function (resume)
             finish[#finish+1] = resume
@@ -114,7 +115,7 @@ push(text)
 ]=], function (_, uri, scope)
     local fs = scope.fs
     local wake
-    scope.fs = { readResource = function ()
+    scope.fs = { readResource = function () ---@async
         return ls.await.yield(function (resume) wake = resume end)
     end }
     local entry = registry.get(scope.vm).hover.guarded[1]
@@ -241,6 +242,7 @@ assert(not workspace:readServerText(a))
 return workspace:readDiskBytes(path.join(scriptDir, 'data'))
 ]]
 ]=]))
+    ---@async
     local function restricted()
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
             assert(diag.code ~= 'metaprogram', diag.message)
@@ -269,7 +271,7 @@ push(workspace:readServerText('delayed.json'))
     end)
     local now, wake = 0, nil
     clock.wall = function () return now end
-    scope.fs = { readResource = function ()
+    scope.fs = { readResource = function () ---@async
         now = now + 10000
         return ls.await.yield(function (resume) wake = resume end)
     end }
@@ -306,7 +308,7 @@ push(workspace:readServerText('delayed.json'))
     resources.changed(scope, scope.uri / 'delayed.json')
     local pending = start()
     assert(not pending.resolved)
-    local document = scope:getDocument(uri)
+    local document = assert(scope:getDocument(uri))
     document.file:setServerText((document.text:gsub('delayed.json', 'updated.json')))
     assert(scope:awaitSnapshot(uri))
     local fresh = registry.get(scope.vm).hover.delayed[1]

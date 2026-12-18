@@ -18,6 +18,7 @@ do
     assert(result[1] and result.n == 2 and result[2] == 42)
 end
 
+---@async
 local function execute(source)
     local fn = assert(load('return function(_ENV) ' .. source .. ' end', '=meta', 't', {}))()
     local entry = { uri = test.fileUri, fn = fn, cache = {} }
@@ -25,9 +26,10 @@ local function execute(source)
     return ok, result, entry
 end
 
+---@async
 local function expect(code)
     local marker
-    local task = ls.task.create():executeSync(function ()
+    local task = ls.task.create():executeSync(function () ---@async
         local ok, result = execute(code)
         assert(ok and result == 100000)
         return true
@@ -45,7 +47,7 @@ expect('local function f(n) if n == 100000 then return n end return f(n + 1) end
 expect('local function iter(_, n) if n < 100000 then return n + 1 end end local n for i in iter, nil, 0 do n = i end return n')
 
 local first
-local background = ls.task.create { background = true }:executeSync(function ()
+local background = ls.task.create { background = true }:executeSync(function () ---@async
     local ok, result = execute('local n = 0 for i = 1, 100000 do n = i end return n')
     assert(ok and result == 100000)
     first = first or 'background'
@@ -61,7 +63,7 @@ assert(background:await() and foreground:await())
 assert(first == 'foreground')
 
 local hookCount = 0
-local worker = ls.task.create():executeSync(function ()
+local worker = ls.task.create():executeSync(function () ---@async
     local saved, mask, count = debug.gethook()
     local function hook() hookCount = hookCount + 1 end
     debug.sethook(hook, '', 500)
@@ -73,7 +75,7 @@ end)
 assert(worker:await())
 local budget, _, failed = execute('while true do end')
 assert(not budget and failed?.runtimeError)
-local stopped = ls.task.create():executeSync(function ()
+local stopped = ls.task.create():executeSync(function () ---@async
     execute('while true do end')
     error('cancelled callback resumed')
 end)

@@ -21,6 +21,9 @@ require 'file'
 ---@field visiblePathCache Scope.VisiblePathCache
 local M = Class 'Scope'
 
+---@type Scope[]
+ls.scope.all = {}
+
 Extends('Scope', 'GCHost')
 
 local native = require 'luals.native'
@@ -577,9 +580,6 @@ end
 function M:remove()
     Delete(self)
 end
-
----@type Scope[]
-ls.scope.all = {}
 
 --- 统计各工作区 VM 已发布的快照，不包含正在解析或等待发布的版本。
 ---@return integer

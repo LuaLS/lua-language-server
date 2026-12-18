@@ -2,7 +2,7 @@ ls.capability.registerCapability.textDocumentSync = {
     save = true,
 }
 
-ls.capability.register('textDocument/didSave', function (_, params)
+ls.capability.register('textDocument/didSave', function (_, params) ---@async
     local uri = params.textDocument.uri
     local document, scope = ls.scope.findDocument(uri)
     if document and scope then

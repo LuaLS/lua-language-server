@@ -31,7 +31,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field first table<integer, integer?>
 ---@field next table<integer, integer?>
 ---@field data table<integer, any>
----@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
+---@field errors { code: string, start: integer, finish: integer, annotation?: true, related?: { start: integer, finish: integer } }[]
 ---@field positions integer[]
 ---@field numberSuffixes table<integer, string?>
 ---@field comments integer[]
@@ -40,6 +40,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field customLines? table<integer, integer>
 ---@field annotationComments table<integer, integer?>
 ---@field annotationGroups table<integer, integer?>
+---@field detachedStatements? table<integer, true> # 与前置注解之间有空行的语句
 ---@field trailingAnnotations table<integer, integer?>
 ---@field tableAnnotations table<integer, integer[]?>
 ---@field tableFieldAnnotations table<integer, integer[]?>
@@ -58,7 +59,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 --- 将 Lua 源码解析成带位置和语法错误的 AST 快照。
 ---@param text string
 ---@param options? LuaParser.CompileOptions
----@param termOnly? boolean # 只解析一个表达式项
+---@param termOnly? boolean|'cast' # 只解析一个表达式项，cast 模式保留后面的类型
 ---@param destination? LuaParser.Ast
 ---@return LuaParser.Ast
 local function parse(text, options, termOnly, destination)
@@ -121,14 +122,20 @@ local function parse(text, options, termOnly, destination)
     ---@param token? string
     ---@param start? integer
     ---@param related? { start: integer, finish: integer }
-    local function report(code, token, start, related)
+    ---@param annotation? true
+    local function report(code, token, start, related, annotation)
         start = start or #text
         ast.errors[#ast.errors+1] = {
             code = code,
             start = start,
             finish = start + (token and #token or 0),
             related = related,
+            annotation = annotation,
         }
+    end
+
+    local function reportAnnotation(code, token, start)
+        report(code, token, start, nil, true)
     end
 
     ---@param minimum integer
@@ -177,12 +184,13 @@ local function parse(text, options, termOnly, destination)
     ---@param offset integer
     ---@return integer?
     local function castTarget(source, offset)
-        local fragment = parse(source, options, true)
+        local fragment = parse(source, options, 'cast')
         for _, problem in ipairs(fragment.errors) do
             ast.errors[#ast.errors+1] = {
                 code   = problem.code,
                 start  = offset + problem.start,
                 finish = offset + problem.finish,
+                annotation = true,
             }
         end
         local target = fragment.first[fragment.root]
@@ -265,7 +273,7 @@ local function parse(text, options, termOnly, destination)
             end
             if start and header and bodyStart then
                 local errorCount = #ast.errors
-                local annotation = cats.parse(header, annotationStart + start - 1, ast, add, report, minor,
+                local annotation = cats.parse(header, annotationStart + start - 1, ast, add, reportAnnotation, minor,
                     castTarget, payload:sub(bodyStart))
                 if annotation and #ast.errors > errorCount then
                     ast.kind[annotation] = 'cat-block'
@@ -285,7 +293,7 @@ local function parse(text, options, termOnly, destination)
             return relateAnnotation(add('cat-block', annotationStart, annotationFinish), commentId, group)
         end
         local payload = text:sub(annotationStart + 1, annotationFinish):gsub('([\r\n][ \t]*)%-%-%-', '%1   ')
-        local annotation = cats.parse(payload, annotationStart, ast, add, report, minor, castTarget)
+        local annotation = cats.parse(payload, annotationStart, ast, add, reportAnnotation, minor, castTarget)
         return relateAnnotation(annotation, commentId, group)
     end
 
@@ -297,7 +305,7 @@ local function parse(text, options, termOnly, destination)
         while token == '--' or token == '/*' or (token == '//' and nonstandard['//']) do
             ---@cast start -nil
             if  token == '--'
-            and (text:find('^%-[ \t]*@', start + 3)
+            and (text:find('^%-[ \t]*@', start + 3) and not text:find('^%-[ \t]*@diagnostic%f[%W]', start + 3)
               or text:find('^%[=*%[%s*@as[%s]', start + 3)
               or text:find('^%[=*%[@@@', start + 3)) then
                 break
@@ -314,7 +322,7 @@ local function parse(text, options, termOnly, destination)
     ---@param finish integer
     ---@return integer?
     local function parseInlineAnnotation(payload, offset, start, finish)
-        local annotation = cats.parse(payload, offset, ast, add, report, minor, castTarget)
+        local annotation = cats.parse(payload, offset, ast, add, reportAnnotation, minor, castTarget)
         tokens:fastForward(finish)
         local commentId, group = recordComment('long', start, finish)
         return relateAnnotation(annotation, commentId, group)
@@ -1080,6 +1088,9 @@ local function parse(text, options, termOnly, destination)
             end
 
             local statement
+            local commentFinish = previousCommentFinish
+            local detached = not isComment and previous and ast.annotationGroups[previous]
+                         and commentFinish and tokens:rowcol(start) > tokens:rowcol(commentFinish) + 1
             if isComment then
                 statement = parseComment(start, token)
                 if not statement then
@@ -1167,6 +1178,10 @@ local function parse(text, options, termOnly, destination)
             end
 
             if not isComment then
+                if detached and statement then
+                    ast.detachedStatements = ast.detachedStatements or {}
+                    ast.detachedStatements[statement] = true
+                end
                 if pendingAsyncGroup and statement
                 and ast.kind[statement] ~= 'function-declaration'
                 and ast.kind[statement] ~= 'local-function' then
@@ -1260,7 +1275,7 @@ local function parse(text, options, termOnly, destination)
     if destination then
         block(destination.root)
     elseif termOnly then
-        ast.first[ast.root] = expressions.term()
+        ast.first[ast.root] = expressions.term(nil, termOnly == 'cast')
     else
         if text:sub(1, 1) == '#' then
             local finish = (text:find('[\r\n]') or #text + 1) - 1

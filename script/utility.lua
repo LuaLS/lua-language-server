@@ -379,9 +379,10 @@ function m.sortPairs(t, sorter)
 end
 
 --- 深拷贝（不处理元表）
----@param source  table
+---@generic T: table
+---@param source T
 ---@param target? table
----@return table
+---@return T
 function m.deepCopy(source, target)
     local mark = {}
     local function copy(a, b)
@@ -1136,9 +1137,10 @@ function m.cacheReturn(func)
     end
 end
 
+---@generic T: table
 ---@param a table
----@param b table
----@return table
+---@param b T
+---@return T
 function m.tableMerge(a, b)
     for k, v in pairs(b) do
         a[k] = v
@@ -1548,6 +1550,7 @@ function m.mergeStruct(...)
     return result
 end
 
+---@async job
 ---@param job function
 ---@param finish fun(duration: number)
 ---@return any

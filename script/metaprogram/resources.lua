@@ -97,6 +97,7 @@ local function resolve(scope, declaration, path)
     return nil
 end
 
+---@async
 local function disk(scope, uri, root, record)
     local function load()
         local fs = scope.fs
@@ -128,6 +129,7 @@ local function disk(scope, uri, root, record)
     end
 end
 
+---@async
 local function read(vm, declaration, request, path, raw)
     local scope = vm.metaScope
     if not scope or request.expired() then return nil end
@@ -165,10 +167,10 @@ end
 ---@return table
 function M.view(vm, declaration, request)
     return {
-        readServerText = function (_, path)
+        readServerText = function (_, path) ---@async
             return read(vm, declaration, request, path, false)
         end,
-        readDiskBytes = function (_, path)
+        readDiskBytes = function (_, path) ---@async
             return read(vm, declaration, request, path, true)
         end,
     }

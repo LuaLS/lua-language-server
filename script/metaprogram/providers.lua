@@ -81,6 +81,7 @@ local function setup(param, entry, result, kind)
     end
 end
 
+---@async
 local function run(kind, param, accept, enabled)
     local vm = param.scope.vm
     local all = registry.get(vm)
@@ -130,6 +131,7 @@ end
 ---@param param Feature.Diagnostic.Param
 ---@param accept function
 ---@param enabled function
+---@async
 function M.diagnostic(param, accept, enabled)
     local vm = param.scope.vm
     for _, entry in ipairs(performance.aliasEntries(vm, param.uri)) do
@@ -152,6 +154,7 @@ end
 ---@param items table[]
 ---@return integer?
 ---@return integer?
+---@async
 function M.hover(param, items)
     if not param.vm.meta then return end
     local input = { uri = param.uri, text = param.document.text, ast = param.snapshot, scope = param.scope,
@@ -172,6 +175,7 @@ end
 --- 在普通代码、注释和空白处均查询定义贡献。
 ---@param param Feature.Definition.Param
 ---@param results table[]
+---@async
 function M.definition(param, results)
     if not param.vm.meta then return end
     local input = { uri = param.uri, text = param.document.text, ast = param.snapshot, scope = param.scope,

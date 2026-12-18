@@ -42,6 +42,7 @@ local function build(vm, uri, ast, packed, id)
         ast[name] = column
     end
     local remaining = 1
+    ---@async
     local function checkpoint()
         remaining = remaining - 1
         if remaining > 0 then return end

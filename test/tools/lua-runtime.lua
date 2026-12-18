@@ -3,7 +3,7 @@ do
     local key = {}
     local values = { 11, 22, [4] = false, [key] = 33, tag = 44, [0] = 55 }
     local seen = {}
-    local walk = coroutine.wrap(function ()
+    local walk = coroutine.wrap(function () ---@async
         for k, v in pairs(values) do
             local count = 0
             for _ in pairs(values) do

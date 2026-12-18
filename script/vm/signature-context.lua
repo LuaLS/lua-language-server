@@ -358,6 +358,28 @@ end
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param callee integer
+---@param signatures VM.Signature[]
+---@param call VM.CallArguments
+---@return VM.Signature[]?
+local function callbackOverloads(context, uri, ast, callee, signatures, call)
+    local matches = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
+    if not matches or #matches > 0 or ast.kind[callee] ~= 'method' and ast.kind[callee] ~= 'safe-method' then
+        return matches
+    end
+    local receiver, resolved = ls.vm.expandAliases(call.arguments[1])
+    local prototype = resolved and ls.vm.asType(receiver)
+    if not prototype?.prototype then return matches end
+    local instance = ls.vm.createType(prototype.type, prototype.classes)
+    instance.owner, instance.generation = context.vm, context.vm.valueGeneration
+    instance.arguments = prototype.arguments
+    call.arguments[1] = instance
+    return ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
 ---@param callable VM.Signature|VM.OverloadSet
 ---@param position integer
 ---@return VM.Signature?
@@ -374,8 +396,19 @@ local function callbackSignature(context, uri, ast, callee, callable, position)
         local forwarded = forwardedCallback(vm, signatures, call.arguments, position)
         if forwarded then return forwarded end
         call.contextArgument = position
-        local matches = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
-        if not matches or #matches ~= 1 then return nil end
+        local matches = callbackOverloads(context, uri, ast, callee, signatures, call)
+        if not matches or #matches == 0 then return nil end
+        if #matches > 1 then
+            if not matches[#matches].fieldDepth then return nil end
+            local shared
+            for _, match in ipairs(matches) do
+                local entry = ls.vm.signatureForCall(vm, match, false).parameters[position]
+                if not entry or entry.expression or not entry.value then return nil end
+                if shared and not ls.vm.sameTypeMember(shared, entry.value) then return nil end
+                shared = entry.value
+            end
+            return fixedSignature(shared)
+        end
         callable = matches[1]
     end
     ---@cast callable VM.Signature

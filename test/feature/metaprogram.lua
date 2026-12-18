@@ -20,6 +20,7 @@ return 'ignored'
 push(document:range(0, 1), 'b')
 ]]
 ]=]
+    ---@async
     local function check(expected, duplicate)
         local entries = registry.get(vm).diagnostic['duplicate-id']
         assert(entries and not not entries[1].conflict == duplicate)
@@ -202,6 +203,9 @@ Label = 'global'
 return Label
 ]]
 ]=]
+    ---@param file Uri
+    ---@param code? string
+    ---@return table?
     local function publish(file, code)
         vm:publish(file, code and require('parser').parse(code))
         return registry.get(vm)
@@ -309,7 +313,7 @@ external('x')
     local generation = vm.generation
     request.expired = function () return vm.generation ~= generation end
     local node = require 'metaprogram.node'.create({ scope = scope, uri = uri, text = scope:getDocument(uri).text }, request)
-    local ast = vm.files[uri]
+    local ast = assert(vm.files[uri])
     local old = node(uri, ast.root)
     assert(old:viewCode())
     vm:publish(lib, nil)
@@ -367,6 +371,7 @@ return 'other'
         local options = state.constants.Options[1]
         local timed = state.hover.timed[1]
         local other = state.hover.other[1]
+        ---@async
         local function reports()
             local text = scope:getDocument(uri).text
             local results = {}
@@ -380,6 +385,7 @@ return 'other'
             return results
         end
         ---@param cost integer
+        ---@async
         local function hover(cost)
             duration = cost
             assert(ls.feature.hover(uri, 0))
@@ -410,9 +416,10 @@ return 'other'
         local call = '回调 3 次 · 协程运行 90.000 ms（均 30.000） · wall 90.000 ms（均 30.000）'
         lt.assertEquals(titles, { init, init, call, call })
 
-        local document = scope:getDocument(uri)
+        local document = assert(scope:getDocument(uri))
         local text = document.text
         ---@param source string
+        ---@async
         local function edit(source)
             document.file:setServerText(source)
             assert(scope:awaitSnapshot(uri))

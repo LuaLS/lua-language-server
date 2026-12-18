@@ -165,7 +165,7 @@ ls.capability.register('workspace/executeCommand', function (server, params, tas
     return
 end)
 
-ls.capability.register('textDocument/codeAction', function (server, params, task)
+ls.capability.register('textDocument/codeAction', function (server, params, task) ---@async
     local uri = params.textDocument.uri
     local ast, document, owner = ls.feature.helper.awaitSnapshot(uri)
     if not ast or not document then
@@ -227,7 +227,7 @@ ls.capability.register('textDocument/codeAction', function (server, params, task
     task:resolve(actions)
 end)
 
-ls.capability.register('textDocument/codeLens', function (server, params, task)
+ls.capability.register('textDocument/codeLens', function (server, params, task) ---@async
     local uri = params.textDocument.uri
     local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
     if not scope or not document or not ast then
@@ -260,7 +260,7 @@ ls.capability.register('textDocument/codeLens', function (server, params, task)
     task:resolve(results)
 end)
 
-ls.capability.register('codeLens/resolve', function (server, lens, task)
+ls.capability.register('codeLens/resolve', function (server, lens, task) ---@async
     local data = lens.data
     local document, scope = ls.scope.findDocument(data.uri)
     if not scope or not document or data.version ~= document.version or data.session ~= document.file.clientSession then

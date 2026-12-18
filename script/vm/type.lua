@@ -5,11 +5,13 @@
 ---@class VM.Type
 ---@field type string
 ---@field array? VM.ValuePack
+---@field nonEmpty? VM.Type # 非空约束对应的普通数组类型
 ---@field tuple? VM.ValuePack
 ---@field indexer? VM.ValuePack
 ---@field indexerSources? VM.Declarations
 ---@field indexers? VM.IndexField[]
 ---@field fields? VM.RecordField[]
+---@field inferredFields? true # 共享表按写入汇总的成员，不构成封闭的写入契约
 ---@field exportRecord? VM.Type # 模块导出原表的额外成员，不参与类身份比较
 ---@field typeSources? VM.Declarations
 ---@field completionCode? string
@@ -48,6 +50,22 @@ function ls.vm.createArray(element)
     local array = ls.vm.createType('table')
     array.array = { element, n = 1 }
     return array
+end
+
+--- 已知数组非空时，参数匹配仍按原数组的元素类型检查。
+---@param value? VM.Value
+---@param proven? boolean
+---@return VM.Value?
+---@return boolean? requiresNonEmpty
+function ls.vm.arrayParameter(value, proven)
+    local target = ls.vm.asType(value)
+    if target?.aliases then
+        target = ls.vm.asType(ls.vm.expandAliases(value))
+    end
+    if target?.nonEmpty then
+        return proven and target.nonEmpty or target, true
+    end
+    return value
 end
 
 --- 创建保留声明键和值的单索引表类型。
@@ -451,6 +469,7 @@ local function sameAbstractType(leftType, rightType, seen)
     end
     if leftSlots or rightSlots then
         if not leftSlots or not rightSlots or leftSlots.n ~= rightSlots.n
+        or (leftType.nonEmpty ~= nil) ~= (rightType.nonEmpty ~= nil)
         or (leftType.array ~= nil) ~= (rightType.array ~= nil) then
             return false
         end
@@ -1048,6 +1067,9 @@ canCast = function (source, target, strict, seen, depth)
         end
         return nil
     end
+    if targetType?.nonEmpty and not sourceType?.nonEmpty then
+        return false
+    end
     if sourceArray and targetArray then
         return compareTypes(sourceArray[1], targetArray[1], strict, seen, depth + 1)
     end
@@ -1356,6 +1378,9 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
     end
     while ast.kind[node] == 'paren' do
         node = ast.first[node]
+    end
+    if vm.graphs[uri]?.flowReads[node]?.nonEmpty then
+        target = ls.vm.arrayParameter(target, true)
     end
     if ast.kind[node] == 'table' and type(value) == 'table' then
         local constructors = {}

@@ -1,5 +1,7 @@
 ---@meta _
 
+---@alias(nonempty) Lua.NonEmptyArray<T> T[]
+
 --[[@@@ alias(transparent) Partial<T>
 local result = {}
 for field in c.fields(c.args.T) do

@@ -24,6 +24,7 @@ local native = require 'luals.native'
 ---@field declarations table<string, VM.Declarations?>
 ---@field latestGlobalWrites table<string, table<Uri, integer>>
 ---@field directGlobalWrites table<string, VM.Declarations>
+---@field preferredGlobals table<string, VM.GlobalPreference|false>
 ---@field completionWriteSources? { globals: table<string, table<Uri, true>>, pending: table<Uri, true> }
 ---@field sharedFieldValues table<string, VM.SharedFieldCache>
 ---@field externalFieldPlans table<string, VM.ExternalFieldPlan>
@@ -103,6 +104,7 @@ function M:__init(enableCustomAliases, resolveModule)
     self.fileDeclarations = {}
     self.memberPermissions = {}
     self.directGlobalWrites = {}
+    self.preferredGlobals = {}
     self.latestGlobalWrites = {}
     self.sharedFieldValues = {}
     self.externalFieldPlans = {}
@@ -234,6 +236,7 @@ function M:flushPublications()
     if changed then
         self.generation = self.generation + 1
         self.directGlobalWrites = {}
+        self.preferredGlobals = {}
         self.completionWriteSources = nil
         self.latestGlobalWrites = {}
         self.sharedFieldValues = {}
@@ -492,6 +495,7 @@ local evaluationGuard = {
 
 ---@param vm VM
 ---@param thread thread
+---@async callback
 ---@param callback fun(context: VM.Evaluation, ...: any): ...any
 ---@param ... any
 ---@return boolean ok
@@ -513,6 +517,7 @@ local function unwrapEvaluation(ok, ...)
 end
 
 --- 在当前求值上下文中执行回调，并原样返回回调的结果。
+---@async callback
 ---@param callback fun(context: VM.Evaluation, ...: any): ...any
 ---@param ... any
 ---@return ... any

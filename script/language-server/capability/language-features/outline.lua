@@ -18,7 +18,7 @@ local function flat(symbol, uri, converter)
     }
 end
 
-ls.capability.register('textDocument/documentSymbol', function (server, params, task)
+ls.capability.register('textDocument/documentSymbol', function (server, params, task) ---@async
     local uri = params.textDocument.uri
     local ast, document = ls.feature.helper.awaitSnapshot(uri)
     if not ast or not document then
@@ -53,7 +53,7 @@ ls.capability.register('textDocument/documentSymbol', function (server, params, 
     task:resolve(result)
 end)
 
-ls.capability.register('workspace/symbol', function (server, params, task)
+ls.capability.register('workspace/symbol', function (server, params, task) ---@async
     local progress <close> = ls.progress.request(task, nil, '查找工作区符号', 0.5)
     local query = params.query:lower()
     local result = {}
@@ -77,7 +77,7 @@ ls.capability.register('workspace/symbol', function (server, params, task)
     task:resolve(result)
 end)
 
-ls.capability.register('textDocument/foldingRange', function (server, params, task)
+ls.capability.register('textDocument/foldingRange', function (server, params, task) ---@async
     local ast, document = ls.feature.helper.awaitSnapshot(params.textDocument.uri)
     if not ast or not document then
         return
@@ -107,7 +107,7 @@ ls.capability.register('textDocument/foldingRange', function (server, params, ta
     task:resolve(result)
 end)
 
-ls.capability.register('textDocument/documentColor', function (server, params, task)
+ls.capability.register('textDocument/documentColor', function (server, params, task) ---@async
     local ast, document = ls.feature.helper.awaitSnapshot(params.textDocument.uri)
     if not ast or not document then
         return
@@ -146,6 +146,7 @@ ls.capability.register('textDocument/colorPresentation', function (server, param
     task:resolve { { label = label, textEdit = { range = range, newText = label } } }
 end)
 
+---@async
 local function tokens(server, params, task)
     local uri = params.textDocument.uri
     local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)

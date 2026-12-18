@@ -55,6 +55,7 @@ do
     local folder = 'file:///source-encoding'
     local uri = folder / 'text.lua'
     local content = '-- A\xFFB'
+    ---@type FileSystem
     local fs = {}
     function fs.getType(path)
         return path == folder and 'directory' or 'file'

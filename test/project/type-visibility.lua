@@ -1,9 +1,14 @@
 local snapshot = require 'parser'
 local root = 'file:///type-visibility'
-local fs = { getType = function () return 'directory' end }
+---@type FileSystem
+local fs = {}
+function fs.getType()
+    return 'directory'
+end
 local scope <close> = ls.scope.create('type-visibility', root, fs)
 local vm = scope.vm
 
+---@async
 local function configure(paths)
     scope.config:set(root, 'Lua.workspace.library', paths)
     scope:buildRoots({})

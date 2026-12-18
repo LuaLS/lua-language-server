@@ -84,9 +84,12 @@ ls.feature.provider.references(function (param, action)
             if type(name) ~= 'string' or param.offset > start + #name then return end
             local matches = typeReferences(param.vm, param.uri, id, param.includeDeclaration)
             for uri, nodes in pairs(matches or {}) do
-                for _, node in ipairs(nodes) do
-                    local at = guide.getRange(param.vm.files[uri], node)
-                    action.push { uri = uri, range = { at, at + #name } }
+                local snapshot = param.vm.files[uri]
+                if snapshot then
+                    for _, node in ipairs(nodes) do
+                        local at = guide.getRange(snapshot, node)
+                        action.push { uri = uri, range = { at, at + #name } }
+                    end
                 end
             end
             return
@@ -283,6 +286,7 @@ ls.feature.provider.references(function (param, action)
     local ast = param.snapshot
     local graph = param.vm:getBindings(param.uri)
     local originStart, originFinish = guide.getRange(ast, nodeId)
+    ---@type Range
     local originRange = { originStart, originFinish }
     local globalName = graph and ls.vm.sharedGlobalName(graph, ast, nodeId)
     if globalName then

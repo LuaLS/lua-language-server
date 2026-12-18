@@ -32,6 +32,7 @@ function TEST_IMPL(script)
         print('FAILED TEST_IMPL:')
         print(script)
         print('Expected:', #catched['!'], 'got:', #(ranges or {}))
+        ---@type string?
         local lastCode = rawget(_G, 'LAST_CODE')
         if type(lastCode) == 'string' then
             ls.fs.write(ls.env.ROOT_URI / 'tmp' / 'LAST_CODE', lastCode)

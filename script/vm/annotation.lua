@@ -666,7 +666,8 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             end
             return ls.vm.createIndexTable(key, value), true
         end
-        local declarations, isClass = vm:getTypeDeclarations(uri, name)
+        local declarations, isClass, pending = vm:getTypeDeclarations(uri, name)
+        if pending then return nil, false end
         if isClass then
             local arguments = { n = 0 }
             local argument = ast.next[nameNode]
@@ -921,7 +922,8 @@ function ls.vm.evaluateNamedType(vm, uri, name, callUri, seen)
     if ls.vm.isBasicType(name) then
         return ls.vm.typeValue(name), true
     end
-    local declarations, isClass = vm:getTypeDeclarations(uri, name)
+    local declarations, isClass, pending = vm:getTypeDeclarations(uri, name)
+    if pending then return nil, false end
     if #declarations == 0 then
         return ls.vm.createType(name), true
     end
@@ -964,7 +966,9 @@ end
 ---为每个 Custom 代码块创建独立的全局环境。
 ---@return { path: LuaLS.Path }
 function ls.vm.createCustomEnvironment()
-    return { path = ls.util.deepCopy(ls.path) }
+    ---@type LuaLS.Path
+    local path = ls.util.deepCopy(ls.path)
+    return { path = path }
 end
 
 ---@param vm VM
@@ -1195,16 +1199,17 @@ local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments,
     return ls.vm.commitCustomNode(result)
 end
 
---- 合并声明中任一来源保留别名时，展示也保留名称。
+--- 合并同名别名时，只采用所有声明共有的属性。
 ---@param vm VM
 ---@param declarations VM.TypeDeclaration[]
+---@param name string
 ---@return boolean
-local function isTransparent(vm, declarations)
+local function hasAliasAttribute(vm, declarations, name)
     for _, declaration in ipairs(declarations) do
         local ast = assert(vm.files[declaration.uri])
         local attributes = ast.first[declaration.node]
         local attribute = ast.kind[attributes] == 'cat-attributes' and ast.first[attributes]
-        while attribute and ast.data[attribute] ~= 'transparent' do
+        while attribute and ast.data[attribute] ~= name do
             attribute = ast.next[attribute]
         end
         if not attribute then
@@ -1252,7 +1257,7 @@ local function expandAliases(value, seen, displayOnly)
     if alias.generation ~= vm.valueGeneration then
         return nil, false
     end
-    if displayOnly and not isTransparent(vm, declarations) then
+    if displayOnly and not hasAliasAttribute(vm, declarations, 'transparent') then
         return value, true
     end
     seen = seen or {}
@@ -1306,6 +1311,12 @@ local function expandAliases(value, seen, displayOnly)
         visited[target] = nil
         if not complete then
             return nil, false
+        end
+        local array = ls.vm.asType(value)
+        if array?.array and not array.nonEmpty and hasAliasAttribute(vm, declarations, 'nonempty') then
+            local refined = ls.vm.createType('table')
+            refined.array, refined.nonEmpty = array.array, array
+            value = refined
         end
         members:add(value)
     end

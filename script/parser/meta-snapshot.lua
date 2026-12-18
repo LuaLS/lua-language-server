@@ -24,7 +24,7 @@ local function snapshot(entries)
         last = id
     end
     local function report(code, token, start)
-        ast.errors[#ast.errors+1] = { code = code, start = start, finish = start + #(token or '') }
+        ast.errors[#ast.errors+1] = { code = code, start = start, finish = start + #(token or ''), annotation = true }
     end
     local group
     local function annotation(tag, text, pos)

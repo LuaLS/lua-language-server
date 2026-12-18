@@ -110,6 +110,42 @@
 - **THEN** 兼容层 SHALL 按原有组成员及普通诊断改名映射转换设置，保留对应诊断的等级或生效范围
 - **AND** 旧 `unused` 组对 `trailing-space` 和 `unreachable-code` 所指规则的设置 SHALL 仍然生效，即使它们的 ID 不匹配 `unused-*`
 
+### Requirement: 小写全局变量的类声明
+
+报告 `lowercase-global` 时，语言服务 SHALL 跳过直接绑定了 `@class` 的赋值目标。
+
+#### Scenario: 声明类表与使用类类型
+- **WHEN** 一个小写全局变量直接绑定类声明，另一个小写全局变量只用 `@type` 引用该类
+- **THEN** 仅前者 SHALL 获得类声明豁免
+
+### Requirement: 声明文件中的宿主约定
+
+语言服务 SHALL 识别文件顶层的 `@meta`，包括不带名称、带名称和以 `_` 占位的标记。声明文件 SHALL 跳过 `unused-function` 和 `unused-vararg`。同一 Scope 可见的声明文件直接写入共享环境的全局名 SHALL 免于 `lowercase-global` 和 `global-element`，包括其他文件对该全局名的赋值。
+
+#### Scenario: 宿主按约定调用脚本中的全局函数
+- **GIVEN** 声明文件描述全局回调的签名，普通文件将函数赋给该全局名
+- **WHEN** 检查两个文件
+- **THEN** 同名赋值 SHALL 免于两条全局声明提示，拼写不同的全局名 SHALL 仍按配置检查
+- **AND** 实参类型、普通局部变量和函数文档 SHALL 仍按各自的规则检查
+
+#### Scenario: 声明可见性与撤回
+- **WHEN** 声明文件只写入同名局部变量、普通表字段或私有环境
+- **THEN** 这些写入 SHALL NOT 使其他文件中的同名全局获得豁免
+- **AND** 当最后一份可见的同名全局声明被撤回或移除 `@meta` 时，后续诊断 SHALL 恢复普通检查。目录名 `meta` 本身不授予豁免
+
+#### Scenario: 普通文件保留未用声明检查
+- **WHEN** 普通 Lua 文件和声明文件各自定义未使用的带变参局部函数
+- **THEN** 普通文件 SHALL 保留 `unused-function` 和 `unused-vararg`，即使函数体为空
+
+### Requirement: 全局函数的说明文字
+
+紧贴全局函数声明的独立 LuaDoc 正文 SHALL 满足无参且无返回值函数的文档要求。说明文字 SHALL NOT 代替形参和返回值的注解。
+
+#### Scenario: 说明与声明相邻
+- **WHEN** 全局函数前紧贴非空的三横线说明
+- **THEN** `doc-missing-global` SHALL 不再报告整个函数缺少文档
+- **AND** 上一条语句的行尾注释、隔有空行的说明和单独的未知注解 SHALL NOT 满足该要求
+
 ### Requirement: 编译期错误使用统一前缀
 
 解析阶段和绑定阶段报告的编译期错误 SHALL 统一以 `syntax-` 开头。解析错误 SHALL 沿用解析器的完整错误名，绑定错误 SHALL 使用小写、连字符分词的名称。前缀只影响对外错误码，诊断内容和源码位置 SHALL 保持不变。
@@ -119,6 +155,23 @@
 - **THEN** 对外错误码 SHALL 分别为 `syntax-expected-expression`、`syntax-expected-end`、`syntax-break-outside-loop` 和 `syntax-invalid-string-escape`
 - **WHEN** 绑定阶段发现给常量赋值
 - **THEN** 对外错误码 SHALL 为 `syntax-set-const`
+
+### Requirement: 按来源区分语法诊断级别
+
+语法诊断中，只有阻止 Lua 代码编译的问题 SHALL 使用 `Error`。LuaCats 注解内部的语法错误 SHALL 使用 `Warning`，保留原有 `syntax-` 诊断码、位置和抑制规则。快速诊断和完整诊断 SHALL 使用相同的级别。
+
+#### Scenario: 注解和正文使用同一错误码
+- **WHEN** 类型注解中的字符串和 Lua 字符串都包含非法转义
+- **THEN** 两条诊断 SHALL 同为 `syntax-invalid-string-escape`，前者为 `Warning`，后者为 `Error`
+- **AND** 注解内嵌的表达式解析失败 SHALL 同样使用 `Warning`
+
+#### Scenario: 注释本身未闭合
+- **WHEN** 包含注解的 Lua 长注释缺少闭合符号
+- **THEN** `syntax-unfinished-comment` SHALL 使用 `Error`
+
+#### Scenario: 表达式换行时插入诊断指令
+- **WHEN** `@diagnostic disable-next-line` 出现在下一行的参数分隔逗号或二元运算符之前
+- **THEN** 解析器 SHALL 继续解析原表达式，指令 SHALL 只抑制下一行指定的诊断
 
 ### Requirement: 配置和抑制注解按诊断 ID 匹配 glob
 

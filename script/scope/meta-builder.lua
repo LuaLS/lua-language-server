@@ -316,6 +316,10 @@ function API.compile(version, language, encoding, builtin)
     API.unavailable[targetDir] = builder.unavailable
     for _, sourceFile in ipairs(sourceFiles) do
         local fileName = ls.fs.relative(sourceFile, sourceDir)
+        if not fileName then
+            log.error('Failed to resolve meta template path:', sourceFile)
+            goto continue
+        end
         local targetFile = targetDir / fileName
 
         local content = ls.afs.read(sourceFile)

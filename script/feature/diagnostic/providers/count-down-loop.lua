@@ -6,8 +6,17 @@ local guide = require 'parser.guide'
 ---@return number?
 local function literalNumber(ast, node)
     local kind = ast.kind[node]
+    local negative = false
+    while kind == 'paren' or kind == 'unary' and ast.data[node] == '-' do
+        if kind == 'unary' then
+            negative = not negative
+        end
+        node = ast.first[node]
+        kind = ast.kind[node]
+    end
     if kind == 'integer' or kind == 'float' then
-        return ast.data[node]
+        local value = ast.data[node]
+        return negative and -value or value
     end
 end
 

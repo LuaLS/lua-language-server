@@ -3505,7 +3505,7 @@ M.DocumentDiagnosticReportKind = {
 ---@since 3.17.0
 ---@class LSP.FullDocumentDiagnosticReport
 --- A full document diagnostic report.
----@field kind LSP.DocumentDiagnosticReportKind.Full
+---@field kind 'full'
 --- An optional result ID. If provided, it will
 --- be sent on the next diagnostic request for the
 --- same document.
@@ -3523,7 +3523,7 @@ M.DocumentDiagnosticReportKind = {
 --- no changes to the last result. A server can
 --- only return `unchanged` if result IDs are
 --- provided.
----@field kind LSP.DocumentDiagnosticReportKind.Unchanged
+---@field kind 'unchanged'
 --- A result ID which will be sent on the next
 --- diagnostic request for the same document.
 ---@field resultId string

@@ -397,6 +397,9 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     assert.ok(register.registrations[0].id)
     await waitFor('$/status/show', () => true)
     const { tooltip } = await waitFor('$/status/report', p => p.tooltip.includes('utf-8'))
+    assert.match(tooltip, /^Lua 内存：\d+\.\d MiB$/m)
+    assert.doesNotMatch(tooltip, /主线程|工作线程/)
+    assert.match(tooltip, /进程常驻内存：\d+ MiB/)
     const roots = tooltip.split('\n').filter(line => line.startsWith('  - ')).map(line => line.slice(4))
     assert.ok(roots.includes(root), tooltip)
     const bundled = uriOf(library).startsWith(uriOf(resolve('.')) + '/')
@@ -738,10 +741,10 @@ return markdown.concat(cache.label, ' ', markdown.link('manual', markdown.links.
 
 await session('utf-16', 'watch', async ({ request, notify, root, folder, uri, textDocument }) => {
     const symbols = query => request('workspace/symbol', { query })
-    const run = async (name, n) => {
-        for (let i = 0; i < 60; ++i) {
+    const run = async (name, n, expectedUri) => {
+        for (let i = 0; i < 100; ++i) {
             const list = await symbols(name)
-            if (list.length === n) return list
+            if (list.length === n && (!expectedUri || list[0]?.location.uri === expectedUri)) return list
             await delay(30)
         }
         assert.fail('symbol mismatch for ' + name + ' expected ' + n + ' got ' + JSON.stringify(await symbols(name)))
@@ -761,8 +764,7 @@ await session('utf-16', 'watch', async ({ request, notify, root, folder, uri, te
     writeFileSync(join(root, 'fresh.lua'), 'function CreatedSymbol() end')
     await run('CreatedSymbol', 1)
     renameSync(join(root, 'fresh.lua'), join(root, 'moved.lua'))
-    await delay(130)
-    assert.equal((await run('CreatedSymbol', 1))[0].location.uri, folder + '/moved.lua')
+    await run('CreatedSymbol', 1, folder + '/moved.lua')
     unlinkSync(join(root, 'moved.lua'))
     await run('CreatedSymbol', 0)
     writeFileSync(join(root, '.luarc.json'), '{"workspace.ignoreDir":["nested"]}')

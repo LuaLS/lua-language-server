@@ -16,7 +16,9 @@ local function sortDiagnostics(a, b)
     return a.message < b.message
 end
 
-local function pretty(results)
+--- 打印按文件分组的诊断。
+---@param results table<string, table[]>
+function M.pretty(results)
     for _, uri in ipairs(ls.util.getTableKeys(results, true)) do
         for _, item in ipairs(results[uri]) do
             local start = item.range.start
@@ -28,9 +30,10 @@ local function pretty(results)
 end
 
 --- 根据最终诊断级别过滤并输出项目检查结果。
+---@param json? boolean
 ---@return integer
 ---@return string?
-function M.run()
+function M.run(json)
     local level = ls.args.CHECKLEVEL
     local threshold = ls.spec.DiagnosticSeverity[level]
     if not threshold then
@@ -82,13 +85,38 @@ function M.run()
             return 2, reason
         end
     end
-    if not ls.args.QUIET then
+    if json then
+        print(ls.json.encode { files = files, count = count, diagnostics = results })
+    elseif not ls.args.QUIET then
         if not path or format == 'pretty' then
-            pretty(results)
+            M.pretty(results)
         end
         print('Checked {} files, {} diagnostics{}' % { files, count, path and ' -> ' .. path or '' })
     end
     return count > 0 and 1 or 0
+end
+
+--- 使用子命令形式执行一次性检查，保留旧式报告文件参数。
+---@return integer
+function M.runCommand()
+    local json = ls.util.arrayHas(arg, '--json')
+    local options = {}
+    for i = 3, #arg do
+        if arg[i] ~= '--json' then options[#options+1] = arg[i] end
+    end
+    local parsed = require 'runtime.argparser'.parse(options, true)
+    ls.util.tableMerge(ls.args, parsed)
+    ls.args.CHECKLEVEL = parsed.CHECK_LEVEL or ls.args.CHECKLEVEL
+    ls.args.CONFIGPATH = parsed.CONFIG or parsed.CONFIG_PATH or ls.args.CONFIGPATH
+    ls.args.LOGPATH = parsed.LOG_PATH or ls.args.LOGPATH
+    ls.args.METAPATH = parsed.META_PATH or ls.args.METAPATH
+    ls.args.LOGLEVEL = parsed.LOG_LEVEL or ls.args.LOGLEVEL
+    ls.args.CHECK = arg[2] or ''
+    local code, reason = M.run(json)
+    if reason then
+        if json then print(ls.json.encode { error = reason }) else io.stderr:write(reason, '\n') end
+    end
+    return code
 end
 
 return M

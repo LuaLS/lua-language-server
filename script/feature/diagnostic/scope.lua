@@ -133,6 +133,11 @@ refreshWorkspace = function (self, resume)
             local parallel = require 'feature.diagnostic.parallel'.start(scope, uris, task)
             local checkpoint = ls.await.step(16)
             local total = #uris
+            local status = { current = 0, total = total, state = 'running' }
+            scope.diagnosticStatus = status
+            local finishStatus <close> = ls.gc.node(function ()
+                status.state = status.current == total and 'done' or 'cancelled'
+            end)
             local refreshed = 0
             prog:setMessage('{}/{}' % { 0, total })
 
@@ -180,6 +185,7 @@ refreshWorkspace = function (self, resume)
                 end
 
                 prog:setMessage('{}/{}' % { i, total })
+                status.current = i
                 prog:setPercentage(i / total * 100)
                 if pause > 0 then
                     ls.await.sleep((time.monotonic() - start) * pause / 1000)

@@ -1,6 +1,6 @@
 # LuaLS V4 使用与迁移手册
 
-[English](README.en.md) · [配置与虚拟工作区](configuration.md) · [类型系统](type-system.md) · [元编程](metaprogramming.md)
+[English](README.en.md) · [配置与虚拟工作区](configuration.md) · [类型系统](type-system.md) · [元编程](metaprogramming.md) · [命令行](cli.md)
 
 本手册适用于 LuaLS 4.0.0 预览版。迁移对照以 3.19.4 为基准。首次使用可从[项目配置](configuration.md#从一份目录配置开始)开始。已有项目建议按下列顺序升级。
 
@@ -206,7 +206,7 @@ luals --doc=. --doc-out-path=docs-v4
 - `--check` 检查工作区和共享源码。JSON 按文件 URI 分组，位置使用 UTF-16。退出码 `0` 表示没有达到所选级别的诊断，`1` 表示有诊断，`2` 表示参数、项目或报告错误。
 - 选项统一采用横线。`--configpath`、`--checklevel`、`--check_format` 等旧写法仍可使用。`--check_worker` 和 `--thread_id`（包括横线写法 `--check-worker` 和 `--thread-id`） 已移除。`--num-threads` 设置解析线程数。
 - `--doc` 将已保存的声明导出到 `doc.json` 和 `doc.md`。检查下游使用的字段和链接。`--doc-update` 可从 `doc.json` 读取项目路径。`--visualize` 输出 Graphviz DOT，新语法树的节点和标签不同。
-- 服务端不再接收 `lua.exportDocument`、`lua.reloadFFIMeta` 两条命令。V4 扩展使用 CLI 导出文档。默认传输是 stdio，`--socket` 在 `<log-path>/unix/<id>` 监听本地套接字。VS Code 建议使用默认传输。
+- 服务端不再接收 `lua.exportDocument`、`lua.reloadFFIMeta` 两条命令。V4 扩展使用 CLI 导出文档。LSP 默认使用 stdio。`--socket=<port>` 与 V3 一样连接编辑器的本机 TCP 端口。早期 V4 预览中使用本地套接字的客户端请改用 [`--listen-local=<id>`](cli.md#lsp-连接)。
 - 自行打包时，在安装根目录包含 `VERSION`，并核对 `--version` 和 LSP 的 `serverInfo.version`。
 
 V3 的 `LLS_*` 环境变量不再读取。改为显式传参。`LLS_FORCE_ACCEPT_WORKSPACE` 和 `--force-accept-workspace` 不再控制是否接受工作区，没有对应选项。

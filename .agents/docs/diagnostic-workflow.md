@@ -4,6 +4,10 @@
 下文相关命令仅供历史对照（Git `e9e6ab8fc`），不作为当前分支的操作步骤。
 常规 LSP 已启动并接入部分新 feature；诊断功能和历史诊断迁移仍需逐项核实。
 
+## 本机调试环境
+
+2026-12-18 用户确认，VS Code 稳定版运行 V3，用于日常工作。V4 开发、重启 LuaLS 和调试使用 VS Code Insiders。操作前按工作区和宿主进程核实窗口归属，避免影响稳定版。旧记录中的窗口与版本对应关系只代表当时的环境。
+
 ## 当前流程
 
 1. 修改前先查看 VS Code「问题」面板的 Error、Warning 和 Information，确认本轮相关项；不处理 Hint，也不处理带 `Unnecessary` 标签的 Information。

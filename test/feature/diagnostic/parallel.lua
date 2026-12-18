@@ -2,6 +2,7 @@ local native = require 'luals.native'
 if not native.packSnapshotColumn then return end
 
 local parallel = require 'feature.diagnostic.parallel'
+local memory = require 'tools.memory'
 local pool = ls.async.create('diagnostic-test', 2, 'parser.worker')
 
 ---@async
@@ -34,6 +35,13 @@ local function start(name)
 end
 
 do
+    local report = memory.report
+    local restore <close> = function () memory.report = report end
+    local seen = {}
+    memory.report = function (name, kb)
+        report(name, kb)
+        if kb then seen[name] = memory.snapshot().threads[name] end
+    end
     local scope <close>, batch, task, work = start('parallel-diagnostic')
     ---@param i integer
     ---@return Feature.Diagnostic.File, Document
@@ -50,6 +58,9 @@ do
     local second, doc = diagnostic(4)
     local results = assert(work:receive(second))
     assert(second:isCurrent(doc))
+    local name = 'diagnostic-' .. batch.id
+    assert(seen[name] and seen[name] > 0)
+    assert(not memory.snapshot().threads[name])
     assert(#results > 0 and results[1].code == 'syntax-break-outside-loop')
     lt.assertEquals(results, ls.feature.diagnostic(second.uri))
     assert(not native.graphTransferActive(batch.id))
@@ -69,5 +80,6 @@ do
     task:cancel()
     assert(work.promise.resolved and not native.graphTransferActive(batch.id))
     parallel.shutdown()
+    assert(not memory.snapshot().threads['diagnostic-' .. batch.id])
     assert(scope.vm:getBindings(scope.uris[1]))
 end

@@ -10,7 +10,10 @@
 
 #### CR-041 手动指定套接字时客户端与服务端分别监听
 
-- [ ] 静态核对。扩展 `client/src/languageserver.ts` 的 `TransportKind.socket` 会让客户端依赖选择 TCP 监听，服务端 `script/transport/socket.lua` 则在本地套接字等待连接。默认 stdio 无此问题。待决定是否保留扩展自定义传输支持，验收要覆盖用户自定义服务程序和取消后退出。没有修改线上客户端设置。
+复测时先用 [Node 客户端](../../test/lsp/socket.mjs)监听系统分配的回环端口，旧实现超时。修复后在 Windows 上验证了初始化、分段和连续消息、主动拒绝、残缺正文、关闭及本地监听。用 V4 扩展安装的 `vscode-jsonrpc/node` 的 `createClientSocketTransport` 和 `createMessageConnection` 联调，完成初始化、打开文件、悬浮查询、后台会话查询及正常退出。会话没有额外的 stdio 读写线程。未改用户窗口的实际启动参数。Linux x64 另用 Python 客户端验证慢读时 18 条大响应按顺序返回、断连和连接拒绝。WSL 挂载盘上本地绑定失败，Linux 原生临时目录通过。
+
+- [x] 2026-12-18 恢复 V3 的 TCP 主动连接，本地监听改用 `--listen-local`。下文保留原始缺口。扩展 `client/src/languageserver.ts` 的 `TransportKind.socket` 让客户端监听本机 TCP 端口。V3 `3.19.4:script/proto/proto.lua:301` 派发 `loadProtoBySocket`，`script/brave/work.lua:44-60` 主动连接客户端的 TCP 端口及服务端内部的 Unix 套接字。V4 `script/transport/socket.lua` 只监听本地套接字，缺少到客户端的 TCP 连接。默认 stdio 无此问题。
+- 此次为源码核对，未改用户配置。现有 `test/lsp/socket.mjs` 验证本地客户端主动连接 V4，不能证明与 VS Code 的 TCP 监听兼容。恢复兼容时应由测试客户端先监听回环 TCP，验证服务端主动连接、初始化、双向消息、断连和退出。
 
 #### CR-042 新展示的 Markdown 正文沿用过宽命令权限
 
@@ -85,8 +88,8 @@
 
 #### CR-032 帮助误将本地套接字写成 TCP
 
-- [x] `240ac5d95` 已修正帮助。扩展传输另见 CR-041。原始现象如下。`script/cli/init.lua:28` 声称使用 TCP，`script/transport/socket.lua:13-22` 实际在日志目录的 `unix/<数字>` 创建本地套接字。`3.19.4:script/proto/proto.lua:270-274` 同样为本地传输。按帮助配置 TCP 的客户端无法连接。
-- 验收。纠正帮助文本，在 `test/tools/cli.mjs` 校验描述，保留 `test/lsp/socket.mjs` 的退出与断连验证。无需改变传输协议。
+- [x] `240ac5d95` 已修正帮助。扩展传输另见 CR-041。原始现象如下。`script/cli/init.lua:28` 声称使用 TCP，`script/transport/socket.lua:13-22` 实际在日志目录的 `unix/<数字>` 创建本地套接字。初审只看到 `3.19.4:script/proto/proto.lua:270-274` 的内部监听，漏查工作线程的 TCP 连接。V3 的 TCP 帮助与实际对外行为一致。V4 的兼容缺口见 CR-041。
+- 验收。纠正帮助文本，在 `test/tools/cli.mjs` 校验描述，保留 `test/lsp/socket.mjs` 的退出与断连验证。本项只核对当前 V4 行为与帮助是否一致。
 
 #### CR-033 旧设置的生成说明仍暗示会触发检测和执行
 

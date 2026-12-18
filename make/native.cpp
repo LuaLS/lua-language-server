@@ -1,4 +1,9 @@
 #include <chrono>
+#include <cstdio>
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -12,10 +17,15 @@ int luals_offsetindex(lua_State* L);
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <psapi.h>
 #elif defined(__APPLE__)
 #include <mach/mach.h>
+#include <malloc/malloc.h>
 #else
 #include <time.h>
+#if defined(__linux__) && defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #endif
 
 int packGraphColumn(lua_State* L);
@@ -29,6 +39,78 @@ int packSnapshotColumn(lua_State* L);
 int openSnapshotColumn(lua_State* L);
 
 namespace {
+int processMemory(lua_State* L) {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) {
+        return 0;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(counters.WorkingSetSize));
+    lua_pushinteger(L, static_cast<lua_Integer>(counters.PrivateUsage));
+    return 2;
+#elif defined(__APPLE__)
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) {
+        return 0;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(info.resident_size));
+    return 1;
+#elif defined(__linux__)
+    FILE* file = std::fopen("/proc/self/statm", "r");
+    if (!file) return 0;
+    unsigned long long pages = 0;
+    const int fields = std::fscanf(file, "%*s %llu", &pages);
+    std::fclose(file);
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (fields != 1 || pageSize <= 0) return 0;
+    lua_pushinteger(L, static_cast<lua_Integer>(pages * pageSize));
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+#if defined(HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION) || defined(__APPLE__) || (defined(__linux__) && defined(__GLIBC__))
+#define LUALS_HAS_HEAP_TRIM
+int trimHeap(lua_State* L) {
+#if defined(_WIN32)
+    HEAP_OPTIMIZE_RESOURCES_INFORMATION info{};
+    info.Version = HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION;
+    lua_pushboolean(L, HeapSetInformation(nullptr, HeapOptimizeResources, &info, sizeof(info)));
+#elif defined(__APPLE__)
+    lua_pushboolean(L, malloc_zone_pressure_relief(nullptr, 0) != 0);
+#else
+    lua_pushboolean(L, malloc_trim(0));
+#endif
+    return 1;
+}
+#endif
+
+#if defined(_WIN32)
+int releaseStdio(lua_State* L) {
+    FILE* stream = nullptr;
+    const bool ok = freopen_s(&stream, "NUL", "rb", stdin) == 0
+                 && freopen_s(&stream, "NUL", "wb", stdout) == 0
+                 && freopen_s(&stream, "NUL", "wb", stderr) == 0;
+    lua_pushboolean(L, ok);
+    return 1;
+}
+#else
+int closeOnExec(lua_State* L) {
+    auto* stream = static_cast<luaL_Stream*>(luaL_testudata(L, 1, LUA_FILEHANDLE));
+    const int fd = stream && stream->closef && stream->f ? fileno(stream->f) : -1;
+    const int flags = fd >= 0 ? fcntl(fd, F_GETFD) : -1;
+    lua_pushboolean(L, flags >= 0 && fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0);
+    return 1;
+}
+
+int interactiveOutput(lua_State* L) {
+    lua_pushboolean(L, isatty(STDOUT_FILENO) && isatty(STDERR_FILENO));
+    return 1;
+}
+#endif
+
 template <typename Offset>
 void narrowOffsets(char* data, size_t count) {
     for (size_t i = 0; i < count; ++i) {
@@ -307,6 +389,16 @@ int cpu(lua_State* L) {
 
 extern "C" int luaopen_luals_native(lua_State* L) {
     static const luaL_Reg functions[] = {
+#if defined(LUALS_HAS_HEAP_TRIM)
+        { "trimHeap", trimHeap },
+#endif
+#if defined(_WIN32)
+        { "releaseStdio", releaseStdio },
+#else
+        { "closeOnExec", closeOnExec },
+        { "interactiveOutput", interactiveOutput },
+#endif
+        { "processMemory", processMemory },
         { "commonPrefixes", commonPrefixes },
         { "packIndices", packIndices },
         { "packSnapshotColumn", packSnapshotColumn },

@@ -4,6 +4,10 @@
 
 [LuaLS #1404](https://github.com/LuaLS/lua-language-server/issues/1404) 同时讨论了配置名、诊断 ID 和语法错误码。[维护者的回复](https://github.com/LuaLS/lua-language-server/issues/1404#issuecomment-1312447979)提到可以保持向后兼容。此次只核对配置部分，优先处理容易让用户填错值、误判适用范围的名称。
 
+## 待核对的术语
+
+2026-12-18 备忘。评估配置中的 `inline` 是否应改为 `inlay`。先核对扩展设置、生成的配置说明和翻译各自使用的名称。服务端[当前配置](../../script/config/template.lua#L381)为 `Lua.hint.*`，对应 [`textDocument/inlayHint`](../../script/language-server/capability/language-features/calls.lua#L57)。区分行内提示、行内补全和调试时的行内值。若涉及公开配置键改名，按长期兼容规则保留映射。本项尚未决定改名。
+
 ## 建议优先讨论
 
 | 现名 | 建议名 | 依据 |

@@ -26,7 +26,11 @@ end
 local function makeToolTips()
     local document = require 'scope.document'
     local lines = {}
-    lines[#lines+1] = '内存占用：{%.f}MB' % { collectgarbage('count') / 1024 }
+    local memory = require 'tools.memory'.snapshot()
+    lines[#lines+1] = 'Lua 内存：{%.1f} MiB' % { memory.luaBytes / 1048576 }
+    if memory.residentBytes then
+        lines[#lines+1] = '进程常驻内存：{%.f} MiB' % { memory.residentBytes / 1048576 }
+    end
     lines[#lines+1] = '文件数量：{}/{}' % { ls.util.countTable(ls.file.all), ls.util.countTable(ls.file.traceMap) }
     lines[#lines+1] = '文档数量：{}' % { ls.util.countTable(document.traceDocumentMap) }
     lines[#lines+1] = '语法树数量：{}' % { ls.scope.countSnapshots() }

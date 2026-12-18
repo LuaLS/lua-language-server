@@ -3,6 +3,9 @@ local platform  = require 'bee.platform'
 
 --启动时的命令行参数
 ---@class LuaLS.Args
+---@field SERVE_PATH? string
+---@field SERVE_ID? integer
+---@field LIVETIME? integer
 ---@field HELP? boolean
 ---@field VERSION? boolean
 ---@field CHECK_FORMAT? string
@@ -40,6 +43,7 @@ ls.args = {
     CONFIGPATH = '',
     -- 使用socket来连接客户端，指定端口号
     SOCKET = 0,
+    LISTEN_LOCAL = 0,
     -- 强制接受工作区。默认情况下会拒绝根目录与Home目录作为工作区
     FORCE_ACCEPT_WORKSPACE = false,
     -- 文件名是否区分大小写

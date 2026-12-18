@@ -39,8 +39,16 @@ ls.scope.watchFiles()
 
 local languageServer = require 'language-server'
 ls.server = languageServer.create()
-if ls.args.SOCKET > 0 then
+if ls.args.SERVE_PATH then
+    local ok, err = require 'service.host'.start(ls.server)
+    if not ok then
+        log.error(err)
+        os.exit(2, true)
+    end
+elseif ls.args.SOCKET > 0 then
     ls.server:start { transport = 'socket', port = ls.args.SOCKET }
+elseif ls.args.LISTEN_LOCAL > 0 then
+    ls.server:start { transport = 'socket', localId = ls.args.LISTEN_LOCAL }
 else
     ls.server:start()
 end

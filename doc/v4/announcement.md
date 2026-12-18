@@ -367,7 +367,7 @@ showId(t)          -- type-param-mismatch
 
 - 试跑 `luals --check=. --check-format=json --check-out-path=check-v4.json`。退出码 `0` 是通过，`1` 是有诊断，`2` 是命令或报告出错。
 - `--doc` 导出声明，写入 `doc.json` 和 `doc.md`。字段和链接请重新核对。`--doc-update` 仍能从文档里读项目路径。`--visualize` 还是输出 Graphviz DOT，节点和标签换了。
-- 旧的 `lua.exportDocument` 和 `lua.reloadFFIMeta` 服务端命令都没了。编辑器请用 `--doc` 导出。手动接 `--socket` 时，用本地套接字。VS Code 建议保留默认的 stdio。
+- 旧的 `lua.exportDocument` 和 `lua.reloadFFIMeta` 服务端命令都没了。编辑器请用 `--doc` 导出。`--socket` 还是 V3 的用法。试过 V4 预览版本地套接字的朋友，请改用 `--listen-local`。
 
 </details>
 

@@ -52,6 +52,16 @@ M._showed     = false
 M._dirty      = true
 M._updated    = 0.0
 
+local updateTimer
+
+local function updateAll()
+    for _, prog in pairs(allProgress) do
+        if not prog:isRemoved() then
+            prog:update()
+        end
+    end
+end
+
 ---@param uri Uri?
 ---@param title string
 ---@param delay number
@@ -64,6 +74,7 @@ function M:__init(uri, title, delay, token)
     self._delay = delay * 1000
     self._uri   = uri
     allProgress[self._token] = self
+    updateTimer = updateTimer or ls.timer.loop(0.1, updateAll)
 end
 
 function M:remove()
@@ -72,6 +83,10 @@ function M:remove()
     end
     self._removed = true
     allProgress[self._token] = nil
+    if not next(allProgress) and updateTimer then
+        updateTimer:remove()
+        updateTimer = nil
+    end
     if self._showed then
         self._showed = false
         local client = getClient()
@@ -244,11 +259,3 @@ function ls.progress.clear()
         progress:remove()
     end
 end
-
-ls.timer.loop(0.1, function ()
-    for _, prog in pairs(allProgress) do
-        if not prog:isRemoved() then
-            prog:update()
-        end
-    end
-end)

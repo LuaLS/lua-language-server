@@ -1,4 +1,6 @@
-local thread = require 'bee.thread'
+local select = require 'bee.select'
+local timer  = require 'tools.timer'
+local events = select.create()
 local time   = require 'bee.time'
 
 ---@class EventLoop
@@ -13,17 +15,31 @@ M.started = false
 ---@package
 M.busyTime = 0
 
+--- 注册可唤醒事件循环的通道或套接字。
+---@param fd bee.socket.fd|lightuserdata
+---@param callback fun(mask: integer)
+---@param mask? integer
+function M.watch(fd, callback, mask)
+    events:event_add(fd, mask or select.SELECT_READ, callback)
+end
+
+--- 修改需要等待的套接字事件。
+---@param fd bee.socket.fd
+---@param mask integer
+function M.modify(fd, mask)
+    events:event_mod(fd, mask)
+end
+
+--- 停止等待指定的通道或套接字。
+---@param fd bee.socket.fd|lightuserdata
+function M.unwatch(fd)
+    events:event_del(fd)
+end
+
 ---@param sleeper? fun(seconds: number)
 ---@param errorHandler? fun(err: string)
 function M.start(sleeper, errorHandler)
-    if not sleeper then
-        sleeper = function (seconds)
-            thread.sleep(math.floor(seconds * 1000))
-        end
-    end
-    if not errorHandler then
-        errorHandler = print
-    end
+    errorHandler = errorHandler or print
     M.started = true
     while M.started do
         M.runTask(errorHandler)
@@ -31,14 +47,16 @@ function M.start(sleeper, errorHandler)
         if busy then
             M.markBusy()
         end
-        local idleTime = M.getIdleTime()
-        if idleTime < 1 then
-        elseif idleTime < 10 then
-            sleeper(0.001)
-        elseif idleTime < 60 then
-            sleeper(0.01)
+        if not M.started then break end
+        if sleeper then
+            if M.getIdleTime() >= 1 then
+                sleeper(0.001)
+            end
         else
-            sleeper(0.1)
+            local timeout = busy and 0 or timer.nextTimeout(1000)
+            for callback, mask in events:wait(timeout) do
+                xpcall(callback, errorHandler, mask)
+            end
         end
     end
 end

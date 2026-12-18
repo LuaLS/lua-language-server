@@ -1,3 +1,7 @@
+local commands = {
+    help = true, version = true, check = true, open = true, status = true, close = true, kill = true,
+    hover = true, definition = true, references = true, symbols = true, diagnostic = true, result = true,
+}
 local main, exec
 local i = 1
 while arg[i] do
@@ -9,6 +13,9 @@ while arg[i] do
         -- exit after the executing
         exec = true
     elseif not main and arg[i]:sub(1, 1) ~= '-' then
+        if i == 1 and (commands[arg[i]] or not require 'bee.filesystem'.is_regular_file(arg[i])) then
+            break
+        end
         main = i
     elseif arg[i]:sub(1, 2) == '--' then
         break

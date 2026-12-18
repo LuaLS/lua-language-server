@@ -294,6 +294,22 @@ function M.update(deltaMS)
     curMS = targetMS
 end
 
+--- 距最近定时任务的等待毫秒数。
+---@param limit integer
+---@return integer
+function M.nextTimeout(limit)
+    local now = beeTime.monotonic() - startMS + fixMS
+    for ms, queue in pairs(timerQueues) do
+        if #queue > 0 and ms - now < limit then
+            limit = ms - now
+            if limit <= 0 then
+                return 0
+            end
+        end
+    end
+    return limit
+end
+
 function M.clock()
     return curMS
 end

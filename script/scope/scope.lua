@@ -13,6 +13,8 @@ require 'file'
 ---@field projectRevision? integer
 ---@field overrideUri? Uri
 ---@field loadingProgress? Progress
+---@field indexStatus? { indexed: integer, found: integer }
+---@field diagnosticStatus? { current: integer, total: integer, state: string }
 ---@field loadCancelled? boolean
 ---@field clientRevision? integer
 ---@field vm VM
@@ -234,6 +236,7 @@ function M:reload(options)
             end
         end)
         local result = self:load(options, function (event, status, uri)
+            self.indexStatus = status
             if event == 'start' then
                 log.info('[Scope] Start loading: {}' % { self.name })
                 return
@@ -274,6 +277,7 @@ function M:reload(options)
             return
         end
         self.loadingProgress = nil
+        self.indexStatus = nil
         if self.loadCancelled then
             return
         end
@@ -684,7 +688,7 @@ function ls.scope.findDocument(uri)
 end
 
 function ls.scope.watchFiles()
-    ls.eventLoop.addTask(ls.scope.pollWatchers)
+    ls.timer.loop(1, ls.scope.pollWatchers)
 
     local function update(scope, uri)
         if scope.preloadExcluded?[uri] and not ls.file.isOpenedByClient(uri) then

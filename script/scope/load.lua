@@ -34,6 +34,7 @@ end
 local Scope = Class 'Scope'
 
 ---@class Scope.Root
+---@field pendingWatchEvents? integer
 ---@field uriSet table<Uri, true>
 ---@field private _watcher bee.filewatch.watch?
 local Root = Class 'Scope.Root'
@@ -318,7 +319,11 @@ function Root:pollWatch()
             break
         end
         local event, path = eventType, nativePath
+        self.pendingWatchEvents = (self.pendingWatchEvents or 0) + 1
         ls.await.call(function () ---@async
+            local finished <close> = ls.gc.node(function ()
+                self.pendingWatchEvents = self.pendingWatchEvents - 1
+            end)
             self:_onWatchEvent(event, path)
         end)
     end
@@ -527,6 +532,17 @@ end
 function ls.scope.pollWatchers()
     for _, root in ipairs(watchRoots) do
         root:pollWatch()
+    end
+end
+
+--- 主动收取文件变更，等待本轮异步读取与配置刷新。
+---@async
+function ls.scope.flushWatchers()
+    ls.scope.pollWatchers()
+    for _, root in ipairs(watchRoots) do
+        while (root.pendingWatchEvents or 0) > 0 do
+            ls.await.sleep(0.005)
+        end
     end
 end
 

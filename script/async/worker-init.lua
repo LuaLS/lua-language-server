@@ -2,7 +2,7 @@ return function (options)
     local channel = require 'bee.channel'
     local time    = require 'bee.time'
     local thread  = require 'bee.thread'
-    local epoll   = require 'bee.epoll'
+    local async   = require 'bee.async'
 
     require 'luals'
 
@@ -47,17 +47,18 @@ return function (options)
         end
     end, log.warn)
 
-    local requestChannel  = channel.query(options.name .. '-request')
-    local responseChannel = channel.query(options.name .. '-response')
-
-    assert(requestChannel,  options.name .. '-request channel not found')
-    assert(responseChannel, options.name .. '-response channel not found')
+    local requestChannel  = assert(channel.query(options.name .. '-request'), options.name .. '-request channel not found')
+    local responseChannel = assert(channel.query(options.name .. '-response'), options.name .. '-response channel not found')
 
     if options.memLimit then
         require 'tools.mem-guard'.enable(options.memLimit)
     end
 
     local module = require(options.entry)
+    local release <close> = function ()
+        responseChannel:push(false)
+    end
+    responseChannel:push(false, collectgarbage('count'))
 
     local function resolve(request)
         log.verb('Recieved request:', request.method)
@@ -68,27 +69,26 @@ return function (options)
         return result
     end
 
-    local epfd <close> = assert(epoll.create(16))
-    epfd:event_add(requestChannel:fd(), epoll.EPOLLIN)
+    local events <close> = assert(async.create(16))
+    local fd = requestChannel:fd() --[[@as bee.socket.fd]]
+    assert(events:associate(fd))
     while true do
-        for _, event in epfd:wait() do
-            if event & epoll.EPOLLIN ~= 0 then
+        assert(events:submit_poll(fd, true))
+        for _, _, status in events:wait() do
+            if status ~= async.SUCCESS then
+                return
+            end
+            while true do
                 local ok, request = requestChannel:pop()
-                if ok then
-                    local suc, result = xpcall(resolve, log.error, request)
-                    if request.id then
-                        if suc then
-                            responseChannel:push({
-                                id = request.id,
-                                result = result,
-                            })
-                        else
-                            responseChannel:push({
-                                id = request.id,
-                                error = result,
-                            })
-                        end
-                    end
+                if not ok then break end
+                local suc, result = xpcall(resolve, log.error, request)
+                local heap = collectgarbage('count')
+                if not request.id then
+                    responseChannel:push(false, heap)
+                elseif suc then
+                    responseChannel:push({ id = request.id, result = result }, heap)
+                else
+                    responseChannel:push({ id = request.id, error = result }, heap)
                 end
             end
         end

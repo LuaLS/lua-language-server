@@ -24,8 +24,9 @@ local function restore(options, scope, uri)
 end
 
 ---@param options Feature.Diagnostic.Input
+---@param report fun()
 ---@return Scope?
-local function prepare(options)
+local function prepare(options, report)
     local scope = ls.scope.create(options.name, options.uri)
     scope.clientRoot = options.clientRoot
     scope.configRevision = options.revision
@@ -53,7 +54,8 @@ local function prepare(options)
             vm.declarations[name] = index
         end
     end
-    for _, uri in ipairs(options.uris) do
+    for i, uri in ipairs(options.uris) do
+        if i % 64 == 0 then report() end
         local root = scope:findRoot(uri)
         if not root or not restore(options, scope, uri) then return nil end
         root.uriSet[uri] = true
@@ -79,8 +81,9 @@ end
 
 --- 在一次性语义线程中只读本批快照，返回完整文件结果。
 ---@param bytes string
+---@param report fun()
 ---@return Feature.Diagnostic.Output?
-return function (bytes)
+return function (bytes, report)
     ---@type Feature.Diagnostic.Input
     local options = serialization.unpack(bytes)
     arg = { [0] = options.root .. '/main.lua', '--locale=' .. options.locale }
@@ -100,7 +103,9 @@ return function (bytes)
     require 'config'
     require 'scope'
     require 'feature'
-    local scope = prepare(options)
+    report()
+    local scope = prepare(options, report)
+    report()
     if not scope then return nil end
     local vm = scope.vm
     local results = {}
@@ -113,6 +118,7 @@ return function (bytes)
         for i, uri in ipairs(options.jobs) do
             results[uri] = ls.feature.diagnostic(uri)
             vm:compactGraph(uri)
+            report()
             if i % 256 == 0 and vm:releaseValues() then
                 collectgarbage('collect')
             end
@@ -125,6 +131,7 @@ return function (bytes)
         end
         sleeping = false
         local ok, err = coroutine.resume(co)
+        report()
         if not ok then error(debug.traceback(co, err)) end
         if coroutine.status(co) == 'dead' then break end
         if not sleeping then

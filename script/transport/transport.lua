@@ -1,5 +1,4 @@
 local jsonrpc = require 'transport.jsonrpc'
-local stdio   = require 'transport.stdio'
 
 ---@class Transport
 local M = Class 'Transport'
@@ -223,7 +222,7 @@ function M:listen()
 end
 
 function M:useStdio()
-    self.io = stdio.create()
+    self.io = require 'transport.stdio'.create()
 end
 
 ---@class Transport.API

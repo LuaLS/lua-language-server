@@ -1,6 +1,6 @@
 # LuaLS V4 setup and migration guide
 
-[中文](README.md) · [Settings and virtual workspaces](configuration.en.md) · [Type system](type-system.en.md) · [Metaprogramming](metaprogramming.en.md)
+[中文](README.md) · [Settings and virtual workspaces](configuration.en.md) · [Type system](type-system.en.md) · [Metaprogramming](metaprogramming.en.md) · [CLI](cli.en.md)
 
 This guide covers the 4.0.0 preview. It compares V4 with 3.19.4. For a new project, start with [a folder config](configuration.en.md#first-steps). For an existing project, follow the steps below.
 
@@ -206,7 +206,7 @@ luals --doc=. --doc-out-path=docs-v4
 - `--check` checks project files and shared source. JSON groups results by file URI and uses UTF-16 positions. Exit code `0` means no diagnostics at the selected level or above. `1` means at least one diagnostic. `2` means an argument, project or report error.
 - Use hyphens for options. Old forms such as `--configpath`, `--checklevel` and `--check_format` still work. `--check_worker` and `--thread_id` (including the forms `--check-worker` and `--thread-id`) are gone. `--num-threads` sets the number of parser threads.
 - `--doc` exports saved declarations to `doc.json` and `doc.md`. Check the fields and links your tools use. `--doc-update` can read the project path from `doc.json`. `--visualize` writes Graphviz DOT with new nodes and labels.
-- The server no longer accepts `lua.exportDocument` or `lua.reloadFFIMeta`. The V4 extension calls the CLI for export. The default transport is stdio. `--socket` listens on a local socket at `<log-path>/unix/<id>`. Keep stdio in VS Code.
+- The server no longer accepts `lua.exportDocument` or `lua.reloadFFIMeta`. The V4 extension calls the CLI for export. LSP uses stdio by default. As in V3, `--socket=<port>` connects to the editor over TCP on localhost. If you used a local socket in an early V4 preview, switch to [`--listen-local=<id>`](cli.en.md#lsp-connections).
 - Include `VERSION` in the install root when building a package. Check `--version` against the LSP `serverInfo.version`.
 
 V4 no longer reads V3's `LLS_*` environment variables. Pass the options below. `LLS_FORCE_ACCEPT_WORKSPACE` and `--force-accept-workspace` no longer control which workspaces the server accepts. There is no replacement switch.

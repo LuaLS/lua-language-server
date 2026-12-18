@@ -85,7 +85,7 @@ local req = {}
 - 初始化传入 `addonsPath`，在其下创建 `demo/library/api.lua`，声明唯一全局名。初始库列表为空，跳转为空。通过 `lua.setConfig` 对 `Lua.workspace.library` 执行 `add`，值为 `${addons}/demo/library`。等待重载完成，`lua.getConfig` 返回该项，跳转命中 `api.lua`。
 - 发送 `workspace/didChangeConfiguration`，第二次 `workspace/configuration` 返回原始设置。重载后列表恢复为空，跳转也消失。服务端原本约定只写会话设置，详见 [LSP-21](lsp-restoration-tasklist.md#L39)。尚未验证真实 Addon 安装、更新、卸载和远程环境。
 - 按扩展参数分别传入输出 URI 和无参请求，`lua.exportDocument` 与 `lua.reloadFFIMeta` 都返回 `Invalid Lua command or arguments.`。未在用户项目执行生成。V3 相关实现可查 `3.19.4:script/core/command/reloadFFIMeta.lua`。
-- 默认 stdio 可用。自定义 `--socket` 路径待核对。扩展 `client/src/languageserver.ts:188,286` 选择端口传输，服务端 [socket.lua](../../script/transport/socket.lua#L11) 监听日志目录下的本地套接字。直接套接字断连测试未覆盖 VS Code 对接。
+- 默认 stdio 可用。自定义 `--socket` 已于 2026-12-18 恢复 V3 的 TCP 用法，见 [CR-041 复测](code-review-tasks.md#cr-041-手动指定套接字时客户端与服务端分别监听)。首轮核对时的现象如下。扩展 `client/src/languageserver.ts:188,286` 选择端口传输，服务端当时只监听日志目录下的本地套接字。直接套接字断连测试未覆盖 VS Code 对接。
 
 ## 复查入口
 

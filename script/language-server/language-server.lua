@@ -13,6 +13,7 @@ local client    = require 'language-server.language-client'
 ---@field refreshingDiagnostics? boolean
 ---@field pendingFullGC? boolean
 ---@field idleGCTimer? Timer
+---@field releaseSession? fun()
 local M = Class 'LanguageServer'
 
 ---@type 'starting' | 'initializing' | 'initialized' | 'shutdown'
@@ -21,7 +22,8 @@ M.pullDiagnostics = false
 
 ---@class LanguageServer.Options
 ---@field transport? 'stdio' | 'socket' # 通讯方式，默认为 'stdio'
----@field port? integer # 当 transport 为 'socket' 时使用的端口
+---@field port? integer # 客户端监听的回环 TCP 端口
+---@field localId? integer # 服务端监听的本地套接字编号
 ---@field workers? integer # 编译线程数，默认为4
 
 function M:__init()
@@ -46,23 +48,37 @@ function M:startTransport()
     self.transport = transport.create()
     self.client:setTransport(self.transport)
 
-    local port = self.options.port
-    if not self.options.transport or self.options.transport == 'stdio' then
+    local options = self.options
+    if not options.transport or options.transport == 'stdio' then
         self.transport:useStdio()
-    elseif self.options.transport == 'socket' and port then
-        local channel = require 'transport.socket'.create(port)
-        if not channel then
-            os.exit(1)
-        end
-        self.transport.io = channel
-    else
+    elseif options.transport ~= 'socket' then
         os.exit(1)
     end
 
     ---@async
     ls.await.call(function ()
+        if options.transport == 'socket' then
+            ls.await.sleep(0)
+            local socket = require 'transport.socket'
+            local channel, reason
+            if options.port then
+                channel, reason = socket.connect(options.port)
+            elseif options.localId then
+                channel, reason = socket.create(options.localId)
+            end
+            if not channel then
+                local message = reason or 'Missing socket endpoint.'
+                log.error(message)
+                io.stderr:write(message, '\n')
+                os.exit(1, true)
+            end
+            self.transport.io = channel
+        end
         for task in self.transport:listen() do
             self:resolveTask(task)
+        end
+        if options.transport == 'socket' then
+            self.transport.io:close()
         end
         if self.status ~= 'shutdown' then
             self:shutdown()
@@ -107,7 +123,7 @@ local function normalizeUris(method, params)
     end
 end
 
----@private
+--- 将编辑器或本地会话请求送入同一能力处理器。
 ---@param task Task
 function M:resolveTask(task)
     task:executeSync(function () ---@async
@@ -200,6 +216,7 @@ function M:addFolder(uri, name, standalone, group)
     local scope = ls.scope.create(name, uri, ls.afs)
     scope.onDidReady:on(ls.eventLoop.markBusy)
     scope.standalone = standalone
+    if ls.args.SERVE_PATH then scope.checkAllFiles = true end
     if standalone then
         scope.configProject = ls.scope.ignoredProject(uri)
     end
@@ -272,6 +289,12 @@ end
 
 function M:initialized()
     self.status = 'initialized'
+    if self == ls.server and self.transport and not ls.args.TEST then
+        local ok, attached, err = pcall(function ()
+            return require 'service.host'.attach(self)
+        end)
+        if not ok or not attached then log.warn('CLI session unavailable:', err or attached) end
+    end
     local params = self.client.params
     if self.client.capabilities.workspace?.didChangeConfiguration?.dynamicRegistration then
         self.client:request('client/registerCapability', {
@@ -336,6 +359,7 @@ end
 
 function M:shutdown()
     assert(self.status ~= 'shutdown', 'Invalid server state when shutting down: ' .. self.status)
+    self.releaseSession?()
     self.idleGCTimer?:remove()
     self.diagnosticRefreshTimer?:remove()
     self.status = 'shutdown'

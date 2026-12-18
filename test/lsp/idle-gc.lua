@@ -1,6 +1,14 @@
 local now, since, loop = 0, 0, 0
 local heap, collections = 128, 0
 local compacted = 0
+local trims = 0
+local native = {
+    trimHeap = function ()
+        trims = trims + 1
+        assert(trims == collections)
+        return trims == 1
+    end,
+}
 local loading = {
     ready = false,
     vm = {
@@ -14,6 +22,9 @@ local check
 local env = setmetatable({
     Class = function () return server end,
     require = function (name)
+        if name == 'luals.native' then
+            return native
+        end
         assert(name == 'bee.time')
         return { monotonic = function () return now end }
     end,
@@ -52,11 +63,11 @@ check()
 now, loop = 10000, 6000
 assert(server:getIdleTime() == 4)
 check()
-assert(collections == 0 and server.pendingFullGC)
+assert(collections == 0 and trims == 0 and server.pendingFullGC)
 now = 11000
 assert(server:getIdleTime() == 5)
 check()
-assert(collections == 1 and compacted == 1 and not server.pendingFullGC)
+assert(collections == 1 and compacted == 1 and trims == 1 and not server.pendingFullGC)
 
 -- 同一次空闲不反复触发。堆增长须同时达到绝对和相对门槛。
 now, heap = 30000, 512
@@ -79,4 +90,10 @@ server.status = 'shutdown'
 server.pendingFullGC = true
 since = 24000
 check()
-assert(collections == 3)
+assert(collections == 3 and trims == 3)
+
+-- 旧宿主和未提供系统堆回收的平台仍完成 Lua GC。
+native.trimHeap = nil
+server.status = 'initialized'
+check()
+assert(collections == 4 and trims == 3 and not server.pendingFullGC)

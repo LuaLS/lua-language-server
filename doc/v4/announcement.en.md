@@ -367,7 +367,7 @@ The old names below still work in settings and comments. You can use `type-*` to
 
 - Try `luals --check=. --check-format=json --check-out-path=check-v4.json`. Exit codes are `0` for no issues, `1` for diagnostics and `2` for a command or report error.
 - `--doc` writes declarations to `doc.json` and `doc.md`. Check the fields and links. `--doc-update` can still read the project path from the docs. `--visualize` still writes Graphviz DOT. The nodes and labels changed.
-- The server commands `lua.exportDocument` and `lua.reloadFFIMeta` are gone. Use `--doc` for export. `--socket` uses a local socket. In VS Code, stick with the default stdio.
+- The server commands `lua.exportDocument` and `lua.reloadFFIMeta` are gone. Use `--doc` for export. `--socket` works like it did in V3. If you used a local socket in the V4 preview, use `--listen-local` now.
 
 </details>
 

@@ -1,4 +1,5 @@
 ls.capability.register('exit', function (server)
+    server.releaseSession?()
     if server.options?.transport == 'socket' then
         server.transport.io:close()
     end

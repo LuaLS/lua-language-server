@@ -30,9 +30,14 @@ try {
     for (const flag of ['--build-config', '--check-level', '--check-format', '--check-out-path', '--visualize', '--lua-ver']) {
         assert.ok(help.includes(flag), flag)
     }
-    assert.match(help, /--socket=.*local socket.*unix\//)
-    assert.doesNotMatch(help, /TCP/)
-    for (const value of ['', '=abc', '=true', '=0', '=-2', '=1.2']) run(['--socket' + value], 2)
+    assert.match(help, /--socket=.*TCP.*127\.0\.0\.1/)
+    assert.match(help, /--listen-local=.*local socket.*unix\//)
+    for (const value of ['', '=abc', '=true', '=0', '=-2', '=1.2']) {
+        run(['--socket' + value], 2)
+        run(['--listen-local' + value], 2)
+    }
+    run(['--socket=65536'], 2)
+    run(['--socket=17423', '--listen-local=17423'], 2)
     const version = run(['--version']).trimEnd()
     assert.match(version, /^\d+\.\d+\.\d+/)
     assert.equal(version, readFileSync('VERSION', 'utf8').trimEnd())

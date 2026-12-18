@@ -1,4 +1,5 @@
 local time = require 'bee.time'
+local native = require 'luals.native'
 
 ---@class LanguageServer
 local M = Class 'LanguageServer'
@@ -44,6 +45,7 @@ function M:startIdleGC()
             scope.vm?:compactIdle()
         end
         collectgarbage('collect')
+        native.trimHeap?()
         local elapsed = time.monotonic() - start
         baseline = collectgarbage('count')
         log.info('[Idle GC] {%.2f} -> {%.2f} MiB in {} ms' % { before / 1024, baseline / 1024, elapsed })

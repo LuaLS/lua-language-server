@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+
+const exe = resolve('bin', process.platform === 'win32' ? 'luals.exe' : 'luals')
+mkdirSync('tmp', { recursive: true })
+const cwd = mkdtempSync(resolve('tmp/s-'))
+const env = { ...process.env, LUALS_SESSION_DIR: join(cwd, 'run') }
+const opts = { env, cwd, windowsHide: true, timeout: 15000, encoding: 'utf8' }
+const version = readFileSync('VERSION', 'utf8').trim()
+const root = join(cwd, '1')
+const file = join(root, 'a.lua')
+const disk = "local value = 'disk'\nprint(value)\n"
+for (const name of ['1', '001', '#1']) mkdirSync(join(cwd, name))
+writeFileSync(file, disk)
+const editors = []
+
+function run(args, code = 0) {
+    const out = spawnSync(exe, args, opts)
+    assert.equal(out.status, code, JSON.stringify({ args, stdout: out.stdout, stderr: out.stderr, error: out.error }))
+    assert.equal(out.stderr, '')
+    assert.ok(!out.stdout.includes('\rChecking'))
+    return out.stdout
+}
+
+const json = (...args) => JSON.parse(run([...args, '--json']))
+const failure = (...args) => JSON.parse(run([...args, '--json'], 2)).error
+const hover = (...args) => json('hover', file, '2', '7', ...args)
+const byId = id => ['--session', String(id)]
+async function open(path) {
+    const p = spawn(exe, ['open', path, '--json'], opts)
+    let out = ''
+    p.stdout.on('data', block => { out += block })
+    const [code] = await once(p, 'close')
+    assert.equal(code, 0, out)
+    return JSON.parse(out)
+}
+
+async function waitFor(get) {
+    const end = Date.now() + 6500
+    while (Date.now() < end) {
+        const result = get()
+        if (result) return result
+        await delay(40)
+    }
+    assert.fail('Timed out waiting for session state')
+}
+
+function checkMemory(session) {
+    const { threads, luaBytes, residentBytes, privateBytes } = session.memory
+    const heaps = Object.values(threads)
+    assert.ok(heaps.every(bytes => Number.isSafeInteger(bytes) && bytes > 0))
+    assert.equal(heaps.reduce((a, b) => a + b, 0), luaBytes)
+    assert.ok(threads.master > 0 && threads.master < luaBytes)
+    for (const group of ['afs-reader', 'afs-writer', 'snapshot']) {
+        assert.ok(Object.keys(threads).some(name => name.startsWith(group + '-')), group)
+    }
+    if (!session.managed) {
+        for (const stream of ['stdio-r', 'stdio-w']) {
+            assert.ok(Object.keys(threads).some(name => name.startsWith(stream + '-')), stream)
+        }
+    }
+    if (['win32', 'darwin', 'linux'].includes(process.platform)) assert.ok(residentBytes > 0)
+    if (process.platform === 'win32') assert.ok(privateBytes > 0)
+}
+
+async function cli() {
+    assert.deepEqual(json('status').sessions, [])
+    assert.match(failure('diagnostic', file), /luals open/)
+    assert.match(failure('hover', file, '2', '7'), /luals open/)
+    const [a, b, c] = await Promise.all([open('1'), open(root), open('./1')])
+    assert.equal(a.id, b.id)
+    assert.equal(a.id, c.id)
+    assert.equal(json('status').sessions.length, 1)
+    assert.equal(json('status', '#' + a.id).sessions[0].id, a.id)
+    assert.equal(json('open', file).id, a.id)
+    assert.equal(json('diagnostic', ...byId(a.id)).count, 0)
+    assert.equal(json('diagnostic', '#' + a.id).files, 1)
+    checkMemory(json('status', '#' + a.id).sessions[0])
+    const summary = run(['status']).split('\n').find(line => line.includes('Lua memory'))
+    assert.match(summary, /Lua memory \d+\.\d MiB/)
+    assert.doesNotMatch(summary, /\b(main|workers)\b/)
+    assert.match(hover().result.contents.value, /disk/)
+    assert.ok(json('definition', file, '2', '7').result.length)
+    assert.equal(json('references', file, '2', '7').result.length, 2)
+    assert.ok(json('symbols', 'value', ...byId(a.id)).result.length)
+    assert.deepEqual(run(['diagnostic', file, '--jsonl']).trim().split('\n').map(s => JSON.parse(s).type), ['progress', 'progress', 'done'])
+    writeFileSync(file, disk + 'UnknownFromDisk()\n')
+    const stream = run(['diagnostic', '1', '--jsonl']).trim().split('\n').map(s => JSON.parse(s))
+    assert.ok(stream.some(e => e.type === 'diagnostic' && e.diagnostic.message.includes('UnknownFromDisk')))
+    assert.equal(stream.at(-1).count, 1)
+    assert.equal(JSON.parse(run(['check', '1', '--json'], 1)).count, 1)
+    assert.match(run(['diagnostic', file]), /UnknownFromDisk/)
+    const task = String(json('diagnostic', file, '--async').task)
+    await waitFor(() => json('status', '--task', task).sessions[0].task.state === 'done')
+    assert.equal(json('result', task).count, 1)
+    for (let i = 0; i < 8; i++) {
+        const next = json('diagnostic', file, '--async')
+        await waitFor(() => json('status', '--task', String(next.task)).sessions[0].task.state === 'done')
+    }
+    assert.match(failure('result', task), /Task/)
+    assert.match(failure('result', '987654'), /Task/)
+    writeFileSync(file, disk)
+    assert.equal(json('diagnostic', file).count, 0)
+    writeFileSync(join(cwd, 'config.json'), JSON.stringify({ 'diagnostics.disable': ['undefined-global'] }))
+    writeFileSync(file, disk + 'UnknownFromConfig()\n')
+    assert.match(failure('open', '1', '--config', 'config.json'), /new-session/)
+    const duplicate = json('open', '1', '--new-session', '--config', 'config.json')
+    assert.equal(json('diagnostic', ...byId(duplicate.id)).count, 0)
+    assert.equal(json('diagnostic', ...byId(a.id)).count, 1)
+    assert.ok(duplicate.id > a.id)
+    assert.match(failure('open', '1'), /Multiple/)
+    assert.equal(json('status').sessions.length, 2)
+    assert.deepEqual(json('close', '#' + duplicate.id).stopped, [duplicate.id])
+    assert.match(failure('status', '#' + duplicate.id), /available/)
+    const other = json('diagnostic', '001').session
+    const hash = json('open', './#1').id
+    assert.equal(new Set([a.id, other, hash]).size, 3)
+    assert.equal(json('status', '001').sessions[0].id, other)
+    assert.deepEqual(json('kill', ...byId(other)).stopped, [other])
+    assert.deepEqual(json('kill').stopped, [a.id, hash])
+    assert.deepEqual(json('kill').stopped, [])
+    assert.match(failure('result', task), /Task/)
+    writeFileSync(file, disk)
+    const single = json('open', file, '--livetime', '1')
+    assert.ok(single.id > hash)
+    assert.equal(json('diagnostic', file).count, 0)
+    writeFileSync(file, disk + 'UnknownFromSingle()\n')
+    assert.equal(json('diagnostic', file).count, 1)
+    unlinkSync(file)
+    const failed = String(json('diagnostic', ...byId(single.id), '--async').task)
+    await waitFor(() => json('status', '--task', failed).sessions[0].task.state === 'failed')
+    assert.match(failure('result', failed), /Cannot read/)
+    await waitFor(() => !json('status').sessions.length)
+    writeFileSync(file, disk)
+    console.log('CLI session reuse, streaming, tasks, fresh disk reads, shutdown and expiry passed')
+}
+
+async function editor(name, text, legacy) {
+    const args = ['--log-path=' + join(cwd, text)]
+    if (legacy) {
+        const setup = legacy === 'incompatible' ? "require('service.registry').protocol = 99" : ''
+        args.unshift('-e', "package.preload['runtime.version']=function() " + setup + " return {getVersion=function() return '4.0.0-old' end} end", resolve('main.lua'))
+    }
+    const proc = spawn(exe, args, { env, cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] })
+    const closed = once(proc, 'close')
+    const send = (method, params, id) => {
+        const body = JSON.stringify({ jsonrpc: '2.0', id, method, params })
+        proc.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body)
+    }
+    editors.push(async () => {
+        if (proc.exitCode === null) {
+            send('shutdown', null, 3)
+            send('exit')
+        }
+        await closed
+    })
+    let buffer = Buffer.alloc(0)
+    const replies = new Map()
+    proc.stdout.on('data', data => {
+        buffer = Buffer.concat([buffer, data])
+        while (true) {
+            const end = buffer.indexOf('\r\n\r\n')
+            if (end < 0) return
+            const length = Number(buffer.toString('ascii', 0, end).match(/Content-Length: (\d+)/i)[1])
+            if (buffer.length < end + 4 + length) return
+            const response = JSON.parse(buffer.subarray(end + 4, end + 4 + length))
+            buffer = buffer.subarray(end + 4 + length)
+            if (response.id) replies.set(response.id, response)
+        }
+    })
+    const uri = pathToFileURL(file).href
+    send('initialize', { rootUri: pathToFileURL(root).href, clientInfo: name ? { name, version: '1.0' } : undefined, capabilities: {} }, 1)
+    const init = await waitFor(() => replies.get(1))
+    assert.equal(init.result.serverInfo.version, legacy ? '4.0.0-old' : version)
+    assert.equal(init.result.capabilities.experimental.luals.help, 'luals help')
+    send('initialized', {})
+    send('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'lua', text: disk } })
+    send('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ text: disk.replace('disk', text) + 'BufferOnly()\n' }] })
+    send('textDocument/hover', { textDocument: { uri }, position: { line: 1, character: 6 } }, 2)
+    const result = await waitFor(() => replies.get(2))
+    assert.ok(result.result.contents.value.includes(text))
+    return json('status').sessions.find(s => s.pid === proc.pid)
+}
+
+async function windows() {
+    const a = await editor('VS Code', 'oldOne', true)
+    const b = await editor('VS Code', 'oldTwo', true)
+    assert.match(failure('open', root), /versions/)
+    assert.equal(json('status').sessions.length, 2)
+    const c = await editor(undefined, 'latest', false)
+    assert.equal(c.client, 'LSP')
+    for (const item of json('status').sessions) checkMemory(item)
+    assert.equal(json('open', root).id, c.id)
+    assert.equal(hover().session, c.id)
+    for (const [session, text] of [[a, 'oldOne'], [b, 'oldTwo'], [c, 'latest']]) {
+        const data = hover(...byId(session.id))
+        assert.ok(data.result.contents.value.includes(text))
+        assert.equal(data.unsaved, true)
+        assert.equal(data.version, session.version)
+        assert.match(failure('kill', ...byId(session.id)), /editor/)
+    }
+    assert.equal(json('diagnostic', file).count, 1)
+    assert.equal(json('check', root).count, 0)
+    const isolated = json('open', root, '--new-session')
+    assert.equal(hover().session, isolated.id)
+    assert.equal(json('diagnostic', file).count, 0)
+    assert.deepEqual(json('kill').stopped, [isolated.id])
+    assert.equal(json('status').sessions.length, 3)
+    assert.equal(hover().session, c.id)
+    const inactive = await editor('VS Code', 'alsoCurrent', false)
+    assert.ok(inactive.id > c.id)
+    assert.match(failure('hover', file, '2', '7'), /Multiple/)
+    assert.equal(hover(...byId(c.id)).session, c.id)
+    const incompatible = await editor('VS Code', 'futureProtocol', 'incompatible')
+    assert.equal(incompatible.protocol, 99)
+    assert.match(failure('hover', file, '2', '7', ...byId(incompatible.id)), /Incompatible/)
+    assert.equal(hover(...byId(c.id)).session, c.id)
+    console.log('Three LSP sessions, mixed versions, incompatible protocol, unsaved buffers and editor protection passed')
+}
+
+try {
+    await cli()
+    await windows()
+} finally {
+    try { json('kill') } finally {
+        await Promise.all(editors.map(close => close()))
+        rmSync(cwd, { recursive: true, force: true, maxRetries: 5 })
+    }
+}

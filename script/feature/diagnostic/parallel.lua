@@ -2,6 +2,7 @@ local native = require 'luals.native'
 local thread = require 'bee.thread'
 local channel = require 'bee.channel'
 local serialization = require 'bee.serialization'
+local memory = require 'tools.memory'
 
 ---@class Feature.Diagnostic.Input
 ---@field id integer
@@ -143,8 +144,17 @@ local run = [[
 local path, name, data = ...
 package.path = path
 local out = require 'bee.channel'.query(name)
+local clock = require 'bee.time'.monotonic
+local nextReport = 0
+local function report()
+    local now = clock()
+    if now < nextReport then return end
+    nextReport = now + 200
+    out:push('memory', collectgarbage('count'))
+end
 local ok, err = xpcall(function ()
-    local response = require 'feature.diagnostic.worker' (data)
+    report()
+    local response = require 'feature.diagnostic.worker' (data, report)
     out:push(true, response)
 end, debug.traceback)
 if not ok then out:push(false, err) end
@@ -173,6 +183,10 @@ local function launch(batch, options, promise)
     batch.files = {}
     local timer = ls.timer.loop(0.01, function ()
         local received, success, value = out:pop()
+        while received and success == 'memory' do
+            memory.report(name, value)
+            received, success, value = out:pop()
+        end
         if not received then return end
         running[name]()
         if not success then log.warn(value) end
@@ -183,6 +197,7 @@ local function launch(batch, options, promise)
         timer:remove()
         batch:release()
         thread.wait(handle)
+        memory.report(name)
         channel.destroy(name)
     end
 end

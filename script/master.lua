@@ -91,7 +91,17 @@ local function reportStatus()
     local lines = {}
     lines[#lines+1] = ''
     lines[#lines+1] = '======== LuaLS Status ========'
-    lines[#lines+1] = '  Memory Usage: {%.3f} MB' % { collectgarbage('count') / 1024 }
+    local memory = require 'tools.memory'.snapshot()
+    lines[#lines+1] = '  Lua heaps: {%.3f} MiB' % { memory.luaBytes / 1048576 }
+    for _, name in ipairs(ls.util.getTableKeys(memory.threads, true)) do
+        lines[#lines+1] = '    {}: {%.3f} MiB' % { name, memory.threads[name] / 1048576 }
+    end
+    if memory.residentBytes then
+        lines[#lines+1] = '  Process resident: {%.3f} MiB' % { memory.residentBytes / 1048576 }
+    end
+    if memory.privateBytes then
+        lines[#lines+1] = '  Process private commit: {%.3f} MiB' % { memory.privateBytes / 1048576 }
+    end
     lines[#lines+1] = '  Idle Time: {%.3f} seconds' % { (ls.server:getIdleTime()) }
     lines[#lines+1] = '  Scope Count: {}' % { #ls.scope.all }
     lines[#lines+1] = '  File Count: {} / {}' % { ls.util.countTable(ls.file.all), ls.util.countTable(ls.file.traceMap) }

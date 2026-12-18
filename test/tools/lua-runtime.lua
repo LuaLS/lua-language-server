@@ -88,8 +88,12 @@ do
     end
 end
 
--- 编码宽度取决于相对距离。零留给空洞，自指和稀疏列回退到普通表。
 local native = require 'luals.native'
+if native.trimHeap then
+    assert(type(native.trimHeap()) == 'boolean')
+end
+
+-- 编码宽度取决于相对距离。零留给空洞，自指和稀疏列回退到普通表。
 if native.packIndices then
     for _, case in ipairs { { 127, 1 }, { 128, 2 }, { 32767, 2 }, { 32768, 4 } } do
         local count = case[1] + 1

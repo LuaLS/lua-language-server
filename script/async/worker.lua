@@ -1,5 +1,6 @@
 local thread  = require 'bee.thread'
 local channel = require 'bee.channel'
+local memory = require 'tools.memory'
 
 ---@class Async.Worker
 local M = Class 'Async.Worker'
@@ -70,15 +71,17 @@ require 'async.worker-init' (options)
         memLimit = ls.args.TEST and ls.args.MEM_LIMIT or nil,
     })
 
-    ls.eventLoop.addHighTask(function ()
-        if not next(self.requestMap) then
+    local function receive(ready)
+        if not ready and not next(self.requestMap) then
             return
         end
         while true do
-            local ok, data = self.responseChannel:pop()
+            local ok, data, heap = self.responseChannel:pop()
             if not ok then
                 break
             end
+            memory.report(name, heap)
+            if not data then goto continue end
             self.hang = self.hang - 1
             local callback = self.requestMap[data.id]
             if not callback then
@@ -93,7 +96,9 @@ require 'async.worker-init' (options)
             xpcall(callback, log.error, table.unpack(data.result, 1, data.result.n))
             ::continue::
         end
-    end)
+    end
+    ls.eventLoop.addHighTask(receive)
+    ls.eventLoop.watch(self.responseChannel:fd(), receive)
 end
 
 ---@param method string

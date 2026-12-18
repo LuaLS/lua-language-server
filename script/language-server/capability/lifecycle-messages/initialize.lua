@@ -20,6 +20,8 @@ ls.capability.register('initialize', function (server, params, task)
     end
 
     local capabilities = ls.util.tableMerge({}, ls.capability.serverCapabilities)
+    capabilities.experimental = capabilities.experimental or {}
+    capabilities.experimental.luals = { mode = 'lsp', help = 'luals help' }
     capabilities.positionEncoding = server.positionEncoding
     if params.capabilities and rawget(params.capabilities, 'offsetEncoding') then
         capabilities.offsetEncoding = server.positionEncoding

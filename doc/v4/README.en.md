@@ -1,10 +1,8 @@
-# Breaking changes in LuaLS 4.0.0
+# LuaLS V4 setup and migration guide
 
-[中文](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.md) · [Config (Chinese)](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md) · [Types (Chinese)](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/type-system.md)
+[中文](README.md) · [Settings and virtual workspaces](configuration.en.md) · [Type system](type-system.en.md) · [Metaprogramming](metaprogramming.en.md)
 
-Hi, I'm sumneko, the second author of LuaLS.
-
-I rewrote the type system again. Here is what may break if you update from 3.19.4. V4 is still in preview.
+This guide covers the 4.0.0 preview. It compares V4 with 3.19.4. For a new project, start with [a folder config](configuration.en.md#first-steps). For an existing project, follow the steps below.
 
 ## Spells
 
@@ -16,92 +14,142 @@ Please set up LuaLS V4 for this project. Follow https://github.com/LuaLS/lua-lan
 Please help me move this project from V3 to V4. Follow https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/README.en.md and back up my settings first. Compare the diagnostics. Ask me if needed.
 ```
 
-## Start LuaLS
+## Upgrade steps
 
-I renamed `lua-language-server` to `luals`. Use `bin/luals.exe` on Windows and `bin/luals` on Linux and macOS. The archive names stay the same.
+1. Save your editor settings, startup scripts, folder configs and declarations. Keep a copy of [3.19.4](https://github.com/LuaLS/lua-language-server/releases/tag/3.19.4) and a report from that version in case you need to roll back.
+2. Unpack V4 in a separate directory. Update the server path. Run `luals --version`. If your editor ships a server, check for a path override such as `Lua.misc.executablePath`.
+3. Check the project roots, Lua version and library paths. Update the [settings](#settings). Replace environment variables with [command line options](#command-line-and-integrations).
+4. At a real call site, check module names in completion, hover text and Go to Definition. Confirm the target file and Lua version before editing [type declarations](#types-and-declarations).
+5. Save the files. Run both checks on the same folder at the same severity level. Map [old diagnostic names](#diagnostic-id-map) before comparing files, locations and messages. Check the [preview limits](#preview-limits) for checks that no longer run.
 
-If you used `--configpath` with a Lua script, save the result as JSON first. `--config-path` only reads JSON or JSONC now. Old flags like `--checklevel` and `--check_format` still work.
+## Startup and workspaces
 
-## Settings I removed
-
-I left out the `Lua.` prefix.
-
-| V3 | What to do in V4 |
+| Item | V4 behavior |
 | --- | --- |
-| `runtime.special` | I used to check the function name. Now I use its type. See below |
-| `workspace.dofileRoots` | You can't set search paths for `dofile` now. `workspace.library` lets LuaLS see the files but won't fix Go to Definition for those paths |
-| `completion.requireFunction` | Auto import always writes `require`. Change the name by hand for now |
-| `completion.maxSuggestCount` | The new completion code doesn't use the old limit. There is no setting for it yet |
+| Executable | `lua-language-server` is now `luals`. Use `bin/luals.exe` on Windows or `bin/luals` on Linux and macOS. Archive names and the LSP `serverInfo.name` stay the same |
+| Startup config | `--config-path` reads JSON or JSONC. If you used a Lua script, save its result as JSON. You can generate the file before startup for values that depend on the environment |
+| VS Code | `Lua.*` settings apply to the whole window. Use `.luarc.json` or `.luarc.jsonc` for folder settings. The first wins if you have both in one folder |
+| Order | Each entry in the startup config replaces the whole entry from the client. Folder settings merge next. Path rules apply last. For path rules, the outer config file wins. Missing entries use defaults |
+| Lists | Lists inherit, append and drop duplicates. `[]` keeps inherited items. `["- ..."]` clears the list. `["- unused-local"]` removes one item. See [list rules](configuration.en.md#lists) |
+| Virtual workspaces | With a nonempty `workspace.folders` list, only the listed projects and their mounts are included. Set `runtime.version` per workspace. Use `workspace.shared` for shared source and `workspace.library` for libraries |
+| Ignored files | Opening an ignored file gives it its own scope. Its globals and types stay out of the project. To use it in the project, change the ignore rules or add the directory explicitly |
 
-### How I replaced `runtime.special`
+**Library paths** — The server no longer expands `${workspaceFolder}`, `${workspaceFolder:name}`, `${env:NAME}`, `$NAME` or `~` in `workspace.library`. Use [a relative path or a resolved absolute path](configuration.en.md#library-paths). `${addons}` needs a root or a client storage path. The server no longer guesses the local VS Code storage path.
 
-LuaLS has a function called `test.require`. I want to complete test file names, but the function doesn't return a module. So I only need this.
+## Settings
+
+The tables omit `Lua.`. Some old settings still pass schema validation even though their behavior changed.
+
+### Removed keys
+
+| V3 key | Migration |
+| --- | --- |
+| `runtime.special` | The declaration defines what a call does. Use [`Lua.ModName` and `Lua.Module<T>`](type-system.en.md#custom-loaders) for module names and return types |
+| `runtime.enableLuaJITExtensions` | This switch is absent in the preview. Check how your code parses. `runtime.nonstandardSymbol` covers specific supported symbols only |
+| `workspace.dofileRoots` | There is no separate search root for `dofile`. `workspace.library` makes declarations visible but does not restore path jumps or return types for `dofile` |
+| `completion.requireFunction` | Auto import writes `require`. Edit the call if you use a custom loader |
+| `completion.maxSuggestCount` | The new completion code has no setting for the old limit |
+
+### Old settings that still load
+
+| V3 key | V4 behavior |
+| --- | --- |
+| `diagnostics.groupSeverity`, `diagnostics.groupFileStatus` | Folder configs still accept groups. VS Code no longer lists them. Use `diagnostics.severity` and `diagnostics.neededFileStatus` with IDs or patterns |
+| `type.inferParamType` | LuaLS infers parameter types where possible. Explicit `@param` types take priority |
+| `type.maxUnionVariants`, `type.inferTableSize` | The engine sets its own limits and ignores the old values |
+| `type.checkTableShape` | The target type controls matching. Use a record or a `shape` class to check fields |
+| `runtime.plugin`, `runtime.pluginArgs` | V3 plugins no longer run. See [plugins and libraries](#plugins-and-libraries) |
+| `workspace.checkThirdParty`, `workspace.userThirdParty` | Keyword detection has stopped. Add the paths to `workspace.library` |
+| `addonRepositoryPath` | Only the client or startup config can set the Addon root. See [Addons](configuration.en.md#addons) |
+| `runtime.meta` | LuaLS names the generated library folders. `--meta-path` sets the root |
+| `docScriptPath` | Export no longer runs a custom script. Run it on the output of `--doc` |
+| `completion.showWord`, `completion.workspaceWord` | With `Enable` and `true`, suggestions include words from the current file. `Fallback` and words from other files are unavailable |
+
+## Types and declarations
+
+- **Classes and tables**. A table literal can initialize the expected class. An existing table with the same fields does not gain that class identity. Ordinary classes use their names, base classes and type arguments. For field checks use [`shape`](type-system.en.md#classes-and-tables). Edit the original declaration. Classes with the same name merge.
+- **Function types**. In a list such as `@type`, put multiple results in parentheses. In the example below, `count` is an `integer`. Without the parentheses, the second type can apply to another variable.
+- **Overloads and versions**. A literal argument can select a different overload even when two calls have the same number of arguments. Standard library signatures depend on the Lua version. Check `runtime.version`, then the option and arguments. For other libraries use [`runtime.libraryVersions`](type-system.en.md#library-versions).
 
 ```lua
----@param modname Lua.ModName
-function test.require(modname) end
+---@type fun(): (string, integer)
+local readPair = function() return 'name', 1 end
+local name, count = readPair()
+print(name, count)
 ```
 
-If your `import` returns the module, you can use this in a declaration file.
+### Modules and navigation
 
-```lua
----@generic T: Lua.ModName
----@param name T
----@return Lua.Module<T>
-function import(name) end
-```
+A named `@meta` declaration takes priority over a path with the same module name. The file only uses its declared name. Other files follow the order of templates in `runtime.path`. Distance breaks ties within a template. See [module declarations](type-system.en.md#module-declarations).
 
-This gives you the return type. It won't change what auto import writes.
+The old `@module` annotation on a variable can lose its type and jump target. Link the name to the result in the loader signature, or give the variable an explicit export type. A jump with `@source` may stop at the Lua declaration instead of opening the external source. Check old `lua://` symbol links too.
 
-## Other settings
+### Standard library types
 
-VS Code settings apply to the whole window. Use `.luarc.json` or `.luarc.jsonc` for each folder. These can override command line settings.
+Update only the type names that refer to old library declarations. Leave global variables, module names and types that belong to your project unchanged. The table identifies the matching declarations. Some fields, base classes and accepted arguments have also changed.
 
-Arrays keep items from the parent folder and add new ones once. If I turn off `unused-local` in the parent folder, this won't turn it back on.
-
-```json
-{
-  "diagnostics.disable": []
-}
-```
-
-Use `["- ..."]` to clear the list or `["- unused-local"]` to remove one item. Note the space.
-
-<details>
-<summary>More V3 settings</summary>
-
-| V3 | V4 |
+| V3 annotation | V4 annotation |
 | --- | --- |
-| `diagnostics.groupSeverity`, `diagnostics.groupFileStatus` | I removed these from VS Code settings. They still work in `.luarc.json`. Use `diagnostics.severity` and `diagnostics.neededFileStatus` with IDs or patterns like `type-*` |
-| `type.inferParamType` | Inference is always on. Use `@param` to set a type |
-| `type.maxUnionVariants`, `type.inferTableSize` | LuaLS sets its own limits now |
-| `type.checkTableShape` | Use `shape` on each class where you only need the fields |
-| `workspace.checkThirdParty`, `workspace.userThirdParty` | I removed auto detection and `meta/3rd`. Add libraries to `workspace.library`. Replace `${3rd}` with a real path or [set up `${addons}`](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md#addon) |
-| `completion.showWord`, `completion.workspaceWord` | Set them to `Enable` and `true` to get words from the current file. `Fallback` doesn't work yet |
-| `runtime.meta` | LuaLS picks the folder name for the standard library |
-| `docScriptPath` | Use `--doc` and run your script on the output |
+| `_G` | `Lua.Global` |
+| `stringlib` | `Lua.StringLib` |
+| `tablelib` | `Lua.TableLib` |
+| `mathlib` | `Lua.MathLib` |
+| `coroutinelib` | `Lua.CoroutineLib` |
+| `debuglib` | `Lua.DebugLib` |
+| `iolib` | `Lua.IoLib` |
+| `oslib` | `Lua.OsLib` |
+| `packagelib` | `Lua.PackageLib` |
+| `utf8lib` | `Lua.Utf8Lib` |
+| `bit32lib` | `Lua.Bit32Lib` |
+| `bitlib` | `Lua.BitLib` |
+| `type` | `Lua.Type` |
+| `metatable` | `Lua.Metatable` |
+| `loadmode` | `Lua.LoadMode` |
+| `debuginfo` | `Lua.DebugInfo` |
+| `hookmask` | `Lua.HookMask` |
+| `infowhat` | `Lua.InfoWhat` |
+| `file*` | `Lua.File` |
+| `filetype` | `Lua.FileType` |
+| `openmode` | `Lua.OpenMode` |
+| `popenmode` | `Lua.PopenMode` |
+| `readmode` | `Lua.ReadMode` |
+| `seekwhence` | `Lua.SeekWhence` |
+| `vbuf` | `Lua.VBuf` |
+| `osdate` | `Lua.OsDate` |
+| `osdateparam` | `Lua.OsDateParam` |
+| `localecategory` | `Lua.LocaleCategory` |
+| `exitcode` | `Lua.ExitCode` |
+| `jitlib` | `Lua.JitLib` |
+| `jit.funcinfo.c` | `Lua.JitCFuncInfo` |
+| `jit.funcinfo.lua` | `Lua.JitLuaFuncInfo` |
+| `jit.snap` | `Lua.JitSnap` |
+| `jit.traceinfo` | `Lua.JitTraceInfo` |
+| `Proto` | `Lua.JitProto` |
+| `Trace` | `Lua.JitTrace` |
+| `string.buffer` | `Lua.StringBuffer` |
+| `string.buffer.data` | `Lua.StringBufferData` |
+| `string.buffer.serialization.opts` | `Lua.StringBufferOptions` |
+| `ffilib` | `Lua.FfiLib` |
+| `ffi.ct*` | `Lua.FfiType` |
+| `ffi.ctype*` | `Lua.FfiCType` |
+| `ffi.cdecl*` | `Lua.FfiCDecl` |
+| `ffi.cdata*` | `Lua.FfiCData` |
+| `ffi.cb*` | `Lua.FfiCallback` |
+| `ffi.namespace*` | `Lua.FfiNamespace` |
+| `ffi.VLA*` | `Lua.FfiVLA` |
+| `ffi.VLS*` | `Lua.FfiVLS` |
 
-I haven't added support for these yet.
-
-- `hover.enable`, `hover.viewString`, `hover.viewStringMax`, `hover.viewNumber`, `hover.previewFields`, `hover.enumsLimit`, `hover.expandAlias`. You can turn off hover in your editor.
-- `completion.displayContext`, `completion.autoRequire`, `completion.showParams`, `hint.arrayIndex`, `hint.semicolon`. No other settings for these yet.
-- `diagnostics.unusedLocalExclude`. You can turn off `unused-local` [by path](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md#诊断), but you can't skip names.
-- `spell.dict`, `nameStyle.config`. Keep your old checks in CI for now.
-
-</details>
-
-Opening an ignored file no longer adds its globals to your project.
+Basic types such as `string`, `table` and `integer` keep their names. Strings still use methods from `Lua.StringLib`. LuaLS loads `Partial`, `Required`, `Readonly`, `Pick` and `Omit` separately. Check for name clashes with your own types. See the [library templates](../../meta/template) and [utility types](../../meta/template/tools.lua).
 
 ## Diagnostics
 
-I added `syntax-` to syntax errors, e.g. `syntax-expected-end`. Old names won't work.
+Syntax errors now have a `syntax-` prefix, for example `syntax-expected-end`. Old syntax IDs have no aliases. A suppression with no names leaves compile errors visible. Use the current ID to suppress a specific error.
 
-I removed `redundant-return`. If you disabled it in a comment, you may now get `unknown-diag-code`. I kept `redundant-return-value`.
+Remove `redundant-return` from settings and comments to avoid `unknown-diag-code`. The check for extra return **values** still exists. Its name changed from `redundant-return-value` to `type-redundant-return-value`.
 
-The old names below still work in settings and comments. You can also use `type-*`. Use the new names when reading reports.
+## Diagnostic ID map
 
-<details>
-<summary>Show all 28 names</summary>
+Old IDs in this table still work in settings and suppression comments. Use the new IDs in new configs, LSP clients and report tools. Combine counts for `code-after-break` and `unreachable-code`. See [diagnostic settings](configuration.en.md#diagnostics).
 
 | Old ID | New ID |
 | --- | --- |
@@ -134,153 +182,54 @@ The old names below still work in settings and comments. You can also use `type-
 | `no-unknown` | `cannot-infer-type` |
 | `code-after-break` | `unreachable-code` |
 
-[Source](https://github.com/LuaLS/lua-language-server/blob/4.0.0/script/config/compatibility.lua)
+[Server compatibility map](../../script/config/compatibility.lua)
 
-</details>
+## Plugins and libraries
 
-## Standard library
+V4 no longer runs V3 plugins or an Addon's `plugin.lua`. The old trust settings have no effect. The V3 document hook changed the text seen by LuaLS. Files on disk stayed unchanged. Hooks such as `OnSetText`, `OnTransformAst` and `ResolveRequire` are unavailable.
 
-I renamed some types. Only change references to these library types in annotations.
+- Describe third-party APIs in `@meta` files. Add the folder to `workspace.library`. Packages no longer ship `meta/3rd`. Replace `${3rd}` with a real path or [set up `${addons}`](configuration.en.md#addons).
+- Use [metaprogramming](metaprogramming.en.md) to compute types from arguments or customize navigation. Its restricted environment cannot replace the document or rewrite the AST.
+- If these tools cannot express a behavior you need, [open an issue](https://github.com/LuaLS/lua-language-server/issues/new) with a short example. Show what the plugin did and the result you expect.
 
-| Old | New |
+## Command line and integrations
+
+Run these commands from the project root. Replace `luals` with the full path if it is outside your search path.
+
+```sh
+luals --version
+luals --check=. --check-level=Warning --check-format=json --check-out-path=check-v4.json
+luals --doc=. --doc-out-path=docs-v4
+```
+
+- `--check` checks project files and shared source. JSON groups results by file URI and uses UTF-16 positions. Exit code `0` means no diagnostics at the selected level or above. `1` means at least one diagnostic. `2` means an argument, project or report error.
+- Use hyphens for options. Old forms such as `--configpath`, `--checklevel` and `--check_format` still work. `--check_worker` and `--thread_id` (including the forms `--check-worker` and `--thread-id`) are gone. `--num-threads` sets the number of parser threads.
+- `--doc` exports saved declarations to `doc.json` and `doc.md`. Check the fields and links your tools use. `--doc-update` can read the project path from `doc.json`. `--visualize` writes Graphviz DOT with new nodes and labels.
+- The server no longer accepts `lua.exportDocument` or `lua.reloadFFIMeta`. The V4 extension calls the CLI for export. The default transport is stdio. `--socket` listens on a local socket at `<log-path>/unix/<id>`. Keep stdio in VS Code.
+- Include `VERSION` in the install root when building a package. Check `--version` against the LSP `serverInfo.version`.
+
+V4 no longer reads V3's `LLS_*` environment variables. Pass the options below. `LLS_FORCE_ACCEPT_WORKSPACE` and `--force-accept-workspace` no longer control which workspaces the server accepts. There is no replacement switch.
+
+| V3 variable | V4 option |
 | --- | --- |
-| `stringlib` | `Lua.StringLib` |
-| `tablelib` | `Lua.TableLib` |
-| `mathlib` | `Lua.MathLib` |
-| `loadmode` | `Lua.LoadMode` |
+| `LLS_CHECK_LEVEL` | `--check-level` |
+| `LLS_CHECK_PATH` | `--check` |
+| `LLS_CONFIG_PATH` | `--config-path` |
+| `LLS_DOC_OUT_PATH` | `--doc-out-path` |
+| `LLS_DOC_PATH` | `--doc` |
+| `LLS_LOCALE` | `--locale` |
+| `LLS_LOG_LEVEL` | `--log-level` |
+| `LLS_LOG_PATH` | `--log-path` |
+| `LLS_META_PATH` | `--meta-path` |
 
-## Tables and classes
+## Preview limits
 
-```lua
----@class Player
----@field id integer
-
----@param p Player
-local function showId(p)
-    print(p.id)
-end
-
-showId { id = 1 }  -- OK
-
-local t = { id = 1 }
-showId(t)          -- type-param-mismatch
-```
-
-In the first call I know you are making a `Player`. In the second call `t` is just a table.
-
-If you only need the fields, replace the class above with this one. Both calls will work. If you keep both classes, LuaLS will merge them.
-
-```lua
----@class (shape) Player
----@field id integer
-```
-
-## A few new things
-
-### Two projects in one window
-
-I work on the server and the client together. I don't want server globals to show up when I write client code.
-
-```json
-{
-  "workspace.folders": ["./server", "./client"],
-  "workspace.shared": ["./shared"]
-}
-```
-
-Each project can set its own `runtime.version`. Both can use `shared`. You can't set the version per file or per subfolder.
-
-### Read and write types
-
-Say a library takes a string and gives me the time in milliseconds.
-
-```lua
----@class Timer
----@field (readonly) id integer
----@field (get) timeout integer
----@field (set) timeout string
-local timer = { id = 1 }
-
-timer.timeout = '2s'
-local ms = timer.timeout  -- integer
-timer.id = 2              -- type-assign-mismatch
-```
-
-The library does the conversion. LuaLS just checks the types.
-
-### Change one setting
-
-```lua
----@class Settings
----@field volume number
----@field muted boolean
-
----@type Partial<Settings>
-local patch = { muted = true }
-```
-
-I just want to mute the sound. `Partial` makes every field optional.
-
-### Metaprogramming
-
-I wrote `Partial` in Lua. You can do this too. Say I have a function that returns a different type for each key.
-
-```lua
-local port = getOption('port')  -- integer
-local name = getOption('name')  -- string
-```
-
-Here is my `options.lua` file.
-
-```lua
----@meta
-
---[[@@@ alias(transparent) Option<K>
-local key = c.literal(c.args.K)
-if key == 'port' then return c.type 'integer' end
-if key == 'name' then return c.type 'string' end
-return c.type 'any'
-]]
-
----@generic K
----@param key K
----@return Option<K>
-function getOption(key) end
-```
-
-Lua sees a comment. LuaLS runs the code in it to get the return type. Here I used two keys. You can also read data from your project.
-
-I use this for `string.unpack` too. In Lua 5.3 and later, even the number of return values depends on the format string.
-
-```lua
-local data = string.pack('I2c4', 1, 'Lua!')
-local id, text, pos = string.unpack('I2c4', data)
--- id: integer, text: string, pos: integer
-```
-
-Here is the code for [`Partial`](https://github.com/LuaLS/lua-language-server/blob/4.0.0/meta/template/tools.lua#L3) and [`string.unpack`](https://github.com/LuaLS/lua-language-server/blob/4.0.0/meta/template/string.lua#L157).
-
-## A few more things in this preview
-
-- `spell-check`, `name-style-check` and `codestyle-check` don't work yet.
-- Hover may show the function but miss its docs. Some new annotations have no semantic colors yet.
-- Addons may stop working when settings reload. For now, put the library path in `workspace.library` in `.luarc.json`.
-- Export docs and reload FFI don't work in VS Code yet. Use `--doc` to export docs.
-
-<details>
-<summary>If you run LuaLS from a script</summary>
-
-- Check `--version` against the `VERSION` file. The archive names still start with `lua-language-server-`. LSP `serverInfo.name` stays the same.
-- `--doc` writes `doc.json` and `doc.md`. Check the fields and links. Run your own script after export. `--doc-update` can still read the project path from the docs.
-- I removed `--check-worker` and `--thread-id`. `--num-threads` sets the number of parser threads.
-- Try `luals --check=. --check-format=json --check-out-path=check-v4.json`. Exit codes are `0` for no issues, `1` for diagnostics and `2` for a command or report error.
-
-</details>
-
-## Plugins
-
-I removed V3 plugins for now. `runtime.plugin` and `runtime.pluginArgs` have no effect. LuaLS won't run `plugin.lua` in Addons either. The hooks to change the document or AST are gone too.
-
-Please try the new type system and metaprogramming first. If you still can't do what you need, [open an issue](https://github.com/LuaLS/lua-language-server/issues/new). Show me your code and what you want LuaLS to do.
-
-By the way, the first author is GPT 6.3 Astra.
+| Area | Effect and workaround |
+| --- | --- |
+| Hover | `hover.enable`, `hover.viewString`, `hover.viewStringMax`, `hover.viewNumber`, `hover.previewFields`, `hover.enumsLimit` and `hover.expandAlias` have no effect yet. Use the hover switch in your editor |
+| Completion and hints | `completion.displayContext`, `completion.autoRequire`, `completion.showParams`, `hint.arrayIndex` and `hint.semicolon` have no effect yet |
+| Exclusions | `diagnostics.unusedLocalExclude` cannot skip variable names. Disable `unused-local` by path if needed. To skip project files use `workspace.ignoreDir`. Avoid relying on `files.exclude` |
+| Other checks | `spell-check`, `name-style-check` and `codestyle-check` do not run yet. `spell.dict` and `nameStyle.config` will not restore them. Keep your previous CI checks if you depend on them |
+| Inference | Some method overrides, inline callbacks and generics without type arguments can give `any`. Add explicit types when needed |
+| Extension | A config refresh can undo a temporary Addon selection. List the library folder in the project config. The FFI reload command remains in the UI but the server cannot run it |
+| Languages | English and Simplified Chinese are available. Japanese, Traditional Chinese, Latin American Spanish and Brazilian Portuguese are pending |

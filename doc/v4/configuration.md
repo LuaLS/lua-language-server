@@ -1,6 +1,6 @@
 # LuaLS V4 配置指南
 
-[4.0.0 迁移表](README.md) · [类型系统](type-system.md)
+[迁移手册](README.md) · [类型系统](type-system.md) · [元编程](metaprogramming.md) · [English](configuration.en.md)
 
 ## 从一份目录配置开始
 
@@ -20,7 +20,7 @@ VS Code 设置使用 `Lua.runtime.version` 等全名，作用于整个窗口。�
 
 ## 服务端和客户端一起开发
 
-假设编辑器打开的目录含有 `server`、`client`、`shared` 和 `assets`。希望前两者各有独立的全局变量、标准库和类型，同时都能看到业务公共代码。
+虚拟工作区将编辑器打开的一个根目录拆成多个独立分析的项目。假设目录含有 `server`、`client`、`shared` 和 `assets`。希望前两者各有独立的全局变量、标准库和类型，同时都能看到业务公共代码。
 
 ```json
 {
@@ -37,6 +37,47 @@ VS Code 设置使用 `Lua.runtime.version` 等全名，作用于整个窗口。�
 - `workspace.shared` 挂载要随各项目一起分析的源码。`shared` 在两个项目中分别求值，使用对应项目的 Lua 版本。对外部 API 声明或依赖库使用 `workspace.library`。
 - 本例中 `server` 使用 Lua 5.5，`client` 继承 Lua 5.4。普通子目录或文件规则不能单独更改 Lua 版本。可以在 `server/.luarc.json` 中继续调整本项目的其他设置。
 - 库和共享源码的挂载列表可以写在最外层根或项目根的普通配置中。相对路径从声明该项的配置文件所在目录起算。继承到子项目后，路径的基准保持不变。
+
+### 目录用途
+
+| 目录 | 适用场景 | 分析方式 |
+| --- | --- | --- |
+| `workspace.folders` | 同一仓库里的独立项目 | 每个项目独立维护全局名、类型和运行时设置 |
+| `workspace.shared` | 多个项目共同开发的源码 | 各项目按自身配置分析，命令行检查包含共享文件 |
+| `workspace.library` | 依赖库、SDK、声明文件 | 向项目提供定义和类型，命令行检查不把它当作项目源码 |
+
+外部库继承挂载它的项目根配置。库内可以用自己的目录配置调整允许的项。加载配置时不会继续向库根之外的磁盘父目录查找。库内配置不能改变项目挂载列表。被忽略的文件在编辑器中打开时单独分析。若希望项目中的其他文件使用其声明，请调整排除规则。
+
+**验证拆分结果**　在 `server` 中定义一个仅服务端使用的全局名。在 `client` 中查看补全，确认没有这个名字。在两个项目中分别跳转到 `shared` 中的同一项定义。若它依赖某个标准库成员，再核对两个项目各自的 Lua 版本。
+
+### 库路径
+
+目录配置中的相对路径以声明它的文件所在目录为基准。例如 `project` 和 `sdk` 并列存放，在 `project/.luarc.json` 中这样写。
+
+```json
+{
+  "workspace.library": ["../sdk"]
+}
+```
+
+服务端不会在库路径中展开 V3 的 `${workspaceFolder}`、`${workspaceFolder:name}`、`${env:NAME}`、`$NAME` 或 `~`。机器相关的目录可先由启动脚本或编辑器解析为绝对路径。`${addons}` 是专用前缀，解析顺序见 [Addon](#addon)。没有根目录时，服务端不会从本机 VS Code 安装位置猜测 Addon 目录。
+
+## Lua 版本和标准库
+
+在项目根目录指定 Lua 版本。默认使用 Lua 5.4。可以按库或单个函数调整内置声明。
+
+```json
+{
+  "runtime.version": "Lua 5.4",
+  "runtime.builtin": {
+    "debug": "disable",
+    "os.execute": "disable",
+    "os.exit": "deprecated"
+  }
+}
+```
+
+这个项目的内置声明不再提供 `debug` 和 `os.execute`。`os.exit` 保留签名和说明，启用弃用诊断时将在使用处提示。项目仍能提供自己的同名声明。公共工具类型单独加载。以上配置只影响分析，不会限制 Lua 运行时的权限。
 
 ## 配置顺序
 
@@ -77,6 +118,13 @@ VS Code 设置使用 `Lua.runtime.version` 等全名，作用于整个窗口。�
 
 `diagnostics.severity` 和 `diagnostics.neededFileStatus` 可以逐个 ID 覆盖。`diagnostics.disable` 和源码抑制注解支持 `*`。普通的无参数抑制不会隐藏编译期错误。确实需要抑制某个语法错误时，写出带 `syntax-` 前缀的 ID。旧名见[迁移表](README.md#普通诊断-id-对照)。
 
+同一层中，精确 ID 优先于通配符。需要启用或禁用单行检查时，可以将抑制注解放到目标行之前。
+
+```lua
+---@diagnostic disable-next-line: unused-local
+local placeholder = 1
+```
+
 ## Addon
 
 **已经有声明文件时**，把含有声明的实际目录加入项目配置即可。下面的做法也适用于没有 Addon 管理器的编辑器和 CI。
@@ -105,6 +153,8 @@ VS Code 设置使用 `Lua.runtime.version` 等全名，作用于整个窗口。�
 以上都没有时，该占位路径会被跳过。占位符应放在库路径开头，后缀不能包含父目录段。若第一次加载时目录尚不存在，安装完成后重载项目，再从代码跳转到库声明核对路径。
 
 `runtime.libraryVersions` 只参与版本检查，不会下载库或启用 Addon。服务端不按关键词扫描候选包，也不执行旧插件。Addon 附带的项目设置需要由编辑器或项目配置显式应用。
+
+预览版中，客户端刷新设置可能撤销临时启用的 Addon。需要持久使用时，将声明目录写入项目配置。V3 的 `plugin.lua` 不会运行。迁移办法见[插件和第三方库](README.md#插件和第三方库)。
 
 ## 生成设置和 Schema
 

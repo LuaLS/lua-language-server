@@ -1,6 +1,35 @@
-# LuaLS V4 类型系统入门
+# LuaLS V4 类型系统
 
-[4.0.0 迁移表](README.md) · [配置指南](configuration.md) · [元编程](#在声明文件里计算类型) · [多个返回值](#一个类型可以展开成多个返回值)
+[迁移手册](README.md) · [配置](configuration.md) · [元编程](metaprogramming.md) · [English](type-system.en.md)
+
+类型注解描述值、调用和返回结果之间的关系。LuaLS 用这些信息做补全、跳转和诊断。注解不会改变程序运行时的值。缺少信息时，部分推断结果会退回 `any`。
+
+## 值和组合类型
+
+```lua
+---@alias State 'ready' | 'busy' | 'closed'
+---@alias ActiveState State - 'closed'
+---@alias Request { id: integer, note?: string }
+---@alias Job Request & { state: ActiveState }
+```
+
+- `|` 表示联合。`State` 接受列出的三个字符串字面量。
+- `-` 从左侧类型中排除右侧类型。`ActiveState` 排除了 `'closed'`。
+- `&` 要求同时满足两侧类型。`Job` 要求 `id` 和 `state`，`note` 可以缺省。
+- 运算优先级从高到低为 `-`、`&`、`|`。混用时可添加括号明确分组。
+
+```lua
+---@param job Job
+---@return string
+local function label(job)
+    if job.note == nil then
+        return job.state
+    end
+    return job.note:upper()
+end
+```
+
+`note` 是可选字段。第一个分支提前返回后，剩余路径中的 `note` 可以按字符串使用。`T?` 表示类型也允许 `nil`。集合中，`T[]` 表示元素类型为 `T` 的数组，`table<K, V>` 描述键和值，`[string, integer]` 按位置描述两个元素。
 
 ## 类和普通表
 
@@ -49,6 +78,46 @@ return duration
 
 `id` 可以在构造时初始化，之后给它赋值会收到类型诊断。读取 `timeout` 得到 `integer`，写入时要求 `string`。注解描述库的行为，运行时的转换仍由库实现。这里只看静态类型，直接执行示例中的普通 Lua 表不会做单位换算。
 
+`shape` 控制两个值能否按字段匹配。`exact` 控制类从哪些定义获得成员。精确类依赖显式声明和类表上的冒号方法。声明可见性时可以使用 `public`、`protected`、`private` 或 `package`。可见性与是否允许写入分别检查。
+
+## 函数与控制流
+
+函数类型中的括号用于标明返回列表。在下例中，回调返回两个值。第一个是字符串，第二个是整数。
+
+```lua
+---@alias ReadPair fun(): (string, integer)
+
+---@param read ReadPair
+local function nextPair(read)
+    local name, count = read()
+    return name, count
+end
+```
+
+签名也可以说明函数正常返回后成立的条件。下面的函数仅在参数为字符串时正常返回。
+
+```lua
+---@param value any
+---@narrow value string
+local function checkName(value)
+    assert(type(value) == 'string')
+end
+```
+
+调用后，LuaLS 可以在后续路径上将传入的局部变量收窄为 `string`。不写目标类型时，`@narrow` 表示该参数为真值。注解需要与实际实现一致。不能正常返回的函数可以用 `never` 描述，示例见[基础库](../../meta/template/basic.lua)。
+
+### 参数包和返回值
+
+```lua
+---@alias PassThrough fun<T, ...R>(first: T, ...R): (T, ...R)
+
+---@type PassThrough
+local pass = function(...) return ... end
+local one, two = pass(1, 'abc')  -- 1, 'abc'
+```
+
+`T` 表示一个类型，`...R` 在泛型列表中声明一串类型。在形参里捕获这串类型后，返回列表按原顺序展开。只有一个可变长度数组时，只能在末尾展开。固定长度元组可在中间展开。实际用例见 [`string.unpack`](metaprogramming.md#一个类型可以展开成多个返回值)。
+
 ## 泛型和工具类型
 
 如果返回值与实参有关，用泛型写出这层关系。下面两次调用分别保留数字和字符串类型。
@@ -85,6 +154,42 @@ return patch
 
 这些工具类型由[随包声明](../../meta/template/tools.lua)提供。例如 `Partial` 通过元编程遍历类型参数的字段，将每个字段设为可选，再组合成新的记录类型。计算结果供类型检查和编辑器查询使用，不需要在业务 Lua 中加载这些函数。
 
+显式注解优先。缺少注解时，LuaLS 可以从局部函数的唯一直接调用或唯一回调使用处推断形参。能够证明参数被原样返回时，不同调用可以分别保留各自的结果类型。推断不稳定或函数有多种用途时，建议显式说明签名。
+
+### 迁移特殊函数
+
+V3 的 `runtime.special` 还能指定断言、读写表字段、设置元表和保护调用等行为。V4 通过实际调用的函数声明表达这些关系。先核对自定义函数的真实行为，再参考[基础库声明](../../meta/template/basic.lua)。
+
+| 行为 | 参考声明 |
+| --- | --- |
+| 正常返回后收窄某个参数 | `assert` 的 `@narrow` |
+| 按参数指定的键写入字段 | `rawset` 的 `@writes` |
+| 读取原始字段或提供后备字段 | `rawget`、`setmetatable` 以及[工具类型](../../meta/template/tools.lua) |
+| 把参数传入回调并保留多个结果 | `pcall`、`xpcall` 的泛型参数包和返回签名 |
+
+## 模块声明
+
+为不在磁盘搜索路径内的模块提供声明时，可在声明文件顶部写出公开模块名。例如，将以下内容保存为 `vendor/clock.lua`。
+
+```lua
+---@meta app.clock
+local clock = {}
+
+---@return integer
+function clock.now() end
+
+return clock
+```
+
+在使用方按公开名称导入。
+
+```lua
+local clock = require 'app.clock'
+local timestamp = clock.now()  -- integer
+```
+
+具名文件只使用 `app.clock` 作为模块名。即使有路径匹配的 `app/clock.lua`，声明也优先。只有 `@meta` 时按路径查找。使用 `@meta _` 时该文件不作为模块候选。声明目录必须在工作区或库路径内。
+
 ## 给自己的加载函数加注解
 
 V3 里可以用 `runtime.special` 告诉 LuaLS 哪个名字相当于 `require`。V4 根据调用点找到的函数声明来推断。如果你只需要在字符串参数中补全模块名、查看说明或跳到模块，给参数标上 `Lua.ModName` 即可。
@@ -120,97 +225,7 @@ local price = lib.price  -- 42
 
 ## 在声明文件里计算类型
 
-有时参数是同一种类型，返回值却取决于传进去的具体内容。例如项目从配置表中读一个值，端口号是整数，名称是字符串。键很少时可以写重载。键多或类型需要计算时，可以把规则写在元编程块里。
-
-将下面的文件保存为 `options.lua`，放在项目能分析到的目录里，或把声明目录加到 `workspace.library`。
-
-```lua
----@meta
-
---[[@@@ alias(transparent) Option<K>
-local key = c.literal(c.args.K)
-if key == 'port' then return c.type 'integer' end
-if key == 'name' then return c.type 'string' end
-return c.type 'any'
-]]
-
----@generic K
----@param key K
----@return Option<K>
-function getOption(key) end
-```
-
-在另一个文件里使用项目提供的函数。
-
-```lua
-local port = getOption('port')  -- integer
-local name = getOption('name')  -- string
-```
-
-以读取端口为例。
-
-1. `@meta` 表示这是声明文件。函数末尾的空函数体只用来描述 API。业务程序不用加载这个文件。
-2. 调用时，泛型参数 `K` 保留了字符串字面量 `'port'` 的类型，返回注解要求计算 `Option<K>`。
-3. LuaLS 执行长注释里的 Lua 代码。`c.args.K` 是类型，`c.literal` 从中取出字面量。匹配后返回整数类型，`transparent` 让悬浮直接展示计算结果。
-4. 这里的最后一行决定了其他键的行为。若传入的键只能确定是字符串，或者键名没有匹配任何分支，本例返回 `any`。要检查拼错的键，可以另外给参数限制可选名称。
-
-普通 Lua 会跳过这段长注释。LuaLS 在受限的元编程环境中执行它。块内可以根据类型参数构造新类型，不能改写项目 AST。类型名 `Option` 来自声明，计算时不会向项目动态注册新名字。
-
-## 自己写一个 Partial
-
-前面用到的 `Partial` 也是这样实现的。为了和内置名称区分，这里把它叫作 `Patch`。将下面这段放在声明文件里。
-
-```lua
---[[@@@ alias(transparent) Patch<T>
-local fields = {}
-for field in c.fields(c.args.T) do
-    fields[#fields+1] = c.optional(field)
-end
-return c.record(fields)
-]]
-```
-
-`c.fields` 遍历传进来的类型，`c.optional` 生成可选字段，`c.record` 用这些字段构造一个新的表类型。继续使用前面声明的 `Settings`。
-
-```lua
----@type Patch<Settings>
-local change = { muted = true }
-local volume = change.volume  -- number | nil
-```
-
-原来 `Settings` 的 `volume` 仍然必填。只有 `Patch<Settings>` 允许缺少它。给 `Settings` 添加一个新字段后，补丁类型也有了这个可选字段，不用再维护第二份列表。把 `c.optional` 改成 `c.readonly` 就能得到只读字段，完整实现见[工具类型](../../meta/template/tools.lua)。
-
-## 一个类型可以展开成多个返回值
-
-从 Lua 5.3 开始，`string.unpack` 会根据格式串返回若干个值，最后再返回下一次读取的位置。
-
-```lua
-local data = string.pack('I2c4', 1, 'Lua!')
-local id, text, pos = string.unpack('I2c4', data)
--- id: integer, text: string, pos: integer
-```
-
-这里的 `I2` 读出一个整数，`c4` 读出四字节字符串。把格式串改成只有 `I2`，第二个返回值就变成了位置。可以在同一个文件里试一下。
-
-```lua
-local first, nextPos = string.unpack('I2', data)
--- first: integer, nextPos: integer
-```
-
-[标准库声明](../../meta/template/string.lua#L157)里负责这件事的签名如下，省略了版本和文档注解。
-
-```lua
----@generic F: string
----@param fmt F
----@param s string
----@param pos? integer
----@return ...Lua.UnpackResults<F>
-function string.unpack(fmt, s, pos) end
-```
-
-`Lua.UnpackResults<F>` 读取格式串，把每个结果的类型依次放进列表，再追加位置的整数类型。`c.tuple` 将列表组成固定长度的元组。返回注解前的 `...` 按顺序展开元组，所以每个接收变量都能得到自己的类型。
-
-如果格式串只能确定是 `string`，声明会返回元素为 `any` 的数组。数组的长度未知，只能在末尾展开。固定长度的元组还可以在展开后接其他返回值。
+需要从字面量、字段或项目资源计算结果时，参见[元编程](metaprogramming.md)。其中包括按键选择返回类型、[实现可选字段](metaprogramming.md#自己写一个-partial)和[计算多个返回值](metaprogramming.md#一个类型可以展开成多个返回值)。
 
 ## 给第三方库标明版本
 

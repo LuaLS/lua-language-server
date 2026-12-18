@@ -1,5 +1,21 @@
 # 提交者审查意见与 Tasklist
 
+## 2026-12-18 发布前续审
+
+目标服务端 `1f0e0f028`、扩展 `872caec`。以下与[复测结果](v4-feature-review.md)及[待讨论事项](v4-handoff-2026-12-18.md)合读。CR-036 仍待决定，CR-039 按用户决定仅记录。
+
+#### CR-040 Intel Mac 安装包误装 ARM64 程序
+
+- [x] 已修正两份工作流和本地扩展组包校验。旧扩展 Intel 包中 Mach-O 的 CPU 类型为 ARM64，宿主版本检查仍通过。新扩展 `0cc3fba` 的五项原生构建已通过，下载 Intel 包确认单架构 x86_64。服务端 `8a94f7ccf` 校验六平台，Windows 本机正确和错误标签均已验证，最终服务端 CI 尚待运行。
+
+#### CR-041 手动指定套接字时客户端与服务端分别监听
+
+- [ ] 静态核对。扩展 `client/src/languageserver.ts` 的 `TransportKind.socket` 会让客户端依赖选择 TCP 监听，服务端 `script/transport/socket.lua` 则在本地套接字等待连接。默认 stdio 无此问题。待决定是否保留扩展自定义传输支持，验收要覆盖用户自定义服务程序和取消后退出。没有修改线上客户端设置。
+
+#### CR-042 新展示的 Markdown 正文沿用过宽命令权限
+
+- [x] 扩展 `872caec` 将语言客户端的 Markdown 命令限制为内置手册命令。Unix 宿主不再设置全员写权限。已通过 TypeScript 构建及本地 VSIX 脚本核对。安装新版本后仍需人工核对手册 Webview 的实际打开和内容。
+
 ## 2026-12-17 编辑器功能核对
 
 固定目标 `8db559016839627e9b802e5c04a5fc90415b02ab`，扩展 `b2ada7695bf1d18991992a69d3aeb5ab2db26e2c`。按[功能核对记录](v4-feature-review.md)复现。以下包含从 V3 迁移时留下的功能差异，未归因于版本文件或打包改动。CR-030 至 CR-033 继续跟踪。
@@ -12,12 +28,12 @@
 
 #### CR-034 悬浮与签名帮助缺少声明说明
 
-- [ ] 待修。`script/feature/hover/providers.lua:943`、`script/feature/hover.lua:111-135`、`script/feature/calls.lua:100-119`。Lua 5.5 中文环境悬浮 `print` 或 `string.format` 可见签名，跳转处有中文说明及手册链接，悬浮中却没有正文。带说明和参数注解的局部函数也一样。签名帮助只有标签、活动参数和参数名。
+- [x] `80183bce2` 已修复并在 VS Code 和协议中复测。原始现象如下。`script/feature/hover/providers.lua:943`、`script/feature/hover.lua:111-135`、`script/feature/calls.lua:100-119`。Lua 5.5 中文环境悬浮 `print` 或 `string.format` 可见签名，跳转处有中文说明及手册链接，悬浮中却没有正文。带说明和参数注解的局部函数也一样。签名帮助只有标签、活动参数和参数名。
 - 方向与验收。沿选中的声明取说明，复用已有声明来源和语言选择。分别在本地函数、全局标准库、库成员和重载上断言正文、当前参数说明及手册链接。无说明时保留原签名。检查切换语言、编辑后失效和多来源去重。
 
 #### CR-035 新注解只给部分名称着色
 
-- [ ] 待修。`script/feature/outline.lua:147-207`。启用注解着色，解码 `semanticTokens/range`。类名、字段名及部分类型名有返回，`shape`、`readonly`、`get`、`set` 和版本条件没有对应区间。重载里的泛型参数和省略号还会被标成属性。
+- [x] `fdfe97117` 已修复并验证两种编码。原始现象如下。`script/feature/outline.lua:147-207`。启用注解着色，解码 `semanticTokens/range`。类名、字段名及部分类型名有返回，`shape`、`readonly`、`get`、`set` 和版本条件没有对应区间。重载里的泛型参数和省略号还会被标成属性。
 - 方向与验收。按解析后的注解节点和标记位置处理，核对扩展的 token 映射。对完整和范围请求断言文本、类型、修饰符和不重叠区间，覆盖两种位置编码、关闭注解着色和旧注解。编辑器语法着色与服务端语义着色分开验收。
 
 #### CR-036 Addon 启用成功后随客户端配置刷新失效
@@ -27,14 +43,14 @@
 
 #### CR-037 扩展导出文档命令无法执行
 
-- [ ] 待修。扩展 `client/src/languageserver.ts:60-83` 以输出目录 URI 调用 `lua.exportDocument`。`script/language-server/capability/language-features/actions.lua:5,55-61` 没有该命令。按原参数请求返回 `-32602`，无法通过该入口导出，CLI 的 `--doc` 已有进程测试。
+- [x] 扩展 `872caec` 改用 CLI，保留旧服务端协议边界。选择器使用模拟测试，导出使用真实服务。原始现象如下。扩展 `client/src/languageserver.ts:60-83` 以输出目录 URI 调用 `lua.exportDocument`。`script/language-server/capability/language-features/actions.lua:5,55-61` 没有该命令。按原参数请求返回 `-32602`，无法通过该入口导出，CLI 的 `--doc` 已有进程测试。
 - 方向与验收。让扩展入口复用现有导出能力。核对项目和输出路径、含空格的目录、失败提示、用户取消及生成的两份文档。
 
 ### 建议
 
 #### CR-038 成员补全详情丢失文档
 
-- [ ] 待修。`script/feature/completion/metadata.lua:117-173`。补全 `string.format` 并执行 `completionItem/resolve` 后有签名，没有 `documentation`。同一会话中的 `print` 和局部函数补全可得到原始注释。
+- [x] `80183bce2` 已修复，补全延迟解析和过期检查已通过。原始现象如下。`script/feature/completion/metadata.lua:117-173`。补全 `string.format` 并执行 `completionItem/resolve` 后有签名，没有 `documentation`。同一会话中的 `print` 和局部函数补全可得到原始注释。
 - 方向与验收。核对字段来源、所在文档及注释定位。用成员、全局和局部三种候选对照，断言延迟解析前不取正文，解析后包含匹配声明的说明，编辑后不返回过期说明。
 
 ### 待确认与已接受风险
@@ -56,25 +72,25 @@
 
 #### CR-030 配置生成命令放在通用选项后静默进入 LSP
 
-- [ ] 待修。`script/cli/init.lua:36-42,61-71`、`main.lua:8-13`。在空目录运行 `luals --log-path=logs --build-config=conf`。独立 Windows 包在标准输入 EOF 时退出 0，未生成 `conf/package.json`。只传 `--build-config=conf` 则生成成功。
+- [x] `240ac5d95` 已修复并验证。原始现象如下。`script/cli/init.lua:36-42,61-71`、`main.lua:8-13`。在空目录运行 `luals --log-path=logs --build-config=conf`。独立 Windows 包在标准输入 EOF 时退出 0，未生成 `conf/package.json`。只传 `--build-config=conf` 则生成成功。
 - 根因与影响。配置生成只特判第一个参数。通用解析已得到 `BUILD_CONFIG`，分派表仍未处理它，调用方可能把空结果当作成功，标准输入保持打开时还会进入服务循环。
 - 验收。解析到独立命令后必须执行或明确报错。若不允许其他参数，给出用法并非零退出。扩展 `test/tools/configuration-cli.mjs`，覆盖前置通用参数、多个命令冲突和空路径，保留独立生成时的原始路径及旧拼写。
 
 #### CR-031 Socket 参数不合法时主入口抛出类型异常
 
-- [ ] 待修。`main.lua:42`、`script/runtime/argparser.lua:35-62`。`luals --socket` 传入布尔值，`luals --socket=abc` 传入字符串。二者均返回 1 并在比较数值时输出 Lua 调用栈。脚本无法得到正常的参数错误。
+- [x] `240ac5d95` 已修复并验证。原始现象如下。`main.lua:42`、`script/runtime/argparser.lua:35-62`。`luals --socket` 传入布尔值，`luals --socket=abc` 传入字符串。二者均返回 1 并在比较数值时输出 Lua 调用栈。脚本无法得到正常的参数错误。
 - 验收。启动服务前校验显式传入的值，错误输入输出用法并非零退出，不创建监听、不输出调用栈。缺省 stdio 和有效本地套接字的退出、断连测试继续通过。
 
 ### 建议
 
 #### CR-032 帮助误将本地套接字写成 TCP
 
-- [ ] 待修。`script/cli/init.lua:28` 声称使用 TCP，`script/transport/socket.lua:13-22` 实际在日志目录的 `unix/<数字>` 创建本地套接字。`3.19.4:script/proto/proto.lua:270-274` 同样为本地传输。按帮助配置 TCP 的客户端无法连接。
+- [x] `240ac5d95` 已修正帮助。扩展传输另见 CR-041。原始现象如下。`script/cli/init.lua:28` 声称使用 TCP，`script/transport/socket.lua:13-22` 实际在日志目录的 `unix/<数字>` 创建本地套接字。`3.19.4:script/proto/proto.lua:270-274` 同样为本地传输。按帮助配置 TCP 的客户端无法连接。
 - 验收。纠正帮助文本，在 `test/tools/cli.mjs` 校验描述，保留 `test/lsp/socket.mjs` 的退出与断连验证。无需改变传输协议。
 
 #### CR-033 旧设置的生成说明仍暗示会触发检测和执行
 
-- [ ] 待修。`locale/en-us/setting.lua:57,113,122` 与 `locale/zh-cn/setting.lua:57,113,122` 通过 `script/cli/configuration.lua:125` 输出 `docScriptPath`、`workspace.checkThirdParty`、`workspace.userThirdParty`。用 `--build-config` 从空目录生成，说明仍指向旧行为。服务端不执行旧导出脚本，也没有检测流程。
+- [x] `240ac5d95` 已修正并核对双语生成文件。原始现象如下。`locale/en-us/setting.lua:57,113,122` 与 `locale/zh-cn/setting.lua:57,113,122` 通过 `script/cli/configuration.lua:125` 输出 `docScriptPath`、`workspace.checkThirdParty`、`workspace.userThirdParty`。用 `--build-config` 从空目录生成，说明仍指向旧行为。服务端不执行旧导出脚本，也没有检测流程。
 - 验收。参照 `runtime.plugin` 的做法，说明兼容状态与迁移路径。核对中英文清单和两份 Schema，引导用户显式挂载 `workspace.library`。保留对旧输入的兼容。
 
 ### 待确认

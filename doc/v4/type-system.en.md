@@ -1,0 +1,255 @@
+# LuaLS V4 type system
+
+[Migration guide](README.en.md) · [Settings](configuration.en.md) · [Metaprogramming](metaprogramming.en.md) · [中文](type-system.md)
+
+Annotations describe values, calls and results. LuaLS uses them for completion, navigation and diagnostics. They have no effect on values at runtime. Inference may fall back to `any` when information is missing.
+
+## Values and type operators
+
+```lua
+---@alias State 'ready' | 'busy' | 'closed'
+---@alias ActiveState State - 'closed'
+---@alias Request { id: integer, note?: string }
+---@alias Job Request & { state: ActiveState }
+```
+
+- `|` forms a union. `State` accepts three string literals.
+- `-` removes the type on the right from the type on the left. `ActiveState` excludes `'closed'`.
+- `&` requires both types. A `Job` needs `id` and `state`. It can omit `note`.
+- From highest to lowest precedence, the operators are `-`, `&` and `|`. Use parentheses to make grouping clear.
+
+```lua
+---@param job Job
+---@return string
+local function label(job)
+    if job.note == nil then
+        return job.state
+    end
+    return job.note:upper()
+end
+```
+
+`note` is optional. The first branch returns early. On the remaining path, `note` is a string. `T?` allows `nil` as well as `T`. Use `T[]` for an array of `T`, `table<K, V>` for keys and values, and `[string, integer]` for a tuple with two positions.
+
+## Classes and tables
+
+Both players and orders have an integer ID. An API that displays an ID can take either one. An API that spends a player's energy should only accept a player.
+
+```lua
+---@class Player
+---@field id integer
+local player = { id = 1 }
+
+---@class Order
+---@field id integer
+local order = { id = 2 }
+
+---@class (shape) HasId
+---@field id integer
+
+---@param item HasId
+local function showId(item)
+    print(item.id)
+end
+
+showId(player)
+showId(order)
+```
+
+The target type `HasId` uses `shape`. LuaLS checks that the argument has the required fields. Plain record types also use field checks. Change the parameter type to `Player` and an existing `Order` no longer matches. A subclass of `Player` can still match.
+
+A table literal can initialize a class when the target type is known. A value stored in an ordinary table variable does not gain a class identity by having the right fields. Give the constructor or factory a return type to preserve that identity.
+
+## Reading and writing fields
+
+Suppose a library takes a time as a string and returns an integer in milliseconds.
+
+```lua
+---@class Timer
+---@field (readonly) id integer
+---@field (get) timeout integer
+---@field (set) timeout string
+local timer = { id = 1 }
+
+timer.timeout = '2s'
+local duration = timer.timeout
+return duration
+```
+
+You can initialize `id` when creating the object. A later write gives a type diagnostic. Reads of `timeout` give `integer`. Writes require `string`. The annotations describe the library's behavior. An ordinary Lua table won't do the conversion on its own.
+
+`shape` controls matching by fields. `exact` controls which declarations contribute members. An exact class uses explicit fields and colon methods on the class table. Member visibility can be `public`, `protected`, `private` or `package`. Visibility and write access are separate checks.
+
+## Functions and control flow
+
+Parentheses mark the list of results in a function type. This callback returns a string and an integer.
+
+```lua
+---@alias ReadPair fun(): (string, integer)
+
+---@param read ReadPair
+local function nextPair(read)
+    local name, count = read()
+    return name, count
+end
+```
+
+A signature can also describe a condition that holds after a normal return. This function only returns normally if the argument is a string.
+
+```lua
+---@param value any
+---@narrow value string
+local function checkName(value)
+    assert(type(value) == 'string')
+end
+```
+
+After the call, LuaLS can narrow the local variable passed to the function to `string`. With no type, `@narrow` means the argument is truthy. The annotation must agree with the implementation. For a path that never returns normally, see `never` in the [basic library](../../meta/template/basic.lua).
+
+### Type packs
+
+```lua
+---@alias PassThrough fun<T, ...R>(first: T, ...R): (T, ...R)
+
+---@type PassThrough
+local pass = function(...) return ... end
+local one, two = pass(1, 'abc')  -- 1, 'abc'
+```
+
+`T` stands for one type. `...R` in the generic list declares a sequence of types. The parameters capture the sequence and the results expand it in order. An array has an unknown length and can only expand at the end. A fixed tuple can expand in the middle. See [`string.unpack`](metaprogramming.en.md#multiple-results).
+
+## Generics and utility types
+
+Use a generic when the result depends on the argument type. Each call here keeps its own type.
+
+```lua
+---@generic T
+---@param value T
+---@return T
+local function identity(value)
+    return value
+end
+
+return identity(42), identity('hello')
+```
+
+Type arguments also matter when comparing classes. To accept a partial update, derive a type from the original settings.
+
+```lua
+---@class Settings
+---@field volume number
+---@field muted boolean
+
+---@type Partial<Settings>
+local patch = { muted = true }
+return patch
+```
+
+| Type | Effect |
+| --- | --- |
+| `Partial<T>`, `Required<T>` | Make each field optional or required |
+| `Readonly<T>` | Make the fields read-only |
+| `Pick<T, K>`, `Omit<T, K>` | Keep or drop fields by key |
+| `Lua.WithFallback<T, F>` | Read a non-nil value from `T` first. For a missing or nil value, look in `F` |
+
+The [bundled definitions](../../meta/template/tools.lua) use metaprogramming. A project can use these types without loading any helper at runtime.
+
+Explicit annotations take priority. A single direct call or a single use as a callback can supply parameter types for a local function. If LuaLS can prove that a parameter returns unchanged, separate calls can keep different result types. Give the function a signature if its uses are ambiguous.
+
+### Migrating special functions
+
+V3 also used `runtime.special` for assertions, table access, metatables and protected calls. V4 reads the declaration of the function at the call site. Check what your function actually does, then see the [basic library](../../meta/template/basic.lua).
+
+| Behavior | Example declaration |
+| --- | --- |
+| Narrow a parameter after a normal return | `@narrow` on `assert` |
+| Write a field using a key from an argument | `@writes` on `rawset` |
+| Read a raw field or use fallback fields | `rawget`, `setmetatable` and the [utility types](../../meta/template/tools.lua) |
+| Forward arguments and preserve several results | Type packs and results in `pcall` and `xpcall` |
+
+## Module declarations
+
+A declaration file can give a module a name independent of its path. Save this as `vendor/clock.lua`.
+
+```lua
+---@meta app.clock
+local clock = {}
+
+---@return integer
+function clock.now() end
+
+return clock
+```
+
+Import it by its public name.
+
+```lua
+local clock = require 'app.clock'
+local timestamp = clock.now()  -- integer
+```
+
+The named file only provides `app.clock`. It takes priority over a matching `app/clock.lua` path. A plain `@meta` uses path lookup. `@meta _` keeps the file out of module suggestions and lookup. The file must be inside the project or a library root.
+
+## Custom loaders
+
+V3 used `runtime.special` to mark a function name as a loader. V4 uses the declaration found at the call site. For module name completion, hover and navigation, annotate the parameter with `Lua.ModName`.
+
+```lua
+---@param name Lua.ModName
+function runTest(name) end
+```
+
+If the loader also returns a module, link the name to the return type in its declaration.
+
+```lua
+---@generic T: Lua.ModName
+---@param name T
+---@return Lua.Module<T>
+function import(name) end
+```
+
+Suppose `sample.lua` returns this table.
+
+```lua
+return { price = 42 }
+```
+
+At the call site, `T` is the literal type `'sample'`. `Lua.Module<T>` gives the module's first result.
+
+```lua
+local lib = import('sample')
+local price = lib.price  -- 42
+```
+
+If a function already exists, put the annotations above its implementation. A declaration alone cannot load a module at runtime.
+
+## Computing types in a declaration file
+
+See [metaprogramming](metaprogramming.en.md) for results based on literal values, fields and project files. The examples cover [optional fields](metaprogramming.en.md#implementing-partial) and [multiple results](metaprogramming.en.md#multiple-results).
+
+## Library versions
+
+Add a version constraint to an API in a library declaration.
+
+```lua
+---@meta
+
+---@version love >=11.4
+function renderFrame() end
+```
+
+Set the installed version in the project root.
+
+```json
+{
+  "runtime.libraryVersions": { "love": "11.3" }
+}
+```
+
+Calling `renderFrame` now gives `version-mismatch`. Version `11.4` meets the constraint. If the project omits the version of `love`, LuaLS does not guess it. `runtime.version` selects Lua and its standard library. Other libraries use their own names.
+
+## Checking new diagnostics
+
+- For field-only APIs, use a record or `shape`. For class identity, check base classes, factory results and type arguments.
+- Check read types, write types and visibility separately. Handle missing values for optional fields.
+- For version warnings, check the project and library versions. See the [diagnostic ID map](README.en.md#diagnostic-id-map) for name changes.

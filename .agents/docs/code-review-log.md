@@ -2,6 +2,21 @@
 
 当前基线：`639cecdbfa70890f01ffeea18595cbc8ae63bcd2`
 
+## 2026-12-18 夜间续审与本机体验
+
+按上次约定从服务端 `8db559016`、扩展 `b2ada76` 继续，两边祖先关系已核对。固定目标为 `1f0e0f0289820168f718a28f03a0585f84ac653c` 与 `872caecdd04feae50763d5af456ad66218331f69`。服务端区间涉及 45 个路径，扩展区间 9 个路径，另核对两份翻译和两份 Schema 的生成差异。只复查这些模块及相连的调用路径，未逐行重审整套旧 VM。保留原全量基线，未验证最终版本的跨平台构建和真实 Addon 安装流程。
+
+| 模块 | 核对内容与结论 |
+| --- | --- |
+| 发布和 CLI | 两份矩阵、原生目标、宿主自报架构、包内可执行程序、参数分派、无效输入、双语生成结果。错误架构见 CR-040，自定义传输见 CR-041 |
+| 编辑器 | 注释按源快照读取，重载的相同正文去重，补全保留延迟解析，字段候选与签名只遍历一次。核对编辑后失效、两种位置编码、注解范围和禁用设置。真实 VS Code 结果见[功能复测](v4-feature-review.md) |
+| 解析、VM 与诊断 | 记录字段分隔、复合赋值写入前的取值和流分析、空返回的实参个数、重复方法成对抑制。[分支差异](v4-v3-delta.md)中 618 个历史读点有两处变化，均符合原断言 |
+| 扩展 | 复用服务程序定位，导出走独立进程的参数数组，不拼 shell 命令。命令链接及可执行权限见 CR-042。核对新命令的取消、多根项目、工作区路径和真实包内导出。系统选择器与剪贴板使用模拟接口 |
+
+服务端 `bin/luals.exe --test`、`--test tools.facts`、`node test/tools/cli.mjs`、`node test/tools/configuration-cli.mjs`、`node test/lsp/socket.mjs`、`node test/lsp/stdio-completion.mjs`、`node test/lsp/stdio-restoration.mjs` 及 24 份主规格严格校验通过。扩展 `npm --prefix client run build`、`node client/test/exportDocument.mjs`、`npm run sync`、`npm run package` 和 Windows 包内启动、补全、导出通过。服务端 VS Code 问题面板复查无待处理项。
+
+[审查任务](code-review-tasks.md)已先更新，后续从上述两个固定目标继续。待决事项见[交接](v4-handoff-2026-12-18.md)。
+
 ## 2026-12-17 编辑器功能核对
 
 继续沿用 `639cecdbfa70890f01ffeea18595cbc8ae63bcd2`。本次固定服务端目标 `8db559016839627e9b802e5c04a5fc90415b02ab`，扩展对接目标 `b2ada7695bf1d18991992a69d3aeb5ab2db26e2c`。两段祖先关系重新核对通过。旧段到 `844921fb9` 共 700 条路径记录，`844921fb9` 和 `454e527de` 的树均为 `9c95c3ea442e045c26e98c91c501447a34ebf465`，新段 `454e527de` 到本次目标共 60 条。`a9552ed8d` 之后的净变化涉及版本、打包、测试和文档，未改编辑器功能实现。

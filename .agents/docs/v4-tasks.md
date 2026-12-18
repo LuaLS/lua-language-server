@@ -6,11 +6,19 @@
 
 ## 4.0.0 发布
 
-- [ ] 核对 V4 分支独立开发期间 V3 新增的重要功能和修复。对照 V3 的变更记录、实现与测试，区分 V4 已覆盖、仍需移植和设计不同的项目。优先核对 LuaJIT 新语法、`runtime.enableLuaJITExtensions` 与 `runtime.nonstandardSymbol` 的差异。确认移植范围后再更新中英文迁移说明。
+- [x] 完成[分叉后 V3 重要变更首轮核对](v4-v3-delta.md)，已区分实测、静态核对和设计取舍。
+- [ ] 按核对结果分批移植并回归，优先确认 LuaJIT 扩展语法、`runtime.enableLuaJITExtensions` 和 `runtime.nonstandardSymbol` 的兼容范围。确定后再更新中英文迁移说明。
 
-- [x] 在仓库维护[破坏性变更表](../../doc/v4/README.md)与[英文版](../../doc/v4/README.en.md)、[类型系统](../../doc/v4/type-system.md)和[配置与 Addon 指南](../../doc/v4/configuration.md)。移除已过时的着色图表。
-- [ ] [编辑器功能核对](v4-feature-review.md)后跟进函数说明、新注解着色、成员补全、Addon 配置重载和导出文档。保留扩展的重载 FFI 入口，只记录 V4 暂不支持该命令的风险，见[审查清单](code-review-tasks.md#2026-12-17-编辑器功能核对)。
-- [ ] 按[发布清单](v4-release.md)续审并联调扩展 Addon 管理、版本与安装包。文档开头已有两条 AI 提示，待链接发布后接入扩展和 CLI 帮助。长期维护 Wiki 和官网，保留 V3 入口。
+- [x] 在仓库维护[中文](../../doc/v4/README.md)和[英文](../../doc/v4/README.en.md)正式手册。迁移对照、[配置](../../doc/v4/configuration.md)、[类型系统](../../doc/v4/type-system.md)和[元编程](../../doc/v4/metaprogramming.md)分开维护。移除已过时的着色图表。
+- [x] 将供作者发布的新闻 Issue 分为[中文稿](../../doc/v4/announcement.md)和[英文稿](../../doc/v4/announcement.en.md)。使用第一人称短句，介绍虚拟工作区、类型系统和元编程。新闻自身列出破坏性变更，详细用法链接到正式手册。
+- [x] [编辑器功能核对](v4-feature-review.md)已复测函数说明、成员补全、新注解着色、导出文档和编辑后诊断。保留重载 FFI 入口并记录风险，见[审查清单](code-review-tasks.md)。
+- [x] 已将中英文指南接入 CLI 帮助，并在扩展里提供预览后复制的两条咒语。
+- [ ] 按[交接](v4-handoff-2026-12-18.md)确认 Addon 持久化、LuaJIT 兼容、回调推断和扩展传输，再按[发布清单](v4-release.md)验收最终代码的跨平台包、覆盖安装与回退。保留 Wiki 和官网的 V3 入口。
+
+## 不依赖 IDE 的后台查询服务
+
+- [ ] 调研常驻 LuaLS 服务，允许在运行中动态添加工作区。命令行工具或其他客户端可通过本地 socket 等方式随时连接，查询指定工作区的数据后断开。后续连接可复用已加载的工作区，避免每次查询都重新索引。
+- [ ] 评估按工作区空闲时间自动释放资源。区分客户端断开和工作区闲置，考虑加载中、仍有查询在执行、其他客户端仍在使用以及释放后再次访问的情况。传输方式、空闲判定和超时策略待讨论。
 
 ## Lua 语法着色
 

@@ -6,6 +6,8 @@
 
 - [4.0.0 发布清单](v4-release.md)汇总发布审查、Addon 联调、AI 配置与迁移入口及后续官网维护。
 - [编辑器功能核对](v4-feature-review.md)记录协议、扩展命令和 Addon 重载的实测结果。
+- [V3 分支差异核对](v4-v3-delta.md)按历史用例区分已覆盖行为、兼容缺口和有意变化。
+- [2026-12-18 交接](v4-handoff-2026-12-18.md)汇总预览包、实际体验和四项待讨论事项。
 
 - [协作指南](../../AGENTS.md)：当前项目状态、开发流程、代码约定与验证要求。
 - [诊断工作流程](./diagnostic-workflow.md)：当前问题面板诊断处理步骤；文件中明确标为历史的外部扫描流程仅供查阅。
@@ -54,7 +56,8 @@
 
 ## 用户文档与仓库说明
 
-- [4.0.0 迁移表](../../doc/v4/README.md)与[英文版](../../doc/v4/README.en.md)、[类型系统](../../doc/v4/type-system.md)和[配置与 Addon](../../doc/v4/configuration.md)供使用者和编辑器集成方查阅。
+- [V4 使用与迁移手册](../../doc/v4/README.md)与[英文版](../../doc/v4/README.en.md)供使用者和编辑器集成方查阅。分章说明[配置与虚拟工作区](../../doc/v4/configuration.md)、[类型系统](../../doc/v4/type-system.md)和[元编程](../../doc/v4/metaprogramming.md)。
+- 4.0.0 新闻 Issue 草稿单独维护[中文](../../doc/v4/announcement.md)和[英文](../../doc/v4/announcement.en.md)。发布前按[发布清单](v4-release.md)核对。
 
 - [README](../../README.md)：上游项目介绍和通用功能概览。
 - [变更日志](../../changelog.md)保留历史版本记录。

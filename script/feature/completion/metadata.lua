@@ -1,66 +1,4 @@
-local guide = require 'parser.guide'
-local completionView = require 'scope.completion-view'
-
----@param gap string
----@return boolean
-local function isAdjacentCommentGap(gap)
-    return gap:gsub('\r\n', '\n'):match('^[ \t]*\n[ \t]*$') ~= nil
-end
-
----@param gap string
----@return boolean
-local function isCommentBeforeFunction(gap)
-    gap = gap:gsub('\r\n', '\n')
-    return gap:match('^[ \t]*\n[ \t]*function[ \t]+$') ~= nil
-end
-
----@param ast LuaParser.Ast
----@param text string
----@param node integer
----@return string?
-local function getRawCommentBlock(ast, text, node)
-    local nodeStart = guide.getRange(ast, node)
-    local comments = ast.comments
-    local low, high = 1, #comments + 1
-    while low < high do
-        local middle = (low + high) // 2
-        local commentStart = guide.getRange(ast, comments[middle])
-        if commentStart <= nodeStart then
-            low = middle + 1
-        else
-            high = middle
-        end
-    end
-    local lastIndex = low - 1
-    if lastIndex == 0 then
-        return nil
-    end
-    local _, lastFinish = guide.getRange(ast, comments[lastIndex])
-    if lastFinish <= nodeStart then
-        local gap = text:sub(lastFinish + 1, nodeStart)
-        if not isAdjacentCommentGap(gap) and not isCommentBeforeFunction(gap) then
-            return nil
-        end
-    end
-    local firstIndex = lastIndex
-    while firstIndex > 1 do
-        local currentStart = guide.getRange(ast, comments[firstIndex])
-        local _, previousFinish = guide.getRange(ast, comments[firstIndex - 1])
-        if not isAdjacentCommentGap(text:sub(previousFinish + 1, currentStart)) then
-            break
-        end
-        firstIndex = firstIndex - 1
-    end
-    local lines = {}
-    for index = firstIndex, lastIndex do
-        local start, finish = guide.getRange(ast, comments[index])
-        local comment = text:sub(start + 1, finish)
-        if not comment:match('^%-%-%-+%s*@diagnostic%f[%W]') then
-            lines[#lines+1] = comment
-        end
-    end
-    return #lines > 0 and table.concat(lines, '\n') or nil
-end
+local docs = require 'feature.documentation'
 
 ---@param sources VM.Declarations
 ---@param uri Uri
@@ -117,16 +55,10 @@ end
 local function formatDocumentation(scope, sources)
     local documentationSet = {}
     for uri, nodes in pairs(sources) do
-        local ast = scope.vm.files[uri]
-        local document = ls.scope.findDocument(uri)
-        local stable = document and completionView.current(document)
-        local text = document and document.ast == ast and document.text or stable and stable.text
-        if ast and text then
-            for _, node in ipairs(nodes) do
-                local comment = getRawCommentBlock(ast, text, node)
-                if comment then
-                    documentationSet[comment] = true
-                end
+        for _, node in ipairs(nodes) do
+            local comment = docs.raw(scope, uri, node)
+            if comment then
+                documentationSet[comment] = true
             end
         end
     end
@@ -157,12 +89,29 @@ end
 --- 汇总字段候选的类型与文档。
 ---@param fields VM.RecordField[]?
 ---@return Feature.Completion.Metadata
+---@return VM.Signature[]
 local function getFieldCompletionMetadata(fields)
-    local values = {}
-    local sources = {}
+    local values, sources = {}, {}
+    local signatures, seen = {}, {}
+    ---@param signature VM.Signature
+    local function addSignature(signature)
+        if seen[signature] then return end
+        seen[signature] = true
+        signatures[#signatures+1] = signature
+        if signature.uri and signature.node then
+            addCompletionSource(sources, signature.uri, signature.node)
+        end
+    end
     for _, field in ipairs(fields or {}) do
         if field.value ~= nil then
             values[#values+1] = field.value
+            if ls.vm.isSignature(field.value) then
+                addSignature(field.value)
+            elseif ls.vm.isOverloadSet(field.value) then
+                for _, signature in ipairs(field.value.signatures) do
+                    addSignature(signature)
+                end
+            end
         end
         for uri, nodes in pairs(field.sources or {}) do
             for _, node in ipairs(nodes) do
@@ -170,7 +119,7 @@ local function getFieldCompletionMetadata(fields)
             end
         end
     end
-    return { values = values, sources = sources }
+    return { values = values, sources = sources }, signatures
 end
 
 --- 汇总全局候选的类型与文档。

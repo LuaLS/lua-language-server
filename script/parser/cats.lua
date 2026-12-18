@@ -178,11 +178,12 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             previous = item
             local _, itemFinish = guide.getRange(ast, item)
             finish = itemFinish
-            local comma = consume(',')
-            if not comma then
+            local separator = consume(',')
+                           or ast.kind[parent] == 'cat-table' and consume(';')
+            if not separator then
                 return finish, previous
             end
-            finish = comma
+            finish = separator
         end
     end
 

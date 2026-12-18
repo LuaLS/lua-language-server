@@ -19,6 +19,7 @@ local track = require 'feature.diagnostic.generation'
 ---@field fromParser? true
 ---@field tags? LSP.DiagnosticTag[]
 ---@field related? Feature.Diagnostic.Related[]
+---@field linkedStart? integer # 同一诊断的另一处位置，任意一处抑制时两处一起隐藏
 
 ---@class Feature.Diagnostic.Param
 ---@field comparisons? table
@@ -118,6 +119,12 @@ local function makeFilter(document, scope, uri, snapshot)
         if inBlock then return false end
         if define.matchesAny(disables, diag.code) then
             return true
+        end
+        if diag.linkedStart then
+            local linked = positionConverter:offsetToPosition(diag.linkedStart)
+            if disable.isDisabled(disableRanges, linked, diag.code, isSyntax) then
+                return true
+            end
         end
         local row = positionConverter:offsetToPosition(diag.start)
         return disable.isDisabled(disableRanges, row, diag.code, isSyntax)

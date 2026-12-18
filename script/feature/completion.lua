@@ -563,24 +563,7 @@ stableProvider(function (param, action)
                     if trigger == ':' and not bare then
                         goto NEXT_COMPLETION_FIELD
                     end
-                    local info = metadata.getFieldCompletionMetadata(records[name])
-                    local signatures, seen = {}, {}
-                    -- 类方法和导出记录可能指向同一签名。同标签的不同重载仍需保留。
-                    local function addSignature(signature)
-                        if not seen[signature] then
-                            seen[signature] = true
-                            signatures[#signatures+1] = signature
-                        end
-                    end
-                    for _, field in ipairs(records[name] or {}) do
-                        if ls.vm.isSignature(field.value) then
-                            addSignature(field.value)
-                        elseif ls.vm.isOverloadSet(field.value) then
-                            for _, signature in ipairs(field.value.signatures) do
-                                addSignature(signature)
-                            end
-                        end
-                    end
+                    local info, signatures = metadata.getFieldCompletionMetadata(records[name])
                     local isFunction = not quotedField
                                    and (#signatures > 0
                                      or isFunctionWrite(name))

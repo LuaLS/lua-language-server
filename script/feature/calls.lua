@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local docs = require 'feature.documentation'
 local async = require 'feature.async'
 
 ---@class Feature.Calls
@@ -106,14 +107,16 @@ function M.help(scope, uri, ast, text, offset)
         for i, candidate in ipairs(candidates) do
             local signature = displaySignature(scope.vm, ast, callee, ls.vm.signatureForDisplay(scope.vm, candidate))
             local parameters = {}
+            local description, comments = docs.signature(scope, candidate, true)
             local label = ls.vm.viewSignature(signature, true, true)
             for _, entry in ipairs(signature.parameters) do
-                parameters[#parameters+1] = { label = entry.name or entry.type }
+                parameters[#parameters+1] = { label = entry.name or entry.type, documentation = comments?[entry.name] }
             end
             if signature.variadic then
-                parameters[#parameters+1] = { label = '...' }
+                parameters[#parameters+1] = { label = '...', documentation = comments?['...'] }
             end
             items[i] = {
+                documentation = description,
                 label = fallback and ls.feature.helper.unresolvedSignature(label) or label, parameters = parameters,
                 activeParameter = math.max(0, math.min(index, #parameters - 1)),
             }

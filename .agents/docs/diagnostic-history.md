@@ -2,6 +2,10 @@
 
 ## VM 重写
 
+- 2026-12-18 [实参末尾的空返回](../skills/luals-server-dev/references/facts/returns.md)与记录分号修复后，重放 618 条 V3 历史类型用例。两个读点的类型变化均符合原断言，其余 616 条与 V4 首轮结果一致。
+
+- 2026-12-18 [复合赋值及重复方法](../skills/luals-server-dev/references/facts/binding-diagnostics.md)和[记录字段分隔](../skills/luals-server-dev/references/facts/annotations.md)已对照 V3 差异复测。含故意错误的 46 份样例由 30 条降到 25 条，保留未抑制的重复定义。
+
 - 2026-12-17 [原生只读表与按定义归属求值](../skills/luals-server-dev/references/facts/eval-context.md#原生只读表与按定义归属求值2026-12-17)完成独立宿主与双向求值实验。核对循环后修复、跨 VM 字段检查和 26 轮完整诊断。
 
 - 2026-12-17 [跨 VM 求值缓存与来源顺序](../skills/luals-server-dev/references/facts/eval-context.md#跨-vm-求值缓存与来源顺序2026-12-17)核对双 VM 首诊中的重复求值。只读索引对照暴露了多来源遍历次序的影响，固定次序后复核完整诊断。未修改正式服务。

@@ -833,10 +833,12 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
             if type(value) ~= 'table' then
                 return nil, false
             end
-            for index = 1, value.n do
-                recordTableValue(ast, tableValueNodes, value[index], argument)
+            if value.signature?.inferredReturnCount ~= 0 then
+                for index = 1, value.n do
+                    recordTableValue(ast, tableValueNodes, value[index], argument)
+                end
+                arguments = ls.vm.appendCallTail(arguments, value)
             end
-            arguments = ls.vm.appendCallTail(arguments, value)
         else
             arguments.n = arguments.n + 1
             arguments[arguments.n] = value

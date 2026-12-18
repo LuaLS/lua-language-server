@@ -204,6 +204,9 @@ async function session(encoding, mode, scenario) {
             textDocument: {
                 hover: { contentFormat: [contentFormat] }, definition: { linkSupport: true },
                 documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+                ...(mode === 'function-docs' ? { completion: { completionItem: {
+                    documentationFormat: ['markdown'], resolveSupport: { properties: ['detail', 'documentation'] },
+                } } } : {}),
                 ...(mode === 'pull' || mode === 'fault-pull' ? { diagnostic: {} } : {}),
             },
         }
@@ -262,7 +265,7 @@ async function session(encoding, mode, scenario) {
         assert.ok(!events.some(e => e.method === 'window/workDoneProgress/create'))
         if (!extended && mode !== 'ignored') assert.ok(!events.some(e => e.method === '$/status/show'))
         const change = (text, version) => notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] })
-        await scenario({ choose: index => { actionIndex = index }, request, notify, events, waitFor, change, uri, folder, textDocument, root, disk, second, library, pid: child.pid })
+        await scenario({ legend: init.capabilities.semanticTokensProvider.legend, choose: index => { actionIndex = index }, request, notify, events, waitFor, change, uri, folder, textDocument, root, disk, second, library, pid: child.pid })
         notify('textDocument/didClose', { textDocument })
         if (mode === 'single') {
             assert.equal(await request('textDocument/hover', at), null)
@@ -531,6 +534,100 @@ await session('utf-16', 'failure', async ({ request }) => {
     await assert.rejects(request('textDocument/hover', {}), { code: -32602 })
 })
 
+
+for (const encoding of ['utf-8', 'utf-16']) {
+    await session(encoding, 'annotation-tokens', async ({ request, notify, change, textDocument, legend }) => {
+        const lines = [
+            '---@class (shape) Point', '---@field (readonly) x number', '---@field (get) name string',
+            '---@field (set) name string', '---@version demo >=1.2.3', '---@alias Box<T> T',
+            '---@overload fun<T>(value: T, ...: string): T', 'local function test() end',
+            'local a = "中文😀" ---@type string',
+        ]
+        change(lines.join('\n'), 2)
+        const tokens = async range => {
+            const method = 'textDocument/semanticTokens/' + (range ? 'range' : 'full')
+            const { data } = await request(method, { textDocument, range })
+            const result = []
+            let line = 0, start = 0, end = 0
+            for (let i = 0; i < data.length; i += 5) {
+                line += data[i]
+                start = (data[i] ? 0 : start) + data[i + 1]
+                assert.ok(data[i] || start >= end)
+                end = start + data[i + 2]
+                const source = encoding === 'utf-8' ? Buffer.from(lines[line]) : lines[line]
+                result.push([line, source.slice(start, end).toString(), legend.tokenTypes[data[i + 3]], data[i + 4]])
+            }
+            return result
+        }
+        const full = await tokens()
+        for (const [line, word, kind, mod = 0] of [
+            [0, 'class', 'keyword'], [0, 'shape', 'keyword'], [0, 'Point', 'class', 1],
+            [1, 'readonly', 'keyword'], [1, 'x', 'property', 1], [2, 'get', 'keyword'], [3, 'set', 'keyword'],
+            [4, 'version', 'keyword'], [4, 'demo', 'type'], [4, '>=', 'operator'], [4, '1.2.3', 'number'],
+            [5, 'Box', 'class', 1], [6, 'T', 'typeParameter', 1], [6, 'value', 'parameter', 1],
+            [6, '...', 'operator'], [8, 'string', 'type'],
+        ]) {
+            assert.ok(full.some(t => t[0] === line && t[1] === word && t[2] === kind && t[3] === mod),
+                word + ' missing from ' + JSON.stringify(full))
+        }
+        assert.deepEqual(await tokens({ start: pos(0, 4), end: pos(0, 9) }), [[0, 'class', 'keyword', 0]])
+        const range = { start: pos(1, 0), end: pos(7, 0) }
+        assert.deepEqual(await tokens(range), full.filter(t => t[0] >= 1 && t[0] < 7))
+        assert.deepEqual(await tokens({ start: pos(4, lines[4].indexOf('1.2.3')), end: pos(5, 0) }), [[4, '1.2.3', 'number', 0]])
+        notify('workspace/didChangeConfiguration', { settings: { Lua: { semantic: { annotation: false } } } })
+        await request('workspace/symbol', { query: 'test' })
+        assert.deepEqual(await tokens(range), [])
+    })
+}
+
+await session('utf-16', 'compound-assignment', async ({ request, notify, change, textDocument }) => {
+    notify('workspace/didChangeConfiguration', { settings: { Lua: { runtime: { nonstandardSymbol: ['+='] } } } })
+    await request('workspace/symbol', { query: 'test' })
+    change('local n = 1\nn += 2\nreturn n', 2)
+    const [link] = await request('textDocument/definition', { textDocument, position: pos(1, 0) })
+    assert.deepEqual(link.targetSelectionRange.start, pos(0, 6))
+    const hover = async () => (await request('textDocument/hover', { textDocument, position: pos(2, 7) })).contents.value
+    assert.match(await hover(), /\b3\b/)
+    change('local n = 1\nn += 4\nreturn n', 3)
+    assert.match(await hover(), /\b5\b/)
+})
+
+await session('utf-16', 'function-docs', async ({ request, change, textDocument }) => {
+    const code = `--- Double a value.
+---@param value integer # The input.
+---@return integer
+local function double(value) return 2*value end
+local n = double(42)
+local s = string.format("%d", n)
+print(s)
+local fmt = string.form
+--- Only once.
+---@overload fun(x: number): number
+---@overload fun(x: string): string
+local function echo(x) return x end
+local alias = echo
+local function empty() end
+empty()`
+    const query = (method, line, column) => request('textDocument/' + method, { textDocument, position: pos(line, column) })
+    const hover = async (line, column) => (await query('hover', line, column)).contents.value
+    change(code, 2)
+    assert.match(await hover(4, 12), /Double a value\./)
+    const help = (await query('signatureHelp', 4, 17)).signatures[0]
+    assert.equal(help.documentation, 'Double a value.')
+    assert.equal(help.parameters[0].documentation, 'The input.')
+    assert.match(await hover(5, 19), /pdf-string\.format/)
+    assert.match(await hover(6, 1), /pdf-print/)
+    assert.match((await query('signatureHelp', 5, 24)).signatures[0].documentation, /pdf-string\.format/)
+    assert.equal((await hover(12, 15)).split('Only once.').length, 2)
+    assert.equal((await query('signatureHelp', 14, 6)).signatures[0].documentation, undefined)
+    const list = await query('completion', 7, 'local fmt = string.form'.length)
+    const item = (list.items ?? list).find(item => item.label.startsWith('format'))
+    assert.equal(item.documentation, undefined)
+    assert.match((await request('completionItem/resolve', item)).documentation.value, /pdf-string\.format/)
+    change(code.replace('Double a value.', 'Edited.'), 3)
+    assert.match(await hover(4, 12), /Edited\./)
+    assert.equal((await request('completionItem/resolve', item)).documentation, undefined)
+})
 
 await session('utf-16', 'meta-types', async ({ request, change, textDocument, root }) => {
     const path = join(root, 'skill.type')

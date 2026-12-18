@@ -271,7 +271,8 @@ local function walkFunction(ast, graph, functionNode, parentConstants, globals, 
                     localBindings[name] = false
                 end
                 walkFunction(ast, graph, functionNode, localConstants, copyGlobals(localGlobals), localBindings, localReferences)
-            elseif kind == 'assign' then
+            elseif kind == 'assign' or kind == 'compound-assign' then
+                if kind == 'compound-assign' then child = ast.next[child] end
                 local count = ast.data[statement]
                 local target = child
                 for _ = 1, count do

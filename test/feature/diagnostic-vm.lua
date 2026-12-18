@@ -305,6 +305,18 @@ x = 4
 return x
 ]], { 'syntax-set-const', 'syntax-set-const' }, nil, nil, true)
 
+expectDiagnostics([[
+local i = 1
+i += 1
+return i
+]], {}, { ['Lua.runtime.nonstandardSymbol'] = { '+=' } }, 'undefined-global')
+
+expectDiagnostics([[
+local i <const> = 1
+<?i?> += 1
+return i
+]], { 'syntax-set-const' }, { ['Lua.runtime.nonstandardSymbol'] = { '+=' } }, 'syntax-set-const', true)
+
 expectDiagnostics('goto missing', {}, { ['Lua.diagnostics.disable'] = { 'syntax-no-visible-label' } })
 
 do
@@ -8562,6 +8574,17 @@ do
         end
         expectDiagnostics(script, expected, nil, 'duplicate-set-field', true)
     end
+    check([[
+local m = {}
+function m:f() end
+---@diagnostic disable-next-line: duplicate-set-field
+function m:f() end
+---@diagnostic disable-next-line: duplicate-set-field
+function m.g() end
+function m.g() end
+function <?m.h?>() end
+function <?m.h?>() end
+]], 2)
     check([[
 local m = {}
 function <?m:f?>() end

@@ -14,6 +14,22 @@ local function expect(code, expected)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+local arity = [[
+---@overload fun(): boolean
+---@overload fun(x: any): number
+---@param x any
+---@param y any
+---@return string
+local function f(x, y) end
+local function empty() return end
+local function one() return nil end
+]]
+expect(arity .. 'local v = f(empty()); return v', 'boolean')
+expect(arity .. 'local v = f(1, empty()); return v', 'number')
+expect(arity .. 'local v = f((empty())); return v', 'number')
+expect(arity .. 'local v = f(one()); return v', 'number')
+expect(arity .. 'local v = f(empty(), 1); return v', 'string')
+
 local pair = [[
 ---@alias Pair [integer, nil, string]
 ---@type fun(...Pair): (...Pair, boolean)

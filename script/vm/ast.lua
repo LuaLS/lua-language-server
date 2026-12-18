@@ -493,8 +493,9 @@ function VM:collectDeclarations(ast, matchName)
             if name and not fileLocal then
                 add('alias:' .. name, nodeId)
             end
-        elseif kind == 'assign' then
+        elseif kind == 'assign' or kind == 'compound-assign' then
             local target = ast.first[nodeId]
+            if kind == 'compound-assign' then target = ast.next[target] end
             for _ = 1, ast.data[nodeId] do
                 if not target then
                     break
@@ -944,6 +945,8 @@ end
 ---@param declaredType? integer
 local function bindAssignment(ast, statement, locals, graph, declaredType)
     local first = ast.first[statement]
+    local operator = ast.kind[first] == 'assignment-operator' and first or nil
+    if operator then first = ast.next[operator] end
     local count = ast.data[statement]
     local target = first
     for _ = 1, count do
@@ -998,7 +1001,9 @@ local function bindAssignment(ast, statement, locals, graph, declaredType)
         end
         local slot
         local valueKind = ast.kind[value]
-        if value and not ast.next[value] and (ls.vm.isCall(valueKind) or valueKind == 'varargs') then
+        if operator then
+            initializer = count == 1 and value and operator or false
+        elseif value and not ast.next[value] and (ls.vm.isCall(valueKind) or valueKind == 'varargs') then
             slot = { call = value, index = position - valueCount + 1 }
         elseif not value and tailCall then
             slot = { call = tailCall, index = tailIndex }
@@ -1433,6 +1438,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             bindExpression(ast, statement, locals, graph)
         elseif ls.vm.isCall(ast.kind[statement]) then
             bindExpression(ast, statement, locals, graph)
+        elseif kind == 'compound-assign' then
+            bindAssignment(ast, statement, locals, graph)
         elseif ast.kind[statement] == 'assign' then
             if declaredType then
                 local target = ast.first[statement]

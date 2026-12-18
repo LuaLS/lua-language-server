@@ -26,12 +26,13 @@ local function duplicateSetField(param, callback)
         statement = ast.next[statement]
     end
 
-    local function report(target)
+    local function report(target, other)
         local start, finish = guide.getRange(ast, target)
         callback {
             code = 'duplicate-set-field',
             level = 0,
             start = start,
+            linkedStart = guide.getRange(ast, other),
             finish = finish,
             message = ~'Method redefined before its previous definition was read.',
         }
@@ -71,8 +72,8 @@ local function duplicateSetField(param, callback)
                         methods = methods or {}
                         pending[object] = methods
                         if methods[key] then
-                            report(methods[key])
-                            report(node)
+                            report(methods[key], node)
+                            report(node, methods[key])
                         end
                         methods[key] = node
                     elseif methods then

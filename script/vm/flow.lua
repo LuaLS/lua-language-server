@@ -831,7 +831,8 @@ local function buildFlow(build, root, jumps, exit)
                 connect(evaluateCast(build, point, statement), following)
             else
                 local after = evaluateFlow(build, point, statement)
-                if kind == 'assign' then
+                if kind == 'assign' or kind == 'compound-assign' then
+                    if kind == 'compound-assign' then child = ast.next[child] end
                     for _ = 1, ast.data[statement] do
                         addTargetWrite(build, after, child)
                         child = ast.next[child]

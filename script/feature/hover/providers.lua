@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local docs = require 'feature.documentation'
 
 ---@type table<string, true>
 local fieldKinds = {
@@ -347,9 +348,15 @@ local function pushSignatures(items, value, param, target, candidate)
             end
         end
     end
+    local seen = {}
     for _, signature in ipairs(signatures) do
         local label = viewHoverSignature(param, signature)
-        items[#items+1] = { label = candidate and ls.feature.helper.unresolvedSignature(label) or label }
+        local description = docs.signature(param.scope, signature)
+        items[#items+1] = {
+            label = candidate and ls.feature.helper.unresolvedSignature(label) or label,
+            description = not seen[description] and description or nil,
+        }
+        if description then seen[description] = true end
     end
 end
 

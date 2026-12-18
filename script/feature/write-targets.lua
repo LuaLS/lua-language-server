@@ -25,7 +25,8 @@ local function collect(targets, ast, node, kind)
     if not target then
         return
     end
-    if kind == 'assign' then
+    if kind == 'assign' or kind == 'compound-assign' then
+        if kind == 'compound-assign' then target = ast.next[target] end
         for _ = 1, ast.data[node] do
             if not target then
                 break

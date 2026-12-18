@@ -172,6 +172,11 @@ end
 function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     local operator = ast.data[nodeId]
     local child = ast.first[nodeId]
+    if kind == 'assignment-operator' then
+        operator = operator:sub(1, -2)
+        child = ast.next[nodeId]
+        if not child or not ast.next[child] then return nil, false end
+    end
     local left, complete = ls.vm.evaluateNode(context, uri, child)
     if not complete then
         return nil, false

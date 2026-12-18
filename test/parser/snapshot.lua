@@ -1220,6 +1220,20 @@ local item
     } }, { kind = 'local', { kind = 'name', data = 'item' } } },
 }
 
+TEST [[---@type { x: string; y: boolean, z: number; }]] {
+    tree = { kind = 'chunk', { kind = 'cat-type', { kind = 'cat-table',
+        { kind = 'cat-table-field',
+            { kind = 'cat-entry-name', data = 'x' }, { kind = 'cat-name', data = 'string' },
+        },
+        { kind = 'cat-table-field',
+            { kind = 'cat-entry-name', data = 'y' }, { kind = 'cat-name', data = 'boolean' },
+        },
+        { kind = 'cat-table-field',
+            { kind = 'cat-entry-name', data = 'z' }, { kind = 'cat-name', data = 'number' },
+        },
+    } } },
+}
+
 TEST [[---@alias Alias<T> Prefix.`T`]] {
     tree = { kind = 'chunk', { kind = 'cat-alias',
         { kind = 'cat-entry-name', data = 'Alias' },

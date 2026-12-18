@@ -144,13 +144,62 @@ function M.color(text)
     return { alpha = channel(1), red = channel(3), green = channel(5), blue = channel(7) }
 end
 
-M.legend = { 'variable', 'parameter', 'property', 'function', 'method', 'class', 'type', 'keyword' }
+M.legend = { 'variable', 'parameter', 'property', 'function', 'method', 'class', 'type', 'keyword', 'typeParameter', 'operator', 'number' }
 
 local kinds = {
     name = 0, read = 0, param = 1, ['field-name'] = 2, ['table-name'] = 2,
-    class = 5, alias = 5, enum = 5, ['cat-name'] = 6, ['cat-entry-name'] = 2,
 }
 local keywords = ls.util.arrayToHash { 'local', 'if', 'while', 'for', 'repeat', 'do', 'return', 'break', 'goto', 'function' }
+
+local parameter = ls.util.arrayToHash { 'cat-param', 'cat-param-entry', 'cat-return-entry', 'cat-return', 'cat-writes' }
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@param parent integer?
+---@return integer?
+---@return integer?
+local function annotationToken(ast, node, parent)
+    local kind = ast.kind[node]
+    if kind == 'class' then return 5, 1 end
+    if kind == 'cat-name' or kind == 'cat-see-name' then return 6 end
+    if kind == 'cat-async-param' then return 1 end
+    if kind == 'cat-attribute' or kind == 'cat-visibility' and not ast.first[node] then
+        return 7
+    end
+    if kind == 'cat-entry-name' then
+        local owner = ast.kind[parent]
+        if ast.data[node] == '...' then return 9 end
+        if owner == 'cat-type-parameter' then return 8, 1 end
+        if owner == 'cat-alias' or owner == 'cat-declareclass' then return 5, 1 end
+        if parameter[owner] then return 1, owner == 'cat-writes' and 0 or 1 end
+        return 2, 1
+    end
+    return nil
+end
+
+---@param tokens table[]
+---@param payload string
+---@param offset integer
+---@param first integer
+---@param last integer
+local function versionTokens(tokens, payload, offset, first, last)
+    for start, value, finish in payload:gmatch('()([^,%s]+)()') do
+        local op = value:match('^[<>=]+')
+        local at = offset + start - 1
+        if op then
+            if at >= first and at + #op <= last then
+                tokens[#tokens+1] = { start = at, finish = at + #op, token = 9, mods = 0 }
+            end
+            at = at + #op
+        end
+        local ending = offset + finish - 1
+        if at >= first and ending > at and ending <= last then
+            tokens[#tokens+1] = {
+                start = at, finish = ending, token = payload:find('^%d', at - offset + 1) and 10 or 6, mods = 0,
+            }
+        end
+    end
+end
 
 --- 根据词法绑定分类标识符，保留绝对字节范围供协议层编码。
 ---@param scope Scope
@@ -171,13 +220,27 @@ function M.tokens(scope, uri, ast, text, first, last)
     local tokens = {}
     for node, kind in ipairs(ast.kind) do
         local start, finish = guide.getRange(ast, node)
+        if annotation and finish > first and (start < last or kind == 'class') then
+            if kind == 'cat-payload' and ast.kind[map[node]] == 'cat-version' then
+                versionTokens(tokens, ast.data[node], start, first, last)
+            end
+            local comment = ast.annotationComments[node]
+            if comment then
+                local at = guide.getRange(ast, comment)
+                local _, tagStart = text:find('^%-%-%-[ \t]*@', at + 1)
+                local tag = tagStart and text:match('^[%w_]+', tagStart + 1)
+                if tag and tagStart >= first and tagStart + #tag <= last then
+                    tokens[#tokens+1] = { start = tagStart, finish = tagStart + #tag, token = 7, mods = 0 }
+                end
+            end
+        end
         if start < first or start >= last then
             goto continue
         end
         local token = kinds[kind]
         local parent = map[node]
         local mods = 0
-        if token and token <= 2 and kind ~= 'cat-entry-name' and variable then
+        if token and variable then
             local declaration = graph?.definitions?[node]
             local target = kind == 'field-name' and parent or node
             if kind == 'table-name' then
@@ -194,18 +257,19 @@ function M.tokens(scope, uri, ast, text, first, last)
             or ls.vm.isCall(ast.kind[map[target]]) and ast.first[map[target]] == target then
                 token = kind == 'field-name' and 4 or 3
             end
-        elseif token and annotation and (token >= 5 or kind == 'cat-entry-name') then
+        elseif annotation and (kind == 'class' or kind:sub(1, 4) == 'cat-') then
+            token, mods = annotationToken(ast, node, parent)
+            if not token then goto continue end
             if type(ast.data[node]) == 'string' then
                 finish = math.min(finish, start + #ast.data[node])
             end
-            mods = token == 5 and 1 or 0
         elseif keyword and keywords[kind] and text:sub(start + 1, start + #kind) == kind then
             token, finish = 7, start + #kind
         else
             goto continue
         end
         if finish > start and finish <= last then
-            tokens[#tokens+1] = { start = start, finish = finish, token = token, mods = mods }
+            tokens[#tokens+1] = { start = start, finish = finish, token = token, mods = mods or 0 }
         end
         ::continue::
     end

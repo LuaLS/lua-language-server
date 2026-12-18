@@ -1,5 +1,18 @@
 # 事实台账：绑定阶段诊断
 
+## 复合赋值读写同一目标（2026-12-18）
+
+- 断言：启用相应非标准符号后，局部变量的复合赋值读取旧值再写回。左侧可跳转原声明，后续读点取得新值。更新右侧后，悬浮结果也更新。
+- 反例：常量目标仍报告 `syntax-set-const`。内层同名局部变量不会修改外层。修复前左侧报告 `undefined-global` 且后续读点仍是初值。
+- 证据：`test/vm/evaluation.lua` 的连续写入、自引用、字段、下标、右移和调用返回值，`test/feature/diagnostic-vm.lua` 的绑定与常量写入，`test/lsp/stdio-restoration.mjs` 的定义及编辑后悬浮。
+- 代码：`script/vm/ast.lua`、`script/vm/flow.lua`、`script/vm/expression.lua` 和 `script/vm/binding-diagnostics.lua`。
+
+## 重复方法的关联抑制（2026-12-17）
+
+- 断言：重复定义同一个方法时，对任意一处应用 `disable-next-line`，关联的另一处不再单独报告 `duplicate-set-field`。
+- 反例：同一张表的另一个方法未被抑制，仍报告两处。原始样例在修复前只抑制了第二处。
+- 证据：`test/feature/diagnostic-vm.lua` 的连续点号和冒号定义，`script/feature/diagnostic/providers/duplicate-set-field.lua` 和 `script/feature/diagnostic/init.lua`。
+
 ## 未使用的函数与变参的淡化范围（2026-12-16）
 
 - 断言：`unused-function` 从 `local` 覆盖到配对的 `end`，不含后续语句。`unused-vararg` 覆盖完整变参声明，包含 Lua 5.5 的可选名称。两条诊断的范围重叠时，LSP 仍分别发送 `Unnecessary` 标签。

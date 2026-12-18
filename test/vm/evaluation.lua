@@ -42,6 +42,18 @@ local function expectReturn(code, expected, options)
     lt.assertEquals(value, expected, code)
 end
 
+do
+    local options = { nonestandardSymbols = { '+=', '*=', '>>=' } }
+    expectReturn('local i = 1; i += 1; return i', 2, options)
+    expectReturn('local i = 1; i += 3; i *= 2; return i', 8, options)
+    expectReturn('local i = 8; i >>= 2; return i', 2, options)
+    expectReturn('local t = { x = 2 }; t.x += 3; return t.x', 5, options)
+    expectReturn('local i = 4; i += i; return i', 8, options)
+    expectReturn('local t = { x = 2 }; t["x"] += t.x; return t.x', 4, options)
+    expectReturn('local function f() return 3, 4 end; local i = 2; i += f(); return i', 5, options)
+    expectReturn('local i = 1; do local i = 2; i += 3 end; return i', 1, options)
+end
+
 local function expectIncomplete(code)
     local value, complete = evaluateExpandedReturn(code)
     lt.assertEquals(complete, false, code)

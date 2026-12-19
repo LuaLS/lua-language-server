@@ -6,6 +6,8 @@ local lang    = require 'language'
 local await   = require 'await'
 local client  = require 'client'
 local util    = require 'utility'
+local config  = require 'config.config'
+local glob    = require 'glob'
 
 local function isToBeClosed(source)
     if not source.attrs then
@@ -43,7 +45,7 @@ local function isValidFunction(source)
 end
 
 ---@async
-local function collect(ast, white, roots, links)
+local function collect(ast, white, roots, links, ignore)
     ---@async
     guide.eachSourceType(ast, 'function', function (src)
         await.delay()
@@ -53,6 +55,10 @@ local function collect(ast, white, roots, links)
         local loc = src.parent
         if loc.type == 'setlocal' then
             loc = loc.node
+        end
+        if ignore and ignore(loc[1]) then
+            roots[src] = true
+            return
         end
         for _, ref in ipairs(loc.ref or {}) do
             if ref.type == 'getlocal' then
@@ -100,7 +106,9 @@ return function (uri, callback)
     local roots = {}
     local links = {}
 
-    collect(state.ast, white, roots, links)
+    local patterns = config.get(uri, 'Lua.diagnostics.unusedLocalExclude')
+    local ignore = #patterns > 0 and glob.glob(patterns)
+    collect(state.ast, white, roots, links, ignore)
 
     for source in pairs(roots) do
         turnBlack(source, black, white, links)

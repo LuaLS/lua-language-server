@@ -99,6 +99,9 @@ int releaseStdio(lua_State* L) {
 #else
 int closeOnExec(lua_State* L) {
     auto* stream = static_cast<luaL_Stream*>(luaL_testudata(L, 1, LUA_FILEHANDLE));
+    if (!stream) {
+        stream = static_cast<luaL_Stream*>(luaL_testudata(L, 1, "bee::file"));
+    }
     const int fd = stream && stream->closef && stream->f ? fileno(stream->f) : -1;
     const int flags = fd >= 0 ? fcntl(fd, F_GETFD) : -1;
     lua_pushboolean(L, flags >= 0 && fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0);

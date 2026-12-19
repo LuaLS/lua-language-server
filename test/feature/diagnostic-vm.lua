@@ -9616,6 +9616,25 @@ missing = 1
 local _ = missing
 ]], {}, nil, 'undefined-env-child')
 
+-- 只查已命中的字段，不应为了检查接收者而对无关字段的来源做流分析。
+TEST_FRAME('return SharedFields.ready', function (_, uri, scope)
+    local hot, cold = scope.uri / 'shared-ready.lua', scope.uri / 'shared-other.lua'
+    local first <close> = ls.file.setServerText(hot, 'SharedFields.ready = true')
+    local second <close> = ls.file.setServerText(cold, 'local value = 1\nSharedFields.other = value + 1')
+    assert(scope:awaitSnapshot(hot))
+    assert(scope:awaitSnapshot(cold))
+    assert(scope:awaitSnapshot(uri))
+    local vm = scope.vm
+    assert(not vm.graphs[cold]?.flowReady)
+    for _, item in ipairs(ls.feature.diagnostic(uri)) do
+        assert(item.code ~= 'undefined-field' and item.code ~= 'type-undefined-field')
+    end
+    assert(not vm.graphs[cold]?.flowReady)
+    vm:publish(hot, nil)
+    vm:publish(cold, nil)
+    vm:flushPublications()
+end)
+
 TEST_FRAME([[
 local _ = <?SharedFromOtherFile?>
 local _ = <?LeakedFromOtherFile?>

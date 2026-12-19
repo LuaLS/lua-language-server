@@ -28,6 +28,15 @@ Batch.__index = Batch
 ---@param task Task
 ---@return Feature.Diagnostic.Batch
 function Batch.start(scope, uris, task)
+    local graphs = scope.graphBatch
+    if not graphs and not scope.diagnosticInput then diagnostic.modules.refresh(scope) end
+    local dispatch = (graphs?.shared or scope.diagnosticInput or scope.diagnosticPlan) and ls.task.create()
+    if dispatch then scope.diagnosticDispatch = dispatch end
+    local release <close> = dispatch and ls.gc.node(function ()
+        if scope.diagnosticDispatch == dispatch then scope.diagnosticDispatch = nil end
+        dispatch:resolve()
+    end)
+    graphs?.task?:awaitChild()
     local loads = {}
     if ls.server then ls.await.diagnosticBudget(scope.vm.evaluations) end
     return setmetatable({

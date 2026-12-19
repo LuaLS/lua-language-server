@@ -29,4 +29,30 @@ function guide.getRange(ast, nodeId)
     return packed >> 32, packed & maxOffset
 end
 
+--- 按原节点号顺序遍历指定种类，压缩快照直接跳过无关编号。
+---@param ast LuaParser.Ast
+---@param a string
+---@param b? string
+---@param c? string
+---@return fun(): integer?, string?
+function guide.eachKind(ast, a, b, c)
+    local kinds = ast.kind
+    local selectIndices = getmetatable(kinds)?.selectIndices
+    if selectIndices and not next(kinds) then
+        local iter = selectIndices(a, b, c)
+        if iter then return iter end
+    end
+    local node = 0
+    return function ()
+        while true do
+            node = node + 1
+            local kind = kinds[node]
+            if not kind then return nil, nil end
+            if kind == a or kind == b or kind == c then
+                return node, kind
+            end
+        end
+    end
+end
+
 return guide

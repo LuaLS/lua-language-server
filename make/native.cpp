@@ -233,7 +233,8 @@ int packIndices(lua_State* L) {
         lua_pop(L, 1);
     }
     const size_t width = distance <= INT8_MAX ? 1 : distance <= INT16_MAX ? 2 : 4;
-    if (used * 16 < count * width) {
+    constexpr size_t hashEntryBytes = 24;
+    if (used * hashEntryBytes < count * width) {
         return 0;
     }
     if (width == 1) {

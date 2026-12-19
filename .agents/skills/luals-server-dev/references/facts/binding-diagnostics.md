@@ -1,5 +1,33 @@
 # 事实台账：绑定阶段诊断
 
+## 多个诊断线程与过期报告（2026-12-19）
+
+- 断言：一个未打开的工作区文件可以由后台检查，即使前台已经查询过它的绑定。过期报告可供刷新期间读取，新的后台结果必须通过旧报告身份、快照、会话、配置和诊断修订校验。模块引用在各分区汇总后才发布。
+- 反例：仅在第一轮保留并行输入，DM44 改动后整批检查回到主线程，一次补全等待 630 ms。编辑打断第一批检查时保留旧批次也不可靠，第二次准备可能遇到尚未发布的新快照。按当前快照重新分派可立即撤销上一次传输。原生压缩列的迭代器不枚举表上的局部覆盖，重打包时必须单独合并。
+- 证据：`test/feature/diagnostic/parallel.lua` 的 `module-split-late`、`module-split-preview`、`module-split-cancel`、`module-split-retry` 检查跨分区冲突、局部接管、撤销、重试和旧报告保护。`test/vm/graph-transfer.lua` 检查原批次释放后再次传输、独立只读引用的生存期和覆盖值。`diagnostic-type-roots` 用标准库返回值的别名和工作区同名类核对类型根，同时要求全文件检查不能漏报真正未知的字段。
+- 代码：`script/feature/diagnostic/parallel.lua`、`script/feature/diagnostic/shared-input.lua`、`script/feature/diagnostic/threads.lua`、`script/parser/shared-snapshot.lua`、`make/graph-column.cpp`。主线程和诊断线程都在加载快照前调用 `script/scope/load.lua` 的 `Scope:bindTypeRoots`。测量见[并行语义诊断与交互回放](../../../../docs/v4-parallel-diagnostics-20261219.md)。
+
+## 工作区模块引用报告复用（2026-12-19）
+
+- 断言：仅移交仍使用同一批模块引用的旧报告。保留通过规则开关、行内抑制和去重的候选。补齐少量缺失的引用清单后，只有目标冲突状态改变的报告需要重新筛选。旧报告身份、打开状态、文档版本、语义修订、元编程和配置必须匹配。
+- 反例：一份无外部使用者的文件增加普通读取，也曾让另外 990 个模块使用者重新执行所有规则。只比较全局冲突集合能加速普通编辑，却仍会在一个目标出现新别名时重跑无关规则。检测到前台已有引用扫描便放弃复用，撤销耗时可从约 50 毫秒退回近 6 秒。
+- 证据：`test/feature/diagnostic/different-requires.lua` 中的 `MissingModuleProbe` 检查跨多代出现、保留、解除冲突、行内禁用、普通诊断顺序和无关报告身份。`test/feature/diagnostic/parallel.lua` 的 `recheckModules` 同步改动字段写入，必须重新取得普通语义报告并拒绝被前台替换的结果。
+- 代码：`script/feature/diagnostic/providers/different-requires.lua`、`script/feature/diagnostic/batch.lua`、`script/feature/diagnostic/file.lua`。
+
+## 已知字段的诊断查询（2026-12-19）
+
+- 断言：检查具名字段时先查字段状态，只有结果是缺失才求完整接收者并检查是否适用该规则。保留原有对不确定状态、普通表方法和写入目标的处理。
+- 反例：预先求整个共享表的值，会为不相关的字段构造流图。DM44 在切换文件后仍检查上一个文件中的字段，查询一次触发 15 份流图，包含一份 31,685 节点的文件。
+- 证据：`test/feature/diagnostic-vm.lua` 中的 `SharedFields.ready`。原版触发了另一份文件的流分析，新版检查完已知字段后另一份文件的流图仍未就绪。
+- 代码：`script/feature/diagnostic/providers/undefined-field.lua`、`script/vm/field.lua`。
+
+## 单文件模块补查与工作区分派（2026-12-19）
+
+- 断言：单文件检查和工作区首诊都在等待同一批流图时，建图完成不代表文件分工已经确定。共享批次在等待建图前登记分派任务，辅助扫描启动或分派退出时解除等待。提前取消分派不会取消仍有效的单文件请求。
+- 反例：在压缩列上直接筛选调用点，减少了扫描期间的让出。未协调分派的试验版在一万文件回放中出现 61.69 秒的分派间隔、227 次超时警告，单文件完整报告耗时 79.58 秒。只验证候选和报告内容未发现这个问题。
+- 证据：`test/feature/diagnostic/parallel.lua` 的 `module-dispatch` 与 `module-dispatch-cancel` 固定单文件先醒、工作区仍等待的次序。两者都收到一条模块冲突且没有泄露 `moduleTarget`。`test/feature/diagnostic/different-requires.lua` 检查没有匹配和末次匹配之后的长尾仍计入让出预算。
+- 代码：`script/feature/diagnostic/batch.lua`、`script/feature/diagnostic/providers/different-requires.lua` 和 `script/metaprogram/typed-calls.lua`。实测见[首诊分派和压缩列筛选](../../../../docs/v4-first-diagnostics-20261219.md)。
+
 ## 工作区诊断旧编号的读取（2026-12-19）
 
 - 断言：同一文档先传过期编号，再用转义文件名传当前编号，只返回一次 `unchanged`。缺失的同一文件也只收到一份空的 `full` 报告。

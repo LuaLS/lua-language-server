@@ -152,24 +152,22 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
     local candidates = shapes(vm)
     if #candidates == 0 then return end
     local calls = {}
-    for call, kind in ipairs(ast.kind) do
-        if kind == 'call' then
-            local name = candidateName(ast, graph, ast.first[call])
-            for _, effect in ipairs(candidates) do
-                if not matchesName(vm, name, effect) then goto continue end
-                local receiver, key, value = writeArguments(ast, call, effect)
-                if receiver then
-                    local _, finish = guide.getRange(ast, call)
-                    local list = calls[call] or {}
-                    calls[call] = list
-                    list[#list+1] = {
-                        target = call, receiver = receiver, keyNode = key, effect = effect,
-                        initializer = value or true, finish = finish,
-                        scope = graph.fieldReadScopes[receiver] or ast.root,
-                    }
-                end
-                ::continue::
+    for call in guide.eachKind(ast, 'call') do
+        local name = candidateName(ast, graph, ast.first[call])
+        for _, effect in ipairs(candidates) do
+            if not matchesName(vm, name, effect) then goto continue end
+            local receiver, key, value = writeArguments(ast, call, effect)
+            if receiver then
+                local _, finish = guide.getRange(ast, call)
+                local list = calls[call] or {}
+                calls[call] = list
+                list[#list+1] = {
+                    target = call, receiver = receiver, keyNode = key, effect = effect,
+                    initializer = value or true, finish = finish,
+                    scope = graph.fieldReadScopes[receiver] or ast.root,
+                }
             end
+            ::continue::
         end
     end
     graph.callWrites = next(calls) and calls or nil

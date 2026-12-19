@@ -13,6 +13,7 @@ local client    = require 'language-server.language-client'
 ---@field refreshingDiagnostics? boolean
 ---@field pendingFullGC? boolean
 ---@field idleGCTimer? Timer
+---@field savedGC? { pause: integer, stepmul: integer }
 ---@field releaseSession? fun()
 local M = Class 'LanguageServer'
 
@@ -358,7 +359,7 @@ end
 function M:shutdown()
     assert(self.status ~= 'shutdown', 'Invalid server state when shutting down: ' .. self.status)
     self.releaseSession?()
-    self.idleGCTimer?:remove()
+    self:stopIdleGC()
     self.diagnosticRefreshTimer?:remove()
     self.status = 'shutdown'
     self.transport?:cancelPending(ls.task.getCurrentTask())

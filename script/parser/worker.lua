@@ -28,7 +28,7 @@ local function parse(input)
     local packed = {}
     packColumn(ast, packed, 'first')
     packColumn(ast, packed, 'next')
-    if #ast.comments * 8 >= count then
+    if #ast.comments * 24 >= count and next(ast.annotationComments) then
         packColumn(ast, packed, 'annotationComments')
         packColumn(ast, packed, 'annotationGroups')
     end

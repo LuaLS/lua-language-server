@@ -82,20 +82,27 @@ end
 
 ---@param document Document
 ---@return boolean
-function M:isCurrent(document)
+function M:matchesDocument(document)
     return self.fullResults ~= nil
        and self.opened == document.file:isOpenedByClient()
        and self.version == document.version
        and self.generation == self.scope.vm:diagnosticRevision(self.uri)
-       and (not self.scope.vm.moduleConsumers[self.uri] or self.workspaceGeneration == self.scope.vm.generation)
        and self.metaEpoch == self.scope.vm.metaEpoch
        and self.configRevision == self.scope.configRevision
 end
 
---- 仅在尚无报告或本地刷新时接受首诊分工。
+---@param document Document
 ---@return boolean
-function M:canDelegate()
-    return not self.refreshTimer and not self.refreshTask and not self.fullResults
+function M:isCurrent(document)
+    return self:matchesDocument(document)
+       and (not self.scope.vm.moduleConsumers[self.uri] or self.workspaceGeneration == self.scope.vm.generation)
+end
+
+--- 未开始本地刷新且没有当前报告时，允许工作区分派。旧报告保留到交付。
+---@param document? Document
+---@return boolean
+function M:canDelegate(document)
+    return self:canCollect() and (not self.fullResults or document ~= nil and not self:isCurrent(document))
 end
 
 --- 主线程可重新收集旧报告，但不能接手已有刷新任务的文件。

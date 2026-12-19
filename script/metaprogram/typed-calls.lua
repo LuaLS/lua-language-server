@@ -1,3 +1,4 @@
+local guide = require 'parser.guide'
 local time = require 'bee.time'
 local info = require 'feature.diagnostic.signature-info'
 local M = {}
@@ -45,12 +46,15 @@ end
 function M.collect(ast)
     local calls = {}
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
-        checkpoint()
-        if ls.vm.isCall(kind) and ast.next[ast.first[node]] then
+    local previous = 0
+    for node in guide.eachKind(ast, 'call', 'safe-call') do
+        checkpoint(node - previous)
+        previous = node
+        if ast.next[ast.first[node]] then
             calls[#calls+1] = node
         end
     end
+    checkpoint(#ast.kind - previous)
     return calls
 end
 

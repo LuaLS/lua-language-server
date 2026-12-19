@@ -1,3 +1,4 @@
+local guide = require 'parser.guide'
 local classField = require 'vm.class-field'
 
 ---@class VM.Graph
@@ -81,32 +82,30 @@ local function indexUses(ast, graph)
             end
         end
     end
-    for call, kind in ipairs(ast.kind) do
-        if ls.vm.isCall(kind) then
-            local callee = ast.first[call]
-            local current, index = callee, 0
-            while current do
-                local argument = current
-                while ast.kind[argument] == 'paren' do
-                    argument = ast.first[argument]
-                end
-                local declaration = graph.definitions[argument]
-                local fn = graph.declaredInitializers[declaration]
-                if index > 0 and ast.kind[argument] == 'function' and ast.first[ast.first[argument]] then
-                    sites[argument] = { callee = callee, position = index }
-                elseif fn and uses[fn] and ast.kind[argument] == 'read' and graph.readOwners[argument] ~= fn then
-                    if uses[fn] == 1 then
-                        sites[fn] = { callee = callee, position = index }
-                    elseif uses[fn] > 1 and index == 0 and kind == 'call'
-                    and not graph.castReads[argument] and not graph.signatures[fn] and not graph.bodySignatures[fn] then
-                        local calls = direct[fn] or {}
-                        calls[#calls+1] = callee
-                        direct[fn] = calls
-                    end
-                end
-                current = ast.next[current]
-                index = index + 1
+    for call, kind in guide.eachKind(ast, 'call', 'safe-call') do
+        local callee = ast.first[call]
+        local current, index = callee, 0
+        while current do
+            local argument = current
+            while ast.kind[argument] == 'paren' do
+                argument = ast.first[argument]
             end
+            local declaration = graph.definitions[argument]
+            local fn = graph.declaredInitializers[declaration]
+            if index > 0 and ast.kind[argument] == 'function' and ast.first[ast.first[argument]] then
+                sites[argument] = { callee = callee, position = index }
+            elseif fn and uses[fn] and ast.kind[argument] == 'read' and graph.readOwners[argument] ~= fn then
+                if uses[fn] == 1 then
+                    sites[fn] = { callee = callee, position = index }
+                elseif uses[fn] > 1 and index == 0 and kind == 'call'
+                and not graph.castReads[argument] and not graph.signatures[fn] and not graph.bodySignatures[fn] then
+                    local calls = direct[fn] or {}
+                    calls[#calls+1] = callee
+                    direct[fn] = calls
+                end
+            end
+            current = ast.next[current]
+            index = index + 1
         end
     end
     local mutable = {}

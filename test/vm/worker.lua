@@ -76,6 +76,26 @@ do
     lt.assertEquals(#configured.errors, 0)
     lt.assertEquals(snapshot.parse(versionedCode).errors[1].code, 'unsupported-version-symbol')
 
+    local functions = ([[
+---@param n integer
+---@return integer
+local function clamp(n)
+    if n < 0 then return 0 end
+    if n > 10 then return 10 end
+    return n
+end
+]]):rep(24)
+    local plain = snapshot.parse(functions)
+    vm:setParseState('functions.lua', 1, 1)
+    assert(vm:parseSnapshot(worker, 'functions.lua', {
+        text = functions,
+        version = 1,
+        configRevision = 1,
+    }))
+    local packed = assert(vm:getCurrentSnapshot('functions.lua'))
+    checkColumn(plain.annotationComments, packed.annotationComments, #plain.kind)
+    checkColumn(plain.annotationGroups, packed.annotationGroups, #plain.kind)
+
     -- 大型声明文件经真实线程传输后，所有结构链接和注解分组都与直接解析一致。
     local lines = { '---@meta' }
     for i = 1, 100 do

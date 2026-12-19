@@ -82,6 +82,46 @@ int readColumn(lua_State* L) {
     return 0;
 }
 
+int nextSelected(lua_State* L) {
+    size_t size;
+    const auto data = reinterpret_cast<const uint8_t*>(lua_tolstring(L, lua_upvalueindex(1), &size));
+    const auto selected = lua_tostring(L, lua_upvalueindex(3));
+    auto i = static_cast<size_t>(lua_tointeger(L, lua_upvalueindex(4)));
+    while (i < size) {
+        const auto id = data[i++];
+        if (!selected[id]) continue;
+        lua_pushinteger(L, static_cast<lua_Integer>(i));
+        lua_pushvalue(L, -1);
+        lua_replace(L, lua_upvalueindex(4));
+        lua_rawgeti(L, lua_upvalueindex(2), id);
+        return 2;
+    }
+    return 0;
+}
+
+int selectIndices(lua_State* L) {
+    char selected[256]{};
+    const int count = lua_gettop(L);
+    const auto n = lua_rawlen(L, lua_upvalueindex(2));
+    if (n > UINT8_MAX) return 0;
+    for (size_t id = 1; id <= n; ++id) {
+        lua_rawgeti(L, lua_upvalueindex(2), id);
+        for (int i = 1; i <= count; ++i) {
+            if (lua_rawequal(L, -1, i)) {
+                selected[id] = 1;
+                break;
+            }
+        }
+        lua_pop(L, 1);
+    }
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_pushvalue(L, lua_upvalueindex(2));
+    lua_pushlstring(L, selected, sizeof(selected));
+    lua_pushinteger(L, 0);
+    lua_pushcclosure(L, nextSelected, 4);
+    return 1;
+}
+
 int columnPairs(lua_State* L) {
     lua_pushvalue(L, lua_upvalueindex(1));
     lua_pushnil(L);
@@ -116,6 +156,12 @@ int openColumn(lua_State* L) {
     lua_pushvalue(L, 2);
     lua_pushcclosure(L, columnLength, 1);
     lua_setfield(L, -2, "__len");
+    if constexpr (!positions && sizeof(T) == 1) {
+        lua_pushvalue(L, 1);
+        lua_pushvalue(L, 3);
+        lua_pushcclosure(L, selectIndices, 2);
+        lua_setfield(L, -2, "selectIndices");
+    }
     lua_setmetatable(L, -2);
     return 1;
 }

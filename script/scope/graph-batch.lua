@@ -4,11 +4,13 @@ local transfer = require 'vm.graph-transfer'
 ---@class Scope
 ---@field graphBatch? Scope.GraphBatch
 ---@field diagnosticInput? Scope.GraphBatch
+---@field diagnosticPlan? { revision: integer, threads: integer }
 
 ---@class Scope.GraphFile
 ---@field ast LuaParser.Ast
 ---@field owner string
 ---@field snapshot? integer
+---@field source? integer
 ---@field graph? integer
 
 ---@class Scope.GraphBatch
@@ -17,6 +19,7 @@ local transfer = require 'vm.graph-transfer'
 ---@field closed? boolean
 ---@field files table<Uri, Scope.GraphFile>
 ---@field shared? boolean
+---@field diagnosticThreads? integer
 ---@field expiry? Timer
 ---@field released? boolean
 local Batch = Class 'Scope.GraphBatch'
@@ -46,10 +49,11 @@ function Batch:awaitRequest(method, input)
     input.batch = self.id
     input.shared = self.shared
     local ast, packed, owner = self.pool:awaitRequest(method, input)
-    local key
+    local key, source
     if type(ast) == 'number' then
         key = ast
-        ast = require 'parser.shared-snapshot'.read(self.id, key)
+        local snapshot, _, textKey = require 'parser.shared-snapshot'.read(self.id, key, false, true)
+        ast, source = snapshot, textKey
         if not ast then
             input.shared = nil
             input.batch = nil
@@ -57,7 +61,7 @@ function Batch:awaitRequest(method, input)
         end
     end
     if owner and ast and input.uri and not self.closed and not self.task then
-        self.files[input.uri] = { ast = ast, owner = owner, snapshot = key }
+        self.files[input.uri] = { ast = ast, owner = owner, snapshot = key, source = source }
     end
     return ast, packed
 end
@@ -176,6 +180,22 @@ local function process(self, worker, uris, shapes, aliases)
     end
 end
 
+--- 只对有足够工作的共享批次并行检查。工作线程仍需各自保留求值上下文。
+---@param self Scope.GraphBatch
+---@return integer?
+local function diagnosticThreads(self)
+    if not self.deferSmall then return nil end
+    local vm = self.scope.vm
+    local nodes = 0
+    for uri, ast in pairs(vm.files) do
+        if (ast.metaBlocks or ast.customOffsets) and not vm.trustedCustomSnapshots[ast]
+        and self.scope:findRoot(uri)?.kind ~= 'builtin' then return nil end
+        if self.files[uri]?.snapshot then nodes = nodes + #ast.kind end
+    end
+    local count = math.min(self.pool.num, 6, nodes // 65536)
+    if count >= 2 then return count end
+end
+
 --- 同一轮声明发布完毕后并行构造文件内流图，前台仍可随时按需建图。
 ---@param uris Uri[]
 function Batch:start(uris)
@@ -183,6 +203,10 @@ function Batch:start(uris)
     local vm = self.scope.vm
     self.generation = vm.generation
     self.deferSmall = self.shared and #uris > 256
+    self.diagnosticThreads = diagnosticThreads(self)
+    if self.diagnosticThreads then
+        self.scope.diagnosticPlan = { revision = self.revision, threads = self.diagnosticThreads }
+    end
     self.task = ls.task.create { background = true }
     ---@async
     self.task:executeSync(function ()
@@ -195,9 +219,14 @@ function Batch:start(uris)
         for _, uri in ipairs(uris) do
             local file = self.files[uri]
             if file and current(self, uri) then
-                local list = groups[file.owner] or {}
-                groups[file.owner] = list
-                list[#list+1] = uri
+                if self.diagnosticThreads and file.snapshot and #file.ast.kind < 4096 then
+                    -- 小文件在负责检查它的线程中按需建图，避免先序列化再展开。
+                    self.deferred = self.deferred + 1
+                else
+                    local list = groups[file.owner] or {}
+                    groups[file.owner] = list
+                    list[#list+1] = uri
+                end
             end
         end
         local jobs = {}

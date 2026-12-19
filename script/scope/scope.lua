@@ -14,6 +14,7 @@ require 'file'
 ---@field overrideUri? Uri
 ---@field loadingProgress? Progress
 ---@field indexStatus? { indexed: integer, found: integer }
+---@field diagnosticDispatch? Task
 ---@field diagnosticStatus? { current: integer, total: integer, state: string }
 ---@field loadCancelled? boolean
 ---@field clientRevision? integer

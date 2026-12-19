@@ -21,6 +21,14 @@ local loading = {
     },
 }
 local server = { status = 'initialized', scopes = { { ready = true }, loading }, pendingFullGC = true }
+local defaults = { pause = 131, stepmul = 156 }
+local writes = 0
+local function param(name, value)
+    local old = assert(defaults[name])
+    defaults[name] = assert(value)
+    writes = writes + 1
+    return old
+end
 local check
 local env = setmetatable({
     Class = function () return server end,
@@ -39,7 +47,8 @@ local env = setmetatable({
             check = callback
         end },
     },
-    collectgarbage = function (option)
+    collectgarbage = function (option, name, value)
+        if option == 'param' then return param(name, value) end
         if option == 'count' then
             return heap * 1024
         end
@@ -55,6 +64,22 @@ local env = setmetatable({
 }, { __index = _ENV })
 assert(loadfile('script/language-server/idle.lua', 't', env))()
 server:startIdleGC()
+
+heap = 383
+check()
+assert(writes == 0)
+heap = 384
+check()
+assert(defaults.pause == 100 and defaults.stepmul == 200 and writes == 2)
+heap = 500
+check()
+heap = 257
+check()
+assert(writes == 2 and collections == 0)
+heap = 256
+check()
+assert(defaults.pause == 131 and defaults.stepmul == 156 and writes == 4)
+heap = 128
 
 now = 5000
 assert(server:getIdleTime() == 0)
@@ -158,6 +183,12 @@ assert(releases == 1)
 since = now - 5000
 server.pendingFullGC = true
 check()
+local removed = 0
+server.idleGCTimer = { remove = function () removed = removed + 1 end }
+assert(defaults.pause == 100 and defaults.stepmul == 200)
+server:stopIdleGC()
+server:stopIdleGC()
+assert(removed == 1 and defaults.pause == 131 and defaults.stepmul == 156)
 local count = steps
 assert(wait < 1)
 server.status = 'shutdown'

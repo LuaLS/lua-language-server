@@ -7,6 +7,38 @@ local M = Class 'LanguageServer'
 local idleSeconds = 5
 local minGrowthKB = 64 * 1024
 
+local pressureKB = 384 * 1024
+local recoveryKB = 256 * 1024
+
+---@param server LanguageServer
+local function restoreCollector(server)
+    local saved = server.savedGC
+    if not saved then return end
+    collectgarbage('param', 'pause', saved.pause)
+    collectgarbage('param', 'stepmul', saved.stepmul)
+    server.savedGC = nil
+end
+
+---@param server LanguageServer
+---@param heapKB number
+local function adjustCollector(server, heapKB)
+    if server.savedGC then
+        if heapKB <= recoveryKB then restoreCollector(server) end
+    elseif heapKB >= pressureKB then
+        server.savedGC = {
+            pause   = collectgarbage('param', 'pause', 100),
+            stepmul = collectgarbage('param', 'stepmul', 200),
+        }
+    end
+end
+
+--- 停止空闲回收，恢复主线程原有的增量回收参数。
+function M:stopIdleGC()
+    self.idleGCTimer?:remove()
+    self.idleGCTimer = nil
+    restoreCollector(self)
+end
+
 --- 计算事件循环、任务和工作区都空闲的连续时长。
 ---@return number seconds
 ---@return integer? since # 本轮空闲开始时的单调时钟毫秒数
@@ -68,13 +100,15 @@ function M:startIdleGC()
 
     local function poll()
         if self.status == 'shutdown' then return end
+        local heapKB = collectgarbage('count')
+        adjustCollector(self, heapKB)
         local seconds, since = self:getIdleTime()
         if advance and since ~= checked then
             advance = nil
         end
         if seconds >= idleSeconds and since ~= checked then
             checked = since
-            before = collectgarbage('count')
+            before = heapKB
             if self.pendingFullGC or before - baseline >= math.max(minGrowthKB, baseline / 4) then
                 self.pendingFullGC = true
                 start = time.monotonic()

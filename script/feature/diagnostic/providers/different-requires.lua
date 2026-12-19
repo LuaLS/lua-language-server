@@ -11,7 +11,14 @@ local typed = require 'metaprogram.typed-calls'
 
 ---@alias Feature.ModuleScan { worker?: Feature.Diagnostic.Parallel }
 
+---@class Feature.ModuleReport
+---@field items Feature.Diagnostic[]
+---@field targets table<integer, Uri>
+---@field conflicts table<Uri, boolean>
+---@field results Feature.Diagnostic[]
+
 ---@class Feature.ModuleLoads
+---@field reports table<Uri, Feature.ModuleReport>
 ---@field generation integer
 ---@field revision integer
 ---@field modules integer
@@ -37,15 +44,23 @@ local function group(index, load)
 end
 
 ---@param scope Scope
+---@param index Feature.ModuleLoads
+---@return boolean
+local function current(scope, index)
+    local vm = scope.vm
+    return index.generation == vm.generation and index.values == vm.valueGeneration
+       and index.epoch == vm.metaEpoch and index.revision == scope.configRevision
+       and index.paths == scope.visiblePathCache
+end
+
+---@param scope Scope
 ---@return Feature.ModuleLoads?
 local function getIndex(scope)
     local vm = scope.vm
     local declarations = vm:getAliasDeclarations('Lua.RequireName')
     if not declarations then return nil end
     local index = indexes[scope]
-    if index and index.generation == vm.generation and index.values == vm.valueGeneration
-    and index.epoch == vm.metaEpoch and index.revision == scope.configRevision
-    and index.paths == scope.visiblePathCache then
+    if index and current(scope, index) then
         return index
     end
     local aliases = {}
@@ -68,6 +83,7 @@ local function getIndex(scope)
         files = {},
         names = {},
         conflicts = {},
+        reports = {},
     }
     if previous and previous.generation ~= index.generation
     and previous.modules == index.modules and previous.epoch == index.epoch
@@ -76,6 +92,7 @@ local function getIndex(scope)
             local version = previous.versions[uri]
             if vm.files[uri] and version == vm:diagnosticRevision(uri) then
                 index.versions[uri], index.files[uri] = version, loads
+                if previous.complete then index.reports[uri] = previous.reports[uri] end
                 for _, load in ipairs(loads) do group(index, load) end
             end
         end
@@ -132,15 +149,20 @@ end
 ---@return boolean
 local function scanFiles(scope, index, scan)
     local checkpoint = ls.await.step(10)
+    local beforeBuild = ls.await.step(1)
     local pending, remote = {}, {}
     for uri, ast in pairs(scope.vm.files) do
         checkpoint()
+        if not scan.worker then scope.diagnosticDispatch?:await() end
         if not index.files[uri] and scope:findRoot(uri)?.kind ~= 'builtin' then
             if scan.worker?.versions[uri] then
                 remote[#remote+1] = uri
             else
                 local calls = typed.collect(ast)
-                if #calls > 0 and not prepareGraph(scope.vm, uri, ast) then return false end
+                if #calls > 0 and not scope.vm.graphs[uri]?.flowReady then
+                    beforeBuild()
+                    if not prepareGraph(scope.vm, uri, ast) then return false end
+                end
                 pending[#pending+1] = { uri = uri, ast = ast, calls = calls }
             end
         end
@@ -156,21 +178,24 @@ local function scanFiles(scope, index, scan)
     local worker = scan.worker
     if not worker or #remote == 0 then return true end
     ---@type Feature.ModuleFiles?
-    local files = worker.modulePreview?:await()
+    local files = worker:awaitModules()
     if not files or getIndex(scope) ~= index then return false end
     for _, uri in ipairs(remote) do
         checkpoint()
-        if not index.files[uri] and (not files[uri] or not worker:currentDocument(scope, uri)) then
-            return false
-        end
-    end
-    if getIndex(scope) ~= index then return false end
-    for _, uri in ipairs(remote) do
         if not index.files[uri] then
-            for _, load in ipairs(files[uri]) do group(index, load) end
+            if files[uri] and worker:currentDocument(scope, uri) then
+                for _, load in ipairs(files[uri]) do group(index, load) end
+            else
+                -- 交付前被编辑器接管，或该文件没有运行这条规则。只补查这一份。
+                local ast = scope.vm.files[uri]
+                if not ast then return false end
+                local calls = typed.collect(ast)
+                if #calls > 0 and not prepareGraph(scope.vm, uri, ast) then return false end
+                collect(scope, index, uri, ast, calls)
+            end
         end
     end
-    return true
+    return getIndex(scope) == index
 end
 
 ---@async
@@ -185,6 +210,8 @@ local function complete(scope, index)
         if index.scan == scan then index.scan = nil end
     end)
     scope.graphBatch?.task?:await()
+    scope.diagnosticDispatch?:await()
+    scan.worker = scan.worker or scope.diagnosticWorker
     if not scanFiles(scope, index, scan) then
         if not scan.worker or getIndex(scope) ~= index or not scanFiles(scope, index, {}) then return false end
     end
@@ -251,6 +278,64 @@ end
 
 ls.feature.provider.diagnostic(differentRequires, 'different-requires')
 
+--- 保留已通过配置、行内抑制和去重的候选。重新过滤时保持其他规则的原始顺序。
+---@param report Feature.ModuleReport
+---@param conflicts table<Uri, boolean>
+---@return Feature.Diagnostic[]
+local function selectResults(report, conflicts)
+    local results = {}
+    for i, item in ipairs(report.items) do
+        local target = report.targets[i]
+        if not target or conflicts[target] then
+            results[#results+1] = item
+        end
+    end
+    report.conflicts = conflicts
+    report.results = results
+    return results
+end
+
+--- 少数文件失效时先补齐引用清单。大量失效继续交给常规并行检查。
+---@async
+---@param scope Scope
+local function refresh(scope)
+    local vm = scope.vm
+    local previous = indexes[scope]
+    if not previous or previous.generation < vm.diagnosticBase then return end
+    local index = getIndex(scope)
+    if not index or not next(index.reports) then return end
+    if not index.complete then
+        local nodes = 0
+        for uri, ast in pairs(vm.files) do
+            if not index.files[uri] and scope:findRoot(uri)?.kind ~= 'builtin' then
+                nodes = nodes + #ast.kind
+                if nodes > 16384 then return end
+            end
+        end
+        -- 前台单文件可能已经开始补查。两边共享清单，在设置分派等待点之前完成。
+        if not complete(scope, index) then return end
+    end
+    local checkpoint = ls.await.step(64)
+    for uri, report in pairs(index.reports) do
+        checkpoint()
+        if not current(scope, index) then return end
+        local doc = scope.documents[uri]
+        local file = doc?.diagnostic
+        if doc and file and file.workspaceGeneration ~= index.generation and not file.opened
+        and file.fullResults == report.results and file:matchesDocument(doc) and file:canCollect()
+        and vm:getCurrentSnapshot(uri) then
+            for _, target in pairs(report.targets) do
+                if report.conflicts[target] ~= index.conflicts[target] then
+                    file:acceptResults(doc, selectResults(report, index.conflicts))
+                    break
+                end
+            end
+            report.conflicts = index.conflicts
+            file.workspaceGeneration = index.generation
+        end
+    end
+end
+
 --- 合并各文件已解析的模块实参，补齐未参与诊断的文件后再提交跨文件冲突。
 ---@async
 ---@param scope Scope
@@ -270,19 +355,20 @@ local function finish(scope, files, results)
     for uri, loads in pairs(files) do
         local items = results[uri]
         if #loads > 0 and items then
-            local kept = 0
-            for _, item in ipairs(items) do
-                local target = item.moduleTarget
-                if not target or index.conflicts[target] then
-                    if target then item.moduleTarget = nil end
-                    kept = kept + 1
-                    items[kept] = item
+            local targets = {}
+            for i, item in ipairs(items) do
+                if item.moduleTarget then
+                    targets[i] = item.moduleTarget
+                    item.moduleTarget = nil
                 end
             end
-            for i = kept + 1, #items do items[i] = nil end
+            ---@type Feature.ModuleReport
+            local report = { items = items, targets = targets, conflicts = index.conflicts, results = items }
+            index.reports[uri] = report
+            results[uri] = selectResults(report, index.conflicts)
         end
     end
     return true
 end
 
-return { finish = finish, waiting = waiting, preview = preview }
+return { refresh = refresh, finish = finish, waiting = waiting, preview = preview }

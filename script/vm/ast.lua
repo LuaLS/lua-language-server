@@ -1731,14 +1731,12 @@ function Graph:__init(ast, parent)
     self.functionOwner        = ast.root
     self.localTypes           = localTypes
     self.bindingDiagnostics  = {}
-    for nodeId, kind in ipairs(ast.kind) do
-        if kind == 'class' or kind == 'cat-alias' then
-            local name, fileLocal = annotationName(ast, nodeId, kind == 'class' and nodeId or nil)
-            if name and fileLocal then
-                local nodes = localTypes[name] or {}
-                nodes[#nodes+1] = nodeId
-                localTypes[name] = nodes
-            end
+    for nodeId, kind in guide.eachKind(ast, 'class', 'cat-alias') do
+        local name, fileLocal = annotationName(ast, nodeId, kind == 'class' and nodeId or nil)
+        if name and fileLocal then
+            local nodes = localTypes[name] or {}
+            nodes[#nodes+1] = nodeId
+            localTypes[name] = nodes
         end
     end
     bindBlock(ast, ast.root, {}, self, 0, {})

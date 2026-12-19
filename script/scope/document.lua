@@ -13,14 +13,14 @@ Extends('Document', 'GCHost')
 
 M.traceDocumentMap = ls.util.weakKTable()
 
-M.version = 0
+-- 新文档的初始版本也用于临时诊断 VM 的只读快照。
+M.version = 1
 
 ---@param file File
 ---@param scope? Scope
 function M:__init(file, scope)
     self.file = file
     self.scope = scope
-    self.version = 1
 
     local unsubscribe = file.onDidChange:on(function (oldText, change, encoding)
         class.flush(self)

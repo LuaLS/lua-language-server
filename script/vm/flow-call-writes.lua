@@ -126,7 +126,7 @@ function ls.vm.applyDeferredRootFieldWrites(ast, graph)
         return
     end
     local fields, returns = {}, {}
-    for node, kind in ipairs(ast.kind) do
+    for node, kind in guide.eachKind(ast, 'field', 'safe-field', 'return') do
         local child = ast.first[node]
         if child and (kind == 'field' or kind == 'safe-field') then
             fields[child] = node
@@ -244,7 +244,7 @@ function ls.vm.applyRootFieldCallWrites(ast, graph, blocks, calls)
             end
         end
     end
-    for node, kind in ipairs(ast.kind) do
+    for node, kind in guide.eachKind(ast, 'field', 'safe-field', 'return') do
         local child = ast.first[node]
         if child and (kind == 'field' or kind == 'safe-field') then
             fieldReceivers[child] = true
@@ -447,18 +447,16 @@ local function collectFunctionSites(ast, graph, blocks, functions, writers)
     local tableSites, writeReceivers = collectTableSites(ast, graph, observations)
 
     local directReads, directTargets = {}, {}
-    for node, kind in ipairs(ast.kind) do
-        if ls.vm.isCall(kind) then
-            local callee = ast.first[node]
-            while ast.kind[callee] == 'paren' do
-                callee = ast.first[callee]
-            end
-            if callee and ast.kind[callee] == 'read' then
-                local target = functions[graph.definitions[callee]]
-                if target then
-                    directReads[callee] = true
-                    directTargets[node] = target
-                end
+    for node in guide.eachKind(ast, 'call', 'safe-call') do
+        local callee = ast.first[node]
+        while ast.kind[callee] == 'paren' do
+            callee = ast.first[callee]
+        end
+        if callee and ast.kind[callee] == 'read' then
+            local target = functions[graph.definitions[callee]]
+            if target then
+                directReads[callee] = true
+                directTargets[node] = target
             end
         end
     end
@@ -532,7 +530,7 @@ local function deferredCallbackSites(ast, graph, proofs)
             param = ast.next[param]
         end
     end
-    for node, kind in ipairs(ast.kind) do
+    for node, kind in guide.eachKind(ast, 'call', 'safe-call', 'for-in') do
         if ls.vm.isCall(kind) then
             local callee = ast.first[node]
             if not callee then goto continue end

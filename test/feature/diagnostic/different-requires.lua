@@ -145,3 +145,82 @@ local function access(mode, name) end
         scope.vm:publish(source, nil)
     end
 end)
+
+-- 只改变另一份文件的模块名时，已过滤的候选可重新决定是否展示。
+TEST_FRAME([[
+local _ = MissingModuleProbe
+---@diagnostic disable-next-line: different-requires
+require 'sample'
+return require 'sample'
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local root, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local packageUri = meta.uri / 'package.lua'
+    local library <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
+    assert(scope:awaitSnapshot(packageUri))
+    root.uriSet[uri] = true
+    local function add(path, text)
+        local source = root.uri / path
+        root.uriSet[source] = true
+        scope:bindGC(ls.file.setServerText(source, text))
+        assert(scope:awaitSnapshot(source))
+        return source
+    end
+    add('sample/init.lua', 'return {}')
+    add('stable.lua', 'return {}')
+    local other = add('other.lua', "require 'sample'")
+    local stable = add('unrelated.lua', "return require 'stable'")
+    local uris = { uri, stable }
+    local docs, files, results = {}, {}, {}
+    local task <close> = ls.task.create()
+    local batch = require 'feature.diagnostic.batch'.start(scope, uris, task)
+    for _, source in ipairs(uris) do
+        local doc = assert(scope:getDocument(source))
+        local file = New 'Feature.Diagnostic.File' (scope, source)
+        doc.diagnostic = file
+        docs[source], files[source] = doc, file
+        results[source] = assert(batch:collect(file, doc))
+    end
+    assert(batch:finish(results))
+    local original = assert(files[stable].fullResults)
+    local function edit(text, count, changed)
+        local previous = assert(files[uri].fullResults)
+        local doc = assert(scope:getDocument(other))
+        doc.file:setServerText(text)
+        assert(scope:awaitSnapshot(other))
+        assert(not files[uri]:isCurrent(docs[uri]))
+        local refresh <close> = ls.task.create()
+        require 'feature.diagnostic.batch'.start(scope, uris, refresh)
+        assert(files[uri]:isCurrent(docs[uri]) and files[stable]:isCurrent(docs[stable]))
+        assert(files[stable].fullResults == original)
+        local updated = assert(files[uri].fullResults)
+        assert((updated ~= previous) == changed)
+        local conflicts = 0
+        for _, item in ipairs(updated) do
+            assert(not item.moduleTarget)
+            if item.code == 'different-requires' then conflicts = conflicts + 1 end
+        end
+        lt.assertEquals(conflicts, count)
+        lt.assertEquals(updated, ls.feature.diagnostic(uri))
+    end
+    edit("return require 'sample'", 0, false)
+    edit("return require 'sample.init'", 1, true)
+    edit("require 'sample.init'", 1, false)
+    edit("require 'sample'", 0, true)
+end)
+
+-- 整列没有调用或最后一次匹配后还有大量节点时，仍应交还调度机会。
+do
+    local typed = require 'metaprogram.typed-calls'
+    local tail = 'return {' .. ('1,'):rep(600) .. '}'
+    for index, prefix in ipairs { '', "f('a')\n" } do
+        local ast = require 'parser'.parse(prefix .. tail)
+        local scan = ls.task.create():executeSync(function () ---@async
+            return typed.collect(ast)
+        end)
+        assert(not scan.resolved)
+        local calls = assert(scan:await())
+        assert(#calls == index - 1)
+    end
+end

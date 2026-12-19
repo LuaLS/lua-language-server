@@ -5,22 +5,59 @@ local parallel = require 'feature.diagnostic.parallel'
 local memory = require 'tools.memory'
 local pool = ls.async.create('diagnostic-test', 2, 'parser.worker')
 
+-- 多根同时分派时，取消排队中的任务不影响当前持有者和下一位。
+do
+    local threads = require 'feature.diagnostic.threads'
+    local release = threads.reserve()
+    local cancelled = ls.task.create():executeSync(threads.reserve)
+    local nextRoot = ls.task.create():executeSync(threads.reserve)
+    assert(not cancelled.resolved and not nextRoot.resolved)
+    cancelled:cancel()
+    assert(not nextRoot.resolved)
+    release()
+    local finish = assert(nextRoot:await())
+    finish()
+end
+
 ---@async
 ---@param name string
 ---@param count? integer
+---@param typeRoots? boolean
 ---@return Scope, Scope.GraphBatch, Task, Feature.Diagnostic.Parallel
-local function start(name, count)
+local function start(name, count, typeRoots)
     count = count or 8
     local scope = ls.scope.create(name, 'file:///' .. name)
-    local root = New 'Scope.Root' (scope, 'workspace', scope.uri, ls.fs, scope.config)
-    scope.roots[1] = root
+    local text = 'local unused = 12\nreturn {' .. ('42,'):rep(count > 8 and 50 or 300) .. '}'
+    if typeRoots then
+        scope.checkAllFiles = true
+        scope:buildRoots({})
+        local builtin = scope.roots[2]
+        local uri = builtin.uri / 'diagnostic-type-roots.lua'
+        builtin.uriSet[uri] = true
+        scope:bindGC(ls.file.setServerText(uri, [[
+---@class StandardRecord
+---@field standard integer
+---@alias RootValue StandardRecord
+---@return RootValue
+function readRootValue() end
+]]))
+        assert(scope:awaitSnapshot(uri))
+        text = [[
+---@class RootValue
+---@field project string
+local Project = {}
+---@type RootValue
+local item
+local value = readRootValue()
+return value.standard, item.missing, Project.project, {
+]] .. ('42,'):rep(300) .. '}'
+    else
+        scope.roots[1] = New 'Scope.Root' (scope, 'workspace', scope.uri, ls.fs, scope.config)
+    end
+    local root = scope.roots[1]
     local batch = New 'Scope.GraphBatch' (scope, pool)
     batch.shared = true
     scope.graphBatch = batch
-    local text = 'local unused = 12\nreturn {' .. ('42,'):rep(300) .. '}'
-    if count > 8 then
-        text = 'local unused = 12\nreturn {' .. ('42,'):rep(50) .. '}'
-    end
     for i = 1, count do
         local uri = scope.uri / ('file{}.lua' % { i })
         scope.uris[i] = uri
@@ -84,6 +121,22 @@ do
     task:resolve()
 end
 
+-- 标准库的返回值绑定自己的别名，不能改用项目声明的同名类。
+do
+    local scope <close>, _, task, work = start('diagnostic-type-roots', 8, true)
+    local uri = scope.uris[8]
+    local doc = assert(scope:getDocument(uri))
+    local file = New 'Feature.Diagnostic.File' (scope, uri)
+    doc.diagnostic = file
+    assert(work.versions[uri])
+    local results = assert(work:receive(file))
+    lt.assertEquals(results, ls.feature.diagnostic(uri))
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].code, 'type-undefined-field')
+    assert(results[1].message:find('missing', 1, true))
+    task:resolve()
+end
+
 do
     local scope <close>, batch, task, work = start('split-diagnostic', 258)
     local uris = ls.util.getTableKeys(work.versions, true)
@@ -119,13 +172,21 @@ local function recheckModules(scope, alias) ---@async
     local previous = assert(file:ensureRefresh():await())
     local other = assert(scope:getDocument(scope.uris[2]))
     local conflict = alias == 'sample'
-    other.file:setServerText("require '{}'" % { conflict and 'sample.init' or 'sample' })
+    -- 同时修改字段写入，必须重新检查普通语义，不能只更新引用冲突。
+    local revision = scope.vm:diagnosticRevision(uri)
+    other.file:setServerText("local t = {}\nt.ok = true\nrequire '" .. (conflict and 'sample.init' or 'sample') .. "'")
     assert(scope:awaitSnapshot(scope.uris[2]))
+    assert(scope.vm:diagnosticRevision(uri) ~= revision)
     assert(not file:isCurrent(doc) and not file:canDelegate())
     local task = ls.task.create()
-    local batch = require 'feature.diagnostic.batch'.start(scope, scope.uris, task)
-    assert(not batch.worker)
+    local pending = table.move(scope.uris, 1, #scope.uris, 1, {})
+    local batch = require 'feature.diagnostic.batch'.start(scope, pending, task)
     local reports = { [uri] = assert(batch:collect(file, doc)) }
+    if #scope.uris == 2 then
+        assert(not batch.worker)
+    else
+        assert(batch.worker and batch.worker.versions[uri].accepted)
+    end
     assert(batch.pending[uri] and file.fullResults == previous)
     if conflict then
         local newer = assert(file:refreshNow():await())
@@ -191,7 +252,8 @@ local function checkPreview(mode, scope, worker, task, request, gate, uri, confl
         assert(reply.resolved and not reply.result)
     else
         local files = assert(reply:await())
-        assert(files[uri][1].name == (conflict and 'sample.init' or 'sample'))
+        local expected = conflict and uri == scope.uris[2] and 'sample.init' or 'sample'
+        assert(files[uri][1].name == expected)
         if mode == 'opened' then
             doc.file:setClientText(doc.text, 1)
             assert(not worker:currentDocument(scope, uri))
@@ -219,6 +281,48 @@ local function checkPreview(mode, scope, worker, task, request, gate, uri, confl
         assert(worker.promise:await())
         task:resolve()
     end
+end
+
+-- 让单文件先从建图中恢复，分派尚未结束时不得抢着在本地重建全部流图。
+---@async
+---@param scope Scope
+---@param graphs Scope.GraphBatch
+---@param uris Uri[]
+---@param request Task
+---@param gate Task
+---@param cancel boolean
+local function checkDispatch(scope, graphs, uris, request, gate, cancel)
+    local barrier <close> = ls.task.create()
+    local arrived <close> = ls.task.create()
+    local owner <close> = ls.task.create()
+    local previous, finished = scope.graphBatch, graphs.task
+    scope.graphBatch, graphs.task = graphs, barrier
+    local start = ls.task.create():executeSync(function () ---@async
+        return require 'feature.diagnostic.batch'.start(scope, uris, owner)
+    end)
+    scope.graphBatch, graphs.task = previous, finished
+    local dispatch = assert(scope.diagnosticDispatch)
+    local await = dispatch.await
+    dispatch.await = function (self) ---@async
+        arrived:resolve(true)
+        return await(self)
+    end
+    request:bindGC(ls.gc.node(function () arrived:resolve(false) end))
+    gate:resolve()
+    assert(arrived:await() and not request.resolved)
+    if cancel then
+        start:cancel()
+    else
+        barrier:resolve()
+        local batch = assert(start:await())
+        assert(batch.worker.modulePreview)
+    end
+    local count = 0
+    for _, item in ipairs(assert(request:await())) do
+        if item.code == 'different-requires' then count = count + 1 end
+        assert(not item.moduleTarget)
+    end
+    assert(count == 1 and dispatch.resolved and not scope.diagnosticDispatch)
 end
 
 -- 两个文件各自看不到冲突，汇总前不能将候选作为完整报告发布。
@@ -253,15 +357,84 @@ local function checkModules(name, alias, stale, mode) ---@async
         scope:bindGC(ls.file.setServerText(uri, source))
         assert(scope:awaitSnapshot(uri))
     end
+    local distributed = mode == 'late' or mode == 'distributed' or mode == 'split-cancel' or mode == 'retry'
+    if distributed then
+        -- 先查询过的文件仍未在编辑器打开，首诊也可以分派它。
+        assert(scope.vm:getGraph(scope.uris[1]))
+        local text = 'return {' .. ('42,'):rep(520) .. '}'
+        for i = 3, 257 do
+            local uri = scope.uri / ('data{}.lua' % { i })
+            root.uriSet[uri] = true
+            scope.uris[i] = uri
+            scope:bindGC(ls.file.setServerText(uri, text))
+            assert(scope:awaitSnapshot(uri))
+        end
+    end
     graphs:start(scope.uris)
     assert(graphs.task):await()
     local gate <close> = ls.task.create()
-    local request = mode and holdModuleScan(scope, graphs, gate, entry)
-    local task = ls.task.create()
+    local request = mode and mode ~= 'late' and mode ~= 'retry' and holdModuleScan(scope, graphs, gate, entry)
     local uris = table.move(scope.uris, 1, 2, 1, {})
+    if request and (mode == 'dispatch' or mode == 'dispatch-cancel') then
+        checkDispatch(scope, graphs, uris, request, gate, mode == 'dispatch-cancel')
+        return
+    end
+    local task = ls.task.create()
     local batch = require 'feature.diagnostic.batch'.start(scope, uris, task)
     local worker = assert(batch.worker)
-    assert(not worker.versions[uris[1]] and worker.versions[uris[2]])
+    if distributed then
+        local left, right = worker.versions[uris[1]], worker.versions[uris[2]]
+        assert(left and right and left.slot ~= right.slot)
+        if mode == 'split-cancel' then
+            assert(request)
+            checkPreview('cancel', scope, worker, task, request, gate, uris[2], true)
+            parallel.shutdown()
+            assert(not scope.diagnosticWorker and not native.graphTransferActive(graphs.id))
+            assert(not native.graphTransferActive(worker.id))
+            local prefix = 'diagnostic-' .. worker.id
+            local threads = memory.snapshot().threads
+            assert(not threads[prefix] and not threads[prefix .. '-2'] and not threads[prefix .. '-monitor'])
+            return
+        elseif mode == 'retry' then
+            require 'feature.diagnostic.generation' (scope.vm, task)
+            local doc = assert(scope:getDocument(uris[2]))
+            doc.file:setServerText("require 'sample'\nreturn true")
+            assert(scope:awaitSnapshot(uris[2]))
+            assert(task.err and worker.promise.resolved and not scope.diagnosticWorker)
+            assert(not scope.diagnosticInput and not native.graphTransferActive(graphs.id))
+            assert(not native.graphTransferActive(worker.id))
+            parallel.shutdown()
+
+            -- 旧批次已撤销。使用当前快照重新分派，应能消除原有冲突。
+            local previous = worker.id
+            task = ls.task.create()
+            local pending = table.move(scope.uris, 1, #scope.uris, 1, {})
+            batch = require 'feature.diagnostic.batch'.start(scope, pending, task)
+            worker = assert(batch.worker)
+            assert(worker.id ~= previous and worker.id ~= graphs.id)
+            assert(worker.versions[uris[1]] and worker.versions[uris[2]])
+            alias = 'sample'
+        elseif mode == 'late' then
+            local count = 0
+            for _, item in ipairs(ls.feature.diagnostic(entry)) do
+                if item.code == 'different-requires' then count = count + 1 end
+                assert(not item.moduleTarget)
+            end
+            assert(count == 1)
+            assert(not scope.vm.graphs[uris[2]])
+        else
+            local preview = assert(worker.modulePreview)
+            local files = assert(preview:await())
+            assert(files[uris[1]][1].name == 'sample' and files[uris[2]][1].name == alias)
+            -- 前台接管第一份，第二份的有效预览仍应复用。
+            assert(request)
+            checkPreview('opened', scope, worker, task, request, gate, uris[1], true)
+            assert(not scope.vm.graphs[uris[2]])
+            return
+        end
+    else
+        assert(not worker.versions[uris[1]] and worker.versions[uris[2]])
+    end
     if request then
         checkPreview(mode, scope, worker, task, request, gate, uris[2], alias ~= 'sample')
         return
@@ -274,6 +447,9 @@ local function checkModules(name, alias, stale, mode) ---@async
         doc.diagnostic = file
         reports[uri] = assert(batch:collect(file, doc))
         assert(batch.pending[uri] and not file.fullResults)
+        if mode == 'retry' then
+            assert(worker.versions[uri].accepted and batch.loads[uri][1].name == 'sample')
+        end
     end
     if stale then
         local doc = assert(scope:getDocument(uris[2]))
@@ -295,9 +471,10 @@ local function checkModules(name, alias, stale, mode) ---@async
             lt.assertEquals(count, alias == 'sample' and 0 or 1)
             lt.assertEquals(file.fullResults, ls.feature.diagnostic(uri))
         end
-        recheckModules(scope, alias)
     end
     task:resolve()
+    if not stale then recheckModules(scope, alias) end
+    assert(not native.graphTransferActive(graphs.id))
 end
 
 checkModules('module-conflict', 'sample.init', false)
@@ -308,3 +485,10 @@ checkModules('module-preview-same', 'sample', false, 'ready')
 checkModules('module-preview-cancel', 'sample.init', false, 'cancel')
 checkModules('module-preview-opened', 'sample.init', false, 'opened')
 checkModules('module-preview-changed', 'sample.init', false, 'changed')
+checkModules('module-dispatch', 'sample.init', false, 'dispatch')
+checkModules('module-dispatch-cancel', 'sample.init', false, 'dispatch-cancel')
+parallel.shutdown()
+checkModules('module-split-late', 'sample.init', false, 'late')
+checkModules('module-split-preview', 'sample.init', false, 'distributed')
+checkModules('module-split-cancel', 'sample.init', false, 'split-cancel')
+checkModules('module-split-retry', 'sample.init', false, 'retry')

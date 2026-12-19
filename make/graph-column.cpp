@@ -217,6 +217,28 @@ lua_Integer nextBatch = 0;
 
 using Shared = std::shared_ptr<Buffer>;
 
+// A retained snapshot column may outlive its transfer and be published in a later batch.
+constexpr auto sharedBuffer = "luals.graph.buffer";
+
+void pushReference(lua_State* L, Shared value) {
+    if (luaL_newmetatable(L, sharedBuffer)) {
+        lua_pushcfunction(L, [](lua_State* L) {
+            auto owner = static_cast<Shared*>(luaL_testudata(L, 1, sharedBuffer));
+            if (owner) {
+                std::destroy_at(owner);
+                lua_pushnil(L);
+                lua_setmetatable(L, 1);
+            }
+            return 0;
+        });
+        lua_setfield(L, -2, "__gc");
+    }
+    auto owner = static_cast<Shared*>(lua_newuserdatauv(L, sizeof(Shared), 0));
+    std::construct_at(owner, std::move(value));
+    lua_insert(L, -2);
+    lua_setmetatable(L, -2);
+}
+
 void* freeColumn(void* owner, void*, size_t, size_t) {
     delete static_cast<Shared*>(owner);
     return nullptr;
@@ -242,11 +264,18 @@ void pushBuffer(lua_State* L, Shared value) {
 }
 
 int storeGraphData(lua_State* L) {
-    if (!lua_isinteger(L, 1) || lua_type(L, 2) != LUA_TSTRING) return 0;
+    if (!lua_isinteger(L, 1)) return 0;
     const auto id = lua_tointeger(L, 1);
-    size_t size;
-    const auto ptr = reinterpret_cast<const uint8_t*>(lua_tolstring(L, 2, &size));
-    auto data = std::make_shared<Buffer>(ptr, ptr + size + 1);
+    Shared data;
+    if (lua_type(L, 2) == LUA_TSTRING) {
+        size_t size;
+        const auto ptr = reinterpret_cast<const uint8_t*>(lua_tolstring(L, 2, &size));
+        data = std::make_shared<Buffer>(ptr, ptr + size + 1);
+    } else if (auto ref = static_cast<Shared*>(luaL_testudata(L, 2, sharedBuffer))) {
+        data = *ref;
+    } else {
+        return 0;
+    }
     lua_Integer key;
     {
         std::lock_guard<std::mutex> lock(transferMutex);
@@ -262,6 +291,11 @@ int storeGraphData(lua_State* L) {
 int readGraphData(lua_State* L) {
     auto bytes = readBuffer(lua_tointeger(L, 1), lua_tointeger(L, 2), false, lua_toboolean(L, 3));
     if (!bytes) return 0;
+    if (lua_toboolean(L, 4)) {
+        pushBuffer(L, bytes);
+        pushReference(L, std::move(bytes));
+        return 2;
+    }
     pushBuffer(L, std::move(bytes));
     return 1;
 }

@@ -1,3 +1,4 @@
+local guide = require 'parser.guide'
 local arrayFlow = require 'vm.flow-array'
 local collectCapturedWrites = require 'vm.flow-captured-writes'
 local comparisonFlow = require 'vm.flow-comparison'
@@ -452,17 +453,13 @@ local function addTargetWrite(build, point, target)
     end
 end
 
----@param ast LuaParser.Ast
----@param node? integer
+---@param operator? string
 ---@return string?
-local function shortCircuit(ast, node)
-    if ast.kind[node] == 'binary' then
-        local operator = ast.data[node]
-        if operator == '&&' then return 'and' end
-        if operator == '||' then return 'or' end
-        if operator == 'and' or operator == 'or' then
-            return operator
-        end
+local function shortCircuit(operator)
+    if operator == '&&' then return 'and' end
+    if operator == '||' then return 'or' end
+    if operator == 'and' or operator == 'or' then
+        return operator
     end
 end
 
@@ -560,11 +557,12 @@ function evaluateFlow(build, point, node)
     if not node then
         return point
     end
-    if ast.kind[node] == 'function' then
+    local kind = ast.kind[node]
+    if kind == 'function' then
         addEvent(point, { kind = 'closure', node = node })
         return point
     end
-    if ast.kind[node] == 'ternary' then
+    if kind == 'ternary' then
         local condition = ast.first[node]
         local yes = ast.next[condition]
         local no = ast.next[yes]
@@ -579,7 +577,8 @@ function evaluateFlow(build, point, node)
         connect(evaluateFlow(build, whenFalse, no), joined)
         return joined
     end
-    if ast.kind[node] == 'binary' and ast.data[node] == '??' then
+    local operator = kind == 'binary' and ast.data[node] or nil
+    if operator == '??' then
         local left = ast.first[node]
         ---@type VM.FlowPoint
         local right = { edges = {} }
@@ -592,7 +591,7 @@ function evaluateFlow(build, point, node)
         connect(evaluateFlow(build, right, ast.next[left]), joined)
         return joined
     end
-    if shortCircuit(ast, node) then
+    if operator and shortCircuit(operator) then
         ---@type VM.FlowPoint
         local joined = { edges = {} }
         branch(build, point, node, joined, joined)
@@ -610,7 +609,6 @@ function evaluateFlow(build, point, node)
         point = evaluateFlow(build, point, child)
         child = ast.next[child]
     end
-    local kind = ast.kind[node]
     if isCall(kind) then
         addEvent(point, { kind = 'call', node = node, callee = stableFunction(build, ast.first[node]) })
         for _, write in ipairs(build.graph.callWrites?[node] or {}) do
@@ -709,7 +707,7 @@ function branch(build, point, condition, onTrue, onFalse, checkFacts)
         end
         condition = ast.first[condition]
     end
-    local logical = shortCircuit(ast, condition)
+    local logical = ast.kind[condition] == 'binary' and shortCircuit(ast.data[condition])
     local left = ast.first[condition]
     if logical then
         ---@type VM.FlowPoint
@@ -2220,30 +2218,28 @@ function ls.vm.analyzeFlow(ast, graph, previous)
     local eligible = previous and not fieldCalls and not graph.callWrites and not previous.graph.callWrites
                  and ls.vm.reusableFunctions(previous, graph)
     analyzeBlock(ast, graph, ast.root, ast.root, proofs, creationFacts, callBlocks, fieldCalls)
-    for node, kind in ipairs(ast.kind) do
-        if kind == 'function' then
-            graph.flowCheckpoint?()
-            local parameters = ast.first[node]
-            local body = ast.next[parameters]
-            if body and not callBlocks and not ast.first[body] then
-                graph.returnFlows[node] = emptyFunctionFlow
-            elseif body then
-                local reads = eligible and eligible[node]
-                local creation = creationFacts[node]
-                if graph.inheritedFlows?[graph.functionParents[node]]
-                or creation and (next(creation.truth) or next(creation.calls) or creation.initialCalls or creation.casts) then
-                    graph.inheritedFlows = graph.inheritedFlows or {}
-                    graph.inheritedFlows[node] = true
-                    reads = nil
+    for node in guide.eachKind(ast, 'function') do
+        graph.flowCheckpoint?()
+        local parameters = ast.first[node]
+        local body = ast.next[parameters]
+        if body and not callBlocks and not ast.first[body] then
+            graph.returnFlows[node] = emptyFunctionFlow
+        elseif body then
+            local reads = eligible and eligible[node]
+            local creation = creationFacts[node]
+            if graph.inheritedFlows?[graph.functionParents[node]]
+            or creation and (next(creation.truth) or next(creation.calls) or creation.initialCalls or creation.casts) then
+                graph.inheritedFlows = graph.inheritedFlows or {}
+                graph.inheritedFlows[node] = true
+                reads = nil
+            end
+            if previous and reads then
+                ls.vm.restoreFunctionFlow(previous.graph, graph, node, reads)
+                if callBlocks and ls.vm.needsCallBlock(ast, graph, proofs, reads) then
+                    analyzeBlock(ast, graph, body, node, proofs, creationFacts, callBlocks, nil, true)
                 end
-                if previous and reads then
-                    ls.vm.restoreFunctionFlow(previous.graph, graph, node, reads)
-                    if callBlocks and ls.vm.needsCallBlock(ast, graph, proofs, reads) then
-                        analyzeBlock(ast, graph, body, node, proofs, creationFacts, callBlocks, nil, true)
-                    end
-                else
-                    analyzeBlock(ast, graph, body, node, proofs, creationFacts, callBlocks, fieldCalls)
-                end
+            else
+                analyzeBlock(ast, graph, body, node, proofs, creationFacts, callBlocks, fieldCalls)
             end
         end
     end

@@ -32,14 +32,11 @@ local function undefinedFieldProvider(param, callback)
             and ast.kind[key] == 'field-name'
             and not targets.assignments[node] and not targets.functions[node] then
                 local receiver = ast.first[node]
-                local base, complete
-                if receiver then
-                    base, complete = vm:evaluate(uri, receiver)
-                end
-                if receiver and complete and isCheckable(base, kind) then
-                    beforeQuery()
-                    local status = vm:getFieldStatus(uri, node)
-                    if status == 'missing' then
+                -- 先按字段查询，命中时无需展开共享表上其他成员的值。
+                beforeQuery()
+                if receiver and vm:getFieldStatus(uri, node) == 'missing' then
+                    local base, complete = vm:evaluate(uri, receiver)
+                    if complete and isCheckable(base, kind) then
                         local start, finish = guide.getRange(ast, key)
                         callback {
                             code    = 'undefined-field',

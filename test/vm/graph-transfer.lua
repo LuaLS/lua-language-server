@@ -31,7 +31,9 @@ if native.packSnapshotColumn then
     local source = 'local x = { ' .. ('yes, false, "data", '):rep(160) .. '}\nreturn x'
     local ast = parser.parse(source)
     local key = assert(shared.store(id, ast, nil, source))
-    local first = assert(shared.read(id, key))
+    local first, _, textKey = shared.read(id, key, false, true)
+    assert(first and textKey and native.readGraphData(id, textKey) == source)
+    assert(shared.read(id, key))
     local second, text = shared.read(id, key, true)
     assert(second and text == source and not shared.read(id, key))
     native.endGraphTransfer(id)
@@ -43,6 +45,78 @@ if native.packSnapshotColumn then
             lt.assertEquals(snapshot.data[i], ast.data[i])
         end
     end
+
+    -- 原批次已经释放。再次分派时可以沿用未改列，但不能漏掉局部覆盖。
+    local nextId = native.beginGraphTransfer()
+    first.positions[1] = 7
+    local stored = assert(shared.store(nextId, first, nil, source))
+    local third, content = shared.read(nextId, stored, true)
+    native.endGraphTransfer(nextId)
+    assert(third and content == source and third.positions[1] == 7)
+    assert(getmetatable(third.kind) and third.kind[1] == ast.kind[1])
+    for i = 2, #ast.kind do
+        assert(third.positions[i] == ast.positions[i] and third.kind[i] == ast.kind[i])
+    end
+
+    local guide = require 'parser.guide'
+    ---@param snapshot LuaParser.Ast
+    ---@param a string
+    ---@param b? string
+    ---@param c? string
+    local function checkKinds(snapshot, a, b, c)
+        local expected, actual = {}, {}
+        for node, kind in ipairs(snapshot.kind) do
+            if kind == a or kind == b or kind == c then
+                expected[#expected+1] = { node, kind }
+            end
+        end
+        for node, kind in guide.eachKind(snapshot, a, b, c) do
+            actual[#actual+1] = { node, kind }
+        end
+        lt.assertEquals(actual, expected)
+    end
+
+    checkKinds(ast, 'string', 'read', 'boolean')
+    checkKinds(first, 'string', 'read', 'boolean')
+    checkKinds(second, 'read', 'read')
+    checkKinds(second, 'missing')
+
+    local fixture = parser.parse('')
+    fixture.kind = setmetatable({ [1] = 'read' }, assert(getmetatable(first.kind)))
+    checkKinds(fixture, 'read')
+
+    local kinds = {}
+    for i = 1, 300 do kinds[i] = 'kind' .. i end
+    local names, bytes = native.packSnapshotColumn(kinds, #kinds)
+    assert(#bytes == 2 * #kinds)
+    fixture.kind = assert(native.openSnapshotColumn(bytes, #kinds, names))
+    checkKinds(fixture, 'kind300', 'kind1')
+end
+
+if native.storeGraphData then
+    -- 同一只读列跨越原传输和字符串的生存期，第二批仍可独立消费。
+    local batch = native.beginGraphTransfer()
+    local bytes = ('a\0bc'):rep(512)
+    local key = assert(native.storeGraphData(batch, bytes))
+    local function retain()
+        local text, ref = native.readGraphData(batch, key, true, true)
+        assert(text == bytes and type(ref) == 'userdata')
+        return ref
+    end
+    local ref = retain()
+    assert(not native.readGraphData(batch, key))
+    native.endGraphTransfer(batch)
+    collectgarbage('collect')
+    assert(not native.storeGraphData(batch, ref))
+    local nextId = native.beginGraphTransfer()
+    local published = assert(native.storeGraphData(nextId, ref))
+    ref = nil
+    collectgarbage('collect')
+    local result = assert(native.readGraphData(nextId, published, true))
+    assert(not native.readGraphData(nextId, published))
+    native.endGraphTransfer(nextId)
+    collectgarbage('collect')
+    assert(result == bytes)
 end
 
 if native.storeGraphData then

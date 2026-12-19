@@ -686,6 +686,11 @@ function Scope:buildRoots(options)
         local client = New 'Scope.Root' (self, 'client', self.clientRoot, self.fs, self.config)
         client:startWatch()
     end
+    self:bindTypeRoots()
+end
+
+--- 根目录就绪后、装入快照前绑定类型可见性。诊断线程也使用相同的根身份和优先级。
+function Scope:bindTypeRoots()
     local owners = {} ---@type table<Uri, VM.TypeRoot>
     self.vm:setTypeRootResolver(function (uri)
         if not owners[uri] then

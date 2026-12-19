@@ -1,27 +1,7 @@
 local native = require 'luals.native'
 local serialization = require 'bee.serialization'
-
----@param options Feature.Diagnostic.Input
----@param scope Scope
----@param uri Uri
----@return boolean
-local function restore(options, scope, uri)
-    local vm = scope.vm
-    local file = options.files[uri]
-    local ast, text = require 'parser.shared-snapshot'.read(options.id, file.snapshot, true)
-    if not ast or not text then return false end
-    local source = ls.file.setServerText(uri, text)
-    local doc = scope:getDocument(uri)
-    if not doc then return false end
-    vm:setParseState(uri, doc.version, scope.configRevision, nil, source.clientSession)
-    vm.fileStates[uri] = vm.parseStates[uri]
-    vm.files[uri] = ast
-    if file.trusted then vm.trustedCustomSnapshots[ast] = true end
-    if ast.metaBlocks then
-        require 'metaprogram.registry'.update(vm, uri, ast)
-    end
-    return true
-end
+local inputs = require 'feature.diagnostic.shared-input'
+local snapshots = require 'parser.shared-snapshot'
 
 ---@param options Feature.Diagnostic.Input
 ---@param report fun()
@@ -29,6 +9,7 @@ end
 local function prepare(options, report)
     local scope = ls.scope.create(options.name, options.uri)
     scope.clientRoot = options.clientRoot
+    scope.checkAllFiles = options.checkAllFiles
     scope.configRevision = options.revision
     scope.config.clientMap = options.clientMap
     scope.config.overrides = options.overrides
@@ -42,35 +23,45 @@ local function prepare(options, report)
         unavailable[item.uri] = item.unavailable
         scope.roots[#scope.roots+1] = New 'Scope.Root' (scope, item.kind, item.uri, ls.fs, scope.config)
     end
+    scope:bindTypeRoots()
     scope.uris = options.uris
     local vm = scope.vm
-    local index = 0
-    for _, key in ipairs(options.batches or {}) do
-        local data = native.readGraphData(options.id, key, true)
-        if not data then return nil end
-        for _, file in ipairs(serialization.unpack(data)) do
-            index = index + 1
-            local uri = options.uris[index]
-            if not uri then return nil end
-            options.files[uri], options.declarations[uri] = file[1], file[2]
-        end
-        report()
-    end
-    if options.batches and index ~= #options.uris then return nil end
-    vm.fileDeclarations = options.declarations
+    if not inputs.open(options, vm, report) then return nil end
     vm.memberPermissions = options.permissions
     vm.writeShapes = options.shapes
-    for uri, declarations in pairs(vm.fileDeclarations) do
-        for name, nodes in pairs(declarations) do
-            local index = vm.declarations[name] or {}
-            index[uri] = nodes
-            vm.declarations[name] = index
-        end
+    if options.lookup then
+        vm.files = inputs.view(options.files, function (uri)
+            local ast = snapshots.read(options.id, options.files[uri].snapshot)
+            if not ast then options.invalid = true end
+            return ast
+        end)
     end
+    local initialVersion = require 'scope.document'.version
     for i, uri in ipairs(options.uris) do
         if i % 64 == 0 then report() end
         local root = scope:findRoot(uri)
-        if not root or not restore(options, scope, uri) then return nil end
+        if not root then return nil end
+        local file = options.files[uri]
+        local text
+        if options.lookup then
+            text = native.readGraphData(options.id, file.source)
+        else
+            vm.files[uri], text = snapshots.read(options.id, file.snapshot, true)
+            if not vm.files[uri] then return nil end
+        end
+        if not text then return nil end
+        local source = ls.file.setServerText(uri, text)
+        -- 目录保留所有源码，实际检查或跨文件查询时才创建文档和事件订阅。
+        local version = scope.documents[uri]?.version or initialVersion
+        vm:setParseState(uri, version, scope.configRevision, nil, source.clientSession)
+        vm.fileStates[uri] = vm.parseStates[uri]
+        -- 元编程注册发生在首个查询之前，不能依赖某个线程的访问顺序。
+        if file.trusted or root.kind == 'builtin' then
+            local ast = vm.files[uri]
+            if not ast then return nil end
+            if file.trusted then vm.trustedCustomSnapshots[ast] = true end
+            if ast.metaBlocks then require 'metaprogram.registry'.update(vm, uri, ast) end
+        end
         root.uriSet[uri] = true
     end
     scope:invalidateVisiblePaths()
@@ -82,9 +73,9 @@ local function prepare(options, report)
         __index = function (graphs, uri)
             local key = options.files[uri]?.graph
             if not key then return nil end
-            local data = native.readGraphData(options.id, key, true)
+            local data = native.readGraphData(options.id, key, not options.lookup)
             if not data then return nil end
-            local graph = transfer.receive(data, options.id)
+            local graph = transfer.receive(data, options.id, options.lookup ~= nil)
             rawset(graphs, uri, graph)
             return graph
         end,
@@ -94,10 +85,11 @@ end
 
 --- 在一次性语义线程中只读本批快照，返回完整文件结果。
 ---@param bytes string
----@param report fun()
+---@param jobs Uri[]
+---@param report fun(completed?: integer)
 ---@param sendModules fun(files: Feature.ModuleFiles?)
 ---@return Feature.Diagnostic.Output?
-return function (bytes, report, sendModules)
+return function (bytes, jobs, report, sendModules)
     ---@type Feature.Diagnostic.Input
     local options = serialization.unpack(bytes)
     arg = { [0] = options.root .. '/main.lua', '--locale=' .. options.locale }
@@ -131,7 +123,7 @@ return function (bytes, report, sendModules)
         sleeping = delay == 0
     end)
     local nextFull = 0
-    local function afterFile(i, uri)
+    local function afterFile(i, uri, completed)
         vm:compactGraph(uri)
         if i % 128 == 0 and vm:releaseValues() then
             if collectgarbage('count') >= nextFull then
@@ -141,20 +133,21 @@ return function (bytes, report, sendModules)
                 collectgarbage('step', 128)
             end
         end
-        report()
+        report(completed)
     end
     local co = coroutine.create(function () ---@async
         ls.await.diagnosticBudget(vm.evaluations)
         if options.previewModules then
-            sendModules(diagnostic.modules.preview(scope, options.jobs, afterFile))
+            local files = diagnostic.modules.preview(scope, jobs, afterFile)
+            if not options.invalid then sendModules(files) end
         end
-        for i, uri in ipairs(options.jobs) do
+        for i, uri in ipairs(jobs) do
             results[uri] = loads and diagnostic.collect(uri, loads) or ls.feature.diagnostic(uri)
-            afterFile(i, uri)
+            afterFile(i, uri, i)
         end
     end)
     repeat
-        if not native.graphTransferActive(options.id) then
+        if options.invalid or not native.graphTransferActive(options.id) then
             coroutine.close(co)
             return nil
         end
@@ -168,6 +161,7 @@ return function (bytes, report, sendModules)
             return nil
         end
     until false
+    if options.invalid then return nil end
     local observed = {}
     for uri in pairs(vm.observedModules) do observed[uri] = true end
     return {

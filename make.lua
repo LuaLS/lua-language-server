@@ -69,6 +69,7 @@ lm:source_set 'lpeglabel' {
 }
 
 lm:source_set 'luals_native' {
+    cxx = 'c++20',
     defines = fastLua and "LUALS_FAST_INDEX" or nil,
     includes = "3rd/bee.lua/3rd/lua55",
     sources = { "make/native.cpp", "make/graph-column.cpp", "make/snapshot-column.cpp" },

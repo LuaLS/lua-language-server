@@ -29,18 +29,6 @@ end
 ---@type Timer?
 M.refreshTimer = nil
 
---- 按工作区事件和空闲等待时间合并跨文件检查。
----@param event 'OnChange' | 'OnSave'
-function M:schedule(event)
-    local config = self.scope.config
-    local uri = self.scope.uri
-    local mode = config:get(uri, 'Lua.diagnostics.workspaceEvent')
-    local delay = config:get(uri, 'Lua.diagnostics.workspaceDelay')
-    if delay >= 0 and (mode == event or mode == 'OnChange') then
-        self:refreshAfter(delay / 1000)
-    end
-end
-
 ---@type fun(self: Feature.Diagnostic.Scope, resume: boolean): Task
 local refreshWorkspace
 
@@ -57,6 +45,22 @@ end
 ---@param sec number
 function M:refreshAfter(sec)
     scheduleRefresh(self, sec, false)
+end
+
+--- 按工作区事件和空闲等待时间合并跨文件检查。
+---@param event 'OnChange' | 'OnSave'
+function M:schedule(event)
+    local config = self.scope.config
+    local uri = self.scope.uri
+    local mode = config:get(uri, 'Lua.diagnostics.workspaceEvent')
+    local delay = config:get(uri, 'Lua.diagnostics.workspaceDelay')
+    if delay < 0 then return end
+    if mode == event or mode == 'OnChange' then
+        self:refreshAfter(delay / 1000)
+    elseif self.scope.diagnosticPlan and self.refreshTimer and self.task?.context.diagnosticInvalidated then
+        -- 连续输入时推迟因代次变化安排的首诊重试，避免读取半更新的快照。
+        scheduleRefresh(self, 0.35, true)
+    end
 end
 
 --- 合并扫描结果与编辑器文档。优先让超大文件分段建图，减少其他文件查询其导出时同步建图的机会。
@@ -122,14 +126,15 @@ refreshWorkspace = function (self, resume)
             end)
 
             local uris = self:collectUris()
+            local prepare = ls.await.step(64)
             for _, uri in ipairs(uris) do
+                prepare()
                 if scope:getDocument(uri) and not scope:awaitSnapshot(uri) then
                     task:cancel()
                     return
                 end
             end
             track(scope.vm, task)
-            scope.graphBatch?.task?:awaitChild()
             local batch = require 'feature.diagnostic.batch'.start(scope, uris, task)
             local checkpoint = ls.await.step(16)
             local total = #uris
@@ -139,7 +144,20 @@ refreshWorkspace = function (self, resume)
                 status.state = status.current == total and 'done' or 'cancelled'
             end)
             local refreshed = 0
+            local reported = 0
             prog:setMessage('{}/{}' % { 0, total })
+            local function progress(count)
+                if count <= reported then return end
+                reported = count
+                prog:setMessage('{}/{}' % { count, total })
+                prog:setPercentage(count / total * 100)
+            end
+            if batch.worker then
+                batch.worker.onProgress = function (completed)
+                    -- 全部报告仍要在主线程核对版本后才能显示完成。
+                    progress(math.min(total - 1, completed))
+                end
+            end
 
             ---@type table<Uri, Feature.Diagnostic[]>
             local results = {}
@@ -174,7 +192,8 @@ refreshWorkspace = function (self, resume)
                         end
                         results[uri] = fileResults
                         refreshed = refreshed + 1
-                        if not self.awaitingReport then
+                        -- 后台线程的签名缓存不回传，避免主线程在收取报告时重新求值。
+                        if not self.awaitingReport and not batch.worker?.versions[uri]?.accepted then
                             ls.vm.prepareFunctionSignatures(scope.vm, uri, checkpoint)
                         end
                         scope.vm:compactGraph(uri)
@@ -189,9 +208,8 @@ refreshWorkspace = function (self, resume)
                     task:cancel()
                     return
                 end
-                prog:setMessage('{}/{}' % { i, total })
                 status.current = i
-                prog:setPercentage(i / total * 100)
+                progress(i)
                 if pause > 0 then
                     ls.await.sleep((time.monotonic() - start) * pause / 1000)
                 end

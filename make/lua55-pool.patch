@@ -13,7 +13,7 @@
 +#include "lauxlib.h"
 +
 +#define BEE_PAGE_BYTES 32768u
-+#define BEE_PAGE_COUNT 8192u
++#define BEE_PAGE_COUNT 16000u
 +#define BEE_REGION_BYTES (BEE_PAGE_BYTES * BEE_PAGE_COUNT)
 +#define BEE_SLOT_ALIGN 8u
 +#define BEE_SMALL_BINS 32u

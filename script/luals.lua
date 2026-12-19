@@ -9,6 +9,7 @@ Presize = require 'class'.presize
 require 'tools.log'
 
 ---@class LuaLS
+---@field server? LanguageServer
 ---@field tracy? LuaLS.Tracy
 ls = {}
 

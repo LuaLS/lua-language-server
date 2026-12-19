@@ -22,8 +22,9 @@ local function writeLog(name, timeStamp, level, sourceStr, message)
         message,
     }
     if level == 'error' or level == 'fatal' then
-        if ls.server then
-            ls.server.client:logMessage('Error', message)
+        local server = ls.server
+        if server then
+            server.client:logMessage('Error', message)
         end
         if test then
             print(message)
@@ -83,7 +84,8 @@ log.info('VERSION:', ls.env.version)
 log.info('LOGLEVEL:', ls.args.LOGLEVEL)
 
 local function reportStatus()
-    if not ls.server then
+    local server = ls.server
+    if not server then
         return
     end
     local document = require 'scope.document'
@@ -102,7 +104,7 @@ local function reportStatus()
     if memory.privateBytes then
         lines[#lines+1] = '  Process private commit: {%.3f} MiB' % { memory.privateBytes / 1048576 }
     end
-    lines[#lines+1] = '  Idle Time: {%.3f} seconds' % { (ls.server:getIdleTime()) }
+    lines[#lines+1] = '  Idle Time: {%.3f} seconds' % { (server:getIdleTime()) }
     lines[#lines+1] = '  Scope Count: {}' % { #ls.scope.all }
     lines[#lines+1] = '  File Count: {} / {}' % { ls.util.countTable(ls.file.all), ls.util.countTable(ls.file.traceMap) }
     lines[#lines+1] = '  Document Count: {}' % { ls.util.countTable(document.traceDocumentMap) }

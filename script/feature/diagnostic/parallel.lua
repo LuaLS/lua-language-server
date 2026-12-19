@@ -18,6 +18,7 @@ local inputs = require 'feature.diagnostic.shared-input'
 ---@field loads? Feature.ModuleFiles
 ---@field promise Task
 ---@field modulePreview? Task
+---@field onlyModules? boolean
 ---@field generation integer
 ---@field config integer
 ---@field epoch? integer
@@ -134,8 +135,9 @@ end
 ---@param uris Uri[]
 ---@param task Task
 ---@param loads? Feature.ModuleFiles
+---@param onlyModules? boolean
 ---@return Feature.Diagnostic.Parallel?
-function Parallel.start(scope, uris, task, loads)
+function Parallel.start(scope, uris, task, loads, onlyModules)
     local batch = scope.diagnosticInput
     local plan = scope.diagnosticPlan
     local id, limit
@@ -155,7 +157,9 @@ function Parallel.start(scope, uris, task, loads)
     local guard <close> = ls.gc.node(function () reservation.release?() end)
     local versions = {}
     local prepared, options, queues = pcall(prepare, scope, batch, uris, id, versions, limit, reservation)
-    if not prepared or not options or not queues then
+    -- 等待线程配额或准备快照时，显式工作区请求可能已经接手，应让整批检查一并返回模块引用。
+    if not prepared or not options or not queues
+    or onlyModules and (scope.diagnosticDispatch or scope.diagnosticWorker) then
         if not prepared then log.warn(options) end
         if batch then batch:release() else native.endGraphTransfer(id) end
         return nil
@@ -163,11 +167,12 @@ function Parallel.start(scope, uris, task, loads)
     options.collectModules = loads ~= nil
     local scan = loads and require 'feature.diagnostic'.modules.waiting(scope)
     local preview = scan and ls.task.create()
-    options.previewModules = preview ~= nil
+    options.moduleScan = onlyModules and 'only' or preview and 'preview'
     local promise = ls.task.create()
     local work = setmetatable({
         id = id,
         modulePreview = preview,
+        onlyModules = onlyModules,
         versions = versions,
         loads = loads,
         promise = promise,
@@ -205,8 +210,8 @@ function Parallel.start(scope, uris, task, loads)
         table.move(queue, 1, #queue, count + 1, uris)
         count = count + #queue
     end
-    log.info('[Scope] Scheduled {} of {} files on {} temporary diagnostic threads.' % {
-        count - localCount, count, #queues,
+    log.info('[Scope] Scheduled {} of {} files on {} temporary diagnostic threads ({}).' % {
+        count - localCount, count, #queues, onlyModules and 'modules' or 'diagnostics',
     })
     return work
 end
@@ -229,16 +234,39 @@ function Parallel:currentDocument(scope, uri)
     return doc
 end
 
+---@param vm VM
+---@param output Feature.Diagnostic.Output
+local function observe(vm, output)
+    if output.types then
+        for source, names in pairs(output.types) do
+            for name in pairs(names) do vm:observeTypeName(source, name) end
+        end
+        for source in pairs(output.observed) do
+            vm.observedModules[source] = vm.observedModules[source] or true
+        end
+        for source, targets in pairs(output.files or {}) do
+            for target in pairs(targets) do vm:observeFile(source, target) end
+        end
+        output.types = nil
+        output.files = nil
+    end
+end
+
 --- 迟到的单文件请求仍能复用已经分派的检查，无需在主线程重建整个项目。
 ---@async
+---@param vm VM
 ---@return Feature.ModuleFiles?
-function Parallel:awaitModules()
+function Parallel:awaitModules(vm)
     if self.modulePreview then return self.modulePreview:await() end
     ---@type Feature.Diagnostic.Output[]?
     local outputs = self.promise:await()
     if not outputs then return nil end
     local files = {}
     for _, output in ipairs(outputs) do
+        if self.onlyModules then
+            if not output.loads or vm.generation ~= self.generation or vm.metaEpoch ~= self.epoch then return nil end
+            observe(vm, output)
+        end
         for uri, loads in pairs(output.loads or {}) do files[uri] = loads end
     end
     return files
@@ -261,19 +289,7 @@ function Parallel:receive(diagnostic)
     local vm = scope.vm
     local doc = self:currentDocument(scope, uri)
     if not doc or doc.diagnostic ~= diagnostic then return nil end
-    if output.types then
-        for source, names in pairs(output.types) do
-            for name in pairs(names) do vm:observeTypeName(source, name) end
-        end
-        for source in pairs(output.observed) do
-            vm.observedModules[source] = vm.observedModules[source] or true
-        end
-        for source, targets in pairs(output.files or {}) do
-            for target in pairs(targets) do vm:observeFile(source, target) end
-        end
-        output.types = nil
-        output.files = nil
-    end
+    observe(vm, output)
     version.accepted = true
     vm.moduleConsumers[uri] = output.modules[uri]
     if self.loads then

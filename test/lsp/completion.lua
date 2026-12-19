@@ -263,6 +263,132 @@ do
     assert(document.ast and not document.completionView)
     lt.assertEquals(resolve(server, initial), initial)
 
+    -- 删掉已有成员名后可以在原来的读点上继续输入。只保留成员来源，编辑范围和详情独立生成。
+    ast = base(typed .. '.getName')
+    local generation = scope.vm.generation
+    local original = scope.vm.graphs[uri]
+    edit(3, 18, 25, '')
+    local removed = assert(query(3, 18, '.').getName)
+    assert(scope.vm.files[uri] == ast and not document.ast)
+    local members = assert(document.completionView?.members)
+    lt.assertEquals(removed.textEdit?.range['end'].character, 18)
+    edit(3, 18, 18, 'ge')
+    local shorter = assert(query(3, 20).getName)
+    assert(scope.vm.files[uri] == ast)
+    assert(document.completionView?.members == members)
+    lt.assertEquals(shorter.textEdit?.range['end'].character, 20)
+    lt.assertEquals(resolve(server, removed).detail, 'integer')
+    lt.assertEquals(resolve(server, shorter).detail, 'integer')
+    edit(3, 18, 20, 'getName')
+    local restored = assert(query(3, 18).getName)
+    assert(document.completionView?.members == members)
+    lt.assertEquals(restored.textEdit?.range, {
+        start = { line = 3, character = 18 },
+        ['end'] = { line = 3, character = 25 },
+    })
+    assert(document.ast == ast)
+    query(3, 15)
+    assert(not document.completionView and document.ast == ast)
+    assert(scope.vm.graphs[uri] == original and scope.vm.generation == generation)
+    lt.assertEquals(resolve(server, restored).detail, 'integer')
+    lt.assertEquals(resolve(server, shorter), shorter)
+
+    -- 输入不完整的成员并等待语法预览，撤销后不能发布中间版本。
+    ast = base(typed)
+    generation = scope.vm.generation
+    edit(3, 17, 17, '.')
+    local incomplete = assert(scope:awaitSyntaxSnapshot(uri))
+    assert(incomplete ~= ast and #incomplete.errors > 0)
+    edit(3, 17, 18, '')
+    assert(scope:awaitSyntaxSnapshot(uri) == ast)
+    assert(scope:awaitSnapshot(uri) == ast and scope.vm.generation == generation)
+
+    -- 撤销时旧解析仍在队列里，迟到的回包不得覆盖原文。
+    edit(3, 17, 17, '.')
+    ---@async
+    local pending = ls.task.create():executeSync(function ()
+        return scope:awaitSyntaxSnapshot(uri)
+    end)
+    assert(scope.vm.parseRequests[uri])
+    edit(3, 17, 18, '')
+    assert(not pending:await() and not scope.vm.parseRequests[uri])
+    assert(scope:awaitSnapshot(uri) == ast and scope.vm.generation == generation)
+
+    -- 内容相同才复用，长度相同的另一成员仍需重新求值。
+    ast = base('local t = { one = 1, two = 2 }\nreturn t.one')
+    edit(1, 9, 12, 'two')
+    assert(assert(scope:awaitSnapshot(uri)) ~= ast)
+    lt.assertEquals(scope.vm:getMainReturn(uri), 2)
+
+    -- 数字键和字符串键共用同一份来源，两个方向的过滤都不能污染下一次请求。
+    ast = base('---@class NumericCompletion\n---@field [123] boolean\n---@field alpha integer\nlocal t = {}\nreturn t.alpha')
+    edit(4, 9, 14, '')
+    local numbers = query(4, 9, '.')
+    assert(numbers['123'] and numbers.alpha)
+    edit(4, 9, 9, '12')
+    local digits = query(4, 11)
+    lt.assertEquals(digits['123']?.textEdit?.newText, '[123]')
+    assert(not digits.alpha)
+    edit(4, 9, 11, 'a')
+    assert(query(4, 10).alpha)
+    lt.assertEquals(query(4, 9)['123']?.textEdit?.range, {
+        start = { line = 4, character = 8 },
+        ['end'] = { line = 4, character = 10 },
+    })
+    assert(scope.vm.files[uri] == ast)
+
+    -- 旧树中有准确的成员读点，即使外层是表构造，也能确认补全对象。
+    ast = base('local t = { alpha = 1, beta = 2 }\nreturn { t.alpha }')
+    edit(1, 11, 16, 'b')
+    local changedField = query(1, 12)
+    assert(changedField.beta and not changedField.alpha)
+    assert(scope.vm.files[uri] == ast)
+    edit(1, 11, 12, 'a')
+    assert(query(1, 12).alpha)
+    assert(scope.vm.files[uri] == ast)
+
+    -- 方法调用可以复用，写入、函数声明、字符串、注释和改到其他接收者时必须重新解析。
+    ast = base('local t = {}\nfunction t:run() end\nreturn t:run()')
+    edit(2, 9, 12, '')
+    local called = query(2, 9, ':')
+    assert(called.run or called['run()'])
+    assert(scope.vm.files[uri] == ast)
+    for _, row in ipairs {
+        { 't.alpha = 1', 2 },
+        { 'function t.alpha() end', 11 },
+        { 'function t:alpha() end', 11 },
+        { '_ENV.alpha = 1', 5 },
+        { 'return "t.alpha"', 10 },
+        { '-- t.alpha', 5 },
+    } do
+        ast = base('local t = { beta = 1 }\n' .. row[1])
+        edit(1, row[2], row[2] + 5, 'b')
+        query(1, row[2] + 1)
+        assert(not document.completionView and scope.vm.files[uri] ~= ast, row[1])
+    end
+    ast = base('local a, b = { one = 1 }, { two = 2 }\nreturn a.one')
+    edit(1, 9, 12, '')
+    assert(query(1, 9, '.').one)
+    edit(1, 7, 8, 'b')
+    local otherReceiver = query(1, 9, '.')
+    assert(otherReceiver.two and not otherReceiver.one)
+    assert(scope.vm.files[uri] ~= ast)
+
+    -- 其他文件已发布新声明时，原接收者不变也不能再用旧成员。
+    other:setServerText('---@class CompletionPeer\n---@field alpha integer\nlocal t = {}')
+    assert(scope:awaitSnapshot(other.uri))
+    ast = base('---@type CompletionPeer\nlocal t\nreturn t.alpha')
+    edit(2, 9, 14, '')
+    local oldList = assert(query(2, 9, '.').alpha)
+    assert(scope.vm.files[uri] == ast)
+    other:setServerText('---@class CompletionPeer\n---@field bravo integer\nlocal t = {}')
+    assert(scope:awaitSnapshot(other.uri))
+    local newList = query(2, 9, '.')
+    assert(newList.bravo and not newList.alpha)
+    lt.assertEquals(resolve(server, oldList), oldList)
+    other:setServerText('return 2')
+    assert(scope:awaitSnapshot(other.uri))
+
     -- 首字符之后只准备旧快照的词法绑定。切换文档内容后，过期任务不能替新快照建图。
     version = version + 1
     file:setClientText('return ', version)

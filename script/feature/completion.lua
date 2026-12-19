@@ -499,6 +499,41 @@ end
 
 stableProvider(require 'feature.completion.postfix', 25)
 
+---@class Feature.Completion.Members
+---@field receiver integer
+---@field trigger string
+---@field epoch integer
+---@field names table<string, true>
+---@field records table<string, VM.RecordField[]>
+---@field numeric? table<number, true>
+
+--- 同一输入序列只枚举一次成员。候选的前缀、编辑范围和可消费的详情按每次请求生成。
+---@param param Feature.Completion.Param
+---@param receiver integer
+---@param trigger string
+---@return table<string, true>, table<string, VM.RecordField[]>, table<number, true>?
+local function members(param, receiver, trigger)
+    local view = param.view
+    local previous = view and view.members
+    if previous and previous.receiver == receiver and previous.trigger == trigger
+    and previous.epoch == param.vm.metaEpoch then
+        return previous.names, previous.records, previous.numeric
+    end
+    local numeric = trigger == '.' and {} or nil
+    local names, records = param.vm:getFieldCompletionNames(param.uri, receiver, numeric)
+    if view then
+        view.members = {
+            receiver = receiver,
+            trigger = trigger,
+            epoch = param.vm.metaEpoch,
+            names = names,
+            records = records,
+            numeric = numeric,
+        }
+    end
+    return names, records, numeric
+end
+
 --- 补全接收者字段和方法。
 stableProvider(function (param, action)
     if param.inComment or param.inString then
@@ -546,8 +581,11 @@ stableProvider(function (param, action)
             end
         end
         if receiverId then
-            local numericKeys = trigger == '.' and {} or nil
-            local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId, numericKeys)
+            local names, records, numericKeys = members(param, receiverId, trigger)
+            local finish = param.offset
+            while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
+                finish = finish + 1
+            end
             if numericKeys then
                 local dot = param.document.text:find('%.', objEnd + 1)
                 assert(dot)
@@ -557,14 +595,10 @@ stableProvider(function (param, action)
                         action.push {
                             label = label,
                             kind = ls.spec.CompletionItemKind.Field,
-                            textEdit = { start = dot - 1, finish = param.offset, newText = '[' .. label .. ']' },
+                            textEdit = { start = dot - 1, finish = finish, newText = '[' .. label .. ']' },
                         }
                     end
                 end
-            end
-            local finish = param.offset
-            while isIdentChar(param.document.text:sub(finish + 1, finish + 1)) do
-                finish = finish + 1
             end
             local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
             local isFunctionWrite = param.vm:fieldCompletionPredicate(param.uri, receiverId)

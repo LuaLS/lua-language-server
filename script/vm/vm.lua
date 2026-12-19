@@ -1,6 +1,7 @@
 local memberNames = require 'vm.member-names'
 local relocateWhitespace = require 'parser.whitespace'
 local valueCache = require 'vm.value-cache'
+local diagnosticEdit = require 'vm.diagnostic-edit'
 local registry = require 'metaprogram.registry'
 local native = require 'luals.native'
 
@@ -287,7 +288,8 @@ end
 ---@param configRevision integer
 ---@param prefix? integer # 本次增量编辑开始前未变的字节数
 ---@param session? integer
-function M:setParseState(uri, version, configRevision, prefix, session)
+---@param edit? VM.DiagnosticEdit
+function M:setParseState(uri, version, configRevision, prefix, session, edit)
     local state = self.parseStates[uri]
     if state?.version == version and state?.configRevision == configRevision then
         -- 同文本重开不会推进文档版本。新会话已确认当前快照后，下一次编辑可从它开始。
@@ -298,12 +300,28 @@ function M:setParseState(uri, version, configRevision, prefix, session)
     end
     if not state or state.configRevision ~= configRevision or version ~= state.version + 1
     or state.session ~= session then
-        prefix = nil
+        prefix, edit = nil, nil
     elseif state ~= self.fileStates[uri] then
+        edit = diagnosticEdit.compose(state.edit, edit)
         prefix = prefix and state.prefix and math.min(prefix, state.prefix)
     end
-    self.parseStates[uri] = { version = version, configRevision = configRevision, prefix = prefix, session = session }
+    local updated = { version = version, configRevision = configRevision, prefix = prefix, session = session }
+    if edit then updated.edit = edit end
+    self.parseStates[uri] = updated
     self.parseRequests[uri] = nil
+end
+
+--- 连续修改恢复了已发布快照的原文。位置和语义都未变，旧的解析请求仍须作废。
+---@param uri Uri
+---@param ast LuaParser.Ast
+function M:restoreSnapshot(uri, ast)
+    local previous = self.fileStates[uri]
+    local state = self.parseStates[uri]
+    if previous and state and previous.configRevision == state.configRevision
+    and previous.session == state.session and self.files[uri] == ast
+    and not self.pending[uri] and not self.parseRequests[uri] then
+        self.fileStates[uri] = state
+    end
 end
 
 --- 同一写入在按节点索引和流分析结果里可能被多次引用。只遍历各自的所有者。

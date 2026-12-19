@@ -16,6 +16,8 @@ local M = {}
 ---@field trigger? string
 ---@field receiverName? string
 ---@field receiverId? integer
+---@field replacedEnd? integer # 替换旧成员名时，原名称在快照中的末尾
+---@field members? Feature.Completion.Members
 
 ---@param document Document
 ---@return Completion.View?
@@ -86,7 +88,7 @@ function M.update(document, snapshot, oldText, change, first)
         view.finish = finish
         return view
     end
-    if not snapshot or first ~= last or inserted == '' then
+    if not snapshot or first == last and inserted == '' then
         return nil
     end
     local start = finish
@@ -95,6 +97,7 @@ function M.update(document, snapshot, oldText, change, first)
     end
     local trigger = text:sub(start, start)
     local member = trigger == '.' or trigger == ':'
+    if first ~= last and (not member or delimiter) then return nil end
     if member then
         if not text:sub(start - 1, start - 1):match('[%w_%]%)]') then
             return nil
@@ -112,17 +115,46 @@ function M.update(document, snapshot, oldText, change, first)
         start = start,
         finish = finish,
         anchor = first,
+        replacedEnd = first ~= last and last or nil,
         trigger = member and trigger or nil,
     }
 end
 
---- 旧位置位于注释、字符串、参数或表构造时，交给完整的上下文补全。
+--- 编辑已有成员名时，先确认原位置是读取。输入通知不建图，仅在收到补全请求后验证一次。
+---@param document Document
+---@param view Completion.View
+---@return integer?
+local function readReceiver(document, view)
+    local graph = document.scope?.vm:getBindings(document.file.uri)
+    if not graph then return nil end
+    local ast = view.snapshot
+    local kind = view.trigger == '.' and 'field' or 'method'
+    for node in pairs(graph.fieldReadScopes) do
+        if ast.kind[node] == kind and not graph.fieldWritesByNode[node] and not graph.globalWrites?[node] then
+            local receiver = ast.first[node]
+            local key = ast.next[receiver]
+            if key and ast.kind[key] == 'field-name' then
+                local start, finish = guide.getRange(ast, key)
+                if start == view.start and finish == view.replacedEnd then return receiver end
+            end
+        end
+    end
+    return nil
+end
+
+--- 已知成员读点可以在原词内移动，其他位置只允许在输入末尾复用。
 ---@param document Document
 ---@param offset integer
 ---@return Completion.View?
 function M.at(document, offset)
     local view = M.current(document)
-    if not view or offset ~= view.finish or not view.trigger and view.start == view.finish then
+    if not view then return nil end
+    if view.replacedEnd then
+        if offset < view.start or offset > view.finish then return nil end
+        view.receiverId = view.receiverId or readReceiver(document, view)
+        return view.receiverId and view or nil
+    end
+    if offset ~= view.finish or not view.trigger and view.start == view.finish then
         return nil
     end
     local ast = view.snapshot

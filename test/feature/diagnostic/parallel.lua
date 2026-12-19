@@ -325,6 +325,77 @@ local function checkDispatch(scope, graphs, uris, request, gate, cancel)
     assert(count == 1 and dispatch.resolved and not scope.diagnosticDispatch)
 end
 
+-- 只请求一个文件时，分派的是模块引用，其他文件不应生成诊断。
+local function checkOnDemand(scope, graphs, entry) ---@async
+    assert(graphs.closed and not graphs.task and not native.graphTransferActive(graphs.id))
+    assert(scope.diagnosticPlan?.onDemand and not scope.diagnosticInput and not scope.graphBatch)
+    local threads = require 'feature.diagnostic.threads'
+    local modules = require 'feature.diagnostic'.modules
+    local function startRead()
+        return ls.task.create():executeSync(function () ---@async
+            return ls.feature.diagnostic(entry)
+        end)
+    end
+    do
+        local release <close> = ls.gc.node(threads.reserve())
+        local cancelled = startRead()
+        while not cancelled.resolved and not modules.waiting(scope)?.dispatch do
+            ls.await.sleep(0)
+        end
+        assert(not cancelled.resolved)
+        cancelled:cancel()
+        assert(not modules.waiting(scope))
+    end
+
+    local launch = threads.launch
+    local restore <close> = function () threads.launch = launch end
+    local submitted = {}
+    threads.launch = function (options, queues, work, release)
+        submitted[#submitted+1] = work
+        launch(options, queues, work, release)
+    end
+    local first, second = startRead(), startRead()
+    local results = assert(first:await())
+    lt.assertEquals(results, assert(second:await()))
+    lt.assertEquals(#results, 1)
+    lt.assertEquals(results[1].code, 'different-requires')
+    local worker = assert(submitted[1])
+    assert(#submitted == 1 and worker.onlyModules)
+    assert(not native.graphTransferActive(worker.id))
+    for _, output in ipairs(assert(worker.promise:await())) do
+        assert(not next(output.results) and output.loads)
+    end
+    local uri = scope.uris[2]
+    local other = assert(scope:getDocument(uri))
+    assert(worker.versions[uri] and scope.vm.moduleConsumers[uri])
+    assert(not other.diagnostic and not scope.vm.graphs[uri])
+    -- 更新另一文件只补这一份。再次读到的冲突结果必须消失。
+    other.file:setServerText("require 'sample'")
+    assert(scope:awaitSnapshot(uri))
+    lt.assertEquals(ls.feature.diagnostic(entry), {})
+    assert(#submitted == 1)
+
+    -- 单文件还在排队时收到工作区请求，交由完整批次一次产出引用和诊断。
+    other.file:setServerText("local t = {}\nt.ok = true\nrequire 'sample.init'")
+    assert(scope:awaitSnapshot(uri))
+    local release = threads.reserve()
+    local read = startRead()
+    while not read.resolved and not modules.waiting(scope)?.dispatch do
+        ls.await.sleep(0)
+    end
+    local owner <close> = ls.task.create()
+    local pending = table.move(scope.uris, 1, #scope.uris, 1, {})
+    local refresh = ls.task.create():executeSync(function () ---@async
+        return require 'feature.diagnostic.batch'.start(scope, pending, owner)
+    end)
+    release()
+    local batch = assert(refresh:await())
+    lt.assertEquals(assert(read:await()), results)
+    assert(batch.worker and batch.worker.modulePreview)
+    assert(#submitted == 2 and submitted[2] == batch.worker)
+    assert(batch.worker.promise:await())
+end
+
 -- 两个文件各自看不到冲突，汇总前不能将候选作为完整报告发布。
 local function checkModules(name, alias, stale, mode) ---@async
     local scope <close> = ls.scope.create(name, 'file:///' .. name)
@@ -357,7 +428,8 @@ local function checkModules(name, alias, stale, mode) ---@async
         scope:bindGC(ls.file.setServerText(uri, source))
         assert(scope:awaitSnapshot(uri))
     end
-    local distributed = mode == 'late' or mode == 'distributed' or mode == 'split-cancel' or mode == 'retry'
+    graphs.onDemand = mode == 'on-demand'
+    local distributed = graphs.onDemand or mode == 'late' or mode == 'distributed' or mode == 'split-cancel' or mode == 'retry'
     if distributed then
         -- 先查询过的文件仍未在编辑器打开，首诊也可以分派它。
         assert(scope.vm:getGraph(scope.uris[1]))
@@ -371,6 +443,10 @@ local function checkModules(name, alias, stale, mode) ---@async
         end
     end
     graphs:start(scope.uris)
+    if graphs.onDemand then
+        checkOnDemand(scope, graphs, entry)
+        return
+    end
     assert(graphs.task):await()
     local gate <close> = ls.task.create()
     local request = mode and mode ~= 'late' and mode ~= 'retry' and holdModuleScan(scope, graphs, gate, entry)
@@ -488,6 +564,7 @@ checkModules('module-preview-changed', 'sample.init', false, 'changed')
 checkModules('module-dispatch', 'sample.init', false, 'dispatch')
 checkModules('module-dispatch-cancel', 'sample.init', false, 'dispatch-cancel')
 parallel.shutdown()
+checkModules('module-scan-only', 'sample.init', false, 'on-demand')
 checkModules('module-split-late', 'sample.init', false, 'late')
 checkModules('module-split-preview', 'sample.init', false, 'distributed')
 checkModules('module-split-cancel', 'sample.init', false, 'split-cancel')

@@ -1,5 +1,6 @@
 local positionConverter = require 'tools.position-converter'
 local guide = require 'parser.guide'
+local diagnosticEdit = require 'vm.diagnostic-edit'
 local completionView = require 'scope.completion-view'
 local metaBuilder = require 'scope.meta-builder'
 local class = require 'class'
@@ -37,6 +38,7 @@ function M:__init(file, scope)
                 return
             end
         end
+        local prior = oldText and completionView.current(self)
         local view = completionView.update(self, self.ast, oldText, change, first)
         self.completionView = view
         -- 新输入的裸名尚无读点。利用输入点号前的空档准备旧树的词法绑定，不求值或建流图。
@@ -52,7 +54,14 @@ function M:__init(file, scope)
         end
         self.version = self.version + 1
         if scope then
-            scope.vm:setParseState(file.uri, self.version, scope.configRevision, first, file.clientSession)
+            local edit
+            if oldText and change then
+                edit = diagnosticEdit.describe(oldText, self.text, first, change.text)
+            end
+            scope.vm:setParseState(file.uri, self.version, scope.configRevision, first, file.clientSession, edit)
+            if prior and self.text == prior.text then
+                scope.vm:restoreSnapshot(file.uri, prior.snapshot)
+            end
         end
     end)
 

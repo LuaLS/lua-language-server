@@ -137,8 +137,12 @@ return function (bytes, jobs, report, sendModules)
     end
     local co = coroutine.create(function () ---@async
         ls.await.diagnosticBudget(vm.evaluations)
-        if options.previewModules then
+        if options.moduleScan then
             local files = diagnostic.modules.preview(scope, jobs, afterFile)
+            if options.moduleScan == 'only' then
+                loads = files
+                return
+            end
             if not options.invalid then sendModules(files) end
         end
         for i, uri in ipairs(jobs) do

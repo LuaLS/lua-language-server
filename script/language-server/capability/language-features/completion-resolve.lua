@@ -22,7 +22,8 @@ local function current(batch)
         return true
     end
     local stable = view.current(document)
-    if not stable or stable.version ~= batch.baseVersion then
+    if not stable or stable.version ~= batch.baseVersion
+    or stable.replacedEnd and not stable.receiverId then
         return false
     end
     if batch.start then

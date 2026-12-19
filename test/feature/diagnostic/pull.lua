@@ -374,6 +374,28 @@ TEST_FRAME('local x =', function (_, uri, scope)
     ls.await.sleep(0.45)
     assert(file:isCurrent(document))
     lt.assertEquals(count, 2)
+
+    -- 恢复原文时只复用快照。中间版本的语法错误仍需从客户端的缓存报告中撤回。
+    document.file:setClientText('local t = {}\nreturn t', 3)
+    local original = assert(scope:awaitSnapshot(uri))
+    assert(file:ensureRefresh():await())
+    local function change(last, text, version)
+        document.file:applyClientChanges({ {
+            range = { start = { line = 1, character = 8 }, ['end'] = { line = 1, character = last } },
+            text = text,
+        } }, version, 'utf-8')
+    end
+    change(8, '.', 4)
+    assert(scope:awaitSyntaxSnapshot(uri) ~= original)
+    ls.await.sleep(0.02)
+    local broken = pull()
+    assert(#broken.items > 0)
+    change(9, '', 5)
+    assert(scope:awaitSyntaxSnapshot(uri) == original)
+    ls.await.sleep(0.02)
+    local restored = pull(broken.resultId)
+    assert(restored.kind == 'full' and #restored.items == 0)
+    assert(scope:awaitSnapshot(uri) == original)
     scope.ready = false
     server.client.capabilities.workspace = nil
     server.client.request = nil

@@ -18,7 +18,8 @@ end
 ---@return string?
 ---@return 'native'|'web'|nil
 function M:getDocFormater()
-    if not ls.server then
+    local server = ls.server
+    if not server then
         return nil, nil
     end
     local minor = self.version:match '^Lua 5%.([1-5])$'
@@ -26,7 +27,7 @@ function M:getDocFormater()
     if not version then
         return nil, nil
     end
-    local native = ls.server.client.params.initializationOptions?['viewDocument']
+    local native = server.client.params.initializationOptions?['viewDocument']
     local prefix = native and 'HOVER_NATIVE_DOCUMENT_LUA' or 'HOVER_DOCUMENT_LUA'
     local key = prefix .. version
     -- 缺少文档模板时，本地化接口会返回键名本身。

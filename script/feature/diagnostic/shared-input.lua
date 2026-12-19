@@ -5,7 +5,7 @@ local snapshots = require 'parser.shared-snapshot'
 ---@class Feature.Diagnostic.Input
 ---@field checkAllFiles? boolean
 ---@field collectModules? boolean
----@field previewModules? boolean
+---@field moduleScan? 'preview' | 'only'
 ---@field batches? integer[]
 ---@field id integer
 ---@field name string

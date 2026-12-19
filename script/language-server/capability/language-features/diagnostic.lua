@@ -58,19 +58,6 @@ ls.capability.register('textDocument/diagnostic', function (server, params, task
     task:resolve(reports.read(server, document, file, params.previousResultId))
 end)
 
----@param scope Scope
----@param uris Uri[]
----@return boolean
-local function needsRefresh(scope, uris)
-    for _, uri in ipairs(uris) do
-        local document = scope:getDocument(uri)
-        if document and not document.diagnostic?:isCurrent(document) then
-            return true
-        end
-    end
-    return false
-end
-
 ls.capability.register('workspace/diagnostic', function (server, params, task) ---@async
     ---@cast params LSP.WorkspaceDiagnosticParams
     if not beginPull(server, task) then
@@ -101,7 +88,7 @@ ls.capability.register('workspace/diagnostic', function (server, params, task) -
         end
         local workspace = scope.diagnostic
         local uris = workspace:collectUris()
-        if needsRefresh(scope, uris) then
+        if workspace:needsRefresh(uris) then
             local active = workspace.task
             local pending = active and not active.resolved
             if reports.supportsRefresh(server) then

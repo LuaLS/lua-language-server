@@ -160,8 +160,9 @@ function M:refreshNow(callback)
         : onRejected(function ()
             self:stop()
             self.contributions = {}
+            local server = ls.server
             if refresh.context.diagnosticInvalidated and self.reportRead
-            and ls.server and reports.supportsRefresh(ls.server) then
+            and server and reports.supportsRefresh(server) then
                 self:scheduleRefresh()
             end
         end)

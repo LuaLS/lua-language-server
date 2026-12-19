@@ -204,9 +204,21 @@ return require 'sample'
         lt.assertEquals(conflicts, count)
         lt.assertEquals(updated, ls.feature.diagnostic(uri))
     end
+    -- 在两次发布之间先收集一份文件，模拟单文件请求来不及完成整份模块清单。
+    local function interrupt(text)
+        local doc = assert(scope:getDocument(other))
+        doc.file:setServerText(text)
+        assert(scope:awaitSnapshot(other))
+        local partial = {}
+        require 'feature.diagnostic'.collect(other, partial)
+        assert(partial[other])
+    end
     edit("return require 'sample'", 0, false)
+    interrupt("require 'sample'")
     edit("return require 'sample.init'", 1, true)
+    interrupt("return require 'sample'")
     edit("require 'sample.init'", 1, false)
+    interrupt("return require 'sample.init'")
     edit("require 'sample'", 0, true)
 end)
 

@@ -28,7 +28,7 @@ end
 do
     local saved = ls.server
     local options = { storagePath = 'file:///user' }
-    ls.server = { client = { params = { initializationOptions = options } } }
+    ls.server = { client = { params = { initializationOptions = options } } } --[[@as LanguageServer]]
     local scope <close> = setup(nil)
     scope:buildRoots({})
     lt.assertEquals(scope.includeUris[1], 'file:///user/addonManager/addons/love2d/library')

@@ -46,21 +46,23 @@ local function parserPool(scope)
     return assert(snapshotWorker)
 end
 
---- 仅在启用工作区诊断的批量加载中暂存项目快照。
+--- 大工程可单独共享快照。关闭自动工作区诊断时，按需查询模块引用。
 ---@param count integer
 function M:beginGraphBatch(count)
     if not native.beginGraphTransfer or self.graphBatch or not self.loadingProgress
-    or self.standalone or count < 32 or self.config:get(self.uri, 'Lua.diagnostics.workspaceDelay') < 0 then
+    or self.standalone or count < 32 then
         return
     end
+    local shared = ls.server and native.packSnapshotColumn and self.config:get(self.uri, 'Lua.diagnostics.enable')
+               and self.config:get(self.uri, 'Lua.diagnostics.workspaceRate') >= 100
+    local onDemand = self.config:get(self.uri, 'Lua.diagnostics.workspaceDelay') < 0
+    if onDemand and (not shared or count <= 256) then return end
     local pool = parserPool(self)
     if pool.num > 1 then
         local batch = New 'Scope.GraphBatch' (self, pool)
         self.graphBatch = batch
-        if ls.server and native.packSnapshotColumn and self.config:get(self.uri, 'Lua.diagnostics.enable')
-        and self.config:get(self.uri, 'Lua.diagnostics.workspaceRate') >= 100 then
-            batch.shared = true
-        end
+        if shared then batch.shared = true end
+        batch.onDemand = onDemand
     end
 end
 

@@ -7,6 +7,8 @@ local batchSize = 128
 ---@field awaitingReport? boolean
 ---@field completedRevision? integer
 ---@field runningRevision? integer
+---@field runningGeneration? integer
+---@field deferredRefresh? boolean
 local M = Class 'Feature.Diagnostic.Scope'
 
 ---@type Scope
@@ -35,9 +37,18 @@ local refreshWorkspace
 ---@param self Feature.Diagnostic.Scope
 ---@param sec number
 ---@param resume boolean
-local function scheduleRefresh(self, sec, resume)
+---@param merge? boolean
+local function scheduleRefresh(self, sec, resume, merge)
     self.refreshTimer?:remove()
     self.refreshTimer = ls.timer.wait(sec, function ()
+        self.refreshTimer = nil
+        -- 只合并已开始跟踪代次的工作区事件。显式刷新、配置更新和首诊重试仍立即执行。
+        if merge and self.task and not self.task.resolved
+        and self.runningGeneration == self.scope.vm.generation
+        and self.runningRevision == self.scope.configRevision then
+            self.deferredRefresh = true
+            return
+        end
         refreshWorkspace(self, resume)
     end)
 end
@@ -56,7 +67,7 @@ function M:schedule(event)
     local delay = config:get(uri, 'Lua.diagnostics.workspaceDelay')
     if delay < 0 then return end
     if mode == event or mode == 'OnChange' then
-        self:refreshAfter(delay / 1000)
+        scheduleRefresh(self, delay / 1000, false, true)
     elseif self.scope.diagnosticPlan and self.refreshTimer and self.task?.context.diagnosticInvalidated then
         -- 连续输入时推迟因代次变化安排的首诊重试，避免读取半更新的快照。
         scheduleRefresh(self, 0.35, true)
@@ -95,6 +106,18 @@ function M:collectUris()
     end)
 end
 
+---@param uris Uri[]
+---@return boolean
+function M:needsRefresh(uris)
+    for _, uri in ipairs(uris) do
+        local document = self.scope:getDocument(uri)
+        if document and not document.diagnostic?:isCurrent(document) then
+            return true
+        end
+    end
+    return false
+end
+
 ---@return Task
 function M:refreshNow()
     return refreshWorkspace(self, false)
@@ -104,6 +127,8 @@ refreshWorkspace = function (self, resume)
     self.refreshTimer?:remove()
     self.refreshTimer = nil
     self.task?:cancel()
+    self.runningGeneration = nil
+    self.deferredRefresh = nil
 
     local scope = self.scope
     local refresh = ls.task.create { background = true }
@@ -113,7 +138,7 @@ refreshWorkspace = function (self, resume)
             if refresh.context.diagnosticInvalidated and self.task == refresh and IsValid(self)
             and not self.refreshTimer and (self.awaitingReport
             or scope.config:get(scope.uri, 'Lua.diagnostics.workspaceDelay') >= 0) then
-                scheduleRefresh(self, 0.35, true)
+                scheduleRefresh(self, 0.35, not self.deferredRefresh)
             end
         end)
         ---@async
@@ -135,6 +160,7 @@ refreshWorkspace = function (self, resume)
                 end
             end
             track(scope.vm, task)
+            self.runningGeneration = scope.vm.generation
             local batch = require 'feature.diagnostic.batch'.start(scope, uris, task)
             local checkpoint = ls.await.step(16)
             local total = #uris
@@ -222,6 +248,10 @@ refreshWorkspace = function (self, resume)
                 ls.server.pendingFullGC = true
             end
             self.completedRevision = scope.configRevision
+            -- 同一代内仍可能打开新文件或改变文件版本，完成后再核对一次。
+            if self.deferredRefresh and not self.refreshTimer and self:needsRefresh(self:collectUris()) then
+                scheduleRefresh(self, 0, false)
+            end
             task:resolve(results)
         end)
 

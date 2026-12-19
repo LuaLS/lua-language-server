@@ -4,7 +4,7 @@ local transfer = require 'vm.graph-transfer'
 ---@class Scope
 ---@field graphBatch? Scope.GraphBatch
 ---@field diagnosticInput? Scope.GraphBatch
----@field diagnosticPlan? { revision: integer, threads: integer }
+---@field diagnosticPlan? { revision: integer, threads: integer, onDemand?: boolean }
 
 ---@class Scope.GraphFile
 ---@field ast LuaParser.Ast
@@ -19,6 +19,7 @@ local transfer = require 'vm.graph-transfer'
 ---@field closed? boolean
 ---@field files table<Uri, Scope.GraphFile>
 ---@field shared? boolean
+---@field onDemand? boolean
 ---@field diagnosticThreads? integer
 ---@field expiry? Timer
 ---@field released? boolean
@@ -205,7 +206,16 @@ function Batch:start(uris)
     self.deferSmall = self.shared and #uris > 256
     self.diagnosticThreads = diagnosticThreads(self)
     if self.diagnosticThreads then
-        self.scope.diagnosticPlan = { revision = self.revision, threads = self.diagnosticThreads }
+        self.scope.diagnosticPlan = {
+            revision = self.revision,
+            threads = self.diagnosticThreads,
+            onDemand = self.onDemand,
+        }
+    end
+    -- 只读列已由各自的快照持有。按需模式无需保留传输批次或构造流图。
+    if self.onDemand then
+        self:close()
+        return
     end
     self.task = ls.task.create { background = true }
     ---@async

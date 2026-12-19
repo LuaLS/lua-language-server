@@ -9,7 +9,7 @@ local typed = require 'metaprogram.typed-calls'
 
 ---@alias Feature.ModuleFiles table<Uri, Feature.ModuleLoad[]>
 
----@alias Feature.ModuleScan { worker?: Feature.Diagnostic.Parallel }
+---@alias Feature.ModuleScan { worker?: Feature.Diagnostic.Parallel, dispatch?: Task }
 
 ---@class Feature.ModuleReport
 ---@field items Feature.Diagnostic[]
@@ -92,7 +92,8 @@ local function getIndex(scope)
             local version = previous.versions[uri]
             if vm.files[uri] and version == vm:diagnosticRevision(uri) then
                 index.versions[uri], index.files[uri] = version, loads
-                if previous.complete then index.reports[uri] = previous.reports[uri] end
+                -- 中间一代可能未完成。报告自带上次交付的冲突表，等新清单完整后再逐项核对。
+                index.reports[uri] = previous.reports[uri]
                 for _, load in ipairs(loads) do group(index, load) end
             end
         end
@@ -178,13 +179,17 @@ local function scanFiles(scope, index, scan)
     local worker = scan.worker
     if not worker or #remote == 0 then return true end
     ---@type Feature.ModuleFiles?
-    local files = worker:awaitModules()
+    local files = worker:awaitModules(scope.vm)
     if not files or getIndex(scope) ~= index then return false end
     for _, uri in ipairs(remote) do
         checkpoint()
         if not index.files[uri] then
             if files[uri] and worker:currentDocument(scope, uri) then
-                for _, load in ipairs(files[uri]) do group(index, load) end
+                if worker.onlyModules then
+                    store(scope.vm, index, uri, files[uri])
+                else
+                    for _, load in ipairs(files[uri]) do group(index, load) end
+                end
             else
                 -- 交付前被编辑器接管，或该文件没有运行这条规则。只补查这一份。
                 local ast = scope.vm.files[uri]
@@ -196,6 +201,33 @@ local function scanFiles(scope, index, scan)
         end
     end
     return getIndex(scope) == index
+end
+
+--- 关闭自动工作区诊断后，只分派缺失的模块引用。同一轮并发读取共享分派和结果。
+---@async
+---@param scope Scope
+---@param index Feature.ModuleLoads
+---@param scan Feature.ModuleScan
+local function scanModules(scope, index, scan)
+    if scan.dispatch then
+        scan.dispatch:await()
+        return
+    end
+    local task = ls.task.getCurrentTask()
+    if not task or scope.diagnosticInput then return end
+    local missing = {}
+    for uri in pairs(scope.vm.files) do
+        if not index.files[uri] then missing[#missing+1] = uri end
+    end
+    if #missing <= 256 then return end
+    local dispatch = ls.task.create()
+    scan.dispatch = dispatch
+    local finish <close> = ls.gc.node(function ()
+        scan.dispatch = nil
+        dispatch:resolve()
+    end)
+    local worker = require 'feature.diagnostic.parallel'.start(scope, missing, task, nil, true)
+    if worker then scan.worker = worker end
 end
 
 ---@async
@@ -212,6 +244,9 @@ local function complete(scope, index)
     scope.graphBatch?.task?:await()
     scope.diagnosticDispatch?:await()
     scan.worker = scan.worker or scope.diagnosticWorker
+    if not scan.worker and scope.diagnosticPlan?.onDemand then
+        scanModules(scope, index, scan)
+    end
     if not scanFiles(scope, index, scan) then
         if not scan.worker or getIndex(scope) ~= index or not scanFiles(scope, index, {}) then return false end
     end

@@ -113,6 +113,54 @@ do
     assert(workspace.refreshTimer)
 end
 
+-- 等待单文件任务期间，工作区事件不得打断同一代的首诊。完成后只补查仍然过期的报告。
+do
+    local scope <close> = ls.scope.create('diagnostic-timer', test.rootUri / 'diagnostic-timer')
+    local uri = scope.uri / 'start.lua'
+    local file <close> = ls.file.setServerText(uri, 'return 1')
+    scope.uris = { uri }
+    scope.config:set(scope.uri, 'Lua.diagnostics.workspaceDelay', 0)
+    scope.config:set(scope.uri, 'Lua.diagnostics.workspaceEvent', 'OnSave')
+    assert(scope:awaitSnapshot(uri))
+    local document = assert(scope:getDocument(uri))
+    local workspace = New 'Feature.Diagnostic.Scope' (scope)
+    for _, action in ipairs { 'missing', 'current', 'cancel', 'explicit', 'changed' } do
+        local diagnostic = New 'Feature.Diagnostic.File' (scope, uri)
+        document.diagnostic = diagnostic
+        local pending = ls.task.create()
+        diagnostic.refreshTask = pending
+        local task = workspace:refreshNow()
+        workspace:schedule('OnSave')
+        ls.await.sleep(0.02)
+        assert(workspace.task == task and not task.resolved and not workspace.refreshTimer)
+        if action == 'cancel' then
+            task:cancel()
+        elseif action == 'explicit' then
+            workspace:refreshNow()
+            assert(task.resolved and workspace.task ~= task)
+        elseif action == 'current' then
+            diagnostic:acceptResults(document, {})
+        elseif action == 'changed' then
+            diagnostic:acceptResults(document, {})
+            scope.vm:publish(scope.uri / 'other.lua', require('parser').parse('a = 1'))
+            assert(task.err == ls.task.CANCELED and workspace.refreshTimer)
+        end
+        pending:resolve({})
+        if action == 'missing' or action == 'current' then
+            assert(task:await())
+        end
+        ls.await.sleep(action == 'changed' and 0.42 or 0.02)
+        if action == 'missing' or action == 'changed' then
+            assert(workspace.task ~= task and workspace.task:await())
+            assert(diagnostic:isCurrent(document))
+        elseif action == 'explicit' then
+            assert(workspace.task:await())
+        else
+            assert(workspace.task == task and not workspace.refreshTimer)
+        end
+    end
+end
+
 ---@alias Test.DiagnosticNotification { method: string, params: LSP.PublishDiagnosticsParams }
 
 ---@param callback fun(notifications: Test.DiagnosticNotification[])
@@ -130,7 +178,7 @@ local function withMockServer(callback)
                 notifications[#notifications+1] = { method = method, params = params }
             end,
         },
-    }
+    } --[[@as LanguageServer]]
     callback(notifications)
     ls.server = oldServer
     return notifications

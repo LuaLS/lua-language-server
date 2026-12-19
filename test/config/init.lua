@@ -191,7 +191,7 @@ do
     local builder = New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8')
     local plain = builder:getCacheKey()
     local options = { viewDocument = false }
-    ls.server = { client = { params = { initializationOptions = options } } }
+    ls.server = { client = { params = { initializationOptions = options } } } --[[@as LanguageServer]]
     ls.locale.get = function (key)
         return key
     end
@@ -235,7 +235,7 @@ do
     end
     local server, language = ls.server, ls.args.LOCALE
     local options = { viewDocument = false }
-    ls.server = { client = { params = { initializationOptions = options } } }
+    ls.server = { client = { params = { initializationOptions = options } } } --[[@as LanguageServer]]
     ls.args.LOCALE = 'auto'
     ls.locale.select('zh-CN')
     local zh = New 'MetaBuilder' ('Lua 5.3', 'auto', 'utf-8')

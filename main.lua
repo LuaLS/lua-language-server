@@ -43,19 +43,20 @@ collectgarbage('param', 'stepmul', 118)
 collectgarbage('param', 'stepsize', 12 * 1024)
 
 local languageServer = require 'language-server'
-ls.server = languageServer.create()
+local server = languageServer.create()
+ls.server = server
 if ls.args.SERVE_PATH then
-    local ok, err = require 'service.host'.start(ls.server)
+    local ok, err = require 'service.host'.start(server)
     if not ok then
         log.error(err)
         os.exit(2, true)
     end
 elseif ls.args.SOCKET > 0 then
-    ls.server:start { transport = 'socket', port = ls.args.SOCKET }
+    server:start { transport = 'socket', port = ls.args.SOCKET }
 elseif ls.args.LISTEN_LOCAL > 0 then
-    ls.server:start { transport = 'socket', localId = ls.args.LISTEN_LOCAL }
+    server:start { transport = 'socket', localId = ls.args.LISTEN_LOCAL }
 else
-    ls.server:start()
+    server:start()
 end
 
 ls.eventLoop.start(nil, log.error)

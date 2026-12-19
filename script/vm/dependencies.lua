@@ -1,3 +1,4 @@
+local diagnosticEdit = require 'vm.diagnostic-edit'
 local VM = Class 'VM'
 
 local function removeEdges(edges, reverse, uri)
@@ -88,13 +89,21 @@ function VM:invalidateDiagnostics(reset)
         end
     end
     for uri, change in pairs(self.pending) do
+        if reset then break end
         local old = self.files[uri]
         if not old or not change.ast or old.metaBlocks or change.ast.metaBlocks
         or next(old.customSections) or next(change.ast.customSections) then
             reset = true
+            break
         end
-        visit(uri)
-        if not reset then inspect(change.declarations) end
+        local edit = change.request and self.parseRequests[uri] == change.request and self.parseStates[uri]?.edit
+        if edit and diagnosticEdit.isolated(self, uri, old, change.ast, edit) then
+            self.diagnosticVersions[uri] = version
+            change.isolated = true
+        else
+            visit(uri)
+            inspect(change.declarations)
+        end
     end
     local i = 1
     while not reset and queue[i] do
@@ -105,8 +114,11 @@ function VM:invalidateDiagnostics(reset)
         i = i + 1
     end
     for uri, change in pairs(self.pending) do
-        removeEdges(self.typeQueries, self.typeReaders, uri)
-        removeEdges(self.fileQueries, self.fileReaders, uri)
+        -- 其他文件的报告仍依赖原先观察到的路径，下次上游变化时还须经过本文件。
+        if reset or not change.isolated then
+            removeEdges(self.typeQueries, self.typeReaders, uri)
+            removeEdges(self.fileQueries, self.fileReaders, uri)
+        end
         if not change.ast then
             self.diagnosticVersions[uri] = nil
             self.moduleConsumers[uri] = nil

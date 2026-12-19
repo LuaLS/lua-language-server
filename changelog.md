@@ -2,6 +2,7 @@
 
 ## Unreleased
 <!-- Add all new changes here. They will be moved under a version at release -->
+* `FIX` The `unused-function` diagnostic now treats local functions matching `Lua.diagnostics.unusedLocalExclude` as used, including the functions they call [#3515](https://github.com/LuaLS/lua-language-server/issues/3515)
 
 ## 3.19.4
 `2026-12-13`

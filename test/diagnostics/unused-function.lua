@@ -1,3 +1,5 @@
+local config = require 'config'
+
 TEST [[
 local <!function x()
 end!>
@@ -45,4 +47,24 @@ end!>
 
 local <!function foo ()
 end!>
+]]
+
+config.add(nil, 'Lua.diagnostics.unusedLocalExclude', 'test_*')
+
+TEST [[
+local function helper() end
+local function setup() helper() end
+local function test_case() setup() end
+local <!function unused() test_case() end!>
+]]
+
+TEST [[
+local test_hook
+test_hook = function () end
+]]
+
+config.remove(nil, 'Lua.diagnostics.unusedLocalExclude', 'test_*')
+
+TEST [[
+local <!function test_case() end!>
 ]]

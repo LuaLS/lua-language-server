@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local reachability = require 'feature.diagnostic.reachability'
 
 --- 判断值是否显式包含 `nil` 成员。
 ---@param value? VM.Value
@@ -56,7 +57,7 @@ local function needCheckNilProvider(param, callback)
             return
         end
         if not direct and value == nil and vm:getFieldStatus(uri, read) ~= 'found' then return end
-        if explicitlyNilable(value) then
+        if explicitlyNilable(value) and not reachability.isUnreachableRead(param, graph, root) then
             local start, finish = guide.getRange(ast, read)
             callback {
                 code    = 'need-check-nil',
@@ -69,7 +70,8 @@ local function needCheckNilProvider(param, callback)
     end
 
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.accesses) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind == 'call' then
             local callee = ast.first[node]

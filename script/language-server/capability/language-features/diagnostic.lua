@@ -79,9 +79,15 @@ ls.capability.register('workspace/diagnostic', function (server, params, task) -
     local progress <close> = ls.progress.request(task, nil, '读取工作区诊断', 0.5)
     local items = {}
     local previousResultIds = {}
+    local checkpoint = ls.await.step(256)
     local seen = {}
     for _, previous in ipairs(params.previousResultIds) do
-        previousResultIds[previous.uri] = previous.value
+        checkpoint()
+        local uri = previous.uri
+        if ls.file.get(uri)?.uri ~= uri then
+            uri = ls.uri.normalize(uri)
+        end
+        previousResultIds[uri] = previous.value
     end
     local scopes = table.move(ls.scope.all, 1, #ls.scope.all, 1, {})
     for _, scope in ipairs(scopes) do
@@ -114,6 +120,7 @@ ls.capability.register('workspace/diagnostic', function (server, params, task) -
         end
         track(scope.vm, task)
         for _, uri in ipairs(uris) do
+            checkpoint()
             local document = scope:getDocument(uri)
             if document and not seen[uri] and ls.scope.find(uri) == scope then
                 seen[uri] = true

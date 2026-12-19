@@ -1,5 +1,26 @@
 # 事实台账：绑定阶段诊断
 
+## 工作区诊断旧编号的读取（2026-12-19）
+
+- 断言：同一文档先传过期编号，再用转义文件名传当前编号，只返回一次 `unchanged`。缺失的同一文件也只收到一份空的 `full` 报告。
+- 反例：已有文档命中缓存时仍可能传入不同的 URI 表示，直接按字符串比较会把一个文件误当成两个。取消读取 512 个旧编号后，已发布的报告仍能按原编号复用。
+- 证据：`test/feature/diagnostic/pull.lua` 的 `checkWorkspace` 在任务第一次让出时取消，再次拉取并核对两份报告。
+- 代码：`script/language-server/capability/language-features/diagnostic.lua` 在构建本次请求的编号表时处理 URI。
+
+## 单文件与工作区同时补查模块引用（2026-12-19）
+
+- 断言：入口文件先等全局引用，工作区随后将另一份文件交给辅助线程。两边以不同名称加载同一模块时，入口收到一条 `different-requires`，同名时没有冲突。单文件报告均不包含内部字段 `moduleTarget`。没有单文件请求等待的批次不提前交付引用。
+- 反例：交付前取消工作区任务、交付后由客户端接管辅助文件，入口仍可得到完整的冲突报告。在恢复入口前把另一文件改为同名加载，会终止旧请求，新的查询没有冲突。
+- 证据：`test/feature/diagnostic/parallel.lua` 的 `module-preview`、`module-preview-same`、`module-preview-cancel`、`module-preview-opened`、`module-preview-changed`。固定在单文件任务已等待共享图、首诊尚未启动的时点，使用任务控制执行顺序。
+- 代码：`script/feature/diagnostic/parallel.lua` 检查辅助文件的快照、会话和版本。`script/feature/diagnostic/providers/different-requires.lua` 将提前核对的引用用于当前代的冲突判断，完整报告另行验收。
+
+## 转发回调的形参来源（2026-12-19）
+
+- 断言：按类型识别转发实参时，约束在回调的声明文件求值，参数位置取自外层调用。自定义转发函数传入普通函数和方法时，`callsWithType` 分别读到第 2 和第 3 个实参。同为字符串的另一别名未命中。
+- 反例：只有入口文件参与本轮检查时，补查另一文件中的转发调用曾少报一处 `different-requires`。直接传入受 `Lua.RequireName` 约束的回调时，从包装函数自身查泛型也会漏报。把方法接收者当成路径会漏掉第二个转发实参。
+- 证据：`test/feature/diagnostic/different-requires.lua` 对照先检查两个文件与只检查入口、泛型、方法和字面量重载。`test/feature/metaprogram.lua` 对照实参序号与字面量。只查找路径的 `Lua.ModName` 未产生冲突。
+- 代码：`script/vm/signature-forward.lua` 按调用形式排列原声明的形参，`script/metaprogram/typed-calls.lua` 和 `script/feature/helper.lua` 从同一来源获取约束。
+
 ## LuaJIT 扩展常量（2026-12-18）
 
 - 断言：扩展常量及常量函数的写入报告 `syntax-set-const`。内层局部声明、函数名、参数和循环变量与可见扩展常量同名时报告 `syntax-declare-const`，关联位置指向该常量。

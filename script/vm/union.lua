@@ -1,5 +1,6 @@
 ---@class VM.Union
 ---@field n integer
+---@field literals? table<string|number, true>
 ---@field [integer] VM.Value?
 local M = Class 'VM.Union'
 
@@ -66,10 +67,26 @@ function M:add(value)
         self[1] = value
         return
     end
-    for index, member in self:each() do
-        if ls.vm.sameTypeMember(member, value) then
-            self[index] = ls.vm.mergeEqualFieldSources(member, value)
-            return
+    if self.n >= 16 and (type(value) == 'string' or type(value) == 'number' and value == value) then
+        local literals = self.literals
+        if not literals then
+            literals = {}
+            for index = 1, self.n do
+                local member = self[index]
+                if type(member) == 'string' or type(member) == 'number' and member == member then
+                    literals[member] = true
+                end
+            end
+            self.literals = literals
+        end
+        if literals[value] then return end
+        literals[value] = true
+    else
+        for index, member in self:each() do
+            if ls.vm.sameTypeMember(member, value) then
+                self[index] = ls.vm.mergeEqualFieldSources(member, value)
+                return
+            end
         end
     end
     self.n = self.n + 1

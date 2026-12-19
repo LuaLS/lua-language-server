@@ -88,6 +88,8 @@ M.diagnostic = nil
 ---    fingerprint?: string,
 ---    moduleGeneration?: integer,
 ---    missGeneration?: integer,
+---    byFile?: table<Scope.Root, table<string, Uri[]>>,
+---    byFolder?: table<Scope.Root, table<string, Uri[]>>,
 ---    misses?: table<string, true>,
 ---    metaNames: table<Uri, string>,
 ---    metaModules: table<string, {uris: Uri[], searchers: string[]}>,

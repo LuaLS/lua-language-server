@@ -1287,3 +1287,16 @@
 - 反例包括重绑实参、改写保存的标签、捕获写入、未知标签、宽返回、缺行、开放基类和过大的映射。64 行时保留更具体的类，65 行时原型回退。只列已知子类不能排除其他子类。反引号泛型在空值和未知类名上仍不能保证布尔返回。
 - DM44 的 `MonsterActor.lua` 在隔离原型只补方法声明时，第 10 行接收者为 `CBaseUnit_Summon`、第 20 行仍为 `CBaseUnit`。再给包装函数加单向保证后，第 20 行也为子类，失败分支保留基类。撤销后两处恢复。两项字段在子类补充字段声明前仍为 `any`。
 - 以上为隔离副本的实验事实。主线未启用新的反推规则。
+
+## DM44 固定字段判空的边界（2026-12-19）
+
+- [首诊复测](../../../../docs/v4-perf-20261219.md)的 741 处 `type-need-check-nil` 中，363 处接收者文本为 `self.m_rootUI`，分布在 51 个文件。68 处为 `self._cfg`，分布在 4 个文件。相同文本可能属于不同类型，未按文本合并来源。
+- `CBaseBuff.lua` 第 520 行判空，第 521 行只报告调用 `is_exist` 后的第二次读取。第一个方法接收者未报告。`CBaseUnit_Summon.lua` 第 578 行只报告 `IsValid` 之后的接收者。两处都有未知调用。
+- `CharacterSelectionUI.lua` 第 237 行判空，紧接着第 238 行的接收者仍被报告。这个回调开头无条件返回，`unreachable-code` 标出的范围是第 228 至 263 行。这是本轮唯一与不可达区间重叠的判空报告。
+- 代码见 `script/feature/diagnostic/providers/need-check-nil.lua`、`script/feature/diagnostic/providers/unreachable-code.lua`。未给方法调用或不可达代码增加豁免。
+
+## 不可达语句中的判空（2026-12-19）
+
+- 基线 `8c532f5b7`。在 [nil-field](../../../../../test/feature/diagnostic/nil-field.lua) 的方法里，执行无条件返回后，即使对可空字段先判空再读取，仍然报告该字段需要检查。共享语句可达性后不再报告。关闭 `unreachable-code` 仍不报告。
+- `goto` 跳过的可空函数调用不再报告。标签后的可空接收者仍然报告。外层不可达语句内定义的函数仍然报告自己可达的可空访问，内部无条件返回后的读取不报告。
+- 同一份 DM44 副本重新检查，前后仅 `CharacterSelectionUI.lua` 第 238 行的 `type-need-check-nil` 消失。悬浮、补全样本和原有不可达区间均未变化。

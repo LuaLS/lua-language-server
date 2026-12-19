@@ -1,6 +1,7 @@
 local now, since, loop = 0, 0, 0
 local heap, collections = 128, 0
 local compacted = 0
+local compactMS, stepMS, steps, wait = 0, 0, 0, 0
 local trims = 0
 local native = {
     trimHeap = function ()
@@ -12,8 +13,10 @@ local native = {
 local loading = {
     ready = false,
     vm = {
-        compactIdle = function ()
+        compactIdle = function (_, checkpoint)
             compacted = compacted + 1
+            now = now + compactMS
+            checkpoint()
         end,
     },
 }
@@ -31,15 +34,22 @@ local env = setmetatable({
     ls = {
         task = { idleSince = function () return since end },
         eventLoop = { idleSince = function () return loop end },
-        timer = { loop = function (_, callback) check = callback end },
+        timer = { wait = function (interval, callback)
+            wait = interval
+            check = callback
+        end },
     },
     collectgarbage = function (option)
         if option == 'count' then
             return heap * 1024
         end
-        assert(option == 'collect')
-        collections = collections + 1
-        return 0
+        assert(option == 'step')
+        steps = steps + 1
+        now = now + stepMS
+        if steps % 4 == 0 then
+            collections = collections + 1
+        end
+        return steps % 2 == 0
     end,
     log = { info = function () end },
 }, { __index = _ENV })
@@ -97,3 +107,60 @@ native.trimHeap = nil
 server.status = 'initialized'
 check()
 assert(collections == 4 and trims == 3 and not server.pendingFullGC)
+
+-- 同一毫秒的滞后计时器不连做多段。压缩中进入任务，等下次空闲再从当前图开始。
+local done = steps
+compactMS = 10
+since, now = 30000, 35000
+server.pendingFullGC = true
+check()
+assert(wait < 1 and compacted == 5 and steps == done)
+check()
+assert(wait < 1 and compacted == 5 and steps == done)
+since, now = nil, now + 10
+check()
+assert(wait == 1 and server.pendingFullGC and steps == done)
+compactMS = 0
+since = now
+now = now + 4999
+check()
+assert(steps == done)
+now = now + 1
+check()
+assert(compacted == 6 and steps == done + 4 and not server.pendingFullGC and wait == 1)
+
+-- 分步收集也要检查事件循环是否继续空闲。中断后不能提前归还系统堆。
+done = steps
+stepMS = 10
+local releases = 0
+native.trimHeap = function () releases = releases + 1 end
+loop, now = now, now + 5000
+server.pendingFullGC = true
+check()
+assert(steps == done + 1 and server.pendingFullGC and wait < 1)
+loop = now
+now = now + 10
+check()
+assert(steps == done + 1 and wait == 1 and releases == 0)
+now = loop + 5000
+check()
+assert(steps == done + 2 and wait < 1)
+for _ = 1, 4 do
+    now = now + 10
+    check()
+end
+assert(not server.pendingFullGC and wait == 1 and releases == 1)
+now = now + 25000
+check()
+assert(releases == 1)
+
+-- 关闭到达后不再调度新的回收片段。
+since = now - 5000
+server.pendingFullGC = true
+check()
+local count = steps
+assert(wait < 1)
+server.status = 'shutdown'
+now = now + 10
+check()
+assert(steps == count and releases == 1)

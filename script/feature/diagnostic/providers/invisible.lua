@@ -6,7 +6,8 @@ local guide = require 'parser.guide'
 local function provide(param, accept)
     local ast, vm = param.ast, param.scope.vm
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.accesses) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind == 'field' or kind == 'method' or kind == 'index'
         or kind == 'safe-field' or kind == 'safe-method' or kind == 'safe-index' then

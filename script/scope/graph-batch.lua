@@ -30,6 +30,7 @@ function Batch:__init(scope, pool)
     self.id = native.beginGraphTransfer()
     self.files = {}
     self.published = 0
+    self.deferred = 0
     for _, worker in ipairs(pool.workers) do
         worker:notify('beginGraphs', { batch = self.id })
     end
@@ -94,8 +95,8 @@ end
 local function current(self, uri)
     local scope = self.scope
     local vm = scope.vm
-    return not self.closed
-       and scope.graphBatch == self
+    return not self.released
+       and (self.closed or scope.graphBatch == self)
        and scope.configRevision == self.revision
        and vm.generation == self.generation
        and not vm.graphs[uri]
@@ -103,6 +104,28 @@ local function current(self, uri)
        and not vm.parseRequests[uri]
        and vm:getCurrentSnapshot(uri) == self.files[uri].ast
        and not scope.documents[uri]?.file:isOpenedByClient()
+end
+
+---@param self Scope.GraphBatch
+---@param uri Uri
+---@param data string|integer
+local function publish(self, uri, data)
+    local bytes = type(data) == 'string' and data or native.readGraphData(self.id, data)
+    if not bytes then return end
+    local graph = transfer.receive(bytes, self.id, type(data) == 'number')
+    if not graph or not graph.flowReady then return end
+    local vm = self.scope.vm
+    vm.previousFlows[uri] = nil
+    vm.graphs[uri] = graph
+    self.published = self.published + 1
+end
+
+--- 分配首诊任务后只为主线程展开尚未按需构建的小文件流图。
+---@param uri Uri
+function Batch:publishLocal(uri)
+    local key = self.files[uri]?.graph
+    if not key or not current(self, uri) or next(self.scope.vm.evaluations) then return end
+    publish(self, uri, key)
 end
 
 ---@async
@@ -141,17 +164,12 @@ local function process(self, worker, uris, shapes, aliases)
         for _, uri in ipairs(group) do
             if results[uri] and current(self, uri) and not next(vm.evaluations) then
                 local data = results[uri]
-                local shared = type(data) == 'number'
-                if type(data) == 'number' then
-                    self.files[uri].graph = data
-                    data = native.readGraphData(self.id, data)
-                    if not data then return end
-                end
-                local graph = transfer.receive(data, self.id, shared)
-                if graph and graph.flowReady then
-                    vm.previousFlows[uri] = nil
-                    vm.graphs[uri] = graph
-                    self.published = self.published + 1
+                local file = self.files[uri]
+                if type(data) == 'number' then file.graph = data end
+                if file.graph and self.deferSmall and #file.ast.kind < 2048 then
+                    self.deferred = self.deferred + 1
+                else
+                    publish(self, uri, data)
                 end
             end
         end
@@ -164,6 +182,7 @@ function Batch:start(uris)
     if self.closed or self.task then return end
     local vm = self.scope.vm
     self.generation = vm.generation
+    self.deferSmall = self.shared and #uris > 256
     self.task = ls.task.create { background = true }
     ---@async
     self.task:executeSync(function ()
@@ -185,6 +204,11 @@ function Batch:start(uris)
         for _, worker in ipairs(self.pool.workers) do
             local group = groups[worker.name]
             if group then
+                table.sort(group, function (a, b)
+                    local left, right = #vm.files[a].kind, #vm.files[b].kind
+                    if left == right then return a < b end
+                    return left > right
+                end)
                 ---@async
                 jobs[#jobs+1] = function ()
                     process(self, worker, group, shapes, aliases)
@@ -192,15 +216,15 @@ function Batch:start(uris)
             end
         end
         ls.await.waitAll(jobs)
-        if self.shared and self.published > 0 and not self.closed then
+        if self.shared and self.published + self.deferred > 0 and not self.closed then
             self.scope.diagnosticInput = self
             local delay = self.scope.config:get(self.scope.uri, 'Lua.diagnostics.workspaceDelay')
             self.expiry = ls.timer.wait(5 + math.max(0, delay / 1000), function ()
                 self:release()
             end)
         end
-        log.info('[Scope] Published {} parallel flow graphs in {} (shared={}).' % {
-            self.published, self.scope.name, self.shared == true,
+        log.info('[Scope] Published {} parallel flow graphs and deferred {} in {} (shared={}).' % {
+            self.published, self.deferred, self.scope.name, self.shared == true,
         })
     end)
 end

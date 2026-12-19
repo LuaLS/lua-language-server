@@ -109,8 +109,6 @@ local function normalizeUris(method, params)
             normalizeDocument(folder)
         end
         items = params.event?.removed
-    elseif method == 'workspace/diagnostic' then
-        items = params.previousResultIds
     elseif method == 'workspace/executeCommand' then
         items = params.arguments
     elseif method == '$/psi/view' or method == '$/psi/select' then

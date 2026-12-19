@@ -278,3 +278,23 @@ do
         end
     end
 end
+
+do
+    local scope <close> = ls.scope.create('require-suffix', 'file:///project')
+    local root = createRoot(scope, 'workspace', 'file:///project')
+    local nested = 'file:///project/nested/pkg/init.lua'
+    local top = 'file:///project/pkg/init.lua'
+    local other = 'file:///project/other/init.lua'
+    root.uriSet[nested], root.uriSet[top], root.uriSet[other] = true, true, true
+    lt.assertEquals(scope:searchFiles('pkg', 'file:///project/main.lua'), { top, nested })
+    lt.assertEquals(scope:searchFiles('nested.pkg'), { nested })
+    lt.assertEquals(scope:searchFiles('other'), { other })
+    lt.assertEquals(scope:searchFiles('PKG'), {})
+    lt.assertEquals(#scope:searchFiles('init'), 3)
+    scope.config:set(scope.uri, 'Lua.runtime.pathStrict', true)
+    lt.assertEquals(scope:searchFiles('pkg'), { top })
+    root.uriSet[top] = nil
+    scope:invalidateVisiblePaths()
+    lt.assertEquals(scope:searchFiles('pkg'), {})
+    lt.assertEquals(scope:searchFiles('nested.pkg'), { nested })
+end

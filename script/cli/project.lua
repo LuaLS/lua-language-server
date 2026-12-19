@@ -34,7 +34,7 @@ local function loadConfig(scope, root, folders)
 end
 
 ---@async
-local function scan(root, visit)
+local function scan(root, visit, finish)
     local folders = projects(root)
     for _, folder in ipairs(folders) do
         if folder ~= root and not ls.uri.relativePath(folder, root) or ls.fs.getType(folder) ~= 'directory' then
@@ -54,8 +54,13 @@ local function scan(root, visit)
                 if not document or not document.ast then
                     return false, 'Failed to load ' .. uri
                 end
-                visit(scope, uri, document)
+                if visit(scope, uri, document) == false then
+                    return false, 'Document changed during diagnosis: ' .. uri
+                end
             end
+        end
+        if finish and not finish(scope) then
+            return false, 'Failed to finish checking ' .. folder
         end
     end
     return true
@@ -63,10 +68,11 @@ end
 
 --- 加载各项目的生产快照，依次访问项目与共享源码，不启动文件监听。
 ---@param path string
----@param visit async fun(scope: Scope, uri: Uri, document: Document)
+---@param visit async fun(scope: Scope, uri: Uri, document: Document): boolean?
+---@param finish? async fun(scope: Scope): boolean
 ---@return boolean
 ---@return string?
-function M.each(path, visit)
+function M.each(path, visit, finish)
     if type(path) ~= 'string' or path == '' or not fs.is_directory(fs.path(path)) then
         return false, 'Expected a workspace directory: ' .. tostring(path)
     end
@@ -98,7 +104,7 @@ function M.each(path, visit)
     end
     ls.await.setErrorHandler(fail)
     ls.await.call(function () ---@async
-        success, reason = scan(root, visit)
+        success, reason = scan(root, visit, finish)
         done = true
         ls.eventLoop.stop()
     end)

@@ -29,7 +29,8 @@ local function duplicateDocAliasProvider(param, callback)
     local partial = {}
 
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.annotations) do
+        local kind = ast.kind[node]
         checkpoint()
         local name, nameNode, isAlias
         if kind == 'class' then

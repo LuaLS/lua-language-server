@@ -25,7 +25,7 @@ local native = require 'luals.native'
 ---@field latestGlobalWrites table<string, table<Uri, integer>>
 ---@field directGlobalWrites table<string, VM.Declarations>
 ---@field preferredGlobals table<string, VM.GlobalPreference|false>
----@field completionWriteSources? { globals: table<string, table<Uri, true>>, pending: table<Uri, true> }
+---@field classWriteSources? table<Uri, table<Uri, true>>
 ---@field sharedFieldValues table<string, VM.SharedFieldCache>
 ---@field externalFieldPlans table<string, VM.ExternalFieldPlan>
 local M = Class 'VM'
@@ -237,7 +237,7 @@ function M:flushPublications()
         self.generation = self.generation + 1
         self.directGlobalWrites = {}
         self.preferredGlobals = {}
-        self.completionWriteSources = nil
+        self.classWriteSources = nil
         self.latestGlobalWrites = {}
         self.sharedFieldValues = {}
         self.externalFieldPlans = {}

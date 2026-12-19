@@ -2744,7 +2744,8 @@ end
 ---@param uri? Uri
 ---@param records? table<string, VM.RecordField>
 ---@return table<string, true>
-function ls.vm.getTypeFieldCompletionNames(vm, value, uri, records)
+---@param receiver? integer
+local function typeFieldCompletionNames(vm, value, uri, records, receiver)
     local names = {}
     local expanded, complete = ls.vm.expandAliases(value)
     if not complete then
@@ -2757,18 +2758,23 @@ function ls.vm.getTypeFieldCompletionNames(vm, value, uri, records)
     local classes = abstract?.classes or basicTypeClasses(vm, uri, expanded)
     if classes then
         for _, name in ipairs(classFieldNames(vm, classes, abstract?.arguments) or {}) do
-            if not abstract?.prototype or select(3, evaluateClassField(vm, classes, name, true, abstract.arguments, {
+            if (not receiver or vm:canAccessMember(uri, receiver, name))
+            and (not abstract?.prototype or select(3, evaluateClassField(vm, classes, name, true, abstract.arguments, {
                 prototype = true,
-            })) == 'found' then
+            })) == 'found') then
                 names[name] = true
             end
         end
         -- 只为当前类及其基类实际贡献的写入求值，跳过工作区中的无关字段。
         local allNames, writeOwners = classFieldNames(vm, classes, abstract?.arguments, nil, nil, 'all')
+        local plan = allNames and #allNames > 2 and {} or nil
         for _, name in ipairs(allNames or {}) do
-            if not names[name] then
+            if not names[name] and (not receiver or vm:canAccessMember(uri, receiver, name)) then
                 local owner = writeOwners?[name]
-                local field, status = classField.record(vm, owner and { owner } or classes, name, abstract?.arguments, nil, nil, nil, abstract?.prototype)
+                local field, status = classField.record(
+                    vm, owner and { owner } or classes, name, abstract?.arguments,
+                    nil, nil, nil, abstract?.prototype, nil, not owner and plan or nil
+                )
                 if field and status == 'found' then
                     names[name] = true
                     if records then
@@ -2779,6 +2785,16 @@ function ls.vm.getTypeFieldCompletionNames(vm, value, uri, records)
         end
     end
     return names
+end
+
+--- 列出类型上可解析的字段及类绑定写入。
+---@param vm VM
+---@param value? VM.Value
+---@param uri? Uri
+---@param records? table<string, VM.RecordField>
+---@return table<string, true>
+function ls.vm.getTypeFieldCompletionNames(vm, value, uri, records)
+    return typeFieldCompletionNames(vm, value, uri, records)
 end
 
 --- 查询重绑环境中裸名的声明状态，不以 nil 值代替声明来源。
@@ -3412,7 +3428,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys)
                 local classes = abstract?.classes or basicTypeClasses(vm, uri, member)
                 if classes then
                     local inferred = {}
-                    local memberNames = ls.vm.getTypeFieldCompletionNames(vm, member, uri, inferred)
+                    local memberNames = typeFieldCompletionNames(vm, member, uri, inferred, receiverId)
                     if classValue and ls.vm.sameTypeMember(member, classValue) then
                         classNames, classFields = memberNames, inferred
                     end
@@ -3443,7 +3459,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys)
     if classes then
         -- 模块导出和显式声明可能是同一类型。保留写入冲突检查，复用已查到的字段。
         local inferred = classFields or {}
-        for name in pairs(classNames or ls.vm.getTypeFieldCompletionNames(vm, classValue, uri, inferred)) do
+        for name in pairs(classNames or typeFieldCompletionNames(vm, classValue, uri, inferred, receiverId)) do
             local fields = records[name]
             local conflicting
             local hasSignature

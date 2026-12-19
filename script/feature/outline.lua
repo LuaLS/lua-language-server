@@ -28,6 +28,14 @@ end
 ---@type table<LuaParser.Ast, Feature.Symbol[]>
 local cache = ls.util.weakKTable()
 
+--- 符号名均取自源码片段，先排除没有匹配文本的文档。
+---@param document Document
+---@param query string
+---@return boolean
+function M.mayContainSymbol(document, query)
+    return query == '' or document.text:lower():find(query, 1, true) ~= nil
+end
+
 --- 收集可导航声明，按源码顺序排列，同起点的外层声明在前。
 ---@param ast LuaParser.Ast
 ---@param text string

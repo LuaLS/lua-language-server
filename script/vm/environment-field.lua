@@ -186,6 +186,7 @@ end
 ---@field preferred? VM.GlobalPreference
 ---@field preferredCount? integer
 ---@field levels VM.SharedMember[][]
+---@field members? table<string|number|boolean, VM.SharedMember[]>
 ---@field conflicts table<string|number|boolean, true|VM.SharedMember[]>
 
 ---@alias VM.ExternalFieldPlan { sources: table<Uri, integer>, count: integer, plan: VM.SharedFieldPlan }
@@ -320,6 +321,27 @@ local function planFieldWrites(vm, uri, name, writes, offset)
     return plan
 end
 
+---@param plan VM.SharedFieldPlan
+---@param fieldKey? string
+---@return VM.SharedMember[][]
+local function fieldLevels(plan, fieldKey)
+    if not fieldKey or #plan.levels == 0 then return plan.levels end
+    local members = plan.members
+    if not members then
+        members = {}
+        for _, level in ipairs(plan.levels) do
+            for _, item in ipairs(level) do
+                local key = item.entry.path[1]
+                local group = members[key] or {}
+                group[#group+1] = item
+                members[key] = group
+            end
+        end
+        plan.members = members
+    end
+    return { members[fieldKey] }
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param plan VM.SharedFieldPlan
@@ -398,12 +420,9 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
         end
         ::continue::
     end
-    for _, level in ipairs(plan.levels) do
+    for _, level in ipairs(fieldLevels(plan, fieldKey)) do
         for _, pending in ipairs(level) do
             local source, entry = pending.source, pending.entry
-            if fieldKey and entry.path[1] ~= fieldKey then
-                goto continue
-            end
             local node = tree
             for index = 1, #entry.path - 1 do
                 local child = descendFieldTree(node, entry.path[index])
@@ -432,7 +451,6 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
                 value = first
             end
             node[key] = { value = value, leaf = true }
-            ::continue::
         end
     end
     if fieldKey and plan.preferred?.class and not tree[fieldKey] then

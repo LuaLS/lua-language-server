@@ -1,6 +1,6 @@
 local time = require 'bee.time'
 local track = require 'feature.diagnostic.generation'
-local batchSize = 256
+local batchSize = 128
 
 ---@class Feature.Diagnostic.Scope: Class.Base
 ---@field scope Scope
@@ -130,7 +130,7 @@ refreshWorkspace = function (self, resume)
             end
             track(scope.vm, task)
             scope.graphBatch?.task?:awaitChild()
-            local parallel = require 'feature.diagnostic.parallel'.start(scope, uris, task)
+            local batch = require 'feature.diagnostic.batch'.start(scope, uris, task)
             local checkpoint = ls.await.step(16)
             local total = #uris
             local status = { current = 0, total = total, state = 'running' }
@@ -163,7 +163,7 @@ refreshWorkspace = function (self, resume)
                     and diagnostic.configRevision == scope.configRevision then
                         results[uri] = diagnostic.fullResults
                     else
-                        local fileResults = parallel?:receive(diagnostic)
+                        local fileResults = batch:collect(diagnostic, document)
                         local err
                         if not fileResults then
                             fileResults, err = diagnostic:ensureRefresh():await()
@@ -179,11 +179,16 @@ refreshWorkspace = function (self, resume)
                         end
                         scope.vm:compactGraph(uri)
                         if refreshed % batchSize == 0 and scope.vm:releaseValues() then
-                            collectgarbage('collect')
+                            collectgarbage('step', 128)
                         end
                     end
                 end
 
+                if i == total and not batch:finish(results) then
+                    task.context.diagnosticInvalidated = true
+                    task:cancel()
+                    return
+                end
                 prog:setMessage('{}/{}' % { i, total })
                 status.current = i
                 prog:setPercentage(i / total * 100)

@@ -1,10 +1,14 @@
 local native = require 'luals.native'
 local thread = require 'bee.thread'
 local channel = require 'bee.channel'
+local createChannel = require 'tools.channel'.create
 local serialization = require 'bee.serialization'
 local memory = require 'tools.memory'
 
 ---@class Feature.Diagnostic.Input
+---@field collectModules? boolean
+---@field previewModules? boolean
+---@field batches? integer[]
 ---@field id integer
 ---@field name string
 ---@field uri Uri
@@ -25,6 +29,7 @@ local memory = require 'tools.memory'
 ---@field shapes VM.WriteEffect[]
 
 ---@class Feature.Diagnostic.Output
+---@field loads? Feature.ModuleFiles
 ---@field results table<Uri, Feature.Diagnostic[]>
 ---@field modules table<Uri, true>
 ---@field observed table<Uri, true>
@@ -32,7 +37,9 @@ local memory = require 'tools.memory'
 ---@field files? table<Uri, table<Uri, true>>
 
 ---@class Feature.Diagnostic.Parallel
+---@field loads? Feature.ModuleFiles
 ---@field promise Task
+---@field modulePreview? Task
 ---@field generation integer
 ---@field config integer
 ---@field epoch? integer
@@ -40,6 +47,31 @@ local memory = require 'tools.memory'
 local Parallel = {}
 Parallel.__index = Parallel
 
+---@async
+---@param options Feature.Diagnostic.Input
+---@param checkpoint async fun()
+---@return boolean
+local function shareFiles(options, checkpoint)
+    local size = 256
+    if #options.uris <= size then return true end
+    local batches = {}
+    for first = 1, #options.uris, size do
+        checkpoint()
+        local chunk = {}
+        for index = first, math.min(first + size - 1, #options.uris) do
+            local uri = options.uris[index]
+            chunk[#chunk+1] = { options.files[uri], options.declarations[uri] }
+        end
+        local key = native.storeGraphData(options.id, serialization.packstring(chunk))
+        if not key then return false end
+        batches[#batches+1] = key
+    end
+    options.files, options.declarations = {}, {}
+    options.batches = batches
+    return true
+end
+
+---@async
 ---@param scope Scope
 ---@param batch Scope.GraphBatch
 ---@param uris Uri[]
@@ -66,7 +98,7 @@ local function prepare(scope, batch, uris, versions)
         overrides = config.overrides,
         configMap = {},
         roots = {},
-        uris = {},
+        uris = ls.util.getTableKeys(vm.files, true),
         files = {},
         jobs = {},
         declarations = vm.fileDeclarations,
@@ -78,11 +110,16 @@ local function prepare(scope, batch, uris, versions)
     for i, root in ipairs(scope.roots) do
         options.roots[i] = { kind = root.kind, uri = root.uri, unavailable = unavailable[root.uri] }
     end
-    for uri, ast in pairs(vm.files) do
+    local step = ls.await.step(256)
+    local checkpoint = ls.await.step(1)
+    for _, uri in ipairs(options.uris) do
+        step()
+        if batch.released or batch.generation ~= vm.generation or batch.revision ~= scope.configRevision then return nil end
+        local ast = vm.files[uri]
         local file = batch.files[uri]
         local doc = scope:getDocument(uri)
         local trusted = vm.trustedCustomSnapshots[ast]
-        if not doc or vm:getCurrentSnapshot(uri) ~= ast then
+        if not ast or not doc or vm:getCurrentSnapshot(uri) ~= ast then
             log.debug('[Scope] Incomplete diagnostic snapshot for {}.' % { uri })
             return nil
         end
@@ -96,33 +133,42 @@ local function prepare(scope, batch, uris, versions)
             log.debug('[Scope] Cannot share diagnostic snapshot for {}.' % { uri })
             return nil
         end
-        options.uris[#options.uris+1] = uri
         options.files[uri] = { snapshot = snapshot, graph = current and file.graph or nil, trusted = trusted }
     end
-    table.sort(options.uris)
+    local remoteWeight = 2
     local localSize, remoteSize = 0, 0
     local candidates = {}
+    local sizes = {}
     for _, uri in ipairs(uris) do
+        step()
         local doc = scope:getDocument(uri)
         local diagnostic = doc?.diagnostic
-        if options.files[uri]?.graph and doc and not doc.file:isOpenedByClient()
+        local refresh = diagnostic?.refreshTask
+        if refresh and not refresh.resolved and doc?.file:isOpenedByClient() then
+            remoteWeight = 3
+        end
+        if options.files[uri]?.graph and doc and vm.files[uri] and not doc.file:isOpenedByClient()
         and (not diagnostic or diagnostic:canDelegate()) then
             candidates[#candidates+1] = uri
+            sizes[uri] = #vm.files[uri].kind
         end
     end
     if #candidates < 2 then
         log.debug('[Scope] No diagnostic work to split.')
         return nil
     end
+    checkpoint()
     table.sort(candidates, function (a, b)
-        local left, right = #vm.files[a].kind, #vm.files[b].kind
+        local left, right = sizes[a], sizes[b]
         if left == right then return a < b end
         return left > right
     end)
+    checkpoint()
     for _, uri in ipairs(candidates) do
-        local size = #vm.files[uri].kind
-        if remoteSize < localSize then
+        local size = sizes[uri]
+        if remoteSize * 2 < localSize * remoteWeight then
             local doc = scope.documents[uri]
+            if not doc then return nil end
             versions[uri] = {
                 version = doc.version,
                 session = doc.file.clientSession,
@@ -131,17 +177,23 @@ local function prepare(scope, batch, uris, versions)
             }
             remoteSize = remoteSize + size
         else
+            if batch.deferred > 0 then
+                step()
+                batch:publishLocal(uri)
+            end
             localSize = localSize + size
         end
     end
     for _, uri in ipairs(uris) do
         if versions[uri] then options.jobs[#options.jobs+1] = uri end
     end
+    if not shareFiles(options, checkpoint) then return nil end
+    if batch.released or batch.generation ~= vm.generation or batch.revision ~= scope.configRevision then return nil end
     return options
 end
 
 local run = [[
-local path, name, data = ...
+local path, name, data, id = ...
 package.path = path
 local out = require 'bee.channel'.query(name)
 local clock = require 'bee.time'.monotonic
@@ -154,10 +206,27 @@ local function report()
 end
 local ok, err = xpcall(function ()
     report()
-    local response = require 'feature.diagnostic.worker' (data, report)
+    local response = require 'feature.diagnostic.worker' (data, report, function (files)
+        out:push('modules', files)
+    end)
+    require 'luals.native'.endGraphTransfer(id)
     out:push(true, response)
 end, debug.traceback)
 if not ok then out:push(false, err) end
+]]
+
+local supervise = [[
+local source, path, name, data, id = ...
+local thread = require 'bee.thread'
+local out = require 'bee.channel'.query(name)
+out:push('monitor', collectgarbage('count'))
+local ok, worker = pcall(thread.create, source, path, name, data, id)
+if ok then
+    thread.wait(worker)
+else
+    out:push(false, worker)
+end
+out:push('closed')
 ]]
 
 ---@type table<string, fun()>
@@ -171,47 +240,64 @@ end
 ---@param batch Scope.GraphBatch
 ---@param options Feature.Diagnostic.Input
 ---@param promise Task
-local function launch(batch, options, promise)
+---@param preview? Task
+local function launch(batch, options, promise, preview)
     local name = 'diagnostic-' .. batch.id
+    local monitor = name .. '-monitor'
     local bytes = serialization.packstring(options)
-    local out = channel.create(name)
-    local ok, handle = pcall(thread.create, run, package.path, name, bytes)
+    local out = assert(createChannel(name))
+    local ok, handle = pcall(thread.create, supervise, run, package.path, name, bytes, batch.id)
     if not ok then
         channel.destroy(name)
         error(handle)
     end
     batch.files = {}
+    local answered = false
     local timer = ls.timer.loop(0.01, function ()
         local received, success, value = out:pop()
-        while received and success == 'memory' do
-            memory.report(name, value)
+        while received and (success == 'memory' or success == 'monitor') do
+            memory.report(success == 'monitor' and monitor or name, value)
             received, success, value = out:pop()
         end
         if not received then return end
-        running[name]()
+        if success == 'modules' then
+            if preview and IsValid(preview) then preview:resolve(value) end
+            return
+        end
+        if success == 'closed' then
+            running[name]()
+            if not answered and IsValid(promise) then promise:resolve(false) end
+            return
+        end
+        answered = true
         if not success then log.warn(value) end
         if IsValid(promise) then promise:resolve(success and value or false) end
     end)
     running[name] = function ()
         running[name] = nil
+        preview?:cancel()
         timer:remove()
         batch:release()
         thread.wait(handle)
         memory.report(name)
+        memory.report(monitor)
         channel.destroy(name)
     end
 end
 
 --- 让主线程先完成本地文件，只有取用辅助结果时才等待。
+---@async
 ---@param scope Scope
 ---@param uris Uri[]
 ---@param task Task
+---@param loads? Feature.ModuleFiles
 ---@return Feature.Diagnostic.Parallel?
-function Parallel.start(scope, uris, task)
+function Parallel.start(scope, uris, task, loads)
     local batch = scope.diagnosticInput
     if not batch then return nil end
     scope.diagnosticInput = nil
     batch.expiry?:remove()
+    task:bindGC(ls.gc.node(function () batch:release() end))
     local versions = {}
     local prepared, options = pcall(prepare, scope, batch, uris, versions)
     if not prepared or not options then
@@ -219,17 +305,22 @@ function Parallel.start(scope, uris, task)
         batch:release()
         return nil
     end
+    options.collectModules = loads ~= nil
     local promise = ls.task.create()
-    local ok, err = pcall(launch, batch, options, promise)
+    local scan = loads and require 'feature.diagnostic'.modules.waiting(scope)
+    local preview = scan and ls.task.create()
+    options.previewModules = preview ~= nil
+    local ok, err = pcall(launch, batch, options, promise, preview)
     if not ok then
         batch:release()
         promise:cancel()
+        preview?:cancel()
         log.warn(err)
         return nil
     end
     task:bindGC(ls.gc.node(function ()
-        batch:release()
         promise:cancel()
+        preview?:cancel()
     end))
     local count = 0
     for _, uri in ipairs(uris) do
@@ -240,13 +331,35 @@ function Parallel.start(scope, uris, task)
     end
     table.move(options.jobs, 1, #options.jobs, count + 1, uris)
     log.info('[Scope] Scheduled {} of {} files on a temporary diagnostic thread.' % { #options.jobs, #uris })
-    return setmetatable({
+    local work = setmetatable({
+        modulePreview = preview,
         versions = versions,
+        loads = loads,
         promise = promise,
         generation = scope.vm.generation,
         epoch = scope.vm.metaEpoch,
         config = scope.configRevision,
     }, Parallel)
+    if scan then scan.worker = work end
+    return work
+end
+
+--- 核对辅助线程使用的快照、会话与版本，拒绝已由前台接管的文档。
+---@param scope Scope
+---@param uri Uri
+---@return Document?
+function Parallel:currentDocument(scope, uri)
+    local version = self.versions[uri]
+    if not version then return nil end
+    local vm = scope.vm
+    local doc = scope:getDocument(uri)
+    if not doc or doc.version ~= version.version
+    or doc.file.clientSession ~= version.session or doc.file:isOpenedByClient()
+    or scope.configRevision ~= self.config or vm.generation ~= self.generation
+    or vm.metaEpoch ~= self.epoch or vm:diagnosticRevision(uri) ~= version.revision
+    or doc.diagnostic?:canDelegate() == false
+    or vm:getCurrentSnapshot(uri) ~= version.ast then return nil end
+    return doc
 end
 
 --- 核对文档会话与语义版本后才接收完整诊断。
@@ -255,19 +368,14 @@ end
 ---@return Feature.Diagnostic[]?
 function Parallel:receive(diagnostic)
     local uri = diagnostic.uri
-    local version = self.versions[uri]
-    if not version then return nil end
+    if not self.versions[uri] then return nil end
     ---@type Feature.Diagnostic.Output?
     local output = self.promise:await()
     if not output or not output.results[uri] then return nil end
     local scope = diagnostic.scope
     local vm = scope.vm
-    local doc = scope:getDocument(uri)
-    if not doc or doc.diagnostic ~= diagnostic or doc.version ~= version.version
-    or doc.file.clientSession ~= version.session or doc.file:isOpenedByClient()
-    or scope.configRevision ~= self.config or vm.generation ~= self.generation
-    or vm.metaEpoch ~= self.epoch or vm:diagnosticRevision(uri) ~= version.revision
-    or not diagnostic:canDelegate() or vm:getCurrentSnapshot(uri) ~= version.ast then return nil end
+    local doc = self:currentDocument(scope, uri)
+    if not doc or doc.diagnostic ~= diagnostic then return nil end
     if output.types then
         for source, names in pairs(output.types) do
             for name in pairs(names) do vm:observeTypeName(source, name) end
@@ -282,6 +390,10 @@ function Parallel:receive(diagnostic)
         output.files = nil
     end
     vm.moduleConsumers[uri] = output.modules[uri]
+    if self.loads then
+        self.loads[uri] = output.loads?[uri]
+        return output.results[uri]
+    end
     return diagnostic:acceptResults(doc, output.results[uri])
 end
 

@@ -9,12 +9,13 @@ local Owner = {}
 ]]
 
 ---@async
-local function check(text, expected)
+local function check(text, expected, hideDead)
     TEST_FRAME(prefix .. text, function (_, uri, scope)
         local source = scope:getDocument(uri).text
         local found = {}
         lt.assertEquals(#scope.vm.files[uri].errors, 0, text)
         for _, d in ipairs(ls.feature.diagnostic(uri)) do
+            if hideDead then assert(d.code ~= 'unreachable-code') end
             if d.code == 'type-need-check-nil' then
                 found[#found+1] = source:sub(d.start+1, d.finish)
             end
@@ -23,6 +24,7 @@ local function check(text, expected)
         table.sort(expected)
         lt.assertEquals(found, expected, text)
     end, {
+        ['Lua.diagnostics.disable'] = hideDead and { 'unreachable-code' } or {},
         ['Lua.diagnostics.neededFileStatus'] = { ['type-need-check-nil'] = 'Any' },
         ['Lua.runtime.nonstandardSymbol'] = { '?.', '?:', '?(', '?[' },
     })
@@ -129,3 +131,49 @@ local function read(o)
     return o.item.id
 end
 ]], { 'o.item' })
+
+check([[
+function Owner:early()
+    do return end
+    if self.item then return self.item.id end
+end
+]], {})
+
+check([[
+---@param item Item?
+local function visit(item)
+    do return end
+    local ignored = function ()
+        return item.id
+    end
+end
+]], { 'item' })
+
+check([[
+function Owner:jump()
+    goto use
+    self.run()
+    ::use::
+    return self.item.id
+end
+]], { 'self.item' })
+
+check([[
+function Owner:early()
+    do return end
+    self.run()
+    return self.item.id
+end
+]], {}, true)
+
+check([[
+local function outer()
+    do return end
+    ---@param owner Owner
+    local function inner(owner)
+        local item = owner.item.id
+        do return end
+        owner.run()
+    end
+end
+]], { 'owner.item' })

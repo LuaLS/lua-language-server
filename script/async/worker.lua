@@ -1,5 +1,5 @@
 local thread  = require 'bee.thread'
-local channel = require 'bee.channel'
+local channel = require 'tools.channel'
 local memory = require 'tools.memory'
 
 ---@class Async.Worker
@@ -28,10 +28,10 @@ end
 ---@param useDebugger? boolean
 function M:__init(name, entry, useDebugger)
     self.name = name
-    log.info('Create channel: {}' % { name .. '-request' })
-    self.requestChannel  = channel.create(name .. '-request')
-    log.info('Create channel: {}' % { name .. '-response' })
-    self.responseChannel = channel.create(name .. '-response')
+    local request, response, err = channel.openWorker(name)
+    assert(request and response, err)
+    self.requestChannel = request
+    self.responseChannel = response
     self.requestMap = {}
 
     self.thread = thread.create([[

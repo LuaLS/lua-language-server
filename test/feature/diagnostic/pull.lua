@@ -150,6 +150,42 @@ local function checkWorkspace(_, uri)
     assert(previous, 'missing unchanged workspace report')
     lt.assertEquals(previous.kind, ls.spec.DocumentDiagnosticReportKind.Unchanged)
     lt.assertEquals(previous.resultId, report.resultId)
+
+    local ids = {}
+    for i = 1, 512 do
+        ids[i] = { uri = uri, value = report.resultId }
+    end
+    local pending <close> = ls.task.create()
+    pending:executeSync(function () ---@async
+        ls.capability.registered['workspace/diagnostic'].callback(servers['utf-8'], { previousResultIds = ids }, pending)
+    end)
+    assert(not pending.resolved)
+    pending:cancel()
+    assert(pending.err == ls.task.CANCELED)
+
+    local encoded = uri:gsub('%.lua$', '%%2elua')
+    local missing = uri .. '.gone'
+    local repeated = invoke('workspace/diagnostic', {
+        previousResultIds = {
+            { uri = uri, value = 'outdated' },
+            { uri = missing, value = 'deleted' },
+            { uri = encoded, value = report.resultId },
+            { uri = encoded .. '.gone', value = 'removed' },
+        },
+    }, 'utf-8')
+    local matched, cleared = 0, 0
+    for _, item in ipairs(repeated.items) do
+        if item.uri == uri then
+            matched = matched + 1
+            lt.assertEquals(item, previous)
+        elseif item.uri == missing then
+            cleared = cleared + 1
+            lt.assertEquals(item, { uri = missing, kind = 'full', items = {} })
+        end
+        assert(item.uri ~= encoded and item.uri ~= encoded .. '.gone')
+    end
+    lt.assertEquals(matched, 1)
+    lt.assertEquals(cleared, 1)
 end
 
 ---@async

@@ -37,6 +37,11 @@ print = log.debug
 require 'scope'
 ls.scope.watchFiles()
 
+collectgarbage('incremental')
+collectgarbage('param', 'pause', 125)
+collectgarbage('param', 'stepmul', 118)
+collectgarbage('param', 'stepsize', 12 * 1024)
+
 local languageServer = require 'language-server'
 ls.server = languageServer.create()
 if ls.args.SERVE_PATH then

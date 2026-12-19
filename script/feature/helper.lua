@@ -357,19 +357,14 @@ end
 ---@return Uri? aliasUri
 ---@return integer? aliasNode
 local function argumentCallback(vm, signature, index, event)
-    local source = signature.forwardedParameters
-    if source and index >= source.first then
-        index = index - source.first + 1
-        signature = source.signature
-    end
-    local slot = signature.parameters[index]
-    local uri = signature.uri
+    local declaration, slot = ls.vm.parameterOrigin(signature, index)
+    local uri = declaration.uri
     if not slot or not uri then
         return nil
     end
     local value = slot.value
     if slot.generic then
-        local constraint = signature.generics[slot.type]
+        local constraint = declaration.generics[slot.type]
         if type(constraint) ~= 'number' then
             return nil
         end

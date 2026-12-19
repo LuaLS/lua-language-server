@@ -98,11 +98,20 @@ function M:canDelegate()
     return not self.refreshTimer and not self.refreshTask and not self.fullResults
 end
 
+--- 主线程可重新收集旧报告，但不能接手已有刷新任务的文件。
+---@return boolean
+function M:canCollect()
+    local refresh = self.refreshTask
+    if self.refreshTimer then return false end
+    return not refresh or refresh.resolved and not refresh.err and self.fullResults ~= nil
+end
+
 --- 发布已核对会话和版本的后台文件结果。
 ---@param document Document
 ---@param results Feature.Diagnostic[]
 ---@return Feature.Diagnostic[]
 function M:acceptResults(document, results)
+    self.refreshTask = nil
     local vm = self.scope.vm
     self.metaEpoch = vm.metaEpoch
     self.fullResults = results

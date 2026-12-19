@@ -5,14 +5,16 @@ local M = {}
 ---@param vm VM
 ---@param types table<Uri, table<integer, boolean>>
 ---@param signature VM.Signature
----@param slot VM.SignatureEntry
+---@param position integer
 ---@return boolean
-local function matches(vm, types, signature, slot)
+local function matches(vm, types, signature, position)
+    local owner, slot = ls.vm.parameterOrigin(signature, position)
+    if not slot then return false end
     local value = slot.value
     if slot.generic then
-        local constraint = signature.generics[slot.type]
-        if type(constraint) ~= 'number' or not signature.uri then return false end
-        value = ls.vm.evaluateType(vm, signature.uri, constraint)
+        local constraint = owner.generics[slot.type]
+        if type(constraint) ~= 'number' or not owner.uri then return false end
+        value = ls.vm.evaluateType(vm, owner.uri, constraint)
     end
     local bound = ls.vm.asType(value)
     for _, declaration in ipairs(bound?.aliases or bound?.classes or {}) do
@@ -78,6 +80,7 @@ function M.each(vm, uri, ast, types, callback, getCallable, calls)
                 deadline = time.monotonic() + 8
             end
             callable = ls.vm.resolveCallable(vm, vm:evaluate(uri, callee))
+            callable = ls.vm.callSiteParameters(vm, uri, ast, callee, callable)
         end
         if not callable then goto CONTINUE end
         local method = info.isMethodCall(ast, node)
@@ -85,8 +88,8 @@ function M.each(vm, uri, ast, types, callback, getCallable, calls)
         ---@async
         ---@param signature VM.Signature
         local function inspect(signature)
-            for position, slot in ipairs(signature.parameters) do
-                if matches(vm, types, signature, slot) then
+            for position = 1, #signature.parameters do
+                if matches(vm, types, signature, position) then
                     if ls.vm.isOverloadSet(callable) then
                         ---@cast callable VM.OverloadSet
                         selected = selected or ls.util.arrayToHash(selectOverloads(vm, uri, ast, callee, callable) or {})

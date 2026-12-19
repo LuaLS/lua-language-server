@@ -16,7 +16,8 @@ local function newlineCallProvider(param, callback)
     local ast, text = param.ast, param.text
     local accessBases = {}
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.accesses) do
+        local kind = ast.kind[node]
         checkpoint()
         if isAccess(kind) then
             local base = ast.first[node]

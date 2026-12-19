@@ -11,7 +11,8 @@ local function missingGlobalDocProvider(param, callback)
     local graph = param.scope.vm:getGraph(param.uri)
     local annotations = annotationScope.get(param)
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.declarations) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind == 'function-declaration' or kind == 'global-function' then
             local target = ast.first[node]

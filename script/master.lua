@@ -1,6 +1,6 @@
 local fs      = require 'bee.filesystem'
 local time    = require 'bee.time'
-local channel = require 'bee.channel'
+local channel = require 'tools.channel'
 local thread  = require 'bee.thread'
 
 ls.threadName = 'master'
@@ -11,7 +11,7 @@ require 'runtime'
 
 fs.create_directories(fs.path(ls.env.LOG_PATH))
 
-local logChannel = channel.create('log')
+local logChannel = assert(channel.create('log'))
 
 local function writeLog(name, timeStamp, level, sourceStr, message)
     local fullMessage = '[{}][{%5s}][{}]<{}>: {}\n' % {

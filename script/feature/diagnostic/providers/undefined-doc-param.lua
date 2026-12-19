@@ -5,21 +5,20 @@ local annotationScope = require 'feature.diagnostic.annotation-scope'
 --- 收集方法声明对应的函数节点。
 ---@async
 ---@param ast LuaParser.Ast
+---@param nodes Feature.Diagnostic.Nodes
 ---@return table<integer, true>
-local function collectMethodFunctions(ast)
+local function collectMethodFunctions(ast, nodes)
     local methods = {}
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(nodes['function-declaration'] or {}) do
         checkpoint()
-        if kind == 'function-declaration' then
-            local target = ast.first[node]
-            local value = target and ast.next[target]
-            if  target
-            and value
-            and ast.kind[target] == 'method'
-            and ast.kind[value] == 'function' then
-                methods[value] = true
-            end
+        local target = ast.first[node]
+        local value = target and ast.next[target]
+        if  target
+        and value
+        and ast.kind[target] == 'method'
+        and ast.kind[value] == 'function' then
+            methods[value] = true
         end
     end
     return methods
@@ -31,7 +30,7 @@ end
 local function undefinedDocParamProvider(param, callback)
     local ast = param.ast
     local annotations = annotationScope.get(param)
-    local methods = collectMethodFunctions(ast)
+    local methods = collectMethodFunctions(ast, param.nodes)
     local checkpoint = ls.await.step(500)
     ---@param parent integer
     ---@param paramSet table<string, true>
@@ -51,7 +50,8 @@ local function undefinedDocParamProvider(param, callback)
             child = ast.next[child]
         end
     end
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.declarations) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind == 'cat-async-params' then
             local group = ast.next[node]

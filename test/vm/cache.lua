@@ -647,11 +647,15 @@ local b = {}
 function b.open(y) end
 function b.close() end
 ]])
-    local function check()
+    local function check(extra)
         local value = assert(ls.vm.evaluateNamedType(vm, 'a.lua', 'Service'))
         local records = {}
         local names = ls.vm.getTypeFieldCompletionNames(vm, value, 'a.lua', records)
-        for _, key in ipairs { 'open', 'close' } do
+        local keys = { 'open', 'close' }
+        if extra then
+            keys[3], keys[4], keys[5] = 'finish', 'inherited', 'start'
+        end
+        for _, key in ipairs(keys) do
             local full = assert(classField.record(vm, value.classes, key))
             assert(names[key] and records[key])
             lt.assertEquals(records[key].sources, full.sources)
@@ -663,11 +667,20 @@ function b.close() end
 ---@class Base
 local base = {}
 function base.close() end
+function base.inherited(value) end
 ---@class Service: Base
 local extended = {}
 function extended.finish() end
+function extended.start() end
 ]])
-    check()
+    check(true)
+    vm:publish('b.lua', snapshot.parse [[
+---@class Service
+local b = {}
+function b.close() end
+function b.inherited(other) end
+]])
+    check(true)
     vm:publish('base.lua', snapshot.parse [[
 ---@class Service
 ---@field ['open'] integer

@@ -140,6 +140,30 @@ async function cli() {
     console.log('CLI session reuse, streaming, tasks, fresh disk reads, shutdown and expiry passed')
 }
 
+function moduleReports() {
+    const dir = join(cwd, 'modules')
+    mkdirSync(join(dir, 'sample'), { recursive: true })
+    writeFileSync(join(dir, 'sample', 'init.lua'), 'return {}\n')
+    const a = join(dir, 'a.lua')
+    const b = join(dir, 'b.lua')
+    writeFileSync(a, "return require 'sample'\n")
+    writeFileSync(b, "return require 'sample.init'\n")
+    const checked = JSON.parse(run(['check', dir, '--check-level=Hint', '--json'], 1))
+    const expected = Object.entries(checked.diagnostics).flatMap(([uri, items]) =>
+        items.filter(d => d.code === 'different-requires').map(() => uri)).sort()
+    assert.deepEqual(expected.map(uri => uri.split('/').pop()), ['a.lua', 'b.lua'])
+    const id = json('open', dir).id
+    const events = run(['diagnostic', ...byId(id), '--jsonl']).trim().split('\n').map(s => JSON.parse(s))
+    const conflicts = events.filter(e => e.type === 'diagnostic' && e.diagnostic.code === 'different-requires')
+    assert.deepEqual(conflicts.map(e => e.uri).sort(), expected)
+    assert.equal(events.at(-1).type, 'done')
+    assert.ok(!events.some(e => e.diagnostic?.moduleTarget))
+    writeFileSync(b, "return require 'sample'\n")
+    const updated = json('diagnostic', ...byId(id))
+    assert.ok(!Object.values(updated.diagnostics).flat().some(d => d.code === 'different-requires'))
+    assert.deepEqual(json('close', '#' + id).stopped, [id])
+}
+
 async function editor(name, text, legacy) {
     const args = ['--log-path=' + join(cwd, text)]
     if (legacy) {
@@ -225,6 +249,7 @@ async function windows() {
 
 try {
     await cli()
+    moduleReports()
     await windows()
 } finally {
     try { json('kill') } finally {

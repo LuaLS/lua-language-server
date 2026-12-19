@@ -435,8 +435,8 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                     local prefix = 'field-write:'
                     local index = vm:getLocalClassDeclarations(declaration)
                     local matches
-                    if not index and includeWrites == 'all' then
-                        matches = vm:getClassCompletionWrites(declaration, seen)
+                    if not index and (includeWrites == 'all' or not declaration.binding) then
+                        matches = vm:getClassCompletionWrites(declaration, seen, includeWrites == 'global-and-methods')
                     end
                     index = index or matches or vm.declarations
                     for key in pairs(index) do
@@ -542,8 +542,35 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
     return names, writeOwners
 end
 
+---@class VM.ClassCompletionPlan
+---@field targets? (VM.ClassFieldTarget|false)[]
+---@field declared? table<string, true>
+
+---@param vm VM
+---@param plan VM.ClassCompletionPlan
+---@param targets (VM.ClassFieldTarget|false)[]
+---@param key string
+local function cacheWriteTargets(vm, plan, targets, key)
+    local declared = {}
+    for _, target in ipairs(targets) do
+        if not target or target.injectedOwner then return end
+        local declaration = target.declaration
+        local index = fieldIndex(vm.files[declaration.uri], declaration.node)
+        for name in pairs(index.named) do declared[name] = true end
+        local factory = declaration.factory
+        if factory then
+            local extra = fieldIndex(vm.files[factory.uri], factory.node)
+            if extra.hasIndex or extra.named[key] then return end
+            for name in pairs(extra.named) do declared[name] = true end
+        end
+    end
+    plan.targets = targets
+    plan.declared = declared
+end
+
 ---@alias VM.ClassFieldSource 'declarations'|'writes'|'annotations'
 ---@alias VM.ClassFieldOptions {
+---    completion?: VM.ClassCompletionPlan,
 ---    writing?: boolean,
 ---    prototype?: boolean,
 ---    onDirection?: fun(direction: string),
@@ -653,14 +680,17 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             visited[declaration.uri] = nodes
             local instances = nodes[declaration.node] or {}
             nodes[declaration.node] = instances
-            local instance = ls.vm.createType('class', { declaration })
-            instance.arguments = args
-            for _, other in ipairs(instances) do
-                if ls.vm.sameTypeMember(instance, other) then
-                    goto continue
+            if not args then
+                if instances.plain then goto continue end
+                instances.plain = true
+            else
+                local instance = ls.vm.createType('class', { declaration })
+                instance.arguments = args
+                for _, other in ipairs(instances) do
+                    if ls.vm.sameTypeMember(instance, other) then goto continue end
                 end
+                instances[#instances+1] = instance
             end
-            instances[#instances+1] = instance
             local injectedOwner
             if ast.kind[declaration.node] == 'cat-declareclass' then
                 for _, class in ipairs(declarations) do
@@ -677,7 +707,13 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             ::continue::
         end
     end
-    enqueue(classes, arguments)
+    local completion = options?.completion
+    local cached = not completion?.declared?[key] and completion?.targets or nil
+    if cached then
+        pendingIndexes = cached
+    else
+        enqueue(classes, arguments)
+    end
     ---@type VM.FieldOverloads?
     local methods
     for _, target in ipairs(queue) do
@@ -823,8 +859,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         return result, true, 'found'
     end
     local function findWrites()
-        if unresolvedBase or type(key) ~= 'string' then
-            return nil, false, 'unknown'
+        if unresolvedBase then return nil, false, 'unknown' end
+        if declaredOnly or type(key) ~= 'string' then
+            return nil, false, writesOnly and 'unknown' or 'missing'
         end
         local selected, selectedWrites
         local annotated = false
@@ -929,8 +966,24 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         end
         return nil, false, 'missing'
     end
-    if writesOnly then
+    if writesOnly or cached then
         return findWrites()
+    end
+    if not dynamicKey and not unresolvedBase then
+        local hasIndex = false
+        for _, target in ipairs(pendingIndexes) do
+            local declaration = target.declaration
+            if target.shape or fieldIndex(assert(vm.files[declaration.uri]), declaration.node).hasIndex then
+                hasIndex = true
+                break
+            end
+        end
+        if not hasIndex then
+            if completion and not completion.targets and #pendingIndexes > 1 and type(key) == 'string' then
+                cacheWriteTargets(vm, completion, pendingIndexes, key)
+            end
+            return findWrites()
+        end
     end
     local dynamicValues = ls.vm.createUnion()
     local dynamicKeys = { n = 0 }
@@ -1044,12 +1097,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         if not complete then
             return nil, false, 'unknown'
         end
-        if not found then
-            if not declaredOnly and not unresolvedBase and type(key) == 'string' then
-                return findWrites()
-            end
-            return nil, false, unresolvedBase and 'unknown' or 'missing'
-        end
+        if not found then return findWrites() end
 
         local sources = selected?.sources
         if onDefinitions and sources then
@@ -1171,9 +1219,11 @@ end
 ---@param both? boolean
 ---@param prototype? boolean
 ---@param publicOnly? boolean
-local function record(vm, classes, name, arguments, aliasVisits, source, both, prototype, publicOnly)
+---@param completion? VM.ClassCompletionPlan
+local function record(vm, classes, name, arguments, aliasVisits, source, both, prototype, publicOnly, completion)
     local sources, optional, accessor, readonly
     local value, resolved, status, hidden = evaluateClassField(vm, classes, name, false, arguments, {
+        completion = completion,
         prototype = prototype,
         hideNonPublic = publicOnly,
         viewWrites = publicOnly and 'all' or nil,

@@ -26,7 +26,8 @@ end
 local function provide(param, accept)
     local ast, vm, uri = param.ast, param.scope.vm, param.uri
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.annotations) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind ~= 'cat-cast' and kind ~= 'annotated-expression' then
             goto continue

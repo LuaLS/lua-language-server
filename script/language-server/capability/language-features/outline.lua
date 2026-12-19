@@ -59,8 +59,12 @@ ls.capability.register('workspace/symbol', function (server, params, task) ---@a
     local result = {}
     for _, scope in ipairs(server.scopes) do
         ls.scope.waitReady(scope.uri)
+        local checkpoint = ls.await.step(512)
         for _, uri in ipairs(ls.util.getTableKeys(scope.documents, true)) do
-            if ls.scope.find(uri) == scope and scope:testUri(uri) == 'workspace' then
+            checkpoint()
+            local candidate = scope.documents[uri]
+            if candidate and outline.mayContainSymbol(candidate, query)
+            and ls.scope.find(uri) == scope and scope:testUri(uri) == 'workspace' then
                 local ast, document = ls.feature.helper.awaitSnapshot(uri)
                 if ast and document then
                     local converter = document:makeLSPConverter(server.positionEncoding)

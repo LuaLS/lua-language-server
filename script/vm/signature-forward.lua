@@ -63,10 +63,15 @@ local function specialize(context, uri, ast, callee, signature, call, forwarding
             selected = selected or result.signature or candidate
         end
     end
-    selected = ls.vm.signatureForCall(context.vm, selected or signatures[1], false)
+    local declaration = ls.vm.signatureForCall(context.vm, signatures[1], false)
+    if selected and selected ~= signatures[1] then
+        selected = ls.vm.signatureForCall(context.vm, selected, false)
+    else
+        selected = declaration
+    end
     local instance = ls.util.tableMerge({}, signature)
     instance.forwarding = nil
-    instance.forwardedParameters = { first = forwarding.first, signature = signatures[1] }
+    instance.forwardedParameters = { first = forwarding.first, signature = declaration }
     instance.parameters = table.move(signature.parameters, 1, forwarding.first-1, 1, {})
     instance.parameters[forwarding.callback] = {
         name = signature.parameters[forwarding.callback].name,
@@ -162,4 +167,18 @@ function ls.vm.callSiteParameters(vm, uri, ast, callee, callable)
         end
         return ls.vm.createOverloadSet(result)
     end)
+end
+
+--- 按调用签名的形参位置找原始声明，转发位置沿用回调的类型参数和声明文件。
+---@param signature VM.Signature
+---@param index integer
+---@return VM.Signature
+---@return VM.SignatureEntry?
+function ls.vm.parameterOrigin(signature, index)
+    local source = signature.forwardedParameters
+    if source and index >= source.first then
+        index = index - source.first + 1
+        signature = source.signature
+    end
+    return signature, signature.parameters[index]
 end

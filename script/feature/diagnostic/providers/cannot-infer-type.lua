@@ -56,7 +56,8 @@ local function provide(param, accept)
             message = ~"Cannot infer the type of '{}'. Consider adding a type annotation." % { ast.data[node] },
         }
     end
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.bindings) do
+        local kind = ast.kind[node]
         checkpoint()
         local slot = graph.parameters[node]
         if slot and not slot.typeNode and not graph.receiverAliases[node] then

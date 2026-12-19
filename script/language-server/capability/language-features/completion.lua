@@ -104,7 +104,7 @@ ls.capability.register('textDocument/completion', function (server, params, task
     ---@param first integer
     ---@param last integer
     ---@return LSP.Range
-    local function range(first, last)
+    local function projectRange(first, last)
         if added == 0 or last <= offset then
             return converter:range(first, last)
         end
@@ -117,6 +117,18 @@ ls.capability.register('textDocument/completion', function (server, params, task
             finish.character = math.max(params.position.character, finish.character - added)
         end
         return { start = start, ['end'] = finish }
+    end
+    local previousFirst, previousLast, previousRange
+    ---@param first integer
+    ---@param last integer
+    ---@return LSP.Range
+    local function range(first, last)
+        if previousRange and previousFirst == first and previousLast == last then
+            return previousRange
+        end
+        local projected = projectRange(first, last)
+        previousFirst, previousLast, previousRange = first, last, projected
+        return projected
     end
 
     -- 将 CompletionItem[] 转换为 LSP.CompletionItem[]（用正确编码的 range 替换字节偏移）

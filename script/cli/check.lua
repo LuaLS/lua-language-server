@@ -50,8 +50,10 @@ function M.run(json)
     local results, seen = ls.json.createEmptyObject(), {}
     local count, files = 0, 0
     local converter = require 'feature.diagnostic.converter'
-    local ok, err = project.each(ls.args.CHECK, function (_, uri, document) ---@async
-        local diagnostics = ls.feature.diagnostic(uri)
+    ---@param uri Uri
+    ---@param document Document
+    ---@param diagnostics Feature.Diagnostic[]
+    local function submit(uri, document, diagnostics)
         local filtered = {}
         for _, diag in ipairs(diagnostics) do
             if diag.level <= threshold then
@@ -71,6 +73,18 @@ function M.run(json)
                 count = count + 1
             end
         end
+    end
+
+    local Scan = require 'feature.diagnostic.scan'
+    ---@type Feature.Diagnostic.Scan?
+    local scan
+    local ok, err = project.each(ls.args.CHECK, function (scope, uri, document) ---@async
+        scan = scan or Scan.new(scope)
+        return scan:visit(uri, document, submit)
+    end, function () ---@async
+        local current = scan
+        scan = nil
+        return not current or current:finish(submit)
     end)
     if not ok then
         return 2, err

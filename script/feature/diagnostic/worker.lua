@@ -44,6 +44,19 @@ local function prepare(options, report)
     end
     scope.uris = options.uris
     local vm = scope.vm
+    local index = 0
+    for _, key in ipairs(options.batches or {}) do
+        local data = native.readGraphData(options.id, key, true)
+        if not data then return nil end
+        for _, file in ipairs(serialization.unpack(data)) do
+            index = index + 1
+            local uri = options.uris[index]
+            if not uri then return nil end
+            options.files[uri], options.declarations[uri] = file[1], file[2]
+        end
+        report()
+    end
+    if options.batches and index ~= #options.uris then return nil end
     vm.fileDeclarations = options.declarations
     vm.memberPermissions = options.permissions
     vm.writeShapes = options.shapes
@@ -82,8 +95,9 @@ end
 --- 在一次性语义线程中只读本批快照，返回完整文件结果。
 ---@param bytes string
 ---@param report fun()
+---@param sendModules fun(files: Feature.ModuleFiles?)
 ---@return Feature.Diagnostic.Output?
-return function (bytes, report)
+return function (bytes, report, sendModules)
     ---@type Feature.Diagnostic.Input
     local options = serialization.unpack(bytes)
     arg = { [0] = options.root .. '/main.lua', '--locale=' .. options.locale }
@@ -107,21 +121,36 @@ return function (bytes, report)
     local scope = prepare(options, report)
     report()
     if not scope then return nil end
+    collectgarbage('param', 'pause', 115)
     local vm = scope.vm
     local results = {}
+    local diagnostic = require 'feature.diagnostic'
+    local loads = options.collectModules and {} or nil
     local sleeping = false
     ls.await.setSleepWaker(function (delay)
         sleeping = delay == 0
     end)
+    local nextFull = 0
+    local function afterFile(i, uri)
+        vm:compactGraph(uri)
+        if i % 128 == 0 and vm:releaseValues() then
+            if collectgarbage('count') >= nextFull then
+                collectgarbage('collect')
+                nextFull = collectgarbage('count') * 1.35
+            else
+                collectgarbage('step', 128)
+            end
+        end
+        report()
+    end
     local co = coroutine.create(function () ---@async
         ls.await.diagnosticBudget(vm.evaluations)
+        if options.previewModules then
+            sendModules(diagnostic.modules.preview(scope, options.jobs, afterFile))
+        end
         for i, uri in ipairs(options.jobs) do
-            results[uri] = ls.feature.diagnostic(uri)
-            vm:compactGraph(uri)
-            report()
-            if i % 256 == 0 and vm:releaseValues() then
-                collectgarbage('collect')
-            end
+            results[uri] = loads and diagnostic.collect(uri, loads) or ls.feature.diagnostic(uri)
+            afterFile(i, uri)
         end
     end)
     repeat
@@ -144,6 +173,7 @@ return function (bytes, report)
     return {
         observed = observed,
         results = results,
+        loads = loads,
         modules = vm.moduleConsumers,
         types = vm.typeQueries,
         files = vm.fileQueries,

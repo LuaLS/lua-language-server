@@ -23,7 +23,8 @@ local function undefinedFieldProvider(param, callback)
     local checkpoint = ls.await.step(500)
     local targets = writeTargets.getAsync(ast, checkpoint)
     local beforeQuery = ls.await.step(1)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.accesses) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind == 'field' or kind == 'method' then
             local key = ast.next[ast.first[node]]

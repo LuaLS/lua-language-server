@@ -39,6 +39,29 @@ do
 end
 
 do
+    local items = ls.vm.createUnion()
+    items:add(false)
+    items:add(nil)
+    for i = 1, 64 do
+        items:add(i)
+        items:add(tostring(i))
+    end
+    local copy = ls.vm.createUnion()
+    copy:add(items)
+    for i = 64, 1, -1 do
+        copy:add(i * 1.0)
+        copy:add(tostring(i))
+    end
+    copy:add(false)
+    copy:add(nil)
+    copy:add(ls.vm.createType 'integer')
+    copy:add(ls.vm.createType 'integer')
+    lt.assertEquals(items.n, 130)
+    lt.assertEquals(copy.n, 131)
+    for index = 1, items.n do lt.assertEquals(copy[index], items[index]) end
+end
+
+do
     local original = ls.vm.createUnion()
     original:add(false)
     original:add(nil)
@@ -1805,4 +1828,25 @@ return i, f, s, z, offset, j, nextPos, dynamic
         end
     end
     lt.assertEquals(expected, {})
+end
+
+do
+    local lines = {}
+    for index = 1, 32 do
+        lines[index] = "---@overload fun(event: 'event{}'): integer" % { index }
+    end
+    lines[#lines+1] = [[
+---@param event string
+---@return boolean
+local function on(event) end
+]]
+    local function result(name)
+        local vm = newVM()
+        local ast = publishCode(vm, table.concat(lines, '\n') .. "return on('{}')" % { name })
+        local value, complete = vm:evaluate('test.lua', returnRead(ast))
+        assert(complete)
+        return ls.vm.viewValue(value)
+    end
+    lt.assertEquals(result('event27'), 'integer')
+    lt.assertEquals(result('unknown'), 'boolean')
 end

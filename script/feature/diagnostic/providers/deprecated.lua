@@ -122,45 +122,39 @@ local bySnapshot = setmetatable({}, { __mode = 'k' })
 --- 大部分文件没有弃用标记，只有含标记的快照需要构建块作用域。
 ---@async
 ---@param ast LuaParser.Ast
+---@param marks integer[]
 ---@param checkpoint async fun()
 ---@return Feature.DeprecatedIndex
-local function declarations(ast, checkpoint)
+local function declarations(ast, marks, checkpoint)
     local cached = bySnapshot[ast]
     if cached then
         return cached
     end
     local methods = {}
-    local hasDeprecated = false
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(marks) do
         checkpoint()
-        if kind == 'cat-deprecated' then
-            hasDeprecated = true
-            local statement = ast.next[node]
-            local statementKind = statement and ast.kind[statement]
-            if statementKind == 'function-declaration' or statementKind == 'global-function' then
-                local target = ast.first[statement]
-                local targetKind = target and ast.kind[target]
-                if targetKind == 'field' or targetKind == 'method' then
-                    local receiver = ast.first[target]
-                    local key = receiver and ast.next[receiver]
-                    local rootName = receiver and ast.data[receiver]
-                    local keyName = key and ast.data[key]
-                    if type(rootName) == 'string' and type(keyName) == 'string' then
-                        local keys = methods[rootName]
-                        if not keys then
-                            keys = {}
-                            methods[rootName] = keys
-                        end
-                        keys[keyName] = true
+        local statement = ast.next[node]
+        local statementKind = statement and ast.kind[statement]
+        if statementKind == 'function-declaration' or statementKind == 'global-function' then
+            local target = ast.first[statement]
+            local targetKind = target and ast.kind[target]
+            if targetKind == 'field' or targetKind == 'method' then
+                local receiver = ast.first[target]
+                local key = receiver and ast.next[receiver]
+                local rootName = receiver and ast.data[receiver]
+                local keyName = key and ast.data[key]
+                if type(rootName) == 'string' and type(keyName) == 'string' then
+                    local keys = methods[rootName]
+                    if not keys then
+                        keys = {}
+                        methods[rootName] = keys
                     end
+                    keys[keyName] = true
                 end
             end
         end
     end
-    local locals, globals, fields = {}, {}, {}
-    if hasDeprecated then
-        locals, globals, fields = collectDeprecated(ast, blockScope.build(ast))
-    end
+    local locals, globals, fields = collectDeprecated(ast, blockScope.build(ast))
     local index = { locals = locals, globals = globals, fields = fields, methods = methods }
     bySnapshot[ast] = index
     return index
@@ -187,26 +181,35 @@ local function hasDeprecatedField(definitions, fieldsBySource, checkpoint)
     return false
 end
 
+---@class Feature.WorkspaceDeprecated
+---@field generation integer
+---@field fields table<Uri, table<integer, true>>
+---@field names table<string, true>
+---@field methods table<string, table<string, Uri|true>>
+
+---@type table<VM, Feature.WorkspaceDeprecated>
+local workspaceIndexes = ls.util.weakKTable()
+
 ---@async
----@param param Feature.Diagnostic.Param
----@param callback fun(diag: Feature.Diagnostic)
-local function deprecatedProvider(param, callback)
-    local ast = param.ast
-    local vm = param.scope.vm
-    local graph = vm:getGraph(param.uri)
-    local checkpoint = ls.await.step(500)
-    local current = declarations(ast, checkpoint)
+---@param vm VM
+---@param checkpoint async fun()
+---@return Feature.WorkspaceDeprecated
+local function workspaceIndex(vm, checkpoint)
+    local cached = workspaceIndexes[vm]
+    local generation = vm.generation
+    if cached and cached.generation == generation then return cached end
     local deprecatedMethods = {}
     local fieldsBySource = {}
     local fieldNames = {}
     -- 让出前复制快照引用，避免遍历期间 VM 发布或撤销文件。
     local snapshots = {}
-    for source, sourceAst in pairs(vm.files) do
-        snapshots[source] = sourceAst
+    for source, marks in pairs(vm.declarations.deprecated or {}) do
+        snapshots[source] = { ast = assert(vm.files[source]), marks = marks }
     end
-    for source, sourceAst in pairs(snapshots) do
+    for source, snapshot in pairs(snapshots) do
         checkpoint()
-        local index = declarations(sourceAst, checkpoint)
+        local sourceAst = snapshot.ast
+        local index = declarations(sourceAst, snapshot.marks, checkpoint)
         if next(index.fields) then
             fieldsBySource[source] = index.fields
             for node in pairs(index.fields) do
@@ -216,14 +219,40 @@ local function deprecatedProvider(param, callback)
                 end
             end
         end
-        if source ~= param.uri and next(index.methods) then
-            deprecatedMethods[#deprecatedMethods+1] = index.methods
+        for root, methods in pairs(index.methods) do
+            local names = deprecatedMethods[root] or {}
+            for name in pairs(methods) do
+                names[name] = names[name] and true or source
+            end
+            deprecatedMethods[root] = names
         end
     end
+    local index = { generation = generation, fields = fieldsBySource, names = fieldNames, methods = deprecatedMethods }
+    if generation == vm.generation then workspaceIndexes[vm] = index end
+    return index
+end
+
+---@type Feature.DeprecatedIndex
+local emptyIndex = { locals = {}, globals = {}, fields = {}, methods = {} }
+
+---@async
+---@param param Feature.Diagnostic.Param
+---@param callback fun(diag: Feature.Diagnostic)
+local function deprecatedProvider(param, callback)
+    local ast = param.ast
+    local vm = param.scope.vm
+    if not vm.declarations.deprecated then return end
+    local checkpoint = ls.await.step(500)
+    local workspace = workspaceIndex(vm, checkpoint)
+    local current = bySnapshot[ast] or emptyIndex
+    local deprecatedMethods = workspace.methods
+    local fieldsBySource = workspace.fields
+    local fieldNames = workspace.names
     local hasFields = next(fieldsBySource) ~= nil
-    if not hasFields and #deprecatedMethods == 0 and not next(current.locals) and not next(current.globals) then
+    if not hasFields and not next(deprecatedMethods) and not next(current.locals) and not next(current.globals) then
         return
     end
+    local graph = vm:getGraph(param.uri)
     local targets = writeTargets.getAsync(ast, checkpoint)
     local beforeQuery = ls.await.step(1)
     for node, kind in ipairs(ast.kind) do
@@ -249,17 +278,12 @@ local function deprecatedProvider(param, callback)
                     local definitions = vm:getFieldDefinitions(param.uri, node)
                     deprecated = definitions and hasDeprecatedField(definitions, fieldsBySource, checkpoint)
                 end
-                if not deprecated and #deprecatedMethods > 0 then
+                if not deprecated and next(deprecatedMethods) then
                     local root = ls.vm.fieldPathRoot(ast, node)
                     local rootName = root and ast.data[root]
                     if rootName and keyName then
-                        for _, methods in ipairs(deprecatedMethods) do
-                            checkpoint()
-                            if methods[rootName]?[keyName] then
-                                deprecated = true
-                                break
-                            end
-                        end
+                        local source = deprecatedMethods[rootName]?[keyName]
+                        deprecated = source and source ~= param.uri
                     end
                 end
             end

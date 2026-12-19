@@ -82,10 +82,17 @@ function VM:compactGraph(uri)
 end
 
 --- 空闲回收前释放可重算的值，重新压缩诊断结束后访问过的图列。
-function VM:compactIdle()
+---@async
+---@param checkpoint? async fun()
+function VM:compactIdle(checkpoint)
     if not self:releaseValues() or not packColumn then return end
+    local files = {}
     for uri in pairs(self.graphs) do
+        files[#files+1] = uri
+    end
+    for _, uri in ipairs(files) do
         self:compactGraph(uri)
+        checkpoint?()
     end
 end
 

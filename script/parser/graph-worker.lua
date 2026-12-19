@@ -8,24 +8,27 @@ local native = require 'luals.native'
 ---@field aliases? table<string, VM.Declarations>
 
 ---@class LuaParser.GraphBatch
----@field files table<Uri, { ast: LuaParser.Ast, packed?: LuaParser.PackedColumns }>
+---@field files table<Uri, { ast?: LuaParser.Ast, packed?: LuaParser.PackedColumns, key?: integer }>
 ---@field vm? VM
 
 ---@type table<integer, LuaParser.GraphBatch>
 local batches = {}
 local M = {}
 
---- 只保留已登记批次的原始快照，撤销后的解析请求不会重建批次。
+--- 已共享的快照只留索引，私有批次保留解析结果供建图。
 ---@param id integer
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param packed? LuaParser.PackedColumns
+---@param text? string
 ---@return boolean
-function M.retain(id, uri, ast, packed)
+---@return integer?
+function M.retain(id, uri, ast, packed, text)
     local batch = batches[id]
     if not batch or batch.vm or batch.files[uri] then return false end
-    batch.files[uri] = { ast = ast, packed = packed }
-    return true
+    local key = text and require 'parser.shared-snapshot'.store(id, ast, packed, text)
+    batch.files[uri] = key and { key = key } or { ast = ast, packed = packed }
+    return true, key
 end
 
 ---@param vm VM
@@ -98,7 +101,10 @@ function M.resolve(method, input)
         local file = batch.files[uri]
         batch.files[uri] = nil
         if file then
-            local data = build(vm, uri, file.ast, file.packed, id)
+            local ast, key = file.ast, file.key
+            if key then ast = require 'parser.shared-snapshot'.read(id, key) end
+            if not ast then break end
+            local data = build(vm, uri, ast, file.packed, id)
             if not data then break end
             results[uri] = input.shared and native.storeGraphData(id, data) or data
         end

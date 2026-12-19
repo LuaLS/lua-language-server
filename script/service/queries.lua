@@ -107,33 +107,47 @@ function M.diagnostic(server, request, progress, emit)
             emit { type = 'progress', current = progress.current, total = #uris }
         end
     end
+    ---@type Feature.ReportSink
+    local function submit(uri, document, diagnostics)
+        local items = converter.convert(document, diagnostics, 'utf-16')
+        if #items > 0 then
+            if request.jsonl then
+                for _, item in ipairs(items) do
+                    emit { type = 'diagnostic', uri = uri, diagnostic = item }
+                end
+            else
+                output.diagnostics[uri] = items
+            end
+            output.count = output.count + #items
+        end
+    end
+    local changed = 'Document changed during diagnosis. Retry the request.'
+    local Scan = require 'feature.diagnostic.scan'
+    ---@type table<Scope, Feature.Diagnostic.Scan>
+    local scans = {}
     report()
     for i, uri in ipairs(uris) do
-        local document = ls.scope.findDocument(uri)
-        if document then
-            local file = ls.file.get(uri)
-            if file?.clientText and file?.clientText ~= file?.serverText then output.unsaved = true end
-            local version = document.version
+        local document, scope = ls.scope.findDocument(uri)
+        if document and scope then
+            local file = document.file
+            if file.clientText and file.clientText ~= file.serverText then output.unsaved = true end
             local cached = document.diagnostic
-            local diagnostics
             if cached and cached:isCurrent(document) then
-                diagnostics = cached.fullResults
+                submit(uri, document, cached.fullResults)
+            elseif #uris == 1 then
+                local version = document.version
+                local items = ls.feature.diagnostic(uri)
+                if not IsValid(document) or document.version ~= version then return nil, changed end
+                submit(uri, document, items)
             else
-                diagnostics = ls.feature.diagnostic(uri)
+                local scan = scans[scope] or Scan.new(scope)
+                scans[scope] = scan
+                if not scan:visit(uri, document, submit) then return nil, changed end
             end
-            if not IsValid(document) or document.version ~= version then
-                return nil, 'Document changed during diagnosis. Retry the request.'
-            end
-            local items = converter.convert(document, diagnostics, 'utf-16')
-            if #items > 0 then
-                if request.jsonl then
-                    for _, item in ipairs(items) do
-                        emit { type = 'diagnostic', uri = uri, diagnostic = item }
-                    end
-                else
-                    output.diagnostics[uri] = items
-                end
-                output.count = output.count + #items
+        end
+        if i == #uris then
+            for _, scan in pairs(scans) do
+                if not scan:finish(submit) then return nil, changed end
             end
         end
         progress.current = i

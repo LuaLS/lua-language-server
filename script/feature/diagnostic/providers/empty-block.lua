@@ -55,7 +55,8 @@ local function emptyBlockProvider(param, callback)
     local ast = param.ast
     local loopKinds = { ['while'] = true, ['repeat'] = true, ['for-numeric'] = true, ['for-in'] = true }
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.declarations) do
+        local kind = ast.kind[node]
         checkpoint()
         if loopKinds[kind] then
             local block = M.blockOf(ast, node)

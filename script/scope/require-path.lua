@@ -66,6 +66,36 @@ local function expandSearcher(searcher, escaped)
     return (path:gsub('\\', '/'))
 end
 
+---@param cache Scope.VisiblePathCache
+---@param root Scope.Root
+---@param tail string
+---@return Uri[]?
+local function candidatesBySuffix(cache, root, tail)
+    local pattern = '/[^/]+/[^/]*$'
+    local suffix = tail:match(pattern)
+    local key = suffix and 'byFolder' or 'byFile'
+    local indexes = cache[key]
+    if not indexes then
+        indexes = {}
+        cache[key] = indexes
+    end
+    local index = indexes[root]
+    if not index then
+        index = {}
+        local match = suffix and pattern or '/[^/]*$'
+        for uri in pairs(root.uriSet) do
+            local part = uri:match(match)
+            if part then
+                local hits = index[part] or {}
+                hits[#hits+1] = uri
+                index[part] = hits
+            end
+        end
+        indexes[root] = index
+    end
+    return index[suffix or tail:match('/[^/]*$')]
+end
+
 ---@param self Scope
 ---@param path string
 ---@param searchers string[]
@@ -81,7 +111,8 @@ local function collectCandidates(self, path, searchers, strict, metaNames)
         local fspath = expandSearcher(searcher, escaped)
         local tail = '/' .. ls.uri.encode(fspath):gsub('^file:[/]*', '')
         for _, root in ipairs(self.roots) do
-            for uri in pairs(root.uriSet) do
+            local group = candidatesBySuffix(self.visiblePathCache, root, tail)
+            for _, uri in ipairs(group or {}) do
                 if not seen[uri] and not metaNames[uri]
                 and ls.util.stringEndWith(uri, tail) then
                     local relative = uri:sub(#root.uri + 1):sub(1, -#tail)
@@ -116,6 +147,8 @@ local function pathCache(self, searchers, strict, separator)
     end
     if cache.moduleGeneration ~= self.vm.moduleGeneration then
         cache.moduleGeneration = self.vm.moduleGeneration
+        cache.byFolder = nil
+        cache.byFile = nil
         cache.modules = nil
         for uri in pairs(cache.metaNames) do
             cache.data[uri] = nil

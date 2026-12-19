@@ -91,7 +91,7 @@ local function awaitInSyncProvider(param, callback)
     end
     visit(ast.root)
 
-    for node in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.calls) do
         checkpoint()
         local owner = owners[node]
         if owner and not asyncArguments[owner] then

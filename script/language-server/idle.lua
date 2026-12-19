@@ -25,29 +25,75 @@ function M:getIdleTime()
     return (time.monotonic() - since) / 1000, since
 end
 
---- 每段空闲至多检查一次堆增长，合并各工作区的全量回收请求。
+local sliceMS = 4
+local stepInterval = 0.008
+
+---@param server LanguageServer
+---@return fun(): boolean
+local function collector(server)
+    local deadline = 0
+    ---@async
+    local function checkpoint()
+        if time.monotonic() >= deadline then
+            coroutine.yield(false)
+        end
+    end
+    local resume = coroutine.wrap(function () ---@async
+        for _, scope in ipairs(server.scopes) do
+            scope.vm?:compactIdle(checkpoint)
+            checkpoint()
+        end
+        for _ = 1, 2 do
+            repeat
+                local finished = collectgarbage('step', 0)
+                checkpoint()
+            until finished
+        end
+        native.trimHeap?()
+        return true
+    end)
+    return function ()
+        deadline = time.monotonic() + sliceMS
+        return resume()
+    end
+end
+
+--- 合并各工作区的回收请求，只有同一段空闲才继续上一轮压缩和回收。
 function M:startIdleGC()
     local baseline = collectgarbage('count')
     local checked
-    self.idleGCTimer = ls.timer.loop(1, function ()
+    local start, before, last = 0, 0, 0
+    ---@type (fun(): boolean)?
+    local advance
+
+    local function poll()
+        if self.status == 'shutdown' then return end
         local seconds, since = self:getIdleTime()
-        if seconds < idleSeconds or since == checked then
-            return
+        if advance and since ~= checked then
+            advance = nil
         end
-        checked = since
-        local before = collectgarbage('count')
-        if not self.pendingFullGC and before - baseline < math.max(minGrowthKB, baseline / 4) then
-            return
+        if seconds >= idleSeconds and since ~= checked then
+            checked = since
+            before = collectgarbage('count')
+            if self.pendingFullGC or before - baseline >= math.max(minGrowthKB, baseline / 4) then
+                self.pendingFullGC = true
+                start = time.monotonic()
+                last = 0
+                advance = collector(self)
+            end
         end
-        self.pendingFullGC = nil
-        local start = time.monotonic()
-        for _, scope in ipairs(self.scopes) do
-            scope.vm?:compactIdle()
+        local step = advance
+        if step and time.monotonic() > last then
+            local finished = step()
+            last = time.monotonic()
+            if finished then
+                advance = nil
+                self.pendingFullGC = nil
+                baseline = collectgarbage('count')
+                log.info('[Idle GC] {%.2f} -> {%.2f} MiB in {} ms' % { before / 1024, baseline / 1024, last - start })
+            end
         end
-        collectgarbage('collect')
-        native.trimHeap?()
-        local elapsed = time.monotonic() - start
-        baseline = collectgarbage('count')
-        log.info('[Idle GC] {%.2f} -> {%.2f} MiB in {} ms' % { before / 1024, baseline / 1024, elapsed })
-    end)
+        self.idleGCTimer = ls.timer.wait(advance and stepInterval or 1, poll)
+    end
+    self.idleGCTimer = ls.timer.wait(1, poll)
 end

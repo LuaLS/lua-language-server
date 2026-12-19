@@ -934,6 +934,25 @@ end
 
 ---@param signature VM.Signature
 ---@param arguments VM.ValuePack
+---@param contextArgument? integer
+---@return boolean
+local function differentLiteral(signature, arguments, contextArgument)
+    local fixed = arguments.variadic and arguments.n - 1 or arguments.n
+    for index = 1, fixed do
+        local actual = arguments[index]
+        if index ~= contextArgument and type(actual) == 'string' then
+            local parameter = ls.vm.signatureParameterAt(signature, index)
+            if parameter and not parameter.generic and not parameter.expression
+            and type(parameter.value) == 'string' and parameter.value ~= actual then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+---@param signature VM.Signature
+---@param arguments VM.ValuePack
 ---@param checkExpression? VM.CheckExpression
 ---@param resolveGeneric? fun(signature: VM.Signature, parameter: VM.SignatureEntry): VM.Value?, boolean
 ---@param strict? boolean
@@ -1164,11 +1183,13 @@ local function selectOverloadSignatures(signatures, arguments, checkExpression, 
     local candidates = {}
     local specialBySignature = {}
     for _, signature in ipairs(feasible) do
+        if #feasible > 8 and differentLiteral(signature, arguments, contextArgument) then goto continue end
         local matched, special = matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument, nonEmpty, integerLiterals)
         if matched then
             candidates[#candidates+1] = signature
             specialBySignature[signature] = special
         end
+        ::continue::
     end
     if #candidates == 0 then
         return (strict or contextArgument) and {} or ls.vm.preferLiteralSignatures(signatures, arguments)

@@ -17,7 +17,7 @@ function M.store(id, ast, packed, text)
         local data, pool
         if packed and packed[name] then
             data = packed[name]
-        elseif values[name] and count >= 256 then
+        elseif values[name] and count >= 48 then
             pool, data = native.packSnapshotColumn(value, count, name == 'positions')
         end
         if not data and (indices[name] or values[name]) and type(value) == 'table' and getmetatable(value) then

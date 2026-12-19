@@ -330,3 +330,89 @@ end
     publishCode(vm, 'init.lua', root .. set)
     expect(read, '42')
 end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'class.lua', [[
+---@class Host
+host = {}
+]])
+    publishCode(vm, 'methods.lua', [[
+function host:install()
+    self.active = true
+end
+]])
+    publishCode(vm, 'value.lua', 'host.port = 80')
+    publishCode(vm, 'other.lua', [[
+local other = {}
+function other:installOther()
+    self.unrelated = 1
+end
+]])
+    local use = publishCode(vm, 'use.lua', '---@type Host\nlocal instance\nreturn instance')
+    local function names()
+        local value = vm:evaluate('use.lua', returnRead(use))
+        return ls.vm.getTypeFieldCompletionNames(vm, value, 'use.lua')
+    end
+    local cold = names()
+    assert(cold.install and cold.active and cold.port and not cold.unrelated)
+    lt.assertEquals(vm.graphs['other.lua'], nil)
+    assert(vm:getGraph('other.lua'))
+    publishCode(vm, 'value.lua', 'host.port = 81')
+    lt.assertEquals(names(), cold)
+    vm:publish('methods.lua', nil)
+    local current = names()
+    assert(current.port and not current.active and not current.install)
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'host.lua', [[
+---@class SharedHost
+_ENV.host = {}
+]])
+    publishCode(vm, 'noise.lua', [[
+local other = {}
+function other:install()
+    self.active = false
+end
+]])
+    publishCode(vm, 'method.lua', [[
+function host:install()
+    self.active = true
+end
+]])
+    local use = publishCode(vm, 'view.lua', '---@type SharedHost\nlocal instance\nreturn instance')
+    local function writes()
+        local value = assert(ls.vm.asType(vm:evaluate('view.lua', returnRead(use))))
+        local class = assert(value.classes)[1]
+        return vm:getClassFieldWrites(class, 'active')
+    end
+    local first = assert(writes())
+    assert(first['method.lua'] and not first['noise.lua'])
+    assert(not vm.graphs['noise.lua'])
+    publishCode(vm, 'method.lua', 'local host = {}\nhost.active = false')
+    lt.assertEquals(writes(), nil)
+    publishCode(vm, 'member.lua', 'host.active = true')
+    assert(assert(writes())['member.lua'])
+end
+
+do
+    local vm = newVM()
+    publishCode(vm, 'root.lua', [[
+App = {}
+---@class Pane
+App.Pane = {}
+]])
+    publishCode(vm, 'method.lua', 'function App.Pane:open() end')
+    publishCode(vm, 'member.lua', 'App.Pane.ready = true')
+    publishCode(vm, 'other.lua', 'Elsewhere.Pane.ready = true')
+    publishCode(vm, 'shadow.lua', 'local App = { Pane = {} }\nApp.Pane.ready = false')
+    local declaration = { uri = 'root.lua', node = assert(vm:getClassDeclarations('Pane'))['root.lua'][1] }
+    local writes = vm:getClassCompletionWrites(declaration, {}, true)
+    local ready = assert(writes['field-write:ready'])
+    assert(ready['member.lua'] and not ready['other.lua'] and not ready['shadow.lua'])
+    assert(writes['field-write:open']['method.lua'])
+    vm:publish('member.lua', nil)
+    assert(not vm:getClassFieldWrites(declaration, 'ready', true))
+end

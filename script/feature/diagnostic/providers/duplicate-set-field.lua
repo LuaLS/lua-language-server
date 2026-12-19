@@ -110,7 +110,8 @@ local function duplicateSetField(param, callback)
             current = ast.next[current]
         end
     end
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.declarations) do
+        local kind = ast.kind[node]
         checkpoint()
         if node == ast.root or kind == 'block' then
             pending = {}

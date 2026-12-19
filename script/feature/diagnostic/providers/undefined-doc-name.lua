@@ -6,11 +6,13 @@ local docType = require 'feature.diagnostic.doc-type'
 ---@async
 ---@param ast LuaParser.Ast
 ---@param blocks Feature.Diagnostic.BlockScope
+---@param nodes Feature.Diagnostic.Nodes
 ---@return table<integer, { name: string, start: integer }[]>
-local function collectGenerics(ast, blocks)
+local function collectGenerics(ast, blocks, nodes)
     local generics = {}
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(nodes.annotations) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind == 'cat-generics' or kind == 'cat-generic' then
             local entry = ast.first[node]
@@ -101,7 +103,7 @@ local function undefinedDocNameProvider(param, callback)
     local vm, uri = param.scope.vm, param.uri
     local types = docType.fileTypes(ast)
     local blocks = blockScope.get(param)
-    local generics = collectGenerics(ast, blocks)
+    local generics = collectGenerics(ast, blocks, param.nodes)
     local compactParts = {}
     local counts = {}
     local shorthand = {}
@@ -118,7 +120,8 @@ local function undefinedDocNameProvider(param, callback)
 
     local skipRanges = {}
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.annotations) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind == 'class' then
             for _, base in ipairs(docType.classBases(ast, node)) do

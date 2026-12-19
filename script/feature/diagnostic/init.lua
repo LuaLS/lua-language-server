@@ -16,12 +16,14 @@ local track = require 'feature.diagnostic.generation'
 ---@field finish integer
 ---@field message string
 ---@field data? string
+---@field moduleTarget? Uri # 工作区诊断汇总前的候选目标
 ---@field fromParser? true
 ---@field tags? LSP.DiagnosticTag[]
 ---@field related? Feature.Diagnostic.Related[]
 ---@field linkedStart? integer # 同一诊断的另一处位置，任意一处抑制时两处一起隐藏
 
 ---@class Feature.Diagnostic.Param
+---@field moduleFiles? Feature.ModuleFiles
 ---@field comparisons? table
 ---@field uri Uri
 ---@field scope Scope
@@ -33,6 +35,8 @@ local track = require 'feature.diagnostic.generation'
 ---@field getCallable async fun(node: integer): VM.Value?
 ---@field parameterOverloads? table<integer, VM.OverloadSet>
 ---@field blocks? Feature.Diagnostic.BlockScope
+---@field unreachable? table<integer, boolean>
+---@field unreachableReads? table<integer, boolean>
 ---@field globals? Feature.Diagnostic.GlobalScope
 ---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
 ---@field text string
@@ -143,13 +147,59 @@ end
 ---@field [string] integer[]
 ---@field calls integer[]
 ---@field assignments integer[]
+---@field accesses integer[]
+---@field declarations integer[]
+---@field annotations integer[]
+---@field bindings integer[]
+
+local nodeGroups = {
+    ['field'] = 'accesses',
+    ['method'] = 'accesses',
+    ['index'] = 'accesses',
+    ['safe-field'] = 'accesses',
+    ['safe-method'] = 'accesses',
+    ['safe-index'] = 'accesses',
+    ['call'] = 'accesses',
+    ['chunk'] = 'declarations',
+    ['block'] = 'declarations',
+    ['do'] = 'declarations',
+    ['function'] = 'declarations',
+    ['for-numeric'] = 'declarations',
+    ['for-in'] = 'declarations',
+    ['while'] = 'declarations',
+    ['repeat'] = 'declarations',
+    ['if'] = 'declarations',
+    ['function-declaration'] = 'declarations',
+    ['global-function'] = 'declarations',
+    ['cat-async-params'] = 'declarations',
+    ['class'] = 'annotations',
+    ['cat-declareclass'] = 'annotations',
+    ['cat-cast'] = 'annotations',
+    ['annotated-expression'] = 'annotations',
+    ['cat-alias'] = 'annotations',
+    ['cat-generics'] = 'annotations',
+    ['cat-generic'] = 'annotations',
+    ['cat-field'] = 'annotations',
+    ['cat-subtract'] = 'annotations',
+    ['cat-call'] = 'annotations',
+    ['cat-operator'] = 'annotations',
+    ['name'] = 'bindings',
+    ['param'] = 'bindings',
+}
 
 ---@async
 ---@param ast LuaParser.Ast
 ---@return Feature.Diagnostic.Nodes
 local function indexNodes(ast)
     local calls, assignments = {}, {}
-    local nodes = { calls = calls, assignments = assignments }
+    local nodes = {
+        calls = calls,
+        assignments = assignments,
+        accesses = {},
+        declarations = {},
+        annotations = {},
+        bindings = {},
+    }
     local checkpoint = ls.await.step(500)
     for node, kind in ipairs(ast.kind) do
         checkpoint()
@@ -159,6 +209,11 @@ local function indexNodes(ast)
             nodes[kind] = group
         end
         group[#group+1] = node
+        local name = nodeGroups[kind]
+        if name then
+            local related = nodes[name]
+            related[#related+1] = node
+        end
         if kind == 'call' or kind == 'safe-call' then
             calls[#calls+1] = node
         elseif kind == 'local' or kind == 'global' or kind == 'assign' then
@@ -225,8 +280,9 @@ end
 ---@async
 ---@param uri Uri
 ---@param partialPush? fun(item: Feature.Diagnostic)
+---@param moduleFiles? Feature.ModuleFiles
 ---@return Feature.Diagnostic[]
-function ls.feature.diagnostic(uri, partialPush)
+local function diagnose(uri, partialPush, moduleFiles)
     local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
     if not snapshot or not document or not scope then
         return {}
@@ -271,6 +327,7 @@ function ls.feature.diagnostic(uri, partialPush)
         nodes    = indexNodes(snapshot),
         comparisons = comparisons(scope.config, uri),
         getCallable = getCallable,
+        moduleFiles = moduleFiles,
         positionConverter = positionConverter,
         errors   = snapshot.errors,
         text     = text,
@@ -327,6 +384,24 @@ function ls.feature.diagnostic(uri, partialPush)
         return (not define.diagnosticDatas[name] or define.metaRules[name]) and acceptsFile(scope, uri, name, opened)
     end)
     return results
+end
+
+--- 立即取得当前文件包含跨文件检查的完整诊断。
+---@async
+---@param uri Uri
+---@param partialPush? fun(item: Feature.Diagnostic)
+---@return Feature.Diagnostic[]
+function ls.feature.diagnostic(uri, partialPush)
+    return diagnose(uri, partialPush)
+end
+
+--- 在工作区遍历中收集文件报告，模块候选留待本批结束时核对。
+---@async
+---@param uri Uri
+---@param files Feature.ModuleFiles
+---@return Feature.Diagnostic[]
+local function collect(uri, files)
+    return diagnose(uri, nil, files)
 end
 
 local syntax = require 'feature.diagnostic.providers.syntax'
@@ -428,7 +503,7 @@ require 'feature.diagnostic.providers.unknown-cast-variable'
 require 'feature.diagnostic.providers.cast-type-mismatch'
 require 'feature.diagnostic.providers.cannot-infer-type'
 require 'feature.diagnostic.providers.ambiguity-1'
-require 'feature.diagnostic.providers.different-requires'
+local modules = require 'feature.diagnostic.providers.different-requires'
 require 'feature.diagnostic.providers.newline-call'
 require 'feature.diagnostic.providers.newfield-call'
 require 'feature.diagnostic.providers.undefined-doc-name'
@@ -463,3 +538,5 @@ require 'feature.diagnostic.providers.assign-type-mismatch'
 require 'feature.diagnostic.providers.param-type-mismatch'
 require 'feature.diagnostic.providers.return-type-mismatch'
 require 'feature.diagnostic.providers.undefined-global'
+
+return { collect = collect, finish = modules.finish, modules = modules }

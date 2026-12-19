@@ -503,6 +503,8 @@ function VM:collectDeclarations(ast, matchName)
                 binding = ast.next[binding]
                 value = ast.next[value]
             end
+        elseif kind == 'cat-deprecated' then
+            add('deprecated', nodeId)
         elseif kind == 'cat-alias' then
             local name, fileLocal = annotationName(ast, nodeId)
             if name and not fileLocal then
@@ -1971,8 +1973,12 @@ local function directGlobalWrites(vm, name)
     if not candidates then return nil end
     indexed = {}
     for source, nodes in pairs(candidates) do
-        local writes = assert(vm:getBindings(source)).globalWrites
+        local ast = assert(vm.files[source])
+        local writes
         for _, node in ipairs(nodes) do
+            if ast.kind[node] == 'name' or environmentName(ast, node) == name then
+                writes = writes or assert(vm:getBindings(source)).globalWrites
+            end
             if writes?[node] then
                 local direct = indexed[source] or {}
                 direct[#direct+1] = node
@@ -2513,6 +2519,39 @@ function VM:getLocalClassDeclarations(class)
     return nil
 end
 
+---@param vm VM
+---@param owner Uri
+---@return table<Uri, true>
+local function classWriteSources(vm, owner)
+    local index = vm.classWriteSources or {}
+    if index[owner] then return index[owner] end
+    local graph = assert(vm:getBindings(owner))
+    local ast = assert(vm.files[owner])
+    local sources = { [owner] = true }
+    local function include(name, direct)
+        local key = 'global:' .. name
+        local function add(declarations)
+            for source in pairs(declarations or {}) do
+                local roots = rawget(vm.graphs, source)?.fieldWriteRoots
+                if not direct or not roots or roots[key] then sources[source] = true end
+            end
+        end
+        add(vm:getDeclarations(key))
+        add(vm:getDeclarations('global-member:' .. name))
+    end
+    for binding in pairs(graph.classTypes) do
+        if graph.globalWrites[binding] then
+            local name = environmentName(ast, binding) or ast.data[binding]
+            if type(name) == 'string' then include(name, true) end
+        end
+        local field = graph.globalFieldWritesByNode?[binding]
+        if field then include(field.name, false) end
+    end
+    index[owner] = sources
+    vm.classWriteSources = index
+    return sources
+end
+
 ---@param self VM
 ---@param class VM.TypeDeclaration
 ---@param name string
@@ -2531,9 +2570,12 @@ local function classFieldWrites(self, class, name, includeGlobalPaths, prototype
     local exact = classInitializer.isExact(classAst, class.node)
     local results = {}
     local candidates = localIndex and { [class.uri] = localIndex[key] } or subset or self:getDeclarations(key)
+    if not candidates then return nil end
     local declarations = self.fileDeclarations[class.uri]
-    for source, nodes in pairs(candidates or {}) do
-        if not fileLocal or source == class.uri then
+    local sources = not localIndex and not subset and not class.binding
+                and classWriteSources(self, class.uri)
+    for source, nodes in pairs(candidates) do
+        if source == class.uri or not fileLocal and (not sources or sources[source]) then
             local ast = assert(self.files[source])
             local graph
             for _, target in ipairs(nodes) do
@@ -2592,46 +2634,14 @@ function VM:getClassFieldWrites(class, name, includeGlobalPaths, prototype)
     return classFieldWrites(self, class, name, includeGlobalPaths, prototype)
 end
 
----@param vm VM
----@param owner Uri
----@return table<Uri, true>
-local function completionSources(vm, owner)
-    local index = vm.completionWriteSources
-    if not index then
-        index = { globals = {}, pending = {} }
-        for source in pairs(vm.fileDeclarations) do index.pending[source] = true end
-        vm.completionWriteSources = index
-    end
-    local sources = { [owner] = true }
-    for source in pairs(index.pending) do
-        local roots = vm.graphs[source]?.fieldWriteRoots
-        if roots then
-            index.pending[source] = nil
-            for key in pairs(roots) do
-                local group = index.globals[key] or {}
-                group[source] = true
-                index.globals[key] = group
-            end
-        else
-            sources[source] = true
-        end
-    end
-    for key in pairs(vm.fileDeclarations[owner] or {}) do
-        local group = index.globals[key]
-        if group then
-            for source in pairs(group) do sources[source] = true end
-        end
-    end
-    return sources
-end
-
---- 筛选可能写入共享类的文件，保留当前文件及尚未建图的来源。
+--- 从类的声明文件及同名全局对象的扩展中收集补全和预览的写入。
 ---@param class VM.TypeDeclaration
 ---@param seen table<string, boolean>
+---@param includeGlobalPaths? boolean
 ---@return table<string, VM.Declarations>
-function VM:getClassCompletionWrites(class, seen)
+function VM:getClassCompletionWrites(class, seen, includeGlobalPaths)
     local candidates = {}
-    for source in pairs(completionSources(self, class.uri)) do
+    for source in pairs(classWriteSources(self, class.uri)) do
         for key, nodes in pairs(self.fileDeclarations[source] or {}) do
             if key:sub(1, 12) == 'field-write:' and not seen[key:sub(13)] then
                 local group = candidates[key] or {}
@@ -2642,7 +2652,7 @@ function VM:getClassCompletionWrites(class, seen)
     end
     local results = {}
     for key, group in pairs(candidates) do
-        results[key] = classFieldWrites(self, class, key:sub(13), false, nil, group)
+        results[key] = classFieldWrites(self, class, key:sub(13), includeGlobalPaths, nil, group)
     end
     return results
 end

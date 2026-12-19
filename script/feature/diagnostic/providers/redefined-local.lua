@@ -5,8 +5,9 @@ local guide = require 'parser.guide'
 --- 收集每个块直接声明的局部名，含参数与循环变量。
 ---@async
 ---@param ast LuaParser.Ast
+---@param nodes Feature.Diagnostic.Nodes
 ---@return table<integer, Feature.Diagnostic.Declaration[]>
-local function collectDeclarations(ast)
+local function collectDeclarations(ast, nodes)
     local declarations = {}
     local checkpoint = ls.await.step(500)
 
@@ -52,7 +53,8 @@ local function collectDeclarations(ast)
     end
 
     scanBlock(ast.root)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(nodes.declarations) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind == 'block' or kind == 'do' then
             scanBlock(node)
@@ -115,7 +117,7 @@ end
 local function redefinedLocalProvider(param, callback)
     local ast = param.ast
     local checkpoint = ls.await.step(500)
-    for _, declarations in pairs(collectDeclarations(ast)) do
+    for _, declarations in pairs(collectDeclarations(ast, param.nodes)) do
         checkpoint()
         table.sort(declarations, function (a, b)
             return a.start < b.start

@@ -349,6 +349,38 @@ end
     assert(count == 1)
 end)
 
+TEST_FRAME([=[
+---@alias PathKey string
+---@alias OtherKey string
+---@generic T: PathKey
+---@param path T
+local function loadPath(path) end
+local api = {}
+---@param path PathKey
+function api:load(path) end
+---@param path OtherKey
+local function other(path) end
+---@overload fun<...P>(callback: fun(...P), ...P): boolean
+local function invoke(...) end
+invoke(loadPath, 'one')
+invoke(api.load, api, 'two')
+invoke(other, 'other')
+--[[@@@diagnostic forwarded-paths { status = 'Any' }
+for call, index in callsWithType('PathKey') do
+    local arg = call:arg(index)
+    push(arg:range(), index .. '/' .. arg:viewLiteral())
+end
+]]
+]=], function (_, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.diagnostic(uri)) do
+        assert(item.code ~= 'metaprogram', item.message)
+        if item.code == 'forwarded-paths' then found[#found+1] = item.message end
+    end
+    table.sort(found)
+    lt.assertEquals(found, { '2/one', '3/two' })
+end)
+
 do
     local clock = require 'luals.native'
     local wall = clock.wall

@@ -145,6 +145,7 @@ local other = {}
 ---@field second integer
 local other = {}
 ]], 1)
+    check((active:gsub('%-%-%-@deprecated', '')), 0)
     check(active, 0)
     scope.vm:publish(source, nil)
 end)
@@ -908,6 +909,13 @@ expectDiagnostics([[
 ---@field on fun(eventName: string, cb: function)
 ---@field on fun(eventName: '"died"', cb: fun(i: integer))
 ]], {}, nil, 'doc-duplicate-field')
+
+expectDiagnostics([[
+---@class Bus
+---@field <?on?> fun(self: self, event: 'open', f: fun(id: integer))
+---@field on fun(self: self, event: 'close', f: fun(id: integer))
+---@field <?on?> fun(self: self, name: 'open', cb: fun(index: integer))
+]], { 'doc-duplicate-field', 'doc-duplicate-field' }, nil, 'doc-duplicate-field', true)
 
 expectDiagnostics([[
 ---@class Returns

@@ -75,6 +75,22 @@ local function sameFunctionType(ast, left, right, checkpoint)
     return true
 end
 
+---@param ast LuaParser.Ast
+---@param node integer
+---@return string?
+local function firstStringParameter(ast, node)
+    local group = ast.first[node]
+    while group and ast.kind[group] == 'cat-generics' do group = ast.next[group] end
+    if not group or ast.kind[group] ~= 'cat-params' then return nil end
+    local entry = ast.first[group]
+    while entry do
+        local value = ast.first[entry]
+        if ast.kind[value] == 'cat-entry-name' then value = ast.next[value] end
+        if ast.kind[value] == 'cat-string' then return ast.data[value] end
+        entry = ast.next[entry]
+    end
+end
+
 ---@async
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
@@ -82,11 +98,12 @@ local function duplicateDocFieldProvider(param, callback)
     local ast = param.ast
     local reported = {}
     local checkpoint = ls.await.step(500)
-    for node, kind in ipairs(ast.kind) do
+    for _, node in ipairs(param.nodes.annotations) do
+        local kind = ast.kind[node]
         checkpoint()
         if kind == 'class' or kind == 'cat-declareclass' then
             local group = ast.annotationGroups[node]
-            ---@type table<string, { key: integer, start: integer, finish: integer, direction?: string, functionType?: integer }[]>
+            ---@type table<string, { key: integer, start: integer, finish: integer, direction?: string, literal?: string, functionType?: integer }[]>
             local groups = {}
             local annotation = ast.next[node]
             while group and annotation and ast.annotationGroups[annotation] == group
@@ -108,7 +125,8 @@ local function duplicateDocFieldProvider(param, callback)
                                 local start, finish = guide.getRange(ast, keyNode)
                                 list[#list+1] = {
                                     key          = keyNode,
-                                direction = ast.data[annotation],
+                                    direction    = ast.data[annotation],
+                                    literal      = value and ast.kind[value] == 'cat-function' and firstStringParameter(ast, value) or nil,
                                     start        = start,
                                     finish       = finish,
                                     functionType = value and ast.kind[value] == 'cat-function' and value or nil,
@@ -127,6 +145,7 @@ local function duplicateDocFieldProvider(param, callback)
                         for otherIndex, candidate in ipairs(list) do
                             checkpoint()
                             if index ~= otherIndex
+                            and item.literal == candidate.literal
                             and not (item.direction == 'set' and candidate.direction == 'get')
                             and not (item.direction == 'get' and candidate.direction == 'set') then
                                 local itemFunctionType = item.functionType

@@ -22,7 +22,7 @@ local function parse(input)
     local zone <close> = ls.tracy and ls.tracy.zone('parser.parse')
     local ast = snapshot.parse(input.text, input.options)
     local count = #ast.kind
-    if not native.packIndices or count < 256 then
+    if not native.packIndices or count < (input.shared and 48 or 256) then
         return ast
     end
     local packed = {}
@@ -44,12 +44,13 @@ end
 local function resolve(method, input)
     if method == 'parse' then
         local ast, packed = parse(input)
-        if input.batch and require 'parser.graph-worker'.retain(input.batch, input.uri, ast, packed) then
-            if input.shared then
-                local key = require 'parser.shared-snapshot'.store(input.batch, ast, packed, input.text)
+        if input.batch then
+            local text = input.shared and input.text or nil
+            local retained, key = require 'parser.graph-worker'.retain(input.batch, input.uri, ast, packed, text)
+            if retained then
                 if key then return key, nil, ls.threadName end
+                return ast, packed, ls.threadName
             end
-            return ast, packed, ls.threadName
         end
         return ast, packed
     end

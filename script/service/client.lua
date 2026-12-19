@@ -1,5 +1,6 @@
 local platform = require 'bee.platform'
 local subprocess = require 'bee.subprocess'
+local native = require 'luals.native'
 local time = require 'bee.time'
 local thread = require 'bee.thread'
 local registry = require 'service.registry'
@@ -9,37 +10,50 @@ local M = {}
 local function launch(root, request)
     local id, reason = registry.nextId(root, 'session')
     if not id then return nil, reason end
-    if platform.os == 'windows' and not require 'luals.native'.releaseStdio then
+    local windows = platform.os == 'windows'
+    if windows and not native.releaseStdio
+    or not windows and not native.spawnDetached then
         return nil, 'Rebuild the LuaLS executable to enable detached sessions.'
     end
-    local stdio
-    if platform.os ~= 'windows' then stdio = false end
     local logPath = root .. '/logs/' .. id
-    local child, err = subprocess.spawn {
-        require 'bee.sys'.exe_path(),
+    local exe, pathError = require 'bee.sys'.exe_path()
+    if not exe then return nil, pathError end
+    local args = {
         '--serve-path=' .. request.path,
         '--serve-id=' .. id,
         '--livetime=' .. (request.livetime or 600),
         '--log-path=' .. logPath,
         request.config and '--config-path=' .. request.config or nil,
-        stdin = stdio, stdout = stdio, stderr = stdio,
-        detached = true, console = 'disable', hideWindow = true,
     }
-    if not child then return nil, tostring(err) end
+    local child, pid
+    if windows then
+        child, reason = subprocess.spawn {
+            exe, args, detached = true, console = 'disable', hideWindow = true,
+        }
+        if not child then return nil, tostring(reason) end
+        pid = child:get_id()
+    else
+        pid = native.spawnDetached(exe:string(), table.unpack(args))
+        if not pid then return nil, 'Cannot launch the background session.' end
+    end
+    local function running()
+        if child then return child:is_running() end
+        return native.processAlive(pid)
+    end
     local deadline = time.monotonic() + 15000
     repeat
-        if not child:is_running() then
-            child:wait()
+        if not running() then
+            child?:wait()
             return nil, 'Session failed to start. See ' .. logPath .. '/service.log'
         end
         local session = ipc.request(root, id, { command = 'status' }, nil, 1000)
-        if session and session.pid == child:get_id() then
-            child:detach()
+        if session and session.pid == pid then
+            child?:detach()
             return session
         end
         thread.sleep(20)
     until time.monotonic() >= deadline
-    child:detach()
+    child?:detach()
     return nil, 'Timed out starting session #' .. id
 end
 

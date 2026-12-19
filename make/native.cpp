@@ -1,7 +1,10 @@
 #include <chrono>
 #include <cstdio>
 #if !defined(_WIN32)
+#include <cerrno>
+#include <csignal>
 #include <fcntl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 #include <cstdint>
@@ -105,6 +108,79 @@ int closeOnExec(lua_State* L) {
     const int fd = stream && stream->closef && stream->f ? fileno(stream->f) : -1;
     const int flags = fd >= 0 ? fcntl(fd, F_GETFD) : -1;
     lua_pushboolean(L, flags >= 0 && fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0);
+    return 1;
+}
+
+pid_t startDetached(char* const argv[]) {
+    constexpr ssize_t pidSize = sizeof(pid_t);
+    int channel[2];
+    if (pipe(channel) < 0) return -1;
+    const pid_t launcher = fork();
+    if (launcher == 0) {
+        close(channel[0]);
+        if (setsid() < 0) _exit(1);
+        const pid_t child = fork();
+        if (child < 0) _exit(1);
+        if (child == 0) {
+            close(channel[1]);
+            const int fd = open("/dev/null", O_RDWR);
+            if (fd < 0 || dup2(fd, STDIN_FILENO) < 0 || dup2(fd, STDOUT_FILENO) < 0 || dup2(fd, STDERR_FILENO) < 0) {
+                _exit(1);
+            }
+            if (fd > STDERR_FILENO) close(fd);
+            execv(argv[0], argv);
+            _exit(1);
+        }
+        ssize_t written;
+        do {
+            written = write(channel[1], &child, sizeof(child));
+        } while (written < 0 && errno == EINTR);
+        _exit(written == pidSize ? 0 : 1);
+    }
+    close(channel[1]);
+    pid_t child = -1;
+    if (launcher > 0) {
+        int status;
+        pid_t waited;
+        do {
+            waited = waitpid(launcher, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        const bool reaped = waited == launcher && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (reaped || (waited < 0 && errno == ECHILD)) {
+            ssize_t received;
+            do {
+                received = read(channel[0], &child, sizeof(child));
+            } while (received < 0 && errno == EINTR);
+            if (received != pidSize) child = -1;
+        }
+    }
+    close(channel[0]);
+    return child;
+}
+
+int spawnDetached(lua_State* L) {
+    const int count = lua_gettop(L);
+    if (count == 0) return 0;
+    std::vector<char*> args;
+    args.reserve(count + 1);
+    for (int i = 1; i <= count; ++i) {
+        if (lua_type(L, i) != LUA_TSTRING) return 0;
+        size_t size;
+        const char* arg = lua_tolstring(L, i, &size);
+        if (std::strlen(arg) != size) return 0;
+        args.push_back(const_cast<char*>(arg));
+    }
+    args.push_back(nullptr);
+    const pid_t pid = startDetached(args.data());
+    if (pid <= 0) return 0;
+    lua_pushinteger(L, pid);
+    return 1;
+}
+
+int processAlive(lua_State* L) {
+    const auto id = lua_tointeger(L, 1);
+    const auto pid = static_cast<pid_t>(id);
+    lua_pushboolean(L, pid > 0 && pid == id && (kill(pid, 0) == 0 || errno == EPERM));
     return 1;
 }
 
@@ -399,6 +475,8 @@ extern "C" int luaopen_luals_native(lua_State* L) {
         { "releaseStdio", releaseStdio },
 #else
         { "closeOnExec", closeOnExec },
+        { "spawnDetached", spawnDetached },
+        { "processAlive", processAlive },
         { "interactiveOutput", interactiveOutput },
 #endif
         { "processMemory", processMemory },

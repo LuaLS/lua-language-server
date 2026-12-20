@@ -2,6 +2,23 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
+## 空闲回收与临时快照视图（2026-12-20）
+
+- 断言：闭合求值后可以移除超出预算的独立文件图，快照、声明节点和语义诊断版本仍然有效。只读扫描没有遮蔽的全局裸名时可以逐文件临时展开归档，保持原快照归档状态。
+- 反例：同名局部声明、自定义 `_ENV` 和全局写入需要保留绑定校验。恢复全部可重建图也会拖慢查询。自举早期全丢图的两轮回放中，空闲后首次补全为 224 和 234 毫秒，保留受限工作集的回放约 17 至 18 毫秒。
+- 反例：空白编辑可以移动位置而保留语义代次，文件输入还可能先于新快照到达。分段查询在多个文件间让出时需要核对两种版本，撤销改动后仍须重新查询。
+- 证据：[内存实验](../../../../docs/v4-memory-20261220.md)、`test/lsp/navigation.lua`、`test/lsp/idle-gc.lua`、`test/vm/graph-transfer.lua`、`test/project/parallel.lua`。
+- 代码：`script/vm/graph-cache.lua`、`script/vm/ast.lua`、`script/parser/shared-snapshot.lua`、`script/language-server/reference-locations.lua`。
+- 状态：实验值用于比较冷数据的保留策略。样本、机器和同时运行的任务均影响延迟。
+
+## 空闲压缩与跨线程模块预览（2026-12-20）
+
+- 断言：早期混合万文件样本中，固定分配器与并行诊断实现，仅把空闲正文及快照列压缩从关切到开，进程私有工作集中位数 752 → 615 MiB，工作区诊断交付后至空闲窗口的 CPU 时间约 0.41 → 1.03 秒。外部缓冲释放后主线程 Lua 堆反而从约 269 增至 304 到 306 MiB。
+- 反例：仅压缩列的一轮空闲约 768 MiB。单文件拉取可能同步核对其他文件的模块引用，首次空闲通过预算也不能代表编辑后仍然通过。早期对照中，基线在编辑、撤销并完成空闲回收后，混合万文件的私有工作集仍约 1,911 MiB。
+- 证据：[内存与 CPU 对照](../../../../docs/v4-memory-20261220.md)、`test/vm/graph-transfer.lua`、`test/feature/diagnostic/parallel.lua`、`test/vm/signature-writes.lua`。
+- 代码：`script/language-server/idle.lua`、`script/parser/shared-snapshot.lua`、`script/feature/diagnostic/worker.lua`、`script/feature/diagnostic/parallel.lua`、`script/vm/vm.lua`。
+- 状态：Windows x64 实测，比较同一批次的完整报告、唤醒和编辑时的交互结果。不能由进程累计 CPU 秒推断一次补全的等待时间。
+
 ## 主线程堆和进程私有工作集（2026-12-19）
 
 - 断言：万份方法密集文件空闲回收后，原版主线程 Lua 堆约 603 MiB，进程私有工作集三轮中位数 1,423 MiB。调整小对象池、主线程增量回收和注解列编码阈值后分别约 549 MiB 和 970 MiB。三轮均返回 10,013 份报告和 100 个预设标记。

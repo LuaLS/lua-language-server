@@ -5,6 +5,142 @@ local parallel = require 'feature.diagnostic.parallel'
 local memory = require 'tools.memory'
 local pool = ls.async.create('diagnostic-test', 2, 'parser.worker')
 
+-- 一次性线程的文件目录保留路径、大小写和遍历语义。已读取的正文独立于批次生存。
+do
+    local inputs = require 'feature.diagnostic.shared-input'
+    local first = test.rootUri / 'First.lua'
+    local second = test.rootUri / 'Second.lua'
+    local cold = test.rootUri / 'Cold.lua'
+    local function prepare()
+        local id = native.beginGraphTransfer()
+        local options = { id = id, files = {}, uris = { first, second, cold } }
+        for _, uri in ipairs(options.uris) do
+            local key = assert(native.storeGraphData(id, ('-- ' .. uri .. '\n'):rep(8)))
+            options.files[uri] = { source = key, snapshot = key }
+        end
+        ls.file.all = inputs.fileView(options)
+        return options
+    end
+    local previous = ls.file.all
+    local options = prepare()
+    assert(not ls.file.get(test.rootUri / 'missing.lua') and not options.invalid)
+    local file = assert(ls.file.get(first))
+    assert(file.uri == first and not file:isOpenedByClient() and ls.file.get(first) == file)
+    if ls.env.IGNORE_CASE then
+        assert(ls.file.get(test.rootUri / 'first.lua') == file)
+    end
+    local count = 0
+    for uri, item in pairs(ls.file.all) do
+        assert(item.uri == uri and item.serverText == ('-- ' .. uri .. '\n'):rep(8))
+        count = count + 1
+    end
+    assert(count == 3)
+    native.endGraphTransfer(options.id)
+    for _, uri in ipairs(options.uris) do
+        local item = assert(ls.file.get(uri))
+        assert(item:getText() == ('-- ' .. uri .. '\n'):rep(8))
+        item:remove()
+    end
+    options = prepare()
+    file = assert(ls.file.get(first))
+    native.endGraphTransfer(options.id)
+    assert(ls.file.get(first) == file and not options.invalid)
+    assert(not ls.file.get(cold) and options.invalid)
+    file:remove()
+    ls.file.all = previous
+end
+
+-- 直传、分块和分布式目录均保留长读点。读取首个文件不能展开其他文件或主线程的列表。
+do
+    local inputs = require 'feature.diagnostic.shared-input'
+    local declarations = require 'vm.declarations'
+    local serialization = require 'bee.serialization'
+    local name = 'type-use:T'
+    ---@async
+    ---@param size integer
+    ---@param distributed boolean
+    local function batch(size, distributed)
+        local vm = ls.vm.create()
+        local options = { id = native.beginGraphTransfer(), files = {}, uris = {}, declarations = {} }
+        vm.declarations[name] = {}
+        for i = 1, size do
+            local uri = ('file:///list%03d.lua'):format(i)
+            local nodes = {}
+            for j = 1, 12 do nodes[j] = i + j end
+            local lists = declarations.openLists(declarations.packReads({ [name] = nodes }, 1024))
+            vm.fileDeclarations[uri] = lists
+            vm.declarations[name][uri] = lists[name]
+            options.files[uri] = { snapshot = i, source = i }
+            options.uris[i] = uri
+        end
+        assert(inputs.store(options, vm, distributed, function () end))
+        local first, last = options.uris[1], options.uris[size]
+        local reader = ls.vm.create()
+        local received = serialization.unpack(serialization.packstring(options))
+        assert(inputs.open(received, reader, function () end))
+        local forward = reader.fileDeclarations[first][name]
+        local inverted = reader.declarations[name]
+        assert(rawget(forward, 'bytes') and rawget(inverted[first], 'bytes'))
+        assert(forward[12] == 13 and inverted[first][1] == 2)
+        assert(rawget(inverted[last], 'bytes') and rawget(reader.fileDeclarations[last][name], 'bytes'))
+        assert(rawget(vm.fileDeclarations[first][name], 'bytes') and rawget(vm.declarations[name][last], 'bytes'))
+        assert(inverted[last][1] == size + 1 and reader.fileDeclarations[last][name][12] == size + 12)
+        native.endGraphTransfer(options.id)
+    end
+    batch(2, false)
+    batch(257, false)
+    batch(257, true)
+end
+
+-- 分派后取消批次、移动目录序号、改写同名声明，都不能还原已被替换的来源。
+if native.retainGraphData then
+    local parser = require 'parser'
+    local inputs = require 'feature.diagnostic.shared-input'
+    local serialization = require 'bee.serialization'
+    local vm = ls.vm.create()
+    local uris = {}
+    local name = 'name-use:Shared'
+    for i = 1, 2048 do
+        local uri = 'file:///entry{}.lua' % { i }
+        uris[i] = uri
+        if i <= 20 then vm:publish(uri, parser.parse('return Shared')) end
+    end
+    local first, last = uris[1], uris[20]
+    local function check(reader, uri, count)
+        local forward = reader.fileDeclarations[uri]?[name]
+        local inverted = reader:getDeclarations(name)?[uri]
+        assert(#(forward or {}) == count and #(inverted or {}) == count)
+        for i = 1, count do assert(forward[i] == inverted[i]) end
+    end
+    ---@async
+    local function dispatch(count)
+        local id = native.beginGraphTransfer()
+        local options = { id = id, files = {}, uris = { table.unpack(uris) }, declarations = {} }
+        for i, uri in ipairs(uris) do options.files[uri] = { snapshot = i, source = i } end
+        local ok, archive = inputs.store(options, vm, true, function () end)
+        assert(ok and archive)
+        local reader = ls.vm.create()
+        assert(inputs.open(serialization.unpack(serialization.packstring(options)), reader, function () end))
+        check(reader, first, count)
+        check(reader, last, 1)
+        vm.declarations, vm.fileDeclarations = archive.names, archive.files
+        native.endGraphTransfer(id)
+    end
+    dispatch(1)
+    dispatch(1)
+    vm:publish(first, parser.parse('return Shared, Shared'))
+    dispatch(2)
+    vm:publish(first, nil)
+    uris[1], uris[20] = last, 'file:///new.lua'
+    dispatch(0)
+    check(vm, first, 0)
+    check(vm, last, 1)
+    assert(next(assert(vm:getDeclarations(name))))
+    dispatch(0)
+    for i = 1, 19 do vm:publish(uris[i], nil) end
+    assert(not vm:getDeclarations(name) and not next(vm.fileDeclarations))
+end
+
 -- 多根同时分派时，取消排队中的任务不影响当前持有者和下一位。
 do
     local threads = require 'feature.diagnostic.threads'
@@ -23,8 +159,8 @@ end
 ---@param name string
 ---@param count? integer
 ---@param typeRoots? boolean
----@return Scope, Scope.GraphBatch, Task, Feature.Diagnostic.Parallel
-local function start(name, count, typeRoots)
+---@return Scope, Scope.GraphBatch
+local function prepareScope(name, count, typeRoots)
     count = count or 8
     local scope = ls.scope.create(name, 'file:///' .. name)
     local text = 'local unused = 12\nreturn {' .. ('42,'):rep(count > 8 and 50 or 300) .. '}'
@@ -69,10 +205,41 @@ return value.standard, item.missing, Project.project, {
     batch:start(scope.uris)
     assert(batch.task):await()
     assert(scope.diagnosticInput == batch and batch.published + batch.deferred == count)
+    return scope, batch
+end
+
+-- 索引已经封装完毕时遇到新发布，旧批次不能覆盖最新声明。
+do
+    local inputs = require 'feature.diagnostic.shared-input'
+    local scope <close>, batch = prepareScope('cancel-index-publication')
+    local task = ls.task.create()
+    local vm = scope.vm
+    local store = inputs.store
+    local restore <close> = function () inputs.store = store end
+    inputs.store = function (...) ---@async
+        assert(store(...))
+        vm:publish(scope.uris[1], require 'parser'.parse('Latest = 1'))
+        return true, { names = {}, files = {} }
+    end
+    assert(not parallel.start(scope, scope.uris, task))
+    assert(not native.graphTransferActive(batch.id))
+    assert(vm:getDeclarations('global:Latest')?[scope.uris[1]])
+    assert(vm.fileDeclarations[scope.uris[1]]['global:Latest'])
+    task:resolve()
+end
+
+---@async
+---@param name string
+---@param count? integer
+---@param typeRoots? boolean
+---@return Scope, Scope.GraphBatch, Task, Feature.Diagnostic.Parallel
+local function start(name, count, typeRoots)
+    local scope, batch = prepareScope(name, count, typeRoots)
+    local size = #scope.uris
     local task = ls.task.create()
     local uris = table.move(scope.uris, 1, #scope.uris, 1, {})
     local work = assert(parallel.start(scope, uris, task))
-    assert(not work.versions[uris[1]] and work.versions[uris[count]])
+    assert(not work.versions[uris[1]] and work.versions[uris[size]])
     return scope, batch, task, work
 end
 

@@ -25,8 +25,13 @@ local function parse(input)
     local declarations
     if input.shared and input.batch then
         local matchName = require 'vm.member-names'.forWorker(input.patterns)
-        local lists, permissions = require 'vm.declarations'.collect(ast, matchName)
-        declarations = { lists = lists, permissions = permissions, patterns = input.patterns }
+        local index = require 'vm.declarations'
+        local lists, permissions = index.collect(ast, matchName)
+        declarations = {
+            lists = index.packReads(lists, #ast.kind),
+            permissions = permissions,
+            patterns = input.patterns,
+        }
     end
     local count = #ast.kind
     if not native.packIndices or count < (input.shared and 48 or 256) then

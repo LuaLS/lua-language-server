@@ -31,6 +31,16 @@ function VM:observeTypeName(uri, name)
     record(self.typeQueries, self.typeReaders, uri, name)
 end
 
+--- 合并同一语义版本的动态名称查询，诊断线程已排除静态引用。
+---@param uri Uri
+---@param names table<string, true>
+function VM:mergeTypeQueries(uri, names)
+    if not self.files[uri] then return end
+    for name in pairs(names) do
+        record(self.typeQueries, self.typeReaders, uri, name)
+    end
+end
+
 --- 记录模块解析产生的文件依赖。
 ---@param uri Uri
 ---@param target Uri

@@ -1,4 +1,5 @@
----@alias VM.SnapshotDeclarations { lists: table<string, integer[]>, permissions?: VM.MemberPermissions, patterns?: string }
+---@alias VM.StoredNodes integer[]|string
+---@alias VM.SnapshotDeclarations { lists: table<string, VM.StoredNodes>, permissions?: VM.MemberPermissions, patterns?: string }
 
 local memberNames = require 'vm.member-names'
 local mergeVisibility = require 'parser.visibility'
@@ -112,8 +113,8 @@ local function collect(ast, matchName)
     for nodeId, kind in ipairs(ast.kind) do
         if kind == 'class' then
             local name, fileLocal = annotationName(ast, nodeId, nodeId)
-            if name and not fileLocal then
-                add('class:' .. name, nodeId)
+            if name then
+                add((fileLocal and 'local-type:' or 'class:') .. name, nodeId)
             end
         elseif kind == 'cat-name' or kind == 'cat-see-name' then
             local name = ast.data[nodeId]
@@ -200,8 +201,8 @@ local function collect(ast, matchName)
             add('deprecated', nodeId)
         elseif kind == 'cat-alias' then
             local name, fileLocal = annotationName(ast, nodeId)
-            if name and not fileLocal then
-                add('alias:' .. name, nodeId)
+            if name then
+                add((fileLocal and 'local-type:' or 'alias:') .. name, nodeId)
             end
         elseif kind == 'assign' or kind == 'compound-assign' then
             local target = ast.first[nodeId]
@@ -290,7 +291,102 @@ local function collect(ast, matchName)
     return declarations, permissions
 end
 
+--- 大批量解析时压缩长读点列表。短列表、超长列表和大文件沿用普通数组。
+---@param lists table<string, integer[]>
+---@param count integer
+---@return table<string, VM.StoredNodes>
+local function packReads(lists, count)
+    if count > 65535 then return lists end
+    ---@type table<string, VM.StoredNodes>
+    local stored = lists
+    for name, nodes in pairs(lists) do
+        local n = #nodes
+        if n >= 12 and n <= 2048 then
+            local kind = name:sub(1, 9)
+            if kind == 'name-use:' or kind == 'type-use:' then
+                stored[name] = string.pack('<' .. ('I2'):rep(n), table.unpack(nodes))
+            end
+        end
+    end
+    return stored
+end
+
+---@param list table
+---@return integer[]
+local function expand(list)
+    local bytes = list.bytes
+    list.bytes = nil
+    setmetatable(list, nil)
+    for i = 1, #bytes, 2 do
+        list[(i + 1) // 2] = string.unpack('<I2', bytes, i)
+    end
+    return list
+end
+
+local deferredReads = {
+    __index = function (list, i) return expand(list)[i] end,
+    __len = function (list) return #list.bytes // 2 end,
+    __pairs = function (list) return pairs(expand(list)) end,
+}
+
+--- 直接发送未展开的字节。序列化库会调用表的遍历方法。
+---@param lists table<string, integer[]>
+---@return table<string, VM.StoredNodes>
+local function transferLists(lists)
+    local result = {}
+    for name, nodes in pairs(lists) do
+        result[name] = rawget(nodes, 'bytes') or nodes
+    end
+    return result
+end
+
+--- 索引或遍历时才原地展开单个文件的一组节点。
+---@generic K
+---@param lists table<K, VM.StoredNodes>
+---@return table<K, integer[]>
+local function openLists(lists)
+    for key, nodes in pairs(lists) do
+        if type(nodes) == 'string' then
+            lists[key] = setmetatable({ bytes = nodes }, deferredReads)
+        end
+    end
+    ---@cast lists table<K, integer[]>
+    return lists
+end
+
+---@param left integer[]
+---@param right integer[]
+---@return boolean
+local function sameNodes(left, right)
+    if #left ~= #right then return false end
+    local a, b = rawget(left, 'bytes'), rawget(right, 'bytes')
+    if a or b then return a == b end
+    for i = 1, #left do
+        if left[i] ~= right[i] then return false end
+    end
+    return true
+end
+
+--- 只复用内容完全相同的只读节点列表。首项用于选择候选槽位。
+---@param lists table<integer, integer[]>
+---@param nodes integer[]
+---@return integer[]
+local function share(lists, nodes)
+    local bytes = rawget(nodes, 'bytes')
+    local first = bytes and string.unpack('<I2', bytes) or nodes[1]
+    if not first then return nodes end
+    local slot = first % 4096
+    local previous = lists[slot]
+    if previous and sameNodes(previous, nodes) then return previous end
+    lists[slot] = nodes
+    return nodes
+end
+
 return {
+    packReads = packReads,
+    openLists = openLists,
+    transferLists = transferLists,
+    share = share,
     firstLocalName = firstLocalName,
     annotationName = annotationName,
     isFieldTarget = isFieldTarget,

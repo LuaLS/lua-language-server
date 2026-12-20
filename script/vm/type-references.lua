@@ -1,3 +1,5 @@
+local snapshots = require 'parser.shared-snapshot'
+
 local function sameBinding(left, right)
     if #left ~= #right then return false end
     for i, item in ipairs(left) do
@@ -47,43 +49,53 @@ local function hiddenNodes(ast, name)
     return hidden
 end
 
---- 从类型名查找同一可见声明集合下的引用，也支持尚无声明的名称。
+--- 按可见声明和泛型作用域筛选引用。候选文件的只读视图仅在访问回调内有效。
+---@async checkpoint
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
 ---@param includeDeclaration boolean
----@return table<Uri, integer[]>?
-local function references(vm, uri, node, includeDeclaration)
+---@param visit fun(uri: Uri, ast: LuaParser.Ast, node: integer)
+---@param checkpoint? fun(): boolean
+---@return boolean complete
+local function references(vm, uri, node, includeDeclaration, visit, checkpoint)
     local ast = assert(vm.files[uri])
     local name = ast.data[node]
-    if type(name) ~= 'string' then return nil end
+    if type(name) ~= 'string' then return true end
     local hidden = hiddenNodes(ast, name)
-    if hidden[node] then return nil end
+    if hidden[node] then return true end
     local selected = vm:getTypeDeclarations(uri, name)
-    local result = {}
-    local declared = false
-    for _, item in ipairs(selected) do
-        local source = assert(vm.files[item.uri])
-        local id = nameNode(source, item.node)
-        if item.uri == uri and id == node then declared = true end
-        if includeDeclaration and id and source.data[id] == name then
-            local list = result[item.uri] or {}
-            list[#list+1] = id
-            result[item.uri] = list
+    if ast.kind[node] ~= 'cat-name' and ast.kind[node] ~= 'cat-see-name' then
+        local declared = false
+        for _, item in ipairs(selected) do
+            if item.uri == uri and nameNode(ast, item.node) == node then
+                declared = true
+                break
+            end
+        end
+        if not declared then return true end
+    end
+    if includeDeclaration then
+        for _, item in ipairs(selected) do
+            local source = snapshots.inspect(assert(vm.files[item.uri]))
+            local id = nameNode(source, item.node)
+            if id and source.data[id] == name then
+                visit(item.uri, source, id)
+            end
+            if checkpoint and not checkpoint() then return false end
         end
     end
-    if not declared and ast.kind[node] ~= 'cat-name' and ast.kind[node] ~= 'cat-see-name' then return nil end
     for source, candidates in pairs(vm:getDeclarations('type-use:' .. name) or {}) do
         if sameBinding(selected, vm:getTypeDeclarations(source, name)) then
-            local list = result[source] or {}
-            local excluded = source == uri and hidden or hiddenNodes(assert(vm.files[source]), name)
+            local view = snapshots.inspect(assert(vm.files[source]))
+            local excluded = source == uri and hidden or hiddenNodes(view, name)
             for _, id in ipairs(candidates) do
-                if not excluded[id] then list[#list+1] = id end
+                if not excluded[id] then visit(source, view, id) end
             end
-            result[source] = list
         end
+        if checkpoint and not checkpoint() then return false end
     end
-    return result
+    return true
 end
 
 return references

@@ -24,6 +24,10 @@
 
 - `script/vm/init.lua`：声明 `ls.vm` 并统一加载 VM 的实现。
 - `script/vm/vm.lua`：声明主类 `VM`，通过 `ls.vm.create()` 创建实例；管理 AST 快照发布、声明索引和缓存生命周期。
+- `script/vm/declaration-archive.lua`、`script/feature/diagnostic/shared-input.lua`：封装大工作区的双向声明索引。按名字存储时使用当前批次的文件编号，目录顺序变化时按 URI 转换。
+- `script/vm/declarations.lua`、`script/vm/member-names.lua`：共用声明收集与成员权限规则。共享批次在解析线程收集，主 VM 核对规则后发布。
+- `script/parser/shared-snapshot.lua`、`make/graph-column.cpp`、`make/cold-data.cpp`：在批次间共享只读快照和列，按需恢复压缩内容。按文件大小调度用 `nodeCount`，避免为排序展开整份快照。
+- `script/vm/graph-cache.lua`、`script/language-server/idle.lua` 负责限制空闲保留的绑定图以及归档关闭文件的正文和快照。活跃求值及被依赖的图有独立的保护条件。
 - `script/vm/ast.lua`、`script/vm/semantic.lua`、`script/vm/flow.lua`、`script/vm/type.lua`：分别负责 AST 绑定、求值、流收窄和抽象类型。
 - `script/vm/flow-read.lua`：按流图的可达前驱收集读点可见的局部与字段写入；`flow.lua` 构建流图与读取事件，本模块只消费。
 - `script/vm/field.lua`：查询普通表和类的已知键与定义来源；`VM:getClassFieldDefinitions` 按类声明和继承链查询具名成员来源，`VM:getFieldStatus` 独立于求值完成状态返回 `found`、`missing` 或 `unknown`。
@@ -36,6 +40,7 @@
 ## 导航和诊断共享的数据
 
 - `script/feature/navigation.lua`：引用与实现共享的节点种类、表构造所属声明、当前位置与目标范围。初始表归属查绑定图的 declaredInitializers。
+- `script/feature/references.lua`、`script/language-server/reference-locations.lua` 负责按文件收集引用和分段转换位置。跨文件查询同时核对输入版本与语义代次，引用和代码镜头共用过期检查。
 - `script/feature/write-targets.lua`：按不可变 AST 弱缓存赋值、函数、局部函数和 cast 目标。导航同步读取，诊断分段构建，发布前取消不会留下半成品。
 - `script/feature/diagnostic/block-scope.lua`、`global-scope.lua`：块和全局声明只在同一份文件诊断参数内复用。跨文件定义的节点号必须回到所属快照查询。
 

@@ -1,5 +1,8 @@
+local class = require 'class'
+local time = require 'bee.time'
 local guide = require 'parser.guide'
 local navigation = require 'feature.navigation'
+local typeReferences = require 'vm.type-references'
 local writeTargets = require 'feature.write-targets'
 local declarationKinds = navigation.declarationKinds
 local fieldKinds = navigation.fieldKinds
@@ -15,6 +18,7 @@ local localLocations = navigation.localLocations
 ---@field sources integer[] # 覆盖位置的快照节点，内层在前
 ---@field includeDeclaration boolean
 ---@field referenceNode? integer
+---@field indexed Location[]
 
 ---@type Feature.Provider<Feature.References.Param>
 local providers = ls.feature.helper.providers()
@@ -22,26 +26,65 @@ local providers = ls.feature.helper.providers()
 ---@type fun(param: Feature.References.Param): integer?
 local findReferenceNode
 
----@async
----@param uri Uri
----@param offset integer
----@param includeDeclaration boolean?
----@return Location[]
-function ls.feature.references(uri, offset, includeDeclaration)
-    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
-    if not snapshot or not document or not scope then
-        return {}
+---@async checkpoint
+---@param param Feature.References.Param
+---@param checkpoint? fun(): boolean
+---@return boolean complete
+local function collectTypeReferences(param, checkpoint)
+    local ast = param.snapshot
+    for _, id in ipairs(param.sources) do
+        local kind = ast.kind[id]
+        if kind == 'cat-name' or kind == 'cat-see-name' or kind == 'class' or kind == 'cat-entry-name' then
+            local name = ast.data[id]
+            local start = guide.getRange(ast, id)
+            if type(name) ~= 'string' or param.offset > start + #name then return true end
+            local results = param.indexed
+            return typeReferences(param.vm, param.uri, id, param.includeDeclaration, function (uri, view, node)
+                local at = guide.getRange(view, node)
+                results[#results+1] = { uri = uri, range = { at, at + #name } }
+            end, checkpoint)
+        end
     end
-    return ls.feature.referencesInScope(scope, uri, offset, includeDeclaration)
+    return true
 end
 
---- 在指定项目的语义上下文中收集引用。
+---@async checkpoint
+---@param param Feature.References.Param
+---@param checkpoint? fun(): boolean
+---@return boolean complete
+local function collectGlobalReferences(param, checkpoint)
+    local nodeId = param.referenceNode
+    if not nodeId then return true end
+    local ast = param.snapshot
+    local graph = param.vm:getBindings(param.uri)
+    local name = graph and ls.vm.sharedGlobalName(graph, ast, nodeId)
+    if not name then return true end
+
+    ---@type Range
+    local origin = { guide.getRange(ast, nodeId) }
+    local results = param.indexed
+    return param.vm:visitSharedGlobalReferences(name, param.includeDeclaration, function (uri, snapshot, nodes)
+        if param.vm:getCurrentSnapshot(uri) then
+            for _, node in ipairs(nodes) do
+                results[#results+1] = {
+                    uri = uri,
+                    range = { guide.getRange(snapshot, node) },
+                    originRange = origin,
+                }
+            end
+        end
+        return not checkpoint or checkpoint()
+    end)
+end
+
+---@async checkpoint
 ---@param scope Scope
 ---@param uri Uri
 ---@param offset integer
 ---@param includeDeclaration? boolean
+---@param checkpoint? fun(): boolean
 ---@return Location[]
-function ls.feature.referencesInScope(scope, uri, offset, includeDeclaration)
+local function collect(scope, uri, offset, includeDeclaration, checkpoint)
     local snapshot, document = scope.vm:getCurrentSnapshot(uri), scope.documents[uri]
     if not snapshot or not document then
         return {}
@@ -56,10 +99,49 @@ function ls.feature.referencesInScope(scope, uri, offset, includeDeclaration)
         document = document,
         sources = ls.feature.helper.collectSources(snapshot, offset),
         includeDeclaration = includeDeclaration ~= false,
+        indexed = {},
     }
     param.referenceNode = findReferenceNode(param)
+    if not collectTypeReferences(param, checkpoint) then return {} end
+    if not collectGlobalReferences(param, checkpoint) then return {} end
     local results = providers.runner(param)
     return ls.feature.helper.organizeResultsByRange(results)
+end
+
+--- 在当前快照中收集引用，长查询按文件让出调度。
+---@async
+---@param uri Uri
+---@param offset integer
+---@param includeDeclaration boolean?
+---@return Location[]
+function ls.feature.references(uri, offset, includeDeclaration)
+    local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
+    if not snapshot or not document or not scope then
+        return {}
+    end
+    local vm = scope.vm
+    local revision, generation = vm.inputRevision, vm.generation
+    local task = ls.task.getCurrentTask()
+    local deadline = time.monotonic() + 8
+    return collect(scope, uri, offset, includeDeclaration, function () ---@async
+        if task and time.monotonic() >= deadline then
+            task:delay()
+            deadline = time.monotonic() + 8
+            return class.isValid(scope) and scope.vm == vm
+               and vm.inputRevision == revision and vm.generation == generation
+        end
+        return true
+    end)
+end
+
+--- 在指定项目的语义上下文中收集引用。
+---@param scope Scope
+---@param uri Uri
+---@param offset integer
+---@param includeDeclaration? boolean
+---@return Location[]
+function ls.feature.referencesInScope(scope, uri, offset, includeDeclaration)
+    return collect(scope, uri, offset, includeDeclaration)
 end
 
 ---@param callback fun(param: Feature.References.Param, action: Feature.ProviderActions<Location>)
@@ -71,31 +153,6 @@ function ls.feature.provider.references(callback, priority)
         providers.queue:remove(callback)
     end
 end
-
-local typeReferences = require 'vm.type-references'
-
-ls.feature.provider.references(function (param, action)
-    local ast = param.snapshot
-    for _, id in ipairs(param.sources) do
-        local kind = ast.kind[id]
-        if kind == 'cat-name' or kind == 'cat-see-name' or kind == 'class' or kind == 'cat-entry-name' then
-            local name = ast.data[id]
-            local start = guide.getRange(ast, id)
-            if type(name) ~= 'string' or param.offset > start + #name then return end
-            local matches = typeReferences(param.vm, param.uri, id, param.includeDeclaration)
-            for uri, nodes in pairs(matches or {}) do
-                local snapshot = param.vm.files[uri]
-                if snapshot then
-                    for _, node in ipairs(nodes) do
-                        local at = guide.getRange(snapshot, node)
-                        action.push { uri = uri, range = { at, at + #name } }
-                    end
-                end
-            end
-            return
-        end
-    end
-end)
 
 local symbolKinds = { 'read', 'name', 'param', 'vararg-param', 'field', 'safe-field', 'method', 'safe-method', 'table-name' }
 
@@ -279,30 +336,8 @@ findReferenceNode = function (param)
     return nodeId
 end
 ls.feature.provider.references(function (param, action)
-    local nodeId = param.referenceNode
-    if not nodeId then
-        return
-    end
-    local ast = param.snapshot
-    local graph = param.vm:getBindings(param.uri)
-    local originStart, originFinish = guide.getRange(ast, nodeId)
-    ---@type Range
-    local originRange = { originStart, originFinish }
-    local globalName = graph and ls.vm.sharedGlobalName(graph, ast, nodeId)
-    if globalName then
-        for uri, nodes in pairs(param.vm:getSharedGlobalReferences(globalName, param.includeDeclaration)) do
-            local snapshot = param.vm:getCurrentSnapshot(uri)
-            if snapshot then
-                for _, node in ipairs(nodes) do
-                    local start, finish = guide.getRange(snapshot, node)
-                    action.push {
-                        uri = uri,
-                        range = { start, finish },
-                        originRange = originRange,
-                    }
-                end
-            end
-        end
+    for _, reference in ipairs(param.indexed) do
+        action.push(reference)
     end
 end)
 

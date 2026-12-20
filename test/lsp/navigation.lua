@@ -1,10 +1,13 @@
 local harness = require 'test.lsp.harness'
+require 'language-server.progress'
 
 require 'language-server.capability.document-synchronization.did-open-text-document'
 require 'language-server.capability.document-synchronization.did-close-text-document'
 require 'language-server.capability.document-synchronization.did-change-text-document'
 require 'language-server.capability.language-features.go-to-type-definition'
 require 'language-server.capability.language-features.go-to-definition'
+require 'language-server.capability.language-features.go-to-references'
+require 'language-server.capability.language-features.actions'
 require 'language-server.capability.language-features.document-highlight'
 
 assert(ls.capability.serverCapabilities.typeDefinitionProvider)
@@ -29,6 +32,53 @@ for _, encoding in ipairs(encodings) do
     ---@async
     local function close(uri)
         harness.invoke('textDocument/didClose', { textDocument = { uri = uri } }, encoding)
+    end
+
+    do
+        local define = root / 'shared-name.lua'
+        local read = root / 'read-name.lua'
+        local name = 'NavigationGlobal'
+        local assignment = open(define, name .. ' = true')
+        local prefix = 'return "中文😀", '
+        local source = open(read, prefix .. name)
+        local reference = source:location { #prefix, #prefix + #name }
+        for _, include in ipairs { true, false } do
+            local results = harness.invoke('textDocument/references', {
+                textDocument = { uri = read },
+                position = reference.range.start,
+                context = { includeDeclaration = include },
+            }, encoding)
+            if include then
+                lt.assertEquals(results, { assignment:location { 0, #name }, reference })
+            else
+                lt.assertEquals(results, { reference })
+            end
+        end
+        -- 在语义收集与坐标转换之间修改另一个文件。此时旧图尚未重新发布。
+        local version = 1
+        ---@async
+        local function stale(method, params)
+            local hook <close> = ls.gc.node(ls.feature.provider.references(function (param)
+                if param.uri ~= read then return end
+                version = version + 1
+                ls.file.setClientText(define, (' '):rep(version) .. name .. ' = true', version)
+            end))
+            local ok, err = pcall(harness.invoke, method, params, encoding)
+            assert(not ok and err.code == ls.spec.ErrorCodes.ContentModified)
+            assert(scope:awaitSnapshot(define))
+        end
+        stale('textDocument/references', {
+            textDocument = { uri = read },
+            position = reference.range.start,
+            context = { includeDeclaration = false },
+        })
+        local doc = assert(scope.documents[read])
+        stale('codeLens/resolve', {
+            range = reference.range,
+            data = { uri = read, at = #prefix, version = doc.version, session = doc.file.clientSession },
+        })
+        close(read)
+        close(define)
     end
 
     local index = 0

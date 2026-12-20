@@ -1,6 +1,7 @@
 local declarationIndex = require 'vm.declarations'
 local mergeVisibility = require 'parser.visibility'
 local guide = require 'parser.guide'
+local snapshots = require 'parser.shared-snapshot'
 local classInitializer = require 'vm.class-initializer'
 local globalPreference = require 'vm.global-preference'
 
@@ -1666,30 +1667,59 @@ local function needsGlobalBinding(ast, name)
     return false
 end
 
+--- 按文件访问共享全局名。快照只在本次回调内有效，输入或语义变化时终止扫描。
+---@param name string
+---@param includeDeclaration boolean
+---@async visit
+---@param visit fun(uri: Uri, ast: LuaParser.Ast, nodes: integer[]): boolean?
+---@return boolean complete
+function VM:visitSharedGlobalReferences(name, includeDeclaration, visit)
+    local revision, generation = self.inputRevision, self.generation
+    local function emit(uri, ast, nodes)
+        return visit(uri, ast, nodes) ~= false
+           and revision == self.inputRevision and generation == self.generation
+    end
+    if includeDeclaration then
+        for uri, nodes in pairs(ls.vm.signatureGlobals(self, name, '') or {}) do
+            if not emit(uri, assert(self.files[uri]), nodes) then return false end
+        end
+    end
+    local writes = self:getDeclarations('global:' .. name)
+    for uri, candidates in pairs(self:getDeclarations('name-use:' .. name) or {}) do
+        local ast = assert(self.files[uri])
+        if not self.graphs[uri] and not writes?[uri] then
+            local view = snapshots.inspect(ast)
+            if not needsGlobalBinding(view, name) then
+                if not emit(uri, view, candidates) then return false end
+                goto continue
+            end
+        end
+        local graph = assert(self:getBindings(uri))
+        local nodes = {}
+        for _, nodeId in ipairs(candidates) do
+            if  ls.vm.sharedGlobalName(graph, ast, nodeId) == name
+            and (includeDeclaration or not graph.globalWrites?[nodeId]) then
+                nodes[#nodes+1] = nodeId
+            end
+        end
+        if not emit(uri, ast, nodes) then return false end
+        ::continue::
+    end
+    return true
+end
+
 --- 查询已发布快照中绑定到共享环境的裸名称位置。
 ---@param name string
 ---@param includeDeclaration boolean
 ---@return VM.Declarations
 function VM:getSharedGlobalReferences(name, includeDeclaration)
-    local results = includeDeclaration and ls.vm.signatureGlobals(self, name, '') or {}
-    local writes = self:getDeclarations('global:' .. name)
-    for uri, candidates in pairs(self:getDeclarations('name-use:' .. name) or {}) do
-        local ast = assert(self.files[uri])
-        if not self.graphs[uri] and not writes?[uri] and not needsGlobalBinding(ast, name) then
+    local results = {}
+    self:visitSharedGlobalReferences(name, includeDeclaration, function (uri, _, matches)
+        if #matches > 0 then
             local nodes = results[uri] or {}
-            results[uri] = table.move(candidates, 1, #candidates, #nodes + 1, nodes)
-        else
-            local graph = assert(self:getBindings(uri))
-            for _, nodeId in ipairs(candidates) do
-                if  ls.vm.sharedGlobalName(graph, ast, nodeId) == name
-                and (includeDeclaration or not graph.globalWrites?[nodeId]) then
-                    local nodes = results[uri] or {}
-                    nodes[#nodes+1] = nodeId
-                    results[uri] = nodes
-                end
-            end
+            results[uri] = table.move(matches, 1, #matches, #nodes + 1, nodes)
         end
-    end
+    end)
     return results
 end
 

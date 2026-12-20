@@ -127,7 +127,7 @@ end
 ---@return true? pending
 function VM:getTypeDeclarations(uri, name)
     self:observeTypeName(uri, name)
-    local locals = uri and self:getBindings(uri)?.localTypes?[name]
+    local locals = uri and self.fileDeclarations[uri]?['local-type:' .. name]
     if uri and locals then
         local classes, aliases = {}, {}
         local ast = assert(self.files[uri])

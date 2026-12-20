@@ -1,3 +1,4 @@
+local referenceLocations = require 'language-server.reference-locations'
 local workspaceEdit = require 'language-server.workspace-edit'
 local template = require 'config.template'
 local compatibility = require 'config.compatibility'
@@ -273,11 +274,8 @@ ls.capability.register('codeLens/resolve', function (server, lens, task) ---@asy
         task:reject { code = ls.spec.ErrorCodes.ContentModified, message = 'Stale code lens.' }
         return
     end
-    local converter = scope:makeLSPConverter(server.positionEncoding)
-    local locations = {}
-    for _, ref in ipairs(ls.feature.references(data.uri, data.at, false)) do
-        locations[#locations+1] = converter:location(ref)
-    end
+    local locations = referenceLocations(scope, document, data.at, false, server.positionEncoding, task)
+    if not locations then return end
     lens.command = {
         title = '{} 个引用' % { #locations },
         command = server.client.params?.initializationOptions?.codeLensViewReferences and 'lua.showReferences' or 'editor.action.showReferences',

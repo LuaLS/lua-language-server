@@ -1,3 +1,5 @@
+local referenceLocations = require 'language-server.reference-locations'
+
 ls.capability.registerCapability.referencesProvider = {
     workDoneProgress = true,
 }
@@ -16,16 +18,9 @@ ls.capability.register('textDocument/references', function (server, params, task
 
     local prog <close> = ls.progress.request(task, uri, '正在查找引用', 0.5)
 
-    local results = ls.feature.references(uri, dconverter:at(params.position), params.context?.includeDeclaration)
-    if #results == 0 then
-        return
+    local locations = referenceLocations(scope, document, dconverter:at(params.position),
+        params.context?.includeDeclaration, server.positionEncoding, task)
+    if locations and #locations > 0 then
+        task:resolve(locations)
     end
-
-    local sconverter = scope:makeLSPConverter(server.positionEncoding)
-    local locations = {}
-    for _, res in ipairs(results) do
-        locations[#locations+1] = sconverter:location(res)
-    end
-
-    task:resolve(locations)
 end)

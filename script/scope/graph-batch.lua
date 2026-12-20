@@ -71,9 +71,9 @@ function Batch:awaitRequest(method, input)
     if owner and ast and uri and not self.closed and not self.task then
         if source then
             local file = ls.file.get(uri)
-            if file and not file:isOpenedByClient() and file.serverText == input.text then
-                local shared = native.readGraphData(self.id, source)
-                if shared == input.text then file.serverText = shared end
+            if file and not file:isOpenedByClient() and file:getTransferText() == input.text then
+                local shared, ref = native.readGraphData(self.id, source, false, native.packColdData ~= nil)
+                if shared == input.text then file:useSharedText(ref or shared) end
             end
         end
         self.files[uri] = { ast = ast, owner = owner, snapshot = key, source = source }

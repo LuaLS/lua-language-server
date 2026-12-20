@@ -35,12 +35,29 @@ if native.packColdData then
     end
 end
 
---- 后台分派优先读取编辑器文本，临时展开的服务端正文不留在主线程。
+--- 后台分派优先用编辑器文本，未打开的文件可以直接借用压缩正文。
+---@return string|userdata
+function M:getTransferContent()
+    return self.clientText or self.serverContent or self.serverText or ''
+end
+
+--- 切换同一版本正文的存储，客户端接管后保持原状。
+---@param content string|userdata
+function M:useSharedText(content)
+    if self:isOpenedByClient() then return end
+    if type(content) == 'string' then
+        self.serverText = content
+    else
+        self.serverContent = content
+    end
+end
+
+--- 取得当前可见的正文，临时展开的字符串不留在文件上。
 ---@return string
 function M:getTransferText()
-    local text = self.clientText or self.serverContent
-    if type(text) == 'userdata' then return assert(native.openGraphData(text)) end
-    return text or self.serverText or ''
+    local content = self:getTransferContent()
+    if type(content) == 'string' then return content end
+    return assert(native.openGraphData(content))
 end
 
 --- 空闲时压缩未打开的服务端正文，首次读取再还原。

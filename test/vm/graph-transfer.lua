@@ -104,6 +104,100 @@ end
 
 if native.packColdData then
     local shared = require 'parser.shared-snapshot'
+    -- 只读扫描不常驻整棵树，遇到同名局部或自定义环境仍须回到绑定图确认。
+    do
+        local vm = ls.vm.create()
+        local name = 'SharedScan'
+        local read = test.rootUri / 'read.lua'
+        local write = test.rootUri / 'write.lua'
+        local shadow = test.rootUri / 'shadow.lua'
+        local env = test.rootUri / 'env.lua'
+        local function publish(uri, code)
+            local tree = parser.parse(('do local n = 1 end\n'):rep(160) .. code)
+            vm:publish(uri, tree)
+            shared.compact(tree, true)
+            assert(not next(tree))
+            return tree
+        end
+        local cold = publish(read, 'return SharedScan, SharedScan')
+        publish(write, 'SharedScan = true')
+        publish(shadow, 'local SharedScan = false return SharedScan')
+        publish(env, 'local _ENV = {} return SharedScan')
+        local ids = vm:getDeclarations('name-use:' .. name)[read]
+        local view = shared.inspect(cold)
+        assert(view ~= cold and view.data[ids[2]] == name and not next(cold))
+        for _, include in ipairs { false, true } do
+            local results = vm:getSharedGlobalReferences(name, include)
+            lt.assertEquals(results[read], ids)
+            assert(not results[shadow] and not results[env])
+            assert(not next(cold) and not vm.graphs[read])
+            if include then
+                assert(#results[write] == 1)
+            else
+                assert(not results[write])
+            end
+        end
+
+        local count = 0
+        local function stopAfter(change)
+            count = 0
+            local complete = vm:visitSharedGlobalReferences(name, true, function ()
+                count = count + 1
+                change()
+            end)
+            assert(not complete and count == 1)
+        end
+        vm:setParseState(read, 1, 0)
+        local revision, generation = vm.inputRevision, vm.generation
+        vm:setParseState(read, 1, 0, nil, 2)
+        assert(vm.inputRevision == revision)
+        stopAfter(function () vm:setParseState(read, 2, 0) end)
+        assert(vm.generation == generation and vm.inputRevision ~= revision)
+        stopAfter(function () vm:publish(shadow, nil) end)
+        assert(vm.generation ~= generation)
+    end
+
+    -- 大量类型引用只读候选文件，局部类、局部别名和泛型各自遮蔽外部类型。
+    do
+        local references = require 'vm.type-references'
+        local vm = ls.vm.create()
+        local origin = test.rootUri / 'origin.lua'
+        local match = test.rootUri / 'match.lua'
+        local generic = test.rootUri / 'generic.lua'
+        local shadow = test.rootUri / 'shadow.lua'
+        local alias = test.rootUri / 'alias.lua'
+        local function publish(uri, body)
+            local ast = parser.parse(('do local n = 1 end\n'):rep(160) .. body)
+            vm:publish(uri, ast)
+            shared.compact(ast, true)
+            assert(not next(ast))
+            return ast
+        end
+        local use = '---@type SharedType\nlocal value'
+        publish(origin, '---@class SharedType\nlocal t = {}')
+        local cold = publish(match, use)
+        local hidden = publish(generic, '---@generic SharedType\n---@param x SharedType\nlocal function f(x) return x end')
+        publish(shadow, '---@class(local) SharedType\nlocal t = {}\n' .. use)
+        publish(alias, '---@alias(local) SharedType string\n' .. use)
+        local id = assert(vm:getDeclarations('class:SharedType'))[origin][1]
+        local read = assert(vm:getDeclarations('type-use:SharedType'))[match][1]
+        for _, include in ipairs { false, true } do
+            local found = {}
+            assert(references(vm, origin, id, include, function (uri, ast, node)
+                assert(not found[uri] and ast.data[node] == 'SharedType')
+                found[uri] = node
+            end))
+            lt.assertEquals(found, { [origin] = include and id or nil, [match] = read })
+            assert(not next(cold) and not vm.graphs[match])
+            assert(not next(hidden) and not vm.graphs[generic])
+        end
+        local count = 0
+        local complete = references(vm, origin, id, true, function ()
+            count = count + 1
+        end, function () return false end)
+        assert(not complete and count == 1)
+    end
+
     -- 表的首次遍历、字段写入和再次分派都不能绕开未展开的完整快照。
     local source = (' '):rep(66000) .. ('local n = f(1.0, 1, "a")\n'):rep(100) .. 'return n'
     local expected = parser.parse(source)
@@ -364,7 +458,10 @@ do
     assert(not native.endGraphTransfer(other))
 end
 
-for _, split in ipairs { true, false } do
+local formats = { 'columns', 'inline' }
+if native.packColdData then formats[#formats+1] = 'preview' end
+for _, format in ipairs(formats) do
+    local split = format == 'columns'
     local batch = native.beginGraphTransfer()
     local vm = ls.vm.create()
     vm:publish('test', parser.parse('return 1'))
@@ -383,6 +480,13 @@ for _, split in ipairs { true, false } do
         graph.fieldReadScopes[i] = 1
     end
     local data = transfer.pack(graph, split and batch or nil)
+    if format == 'preview' then
+        local packed, size = native.packColdData(data)
+        assert(packed and size < #data)
+        local bytes = assert(native.openGraphData(packed))
+        assert(bytes == data)
+        data = bytes
+    end
     local restored = assert(transfer.receive(data, batch))
     assert(native.endGraphTransfer(batch) == 0)
     assert((restored.packedColumns?.fieldReadWrites ~= nil) == split)

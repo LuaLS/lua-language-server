@@ -130,8 +130,13 @@ local function prepare(scope, batch, uris, id, versions, count, reservation)
             queue[#queue+1] = uri
         end
     end
-    if not inputs.store(options, vm, distributed, checkpoint) then return nil end
+    local stored, archive = inputs.store(options, vm, distributed, checkpoint)
+    if not stored then return nil end
     if batch?.released or generation ~= vm.generation or options.revision ~= scope.configRevision then return nil end
+    if archive then
+        vm.declarations = archive.names
+        vm.fileDeclarations = archive.files
+    end
     return options, queues
 end
 
@@ -252,7 +257,7 @@ end
 local function observe(vm, output)
     if output.types then
         for source, names in pairs(output.types) do
-            for name in pairs(names) do vm:observeTypeName(source, name) end
+            vm:mergeTypeQueries(source, names)
         end
         for source in pairs(output.observed) do
             vm.observedModules[source] = vm.observedModules[source] or true

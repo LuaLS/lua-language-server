@@ -1,3 +1,5 @@
+local declarationArchive = require 'vm.declaration-archive'
+local declarationIndex = require 'vm.declarations'
 local memberNames = require 'vm.member-names'
 local relocateWhitespace = require 'parser.whitespace'
 local valueCache = require 'vm.value-cache'
@@ -87,6 +89,7 @@ function M:__init(enableCustomAliases, resolveModule)
     self.files = {}
     self.fileStates = {}
     self.generation = 0
+    self.inputRevision = 0
     self.metaEpoch = 0
     self.moduleGeneration = 0
     self.moduleConsumers = {} ---@type table<Uri, true>
@@ -153,28 +156,6 @@ function M:resetValues()
     self.tableSources = setmetatable({}, { __mode = 'k' })
 end
 
---- 发布后的节点编号列表只读。首项只用于选择有限的候选槽位，复用前仍逐项比较。
----@param lists table<integer, integer[]>
----@param nodes integer[]
----@return integer[]
-local function shareNodes(lists, nodes)
-    if not nodes[1] then return nodes end
-    local slot = nodes[1] % 4096
-    local previous = lists[slot]
-    if previous and #previous == #nodes then
-        local same = true
-        for i = 1, #nodes do
-            if previous[i] ~= nodes[i] then
-                same = false
-                break
-            end
-        end
-        if same then return previous end
-    end
-    lists[slot] = nodes
-    return nodes
-end
-
 --- 文件内容或写入候选变化时，诊断线程暂存的图与主图一起失效。
 ---@param vm VM
 ---@param uri Uri
@@ -205,8 +186,7 @@ local function updateDeclarations(vm, uri, previous, current)
         for name in pairs(previous) do
             local files = vm.declarations[name]
             ---@cast files VM.Declarations
-            files[uri] = nil
-            if not next(files) then
+            if not declarationArchive.update(files, uri) then
                 vm.declarations[name] = nil
                 if not current?[name] then invalidateWriteAlias(vm, name) end
             end
@@ -220,9 +200,9 @@ local function updateDeclarations(vm, uri, previous, current)
                 files = {}
                 vm.declarations[name] = files
             end
-            local shared = shareNodes(vm.declarationLists, nodes)
+            local shared = declarationIndex.share(vm.declarationLists, nodes)
             current[name] = shared
-            files[uri] = shared
+            declarationArchive.update(files, uri, shared)
         end
     end
     vm.fileDeclarations[uri] = current
@@ -318,7 +298,7 @@ local function queuePublication(self, uri, ast, request)
         local matchName, patterns = memberNames.forFile(self.metaScope?.config, uri)
         local prepared = request?.declarations
         if prepared and prepared.patterns == patterns then
-            declarations, permissions = prepared.lists, prepared.permissions
+            declarations, permissions = declarationIndex.openLists(prepared.lists), prepared.permissions
         else
             declarations, permissions = self:collectDeclarations(ast, matchName)
         end
@@ -334,7 +314,8 @@ end
 ---@param ast? LuaParser.Ast # nil 表示移除
 function M:publish(uri, ast)
     self.parseRequests[uri] = nil
-    if not ast then
+    if not ast and self.parseStates[uri] then
+        self.inputRevision = self.inputRevision + 1
         self.parseStates[uri] = nil
     end
     queuePublication(self, uri, ast)
@@ -365,6 +346,7 @@ function M:setParseState(uri, version, configRevision, prefix, session, edit)
     end
     local updated = { version = version, configRevision = configRevision, prefix = prefix, session = session }
     if edit then updated.edit = edit end
+    if state then self.inputRevision = self.inputRevision + 1 end
     self.parseStates[uri] = updated
     self.parseRequests[uri] = nil
 end
@@ -519,7 +501,8 @@ end
 ---@param name string
 ---@return VM.Declarations?
 function M:getDeclarations(name)
-    return self.declarations[name]
+    local sources = self.declarations[name]
+    return sources and declarationArchive.open(sources)
 end
 
 --- 获取与当前文档版本和解析配置相符的已发布快照。
@@ -537,14 +520,14 @@ end
 ---@param name string
 ---@return VM.Declarations?
 function M:getClassDeclarations(name)
-    return self.declarations['class:' .. name]
+    return self:getDeclarations('class:' .. name)
 end
 
 --- 按文件查询指定全局别名的声明节点。
 ---@param name string
 ---@return VM.Declarations?
 function M:getAliasDeclarations(name)
-    return self.declarations['alias:' .. name]
+    return self:getDeclarations('alias:' .. name)
 end
 
 --- 查询已索引的全局声明名。

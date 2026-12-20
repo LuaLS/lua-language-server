@@ -94,7 +94,9 @@ do
     file:compactServerText()
     local native = require 'luals.native'
     assert(file:getTransferText() == text)
+    local content = file:getTransferContent()
     if native.packColdData then
+        assert(type(content) == 'userdata')
         local reads = 0
         local open = native.openGraphData
         local restore <close> = function () native.openGraphData = open end
@@ -107,6 +109,9 @@ do
         assert(reads == 2)
         assert(file:getText() == text and file:getText() == text)
         assert(reads == 3)
+        file:useSharedText(content)
+        assert(file:getTransferContent() == content and reads == 3)
+        assert(file:getText() == text and reads == 4)
         file:compactServerText()
     end
     class.flush(file)
@@ -117,7 +122,8 @@ do
     file:setClientText('edit', 2)
     file:compactServerText()
     file:setServerText(text .. 'return x')
-    assert(file:getTransferText() == 'edit')
+    file:useSharedText(content)
+    assert(file:getTransferContent() == 'edit' and file:getTransferText() == 'edit')
     assert(file:getText() == 'edit' and changes == 1)
     file:removeByClient()
     assert(file:getText() == text .. 'return x' and changes == 2)

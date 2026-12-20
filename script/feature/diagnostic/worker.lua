@@ -5,6 +5,7 @@ local snapshots = require 'parser.shared-snapshot'
 
 local maxCachedNodes = 32768
 
+--- 分布式批次只读且没有编辑器会话，文件首次打开前后共用相同的初始版本。
 ---@param options Feature.Diagnostic.Input
 ---@param report fun()
 ---@return Scope?
@@ -32,6 +33,7 @@ local function prepare(options, report)
     vm.memberPermissions = options.permissions
     vm.writeShapes = options.shapes
     if options.lookup then
+        ls.file.all = inputs.fileView(options)
         vm.files = inputs.view(options.files, function (uri)
             local ast = snapshots.read(options.id, options.files[uri].snapshot)
             if not ast then options.invalid = true end
@@ -39,24 +41,24 @@ local function prepare(options, report)
         end)
     end
     local initialVersion = require 'scope.document'.version
+    local initial = { version = initialVersion, configRevision = scope.configRevision, session = 0 }
     for i, uri in ipairs(options.uris) do
         if i % 64 == 0 then report() end
         local root = scope:findRoot(uri)
         if not root then return nil end
         local file = options.files[uri]
-        local text
         if options.lookup then
-            text = native.readGraphData(options.id, file.source)
+            vm.parseStates[uri] = initial
+            vm.fileStates[uri] = initial
         else
+            local text
             vm.files[uri], text = snapshots.read(options.id, file.snapshot, true)
-            if not vm.files[uri] then return nil end
+            if not vm.files[uri] or not text then return nil end
+            local source = ls.file.setServerText(uri, text)
+            local version = scope.documents[uri]?.version or initialVersion
+            vm:setParseState(uri, version, scope.configRevision, nil, source.clientSession)
+            vm.fileStates[uri] = vm.parseStates[uri]
         end
-        if not text then return nil end
-        local source = ls.file.setServerText(uri, text)
-        -- 目录保留所有源码，实际检查或跨文件查询时才创建文档和事件订阅。
-        local version = scope.documents[uri]?.version or initialVersion
-        vm:setParseState(uri, version, scope.configRevision, nil, source.clientSession)
-        vm.fileStates[uri] = vm.parseStates[uri]
         -- 元编程注册发生在首个查询之前，不能依赖某个线程的访问顺序。
         if file.trusted or root.kind == 'builtin' then
             local ast = vm.files[uri]
@@ -78,6 +80,7 @@ local function prepare(options, report)
             local data = file.previewGraph
             if data then
                 file.previewGraph = nil
+                if type(data) == 'userdata' then data = native.openGraphData(data) end
             elseif file.graph then
                 data = native.readGraphData(options.id, file.graph, not options.lookup)
             end
@@ -94,7 +97,8 @@ end
 ---@param vm VM
 ---@param uri Uri
 ---@param shared boolean
----@return string?
+---@return string|userdata?
+---@return integer? size
 local function packPreview(vm, uri, shared)
     local graph = rawget(vm.graphs, uri)
     if not graph?.flowReady or graph.packedColumns then return nil end
@@ -107,7 +111,10 @@ local function packPreview(vm, uri, shared)
         return nil
     end
     local ok, bytes = pcall(transfer.pack, graph)
-    return ok and bytes or nil
+    if not ok or not bytes then return nil end
+    -- 线程内暂存与跨批次复用共用同一种编码，预算按实际保存的大小扣减。
+    local packed, length = native.packColdData?(bytes)
+    return packed or bytes, length or #bytes
 end
 
 --- 分布式线程可以从批次重读输入。共享模块仍保留本线程的图，复查需要的结果另存。
@@ -125,14 +132,10 @@ local function releaseFile(scope, options, uri, preview, saved)
     end
     local batch, budget = options.previewBatch, options.previewBudget
     if saved and batch and budget and budget > 0 and not file.graph then
-        local bytes = packPreview(vm, uri, true)
-        if bytes then
-            local packed, length = native.packColdData?(bytes)
-            local size = length or #bytes
-            if size <= budget then
-                saved[uri] = native.storeGraphData(batch, packed or bytes)
-                options.previewBudget = budget - size
-            end
+        local data, size = packPreview(vm, uri, true)
+        if data and size and size <= budget then
+            saved[uri] = native.storeGraphData(batch, data)
+            options.previewBudget = budget - size
         end
     end
     if vm:hasGraphReferences(uri) then
@@ -144,6 +147,14 @@ local function releaseFile(scope, options, uri, preview, saved)
         if not file.previewGraph then
             vm:compactGraph(uri)
             return
+        end
+    end
+    local doc = scope.documents[uri]
+    if doc then
+        require 'class'.flush(doc)
+        if native.packColdData and type(doc.file:getTransferContent()) == 'string' then
+            local ref = native.retainGraphData(options.id, file.source)
+            if ref then doc.file:useSharedText(ref) end
         end
     end
     vm.graphs[uri] = nil

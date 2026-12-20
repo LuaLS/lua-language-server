@@ -27,6 +27,51 @@ do
     assert(not remaining['a.lua'] and remaining['b.lua'] == b)
 end
 
+-- 读点列表在两个方向的索引中共享。批次转发不应提前展开其他文件。
+do
+    local index = require 'vm.declarations'
+    local serialization = require 'bee.serialization'
+    local name, kind = 'name-use:read', 'type-use:T'
+    local function ids(n)
+        local nodes = {}
+        for i = 1, n do nodes[i] = i * 2 end
+        nodes[n] = 65535
+        return nodes
+    end
+    local data = index.packReads({
+        [name] = ids(12),
+        [kind] = ids(2048),
+        ['name-use:short'] = ids(11),
+        ['name-use:long'] = ids(2049),
+        ['field-write:read'] = ids(40),
+    }, 65535)
+    local function restore(input)
+        return index.openLists(serialization.unpack(serialization.packstring(input)))
+    end
+    local first = restore(data)
+    local second = restore(index.transferLists(first))
+    local slots = {}
+    assert(first[name] == index.share(slots, first[name]))
+    assert(first[name] == index.share(slots, second[name]))
+    assert(rawget(first[name], 'bytes') and rawget(first[kind], 'bytes'))
+    local other = ids(12)
+    other[6] = 99
+    local changed = restore(index.packReads({ [name] = other }, 65535))
+    assert(index.share(slots, changed[name]) ~= first[name])
+    assert(rawget(first[name], 'bytes') and rawget(changed[name], 'bytes'))
+    assert(#first[name] == 12 and #first[kind] == 2048)
+    lt.assertEquals(table.move(first[name], 1, 12, 1, {}), ids(12))
+    assert(not getmetatable(first[name]) and rawget(first[kind], 'bytes'))
+    lt.assertEquals(first[kind], ids(2048))
+    assert(not getmetatable(first['name-use:short']) and not getmetatable(first['name-use:long']))
+    assert(not getmetatable(first['field-write:read']))
+    assert(second[kind][2048] == 65535 and not second[kind][2049])
+    local wide = ids(12)
+    wide[12] = 65536
+    assert(index.packReads({ [name] = wide }, 65536)[name] == wide)
+    lt.assertEquals(changed[name], other)
+end
+
 local function publishCode(vm, uri, code)
     local ast = snapshot.parse(code)
     lt.assertEquals(#ast.errors, 0, code)

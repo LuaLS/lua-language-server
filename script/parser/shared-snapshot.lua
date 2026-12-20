@@ -54,12 +54,27 @@ local function unpackArchive(data, count, remember)
     return ast
 end
 
+---@param archive LuaParser.SnapshotArchive
+---@param remember boolean
+---@return LuaParser.Ast
+local function openArchive(archive, remember)
+    local bytes = assert(native.openGraphData(archive.data))
+    return unpackArchive(bytes, archive.count, remember)
+end
+
+--- 为单文件只读扫描临时打开快照，不把归档的列留在工作区中。
+---@param ast LuaParser.Ast
+---@return LuaParser.Ast
+function M.inspect(ast)
+    local archive = archives[ast]
+    if not archive then return ast end
+    return openArchive(archive, false)
+end
+
 ---@param ast LuaParser.Ast
 ---@return LuaParser.Ast
 local function expand(ast)
-    local archive = assert(archives[ast])
-    local bytes = assert(native.openGraphData(archive.data))
-    local full = unpackArchive(bytes, archive.count, true)
+    local full = openArchive(assert(archives[ast]), true)
     archives[ast] = nil
     setmetatable(ast, nil)
     for key, value in pairs(full) do ast[key] = value end
@@ -82,7 +97,7 @@ local deferredAst = {
 ---@param id integer
 ---@param ref userdata
 ---@param count integer
----@param text string
+---@param text string|userdata
 ---@return integer?
 ---@return integer?
 local function storeArchive(id, ref, count, text)
@@ -236,11 +251,12 @@ end
 ---@param id integer
 ---@param ast LuaParser.Ast
 ---@param packed? LuaParser.PackedColumns
----@param text string
+---@param text string|userdata
 ---@param lastColumns? table<string, integer> # 同一解析线程和批次中上次写入的列，字节相同时共用底层缓冲
 ---@return integer?
 ---@return integer? source
 function M.store(id, ast, packed, text, lastColumns)
+    if type(text) == 'string' then text = native.packColdData?(text) or text end
     local archive = archives[ast]
     if archive then return storeArchive(id, archive.data, archive.count, text) end
     local count = #ast.kind

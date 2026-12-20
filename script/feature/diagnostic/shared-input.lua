@@ -6,6 +6,8 @@ local snapshots = require 'parser.shared-snapshot'
 ---@field checkAllFiles? boolean
 ---@field collectModules? boolean
 ---@field moduleScan? 'preview' | 'only'
+---@field previewBatch? integer
+---@field previewBudget? integer
 ---@field batches? integer[]
 ---@field id integer
 ---@field name string
@@ -19,7 +21,7 @@ local snapshots = require 'parser.shared-snapshot'
 ---@field configMap table
 ---@field mounts Uri[]
 ---@field roots { kind: 'workspace'|'library'|'shared'|'builtin'|'client', uri: Uri, unavailable?: table<string, string> }[]
----@field files table<Uri, { snapshot: integer, source: integer, graph?: integer, trusted?: boolean, declarations?: integer }>
+---@field files table<Uri, { snapshot: integer, source: integer, graph?: integer, previewGraph?: string, trusted?: boolean, declarations?: integer }>
 ---@field lookup? integer
 ---@field invalid? boolean
 ---@field uris Uri[]
@@ -88,17 +90,18 @@ function M.prepare(scope, batch, id)
         local source = current?.source
         if not snapshot then
             checkpoint()
-            snapshot, source = snapshots.store(id, ast, nil, doc.text)
+            snapshot, source = snapshots.store(id, ast, nil, doc.file:getTransferText())
         end
         if not snapshot or not source then
             log.debug('[Scope] Cannot share diagnostic snapshot for {}.' % { uri })
             return nil
         end
         published[uri] = ast
+        local saved = vm.diagnosticGraphs?[uri]
         options.files[uri] = {
             snapshot = snapshot,
             source = source,
-            graph = current?.graph,
+            graph = current?.graph or saved and native.storeGraphData(id, saved),
             trusted = trusted,
         }
     end

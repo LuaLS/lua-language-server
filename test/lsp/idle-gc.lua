@@ -36,10 +36,12 @@ local env = setmetatable({
         if name == 'luals.native' then
             return native
         end
+        if name == 'class' or name == 'parser.shared-snapshot' then return require(name) end
         assert(name == 'bee.time')
         return { monotonic = function () return now end }
     end,
     ls = {
+        file = { get = function (uri) return ls.file.get(uri) end },
         task = { idleSince = function () return since end },
         eventLoop = { idleSince = function () return loop end },
         timer = { wait = function (interval, callback)
@@ -195,3 +197,67 @@ server.status = 'shutdown'
 now = now + 10
 check()
 assert(steps == count and releases == 1)
+
+-- 只释放关闭文件派生的缓存。活动求值、受信任快照和仍有引用的快照各自保留。
+if require 'luals.native'.packColdData then
+    require 'config'
+    require 'scope'
+    local uri = test.rootUri / 'idle-document.lua'
+    local prefix = 'local sample = "世界'
+    local line = prefix .. '"\n'
+    local text = line:rep(150)
+    local file <close> = ls.file.setServerText(uri, text)
+    local doc = New 'Document' (file)
+    local ast = require 'parser'.parse(text)
+    local vm = ls.vm.create()
+    vm:publish(uri, ast)
+    local root = { kind = 'workspace' }
+    local scope = {
+        vm = vm,
+        ready = true,
+        loaded = true,
+        uris = { uri },
+        documents = { [uri] = doc },
+        findRoot = function () return root end,
+    }
+    native.packColdData = require 'luals.native'.packColdData
+    server.status = 'initialized'
+    server.scopes = { scope }
+    stepMS = 0
+    server:startIdleGC()
+    local function run()
+        loop, since = now, now
+        now = now + 5000
+        server.pendingFullGC = true
+        assert(check)()
+        assert(not server.pendingFullGC)
+    end
+    local pos, words = doc.positionConverter, doc.words
+    local point = { line = 1, character = 18 }
+    local offset = doc:makeLSPConverter('utf-16'):at(point)
+    assert(offset == #line + #prefix)
+    file:setClientText(text, 1)
+    run()
+    assert(doc.positionConverter == pos and doc.words == words)
+    file:removeByClient()
+    vm:withEvaluation(run)
+    assert(doc.positionConverter == pos and doc.words == words)
+    vm.trustedCustomSnapshots[ast] = true
+    run()
+    assert(doc.positionConverter == pos and doc.words == words)
+    vm.trustedCustomSnapshots[ast] = nil
+    root.kind = 'library'
+    run()
+    assert(doc.positionConverter == pos and doc.words == words)
+    root.kind = 'workspace'
+    local reader = test.rootUri / 'reader.lua'
+    vm:publish(reader, require 'parser'.parse(''))
+    vm:observeFile(reader, uri)
+    run()
+    assert(rawget(ast, 'kind') and not rawget(doc, 'positionConverter') and not rawget(doc, 'words'))
+    vm:publish(reader, nil)
+    run()
+    assert(not next(ast) and doc.text == text and doc.words.sample)
+    assert(doc.positionConverter ~= pos and doc:makeLSPConverter('utf-16'):at(point) == offset)
+    assert(vm.files[uri] == ast and #ast.kind > 150 and doc.version == 1)
+end

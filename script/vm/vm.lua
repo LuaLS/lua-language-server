@@ -5,8 +5,8 @@ local diagnosticEdit = require 'vm.diagnostic-edit'
 local registry = require 'metaprogram.registry'
 local native = require 'luals.native'
 
----@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions, batch?: integer, shared?: boolean, uri?: Uri }
----@alias VM.ParseWorker Async.Master|Scope.GraphBatch|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): (LuaParser.Ast?, LuaParser.PackedColumns?) }
+---@alias VM.ParseInput { text: string, version: integer, configRevision: integer, options?: LuaParser.CompileOptions, batch?: integer, shared?: boolean, uri?: Uri, patterns?: string }
+---@alias VM.ParseWorker Async.Master|Scope.GraphBatch|{ awaitRequest: fun(self: table, method: 'parse', input: VM.ParseInput): (LuaParser.Ast?, LuaParser.PackedColumns?, VM.SnapshotDeclarations?) }
 ---@alias VM.Declarations table<Uri, integer[]>
 ---@alias VM.TableSource { uri: Uri, node: integer, fields: table<any, integer>, returns?: integer[], iterationIndex?: VM.Type, iterationArray?: VM.Type }
 ---@alias VM.ModuleResolver fun(name: string, callUri: Uri): Uri?
@@ -14,6 +14,7 @@ local native = require 'luals.native'
 
 ---@class VM
 ---@field files table<Uri, LuaParser.Ast?>
+---@field diagnosticGraphs? table<Uri, userdata>
 ---@field metaScope? Scope
 ---@field memberPermissions table<Uri, VM.MemberPermissions?>
 ---@field resolveEnvironment? fun(context: VM.Evaluation, uri: Uri, node: integer, name: string): VM.Value?, boolean?
@@ -23,6 +24,7 @@ local native = require 'luals.native'
 ---@field metaAliases? table<LuaParser.Ast, table<string, table>>
 ---@field pendingTypeReset? boolean
 ---@field declarations table<string, VM.Declarations?>
+---@field declarationLists table<integer, integer[]>
 ---@field latestGlobalWrites table<string, table<Uri, integer>>
 ---@field directGlobalWrites table<string, VM.Declarations>
 ---@field preferredGlobals table<string, VM.GlobalPreference|false>
@@ -102,6 +104,7 @@ function M:__init(enableCustomAliases, resolveModule)
     self.parseStates = {}
     self.evaluations = {}
     self.declarations = {}
+    self.declarationLists = ls.util.weakVTable()
     self.fileDeclarations = {}
     self.memberPermissions = {}
     self.directGlobalWrites = {}
@@ -150,6 +153,81 @@ function M:resetValues()
     self.tableSources = setmetatable({}, { __mode = 'k' })
 end
 
+--- 发布后的节点编号列表只读。首项只用于选择有限的候选槽位，复用前仍逐项比较。
+---@param lists table<integer, integer[]>
+---@param nodes integer[]
+---@return integer[]
+local function shareNodes(lists, nodes)
+    if not nodes[1] then return nodes end
+    local slot = nodes[1] % 4096
+    local previous = lists[slot]
+    if previous and #previous == #nodes then
+        local same = true
+        for i = 1, #nodes do
+            if previous[i] ~= nodes[i] then
+                same = false
+                break
+            end
+        end
+        if same then return previous end
+    end
+    lists[slot] = nodes
+    return nodes
+end
+
+--- 文件内容或写入候选变化时，诊断线程暂存的图与主图一起失效。
+---@param vm VM
+---@param uri Uri
+---@param graph? VM.Graph
+local function replaceGraph(vm, uri, graph)
+    vm.graphs[uri] = graph
+    if vm.diagnosticGraphs then vm.diagnosticGraphs[uri] = nil end
+end
+
+--- 调用点只依赖写入别名是否存在。首次声明或移除最后一个来源时重新建图。
+---@param vm VM
+---@param key string
+local function invalidateWriteAlias(vm, key)
+    if not vm.writeShapes and not vm.diagnosticGraphs then return end
+    if key:sub(1, 12) ~= 'write-alias:' or not vm.declarations['writes:declaration'] then return end
+    for source in pairs(vm.declarations['name-use:' .. key:sub(13)] or {}) do
+        replaceGraph(vm, source)
+        vm.previousFlows[source] = nil
+    end
+end
+
+---@param vm VM
+---@param uri Uri
+---@param previous? table<string, integer[]>
+---@param current? table<string, integer[]>
+local function updateDeclarations(vm, uri, previous, current)
+    if previous then
+        for name in pairs(previous) do
+            local files = vm.declarations[name]
+            ---@cast files VM.Declarations
+            files[uri] = nil
+            if not next(files) then
+                vm.declarations[name] = nil
+                if not current?[name] then invalidateWriteAlias(vm, name) end
+            end
+        end
+    end
+    if current then
+        for name, nodes in pairs(current) do
+            local files = vm.declarations[name]
+            if not files then
+                if not previous?[name] then invalidateWriteAlias(vm, name) end
+                files = {}
+                vm.declarations[name] = files
+            end
+            local shared = shareNodes(vm.declarationLists, nodes)
+            current[name] = shared
+            files[uri] = shared
+        end
+    end
+    vm.fileDeclarations[uri] = current
+end
+
 --- 同批发布只推进一次文档代数。任一文件可能改变外部值时，整批求值缓存失效。
 function M:flushPublications()
     if next(self.pending) == nil and not self.pendingTypeReset then
@@ -173,19 +251,10 @@ function M:flushPublications()
             if previous?['writes:declaration'] or change.declarations?['writes:declaration'] then
                 self.writeShapes = nil
                 for source in pairs(self.declarations['writes:call'] or {}) do
-                    self.graphs[source] = nil
+                    replaceGraph(self, source)
                     self.previousFlows[source] = nil
                 end
                 reset = true
-            elseif self.writeShapes and #self.writeShapes > 0 then
-                for key in pairs(change.declarations or {}) do
-                    if key:sub(1, 12) == 'write-alias:' and not self.declarations[key] then
-                        for source in pairs(self.declarations['name-use:' .. key:sub(13)] or {}) do
-                            self.graphs[source] = nil
-                            self.previousFlows[source] = nil
-                        end
-                    end
-                end
             end
             local state = self.parseStates[uri]
             local old = self.files[uri]
@@ -207,26 +276,9 @@ function M:flushPublications()
             else
                 reset = true
             end
-            if previous then
-                for name in pairs(previous) do
-                    local files = self.declarations[name]
-                    ---@cast files VM.Declarations
-                    files[uri] = nil
-                    if next(files) == nil then
-                        self.declarations[name] = nil
-                    end
-                end
-            end
-            if change.declarations then
-                for name, nodes in pairs(change.declarations) do
-                    local files = self.declarations[name] or {}
-                    files[uri] = nodes
-                    self.declarations[name] = files
-                end
-            end
-            self.fileDeclarations[uri] = change.declarations
+            updateDeclarations(self, uri, previous, change.declarations)
             self.memberPermissions[uri] = change.permissions
-            self.graphs[uri] = change.request?.bindings
+            replaceGraph(self, uri, change.request?.bindings)
             registry.update(self, uri, change.ast)
             self.files[uri] = change.ast
             self.fileStates[uri] = change.request and self.parseStates[uri] or nil
@@ -263,7 +315,13 @@ local function queuePublication(self, uri, ast, request)
     end
     local declarations, permissions
     if ast then
-        declarations, permissions = self:collectDeclarations(ast, memberNames.forFile(self.metaScope?.config, uri))
+        local matchName, patterns = memberNames.forFile(self.metaScope?.config, uri)
+        local prepared = request?.declarations
+        if prepared and prepared.patterns == patterns then
+            declarations, permissions = prepared.lists, prepared.permissions
+        else
+            declarations, permissions = self:collectDeclarations(ast, matchName)
+        end
     end
     self.pending[uri] = { ast = ast, declarations = declarations, permissions = permissions, request = request }
     if next(self.evaluations) == nil then
@@ -413,7 +471,7 @@ function M:prepareSnapshot(worker, uri, input, trustCustomAliases)
     end
     local request = {}
     self.parseRequests[uri] = request
-    local ast, packed = worker:awaitRequest('parse', input)
+    local ast, packed, declarations = worker:awaitRequest('parse', input)
     if self.parseRequests[uri] ~= request then
         return false
     end
@@ -434,6 +492,7 @@ function M:prepareSnapshot(worker, uri, input, trustCustomAliases)
     if trustCustomAliases then
         self.trustedCustomSnapshots[ast] = true
     end
+    request.declarations = declarations
     request.ast = ast
     return true
 end

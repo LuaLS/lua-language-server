@@ -1,3 +1,4 @@
+local nodeCount = require 'parser.shared-snapshot'.nodeCount
 local native = require 'luals.native'
 local transfer = require 'vm.graph-transfer'
 
@@ -46,10 +47,16 @@ end
 ---@param input VM.ParseInput
 ---@return LuaParser.Ast?
 ---@return LuaParser.PackedColumns?
+---@return VM.SnapshotDeclarations?
 function Batch:awaitRequest(method, input)
     input.batch = self.id
     input.shared = self.shared
-    local ast, packed, owner = self.pool:awaitRequest(method, input)
+    local uri = input.uri
+    if self.shared and uri then
+        local _, patterns = require 'vm.member-names'.forFile(self.scope.config, uri)
+        input.patterns = patterns
+    end
+    local ast, packed, owner, declarations = self.pool:awaitRequest(method, input)
     local key, source
     if type(ast) == 'number' then
         key = ast
@@ -61,10 +68,17 @@ function Batch:awaitRequest(method, input)
             return self.pool:awaitRequest(method, input)
         end
     end
-    if owner and ast and input.uri and not self.closed and not self.task then
-        self.files[input.uri] = { ast = ast, owner = owner, snapshot = key, source = source }
+    if owner and ast and uri and not self.closed and not self.task then
+        if source then
+            local file = ls.file.get(uri)
+            if file and not file:isOpenedByClient() and file.serverText == input.text then
+                local shared = native.readGraphData(self.id, source)
+                if shared == input.text then file.serverText = shared end
+            end
+        end
+        self.files[uri] = { ast = ast, owner = owner, snapshot = key, source = source }
     end
-    return ast, packed
+    return ast, packed, declarations
 end
 
 --- 释放工作区未领取的共享输入，已取得的只读列持有独立引用。
@@ -153,7 +167,7 @@ local function process(self, worker, uris, shapes, aliases)
             pos = pos + 1
             if current(self, uri) then
                 group[#group+1] = uri
-                size = size + #self.files[uri].ast.kind
+                size = size + nodeCount(self.files[uri].ast)
             end
         end
         if #group == 0 then break end
@@ -171,7 +185,7 @@ local function process(self, worker, uris, shapes, aliases)
                 local data = results[uri]
                 local file = self.files[uri]
                 if type(data) == 'number' then file.graph = data end
-                if file.graph and self.deferSmall and #file.ast.kind < 2048 then
+                if file.graph and self.deferSmall and nodeCount(file.ast) < 2048 then
                     self.deferred = self.deferred + 1
                 else
                     publish(self, uri, data)
@@ -191,7 +205,7 @@ local function diagnosticThreads(self)
     for uri, ast in pairs(vm.files) do
         if (ast.metaBlocks or ast.customOffsets) and not vm.trustedCustomSnapshots[ast]
         and self.scope:findRoot(uri)?.kind ~= 'builtin' then return nil end
-        if self.files[uri]?.snapshot then nodes = nodes + #ast.kind end
+        if self.files[uri]?.snapshot then nodes = nodes + nodeCount(ast) end
     end
     local count = math.min(self.pool.num, 6, nodes // 65536)
     if count >= 2 then return count end
@@ -229,7 +243,7 @@ function Batch:start(uris)
         for _, uri in ipairs(uris) do
             local file = self.files[uri]
             if file and current(self, uri) then
-                if self.diagnosticThreads and file.snapshot and #file.ast.kind < 4096 then
+                if self.diagnosticThreads and file.snapshot and transfer.canDefer(file.ast) then
                     -- 小文件在负责检查它的线程中按需建图，避免先序列化再展开。
                     self.deferred = self.deferred + 1
                 else
@@ -244,7 +258,7 @@ function Batch:start(uris)
             local group = groups[worker.name]
             if group then
                 table.sort(group, function (a, b)
-                    local left, right = #vm.files[a].kind, #vm.files[b].kind
+                    local left, right = nodeCount(self.files[a].ast), nodeCount(self.files[b].ast)
                     if left == right then return a < b end
                     return left > right
                 end)

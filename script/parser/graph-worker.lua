@@ -8,6 +8,7 @@ local native = require 'luals.native'
 ---@field aliases? table<string, VM.Declarations>
 
 ---@class LuaParser.GraphBatch
+---@field lastColumns table<string, integer>
 ---@field files table<Uri, { ast?: LuaParser.Ast, packed?: LuaParser.PackedColumns, key?: integer }>
 ---@field vm? VM
 
@@ -26,7 +27,7 @@ local M = {}
 function M.retain(id, uri, ast, packed, text)
     local batch = batches[id]
     if not batch or batch.vm or batch.files[uri] then return false end
-    local key = text and require 'parser.shared-snapshot'.store(id, ast, packed, text)
+    local key = text and require 'parser.shared-snapshot'.store(id, ast, packed, text, batch.lastColumns)
     batch.files[uri] = key and { key = key } or { ast = ast, packed = packed }
     return true, key
 end
@@ -75,7 +76,7 @@ end
 function M.resolve(method, input)
     local id = input.batch
     if method == 'beginGraphs' then
-        batches[id] = { files = {} }
+        batches[id] = { files = {}, lastColumns = {} }
         return nil
     end
     local batch = batches[id]

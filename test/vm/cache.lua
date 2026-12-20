@@ -2,6 +2,31 @@ local snapshot   = require 'parser'
 local newVM      = ls.vm.create
 local returnRead = require 'test.vm.return-read'
 
+-- 两个方向的声明索引只共享完整相同的编号列表，更新和移除只替换对应文件。
+do
+    local vm = newVM()
+    local key = 'field-write:x'
+    local function publish(uri, body)
+        local ast = snapshot.parse('local t = {}\n' .. body .. '\nreturn t')
+        local expected = vm:collectDeclarations(ast)[key]
+        vm:publish(uri, ast)
+        local nodes = assert(vm:getDeclarations(key))[uri]
+        assert(nodes == vm.fileDeclarations[uri][key])
+        lt.assertEquals(nodes, expected)
+        return nodes
+    end
+    local a = publish('a.lua', 't.x = 1\nt.x = 2')
+    local b = publish('b.lua', 't.x = 3\nt.x = 4')
+    assert(a == b and #a == 2)
+    local moved = publish('a.lua', 't.x = 1\nt.y = 2\nt.x = 3')
+    assert(moved[1] == b[1] and moved[2] ~= b[2])
+    local short = publish('a.lua', 't.x = 1')
+    assert(short[1] == b[1] and #short == 1 and #b == 2)
+    vm:publish('a.lua', nil)
+    local remaining = assert(vm:getDeclarations(key))
+    assert(not remaining['a.lua'] and remaining['b.lua'] == b)
+end
+
 local function publishCode(vm, uri, code)
     local ast = snapshot.parse(code)
     lt.assertEquals(#ast.errors, 0, code)

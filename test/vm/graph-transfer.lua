@@ -30,12 +30,21 @@ if native.packSnapshotColumn then
     local id = native.beginGraphTransfer()
     local source = 'local x = { ' .. ('yes, false, "data", '):rep(160) .. '}\nreturn x'
     local ast = parser.parse(source)
-    local key = assert(shared.store(id, ast, nil, source))
+    local lastColumns = {}
+    local key = assert(shared.store(id, ast, nil, source, lastColumns))
+    local otherText = source:gsub('data', 'item')
+    local other = parser.parse(otherText)
+    local otherKey = assert(shared.store(id, other, nil, otherText, lastColumns))
     local first, _, textKey = shared.read(id, key, false, true)
     assert(first and textKey and native.readGraphData(id, textKey) == source)
     assert(shared.read(id, key))
     local second, text = shared.read(id, key, true)
     assert(second and text == source and not shared.read(id, key))
+    local separate, otherSource = shared.read(id, otherKey, true)
+    assert(separate and otherSource == otherText)
+    for i = 1, #other.kind do
+        lt.assertEquals(separate.data[i], other.data[i])
+    end
     native.endGraphTransfer(id)
     collectgarbage('collect')
     for _, snapshot in ipairs { first, second } do
@@ -93,6 +102,171 @@ if native.packSnapshotColumn then
     checkKinds(fixture, 'kind300', 'kind1')
 end
 
+if native.packColdData then
+    local shared = require 'parser.shared-snapshot'
+    -- 表的首次遍历、字段写入和再次分派都不能绕开未展开的完整快照。
+    local source = (' '):rep(66000) .. ('local n = f(1.0, 1, "a")\n'):rep(100) .. 'return n'
+    local expected = parser.parse(source)
+    local function store()
+        local batch = native.beginGraphTransfer()
+        local key = assert(shared.store(batch, expected, nil, source, {}))
+        local ast, text = shared.read(batch, key, true, true)
+        assert(ast and text == source and not shared.read(batch, key))
+        native.endGraphTransfer(batch)
+        return ast
+    end
+    local ast = store()
+    assert(shared.nodeCount(ast) == #expected.kind)
+    assert(not ast.metaBlocks and not ast.customOffsets)
+    shared.compact(ast)
+    collectgarbage('collect')
+    local batch = native.beginGraphTransfer()
+    local key = assert(shared.store(batch, ast, nil, source))
+    local copy = assert(shared.read(batch, key, false, true))
+    local worker = assert(shared.read(batch, key, true))
+    native.endGraphTransfer(batch)
+    assert(not next(ast) and not next(copy))
+    local seen = {}
+    for name, value in pairs(ast) do seen[name] = value end
+    assert(seen.kind == ast.kind and seen.root == expected.root)
+    copy.root = 0
+    assert(copy.root == 0 and ast.root == expected.root)
+    for i, kind in ipairs(expected.kind) do
+        for _, view in ipairs { ast, copy, worker } do
+            assert(view.kind[i] == kind and view.positions[i] == expected.positions[i])
+            assert(view.first[i] == expected.first[i] and view.next[i] == expected.next[i])
+            lt.assertEquals(view.data[i], expected.data[i])
+        end
+    end
+    -- 已展开的归档和本地解析的新树都能重新转交。写过的元数据不能换回旧值。
+    local edited = parser.parse(source)
+    local root = edited.root
+    edited.metaBlocks = {}
+    shared.compact(edited, true)
+    assert(rawget(edited, 'root') == root)
+    edited.metaBlocks = nil
+    edited.customOffsets = {}
+    shared.compact(edited, true)
+    assert(rawget(edited, 'root') == root)
+    edited.customOffsets = nil
+    for _, view in ipairs { ast, copy, edited } do
+        local originalRoot = view.root
+        for _ = 1, 2 do
+            shared.compact(view, true)
+            assert(not next(view) and shared.nodeCount(view) == #expected.kind)
+            local id = native.beginGraphTransfer()
+            local entry = assert(shared.store(id, view, nil, source))
+            local reopened = assert(shared.read(id, entry, true))
+            native.endGraphTransfer(id)
+            assert(not next(view) and reopened.root == originalRoot and view.root == originalRoot)
+            for i, kind in ipairs(expected.kind) do
+                assert(reopened.kind[i] == kind and view.positions[i] == expected.positions[i])
+                assert(view.first[i] == expected.first[i] and reopened.next[i] == expected.next[i])
+                lt.assertEquals(reopened.data[i], expected.data[i])
+            end
+        end
+    end
+    local positions = copy.positions
+    positions[1] = 7
+    shared.compact(copy, true)
+    assert(rawget(copy, 'positions') == positions and copy.positions[1] == 7)
+    -- 压缩失败时必须传原始位置，不能把差分结果当作绝对位置。
+    local original = native.packColdData
+    native.packColdData = function () return nil end
+    local uncompressed = store()
+    shared.compact(edited, true)
+    native.packColdData = original
+    assert(rawget(edited, 'root') == root)
+    for i, pos in ipairs(expected.positions) do
+        assert(uncompressed.positions[i] == pos and edited.positions[i] == pos)
+    end
+end
+
+if native.packColdData then
+    -- 不同跨度的逐字节差分都为 1，压缩结果相同，原始列仍然不同。
+    local function ramp(stride)
+        local parts = {}
+        for i = 0, 4095 do parts[i+1] = string.char((i // stride + 1) % 256) end
+        local data = table.concat(parts)
+        return data, assert(native.packColdData(data, #data // stride))
+    end
+    local a, narrow = ramp(4)
+    local b, wide = ramp(8)
+    if native.positionDelta then
+        local da = assert(native.positionDelta(a, #a // 4))
+        local db = assert(native.positionDelta(b, #b // 8))
+        assert(da == db)
+        assert(native.positionDelta(da, #a // 4, true) == a)
+        assert(native.positionDelta(db, #b // 8, true) == b)
+        assert(not native.positionDelta(a, 0))
+        assert(not native.positionDelta(a, #a))
+        assert(not native.positionDelta(a, #a // 4 + 1))
+    end
+    local channel = native.beginGraphTransfer()
+    local key = assert(native.storeGraphData(channel, narrow))
+    local other = assert(native.storeGraphData(channel, wide, key))
+    local same = assert(native.storeGraphData(channel, wide, other))
+    assert(a ~= b and native.readGraphData(channel, key, true) == a)
+    assert(native.readGraphData(channel, other, true) == b)
+    assert(native.readGraphData(channel, same, true) == b)
+    native.endGraphTransfer(channel)
+end
+
+if native.packColdData then
+    local shared = require 'parser.shared-snapshot'
+    local source = 'return { ' .. ('"abc", 42, true, '):rep(512) .. '}'
+    local ast = parser.parse(source)
+    local count = #ast.kind
+    local packed = {
+        first = assert(native.packIndices(ast.first, count)),
+        next  = assert(native.packIndices(ast.next, count)),
+    }
+    local id = native.beginGraphTransfer()
+    local key = assert(shared.store(id, ast, packed, source))
+    local snapshot = assert(shared.read(id, key, false, true))
+    native.endGraphTransfer(id)
+    collectgarbage('collect')
+
+    local positions, values, first = snapshot.positions, snapshot.data, snapshot.first
+    assert(positions[1] == ast.positions[1])
+    local active = getmetatable(positions)
+    local kinds = assert(getmetatable(snapshot.kind))
+    local nextView = getmetatable(snapshot.next)
+    snapshot.next[1] = 2
+    shared.compact(snapshot)
+    assert(getmetatable(positions) ~= active)
+    assert(getmetatable(snapshot.kind) == kinds and kinds.selectIndices)
+    assert(getmetatable(snapshot.next) == nextView)
+    local compacted = getmetatable(positions)
+    shared.compact(snapshot)
+
+    -- 向另一线程转发时只还原需要的字节，当前视图可以继续冷存。
+    local other = native.beginGraphTransfer()
+    local copy = assert(shared.store(other, snapshot, nil, source))
+    local duplicate, text = shared.read(other, copy, true)
+    native.endGraphTransfer(other)
+    assert(duplicate and text == source and duplicate.next[1] == 2)
+    assert(getmetatable(positions) == compacted and positions == snapshot.positions)
+    assert(#positions == count and getmetatable(positions) ~= compacted)
+    assert(values[count] == ast.data[count])
+    local restored = {}
+    for i, child in pairs(first) do restored[i] = child end
+    lt.assertEquals(restored, ast.first)
+    for i = 1, count do
+        assert(positions[i] == ast.positions[i] and duplicate.positions[i] == positions[i])
+        lt.assertEquals(values[i], ast.data[i])
+        lt.assertEquals(duplicate.data[i], values[i])
+    end
+
+    shared.compact(snapshot)
+    positions[1] = 7
+    local last = native.beginGraphTransfer()
+    local forwarded = assert(shared.store(last, snapshot, nil, source))
+    local modified = assert(shared.read(last, forwarded, true))
+    native.endGraphTransfer(last)
+    assert(modified.positions[1] == 7 and modified.positions[2] == ast.positions[2])
+end
+
 if native.storeGraphData then
     -- 同一只读列跨越原传输和字符串的生存期，第二批仍可独立消费。
     local batch = native.beginGraphTransfer()
@@ -107,6 +281,23 @@ if native.storeGraphData then
     assert(not native.readGraphData(batch, key))
     native.endGraphTransfer(batch)
     collectgarbage('collect')
+    if native.packColdData then
+        local packed, length = native.packColdData(ref)
+        assert(packed and length < #bytes and native.openGraphData(packed) == bytes)
+        assert(not native.packColdData(packed))
+        local channel = native.beginGraphTransfer()
+        local entry = assert(native.storeGraphData(channel, packed))
+        local retained = assert(native.retainGraphData(channel, entry, true))
+        assert(not native.retainGraphData(channel, entry))
+        native.endGraphTransfer(channel)
+        packed = nil
+        collectgarbage('collect')
+        assert(native.openGraphData(retained) == bytes)
+        local nextBatch = native.beginGraphTransfer()
+        local other = assert(native.storeGraphData(nextBatch, retained))
+        assert(native.readGraphData(nextBatch, other, true) == bytes)
+        native.endGraphTransfer(nextBatch)
+    end
     assert(not native.storeGraphData(batch, ref))
     local nextId = native.beginGraphTransfer()
     local published = assert(native.storeGraphData(nextId, ref))
@@ -124,11 +315,21 @@ if native.storeGraphData then
     local other = native.beginGraphTransfer()
     local data = ('a\0bc'):rep(512)
     local key = assert(native.storeGraphData(batch, data))
+    local same = assert(native.storeGraphData(batch, data, key))
+    local changed = data:sub(1, -2) .. '!'
+    local different = assert(native.storeGraphData(batch, changed, same))
+    assert(same ~= key and different ~= same)
     assert(not native.readGraphData(other, key))
     assert(not native.takeGraphColumn(batch, key, {}))
-    local first = assert(native.readGraphData(batch, key))
+    local first, ref = native.readGraphData(batch, key, false, true)
+    assert(first and ref)
+    if native.packColdData then assert(not native.packColdData(ref)) end
     local second = assert(native.readGraphData(batch, key, true))
     assert(not native.readGraphData(batch, key))
+    assert(native.readGraphData(batch, same, true) == data)
+    assert(native.readGraphData(batch, different, true) == changed)
+    local stale = assert(native.storeGraphData(batch, changed, key))
+    assert(native.readGraphData(batch, stale, true) == changed)
     local column = {}
     for i = 1, 512 do column[i] = i end
     local pins, index = native.packGraphColumn(column, batch)
@@ -163,7 +364,7 @@ do
     assert(not native.endGraphTransfer(other))
 end
 
-do
+for _, split in ipairs { true, false } do
     local batch = native.beginGraphTransfer()
     local vm = ls.vm.create()
     vm:publish('test', parser.parse('return 1'))
@@ -181,14 +382,19 @@ do
         graph.fieldReadWrites[i] = view
         graph.fieldReadScopes[i] = 1
     end
-    local data = transfer.pack(graph, batch)
+    local data = transfer.pack(graph, split and batch or nil)
     local restored = assert(transfer.receive(data, batch))
     assert(native.endGraphTransfer(batch) == 0)
-    assert(restored.packedColumns?.fieldReadWrites)
+    assert((restored.packedColumns?.fieldReadWrites ~= nil) == split)
     assert(restored.readOwners == restored.fieldReadScopes)
     local first = restored.fieldReadWrites[1]
     local all = restored.fieldReadWrites[2]
     assert(first == restored.fieldReadWrites[512])
+    if not split then
+        assert(first[1] == all[1])
+    end
+    assert(first[1].write == all[1].write)
+    assert(all[2].write == restored.fieldWritesByNode[2])
     assert(#first == 1 and first[2] == nil and #all == 2)
     assert(first[1].write == restored.fieldWritesByNode[1])
     assert(first[1].coveredBy[restored.fieldWritesByNode[2]])

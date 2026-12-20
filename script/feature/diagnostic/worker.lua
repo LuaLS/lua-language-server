@@ -3,6 +3,8 @@ local serialization = require 'bee.serialization'
 local inputs = require 'feature.diagnostic.shared-input'
 local snapshots = require 'parser.shared-snapshot'
 
+local maxCachedNodes = 32768
+
 ---@param options Feature.Diagnostic.Input
 ---@param report fun()
 ---@return Scope?
@@ -71,9 +73,14 @@ local function prepare(options, report)
     local transfer = require 'vm.graph-transfer'
     setmetatable(vm.graphs, {
         __index = function (graphs, uri)
-            local key = options.files[uri]?.graph
-            if not key then return nil end
-            local data = native.readGraphData(options.id, key, not options.lookup)
+            local file = options.files[uri]
+            if not file then return nil end
+            local data = file.previewGraph
+            if data then
+                file.previewGraph = nil
+            elseif file.graph then
+                data = native.readGraphData(options.id, file.graph, not options.lookup)
+            end
             if not data then return nil end
             local graph = transfer.receive(data, options.id, options.lookup ~= nil)
             rawset(graphs, uri, graph)
@@ -81,6 +88,77 @@ local function prepare(options, report)
         end,
     })
     return scope
+end
+
+--- 暂存是可选优化。图过大、含未展开的列或超出序列化深度时仍可从快照重建。
+---@param vm VM
+---@param uri Uri
+---@param shared boolean
+---@return string?
+local function packPreview(vm, uri, shared)
+    local graph = rawget(vm.graphs, uri)
+    if not graph?.flowReady or graph.packedColumns then return nil end
+    local ast = vm.files[uri]
+    if not ast then return nil end
+    local transfer = require 'vm.graph-transfer'
+    if shared then
+        if #ast.kind >= maxCachedNodes then return nil end
+    elseif not transfer.canDefer(ast) then
+        return nil
+    end
+    local ok, bytes = pcall(transfer.pack, graph)
+    return ok and bytes or nil
+end
+
+--- 分布式线程可以从批次重读输入。共享模块仍保留本线程的图，复查需要的结果另存。
+---@param scope Scope
+---@param options Feature.Diagnostic.Input
+---@param uri Uri
+---@param preview boolean
+---@param saved? table<Uri, integer>
+local function releaseFile(scope, options, uri, preview, saved)
+    local vm = scope.vm
+    local file = options.files[uri]
+    if file.trusted or scope:findRoot(uri)?.kind ~= 'workspace' then
+        vm:compactGraph(uri)
+        return
+    end
+    local batch, budget = options.previewBatch, options.previewBudget
+    if saved and batch and budget and budget > 0 and not file.graph then
+        local bytes = packPreview(vm, uri, true)
+        if bytes then
+            local packed, length = native.packColdData?(bytes)
+            local size = length or #bytes
+            if size <= budget then
+                saved[uri] = native.storeGraphData(batch, packed or bytes)
+                options.previewBudget = budget - size
+            end
+        end
+    end
+    if vm:hasGraphReferences(uri) then
+        vm:compactGraph(uri)
+        return
+    end
+    if preview and not file.graph and rawget(vm.graphs, uri) then
+        file.previewGraph = packPreview(vm, uri, false)
+        if not file.previewGraph then
+            vm:compactGraph(uri)
+            return
+        end
+    end
+    vm.graphs[uri] = nil
+    vm.files[uri] = nil
+    vm.fileDeclarations[uri] = nil
+end
+
+--- 跨文件求值还会展开队列以外的图，随整轮回收压缩，已压缩的图不重复处理。
+---@param vm VM
+local function compactDependencies(vm)
+    for uri, graph in pairs(vm.graphs) do
+        if graph.flowReady and not graph.packedColumns then
+            vm:compactGraph(uri)
+        end
+    end
 end
 
 --- 在一次性语义线程中只读本批快照，返回完整文件结果。
@@ -118,15 +196,24 @@ return function (bytes, jobs, report, sendModules)
     local results = {}
     local diagnostic = require 'feature.diagnostic'
     local loads = options.collectModules and {} or nil
+    local saved = options.previewBatch and {} or nil
     local sleeping = false
     ls.await.setSleepWaker(function (delay)
         sleeping = delay == 0
     end)
+    local releaseInterval = options.moduleScan == 'only' and 64 or 16
     local nextFull = 0
     local function afterFile(i, uri, completed)
-        vm:compactGraph(uri)
-        if i % 128 == 0 and vm:releaseValues() then
+        if not options.lookup then vm:compactGraph(uri) end
+        if (i % releaseInterval == 0 or saved and i == #jobs) and vm:releaseValues() then
+            if options.lookup then
+                local preview = not completed and options.moduleScan == 'preview'
+                for j = i - (i - 1) % releaseInterval, i do
+                    releaseFile(scope, options, jobs[j], preview, saved)
+                end
+            end
             if collectgarbage('count') >= nextFull then
+                if completed and options.lookup then compactDependencies(vm) end
                 collectgarbage('collect')
                 nextFull = collectgarbage('count') * 1.35
             else
@@ -172,6 +259,7 @@ return function (bytes, jobs, report, sendModules)
         observed = observed,
         results = results,
         loads = loads,
+        graphs = saved,
         modules = vm.moduleConsumers,
         types = vm.typeQueries,
         files = vm.fileQueries,

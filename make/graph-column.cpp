@@ -4,6 +4,17 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <memory_resource>
+#include "cold-data.h"
+#endif
 extern "C" {
 #include <lua.h>
 #include <lauxlib.h>
@@ -15,9 +26,41 @@ constexpr size_t minBytes = 320;
 constexpr size_t maxBytes = 16 * 1024 * 1024;
 enum Tag : uint64_t { False, True, Integer, Scalar, Table, Reference, Pinned, End };
 
+#if defined(_WIN32)
+class BufferHeap final : public std::pmr::memory_resource {
+    HANDLE heap = HeapCreate(0, 0, 0);
+
+    void* do_allocate(size_t n, size_t alignment) override {
+        if (!heap || alignment > MEMORY_ALLOCATION_ALIGNMENT) return std::pmr::new_delete_resource()->allocate(n, alignment);
+        if (void* p = HeapAlloc(heap, 0, n)) return p;
+        throw std::bad_alloc{};
+    }
+
+    void do_deallocate(void* p, size_t n, size_t alignment) override {
+        if (!heap || alignment > MEMORY_ALLOCATION_ALIGNMENT) std::pmr::new_delete_resource()->deallocate(p, n, alignment);
+        else HeapFree(heap, 0, p);
+    }
+
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override {
+        return this == &other;
+    }
+
+public:
+    ~BufferHeap() override {
+        if (heap) HeapDestroy(heap);
+    }
+};
+
+BufferHeap coldBuffers;
+BufferHeap packedBuffers;
+using Buffer = std::pmr::vector<uint8_t>;
+#else
+using Buffer = std::vector<uint8_t>;
+#endif
+
 struct Writer {
     lua_State* L;
-    std::vector<uint8_t> data;
+    Buffer data;
     unsigned tables = 0;
     unsigned pins = 0;
     static constexpr int seen = 2;
@@ -57,7 +100,7 @@ struct Writer {
         index = lua_absindex(L, index);
         const int type = lua_type(L, index);
         if (type == LUA_TBOOLEAN) {
-            data.push_back(lua_toboolean(L, index) ? True : False);
+            data.push_back(static_cast<uint8_t>(lua_toboolean(L, index) ? True : False));
             return true;
         }
         if (type == LUA_TNUMBER) {
@@ -204,18 +247,26 @@ int restoreColumn(lua_State* L) {
     }
     return 1;
 }
-using Buffer = std::vector<uint8_t>;
+
+struct Block {
+    Buffer bytes;
+    size_t originalSize;
+    size_t stride;
+
+    explicit Block(Buffer&& data, size_t size = 0, size_t step = 0)
+        : bytes(std::move(data)), originalSize(size), stride(step) {}
+};
+using Shared = std::shared_ptr<const Block>;
+
 struct Batch {
     lua_Integer next = 0;
-    std::unordered_map<lua_Integer, std::shared_ptr<Buffer>> columns;
-    std::unordered_map<lua_Integer, std::shared_ptr<Buffer>> data;
+    std::unordered_map<lua_Integer, Shared> columns;
+    std::unordered_map<lua_Integer, Shared> data;
 };
 
 std::mutex transferMutex;
 std::unordered_map<lua_Integer, Batch> batches;
 lua_Integer nextBatch = 0;
-
-using Shared = std::shared_ptr<Buffer>;
 
 // A retained snapshot column may outlive its transfer and be published in a later batch.
 constexpr auto sharedBuffer = "luals.graph.buffer";
@@ -257,11 +308,62 @@ Shared readBuffer(lua_Integer id, lua_Integer key, bool column, bool remove) {
 }
 
 void pushBuffer(lua_State* L, Shared value) {
+#if defined(_WIN32)
+    if (value->originalSize) {
+        const auto data = cold_data::decompress(value->bytes, value->originalSize, value->stride);
+        if (data.empty()) lua_pushnil(L);
+        else lua_pushlstring(L, reinterpret_cast<const char*>(data.data()), data.size());
+        return;
+    }
+#endif
     auto owner = new Shared(std::move(value));
-    const auto& data = **owner;
+    const auto& data = (*owner)->bytes;
     lua_pushexternalstring(L, reinterpret_cast<const char*>(data.data()), data.size() - 1, freeColumn, owner);
 }
 }
+
+#if defined(_WIN32)
+static size_t positionStride(lua_State* L, size_t size) {
+    if (!lua_isinteger(L, 2)) return 0;
+    const auto count = lua_tointeger(L, 2);
+    if (count <= 0 || static_cast<lua_Unsigned>(count) > size || size % count) return 0;
+    return size / count;
+}
+
+int positionDelta(lua_State* L) {
+    if (lua_type(L, 1) != LUA_TSTRING) return 0;
+    size_t size;
+    const auto text = reinterpret_cast<const uint8_t*>(lua_tolstring(L, 1, &size));
+    const auto data = cold_data::positions({ text, size }, positionStride(L, size), lua_toboolean(L, 3) != 0);
+    if (data.empty()) return 0;
+    lua_pushlstring(L, reinterpret_cast<const char*>(data.data()), data.size());
+    return 1;
+}
+
+int packColdData(lua_State* L) {
+    cold_data::Bytes data;
+    if (lua_type(L, 1) == LUA_TSTRING) {
+        size_t size;
+        auto text = lua_tolstring(L, 1, &size);
+        data = { reinterpret_cast<const uint8_t*>(text), size };
+    } else {
+        auto ref = static_cast<Shared*>(luaL_testudata(L, 1, sharedBuffer));
+        if (!ref || (*ref)->originalSize || ref->use_count() > 2) return 0;
+        const auto& raw = (*ref)->bytes;
+        data = { raw.data(), raw.size() - 1 };
+    }
+    size_t stride = 0;
+    if (!lua_isnoneornil(L, 2)) {
+        stride = positionStride(L, data.size());
+        if (!stride) return 0;
+    }
+    auto packed = cold_data::compress(data, stride);
+    if (packed.empty()) return 0;
+    pushReference(L, std::make_shared<Block>(Buffer(packed.begin(), packed.end(), &packedBuffers), data.size(), stride));
+    lua_pushinteger(L, static_cast<lua_Integer>(packed.size()));
+    return 2;
+}
+#endif
 
 int storeGraphData(lua_State* L) {
     if (!lua_isinteger(L, 1)) return 0;
@@ -270,7 +372,18 @@ int storeGraphData(lua_State* L) {
     if (lua_type(L, 2) == LUA_TSTRING) {
         size_t size;
         const auto ptr = reinterpret_cast<const uint8_t*>(lua_tolstring(L, 2, &size));
-        data = std::make_shared<Buffer>(ptr, ptr + size + 1);
+        if (lua_isinteger(L, 3)) {
+            data = readBuffer(id, lua_tointeger(L, 3), false, false);
+        }
+        if (!data || data->originalSize || data->bytes.size() != size + 1
+            || std::memcmp(data->bytes.data(), ptr, size) != 0) {
+#if defined(_WIN32)
+            auto storage = lua_toboolean(L, 4) ? &coldBuffers : std::pmr::new_delete_resource();
+            data = std::make_shared<Block>(Buffer(ptr, ptr + size + 1, storage));
+#else
+            data = std::make_shared<Block>(Buffer(ptr, ptr + size + 1));
+#endif
+        }
     } else if (auto ref = static_cast<Shared*>(luaL_testudata(L, 2, sharedBuffer))) {
         data = *ref;
     } else {
@@ -285,6 +398,20 @@ int storeGraphData(lua_State* L) {
         batch->second.data.emplace(key, std::move(data));
     }
     lua_pushinteger(L, key);
+    return 1;
+}
+
+int retainGraphData(lua_State* L) {
+    auto bytes = readBuffer(lua_tointeger(L, 1), lua_tointeger(L, 2), false, lua_toboolean(L, 3));
+    if (!bytes) return 0;
+    pushReference(L, std::move(bytes));
+    return 1;
+}
+
+int openGraphData(lua_State* L) {
+    auto ref = static_cast<Shared*>(luaL_testudata(L, 1, sharedBuffer));
+    if (!ref) return 0;
+    pushBuffer(L, *ref);
     return 1;
 }
 
@@ -360,7 +487,7 @@ int packGraphColumn(lua_State* L) {
     }
     if (id) {
         writer.data.push_back(0);
-        auto data = std::make_shared<Buffer>(std::move(writer.data));
+        auto data = std::make_shared<Block>(std::move(writer.data));
         lua_Integer key;
         {
             std::lock_guard<std::mutex> lock(transferMutex);

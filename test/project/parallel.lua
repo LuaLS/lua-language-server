@@ -28,6 +28,145 @@ local function parse(batch, uri, text)
     assert(batch.files[uri].ast == vm.files[uri])
 end
 
+-- 小工作集保留图，连续浏览超过预算后仍保护大图、编辑器、依赖和受信任文件。
+if native.packGraphColumn then
+    local scope <close> = ls.scope.create('idle-graphs', test.rootUri / 'idle-graphs')
+    local vm = scope.vm
+    local top = scope.uri
+    local library = top / 'lib'
+    scope.roots[1] = New 'Scope.Root' (scope, 'workspace', top, ls.fs, scope.config)
+    scope.roots[2] = New 'Scope.Root' (scope, 'library', library, ls.fs, scope.config)
+    local large = top / 'large.lua'
+    local editing = top / 'editing.lua'
+    local consumed = top / 'consumed.lua'
+    local observed = top / 'observed.lua'
+    local trusted = top / 'custom.lua'
+    local external = library / 'external.lua'
+    local text = 'local t = { x = 41 }\nreturn t.x'
+    local source = ls.file.setServerText(editing, text)
+    scope:bindGC(source)
+    source:setClientText(text, 1)
+    local keep = { editing, consumed, observed, trusted, external, large }
+    local graphs = {}
+    local ready = parser.parse(('do end\n'):rep(4200))
+    assert(#ready.kind >= 4096)
+    for _, uri in ipairs(keep) do vm:publish(uri, uri == large and ready or parser.parse(text)) end
+    for _, uri in ipairs(keep) do graphs[uri] = assert(vm:getGraph(uri)) end
+    scope.loaded = true
+    local closed = top / 'closed.lua'
+    vm:publish(closed, parser.parse(text))
+    local warm = assert(vm:getGraph(closed))
+    vm:compactIdle()
+    assert(vm.graphs[closed] == warm)
+    local candidates = {}
+    for i = 1, 280 do
+        local uri = top / ('cold-{}.lua' % { i })
+        vm:publish(uri, parser.parse(text))
+        candidates[uri] = {
+            graph = assert(vm:getGraph(uri)),
+            snapshot = vm.files[uri],
+            declarations = vm.fileDeclarations[uri],
+        }
+    end
+    vm:observeFile(closed, consumed)
+    vm:getModuleReturn(observed)
+    vm.trustedCustomSnapshots[assert(vm.files[trusted])] = true
+    for uri, file in pairs(candidates) do file.revision = vm:diagnosticRevision(uri) end
+    vm:withEvaluation(function ()
+        vm:compactIdle()
+        for uri, file in pairs(candidates) do assert(vm.graphs[uri] == file.graph) end
+    end)
+    vm:compactIdle()
+    for _, uri in ipairs(keep) do assert(vm.graphs[uri] == graphs[uri]) end
+    local released = 0
+    for uri, file in pairs(candidates) do
+        if not vm.graphs[uri] then
+            released = released + 1
+            assert(vm.files[uri] == file.snapshot and vm.fileDeclarations[uri] == file.declarations)
+            assert(vm:diagnosticRevision(uri) == file.revision)
+            lt.assertEquals(vm:getMainReturn(uri), 41)
+            assert(vm:getGraph(uri) ~= file.graph)
+        end
+    end
+    assert(released > 0 and released < 280)
+end
+
+-- 同一语法树的声明和显式权限应与主线程一致。有目录级命名规则时仍按声明文件生效。
+do
+    local scope <close> = ls.scope.create('parallel-declarations', test.rootUri / 'parallel-declarations')
+    local vm = scope.vm
+    local names = require 'vm.member-names'
+    local folder = scope.uri / 'named'
+    scope.config:set(folder, 'Lua.doc.regengine', 'lua')
+    scope.config:set(folder, 'Lua.doc.privateName', { '^hidden' })
+    local batch = begin(scope)
+    batch.shared = true
+    local source = [[
+---@class Sample
+---@field hiddenField integer
+local M = {}
+---@private
+M.secret = 1
+---@public
+function M:hiddenPublic() end
+function M:hiddenMethod() end
+]] .. ('local n = M.secret\n'):rep(40) .. 'local unfinished ='
+    local ast = parser.parse(source)
+    assert(#ast.errors > 0)
+    for _, uri in ipairs { scope.uri / 'plain.lua', folder / 'named.lua' } do
+        local matcher = names.forFile(scope.config, uri)
+        local declarations, permissions = vm:collectDeclarations(ast, matcher)
+        assert(permissions and next(permissions) and declarations['restricted:secret'])
+        assert(not declarations['restricted:hiddenPublic'])
+        assert((declarations['restricted:hiddenField'] ~= nil) == (matcher ~= nil))
+        assert((matcher ~= nil) == (uri == folder / 'named.lua'))
+        parse(batch, uri, source)
+        if native.packColdData then
+            assert(not next(assert(vm.files[uri])))
+        end
+        lt.assertEquals(vm.fileDeclarations[uri], declarations)
+        lt.assertEquals(vm.memberPermissions[uri], permissions)
+        lt.assertEquals(assert(vm:getCurrentSnapshot(uri)).errors, ast.errors)
+    end
+    local late = folder / 'late.lua'
+    vm:setParseState(late, 1, batch.revision)
+    assert(vm:prepareSnapshot(batch, late, {
+        uri = late,
+        version = 1,
+        configRevision = batch.revision,
+        text = source,
+    }))
+    scope.config:set(folder, 'Lua.doc.privateName', { '^other' })
+    assert(vm:publishPreparedSnapshot(late))
+    assert(not vm.fileDeclarations[late]['restricted:hiddenField'])
+    assert(vm.fileDeclarations[late]['restricted:secret'])
+    batch:close()
+end
+
+-- 共享缓冲仅替换内容相同的服务器文本。迟到的输入不能回滚新版本或覆盖编辑器。
+do
+    local scope <close> = ls.scope.create('parallel-text', test.rootUri / 'parallel-text')
+    local batch = begin(scope)
+    batch.shared = true
+    local a, b, c = scope.uri / 'a.lua', scope.uri / 'b.lua', scope.uri / 'c.lua'
+    local text = 'return {' .. ('42,'):rep(80) .. '}'
+    local current <close> = ls.file.setServerText(a, text)
+    local changed <close> = ls.file.setServerText(b, 'return 2')
+    local editing <close> = ls.file.setServerText(c, 'return 3')
+    editing:setClientText(text, 1)
+    local events = 0
+    current.onDidChange:on(function () events = events + 1 end)
+    parse(batch, a, text)
+    parse(batch, b, text)
+    parse(batch, c, text)
+    assert(native.readGraphData(batch.id, batch.files[a].source) == text)
+    batch:cancel()
+    collectgarbage('collect')
+    assert(events == 0 and current:getText() == text)
+    assert(changed:getText() == 'return 2')
+    assert(editing:getText() == text and editing.serverText == 'return 3')
+end
+
 do
     local scope <close> = ls.scope.create('parallel', test.rootUri / 'parallel')
     local vm = scope.vm

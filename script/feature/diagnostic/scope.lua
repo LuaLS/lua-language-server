@@ -1,3 +1,4 @@
+local nodeCount = require 'parser.shared-snapshot'.nodeCount
 local time = require 'bee.time'
 local track = require 'feature.diagnostic.generation'
 local batchSize = 128
@@ -90,8 +91,9 @@ function M:collectUris()
     local large = {}
     for uri in pairs(seen) do
         local ast = vm.files[uri]
-        if ast and #ast.kind >= 16384 and not vm.graphs[uri]?.flowReady then
-            large[uri] = #ast.kind
+        local count = ast and nodeCount(ast)
+        if count and count >= 16384 and not vm.graphs[uri]?.flowReady then
+            large[uri] = count
         end
     end
     if not next(large) then

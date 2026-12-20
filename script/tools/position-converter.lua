@@ -5,35 +5,41 @@ local setmetatable = setmetatable
 ---@class PositionConverter
 ---@field private _text string
 ---@field private _lineStarts integer[]
+---@field private _complete boolean
 local M = {}
 M.__index = M
 
----@param text string
+--- 查询字节偏移只需找到越过目标的行首，查询行列还需要下一行的起点。
+---@private
+---@param offset? integer
+---@param row? integer
 ---@return integer[]
-local function collectLineStarts(text)
-    local lineStarts = { 0 }
-    local pos = 1
-    while true do
-        local p = text:find('[\r\n]', pos)
-        if not p then
+function M:lineStartsThrough(offset, row)
+    local starts = self._lineStarts
+    if self._complete then return starts end
+    local text = self._text
+    local last = starts[#starts]
+    while offset and last < offset or row and #starts <= row + 1 do
+        local pos = text:find('[\r\n]', last + 1)
+        if not pos then
+            self._complete = true
             break
         end
-        if text:sub(p, p) == '\r' and text:sub(p + 1, p + 1) == '\n' then
-            lineStarts[#lineStarts + 1] = p + 1
-            pos = p + 2
-        else
-            lineStarts[#lineStarts + 1] = p
-            pos = p + 1
+        if text:byte(pos) == 13 and text:byte(pos + 1) == 10 then
+            pos = pos + 1
         end
+        starts[#starts + 1] = pos
+        last = pos
     end
-    return lineStarts
+    return starts
 end
 
 ---@package
 ---@param text string
 function M:parse(text)
     self._text = text
-    self._lineStarts = collectLineStarts(text)
+    self._lineStarts = { 0 }
+    self._complete = false
 end
 
 --- 将偏移位置（0-based）转换为行列（0-based）
@@ -43,7 +49,7 @@ end
 ---@return integer row # 第一行是0
 ---@return integer col # 第一列是0，根据编码的光标位置
 function M.offsetToPosition(self, offset, encoding)
-    local lineStarts = self._lineStarts
+    local lineStarts = self:lineStartsThrough(offset)
 
     if offset < 0 then
         return 0, 0
@@ -101,7 +107,7 @@ end
 ---@param encoding? Encoder.Encoding
 ---@return integer offset # 字节位置
 function M.positionToOffset(self, row, col, encoding)
-    local lineStarts = self._lineStarts
+    local lineStarts = self:lineStartsThrough(nil, row)
 
     if row < 0 then
         return 0
@@ -158,7 +164,8 @@ end
 local function parse(text)
     return setmetatable({
         _text = text,
-        _lineStarts = collectLineStarts(text),
+        _lineStarts = { 0 },
+        _complete = false,
     }, M)
 end
 

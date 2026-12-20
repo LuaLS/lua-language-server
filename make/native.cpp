@@ -38,8 +38,14 @@ int graphTransferActive(lua_State* L);
 int takeGraphColumn(lua_State* L);
 int storeGraphData(lua_State* L);
 int readGraphData(lua_State* L);
+int retainGraphData(lua_State* L);
+int openGraphData(lua_State* L);
 int packSnapshotColumn(lua_State* L);
 int openSnapshotColumn(lua_State* L);
+#if defined(_WIN32)
+int packColdData(lua_State* L);
+int positionDelta(lua_State* L);
+#endif
 
 namespace {
 int processMemory(lua_State* L) {
@@ -473,6 +479,8 @@ extern "C" int luaopen_luals_native(lua_State* L) {
         { "trimHeap", trimHeap },
 #endif
 #if defined(_WIN32)
+        { "packColdData", packColdData },
+        { "positionDelta", positionDelta },
         { "releaseStdio", releaseStdio },
 #else
         { "closeOnExec", closeOnExec },
@@ -488,6 +496,8 @@ extern "C" int luaopen_luals_native(lua_State* L) {
         { "packGraphColumn", packGraphColumn },
         { "storeGraphData", storeGraphData },
         { "readGraphData", readGraphData },
+        { "retainGraphData", retainGraphData },
+        { "openGraphData", openGraphData },
         { "beginGraphTransfer", beginGraphTransfer },
         { "endGraphTransfer", endGraphTransfer },
         { "graphTransferActive", graphTransferActive },

@@ -60,6 +60,31 @@ end
 local sliceMS = 4
 local stepInterval = 0.008
 
+---@async
+---@param scope Scope
+---@param checkpoint async fun()
+local function compactFiles(scope, checkpoint)
+    local vm = scope.vm
+    if not native.packColdData or not scope.loaded or not vm then return end
+    local snapshots = require 'parser.shared-snapshot'
+    local class = require 'class'
+    for _, uri in ipairs(scope.uris) do
+        if next(vm.evaluations) then return end
+        local ast = vm.files[uri]
+        local file = ls.file.get(uri)
+        if ast and file and not file:isOpenedByClient()
+        and not vm.trustedCustomSnapshots[ast] and scope:findRoot(uri)?.kind == 'workspace' then
+            local doc = scope.documents[uri]
+            if doc and (rawget(doc, 'positionConverter') or rawget(doc, 'words')) then
+                class.flush(doc)
+            end
+            file:compactServerText()
+            snapshots.compact(ast, not vm.graphs[uri] and not vm:hasGraphReferences(uri))
+        end
+        checkpoint()
+    end
+end
+
 ---@param server LanguageServer
 ---@return fun(): boolean
 local function collector(server)
@@ -73,6 +98,7 @@ local function collector(server)
     local resume = coroutine.wrap(function () ---@async
         for _, scope in ipairs(server.scopes) do
             scope.vm?:compactIdle(checkpoint)
+            compactFiles(scope, checkpoint)
             checkpoint()
         end
         for _ = 1, 2 do

@@ -18,12 +18,19 @@ end
 ---@param input VM.ParseInput
 ---@return LuaParser.Ast
 ---@return LuaParser.PackedColumns?
+---@return VM.SnapshotDeclarations?
 local function parse(input)
     local zone <close> = ls.tracy and ls.tracy.zone('parser.parse')
     local ast = snapshot.parse(input.text, input.options)
+    local declarations
+    if input.shared and input.batch then
+        local matchName = require 'vm.member-names'.forWorker(input.patterns)
+        local lists, permissions = require 'vm.declarations'.collect(ast, matchName)
+        declarations = { lists = lists, permissions = permissions, patterns = input.patterns }
+    end
     local count = #ast.kind
     if not native.packIndices or count < (input.shared and 48 or 256) then
-        return ast
+        return ast, nil, declarations
     end
     local packed = {}
     packColumn(ast, packed, 'first')
@@ -32,7 +39,7 @@ local function parse(input)
         packColumn(ast, packed, 'annotationComments')
         packColumn(ast, packed, 'annotationGroups')
     end
-    return ast, packed
+    return ast, packed, declarations
 end
 
 --- 解析快照并按批次暂存建图输入，线程间只移交普通数据。
@@ -41,14 +48,15 @@ end
 ---@return any
 ---@return LuaParser.PackedColumns?
 ---@return string?
+---@return VM.SnapshotDeclarations?
 local function resolve(method, input)
     if method == 'parse' then
-        local ast, packed = parse(input)
+        local ast, packed, declarations = parse(input)
         if input.batch then
             local text = input.shared and input.text or nil
             local retained, key = require 'parser.graph-worker'.retain(input.batch, input.uri, ast, packed, text)
             if retained then
-                if key then return key, nil, ls.threadName end
+                if key then return key, nil, ls.threadName, declarations end
                 return ast, packed, ls.threadName
             end
         end

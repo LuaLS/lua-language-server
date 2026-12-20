@@ -1,3 +1,4 @@
+local nodeCount = require 'parser.shared-snapshot'.nodeCount
 local native = require 'luals.native'
 local threads = require 'feature.diagnostic.threads'
 local inputs = require 'feature.diagnostic.shared-input'
@@ -8,6 +9,7 @@ local inputs = require 'feature.diagnostic.shared-input'
 ---@class Feature.Diagnostic.Output
 ---@field loads? Feature.ModuleFiles
 ---@field results table<Uri, Feature.Diagnostic[]>
+---@field graphs? table<Uri, integer>
 ---@field modules table<Uri, true>
 ---@field observed table<Uri, true>
 ---@field types? table<Uri, table<string, true>>
@@ -19,15 +21,18 @@ local inputs = require 'feature.diagnostic.shared-input'
 ---@field promise Task
 ---@field modulePreview? Task
 ---@field onlyModules? boolean
+---@field previewBatch? integer
 ---@field generation integer
 ---@field config integer
 ---@field epoch? integer
 ---@field onProgress? fun(completed: integer)
----@field versions table<Uri, { slot: integer, accepted?: boolean, previous?: Feature.Diagnostic[], version: integer, session: integer, revision: integer, ast: LuaParser.Ast }>
+---@field versions table<Uri, { slot: integer, graphKey?: integer, accepted?: boolean, previous?: Feature.Diagnostic[], version: integer, session: integer, revision: integer, ast: LuaParser.Ast }>
 local Parallel = {}
 Parallel.__index = Parallel
 
 Parallel.shutdown = threads.shutdown
+
+local previewBytes = 192 * 1024 * 1024
 
 ---@async
 ---@param scope Scope
@@ -63,11 +68,12 @@ local function prepare(scope, batch, uris, id, versions, count, reservation)
             remoteWeight = 3
         end
         local file = batch?.files[uri]
-        if doc and vm.files[uri] and not doc.file:isOpenedByClient()
+        local ast = vm.files[uri]
+        if doc and ast and not doc.file:isOpenedByClient()
         and (not diagnostic or diagnostic:canDelegate(doc))
-        and (file?.graph and file.ast == vm.files[uri] or distributed and scope:findRoot(uri)?.kind == 'workspace') then
+        and (file?.graph and file.ast == ast or distributed and scope:findRoot(uri)?.kind == 'workspace') then
             candidates[#candidates+1] = uri
-            sizes[uri] = #vm.files[uri].kind
+            sizes[uri] = nodeCount(ast)
             nodes = nodes + sizes[uri]
         end
     end
@@ -168,8 +174,15 @@ function Parallel.start(scope, uris, task, loads, onlyModules)
     local scan = loads and require 'feature.diagnostic'.modules.waiting(scope)
     local preview = scan and ls.task.create()
     options.moduleScan = onlyModules and 'only' or preview and 'preview'
+    if onlyModules and native.retainGraphData and not scope.vm.diagnosticGraphs then
+        local previewBatch = native.beginGraphTransfer()
+        task:bindGC(ls.gc.node(function () native.endGraphTransfer(previewBatch) end))
+        options.previewBatch = previewBatch
+        options.previewBudget = previewBytes // #queues
+    end
     local promise = ls.task.create()
     local work = setmetatable({
+        previewBatch = options.previewBatch,
         id = id,
         modulePreview = preview,
         onlyModules = onlyModules,
@@ -266,10 +279,36 @@ function Parallel:awaitModules(vm)
         if self.onlyModules then
             if not output.loads or vm.generation ~= self.generation or vm.metaEpoch ~= self.epoch then return nil end
             observe(vm, output)
+            for uri, key in pairs(output.graphs or {}) do
+                self.versions[uri].graphKey = key
+            end
         end
         for uri, loads in pairs(output.loads or {}) do files[uri] = loads end
     end
     return files
+end
+
+--- 仅接收未被编辑器接管的模块。保留建图结果供连续编辑期间的下一批线程使用。
+---@param scope Scope
+---@param uri Uri
+---@return boolean
+function Parallel:acceptModule(scope, uri)
+    if not self:currentDocument(scope, uri) then return false end
+    local vm = scope.vm
+    local key = self.versions[uri].graphKey
+    if self.previewBatch and key then
+        local ref = native.retainGraphData(self.previewBatch, key, true)
+        if ref then
+            local graphs = vm.diagnosticGraphs
+            if not graphs then
+                graphs = {}
+                vm.diagnosticGraphs = graphs
+                if ls.server then ls.server.pendingFullGC = true end
+            end
+            graphs[uri] = ref
+        end
+    end
+    return true
 end
 
 --- 核对文档会话与语义版本后才接收完整诊断。

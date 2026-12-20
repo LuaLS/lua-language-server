@@ -43,6 +43,7 @@ end
 ---@param config? Config
 ---@param uri Uri
 ---@return VM.MemberMatcher?
+---@return string? patterns
 local function forFile(config, uri)
     if not config then return nil end
     local private = config:get(uri, 'Lua.doc.privateName')
@@ -59,7 +60,23 @@ local function forFile(config, uri)
     if not active[key] then
         active[key] = newMatcher(engine, private, protected, packageNames)
     end
-    return active[key]
+    return active[key], key
+end
+
+local lastPatterns
+local lastMatcher
+
+--- 解析线程只保留最近一次使用的命名规则，不持有配置或作用域。
+---@param patterns? string
+---@return VM.MemberMatcher?
+local function forWorker(patterns)
+    if not patterns then return nil end
+    if lastPatterns ~= patterns then
+        local rules = ls.json.decode(patterns)
+        lastMatcher = newMatcher(rules[1], rules[2], rules[3], rules[4])
+        lastPatterns = patterns
+    end
+    return lastMatcher
 end
 
 --- 取字段条目和显式可见性，单独的读写修饰不指定权限。
@@ -85,5 +102,6 @@ end
 
 return {
     forFile = forFile,
+    forWorker = forWorker,
     field = field,
 }

@@ -80,3 +80,48 @@ do
     lt.assertEquals(ls.file.get(uri):getText(), 'zzzY')
     ls.file.get(uri):removeByClient()
 end
+
+do
+    local class = require 'class'
+    local uri = 'file:///root/compact.lua'
+    ls.file.create(uri)
+    local file = assert(ls.file.get(uri))
+    assert(file:getTransferText() == '')
+    local text = ('local x = "中文\0"\r\n'):rep(200)
+    file:setServerText(text)
+    local changes = 0
+    file.onDidChange:on(function () changes = changes + 1 end)
+    file:compactServerText()
+    local native = require 'luals.native'
+    assert(file:getTransferText() == text)
+    if native.packColdData then
+        local reads = 0
+        local open = native.openGraphData
+        local restore <close> = function () native.openGraphData = open end
+        native.openGraphData = function (data)
+            reads = reads + 1
+            return open(data)
+        end
+        -- 后台读取不留展开副本，前台首次读取才缓存正文。
+        assert(file:getTransferText() == text and file:getTransferText() == text)
+        assert(reads == 2)
+        assert(file:getText() == text and file:getText() == text)
+        assert(reads == 3)
+        file:compactServerText()
+    end
+    class.flush(file)
+    file:setServerText(text)
+    assert(file:getText() == text and changes == 0)
+    file:compactServerText()
+    file:setClientText(text, 1)
+    file:setClientText('edit', 2)
+    file:compactServerText()
+    file:setServerText(text .. 'return x')
+    assert(file:getTransferText() == 'edit')
+    assert(file:getText() == 'edit' and changes == 1)
+    file:removeByClient()
+    assert(file:getText() == text .. 'return x' and changes == 2)
+    file:compactServerText()
+    file:removeByServer()
+    assert(not ls.file.get(uri))
+end

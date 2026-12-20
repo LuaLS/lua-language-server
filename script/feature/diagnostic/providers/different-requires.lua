@@ -1,3 +1,4 @@
+local nodeCount = require 'parser.shared-snapshot'.nodeCount
 local guide = require 'parser.guide'
 local prepareGraph = require 'feature.diagnostic.prepare-graph'
 local typed = require 'metaprogram.typed-calls'
@@ -184,7 +185,7 @@ local function scanFiles(scope, index, scan)
     for _, uri in ipairs(remote) do
         checkpoint()
         if not index.files[uri] then
-            if files[uri] and worker:currentDocument(scope, uri) then
+            if files[uri] and worker:acceptModule(scope, uri) then
                 if worker.onlyModules then
                     store(scope.vm, index, uri, files[uri])
                 else
@@ -203,7 +204,7 @@ local function scanFiles(scope, index, scan)
     return getIndex(scope) == index
 end
 
---- 关闭自动工作区诊断后，只分派缺失的模块引用。同一轮并发读取共享分派和结果。
+--- 单文件请求先到时只分派缺失的模块引用。同一轮并发读取共享分派和结果。
 ---@async
 ---@param scope Scope
 ---@param index Feature.ModuleLoads
@@ -244,7 +245,7 @@ local function complete(scope, index)
     scope.graphBatch?.task?:await()
     scope.diagnosticDispatch?:await()
     scan.worker = scan.worker or scope.diagnosticWorker
-    if not scan.worker and scope.diagnosticPlan?.onDemand then
+    if not scan.worker and scope.diagnosticPlan then
         scanModules(scope, index, scan)
     end
     if not scanFiles(scope, index, scan) then
@@ -343,7 +344,7 @@ local function refresh(scope)
         local nodes = 0
         for uri, ast in pairs(vm.files) do
             if not index.files[uri] and scope:findRoot(uri)?.kind ~= 'builtin' then
-                nodes = nodes + #ast.kind
+                nodes = nodes + nodeCount(ast)
                 if nodes > 16384 then return end
             end
         end

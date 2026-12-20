@@ -198,3 +198,66 @@ return a.id
     publish('init', "local _ENV = { rawset = rawset }\nrawset(_ENV, 'Added', {})")
     lt.assertEquals(vm:hasSharedEnvironmentDeclaration('main', 'Added'), false)
 end
+
+-- 不同线程可能有相同的代次。候选和必经写入的身份可以复用，签名确认结果必须重新判断。
+do
+    local transfer = require 'vm.graph-transfer'
+    local function workspace(alias)
+        local store = ls.vm.create()
+        store:publish('lib', parse(declarations))
+        store:publish('alias', parse('assign = ' .. alias))
+        store:publish('init', parse("assign(_G, 'Game', { id = 3 })"))
+        store:publish('main', parse('return Game.id'))
+        return store
+    end
+    local source = workspace('put')
+    assert(source:hasSharedEnvironmentDeclaration('main', 'Game'))
+    local graph = assert(source:getGraph('init'))
+    local node, write = next(assert(graph.confirmedGlobals))
+    assert(node and write and write.confirmedAt == source.generation)
+    local bytes = transfer.pack(graph)
+    local function receive(alias)
+        local store = workspace(alias)
+        assert(source.generation == store.generation)
+        local copy = assert(transfer.receive(bytes, 0))
+        local candidate = assert(copy.callWrites?[write.target]?[1])
+        assert(copy.definiteCalls?[candidate])
+        assert(not copy.confirmedGlobals and not candidate.confirmedAt)
+        store.graphs.init = copy
+        return store:hasSharedEnvironmentDeclaration('main', 'Game')
+    end
+    lt.assertEquals(receive('unknownFunction'), false)
+    lt.assertEquals(receive('put'), true)
+    assert(write.confirmedAt == source.generation)
+end
+
+-- 主 VM 未建图或尚未收集写入候选时，新增别名和更换写入声明也须撤销诊断线程的图。
+do
+    local native = require 'luals.native'
+    local store = ls.vm.create()
+    store:publish('lib', parse(declarations))
+    store:publish('caller', parse("local t = {}\nassign(t, 'id', 1)\nreturn t.id"))
+    local batch = native.beginGraphTransfer()
+    local bytes = require 'vm.graph-transfer'.pack(assert(store:getGraph('caller')))
+    local key = assert(native.storeGraphData(batch, bytes))
+    local _, ref = native.readGraphData(batch, key, true, true)
+    native.endGraphTransfer(batch)
+    store.graphs.caller = nil
+    store.writeShapes = nil
+    store.diagnosticGraphs = { caller = assert(ref) }
+    store:publish('alias', parse('assign = put'))
+    assert(not store.diagnosticGraphs.caller)
+    assert(assert(store:getGraph('caller')).callWrites)
+
+    store.diagnosticGraphs.caller = ref
+    store:publish('also', parse('assign = put'))
+    store:publish('alias', nil)
+    assert(store.graphs.caller and store.diagnosticGraphs.caller == ref)
+    store:publish('also', nil)
+    assert(not store.graphs.caller and not store.diagnosticGraphs.caller)
+    assert(not assert(store:getGraph('caller')).callWrites)
+
+    store.diagnosticGraphs.caller = ref
+    store:publish('lib', nil)
+    assert(not store.graphs.caller and not store.diagnosticGraphs.caller)
+end

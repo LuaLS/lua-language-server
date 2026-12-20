@@ -1,4 +1,8 @@
 local packColumn = require 'luals.native'.packGraphColumn
+local nodeCount = require 'parser.shared-snapshot'.nodeCount
+local idleGraphBudget = 512 * 1024
+local minimumGraphCost = 2048
+local largeGraphNodes = 4096
 
 ---@class VM.Graph
 ---@field packedColumns? table<string, fun(): table>
@@ -81,18 +85,53 @@ function VM:compactGraph(uri)
     compactColumns(graph)
 end
 
---- 空闲回收前释放可重算的值，重新压缩诊断结束后访问过的图列。
+--- 检查其他文件、模块观察或上一版流分析是否仍依赖这份图。
+---@param uri Uri
+---@return boolean
+function VM:hasGraphReferences(uri)
+    return self.fileReaders[uri] ~= nil
+        or self.observedModules[uri] ~= nil
+        or self.previousFlows[uri] ~= nil
+end
+
+--- 仅可重建的工作区文件图参与空闲预算，其余图仍按原规则压缩。
+---@param vm VM
+---@param uri Uri
+---@return integer?
+local function graphCost(vm, uri)
+    local scope = vm.metaScope
+    local ast = vm.files[uri]
+    if not scope?.loaded or not ast or vm.trustedCustomSnapshots[ast] then return nil end
+    if vm:hasGraphReferences(uri) then return nil end
+    if ls.file.get(uri)?:isOpenedByClient() or scope:findRoot(uri)?.kind ~= 'workspace' then return nil end
+    return math.max(minimumGraphCost, nodeCount(ast))
+end
+
+--- 优先保留重建代价高的大图。超出预算时仅丢弃图，保留快照和声明。
 ---@async
 ---@param checkpoint? async fun()
 function VM:compactIdle(checkpoint)
     if not self:releaseValues() or not packColumn then return end
-    local files = {}
+    self.diagnosticGraphs = nil
+    local large, small = {}, {}
     for uri in pairs(self.graphs) do
+        local ast = self.files[uri]
+        local files = ast and nodeCount(ast) >= largeGraphNodes and large or small
         files[#files+1] = uri
     end
-    for _, uri in ipairs(files) do
-        self:compactGraph(uri)
-        checkpoint?()
+    local budget = idleGraphBudget
+    for _, files in ipairs { large, small } do
+        for _, uri in ipairs(files) do
+            if next(self.evaluations) then return end
+            local cost = graphCost(self, uri)
+            if cost and cost > budget then
+                self.graphs[uri] = nil
+            else
+                budget = budget - (cost or 0)
+                self:compactGraph(uri)
+            end
+            checkpoint?()
+        end
     end
 end
 

@@ -1,8 +1,10 @@
 require 'filesystem'
+local native = require 'luals.native'
 local tmerger = require 'tools.text-merger'
 
 ---@class File: Class.Base, GCHost
 ---@field serverText string
+---@field package serverContent? string|userdata
 ---@field clientText? string
 ---@field clientVersion? integer
 ---@overload fun(uri:string): self
@@ -12,6 +14,42 @@ M.clientVersion = -1
 M.clientSession = 0
 
 Extends('File', 'GCHost')
+
+if native.packColdData then
+    ---@param self File
+    ---@return string?
+    M.__getter.serverText = function (self)
+        local content = self.serverContent
+        if type(content) == 'userdata' then
+            local text = assert(native.openGraphData(content))
+            self.serverContent = text
+            return text
+        end
+        return content
+    end
+
+    ---@param self File
+    ---@param text string?
+    M.__setter.serverText = function (self, text)
+        self.serverContent = text
+    end
+end
+
+--- 后台分派优先读取编辑器文本，临时展开的服务端正文不留在主线程。
+---@return string
+function M:getTransferText()
+    local text = self.clientText or self.serverContent
+    if type(text) == 'userdata' then return assert(native.openGraphData(text)) end
+    return text or self.serverText or ''
+end
+
+--- 空闲时压缩未打开的服务端正文，首次读取再还原。
+function M:compactServerText()
+    local text = self.serverContent
+    if self.clientText or type(text) ~= 'string' then return end
+    local packed = native.packColdData(text)
+    if packed then self.serverContent = packed end
+end
 
 ---@param uri Uri
 function M:__init(uri)

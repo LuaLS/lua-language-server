@@ -14,19 +14,21 @@ function API.create(weakValue)
     local upperKeyMap = {}
     local out = {}
 
-    local function nextKV(t, k)
-        if t ~= lowerMap then
-            error('invalid table')
+    local function iterate()
+        local previous, lower
+        local function step(t, k)
+            if t ~= lowerMap then
+                error('invalid table')
+            end
+            local key = k and (k == previous and lower or string.lower(k))
+            local nextK, nextV = next(lowerMap, key)
+            if not nextK then
+                return nil
+            end
+            previous, lower = upperKeyMap[nextK], nextK
+            return previous, nextV
         end
-        if k then
-            k = string.lower(k)
-        end
-        local nextK, nextV = next(lowerMap, k)
-        if not nextK then
-            return nil
-        end
-        local upperK = upperKeyMap[nextK]
-        return upperK, nextV
+        return step, lowerMap, nil
     end
 
     setmetatable(out, {
@@ -48,10 +50,7 @@ function API.create(weakValue)
             end
             return v
         end,
-        __pairs = function ()
-            ---@diagnostic disable-next-line: redundant-return-value
-            return nextKV, lowerMap, nil
-        end,
+        __pairs = iterate,
     })
     return out
 end

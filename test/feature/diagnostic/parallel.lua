@@ -326,9 +326,10 @@ local function checkDispatch(scope, graphs, uris, request, gate, cancel)
 end
 
 -- 只请求一个文件时，分派的是模块引用，其他文件不应生成诊断。
-local function checkOnDemand(scope, graphs, entry) ---@async
+local function checkOnDemand(scope, graphs, entry, limited) ---@async
     assert(graphs.closed and not graphs.task and not native.graphTransferActive(graphs.id))
-    assert(scope.diagnosticPlan?.onDemand and not scope.diagnosticInput and not scope.graphBatch)
+    local plan = assert(scope.diagnosticPlan)
+    assert(plan.onDemand and not scope.diagnosticInput and not scope.graphBatch)
     local threads = require 'feature.diagnostic.threads'
     local modules = require 'feature.diagnostic'.modules
     local function startRead()
@@ -349,9 +350,27 @@ local function checkOnDemand(scope, graphs, entry) ---@async
 
     local launch = threads.launch
     local restore <close> = function () threads.launch = launch end
+    -- 自动诊断尚未分派时也能单独补查。已交给线程的请求被取消，两批数据一起撤销。
+    do
+        local active
+        threads.launch = function (_, _, work, release)
+            active = work
+            release()
+        end
+        plan.onDemand = false
+        local cancelled = startRead()
+        while not active and not cancelled.resolved do ls.await.sleep(0) end
+        assert(active?.previewBatch and native.graphTransferActive(active.previewBatch))
+        cancelled:cancel()
+        assert(not native.graphTransferActive(active.id))
+        assert(not native.graphTransferActive(active.previewBatch))
+        assert(not scope.vm.diagnosticGraphs)
+        plan.onDemand = true
+    end
     local submitted = {}
     threads.launch = function (options, queues, work, release)
         submitted[#submitted+1] = work
+        if limited then options.previewBudget = 1 end
         launch(options, queues, work, release)
     end
     local first, second = startRead(), startRead()
@@ -369,11 +388,35 @@ local function checkOnDemand(scope, graphs, entry) ---@async
     local other = assert(scope:getDocument(uri))
     assert(worker.versions[uri] and scope.vm.moduleConsumers[uri])
     assert(not other.diagnostic and not scope.vm.graphs[uri])
+    assert(worker.previewBatch and not native.graphTransferActive(worker.previewBatch))
+    if limited then
+        -- 没有一张图放得下时，模块冲突报告仍与正常预算一致。
+        assert(not scope.vm.diagnosticGraphs)
+        return
+    end
+    assert(scope.vm.diagnosticGraphs?[uri] and scope.vm.diagnosticGraphs?[scope.uris[3]])
+    assert(scope.vm.diagnosticGraphs[scope.uris[4]])
+    assert(scope.vm.moduleConsumers[scope.uris[5]] and not scope.vm.diagnosticGraphs[scope.uris[5]])
+    local batchId = native.beginGraphTransfer()
+    local inputs = require 'feature.diagnostic.shared-input'
+    local opts = assert(inputs.prepare(scope, nil, batchId))
+    local key = assert(opts.files[uri].graph)
+    local bytes = assert(native.readGraphData(batchId, key, true))
+    local receive = require 'vm.graph-transfer'.receive
+    local restored = assert(receive(bytes, batchId))
+    local writes = assert(opts.files[scope.uris[4]].graph)
+    local caller = assert(receive(assert(native.readGraphData(batchId, writes, true)), batchId))
+    assert(caller.callWrites and next(caller.callWrites) and not caller.confirmedGlobals)
+    native.endGraphTransfer(batchId)
+    assert(restored.flowReady and not scope.vm.graphs[uri])
     -- 更新另一文件只补这一份。再次读到的冲突结果必须消失。
     other.file:setServerText("require 'sample'")
     assert(scope:awaitSnapshot(uri))
     lt.assertEquals(ls.feature.diagnostic(entry), {})
     assert(#submitted == 1)
+    assert(not scope.vm.diagnosticGraphs?[uri] and scope.vm.diagnosticGraphs?[scope.uris[3]])
+    scope.vm:compactIdle()
+    assert(not scope.vm.diagnosticGraphs)
 
     -- 单文件还在排队时收到工作区请求，交由完整批次一次产出引用和诊断。
     other.file:setServerText("local t = {}\nt.ok = true\nrequire 'sample.init'")
@@ -399,6 +442,7 @@ end
 -- 两个文件各自看不到冲突，汇总前不能将候选作为完整报告发布。
 local function checkModules(name, alias, stale, mode) ---@async
     local scope <close> = ls.scope.create(name, 'file:///' .. name)
+    if mode == 'distributed' then scope.checkAllFiles = true end
     scope:buildRoots({})
     local root, meta = scope.roots[1], scope.roots[2]
     local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
@@ -425,10 +469,14 @@ local function checkModules(name, alias, stale, mode) ---@async
         root.uriSet[uri] = true
         scope.uris[index] = uri
         local source = ("require '{}'\n" % { path }) .. 'return {' .. ('42,'):rep(300) .. '}'
+        if mode == 'distributed' then source = 'local unused = 12\n' .. source end
+        if (mode == 'on-demand' or mode == 'limited') and index == 2 then
+            source = "local import = require\n" .. source:gsub("^require ", "import ")
+        end
         scope:bindGC(ls.file.setServerText(uri, source))
         assert(scope:awaitSnapshot(uri))
     end
-    graphs.onDemand = mode == 'on-demand'
+    graphs.onDemand = mode == 'on-demand' or mode == 'limited'
     local distributed = graphs.onDemand or mode == 'late' or mode == 'distributed' or mode == 'split-cancel' or mode == 'retry'
     if distributed then
         -- 先查询过的文件仍未在编辑器打开，首诊也可以分派它。
@@ -438,13 +486,26 @@ local function checkModules(name, alias, stale, mode) ---@async
             local uri = scope.uri / ('data{}.lua' % { i })
             root.uriSet[uri] = true
             scope.uris[i] = uri
-            scope:bindGC(ls.file.setServerText(uri, text))
+            local contents = text
+            if graphs.onDemand and i == 3 then
+                contents = "local import = require\nimport 'sample'\nreturn {" .. ('42,'):rep(4500) .. '}'
+            elseif graphs.onDemand and i == 4 then
+                contents = [[
+---@writes target key value
+local function put(target, key, value) end
+local t = {}
+put(t, 'name', 1)
+]] .. text
+            elseif graphs.onDemand and i == 5 then
+                contents = "require 'sample'\nreturn {" .. ('42,'):rep(32768) .. '}'
+            end
+            scope:bindGC(ls.file.setServerText(uri, contents))
             assert(scope:awaitSnapshot(uri))
         end
     end
     graphs:start(scope.uris)
     if graphs.onDemand then
-        checkOnDemand(scope, graphs, entry)
+        checkOnDemand(scope, graphs, entry, mode == 'limited')
         return
     end
     assert(graphs.task):await()
@@ -456,7 +517,9 @@ local function checkModules(name, alias, stale, mode) ---@async
         return
     end
     local task = ls.task.create()
-    local batch = require 'feature.diagnostic.batch'.start(scope, uris, task)
+    -- 跨过多个回收批次。分派会重排队列，两个入口仍按原始 URI 检查。
+    local jobs = mode == 'distributed' and table.move(scope.uris, 1, 256, 1, {}) or uris
+    local batch = require 'feature.diagnostic.batch'.start(scope, jobs, task)
     local worker = assert(batch.worker)
     if distributed then
         local left, right = worker.versions[uris[1]], worker.versions[uris[2]]
@@ -505,6 +568,14 @@ local function checkModules(name, alias, stale, mode) ---@async
             -- 前台接管第一份，第二份的有效预览仍应复用。
             assert(request)
             checkPreview('opened', scope, worker, task, request, gate, uris[1], true)
+            local doc = assert(scope:getDocument(uris[2]))
+            local file = New 'Feature.Diagnostic.File' (scope, uris[2])
+            doc.diagnostic = file
+            local unused = 0
+            for _, item in ipairs(assert(worker:receive(file))) do
+                if item.code == 'unused-local' then unused = unused + 1 end
+            end
+            assert(right.accepted and unused == 1)
             assert(not scope.vm.graphs[uris[2]])
             return
         end
@@ -565,6 +636,7 @@ checkModules('module-dispatch', 'sample.init', false, 'dispatch')
 checkModules('module-dispatch-cancel', 'sample.init', false, 'dispatch-cancel')
 parallel.shutdown()
 checkModules('module-scan-only', 'sample.init', false, 'on-demand')
+checkModules('module-scan-limited', 'sample.init', false, 'limited')
 checkModules('module-split-late', 'sample.init', false, 'late')
 checkModules('module-split-preview', 'sample.init', false, 'distributed')
 checkModules('module-split-cancel', 'sample.init', false, 'split-cancel')

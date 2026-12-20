@@ -2,8 +2,16 @@ local native = require 'luals.native'
 local serialization = require 'bee.serialization'
 local compactColumns = require 'vm.graph-cache'
 local prefix = require 'vm.flow-write-prefix'
+local nodeCount = require 'parser.shared-snapshot'.nodeCount
 
 local M = {}
+
+--- 判断是否可以交给负责检查的线程按需建图。
+---@param ast LuaParser.Ast
+---@return boolean
+function M.canDefer(ast)
+    return nodeCount(ast) < 4096
+end
 
 ---@param graph VM.Graph
 ---@return VM.FieldWritePrefix[]
@@ -37,17 +45,17 @@ local function prepareViews(graph)
     return views
 end
 
---- 将写入对象及其所有引用一并序列化，压缩列的字节留在本批原生缓冲区。
+--- 保留图内共享引用。仅跨线程移交时将压缩列放入批次，线程内暂存只生成一份字节串。
 ---@param graph VM.Graph
----@param batch integer
+---@param batch? integer
 ---@return string
 function M.pack(graph, batch)
     local views = prepareViews(graph)
-    local columns = compactColumns(graph, batch)
+    local columns = batch and compactColumns(graph, batch) or {}
     return serialization.packstring(graph, columns, views)
 end
 
---- 领取本批压缩列，恢复共享前缀、覆盖集合及图的延迟读取入口。
+--- 恢复共享前缀与延迟列。线程各自计数，上一线程确认过的签名写入不能沿用。
 ---@param data string
 ---@param batch integer
 ---@param share? boolean
@@ -55,6 +63,14 @@ end
 function M.receive(data, batch, share)
     ---@type table, VM.TransferredColumns, VM.FieldWritePrefix[]
     local graph, columns, views = serialization.unpack(data)
+    graph.confirmedGlobals = nil
+    if graph.callWrites then
+        for _, writes in pairs(graph.callWrites) do
+            for _, write in ipairs(writes) do
+                write.confirmedAt = nil
+            end
+        end
+    end
     for _, view in ipairs(views) do
         prefix.attach(view)
     end

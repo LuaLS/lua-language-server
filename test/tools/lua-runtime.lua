@@ -89,6 +89,35 @@ do
 end
 
 local native = require 'luals.native'
+if native.packColdData then
+    local block = ('\0\255中文'):rep(128)
+    assert(not native.openGraphData('not a reference'))
+    assert(not native.packColdData(0))
+    assert(not native.packColdData(block:sub(1, 1023)))
+    assert(not native.packColdData(block:rep(512) .. '!'))
+    assert(not native.packColdData(block, 0))
+    assert(not native.packColdData(block, 1 << 32))
+    assert(not native.packColdData(block, 12))
+    assert(not native.packColdData(block, 1024))
+    local bytes = {}
+    local seed = 12345
+    for i = 1, 4096 do
+        seed = (seed * 1664525 + 1013904223) & 0xffffffff
+        bytes[i] = string.char(seed >> 24)
+    end
+    assert(not native.packColdData(table.concat(bytes)))
+    for _, size in ipairs { 1024, 65536, 65544, 512 * 1024 } do
+        local data = block:rep(512):sub(1, size)
+        local packed = assert(native.packColdData(data))
+        assert(native.openGraphData(packed) == data)
+        assert(native.openGraphData(packed) == data)
+        for _, width in ipairs { 4, 8 } do
+            local column = assert(native.packColdData(data, size // width))
+            assert(native.openGraphData(column) == data)
+        end
+    end
+end
+
 if native.trimHeap then
     assert(type(native.trimHeap()) == 'boolean')
 end

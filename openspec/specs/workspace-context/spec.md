@@ -80,7 +80,7 @@
 
 ### Requirement: 会话汇总所有线程的 Lua 堆
 
-状态栏、状态日志和命令行会话状态 SHALL 使用相同的 Lua 堆统计口径，合计当前主 Lua VM 和全部存活工作线程最近上报的 Lua 堆。进程常驻内存 SHALL 在平台支持时单列，SHALL NOT 与 Lua 堆相加。
+状态日志和命令行会话状态 SHALL 使用相同的 Lua 堆统计口径，合计当前主 Lua VM 和全部存活工作线程最近上报的 Lua 堆。进程常驻内存 SHALL 在平台支持时单列，SHALL NOT 与 Lua 堆相加。
 
 #### Scenario: 常驻工作线程
 - **WHEN** 后台建立线程、完成请求或处理无需回包的通知
@@ -91,9 +91,14 @@
 - **THEN** 它 SHALL 在工作期间更新内存值，线程退出、取消后完成回收或服务关闭时 SHALL 移除该线程的读数
 
 #### Scenario: 默认展示内存
-- **WHEN** 用户悬浮 VS Code 状态栏或查看 `luals status` 的默认文本
+- **WHEN** 用户悬浮 VS Code 状态栏
+- **THEN** 提示中的内存统计 SHALL 只显示一行“内存占用”，取整个语言服务器进程的常驻内存，舍入到整数 MiB
+- **AND** 无法取得进程常驻内存时 SHALL 省略该行，SHALL NOT 使用 Lua 堆大小替代
+
+#### Scenario: 命令行展示内存
+- **WHEN** 用户查看 `luals status` 的默认文本
 - **THEN** Lua 内存 SHALL 只显示合计值，不拆分主线程和工作线程。进程常驻内存仍单独显示
-- **AND** VS Code 状态栏提示 SHALL 把两项内存分别舍入到整数 MiB。原始字节数以及命令行、日志的精度 SHALL 保持不变
+- **AND** 原始字节数以及命令行、日志的精度 SHALL 保持不变
 
 #### Scenario: 查询会话内存
 - **WHEN** 查看 `luals status --json`

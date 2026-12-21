@@ -38,6 +38,8 @@ local name = getOption('name')  -- string
 3. LuaLS runs the code in the long comment. `c.args.K` is a type node (`Node`). Its `literal` method extracts the literal value. The matching branch returns the integer type. `transparent` shows the result directly in hover.
 4. If LuaLS only knows the key is a string, or no key matches, the last line returns `any`. To catch misspelled keys, restrict the parameter to the allowed names.
 
+If LuaLS cannot evaluate a `transparent` alias, hover and completion also show `any`. This only affects the display. The last line above explicitly returns the `any` type.
+
 Lua skips the long comment. LuaLS runs it in a restricted environment. A block can use its type arguments to build new types. It cannot rewrite the project's AST. The declaration supplies the name `Option`. Evaluation cannot register new type names on demand.
 
 ## Implementing Partial

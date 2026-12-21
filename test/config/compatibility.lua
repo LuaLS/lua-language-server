@@ -26,6 +26,19 @@ do
     assert(template['Lua.type.inferParamType'].deprecated)
     assert(template['Lua.hover.expandAlias'].deprecated)
 
+    config:applyClientConfig {
+        type = { checkTableShape = true },
+        ['runtime.meta'] = 'legacy',
+        ['Lua.docScriptPath'] = 'export.lua',
+        completion = { autoRequire = false },
+        spell = { dict = { 'example' } },
+    }
+    assert(config:get(file, 'Lua.type.checkTableShape') == true)
+    assert(config:get(file, 'Lua.runtime.meta') == 'legacy')
+    assert(config:get(file, 'Lua.docScriptPath') == 'export.lua')
+    assert(config:get(file, 'Lua.completion.autoRequire') == false)
+    assert(config:get(file, 'Lua.spell.dict')[1] == 'example')
+
     config:applyClientConfig { fixture = { first = 3.5 } }
     assert(config:get(file, current) == 3)
     config:applyClientConfig { [current] = 4, [second] = 5, [first] = 6 }

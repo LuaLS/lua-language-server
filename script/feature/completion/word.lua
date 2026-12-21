@@ -30,7 +30,46 @@ local function matchesWord(name, prefix)
     return true
 end
 
+--- 只在语义提供器全部没有候选时补全普通标识符。
+---@param param Feature.Completion.Param
+---@param items CompletionItem[]
+local function fallback(param, items)
+    if param.inComment or param.inString or param.scanner:getFieldTriggerBack() then
+        return
+    end
+    local prefix, start = param.scanner:getWordBack()
+    if not prefix:find('^[%a_]') or param.scope.config:get(param.uri, 'Lua.completion.showWord') == 'Disable' then
+        return
+    end
+    local finish = param.offset
+    local text = param.document.text
+    while isIdentChar(text:sub(finish + 1, finish + 1)) do
+        finish = finish + 1
+    end
+    local function append(name)
+        if name == prefix or param.privateEnvironment and param.vm:getDeclarations('global:' .. name) then return end
+        items[#items+1] = {
+            label = name,
+            kind = ls.spec.CompletionItemKind.Text,
+            textEdit = { start = start - 1, finish = finish, newText = name },
+        }
+    end
+    if not param.privateEnvironment and param.scope.config:get(param.uri, 'Lua.completion.workspaceWord') then
+        for _, name in ipairs(param.scope.wordIndex:match(prefix)) do
+            append(name)
+        end
+    else
+        local lower = prefix:lower()
+        for name in pairs(param.document.words) do
+            if name:sub(1, #prefix):lower() == lower then
+                append(name)
+            end
+        end
+    end
+end
+
 return {
+    fallback = fallback,
     isIdentChar = isIdentChar,
     matchesWord = matchesWord,
 }

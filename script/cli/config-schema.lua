@@ -12,6 +12,13 @@ function M.isDeprecated(name)
     return compatibility.keys[name] ~= nil or config[name]?.deprecationMessage ~= nil
 end
 
+--- 判断旧键和当前版本未启用的设置是否应从推荐列表中隐藏。
+---@param name string
+---@return boolean
+function M.isHidden(name)
+    return M.isDeprecated(name) or config[name]?.doNotSuggest == true
+end
+
 local diagnosticMaps = {
     ['Lua.diagnostics.severity'] = define.diagnosticDatas,
     ['Lua.diagnostics.neededFileStatus'] = define.diagnosticDatas,
@@ -46,7 +53,7 @@ end
 function M.settings()
     local result = {}
     for name, source in pairs(config) do
-        if name ~= 'Lua.workspace.folders' and not M.isDeprecated(name) then
+        if name ~= 'Lua.workspace.folders' and not M.isHidden(name) then
             result[name] = property(name, source)
         end
     end
@@ -183,7 +190,7 @@ local function settingsObject(rule)
     root.patternProperties = {}
     for name in pairs(config) do
         if not rule or not rootOnly[name] then
-            addSetting(root, sections, name, name, M.isDeprecated(name))
+            addSetting(root, sections, name, name, M.isHidden(name))
         end
     end
     for alias in pairs(compatibility.keys) do
@@ -204,10 +211,16 @@ local function settingsObject(rule)
         lua.properties[key] = ref
     end
     for group, section in pairs(sections) do
-        local ref = { ['$ref'] = prefix .. group }
-        root.properties[group] = section
-        root.patternProperties[exact('Lua.' .. group)] = ref
-        lua.properties[group] = ref
+        if next(section.properties) then
+            local ref = { ['$ref'] = prefix .. group }
+            root.properties[group] = section
+            root.patternProperties[exact('Lua.' .. group)] = ref
+            lua.properties[group] = ref
+        else
+            root.patternProperties[exact(group)] = section
+            root.patternProperties[exact('Lua.' .. group)] = section
+            lua.patternProperties[exact(group)] = section
+        end
     end
     root.patternProperties['^Lua$'] = lua
     return root

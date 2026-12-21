@@ -1291,6 +1291,7 @@ global x
 })
 
 expectDiagnostics([[
+--!include type
 ---@param obj table
 local function consume(obj) end
 ---@param n integer
@@ -1307,12 +1308,13 @@ end
 ---@param obj T
 ---@overload fun(obj: function)
 local function overloaded(obj)
+    consume(<?obj?>)
     if type(obj) == 'table' then
         consume(obj)
         number(<?obj?>)
     end
 end
-]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
 expectDiagnostics([[
 ---@alias(nonempty) Queue<T> T[]

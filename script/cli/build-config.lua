@@ -36,7 +36,7 @@ local function mergeSettings(groups)
             return false
         end
         for key in pairs(group.properties or {}) do
-            if schema.isDeprecated(key) then
+            if schema.isHidden(key) then
                 group.properties[key] = nil
             else
                 owners[key] = group

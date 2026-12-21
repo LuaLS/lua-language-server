@@ -65,7 +65,7 @@ Keep `workspace.dofileRoots`. LuaLS searches the [listed directories](configurat
 | `addonRepositoryPath` | Only the client or startup config can set the Addon root. See [Addons](configuration.en.md#addons) |
 | `runtime.meta` | LuaLS names the generated library folders. `--meta-path` sets the root |
 | `docScriptPath` | Export no longer runs a custom script. Run it on the output of `--doc` |
-| `completion.showWord`, `completion.workspaceWord` | With `Enable` and `true`, suggestions include words from the current file. `Fallback` and words from other files are unavailable |
+| `completion.showWord`, `completion.workspaceWord` | `Fallback` (default) and `Enable` suggest words only when there are no semantic matches. `Disable` turns word suggestions off. Set `workspaceWord` to `false` to use only the current file |
 
 ## Types and declarations
 

@@ -14,6 +14,10 @@ For setup or migration from V3, ask your AI assistant to start with this guide.
   diagnostic <path | '#id'> [--async | --jsonl]
   result <task>                  Read an asynchronous diagnostic
   hover | definition | references <file> <line> <character> (one-based)
+  completion <file> <line> <character> [--input <text>] [--item <name>]
+                                 List candidates at a one-based cursor position
+  --input <text>                 Preview insertion without changing the file
+  --item <name>                  Show details for a matching name or label
   symbols [query]                Search workspace symbols
   close <path | '#id'>           Close one CLI session
   kill [--session id]            Stop CLI sessions now, preserving editor sessions

@@ -41,7 +41,7 @@ local function findEnclosing(ast, nodeId, kinds)
     return found
 end
 
----@param param Feature.Hover.Param
+---@param param Feature.Hover.Context
 ---@param signature VM.Signature
 ---@return string
 local function viewHoverSignature(param, signature)
@@ -143,8 +143,8 @@ end
 --- 追加函数签名的展示行。
 ---@param items Feature.Hover.Item[]
 ---@param value? VM.Value
----@param param Feature.Hover.Param
----@param target integer
+---@param param Feature.Hover.Context
+---@param target? integer
 ---@param candidate? boolean
 local function pushSignatures(items, value, param, target, candidate)
     local receiver = ls.vm.asType(value)
@@ -161,7 +161,8 @@ local function pushSignatures(items, value, param, target, candidate)
     else
         return
     end
-    if overload or next(signatures[1].generics) then
+    if target and (overload or next(signatures[1].generics)) then
+        ---@cast param Feature.Hover.Param
         local ast = param.snapshot
         for _, source in ipairs(param.sources) do
             if ls.vm.isCall(ast.kind[source]) then
@@ -178,7 +179,7 @@ local function pushSignatures(items, value, param, target, candidate)
         end
     end
     local seen = {}
-    local labels = (signatures[#signatures]?.fieldDepth or receiver?.classes) and {}
+    local labels = #signatures > 1 and {} or nil
     for _, signature in ipairs(signatures) do
         if signature.constructorView and receiver?.classes and not receiver.prototype
         and not receiver.callSignatures then
@@ -187,7 +188,7 @@ local function pushSignatures(items, value, param, target, candidate)
         local label = viewHoverSignature(param, signature)
         local description = docs.signature(param.scope, signature)
         if labels then
-            if (signature.fieldDepth or receiver?.classes) and labels[label] and (not description or seen[description]) then
+            if labels[label] and (not description or seen[description]) then
                 goto continue
             end
             labels[label] = true
@@ -380,7 +381,7 @@ end
 
 --- 追加类或别名的结构展示行。
 ---@param items Feature.Hover.Item[]
----@param param Feature.Hover.Param
+---@param param Feature.Hover.Context
 ---@param value? VM.Value
 ---@param instance? boolean
 local function pushClassView(items, param, value, instance)
@@ -401,7 +402,7 @@ end
 
 --- 追加注解在局部声明上的类结构，合并初始化表的字面量字段。
 ---@param items Feature.Hover.Item[]
----@param param Feature.Hover.Param
+---@param param Feature.Hover.Context
 ---@param uri Uri
 ---@param source Uri
 ---@param classNode integer
@@ -430,6 +431,21 @@ local function pushDeclaredClassView(items, param, uri, source, classNode, value
         end
     end
     appendClass(items, param.preview, className, views)
+end
+
+---@param items Feature.Hover.Item[]
+---@param param Feature.Hover.Context
+---@param uri Uri
+---@param source Uri
+---@param classNode integer
+---@param binding? integer
+local function pushGlobalClass(items, param, uri, source, classNode, binding)
+    local value = binding and param.vm:getGlobalClassInitializer(source, binding)
+    local raw = docs.raw(param.scope, source, classNode)
+    if raw then
+        items[1].description = docs.description(param.scope, source, classNode, raw)
+    end
+    pushDeclaredClassView(items, param, uri, source, classNode, value, true)
 end
 
 --- 追加别名的展开展示行。
@@ -470,6 +486,41 @@ local function pushAliasView(items, value, preview, direct)
             preview:compact(expanded, true, direct and 0 or 1),
         },
     }
+end
+
+--- 为选中的语义候选生成与悬浮相同的类型行、签名和类预览。
+---@param scope Scope
+---@param uri Uri
+---@param info Feature.Completion.Metadata
+---@param description? string
+---@return string
+function ls.feature.helper.completionHover(scope, uri, info, description)
+    local value = info.preview
+    local preview = require 'feature.hover.preview'.create(scope, uri)
+    ---@type Feature.Hover.Context
+    local param = { scope = scope, vm = scope.vm, preview = preview }
+    ---@type Feature.Hover.Item[]
+    local items = { { label = assert(info.symbol) .. ': ' .. preview:view(value, true) } }
+    local declaration = info.classDeclaration
+    if declaration and declaration.global then
+        pushGlobalClass(items, param, uri, declaration.uri, declaration.node, declaration.binding)
+    elseif declaration then
+        local initial = scope.vm:evaluateDeclaration(uri, assert(declaration.binding))
+        pushDeclaredClassView(items, param, uri, uri, declaration.node, initial)
+    else
+        pushSignatures(items, value, param)
+        pushClassView(items, param, value, true)
+    end
+    if description then
+        for _, item in ipairs(items) do
+            if item.description == description then
+                description = nil
+                break
+            end
+        end
+        items[1].description = items[1].description or description
+    end
+    return ls.feature.helper.hoverMarkdown(items)
 end
 
 ---@param param Feature.Hover.Param
@@ -545,7 +596,7 @@ local function globalReceiverItems(param, nodeId)
         local items = {
             { label = 'global {}: {}' % { ast.data[nodeId], classAst.data[classNode] } },
         }
-        pushDeclaredClassView(items, param, uri, source, classNode, binding and vm:getGlobalClassInitializer(source, binding), true)
+        pushGlobalClass(items, param, uri, source, classNode, binding)
         return items
     end
     -- 隐式创建的全局表在赋值左侧也能看到本次写入。

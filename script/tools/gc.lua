@@ -38,7 +38,6 @@ end
 ---@class GC
 ---@field private objects table[]
 ---@field private removed boolean
----@overload fun(): self
 local GC = Class 'GC'
 
 ---@private
@@ -97,9 +96,9 @@ function GC:zip()
 end
 
 ---@class GCNode
----@overload fun(onDel: function): self
 local GCNode = Class 'GCNode'
 
+---@param onDel function
 function GCNode:__init(onDel)
     self.onDel = onDel
 end

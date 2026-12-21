@@ -535,35 +535,6 @@ local function callbackSignature(context, uri, ast, callee, callable, position)
     return callbackBranch(entry?.value)
 end
 
----@param vm VM
----@param uri Uri
----@param graph VM.Graph
----@param fn integer
----@param index integer
----@return VM.Value?
-local function overloadInput(vm, uri, graph, fn, index)
-    local overloads, complete = vm:evaluate(uri, fn)
-    if not complete or not ls.vm.isOverloadSet(overloads) then return nil end
-    ---@cast overloads VM.OverloadSet
-    local members = ls.vm.createUnion()
-    for _, signature in ipairs(overloads.signatures) do
-        if signature.uri ~= uri or signature.node ~= fn then
-            local view = ls.vm.signatureForCall(vm, signature, graph.methodSignatures[fn] ~= nil)
-            local entry = ls.vm.signatureParameterAt(view, index)
-            if entry then
-                local value = parameterValue(entry)
-                if value == nil and entry.type ~= 'nil' then return nil end
-                members:add(value)
-            end
-            if not entry or entry.optional then
-                members:add(nil)
-            end
-        end
-    end
-    if members.n > 0 then return members:result() end
-    return nil
-end
-
 --- 从已声明的方法签名或调用上下文中查询未标注形参的入口值。
 ---@param vm VM
 ---@param uri Uri
@@ -575,7 +546,8 @@ end
 function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
     local annotation = graph.signatures[fn]
     if annotation and ls.vm.hasOverloads(ast, annotation) then
-        return overloadInput(vm, uri, graph, fn, index)
+        local value = ls.vm.overloadInput(vm, uri, graph, fn, index)
+        return value
     end
     if graph.methodOwners[fn] then
         local value = methodInput(vm, uri, ast, graph, fn, index)

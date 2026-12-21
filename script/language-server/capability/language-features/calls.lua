@@ -6,6 +6,34 @@ ls.capability.registerCapability.signatureHelpProvider = {
 }
 ls.capability.registerCapability.inlayHintProvider = { resolveProvider = true }
 
+---@param text string
+---@return integer
+local function labelLength(text)
+    if not text:find('[\128-\255]') then return #text end
+    return ls.encoder.len('utf-16', text)
+end
+
+---@param prefix string
+---@param parts string[]
+---@return integer[][]
+local function parameterOffsets(prefix, parts)
+    local offsets = {}
+    local start = labelLength(prefix)
+    for i, part in ipairs(parts) do
+        local finish = start + labelLength(part)
+        offsets[i] = { start, finish }
+        start = finish + #', '
+    end
+    return offsets
+end
+
+---@param _ string
+---@param parts string[]
+---@return string[]
+local function parameterText(_, parts)
+    return parts
+end
+
 ls.capability.register('textDocument/signatureHelp', function (server, params, task) ---@async
     local uri = params.textDocument.uri
     local ast, document, scope = ls.feature.helper.awaitSnapshot(uri)
@@ -13,7 +41,9 @@ ls.capability.register('textDocument/signatureHelp', function (server, params, t
         return
     end
     local at = document:makeLSPConverter(server.positionEncoding):at(params.position)
-    task:resolve(ls.feature.calls.help(scope, uri, ast, document.text, at))
+    local info = server.client.capabilities.textDocument?.signatureHelp?.signatureInformation
+    local labels = info?.parameterInformation?.labelOffsetSupport and parameterOffsets or parameterText
+    task:resolve(ls.feature.calls.helpWithLabels(scope, uri, ast, document.text, at, labels))
 end)
 
 ---@async

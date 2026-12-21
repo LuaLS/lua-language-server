@@ -320,3 +320,16 @@
 ## 类工厂字段缓存复测（2026-12-21）
 
 - 本仓库 `check . --json` 的 508 个文件为零诊断。一次 Insiders 冷启动完成 537 个诊断目标后，问题面板与同一会话的单文件 `diagnostic` 均报告 `different-requires.lua` 第 77 行的 `diagnosticRevision` 未定义。同一会话对该位置的 `hover` 能返回方法签名，`definition` 指向 `script/vm/dependencies.lua` 第 45 行。现象与 12 月 19 日记录一致，本轮未调整 VM 缓存。
+
+## 类上的遗留构造重载（2026-12-21）
+
+- `script/class.lua` 中直接调用类表需要 `__alloc`。`New` 的返回类型通过 `Lua.Constructor` 从 `__init` 获取初始化签名。`Timer`、`File`、`GC`、`GCNode` 和 `Log` 均未定义 `__alloc`，移除类上的构造重载后，Insiders 会话中这五个类的悬浮均保留类预览，不再出现额外的函数签名。构造器和可调用实例的对照用例见 `test/feature/constructor.lua`、`test/vm/callable-instance.lua`。
+- `script/tools/gc.lua` 的 `GCHost:bindGC` 主签名接受表，重载接受函数。把回调类型标到 `GCNode:__init` 后，函数体内传入的回调仍被判为表。入口补充函数类型后，回调分支正确收窄为 `function`，分支结束后仍为 `table | function`。显式去掉已包装的函数分支后，传给 `GC:add` 的值显示为 `table`。本次保留两个调用签名，通过局部注解表达实现范围，未调整 VM。
+
+## 实现形参合并主签名和重载（2026-12-21）
+
+- 断言：实现中的输入包含主签名及重载按位置接受的类型，调用匹配和返回值仍逐签名处理。
+- 证据：`test/vm/function-context.lua`、`test/feature/diagnostic/signature-pack.lua`、`test/feature/diagnostic-vm.lua`。`size` 内部由 `integer` 改为 `integer | string`，两条分支分别为 `string` 和 `integer`。原诊断夹具未加载 `type`，补入声明后，守卫前传给只收表的函数会报错，守卫后不报。
+- 实测：移除 `script/tools/gc.lua` 的两处手动转换后，Insiders 会话中 `bindGC` 的 `obj` 在第 21 行为 `table | function`，第 33 行为 `function`，第 35 行为 `table | GCNode`。手动转换会使初值比较守卫失效，现有赋值合流逻辑无需更改。
+- 代码：`script/vm/signature.lua`、`script/vm/signature-context.lua`、`script/vm/flow.lua`。
+- 状态：成立。

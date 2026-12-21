@@ -12,7 +12,6 @@ local beeTime = require 'bee.time'
 ---@field private pausedAt? number
 ---@field private wakingUp? boolean
 ---@field private queueIndex? integer
----@overload fun(time: number, count: integer, on_timer: Timer.OnTimer): self
 local M = Class 'Timer'
 
 ---@alias Timer.Mode 'second' | 'frame'

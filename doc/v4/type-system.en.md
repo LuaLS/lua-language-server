@@ -462,7 +462,7 @@ Suppose `sample.lua` returns this table.
 return { price = 42 }
 ```
 
-At the call site, `T` is the literal type `'sample'`. `Lua.Module<T>` gives the module's first result.
+At the call site, `T` is the literal type `'sample'`. `Lua.Module<T>` is a transparent alias for the module's first result. If LuaLS cannot find the module or determine its return type, hover and completion show `any`.
 
 ```lua
 local lib = import('sample')

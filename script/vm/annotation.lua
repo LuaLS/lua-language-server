@@ -1123,17 +1123,27 @@ local function hasAliasAttribute(vm, declarations, name)
     return true
 end
 
+---@param mode? 'display'|'navigation'
+---@return VM.Value?
+---@return boolean
+local function unresolvedAlias(mode)
+    if mode == 'display' then
+        return ls.vm.typeValue('any'), true
+    end
+    return nil, false
+end
+
 ---@param value? VM.Value
 ---@param seen? table<Uri, table<integer, true?>>
----@param displayOnly? boolean
+---@param mode? 'display'|'navigation'
 ---@return VM.Value? value
 ---@return boolean complete
-local function expandAliases(value, seen, displayOnly)
+local function expandAliases(value, seen, mode)
     local union = ls.vm.asUnion(value)
     if union then
         local result
         for index, member in union:each() do
-            local expanded, complete = expandAliases(member, seen, displayOnly)
+            local expanded, complete = expandAliases(member, seen, mode)
             if not complete then
                 return nil, false
             end
@@ -1161,7 +1171,7 @@ local function expandAliases(value, seen, displayOnly)
     if alias.generation ~= vm.valueGeneration then
         return nil, false
     end
-    if displayOnly and not hasAliasAttribute(vm, declarations, 'transparent') then
+    if mode and not hasAliasAttribute(vm, declarations, 'transparent') then
         return value, true
     end
     seen = seen or {}
@@ -1174,20 +1184,20 @@ local function expandAliases(value, seen, displayOnly)
         if  type(body) == 'string'
         and not vm.enableCustomAliases
         and not vm.trustedCustomSnapshots[targetAst] then
-            return nil, false
+            return unresolvedAlias(mode)
         end
         if type(body) ~= 'string' then
             if not aliasedType then
-                return nil, false
+                return unresolvedAlias(mode)
             end
             local following = targetAst.next[aliasedType]
             if following and targetAst.kind[following] ~= 'cat-tail' then
-                return nil, false
+                return unresolvedAlias(mode)
             end
         end
         local visited = seen[targetUri] or {}
         if visited[target] then
-            return nil, false
+            return unresolvedAlias(mode)
         end
         seen[targetUri] = visited
         visited[target] = true
@@ -1200,7 +1210,7 @@ local function expandAliases(value, seen, displayOnly)
             end
             if not bindings then
                 visited[target] = nil
-                return nil, false
+                return unresolvedAlias(mode)
             end
         end
         local value, complete
@@ -1210,11 +1220,11 @@ local function expandAliases(value, seen, displayOnly)
             value, complete = ls.vm.evaluateType(vm, targetUri, aliasedType, seen, bindings, alias.callUri)
         end
         if complete then
-            value, complete = expandAliases(value, seen, displayOnly)
+            value, complete = expandAliases(value, seen, mode)
         end
         visited[target] = nil
         if not complete then
-            return nil, false
+            return unresolvedAlias(mode)
         end
         local array = ls.vm.asType(value)
         if array?.array and not array.nonEmpty and hasAliasAttribute(vm, declarations, 'nonempty') then
@@ -1258,18 +1268,32 @@ function ls.vm.expandAliases(value, seen)
     return expandAliases(value, seen)
 end
 
---- 只在展示时展开显式透明的别名，失败时保留绑定及其实参。
 ---@param value? VM.Value
+---@param mode 'display'|'navigation'
 ---@return VM.Value?
-function ls.vm.displayValue(value)
+local function transparentValue(value, mode)
     if not ls.vm.asType(value)?.aliases and not ls.vm.asUnion(value) then
         return value
     end
-    local expanded, complete = expandAliases(value, nil, true)
+    local expanded, complete = expandAliases(value, nil, mode)
     if complete then
         return expanded
     end
     return value
+end
+
+--- 展示时展开透明别名，无法确定的成员显示为 any。
+---@param value? VM.Value
+---@return VM.Value?
+function ls.vm.displayValue(value)
+    return transparentValue(value, 'display')
+end
+
+--- 跳转时沿透明别名查找类型，无法展开时保留原声明。
+---@param value? VM.Value
+---@return VM.Value?
+function ls.vm.typeDefinitionValue(value)
+    return transparentValue(value, 'navigation')
 end
 
 return generic

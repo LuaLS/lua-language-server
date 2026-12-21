@@ -7,7 +7,6 @@ local tmerger = require 'tools.text-merger'
 ---@field package serverContent? string|userdata
 ---@field clientText? string
 ---@field clientVersion? integer
----@overload fun(uri:string): self
 local M = Class 'File'
 
 M.clientVersion = -1

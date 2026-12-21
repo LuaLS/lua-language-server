@@ -23,7 +23,8 @@
 - [x] [编辑器功能核对](v4-feature-review.md)已复测函数说明、成员补全、新注解着色、导出文档和编辑后诊断。保留重载 FFI 入口并记录风险，见[审查清单](code-review-tasks.md)。
 - [x] 已将中英文指南接入 CLI 帮助，并在扩展里提供预览后复制的两条咒语。
 - [x] 实施[显式签名提供的形参上下文](v4-design.md#显式签名提供的形参上下文)。[VM 回归](../../test/vm/function-context.lua)覆盖内联和命名回调、可选基类方法、可独立选定的回调重载、显式 `any` 和跨文件更新。[协议回归](../../test/lsp/stdio-restoration.mjs)验证切换事件名及改变查询顺序后的悬浮、补全、定义和诊断。
-- [x] 重载实现内部按位置合并明确的形参类型。已验证字面量联合、显式注解优先、[调用处拒绝交叉组合](../../test/feature/diagnostic/signature-pack.lua)及独立的重载返回类型。
+- [x] 首版重载实现只对未标注形参按位置合并类型。已验证字面量联合、显式注解优先、[调用处拒绝交叉组合](../../test/feature/diagnostic/signature-pack.lua)及独立的重载返回类型。
+- [x] [合并主签名与重载的形参类型](../../openspec/specs/luacats-function-signatures/spec.md#requirement-重载实现的形参按位置取联合类型)。[实现读点](../../test/vm/function-context.lua)覆盖泛型约束、接收者、缺参和分支收窄。[调用诊断](../../test/feature/diagnostic/signature-pack.lua)保留错误参数和交叉组合检查。移除 `bindGC` 的两条手动转换，已复核实际读点。无重载时仍直接查询原签名，不构建重载联合。
 - [x] [恢复 V3 的 TCP 连接方向](v4-design.md#事件等待与文件监听)，本地监听单列为 `--listen-local`。用[套接字测试](../../test/lsp/socket.mjs)核对 TCP 连接、本地监听、分段收发及断连。扩展客户端库联调见 [CR-041](code-review-tasks.md#cr-041-手动指定套接字时客户端与服务端分别监听)。
 - [ ] 按[发布清单](v4-release.md)验收最终代码的跨平台包、覆盖安装与回退。保留 Wiki 和官网的 V3 入口。
 
@@ -50,6 +51,7 @@
 - 2026-12-18 本机 PowerShell 7.7 模拟 12 秒命令，当前 Codex 命令工具约 10 秒时返回部分进度，下一批同时包含标准错误进度和标准输出 JSON。Windows 宿主的 `bee.windows.isatty` 在管道下对标准输出与标准错误均返回假，在伪终端下均返回真，两次对标准输入均返回真。其他平台待验证。
 - [x] 评估按工作区空闲时间自动释放资源。区分客户端断开和工作区闲置，考虑加载中、仍有查询在执行、其他客户端仍在使用以及释放后再次访问的情况。默认 600 秒，查看状态不续期。
 
+- [x] [CLI 补全与模拟输入](../../doc/v4/cli.md#查询补全)支持指定会话、输出 JSON、筛选详情和跨文件成员，验证不污染真实文档或编辑器补全批次。
 - [x] 接入[后台长连接及会话查询](v4-design.md#后台会话与命令行查询)。验收连续请求复用连接、`status` 展示存活会话和客户端名称、递增编号不复用、按编号指定及仅给路径时优先无客户端管理的会话。覆盖同名客户端、未提供名称和会话已退出。
 - [x] [后台检查前主动刷新](../../openspec/specs/command-line/spec.md#requirement-后台检查前主动处理文件监听事件)。验证两次周期轮询之间修改文件并立即检查，包括异步加载和解析尚未结束的情况。
 - [x] 不同配置或不同客户端保持独立索引，查询编辑器缓冲区会标记未保存内容。先按服务端版本和本地协议筛选，优先命中命令行实例，同级冲突需明确指定编号。
@@ -87,6 +89,15 @@
 - [x] [联合类型与别名](../../openspec/specs/snapshot-hover/spec.md)默认显示 10 个非空成员，验证字符串与空值、数组元素、参数及返回值。`hover.enumsLimit` 兼容映射到 `hover.maxTypes`。废弃 `hover.expandAlias`，覆盖透明别名、注解引用与展开后的记录。
 - [x] 恢复[补全形参与源码](../../test/feature/completion-vm.lua)、[数组下标和分号提示](../../test/feature/partial-signature.lua)以及[局部变量名排除](../../test/feature/diagnostic-vm.lua)。已核对[设置生成](../../test/tools/configuration-cli.mjs)和[双语说明](../../doc/v4/configuration.md#悬浮补全和提示)。
 - [x] 扩展 V4 清单、英中译文和目录 Schema 已用 `npm run sync` 生成。Insiders 实测[首屏数量和剩余数](../skills/luals-server-dev/references/facts/view.md#悬浮层级与补全预览2026-12-21)。扩展以第 1 级开始请求，按 `level < maxLevel` 判断能否增加详情。
+- [x] [补全类型与详情](../skills/luals-server-dev/references/facts/view.md#补全详情与单词回退2026-12-21)。DM44 实测全局 `y3` 显示 `Y3`，不再把其他文件的局部名和参数当作全局候选。点号后的 76 项均有类型。选中后按悬浮规则展示签名、类字段和文档。
+- [x] [透明模块别名](../../test/feature/definition/init.lua)在补全中按悬浮规则展开，模块找不到时保留别名及实参。DM44 的 `config`、`const` 显示 `Config`、`y3.Const`，两项详情均与 Hover 一致。
+- [x] [签名帮助区分字面量重载](../../openspec/specs/snapshot-hover/spec.md#scenario-签名帮助区分字面量重载)。核对事件名、数字和布尔字面量、宽类型兜底、活动签名及后续参数的 UTF-16 高亮范围。
+- [x] [事件重载的补全去重](../../openspec/specs/snapshot-hover/spec.md#scenario-事件重载仅字面量不同)。覆盖形参名显示开关、三种片段模式、不同参数列表和事件字面量补全。
+- [x] [切换补全候选](../../openspec/specs/snapshot-hover/spec.md#scenario-在同一列表内切换候选)时跨快照重查成员、局部名和全局函数。核对空闲发布后选回原项、声明撤回和编辑范围。
+- [x] [全局名首批补全详情](../../openspec/specs/snapshot-hover/spec.md#scenario-客户端在输入全局名时沿用第一批候选)。覆盖快照在列表生成前、继续输入前和继续输入后发布，以及声明更新、撤回和文件关闭。
+- [x] [类字段预览中的透明别名](../skills/luals-server-dev/references/facts/view.md#类字段预览中的透明别名2026-12-21)。DM44 悬浮、逐级展开和补全详情均显示 `Ability`、`AES`、`Config`。核对未解析模块、普通别名和递归记录。
+- [x] [透明别名无法展开](../../openspec/specs/snapshot-hover/spec.md#scenario-透明别名无法展开)时统一显示 `any`。覆盖自定义别名、联合成员、缺失模块和无导出模块，验证类型跳转及补上返回值后的恢复。
+- [x] [单词回退](../../test/lsp/completion.lua)覆盖语义候选优先、连续输入、工作区其他文档的单词更新、仅当前文件和彻底禁用。现有 `Enable` 按 `Fallback` 处理。
 - [ ] 实机点击加减按钮核对展示。Operator 的悬浮查询不接收详情层级，独立协议用例已覆盖展开、收起和全部展示。
 - [ ] 暂缓[补全自动导入](./v4-design.md#补全自动导入)。重新评估时对照连续输入点号、同名模块和误接受候选的场景，核对能否避免意外插入导入语句和打断输入。
 - [ ] [共享全局表自检](../skills/luals-server-dev/references/facts/eval-context.md#共享全局表的写入收集耗时2026-12-16)已恢复到约 19.6 秒。继续排查首次调用求值触发类工厂候选检查和跨文件流分析时的长时间片。单独复核更深静态路径的推断范围及诊断变化，避免与性能改动混在一起。
@@ -156,7 +167,9 @@
 - [x] 仓库宿主全量套件、`tools.facts`、`test/lsp/stdio-restoration.mjs`、`test/lsp/stdio-completion.mjs` 和 21 份 OpenSpec 主规格严格校验通过。
 - [x] VS Code 同工作区重启 LuaLS 后，面板复查有 52 条非 Hint，按文件、级别、诊断 ID 和消息与修改前比对无新增。面板与命令行结果分别记录。服务日志出现协程长时间未让出警告，启动过程中最长一次约 5.6 s，未用面板短暂清空作为扫描完成的判据。
 - [ ] 完成 Linux 与 macOS 的原生时钟验收，进展见[各平台验收](#各平台验收)。核对不同配置、客户端实际打开状态和诊断调度对面板结果的影响。继续检查大文件冷启动期间的前台请求延迟和内存增长。
-- [ ] 继续覆盖共享文件重命名等待期间更改快照、工作区与外部库磁盘编码冲突、目录在线拆分和合并、复杂循环与分支的调用写入性能。下方多条件任务保留未完成的验收。
+- [x] [共享重命名等待期间的版本复核](../../test/lsp/stdio-restoration.mjs)。空白平移、同版本重开、增减参与工作区均拒绝过期编辑，重试使用新位置和完整范围。
+- [x] [无效配置清理](v4-config-usage.md#隐藏无效设置2026-12-21)。七项只读兼容，三项暂缓。扩展设置与英中 Schema 已同步，旧键仍可加载。
+- [ ] 继续覆盖工作区与外部库磁盘编码冲突、目录在线拆分和合并、复杂循环与分支的调用写入性能。下方多条件任务保留未完成的验收。
 
 ### 冷启动时的前台请求
 

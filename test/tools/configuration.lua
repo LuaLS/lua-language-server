@@ -19,22 +19,26 @@ lt.assertEquals(props[libraryVersions].additionalProperties.type, 'string')
 lt.assertEquals(rc.definitions[libraryVersions].additionalProperties.anyOf, { { type = 'string' }, { type = 'null' } })
 
 for name, unit in pairs(template) do
-    if unit.deprecated then
-        assert(not props[name])
-        assert(rc.definitions[name])
-        local sectionName, field = name:match('^Lua%.([^.]+)%.(.+)$')
+    if unit.deprecated or unit.inactive then
+        assert(not props[name], name)
+        local key = name:sub(5)
+        local sectionName, field = key:match('^([^.]+)%.(.+)$')
+        local pattern = key:gsub('%.', '\\.')
+        local ref = { ['$ref'] = '#/definitions/' .. name }
         for _, localized in ipairs { rc, cn } do
             local definition = localized.definitions[name]
-            assert(definition.deprecated and definition.doNotSuggest)
+            lt.assertEquals(definition.deprecated, unit.deprecated)
+            assert(definition.doNotSuggest and definition.description, name)
             for _, object in ipairs { localized, localized.definitions.rule } do
-                local section = object.properties[sectionName]
-                assert(not object.properties[sectionName .. '.' .. field])
-                assert(not section.properties[field])
-                local ref = { ['$ref'] = '#/definitions/' .. name }
-                lt.assertEquals(object.patternProperties['^' .. sectionName .. '\\.' .. field .. '$'], ref)
-                lt.assertEquals(object.patternProperties['^Lua$'].patternProperties['^' .. sectionName .. '\\.' .. field .. '$'], ref)
-                lt.assertEquals(object.patternProperties['^Lua\\.' .. sectionName .. '\\.' .. field .. '$'], ref)
-                lt.assertEquals(section.patternProperties['^' .. field .. '$'], ref)
+                assert(not object.properties[key])
+                lt.assertEquals(object.patternProperties['^' .. pattern .. '$'], ref)
+                lt.assertEquals(object.patternProperties['^Lua$'].patternProperties['^' .. pattern .. '$'], ref)
+                lt.assertEquals(object.patternProperties['^Lua\\.' .. pattern .. '$'], ref)
+                if sectionName then
+                    local section = object.properties[sectionName] or object.patternProperties['^' .. sectionName .. '$']
+                    assert(not section.properties[field])
+                    lt.assertEquals(section.patternProperties['^' .. field .. '$'], ref)
+                end
             end
         end
     elseif name:match '^Lua%.' then
@@ -77,8 +81,9 @@ for _, field in ipairs { 'inferParamType', 'maxUnionVariants', 'inferTableSize' 
 end
 assert(json.isObject(props['Lua.format.defaultConfig'].default))
 assert(not json.isObject(props['Lua.workspace.shared'].default))
-lt.assertEquals(props['Lua.runtime.pluginArgs'].anyOf[1].items.type, 'string')
-lt.assertEquals(props['Lua.nameStyle.config'].additionalProperties.anyOf[2].items.additionalProperties.type, 'string')
+lt.assertEquals(rc.definitions['Lua.runtime.pluginArgs'].anyOf[1].items.type, 'string')
+assert(not rc.properties.nameStyle and not rc.properties.spell)
+lt.assertEquals(rc.definitions['Lua.nameStyle.config'].additionalProperties.anyOf[1].anyOf[2].items.additionalProperties.type, 'string')
 lt.assertEquals(rc.definitions['Lua.workspace.checkThirdParty'].anyOf[2].type, 'boolean')
 assert(props['Lua.diagnostics.severity'].properties['cannot-infer-type'])
 assert(not props['Lua.diagnostics.severity'].properties['no-unknown'])

@@ -181,7 +181,7 @@ function import(name) end
 | `workspace.checkThirdParty`、`workspace.userThirdParty` | 不再按关键词提示加载第三方库。包里也没有 `meta/3rd` 了。把 `${3rd}` 换成实际目录，写进 `workspace.library`。用 Addon 的可以配 [`${addons}`](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md#addon) |
 | `addonRepositoryPath` | 在客户端或启动配置里给出 Addon 根目录。项目里的 `.luarc.json` 不能指定它 |
 | `runtime.meta` | 标准库的子目录名由 LuaLS 生成。要换根目录，用 `--meta-path` |
-| `completion.showWord`、`completion.workspaceWord` | 现在只补全当前文件里的单词。前者设成 `Enable`，后者设成 `true`。`Fallback` 还没接上 |
+| `completion.showWord`、`completion.workspaceWord` | 现在只有找不到语义候选时才会补单词。`Enable` 和 `Fallback` 一样。只想用当前文件里的词就把 `workspaceWord` 关掉 |
 | `docScriptPath` | 导出时不执行自定义脚本。可以在 `--doc` 之后自己跑 |
 
 我把 `hover.enumsLimit` 改名叫 `hover.maxTypes` 了。旧名还能用。`hover.expandAlias` 现在可以去掉了。具体见[悬浮设置](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md#悬浮补全和提示)。

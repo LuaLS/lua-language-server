@@ -41,7 +41,13 @@ try {
     assert.equal(properties['Lua.runtime.version'].scope, 'window')
     assert.equal(properties['Lua.hover.maxTypes'].default, 10)
     assert.equal(properties['Lua.hover.previewFields'].default, 20)
-    const legacy = ['Lua.hover.enumsLimit', 'Lua.hover.expandAlias']
+    const deprecated = [
+        'Lua.hover.expandAlias', 'Lua.type.checkTableShape', 'Lua.runtime.meta',
+        'Lua.runtime.plugin', 'Lua.runtime.pluginArgs', 'Lua.docScriptPath',
+        'Lua.workspace.checkThirdParty', 'Lua.workspace.userThirdParty',
+    ]
+    const inactive = ['Lua.completion.autoRequire', 'Lua.spell.dict', 'Lua.nameStyle.config']
+    const legacy = ['Lua.hover.enumsLimit', ...deprecated, ...inactive]
     for (const key of legacy) assert.equal(properties[key], undefined)
     for (const suffix of ['', '.zh-cn']) {
         const read = file => JSON.parse(readFileSync(join(output, file), 'utf8'))
@@ -52,9 +58,18 @@ try {
             assert.ok(message)
             assert.equal(schema.definitions['Lua.hover.' + field].description, message)
         }
-        const expand = schema.definitions['Lua.hover.expandAlias']
-        assert.equal(expand.deprecated, true)
-        assert.equal(expand.doNotSuggest, true)
+        for (const name of [...deprecated, ...inactive]) {
+            const def = schema.definitions[name]
+            assert.equal(def.deprecated, deprecated.includes(name) || undefined, name)
+            assert.equal(def.doNotSuggest, true, name)
+            assert.equal(def.description, settings['config.' + name.slice(4)])
+        }
+        assert.match(schema.definitions['Lua.type.checkTableShape'].description, /shape/)
+        assert.match(schema.definitions['Lua.runtime.meta'].description, /--meta-path/)
+        for (const group of ['nameStyle', 'spell']) {
+            assert.equal(schema.properties[group], undefined)
+            assert.ok(schema.patternProperties['^Lua$'].patternProperties['^' + group + '$'])
+        }
         for (const object of [schema, schema.definitions.rule]) {
             const hover = object.properties.hover
             assert.equal(hover.properties.expandAlias, undefined)

@@ -21,6 +21,27 @@ local function check(text, expected)
 end
 
 check([[
+---@param x integer
+---@return integer
+---@overload fun(x: string): string
+local function size(x) return x end
+size(1)
+size('ok')
+size(false)
+]], { 'false' })
+
+check([[
+---@param x integer
+---@param y string
+---@overload fun(x: string, y: integer)
+local function pair(x, y) end
+pair('a', 1)
+pair(1, 'a')
+pair('a', 'b')
+pair(1, 2)
+]], { "'b'", '2' })
+
+check([[
 ---@overload fun(a: string, b: number): boolean
 ---@overload fun(a: number, b: string): integer
 local function swap(x, y) end

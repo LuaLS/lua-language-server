@@ -34,7 +34,7 @@ end
 ---@return string?
 function M.query(server, request)
     local method = methods[request.command]
-    if not method then return nil, 'Unknown session command.' end
+    if not method and request.command ~= 'completion' then return nil, 'Unknown session command.' end
     local ok, err = refresh(server)
     if not ok then return nil, err end
     local params = {}
@@ -50,6 +50,11 @@ function M.query(server, request)
         unsaved = file.clientText ~= nil and file.clientText ~= file.serverText
         params.textDocument = { uri = uri }
         params.position = { line = request.line - 1, character = request.character - 1 }
+        if request.command == 'completion' then
+            local items, reason = require 'service.completion'.query(uri, params.position, server.positionEncoding, request)
+            if not items then return nil, reason end
+            return { result = items, unsaved = unsaved, encoding = server.positionEncoding }
+        end
         params.context = { includeDeclaration = true }
     end
     local task = ls.task.create { method = method, params = params }

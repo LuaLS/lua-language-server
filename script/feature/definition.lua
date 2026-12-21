@@ -651,7 +651,7 @@ function ls.feature.typeDefinition(uri, offset)
         end
     end
     if #results == 0 then
-        eachValueSource(ls.vm.displayValue(value), true, push, true)
+        eachValueSource(ls.vm.typeDefinitionValue(value), true, push, true)
     end
     if #results == 0 and not graph.definitions[node] then
         local targetUri, class = vm:getClassTypeDeclaration(uri, node)

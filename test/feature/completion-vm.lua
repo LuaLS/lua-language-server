@@ -79,6 +79,53 @@ local t = {}
     end, { ['Lua.completion.callSnippet'] = 'Disable' })
 end
 
+for _, show in ipairs { true, false } do
+    for _, mode in ipairs { 'Disable', 'Both', 'Replace' } do
+        TEST_FRAME([[
+---@class Game
+---@field event fun(self: self, event: 'start', callback: fun())
+---@field event fun(self: self, event: 'stop', callback: fun())
+---@field event fun(self: self, event: 'key', key: integer, callback: fun())
+local game = {}
+function game:event(event, callback) end
+game:ev<??>
+]], function (marks, uri)
+            local plain, snippets = {}, {}
+            for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+                lt.assertEquals(item.filterText, 'event')
+                local text = assert(item.textEdit).newText
+                if item.kind == ls.spec.CompletionItemKind.Snippet then
+                    assert(not snippets[text], text)
+                    snippets[text] = true
+                else
+                    lt.assertEquals(text, 'event')
+                    assert(not plain[item.label], item.label)
+                    plain[item.label] = true
+                end
+            end
+            local labels = show and {
+                ['event(event, callback)'] = true,
+                ['event(event, key, callback)'] = true,
+            } or { event = true }
+            lt.assertEquals(plain, mode == 'Replace' and {} or labels)
+            lt.assertEquals(snippets, mode == 'Disable' and {} or {
+                ['event(${1:event}, ${2:callback})'] = true,
+                ['event(${1:event}, ${2:key}, ${3:callback})'] = true,
+            })
+        end, { ['Lua.completion.showParams'] = show, ['Lua.completion.callSnippet'] = mode })
+    end
+end
+
+TEST_FRAME([[
+---@param id integer
+---@return string, boolean
+local function queryInfo(id) end
+queryIn<??>
+]], function (marks, uri)
+    local item = assert(ls.feature.completion(uri, marks['?'][1][1])[1])
+    lt.assertEquals(item.detail, 'function queryInfo(id: integer)')
+end, { ['Lua.completion.callSnippet'] = 'Disable' })
+
 TEST_FRAME([[
 ---@overload fun(x: string)
 ---@overload fun(x: number)
@@ -2887,10 +2934,10 @@ OverloadCompletionChild = {}
 OverloadCompletionChild:<??>
 ]], function (marks, uri)
     local items = ls.feature.completion(uri, marks['?'][1][1])
-    lt.assertEquals(#items, 2)
-    for _, item in ipairs(items) do
-        lt.assertEquals(item.label, 'method1(input)')
-    end
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].label, 'method1(input)')
+    assert(items[1].detail:find('input: string', 1, true), items[1].detail)
+    assert(items[1].detail:find('input: number', 1, true), items[1].detail)
 end)
 
 for _, case in ipairs {
@@ -2908,12 +2955,10 @@ function host:bind(obj) end
 host%sbi<??>
 ]]):format(case[1]), function (marks, uri)
         local items = ls.feature.completion(uri, marks['?'][1][1], { snippetSupport = true })
-        lt.assertEquals(#items, 4)
-        for _, item in ipairs(items) do
-            lt.assertEquals(item.label, case[2])
-            lt.assertEquals(item.insertText, case[3])
-            lt.assertEquals(item.textEdit?.newText, case[3])
-        end
+        lt.assertEquals(#items, 1)
+        lt.assertEquals(items[1].label, case[2])
+        lt.assertEquals(items[1].insertText, case[3])
+        lt.assertEquals(items[1].textEdit?.newText, case[3])
     end, { ['Lua.completion.callSnippet'] = 'Replace' })
 end
 
@@ -6240,7 +6285,24 @@ end
 expectCompletion([[
 print(ff2)
 local f<??>
+]], {}, ls.spec.CompletionItemKind.Text, { ['Lua.completion.showWord'] = 'Enable' })
+
+expectCompletion([[
+print(ff2)
+local ff<??>
 ]], { 'ff2' }, ls.spec.CompletionItemKind.Text, { ['Lua.completion.showWord'] = 'Enable' })
+
+for _, setting in ipairs { 'Enable', 'Fallback' } do
+    TEST_FRAME([[
+local zetaName = 1
+-- zetaNoise
+return zeta<??>
+]], function (marks, uri)
+        local items = ls.feature.completion(uri, marks['?'][1][1])
+        lt.assertEquals(#items, 1)
+        lt.assertEquals(items[1].label, 'zetaName')
+    end, { ['Lua.completion.showWord'] = setting })
+end
 
 expectCompletion('do<??>', { 'do' }, ls.spec.CompletionItemKind.Keyword)
 expectCompletion('els<??>', { 'else', 'elseif' }, ls.spec.CompletionItemKind.Keyword)

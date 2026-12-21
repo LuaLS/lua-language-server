@@ -181,7 +181,7 @@ If you used the setting for functions like `assert` or `rawset`, check the [libr
 | `workspace.checkThirdParty`, `workspace.userThirdParty` | I stopped looking for keywords to find libraries. I also took `meta/3rd` out of the package. Replace `${3rd}` with a real path in `workspace.library` or [set up `${addons}`](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.en.md#addons) |
 | `addonRepositoryPath` | Set the Addon root in the client or startup config. You can't set it in `.luarc.json` |
 | `runtime.meta` | LuaLS names the folder for each set of library files. Use `--meta-path` to change the root |
-| `completion.showWord`, `completion.workspaceWord` | Set these to `Enable` and `true` to get words from the current file only. `Fallback` doesn't work yet |
+| `completion.showWord`, `completion.workspaceWord` | Words only show up if there are no semantic matches. `Enable` now works like `Fallback`. Turn off `workspaceWord` to use words from this file only |
 | `docScriptPath` | Run your own script on the output of `--doc` |
 
 I renamed `hover.enumsLimit` to `hover.maxTypes`. The old name still works. You can leave out `hover.expandAlias` now. See [hover settings](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.en.md#hover-completion-and-hints) for details.

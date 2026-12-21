@@ -6,6 +6,7 @@ local options = {
     open = { livetime = true, config = true, ['new-session'] = true, session = true },
     diagnostic = { session = true, jsonl = true, async = true },
     hover = { session = true },
+    completion = { session = true, input = true, item = true },
     definition = { session = true },
     references = { session = true },
     symbols = { session = true },
@@ -37,11 +38,17 @@ local function parse()
             if value ~= '' then return nil, 'Unexpected value for --' .. key end
             req[key == 'new-session' and 'new' or key] = true
         else
-            if value == '' then
+            local inline = word:find('=', 1, true)
+            if value == '' and not inline then
                 i = i + 1
                 value = arg[i]
             end
-            if key == 'config' then
+            if key == 'input' or key == 'item' then
+                if not value or value == '' or not inline and value:sub(1, 2) == '--' then
+                    return nil, 'Expected text for --' .. key
+                end
+                req[key] = value
+            elseif key == 'config' then
                 if not value or not fs.is_regular_file(value) then return nil, 'Expected a file for --config.' end
                 req.config = fs.canonical(fs.path(value)):string()
             else
@@ -54,6 +61,7 @@ local function parse()
     if req.jsonl and (req.json or req.async) then return nil, '--jsonl conflicts with --json and --async.' end
     local target = positional[1]
     local location = command == 'hover' or command == 'definition' or command == 'references'
+                  or command == 'completion'
     if #positional > (location and 3 or 1) then return nil, 'Too many arguments.' end
     if command == 'result' then
         req.task = positive(target)
@@ -140,7 +148,18 @@ local function showLocations(items)
     end
 end
 
-local function pretty(result)
+local function showCompletions(items)
+    for _, item in ipairs(items) do
+        print(item.type and '{}  {}' % { item.label, item.type } or item.label)
+        if item.documentation then
+            print(item.documentation)
+        elseif item.detail and item.detail ~= item.type then
+            print(item.detail)
+        end
+    end
+end
+
+local function pretty(result, command)
     if result.sessions then
         if #result.sessions == 0 then print('No active LuaLS sessions.') end
         for _, item in ipairs(result.sessions) do showSession(item) end
@@ -159,7 +178,11 @@ local function pretty(result)
         elseif result.result?.contents?.value then
             print(result.result?.contents?.value)
         elseif result.result?[1] then
-            showLocations(result.result)
+            if command == 'completion' then
+                showCompletions(result.result)
+            else
+                showLocations(result.result)
+            end
         else
             print('No result.')
         end
@@ -206,7 +229,7 @@ function M.run()
     elseif json then
         output(result)
     else
-        pretty(result)
+        pretty(result, req.command)
     end
     return 0
 end

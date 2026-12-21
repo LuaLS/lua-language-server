@@ -65,7 +65,7 @@
 | `addonRepositoryPath` | 仅客户端或启动配置可指定 Addon 根目录。见 [Addon](configuration.md#addon) |
 | `runtime.meta` | 生成器决定标准库子目录名。`--meta-path` 可设置生成根目录 |
 | `docScriptPath` | 不执行旧导出脚本。可在 `--doc` 结束后处理其输出 |
-| `completion.showWord`、`completion.workspaceWord` | 同时设为 `Enable` 和 `true` 时，提供当前文档的单词。`Fallback` 和跨文件单词补全尚未接入 |
+| `completion.showWord`、`completion.workspaceWord` | `Fallback`（默认）和 `Enable` 只在没有语义候选时补全单词。`Disable` 关闭单词补全。`workspaceWord` 默认为 `true`，设为 `false` 时只从当前文件取词 |
 
 ## 类型和声明
 

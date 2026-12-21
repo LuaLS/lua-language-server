@@ -79,14 +79,24 @@ local function displaySignature(vm, ast, callee, signature)
     return ls.vm.signatureForCall(vm, signature, kind == 'method' or kind == 'safe-method')
 end
 
---- 按最内层调用及实参范围定位活动参数，末尾未闭合的调用也参与查询。
+---@param value? VM.Value
+---@return string?
+local function viewLiteral(value)
+    if value ~= nil and type(value) ~= 'table' then
+        return ls.vm.viewValue(value, true)
+    end
+    return nil
+end
+
+--- 用渲染后的签名前缀和完整形参生成客户端的参数标签。
 ---@param scope Scope
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param text string
 ---@param offset integer
+---@param parameterLabels? fun(prefix: string, parts: string[]): (string | integer[])[]
 ---@return table?
-function M.help(scope, uri, ast, text, offset)
+function M.helpWithLabels(scope, uri, ast, text, offset, parameterLabels)
     local cursor = #text:sub(1, offset):gsub('%s+$', '')
     for _, node in ipairs(ls.feature.helper.collectSources(ast, cursor)) do
         if not ls.vm.isCall(ast.kind[node]) then
@@ -118,16 +128,21 @@ function M.help(scope, uri, ast, text, offset)
             return nil
         end
         local items = {}
+        local viewOverload = #candidates > 1 and viewLiteral or nil
         for i, candidate in ipairs(candidates) do
             local signature = displaySignature(scope.vm, ast, callee, ls.vm.signatureForDisplay(scope.vm, candidate))
             local parameters = {}
             local description, comments = docs.signature(scope, candidate, true)
-            local label = ls.vm.viewSignature(signature, true, true)
-            for _, entry in ipairs(signature.parameters) do
-                parameters[#parameters+1] = { label = entry.name or entry.type, documentation = comments?[entry.name] }
+            local label, prefix, parts = ls.vm.viewSignatureParts(signature, true, true, nil, viewOverload)
+            local labels = parameterLabels?(prefix, parts)
+            for index, entry in ipairs(signature.parameters) do
+                parameters[index] = {
+                    label = labels?[index] or entry.name or entry.type,
+                    documentation = comments?[entry.name],
+                }
             end
             if signature.variadic then
-                parameters[#parameters+1] = { label = '...', documentation = comments?['...'] }
+                parameters[#parameters+1] = { label = labels?[#parts] or '...', documentation = comments?['...'] }
             end
             items[i] = {
                 documentation = description,
@@ -140,6 +155,17 @@ function M.help(scope, uri, ast, text, offset)
         end
         ::continue::
     end
+end
+
+--- 按最内层调用及实参范围定位活动参数，末尾未闭合的调用也参与查询。
+---@param scope Scope
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param text string
+---@param offset integer
+---@return table?
+function M.help(scope, uri, ast, text, offset)
+    return M.helpWithLabels(scope, uri, ast, text, offset)
 end
 
 ---@alias Feature.Hint { offset: integer, text: string, kind?: integer, tooltip?: string, uri?: Uri, source?: integer, paddingRight?: boolean }

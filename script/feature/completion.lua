@@ -28,6 +28,7 @@ require 'feature.text-scanner'
 ---@field sourcesAtCursor integer[] # 覆盖原始光标位置的快照节点
 ---@field lineLeft string # 当前行起点到光标的文本
 ---@field scanner Feature.TextScanner
+---@field privateEnvironment? boolean
 ---@field inComment boolean
 ---@field inLuaDoc boolean # 光标所在行是否为 LuaCats 文档注释行（以 `---` 开头）
 ---@field inString boolean
@@ -118,6 +119,20 @@ function ls.feature.completion(uri, offset, options)
     if not snapshot or not document or not scope then
         return {}
     end
+    return ls.feature.helper.completionAt(document, snapshot, offset, options)
+end
+
+--- 从指定文档和语法快照生成编辑器与命令行共用的候选。
+---@async
+---@param document Document
+---@param snapshot LuaParser.Ast
+---@param offset integer
+---@param options? Feature.Completion.Options
+---@return CompletionItem[]
+function ls.feature.helper.completionAt(document, snapshot, offset, options)
+    local view = options?.view
+    local scope = assert(document.scope)
+    local uri = document.file.uri
     local text = document.text
     -- 完整关键字的片段需要最新语法树来判断块是否闭合、函数是否为声明。
     if view and not view.trigger and options?.snippetSupport ~= false then
@@ -196,6 +211,9 @@ function ls.feature.completion(uri, offset, options)
         inString = inString,
     }
     local items = (view and stableProviders or providers).runner(param)
+    if #items == 0 and not view then
+        word.fallback(param, items)
+    end
     local lines = scope.config:get(uri, 'Lua.completion.displayContext')
     if lines > 0 then
         for _, item in ipairs(items) do
@@ -282,7 +300,9 @@ end, 1)
 ---@param methodCall? boolean
 local function pushCallSnippets(action, name, signatures, mode, info, param, edit, kind, methodCall)
     local showParams = param.showParams
-    for indexOfSignature, signature in ipairs(signatures) do
+    local labels = #signatures > 1 and mode ~= 'Replace' and {} or nil
+    local snippets = #signatures > 1 and mode ~= 'Disable' and {} or nil
+    for _, signature in ipairs(signatures) do
         local call = signature
         if methodCall ~= nil then
             call = ls.vm.signatureForCall(param.vm, signature, methodCall)
@@ -300,7 +320,8 @@ local function pushCallSnippets(action, name, signatures, mode, info, param, edi
             placeholders[#placeholders+1] = '${' .. (#placeholders + 1) .. ':...}'
         end
         local label = showParams and name .. '(' .. table.concat(parameters, ', ') .. ')' or name
-        if mode ~= 'Replace' and (showParams or indexOfSignature == 1) then
+        if mode ~= 'Replace' and not labels?[label] then
+            if labels then labels[label] = true end
             action.push {
                 label = label,
                 kind = kind or ls.spec.CompletionItemKind.Function,
@@ -312,15 +333,18 @@ local function pushCallSnippets(action, name, signatures, mode, info, param, edi
         end
         if mode ~= 'Disable' then
             local snippet = name .. '(' .. table.concat(placeholders, ', ') .. ')'
-            action.push {
-                label = label,
-                filterText = name,
-                kind = ls.spec.CompletionItemKind.Snippet,
-                insertText = snippet,
-                insertTextFormat = 2,
-                textEdit = { start = edit.start, finish = edit.finish, newText = snippet },
-                metadata = info,
-            }
+            if not snippets?[snippet] then
+                if snippets then snippets[snippet] = true end
+                action.push {
+                    label = label,
+                    filterText = name,
+                    kind = ls.spec.CompletionItemKind.Snippet,
+                    insertText = snippet,
+                    insertTextFormat = 2,
+                    textEdit = { start = edit.start, finish = edit.finish, newText = snippet },
+                    metadata = info,
+                }
+            end
         elseif not showParams then
             break
         end
@@ -573,35 +597,7 @@ stableProvider(function (param, action)
     end
     do
         local receiverId = param.view?.receiverId
-        for delta = 0, 2 do
-            if receiverId then
-                break
-            end
-            local receiverOffset = objEnd - 1 - delta
-            local read = param.document:findSnapshotNode(receiverOffset, 'read', param.snapshot)
-            local field = param.document:findSnapshotNode(receiverOffset, 'field', param.snapshot)
-            if field then
-                local _, fieldFinish = guide.getRange(param.snapshot, field)
-                if fieldFinish > objEnd then
-                    field = nil
-                end
-            end
-            receiverId = field
-                      or param.document:findSnapshotNode(receiverOffset, 'index', param.snapshot)
-                      or read
-                      or param.document:findSnapshotNode(receiverOffset, 'method', param.snapshot)
-                      or param.document:findSnapshotNode(receiverOffset, 'safe-field', param.snapshot)
-                      or param.document:findSnapshotNode(receiverOffset, 'safe-method', param.snapshot)
-            if not receiverId then
-                local parenthesized = param.document:findSnapshotNode(receiverOffset, 'paren', param.snapshot)
-                if parenthesized then
-                    local _, finish = guide.getRange(param.snapshot, parenthesized)
-                    if finish == objEnd then
-                        receiverId = parenthesized
-                    end
-                end
-            end
-        end
+                        or metadata.receiver(param.document, param.snapshot, objEnd)
         if receiverId and param.view and not param.view.receiverId then
             local _, finish = guide.getRange(param.snapshot, receiverId)
             if finish ~= objEnd then
@@ -630,6 +626,14 @@ stableProvider(function (param, action)
             end
             local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
             local isFunctionWrite = param.vm:fieldCompletionPredicate(param.uri, receiverId)
+            local root = ls.vm.fieldPathRoot(param.snapshot, receiverId)
+            local global = root and param.snapshot.kind[root] == 'read'
+                       and not param.vm:getGraph(param.uri)?.definitions[root]
+            local prefix = trigger == ':' and '(method) ' or global and 'global ' or '(field) '
+            local first, last = guide.getRange(param.snapshot, receiverId)
+            local receiver = param.document.text:sub(first + 1, last)
+            local path = prefix .. receiver .. '.'
+            local writtenName, writtenFields = metadata.fieldWrite(param.vm, param.uri, param.snapshot, param.sourcesAtCursor, receiverId)
             for name in pairs(names) do
                 if name:sub(1, #word) == word then
                     local bare = isBareFieldName(name, param.snapshot.version, unicodeName)
@@ -637,7 +641,10 @@ stableProvider(function (param, action)
                     if trigger == ':' and not bare then
                         goto NEXT_COMPLETION_FIELD
                     end
-                    local info, signatures = metadata.getFieldCompletionMetadata(records[name])
+                    local fields = name == writtenName and writtenFields or records[name]
+                    local info, signatures = metadata.getFieldCompletionMetadata(fields)
+                    info.memberName = name
+                    info.symbol = path .. name
                     local isFunction = not quotedField
                                    and (#signatures > 0
                                      or isFunctionWrite(name))
@@ -767,16 +774,9 @@ stableProvider(function (param, action)
     local locals, localStatements = param.vm:getVisibleLocals(param.uri, param.view?.anchor or param.offset)
     for name, declaration in pairs(locals) do
         if matchesWord(name, prefix) then
-            local value, complete = param.vm:evaluateDeclaration(param.uri, declaration)
-            local signatures = ls.vm.isOverloadSet(value) and value?.signatures
-                            or ls.vm.isSignature(value) and { value }
-            local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
-            local values = {}
-            if complete and value ~= nil then
-                values[1] = value
-            end
-            local info = metadata.getLocalCompletionMetadata(param.uri, localStatements[name] or declaration, values)
-            if complete and signatures then
+            local info, signatures = metadata.localInfo(param.vm, param.uri, name, declaration, localStatements[name])
+            if signatures then
+                local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
                 ---@type TextEdit
                 local edit = { start = start, finish = finish, newText = name }
                 local kind = mode == 'Disable' and ls.spec.CompletionItemKind.Variable or nil
@@ -811,27 +811,9 @@ stableProvider(function (param, action)
     while text:sub(finish + 1, finish + 1):match('[%w_\128-\255]') do
         finish = finish + 1
     end
-    local locals = param.vm:getVisibleLocals(param.uri, param.view?.anchor or param.offset)
-    local read = param.document:findSnapshotNode(start - 1, 'read', param.snapshot)
-    local graph = param.vm:getGraph(param.uri)
-    if read then
-        local readStart, readFinish = guide.getRange(param.snapshot, read)
-        if graph?.definitions[read] or readStart ~= start - 1 or readFinish < param.offset
-        or locals._ENV and graph?.environmentBindings[read] ~= locals._ENV
-        or not locals._ENV and next(graph?.implicitEnvironmentWrites or {})
-        and graph?.implicitEnvironmentReads[read] == nil then
-            read = nil
-        end
-    end
-    local environment, environmentComplete
-    if read then
-        environment, environmentComplete = param.vm:withEvaluation(ls.vm.evaluateReadEnvironment, param.uri, read)
-    elseif not locals._ENV then
-        if not next(graph?.implicitEnvironmentWrites or {}) then
-            environment, environmentComplete = param.vm.environment, true
-        end
-    end
-    if not environmentComplete or environment ~= param.vm.environment then
+    local locals = metadata.globalLocals(param.document, param.snapshot, start - 1, param.offset, param.view?.anchor)
+    if not locals then
+        param.privateEnvironment = true
         return
     end
     local version = param.snapshot.version
@@ -871,7 +853,8 @@ stableProvider(function (param, action)
                 goto NEXT_GLOBAL
             end
             local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
-            local info = metadata.getGlobalCompletionMetadata(candidates)
+            if #candidates == 0 then goto NEXT_GLOBAL end
+            local info = metadata.getGlobalCompletionMetadata(candidates, name)
             local hasNonFunction = false
             local signatures = {}
             local seen = {}
@@ -955,35 +938,5 @@ stableProvider(function (param, action)
             }
         end
         ::continueKeyword::
-    end
-end)
-
-stableProvider(function (param, action)
-    if param.inComment or param.inString then
-        return
-    end
-    if param.scope.config:get(param.uri, 'Lua.completion.showWord') ~= 'Enable' then
-        return
-    end
-    if not param.scope.config:get(param.uri, 'Lua.completion.workspaceWord') then
-        return
-    end
-    local trigger = param.scanner:getFieldTriggerBack()
-    if trigger then
-        return
-    end
-    local word, start = param.scanner:getWordBack()
-    for name in pairs(param.document.words) do
-        if name:sub(1, #word) == word then
-            action.push {
-                label = name,
-                kind = ls.spec.CompletionItemKind.Text,
-                textEdit = {
-                    start = start - 1,
-                    finish = param.offset,
-                    newText = name,
-                },
-            }
-        end
     end
 end)

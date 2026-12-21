@@ -153,7 +153,9 @@ Suppose the parent sets `diagnostics.disable` to `["unused-local", "unused-funct
 
 Hover shows how many fields or types remain. Clients that support detail levels can expand and collapse the preview in steps. Transparent aliases expand automatically. Ordinary aliases keep their names. Expanding the hover adds the underlying type below the original line. LuaLS still accepts `hover.expandAlias` but ignores it.
 
-`completion.showParams` controls parameter names in suggestion labels. Hiding them merges plain suggestions with the same name. `completion.callSnippet` still controls what gets inserted. `completion.displayContext` adds up to the given number of lines of function source to the documentation. The default is `0` (off). LuaLS skips source previews for meta files. `completion.autoRequire` has no effect yet.
+`completion.showParams` controls parameter names in suggestion labels. Overloads with the same label and insertion text share one suggestion. If only the event name differs, you can still pick the event when typing the argument. Hiding parameters merges plain suggestions with the same name. `completion.callSnippet` can still offer snippets with different insertion text. `completion.displayContext` adds up to the given number of lines of function source to the documentation. The default is `0` (off). LuaLS skips source previews for meta files. `completion.autoRequire` has no effect yet.
+
+`completion.showWord` defaults to `Fallback`. In code, LuaLS suggests words that match the typed prefix only when no semantic suggestions are available. `Enable` works like `Fallback`. `Disable` turns word suggestions off. `completion.workspaceWord` defaults to `true` and includes other files in the same scope. Set it to `false` to use only the current file.
 
 When `hint.enable` is on, you can adjust two more settings.
 
@@ -220,3 +222,5 @@ In the preview, a client config refresh may undo a temporary Addon selection. Pu
 ## Generate settings and schemas
 
 Run `luals --build-config` in an empty directory. The default output is `tmp/config/`. Use `luarc.schema.json` or `luarc.zh-cn.schema.json` to validate folder settings. See the [tool guide](../../tools/README.md) before updating an extension manifest. The schema still accepts some inactive settings. See the [migration guide](README.en.md#settings).
+
+Settings and folder config suggestions only show available options. The schema still accepts `type.checkTableShape`, `runtime.meta`, `runtime.plugin`, `runtime.pluginArgs`, `workspace.checkThirdParty`, `workspace.userThirdParty` and `docScriptPath` as deprecated keys. It also accepts `completion.autoRequire`, `spell.dict` and `nameStyle.config`. These three have no effect in this preview.

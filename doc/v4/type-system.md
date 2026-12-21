@@ -462,7 +462,7 @@ function import(name) end
 return { price = 42 }
 ```
 
-在调用方，`T` 对应模块名 `'sample'`，`Lua.Module<T>` 取该模块的返回类型。
+在调用方，`T` 对应模块名 `'sample'`，`Lua.Module<T>` 取该模块的返回类型。它是透明别名。如果找不到模块或无法确定返回类型，悬浮和补全会显示 `any`。
 
 ```lua
 local lib = import('sample')

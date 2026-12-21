@@ -62,7 +62,7 @@
 
 ## 函数头范围与补全详情（2026-12-18）
 
-- 断言：函数体的控制关键字不展示函数签名。可解析 Markdown 的客户端能在输入成员前缀后查看签名、文档和类字段。相同声明的重复签名折叠，参数类型不同的重载仍分别保留。
+- 断言：函数体的控制关键字不展示函数签名。可解析 Markdown 的客户端能在输入成员前缀后查看签名、文档和类字段。相同声明的重复签名折叠。当时参数类型不同的重载仍分别列出，后续按标签和插入内容合并，见下文。
 - 证据：`test/feature/hover.lua`、`test/lsp/completion.lua`、`test/feature/completion-vm.lua`。在 DM44 的 Insiders 窗口输入成员前缀，确认候选右侧类型、函数中文说明、接受补全和随后的参数提示。CLI 对同一会话的控制关键字查询无悬浮结果。
 - 代码：`script/feature/hover.lua`、`script/feature/documentation.lua`、`script/feature/completion/metadata.lua`、`script/language-server/capability/language-features/completion-resolve.lua`。
 - 状态：定向测试和编辑器复查通过。
@@ -84,3 +84,61 @@
 - 联合中有 12 个非空成员和空值。默认显示 10 个非空成员，字符串 `"nil"` 占一个位置，空值另行保留。数组成员限制为 1 时，原先仍显示三个数字，调整后首屏保留第一个数字和空值，下一档显示全部。
 - [重载补全](../../../../../test/feature/completion-vm.lua)中两条重载与实现的形参数量相同。初次实现只显示两行注解。通过绑定图关联回函数声明后，配置预览一行时另显示完整的单行函数。
 - 在 VS Code Insiders 的 server 窗口，用 Operator 查询 `script/feature/calls.lua` 的 `semicolonHints` 形参。`LuaParser.Ast` 有 22 个字段，用户显式设置 `Lua.hover.previewFields` 为 10，实机显示前 10 个和 `...(+12)`。更新 V4 扩展清单并重载后，`lua.getConfig` 返回的联合预览上限由 5 变为 10。生成清单中的字段默认值为 20。
+
+## 补全详情与单词回退（2026-12-21）
+
+- 断言：全局索引中的名字不一定有可见的全局声明。DM44 的 `forceY3AbilityId` 是参数，`y3AbilityID` 是局部变量。修复前在 `global_main.lua` 输入 `y3` 会得到两个没有类型和详情的字段，以及显示为 `table` 的 `y3`。复测仅返回类型为 `Y3` 的 `y3`。没有语义候选时，`forceY3Abil` 能跨文件补出 `forceY3AbilityId`，种类为 `Text`。
+- 证据：`test/lsp/completion.lua`、`test/feature/completion-vm.lua`、`test/feature/definition/init.lua`、`test/lsp/stdio-completion.mjs`。DM44 按原工程的点号模块名规则，在内存中打开 `global_main.lua`，依次请求补全、选中候选、查询 Hover。`y3` 的 76 个成员均有类型。`config` 为 `Config`，`const` 为 `y3.Const`。这两个字段、全局 `y3` 和赋值左侧 `debug` 的 Markdown 详情与同处悬浮逐字相同。把分隔符改成斜杠时，点号模块名无法解析，当时显示 `Lua.Module`，后续回退规则见下文。
+- 性能：同一台 Windows x64 机器单次对照，启动约 4.5 秒后首次列出 76 个成员，改前 316 毫秒、改后 299 毫秒，均超过 100 毫秒。后续同类查询约 15 至 28 毫秒。首次跨文件单词查询从构建全量词表时的 258 毫秒降到按前缀收集时的 66 毫秒，再查约 13 毫秒。以上为单次观测，不作稳定加速比。
+- 代码：`script/feature/completion.lua`、`script/feature/completion/metadata.lua`、`script/feature/hover/providers.lua`、`script/scope/word-index.lua`。
+- 状态：定向测试与真实协议复测通过。冷启动期间首次列出所有成员的延迟仍需关注。
+
+## 同一函数的重载补全去重（2026-12-21）
+
+- 证据：在 DM44 客户端 `global_main.lua` 第 64 行第 1 列用 CLI 模拟输入 `y3.game:event`。合并前后共 229 项和 16 项，原有 16 种标签均保留。`event(event, callback)` 从 184 项降为 1 项。继续输入左括号和单引号后，仍得到 218 个事件名。
+- 反例：单独的字段声明不会经过实现方法的调用片段生成路径。`test/lsp/completion.lua` 同时声明字面量重载和同名方法，验证普通候选、详情和参数位置。`test/feature/completion-vm.lua` 验证不同参数列表、插入片段、继承重载、点号和冒号两种调用。
+- 状态：成立。
+
+## 切换补全候选与模拟输入（2026-12-21）
+
+- 证据：DM44 客户端在 `global_main.lua` 内存文档请求 `y3.`，保留同一批 76 项。修复前首项有详情，停顿 400 毫秒后切换到 `area`、`await` 或回到 `ability` 都丢失详情。修复后这几项和 `aes` 均返回对应类型和 Markdown。`test/lsp/completion.lua` 与 `test/lsp/stdio-completion.mjs` 覆盖手动发布和空闲发布。
+- 反例：模拟查询仅复制其他文件的 AST 时，能列出 `y3` 的字段，但模块返回类型显示为 `any`。同步只读快照的版本状态后，`test/tools/session.mjs` 中的跨文件模块恢复类名和函数文档。
+- 复测：在 Insiders 的 DM44 会话原文件第 64 行第 1 列临时输入 `y3.game.`，得到 357 项。`--item clear_table` 返回标签、完整签名和中文说明。`y3.config.` 得到 10 项，临时查询前后的文件哈希与原位置悬浮内容均相同。
+- 状态：成立。
+
+## 全局名首批补全详情（2026-12-21）
+
+- 证据：DM44 客户端在 `global_main.lua` 内存文档输入 `y`，首批列表含 161 项，`y3` 的类型标签为 `Y3`。输入 `3` 后用原候选立即请求详情，修复前首次缺少类型和文档，删除重输后正常。停顿 400 毫秒再取原候选也能复现。
+- 复测：`test/lsp/completion.lua` 控制快照发布位置，覆盖同一词内继续输入、转入成员访问、跨文件声明更新和撤回。`test/lsp/stdio-completion.mjs` 用悬浮触发快照发布，原候选的 Markdown 与悬浮逐字相同，关闭文件后原候选失效。
+- 反例：首批标签存在不能证明选中时仍能取到详情。DM44 中在列表返回前后输入第二个字符，立即选中和停顿后选中均得到 `Y3` 及类字段。
+- 状态：成立。
+
+## 类字段预览中的透明别名（2026-12-21）
+
+- 证据：在 DM44 客户端的 Insiders 会话中，对 `global_main.lua` 第 60 行第 5 列请求悬浮，`Y3` 的字段列表中 `ability`、`aes`、`area` 等仍显示 `Lua.Module` 及模块名。同一行第 9 列单独查询 `config` 已得到 `Config` 和类字段。
+- 代码：`script/feature/hover/providers.lua` 的 `appendClass` 和 `script/feature/hover/preview.lua` 的 `compact`。上一轮验证了候选详情与悬浮正文一致，未逐项校验类预览内的字段类型。
+- 复测：`test/lsp/hover.lua` 覆盖可见字段、普通别名、透明泛型和递归记录。DM44 客户端使用同一份 `global_main.lua` 内存文本，启动 4.5 秒后查 `y3`。首屏 20 项中模块别名由 19 项降到 2 项，展开后由 71 项降到 4 项。`ability`、`aes`、`config` 在悬浮与补全正文中分别为 `Ability`、`AES`、`Config`。`damage_instance`、`force`、`heal_instance`、`json` 单独悬浮时也没有解析出导出类型，仍保留模块名。
+- 耗时：本机一次改前首屏 28 毫秒，改后两次为 99、105 毫秒。首次展开全部字段约 213、258 毫秒，回到首屏约 5 毫秒。只在截取后按可见字段展开。这些数值是协议请求抽样，不代表延迟上限。
+- 状态：成立。
+
+## 透明别名无法展开（2026-12-21）
+
+- 证据：`test/vm/type-value.lua`、`test/feature/definition/init.lua`、`test/lsp/hover.lua`。禁用自定义求值、未返回类型或别名相互引用时，透明别名显示 `any`。类型跳转仍可找到原声明。模块补上返回值后，同一调用处由 `any` 恢复为 `ExportContract`。
+- 反例：明确的 `nil` 和 `false`、普通别名、可展开记录的递归边界以及未实例化签名中的 `Lua.Module<T>` 均保留原有显示。语义展开失败时仍返回未完成。
+- 复测：DM44 客户端同一份 `global_main.lua` 内存文本中，`y3` 首屏和展开后的 `Lua.Module` 数量分别由 2 和 4 降到 0。`damage_instance`、`force`、`heal_instance`、`json` 的字段预览、单独悬浮、补全标签和详情都显示 `any`。`ability`、`aes` 和 `config` 仍分别显示 `Ability`、`AES` 和 `Config`。
+- 状态：成立。
+
+## 函数补全与签名帮助（2026-12-21）
+
+- 断言：函数补全的列表类型和详情标题不包含返回值，正文保留悬浮中的完整签名。签名帮助高亮完整形参，保留参数说明。
+- 证据：在 DM44 客户端工作区通过 stdio 查询 `GameAPI.api_get_collider_collision_category`，改前列表为 `→ integer`，改后为 `function`，详情标题止于右括号，正文和悬浮内容一致，均保留整数返回值。
+- 证据：`y3/object/editable_object/unit.lua` 第 335 行的 `create_unit` 在调用第三个参数时，原标签为 `point`。支持偏移的客户端收到 `[66, 78)`，对应 `point: Point`，活动参数仍为 2，参数说明为“点”。
+- 代码：`script/feature/completion/metadata.lua`、`script/vm/signature.lua`、`script/feature/calls.lua`、`script/language-server/capability/language-features/calls.lua`。
+- 状态：成立。
+
+## 字面量重载的签名帮助（2026-12-21）
+
+- 证据：在 DM44 客户端工作区以 stdio 查询 `y3.game:event`。改前 218 个重载只有 11 种签名文本，改后有 218 种。“物品-获得”“游戏-初始化”“游戏-结束”分别选中各自的声明，光标移到第二个实参时高亮 `callback: function`。
+- 反例：`test/feature/partial-signature.lua` 中宽签名仍显示 `string` 和 `boolean`，字面量签名保留 `false` 和 `0`。`test/lsp/completion.lua` 中同名方法仍只补全一项。
+- 代码：`script/feature/calls.lua`、`test/lsp/stdio-restoration.mjs`。
+- 状态：成立。

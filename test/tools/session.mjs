@@ -85,6 +85,25 @@ async function cli() {
     assert.match(summary, /Lua memory \d+\.\d MiB/)
     assert.doesNotMatch(summary, /\b(main|workers)\b/)
     assert.match(hover().result.contents.value, /disk/)
+    const complete = (...args) => json('completion', file, '3', '1', ...args)
+    const input = ['--input', 'local y3 = { game = { title = value, code = 32 } }\ny3.game.']
+    const members = complete(...input)
+    assert.deepEqual(members.result.map(r => r.label), ['code', 'title'])
+    assert.equal(members.result[0].type, '32')
+    assert.ok(members.result.every(r => !r.documentation && !r.data))
+    const selected = complete(...input, '--item', 'title')
+    assert.equal(selected.result.length, 1)
+    assert.match(selected.result[0].documentation, /disk/)
+    assert.deepEqual(complete(...input, '--item', 'not_here').result, [])
+    assert.match(run(['completion', file, '3', '1', ...input]), /code\s+32/)
+    assert.match(run(['completion', file, '3', '1', ...input, '--item=title']), /disk/)
+    assert.match(failure('completion', file, '3', '1', '--input'), /--input/)
+    assert.match(failure('completion', file, '3', '1', '--item'), /--item/)
+    assert.ok(complete('--input', 'va').result.some(r => r.label === 'value'))
+    assert.ok(!complete('--input', 'y3').result.some(r => r.label === 'y3'))
+    assert.ok(json('completion', file, '2', '10', '--item', 'value').result.length)
+    assert.equal(readFileSync(file, 'utf8'), disk)
+    assert.match(hover().result.contents.value, /disk/)
     assert.ok(json('definition', file, '2', '7').result.length)
     assert.equal(json('references', file, '2', '7').result.length, 2)
     assert.ok(json('symbols', 'value', ...byId(a.id)).result.length)
@@ -138,6 +157,30 @@ async function cli() {
     await waitFor(() => !json('status').sessions.length)
     writeFileSync(file, disk)
     console.log('CLI session reuse, streaming, tasks, fresh disk reads, shutdown and expiry passed')
+}
+
+function completionPreview() {
+    const preview = join(cwd, 'preview')
+    mkdirSync(preview)
+    const main = join(preview, 'main.lua')
+    const source = "local y3 = { game = require 'game' }\n\nreturn y3.game"
+    writeFileSync(main, source)
+    writeFileSync(join(preview, 'game.lua'), [
+        '---@class Game', 'local game = {}', '---Start the game.',
+        '---@param id integer', 'function game.start(id) end', 'return game',
+    ].join('\n'))
+    const session = json('open', preview)
+    const args = ['completion', main, '2', '1', ...byId(session.id)]
+    const list = json(...args, '--input', 'y3.game.').result
+    assert.ok(list.some(row => row.label.startsWith('start') && row.type === 'function'), JSON.stringify(list))
+    const found = json(...args, '--input=y3.game.st', '--item', 'start').result
+    assert.ok(found.length && found.every(r => /Start the game\./.test(r.documentation)))
+    assert.ok(json(...args, '--input', 'y3.', '--item', 'game').result.some(r => r.type === 'Game'))
+    assert.deepEqual(json(...args, '--input', 'y3.game.missing', '--item', 'missing').result, [])
+    assert.match(failure('completion', main, '300', '1'), /outside/)
+    assert.equal(readFileSync(main, 'utf8'), source)
+    json('close', ...byId(session.id))
+    console.log('Completion preview with nested modules and filtered signatures passed')
 }
 
 function moduleReports() {
@@ -198,7 +241,11 @@ async function editor(name, text, legacy) {
         }
     })
     const uri = pathToFileURL(file).href
-    send('initialize', { rootUri: pathToFileURL(root).href, clientInfo: name ? { name, version: '1.0' } : undefined, capabilities: {} }, 1)
+    const capabilities = { textDocument: { completion: { completionItem: {
+        labelDetailsSupport: true, documentationFormat: ['markdown'],
+        resolveSupport: { properties: ['detail', 'documentation'] },
+    } } } }
+    send('initialize', { rootUri: pathToFileURL(root).href, clientInfo: name ? { name, version: '1.0' } : undefined, capabilities }, 1)
     const init = await waitFor(() => replies.get(1))
     assert.equal(init.result.serverInfo.version, legacy ? '4.0.0-old' : version)
     assert.equal(init.result.capabilities.experimental.luals.help, 'luals help')
@@ -208,7 +255,26 @@ async function editor(name, text, legacy) {
     send('textDocument/hover', { textDocument: { uri }, position: { line: 1, character: 6 } }, 2)
     const result = await waitFor(() => replies.get(2))
     assert.ok(result.result.contents.value.includes(text))
-    return json('status').sessions.find(s => s.pid === proc.pid)
+    const session = json('status').sessions.find(s => s.pid === proc.pid)
+    if (text === 'latest') {
+        send('textDocument/completion', {
+            textDocument: { uri }, position: { line: 1, character: 9 }, context: { triggerKind: 1 },
+        }, 4)
+        const list = (await waitFor(() => replies.get(4))).result
+        const candidate = list.find(row => row.label === 'value')
+        assert.ok(candidate.data && !candidate.documentation)
+        let preview
+        for (const input of ['v', 'va', 'val', 'valu', 'value']) {
+            preview = json('completion', file, '3', '1', '--input', input, '--item', 'value', ...byId(session.id))
+            assert.equal(preview.unsaved, true)
+            assert.ok(preview.result[0].documentation.includes(text))
+        }
+        send('completionItem/resolve', candidate, 5)
+        const resolved = (await waitFor(() => replies.get(5))).result
+        assert.equal(resolved.documentation.value, preview.result[0].documentation)
+        assert.equal(resolved.detail, preview.result[0].detail)
+    }
+    return session
 }
 
 async function windows() {
@@ -250,6 +316,7 @@ async function windows() {
 try {
     await cli()
     moduleReports()
+    completionPreview()
     await windows()
 } finally {
     try { json('kill') } finally {

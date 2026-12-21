@@ -1,4 +1,6 @@
 local docs = require 'feature.documentation'
+local guide = require 'parser.guide'
+local word = require 'feature.completion.word'
 local context = require 'feature.completion.context'
 
 ---@param sources VM.Declarations
@@ -18,30 +20,43 @@ end
 ---@field sources VM.Declarations
 ---@field detail? string
 ---@field documentation? string
----@field preview? VM.Type
+---@field symbol? string
+---@field globalName? string
+---@field localName? string
+---@field memberName? string
+---@field classDeclaration? VM.CompletionClass
+---@field preview? VM.Value
 ---@field contextLines? integer
 ---@field definition? VM.Signature
 
 ---@param value VM.Value
 ---@return string?
 local function shortType(value)
-    if ls.vm.isOverloadSet(value) then return 'function' end
-    if ls.vm.isSignature(value) then
-        if value.canInferReturns and not value.returnsInferred then return 'function' end
-        local entry = value.returns[1]
-        if not entry or entry.type == 'any' or #entry.type > 64 or entry.type:find('[\r\n]') then return 'function' end
-        return '→ ' .. entry.type .. (value.returns[2] and ', …' or '')
-    end
+    if ls.vm.isFunctionSignature(value) then return 'function' end
     if type(value) == 'table' and not getmetatable(value) then return 'table' end
     if type(value) == 'string' then return 'string' end
     local text = ls.vm.viewBoundValue(value)
     if #text <= 64 and not text:find('[\r\n]') then return text end
     local name = ls.vm.asType(value)?.type
     if name and #name <= 64 and not name:find('[\r\n]') then return name end
+    if ls.vm.asUnion(value) and not text:find('[\r\n]') and utf8.len(text) then
+        local limit = utf8.offset(text, 61)
+        return limit and text:sub(1, limit - 1) .. '…' or text
+    end
     return nil
 end
 
---- 首次返回时只展示各来源一致的简短类型，签名正文留到选中候选时再生成。
+--- 合并同一名称的可见来源，普通候选和片段共用预览。
+---@param info Feature.Completion.Metadata
+---@return VM.Value?
+local function previewValue(info)
+    if #info.values <= 1 then return info.values[1] end
+    local union = ls.vm.createUnion()
+    for _, value in ipairs(info.values) do union:add(value) end
+    return union:result()
+end
+
+--- 首次返回时只展示简短类型，签名正文留到选中候选时再生成。
 ---@param info Feature.Completion.Metadata
 ---@return string?
 local function labelDescription(info)
@@ -49,7 +64,11 @@ local function labelDescription(info)
     if first == nil then return nil end
     local description = shortType(first)
     for i = 2, #info.values do
-        if description ~= shortType(info.values[i]) then return nil end
+        if description ~= shortType(info.values[i]) then
+            local value = previewValue(info)
+            if value ~= nil then return shortType(value) end
+            return nil
+        end
     end
     return description
 end
@@ -67,11 +86,11 @@ local function formatDetail(values)
         elseif ls.vm.isOverloadSet(value) then
             ---@cast value VM.OverloadSet
             for _, signature in ipairs(value.signatures) do
-                detailSet[ls.vm.viewSignature(signature)] = true
+                detailSet[ls.vm.viewSignatureHead(signature)] = true
             end
         elseif ls.vm.isSignature(value) then
             ---@cast value VM.Signature
-            detailSet[ls.vm.viewSignature(value)] = true
+            detailSet[ls.vm.viewSignatureHead(value)] = true
         else
             detailSet[ls.vm.viewValue(value)] = true
         end
@@ -116,7 +135,9 @@ end
 ---@param detail boolean
 ---@param documentation boolean
 ---@param markdown? boolean
-local function resolve(scope, info, detail, documentation, markdown)
+---@param uri? Uri
+local function resolve(scope, info, detail, documentation, markdown, uri)
+    if not detail and not documentation then return end
     if info.contextLines and not info.definition then
         for _, value in ipairs(info.values) do
             if ls.vm.isSignature(value) then
@@ -136,8 +157,11 @@ local function resolve(scope, info, detail, documentation, markdown)
         info.detail = formatDetail(info.values)
         info.values = {}
     end
-    if documentation and (info.preview or next(info.sources)) then
+    if documentation and (info.preview ~= nil or next(info.sources)) then
         info.documentation = formatDocumentation(scope, info.sources, markdown)
+        if uri and info.symbol and info.preview ~= nil then
+            info.documentation = ls.feature.helper.completionHover(scope, uri, info, info.documentation)
+        end
         info.sources = {}
         if info.definition and info.contextLines then
             local code = context.read(scope, info.definition, info.contextLines)
@@ -148,14 +172,68 @@ local function resolve(scope, info, detail, documentation, markdown)
             info.definition = nil
             info.contextLines = nil
         end
-        local preview = info.preview
-        if preview and preview.classes then
-            local fields = scope.vm:getClassFieldViews(preview.classes, preview.arguments, 'all', nil, true)
-            local text = ls.tools.markdown.create()
-            text:append('lua', docs.classView(preview.type, fields))
-            if info.documentation then text:appendText(info.documentation) end
-            info.documentation = text:string()
-            info.preview = nil
+        info.preview = nil
+    end
+end
+
+--- 在指定快照中查找点号或冒号前的接收者。
+---@param document Document
+---@param snapshot LuaParser.Ast
+---@param objEnd integer
+---@return integer?
+local function receiver(document, snapshot, objEnd)
+    local receiverId
+    for delta = 0, 2 do
+        if receiverId then
+            break
+        end
+        local receiverOffset = objEnd - 1 - delta
+        local read = document:findSnapshotNode(receiverOffset, 'read', snapshot)
+        local field = document:findSnapshotNode(receiverOffset, 'field', snapshot)
+        if field then
+            local _, fieldFinish = guide.getRange(snapshot, field)
+            if fieldFinish > objEnd then
+                field = nil
+            end
+        end
+        receiverId = field
+                  or document:findSnapshotNode(receiverOffset, 'index', snapshot)
+                  or read
+                  or document:findSnapshotNode(receiverOffset, 'method', snapshot)
+                  or document:findSnapshotNode(receiverOffset, 'safe-field', snapshot)
+                  or document:findSnapshotNode(receiverOffset, 'safe-method', snapshot)
+        if not receiverId then
+            local parenthesized = document:findSnapshotNode(receiverOffset, 'paren', snapshot)
+            if parenthesized then
+                local _, finish = guide.getRange(snapshot, parenthesized)
+                if finish == objEnd then
+                    receiverId = parenthesized
+                end
+            end
+        end
+    end
+    return receiverId
+end
+
+--- 光标位于已有字段的赋值左侧时，使用该处悬浮所见的写入值。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param sources integer[]
+---@param receiver integer
+---@return string?
+---@return VM.RecordField[]?
+local function fieldWrite(vm, uri, ast, sources, receiver)
+    local key = ast.next[receiver]
+    if not key or ast.kind[key] ~= 'field-name' then return end
+    for _, node in ipairs(sources) do
+        if ast.kind[node] == 'field' and ast.first[node] == receiver then
+            local value, complete = vm:evaluateFieldWrite(uri, node)
+            if complete and value ~= nil then
+                local name = ast.data[key]
+                return name, { { name = name, value = value, sources = { [uri] = { node } } } }
+            end
+            break
         end
     end
 end
@@ -188,11 +266,12 @@ local function getFieldCompletionMetadata(fields)
     end
     for _, field in ipairs(fields or {}) do
         if field.value ~= nil then
-            values[#values+1] = field.value
-            if ls.vm.isSignature(field.value) then
-                addSignature(field.value)
-            elseif ls.vm.isOverloadSet(field.value) then
-                for _, signature in ipairs(field.value.signatures) do
+            local value = ls.vm.displayValue(field.value)
+            values[#values+1] = value
+            if ls.vm.isSignature(value) then
+                addSignature(value)
+            elseif ls.vm.isOverloadSet(value) then
+                for _, signature in ipairs(value.signatures) do
                     addSignature(signature)
                 end
             end
@@ -206,19 +285,81 @@ local function getFieldCompletionMetadata(fields)
     return { values = values, sources = sources }, signatures
 end
 
+--- 在共享环境中返回遮蔽全局候选的局部名，私有环境返回空值。
+---@param document Document
+---@param snapshot LuaParser.Ast
+---@param start integer
+---@param offset integer
+---@param anchor? integer
+---@return table<string, integer>?
+local function globalLocals(document, snapshot, start, offset, anchor)
+    local vm = assert(document.scope).vm
+    local uri = document.file.uri
+    local locals = vm:getVisibleLocals(uri, anchor or offset)
+    local read = document:findSnapshotNode(start, 'read', snapshot)
+    local graph = vm:getGraph(uri)
+    if read then
+        local readStart, readFinish = guide.getRange(snapshot, read)
+        if graph?.definitions[read] or readStart ~= start or readFinish < offset
+        or locals._ENV and graph?.environmentBindings[read] ~= locals._ENV
+        or not locals._ENV and next(graph?.implicitEnvironmentWrites or {})
+        and graph?.implicitEnvironmentReads[read] == nil then
+            read = nil
+        end
+    end
+    local environment, environmentComplete
+    if read then
+        environment, environmentComplete = vm:withEvaluation(ls.vm.evaluateReadEnvironment, uri, read)
+    elseif not locals._ENV then
+        if not next(graph?.implicitEnvironmentWrites or {}) then
+            environment, environmentComplete = vm.environment, true
+        end
+    end
+    if environmentComplete and environment == vm.environment then
+        return locals
+    end
+    return nil
+end
+
 --- 汇总全局候选的类型与文档。
----@param candidates { uri: Uri, node: integer, value?: VM.Value }[]
+---@param candidates VM.GlobalCompletionCandidate[]
+---@param name? string
 ---@return Feature.Completion.Metadata
-local function getGlobalCompletionMetadata(candidates)
+local function getGlobalCompletionMetadata(candidates, name)
     local values = {}
     local sources = {}
     for _, candidate in ipairs(candidates) do
         if candidate.value ~= nil then
-            values[#values+1] = candidate.value
+            values[#values+1] = ls.vm.displayValue(candidate.value)
         end
         addCompletionSource(sources, candidate.uri, candidate.node)
     end
-    return { values = values, sources = sources }
+    return {
+        values = values,
+        sources = sources,
+        globalName = name,
+        symbol = name and 'global ' .. name or nil,
+        classDeclaration = #candidates == 1 and candidates[1].class or nil,
+    }
+end
+
+--- 连续输入期间发布新快照后，只重新查询选中的全局名。
+---@param document Document
+---@param snapshot LuaParser.Ast
+---@param start integer
+---@param offset integer
+---@param name string
+---@param anchor? integer
+---@return Feature.Completion.Metadata?
+local function refreshGlobal(document, snapshot, start, offset, name, anchor)
+    if not word.matchesWord(name, document.text:sub(start + 1, offset)) then return nil end
+    local locals = globalLocals(document, snapshot, start, offset, anchor)
+    if not locals or locals[name] then return nil end
+    local scope = assert(document.scope)
+    local uri = document.file.uri
+    local candidates = scope.vm:getGlobalCompletionInfo(uri, offset, name)
+    if #candidates == 0 then return nil end
+    return getGlobalCompletionMetadata(candidates, name)
 end
 
 --- 汇总局部候选的类型与文档。
@@ -265,10 +406,114 @@ local function getLocalCompletionMetadata(uri, sourceStatement, values)
     return { values = values, sources = sources }
 end
 
+--- 从当前声明构造局部候选及其调用签名。
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@param declaration integer
+---@param statement? integer
+---@return Feature.Completion.Metadata
+---@return VM.Signature[]?
+local function localInfo(vm, uri, name, declaration, statement)
+    local graph = vm:getGraph(uri)
+    local value, complete
+    local class = graph?.classTypes[declaration]
+    if class then
+        value, complete = ls.vm.evaluateType(vm, uri, class)
+    else
+        value, complete = vm:evaluateDeclaration(uri, declaration)
+    end
+    local signatures = ls.vm.isOverloadSet(value) and value?.signatures
+                    or ls.vm.isSignature(value) and { value }
+    local values = {}
+    if complete and value ~= nil then
+        values[1] = ls.vm.displayValue(value)
+    end
+    local info = getLocalCompletionMetadata(uri, statement or declaration, values)
+    info.symbol = (graph?.parameters[declaration] and '(parameter) ' or 'local ') .. name
+    if class then
+        info.classDeclaration = { uri = uri, node = class, binding = declaration }
+    end
+    info.localName = name
+    if complete then return info, signatures end
+    return info, nil
+end
+
+---@class Feature.Completion.Refresh
+---@field version integer
+---@field generation integer
+---@field epoch integer
+---@field records? table<string, VM.RecordField[]>
+---@field items table<Feature.Completion.Metadata, Feature.Completion.Metadata>
+
+---@param cache Feature.Completion.Refresh
+---@param document Document
+---@param snapshot LuaParser.Ast
+---@param offset integer
+---@param name string
+---@return Feature.Completion.Metadata?
+local function refreshMember(cache, document, snapshot, offset, name)
+    local records = cache.records
+    if not records then
+        local scanner = New 'Feature.TextScanner' (document.text, offset)
+        local trigger, objEnd = scanner:getFieldTriggerBack()
+        if not trigger then return nil end
+        local id = receiver(document, snapshot, objEnd)
+        if not id then return nil end
+        local vm = assert(document.scope).vm
+        local uri = document.file.uri
+        local _, fields = vm:getFieldCompletionNames(uri, id)
+        local written, value = fieldWrite(vm, uri, snapshot, ls.feature.helper.collectSources(snapshot, offset), id)
+        if written then fields[written] = value end
+        cache.records = fields
+        records = fields
+    end
+    if not records[name] then return nil end
+    return (getFieldCompletionMetadata(records[name]))
+end
+
+--- 快照更新后按原候选的名称重查当前值。同一批次共享字段来源和已生成的详情。
+---@param cache Feature.Completion.Refresh
+---@param document Document
+---@param snapshot LuaParser.Ast
+---@param start integer
+---@param offset integer
+---@param previous Feature.Completion.Metadata
+---@param anchor? integer
+---@return Feature.Completion.Metadata?
+local function refresh(cache, document, snapshot, start, offset, previous, anchor)
+    local info = cache.items[previous]
+    if info then return info end
+    local scope = assert(document.scope)
+    local uri = document.file.uri
+    if previous.memberName then
+        info = refreshMember(cache, document, snapshot, offset, previous.memberName)
+    elseif previous.localName then
+        local name = previous.localName
+        if not word.matchesWord(name, document.text:sub(start + 1, offset)) then return nil end
+        local locals, statements = scope.vm:getVisibleLocals(uri, anchor or offset)
+        local declaration = locals[name]
+        if declaration then info = localInfo(scope.vm, uri, name, declaration, statements[name]) end
+    elseif previous.globalName then
+        info = refreshGlobal(document, snapshot, start, offset, previous.globalName, anchor)
+    end
+    if not info then return nil end
+    info.symbol = previous.symbol
+    local lines = scope.config:get(uri, 'Lua.completion.displayContext')
+    if lines > 0 then info.contextLines = lines end
+    cache.items[previous] = info
+    return info
+end
+
 return {
     labelDescription = labelDescription,
+    previewValue = previewValue,
     resolve = resolve,
+    fieldWrite = fieldWrite,
     getFieldCompletionMetadata = getFieldCompletionMetadata,
+    globalLocals = globalLocals,
+    refresh = refresh,
+    receiver = receiver,
     getGlobalCompletionMetadata = getGlobalCompletionMetadata,
-    getLocalCompletionMetadata = getLocalCompletionMetadata,
+    localInfo = localInfo,
 }

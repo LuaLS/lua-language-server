@@ -153,7 +153,9 @@ local getLimit = obj -> obj?.limit ?? limit
 
 悬浮会提示剩余字段或类型的数量。支持详情级别的客户端可逐级展开和收起。透明别名自动展开，普通别名保留名称，展开时在原类型行下方追加底层类型。`hover.expandAlias` 仅兼容读取，不再生效。
 
-`completion.showParams` 控制补全标签是否显示参数。隐藏参数时，同名的普通函数候选会合并，调用片段仍按 `completion.callSnippet` 插入。`completion.displayContext` 指定要追加到补全文档的函数源码行数，默认 `0` 关闭。meta 声明不显示源码。`completion.autoRequire` 暂未生效。
+`completion.showParams` 控制补全标签是否显示参数。同一函数的重载如果标签和插入内容相同，列表只显示一项。仅事件名不同的重载仍会在输入事件参数时提供各个事件名。隐藏参数时，同名的普通函数候选会合并，插入内容不同的调用片段仍按 `completion.callSnippet` 保留。`completion.displayContext` 指定要追加到补全文档的函数源码行数，默认 `0` 关闭。meta 声明不显示源码。`completion.autoRequire` 暂未生效。
+
+`completion.showWord` 默认为 `Fallback`。普通代码中没有语义候选时，才会根据输入的前缀补全单词。`Enable` 与 `Fallback` 相同，`Disable` 关闭单词补全。`completion.workspaceWord` 默认为 `true`，允许从同一作用域的其他文件取词。设为 `false` 时只使用当前文件。
 
 打开 `hint.enable` 后，还可以分别调整以下两项。
 
@@ -220,3 +222,5 @@ local placeholder = 1
 ## 生成设置和 Schema
 
 在空目录执行 `luals --build-config`，输出在 `tmp/config/`。其中 `luarc.schema.json` 和 `luarc.zh-cn.schema.json` 可用于校验目录配置。更新现有扩展清单前请阅读[工具说明](../../tools/README.md)。Schema 为兼容旧项目会接受部分已经停用的设置，具体变化见[迁移表](README.md)。
+
+设置页和目录配置补全只推荐当前可用的选项。旧项目里的 `type.checkTableShape`、`runtime.meta`、`runtime.plugin`、`runtime.pluginArgs`、`workspace.checkThirdParty`、`workspace.userThirdParty` 和 `docScriptPath` 仍可读取，Schema 会标明已废弃。`completion.autoRequire`、`spell.dict` 和 `nameStyle.config` 在预览版中暂不生效，保留这些设置不会启用相关功能。

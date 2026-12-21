@@ -2486,7 +2486,7 @@ local function commonGlobalType(vm, uri, nodeId)
             local value, resolved = vm:evaluateDeclaration(source, target)
             if not sourceGraph.declaredTypes[target] then
                 -- 模块表可能还有后续字段写入。只沿各入口共同导出的类提供导航。
-                value = ls.vm.displayValue(value)
+                value = ls.vm.typeDefinitionValue(value)
                 if not ls.vm.asType(value)?.classes then
                     return nil, false
                 end

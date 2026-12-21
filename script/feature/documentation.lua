@@ -109,7 +109,7 @@ end
 ---@return string?
 function M.raw(scope, uri, node)
     local ast = scope.vm.files[uri]
-    local document = ls.scope.findDocument(uri)
+    local document = scope.documents[uri] or ls.scope.findDocument(uri)
     if not ast or not document or not ast.kind[node] then return nil end
     if document.ast == ast then
         return getRawCommentBlock(ast, document.text, node)

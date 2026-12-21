@@ -43,6 +43,20 @@ luals diagnostic .
 
 重复打开会复用已有会话。要用不同配置或只看磁盘内容，请用 `luals open . --new-session`。每个独立会话都会占用一份索引的内存。诊断目录时会自动打开尚未管理的目录。单个文件必须已有会话管理。查询位置要求文件已经加载。行号和字符位置从 1 开始，按会话的 `encoding` 计数，命令行会话使用 UTF-16。JSON 结果里的 LSP 范围从 0 开始，诊断范围使用 UTF-16。
 
+## 查询补全
+
+`completion` 使用与编辑器相同的补全规则。文件需要已被会话索引。行和列从 1 开始，表示光标位置。默认列出候选名称和可确定的简短类型。
+
+```sh
+luals completion src/main.lua 12 7
+luals completion src/main.lua 12 1 --input "y3.game."
+luals completion src/main.lua 12 1 --input "y3.game." --item clear_table --session 3 --json
+```
+
+第二条命令假设第 12 行是空行。`--input` 把文本临时插入光标处，保留后面的原文，在插入内容末尾查询补全。它不会改动磁盘或编辑器里的文本。选中编辑器会话时，查询以该窗口的未保存内容为准。
+
+`--item` 接受完整标签或函数名，返回匹配项的签名和文档。多个重载可以同时匹配。`--json` 的 `result` 是数组，没有匹配时为空数组。
+
 ## 选择窗口与版本
 
 ```sh

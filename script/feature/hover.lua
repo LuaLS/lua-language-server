@@ -6,17 +6,19 @@ local preview = require 'feature.hover.preview'
 ---@field description? string
 ---@field plaintext? string
 
----@class Feature.Hover.Param
----@field uri Uri
----@field offset integer
+---@class Feature.Hover.Context
 ---@field scope Scope
 ---@field vm VM
+---@field preview Feature.Hover.Preview
+
+---@class Feature.Hover.Param: Feature.Hover.Context
+---@field uri Uri
+---@field offset integer
 ---@field snapshot LuaParser.Ast
 ---@field document Document
 ---@field sources integer[] # 覆盖位置的快照节点，内层在前
 ---@field source? integer
 ---@field hoverNode? integer
----@field preview Feature.Hover.Preview
 
 ---@type Feature.Provider<Feature.Hover.Param>
 local providers = ls.feature.helper.providers()
@@ -95,6 +97,25 @@ local function findHoverNode(ast, offset)
     end
 end
 
+--- 按悬浮的分段和代码块规则渲染详情。
+---@param items Feature.Hover.Item[]
+---@return string
+function ls.feature.helper.hoverMarkdown(items)
+    local markdown = ls.tools.markdown.create()
+    for index, item in ipairs(items) do
+        if index > 1 then
+            markdown:appendText(items[index-1].description and '\n---' or '---')
+        end
+        if item.label ~= '' then
+            markdown:append('lua', item.label)
+        end
+        if item.description then
+            markdown:appendText(require 'metaprogram.markup'.description(item))
+        end
+    end
+    return markdown:string()
+end
+
 ---@alias Feature.Hover.Result { items: Feature.Hover.Item[], value: string, start: integer, finish: integer }
 
 --- 按指定的绝对详情级别生成悬浮，并返回可展示的最大级别。
@@ -138,19 +159,7 @@ function ls.feature.helper.hoverAtLevel(uri, offset, level)
     if not start or not finish then
         start, finish = offset, offset
     end
-    local markdown = ls.tools.markdown.create()
-    for index, item in ipairs(items) do
-        if index > 1 then
-            markdown:appendText(items[index-1].description and '\n---' or '---')
-        end
-        if item.label ~= '' then
-            markdown:append('lua', item.label)
-        end
-        if item.description then
-            markdown:appendText(require 'metaprogram.markup'.description(item))
-        end
-    end
-    return { items = items, value = markdown:string(), start = start, finish = finish }, param.preview.maxLevel
+    return { items = items, value = ls.feature.helper.hoverMarkdown(items), start = start, finish = finish }, param.preview.maxLevel
 end
 
 --- 查询默认详情级别的悬浮内容。

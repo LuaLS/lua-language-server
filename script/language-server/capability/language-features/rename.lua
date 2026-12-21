@@ -33,6 +33,62 @@ local function declarationKeys(scope, uri, offset)
     return keys
 end
 
+---@alias Rename.DocumentState { document: Document, version: integer, session: integer, clientVersion?: integer }
+
+---@class Rename.Group
+---@field scope Scope
+---@field locations Location[]
+---@field documents table<Uri, Rename.DocumentState>
+---@field generation integer
+---@field configRevision integer
+
+---@param scope Scope
+---@param locations Location[]
+---@param generation integer
+---@return Rename.Group?
+local function renameGroup(scope, locations, generation)
+    ---@type table<Uri, Rename.DocumentState>
+    local documents = {}
+    for _, location in ipairs(locations) do
+        local uri = location.uri
+        if not documents[uri] then
+            local document = scope.documents[uri]
+            if not document or not scope.vm:getCurrentSnapshot(uri) then
+                return nil
+            end
+            documents[uri] = {
+                document = document,
+                version = document.version,
+                session = document.file.clientSession,
+                clientVersion = document.file.clientVersion,
+            }
+        end
+    end
+    return {
+        scope = scope, locations = locations, documents = documents,
+        generation = generation, configRevision = scope.configRevision,
+    }
+end
+
+---@param group Rename.Group
+---@return boolean
+local function isGroupCurrent(group)
+    local scope = group.scope
+    if not class.isValid(scope) or scope.vm.generation ~= group.generation
+    or scope.configRevision ~= group.configRevision then
+        return false
+    end
+    for uri, state in pairs(group.documents) do
+        local document = scope.documents[uri]
+        if not document or document ~= state.document or document.version ~= state.version
+        or document.file.clientSession ~= state.session or document.file.clientVersion ~= state.clientVersion
+        or not document.ast or document.ast ~= scope.vm:getCurrentSnapshot(uri) then
+            return false
+        end
+    end
+    return true
+end
+
 ---@async
 local function rename(server, params, task)
     local uri = params.textDocument.uri
@@ -53,27 +109,38 @@ local function rename(server, params, task)
     if type(params.newName) ~= 'string' or params.newName == target.name then
         return
     end
+    local function modified()
+        task:reject { code = ls.spec.ErrorCodes.ContentModified, message = 'Document changed during rename.' }
+    end
     local generation = scope.vm.generation
     local locations = ls.feature.rename.locations(scope, uri, target, params.newName, task)
-    if document.ast ~= ast or scope.vm.generation ~= generation then
-        task:reject { code = ls.spec.ErrorCodes.ContentModified, message = 'Document changed during rename.' }
-        return
+    if not class.isValid(scope) or document.ast ~= ast or scope.vm.generation ~= generation then
+        return modified()
     end
     if not locations or #locations == 0 then
         task:reject { code = ls.spec.ErrorCodes.InvalidParams, message = 'Invalid name, conflicting binding or unsupported target.' }
         return
     end
-    local groups = { { scope = scope, locations = locations, generation = generation } }
+    local initial = renameGroup(scope, locations, generation)
+    if not initial then
+        return modified()
+    end
+    local groups = { initial }
     local visited = { [scope] = true }
+    local sharedFiles = {}
     local sharedOrigin = scope:findRoot(uri)?.kind == 'shared'
     local conflict = false
     for _, group in ipairs(groups) do
         for _, loc in ipairs(group.locations) do
             if group.scope:findRoot(loc.uri)?.kind == 'shared' then
+                sharedFiles[loc.uri] = true
                 for _, other in ipairs(server.scopes) do
                     if not visited[other] and other:findRoot(loc.uri)?.kind == 'shared' then
                         visited[other] = true
                         local otherAst = other:awaitSnapshot(loc.uri)
+                        if not class.isValid(other) or not isGroupCurrent(group) then
+                            return modified()
+                        end
                         local otherDoc = other.documents[loc.uri]
                         local otherTarget = otherAst and otherDoc and ls.feature.rename.target(other, otherAst, otherDoc.text, loc.range[1])
                         local revision = other.vm.generation
@@ -88,7 +155,11 @@ local function rename(server, params, task)
                             local right = declarationKeys(other, loc.uri, loc.range[1])
                             conflict = not left or not right or not ls.util.equal(left, right)
                         end
-                        groups[#groups+1] = { scope = other, locations = related, generation = revision }
+                        local nextGroup = renameGroup(other, related, revision)
+                        if not nextGroup then
+                            return modified()
+                        end
+                        groups[#groups+1] = nextGroup
                     end
                 end
             end
@@ -108,22 +179,29 @@ local function rename(server, params, task)
         localOnly = choice.title == one
         currentOnly = choice.title ~= '全部'
     end
+    if next(sharedFiles) then
+        for _, other in ipairs(server.scopes) do
+            if not visited[other] then
+                for file in pairs(sharedFiles) do
+                    if other:findRoot(file)?.kind == 'shared' then
+                        task:reject { code = ls.spec.ErrorCodes.ContentModified, message = 'Workspace changed during rename.' }
+                        return
+                    end
+                end
+            end
+        end
+    end
     local changes, seen = {}, {}
     for _, group in ipairs(groups) do
         local project = group.scope
-        if not class.isValid(project) or project.vm.generation ~= group.generation then
-            task:reject { code = ls.spec.ErrorCodes.ContentModified, message = 'Document changed during rename.' }
-            return
+        if not isGroupCurrent(group) then
+            return modified()
         end
         if currentOnly and project ~= scope then
             goto continue
         end
         for _, location in ipairs(group.locations) do
-            local doc = project.documents[location.uri]
-            if not doc or doc.ast ~= project.vm:getCurrentSnapshot(location.uri) then
-                task:reject { code = ls.spec.ErrorCodes.ContentModified, message = 'Document changed during rename.' }
-                return
-            end
+            local doc = group.documents[location.uri].document
             local key = location.uri .. '#' .. location.range[1]
             if not seen[key] and not (localOnly and project:findRoot(location.uri)?.kind == 'shared') then
                 local edits = changes[location.uri] or {}

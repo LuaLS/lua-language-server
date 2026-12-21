@@ -282,6 +282,26 @@ return t
     assert(fieldView[2].label:find('start: function', 1, true))
     assert(fieldView[2].label:find('pending: any', 1, true))
     assert(not fieldView[2].label:find('hidden', 1, true))
+    local function fields(code)
+        user:setServerText(code)
+        assert(scope:awaitSnapshot(caller))
+        local items = {}
+        for _, item in ipairs(ls.feature.completion(caller, #code, { deferMetadata = true })) do
+            items[item.label] = item
+        end
+        return items
+    end
+    local rootCode = "---@class AppRoot\nApp = {}\nApp.api = require 'contract'\nApp.absent = require 'missing_module'\n"
+    local function label(item)
+        return require 'feature.completion.metadata'.labelDescription(item.metadata)
+    end
+    lt.assertEquals(label(fields(rootCode .. 'return Ap').App), 'AppRoot')
+    local members = fields(rootCode .. 'return App.a')
+    lt.assertEquals(label(members.api), 'ExportContract')
+    lt.assertEquals(label(members.absent), 'any')
+    local rootView = hover(rootCode .. 'return App', 'App =')
+    assert(rootView[2].label:find('absent: any', 1, true), rootView[2].label)
+    assert(rootView[2].label:find('api: ExportContract', 1, true), rootView[2].label)
     local signature = hover("local api = require 'contract'", 'require')
     assert(signature[2].label:find("function require(modname: 'contract')", 1, true), signature[2].label)
     assert(signature[2].label:find('-> ExportContract', 1, true), signature[2].label)
@@ -324,9 +344,21 @@ return api
     local reference = hover("local loader = require", 'require')
     assert(reference[2].label:find('Lua.Module<T>', 1, true))
     local unresolved = hover("local api = require 'missing_module'", 'require')
-    assert(unresolved[2].label:find("Lua.Module<'missing_module'>", 1, true))
-    local missing = hover("local api = require 'missing_module'", 'api')
-    lt.assertEquals(missing[1].label, "local api: Lua.Module<'missing_module'>")
+    assert(unresolved[2].label:find('-> any', 1, true), unresolved[2].label)
+    local missingCode = "local api = require 'missing_module'"
+    local missing = hover(missingCode, 'api')
+    lt.assertEquals(missing[1].label, 'local api: any')
+    local targets = ls.feature.typeDefinition(caller, assert(missingCode:find('api', 1, true)))
+    lt.assertEquals(#targets, 1)
+    lt.assertEquals(targets[1].uri, meta.uri / 'tools.lua')
+    lt.assertEquals(hover(rootCode .. 'return App.absent', 'absent')[1].label, 'global App.absent: any')
+    local codeWithoutExport = "local api = require 'contract'"
+    file:setServerText(prefix)
+    assert(scope:awaitSnapshot(source))
+    lt.assertEquals(hover(codeWithoutExport, 'api')[1].label, 'local api: any')
+    file:setServerText(prefix .. 'return t')
+    assert(scope:awaitSnapshot(source))
+    lt.assertEquals(hover(codeWithoutExport, 'api')[1].label, 'local api: ExportContract')
     check('return alias', 'result.x', 'integer')
     check('t.x = 3\nreturn t', 'result.x', 'integer')
     check('t.x = nil\nreturn t', 'result.x', 'integer')

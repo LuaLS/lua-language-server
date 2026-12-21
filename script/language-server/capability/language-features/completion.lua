@@ -199,6 +199,7 @@ ls.capability.register('textDocument/completion', function (server, params, task
     end
 end)
 
+---@async
 ls.capability.register('completionItem/resolve', function (server, params, task)
     ---@cast params LSP.CompletionItem
 

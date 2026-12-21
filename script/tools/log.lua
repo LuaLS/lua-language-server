@@ -12,7 +12,6 @@
 ---@field error fun(...): string, string
 ---@field fatal fun(...): string, string
 ---@field print fun(...): string, string
----@overload fun(option: Log.Option): Log
 local M = Class 'Log'
 
 -- 设置日志文件的最大大小

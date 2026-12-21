@@ -125,7 +125,7 @@ async function run() {
     assert.equal(item.labelDetails.description, '42')
     const details = await request('completionItem/resolve', item)
     assert.equal(details.detail, '42')
-    assert.deepEqual(details.documentation, { kind: 'markdown', value: 'Variable docs.' })
+    assert.deepEqual(details.documentation, { kind: 'markdown', value: '```lua\nlocal selection: 42\n```\nVariable docs.' })
     assert.deepEqual(await request('completionItem/resolve', item), details)
     // Split a UTF-8 character across writes and deliver the next edit in the same chunk.
     const first = Buffer.from('Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n' + changeFrame(21, 18, 20, '5 -- 注释'))
@@ -164,15 +164,18 @@ async function run() {
     editWord(5, 11, 11, 'c')
     const resolved = await request('completionItem/resolve', growing)
     assert.equal(resolved.detail, '63')
-    assert.equal(resolved.documentation.value, 'Variable docs.')
+    assert.equal(resolved.documentation.value, '```lua\nlocal selection: 63\n```\nVariable docs.')
     notify('textDocument/didSave', { textDocument })
     await hover('selec')
-    assert.deepEqual(await request('completionItem/resolve', growing), growing)
+    assert.deepEqual(await request('completionItem/resolve', growing), resolved)
     editWord(6, 12, 12, 't')
     const idle = await selectionAt(13)
     editWord(7, 13, 13, 'ion')
     await new Promise(resolve => setTimeout(resolve, 650))
-    assert.deepEqual(await request('completionItem/resolve', idle), idle)
+    const afterIdle = await request('completionItem/resolve', idle)
+    assert.equal(afterIdle.detail, resolved.detail)
+    assert.deepEqual(afterIdle.documentation, resolved.documentation)
+    assert.deepEqual(afterIdle.textEdit, idle.textEdit)
     await hover('63')
     // Same-line whitespace moves declaration, reference and diagnostic ranges independently.
     function indent(version, line) {
@@ -192,6 +195,47 @@ async function run() {
     assert.deepEqual(definitions[0].range.start, { line: 1, character: 8 })
     await waitFor('textDocument/publishDiagnostics', p => p.uri === uri &&
         p.diagnostics.some(d => d.code === 'undefined-global' && d.range.start.character === 2))
+    notify('textDocument/didClose', { textDocument })
+    // A client filters the first list locally even after the word's snapshot is published.
+    open(1, '---Module docs.\n---@class ModuleRoot\n---@field id integer\ny3 = {}\nreturn ')
+    const atName = character => ({ textDocument, position: { line: 4, character } })
+    const typeLetter = (version, character, text) => {
+        const start = atName(character).position
+        notify('textDocument/didChange', {
+            textDocument: { uri, version }, contentChanges: [{ range: { start, end: start }, text }],
+        })
+    }
+    await request('textDocument/hover', atName(7))
+    typeLetter(2, 7, 'y')
+    const globals = await request('textDocument/completion', { ...atName(8), context: { triggerKind: 1 } })
+    const moduleItem = globals.find(x => x.label === 'y3')
+    assert.equal(moduleItem.labelDetails.description, 'ModuleRoot')
+    typeLetter(3, 8, '3')
+    const moduleHover = await request('textDocument/hover', atName(8))
+    const moduleDetails = await request('completionItem/resolve', moduleItem)
+    assert.equal(moduleDetails.detail, 'ModuleRoot')
+    assert.match(moduleDetails.documentation.value, /Module docs\./)
+    assert.match(moduleDetails.documentation.value, /id: integer/)
+    assert.deepEqual(moduleDetails.documentation, moduleHover.contents)
+    notify('textDocument/didClose', { textDocument })
+    assert.deepEqual(await request('completionItem/resolve', moduleItem), moduleItem)
+    // Resolve another item from the same list after the idle snapshot, then move back.
+    open(1, 'local api = { alpha = 10, beta = 20 }\nreturn api')
+    const atMember = character => ({ line: 1, character })
+    await request('textDocument/hover', { textDocument, position: atMember(8) })
+    notify('textDocument/didChange', {
+        textDocument: { uri, version: 2 },
+        contentChanges: [{ range: { start: atMember(10), end: atMember(10) }, text: '.' }],
+    })
+    const choices = await request('textDocument/completion', {
+        textDocument, position: atMember(11), context: { triggerKind: 2, triggerCharacter: '.' },
+    })
+    const pick = name => request('completionItem/resolve', choices.items.find(x => x.label === name))
+    const alpha = await pick('alpha')
+    assert.match(alpha.documentation.value, /alpha: 10/)
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.match((await pick('beta')).documentation.value, /beta: 20/)
+    assert.deepEqual(await pick('alpha'), alpha)
     notify('textDocument/didClose', { textDocument })
     // Reuse the original call while the callback prefix grows and shrinks.
     const setup = [

@@ -23,6 +23,21 @@
 - **WHEN** 使用 `--checklevel`、`--check_format`、`--check_out_path`、`--num_threads`
 - **THEN** 结果 SHALL 与使用 `--check-level`、`--check-format`、`--check-out-path`、`--num-threads` 一致
 
+### Requirement: 命令行查询补全和模拟输入
+
+`luals completion <file> <line> <character>` SHALL 按会话编码和从 1 开始的光标位置查询已索引文件。它 SHALL 与 LSP 复用候选生成、简短类型和详情渲染逻辑，支持 `--session` 和 `--json`。
+
+#### Scenario: 查询列表和选中项
+- **WHEN** 查询一个存在多个候选的位置
+- **THEN** 默认输出 SHALL 列出候选标签和可确定的类型，指定 `--item` 时 SHALL 按完整标签或函数名返回匹配项的可用签名和文档
+- **AND** JSON 输出中的 `result` SHALL 为数组，无匹配时 SHALL 为空数组
+
+#### Scenario: 模拟输入成员访问
+- **GIVEN** 当前会话的文档中能访问跨文件模块
+- **WHEN** 命令带有 `--input`
+- **THEN** 服务 SHALL 在光标处临时插入给定文本，保留后续原文，在插入末尾查询补全，并使用当前会话的未保存文本、配置、可见声明和模块查找规则
+- **AND** 查询 SHALL NOT 写入文件、改变编辑器缓冲区、发布临时声明或占用客户端的补全批次
+
 ### Requirement: LSP 连接方向与传输兼容
 
 直接启动语言服务器 SHALL 默认使用标准输入输出。显式指定的 LSP 传输方式 SHALL NOT 改变后台 CLI 的会话地址或查询协议。

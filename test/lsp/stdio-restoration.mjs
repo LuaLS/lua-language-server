@@ -166,6 +166,12 @@ async function session(encoding, mode, scenario) {
                 send({ id: m.id, error: { code: -32601, message: 'not available' } })
                 return
             }
+            if (m.method === 'window/showMessageRequest' && typeof actionIndex === 'function') {
+                const ready = actionIndex
+                actionIndex = 0
+                ready(index => send({ id: m.id, result: m.params.actions[index] ?? null }))
+                return
+            }
             if (m.id != null) {
                 const result = m.method === 'workspace/configuration' ? [{}, { '*.luax': 'lua' }]
                     : m.method === 'workspace/applyEdit' ? { applied: m.params.label !== 'lua.removeSpace' }
@@ -225,7 +231,9 @@ async function session(encoding, mode, scenario) {
             textDocument: {
                 hover: { contentFormat: [contentFormat] }, definition: { linkSupport: true },
                 documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-                ...(mode === 'function-docs' ? { completion: { completionItem: {
+                ...(mode === 'function-docs' ? { signatureHelp: {
+                    signatureInformation: { parameterInformation: { labelOffsetSupport: true } },
+                }, completion: { completionItem: {
                     documentationFormat: ['markdown'], resolveSupport: { properties: ['detail', 'documentation'] },
                 } } } : {}),
                 ...(['pull', 'fault-pull', 'luajit-extensions', 'callback'].includes(mode) ? { diagnostic: {} } : {}),
@@ -618,7 +626,10 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     const directory = await waitFor('workspace/applyEdit', p => p.label === '更新模块路径')
     assert.equal(directory.edit.documentChanges[0].edits[0].newText, 'shared.util')
     change('local t = {}\nfunction t.f(receiver, x) end\nt:f(1)', 13)
-    assert.equal((await doc('signatureHelp', at(2, 5))).signatures[0].parameters[0].label, 'x')
+    const method = (await doc('signatureHelp', at(2, 5))).signatures[0]
+    assert.equal(method.parameters.length, 1)
+    assert.match(method.parameters[0].label, /^x: .+$/)
+    assert.ok(method.label.includes('(' + method.parameters[0].label + ')'))
     change('local t = {}\nfunction t:bar(a, b) end\nt.bar(t, 42, 1)', 14)
     assert.equal((await doc('signatureHelp', at(2, 14))).activeParameter, 2)
     change('if true then  end', 15)
@@ -861,6 +872,7 @@ empty()`
     const help = (await query('signatureHelp', 4, 17)).signatures[0]
     assert.equal(help.documentation, 'Double a value.')
     assert.equal(help.parameters[0].documentation, 'The input.')
+    assert.equal(help.label.slice(...help.parameters[0].label), 'value: integer')
     assert.match(await hover(5, 19), /pdf-string\.format/)
     assert.match(await hover(6, 1), /pdf-print/)
     assert.match((await query('signatureHelp', 5, 24)).signatures[0].documentation, /pdf-string\.format/)
@@ -873,6 +885,41 @@ empty()`
     change(code.replace('Double a value.', 'Edited.'), 3)
     assert.match(await hover(4, 12), /Edited\./)
     assert.equal((await request('completionItem/resolve', item)).documentation, undefined)
+
+    const call = "place('x', 1, 's')"
+    change([
+        "---@param icon '🎯, point?: integer' | 'x'",
+        '---@param point? integer # Position.',
+        '---@param ... string',
+        'local function place(icon, point, ...) end',
+        call,
+    ].join('\n'), 4)
+    const signature = (await query('signatureHelp', 4, call.indexOf('1'))).signatures[0]
+    const parts = signature.parameters.map(p => signature.label.slice(...p.label))
+    assert.equal(signature.activeParameter, 1)
+    assert.ok(parts[0].includes('🎯, point?: integer'))
+    assert.equal(parts[1], 'point?: integer')
+    assert.equal(signature.parameters[1].label[0], signature.label.lastIndexOf(parts[1]))
+    assert.equal(signature.parameters[1].documentation, 'Position.')
+    assert.equal(parts[2], '...: string')
+
+    const eventCall = "game:event('物品-获得🎯', function () end)"
+    change([
+        '---@class Game',
+        "---@field event fun(self: self, event: 'start', callback: fun())",
+        "---@field event fun(self: self, event: '物品-获得🎯', callback: fun())",
+        'local game = {}',
+        'function game:event(event, callback) end',
+        eventCall,
+    ].join('\n'), 5)
+    const events = await query('signatureHelp', 5, eventCall.indexOf('function'))
+    const event = events.signatures[events.activeSignature]
+    assert.deepEqual(events.signatures.map(s => s.label.slice(...s.parameters[0].label)), [
+        "event: 'start'", "event: '物品-获得🎯'",
+    ])
+    assert.equal(events.activeSignature, 1)
+    assert.equal(event.activeParameter, 1)
+    assert.equal(event.label.slice(...event.parameters[1].label), 'callback: function')
 })
 
 await session('utf-16', 'meta-types', async ({ request, change, textDocument, root }) => {
@@ -1106,7 +1153,7 @@ await session('utf-16', 'ignored', async ({ request, folder, events, notify, wai
     await status([])
 })
 
-await session('utf-16', 'split', async ({ request, folder, library, events, choose, notify, waitFor }) => {
+await session('utf-16', 'split', async ({ request, folder, library, second, events, choose, notify, waitFor }) => {
     await request('workspace/symbol', { query: 'Game' })
     for (const [dir, id] of [['server', 100], ['client', 200]]) {
         const textDocument = { uri: folder + '/' + dir + '/call.lua' }
@@ -1159,6 +1206,49 @@ await session('utf-16', 'split', async ({ request, folder, library, events, choo
             for (const change of result.documentChanges) assert.equal(change.edits.length, 1)
         } else assert.equal(result, null)
     }
+    const rename = () => request('textDocument/rename', { textDocument: { uri: server }, position: pos(1, 2), newName: 'World' })
+    const staleRename = async change => {
+        const prompt = new Promise(resolve => choose(resolve))
+        const result = assert.rejects(rename(), { code: -32801 })
+        const reply = await prompt
+        await change()
+        reply(2)
+        await result
+    }
+    await staleRename(async () => {
+        notify('textDocument/didClose', { textDocument: { uri } })
+        notify('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'lua', text } })
+        assert.equal((await lookup())[0].targetUri, server)
+    })
+    const insert = pos(2, 7)
+    await staleRename(async () => {
+        notify('textDocument/didChange', {
+            textDocument: { uri, version: 2 },
+            contentChanges: [{ range: { start: insert, end: insert }, text: '  ' }],
+        })
+        assert.equal((await request('textDocument/definition', { textDocument: { uri }, position: pos(2, 10) }))[0].targetUri, server)
+    })
+    choose(2)
+    const fresh = (await rename()).documentChanges.find(change => change.textDocument.uri === uri)
+    assert.equal(fresh.textDocument.version, 2)
+    assert.deepEqual(fresh.edits[0].range.start, pos(2, 9))
+    mkdirSync(second)
+    writeFileSync(join(second, '.luarc.json'), JSON.stringify({ 'workspace.shared': ['../workspace/shared'] }))
+    writeFileSync(join(second, 'types.lua'), 'Game = 303\n')
+    const extra = { name: 'extra', uri: uriOf(second) }
+    await staleRename(async () => {
+        notify('workspace/didChangeWorkspaceFolders', { event: { added: [extra], removed: [] } })
+        await request('workspace/symbol', { query: 'Game' })
+        const groups = await run('workspaceContexts')
+        assert.equal(groups.length, 3)
+    })
+    choose(2)
+    const complete = await rename()
+    assert.ok(complete.documentChanges.some(change => change.textDocument.uri === extra.uri + '/types.lua'))
+    await staleRename(async () => {
+        notify('workspace/didChangeWorkspaceFolders', { event: { added: [], removed: [{ name: 'fixture', uri: folder }] } })
+        await request('workspace/symbol', { query: 'Game' })
+    })
     console.log('split workspace configuration, shared context and rename passed')
 })
 

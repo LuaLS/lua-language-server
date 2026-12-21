@@ -43,6 +43,20 @@ luals diagnostic .
 
 Repeat `open` to reuse a session. Use `luals open . --new-session` for a separate config or a disk-only view. Each instance keeps its own index in memory. A folder diagnostic can open a folder. A single file needs an existing session. Position queries need a loaded file. Lines and characters start at 1. Use the session's `encoding` for characters. CLI sessions use UTF-16. LSP ranges in JSON start at 0. Diagnostic ranges use UTF-16.
 
+## Query completions
+
+`completion` uses the same rules as the editor. Use an indexed file and a one-based cursor position. The list shows each label and its short type when available.
+
+```sh
+luals completion src/main.lua 12 7
+luals completion src/main.lua 12 1 --input "y3.game."
+luals completion src/main.lua 12 1 --input "y3.game." --item clear_table --session 3 --json
+```
+
+The second example assumes line 12 is blank. `--input` inserts text at the cursor in a temporary copy. It keeps the text after the cursor and asks for completions at the end of the insertion. The file and editor buffer stay unchanged. An editor session uses the unsaved text in that window.
+
+Use `--item` with a full label or function name to see signatures and documentation. Several overloads can match. With `--json`, `result` is an array. It is empty when nothing matches.
+
 ## Choose a window and version
 
 ```sh

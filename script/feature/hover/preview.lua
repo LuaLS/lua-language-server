@@ -193,6 +193,16 @@ end
 function M:compact(value, singleQuoted, offset, seen)
     if type(value) ~= 'table' then return ls.vm.viewValue(value, singleQuoted) end
     local abstract = ls.vm.asType(value)
+    if abstract?.aliases and not seen?[abstract.type] then
+        local displayed = ls.vm.displayValue(value)
+        if not rawequal(displayed, value) then
+            seen = seen or {}
+            seen[abstract.type] = true
+            local text = self:compact(displayed, singleQuoted, offset, seen)
+            seen[abstract.type] = nil
+            return text
+        end
+    end
     if abstract and abstract.type == 'table' and not abstract.arguments and not abstract.tuple
     and not abstract.array and (abstract.fields or abstract.indexer or abstract.indexers) then
         return viewRecord(self, abstract, seen or {}, false, singleQuoted, offset)

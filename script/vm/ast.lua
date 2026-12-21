@@ -3215,11 +3215,14 @@ function VM:getVisibleLocals(uri, offset)
     return visible, declarations
 end
 
+---@alias VM.CompletionClass { uri: Uri, node: integer, binding?: integer, global?: boolean }
+---@alias VM.GlobalCompletionCandidate { uri: Uri, node: integer, value?: VM.Value, class?: VM.CompletionClass }
+
 --- 获取指定位置可见的全局声明值与来源。
 ---@param uri Uri
 ---@param offset integer
 ---@param name string
----@return { uri: Uri, node: integer, value?: VM.Value }[]
+---@return VM.GlobalCompletionCandidate[]
 function VM:getGlobalCompletionInfo(uri, offset, name)
     return self:withEvaluation(function (context)
         local candidates = {}
@@ -3232,7 +3235,13 @@ function VM:getGlobalCompletionInfo(uri, offset, name)
                     local write = graph.globalWrites?[target]
                     if  write and (source ~= uri or write.finish <= offset)
                     and (not preferred or source == preferred.source and target == preferred.target) then
-                        local value, complete = ls.vm.evaluateDeclaration(context, source, target)
+                        local value, complete
+                        local class = graph.classTypes[target]
+                        if class then
+                            value, complete = ls.vm.evaluateType(self, source, class)
+                        else
+                            value, complete = ls.vm.evaluateDeclaration(context, source, target)
+                        end
                         local node = target
                         local initializer = write.initializer
                         if type(initializer) == 'number'
@@ -3240,7 +3249,16 @@ function VM:getGlobalCompletionInfo(uri, offset, name)
                         and graph.functionNames[initializer] == name then
                             node = initializer
                         end
+                        ---@type VM.GlobalCompletionCandidate
                         local candidate = { uri = source, node = node }
+                        if class then
+                            candidate.class = {
+                                uri = source,
+                                node = class,
+                                binding = not preferred and target or nil,
+                                global = true,
+                            }
+                        end
                         if complete then
                             candidate.value = value
                         end

@@ -3,6 +3,7 @@ local util = require 'utility'
 
 ---@class config.unit
 ---@field deprecated? boolean
+---@field inactive? boolean
 ---@field caller function
 ---@field loader function
 ---@field _checker fun(self: config.unit, value: any): boolean
@@ -451,12 +452,23 @@ local template = {
     ['editor.acceptSuggestionOnEnter']      = Type.String  >> 'on',
 }
 
+template['Lua.runtime.meta'].deprecated = true
+template['Lua.runtime.plugin'].deprecated = true
+template['Lua.runtime.pluginArgs'].deprecated = true
+template['Lua.workspace.checkThirdParty'].deprecated = true
+template['Lua.workspace.userThirdParty'].deprecated = true
+template['Lua.type.checkTableShape'].deprecated = true
+template['Lua.docScriptPath'].deprecated = true
 template['Lua.hover.expandAlias'].deprecated = true
 template['Lua.type.inferParamType'].deprecated = true
 template['Lua.type.maxUnionVariants'].deprecated = true
 template['Lua.type.inferTableSize'].deprecated = true
 template['Lua.diagnostics.groupSeverity'].deprecated = true
 template['Lua.diagnostics.groupFileStatus'].deprecated = true
+
+template['Lua.completion.autoRequire'].inactive = true
+template['Lua.spell.dict'].inactive = true
+template['Lua.nameStyle.config'].inactive = true
 
 return setmetatable(template, {
     __index = function (self, key)

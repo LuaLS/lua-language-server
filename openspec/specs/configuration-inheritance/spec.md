@@ -365,6 +365,16 @@ LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举�
 - **THEN** 三种配置 SHALL 使用相同的透明别名和按需展开规则
 - **AND** VS Code 设置页 SHALL 隐藏该开关，中英文目录配置 Schema SHALL 继续接受旧键，标记为废弃并停止推荐补全
 
+#### Scenario: 已由新机制取代的旧配置
+- **WHEN** 生成或更新 VS Code 设置清单及中英文目录配置 Schema
+- **THEN** `type.checkTableShape`、`runtime.meta`、`runtime.plugin`、`runtime.pluginArgs`、`workspace.checkThirdParty`、`workspace.userThirdParty` 和 `docScriptPath` SHALL 遵循废弃键的隐藏和输入兼容规则
+- **AND** 设置说明 SHALL 标明当前行为，有替代办法时给出迁移入口
+
+#### Scenario: 暂未启用的设置
+- **WHEN** 当前版本不支持自动导入、拼写和命名检查
+- **THEN** 设置页 SHALL 隐藏 `completion.autoRequire`、`spell.dict`、`nameStyle.config`，目录配置 Schema SHALL 接受旧写法且不推荐这些键或空分类
+- **AND** 暂缓功能的设置 SHALL NOT 标记为永久废弃
+
 ### Requirement: 配置项改名后长期兼容旧名
 
 配置项改名时，语言服务 SHALL 维护旧名到当前名称的兼容映射。所有原本接受该项的配置来源 SHALL 继续接受旧名。配置补全和新生成的配置示例 SHALL 使用当前名称。

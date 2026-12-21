@@ -46,7 +46,7 @@
 
 - `diagnostics.groupSeverity` 和 `diagnostics.groupFileStatus` 已从生成的 VS Code 设置清单移除。目录配置仍接纳旧值，通过[旧组映射](../../script/config/diagnostic.lua#L3)和[逐层选择](../../script/config/config.lua#L486)影响诊断。见[兼容测试](../../test/config/compatibility.lua#L180)。
 - `workspace.folders` 只在目录配置中提供。它参与工作区拆分，未生成到 VS Code 设置符合[配置规格](../../openspec/specs/configuration-inheritance/spec.md#requirement-vs-code-的-lua-设置以窗口为单位)。
-- [单词补全](../../script/feature/completion.lua#L943)仅在 `completion.showWord` 为 `Enable` 且 `completion.workspaceWord` 为真时进入该分支，遍历当前文档的单词。`Fallback` 和 `Disable` 在该分支都会提前返回。不能由键名推断已有全工作区补全。
+- [单词补全](../../script/feature/completion/word.lua)在语义候选为空时回退。`completion.showWord` 的 `Fallback` 和 `Enable` 等效，`Disable` 关闭回退。`completion.workspaceWord` 控制是否从[同一作用域](../../script/scope/word-index.lua)的其他文档取词。
 - [诊断比较参数](../../script/feature/diagnostic/init.lua#L127)已接入 `type.castNumberToInteger`、`type.weakUnionCheck` 和 `type.weakNilCheck`。切换整数检查会改变未知数值的传参诊断，[同一位置的悬浮结果保持不变](../../test/feature/diagnostic/closed-table.lua#L65)。这三项属于检查严格度，与上面的推断预算分开处理。
 
 ## 功能读取点
@@ -58,7 +58,7 @@
 | `runtime` | [`version`](../../script/scope/scope.lua#L436)、[`path`](../../script/scope/require-path.lua#L134)、[`pathStrict`](../../script/scope/require-path.lua#L135)、[`unicodeName`](../../script/scope/scope.lua#L444)、[`nonstandardSymbol`](../../script/scope/scope.lua#L448)、[`fileEncoding`](../../script/scope/load.lua#L24)、[`libraryVersions`](../../script/feature/diagnostic/providers/version-mismatch.lua#L114)、[`builtin`](../../script/scope/load.lua#L552) |
 | `diagnostics` | [`enable`](../../script/feature/diagnostic/init.lua#L70)、[`globals`](../../script/feature/diagnostic/providers/global-element.lua#L13)、[`globalsRegex`](../../script/feature/diagnostic/providers/global-element.lua#L16)、[`disable`](../../script/feature/diagnostic/init.lua#L113)、[`severity`](../../script/feature/diagnostic/define.lua#L350)、[`neededFileStatus`](../../script/feature/diagnostic/define.lua#L363)、[`enableScheme`](../../script/feature/diagnostic/init.lua#L74)、[`workspaceEvent`](../../script/feature/diagnostic/scope.lua#L34)、[`workspaceDelay`](../../script/feature/diagnostic/init.lua#L385)、[`workspaceRate`](../../script/feature/diagnostic/scope.lua#L137)、[`libraryFiles`](../../script/feature/diagnostic/init.lua#L93)、[`ignoredFiles`](../../script/feature/diagnostic/init.lua#L96) |
 | `workspace` | [`ignoreDir`](../../script/scope/load.lua#L75)、[`ignoreSubmodules`](../../script/scope/load.lua#L122)、[`useGitIgnore`](../../script/scope/load.lua#L108)、[`library`](../../script/scope/load.lua#L556)、[`shared`](../../script/scope/load.lua#L557)、[`folders`](../../script/cli/project.lua#L7) |
-| `completion` | [`enable`](../../script/language-server/capability/language-features/completion.lua#L32)、[`callSnippet`](../../script/feature/completion.lua#L639)、[`keywordSnippet`](../../script/feature/completion.lua#L118)、[`workspaceWord`](../../script/feature/completion.lua#L946)、[`showWord`](../../script/feature/completion.lua#L943)、[`requireSeparator`](../../script/scope/require-path.lua#L136)、[`postfix`](../../script/feature/completion/postfix.lua#L64) |
+| `completion` | [`enable`](../../script/language-server/capability/language-features/completion.lua#L32)、[`callSnippet`](../../script/feature/completion.lua#L639)、[`keywordSnippet`](../../script/feature/completion.lua#L118)、[`workspaceWord`](../../script/feature/completion/word.lua)、[`showWord`](../../script/feature/completion/word.lua)、[`requireSeparator`](../../script/scope/require-path.lua#L136)、[`postfix`](../../script/feature/completion/postfix.lua#L64) |
 | `signatureHelp` | [`enable`](../../script/language-server/capability/language-features/calls.lua#L12) |
 | `semantic` | [`enable`](../../script/language-server/capability/language-features/outline.lua#L153)、[`variable`](../../script/feature/outline.lua#L165)、[`annotation`](../../script/feature/outline.lua#L166)、[`keyword`](../../script/feature/outline.lua#L167) |
 | `hint` | [`enable`](../../script/language-server/capability/language-features/calls.lua#L22)、[`paramType`](../../script/feature/calls.lua#L143)、[`setType`](../../script/feature/calls.lua#L142)、[`paramName`](../../script/feature/calls.lua#L141)、[`await`](../../script/feature/calls.lua#L144)、[`awaitPropagate`](../../script/feature/calls.lua#L145) |
@@ -130,3 +130,11 @@ Windows 本机使用仓库自带宿主，目录检查串行执行，内存上限
 上表最初列出的 13 项悬浮、补全、行内提示和局部变量排除配置中，11 项已接入，包含改名后继续接受旧键的 `hover.maxTypes`。`hover.expandAlias` 已废弃，旧值不再影响展示。`completion.autoRequire` 仍暂缓。行为与默认值见[配置手册](../../doc/v4/configuration.md#悬浮补全和提示)。
 
 [兼容用例](../../test/config/compatibility.lua)覆盖客户端、启动配置、目录规则的旧名读取与新名优先。[生成用例](../../test/tools/configuration-cli.mjs)同时验证新建和更新设置清单，以及中英文目录配置 Schema。
+
+### 隐藏无效设置（2026-12-21）
+
+核对当前配置模板、服务端读取点和上层 V4 扩展清单。对照生成前后的清单，设置页减少以下十项，其余设置的定义不变。保留 `misc.parameters`、`misc.executablePath` 和三项 `addonManager` 客户端配置。
+
+- 废弃并保留输入兼容的七项为 `type.checkTableShape`、`runtime.meta`、`runtime.plugin`、`runtime.pluginArgs`、`workspace.checkThirdParty`、`workspace.userThirdParty` 和 `docScriptPath`。
+- `completion.autoRequire`、`spell.dict`、`nameStyle.config` 暂未接入，不推荐也不标记为废弃。旧目录配置仍可写这些键，`spell` 与 `nameStyle` 不单独推荐空分类。
+- [配置兼容测试](../../test/config/compatibility.lua)核对加载，[生成器测试](../../test/tools/configuration.lua)核对 Schema，[CLI 测试](../../test/tools/configuration-cli.mjs)核对新建和更新清单。扩展仓库使用 `npm run sync` 同步。

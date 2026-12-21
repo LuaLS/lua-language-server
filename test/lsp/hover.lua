@@ -219,6 +219,40 @@ for _, enabled in ipairs { true, false } do
     assert(has(alias(1, 2), 'integer'))
 end
 set('previewFields', 1)
+local moduleFields = sample([[
+---@alias PublicId integer
+---@alias(transparent) Export<T> T
+---@class FieldOwner
+---@field a Export<PublicId>
+---@field b Export<string>
+---@field c PublicId
+local <?owner?> = {}
+]])
+local firstField = moduleFields(1)
+assert(has(firstField, 'a: PublicId') and has(firstField, '...(+2)'), firstField.contents.value)
+local allFields = moduleFields(2)
+assert(has(allFields, 'b: string') and has(allFields, 'c: PublicId'), allFields.contents.value)
+assert(not has(allFields, 'Export<'))
+set('previewFields', 20)
+local unresolved = sample([[
+---@alias(transparent) First Second
+---@alias(transparent) Second First
+---@class Parent
+---@field value First
+local <?parent?> = {}
+---@type First
+local <?child?>
+]])
+assert(has(unresolved(1), 'value: any'))
+assert(has(unresolved(1, 2), 'local child: any'))
+local recursive = sample([[
+---@alias(transparent) Branch<T> { child: Branch<T>, leaf: T }
+---@class Tree
+---@field root Branch<string>
+local <?tree?> = {}
+]])(1)
+assert(has(recursive, 'child: Branch<string>') and has(recursive, 'leaf: string'), recursive.contents.value)
+set('previewFields', 1)
 local recordAlias = sample([[
 ---@alias HoverRecord { z: integer, a: string }
 ---@type <?HoverRecord?>

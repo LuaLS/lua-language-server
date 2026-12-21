@@ -126,6 +126,8 @@ for name, temp in pairs(template) do
     conf.markdownEnumDescriptions = getEnumDesc(name, temp)
     if temp.deprecated then
         conf.deprecationMessage = conf.markdownDescription
+    elseif temp.inactive then
+        conf.doNotSuggest = true
     end
     if temp.name == 'Hash' then
         insertHash(name, conf, temp)

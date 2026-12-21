@@ -212,6 +212,28 @@ local saved = host.<?bind?>
 end)
 
 TEST_FRAME([[
+---@overload fun(kind: '物品-获得', mode: false)
+---@overload fun(kind: '物品-失去', mode: 0)
+---@overload fun(kind: string, mode: boolean)
+local function listen(...) end
+listen('物品-获得', <?false?>)
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][1][1]))
+    lt.assertEquals(help.activeSignature, 0)
+    lt.assertEquals(help.activeParameter, 1)
+    lt.assertEquals(#help.signatures, 3)
+    for i, params in ipairs {
+        "kind: '物品-获得', mode: false",
+        "kind: '物品-失去', mode: 0",
+        'kind: string, mode: boolean',
+    } do
+        local label = help.signatures[i].label
+        assert(label:find(params, 1, true), label)
+    end
+end)
+
+TEST_FRAME([[
 ---@declareclass name
 ---@param name string
 local function Class(name) end

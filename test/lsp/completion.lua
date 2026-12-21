@@ -65,7 +65,7 @@ for _, fields in ipairs { { 'documentation' }, { 'detail' }, { 'detail', 'docume
     lt.assertEquals(item.detail == nil, ls.util.arrayHas(fields, 'detail'))
     lt.assertEquals(item.documentation == nil, ls.util.arrayHas(fields, 'documentation'))
     local resolved = resolve(server, item)
-    lt.assertEquals(resolved.documentation, { kind = 'markdown', value = 'Variable docs.' })
+    lt.assertEquals(resolved.documentation, { kind = 'markdown', value = '```lua\nlocal selection: 42\n```\nVariable docs.' })
     lt.assertEquals(resolved.labelDetails, item.labelDetails)
     lt.assertEquals(resolved.detail, eager.detail)
     lt.assertEquals(resolved.sortText, eager.sortText)
@@ -82,7 +82,7 @@ lt.assertEquals(resolve(server, item), item)
 item = assert(candidate(server))
 local other <close> = ls.file.setServerText(scope.uri / 'other.lua', 'return 1')
 assert(scope:awaitSnapshot(other.uri))
-lt.assertEquals(resolve(server, item), item)
+lt.assertEquals(resolve(server, item).detail, '42')
 item = assert(candidate(server))
 file:setClientText(code .. 'e', 8)
 lt.assertEquals(resolve(server, item), item)
@@ -220,6 +220,56 @@ do
         assert(scope.vm:getGraph(uri))
         return ast
     end
+    -- 客户端保留首字母的全局候选，快照可能在继续输入之前或之后发布。
+    for _, publish in ipairs { 'beforeList', 'beforeEdit', 'afterEdit' } do
+        base('---Module docs.\n---@class ModuleRoot\ny3 = {}\nreturn ')
+        edit(3, 7, 7, 'y')
+        if publish == 'beforeList' then assert(scope:awaitSnapshot(uri)) end
+        local first = assert(query(3, 8).y3)
+        assert(first.data and not first.detail)
+        if publish == 'beforeEdit' then assert(scope:awaitSnapshot(uri)) end
+        edit(3, 8, 8, '3')
+        if publish ~= 'beforeEdit' then assert(scope:awaitSnapshot(uri)) end
+        local selected = resolve(server, first)
+        lt.assertEquals(selected.detail, 'ModuleRoot')
+        lt.assertEquals(selected.documentation, '---Module docs.\n---@class ModuleRoot')
+        lt.assertEquals(selected.textEdit, first.textEdit)
+        lt.assertEquals(resolve(server, first), selected)
+        edit(3, 9, 9, '.')
+        lt.assertEquals(resolve(server, first), first)
+    end
+    other:setServerText('---@class OldRoot\ny3 = {}')
+    assert(scope:awaitSnapshot(other.uri))
+    base('return ')
+    edit(0, 7, 7, 'y')
+    local original = assert(query(0, 8).y3)
+    lt.assertEquals(resolve(server, original).detail, 'OldRoot')
+    edit(0, 8, 8, '3')
+    assert(scope:awaitSnapshot(uri))
+    other:setServerText('---@class UpdatedRoot\ny3 = {}')
+    assert(scope:awaitSnapshot(other.uri))
+    lt.assertEquals(resolve(server, original).detail, 'UpdatedRoot')
+    other:setServerText('return 1')
+    assert(scope:awaitSnapshot(other.uri))
+    lt.assertEquals(resolve(server, original), original)
+    -- 移动选中项时编辑器沿用同一批候选。后台发布快照后仍能取到未选过的项和之前的项。
+    base('local api = { alpha = 10, beta = 20, gamma = 30 }\nreturn api')
+    edit(1, 10, 10, '.')
+    local choices = query(1, 11, '.')
+    lt.assertEquals(resolve(server, choices.alpha).detail, '10')
+    assert(scope:awaitSnapshot(uri))
+    lt.assertEquals(resolve(server, choices.beta).detail, '20')
+    lt.assertEquals(resolve(server, choices.gamma).detail, '30')
+    lt.assertEquals(resolve(server, choices.alpha).detail, '10')
+    edit(1, 7, 10, 'other')
+    lt.assertEquals(resolve(server, choices.beta), choices.beta)
+    base('local recentAlpha, recentBeta = 42, 63\nreturn ')
+    edit(1, 7, 7, 'recent')
+    local nearby = query(1, 13)
+    lt.assertEquals(resolve(server, nearby.recentAlpha).detail, '42')
+    assert(scope:awaitSnapshot(uri))
+    lt.assertEquals(resolve(server, nearby.recentBeta).detail, '63')
+    lt.assertEquals(resolve(server, nearby.recentAlpha).detail, '42')
     local typed = '---@class T\n---@field getName integer\nlocal t = {}\n--[[😀]] return t'
     local ast = base(typed)
     local graph = scope.vm.graphs[uri]
@@ -493,7 +543,7 @@ do
     local stale = assert(query(3, 18, '.').getName)
     other:setServerText('return 3')
     assert(scope:awaitSnapshot(other.uri))
-    lt.assertEquals(resolve(server, stale), stale)
+    lt.assertEquals(resolve(server, stale).detail, 'integer')
     assert(query(3, 18).getName)
     assert(scope.vm.files[uri] ~= ast)
 end
@@ -529,11 +579,43 @@ api.version = 'updated'
         return nil
     end
     local method = assert(query('return Channel.', '.', 'get'))
-    lt.assertEquals(method.labelDetails.description, '→ string')
-    lt.assertEquals(method.documentation.value, '读取消息。')
+    lt.assertEquals(method.labelDetails.description, 'function')
+    lt.assertEquals(method.detail, 'function Channel.get(id: integer)')
+    assert(method.documentation.value:find('-> string', 1, true))
+    assert(method.documentation.value:find('Channel.get: function', 1, true))
+    assert(method.documentation.value:find('function Channel.get(id: integer)', 1, true))
+    assert(method.documentation.value:find('读取消息。', 1, true))
     local filtered = assert(query('return Channel.ge', nil, 'get'))
+    lt.assertEquals(filtered.labelDetails, method.labelDetails)
     lt.assertEquals(filtered.documentation, method.documentation)
     lt.assertEquals(filtered.detail, method.detail)
+    local game = [[
+---@class Game
+---@field event fun(self: self, event: 'start', callback: fun())
+---@field event fun(self: self, event: 'stop', callback: fun())
+local game = {}
+function game:event(event, callback) end
+]]
+    file:setClientText(game .. 'game:ev', file.clientVersion + 1)
+    local events = harness.invoke('textDocument/completion', {
+        textDocument = { uri = uri },
+        position = { line = 5, character = 7 },
+        context = { triggerKind = 3 },
+    }, 'utf-16', editor)
+    lt.assertEquals(#events.items, 1)
+    lt.assertEquals(events.items[1].label, 'event(event, callback)')
+    local event = resolve(editor, events.items[1])
+    file:setClientText(game .. "game:event('')", file.clientVersion + 1)
+    local literals = harness.invoke('textDocument/completion', {
+        textDocument = { uri = uri },
+        position = { line = 5, character = 12 },
+        context = { triggerKind = 1 },
+    }, 'utf-16', editor)
+    local seen = {}
+    for _, item in ipairs(literals or {}) do seen[item.label] = true end
+    lt.assertEquals(seen, { ["'start'"] = true, ["'stop'"] = true })
+    local _, count = event.documentation.value:gsub('function %(', '')
+    lt.assertEquals(count, 1)
     scope.config:set(scope.uri, 'Lua.completion.displayContext', 1)
     scope.config:set(scope.uri, 'Lua.completion.showParams', false)
     local preview = assert(query('return Channel.ge', nil, 'get'))
@@ -565,6 +647,72 @@ do
         end
         assert(edits.compute and edits['compute(${1:value})'])
     end
+end
+
+do
+    local editor = client({ 'detail', 'documentation' }, true, true)
+    other:setServerText([[
+--- 模型说明。
+---@class Model
+---@field active boolean
+model = {}
+function register(modelUnused)
+    local modelLocal = 1
+    modelLocal = modelUnused
+    modelUnused = 2
+end
+-- zephyrRemote
+]])
+    assert(scope:awaitSnapshot(other.uri))
+    ---@async
+    local function query(prefix)
+        file:setClientText('-- zephyrLocal\nreturn ' .. prefix, file.clientVersion + 1)
+        local list = harness.invoke('textDocument/completion', {
+            textDocument = { uri = uri },
+            position = { line = 1, character = 7 + #prefix },
+        }, 'utf-16', editor)
+        ---@type table<string, LSP.CompletionItem>
+        local items = {}
+        for _, entry in ipairs(list or {}) do
+            items[entry.label] = entry
+        end
+        return items
+    end
+    file:setClientText([[
+---@class Settings
+---@field debug boolean | 'auto'
+local settings = {}
+settings.debug = true
+]], file.clientVersion + 1)
+    local fields = harness.invoke('textDocument/completion', {
+        textDocument = { uri = uri },
+        position = { line = 3, character = 11 },
+    }, 'utf-16', editor)
+    lt.assertEquals(fields[1].label, 'debug')
+    lt.assertEquals(fields[1].labelDetails.description, 'true')
+    local write = resolve(editor, fields[1])
+    local offset = assert(assert(file:getText()):find('settings.debug', 1, true)) + 10
+    lt.assertEquals(write.documentation.value, assert(ls.feature.hover(uri, offset)).value)
+    local items = query('model')
+    assert(not items.modelLocal and not items.modelUnused)
+    lt.assertEquals(assert(items.model.labelDetails).description, 'Model')
+    local result = resolve(editor, items.model)
+    assert(result.documentation.value:find('模型说明。', 1, true))
+    lt.assertEquals(result.documentation.value, assert(ls.feature.hover(uri, #'-- zephyrLocal\nreturn m')).value)
+    local words = query('zephyr')
+    assert(words.zephyrLocal and words.zephyrRemote and not words.zephyr)
+    lt.assertEquals(query('zephyrR').zephyrRemote.label, 'zephyrRemote')
+    assert(not query('zephyrLocal').zephyrLocal)
+    lt.assertEquals(words.zephyrRemote.kind, ls.spec.CompletionItemKind.Text)
+    other:setServerText('-- zephyrChanged')
+    assert(scope:awaitSnapshot(other.uri))
+    words = query('zephyr')
+    assert(words.zephyrChanged and not words.zephyrRemote)
+    scope.config:set(scope.uri, 'Lua.completion.workspaceWord', false)
+    words = query('zephyr')
+    assert(words.zephyrLocal and not words.zephyrChanged)
+    scope.config:set(scope.uri, 'Lua.completion.showWord', 'Disable')
+    lt.assertEquals(query('zephyr'), {})
 end
 
 scope.config:set(scope.uri, 'Lua.completion.enable', false)

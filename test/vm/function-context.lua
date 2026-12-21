@@ -146,11 +146,12 @@ local function expectInput(code, expected)
                 value, complete = vm:evaluate(uri, node)
             end
             lt.assertEquals(complete, true, code)
-            lt.assertEquals(ls.vm.viewValue(value), expected, code)
             checks = checks + 1
+            local view = type(expected) == 'table' and expected[checks] or expected
+            lt.assertEquals(ls.vm.viewValue(value), view, code .. ' #' .. checks)
         end
     end
-    lt.assertEquals(checks, 2, code)
+    lt.assertEquals(checks, type(expected) == 'table' and #expected or 2, code)
 end
 
 local receiverMethod = [[
@@ -437,6 +438,70 @@ expectInput([[
 ---@param input any
 local function f(input) return input end
 ]], 'any')
+
+expectInput([[
+---@overload fun(a: string)
+---@param input integer
+local function size(input) return input end
+]], 'integer | string')
+
+expectInput([[
+---@overload fun(a?: string)
+---@param input integer
+local function size(input) return input end
+]], 'integer | string | nil')
+
+expectInput([[
+---@param input integer
+---@overload fun<T: table>(arg: T)
+local function pass(input) return input end
+]], 'integer | table')
+
+expectInput([[
+---@param input integer
+---@overload fun()
+local function maybe(input) return input end
+]], 'integer | nil')
+
+local size = [[
+---@overload fun(x: integer): 'integer'
+---@overload fun(x: string): 'string'
+local function tag(x) end
+---@param input integer
+---@return integer
+---@overload fun(x: string): string
+local function size(input)
+    if tag(input) == 'string' then return input end
+    return input
+end
+]]
+expectInput(size, { 'integer | string', 'integer | string', 'string', 'integer' })
+expect(size .. 'return size(1)', 'integer')
+expect(size .. "return size('s')", 'string')
+
+local bind = [[
+---@overload fun(x: table): 'table'
+---@overload fun(x: function): 'function'
+local function tag(x) end
+---@class Host
+local host = {}
+---@class Wrapped
+local wrapped = {}
+---@generic T: table
+---@param input T
+---@return T
+---@overload fun(self: Host, obj: function): Wrapped
+function host:bind(input)
+    if tag(input) == 'function' then
+        local callback = input
+        input = wrapped
+    end
+    return input
+end
+]]
+expectInput(bind, { 'table | function', 'table | function', 'function', 'function', 'table' })
+expect(bind .. 'return host:bind(function() end)', 'Wrapped')
+expect(bind .. '---@type Host\nlocal object\nreturn host:bind(object)', 'Host')
 
 local pair = [[
 ---@overload fun(a: number, b: string): boolean

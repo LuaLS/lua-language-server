@@ -56,7 +56,7 @@ function M.read(scope, signature, lines)
     local uri, node = signature.uri, signature.node
     if not uri or not node or meta.isFile(scope, uri) then return nil end
     local ast = scope.vm.files[uri]
-    local document = ls.scope.findDocument(uri)
+    local document = scope.documents[uri] or ls.scope.findDocument(uri)
     if not ast or not document then return nil end
     local text = document.ast == ast and document.text or completionView.current(document)?.text
     if not text then return nil end

@@ -2420,42 +2420,12 @@ function ls.vm.signatureForDisplay(vm, signature)
     return ls.vm.contextSignature(vm, copy)
 end
 
---- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。
 ---@param vm VM
----@param uri Uri
----@param ast LuaParser.Ast
----@param graph VM.Graph
----@param nodeId integer
+---@param signature VM.Signature
+---@param entry VM.SignatureEntry
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
-    local slot = graph.parameters[nodeId]
-    if not slot then
-        return nil, false
-    end
-    local annotation = graph.signatures[slot.functionNode]
-    local signature, complete
-    if annotation and ls.vm.hasOverloads(ast, annotation) then
-        signature, complete = declaredSignature(vm, uri, ast, slot.functionNode, annotation)
-    else
-        signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, slot.functionNode)
-    end
-    if not complete then
-        return nil, false
-    end
-    if not signature or ls.vm.isOverloadSet(signature) then
-        return nil, true
-    end
-    local entry = signature.parameters[slot.index]
-    if not entry then
-        return nil, true
-    end
-    if entry.type == 'any' and not entry.sourceType and not entry.expression then
-        local inferred = ls.vm.contextParameter(vm, uri, ast, graph, slot.functionNode, slot.index)
-        if inferred ~= nil then
-            return inferred, true
-        end
-    end
+local function parameterInput(vm, signature, entry)
     local value = entry.value
     if value == nil and (entry.expression or entry.generic and type(signature.generics[entry.type]) == 'number') then
         local signatureUri = assert(signature.uri)
@@ -2490,6 +2460,81 @@ function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
         value = ls.vm.typeValue(entry.type)
     end
     return value, true
+end
+
+--- 以实现的形参顺序合并对外签名的输入，保留各签名独立的调用约束。
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param fn integer
+---@param index integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.overloadInput(vm, uri, graph, fn, index)
+    local overloads, complete = vm:evaluate(uri, fn)
+    if not complete or not ls.vm.isOverloadSet(overloads) then return nil, false end
+    ---@cast overloads VM.OverloadSet
+    local members = ls.vm.createUnion()
+    local colon = graph.methodSignatures[fn] ~= nil
+    for _, signature in ipairs(overloads.signatures) do
+        local view = ls.vm.signatureForCall(vm, signature, colon)
+        local entry = ls.vm.signatureParameterAt(view, index)
+        if entry then
+            if signature.uri == uri and signature.node == fn and not entry.sourceType then
+                goto continue
+            end
+            if entry.spread or entry.generic and type(signature.generics[entry.type]) ~= 'number' then
+                return ls.vm.typeValue('any'), true
+            end
+            local value, resolved = parameterInput(vm, signature, entry)
+            if not resolved then return nil, false end
+            if ls.vm.asType(value)?.type == 'any' then return value, true end
+            members:add(value)
+        end
+        if not entry or entry.optional then
+            members:add(nil)
+        end
+        ::continue::
+    end
+    if members.n == 0 then return ls.vm.typeValue('any'), true end
+    return members:result(), true
+end
+
+--- 取得形参在所属函数签名上的声明类型；无确定注解时保持未求值状态。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param nodeId integer
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
+    local slot = graph.parameters[nodeId]
+    if not slot then
+        return nil, false
+    end
+    local annotation = graph.signatures[slot.functionNode]
+    if annotation and ls.vm.hasOverloads(ast, annotation) then
+        return ls.vm.overloadInput(vm, uri, graph, slot.functionNode, slot.index)
+    end
+    local signature, complete = ls.vm.evaluateFunction(vm, uri, ast, graph, slot.functionNode)
+    if not complete then
+        return nil, false
+    end
+    if not signature or ls.vm.isOverloadSet(signature) then
+        return nil, true
+    end
+    local entry = signature.parameters[slot.index]
+    if not entry then
+        return nil, true
+    end
+    if entry.type == 'any' and not entry.sourceType and not entry.expression then
+        local inferred = ls.vm.contextParameter(vm, uri, ast, graph, slot.functionNode, slot.index)
+        if inferred ~= nil then
+            return inferred, true
+        end
+    end
+    return parameterInput(vm, signature, entry)
 end
 
 --- 根据被调函数的签名求取调用返回值。
@@ -2537,14 +2582,15 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
     return results, resolved
 end
 
---- 展示函数签名，参数按声明顺序排列，返回注解另起一行。
+--- 展示函数名、泛型和形参，供补全标题和完整签名复用。
 ---@param signature VM.Signature
 ---@param singleQuoted? boolean
----@param showEmptyTable? boolean
 ---@param viewConstraint? fun(node: integer): string?
 ---@param viewUnion? fun(value?: VM.Value): string?
----@return string
-function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstraint, viewUnion)
+---@return string head
+---@return string prefix
+---@return string[] parameters
+function ls.vm.viewSignatureHead(signature, singleQuoted, viewConstraint, viewUnion)
     local genericPacks = {}
     for name in pairs(signature.genericPacks or {}) do
         genericPacks[name] = true
@@ -2618,17 +2664,25 @@ function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstr
             prefix = 'async[' .. table.concat(names, ', ') .. '] '
         end
     end
-    local lines = {
-        '{}function {}{}({})' % {
-            prefix,
-            signature.name or '',
-            generics,
-            table.concat(parameters, ', '),
-        },
-    }
-    if signature.canInferReturns and not signature.returnsInferred then
-        return lines[1]
+    local start = '{}function {}{}(' % { prefix, signature.name or '', generics }
+    return start .. table.concat(parameters, ', ') .. ')', start, parameters
+end
+
+--- 同时生成签名、首个形参前的文本和各形参的完整展示文本。
+---@param signature VM.Signature
+---@param singleQuoted? boolean
+---@param showEmptyTable? boolean
+---@param viewConstraint? fun(node: integer): string?
+---@param viewUnion? fun(value?: VM.Value): string?
+---@return string label
+---@return string prefix
+---@return string[] parameters
+function ls.vm.viewSignatureParts(signature, singleQuoted, showEmptyTable, viewConstraint, viewUnion)
+    local head, start, parameters = ls.vm.viewSignatureHead(signature, singleQuoted, viewConstraint, viewUnion)
+    if signature.canInferReturns and not signature.returnsInferred or #signature.returns == 0 then
+        return head, start, parameters
     end
+    local lines = { head }
     for index, entry in ipairs(signature.returns) do
         local prefix = index == 1 and '  -> '
             or index < 10 and '  {}. ' % { index }
@@ -2644,5 +2698,17 @@ function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstr
         local label = entry.name and '{}: {}' % { entry.name, typeText } or typeText
         lines[#lines+1] = prefix .. label
     end
-    return table.concat(lines, '\n')
+    return table.concat(lines, '\n'), start, parameters
+end
+
+--- 展示函数签名，参数按声明顺序排列，返回注解另起一行。
+---@param signature VM.Signature
+---@param singleQuoted? boolean
+---@param showEmptyTable? boolean
+---@param viewConstraint? fun(node: integer): string?
+---@param viewUnion? fun(value?: VM.Value): string?
+---@return string
+function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstraint, viewUnion)
+    local label = ls.vm.viewSignatureParts(signature, singleQuoted, showEmptyTable, viewConstraint, viewUnion)
+    return label
 end

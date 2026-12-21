@@ -78,7 +78,7 @@ The install methods below are maintained by community members.
 [asdf plugin](https://github.com/bellini666/asdf-lua-language-server)
 
 ## Links
-- [Changelog](https://github.com/LuaLS/lua-language-server/blob/master/changelog.md)
+- [Changelog](https://github.com/LuaLS/lua-language-server/blob/4.0.0/changelog.md)
 - [Wiki](https://luals.github.io/wiki)
 - [FAQ](https://luals.github.io/wiki/faq)
 - [Report an issue][issues]

@@ -63,7 +63,7 @@ Bytes compress(Bytes data, size_t stride) {
     if (stride) data = positions(data, stride, false);
     const auto limit = size * 7 / 8;
     if (work.packed.size() < limit) work.packed.resize(limit);
-    size_t written;
+    SIZE_T written;
     if (!Compress(work.encoder, const_cast<uint8_t*>(data.data()), size, work.packed.data(), limit, &written)) return {};
     return { work.packed.data(), written };
 }
@@ -74,7 +74,7 @@ Bytes decompress(Bytes data, size_t size, size_t stride) {
     if (!work.decoder) return {};
     if (work.plain.size() < size) work.plain.resize(size);
     auto bytes = work.plain.data();
-    size_t written;
+    SIZE_T written;
     if (!Decompress(work.decoder, const_cast<uint8_t*>(data.data()), data.size(), bytes, size, &written) || written != size) return {};
     if (stride) undoDelta(bytes, size, stride);
     return { bytes, size };

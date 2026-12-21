@@ -329,6 +329,44 @@ do
     lt.assertEquals(canCast(conflict, left, comparisons), false)
     lt.assertEquals(canCast(matching, left, comparisons), true)
 end
+do
+    local function tree(kind)
+        return returnedValue([[
+---@alias Branch<T> { left: Branch<T>, right: Branch<T>, value: T }
+---@type Branch<]] .. kind .. [[>
+local root
+return root
+]])
+    end
+    local a, b, c = tree('integer'), tree('integer'), tree('string')
+    local comparisons = {}
+    lt.assertEquals(canCast(a, b, comparisons), true)
+    lt.assertEquals(canCast(a, c, comparisons), false)
+    lt.assertEquals(canCast(a, b, comparisons), true)
+    lt.assertEquals(ls.vm.isSubtype(a, c), false)
+    local changed = returnedValue [[
+---@alias Branch<T> { left: Branch<string>, right: Branch<T>, value: T }
+---@type Branch<integer>
+local root
+return root
+]]
+    directions(a, changed, false, false)
+
+    local cyclic = returnedValue [[
+---@alias A B
+---@alias B A
+---@type { value: A }
+local root
+return root
+]]
+    local plain = returnedValue [[
+---@type { value: string }
+local root
+return root
+]]
+    directions(cyclic, plain, nil, nil)
+end
+
 local partialClassValue = returnedValue [[
 return { x = 1 }
 ]]
@@ -701,6 +739,12 @@ function Hidden:RequestRemove(id) end
 ---@class WriteOnly
 ---@field (private, get) value integer
 ---@field (set) value integer
+---@alias Count integer
+---@alias Text string
+---@class (shape) WriteCount
+---@field (set) value Count
+---@class WriteText
+---@field (set) value Text
 ]]
     lt.assertEquals(#ast.errors, 0)
     vm:publish('members', ast)
@@ -723,6 +767,8 @@ function Hidden:RequestRemove(id) end
     check('ReadOnly', 'Write', false)
     check('WriteOnly', 'Read', false)
     check('WriteOnly', 'Write', true)
+    check('WriteOnly', 'WriteCount', true)
+    check('WriteText', 'WriteCount', false)
 end
 
 do

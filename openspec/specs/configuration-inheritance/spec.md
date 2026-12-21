@@ -360,6 +360,11 @@ LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举�
 - **THEN** 语言服务 SHALL 接受合法旧值，SHALL NOT 据此改变内核预算、类型推断或诊断结果
 - **AND** VS Code 设置页 SHALL 隐藏这两个键，中英文目录配置 Schema SHALL 接受旧键并标为废弃且不推荐补全
 
+#### Scenario: 废弃悬浮自动展开别名开关
+- **WHEN** 用户省略 `Lua.hover.expandAlias` 或显式设为 `true` 或 `false`
+- **THEN** 三种配置 SHALL 使用相同的透明别名和按需展开规则
+- **AND** VS Code 设置页 SHALL 隐藏该开关，中英文目录配置 Schema SHALL 继续接受旧键，标记为废弃并停止推荐补全
+
 ### Requirement: 配置项改名后长期兼容旧名
 
 配置项改名时，语言服务 SHALL 维护旧名到当前名称的兼容映射。所有原本接受该项的配置来源 SHALL 继续接受旧名。配置补全和新生成的配置示例 SHALL 使用当前名称。
@@ -369,3 +374,27 @@ LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举�
 - **WHEN** 加载或刷新配置
 - **THEN** 有效值、作用范围和继承行为 SHALL 与在同一位置使用当前名称一致
 - **AND** 用户 SHALL 无需修改原有配置文件
+
+### Requirement: 补全和行内提示读取目标文档的配置
+
+服务端 SHALL 按请求文档读取 `Lua.completion.showParams`、`Lua.completion.displayContext`、`Lua.hint.arrayIndex` 和 `Lua.hint.semicolon`。行内提示 SHALL 遵循总开关及请求范围。
+
+#### Scenario: 隐藏补全标签中的形参
+- **WHEN** 用户关闭 `completion.showParams` 并补全局部函数、全局函数或方法
+- **THEN** 标签 SHALL 只显示函数名，隐藏形参后等价的普通候选 SHALL 合并
+- **AND** 名称过滤、标识符替换范围及 `completion.callSnippet` 决定的插入内容 SHALL 保持有效
+
+#### Scenario: 请求函数源码预览
+- **WHEN** `completion.displayContext` 为正数且候选有可用的 Lua 函数实现
+- **THEN** 补全文档 SHALL 保留原有说明，并追加至多指定行数的源码，到函数末尾停止
+- **AND** 值为 `0` 或来源是 meta 声明时 SHALL 省略源码
+
+#### Scenario: 提示隐式数组下标
+- **WHEN** `hint.arrayIndex` 为 `Auto`
+- **THEN** 数组包含四项以上隐式元素或混有显式键时，服务端 SHALL 从 1 开始给隐式元素编号。显式键 SHALL 不占用序号
+- **AND** `Enable` SHALL 包含短数组，`Disable` SHALL 关闭下标提示
+
+#### Scenario: 虚拟分号
+- **WHEN** `hint.semicolon` 为 `SameLine`
+- **THEN** 服务端 SHALL 只提示同一行相邻语句间缺少的分号
+- **AND** `All` SHALL 包含行末和块末，`Disable` SHALL 关闭分号提示，已有分隔符的位置 SHALL 不重复提示

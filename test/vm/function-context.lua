@@ -446,3 +446,115 @@ local function f(input, other) return input end
 expectInput(pair, 'number | string')
 expect(pair .. "return f(1, 'text')", 'boolean')
 expect(pair .. "return f('text', 1)", 'integer')
+
+for _, case in ipairs {
+    { 'string|number|table|fun(data: integer)', 'integer' },
+    { '(fun(data: integer))|string|nil', 'integer' },
+    { '(fun(data: integer))|fun(data: string)', 'any' },
+    { 'function|fun(data: integer)', 'any' },
+    { 'any|fun(data: integer)', 'any' },
+} do
+    local declaration = [=[
+---@param replacement {}
+local function replace(replacement) end
+]=] % { case[1] }
+    expectInput(declaration .. 'replace(function(input) return input end)', case[2])
+    expectInput(declaration .. [[
+local function handle(input) return input end
+replace(handle)
+]], case[2])
+end
+
+local indexed = [=[
+---@generic K, V
+---@param options { load: fun(input: K): V }
+---@return { [K]: V }
+local function build(options) end
+local cache = build({
+    load = function(input)
+        return tostring(input)
+    end,
+})
+]=]
+local read = [[
+---@param key number|string
+local function fetch(key)
+    return cache[key]
+end
+]]
+expectInput(indexed .. read, 'number | string')
+expectInput(indexed .. read .. 'print(cache[2])', 'any')
+expectInput(indexed .. read, 'number | string')
+expectInput(indexed .. read .. 'print(cache)', 'any')
+expectInput(indexed .. 'cache = {}\n' .. read, 'any')
+expectInput(indexed .. 'cache[2] = 3', 'any')
+expectInput(indexed .. "return cache['abc']", '"abc"')
+expectInput(indexed:gsub('%[K%]', '[any]') .. read, 'any')
+expectInput(indexed:gsub('load = function', '---@param input boolean\n    load = function') .. read, 'boolean')
+expectInput(indexed:gsub('load = function', '---@param input any\n    load = function') .. read, 'any')
+
+expectInput(indexed:gsub('load = function', 'load = false, load = function') .. read, 'any')
+expectInput(indexed:gsub('end,', 'end, [key] = false,') .. read, 'any')
+expectInput(indexed:gsub('fun%(input: K%)', 'fun(input: V)') .. read, 'any')
+expectInput(indexed:gsub('load = function', '---@type fun(input: any): any\n    load = function') .. read, 'any')
+expectInput(indexed .. [[
+local function fetch()
+    ---@type integer
+    local key
+    return cache[key]
+end
+]], 'integer')
+
+expectInput(indexed:gsub('local cache', 'local first, cache') .. read, 'any')
+expectInput(indexed:gsub('local function build', [[---@overload fun<K>(options: { load: fun(input: K): string }): table<K, string>
+---@overload fun<K>(options: { load: fun(input: K): integer }): table<K, integer>
+local function build]]) .. read, 'any')
+expectInput(indexed .. 'return cache[unknown()]', 'any')
+expectInput(indexed .. 'local k = 3\nk = 4\nreturn cache[k]', 'any')
+expectInput(indexed .. 'local k = 3\nreturn cache[k]', '3')
+expectInput(indexed .. 'return cache.label', '"label"')
+expectInput(indexed:gsub('local cache', 'local _ENV') .. 'return _ENV.a, b', 'any')
+expectInput(indexed:gsub('load: fun', 'seed: K, load: fun')
+    : gsub('load = function', 'seed = true, load = function') .. 'return cache.x', 'any')
+expectInput(indexed:gsub('fun%(input: K%)', 'fun(input?: K)') .. read, 'any')
+expectInput(indexed:gsub('load: fun', 'seed: boolean, load: fun')
+    : gsub('load = function', 'seed = true, load = function') .. 'return cache.x', '"x"')
+expectInput(indexed:gsub('%[K%]: V', 'label: number, [K]: V') .. 'return cache.label', 'any')
+expectInput(indexed:gsub('fun%(input: K%)', 'fun<K>(input: K)') .. read, 'any')
+
+expectInput(indexed:gsub('{ %[K%]: V }', 'table<K, V>') .. read, 'number | string')
+expectInput(indexed:gsub('options {', 'seed K\n---@param options {')
+    : gsub('build%(options%)', 'build(seed, options)')
+    : gsub('build%({', 'build(true, {') .. read, 'any')
+
+do
+    local library = 'lookup-factory.lua'
+    local declaration = [[
+---@generic K
+---@param options { load: fun(id: K): integer }
+---@return table<K, integer>
+function factory(options) end
+]]
+    local tree = publish([[
+local cache = factory({ load = function(input) return 1 end })
+return cache[42]
+]])
+    local parameter
+    for node, kind in ipairs(tree.kind) do
+        if kind == 'param' then parameter = node end
+    end
+    local function check(source, expected)
+        vm:publish(library, source and parse(source))
+        local value, ready = vm:evaluateDeclaration(uri, assert(parameter))
+        assert(ready)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+    end
+    check(declaration, '42')
+    check(declaration:gsub('table<K', 'table<any'), 'any')
+    check(declaration, '42')
+    check(nil, 'any')
+    check(declaration, '42')
+    local value, ready = vm:getMainReturn(uri)
+    assert(ready)
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
+end

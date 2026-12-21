@@ -6,6 +6,7 @@ local M = {}
 ---@field actual? VM.Value
 ---@field expected? VM.Value
 ---@field cause? VM.FieldMismatch
+---@field forbiddenKey? true
 
 ---@param target? VM.Value
 ---@return boolean

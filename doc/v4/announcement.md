@@ -81,7 +81,7 @@ local name = getOption('name')  -- string
 ---@meta
 
 --[[@@@ alias(transparent) Option<K>
-local key = c.literal(c.args.K)
+local key = c.args.K:literal()
 if key == 'port' then return c.type 'integer' end
 if key == 'name' then return c.type 'string' end
 return c.type 'any'
@@ -184,11 +184,11 @@ function import(name) end
 | `completion.showWord`、`completion.workspaceWord` | 现在只补全当前文件里的单词。前者设成 `Enable`，后者设成 `true`。`Fallback` 还没接上 |
 | `docScriptPath` | 导出时不执行自定义脚本。可以在 `--doc` 之后自己跑 |
 
+我把 `hover.enumsLimit` 改名叫 `hover.maxTypes` 了。旧名还能用。`hover.expandAlias` 现在可以去掉了。具体见[悬浮设置](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md#悬浮补全和提示)。
+
 下面这些开关预览版还没接上。
 
-- 悬浮的 `hover.enable`、`hover.viewString`、`hover.viewStringMax`、`hover.viewNumber`、`hover.previewFields`、`hover.enumsLimit`、`hover.expandAlias`。想关掉悬浮，可以先用编辑器的开关。
-- 补全和提示的 `completion.displayContext`、`completion.autoRequire`、`completion.showParams`、`hint.arrayIndex`、`hint.semicolon`。
-- `diagnostics.unusedLocalExclude` 还不能按变量名排除。想忽略整个目录，可以用[路径规则](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.md#诊断)关掉 `unused-local`。
+- `completion.autoRequire`。
 - `spell.dict`、`nameStyle.config`。拼写、命名和代码风格检查还没接上。CI 里用到了就先保留原来的检查。
 
 </details>

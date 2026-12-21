@@ -71,8 +71,7 @@ function collectgarbage(opt, ...) end
 ---#DES 'dofile'
 ---@generic T: Lua.FilePath
 ---@param filename? T
----@return Lua.FileReturn<T>
----@return ... any
+---@return ...Lua.FileReturns<T>
 function dofile(filename) end
 
 ---#DES 'error'
@@ -143,18 +142,19 @@ function load(chunk, chunkname, mode, env) end
 
 ---#if VERSION <= 5.1 and not JIT then
 ---#DES 'loadfile'
----@param filename? Lua.FilePath
----@return function?
----@return string?  error_message
+---@generic T: Lua.FilePath
+---@param filename? T
+---@return ...Lua.LoadResult<Lua.FileReturns<T>>
 ---@nodiscard
 function loadfile(filename) end
 ---#else
 ---#DES 'loadfile'
----@param filename? Lua.FilePath
----@param mode?     Lua.LoadMode
----@param env?      table
----@return function?
----@return string?  error_message
+---@generic T: Lua.FilePath, M: Lua.LoadMode = 'bt'
+---@overload fun(filename: T?, mode: Lua.LoadMode?, env: table): (...Lua.LoadResult<any[]>)
+---@param filename? T
+---@param mode? M
+---@param env? nil
+---@return ...Lua.LoadResult<Lua.FileReturns<T, M>>
 ---@nodiscard
 function loadfile(filename, mode, env) end
 ---#end
@@ -235,14 +235,16 @@ function rawequal(v1, v2) end
 ---@generic T: table, K
 ---@param table T
 ---@param index K
+---@reads table index
 ---@return Lua.RawMember<T, K>
 ---@nodiscard
 function rawget(table, index) end
 
 ---@version 5.2, 5.3, 5.4, 5.5
 ---#DES 'rawlen'
----@param v table|string
----@return integer len
+---@generic T: table|string
+---@param v T
+---@return Lua.ByteLength<T> len
 ---@nodiscard
 function rawlen(v) end
 
@@ -255,12 +257,34 @@ function rawlen(v) end
 ---@writes table index value
 function rawset(table, index, value) end
 
+--[[@@@ alias(transparent) Lua.Select<I, T>
+local index = math.tointeger(c.args.I:literal())
+if index == 1 then return c.args.T end
+if not index or index == 0 then return c.type('any'):array() end
+return c.args.T:every(function (t)
+    local n = t:len()
+    if not n then
+        if index > 0 and not t:get(2) then return t end
+        local tail = index > 0 and t:get(index)
+        if tail and not t:get(index + 1) then return tail:array() end
+        return c.type('any'):array()
+    end
+    if index < -n then return c.type('any'):array() end
+    local first = index < 0 and n + index + 1 or index
+    local result = {}
+    for i = first, n do
+        result[#result+1] = t:get(i)
+    end
+    return c.tuple(result)
+end)
+]]
+
 ---#DES 'select'
----@overload fun(index: "#", ...):integer
----@overload fun<T: any[]>(index: integer, ...T):...T
----@param index integer|"#"
----@param ...   any
----@return any
+---@generic I: integer
+---@overload fun(index: "#", ...): integer
+---@param index I
+---@param ...T any
+---@return ...Lua.Select<I, T>
 ---@nodiscard
 function select(index, ...) end
 
@@ -313,16 +337,47 @@ function setfenv(f, table) end
 
 ---#DES 'setmetatable'
 ---@generic T: table, MT: table|nil, V
----@overload fun(table: T, metatable: { __index: fun(self: T, key: any): V }): Lua.WithFallback<T, { [any]: V }>
+---@overload fun<K>(table: T, metatable: { __index: fun(self: T, key: K): V }): Lua.WithFallback<T, { [K]: V }>
 ---@param table      T
 ---@param metatable  MT
 ---@return Lua.WithFallback<T, MT['__index']>
 function setmetatable(table, metatable) end
 
+--[[@@@ alias(transparent) Lua.NumberFromText<S, B = nil>
+local text = c.args.S:literal()
+local plain = c.args.B:valueType() == 'nil'
+if plain and type(text) ~= 'string' then
+    local kind = c.args.S:valueType()
+    if kind == 'Lua.DigitString' then return c.type 'number' end
+    if kind == 'integer' or kind == 'float' or kind == 'number' then return c.args.S end
+    if kind == 'nil' or kind == 'boolean' or kind == 'table' or kind == 'function' or kind == 'thread' then
+        return c.value(nil)
+    end
+end
+local base = plain and 10 or math.tointeger(c.args.B:literal())
+local function fallback()
+    return c.type(plain and 'number' or 'integer') | c.value(nil)
+end
+if type(text) ~= 'string' or #text > 64 or not base or base < 2 or base > 36 then
+    return fallback()
+end
+local sign, digits = text:match('^%s*([+-]?)([a-zA-Z0-9]+)%s*$')
+if not digits then return fallback() end
+local value = 0
+for i = 1, #digits do
+    local digit = tonumber(digits:sub(i, i), base)
+    if not digit then return fallback() end
+    value = value * base + digit
+    if value > 0xffffff then return fallback() end
+end
+return c.value(sign == '-' and -value or value)
+]]
+
 ---#DES 'tonumber'
----@overload fun<T: number>(e: T):T
----@overload fun(e: string):number?
----@overload fun(e: string, base: integer):integer?
+---@generic S
+---@overload fun<T: string, B: integer>(e: T, base: B):Lua.NumberFromText<T, B>
+---@param e S
+---@return Lua.NumberFromText<S>
 ---@nodiscard
 function tonumber(e) end
 
@@ -406,10 +461,10 @@ function xpcall(f, msgh, arg1, ...) end
 
 ---@version 5.1, JIT
 ---#DES 'unpack'
----@generic T: any[]
+---@generic T: any[], I: integer = 1, J: integer = nil
 ---@param list T
----@param i?   integer
----@param j?   integer
----@return ...T
+---@param i?   I
+---@param j?   J
+---@return ...Lua.Unpack<T, I, J>
 ---@nodiscard
 function unpack(list, i, j) end

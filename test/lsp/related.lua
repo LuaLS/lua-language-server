@@ -5,6 +5,13 @@ assert(ls.encoder.decode('utf-16-le', '\x41\x00\x42') == 'A�')
 assert(ls.encoder.decode('utf-16-be', '\x00\x41\x42') == 'A�')
 assert(ls.encoder.decode('utf-16-le', '\x00\xD8\x42') == '��')
 
+---@type Encoder.Encoding[]
+local encodings = { 'utf-16-le', 'utf-16-be' }
+for _, encoding in ipairs(encodings) do
+    lt.assertEquals(ls.encoder.offset(encoding, 'A', 1, 2), 2)
+    lt.assertEquals(ls.encoder.offset(encoding, 'A', 1, 3), nil)
+end
+assert(ls.uri.split('no-scheme') == nil)
 assert(ls.encoder.decode('utf-8', '') == '')
 assert(ls.encoder.decode('utf-8', 'A\0中😀') == 'A\0中😀')
 assert(ls.encoder.decode('utf-8', 'A\xFF中\x80B') == 'A�中�B')

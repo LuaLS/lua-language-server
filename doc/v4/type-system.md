@@ -60,6 +60,61 @@ showId(order)
 
 **先看目标类型，再看值从哪里来。** 在声明或注解给出的上下文中直接构造表时，可以按目标类初始化。先把值放进普通表变量再传给函数，不能单凭字段齐全获得普通类的身份。需要保留身份时，给构造点或工厂返回值写出类型。
 
+### 未声明的实例字段
+
+`find` 可能返回 `nil`。在 `load` 中给 `self` 的字段赋值后，读取这个字段仍需判空。其他方法默认按初始化成功推断，所以 `show` 中的 `title` 是 `string`。
+
+```lua
+---@class Panel
+local Panel = {}
+
+---@param find fun(): string?
+function Panel:load(find)
+    self.title = find()
+    if self.title then
+        print(self.title:upper())
+    end
+end
+
+function Panel:show()
+    print(self.title:upper())
+end
+```
+
+这个假定只影响从赋值推断出的实例字段。函数的返回类型保持不变。若 `find` 找不到标题，`show` 仍有可能出错。LuaLS 在赋值处给出 `type-assumed-initialized` 提示。要让所有方法都检查空值，可以在 `Panel` 的类声明下加上这一行。
+
+```lua
+---@field title? string
+```
+
+如果类工厂用 `@declareclass` 标出了原型，实例字段还可以有默认值。下面的 `Class` 是这样的工厂。
+
+```lua
+local Log = Class 'Log'
+Log.clock = os.clock
+
+---@param options { clock?: fun(): number }
+function Log:init(options)
+    self.clock = options.clock
+    self.started = self.clock()
+end
+```
+
+没传 `clock` 时，给实例写入 `nil` 会删除这个键。读取时就会用到 `Log.clock`。LuaLS 要求原型的默认值来自唯一一次无条件的顶层赋值，且能确定它非空。显式声明为可选的字段仍需判空。
+
+### 包装已有方法
+
+在模块顶层保存旧方法，再覆盖同一个原型字段。
+
+```lua
+local old = Log.write
+function Log.write(message)
+    return old('[app] ' .. message)
+end
+```
+
+`old` 保留原函数的签名。LuaLS 从 `return` 推断包装函数的返回值。要让包装函数也沿用原来的参数类型、泛型和重载，可以在函数定义前加上 `---@type $old`。
+
 ## 字段的读写方向
 
 下面是一份库声明。假设库允许写入时间字符串，读取时统一返回整数毫秒数。
@@ -131,6 +186,62 @@ end
 ```
 
 调用后，LuaLS 可以在后续路径上将传入的局部变量收窄为 `string`。不写目标类型时，`@narrow` 表示该参数为真值。注解需要与实际实现一致。不能正常返回的函数可以用 `never` 描述，示例见[基础库](../../meta/template/basic.lua)。
+
+### 用重载写类型守卫
+
+如果一个方法返回 `true` 就能证明接收者属于某个子类，可以在基类方法上用字面量重载描述这个条件。
+
+```lua
+---@class Unit
+local Unit = {}
+
+---@class Hero: Unit
+---@field attack fun(self: Hero)
+local Hero = {}
+
+---@overload fun(self: Hero): true
+---@overload fun(self: Unit): false
+function Unit:isHero() return false end
+
+function Hero:isHero() return true end
+
+---@param unit Unit
+local function act(unit)
+    if unit:isHero() then
+        unit:attack()
+    end
+end
+```
+
+在 `if` 内，`unit` 的类型收窄为 `Hero`。第二条重载允许任何 `Unit` 返回 `false`，所以失败时仍保留原类型。直接判断单参数函数或将调用结果与字面量比较时，也能使用这种关系。
+
+重载需要覆盖输入类型。直接判断真假时，每条签名都应返回 `true` 或 `false` 字面量。额外保留宽泛的 `@return boolean` 会让两个分支都无法确定来源。`@narrow` 在正常返回后生效，即便返回值是 `false`。
+
+### 延迟执行的回调
+
+直接传入匿名函数时，LuaLS 默认允许回调沿用调用前的非空判断或赋值。这适用于局部表和默认环境中全局表的一级固定字段。每个字段单独判断。若函数会保存回调，可能稍后才执行，请给相应的形参加上 `(deferred)`。未标记的注册函数可能漏报。
+
+```lua
+local queue = {}
+
+---@param (deferred) callback fun()
+local function register(callback)
+    queue[#queue + 1] = callback
+end
+
+---@param button { click?: fun() }
+local function connect(button)
+    if button.click then
+        register(function()
+            if button.click then button.click() end
+        end)
+    end
+end
+```
+
+外层检查只说明注册时有 `click`。执行回调时，这个字段可能已经被清空，所以示例在回调里重新检查。函数类型也可以写成 `fun((deferred) callback: fun())`。
+
+`async[f]` 表示传入的 `f` 能否让出会影响本次调用。`(deferred)` 表示回调可能推迟执行。两者可以一起使用。
 
 ### 参数包和返回值
 
@@ -208,6 +319,23 @@ end
 
 形参上写出的类型优先，包括 `any`。缺少注解时，LuaLS 可以从局部函数的唯一直接调用或唯一回调使用处推断形参。能够证明参数被原样返回时，不同调用可以分别保留各自的结果类型。
 
+如果局部缓存只在一处被读取，LuaLS 还可以从索引键推断回调形参。这里的 `key` 是 `integer`，因为缓存只用 `id` 查询。
+
+```lua
+local cache = setmetatable({}, {
+    __index = function(_, key)
+        return tostring(key)
+    end,
+})
+
+---@param id integer
+local function lookup(id)
+    return cache[id]
+end
+```
+
+标准库签名用同一个泛型表示回调形参和返回字典的键。自定义工厂也可以这样声明。再加一处读取后，LuaLS 会撤回这次推断。
+
 直接传入匿名函数时，LuaLS 也会读取接收方声明的回调签名。下面的事件名选中了第一条重载，所以补全会列出 `id`，它的类型是 `integer`。
 
 ```lua
@@ -264,6 +392,28 @@ V3 的 `runtime.special` 还能指定断言、读写表字段、设置元表和�
 | 按参数指定的键写入字段 | `rawset` 的 `@writes` |
 | 读取原始字段或提供后备字段 | `rawget`、`setmetatable` 以及[工具类型](../../meta/template/tools.lua) |
 | 把参数传入回调并保留多个结果 | `pcall`、`xpcall` 的泛型参数包和返回签名 |
+
+### 用函数检查字段
+
+`@reads t key` 表示首个返回值来自参数 `t` 上由参数 `key` 指定的字段。`@return` 仍然描述返回类型。
+
+```lua
+---@reads t key
+---@param t table
+---@param key string
+---@return any
+local function lookup(t, key)
+    return rawget(t, key)
+end
+
+---@param t { name?: string }
+local function show(t)
+    if not lookup(t, 'name') then return end
+    print(t.name:upper())
+end
+```
+
+键没有对应形参时，LuaLS 把它当作固定字段名。检查结果非空后，LuaLS 可以排除同一字段的 `nil`。原始读取返回 `nil` 时，普通字段仍可能从 `__index` 取到值。
 
 ## 模块声明
 

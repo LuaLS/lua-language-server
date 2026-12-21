@@ -2,6 +2,30 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 子类实现基类可选方法（2026-12-19）
+
+- `f009d1a2c` 的 DM44 固定副本，`CBaseUnit.lua` 第 83 行将 `GetFirstCounterAttackTarget` 声明为可选函数，`CBaseUnit_Hero.lua` 第 479 行实现该方法。第 551 行的 `self` 悬浮为 `CBaseUnit_Hero`，方法却仍为 `function | nil`。
+- 修复后独立 CLI 会话完成 1,170 份诊断。`CBaseUnit_Hero.lua` 第 551 行和 `AFKManager.lua` 第 1147 行的接收者均为 `CBaseUnit_Hero`，方法悬浮均为 `function`。`CBaseUnit.lua` 第 1144 行仍为 `function | nil`。逐项比对只少了前两处判空。
+- `test/feature/diagnostic/nil-field.lua` 覆盖字段名可选、函数类型可空、隔代继承、兄弟类、条件定义、私有方法和清空。`test/vm/narrowing.lua` 跨文件撤回子类实现后重新可空，子类方法返回的 `string | nil` 未被收窄。代码见 `script/vm/class-field.lua` 和 `script/vm/class-overload.lua`。
+
+## 记录字段里的别名（2026-12-19）
+
+- `test/feature/diagnostic/closed-table.lua` 中，options 字段引用带 `never` 兜底的别名。修复前，直接构造的额外键、已有表中的额外键、可选字段中的错误值、传参和返回值共五处均未报告。修复后，赋值分别定位到 typo、saved 和错误的字符串，传参和返回值指向内层错误值。合法值和省略可选字段均通过。联合别名作为目标和来源时也能报告不匹配。
+- `test/vm/type-compatibility.lua` 覆盖二叉递归记录、子节点改变泛型实参、循环别名、重复比较和写访问器。相同的递归记录相容，递归字段之后的非递归字段冲突以及子节点实参不相容均能检出。相互引用且无实际定义的两个别名保持未确定。
+- `script/vm/type.lua` 的字段比较和访问器反向比较经 compareTypes 展开别名。递归路径记录展开前的来源、目标和严格模式，退出时移除当前类型对。嵌套别名展开和联合分支共用每次比较的步数限制。此前的嵌套别名漏报已修复。
+
+## 赋值诊断的值和键范围（2026-12-19）
+
+- 证据：`test/feature/diagnostic/closed-table.lua` 按起止位置截取源码。数组、字典、记录、类字段上的容器和多重赋值都指向各自的右值。局部普通表写入有类约束的数组和字典时均标在 entry 上。直接构造和后续写入的禁止键定位到键名或方括号内的表达式，多个禁止键选择源码中的首个。相同表中已声明字段的错误定位到值。
+- 证据：`test/feature/diagnostic-vm.lua` 覆盖变量声明与重赋值、函数表达式、访问器、只读字段、嵌套值、元组和不确定的联合分支。`test/feature/diagnostic/compatibility.lua` 校验旧诊断码的等级和抑制配置，未被抑制的诊断范围为右侧数字。
+- 反例：在 `2b130e34d` 的原版引擎和本轮引擎中，外层 options 字段引用别名，别名包含可选的整数 timeout 和任意键 never 兜底时，直接构造内层表并写入额外键 typo 没有诊断。把别名替换为相同的内联记录后，原版标在内层表，本轮标在 typo。前一种写法的漏报仍待核对。
+
+## 已有普通表写入有类约束的容器（2026-12-19）
+
+- 证据：`test/feature/diagnostic/closed-table.lua` 中同一个局部普通表写进整数键字典与数组，目标元素均为未标记 shape 的命名类。整数键产生两处不匹配；改为 any 键时均跳过。直接使用字段相容的表构造式时均通过。
+- 实测：DM44 原工程的 Insiders 会话中 `SummonSkinSystem.lua` 第 625 行的 `newUnitId` 悬浮为 any，`entries` 为整数键字典，下一行 `orderedEntries` 为同一元素类型的数组。固定副本对应第 626、627 行。两个容器的检查须在相同键类型下比较。
+- 代码：`script/vm/field.lua` 的 `declaredEntry` 仅对能确定命中的键提供写入类型。保留现有规则。
+
 ## 普通记录与公开结构（2026-12-19）
 
 - 证据：`test/vm/type-compatibility.lua` 和 `test/feature/diagnostic/closed-table.lua` 交叉验证字段可选、显式可空及包含 nil 的联合。三种声明均接受省略和显式 nil，仍报告其他必填项缺失和非空错误类型。仅声明 any 的字段不自动可选。
@@ -444,6 +468,7 @@
 
 ## 回调签名和字面量重载的提示（2026-12-19）
 
+- `test/feature/diagnostic-vm.lua` 中 convert 要求整数和字符串两个参数，目标回调只接收一个整数。改前传参消息的两侧均为 function。改后传参、返回及表构造式内的回调字段均显示两侧的参数名、类型和布尔返回值，范围均指向 convert。
 - `test/feature/diagnostic-vm.lua` 和 DM44 清理副本的 stdio LSP 对照中，mover.lua 第 196 行的可空回调赋值报告两边的参数名与类型，保留目标的可空分支。
 - y3/util/object.lua 第 63 行把普通 string 传给只有字面量重载的参数。消息列出 218 个不同选项的总数及 3 个示例。已知合法名称和明确提供普通字符串后备签名的用例不报告。
 
@@ -452,3 +477,16 @@
 - `test/vm/type-value.lua` 的 Labels 显式为 `nil` 和字符串标签分配不同结果。修正前，传入空值时直接泛型索引得到空值，修正后得到声明的字符串。单索引、别名、含数字和空值的联合均命中对应分支。
 - 只声明数字索引时空键仍缺失。普通 Lua 表表达式以空值为下标时不会读到注解里的标签。`test/vm/evaluation.lua` 中非法空键构造依然无法完成求值。
 - `script/vm/annotation.lua` 在类型索引处复用 `script/vm/type.lua` 的精确索引选择。此项只涉及从类型推导结果。
+
+## 二进制格式项（2026-12-19）
+
+- 旧的变参约束会误报多余实参。按 `$Pack` 对应格式项检查转换后，数值字符串、可转为整数的浮点数、可补齐的短字符串及未使用的尾参均通过。确定越界、不可转换、缺参、零字节和错误对齐均可定位。未知长度的末尾展开不妨碍前面已确定的错误。
+- 反例：同一整数项在不同数值配置下可能有不同结果。长十六进制整数可能回绕，接近整数的小数可能在单精度下舍入。候选有可行分支时不报打包错误。
+- 证据：`test/feature/meta-format.lua`、`test/feature/stdlib.lua`、`test/vm/type-value.lua`。代码：`meta/template/string.lua`、`meta/template/format.lua`、`script/metaprogram/calls.lua`、`script/metaprogram/node.lua`。
+
+## 格式化参数与未求出的返回位置（2026-12-20）
+
+- 基线 `23995662c`。`$Format` 原先只报缺参。格式串为两个不同字面量的联合时，使用其中一项检查还会误报缺参。改后仅在格式串确定且实参的所有候选都不能转换时标记实参。
+- 实测六种运行时。Lua 5.1 不接受用 `%s` 输出布尔值。Lua 5.3 起整数格式拒绝 1.5，`%q` 接受布尔值和空值。LuaJIT 接受用 `%q` 输出表及用数字格式处理二进制数字串。
+- 初版在 `script/tools/json.lua`、`script/tools/jsonc.lua`、`script/tools/json-edit.lua` 中各误报一次。`find_line` 从循环里返回行列，实参计数能得到两个位置，类型尚未求出时默认签名只给首项 `any`。第二项原先按缺值补空。修复后保留未完成状态，显式空值及非末尾零返回调用仍报告。
+- 证据：`test/feature/meta-format.lua`。代码：`meta/template/format.lua`、`script/metaprogram/node.lua`、`script/metaprogram/calls.lua`。

@@ -2669,6 +2669,15 @@ local value
 return choose(value, 'text')
 ]], '"special" | "normal"')
 
+expectReturn([[
+---@overload fun(value: integer): 'whole'
+---@overload fun(value: float): 'real'
+local function choose(value) end
+---@type float
+local value
+return choose(value)
+]], 'real')
+
 expectReturnType([[
 ---@overload fun(value: integer): 'integer'
 ---@overload fun(value: number): 'number'
@@ -6891,6 +6900,31 @@ return require 'model'
 ]], 'integer')
 
 -- 类声明上的 @overload（含父类继承、泛型类与可选调用）
+expectReturnType([[
+---@class Factory
+---@overload fun(arg: string): integer
+---@type Factory
+local factory
+return factory(unknown())
+]], 'integer')
+
+expectIncomplete([[
+---@class Factory
+---@overload fun<T>(arg: T): T
+---@type Factory
+local factory
+return factory(unknown())
+]])
+
+expectIncomplete([[
+---@class Factory
+---@overload fun(arg: string): integer
+---@overload fun(arg: number): boolean
+---@type Factory
+local factory
+return factory(unknown())
+]])
+
 expectReturnType([[
 ---@class CallableClass
 ---@overload fun(x: { id: string }): integer

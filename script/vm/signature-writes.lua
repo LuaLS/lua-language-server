@@ -152,7 +152,7 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
     local candidates = shapes(vm)
     if #candidates == 0 then return end
     local calls = {}
-    for call in guide.eachKind(ast, 'call') do
+    for call in guide.eachKind(ast, 'call', 'safe-call') do
         local name = candidateName(ast, graph, ast.first[call])
         for _, effect in ipairs(candidates) do
             if not matchesName(vm, name, effect) then goto continue end
@@ -192,6 +192,92 @@ function ls.vm.confirmSignatureWrite(vm, uri, ast, write)
         end
     end
     return false
+end
+
+--- 在有签名写入的函数里，为后续调用的局部表实参登记字段读点。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param point VM.FlowPoint
+---@param reads table<integer, true>
+function ls.vm.recordTableArguments(ast, graph, point, reads)
+    local events = point.events
+    if not events or not point.firstCall then return end
+    for index = point.firstCall, #events do
+        local event = events[index]
+        if event.kind == 'call' and event.node then
+            local arg = ast.next[ast.first[event.node]]
+            while arg do
+                local read = arg
+                while ast.kind[read] == 'paren' do read = ast.first[read] end
+                local binding = ast.kind[read] == 'read' and graph.definitions[read]
+                if binding and (graph.declaredInitializers[binding] or graph.reassignedLocals[binding]) then
+                    reads[read] = true
+                end
+                arg = ast.next[arg]
+            end
+        end
+    end
+end
+
+--- 沿唯一的局部赋值查找产生表的调用结果，区分同一工厂的不同调用。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param read? integer
+---@return integer?
+function ls.vm.callResultOrigin(ast, graph, read)
+    for _ = 1, 12 do
+        if not read or ast.kind[read] ~= 'read' then return nil end
+        local binding = graph.definitions[read]
+        if not binding or graph.capturedWrites[binding] or graph.castReads[read]
+        or graph.declaredTypes[binding] then return nil end
+        local sources = graph.valueReads[read]
+        if sources == false or sources and sources[2] then return nil end
+        local source = sources?[1] or binding
+        local init = graph.declaredInitializers[source]
+        if not init then return nil end
+        while ast.kind[init] == 'paren' do init = ast.first[init] end
+        if ast.kind[init] == 'call' then return source end
+        read = init
+    end
+    return nil
+end
+
+--- 在签名写入后的局部读点，用原表的可达写入重新构造匿名记录。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param node integer
+---@param value VM.Value
+---@return VM.Value?
+---@return boolean complete
+function ls.vm.recordAfterCallWrites(context, uri, ast, graph, node, value)
+    local origin = ls.vm.callResultOrigin(ast, graph, node)
+    if not origin then return value, true end
+    local hasEffect
+    for _, candidate in ipairs(graph.fieldReadWrites[node]) do
+        local write = candidate.write
+        if write.effect and origin == ls.vm.callResultOrigin(ast, graph, write.receiver)
+        and ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then
+            hasEffect = true
+            break
+        end
+    end
+    if not hasEffect then return value, true end
+    local record = ls.vm.asType(ls.vm.expandAliases(value))
+    if not record or record.classes then return value, true end
+    local vm = context.vm
+    local source = vm.tableSources[record.original or record]
+    if not source or source.uri ~= uri then return value, true end
+    local original, ready = ls.vm.evaluateNode(context, uri, source.node)
+    if not ready or not original or vm.tableSources[original] ~= source then return value, true end
+    local current, complete = ls.vm.evaluateTableValue(context, uri, ast, original, nil, nil, node, nil, origin)
+    if not complete or not current then return nil, false end
+    if record.fallback then
+        local result = ls.vm.createFallback(vm, uri, current, record.fallback)
+        return result, result ~= nil
+    end
+    return current, true
 end
 
 ---@param vm VM

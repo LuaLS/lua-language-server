@@ -68,7 +68,7 @@ return M
         assert(diag.code ~= 'doc-field-no-class')
     end
     local real <close> = assert(io.open('script/class.lua', 'rb'))
-    factoryFile:setServerText(real:read('a'))
+    factoryFile:setServerText(assert(real:read('a')))
     assert(scope:awaitSnapshot(factory))
     local declared = scope.vm:getTypeDeclarations(uri, 'Example')
     lt.assertEquals(#declared, 1)

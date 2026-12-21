@@ -108,7 +108,7 @@ local first = 1 ---@diagnostic disable-line: assign-type-mismatch
 ---@type string
 local second = 2 ---@diagnostic disable-line: type-*
 ---@type string
-local <?third?> = 3
+local third = <?3?>
 ]], function (marks, uri)
     local count = 0
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do

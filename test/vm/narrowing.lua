@@ -15,6 +15,27 @@ local function expectFieldReturnType(code, expected, options)
 end
 
 expectFieldReturnType([[
+---@overload fun(value: integer): 'whole'
+---@overload fun(value: float): 'real'
+---@overload fun(value: nil): nil
+local function tag(value) end
+---@type number?
+local value
+if tag(value) ~= 'real' then return end
+return value
+]], 'float')
+
+expectFieldReturnType([[
+---@overload fun(value: integer): 'whole'
+---@overload fun(value: nil): nil
+local function tag(value) end
+---@type number?
+local value
+if tag(value) ~= 'whole' then return end
+return value
+]], 'number | nil')
+
+expectFieldReturnType([[
 ---@type string?
 local name
 ---@type string?
@@ -162,12 +183,27 @@ return data.part
 if classify(data.part) == 'object' then
     consume(data.part, mutate(), data.part)
 end
-]], { 'table | nil', 'table', 'table | nil' })
+]], { 'table | nil', 'table', 'table' })
+    expectFieldReads(classify .. [[
+if classify(data.part) ~= 'object' then return end
+local changed = {}
+for i = 1, limit do
+    local key = keyOf(i) or tostring(i)
+    mutate()
+    if hasKey(data.part, key) then changed[#changed+1] = key end
+end
+]], { 'table | nil', 'table' })
     expectFieldReads(classify .. [[
 if classify(data.part) == 'object' then
     local function later()
         return data.part
     end
+end
+]], { 'table | nil', 'table | nil' })
+    expectFieldReads(classify .. [[
+if classify(data.part) == 'absent' then
+    mutate()
+    return data.part
 end
 ]], { 'table | nil', 'table | nil' })
     expectFieldReads(classify .. [[
@@ -862,7 +898,7 @@ local function f(value) end
 if not box.uri then return end
 f?(mutate())
 return box.uri
-]], 'string | nil', { nonestandardSymbols = { '?(' } })
+]], 'string', { nonestandardSymbols = { '?(' } })
 
 expectFieldReturnType(maybeField .. [[
 local f = nil
@@ -870,7 +906,7 @@ local f = nil
 if not box.uri then return end
 f?(mutate())
 return box.uri
-]], 'string | nil', { nonestandardSymbols = { '?(' } })
+]], 'string', { nonestandardSymbols = { '?(' } })
 
 do
     local vm = newVM()
@@ -893,7 +929,7 @@ do
     lt.assertEquals(complete, true)
     value, complete = ls.vm.expandAliases(value)
     lt.assertEquals(complete, true)
-    lt.assertEquals(ls.vm.viewValue(value), 'string | nil')
+    lt.assertEquals(ls.vm.viewValue(value), 'string')
 end
 
 expectFieldReturnType([[
@@ -1015,7 +1051,7 @@ expectFieldReturnType(maybeField .. [[
 if box.uri == nil then return end
 mutate()
 return box.uri
-]], 'string | nil')
+]], 'string')
 
 expectFieldReturnType(maybeField .. [[
 if box.uri == nil then return end
@@ -1040,13 +1076,19 @@ expectFieldReturnType(maybeField .. [[
 if not box.uri then return end
 mutate()
 return box.uri
-]], 'string | nil')
+]], 'string')
 
 expectFieldReads(maybeField .. [[
 if not box.uri then return end
 local first = box.uri == mutate()
 local second = mutate() == box.uri
 return first, second
+]], { 'string | nil', 'string', 'string' })
+
+expectFieldReads(maybeField .. [[
+local function clear() box.uri = nil end
+if not box.uri then return end
+consume(box.uri, clear(), box.uri)
 ]], { 'string | nil', 'string', 'string | nil' })
 
 expectFieldReads(maybeField .. [[
@@ -1748,7 +1790,7 @@ expectFieldReturnType(maybeField .. [[
 if not box.uri then return end
 local result = mutate() and box.uri
 return box.uri
-]], 'string | nil')
+]], 'string')
 
 expectFieldReturnType(maybeField .. [[
 if not box.uri then return end
@@ -1760,7 +1802,7 @@ expectFieldReturnType(maybeField .. [[
 if not box.uri then return end
 local result = condition and mutate()
 return box.uri
-]], 'string | nil')
+]], 'string')
 
 local maybeTruthy = [[
 ---@alias Maybe string
@@ -2798,4 +2840,130 @@ local function read() return item end
     check(prefix .. 'register(read)\nitem = create()\nitem = nil', 'nil | string')
     check(prefix .. 'register(read)\nitem = false', 'false', true)
     check(prefix .. 'register(read)\nitem = create()', 'string', true)
+end
+
+do
+    local globals = [[
+---@class FlowDrag
+---@field item? string
+---@field other? string
+Drag = {}
+---@type FlowDrag
+Other = {}
+]]
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+return Drag['item']
+]], 'string')
+    expectFieldReturnType(globals .. [[
+---@type string
+local value = 'new'
+Drag['item'] = value
+update()
+return Drag.item
+]], 'string')
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+return Other.item
+]], 'string | nil')
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+return Drag.other
+]], 'string | nil')
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+local Drag = Other
+return Drag.item
+]], 'string | nil')
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+Drag = Other
+return Drag.item
+]], 'string | nil')
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+_ENV.Drag = Other
+return Drag.item
+]], 'string | nil')
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+local _ENV = { Drag = Other }
+return Drag.item
+]], 'string | nil')
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+_ENV = { Drag = Other }
+return Drag.item
+]], 'string | nil')
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+local function replace() Drag = Other end
+replace()
+return Drag.item
+]], 'string | nil')
+    expectFieldReturnType(globals .. [[
+if not Drag.item then return end
+Drag[key] = nil
+return Drag.item
+]], 'string | nil')
+end
+
+do
+    local prefix = [[
+---@class ReaderState
+---@field item? string
+State = {}
+---@reads t k
+local function lookup(t, k) end
+]]
+    expectFieldReturnType(prefix .. [[
+if not lookup(State, 'item') then return end
+return State.item
+]], 'string')
+    expectFieldReturnType(prefix .. [[
+if lookup(State, 'item') ~= nil then return end
+return State.item
+]], 'string | nil')
+    expectFieldReturnType(prefix .. [[
+---@type ReaderState
+local other = {}
+if not lookup(State, 'item') then return end
+State = other
+return State.item
+]], 'string | nil')
+end
+
+do
+    local vm = newVM()
+    vm:publish('base', snapshot.parse [[
+---@class ChoiceBase
+---@field choose (fun(self: ChoiceBase): string?)?
+local Base = {}
+]])
+    local declaration = [[
+---@class ChoiceChild: ChoiceBase
+local Child = {}
+]]
+    vm:publish('main', snapshot.parse [[
+---@type ChoiceChild
+local receiver
+return receiver.choose
+]])
+    local function optional(expected)
+        local value, ready = vm:getMainReturn('main')
+        lt.assertEquals(ready, true)
+        lt.assertEquals(select(2, ls.vm.filterNil(value, true)), expected)
+    end
+    vm:publish('child', snapshot.parse(declaration .. 'function Child:choose() end'))
+    optional(false)
+    vm:publish('call', snapshot.parse [[
+---@type ChoiceChild
+local receiver
+return receiver:choose()
+]])
+    local result, complete = vm:getMainReturn('call')
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(result), 'string | nil')
+    vm:publish('child', snapshot.parse(declaration))
+    optional(true)
 end

@@ -32,7 +32,7 @@ local function hints(server, params, task)
         if task.context.method == '$/requestHint' then
             results[#results+1] = {
                 pos = position,
-                text = hint.kind and hint.text or hint.text .. ' ',
+                text = (hint.kind or hint.paddingRight == false) and hint.text or hint.text .. ' ',
                 kind = hint.kind or 0,
             }
         else
@@ -47,7 +47,8 @@ local function hints(server, params, task)
                 }
             end
             results[#results+1] = {
-                position = position, kind = hint.kind, tooltip = hint.tooltip, paddingRight = hint.kind ~= 1,
+                position = position, kind = hint.kind, tooltip = hint.tooltip,
+                paddingRight = hint.kind ~= 1 and hint.paddingRight ~= false,
                 label = location and { { value = hint.text, location = location } } or hint.text,
             }
         end

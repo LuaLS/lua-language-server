@@ -142,10 +142,12 @@ end
 ---@param key string
 ---@return integer?
 ---@return boolean? conditional
+---@return boolean? cleared
 local function reachableWrite(ast, graph, node, receiver, key)
     local binding = graph.definitions[receiver]
     if binding and (graph.reassignedLocals[binding] or graph.capturedWrites[binding]) then return nil end
     local latest, uncertain
+    local cleared, replaced = 0, 0
     for _, entry in ipairs(graph.fieldReadWrites[node] or {}) do
         local write = entry.write
         local target = write.target
@@ -156,12 +158,18 @@ local function reachableWrite(ast, graph, node, receiver, key)
         and graph.definitions[object] == binding
         and (binding or graph.environments[object] == true)
         and (ast.kind[field] == 'field-name' or ast.kind[field] == 'string')
-        and ast.data[field] == key
-        and (not latest or write.finish > latest.finish) then
-            latest, uncertain = write, entry.conditional
+        and ast.data[field] == key then
+            if not latest or write.finish > latest.finish then
+                latest, uncertain = write, entry.conditional
+            end
+            if ast.kind[write.initializer] == 'nil' then
+                cleared = math.max(cleared, write.finish)
+            elseif not entry.conditional then
+                replaced = math.max(replaced, write.finish)
+            end
         end
     end
-    if latest then return latest.target, uncertain end
+    if latest then return latest.target, uncertain, cleared > replaced end
 end
 
 ---@param graph VM.Graph
@@ -225,6 +233,163 @@ local function instanceWrite(vm, uri, node, key)
         end
     end
     return owner, target
+end
+
+--- 从隐式实例写入提取对外的非空成员，当前方法内可达的写入保留原值。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param write VM.FieldWrite
+---@param value? VM.Value
+---@param read? integer
+---@return VM.Value? value
+---@return boolean assumed
+function M.inferredWrite(ast, graph, write, value, read)
+    if not graph.implicitMethodReads[ast.first[write.target]]
+    or not (ls.vm.asUnion(value) or ls.vm.asType(value)?.aliases) then
+        return value, false
+    end
+    if read and graph.fieldReadScopes[read] == write.scope and graph.implicitMethodReads[ast.first[read]] then
+        local source = graph.flowReads[read]?.fieldSource
+        if source then
+            if source == write.initializer then return value, false end
+        else
+            for _, entry in ipairs(graph.fieldReadWrites[read] or {}) do
+                if entry.write == write then return value, false end
+            end
+        end
+    end
+    local present, matches = ls.vm.filterNil(value, false)
+    if matches and not rawequal(present, value) then
+        return present, true
+    end
+    return value, false
+end
+
+--- 确认原型的顶层读点，返回当前声明、已生效的写入及读取位置。
+---@param vm VM
+---@param targets (VM.ClassFieldTarget|false)[]
+---@param uri Uri
+---@param node integer
+---@param key string
+---@return VM.ClassFieldTarget?
+---@return integer?
+---@return integer?
+function M.prototypeRead(vm, targets, uri, node, key)
+    local graph = vm.graphs[uri]
+    local ast = vm.files[uri]
+    if  not graph or not ast or graph.fieldReadScopes[node] ~= ast.root
+    or  graph.fieldWritesByNode[node] or not vm.fileDeclarations[uri]?['field-write:' .. key] then
+        return nil
+    end
+    local receiver = ast.first[node]
+    if not receiver or ast.kind[receiver] ~= 'read' then return nil end
+    local binding = graph.definitions[receiver]
+    if not binding or graph.reassignedLocals[binding] or graph.capturedWrites[binding] then return nil end
+    for _, target in ipairs(targets) do
+        local class = target and target.declaration
+        if  target and not target.parent and class and class.factory and class.uri == uri
+        and (class.binding == binding or graph.classTypes[binding] == class.node) then
+            local write, conditional = reachableWrite(ast, graph, node, receiver, key)
+            if conditional then write = nil end
+            local offset = guide.getRange(ast, node)
+            return target, write, offset
+        end
+    end
+end
+
+--- 从已匹配的类字段写入中找出唯一且无条件的原型初值。
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@param writes VM.Declarations
+---@return VM.FieldWrite?
+function M.prototypeWrite(vm, declaration, writes)
+    if not declaration.factory then return nil end
+    local found
+    for source, nodes in pairs(writes) do
+        local graph = assert(vm:getBindings(source))
+        local ast = assert(vm.files[source])
+        for _, node in ipairs(nodes) do
+            local receiver = ast.first[node]
+            if not graph.implicitMethodReads[receiver] then
+                local write = graph.fieldWritesByNode[node]
+                local binding = graph.definitions[receiver]
+                if  found or source ~= declaration.uri or not binding
+                or  graph.reassignedLocals[binding] or graph.capturedWrites[binding]
+                or  not write or write.scope ~= ast.root or write.conditional or write.loop
+                or  ast.kind[write.initializer] == 'nil' then
+                    return nil
+                end
+                found = write
+            end
+        end
+    end
+    return found
+end
+
+--- 只有能排除空值的原型写入才能保证实例读取非空。
+---@param value? VM.Value
+---@return boolean
+function M.hasDefault(value)
+    if value == nil then return false end
+    local kind = ls.vm.asType(value)?.type
+    return kind ~= 'unknown' and kind ~= 'never' and select(2, ls.vm.filterNil(value, true)) == false
+end
+
+---@param value? VM.Value
+---@param default VM.Value
+---@return VM.Value?
+local function withDefault(value, default)
+    if value == nil then return default end
+    local present, matches = ls.vm.filterNil(value, false)
+    if matches == false then return default end
+    if not matches or rawequal(present, value) then return value end
+    local members = ls.vm.createUnion()
+    members:add(present)
+    members:add(default)
+    return members:result()
+end
+
+--- 按当前实例的可达写入读取字段，清空后恢复确定存在的原型初值。
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param key string
+---@param value? VM.Value
+---@param default? VM.Value
+---@return VM.Value?
+function M.applyClear(vm, uri, node, key, value, default)
+    local graph = vm.graphs[uri]
+    if not graph then return value end
+    local ast = assert(vm.files[uri])
+    local source = graph.flowReads[node]?.fieldSource
+    if default ~= nil and M.hasDefault(default) then
+        if source then
+            local current, complete = vm:evaluate(uri, source)
+            if complete then return withDefault(current, default) end
+        end
+        local receiver = ast.first[node]
+        if receiver and ast.kind[receiver] == 'read' and graph.fieldReadWrites[node] then
+            local target, conditional = reachableWrite(ast, graph, node, receiver, key)
+            if target and not conditional then
+                local current, complete = vm:evaluateFieldWrite(uri, target)
+                if complete then return withDefault(current, default) end
+            end
+        end
+        return withDefault(value, default)
+    end
+    if source then
+        if ast.kind[source] == 'nil' then return nil end
+        return value
+    end
+    local receiver = ast.first[node]
+    if not receiver or ast.kind[receiver] ~= 'read' or not graph.fieldReadWrites[node] then return value end
+    local _, conditional, cleared = reachableWrite(ast, graph, node, receiver, key)
+    if not cleared then return value end
+    if not conditional then return nil end
+    local members = ls.vm.createUnion()
+    members:add(value)
+    members:add(nil)
+    return members:result()
 end
 
 --- 仅由隐式接收者写入空值的字段，优先读取具体实例的赋值。

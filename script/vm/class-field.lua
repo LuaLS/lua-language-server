@@ -568,7 +568,7 @@ local function cacheWriteTargets(vm, plan, targets, key)
     plan.declared = declared
 end
 
----@alias VM.ClassFieldSource 'declarations'|'writes'|'annotations'
+---@alias VM.ClassFieldSource 'declarations'|'writes'|'annotations'|'initialization'
 ---@alias VM.ClassFieldOptions {
 ---    completion?: VM.ClassCompletionPlan,
 ---    writing?: boolean,
@@ -785,6 +785,13 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     value, complete = ls.vm.evaluateType(vm, source, field, aliasVisits, target.bindings)
                 end
                 if not options?.writing and not accessor and (methods or base or #queue > 1) then
+                    if complete and not methods and target.parent and not onOptional and type(key) == 'string'
+                    and (optional or ls.vm.asUnion(value)) then
+                        local present, matches = ls.vm.filterNil(value, false)
+                        if matches and ls.vm.isFunctionSignature(present) and fieldOverload.implemented(vm, target, key) then
+                            value, optional = present, false
+                        end
+                    end
                     local collected = complete and fieldOverload.collect(methods, target, value, optional, aliasVisits)
                     if collected then
                         methods = collected
@@ -865,11 +872,29 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
         end
         local selected, selectedWrites
         local annotated = false
-        for _, target in ipairs(pendingIndexes) do
+        local owner, prior, offset
+        if options?.prototype and not options?.writing and readUri and readNode then
+            owner, prior, offset = initializer.prototypeRead(vm, pendingIndexes, readUri, readNode, key)
+        end
+        local targets = owner and prior and { owner } or pendingIndexes
+        for _, target in ipairs(targets) do
             if selected and target and target.group ~= selected.group then break end
             local declaration = target and (viewWrites ~= 'inherited-methods' or target.parent) and target.declaration
             if target and declaration and (declaration.binding or vm.files[declaration.uri]?.kind[declaration.node] == 'class') then
                 local writes = vm:getClassFieldWrites(declaration, key, viewWrites == 'global-and-methods', options?.prototype)
+                if writes and target == owner and offset then
+                    local uri = declaration.uri
+                    local ast = assert(vm.files[uri])
+                    local graph = assert(vm:getBindings(uri))
+                    local visible = {}
+                    for _, node in ipairs(writes[uri] or {}) do
+                        local write = graph.fieldWritesByNode[node]
+                        if node == prior or not prior and (write.scope ~= ast.root or write.finish <= offset) then
+                            visible[#visible+1] = node
+                        end
+                    end
+                    writes = #visible > 0 and { [uri] = visible } or nil
+                end
                 if writes and viewWrites then
                     local visible = {}
                     local hidden = false
@@ -929,36 +954,59 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             if queryStatus then
                 return nil, false, 'found'
             end
+            local defaultWrite, default
+            local initialization = options?.source == 'initialization'
+            if not annotated and (initialization or readUri and readNode and not options?.writing and not options?.prototype) then
+                defaultWrite = initializer.prototypeWrite(vm, selected.declaration, selectedWrites)
+                if initialization then
+                    if defaultWrite then
+                        local value, known = vm:evaluateFieldWrite(selected.declaration.uri, defaultWrite.target, selected.bindings)
+                        if known and initializer.hasDefault(value) then return value, true, 'found' end
+                    end
+                    return nil, false, 'missing'
+                end
+            end
             local inferred = ls.vm.createUnion()
             for source, nodes in pairs(selectedWrites) do
+                local graph = assert(vm:getBindings(source))
+                local ast = assert(vm.files[source])
                 for _, node in ipairs(nodes) do
-                    local graph = vm:getBindings(source)
-                    local declared = graph?.fieldWritesByNode[node]?.declaredType
-                    local class = graph?.classTypes[node]
+                    local write = graph.fieldWritesByNode[node]
+                    local declared = write?.declaredType
+                    local class = graph.classTypes[node]
                     local value, resolved
                     if annotated and not declared then goto continue end
+                    if not annotated and write and ast.kind[write.initializer] == 'nil' then goto continue end
                     if class then
-                        value, resolved = ls.vm.evaluateNamedType(vm, source, vm.files[source].data[class])
+                        value, resolved = ls.vm.evaluateNamedType(vm, source, ast.data[class])
                     elseif declared then
                         value, resolved = ls.vm.evaluateType(vm, source, declared, nil, selected.bindings)
                     else
                         value, resolved = vm:evaluateFieldWrite(source, node, selected.bindings)
+                        if resolved and write then
+                            value = initializer.inferredWrite(ast, graph, write, value, source == readUri and readNode or nil)
+                        end
                     end
                     if not resolved then
                         return nil, false, 'found'
                     end
+                    if defaultWrite and write == defaultWrite then default = value end
                     inferred:add(value)
                     ::continue::
                 end
             end
-            if inferred.n == 1 and inferred[1] == nil and not annotated then
+            if inferred.n == 0 and not annotated then
                 return initializer.readPlaceholder(vm, selectedWrites, key, readUri, readNode), true, 'found'
             end
             if inferred.n > 0 then
-                return inferred:result(), true, 'found'
+                local value = inferred:result()
+                if not annotated and readUri and readNode and not options?.writing then
+                    value = initializer.applyClear(vm, readUri, readNode, key, value, default)
+                end
+                return value, true, 'found'
             end
         end
-        if options?.source == 'annotations' then
+        if options?.source == 'annotations' or options?.source == 'initialization' then
             return nil, false, 'missing'
         end
         if not viewWrites or viewWrites == 'all' then
@@ -1132,8 +1180,8 @@ end
 ---@param includeWrites? VM.ClassViewWrites
 ---@param classBinding? 'local'|'global'
 ---@param hideNonPublic? boolean
----@return { name: string, view: string }[]?
-local function getClassFieldViews(context, classes, arguments, includeWrites, classBinding, hideNonPublic)
+---@return { name: string, value?: VM.Value, view?: string }[]?
+local function getClassFieldValues(context, classes, arguments, includeWrites, classBinding, hideNonPublic)
     local vm = context.vm
     local inheritedView = classBinding == 'global'
     if classBinding == 'local' then
@@ -1201,7 +1249,7 @@ local function getClassFieldViews(context, classes, arguments, includeWrites, cl
         and not (includeWrites == 'all' and status == 'found') then
             return nil
         end
-        views[#views+1] = { name = name, view = complete and ls.vm.viewValue(value) or 'any' }
+        views[#views+1] = { name = name, value = value, view = not complete and 'any' or nil }
         ::NEXT_CLASS_FIELD_VIEW::
     end
     return views
@@ -1296,5 +1344,5 @@ return {
     basicTypeClasses   = basicTypeClasses,
     classFieldNames    = classFieldNames,
     evaluateClassField = evaluateClassField,
-    getClassFieldViews = getClassFieldViews,
+    getClassFieldValues = getClassFieldValues,
 }

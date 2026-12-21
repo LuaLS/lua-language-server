@@ -1615,19 +1615,58 @@ do
     vm:publish('basic', snapshot.parse(basic))
     local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools.lua'))
     vm:publish('tools', snapshot.parse(tools))
-    local function query(expression, expected)
-        local code = [[
-local t = setmetatable({ x = false }, { __index = { x = 'default', y = 1 } })
-return ]] .. expression
-        vm:publish('main', snapshot.parse(code))
+    local function checkResult(expected, expression)
         local value, ready = vm:getMainReturn('main')
-        lt.assertEquals(ready, true, expression)
-        lt.assertEquals(ls.vm.viewValue(value), expected, expression)
+        lt.assertEquals(ready, expected ~= nil, expression)
+        if ready then lt.assertEquals(ls.vm.viewValue(value), expected, expression) end
+    end
+    local function query(expression, expected, setup)
+        local code = (setup or [[
+local t = setmetatable({ x = false }, { __index = { x = 'default', y = 1 } })
+]]) .. 'return ' .. expression
+        vm:publish('main', snapshot.parse(code))
+        checkResult(expected, expression)
     end
     query('t.x', 'false')
     query('t.y', '1')
     query("rawget(t, 'x')", 'false')
     query("rawget(t, 'y')", 'nil')
+    local optional = [[
+---@type { x?: integer }
+local base
+local t = setmetatable(base, { __index = { x = 'default' } })
+]]
+    query("rawget(t, 'x')", 'integer | nil', optional)
+    query('t.x', 'integer | "default"', optional)
+    query("rawget(t, 'x')", 'any', [[
+---@type table
+local t
+]])
+    local pending = [[
+local t = { x = unresolved() }
+]]
+    query("rawget(t, 'x')", nil, pending)
+    vm:publish('provider', snapshot.parse 'function unresolved() return 42 end')
+    checkResult('42', pending)
+    vm:publish('provider', nil)
+    checkResult(nil, pending)
+    local pendingWrite = [[
+local t = setmetatable({}, { __index = { x = 'default' } })
+rawset(t, 'x', unresolved())
+]]
+    query("rawget(t, 'x')", '9', pendingWrite .. "rawset(t, 'x', 9)\n")
+    query('t.x', nil, pendingWrite)
+    query("rawget(t, 'x')", nil, pendingWrite)
+    vm:publish('provider', snapshot.parse 'function unresolved() return 42 end')
+    checkResult('42', pendingWrite)
+    vm:publish('provider', nil)
+    checkResult(nil, pendingWrite)
+    local choice = [[
+---@type Lua.WithFallback<{ x: integer }, { y: string }>|Lua.WithFallback<{ y: boolean }, { x: string }>
+local t
+]]
+    query("rawget(t, 'x')", 'integer | nil', choice)
+    query("rawget(t, 'y')", 'nil | boolean', choice)
     local performance = require 'metaprogram.performance'
     local function titles()
         local result = {}
@@ -1782,6 +1821,9 @@ return item
     assert(not fields('Required<Item>').title.optional)
     local frozen = fields('Readonly<Item>')
     assert(frozen.id.readonly and frozen.title.readonly)
+    local combined = fields('Required<Readonly<Partial<Item>>>')
+    assert(combined.id.readonly and not combined.id.optional)
+    assert(combined.title.readonly and not combined.title.optional)
     local picked = fields("Pick<Item, 'title'>")
     assert(picked.title.optional and not picked.id)
     local omitted = fields("Omit<Item, 'title'>")

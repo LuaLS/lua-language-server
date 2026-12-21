@@ -10,7 +10,7 @@ local function convertDiagnostic(diag, converter, document, encoding)
     ---@type LSP.Diagnostic
     local result = {
         range    = converter:range(diag.start, diag.finish),
-        severity = diag.level,
+        severity = diag.level --[[@as LSP.DiagnosticSeverity]],
         code     = diag.code,
         source   = 'Lua',
         message  = diag.message,

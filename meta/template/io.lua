@@ -43,7 +43,49 @@ function io.flush() end
 ---@return Lua.File
 function io.input(file) end
 
----@alias Lua.LineIterator fun(): (any, ...: any)
+--[[@@@ alias(transparent) Lua.ReadResults<F, Iterate = false>
+local text = c.type 'string'
+local num = c.type 'number'
+local empty = c.value(nil)
+local iterate = c.args.Iterate:literal()
+return c.args.F:every(function(formats)
+    local n = formats:len()
+    if not n or n > 32 then return c.type('any'):array() end
+    local result
+    if not iterate then
+        result = c.tuple { empty, text, c.type 'integer' }
+    end
+    local prefix = {}
+    for i = 1, math.max(n, 1) do
+        local mode
+        if n == 0 then
+            mode = '*l'
+        else
+            local format = formats:get(i)
+            if not format then return c.type('any'):array() end
+            mode = format:literal()
+            if mode == nil and format:valueType() == 'integer' then mode = 0 end
+        end
+        if mode ~= '*a' and mode ~= 'a' then
+            prefix[i] = empty
+            local stopped = c.tuple(prefix)
+            result = result and result | stopped or stopped
+        end
+        if mode == '*n' or mode == 'n' then
+            prefix[i] = num
+        elseif mode == nil then
+            prefix[i] = text | num
+        else
+            prefix[i] = text
+        end
+    end
+    local success = c.tuple(prefix)
+    return result and success | result or success
+end)
+]]
+
+---@alias Lua.LineIterator fun(): string?
+---@alias Lua.LineIterator<F> fun(): (...Lua.ReadResults<F, true>)
 
 ---#if VERSION >= 5.4 then
 ---#DES 'io.lines>5.4'
@@ -55,14 +97,17 @@ function io.input(file) end
 ---@return Lua.LineIterator
 function io.lines(filename) end
 ---#elseif VERSION >= 5.4 then
----@overload fun(): Lua.LineIterator
----@overload fun(filename: nil, ...: Lua.ReadMode): Lua.LineIterator
----@overload fun(filename: string, ...: Lua.ReadMode): (Lua.LineIterator, nil, nil, Lua.File)
-function io.lines(...) end
+---@overload fun<...F: Lua.ReadMode>(filename: string, ...F): (Lua.LineIterator<F>, nil, nil, Lua.File)
+---@generic ...F: Lua.ReadMode
+---@param filename? nil
+---@param ...F
+---@return Lua.LineIterator<F>
+function io.lines(filename, ...) end
 ---#else
+---@generic ...F: Lua.ReadMode
 ---@param filename? string
----@param ... Lua.ReadMode
----@return Lua.LineIterator
+---@param ...F
+---@return Lua.LineIterator<F>
 function io.lines(filename, ...) end
 ---#end
 
@@ -94,22 +139,9 @@ function io.popen(prog, mode) end
 
 ---#DES 'io.read'
 ---@alias Lua.ReadOption Lua.ReadMode
----@overload fun(): string?
----@overload fun(format: integer): string?
----#if VERSION >= 5.3 or JIT then
----@overload fun(format: 'n'|'*n'): number?
----@overload fun(format: 'a'|'*a'): string
----@overload fun(format: 'l'|'*l'|'L'|'*L'): string?
----#elseif VERSION == 5.2 then
----@overload fun(format: '*n'): number?
----@overload fun(format: '*a'): string
----@overload fun(format: '*l'|'*L'): string?
----#else
----@overload fun(format: '*n'): number?
----@overload fun(format: '*a'): string
----@overload fun(format: '*l'): string?
----#end
----@overload fun(first: Lua.ReadMode, second: Lua.ReadMode, ...: Lua.ReadMode): (any, ...: any)
+---@generic ...F: Lua.ReadMode
+---@param ...F
+---@return ...Lua.ReadResults<F>
 ---@nodiscard
 function io.read(...) end
 
@@ -177,28 +209,16 @@ function file:flush() end
 ---@return Lua.LineIterator
 function file:lines() end
 ---#else
----@param ... Lua.ReadMode
----@return Lua.LineIterator
+---@generic ...F: Lua.ReadMode
+---@param ...F
+---@return Lua.LineIterator<F>
 function file:lines(...) end
 ---#end
 
 ---#DES 'file:read'
----@overload fun(): string?
----@overload fun(format: integer): string?
----#if VERSION >= 5.3 or JIT then
----@overload fun(format: 'n'|'*n'): number?
----@overload fun(format: 'a'|'*a'): string
----@overload fun(format: 'l'|'*l'|'L'|'*L'): string?
----#elseif VERSION == 5.2 then
----@overload fun(format: '*n'): number?
----@overload fun(format: '*a'): string
----@overload fun(format: '*l'|'*L'): string?
----#else
----@overload fun(format: '*n'): number?
----@overload fun(format: '*a'): string
----@overload fun(format: '*l'): string?
----#end
----@overload fun(first: Lua.ReadMode, second: Lua.ReadMode, ...: Lua.ReadMode): (any, ...: any)
+---@generic ...F: Lua.ReadMode
+---@param ...F
+---@return ...Lua.ReadResults<F>
 ---@nodiscard
 function file:read(...) end
 

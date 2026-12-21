@@ -142,7 +142,89 @@ function M.help(scope, uri, ast, text, offset)
     end
 end
 
----@alias Feature.Hint { offset: integer, text: string, kind?: integer, tooltip: string, uri?: Uri, source?: integer }
+---@alias Feature.Hint { offset: integer, text: string, kind?: integer, tooltip?: string, uri?: Uri, source?: integer, paddingRight?: boolean }
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@param mode string
+---@param first integer
+---@param last integer
+---@param hints Feature.Hint[]
+local function arrayHints(ast, node, mode, first, last, hints)
+    local count = 0
+    local mixed = false
+    local field = ast.first[node]
+    while field do
+        if ast.kind[field] == 'table-item' then
+            count = count + 1
+        else
+            mixed = true
+        end
+        field = ast.next[field]
+    end
+    if count == 0 or mode == 'Auto' and count <= 3 and not mixed then
+        return
+    end
+    local width = #tostring(count)
+    local index = 0
+    field = ast.first[node]
+    while field do
+        local at = guide.getRange(ast, field)
+        if at >= last then break end
+        if ast.kind[field] == 'table-item' then
+            index = index + 1
+            if at >= first then
+                local label = tostring(index)
+                hints[#hints+1] = {
+                    offset = at, text = '[' .. ('0'):rep(width - #label) .. label .. ']',
+                }
+            end
+        end
+        field = ast.next[field]
+    end
+end
+
+local function hasSeparator(text, offset, comments)
+    local at = text:find('%S', offset + 1)
+    while at and comments[at] do
+        at = text:find('%S', comments[at] + 1)
+    end
+    return at and text:find('^[;,]', at)
+end
+
+local function sameLine(ast, text, finish, following)
+    if not following then return false end
+    local start = guide.getRange(ast, following)
+    return not text:sub(finish + 1, start):find('[\r\n]')
+end
+
+---@param ast LuaParser.Ast
+---@param node integer
+---@param text string
+---@param comments table<integer, integer>
+---@param mode string
+---@param first integer
+---@param last integer
+---@param hints Feature.Hint[]
+local function semicolonHints(ast, node, text, comments, mode, first, last, hints)
+    local current = ast.first[node]
+    while current do
+        local following = ast.next[current]
+        while following and ast.annotationComments[following] do
+            following = ast.next[following]
+        end
+        local start, finish = guide.getRange(ast, current)
+        if finish > last or finish == last and last < #text then break end
+        local value = ast.kind[current] == 'return' and ast.first[current]
+        local implicitReturn = value and guide.getRange(ast, value) == start
+        if  finish >= first and not ast.annotationComments[current] and not implicitReturn
+        and (mode == 'All' or sameLine(ast, text, finish, following))
+        and not hasSeparator(text, finish, comments) then
+            hints[#hints+1] = { offset = finish, text = ';', paddingRight = false }
+        end
+        current = following
+    end
+end
 
 --- 仅对可见范围内的声明和调用求值。
 ---@async
@@ -154,10 +236,21 @@ end
 ---@param task Task
 ---@return Feature.Hint[]
 function M.hints(scope, uri, ast, first, last, task)
+    if first >= last then return {} end
     local config = scope.config
     local mode = config:get(uri, 'Lua.hint.paramName')
     local showLocal = config:get(uri, 'Lua.hint.setType')
     local showParam = config:get(uri, 'Lua.hint.paramType')
+    local arrayMode = config:get(uri, 'Lua.hint.arrayIndex')
+    local semicolonMode = config:get(uri, 'Lua.hint.semicolon')
+    local text = semicolonMode ~= 'Disable' and scope:getDocument(uri)?.text
+    local comments = {}
+    if text then
+        for _, comment in ipairs(ast.comments) do
+            local start, finish = guide.getRange(ast, comment)
+            comments[start + 1] = finish
+        end
+    end
     local awaitHint = config:get(uri, 'Lua.hint.await')
         and async.hintQuery(scope.vm, uri, ast, task, config:get(uri, 'Lua.hint.awaitPropagate'))
     local hints = {}
@@ -168,6 +261,11 @@ function M.hints(scope, uri, ast, first, last, task)
         local start, finish = guide.getRange(ast, node)
         if start > last or finish < first then
             goto continue
+        end
+        if kind == 'table' and arrayMode ~= 'Disable' then
+            arrayHints(ast, node, arrayMode, first, last, hints)
+        elseif text and (node == ast.root or kind == 'block' or kind == 'do') then
+            semicolonHints(ast, node, text, comments, semicolonMode, first, last, hints)
         end
         if awaitHint and start >= first and start < last and ls.vm.isCall(kind) and awaitHint(node) then
             hints[#hints+1] = { offset = start, text = 'await', tooltip = 'This call may yield.' }

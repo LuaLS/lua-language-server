@@ -35,6 +35,36 @@ function M.evaluate(vm, classes, arguments, target, nodes, aliasVisits)
     return ls.vm.createOverloadSet(signatures), true
 end
 
+--- 确认较近的类是否在顶层无条件实现了继承的可选方法。
+---@param vm VM
+---@param target VM.ClassFieldTarget
+---@param key string
+---@return boolean
+function M.implemented(vm, target, key)
+    local parent = target.parent
+    while parent do
+        local writes = vm:getClassFieldWrites(parent.declaration, key)
+        if writes then
+            for source, nodes in pairs(writes) do
+                local ast = assert(vm.files[source])
+                local graph = assert(vm:getBindings(source))
+                for _, node in ipairs(nodes) do
+                    local write = graph.fieldWritesByNode[node]
+                    local receiver = ast.first[node]
+                    if not write?.methodVisibility or write.scope ~= ast.root or write.conditional
+                    or graph.implicitMethodReads[receiver] or graph.reassignedLocals[graph.definitions[receiver]]
+                    or (vm.memberPermissions[source]?[node] or write.methodVisibility) ~= 'public' then
+                        return false
+                    end
+                end
+            end
+            return true
+        end
+        parent = parent.parent
+    end
+    return false
+end
+
 --- 按继承层次追加同名函数字段，记录本组贡献所在的优先级。
 ---@param methods? VM.FieldOverloads
 ---@param target VM.ClassFieldTarget

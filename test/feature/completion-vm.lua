@@ -1,5 +1,113 @@
 ---@diagnostic disable: await-in-sync
 
+for _, show in ipairs { true, false } do
+    TEST_FRAME([[
+local t = {}
+function t:compute(value) end
+t:comp<??>
+]], function (marks, uri)
+        local found = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            lt.assertEquals(item.label, show and 'compute(value)' or 'compute')
+            lt.assertEquals(item.filterText, 'compute')
+            lt.assertEquals(assert(item.textEdit).newText, item.insertText)
+            found[item.kind] = item.insertText
+        end
+        lt.assertEquals(found[ls.spec.CompletionItemKind.Method], 'compute')
+        lt.assertEquals(found[ls.spec.CompletionItemKind.Snippet], 'compute(${1:value})')
+    end, { ['Lua.completion.showParams'] = show, ['Lua.completion.callSnippet'] = 'Both' })
+end
+
+TEST_FRAME([[
+---@overload fun(value: any, extra: any)
+local function compute(value) end
+comp<??>
+]], function (marks, uri)
+    local found = {}
+    for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+        lt.assertEquals(item.label, 'compute')
+        lt.assertEquals(item.filterText, 'compute')
+        assert(not found[item.insertText])
+        found[item.insertText] = true
+    end
+    assert(found.compute and found['compute(${1:value})'] and found['compute(${1:value}, ${2:extra})'])
+end, { ['Lua.completion.showParams'] = false, ['Lua.completion.callSnippet'] = 'Both' })
+
+for _, declaration in ipairs { 'local function', 'function' } do
+    for _, mode in ipairs { 'Disable', 'Both', 'Replace' } do
+        TEST_FRAME(declaration .. [[ compute(value) end
+local result = comp<??>Old
+]], function (marks, uri)
+            local offset = marks['?'][1][1]
+            local found = {}
+            for _, item in ipairs(ls.feature.completion(uri, offset)) do
+                lt.assertEquals(item.label, 'compute')
+                lt.assertEquals(item.filterText, 'compute')
+                lt.assertEquals(item.textEdit, {
+                    start = offset - 4,
+                    finish = offset + 3,
+                    newText = item.insertText,
+                })
+                assert(not found[item.insertText])
+                found[item.insertText] = true
+            end
+            lt.assertEquals(found.compute == true, mode ~= 'Replace')
+            lt.assertEquals(found['compute(${1:value})'] == true, mode ~= 'Disable')
+        end, { ['Lua.completion.showParams'] = false, ['Lua.completion.callSnippet'] = mode })
+    end
+end
+
+for _, case in ipairs {
+    { 'local function compute', 'comp' },
+    { 'function compute', 'comp' },
+    { 'function t.compute', 't.comp' },
+} do
+    TEST_FRAME([[
+local t = {}
+---@overload fun(first: any)
+---@overload fun(second: any)
+]] .. case[1] .. '(...) end\n' .. case[2] .. '<??>', function (marks, uri)
+        local labels = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            if item.filterText == 'compute' then
+                assert(item.kind ~= ls.spec.CompletionItemKind.Snippet)
+                lt.assertEquals(assert(item.textEdit).newText, 'compute')
+                labels[item.label] = true
+            end
+        end
+        assert(labels['compute(first)'] and labels['compute(second)'])
+    end, { ['Lua.completion.callSnippet'] = 'Disable' })
+end
+
+TEST_FRAME([[
+---@overload fun(x: string)
+---@overload fun(x: number)
+local function compute(x) end
+comp<??>
+]], function (marks, uri)
+    local item = assert(ls.feature.completion(uri, marks['?'][1][1])[1])
+    lt.assertEquals(item.documentation, '---@overload fun(x: string)\n---@overload fun(x: number)\n\nlocal function compute(x) end')
+end, { ['Lua.completion.displayContext'] = 1 })
+
+for _, case in ipairs {
+    { 0, nil },
+    { 2, 'local function compute(value)\n    return value' },
+    { 9, 'local function compute(value)\n    return value\nend' },
+    { 9, nil, '---@meta\n' },
+} do
+    TEST_FRAME((case[3] or '') .. [[
+local before = 1; local function compute(value)
+    return value
+end; local after = 2
+comp<??>
+]], function (marks, uri)
+        local item = assert(ls.feature.completion(uri, marks['?'][1][1])[1])
+        lt.assertEquals(item.label, 'compute(value)')
+        lt.assertEquals(assert(item.textEdit).newText, 'compute')
+        lt.assertEquals(item.documentation, case[2])
+    end, { ['Lua.completion.displayContext'] = case[1] })
+end
+
 TEST_FRAME([[
 collectgarbage('<??>')
 collectgarbage(<??>)
@@ -402,7 +510,7 @@ global<??>
     local functionItem
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
         assert(item.label ~= 'globalFunction(value)' or item.kind ~= ls.spec.CompletionItemKind.Snippet)
-        if item.label == 'globalFunction()' then
+        if item.label == 'globalFunction(value)' then
             functionItem = item
         end
     end
@@ -2885,7 +2993,7 @@ EXPRESSION
 ]]):gsub('EXPRESSION', expression), function (marks, uri)
         local found = false
         for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
-            found = found or item.label == 'f'
+            found = found or item.filterText == 'f'
         end
         assert(found, expression)
     end)
@@ -2897,7 +3005,7 @@ f({aaa <??>})
 ]], function (marks, uri)
     local found = false
     for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
-        found = found or item.label == 'f'
+        found = found or item.filterText == 'f'
     end
     assert(found)
 end)
@@ -2916,7 +3024,7 @@ EXPRESSION
 ]]):gsub('TYPE', case[1]):gsub('EXPRESSION', case[2]), function (marks, uri)
         local found = false
         for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
-            found = found or item.label == 'f'
+            found = found or item.filterText == 'f'
         end
         assert(found, case[1])
     end)
@@ -3263,7 +3371,7 @@ use({ alpha = u<??> })
     TEST_FRAME(code, function (marks, uri)
         local found = false
         for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
-            if item.label == 'use' then
+            if item.filterText == 'use' then
                 found = true
             end
         end
@@ -5588,7 +5696,7 @@ expectCompletion([[
 local arg = 1
 local function f(x) end
 f(<??>)
-]], { 'arg', 'f' }, ls.spec.CompletionItemKind.Variable)
+]], { 'arg', 'f(x)' }, ls.spec.CompletionItemKind.Variable)
 
 expectCompletion([[
 local localName = 1

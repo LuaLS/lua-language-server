@@ -151,6 +151,321 @@ local function checkIteration(vm, code, expected)
     end
 end
 
+local function checkPatternReads(vm, text, expected)
+    local ast = parse(text)
+    lt.assertEquals(ast.errors, {}, text)
+    vm:publish('pattern', ast)
+    local actual = {}
+    for id, kind in ipairs(ast.kind) do
+        if kind == 'read' and ast.data[id] ~= 'string' then
+            local value, ready = vm:evaluate('pattern', id)
+            assert(ready, text)
+            actual[#actual+1] = ls.vm.viewValue(value)
+        end
+    end
+    lt.assertEquals(actual, expected, text)
+end
+
+local function checkPatterns(vm, version)
+    checkIteration(vm, [[
+for digits in string.gmatch('12', '%d+') do end
+for label, id in string.gmatch('a:1', '(%a+):(%d)') do end
+for mixed in string.gmatch('^12', '^%d+') do end
+]], { 'Lua.DigitString', 'string', 'Lua.DigitString', 'string' })
+    checkPatternReads(vm, [[
+local first, last, digits = string.find('12', '([0-9]+)')
+if first then return digits end
+]], { 'integer | nil', 'Lua.DigitString' })
+    checkPatternReads(vm, [[
+string.gsub('12', '(%d+)', function(digits) return digits end)
+]], { 'Lua.DigitString' })
+    checkIteration(vm, [=[
+for line in ('text'):gmatch('[^\n]+') do end
+for pos, word, last in string.gmatch('ab', '()(%w+)()') do end
+for a, b, c in string.gmatch('ab', '((.)())') do end
+for text in string.gmatch('()', '%b()') do end
+for i in string.gmatch('()', '%(%)[()]%f[%w]()') do end
+]=], { 'string', 'integer', 'string', 'integer', 'string', 'string', 'integer', 'string', 'integer' })
+    if version == 'Lua 5.1' then
+        checkIteration(vm, "for pos in string.gfind('ab', '()') do end", { 'integer' })
+    end
+    checkIteration(vm, [=[
+---@type string
+local pattern
+for a, b in string.gmatch('abc', pattern) do end
+for a in string.gmatch('abc', '(') do end
+for b in string.gmatch('abc', '[abc') do end
+for c in string.gmatch('abc', '%b(') do end
+]=], { 'string | integer', 'string | integer', 'string | integer', 'string | integer', 'string | integer' })
+    checkIteration(vm, "for a in string.gmatch('ab', '" .. ('()'):rep(33) .. "') do end", { 'string | integer' })
+    checkIteration(vm, "for a in string.gmatch('ab', '" .. ('a'):rep(4097) .. "') do end", { 'string | integer' })
+    checkReturns(vm, version, "string.match('str', '%a+')", 'string | nil')
+    checkReturns(vm, version, "string.match('hi', '([%(%)]-)()')", 'string', 'integer')
+    checkReturns(vm, version, "string.match('str', '()()()()')", 'integer', 'integer', 'integer', 'integer')
+    checkReturns(vm, version, "('hi'):match('^%s*(.-)%s*$')", 'string')
+    checkReturns(vm, version, "('hi'):match('([^\\r\\n]*)')", 'string')
+    checkReturns(vm, version, "string.match('hi', '[%w_%.%:%s]*$', 1)", 'string')
+    checkReturns(vm, version, "string.match('hi', '^%s*$')", 'string | nil')
+    checkReturns(vm, version, "string.match('hi', '^%.?%s*$')", 'string | nil')
+    checkReturns(vm, version, "string.match('hi', '()%f[%w]')", 'integer | nil')
+    checkReturns(vm, version, "string.match('hi', '.*', 9)", 'string | nil')
+    checkReturns(vm, version, "string.match('hi', '.*', math.random(10))", 'string | nil')
+    checkReturns(vm, version, "string.match('hi', string.lower('abc'))", 'any', 'any', 'any', 'any')
+    checkReturns(vm, version, "string.find('abc', '(a)', 1, false)", 'integer | nil', 'integer | nil', 'string | nil')
+    checkReturns(vm, version, "string.gsub('a', '(.)', '%1')", 'string', 'integer')
+    checkReturns(vm, version, "string.gsub('a', '.', {})", 'string', 'integer')
+    checkReturns(vm, version, "('str'):match('()(%a+)')", 'integer | nil', 'string | nil')
+    checkReturns(vm, version, "string.find('str', '()(%a+)')",
+        'integer | nil', 'integer | nil', 'integer | nil', 'string | nil')
+    checkReturns(vm, version, "string.find('str', '()', 1, true)", 'integer | nil', 'integer | nil')
+    checkReturns(vm, version, "string.find('str', 'abc')", 'integer | nil', 'integer | nil')
+    checkReturns(vm, version, "string.find('str', '()', 1, math.random() > 0.5)", 'integer | nil', 'integer | nil', 'integer | nil')
+    checkReturns(vm, version, "string.find('str', string.lower('abc'))", 'integer | nil', 'integer | nil', 'any', 'any')
+    checkPatternReads(vm, [[
+string.gsub('str', '()(%a+)()', function(i, s, j) return i, s, j end)
+]], { 'integer', 'string', 'integer' })
+    checkPatternReads(vm, [[
+local result = ('str'):gsub('%b()', function(s) return s end)
+]], { 'string' })
+    checkPatternReads(vm, [[
+local word, pos = string.match('str', '(%w+)()')
+if word then return pos end
+]], { 'string | nil', 'integer' })
+    checkPatternReads(vm, [[
+local start, finish, word = string.find('str', '(%w+)')
+if start then return finish, word end
+]], { 'integer | nil', 'integer', 'string' })
+    checkPatternReads(vm, [[
+local start, finish, word = string.find('str', '(%w+)', 1, true)
+if start then return finish, word end
+]], { 'integer | nil', 'integer', 'nil' })
+    checkPatternReads(vm, [[
+---@type boolean
+local plain
+local start, finish, word = string.find('str', '(%w+)', 1, plain)
+if start then return finish, word end
+]], { 'boolean', 'integer | nil', 'integer', 'string | nil' })
+end
+
+local function checkSlices(vm, version, unpackName)
+    local function check(code, expected, variadic)
+        code = code:gsub('UNPACK', unpackName)
+        local ast = parse(code, { version = version, jit = version == 'LuaJIT' })
+        lt.assertEquals(ast.errors, {}, code)
+        vm:publish('slice', ast)
+        local statement = ast.first[ast.root]
+        while ast.kind[statement] ~= 'return' do statement = ast.next[statement] end
+        local node = ast.first[statement]
+        if ast.kind[node] == 'read' then
+            local value, ready = vm:evaluate('slice', node)
+            assert(ready, code)
+            lt.assertEquals({ ls.vm.viewValue(value) }, expected, version .. ' ' .. code)
+            return
+        end
+        local pack, complete = vm:evaluateReturns('slice', node)
+        assert(complete and pack, version .. ' ' .. code)
+        local actual = {}
+        for i = 1, pack.n do actual[i] = ls.vm.viewValue(pack[i]) end
+        lt.assertEquals(actual, expected, version .. ' ' .. code)
+        lt.assertEquals(not not pack.variadic, not not variadic, version .. ' ' .. code)
+    end
+    check("return select('#', 1, nil, false)", { 'integer' })
+    check("return select(2, 1, false, nil, 'last')", { 'false', 'nil', '"last"' })
+    check('return select(-2, 1, nil, false)', { 'nil', 'false' })
+    check('return select(-1, 1, nil)', { 'nil' })
+    check('return select(3, 1, 2)', {})
+    check('return select(1)', {})
+    check('return select(2, 1, nil)', { 'nil' })
+    check('return select(0, 1)', { 'any' }, true)
+    check('return select(-3, 1)', { 'any' }, true)
+    check([[
+---@type fun(): ...string
+local read
+return select(2, 0, read())
+]], { 'string' }, true)
+    check([[
+---@type fun(): ...string
+local read
+return select(3, read())
+]], { 'string' }, true)
+    check([[
+---@type integer
+local i
+return select(i, 1, false)
+]], { 'any' }, true)
+    check("return UNPACK({1, false, 'end'}, 2)", { 'false', '"end"' })
+    check('return UNPACK({1, 2, 3}, 2, 2)', { '2' })
+    check('return UNPACK({1, 2}, 2, 1)', {})
+    check('return UNPACK({1, 2}, 0, 3)', { 'nil', '1', '2', 'nil' })
+    check('return UNPACK({1, 2}, -1, 1)', { 'nil', 'nil', '1' })
+    check([[
+---@type [integer, nil, boolean]
+local t
+return UNPACK(t, 2, 3)
+]], { 'nil', 'boolean' })
+    check([[
+---@type string[]
+local t
+return UNPACK(t)
+]], { 'string' }, true)
+    check([[
+---@type string[]
+local t
+return UNPACK(t, 3, 4)
+]], { 'string', 'string' })
+    check('return UNPACK({1, 2}, nil, 1)', { '1' })
+    check('return UNPACK({1, nil, 3}, 2, 3)', { 'nil', '3' })
+    check('return UNPACK({1, 2}, 2, nil)', { '2' })
+    check([[
+local t = { 1, nil, 3 }
+return UNPACK(t, 1, 3)
+]], { '1', 'nil', '3' })
+    check('return UNPACK({})', {})
+    check('return UNPACK({1, 2}, 2147483647, 2147483647)', { 'nil' })
+    check('return UNPACK({1}, -9223372036854775807, 9223372036854775807)', { 'any' }, true)
+    check('return UNPACK({1, 2}, 1, 2147483647)', { 'any' }, true)
+    check([[
+---@type integer
+local i
+return UNPACK({1, 2}, i)
+]], { 'any' }, true)
+    check([[
+---@alias Group [true, integer] | [false, string]
+---@type fun(): (...Group)
+local read
+local ok, data = select(2, 0, read())
+if not ok then return end
+return data
+]], { 'integer' })
+    if unpackName == 'table.unpack' then
+        check([[
+---@alias Group [true, integer] | [false, string]
+---@type fun(): (...Group)
+local read
+local t = table.pack(read())
+t[2] = true
+local ok, data = table.unpack(t, 1, t.n)
+if not ok then return end
+return data
+]], { 'true' })
+        check([[
+local t = table.pack(1, 2, 3)
+t[2] = true
+return table.unpack(t, 2, 2)
+]], { 'true' })
+        check([[
+local t = table.pack(1, nil, false, nil)
+return table.unpack(t, 2, t.n)
+]], { 'nil', 'false', 'nil' })
+        check([[
+---@type fun(): integer
+local read
+local t = table.pack(pcall(read))
+local ok, data = table.unpack(t, 1, t.n)
+if not ok then return end
+return data
+]], { 'integer' })
+    end
+end
+
+local function checkDebugInfo(vm, version, index)
+    local options = {
+        S = 'source short_src what linedefined lastlinedefined',
+        f = 'func',
+        n = 'name? namewhat',
+        l = 'currentline',
+        L = 'activelines?',
+        u = index == 1 and 'nups' or 'nups nparams isvararg',
+        t = index == 5 and 'istailcall extraargs' or 'istailcall',
+        r = 'ftransfer ntransfer',
+    }
+    local defaults = 'Sfnlu'
+    if index >= 2 and index <= 5 then defaults = defaults .. 't' end
+    if index == 4 or index == 5 then defaults = defaults .. 'r' end
+    local function check(args, flags, nullable, dynamic)
+        local code = [[
+---@type thread
+local co
+---@type fun(): integer
+local f
+---@type integer
+local level
+---@type string
+local what
+return debug.getinfo(]] .. args .. ')'
+        local ast = parse(code, { version = version, jit = version == 'LuaJIT' })
+        lt.assertEquals(ast.errors, {}, code)
+        vm:publish('info', ast)
+        local label = version .. ' debug.getinfo(' .. args .. ')'
+        local value, ready = vm:getMainReturn('info')
+        assert(ready, label)
+        local record, present, hasNil, complete = ls.vm.splitNil(value)
+        assert(complete and present, label)
+        lt.assertEquals(hasNil, nullable, label)
+        local expected, actual = {}, {}
+        for flag in flags:gmatch('.') do
+            for name, optional in options[flag]:gmatch('(%w[%w_]*)(%??)') do
+                expected[name] = dynamic == true or optional == '?'
+            end
+        end
+        for _, field in ipairs(assert(ls.vm.getNamedRecordFields(vm, record), label)) do
+            actual[field.name] = field.optional == true
+        end
+        lt.assertEquals(actual, expected, label)
+    end
+    check("f, 'S'", 'S', false)
+    check("0, 'lSSl'", 'Sl', false)
+    check("1, 'nL'", 'nL', false)
+    check("2, 'Sl'", 'Sl', true)
+    check("-1, 'f'", 'f', true)
+    check("level, 'S'", 'S', true)
+    check("co, 0, 'f'", 'f', true)
+    check("co, 1, 'S'", 'S', true)
+    check("co, f, 'u'", 'u', false)
+    check('f', defaults, false)
+    check('1', defaults, false)
+    check('co, level', defaults, true)
+    check('co, f', defaults, false)
+    check('0, nil', defaults, false)
+    check("1, ''", '', false)
+    check('level, what', defaults .. 'L', true, true)
+    check('f, what', defaults .. 'L', false, true)
+    if index == 5 then check("1, 't'", 't', false) end
+end
+
+do
+    local vm = ls.vm.create(true)
+    local template = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/debug.lua'))
+    vm:publish('usage', parse('return debug.getinfo(1)'))
+    for _, index in ipairs { 5, 1, 5 } do
+        local version = runtimes[index]
+        local generated = New 'MetaBuilder' (version, 'en-us', 'utf-8'):compileFile(template)
+        vm:publish('debug', parse(generated, { version = version }))
+        local value, ready = vm:getMainReturn('usage')
+        assert(ready, version)
+        local fields = {}
+        for _, field in ipairs(assert(ls.vm.getNamedRecordFields(vm, value))) do
+            fields[field.name] = true
+        end
+        assert(fields.source)
+        lt.assertEquals(fields.extraargs == true, index == 5, version)
+    end
+end
+
+do
+    local vm = ls.vm.create(true)
+    local template = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/string.lua'))
+    local compiler = New 'MetaBuilder' ('Lua 5.5', 'en-us', 'utf-8')
+    compiler.builtin = { ['string.pack'] = 'disable' }
+    local library = compiler:compileFile(template)
+    assert(not library:find('function string.pack(', 1, true))
+    vm:publish('strings', parse(library))
+    checkReturns(vm, 'Lua 5.5', "string.unpack('z', '')", 'string', 'integer')
+    for _, fmt in ipairs { ('i'):rep(257), ('x'):rep(4097) } do
+        checkReturns(vm, 'Lua 5.5', "string.unpack('" .. fmt .. "', '')", 'any', 'any', 'any', 'any')
+    end
+end
+
 local gcOptions = {
     'collect stop restart count step setpause setstepmul',
     'collect stop restart count step isrunning incremental generational setmajorinc setpause setstepmul',
@@ -171,6 +486,14 @@ for index, version in ipairs(runtimes) do
     end
     vm:flushPublications()
     checkMembers(vm, version, index)
+    checkPatterns(vm, version)
+    checkDebugInfo(vm, version, index)
+    if index >= 3 and index <= 5 then
+        checkReturns(vm, version, "string.unpack('<!4xXi4I2c3d', '')", 'integer', 'string', 'number', 'integer')
+        checkReturns(vm, version, "string.unpack('Xx', '')", 'integer')
+        checkReturns(vm, version, "string.unpack('Xc2', '')", 'any', 'any', 'any', 'any')
+    end
+    checkSlices(vm, version, (index == 1 or index == 6) and 'unpack' or 'table.unpack')
     if version == 'Lua 5.5' then
         checkIteration(vm, [[
 local t = { b = 2, a = 1 }
@@ -261,6 +584,37 @@ for k, v in pairs(t) do end
     if index ~= 3 and index ~= 4 then
         check('math.frexp(8)', 'number', 'integer')
     end
+    check("string.len('abc')", '3')
+    if index >= 2 and index <= 5 then check("rawlen('abc')", '3') end
+    check("tonumber('25')", '25')
+    check("tonumber('2b', 16)", '43')
+    check("debug.getlocal(1, 1)", 'string | nil', 'any | nil')
+    check("debug.getlocal(coroutine.create(print), 1, 1)", 'string | nil', 'any | nil')
+    if index ~= 1 then
+        check("debug.getlocal(print, 1)", 'string | nil')
+        check("debug.getlocal(coroutine.create(print), print, 1)", 'string | nil')
+    end
+    local localTest = parse([[
+local name, value = debug.getlocal(1, 1)
+if not name then return end
+return value
+]])
+    vm:publish('localTest', localTest)
+    local localValue, ready = vm:getMainReturn('localTest')
+    assert(ready, version)
+    lt.assertEquals(ls.vm.viewValue(localValue), 'any', version)
+    check('debug.traceback()', 'string')
+    check('debug.traceback("message")', 'string')
+    check('debug.traceback(42, 1)', 'string')
+    check('debug.traceback(false)', 'false')
+    check('debug.traceback({ data = 42 }).data', '42')
+    check('debug.traceback(coroutine.create(print))', 'string')
+    check('debug.traceback(coroutine.create(print), false, 0)', 'false')
+    local nilMessage = (index == 1 or index == 6) and 'nil' or 'string'
+    check('debug.traceback(nil, 1)', nilMessage)
+    check('debug.traceback(coroutine.create(print), nil)', nilMessage)
+    check('loadfile()', 'function | nil', 'nil | string')
+    check("dofile('unknown.lua')", 'any', 'any', 'any', 'any')
     check('collectgarbage()', 'integer')
     check("collectgarbage('count')", 'number', count)
     check("collectgarbage('step', 1)", 'boolean')
@@ -280,17 +634,18 @@ for k, v in pairs(t) do end
         check('os.execute()', 'boolean')
         check("io.write('')", 'Lua.File | nil', 'string | nil', 'integer | nil')
     end
-    check("io.read('*n')", 'number | nil')
-    check("io.read('*a')", 'string')
-    check("io.stdout:read('*a')", 'string')
-    check("io.read('*l')", 'string | nil')
-    check('io.lines()', 'Lua.LineIterator')
+    check("io.read('*n')", 'number | nil', 'nil | string', 'nil | integer')
+    check("io.read('*a')", 'string | nil', 'nil | string', 'nil | integer')
+    check("io.stdout:read('*a')", 'string | nil', 'nil | string', 'nil | integer')
+    check("io.read('*l')", 'string | nil', 'nil | string', 'nil | integer')
+    local lineIterator = index == 1 and 'Lua.LineIterator' or 'Lua.LineIterator<[]>'
+    check('io.lines()', lineIterator)
     if index == 4 or index == 5 then
         check('math.randomseed(1)', 'integer', 'integer')
-        check("io.lines('a')", 'Lua.LineIterator', 'nil', 'nil', 'Lua.File')
+        check("io.lines('a')", lineIterator, 'nil', 'nil', 'Lua.File')
     else
         check('math.randomseed(1)')
-        check("io.lines('a')", 'Lua.LineIterator')
+        check("io.lines('a')", lineIterator)
     end
     if index >= 3 and index <= 5 then
         check("utf8.offset('ab', 1)", 'integer | nil', index == 5 and 'integer | nil' or 'nil')
@@ -304,20 +659,29 @@ collectgarbage('param', '<??>')
 collectgarbage('incremental', 160, 144, 11)
 collectgarbage('param')
 if type(arg) == '<??>' then end
+local info = debug.getinfo(1, '<??>')
+---@type thread
+local co
+local other = debug.getinfo(co, 1, '<??>')
+local data = io.read('<??>')
+local extra = io.stdin:read('*n','<??>')
 ]], function (marks, uri, scope)
         scope:buildRoots({})
         local root
         for _, item in ipairs(scope.roots) do
             if item.kind == 'builtin' then root = item break end
         end
-        local basic <close> = test.openBuiltin(scope, assert(root).uri / 'basic.lua')
+        local dir = assert(root).uri
+        local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+        local debugLib <close> = test.openBuiltin(scope, dir / 'debug.lua')
+        local ioLib <close> = test.openBuiltin(scope, dir / 'io.lua')
         local file = assert(ls.file.get(uri))
         ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
         assert(scope:awaitSnapshot(uri))
         ---@async
         local function checkOptions(position, options)
             local expected, actual = {}, {}
-            for name in options:gmatch('%w+') do
+            for name in options:gmatch('%*?%w+') do
                 expected["'" .. name .. "'"] = true
             end
             for _, item in ipairs(ls.feature.completion(uri, marks['?'][position][1])) do
@@ -327,6 +691,16 @@ if type(arg) == '<??>' then end
             end
             lt.assertEquals(actual, expected, version)
         end
+        local flags = 'n S l u f L'
+        if index >= 2 and index <= 5 then flags = flags .. ' t' end
+        if index == 4 or index == 5 then flags = flags .. ' r' end
+        checkOptions(4, flags)
+        checkOptions(5, flags)
+        local modes = '*n *a *l'
+        if index >= 2 then modes = modes .. ' *L' end
+        if index >= 3 then modes = modes .. ' n a l L' end
+        checkOptions(6, modes)
+        checkOptions(7, modes)
         checkOptions(1, gcOptions[index])
         local tags = 'nil boolean number string table function thread userdata'
         checkOptions(3, index == 6 and tags .. ' cdata' or tags)

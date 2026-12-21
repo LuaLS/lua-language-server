@@ -80,6 +80,37 @@
 - **THEN** 该入口 SHALL 能直接复用保存的节点，数组元素 SHALL 保留该记录的字段和类型
 - **AND** 快照失效后，该入口 SHALL NOT 通过缓存取得旧节点，重新构造的数组 SHALL 反映新快照的字段和类型
 
+### Requirement: 类型节点统一提供查询与变换方法
+
+别名求值时，宿主 SHALL 以 `Node` 提供类型实参、构造结果和查询结果。`Node` SHALL 提供 `get`、`len`、`literal`、`valueType`、`fields`、`array`、`raw`、`fallback` 和 `signature`。`Field` SHALL 提供 `optional`、`required`、`readonly` 和 `matchesKey`。上下文 `c` SHALL 保留类型实参、节点构造、类型名解析和工作区查询，以及原有查询与变换函数的兼容入口。
+
+#### Scenario: 按键读取元组、数组和记录
+- **GIVEN** 一个含有整数和显式 `nil` 的二元组、一个整数数组和一个具有 `get` 字段的记录
+- **WHEN** 别名用 `get` 按整数或字符串取值，键直接传入或以字面量节点传入
+- **THEN** 元组第二项 SHALL 返回表示 `nil` 的节点，第三项 SHALL 返回 `nil` 和 `missing`
+- **AND** 数组正整数下标 SHALL 返回整数节点，记录的 `get` 字段 SHALL 能与同名方法独立读取
+- **AND** 固定元组的 `len` SHALL 包括末尾的空值，空元组长度 SHALL 为零，长度未知时 SHALL 返回 `nil`
+- **AND** 无法确定的键或宽泛表上无法判定的成员 SHALL 返回 `nil` 和 `unknown`
+
+#### Scenario: 区分未知字面量和已知类型
+- **WHEN** 读取一个值不确定但类型已知为整数的节点
+- **THEN** 类型节点的 `literal` SHALL 返回 `nil`，`valueType` SHALL 返回 `integer`。诊断入口的语法节点 SHALL 也能通过 `valueType` 取得已知值的类型
+- **AND** 已知的空值 SHALL 以字符串 `nil` 表示。无法完成求值时 SHALL 返回空值
+
+#### Scenario: 变换字段并复用结果
+- **WHEN** 对 `fields` 枚举或 `c.field` 构造的字段连续应用只读、可选和必填变换
+- **THEN** 每次变换 SHALL 返回保留其余属性及定义来源的副本，输入字段 SHALL 保持不变
+- **AND** 方法与旧上下文函数生成的字段 SHALL 能交给同一记录构造器使用
+
+#### Scenario: 跨调用复用节点
+- **WHEN** 别名从入口缓存取出上次构造的节点并尝试枚举无法完整取得的字段
+- **THEN** 当前别名求值 SHALL 保持未完成，SHALL NOT 将失败视为空记录
+- **AND** 内层别名返回后，后续节点操作 SHALL 使用外层求值的上下文
+
+#### Scenario: 别名内编辑节点操作
+- **WHEN** 在别名求值块中对类型实参、未重新赋值的局部节点或字段迭代变量请求补全和悬浮
+- **THEN** 编辑器 SHALL 按接收者提供对应方法及其签名，SHALL NOT 将类型节点方法混入诊断入口的语法节点
+
 ### Requirement: 元编程可根据类型实参生成返回类型包
 
 元编程定义的类型别名 SHALL 能根据类型实参产生有序的返回类型包。函数签名在返回值列表中展开该包时，调用结果 SHALL 保留各返回值的位置、数量和类型。标准库与用户声明 SHALL 使用同一机制，VM SHALL NOT 按函数名决定返回值。

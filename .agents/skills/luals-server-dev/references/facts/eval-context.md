@@ -2,6 +2,20 @@
 
 格式：断言 / 证据 / 代码 / 状态。
 
+## DM44 客户端合并前后复测（2026-12-21）
+
+- 断言：在本次客户端原工程上，合入优化后首次全局诊断更快，空闲私有工作集更小，峰值私有工作集和累计 CPU 上升。
+- 证据：[12 轮串行对照](../../../../docs/v4-dm44-merge-20261221.md)。持续补全时每版 4 轮，首诊中位数从 19.32 秒降至 12.06 秒，空闲私有工作集从 301.6 降至 114.6 MiB，峰值从 546.1 增至 605.0 MiB。诊断期间不发补全时每版 2 轮，首诊从 15.63 秒降至 11.36 秒。
+- 反例：新版忙时 487 次补全中有一次耗时 113.98 毫秒。唤醒后首次补全中位数从 5.94 增至 20.20 毫秒。
+- 状态：仅比较 `acb66ec5e` 与 `4e47e7d82` 的整套宿主和脚本，未拆分每项优化的收益。
+
+## 共享快照与本地流分析合并复核（2026-12-21）
+
+- 断言：按节点种类遍历时，签名写入需同时包含普通调用和可选调用，回调索引还需包含字段访问。闭包继承字段事实时不能直接复用旧函数流。
+- 证据：合并 `acb66ec5e` 和 `c475f306a` 后，Windows x64 全量测试通过。`test/vm/signature-writes.lua` 同时覆盖 `@reads` 声明撤回和跨 VM 的同代次写入确认。`test/vm/graph-transfer.lua` 和 `test/feature/diagnostic/parallel.lua` 通过。在本仓库 Insiders 会话从 `script/master.lua` 第 6 行查询全局 `ls` 得到 355 个文件中的 6,055 处引用。
+- 代码：`script/vm/flow.lua`、`script/vm/signature-context.lua`、`script/vm/signature-writes.lua`、`script/feature/references.lua`。
+- 状态：本机集成验证通过。未重复测量万文件样本。
+
 ## 空闲回收与临时快照视图（2026-12-20）
 
 - 断言：闭合求值后可以移除超出预算的独立文件图，快照、声明节点和语义诊断版本仍然有效。只读扫描没有遮蔽的全局裸名时可以逐文件临时展开归档，保持原快照归档状态。
@@ -553,7 +567,7 @@ return result, package.searchpath(42, '?.lua')
 
 - 断言：包装和拆包保留显式 `nil`、`false` 与记录对象身份。联合展平并去重；同型记录保留双方字段来源，不改写输入。
 - 证据：`test/vm/type-value.lua`。实现前缺包装入口；实现后 `--test vm.type-value` 通过。
-- 代码：`script/vm/union.lua` 的 `Custom.Node` 与 `VM.Union`。
+- 代码：`script/vm/custom-node.lua` 的 `Custom.Node` 与 `script/vm/union.lua` 的 `VM.Union`。
 - 扩展运算：交集和差集与注解复用同一套求值。交集得到的显式 `nil` 是完成结果；递归别名导致的未完成结果不转成 `nil` 类型，后续联合和差集也保持未完成。`test/vm/type-value.lua` 覆盖以上区别。
 - 状态：成立；尚未接入别名回调，目标工程语义诊断基线不可测。
 
@@ -568,7 +582,7 @@ return result, package.searchpath(42, '?.lua')
 
 - 断言：静态别名绑定不执行求值体，启用后同参量普通别名和 Custom 结果合并。求值体只收到包装实参及字面量构造，不继承宿主全局环境；运行失败或返回非扩展节点保持未完成，显式 `nil` 仍可完成。替换快照后可求得新结果。
 - 证据：`test/vm/type-value.lua` 覆盖 Union、零参、宿主全局和节点内部字段不可见、默认禁用、非法结果与快照换代。
-- 代码：`script/vm/annotation.lua` 的别名展开，`script/vm/union.lua` 的不透明包装，`script/vm/vm.lua` 的显式执行开关。
+- 代码：`script/vm/annotation.lua` 的别名展开，`script/vm/custom-node.lua` 的不透明包装，`script/vm/vm.lua` 的显式执行开关。
 - 状态：成立；未加入资源限制、模块返回值或编辑器回调，外部语义诊断基线不可测。
 
 ## S26 模块返回值按调用文件解析并保留字段位置
@@ -594,7 +608,7 @@ return result, package.searchpath(42, '?.lua')
 
 - 断言：Custom 求值体通过显式上下文构造数组。直接构造保留联合元素，逐成员映射才生成数组的联合；显式 `nil`、`false` 不丢失，递归输入或单个映射结果未完成时不返回部分结果。宿主全局和节点内部仍不可见。
 - 证据：`test/vm/type-value.lua`。接入前单值数组用例在展开时未完成；接入后专项与当前启用的全量测试通过。
-- 代码：`script/vm/annotation.lua` 注入上下文，`script/vm/union.lua` 包装现有数组构造和联合运算。
+- 代码：`script/vm/annotation.lua` 注入上下文，`script/vm/custom-node.lua` 包装现有数组构造和联合运算。
 - 状态：成立；目标工程语义诊断基线不可测。
 
 ## S30 Custom 字段变换保留定义来源
@@ -608,7 +622,7 @@ return result, package.searchpath(42, '?.lua')
 
 - 断言：`chain` 开启独立变换链，`every` 拆分联合，`result` 合并并返回普通节点。链内数组逐分支构造，链外数组以整个联合为元素；交集先求交，内外链互不影响，不能返回未收尾的链或部分成功的结果。
 - 证据：`test/vm/type-value.lua`。接入前变换链用例未完成；接入后覆盖链内外数组、嵌套、交集、字段来源及未完成传播。
-- 代码：`script/vm/union.lua` 的变换链；字段枚举复用 `script/vm/field.lua`。
+- 代码：`script/vm/custom-node.lua` 的变换链；字段枚举复用 `script/vm/field.lua`。
 - 状态：成立；目标工程语义诊断基线不可测。
 
 ## S32 模块名跳转返回全部匹配
@@ -638,6 +652,13 @@ return result, package.searchpath(42, '?.lua')
 - 断言：回调返回的函数签名可经记录字段反推泛型；记录与单侧索引表交集同时保留具名与索引字段。确定的结构重载优先于裸泛型，不匹配、未知字段及相互竞争的候选分别按对应规则处理。
 - 证据：`test/vm/evaluation.lua`、`test/feature/hover.lua`、`test/feature/diagnostic-vm.lua`。目标工程语义诊断基线不可测。
 - 状态：成立。
+
+## S37 自定义类型节点的读取与复用
+
+- 断言：固定元组的长度包括末尾空值。按下标取出的显式空值仍是节点，变参切片展开后保留各槽位。缺失与未知分别返回 `missing` 和 `unknown`。
+- 反例：入口缓存保留上次创建的布尔节点。再次枚举该节点的字段时，若把失败标志写入创建节点时的上下文，本次别名会错误地得到完成结果。
+- 证据：`test/vm/custom-node.lua`、`test/feature/meta-editor.lua`。`--test vm.custom-node` 和 `--test feature.meta-editor` 通过。
+- 代码：`script/vm/custom-node.lua`、`script/vm/annotation.lua`、`script/metaprogram/editor.lua`。
 
 ## E1 求值期不失效：入口 lock、静默点批量 flush
 

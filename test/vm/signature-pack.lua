@@ -30,6 +30,15 @@ expect(arity .. 'local v = f((empty())); return v', 'number')
 expect(arity .. 'local v = f(one()); return v', 'number')
 expect(arity .. 'local v = f(empty(), 1); return v', 'string')
 
+expect([[
+---@generic T
+---@param value T
+---@return { data: T } result
+local function wrap(value) end
+local data = wrap(42).data
+return data
+]], '42')
+
 local pair = [[
 ---@alias Pair [integer, nil, string]
 ---@type fun(...Pair): (...Pair, boolean)

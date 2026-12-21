@@ -90,9 +90,9 @@ function M.decode(uri)
 end
 
 ---@param uri Uri
----@return string scheme
----@return string authority
----@return string path
+---@return string? scheme
+---@return string? authority
+---@return string? path
 function M.split(uri)
     return uri:match('([^:]*):/?/?([^/]*)(.*)')
 end

@@ -75,10 +75,20 @@ function M.create(param, request)
             generation = vm.generation, epoch = vm.metaEpoch }
         return token
     end
+    local function evaluate(item)
+        if not ls.vm.isCall(vm.files[item.uri].kind[item.id]) then
+            return vm:withEvaluation(ls.vm.evaluateNode, item.uri, item.id, 1)
+        end
+        local pack, complete = vm:evaluateReturns(item.uri, item.id)
+        if not complete or not pack then return nil, false end
+        if pack.signature?.inferredReturnCount == 0 then return nil, true end
+        if item.slot and item.slot > pack.n and not pack.variadic then return nil, false end
+        return ls.vm.selectPackValue(pack, item.slot or 1), true
+    end
     local function resolve(item)
         check(request)
         if not item.done then
-            item.value, item.complete = vm:withEvaluation(ls.vm.evaluateNode, item.uri, item.id, item.slot or 1)
+            item.value, item.complete = evaluate(item)
             item.done = true
         end
         return item.value, item.complete
@@ -130,6 +140,13 @@ function M.create(param, request)
         node.viewCode = function ()
             check(request)
             return textAt(param, uri)?:sub(start+1, finish)
+        end
+        --- 取得当前表达式已知的值类型，无法求值时返回空值。
+        ---@return string?
+        node.valueType = function ()
+            local value, complete = resolve(first)
+            if not complete then return nil end
+            return ls.vm.valueType(value)
         end
         node.viewLiteral = function ()
             local value = resolve(first)

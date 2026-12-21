@@ -6,6 +6,20 @@
 
 ## Requirements
 
+### Requirement: 赋值诊断定位到出错的值或键
+
+赋值类型不匹配时，诊断 SHALL 指向对应的右值表达式。若错误来自禁止写入的键或只读字段，诊断 SHALL 指向左侧的键表达式或字段名。定位 SHALL NOT 改变类型检查的范围、诊断码或等级。
+
+#### Scenario: 多个赋值目标分别对应右值
+- **WHEN** 变量声明、变量重新赋值、字段或下标写入的值类型不相容
+- **THEN** 诊断 SHALL 指向对应右值。对于已保存的表，范围 SHALL 留在当前使用处。新表有明确的内层错误时 SHALL 指向能确定的最内层值
+- **AND** 赋值给带写入类型的访问器时，类型错误 SHALL 指向右值，禁止写入时 SHALL 指向字段名
+
+#### Scenario: 错误来自禁止的键
+- **WHEN** 表的 `never` 兜底明确禁止写入某个键，赋值或直接构造新表时触发该检查
+- **THEN** 诊断 SHALL 指向该键。具名键只标名称，方括号键只标括号内的表达式。同一构造式存在多个明确禁止的键时 SHALL 按源码顺序选择首个
+- **AND** 已声明的字段发生值类型不匹配时，诊断 SHALL 仍指向值
+
 ### Requirement: 表构造式的类型不匹配定位到字段值
 
 赋值、传参或返回新表时，类型不匹配诊断 SHALL 保留原诊断码和外层类型说明。能确定出错字段时，消息 SHALL 从外到内逐层列出字段名或下标、期望类型和实际类型，范围 SHALL 指向最内层能确定的值表达式。
@@ -18,6 +32,14 @@
 #### Scenario: 多个候选的失败路径不同
 - **WHEN** 联合类型的多个分支或多个重载都不接受构造式，并分别指向不同的字段
 - **THEN** 诊断 SHALL 停在有歧义的表层级，SHALL NOT 按候选遍历顺序选择其中某个字段
+
+### Requirement: 回调类型不匹配时展示签名
+
+赋值、传参、返回值及其嵌套字段发生类型不匹配时，诊断 SHALL 对可以取得单一签名的回调显示参数和返回值，并保留可空分支。签名展示 SHALL NOT 改变诊断范围、相容性检查或重载选择。
+
+#### Scenario: 传入要求额外参数的回调
+- **WHEN** 注册接口只提供一个整数参数，传入的回调还要求第二个字符串参数，签名不相容
+- **THEN** 消息 SHALL 列出两边的参数名和类型，范围 SHALL 指向传入的回调
 
 ### Requirement: 类型检查严格度只影响诊断
 
@@ -254,6 +276,19 @@
 - **WHEN** 函数只是互相引用，或已经能证明回调在赋值后才传出
 - **THEN** 语言服务 SHALL NOT 仅因声明早于赋值而给出该提示
 
+### Requirement: 提示实例字段的非空假定
+
+当[未声明的实例字段](../ast-snapshot/spec.md#scenario-可空表达式初始化未声明的实例字段)依赖初始化假定从可空值推断出对外的非空类型时，语言服务 SHALL 在赋值的字段名上给出 `type-assumed-initialized` 提示，说明可通过显式声明可空字段来保留检查。默认仅在已打开文件中显示 `Hint`，不附加 `Unnecessary` 标签。
+
+#### Scenario: 实例读取有原型默认值保证
+- **WHEN** 赋入的值可空，读取时有[确定的原型默认值](../class-fields/spec.md#scenario-清空实例字段后读取原型默认值)
+- **THEN** 语言服务 SHALL NOT 为该写入给出 `type-assumed-initialized` 提示。同一方法中其他依赖初始化假定的字段 SHALL 仍然提示
+
+#### Scenario: 提示与读取独立
+- **WHEN** 其他方法多次读取同一字段，或用户抑制该提示
+- **THEN** 语言服务 SHALL NOT 在读取处重复提示，也不改变任何读点的类型
+- **AND** 显式声明、直接清空、仅有 `nil`、仅有 `any` 或不含 `nil` 的赋值 SHALL NOT 触发该提示
+
 ### Requirement: 通过快速修复抑制诊断
 
 对于支持源码抑制的 Lua 诊断，语言服务 SHALL 在 `textDocument/codeAction` 的 `quickfix` 中提供禁用本行和禁用本文件的编辑。编辑 SHALL 使用当前诊断名称，不修改工作区配置，不为其他来源或未知名称写入注解。
@@ -280,3 +315,12 @@
 - **WHEN** 函数声明了必需的返回值，但存在自然结束的可达路径
 - **THEN** 语言服务 SHALL 默认以 `Warning` 等级报告 `missing-return`
 - **AND** 允许省略全部返回值的签名 SHALL NOT 仅因自然结束收到上述诊断
+
+### Requirement: 按局部变量名排除未使用提示
+
+服务端 SHALL 按声明所在文档读取 `Lua.diagnostics.unusedLocalExclude`。`unused-local` SHALL 对局部变量名执行 glob 匹配，排除命中的名称，并保留对其他名称的检查。
+
+#### Scenario: 通配符与完整名称并用
+- **GIVEN** 排除规则包含 `ll_*` 和 `reserved`
+- **WHEN** 检查未使用的局部变量 `ll_1`、`ll_2`、`ll`、`xx` 和 `reserved`
+- **THEN** `unused-local` SHALL 仅标记 `ll` 和 `xx`

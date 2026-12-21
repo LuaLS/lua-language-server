@@ -3,6 +3,79 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## DM44 工厂补值与表构造器（2026-12-19）
+
+- `cdb53190f` 的固定副本中 `y3/object/runtime_object/timer.lua` 第 168 行悬浮为 `Timer | truly`，执行方法后第 171 行为 `nil | Timer | truly`。按读点核实重赋值来源后，两处均为 `Timer | truly`，只少第 171 行的一条判空。`test/feature/diagnostic-vm.lua` 中清空、可空工厂、第二个可空返回槽、未知调用及 `any` 的反例仍报告。
+- 单独加上表构造器的非空证明后，`LeaderboardCompetitionSystem.lua` 第 1391、1395 行的 `_pendingChallenge` 均由 `table | nil` 变为 `table`。第 1371 行赋值目标仍为 `table | nil`。第 43 行声明只提供可空表，不提供成员类型。减少一条参数不匹配和一条判空。`test/feature/diagnostic/nil-field.lua` 中赋值前的读取仍报告。
+- 代码见 `script/vm/flow-captured-writes.lua`、`script/vm/flow-sources.lua`、`script/vm/semantic.lua`。两轮独立 CLI 会话均完成 1,170 份诊断。
+
+## DM44 全局表字段与回调赋值（2026-12-19）
+
+- 基线 `a65ef44eb`。[固定副本](#dm44-固定字段和回调的判空复核2026-12-19)的独立 CLI 会话完成 1,170 份诊断。`CBaseUIComponent.lua` 第 89、102 行分别在第 86、99 行判断 `m_hDragingUI`。两处实参悬浮均为 `CBaseDragUIComponent` 和 `UI | nil`，仅第二个参数仍有 `type-param-mismatch`。第 117、118 行分别赋值后，第 134 行悬浮为 `CBaseDragUIComponent` 和 `UI`，两个参数都未报告。
+- `DecomposeFormUI.lua` 第 628、646 行创建弹窗。第 632、637、650、655 行的 `self._activePopup` 悬浮均为 `CUIConfirmPopup`，不再报告判空。`CUIConfirmWindow.lua` 第 245、253 行定义的两个注册方法把回调保存到字段，形参均只写了 `function`。这四处不能证明回调执行时字段仍非空。
+- [收窄用例](../../../../../test/vm/narrowing.lua)中的点号与固定下标保留同一判空。局部遮蔽、替换全局表、切换环境和动态键写入后仍含 `nil`。[回调诊断](../../../../../test/feature/diagnostic-vm.lua)中的延迟形参、只在部分路径赋值、赋值可能为空、回调内清空和换表均仍报告。代码见 `script/vm/flow.lua`、`script/vm/flow-sources.lua` 和 `script/vm/semantic.lua`。
+
+## DM44 原始字段读取后的补值（2026-12-19）
+
+- 同一固定副本的 CLI 会话中，`y3/util/custom_event.lua` 第 41 行的 `rawget` 悬浮返回 `EventManager | nil`。第 42 行分支内对 `custom_event_manager` 赋值时悬浮为 `EventManager`。第 51 行读取字段时悬浮为 `EventManager | nil`，该文件只报告此处一条 `type-need-check-nil`。
+- 加入 `@reads` 后，独立 CLI 会话完成 1,170 份诊断。第 51 行悬浮为 `EventManager`，该文件零诊断。`test/vm/signature-writes.lua` 使用真实标准库模板，并验证跨文件别名在依赖文件撤回和重新加入注解后依次为 `string`、`string | nil`、`string`。
+- `test/feature/diagnostic/nil-field.lua` 覆盖缺值补齐、参数换序、点号与冒号、同一接收者的连续检查和回调。不同对象、键不符、未知键、同名遮蔽、空值分支、重绑及写入后仍报告。`test/vm/narrowing.lua` 验证全局接收者以及原始读取为空时普通字段仍可非空。实现见 `script/vm/signature-reads.lua`。
+
+## DM44 内联回调和延迟执行属性（2026-12-19）
+
+- 独立 CLI 会话完成固定副本的 1,170 份诊断。按文件、位置和诊断码复核[原来的 29 处](#dm44-固定字段和回调的判空复核2026-12-19)，先前解决的 15 处未恢复，9 处回调内的判空消失，另 5 处边界保留。`CBaseAbility.lua` 第 1025 行、`CBaseUIComponent.lua` 第 89、102、129、134、561、622 行、`MercSystem.lua` 第 1574、1803 行和 `LongPressRepeatHelper.lua` 第 161 行的回调字段悬浮均为 `function`。
+- `CBaseUIComponent.lua` 第 89、102、134 行各新增两个参数不匹配。第 89、134 行实测悬浮为 `CBaseDragUIComponent | nil` 和 `UI | nil`。全局表 `UIDragHelper` 在 `game2/ts_lib/lib/UIDragHelper.lua` 第 5、6 行将两字段声明为可空。第 86、99 行只检查第一个字段，第 117、118 行给两字段赋值。此次局部接收者的判空传递不涉及全局表。
+- `test/feature/diagnostic/nil-field.lua` 对照普通和延迟形参，覆盖点号、冒号、可选调用、别名、泛型、变参、按字面量选取的重载、嵌套闭包和写入失效。`test/feature/diagnostic-vm.lua` 中同一方法的普通内联调用不再报告，明确延迟时仍报告。`test/feature/partial-signature.lua` 的悬浮和签名帮助都保留 `(deferred)`。
+
+## DM44 固定字段补值与循环回边（2026-12-19）
+
+- 同一[固定副本](#dm44-固定字段和回调的判空复核2026-12-19)的 CLI 会话完成 1,170 份诊断。逐文件核对原来的 29 个位置，7 处同函数内判空或补值、2 处写入动态子项和 6 处循环读取均不再报告。9 处回调以及其余 5 处仍报告。
+- 逐点读取悬浮。`log.lua` 第 216、217、220 行均为 `file*`，`c2s.lua` 第 212 行为 `RPC.Error`，`event_manager.lua` 第 73 行为 `LinkedTable`。`projectile.lua` 第 191、214 行为 `Unit | Player`，填入 `Player` 并未把原本可能存在的 `Unit` 排除。
+- `event.lua` 第 62、70 行均为 `{ [any]: LinkedTable }`。`class.lua` 第 741、747、753 行均为 `{ [string]: boolean }`。`AchievementCompUI.lua` 第 66 行为 `table`，`BattlePassFormUI.lua` 第 258 行为 `table[]`，`ElkEquipTracker.lua` 第 339 行为 `{ [string]: string }`。对照 `CBaseUIComponent.lua` 第 89 行的回调内方法仍为 `function | nil`。
+- `test/feature/diagnostic/nil-field.lua` 中同一表达式内的普通调用和声明写入的函数别名分别保留、撤销字段非空性。直接改写动态键、通过局部别名或指回父表的字段清空、循环内重绑与迭代器清空仍报告。复制前检查与写入不在同一张表时仍报告。`test/vm/narrowing.lua` 和 `test/feature/diagnostic-vm.lua` 覆盖比较结果跨普通调用只排除空值，不能继续将混合类型当作表。
+
+## DM44 固定字段和回调的判空复核（2026-12-19）
+
+- `7c79f987b` 的 DM44 固定副本有 598 条警告，其中 549 条为 `type-need-check-nil`。以下均为副本行号。用独立 CLI 会话读取诊断和悬浮，另用 Insiders 原工程会话按源码行和诊断码核对。筛选的 29 个位置均能在两边找到，包含 28 条判空和 1 条参数不匹配。下列计数是复现数，不代表全是误报。
+- 同一函数的守卫或补值后仍被判空，共 7 处。`y3/tools/log.lua` 第 198 行为空就返回，第 216、217 和 220 行读 file 仍带 nil。第 218 行的清空在前两次读取之后，第 220 行在另一分支。`c2s.lua` 第 209 行判断 data.error，第 210 和 211 行为 RPC.Error，第 212 行在同一分支又带 nil。`y3/util/event_manager.lua` 第 69–71 行按需创建 stack_list，create 悬浮只返回 LinkedTable，第 73 行仍可空。`y3/object/editable_object/projectile.lua` 第 177–179 行为空时填入 get_by_id 的返回值，悬浮声明返回 Player，第 191、214 行仍为 Unit、Player 或 nil。
+- 动态下标和循环共 8 处。`y3/util/event.lua` 第 59、60 行父表 triggers_custom 已不含 nil，写入动态子项后第 62 行再次可空，triggers_with_args 在第 70 行同样报告。`y3/tools/class.lua` 第 725 行创建 extendsKeys，第 741、747、753 行在循环内报告。`AchievementCompUI.lua` 第 53 行把 table 赋给 _cfg，第 66 行在循环内为 table 或 nil。`BattlePassFormUI.lua` 第 254 行为空就返回，第 256 行 _creationQueue 为 table[]，第 258 行循环内又带 nil。第 269 行写入另一字段的动态下标，队列本身的清空在循环后。`ElkEquipTracker.lua` 第 330 行检查快照类型，第 339 行在循环内报告。
+- 外层检查回调字段、内层通过 SafelyCall 调用共 9 处。`CBaseAbility.lua` 第 1025 行，`CBaseUIComponent.lua` 第 89、102、129、134、561、622 行，`MercSystem.lua` 第 1574、1803 行。`game2/ts_lib/lib/Util.lua` 第 26–31 行直接调用或用 pcall 调用传入函数。该行为来自项目实现。仅从回调形参类型无法推断任意函数会立即执行回调。
+- 另 5 处保留边界。`custom_event.lua` 第 51 行通过 rawget 判断后补值。`LeaderboardCompetitionSystem.lua` 第 1391、1395 行在广播事件后读取 _pendingChallenge，另一段代码可能清空该字段，参数还有独立的整数约束。`timer.lua` 第 168 行 timer 不含 nil，第 171 行在调用 execute 后又带 nil。`AchievementBroadcastUI.lua` 第 82–84 行长度判断和移除首项之间有另一次方法调用。
+- 对照：`UIBase.lua` 用空路径查询根节点时，`y3/object/scene_object/ui_prefab.lua` 第 63–68 行声明返回可空 UI 且确有返回 nil 的分支。`y3/ui_framework/share.lua` 第 9–10 行将 event 和 uiMgr 声明为可选，初始化在另一个模块。不能只凭同一字段有多处诊断推定全部误报。
+
+## 未声明实例字段的可空初始化（2026-12-19）
+
+- `test/vm/field-narrow.lua` 的 nullable 中，函数体有显式空值返回分支。改前，跨文件读到 Dog 或 nil。改后，先查外部读到 Dog，再查调用结果和写入后的读点仍为 Dog 或 nil。非空覆盖后为 Dog，条件写回后为 Dog 或 nil。补上可空字段声明再撤回时，外部读点随之更新。
+- 同一套件的 slots 和 field-boundaries 覆盖多返回值、别名、仅返回 nil、假值、字符串下标、普通表和静态赋值。`test/feature/diagnostic/nil-field.lua` 的可空参数和工厂调用保留局部检查，跨方法按非空读取。这项结果更新了下一节对可空调用的记录。
+- `test/feature/diagnostic-vm.lua` 中，只有无声明的可空写入在字段名称处收到 `type-assumed-initialized`，没有不必要代码标记。继承声明、另一次写入上的类型注解、直接清空和静态赋值均未触发提示。单行抑制后其他方法依然按非空读取。
+- DM44 固定副本中，`AchievementBroadcastUI.lua` 第 23 行的 `_noticeRoot` 悬浮为 UI 或 nil，第 125 行为 UI。`UIBase.lua` 第 11 行的 `get_child` 仍返回 UI 或 nil。`CBaseUnit.lua` 第 43 行给 `_cfg` 声明了可空类型，`MonsterActor.lua` 第 312 行仍为 table 或 nil。
+
+## 未注解类字段的直接清空（2026-12-19）
+
+- `test/vm/field-narrow.lua` 的 Shelter 中，其他文件及另一个方法读到 Dog。同一实例在清空前、清空后和恢复后分别读到 Dog、nil 和 Dog。另一实例仍为 Dog。补上显式可空字段后外部读取变为 Animal 或 nil，撤回后恢复 Dog。
+- `test/feature/diagnostic/nil-field.lua` 中，未注解字段的直接赋空不再影响其他方法，即使只在条件分支内填值、存在跳转或提前退出。可空函数返回值在隐式接收者和普通形参上都要求判空。`test/vm/evaluation.lua` 的显式递归声明仍保留原有契约。
+- `script/vm/class-field.lua` 合并类字段时不采纳直接赋空的字面量。`script/vm/class-initializer.lua` 对未注解字段按当前读点的接收者和可达写入叠加清空。条件清空、清空后部分路径恢复均保留空值，所有路径填入 Dog 后恢复 Dog。下节为采用此规则前的阶段性记录。
+
+## 类方法内覆盖初始空值（2026-12-19）
+
+- `test/vm/field-narrow.lua` 中，初次写入 nil 后用字符串下标写入 Dog。改前另一文件的形参读到 Dog 或 nil，另一方法的隐式接收者读到 nil。改后两者均为 Dog，当前方法内仍先读到 nil 再读到 Dog。加入提前返回后两者均为 Dog 或 nil，撤回修改后跨文件读取恢复为 Dog。
+- `test/feature/diagnostic/nil-field.lua` 中条件填值、跳转、重绑、可空实参、其他方法清空与显式可空字段仍报告。`test/vm/field-narrow.lua` 的子类实例在另一方法中仍读到基类声明的 Animal 或 nil。
+- `script/vm/class-initializer.lua` 使用同名写入和已有可达返回点判断覆盖。`script/vm/class-field.lua` 在合并未注解的类字段值时跳过被覆盖的占位。`script/vm/field.lua` 在原始表查询有其他写入、值未确定时让隐式接收者复用类字段查询。
+
+## 普通调用后的固定字段非空性（2026-12-19）
+
+- `test/feature/diagnostic/nil-field.lua` 中，控件判空后连续调用方法、给字段补值后调用普通函数、把接收者作为实参都不再报告。直接置空、重绑、捕获重绑、稳定局部函数改写同名键及 `@writes` 命中同名键或动态键仍报告。数字、布尔和字符串的不同键不会清除原字段的判空结论。
+- `test/vm/narrowing.lua` 验证同一表达式中的读取顺序、短路和可选调用。`test/vm/field-narrow.lua` 中字段写入 Dog 后直接读取为 Dog，普通调用后为 Animal，改前此处为 Animal 或 nil。`test/feature/diagnostic-vm.lua` 中延后初始化的计时器在判空后连续使用时不再报告第二次读取缺字段。
+- `script/vm/flow.lua` 仅传递非空性。普通调用前的具体子类、真假和字面量不能借此延续。下文较早记录的普通调用使字段判空失效属于当时行为。捕获变量、数组长度、类型比较的反例仍保留。
+
+## 普通字段在分支合流后的非空性（2026-12-19）
+
+- 证据：`test/feature/diagnostic/nil-field.lua` 中隐式 self 的队列、等价的点号与字符串下标、非空工厂与可调用字段，改前误报四处，改后无判空诊断。别名声明的可空字段也按读点排除 nil。固定数字下标、记录短路补值与普通构造器初值见同一套件和 `test/feature/constructor.lua`。
+- 反例：可能跳过写入的分支、可空工厂、其他实例写入、未知调用、动态键、重绑、再次写空和分离的读写声明均保留检查。函数入口的 while 只在循环体中赋值时，改前漏报，改后读取仍可为空。
+- 证据：`test/vm/field-narrow.lua` 中原有 Animal 或补入 Dog 的路径汇合后读取 Animal。另一实例在写入前仍为 Animal 或 nil。不同分支各写入 Dog 和 Cat 时，读取不带 nil，也不会选其中一条路径的子类。
+- 证据：`test/feature/diagnostic/nil-field.lua` 的 register 在回调内补齐捕获变量。改前立即访问仍报告，改后仅可空工厂、可空的第二返回槽和可能重置变量的调用之后报告。
+- 代码：`script/vm/flow.lua` 按绑定和固定键回溯，全部路径共用 12 条前驱边的上限。`script/vm/semantic.lua` 按读点求值并核对非空来源。合流结果只用于判空，单一写入的子类推断仍走原路径。
+
 ## 命名类的正常返回断言（2026-12-19）
 
 - 证据：`test/vm/narrowing.lua` 中 requireSummon 声明参数为 Unit，正常返回约束为 Summon。修复前 Unit 的第二次读取变成 never。修复后 Unit、Summon、any 和 Hero 与 Summon 的联合都得到 Summon，派生类 Pet 仍为 Pet。无交集的单独 Hero 按既有矛盾断言策略保留原值。
@@ -25,6 +98,14 @@
 - 状态：未满足（open）。直接写入后以同一键读取会丢失已知写入。尚未改动求值逻辑。
 - 后续验证：`test/vm/field-key.lua` 的七种键均保留同一稳定绑定的最后一次必经写入，清空得到 nil。其他可能相同的键、分支、重绑和捕获写入保留多个可能值。DM44 同一位置的实际返回值从 nil 变为 function，仍与声明的具名回调类不匹配。
 
+## 字面量重载的基础守卫（2026-12-19）
+
+- 证据：`test/vm/type-guard.lua`。改前，局部 Unit 在判断无参方法返回真后仍为 Unit，绑定到原表的 self 仍为 table。改后，两者都收窄为 Hero。单向保证的失败分支保留原值。以 Knight 或 Pet 为输入，成功时保留 Hero 的子类 Knight，失败时仍允许两者。完整的二选一签名能区分两支。普通函数、显式接收者、固定字段、取反、短路和稳定闭包各有用例。
+- 反例：子类列表未覆盖基类、额外的宽布尔返回、直接判断含字符串的重载、保存结果再判断和 65 条布尔重载都保留原类型。重绑、捕获写入和字段覆盖不沿用旧结论。
+- 证据：`test/feature/type-guard.lua`。改前，判断成功和未保证成功的分支各有一条方法可空警告。初次实现消除前者后，悬浮仍显示基类。改后只有成功分支显示 Hero 并提供专属方法 counter，另一支仍提示方法可能为空。
+- DM44 固定副本的独立 stdio 会话中，只在内存文档替换 `_base.lua` 中 `IsHero` 的宽返回声明，分别声明英雄返回真、基础实体返回假。`CBaseUnit.lua` 第 1144 行的 self 从 CBaseUnit 变为 CBaseUnit_Hero，冒号补全从 99 项变为 151 项，新增 SetSeatBillboard，反击方法不再可空。额外保留宽返回或撤销重载后，基类悬浮和原警告均恢复。撤销后补全恢复 99 项。
+- 状态：下节中直接调用的字面量重载反推已接入。泛型索引反查、多参数标签选择和保存结果后的判断仍未接入。
+
 ## 三种类型标签声明与方法判断（2026-12-19）
 
 - 断言：`a8122ebcf` 上，用 `test/include.lua` 的三份声明替换同名局部函数 `classify` 的签名。参数为 `number | string` 时，直接比较调用结果与数字标签，只有 `type` 重载版的两支分别得到 `number` 和 `string`。换成 `any`，仅重载版在相等侧得到 `number`。先把结果存到局部再比较，三版均未收窄原参数。
@@ -34,7 +115,7 @@
 - 边界：按标签查类后用对应类映射到 `true`、Unit 映射到 `false`。询问英雄标签时，Hero 和 Unit 得到 `true | false`，Pet 和第三个独立子类 Npc 得到 `false`。换成从 Hero、Pet 的联合中减去对应类来映射 `false`，Hero 得到 `true`，Npc 得到 `nil`。标签超出声明或传入普通字符串时有参数不匹配诊断。
 - 用途对照：独立 LSP 用例模拟 `script/class.lua` 的 `isInstanceOf`，用泛型 T 绑定对象、反引号泛型 C 绑定目标类名，返回 `{ [C]: true, [any]: false }[T]`。目标为 Hero 时，Pet 得到 `false`，Hero、Hero 的子类和 Unit 得到 `true | false`。传入空值时推成 `nil`，与实现的 `false` 不符。传入 Hero 与未解析的类名时得到 `any`，动态字符串得到 `true | false`。未修改类库。
 - 代码：`script/vm/flow.lua` 的 `comparisonSubjectOf` 排除冒号及多实参调用，`script/vm/signature-overload.lua` 的 `eachLiteralOverload` 只接受单基础类型形参与单字面量返回。历史对照见 `688e8c889` 的 `test/coder/flow.lua` 第 799、829、859 行，属于旧版预期。
-- 状态：实测现状。查表与方法判断的反向收窄未满足（open）。本轮未修改 VM。
+- 状态：此项为预研前的基线。后续进展见[字面量重载的基础守卫](#字面量重载的基础守卫2026-12-19)。
 
 ## 单实参重载检查固定字段（2026-12-19）
 
@@ -1300,3 +1381,14 @@
 - 基线 `8c532f5b7`。在 [nil-field](../../../../../test/feature/diagnostic/nil-field.lua) 的方法里，执行无条件返回后，即使对可空字段先判空再读取，仍然报告该字段需要检查。共享语句可达性后不再报告。关闭 `unreachable-code` 仍不报告。
 - `goto` 跳过的可空函数调用不再报告。标签后的可空接收者仍然报告。外层不可达语句内定义的函数仍然报告自己可达的可空访问，内部无条件返回后的读取不报告。
 - 同一份 DM44 副本重新检查，前后仅 `CharacterSelectionUI.lua` 第 238 行的 `type-need-check-nil` 消失。悬浮、补全样本和原有不可达区间均未变化。
+
+## 实例字段回退到原型默认值（2026-12-19）
+
+- 基线 `62d6ac5ce`。[字段读点测试](../../../../../test/vm/field-narrow.lua)中，原型初值为 `false`，写入可空的真值、清空、再写入真值，三次读取原先分别为 `false | nil | true`、`nil`、`false | true`。修复后分别为 `false | true`、`false`、`true`。
+- 同一套件验证只用类工厂声明、跨文件读取和撤回、另一实例、条件覆盖及第二个返回槽。原型赋值受条件控制、被清空、来源可空或只有普通类声明时，清空后仍读到 `nil`。显式可选的布尔字段仍含 `nil`。
+- [判空](../../../../../test/feature/diagnostic/nil-field.lua)与[初始化提示](../../../../../test/feature/diagnostic-vm.lua)分别核对同一个选项写入两个字段。只有无默认值的字段报告。DM44 副本 `y3/tools/log.lua` 第 27 行给原型设置时钟，第 105 行写入可选项，第 135 行的判空警告已撤回。
+
+## 数值标签和重置后的空表读取（2026-12-20）
+
+- 证据见 `test/vm/narrowing.lua` 和 `test/feature/stdlib-text.lua`。输入为可空数字时，整数、浮点和空值三个重载原先不足以证明覆盖。现在按对应标签分别收窄为整数或浮点，去掉浮点重载则保留原类型。代码见 `script/vm/signature-overload.lua`。
+- `test/feature/diagnostic-vm.lua` 中给 Bucket 增加独立的重置方法后，整数与可空数字下标两处读取都额外报告判空。`script/vm/field.lua` 核对相同的隐式接收者绑定后，两条撤回，同名字段属于 Empty 时仍报告。DM44 固定副本对应的 `SpawnMonster.lua` 第 279 行与 `RaidComponent.lua` 第 267 行也撤回。

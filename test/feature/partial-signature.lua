@@ -44,6 +44,20 @@ check('return', '')
 check('return nil, false', '\n  -> nil\n  2. false')
 
 TEST_FRAME([[
+---@param (deferred) f fun()
+local function schedule(f) end
+<?schedule?>(function () end)
+]], function (marks, uri, scope)
+    local offset = marks['?'][1][1]
+    local doc = assert(scope:getDocument(uri))
+    local hover = assert(ls.feature.hover(uri, offset))
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, offset + 9))
+    for _, label in ipairs { hover.value, help.signatures[1].label } do
+        assert(label:find('function schedule((deferred) f: ', 1, true), label)
+    end
+end)
+
+TEST_FRAME([[
 local result = Catalog.<?lookup?>('vm', Catalog.path)
 local wrong = Catalog.lookup(42, '?.lua')
 return result, wrong
@@ -286,3 +300,62 @@ legacy(<??>)
     local doc = assert(scope:getDocument(uri))
     assert(not ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][1][1]))
 end)
+
+---@async
+local function checkHints(source, expected, arrayMode, semicolonMode)
+    TEST_FRAME(source, function (marks, uri, scope)
+        local doc = assert(scope:getDocument(uri))
+        local task <close> = ls.task.create()
+        local first = marks['?']?[1]?[1] or 0
+        local last = marks['?']?[1]?[2] or #doc.text
+        local hints = ls.feature.calls.hints(scope, uri, assert(doc.ast), first, last, task)
+        lt.assertEquals(#hints, #expected, source)
+        for i, label in ipairs(expected) do
+            lt.assertEquals(hints[i].offset, marks['!'][i][1], source)
+            lt.assertEquals(hints[i].text, label, source)
+        end
+    end, {
+        ['Lua.hint.enable'] = true,
+        ['Lua.hint.arrayIndex'] = arrayMode,
+        ['Lua.hint.semicolon'] = semicolonMode,
+    })
+end
+
+checkHints('return {1,2,3}', {})
+checkHints('return {<!!>1,<!!>2,<!!>3,<!!>4}', { '[1]', '[2]', '[3]', '[4]' })
+checkHints('return {<!!>1,x=2,<!!>3}', { '[1]', '[2]' })
+checkHints('return {[4]=1,<!!>2}', { '[1]' })
+checkHints('return {1,<?<!!>2,?>3,4,5,6,7,8,9,10}', { '[02]' })
+checkHints('return {<!!>1}', { '[1]' }, 'Enable')
+checkHints('a={1,2,3,4} b()', {}, 'Disable', 'Disable')
+checkHints('a()<!!> --[[;]] b(); c()\nd()', { ';' })
+checkHints('do a()<!!> b() end<!!> c()', { ';', ';' })
+checkHints('a()<!!> -- ;\n---@type number\nlocal x=1 --[[text]] ;\nb()<!!>', { ';', ';' }, nil, 'All')
+checkHints('a() <?b()<!!> c()?> d();', { ';' }, nil, 'All')
+checkHints('if a then b()<!!> else c(); end<!!>', { ';', ';' }, nil, 'All')
+checkHints('a(); -- text', {}, nil, 'All')
+checkHints('a()<??>', {}, nil, 'All')
+
+TEST_FRAME('a={"😀",1} b()', function (_, uri, scope)
+    local harness = require 'test.lsp.harness'
+    require 'language-server.capability.language-features.calls'
+    local params = {
+        textDocument = { uri = uri },
+        range = { start = { line = 0, character = 7 }, ['end'] = { line = 0, character = 14 } },
+    }
+    assert(not harness.invoke('textDocument/inlayHint', params, 'utf-16'))
+    assert(not harness.invoke('$/requestHint', params, 'utf-16'))
+    scope.config:set(scope.uri, 'Lua.hint.enable', true)
+    local hints = harness.invoke('textDocument/inlayHint', params, 'utf-16')
+    lt.assertEquals(#hints, 2)
+    lt.assertEquals(hints[1].label, '[2]')
+    lt.assertEquals(hints[1].position, { line = 0, character = 8 })
+    lt.assertEquals(hints[1].paddingRight, true)
+    lt.assertEquals(hints[2].label, ';')
+    lt.assertEquals(hints[2].position, { line = 0, character = 10 })
+    lt.assertEquals(hints[2].paddingRight, false)
+    lt.assertEquals(harness.invoke('$/requestHint', params, 'utf-16'), {
+        { pos = hints[1].position, kind = 0, text = '[2] ' },
+        { pos = hints[2].position, kind = 0, text = ';' },
+    })
+end, { ['Lua.hint.enable'] = false, ['Lua.hint.arrayIndex'] = 'Enable' })

@@ -145,7 +145,24 @@ Suppose the parent sets `diagnostics.disable` to `["unused-local", "unused-funct
 
 `...` places inherited items at that position. `- ...` drops them. A space after `+` or `-` marks an add or remove operation. `+ ...` adds a literal `...`. Duplicate entries keep their first position.
 
+## Hover, completion and hints
+
+- `hover.enable` turns hover on or off. `hover.viewString` previews decoded escape sequences. `hover.viewStringMax` limits the preview in UTF-8 bytes. `hover.viewNumber` controls number previews.
+- `hover.previewFields` shows up to 20 fields by default. Set it to `0` to hide the field preview or `-1` to show all fields.
+- `hover.maxTypes` (formerly `hover.enumsLimit`, still accepted) shows up to 10 non-`nil` union members by default. Any `nil` member stays visible. Set it to `-1` to show all members.
+
+Hover shows how many fields or types remain. Clients that support detail levels can expand and collapse the preview in steps. Transparent aliases expand automatically. Ordinary aliases keep their names. Expanding the hover adds the underlying type below the original line. LuaLS still accepts `hover.expandAlias` but ignores it.
+
+`completion.showParams` controls parameter names in suggestion labels. Hiding them merges plain suggestions with the same name. `completion.callSnippet` still controls what gets inserted. `completion.displayContext` adds up to the given number of lines of function source to the documentation. The default is `0` (off). LuaLS skips source previews for meta files. `completion.autoRequire` has no effect yet.
+
+When `hint.enable` is on, you can adjust two more settings.
+
+- `hint.arrayIndex` defaults to `Auto`. It shows indices for four or more list items or when the table also has explicit keys. `Enable` includes short lists. `Disable` hides indices. Explicit keys do not count toward the index.
+- `hint.semicolon` defaults to `SameLine`. It shows missing semicolons between statements on the same line. `All` includes the ends of lines and blocks. `Disable` hides these hints.
+
 ## Diagnostics
+
+`diagnostics.unusedLocalExclude` skips `unused-local` for variable names matching a glob such as `_*`.
 
 ```json
 {

@@ -188,6 +188,18 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
     end
 
+    ---@param opening integer
+    ---@return integer attributes
+    ---@return integer finish
+    local function parseAttributes(opening)
+        tokens:next()
+        local attributes = add('cat-attributes', opening, opening + 1)
+        local ending = list(attributes, nil, opening + 1, function () return identifier('cat-attribute') end)
+        ending = expect(')', 'expected-cat-attribute-end', ending)
+        guide.setRange(ast, attributes, opening, ending)
+        return attributes, ending
+    end
+
     ---@param kind string
     ---@param requireName boolean
     ---@param bareType? boolean
@@ -199,6 +211,11 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
         local start = offset + position
         local finish = start
+        local attributes
+        if token == '(' and requireName and (kind == 'cat-param-entry' or kind == 'cat-param') then
+            attributes, finish = parseAttributes(start)
+            token, tokenKind, position = peek()
+        end
         local key
         local mode
         local pack
@@ -226,7 +243,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
             mode = 'pack'
         elseif token == '...' then
             key = identifier('cat-entry-name')
-            finish = start + #token
+            finish = offset + position + #token
             mode = (kind == 'cat-return-entry' or kind == 'cat-return') and 'spread' or 'variadic'
             local packName, packKind, packStart = tokens:peek()
             if  (kind == 'cat-param-entry' or kind == 'cat-param')
@@ -248,6 +265,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 finish = keyFinish
             end
         elseif requireName then
+            if attributes then
+                report('expected-cat-type', token, position and offset + position or finish)
+            end
             return nil
         end
         local optional = key and consume('?')
@@ -306,6 +326,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
         if pack then
             ast.next[pack] = value
+        end
+        if attributes then
+            append(nodeId, value or pack or key, attributes)
         end
         return nodeId
     end
@@ -579,14 +602,9 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     local finish = start + #tag
     local attributes
     local following, _, followingStart = tokens:peek()
-    if following == '(' and (offset + followingStart == finish or tag == 'enum' or tag == 'class' or tag == 'field') then
-        tokens:next()
-        local opening = offset + followingStart
-        attributes = add('cat-attributes', opening, opening + 1)
-        local ending = list(attributes, nil, opening + 1, function () return identifier('cat-attribute') end)
-        ending = expect(')', 'expected-cat-attribute-end', ending)
-        guide.setRange(ast, attributes, opening, ending)
-        finish = ending
+    if  following == '(' and tag ~= 'param'
+    and (offset + followingStart == finish or tag == 'enum' or tag == 'class' or tag == 'field') then
+        attributes, finish = parseAttributes(offset + followingStart)
     end
     local classAnnotation
     local previous
@@ -799,10 +817,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         end
     elseif tag == 'cast' then
         parseCast()
-    elseif tag == 'writes' then
+    elseif tag == 'reads' or tag == 'writes' then
         addChild(identifier('cat-entry-name'))
         addChild(identifier('cat-entry-name'))
-        addChild(expression(1))
+        if tag == 'writes' then addChild(expression(1)) end
     elseif tag == 'declareclass' then
         addChild(identifier('cat-entry-name'))
     elseif tag == 'async' then

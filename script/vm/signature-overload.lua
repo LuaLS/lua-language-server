@@ -477,15 +477,20 @@ local function signaturePack(signature, side)
     return pack
 end
 
+local maxGuardOverloads = 64
+
 ---@param callee? VM.Value
----@param visit fun(parameter: VM.Value?, result: VM.Value?)
+---@param visit fun(parameter: VM.Value?, result: VM.Value?, basic?: string)
+---@param allowClasses? boolean
+---@param booleanTest? boolean
 ---@return boolean
-local function eachLiteralOverload(callee, visit)
+local function eachLiteralOverload(callee, visit, allowClasses, booleanTest)
     if not ls.vm.isOverloadSet(callee) then
         return false
     end
     ---@cast callee VM.OverloadSet
-    if #callee.signatures < 2 then
+    local count = #callee.signatures
+    if count < 2 or booleanTest and count > maxGuardOverloads then
         return false
     end
     for _, signature in ipairs(callee.signatures) do
@@ -497,14 +502,15 @@ local function eachLiteralOverload(callee, visit)
         end
         local parameter = parameters[1]
         local name = ls.vm.valueType(parameter)
-        if not ls.vm.isBasicType(name) or not ls.vm.sameTypeMember(parameter, ls.vm.typeValue(name)) then
+        local basic = ls.vm.isBasicType(name) and ls.vm.sameTypeMember(parameter, ls.vm.typeValue(name))
+        if not basic and (not allowClasses or count > maxGuardOverloads or not ls.vm.asType(parameter)?.classes) then
             return false
         end
         local result = returns[1]
-        if type(result) == 'table' then
+        if type(result) == 'table' or booleanTest and type(result) ~= 'boolean' then
             return false
         end
-        visit(parameter, result)
+        visit(parameter, result, basic and name or nil)
     end
     return true
 end
@@ -532,16 +538,21 @@ end
 ---@param argument? VM.Value
 ---@param literal VM.FlowKey
 ---@param equal boolean
+---@param booleanTest? boolean
 ---@return VM.Value? constraint
 ---@return boolean complete
-function ls.vm.comparedCallParameter(callee, argument, literal, equal)
+function ls.vm.comparedCallParameter(callee, argument, literal, equal, booleanTest)
     local allowed, matched = ls.vm.createUnion(), ls.vm.createUnion()
-    local complete = eachLiteralOverload(callee, function (parameter, result)
+    local integer, float = false, false
+    local complete = eachLiteralOverload(callee, function (parameter, result, basic)
+        if basic == 'integer' then integer = true end
+        if basic == 'float' then float = true end
         allowed:add(parameter)
         if (result == literal) == equal then
             matched:add(parameter)
         end
-    end)
+    end, true, booleanTest)
+    if integer and float then allowed:add(ls.vm.typeValue('number')) end
     if not complete or matched.n == 0 or ls.vm.isSubtype(argument, allowed:result()) ~= true then
         return nil, false
     end
@@ -585,7 +596,7 @@ function ls.vm.comparedCallResults(vm, uri, node)
     local members = ls.vm.createUnion()
     if not eachLiteralOverload(callee, function (_, result)
         members:add(result)
-    end) then
+    end, true) then
         return nil, false
     end
     return members:result(), true
@@ -1083,8 +1094,17 @@ local function compareSignatures(left, right, arguments, leftSpecial, rightSpeci
     local preferred
     for index = 1, arguments.n do
         if leftSpecial[index] ~= rightSpecial[index] then
-            if leftSpecial[index] == true or rightSpecial[index] == true then return nil end
             local moreExact = leftSpecial[index] == 'nonempty'
+            if leftSpecial[index] == true or rightSpecial[index] == true then
+                if ls.vm.asType(arguments[index])?.type ~= 'float' then return nil end
+                moreExact = rightSpecial[index] == true
+                local exact = moreExact and left or right
+                local converted = moreExact and right or left
+                if  ls.vm.signatureParameterAt(exact, index)?.type ~= 'float'
+                or  ls.vm.signatureParameterAt(converted, index)?.type ~= 'integer' then
+                    return nil
+                end
+            end
             if preferred ~= nil and preferred ~= moreExact then return nil end
             preferred = moreExact
         end
@@ -1098,10 +1118,11 @@ local function compareSignatures(left, right, arguments, leftSpecial, rightSpeci
         end
     end
     if not checkExpression then
-        return nil
+        return preferred
     end
     for index = 1, arguments.n do
         if leftSpecial[index] == 'nonempty' or rightSpecial[index] == 'nonempty' then goto continue end
+        if leftSpecial[index] ~= rightSpecial[index] then goto continue end
         if type(arguments[index]) == 'table' then
             local leftParameter = ls.vm.signatureParameterAt(left, index)
             local rightParameter = ls.vm.signatureParameterAt(right, index)
@@ -1657,6 +1678,10 @@ end
 ---@return boolean complete
 function ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
     local callee = assert(ast.first[nodeId])
+    local signatures = overloads.signatures
+    if #signatures == 1 and not next(signatures[1].generics) then
+        return ls.vm.evaluateSignatureCall(context, uri, ast, callee, signatures[1])
+    end
     local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee)
     if not complete or not call then
         return nil, false
@@ -1761,6 +1786,9 @@ function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
     local inferred
     for _, alternative in ipairs(values.alternatives or { values }) do
         local iterator = alternative[1]
+        if ls.vm.asType(iterator)?.aliases then
+            iterator = ls.vm.resolveCallable(context.vm, iterator)
+        end
         if not ls.vm.isFunctionSignature(iterator) then
             return nil, true
         end
@@ -1782,10 +1810,18 @@ function ls.vm.evaluateLoopVariable(context, uri, ast, graph, nodeId)
         if not complete or not results then
             return nil, false
         end
-        packs[#packs+1] = results
+        if results.alternatives then
+            for _, branch in ipairs(results.alternatives) do
+                if ls.vm.selectPackValue(branch, 1) ~= nil then
+                    packs[#packs+1] = branch
+                end
+            end
+        else
+            packs[#packs+1] = results
+        end
     end
     if #packs == 0 then
-        return nil, false
+        return ls.vm.typeValue('never'), true
     end
     local results = #packs == 1 and packs[1] or ls.vm.mergeReturnPacks(packs)
     local value = ls.vm.selectPackValue(results, slot.index)

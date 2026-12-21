@@ -1,37 +1,13 @@
 local assignment = require 'feature.diagnostic.assignment'
 
----@param value? VM.Value
----@return string?
-local function callbackView(value)
-    local union = ls.vm.asUnion(value)
-    if union and union.n == 2 then
-        for index = 1, 2 do
-            if union[index] == nil then
-                local view = callbackView(union[3 - index])
-                if view then return view .. ' | nil' end
-            end
-        end
-    end
-    if ls.vm.isSignature(value) then
-        ---@cast value VM.Signature
-        return (ls.vm.viewSignature(value):gsub('%s*\n%s*', ' '))
-    end
-    return nil
-end
-
 ---@param actual? VM.Value
 ---@param expected? VM.Value
 ---@return string
 local function assignmentMessage(actual, expected)
-    local source, destination = ls.vm.viewValue(actual), ls.vm.viewValue(expected)
+    local source, destination = assignment.typeView(actual), assignment.typeView(expected)
     if source == destination then
         if ls.vm.asType(actual)?.prototype then source = '(prototype) ' .. source end
         if ls.vm.asType(expected)?.prototype then destination = '(prototype) ' .. destination end
-    end
-    local from = callbackView(actual)
-    if from then
-        local to = callbackView(expected)
-        if to then source, destination = from, to end
     end
     return ~'Cannot assign `{}` to `{}`.' % { source, destination }
 end
@@ -39,10 +15,9 @@ end
 --- 比较一次赋值的实际值与声明类型。
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
----@param target integer
 ---@param valueNode integer
 ---@param declared integer
-local function checkAssignment(param, callback, target, valueNode, declared)
+local function checkAssignment(param, callback, valueNode, declared)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
     local actual, actualComplete = vm:evaluate(uri, valueNode)
@@ -57,6 +32,7 @@ local function checkAssignment(param, callback, target, valueNode, declared)
     and ls.vm.asType(actual)?.type == ast.data[declared] then
         return
     end
+    local expression = valueNode
     if ast.kind[declared] == 'class' and ast.kind[valueNode] == 'call' then
         local expanded, ready = ls.vm.expandAliases(actual)
         if not ready then return end
@@ -75,7 +51,7 @@ local function checkAssignment(param, callback, target, valueNode, declared)
         return
     end
     local message = assignmentMessage(actual, expect)
-    callback(assignment.mismatch(ast, 'assign-type-mismatch', target, message, mismatch))
+    callback(assignment.mismatch(ast, 'assign-type-mismatch', expression, message, mismatch))
 end
 
 ---@async
@@ -100,7 +76,7 @@ local function assignTypeMismatchProvider(param, callback)
                 local value = values[index]
                 if declared and value then
                     beforeQuery()
-                    checkAssignment(param, callback, target, value, declared)
+                    checkAssignment(param, callback, value, declared)
                 end
             end
         elseif kind == 'assign' then
@@ -126,7 +102,7 @@ local function assignTypeMismatchProvider(param, callback)
                 end
                 if declared and value then
                     beforeQuery()
-                    checkAssignment(param, callback, current, value, declared)
+                    checkAssignment(param, callback, value, declared)
                 end
                 if not declared and value and ast.first[current] and graph.fieldWritesByNode[current] then
                     beforeQuery()
@@ -147,8 +123,10 @@ local function assignTypeMismatchProvider(param, callback)
                         if blocked or ok == false then
                             local message = blocked and ~'Cannot assign to a read-only field.'
                                 or assignmentMessage(actual, expected)
-                            local target = ast.next[ast.first[current]]
-                            callback(assignment.mismatch(ast, 'assign-type-mismatch', target, message, mismatch))
+                            local forbidden = direction == 'element'
+                                          and ls.vm.asType(ls.vm.expandAliases(expected))?.type == 'never'
+                            local location = (blocked or forbidden) and ast.next[ast.first[current]] or value
+                            callback(assignment.mismatch(ast, 'assign-type-mismatch', location, message, mismatch))
                         end
                     end
                 end

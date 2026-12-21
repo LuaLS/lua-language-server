@@ -597,6 +597,15 @@ expectDiagnostics('local x = 1 \n', { 'trailing-space', 'unused-local' })
 
 expectDiagnostics('local x = 1\n', { 'unused-local' })
 
+expectDiagnostics([[
+local <?xx?>
+local ll_1, ll_2
+local <?ll?>
+local reserved
+]], { 'unused-local', 'unused-local' }, {
+    ['Lua.diagnostics.unusedLocalExclude'] = { 'll_*', 'reserved' },
+}, 'unused-local', true)
+
 expectDiagnostics('-- comment \n', {})
 
 expectDiagnostics('--!include print\nlocal x = 1 \nprint(x)', { 'trailing-space' })
@@ -2446,6 +2455,84 @@ add(<?data?>)
 end
 
 do
+    local prefix = [[
+---@class DragState
+---@field ui? string
+---@field icon? string
+Drag = {}
+---@param value string
+local function use(value) end
+---@param cb fun()
+local function run(cb) end
+---@param (deferred) cb fun()
+local function save(cb) end
+]]
+    expectDiagnostics(prefix .. [[
+local function enter()
+    if Drag.ui then
+        run(function()
+            use(Drag.ui)
+            use(<?Drag.icon?>)
+        end)
+        save(function() use(<?Drag.ui?>) end)
+    end
+end
+---@param icon string
+local function start(icon)
+    Drag.ui = 'UI'
+    Drag.icon = icon
+    update()
+    run(function()
+        use(Drag.ui)
+        use(Drag.icon)
+    end)
+end
+]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+    expectDiagnostics(prefix .. [[
+---@param state DragState
+---@param value string
+---@param maybe string?
+local function start(state, value, maybe)
+    state.ui = value
+    run(function() use(state.ui) end)
+    save(function() use(<?state.ui?>) end)
+    state.ui = maybe
+    run(function() use(<?state.ui?>) end)
+    if enabled then state.icon = value end
+    run(function() use(<?state.icon?>) end)
+    Drag.ui = value
+    Drag.ui = nil
+    run(function() use(<?Drag.ui?>) end)
+    Drag.icon = value
+    run(function()
+        Drag.icon = nil
+        use(<?Drag.icon?>)
+    end)
+end
+]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' },
+    nil, 'type-param-mismatch', true)
+
+    expectDiagnostics(prefix .. [[
+---@param other DragState
+local function replace(other)
+    Drag.ui = 'new'
+    save(function() use(<?Drag.ui?>) end)
+    run(function() use(<?other.ui?>) end)
+    local function clear() Drag = other end
+    clear()
+    run(function() use(<?Drag.ui?>) end)
+    Drag.ui = 'new'
+    run(function()
+        Drag = other
+        use(<?Drag.ui?>)
+    end)
+end
+]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' },
+    nil, 'type-param-mismatch', true)
+end
+
+do
     local create = [[
 ---@class Ability
 ---@field level integer
@@ -2459,7 +2546,10 @@ if ability then
     ---@cast ability Ability
     ability.level = 1
     if ability.acquire then
-        register(function () <?ability:acquire?>() end)
+        register(function () ability:acquire() end)
+        ---@param (deferred) callback fun()
+        local function schedule(callback) end
+        schedule(function () <?ability:acquire?>() end)
     end
 end
 ]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
@@ -2506,12 +2596,43 @@ end
 ---@param data MoverData
 local function bind(data)
     ---@param unitId boolean
-    data.<?onHit?> = function (unitId) end
+    data.onHit = <?function (unitId) end?>
 end
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true))
     local message = callback[1].message
     assert(message:find('unitId', 1, true) and message:find('mover: integer', 1, true)
        and message:find('unit: string', 1, true) and message:find('nil', 1, true), message)
+end
+
+do
+    local prefix = [[
+---@param object integer
+---@param mode string
+---@return boolean
+local function convert(object, mode) return true end
+]]
+    local function check(code, text)
+        local diagnostics = assert(expectDiagnostics(prefix .. text, { code }, nil, code, true))
+        local message = diagnostics[1].message
+        assert(message:find('object: integer', 1, true) and message:find('mode: string', 1, true)
+           and message:find('value: integer', 1, true) and message:find('boolean', 1, true), message)
+    end
+    check('type-param-mismatch', [[
+---@param callback fun(value: integer): boolean
+local function register(callback) end
+register(<?convert?>)
+]])
+    check('type-return-mismatch', [[
+---@return fun(value: integer): boolean
+local function get()
+    return <?convert?>
+end
+]])
+    check('type-param-mismatch', [[
+---@param options { callback: fun(value: integer): boolean }
+local function register(options) end
+register { callback = <?convert?> }
+]])
 end
 
 do
@@ -2531,6 +2652,55 @@ timer = createTimer(function () timer:remove() end)
     lt.assertEquals(hints[1].level, ls.spec.DiagnosticSeverity.Hint)
     lt.assertEquals(hints[1].tags, nil)
     expectDiagnostics(timer, {}, nil, 'type-need-check-nil')
+    local fields = [[
+---@class Base
+---@field declared? string
+local Base = {}
+---@class Derived: Base
+local Derived = {}
+---@param value string?
+function Derived:load(value)
+    self.<?cache?> = value
+    self.declared = value
+    ---@type string?
+    self.typed = value
+    self.cleared = nil
+    self.unknown = unknown
+    self.again = value
+    self.required = 'ok'
+    Derived.static = value
+end
+function Derived:read()
+    return self.cache:sub(1)
+end
+function Derived:reset()
+    ---@type string?
+    self.again = nil
+end
+]]
+    local fieldHints = expectDiagnostics(fields, { code }, nil, code, true)
+    assert(fieldHints)
+    lt.assertEquals(fieldHints[1].level, ls.spec.DiagnosticSeverity.Hint)
+    lt.assertEquals(fieldHints[1].tags, nil)
+    local plain = fields:gsub('<%?cache%?>', 'cache')
+    local muted = plain:gsub('    self.cache =', '    ---@diagnostic disable-next-line: ' .. code .. '\n    self.cache =')
+    expectDiagnostics(muted, {}, nil, code)
+    expectDiagnostics(muted, {}, nil, 'type-need-check-nil')
+    expectDiagnostics([[
+---@generic T
+---@declareclass name
+---@param name `T`
+---@return T
+local function Class(name) end
+---@class Config
+local Config = Class('Config')
+Config.enabled = false
+---@param option { enabled?: boolean }
+function Config:init(option)
+    self.enabled = option.enabled
+    self.<?custom?> = option.enabled
+end
+]], { code }, nil, code, true)
     local previous = 'type-possible-early-call'
     expectDiagnostics(timer, {}, { ['Lua.diagnostics.disable'] = { code } }, code)
     expectDiagnostics(timer, {}, { ['Lua.diagnostics.disable'] = { previous } }, code)
@@ -2829,13 +2999,13 @@ local function start()
     local function stop()
         if nil == (t.timer) then return end
         Consume(t.timer)
-        Consume(t.<?timer?>)
+        Consume(t.timer)
     end
     t.timer = {}
     return stop
 end
 return start
-]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+]], {}, nil, 'type-undefined-field', true)
 
 expectDiagnostics([[
 local function start()
@@ -3106,7 +3276,7 @@ local function send(part) end
 local function check(data, other)
     if type(data.part) == 'table' then
         Consume()
-        send(<?data.part?>)
+        send(data.part)
     end
     if type(data.part) == 'table' then
         data.part = nil
@@ -3119,6 +3289,13 @@ local function check(data, other)
     if type(data or data.part) == 'table' then
         send(<?data.part?>)
     end
+end
+---@param data {part?: table|string}
+local function mixed(data)
+    if type(data.part) ~= 'table' then return end
+    send(data.part)
+    Consume()
+    send(<?data.part?>)
 end
 ]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' },
     nil, 'type-param-mismatch', true)
@@ -3648,7 +3825,7 @@ local mt = { inherited = 1 }
 mt.__index = mt
 local obj = setmetatable({}, mt)
 ---@type string
-local <?value?> = obj.inherited
+local value = <?obj.inherited?>
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -3659,7 +3836,7 @@ local mt = { nested = { inherited = 1 } }
 mt.__index = mt
 local obj = setmetatable({}, mt)
 ---@type string
-local <?value?> = obj.nested.inherited
+local value = <?obj.nested.inherited?>
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -3712,7 +3889,7 @@ local t = setmetatable({ a = 1 }, {
     __index = function(self, key) return 42 end,
 })
 ---@type string
-local <?value?> = t.a
+local value = <?t.a?>
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -3721,7 +3898,7 @@ local t = setmetatable({}, {
     __index = function(self, key) return 42 end,
 })
 ---@type string
-local <?value?> = t.anything
+local value = <?t.anything?>
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -3735,7 +3912,7 @@ expectDiagnostics([[
 local t = { a = {} }
 t.a.b = 1
 ---@type string
-local <?value?> = t.a.b
+local value = <?t.a.b?>
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -5076,7 +5253,7 @@ end
 expectDiagnostics([[
 --!include print
 ---@type number
-local <?x?> = 'str'
+local x = <?'str'?>
 ]], { 'type-assign-mismatch' }, lua55, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -5100,20 +5277,20 @@ X = 1
 expectDiagnostics([[
 --!include print
 ---@type integer
-local <?x?> = 1.5
+local x = <?1.5?>
 ]], { 'type-assign-mismatch' }, lua55, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
 --!include print
 ---@type number
 local x
-<?x?> = 'str'
+x = <?'str'?>
 ]], { 'type-assign-mismatch' }, lua55, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
 --!include print
 ---@type { a: integer }
-local <?t?> = 1
+local t = <?1?>
 ]], { 'type-assign-mismatch' }, lua55, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -5121,7 +5298,7 @@ expectDiagnostics([[
 ---@param ... string
 local function f(...args)
     ---@type integer
-    local <?s?> = args[1]
+    local s = <?args[1]?>
 end
 ]], { 'type-assign-mismatch' }, lua55, 'type-assign-mismatch', true)
 
@@ -5139,7 +5316,7 @@ expectDiagnostics([[
 ---@param ... string
 local function f(...args)
     ---@type string
-    local <?n?> = args.n
+    local n = <?args.n?>
 end
 ]], { 'type-assign-mismatch' }, lua55, 'type-assign-mismatch', true)
 
@@ -5148,7 +5325,7 @@ expectDiagnostics([[
 ---@vararg integer
 local function f(...args)
     ---@type string
-    local <?s?> = args[1]
+    local s = <?args[1]?>
 end
 ]], { 'type-assign-mismatch' }, lua55, 'type-assign-mismatch', true)
 
@@ -5206,7 +5383,7 @@ local vars = {
 
 expectDiagnostics([[
 ---@class Dup2
-local <?d?> = 1
+local d = <?1?>
 ]], { 'type-assign-mismatch' }, lua55, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -5326,7 +5503,7 @@ local t = { [1] = <?1?>, [2] = 'bad', name = 'bad' }
 
 expectDiagnostics([[
 ---@type { name: string } | { count: integer }
-local <?t?> = { name = 1, count = 'bad' }
+local t = <?{ name = 1, count = 'bad' }?>
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -5873,7 +6050,7 @@ expectDiagnostics([[
 ---@type table<string, string>
 local values
 ---@type { f: integer }
-local <?target?> = values
+local target = <?values?>
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
@@ -9058,6 +9235,14 @@ expectDiagnostics([[
 ---@return T
 function Define(name) end
 local Bucket = Define('Bucket')
+function Bucket:reset()
+    self.items = {}
+end
+---@param k number?
+function Bucket:lookup(k)
+    local item = self.items[k]
+    return item.value
+end
 function Bucket:init()
     self.items = {}
     for i = 1, 5 do
@@ -9089,11 +9274,11 @@ do
 function Define(name) end
 local prototype = Define('Service')
 ---@type Service
-local <?instance?> = prototype
+local instance = <?prototype?>
 ---@type fun(value: string)
 local callback
 ---@type fun(value: number)
-local <?wrong?> = callback
+local wrong = <?callback?>
 ]], { 'type-assign-mismatch', 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
     assert(diagnostics)
     assert(diagnostics[1].message:find('(prototype) Service', 1, true))
@@ -9131,12 +9316,16 @@ local function open(holder)
     holder.popup = create()
     Notify()
     local changed = holder.popup
-    Consume(<?changed?>.x)
+    Consume(changed.x)
+    if enabled then holder.popup = create() end
+    local ready = holder.popup
+    Consume(ready.x)
+    holder.popup = nil
     if enabled then holder.popup = create() end
     local maybe = holder.popup
     Consume(<?maybe?>.x)
 end
-]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 expectDiagnostics([[
 --!include type
@@ -9306,7 +9495,7 @@ expectDiagnostics([[
 local numberValue = 3
 ---@class Attached
 ---@field name string
-local <?nextValue?> = 4
+local nextValue = <?4?>
 Consume(numberValue, nextValue)
 ]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
 
@@ -10492,7 +10681,7 @@ local t = { id = 1 }
 t.value = '2s'
 ---@type integer
 local duration = t.value
-t.<?value?> = false
+t.value = <?false?>
 t.<?id?> = 2
 ]]
 expectDiagnostics(properties, { 'type-assign-mismatch', 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
@@ -10546,7 +10735,7 @@ local a = keep { id = 1 }
 local old = { id = 1 }
 ---@class Existing
 ---@field id integer
-local <?b?> = keep(old)
+local b = <?keep(old)?>
 ---@class Invalid
 ---@field id integer
 local c = keep { id = <?'wrong'?> }
@@ -10617,3 +10806,55 @@ local third = make()
 third.value = nil
 send(<?third.value?>)
 ]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+do
+    local create = [[
+---@class CountTimer
+---@field step fun(self: CountTimer)
+---@field remove fun(self: CountTimer)
+---@return CountTimer
+local function create() end
+local timer
+]]
+    expectDiagnostics(create .. [[
+register(function()
+    if not timer then timer = create() end
+    timer:step()
+    if finished then timer:remove() end
+end)
+timer = timer or create()
+]], {}, nil, 'type-need-check-nil', true)
+    expectDiagnostics(create .. [[
+local function stop() timer = nil end
+register(function()
+    if not timer then timer = create() end
+    timer:step()
+    if finished then <?timer?>:remove() end
+end)
+timer = timer or create()
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+    local typed = create:gsub('local timer', '---@type CountTimer?\nlocal timer')
+    local function uncertain(assign)
+        expectDiagnostics(typed .. assign .. [[
+
+register(function()
+    if not timer then timer = create() end
+    timer:step()
+    <?timer?>:remove()
+end)
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+    end
+    uncertain([[
+---@return CountTimer?
+local function maybe() end
+local function reset() timer = maybe() end]])
+    uncertain([[
+---@return CountTimer, CountTimer?
+local function pair() end
+local function reset() local first; first, timer = pair() end]])
+    uncertain('local function reset() timer = unknown() end')
+    uncertain([[
+---@return any
+local function untyped() end
+local function reset() timer = untyped() end]])
+end

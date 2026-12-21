@@ -1,7 +1,9 @@
 local M = {}
 
 ---@type table<string, string>
-M.keys = {}
+M.keys = {
+    ['Lua.hover.enumsLimit'] = 'Lua.hover.maxTypes',
+}
 
 ---@type table<string, boolean>
 M.retiredCodes = {

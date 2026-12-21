@@ -372,8 +372,8 @@ local template = {
     ['Lua.hover.viewString']                = Type.Boolean >> true,
     ['Lua.hover.viewStringMax']             = Type.Integer >> 1000,
     ['Lua.hover.viewNumber']                = Type.Boolean >> true,
-    ['Lua.hover.previewFields']             = Type.Integer >> 10,
-    ['Lua.hover.enumsLimit']                = Type.Integer >> 5,
+    ['Lua.hover.previewFields']             = Type.Integer >> 20,
+    ['Lua.hover.maxTypes']                  = Type.Integer >> 10,
     ['Lua.hover.expandAlias']               = Type.Boolean >> true,
     ['Lua.semantic.enable']                 = Type.Boolean >> true,
     ['Lua.semantic.variable']               = Type.Boolean >> true,
@@ -451,6 +451,7 @@ local template = {
     ['editor.acceptSuggestionOnEnter']      = Type.String  >> 'on',
 }
 
+template['Lua.hover.expandAlias'].deprecated = true
 template['Lua.type.inferParamType'].deprecated = true
 template['Lua.type.maxUnionVariants'].deprecated = true
 template['Lua.type.inferTableSize'].deprecated = true

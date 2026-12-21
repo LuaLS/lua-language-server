@@ -228,9 +228,9 @@ V3 的 `LLS_*` 环境变量不再读取。改为显式传参。`LLS_FORCE_ACCEPT
 
 | 范围 | 影响和处理方式 |
 | --- | --- |
-| 悬浮 | `hover.enable`、`hover.viewString`、`hover.viewStringMax`、`hover.viewNumber`、`hover.previewFields`、`hover.enumsLimit`、`hover.expandAlias` 暂未生效。可使用编辑器的悬浮开关 |
-| 补全和提示 | `completion.displayContext`、`completion.autoRequire`、`completion.showParams`、`hint.arrayIndex`、`hint.semicolon` 暂未生效 |
-| 排除规则 | `diagnostics.unusedLocalExclude` 不能按变量名排除。可按路径关闭 `unused-local`。排除项目文件请用 `workspace.ignoreDir`，不要依赖编辑器的 `files.exclude` |
+| 悬浮 | `hover.expandAlias` 仅兼容读取，不再生效。别名展开和预览上限见[悬浮设置](configuration.md#悬浮补全和提示) |
+| 补全 | `completion.autoRequire` 暂未生效 |
+| 排除规则 | 排除项目文件请用 `workspace.ignoreDir`，不要依赖编辑器的 `files.exclude` |
 | 其他检查 | `spell-check`、`name-style-check`、`codestyle-check` 尚未执行。`spell.dict`、`nameStyle.config` 不会恢复它们。依赖这些检查的 CI 应保留原检查步骤 |
 | 类型推断 | [有明确签名的回调和重写方法](type-system.md#形参推断)可以推断形参。重载无法确定或缺少泛型实参时仍可能得到 `any`，可显式标注 |
 | 扩展 | 刷新客户端设置后临时启用的 Addon 可能失效。将声明目录写入项目配置。重载 FFI 入口仍在，但服务端不支持该命令 |

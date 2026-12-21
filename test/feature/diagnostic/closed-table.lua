@@ -30,7 +30,7 @@ opts.timeout = 'bad'
 opts.timout = nil
 local open = {}
 open.extra = true
-]], { 'type-assign-mismatch/timout', "type-assign-mismatch/'other'", 'type-assign-mismatch/timeout' })
+]], { 'type-assign-mismatch/timout', "type-assign-mismatch/'other'", "type-assign-mismatch/'bad'" })
 
 check([[
 ---@alias Options { timeout?: integer, [any]: never }
@@ -52,7 +52,7 @@ local function pass(opts)
     return opts
 end
 ]], {
-    'type-assign-mismatch/a', 'type-param-mismatch/wrong',
+    'type-assign-mismatch/wrong', 'type-param-mismatch/wrong',
     'type-param-mismatch/{ timeout = 5, debug = true }', 'type-return-mismatch/wrong',
 })
 
@@ -79,7 +79,7 @@ use({ f = 2 })
 local function get() return missing end
 ---@return Options
 local function bad() return wrong end
-]], { 'type-assign-mismatch/c', 'type-param-mismatch/wrong', 'type-param-mismatch/{ f = 2 }', 'type-return-mismatch/wrong' })
+]], { 'type-assign-mismatch/wrong', 'type-param-mismatch/wrong', 'type-param-mismatch/{ f = 2 }', 'type-return-mismatch/wrong' })
 end
 
 check([[
@@ -113,15 +113,15 @@ check([[
 ---@param k string
 ---@param unknown any
 local function edit(storage, list, names, record, i, k, unknown)
-    list[1] = 'bad'
-    list[i] = 'bad'
-    names.id = 'bad'
-    names[k] = 'bad'
-    record.id = 'bad'
+    list[1] = 'fixed'
+    list[i] = 'dynamic'
+    names.id = 'named'
+    names[k] = 'keyed'
+    record.id = 'record'
     record.label = true
-    storage.entries[2] = 'bad'
-    storage.names[k] = 'bad'
-    storage.config.id = 'bad'
+    storage.entries[2] = 'array'
+    storage.names[k] = 'map'
+    storage.config.id = 'config'
     list[unknown] = 'uncertain'
     record[k] = 'uncertain'
     names[unknown] = 'uncertain'
@@ -130,9 +130,9 @@ local function edit(storage, list, names, record, i, k, unknown)
     names[k] = 9
 end
 ]], {
-    'type-assign-mismatch/1', 'type-assign-mismatch/i', 'type-assign-mismatch/id',
-    'type-assign-mismatch/k', 'type-assign-mismatch/id', 'type-assign-mismatch/label',
-    'type-assign-mismatch/2', 'type-assign-mismatch/k', 'type-assign-mismatch/id',
+    "type-assign-mismatch/'fixed'", "type-assign-mismatch/'dynamic'", "type-assign-mismatch/'named'",
+    "type-assign-mismatch/'keyed'", "type-assign-mismatch/'record'", 'type-assign-mismatch/true',
+    "type-assign-mismatch/'array'", "type-assign-mismatch/'map'", "type-assign-mismatch/'config'",
 })
 
 check([[
@@ -170,8 +170,8 @@ local flexible = { name = 1, 33 }
 flexible.name = false
 flexible[1] = 'ok'
 ]], {
-    'type-assign-mismatch/2', 'type-assign-mismatch/3', 'type-assign-mismatch/name',
-    'type-assign-mismatch/i', 'type-assign-mismatch/key',
+    "type-assign-mismatch/'bad'", 'type-assign-mismatch/true', 'type-assign-mismatch/false',
+    'type-assign-mismatch/false', "type-assign-mismatch/'bad'",
 })
 
 
@@ -186,7 +186,7 @@ local function update(list, names, value, bad)
     list[2] = bad
     names.wrong = bad
 end
-]], { 'type-assign-mismatch/2', 'type-assign-mismatch/wrong' })
+]], { 'type-assign-mismatch/bad', 'type-assign-mismatch/bad' })
 
 
 local number = [[
@@ -230,3 +230,83 @@ end, {
     ['Lua.type.castNumberToInteger'] = true,
     ['Lua.diagnostics.neededFileStatus'] = { ['type-param-mismatch'] = 'Any' },
 })
+
+check([[
+---@class Entry
+---@field id integer
+---@class Store
+---@field entries table<integer, Entry>
+---@field ordered Entry[]
+---@param store Store
+---@param id integer
+---@param unknown any
+local function write(store, id, unknown)
+    local entry = { id = id }
+    store.entries[id] = entry
+    store.ordered[id] = entry
+    store.entries[unknown] = entry
+    store.ordered[unknown] = entry
+    store.entries[id] = { id = id }
+    store.ordered[id] = { id = id }
+end
+]], { 'type-assign-mismatch/entry', 'type-assign-mismatch/entry' })
+
+check([[
+---@param nums integer[]
+---@param map table<string, integer>
+---@param records table<string, { data: { count: integer } }>
+local function update(nums, map, records)
+    nums[1], map.key = 'first', 'second'
+    records.item = { data = { count = 'nested' } }
+end
+]], {
+    "type-assign-mismatch/'first'", "type-assign-mismatch/'second'", "type-assign-mismatch/'nested'",
+})
+
+check([[
+---@alias Options { timeout?: integer, [any]: never }
+---@type Options
+local first = { timeout = 1, extra = true, later = false }
+---@type Options
+local second = { ['unknown'] = 'bad' }
+---@type { options: { timeout?: integer, [any]: never } }
+local nested = { options = { typo = 3 } }
+]], { 'type-assign-mismatch/extra', "type-assign-mismatch/'unknown'", 'type-assign-mismatch/typo' })
+
+check([[
+---@alias Options { timeout?: integer, [any]: never }
+---@alias Config { options: Options }
+---@type Config
+local direct = { options = { typo = 3 } }
+---@type Config
+local valid = { options = { timeout = 3 } }
+local saved = { timeout = 1, extra = true }
+---@type Config
+local assigned = { options = saved }
+---@type { options?: Options }
+local optional = { options = { timeout = 'slow' } }
+---@type { options?: Options }
+local missing = {}
+---@param cfg Config
+local function apply(cfg) end
+apply({ options = { timeout = false } })
+---@return Config
+local function build() return { options = { timeout = 'bad' } } end
+]], {
+    'type-assign-mismatch/typo', 'type-assign-mismatch/saved', "type-assign-mismatch/'slow'",
+    'type-param-mismatch/false', "type-return-mismatch/'bad'",
+})
+
+check([[
+---@alias Mode 'fast' | 'safe'
+---@alias Settings { mode: Mode }
+---@type Settings
+local ok = { mode = 'safe' }
+---@type Settings
+local bad = { mode = 'slow' }
+---@param settings Settings
+local function read(settings)
+    ---@type { mode: integer }
+    local wrong = settings
+end
+]], { "type-assign-mismatch/'slow'", 'type-assign-mismatch/settings' })

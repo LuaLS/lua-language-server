@@ -1,4 +1,4 @@
----@alias VM.SignatureEntry { bound?: true, name?: string, type: string, value?: VM.Value, optional?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack }
+---@alias VM.SignatureEntry { bound?: true, name?: string, type: string, value?: VM.Value, optional?: true, deferred?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack }
 
 ---@class VM.Signature
 ---@field [table] boolean?
@@ -19,6 +19,7 @@
 ---@field returnAlternatives? VM.ValuePack[]
 ---@field variadic? boolean
 ---@field variadicName? string
+---@field variadicDeferred? true
 ---@field variadicType? string
 ---@field variadicValue? VM.Value
 ---@field noReturn? true
@@ -80,6 +81,7 @@ function ls.vm.forwardSignature(vm, source, returns, omitReceiver)
         outerBindings = source.outerBindings,
         variadic = source.variadic,
         variadicName = source.variadicName,
+        variadicDeferred = source.variadicDeferred,
         variadicType = source.variadicType,
         variadicValue = source.variadicValue,
     }
@@ -103,6 +105,7 @@ function ls.vm.signatureParameterAt(signature, index)
         return {
             type = name,
             value = signature.variadicValue,
+            deferred = signature.variadicDeferred,
             generic = signature.variadicValue == nil and signature.generics[name] ~= nil or nil,
         }
     end
@@ -318,11 +321,36 @@ local function usesGeneric(ast, nodeId, generics)
     return false
 end
 
+--- 检查签名中的类型表达式是否引用指定泛型，排除内层声明的同名参数。
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param name string
+---@return boolean
+function ls.vm.signatureUsesGeneric(ast, nodeId, name)
+    return usesGeneric(ast, nodeId, { [name] = true })
+end
+
 ---@param scope VM.SignatureInferenceScope
 ---@param nodeId integer
 ---@return boolean
 function Inference:usesGeneric(scope, nodeId)
     return usesGeneric(assert(self.vm.files[scope.uri]), nodeId, scope.generics)
+end
+
+---@param ast LuaParser.Ast
+---@param entry? integer
+---@return true?
+local function deferredParameter(ast, entry)
+    local node = ast.next[ast.first[entry]]
+    while node and ast.kind[node] ~= 'cat-attributes' do
+        node = ast.next[node]
+    end
+    local attribute = ast.first[node]
+    while attribute do
+        if ast.data[attribute] == 'deferred' then return true end
+        attribute = ast.next[attribute]
+    end
+    return nil
 end
 
 ---@param vm VM
@@ -346,6 +374,7 @@ local function signatureEntry(vm, uri, ast, entry, generics, seen, bindings, kee
         packName = ast.data[nodeId]
         nodeId = ast.next[nodeId]
     end
+    if ast.kind[nodeId] == 'cat-attributes' then nodeId = nil end
     local sourceType = keepSourceType and nodeId
     nodeId = unwrapSignatureType(ast, nodeId)
     local mode = ast.data[entry]
@@ -511,6 +540,7 @@ local function annotatedSignature(vm, uri, ast, nodeId, seen, bindings, outerGen
                 if not slot then
                     return nil, false
                 end
+                if kind == 'cat-params' then slot.deferred = deferredParameter(ast, entry) end
                 local slots = kind == 'cat-params' and signature.parameters or signature.returns
                 slots[#slots+1] = slot
             end
@@ -759,15 +789,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
                     if not complete then
                         return nil, false
                     end
-                    local nameNode = ast.first[entry]
                     if ast.kind[nameNode] == 'cat-entry-name' then
-                        typed = {
-                            name = ast.data[nameNode],
-                            type = typed.type,
-                            value = typed.value,
-                            generic = typed.generic,
-                            sourceType = typed.sourceType,
-                        }
+                        typed.name = ast.data[nameNode]
                     end
                     returns[#returns+1] = typed
                 elseif ast.data[entry] == 'spread' or ast.data[entry] == 'spread-optional' then
@@ -826,6 +849,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
                 expression = typed.expression,
                 sourceType = typed.sourceType,
                 optional = ast.data[entry] == 'optional' or nil,
+                deferred = entry and deferredParameter(ast, entry) or nil,
             }
         else
             variadic = true
@@ -856,6 +880,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
     if ast.kind[variadicType] == 'cat-param-pack' then
         packName = ast.data[variadicType]
         variadicType = ast.next[variadicType]
+        if ast.kind[variadicType] == 'cat-attributes' then variadicType = nil end
         if not variadicType and not genericPacks[packName] and #vm:getTypeDeclarations(uri, packName) > 0 then
             local value, complete = ls.vm.evaluateNamedType(vm, uri, packName)
             if not complete then return nil, false end
@@ -865,6 +890,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
             generics[packName] = generics[packName] or true
             parameters[#parameters+1] = {
                 name = '...', type = packName, generic = true, genericPack = true, variadic = true,
+                deferred = variadicEntry and deferredParameter(ast, variadicEntry) or nil,
             }
         end
         variadic = false
@@ -882,7 +908,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         end
         canInferReturns = not variadicReturns or nil
     end
-    local async, asyncParameters, nodiscard, classFactory
+    local async, asyncParameters, nodiscard, classFactory, reader
     for _, node in ipairs(groupNodes(ast, group) or {}) do
         local kind = ast.kind[node]
         if kind == 'cat-async' then
@@ -890,6 +916,12 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
             async = not asyncParameters or nil
         elseif kind == 'cat-nodiscard' then
             nodiscard = true
+        elseif kind == 'cat-reads' and not ast.trailingAnnotations[node] then
+            local target = ast.first[node]
+            local key = ast.next[target]
+            if ast.kind[target] == 'cat-entry-name' and ast.kind[key] == 'cat-entry-name' then
+                reader = { receiver = ast.data[target], key = ast.data[key] }
+            end
         elseif kind == 'cat-declareclass' and not ast.trailingAnnotations[node] then
             local name = ast.data[ast.first[node]]
             for index, entry in ipairs(parameters) do
@@ -914,6 +946,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         variadic = variadic,
         variadicName = variadicName,
         variadicType = variadicTyped.type,
+        variadicDeferred = variadicEntry and deferredParameter(ast, variadicEntry) or nil,
         variadicValue = variadicTyped.value,
         returns = returns,
         generics = generics,
@@ -921,6 +954,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
         genericDefaults = defaults,
         outerBindings = outerBindings,
         classFactory = classFactory,
+        reader = reader,
         effects = ls.vm.signatureWrites(uri, ast, groupNodes(ast, group), parameters),
         canInferReturns = canInferReturns,
         variadicReturns = variadicReturns or nil,
@@ -1620,6 +1654,39 @@ function Inference:inferTypeArguments(arguments, tableLiterals, incompleteArgume
     return self.bindings, self.packs
 end
 
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param value? VM.Value
+---@return VM.Value?
+---@return boolean
+local function tupleArgument(context, uri, ast, node, value)
+    local union = ls.vm.asUnion(value)
+    if union then
+        local result
+        for index, member in union:each() do
+            local current, complete = tupleArgument(context, uri, ast, node, member)
+            if not complete then return nil, false end
+            if not result and current ~= member then
+                result = ls.vm.createUnion()
+                for i = 1, index - 1 do result:add(union[i]) end
+            end
+            if result then result:add(current) end
+        end
+        if not result then return value, true end
+        return result:result(), true
+    end
+    local source = ls.vm.asType(value)
+    if not source or not source.tuple then return value, true end
+    local tuple = ls.vm.sequenceAtRead(context, uri, ast, node, source.tuple)
+    if not tuple then return nil, false end
+    if tuple == source.tuple then return value, true end
+    local copy = ls.util.tableMerge(ls.vm.createType('table'), source)
+    copy.tuple = tuple
+    return copy, true
+end
+
 --- 在类型表达式中使用实参表的结构类型，并保留外层泛型。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -1627,8 +1694,9 @@ end
 ---@param signature VM.Signature
 ---@param bindings table<string, VM.ValuePack?>
 ---@param call VM.CallArguments
+---@param spread? boolean
 ---@return table<string, VM.ValuePack?>?
-local function expressionBindings(context, uri, ast, signature, bindings, call)
+local function expressionBindings(context, uri, ast, signature, bindings, call, spread)
     local result = {}
     for name, binding in pairs(signature.outerBindings or {}) do
         result[name] = binding
@@ -1640,6 +1708,11 @@ local function expressionBindings(context, uri, ast, signature, bindings, call)
         )
         if not complete then
             return nil
+        end
+        local node = spread and call.tableValueNodes?[binding[1]]
+        if node and ast.kind[node] == 'read' and (ls.vm.asType(binding[1])?.tuple or ls.vm.asUnion(binding[1])) then
+            value, complete = tupleArgument(context, uri, ast, node, value)
+            if not complete then return nil end
         end
         result[name] = { value, n = 1, genericPack = binding.genericPack }
     end
@@ -1702,6 +1775,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         variadic = signature.variadic,
         variadicName = signature.variadicName,
         variadicType = signature.variadicType,
+        variadicDeferred = signature.variadicDeferred,
         noReturn = signature.noReturn,
         inferredReturnCount = signature.inferredReturnCount,
         returnAlternatives = signature.returnAlternatives,
@@ -1737,6 +1811,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
                     bound = true,
                     value = value,
                     optional = entry.optional,
+                    deferred = entry.deferred,
                     variadic = entry.variadic,
                     spread = entry.spread,
                     pack = pack,
@@ -1871,7 +1946,12 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
         local member = ls.vm.projectArgumentField(context.vm, actual, signature.projectedField, literal)
         bindings.T = { member, n = 1 }
     end
+    local hasExpression, spreadExpression = false, false
     for _, entry in ipairs(signature.returns) do
+        if entry.expression then
+            hasExpression = true
+            if entry.spread then spreadExpression = true end
+        end
         local constraint = signature.generics[entry.type]
         if entry.spread and entry.generic and not packs[entry.type]
         and type(constraint) == 'number' then
@@ -1911,15 +1991,8 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
             end
         end
     end
-    local hasExpression = false
-    for _, entry in ipairs(signature.parameters) do
-        if entry.expression then
-            hasExpression = true
-            break
-        end
-    end
     if not hasExpression then
-        for _, entry in ipairs(signature.returns) do
+        for _, entry in ipairs(signature.parameters) do
             if entry.expression then
                 hasExpression = true
                 break
@@ -1928,7 +2001,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
     end
     local typeBindings
     if hasExpression then
-        typeBindings = expressionBindings(context, uri, ast, signature, bindings, call)
+        typeBindings = expressionBindings(context, uri, ast, signature, bindings, call, spreadExpression)
         if not typeBindings then
             return nil, false
         end
@@ -2469,8 +2542,9 @@ end
 ---@param singleQuoted? boolean
 ---@param showEmptyTable? boolean
 ---@param viewConstraint? fun(node: integer): string?
+---@param viewUnion? fun(value?: VM.Value): string?
 ---@return string
-function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstraint)
+function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstraint, viewUnion)
     local genericPacks = {}
     for name in pairs(signature.genericPacks or {}) do
         genericPacks[name] = true
@@ -2485,7 +2559,10 @@ function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstr
         local name = entry.name or ''
         local typeName = entry.type
         local displayed = ls.vm.displayValue(entry.value)
-        if entry.bound or not rawequal(displayed, entry.value) or ls.vm.asType(displayed)?.tuple then
+        local preview = viewUnion?(displayed)
+        if preview then
+            typeName = preview
+        elseif entry.bound or not rawequal(displayed, entry.value) or ls.vm.asType(displayed)?.tuple then
             typeName = ls.vm.viewValue(displayed, singleQuoted)
         end
         if entry.genericPack then
@@ -2495,11 +2572,14 @@ function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstr
         if entry.optional then
             name = name .. '?'
         end
+        if entry.deferred then name = '(deferred) ' .. name end
         parameters[#parameters+1] = '{}: {}' % { name, typeName }
     end
     if signature.variadic then
         local name = signature.variadicName and '...' .. signature.variadicName or '...'
-        parameters[#parameters+1] = '{}: {}' % { name, signature.variadicType or 'any' }
+        if signature.variadicDeferred then name = '(deferred) ' .. name end
+        local typeName = viewUnion?(signature.variadicValue) or signature.variadicType or 'any'
+        parameters[#parameters+1] = '{}: {}' % { name, typeName }
     end
     local genericNames = {}
     for name, constraint in pairs(signature.generics) do
@@ -2557,6 +2637,7 @@ function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstr
         local empty = showEmptyTable and type(value) == 'table' and getmetatable(value) == nil and next(value) == nil
         local expression = entry.expression and viewConstraint and viewConstraint(entry.expression)
         local typeText = empty and '{}'
+            or viewUnion?(value)
             or value ~= nil and ls.vm.viewValue(value, singleQuoted)
             or expression
             or entry.type

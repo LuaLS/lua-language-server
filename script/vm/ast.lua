@@ -58,7 +58,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field castTargets table<integer, true?>
 ---@field environmentCastNames table<string, true?>
 ---@field capturedWrites table<integer, true?>
----@field nonNilCapturedWrites? table<integer, boolean?>
+---@field nonNilCapturedWrites? table<integer, boolean|integer[]|nil>
 ---@field reassignedLocals table<integer, true?>
 ---@field localWriteTargets table<integer, true>
 ---@field outerLocals? table<string, integer|false>
@@ -629,20 +629,21 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
             end
         end
     end
-    for _, annotation in ipairs(ast.tableFieldAnnotations[nodeId] or {}) do
-        if ast.kind[annotation] == 'cat-tag' and ast.data[annotation] then
-            local value = ast.first[nodeId]
-            if ast.kind[nodeId] == 'table-index' then
-                value = ast.next[value]
-            end
-            local fn = functionLiteral(ast, value)
-            if fn then
+    local annotations = ast.tableFieldAnnotations[nodeId]
+    if annotations then
+        local value = ast.first[nodeId]
+        if ast.kind[nodeId] == 'table-index' then value = ast.next[value] end
+        local fn = functionLiteral(ast, value)
+        for _, annotation in ipairs(annotations) do
+            if fn and ast.kind[annotation] == 'cat-param' then
+                graph.signatures[fn] = annotations[1]
+            elseif fn and ast.kind[annotation] == 'cat-tag' and ast.data[annotation] then
                 local list = graph.functionTags[fn] or {}
                 list[#list+1] = annotation
                 graph.functionTags[fn] = list
+            elseif ast.kind[annotation] == 'class' then
+                graph.classTypes[nodeId] = annotation
             end
-        elseif ast.kind[annotation] == 'class' then
-            graph.classTypes[nodeId] = annotation
         end
     end
     if ast.kind[nodeId] == 'field' or ast.kind[nodeId] == 'method'
@@ -1333,7 +1334,8 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         end
         if  not signatureGroup
         and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload'
-          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard' or kind == 'cat-declareclass' or kind == 'cat-writes')
+          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard' or kind == 'cat-declareclass'
+          or kind == 'cat-reads' or kind == 'cat-writes')
         and not ast.trailingAnnotations[statement] then
             signatureGroup = statement
         end

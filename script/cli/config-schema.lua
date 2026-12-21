@@ -9,7 +9,7 @@ local M = {}
 ---@param name string
 ---@return boolean
 function M.isDeprecated(name)
-    return config[name]?.deprecationMessage ~= nil
+    return compatibility.keys[name] ~= nil or config[name]?.deprecationMessage ~= nil
 end
 
 local diagnosticMaps = {

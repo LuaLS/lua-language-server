@@ -202,7 +202,7 @@ function M:build(level, exStack, ...)
 
     local info = debug.getinfo(2 + exStack, 'Sl')
     local sourceStr
-    if info.currentline == -1 then
+    if not info or info.currentline == -1 then
         sourceStr = '?'
     else
         sourceStr = ('%s:%d'):format(info.short_src, info.currentline)

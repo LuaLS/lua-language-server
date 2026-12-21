@@ -93,9 +93,10 @@ ls.feature.provider.diagnostic(needCheckNilProvider)
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function assumedInitializedProvider(param, callback)
-    local declarations = param.scope.vm:getGraph(param.uri)?.assumedInitializations
-    if not declarations then return end
-    for declaration in pairs(declarations) do
+    local vm = param.scope.vm
+    local graph = vm:getGraph(param.uri)
+    if not graph then return end
+    for declaration in pairs(graph.assumedInitializations or {}) do
         local start, finish = guide.getRange(param.ast, declaration)
         callback {
             code    = 'type-assumed-initialized',
@@ -104,6 +105,22 @@ local function assumedInitializedProvider(param, callback)
             finish  = finish,
             message = ~'LuaLS assumes `{}` is initialized when the closure runs.' % { param.ast.data[declaration] },
         }
+    end
+    if not next(graph.implicitMethodReads) then return end
+    local checkpoint = ls.await.step(64)
+    for _, write in ipairs(graph.fieldWrites) do
+        checkpoint()
+        local name = vm:getAssumedFieldName(param.uri, write)
+        if name then
+            local start, finish = guide.getRange(param.ast, name)
+            callback {
+                code    = 'type-assumed-initialized',
+                level   = 0,
+                start   = start,
+                finish  = finish,
+                message = ~'LuaLS assumes `{}` is non-nil in other methods. Declare the field as optional to check those reads.' % { param.ast.data[name] },
+            }
+        end
     end
 end
 

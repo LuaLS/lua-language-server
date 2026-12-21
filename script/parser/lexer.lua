@@ -27,7 +27,7 @@ local function decodeEscape(text, boundary)
         end
         value = '\n'
     elseif escape == 'z' then
-        cursor = text:match('^%s*()', cursor)
+        cursor = text:match('^%s*()', cursor) or cursor
         value = ''
     elseif escape == 'x' then
         local digits = text:match('^%x%x', cursor)

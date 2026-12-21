@@ -120,9 +120,11 @@ ls.feature.provider.completion(function (param, action)
                   or line:match('^%s*%-%-%-@param%s+[%w_%.]+%??%s+(.*)$')
                   or seeExpression
     end
-    local lastSegment = expression and (expression:match('([^|,<>]*)$') or expression)
-    local prefix = lastSegment and not expression:find('#', 1, true)
-               and not lastSegment:find('[\'"`]') and lastSegment:match('([%w_%.]*)$')
+    if not expression or expression:find('#', 1, true) then
+        return
+    end
+    local lastSegment = expression:match('([^|,<>]*)$') or expression
+    local prefix = not lastSegment:find('[\'"`]') and lastSegment:match('([%w_%.]*)$')
     if not prefix then
         return
     end
@@ -356,10 +358,10 @@ ls.feature.provider.completion(function (param, action)
         return
     end
     local codes = param.lineLeft:match('^%s*%-%-%-@diagnostic%s+[%a%-]+%s*:%s*([%w_%,%s%-%*]*)$')
-    local prefix = codes and codes:match('([%w_%-%*]*)$')
-    if not prefix then
+    if not codes then
         return
     end
+    local prefix = codes:match('([%w_%-%*]*)$')
     local finish = param.offset
     local text = param.document.text
     while text:sub(finish + 1, finish + 1):match('[%w_%-%*]') do

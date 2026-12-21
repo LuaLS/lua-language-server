@@ -534,12 +534,37 @@ api.version = 'updated'
     local filtered = assert(query('return Channel.ge', nil, 'get'))
     lt.assertEquals(filtered.documentation, method.documentation)
     lt.assertEquals(filtered.detail, method.detail)
+    scope.config:set(scope.uri, 'Lua.completion.displayContext', 1)
+    scope.config:set(scope.uri, 'Lua.completion.showParams', false)
+    local preview = assert(query('return Channel.ge', nil, 'get'))
+    lt.assertEquals(preview.label, 'get')
+    lt.assertEquals(preview.filterText, 'get')
+    lt.assertEquals(preview.textEdit.newText, 'get')
+    lt.assertEquals(preview.documentation.value, method.documentation.value .. '\n\n```lua\nfunction Channel.get(id) end\n```')
     local field = assert(query('return api.', '.', 'channel'))
     lt.assertEquals(field.labelDetails.description, 'Channel')
     assert(field.documentation.value:find('state: integer', 1, true))
     local version = assert(query('return api.', '.', 'version'))
     lt.assertEquals(version.labelDetails.description, 'string')
     lt.assertEquals(version.detail, '"updated"')
+end
+
+do
+    scope.config:set(scope.uri, 'Lua.completion.callSnippet', 'Both')
+    for _, declaration in ipairs { 'local function', 'function' } do
+        file:setClientText(declaration .. ' compute(value) end\n\ncomOld', file.clientVersion + 1)
+        local items = assert(complete(server))
+        lt.assertEquals(#items, 2)
+        local edits = {}
+        for _, result in ipairs(items) do
+            lt.assertEquals(result.textEdit.range, {
+                start = { line = 2, character = 0 },
+                ['end'] = { line = 2, character = 6 },
+            })
+            edits[result.textEdit.newText] = true
+        end
+        assert(edits.compute and edits['compute(${1:value})'])
+    end
 end
 
 scope.config:set(scope.uri, 'Lua.completion.enable', false)

@@ -11,7 +11,7 @@ local track = require 'feature.diagnostic.generation'
 
 ---@class Feature.Diagnostic
 ---@field code string
----@field level integer
+---@field level 0 | LSP.DiagnosticSeverity # 0 只用于汇总前的占位
 ---@field start integer
 ---@field finish integer
 ---@field message string
@@ -52,7 +52,7 @@ function ls.feature.provider.diagnostic(callback, code)
     providers[#providers+1] = {
         callback = callback,
         code = code,
-        source = debug.getinfo(2, 'S').short_src,
+        source = debug.getinfo(2, 'S')?.short_src or '?',
     }
 end
 

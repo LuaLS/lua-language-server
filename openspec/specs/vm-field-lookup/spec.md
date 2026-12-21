@@ -54,6 +54,12 @@
 - **THEN** `x` SHALL 为 `false`，`y` SHALL 为 `1`
 - **AND** 普通成员补全 SHALL 仅列出一次 `x`，定义跳转 SHALL 将 `x` 定位到原表，将 `y` 定位到后备表
 
+#### Scenario: 原始读取逐个分支跳过字段回退
+- **GIVEN** 实参是若干带有回退类型的记录的联合，某个键在一个原表上存在，在另一个分支仅由后备表提供
+- **WHEN** 通过 `Node:raw()` 取得原表后读取该键
+- **THEN** 结果 SHALL 保留原表的值和缺失分支的 `nil`，SHALL NOT 引入任何后备字段的值
+- **AND** 原表上可空字段的 `nil` 和原值 `false` SHALL 保留，尚未求出的字段 SHALL NOT 当作已确定缺失
+
 #### Scenario: 原表字段可能为空
 - **GIVEN** 原表字段为 `integer | nil`，后备字段为 `string`
 - **WHEN** 查询该字段

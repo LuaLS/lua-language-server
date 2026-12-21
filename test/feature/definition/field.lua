@@ -565,3 +565,37 @@ b.<!port!> = 80
 local result = combine({ defaults = a }, { defaults = b })
 return result.self.<?port?>
 ]]
+
+TEST_FRAME([[
+---@declareclass name
+---@param name string
+local function Class(name) end
+---@class Gadget
+local M = Class('Gadget')
+local old = M.<?create?>
+function M.<!create!>(input)
+    return old(input)
+end
+return M.<?create?>('x')
+]], function (marks, uri, scope)
+    local other = scope.uri / 'z-gadget.lua'
+    local text, original = test.catch([[
+---@declareclass name
+---@param name string
+local function Class(name) end
+---@class Gadget
+local M = Class('Gadget')
+---@return integer
+function M.<!create!>(input) end
+]], '!')
+    local file <close> = ls.file.setServerText(other, text)
+    assert(scope:awaitSnapshot(other))
+    local before = ls.feature.definition(uri, marks['?'][1][1])
+    lt.assertEquals(#before, 1)
+    lt.assertEquals(before[1].uri, other)
+    lt.assertEquals(before[1].range, original['!'][1])
+    local after = ls.feature.definition(uri, marks['?'][2][1])
+    lt.assertEquals(#after, 1)
+    lt.assertEquals(after[1].uri, uri)
+    lt.assertEquals(after[1].range, marks['!'][1])
+end)

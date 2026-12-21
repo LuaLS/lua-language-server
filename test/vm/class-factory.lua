@@ -79,6 +79,84 @@ end
 expect('source.lua', 'Example')
 expect('read.lua', 'integer')
 do
+    local original = [[
+---@class Widget
+local M = Define('ignored', 'Widget')
+---@param input string
+---@return integer
+function M.create(input) end
+]]
+    local wrapper = [[
+---@class Widget
+local M = Define('ignored', 'Widget')
+local old = M.create
+function M.create(data)
+    return old(data)
+end
+]]
+    publish('z-widget.lua', original)
+    publish('a-wrap.lua', wrapper .. "return old('x')")
+    expect('a-wrap.lua', 'integer')
+    publish('a-wrap.lua', wrapper .. "return M.create('x')")
+    expect('a-wrap.lua', 'integer')
+    publish('z-widget.lua', original:gsub('return integer', 'return boolean'))
+    expect('a-wrap.lua', 'boolean')
+    publish('a-wrap.lua', wrapper .. 'return M.create')
+    local wrapped, ready = vm:getMainReturn('a-wrap.lua')
+    assert(ready and ls.vm.isSignature(wrapped))
+    ---@cast wrapped VM.Signature
+    lt.assertEquals(wrapped.parameters[1].name, 'data')
+    lt.assertEquals(wrapped.parameters[1].type, 'any')
+    local annotated = wrapper:gsub('M%.create\nfunction', "M['create']\n---@type $old\nfunction")
+    publish('a-wrap.lua', annotated .. 'return M.create')
+    local copied, complete = vm:getMainReturn('a-wrap.lua')
+    assert(complete and ls.vm.isSignature(copied))
+    ---@cast copied VM.Signature
+    lt.assertEquals(copied.parameters[1].name, 'input')
+    lt.assertEquals(copied.parameters[1].type, 'string')
+    publish('a-wrap.lua', annotated .. "return M.create('x')")
+    expect('a-wrap.lua', 'boolean')
+    publish('z-widget.lua', original)
+    expect('a-wrap.lua', 'integer')
+
+    publish('a-first.lua', original:gsub('Widget', 'Later'))
+    publish('z-second.lua', [[
+local M = Define('ignored', 'Later')
+local old = M.create
+---@return boolean
+function M.create(data) return true end
+return M.create('x')
+]])
+    expect('z-second.lua', 'boolean')
+    local sequence = [[
+local M = Define('ignored', 'Sequence')
+---@return integer
+function M.step() end
+local first = M.step
+---@return boolean
+function M.step() end
+local second = M['step']
+---@return string
+function M.step() end
+]]
+    for _, case in ipairs {
+        { 'first()', 'integer' },
+        { 'second()', 'boolean' },
+        { 'M.step()', 'string' },
+    } do
+        publish('sequence.lua', sequence .. 'return ' .. case[1])
+        expect('sequence.lua', case[2])
+    end
+    publish('deferred.lua', [[
+local M = Define('ignored', 'Deferred')
+local function read() return M.later() end
+---@return integer
+function M.later() end
+return read()
+]])
+    expect('deferred.lua', 'integer')
+end
+do
     publish('a-reset.lua', [[
 ---@class SplitStore
 local M = Define('ignored', 'SplitStore')

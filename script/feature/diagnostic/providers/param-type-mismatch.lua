@@ -23,7 +23,7 @@ local function accepts(vm, uri, signature, index, actual, comparisons, argument)
     end
     local ok, mismatch = ls.vm.canAssign(vm, uri, argument, actual, expect, comparisons)
     if ok == false then
-        return false, view, mismatch
+        return false, view and assignment.typeView(expect, view), mismatch
     end
     return true
 end
@@ -260,7 +260,7 @@ local function paramTypeMismatchProvider(param, callback)
                         if not accepted and expectedView then
                             local message = literalMismatch(vm, signatures, methodCall, index, slot.value, checkpoint)
                                          or ~'Cannot assign `{}` to parameter `{}`.' % {
-                                             ls.vm.viewValue(slot.value), expectedView,
+                                             assignment.typeView(slot.value), expectedView,
                                          }
                             callback(assignment.mismatch(ast, 'param-type-mismatch', slot.node, message, detail))
                         end

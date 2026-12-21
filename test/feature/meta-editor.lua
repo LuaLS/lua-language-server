@@ -71,6 +71,76 @@ return choices
 end)
 
 TEST_FRAME([=[
+--[[@@@alias Inspect<T>
+@value
+local c = ...
+local t = c.args.T
+local child = c.args.T:get('id')
+c.member(t, 'id')
+for field in t:fields() do
+    field:optional()
+end
+local other = c.args[1]:raw()
+other = {}
+other:unknown()
+t:chain():every():result()
+local a
+local b = a
+a = b
+a:cycle()
+return child:array()
+@hover
+return c.text:sub(1)
+]]
+]=], function (_, uri, scope)
+    local text = scope:getDocument(uri).text
+    local function offset(name)
+        return assert(text:find(name, 1, true)) - 1
+    end
+    ---@param name string
+    ---@param shift? integer
+    ---@return table<string, boolean>
+    ---@async
+    local function labels(name, shift)
+        local names = {}
+        for _, item in ipairs(ls.feature.completion(uri, offset(name) + (shift or 0))) do names[item.label] = true end
+        return names
+    end
+    local context = labels('args.T')
+    assert(context.args and context.table and context.field and context.record)
+    assert(context.fileReturn and context.fileReturns)
+    assert(not context.member and labels('member(t', 2).member)
+    local direct = labels("get('id')")
+    assert(direct.get and direct.len and direct.literal and direct.valueType and direct.raw and direct.fields)
+    local node = labels('fields()')
+    lt.assertEquals(node, direct)
+    assert(node.signature and node.fallback and node.array and node.every and node.chain and node.addField)
+    assert(not node.optional and not node.viewCode)
+    local field = labels('optional()')
+    assert(field.optional and field.required and field.readonly and field.matchesKey and not field.get)
+    assert(labels('array()').get)
+    assert(labels('raw()').get)
+    assert(labels('result()').eachField)
+    assert(not labels('unknown()').get and not labels('sub(1)').get and not labels('cycle()').get)
+    local get = ls.feature.hover(uri, offset("get('id')")+1).value
+    assert(get:find('Node?', 1, true) and get:find('missing') and get:find('unknown'))
+    assert(ls.feature.hover(uri, offset('optional()')+1).value:find('Field', 1, true))
+end)
+
+TEST_FRAME([=[
+--[[@@@alias Inspect<T>
+local t = c.args.T
+return t:
+]]
+]=], function (_, uri, scope)
+    local text = scope:getDocument(uri).text
+    local _, offset = text:find('return t:', 1, true)
+    local names = {}
+    for _, item in ipairs(ls.feature.completion(uri, assert(offset))) do names[item.label] = true end
+    assert(names.get)
+end)
+
+TEST_FRAME([=[
 --[[@@@hover example
 return count('bad')
 ]]

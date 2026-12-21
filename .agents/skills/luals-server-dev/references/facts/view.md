@@ -71,3 +71,16 @@
 
 - `test/feature/hover/class-call.lua` 区分工厂原型、实例、交集函数、调用操作符和继承重载。工厂实例不再展示返回实例的构造重载。真正可调用的实例仍有签名。相同标签和说明只显示一次。
 - DM44 清理副本 stdio LSP 对照了 ApiManager2.lua 的 198、199 行和 bezier_trajectory.lua 的 252 行。LOCAL_PLAYER 的类型为 Player，预览不再列出私有的 LOCAL_PLAYER，原型仍有构造签名。Markdown 在说明文字与分隔线之间留空行，单行和多行说明都不会成为 Setext 标题。纯文本没有新增 Markdown 分隔线。
+
+## 保存原型方法再包装（2026-12-19）
+
+- 基线 `e50f2b141`。[类工厂](../../../../../test/vm/class-factory.lua)跨文件保存点调用的期望返回值为整数，修改前为 `any`。[字段跳转](../../../../../test/feature/definition/field.lua)在保存处原先指向本文件稍后才定义的函数。修改后保存点跳至原实现，覆盖后跳至新实现。
+- 同一 VM 中替换原实现的返回注解，外层返回值从整数变为布尔值。无注解的包装参数保留自己的名称及 `any`。显式使用 `@type $old` 后恢复原参数名和字符串类型。固定字符串下标、连续覆盖、反向文件名顺序和延迟执行的读取均已覆盖。
+- DM44 副本中 `game2/ts_lib/lualib_extend/particle.lua` 第 4 行的 `create`，CLI 跳转从本文件第 7 行改为 `y3/object/runtime_object/particle.lua` 第 70 行。原函数和保存的函数均有 `Particle.Param.Create` 参数，包装函数的参数仍为 `any`。三者都返回 `Particle`。技能第 111 行仍跳至包装函数，第 118 行的粒子字段从可空类型变为 `Particle`。
+
+## 悬浮层级与补全预览（2026-12-21）
+
+- [悬浮协议用例](../../../../../test/lsp/hover.lua)使用倒序表。在第 1 级，20 个字段的 `maxLevel` 为 1，21 个字段的 `maxLevel` 为 2。第 2 级显示全部 21 个，回到第 1 级时重新省略最后一个。未携带级别时正文与第 1 级一致。
+- 联合中有 12 个非空成员和空值。默认显示 10 个非空成员，字符串 `"nil"` 占一个位置，空值另行保留。数组成员限制为 1 时，原先仍显示三个数字，调整后首屏保留第一个数字和空值，下一档显示全部。
+- [重载补全](../../../../../test/feature/completion-vm.lua)中两条重载与实现的形参数量相同。初次实现只显示两行注解。通过绑定图关联回函数声明后，配置预览一行时另显示完整的单行函数。
+- 在 VS Code Insiders 的 server 窗口，用 Operator 查询 `script/feature/calls.lua` 的 `semicolonHints` 形参。`LuaParser.Ast` 有 22 个字段，用户显式设置 `Lua.hover.previewFields` 为 10，实机显示前 10 个和 `...(+12)`。更新 V4 扩展清单并重载后，`lua.getConfig` 返回的联合预览上限由 5 变为 10。生成清单中的字段默认值为 20。

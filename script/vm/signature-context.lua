@@ -72,9 +72,12 @@ end
 ---@return table<integer, VM.UniqueCall>
 local function indexUses(ast, graph)
     local uses, sites, direct = {}, {}, {}
+    local results = {}
     for read, declaration in pairs(graph.definitions) do
         local fn = graph.declaredInitializers[declaration]
-        if ast.kind[fn] == 'function' and ast.kind[read] == 'read' then
+        if ast.kind[fn] == 'call' and ast.kind[read] == 'read' then
+            results[fn] = results[fn] == nil and read or false
+        elseif ast.kind[fn] == 'function' and ast.kind[read] == 'read' then
             if graph.reassignedLocals[declaration] or graph.capturedWrites[declaration] then
                 uses[fn] = 0
             else
@@ -82,30 +85,39 @@ local function indexUses(ast, graph)
             end
         end
     end
-    for call, kind in guide.eachKind(ast, 'call', 'safe-call') do
-        local callee = ast.first[call]
-        local current, index = callee, 0
-        while current do
-            local argument = current
-            while ast.kind[argument] == 'paren' do
-                argument = ast.first[argument]
+    for call, kind in guide.eachKind(ast, 'call', 'safe-call', 'field') do
+        if kind == 'field' then
+            local receiver = ast.first[call]
+            local binding = graph.definitions[receiver]
+            local initializer = graph.declaredInitializers[binding]
+            if initializer and results[initializer] == receiver then
+                ls.vm.indexLookupCallbacks(ast, graph, call, binding, initializer)
             end
-            local declaration = graph.definitions[argument]
-            local fn = graph.declaredInitializers[declaration]
-            if index > 0 and ast.kind[argument] == 'function' and ast.first[ast.first[argument]] then
-                sites[argument] = { callee = callee, position = index }
-            elseif fn and uses[fn] and ast.kind[argument] == 'read' and graph.readOwners[argument] ~= fn then
-                if uses[fn] == 1 then
-                    sites[fn] = { callee = callee, position = index }
-                elseif uses[fn] > 1 and index == 0 and kind == 'call'
-                and not graph.castReads[argument] and not graph.signatures[fn] and not graph.bodySignatures[fn] then
-                    local calls = direct[fn] or {}
-                    calls[#calls+1] = callee
-                    direct[fn] = calls
+        else
+            local callee = ast.first[call]
+            local current, index = callee, 0
+            while current do
+                local argument = current
+                while ast.kind[argument] == 'paren' do
+                    argument = ast.first[argument]
                 end
+                local declaration = graph.definitions[argument]
+                local fn = graph.declaredInitializers[declaration]
+                if index > 0 and ast.kind[argument] == 'function' and ast.first[ast.first[argument]] then
+                    sites[argument] = { callee = callee, position = index }
+                elseif fn and uses[fn] and ast.kind[argument] == 'read' and graph.readOwners[argument] ~= fn then
+                    if uses[fn] == 1 then
+                        sites[fn] = { callee = callee, position = index }
+                    elseif uses[fn] > 1 and index == 0 and kind == 'call'
+                    and not graph.castReads[argument] and not graph.signatures[fn] and not graph.bodySignatures[fn] then
+                        local calls = direct[fn] or {}
+                        calls[#calls+1] = callee
+                        direct[fn] = calls
+                    end
+                end
+                current = ast.next[current]
+                index = index + 1
             end
-            current = ast.next[current]
-            index = index + 1
         end
     end
     local mutable = {}
@@ -375,6 +387,106 @@ local function callbackOverloads(context, uri, ast, callee, signatures, call)
     return ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
 end
 
+---@param vm VM
+---@param signature VM.Signature
+---@param position integer
+---@return boolean
+local function deferredSlot(vm, signature, position)
+    if ls.vm.hasImplicitReceiver(vm, signature) then position = position - 1 end
+    return position > 0 and ls.vm.signatureParameterAt(signature, position)?.deferred == true
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param signatures VM.Signature[]
+---@param position integer
+---@return boolean
+local function deferredOverload(context, uri, ast, callee, signatures, position)
+    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, position)
+    if not complete or not call or call.arguments.alternatives then return true end
+    call.contextArgument = position
+    local matches = callbackOverloads(context, uri, ast, callee, signatures, call)
+    if not matches or #matches == 0 then return true end
+    for _, match in ipairs(matches) do
+        if deferredSlot(context.vm, match, position) then return true end
+    end
+    return false
+end
+
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param position integer
+---@param value? VM.Value
+---@return boolean
+local function deferredValue(vm, uri, ast, callee, position, value)
+    local callable = ls.vm.resolveCallable(vm, value)
+    if not callable then return false end
+    local signatures = callable.signatures
+    if not signatures then return deferredSlot(vm, callable, position) end
+    local deferred
+    for _, signature in ipairs(signatures) do
+        local current = deferredSlot(vm, signature, position)
+        if deferred ~= nil and deferred ~= current then
+            return vm:withEvaluation(deferredOverload, uri, ast, callee, signatures, position)
+        end
+        deferred = current
+    end
+    return deferred == true
+end
+
+--- 按调用实际匹配的形参检查内联回调是否可能延迟执行。
+---@param vm VM
+---@param uri Uri
+---@param site VM.UniqueCall
+---@return boolean
+function ls.vm.isDeferredCallback(vm, uri, site)
+    local ast = assert(vm.files[uri])
+    local kind = ast.kind[site.callee]
+    local position = site.position + ((kind == 'method' or kind == 'safe-method') and 1 or 0)
+    local value, complete = vm:evaluate(uri, site.callee)
+    if not complete then return false end
+    local expanded, resolved = ls.vm.expandAliases(value)
+    if not resolved then return false end
+    local union = ls.vm.asUnion(expanded)
+    if not union then return deferredValue(vm, uri, ast, site.callee, position, expanded) end
+    for _, member in union:each() do
+        if member and deferredValue(vm, uri, ast, site.callee, position, member) then return true end
+    end
+    return false
+end
+
+---@param value? VM.Value
+---@return VM.Signature?
+local function callbackBranch(value)
+    if value == nil then return nil end
+    if ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        return value
+    end
+    local expanded, complete = ls.vm.expandAliases(value)
+    if not complete then return nil end
+    local union = ls.vm.asUnion(expanded)
+    if not union then return fixedSignature(expanded) end
+    local signature
+    for _, member in union:each() do
+        if ls.vm.isSignature(member) then
+            if signature then return nil end
+            signature = member
+        elseif member ~= nil then
+            local kind = ls.vm.valueType(member)
+            if  kind ~= 'table' and kind ~= 'string' and kind ~= 'number'
+            and kind ~= 'integer' and kind ~= 'boolean' then
+                return nil
+            end
+        end
+    end
+    return signature
+end
+
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -387,7 +499,7 @@ local function callbackSignature(context, uri, ast, callee, callable, position)
     local signatures = callable.signatures
     if not signatures and not callable.forwarding then
         local entry = ls.vm.signatureForCall(vm, callable, false).parameters[position]
-        if not entry?.expression then return fixedSignature(entry?.value) end
+        if not entry?.expression then return callbackBranch(entry?.value) end
     end
     local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, position)
     if not complete or not call or call.arguments.alternatives then return nil end
@@ -406,7 +518,7 @@ local function callbackSignature(context, uri, ast, callee, callable, position)
                 if shared and not ls.vm.sameTypeMember(shared, entry.value) then return nil end
                 shared = entry.value
             end
-            return fixedSignature(shared)
+            return callbackBranch(shared)
         end
         callable = matches[1]
     end
@@ -418,9 +530,9 @@ local function callbackSignature(context, uri, ast, callee, callable, position)
     if entry?.expression then
         local value, resolved = ls.vm.inferExpectedParameter(context, uri, ast, callable, entry, call, position)
         if not resolved then return nil end
-        return fixedSignature(value)
+        return callbackBranch(value)
     end
-    return fixedSignature(entry?.value)
+    return callbackBranch(entry?.value)
 end
 
 ---@param vm VM
@@ -472,6 +584,10 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
     local sites = graph.uniqueCalls or indexUses(ast, graph)
     local site = sites[fn]
     if not site then
+        local lookup = graph.lookupCallbacks?[fn]
+        if lookup then
+            return vm:withEvaluation(ls.vm.lookupCallbackInput, uri, ast, lookup, index)
+        end
         local calls = graph.directCalls?[fn]
         if calls then
             return commonArgument(vm, uri, ast, graph, calls, index)

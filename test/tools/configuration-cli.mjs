@@ -37,11 +37,31 @@ try {
     run(['--build-config'])
     assert.deepEqual(readdirSync(output).sort(), names)
     const manifest = JSON.parse(readFileSync(join(output, 'package.json'), 'utf8'))
-    assert.equal(manifest.contributes.configuration.properties['Lua.runtime.version'].scope, 'window')
+    const properties = manifest.contributes.configuration.properties
+    assert.equal(properties['Lua.runtime.version'].scope, 'window')
+    assert.equal(properties['Lua.hover.maxTypes'].default, 10)
+    assert.equal(properties['Lua.hover.previewFields'].default, 20)
+    const legacy = ['Lua.hover.enumsLimit', 'Lua.hover.expandAlias']
+    for (const key of legacy) assert.equal(properties[key], undefined)
     for (const suffix of ['', '.zh-cn']) {
         const read = file => JSON.parse(readFileSync(join(output, file), 'utf8'))
         const settings = read('package.nls' + suffix + '.json')
         const schema = read('luarc' + suffix + '.schema.json')
+        for (const field of ['maxTypes', 'previewFields', 'viewString', 'viewStringMax', 'viewNumber', 'expandAlias']) {
+            const message = settings['config.hover.' + field]
+            assert.ok(message)
+            assert.equal(schema.definitions['Lua.hover.' + field].description, message)
+        }
+        const expand = schema.definitions['Lua.hover.expandAlias']
+        assert.equal(expand.deprecated, true)
+        assert.equal(expand.doNotSuggest, true)
+        for (const object of [schema, schema.definitions.rule]) {
+            const hover = object.properties.hover
+            assert.equal(hover.properties.expandAlias, undefined)
+            assert.equal(hover.properties.enumsLimit, undefined)
+            assert.deepEqual(hover.patternProperties['^enumsLimit$'], hover.properties.maxTypes)
+            assert.equal(object.patternProperties['^hover\\.enumsLimit$'].$ref, '#/definitions/Lua.hover.maxTypes')
+        }
         for (const key of ['docScriptPath', 'workspace.checkThirdParty', 'workspace.userThirdParty']) {
             const message = settings['config.' + key]
             assert.match(message, key === 'docScriptPath' ? /--doc/ : /workspace\.library/)
@@ -67,7 +87,13 @@ try {
     const file = join(cwd, target, 'package.json')
     writeFileSync(file, '{"name":"keep"}')
     run(['--build-config', target])
-    assert.equal(JSON.parse(readFileSync(file, 'utf8')).name, 'keep')
+    const minimal = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(minimal.name, 'keep')
+    for (const key of legacy) properties[key] = {}
+    writeFileSync(file, JSON.stringify(manifest))
+    run(['--build-config', target])
+    const updated = JSON.parse(readFileSync(file, 'utf8'))
+    for (const key of legacy) assert.equal(updated.contributes.configuration.properties[key], undefined)
     writeFileSync(file, '{')
     assert.match(run(['--build-config', target], 1).stderr, /package\.json/)
     assert.equal(readFileSync(file, 'utf8'), '{')

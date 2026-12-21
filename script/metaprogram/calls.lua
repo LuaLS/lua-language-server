@@ -216,6 +216,25 @@ end
 ---@param declaration? Uri
 function M.install(env, param, node, range, declaration)
     local vm, ast, uri = param.scope.vm, param.ast, param.uri
+    local tagged
+    ---@async
+    local function taggedCalls()
+        if tagged then return tagged end
+        tagged = {}
+        local checkpoint = ls.await.step(500)
+        local indexed = param.nodes?.calls
+        for index, item in ipairs(indexed or ast.kind) do
+            checkpoint()
+            local id = indexed and item or ls.vm.isCall(item) and index
+            local callee = id and ast.first[id]
+            if callee then
+                for _, decl in ipairs(declarations(vm, param.getCallable(callee))) do
+                    tagged[#tagged+1] = { id = id, target = decl }
+                end
+            end
+        end
+        return tagged
+    end
     ---@async
     local function query(name, calls)
         local matches = {}
@@ -239,17 +258,20 @@ function M.install(env, param, node, range, declaration)
                 end
             end
         end
-        local localGraph = vm:getBindings(uri)
         local checkpoint = ls.await.step(500)
-        for id, kind in ipairs(ast.kind) do
-            checkpoint()
-            if calls and ls.vm.isCall(kind) and ast.first[id] then
-                local callable = param.getCallable(assert(ast.first[id]))
-                for _, decl in ipairs(declarations(vm, callable)) do
-                    collect(id, decl.uri, decl.ast, decl.graph, decl.fn)
+        if calls then
+            for _, item in ipairs(taggedCalls()) do
+                checkpoint()
+                local decl = item.target
+                collect(item.id, decl.uri, decl.ast, decl.graph, decl.fn)
+            end
+        else
+            local localGraph = vm:getBindings(uri)
+            for id in ipairs(ast.kind) do
+                checkpoint()
+                if localGraph?.functionTags[id] then
+                    collect(id, uri, ast, localGraph, id)
                 end
-            elseif not calls and localGraph?.functionTags[id] then
-                collect(id, uri, ast, localGraph, id)
             end
         end
         local index = 0

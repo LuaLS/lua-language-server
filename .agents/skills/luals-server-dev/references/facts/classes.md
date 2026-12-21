@@ -309,3 +309,14 @@
 
 - `test/vm/field-narrow.lua` 中，普通字段连续写入 Dog、Cat 后读取分别得到 Dog、Cat，中间经过未知调用、重绑或分支汇合后回到 Animal。同类型的另一个接收者没有变化。访问器的写入不能改变其读契约。
 - 标有 narrow 的字段从其他闭包和文件汇总已知子类。增加、修改和撤回候选分别得到单类、联合和原值。存在错误类型、未知值或超过预算时回退到原声明。可空字段跨闭包仍可空，当前函数直接写入后能读取非空子类。`test/feature/hover/class-call.lua` 验证子类悬浮和补全，并验证不相容写入仍报告。
+
+## 类工厂未完成与字段缓存（2026-12-19）
+
+- 用 `050be0c41` 的服务端工作区做空编辑器 LSP 冷启动，4 个解析线程，临时诊断线程分到 249 个文件。526 个文件发布完成后，`script/feature/diagnostic/providers/different-requires.lua` 第 77 行报 `type-undefined-field`，第 105 行显式形参调用同一方法没有报告。在临时诊断线程最先诊断目标文件或只分配该文件时，两处都没有报告。
+- 在临时引擎副本中保持分配不变，诊断目标文件前只清除该文件中名为 vm 的字段访问缓存，报告消失。只清除读取局部变量 vm 的缓存，报告仍在。按已缓存的 VM 类型筛选，只清除声明列表缺少 `script/vm/dependencies.lua` 的结果有效，只清除列表包含该文件的结果无效。该文件通过工厂扩展 VM，在第 45 行定义 diagnosticRevision。
+- `script/vm/class-factory.lua` 在被调用者求值未完成时仅对仍活跃的同一节点返回等待标志。`script/vm/annotation.lua` 在没有等待标志时可以用当前声明创建类型，`script/vm/semantic.lua` 将完成的字段值写入节点缓存。临时副本只对 dependencies.lua 的未完成候选传播等待状态，报告消失。只在字段求值期间遇到工厂候选未完成时跳过该次字段缓存写入，也得到零条报告。
+- 反例：把所有求值未完成的候选都标为等待，526 个文件产生 67 条 `await-in-sync`、2 条 `invisible` 和 1 条 `type-need-check-nil`。`test/vm/class-factory.lua` 的 Retry 覆盖同节点重入，SplitStore 包含普通调用使用同名字符串的对照。本次未确定最初导致被调用者求值未完成的原因。
+
+## 类工厂字段缓存复测（2026-12-21）
+
+- 本仓库 `check . --json` 的 508 个文件为零诊断。一次 Insiders 冷启动完成 537 个诊断目标后，问题面板与同一会话的单文件 `diagnostic` 均报告 `different-requires.lua` 第 77 行的 `diagnosticRevision` 未定义。同一会话对该位置的 `hover` 能返回方法签名，`definition` 指向 `script/vm/dependencies.lua` 第 45 行。现象与 12 月 19 日记录一致，本轮未调整 VM 缓存。

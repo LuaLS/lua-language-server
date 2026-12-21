@@ -119,6 +119,25 @@ second('world')
 local function choose(v) end
 local choice = choose()
 local explicit = choose('test')
+
+---@class Window
+---@field primary Button?
+local Window = Class 'Window'
+function Window:__init(root)
+    local name = root:get_child('button')
+    self.primary = nil
+    ---@type Button?
+    self.secondary = nil
+    if name then
+        local created = New 'Button' (name)
+        self.primary = New 'Button' (name)
+        local primaryId = self.primary.id
+        self.primary:register(function() self.primary = nil end)
+        self.secondary = New 'Button' (name)
+        local secondaryId = self.secondary.id
+        self.secondary:register(function() self.secondary = nil end)
+    end
+end
 return made.id
 ]], function (_, uri, scope)
     scope:buildRoots({})
@@ -132,13 +151,27 @@ return made.id
     local globals = root.uri / 'globals.lua'
     local classSource <close> = assert(io.open('script/class.lua', 'rb'))
     local gcSource <close> = assert(io.open('script/tools/gc.lua', 'rb'))
-    local classFile <close> = ls.file.setServerText(class, classSource:read('a'))
-    local gcFile <close> = ls.file.setServerText(gc, gcSource:read('a'))
+    local classFile <close> = ls.file.setServerText(class, assert(classSource:read('a')))
+    local gcFile <close> = ls.file.setServerText(gc, assert(gcSource:read('a')))
     local globalFile <close> = ls.file.setServerText(globals, [[
 Class = require 'class'.declare
 New = require 'class'.new
 ]])
-    local paths = { builtin, packageUri, class, globals, gc }
+    local button = root.uri / 'button.lua'
+    local buttonFile <close> = ls.file.setServerText(button, [[
+---@class BaseButton
+local BaseButton = Class 'BaseButton'
+---@class Button: BaseButton
+---@field id integer
+local Button = Class 'Button'
+function Button:__init(root)
+    if not root then error('missing root') end
+    self.root = root
+end
+---@param cb fun()
+function Button:register(cb) end
+]])
+    local paths = { builtin, packageUri, class, globals, gc, button }
     for _, path in ipairs(paths) do
         root.uriSet[path] = true
         assert(scope:awaitSnapshot(path))
@@ -158,6 +191,9 @@ New = require 'class'.new
     hover('item =', 'Widget')
     hover('made =', 'Widget')
     hover('host =', 'GCHost')
+    hover('created =', 'Button')
+    hover('primaryId =', 'integer')
+    hover('secondaryId =', 'integer')
     hover('choice =', 'integer')
     hover('explicit =', 'test')
     for _, token in ipairs { 'item.id', 'second.id', 'gc:bindGC' } do
@@ -198,6 +234,7 @@ New = require 'class'.new
     ls.file.setClientText(uri, text, file.clientVersion + 1)
     local errors = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diag.code ~= 'type-need-check-nil', text:sub(diag.start+1, diag.finish))
         if diag.code == 'missing-parameter' or diag.code == 'type-param-mismatch'
         or diag.code == 'redundant-parameter' then
             errors[diag.code] = (errors[diag.code] or 0) + 1

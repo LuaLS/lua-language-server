@@ -154,6 +154,7 @@ local stringify; do
         putTostring(t)
     end
 
+    ---@param f function
     local function putFunction(f)
         local info = debug.getinfo(f, "S")
         local type = info.source:sub(1, 1)

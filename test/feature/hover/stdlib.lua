@@ -19,9 +19,149 @@ print(a<??>)
 
 TEST_HOVER([[
 --!include select
-local x, y = select(2, 'a', 'b')
+local x, y = select(1, 'a', 'b')
 print(y<??>)
 ]], "local y: 'b'")
+
+TEST_FRAME([[
+local <?first?>, <?second?> = select(2, 'a', 'b')
+local <?middle?> = table.unpack({ 1, 'ok', false }, 2, 2)
+local <?size?> = rawlen('中')
+local <?byte?> = ('ab'):byte(-1)
+local <?point?> = utf8.codepoint('中')
+local <?value?> = tonumber('2b', 16)
+local count, cap = ('3#12'):match('^(%d+)#(%d+)$')
+local <?before?> = tonumber(cap)
+if count then
+    local <?after?> = tonumber(cap)
+    local <?part?> = cap:sub(1)
+    local <?joined?> = cap .. '-'
+end
+]], function (marks, uri, scope)
+    scope.config:set(scope.uri, 'Lua.runtime.version', 'Lua 5.5')
+    scope:buildRoots({})
+    local root
+    for _, item in ipairs(scope.roots) do
+        if item.kind == 'builtin' then
+            root = item
+            break
+        end
+    end
+    local dir = assert(root).uri
+    local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+    local tables <close> = test.openBuiltin(scope, dir / 'table.lua')
+    local strings <close> = test.openBuiltin(scope, dir / 'string.lua')
+    local utf <close> = test.openBuiltin(scope, dir / 'utf8.lua')
+    local tools <close> = test.openBuiltin(scope, dir / 'tools.lua')
+    assert(scope:awaitSnapshot(uri))
+    for i, label in ipairs {
+        "first: 'b'", "second: nil", "middle: 'ok'",
+        'size: 3', 'byte: 98', 'point: 20013', 'value: 43',
+        'before: number | nil', 'after: number', 'part: string', 'joined: string',
+    } do
+        local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
+        assert(hover.value:find(label, 1, true), hover.value)
+    end
+    scope.roots = {}
+end)
+
+TEST_FRAME([[
+local cache = setmetatable({}, { __index = { enabled = true } })
+local alias = cache
+local <?before?> = rawget(alias, 'enabled')
+local <?default?> = alias.<!!>enabled
+rawset(cache, 'enabled', false)
+rawset(cache, 'id', 42)
+local <?after?> = rawget(alias, 'enabled')
+local <?written?> = alias.<!!>enabled
+local <?id?> = alias.id
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local dir = scope.roots[2].uri
+    local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+    local tools <close> = test.openBuiltin(scope, dir / 'tools.lua')
+    assert(scope:awaitSnapshot(uri))
+    for _, i in ipairs { 2, 1, 2 } do
+        local labels = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['!'][i][1])) do
+            labels[item.label] = (labels[item.label] or 0) + 1
+        end
+        lt.assertEquals(labels.enabled, 1)
+        lt.assertEquals(labels.id, i == 2 and 1 or nil)
+    end
+    local expected = { 'before: nil', 'default: true', 'after: false', 'written: false', 'id: 42' }
+    for _, i in ipairs { 5, 3, 1, 4, 2 } do
+        local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
+        assert(hover.value:find(expected[i], 1, true), hover.value)
+    end
+    scope.roots = {}
+end)
+
+TEST_FRAME([[
+---@param value number|string
+local function convert(value) end
+
+local cache = setmetatable({}, {
+    __index = function (self, <?n?>)
+        if math.type(<?n?>) == 'integer' then
+            return n
+        else
+            return convert(n)
+        end
+    end,
+})
+
+---@param key number|string
+local function lookup(key)
+    return cache[key]
+end
+convert(<!false!>)
+
+local known = setmetatable({ label = true }, {
+    __index = function (_, <?key?>) return tostring(key) end,
+})
+print(known.label)
+
+local names = setmetatable({}, {
+    __index = function(_, <?key?>)
+        return tostring(key)
+    end,
+})
+
+---@param id integer
+local function nameOf(id)
+    return names[id]
+end
+]], function (marks, uri, scope)
+    scope.config:set(scope.uri, 'Lua.runtime.version', 'Lua 5.5')
+    scope:buildRoots({})
+    local dir = scope.roots[2].uri
+    local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+    local mathLib <close> = test.openBuiltin(scope, dir / 'math.lua')
+    local tools <close> = test.openBuiltin(scope, dir / 'tools.lua')
+    assert(scope:awaitSnapshot(uri))
+    local mismatches = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-param-mismatch' then
+            mismatches[#mismatches+1] = { diag.start, diag.finish }
+        end
+    end
+    lt.assertEquals(mismatches, marks['!'])
+    local labels = {}
+    for _, mark in ipairs(marks['?']) do
+        local hover = assert(ls.feature.hover(uri, mark[1]))
+        labels[#labels+1] = hover.items[1].label
+    end
+    lt.assertEquals(labels, {
+        '(parameter) n: number | string',
+        '(parameter) n: number | string',
+        '(parameter) key: any',
+        '(parameter) key: integer',
+    })
+    scope.roots = {}
+end, {
+    ['Lua.diagnostics.neededFileStatus'] = { ['type-param-mismatch'] = 'Any' },
+})
 
 TEST_HOVER([[
 --!include tableremove

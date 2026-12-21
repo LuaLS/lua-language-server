@@ -60,6 +60,7 @@ return {
     ["More than 200 local variables are active in this function."] = "此函数中同时生效的局部变量超过 200 个。",
     ["Field `{}` expects `{}`, but got `{}`."] = "字段 `{}` 需要 `{}`，实际为 `{}`。",
     ["LuaLS assumes `{}` is initialized when the closure runs."] = "假定闭包执行时，`{}` 已完成初始化。",
+    ["LuaLS assumes `{}` is non-nil in other methods. Declare the field as optional to check those reads."] = "LuaLS 假定其他方法读取 `{}` 时该字段非空。将字段声明为可选即可检查这些读取。",
     ["Need check nil."] = "需要检查该值是否为 `nil`。",
     ["No overload accepts `{}` here. Expected one of {} string literals ({})."] = "没有匹配 `{}` 的重载。此处需要 {} 个字符串字面量之一（{}）。",
     ["No label with this name is visible here."] = "此处没有可见的同名标签。",

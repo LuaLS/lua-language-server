@@ -44,6 +44,7 @@ function M.offset(encoding, s, n, i)
     if encoding == 'utf-16'
     or encoding == 'utf-16-le' then
         local line = s:match('[^\r\n]*', i)
+        if not line then return nil end
         if not line:find '[\x80-\xff]' then
             return n + i - 1
         end
@@ -53,6 +54,7 @@ function M.offset(encoding, s, n, i)
     end
     if encoding == 'utf-16-be' then
         local line = s:match('[^\r\n]*', i)
+        if not line then return nil end
         if not line:find '[\x80-\xff]' then
             return n + i - 1
         end

@@ -14,6 +14,7 @@ require 'feature.text-scanner'
 ---@field view? Completion.View
 ---@field context? LSP.CompletionContext
 ---@field snippetSupport boolean
+---@field showParams boolean
 ---@field uri Uri
 ---@field offset integer
 ---@field realTextOffset integer
@@ -177,6 +178,7 @@ function ls.feature.completion(uri, offset, options)
         offset = offset,
         context = options?.context,
         view = view,
+        showParams = scope.config:get(uri, 'Lua.completion.showParams'),
         snippetSupport = options?.snippetSupport ~= false,
         realTextOffset = offset,
         sourceTextOffset = sourceTextOffset,
@@ -194,6 +196,12 @@ function ls.feature.completion(uri, offset, options)
         inString = inString,
     }
     local items = (view and stableProviders or providers).runner(param)
+    local lines = scope.config:get(uri, 'Lua.completion.displayContext')
+    if lines > 0 then
+        for _, item in ipairs(items) do
+            if item.metadata then item.metadata.contextLines = lines end
+        end
+    end
     if not options?.deferMetadata then
         for _, item in ipairs(items) do
             local info = item.metadata
@@ -267,35 +275,55 @@ end, 1)
 ---@param name string
 ---@param signatures VM.Signature[]
 ---@param mode string
----@param info? Feature.Completion.Metadata
-local function pushCallSnippets(action, name, signatures, mode, info)
-    for _, signature in ipairs(signatures) do
+---@param info Feature.Completion.Metadata
+---@param param Feature.Completion.Param
+---@param edit TextEdit
+---@param kind? LSP.CompletionItemKind
+---@param methodCall? boolean
+local function pushCallSnippets(action, name, signatures, mode, info, param, edit, kind, methodCall)
+    local showParams = param.showParams
+    for indexOfSignature, signature in ipairs(signatures) do
+        local call = signature
+        if methodCall ~= nil then
+            call = ls.vm.signatureForCall(param.vm, signature, methodCall)
+            kind = ls.vm.isMethodSignature(param.vm, signature) and ls.spec.CompletionItemKind.Method
+                or ls.spec.CompletionItemKind.Function
+        end
         local parameters, placeholders = {}, {}
-        for index, entry in ipairs(signature.parameters) do
+        for index, entry in ipairs(call.parameters) do
             local parameter = entry.name or ('arg{}' % { index })
             parameters[#parameters+1] = parameter
             placeholders[#placeholders+1] = '${' .. index .. ':' .. parameter .. (entry.optional and '?' or '') .. '}'
         end
-        if signature.variadic then
+        if call.variadic then
             parameters[#parameters+1] = '...'
             placeholders[#placeholders+1] = '${' .. (#placeholders + 1) .. ':...}'
         end
-        local label = name .. '(' .. table.concat(parameters, ', ') .. ')'
-        if mode == 'Both' then
+        local label = showParams and name .. '(' .. table.concat(parameters, ', ') .. ')' or name
+        if mode ~= 'Replace' and (showParams or indexOfSignature == 1) then
             action.push {
                 label = label,
-                kind = ls.spec.CompletionItemKind.Function,
+                kind = kind or ls.spec.CompletionItemKind.Function,
+                filterText = name,
                 insertText = name,
+                textEdit = edit,
                 metadata = info,
             }
         end
-        action.push {
-            label = label,
-            kind = ls.spec.CompletionItemKind.Snippet,
-            insertText = name .. '(' .. table.concat(placeholders, ', ') .. ')',
-            insertTextFormat = 2,
-            metadata = info,
-        }
+        if mode ~= 'Disable' then
+            local snippet = name .. '(' .. table.concat(placeholders, ', ') .. ')'
+            action.push {
+                label = label,
+                filterText = name,
+                kind = ls.spec.CompletionItemKind.Snippet,
+                insertText = snippet,
+                insertTextFormat = 2,
+                textEdit = { start = edit.start, finish = edit.finish, newText = snippet },
+                metadata = info,
+            }
+        elseif not showParams then
+            break
+        end
     end
 end
 
@@ -667,52 +695,15 @@ stableProvider(function (param, action)
                         }
                     elseif #signatures > 0 then
                         local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
-                        for _, signature in ipairs(signatures) do
-                            local method = ls.vm.isMethodSignature(param.vm, signature)
-                            local parameters, placeholders = {}, {}
-                            local call = ls.vm.signatureForCall(param.vm, signature, trigger == ':')
-                            for index, entry in ipairs(call.parameters) do
-                                local parameter = entry.name or ('arg{}' % { index })
-                                parameters[#parameters+1] = parameter
-                                placeholders[#placeholders+1] = '${'
-                                    .. index
-                                    .. ':'
-                                    .. parameter
-                                    .. (entry.optional and '?' or '')
-                                    .. '}'
-                            end
-                            if signature.variadic then
-                                parameters[#parameters+1] = '...'
-                                placeholders[#placeholders+1] = '${' .. (#placeholders + 1) .. ':...}'
-                            end
-                            local label = '{}({})' % { name, table.concat(parameters, ', ') }
-                            if mode ~= 'Replace' then
-                                action.push {
-                                    label = label,
-                                    kind = method and ls.spec.CompletionItemKind.Method
-                                        or ls.spec.CompletionItemKind.Function,
-                                    insertText = name,
-                                    textEdit = { start = param.offset - #word, finish = finish, newText = name },
-                                    metadata = info,
-                                }
-                            end
-                            if mode == 'Both' or mode == 'Replace' then
-                                local snippet = '{}({})' % { name, table.concat(placeholders, ', ') }
-                                action.push {
-                                    label = label,
-                                    kind = ls.spec.CompletionItemKind.Snippet,
-                                    insertText = snippet,
-                                    insertTextFormat = 2,
-                                    textEdit = { start = param.offset - #word, finish = finish, newText = snippet },
-                                    metadata = info,
-                                }
-                            end
-                        end
+                        ---@type TextEdit
+                        local edit = { start = param.offset - #word, finish = finish, newText = name }
+                        pushCallSnippets(action, name, signatures, mode, info, param, edit, nil, trigger == ':')
                     elseif isFunction then
                         local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
                         if mode ~= 'Replace' then
                             action.push {
-                                label = name .. '()',
+                                label = param.showParams and name .. '()' or name,
+                                filterText = name,
                                 kind = trigger == ':' and ls.spec.CompletionItemKind.Method
                                     or ls.spec.CompletionItemKind.Function,
                                 insertText = name,
@@ -727,7 +718,8 @@ stableProvider(function (param, action)
                         if mode == 'Both' or mode == 'Replace' then
                             local snippet = name .. '()'
                             action.push {
-                                label = snippet,
+                                label = param.showParams and snippet or name,
+                                filterText = name,
                                 kind = ls.spec.CompletionItemKind.Snippet,
                                 insertText = snippet,
                                 insertTextFormat = 2,
@@ -784,8 +776,11 @@ stableProvider(function (param, action)
                 values[1] = value
             end
             local info = metadata.getLocalCompletionMetadata(param.uri, localStatements[name] or declaration, values)
-            if complete and signatures and mode ~= 'Disable' then
-                pushCallSnippets(action, name, signatures, mode, info)
+            if complete and signatures then
+                ---@type TextEdit
+                local edit = { start = start, finish = finish, newText = name }
+                local kind = mode == 'Disable' and ls.spec.CompletionItemKind.Variable or nil
+                pushCallSnippets(action, name, signatures, mode, info, param, edit, kind)
             else
                 action.push {
                     label = name,
@@ -850,6 +845,7 @@ stableProvider(function (param, action)
             names[name] = true
         end
     end
+    local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
     local environmentName
     local checkedEnvironmentName = false
     for name in pairs(names) do
@@ -876,14 +872,7 @@ stableProvider(function (param, action)
             end
             local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
             local info = metadata.getGlobalCompletionMetadata(candidates)
-            if not action.hasLabel(name) then
-                action.push {
-                    label = name,
-                    kind = ls.spec.CompletionItemKind.Field,
-                    textEdit = { start = start - 1, finish = finish, newText = name },
-                    metadata = info,
-                }
-            end
+            local hasNonFunction = false
             local signatures = {}
             local seen = {}
             for _, candidate in ipairs(candidates) do
@@ -895,27 +884,30 @@ stableProvider(function (param, action)
                             signatures[#signatures+1] = signature
                         end
                     end
-                elseif value and ls.vm.isSignature(value) and not seen[value] then
-                    seen[value] = true
-                    signatures[#signatures+1] = value
+                elseif value and ls.vm.isSignature(value) then
+                    if not seen[value] then
+                        seen[value] = true
+                        signatures[#signatures+1] = value
+                    end
+                else
+                    hasNonFunction = true
                 end
             end
-            if #signatures > 0 then
+            ---@type TextEdit
+            local edit = { start = start - 1, finish = finish, newText = name }
+            local showField = #signatures == 0
+                           or mode == 'Replace' and hasNonFunction
+                           or mode ~= 'Replace' and param.showParams
+            if showField and not action.hasLabel(name) then
                 action.push {
-                    label = name .. '()',
-                    kind = ls.spec.CompletionItemKind.Function,
-                    insertText = name,
-                    textEdit = {
-                        start = start - 1,
-                        finish = finish,
-                        newText = name,
-                    },
+                    label = name,
+                    kind = ls.spec.CompletionItemKind.Field,
+                    textEdit = edit,
                     metadata = info,
                 }
-                local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
-                if mode ~= 'Disable' then
-                    pushCallSnippets(action, name, signatures, mode, info)
-                end
+            end
+            if #signatures > 0 then
+                pushCallSnippets(action, name, signatures, mode, info, param, edit)
             end
         end
         ::NEXT_GLOBAL::

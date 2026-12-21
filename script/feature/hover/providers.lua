@@ -21,15 +21,6 @@ local declarationKinds = {
     ['global-function']      = true,
 }
 
-local tableKeyOrder = {
-    number   = 1,
-    string   = 2,
-    boolean  = 3,
-    ['function'] = 4,
-    table    = 5,
-}
-
---- 查找包住指定节点的最内层指定类别节点。
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param kinds table<string, true>
@@ -50,169 +41,22 @@ local function findEnclosing(ast, nodeId, kinds)
     return found
 end
 
---- 按字段结构展示普通表值；非普通表返回 nil。
----@param value? VM.Value
----@param indent string
----@return string?
-local function viewTableStructure(value, indent)
-    if type(value) ~= 'table' or getmetatable(value) ~= nil then
-        return nil
-    end
-    local keys = {}
-    for key in pairs(value) do
-        keys[#keys+1] = key
-    end
-    table.sort(keys, function (left, right)
-        local leftKind = ls.vm.isFunctionSignature(left) and 'function' or type(left)
-        local rightKind = ls.vm.isFunctionSignature(right) and 'function' or type(right)
-        local leftRank, rightRank = tableKeyOrder[leftKind] or 6, tableKeyOrder[rightKind] or 6
-        if leftRank ~= rightRank then
-            return leftRank < rightRank
-        end
-        if type(left) == 'number' and type(right) == 'number'
-        or type(left) == 'string' and type(right) == 'string' then
-            return left < right
-        end
-        if type(left) == 'boolean' and type(right) == 'boolean' then
-            return not left and right
-        end
-        return false
-    end)
-    local labels = {}
-    for index, key in ipairs(keys) do
-        if type(key) == 'string' and key:match('^[%a_][%w_]*$') then
-            labels[index] = key
-        else
-            labels[index] = '[' .. ls.vm.viewValue(key, true) .. ']'
-        end
-    end
-    local entries = {}
-    for index, key in ipairs(keys) do
-        local member = value[key]
-        local memberView
-        if type(member) == 'table' and getmetatable(member) == nil and next(member) == nil then
-            memberView = '{}'
-        else
-            memberView = ls.vm.viewValue(member, true)
-        end
-        entries[index] = '{}: {}' % { labels[index], memberView }
-    end
-    if #entries == 0 then
-        return '{}'
-    end
-    if #entries == 1 then
-        return '{ {} }' % { entries[1] }
-    end
-    local lines = { '{' }
-    for _, entry in ipairs(entries) do
-        lines[#lines+1] = indent .. '    ' .. entry .. ','
-    end
-    lines[#lines+1] = indent .. '}'
-    return table.concat(lines, '\n')
-end
-
-local orderedFields = docs.orderedFields
-
----@param abstract VM.Type
----@param seen table<VM.Type|VM.RecordField, true>
----@param multiline boolean
----@return string
-local function viewRecord(abstract, seen, multiline)
-    if seen[abstract] then
-        return '{ ... }'
-    end
-    local fields = abstract.fields or {}
-    local covered = #fields > 0 and not abstract.indexer and not abstract.indexers
-    for _, field in ipairs(fields) do
-        if not seen[field] then
-            covered = false
-        end
-    end
-    if covered then
-        return '{ ... }'
-    end
-    seen[abstract] = true
-    for _, field in ipairs(fields) do
-        seen[field] = true
-    end
-
-    local function viewMember(member)
-        local record = ls.vm.asType(member)
-        if record and record.type == 'table' and record.fields
-        and not record.arguments and not record.array and not record.tuple then
-            return viewRecord(record, seen, false)
-        end
-        return ls.vm.viewValue(member, true)
-    end
-
-    local entries = {}
-    local indexer = abstract.indexer
-    if indexer then
-        entries[#entries+1] = '[{}]: {}' % { viewMember(indexer[1]), viewMember(indexer[2]) }
-    end
-    for _, field in ipairs(abstract.indexers or {}) do
-        entries[#entries+1] = '[{}]: {}' % { viewMember(field.key), viewMember(field.value) }
-    end
-    for _, field in ipairs(orderedFields(fields)) do
-        entries[#entries+1] = '{}{}: {}' % {
-            ls.vm.viewFieldName(field.name, true),
-            field.optional and '?' or '',
-            viewMember(field.value),
-        }
-    end
-    if #entries == 0 then
-        return ls.vm.viewValue(abstract, true)
-    end
-    if multiline and #entries >= 2 then
-        return '{\n    ' .. table.concat(entries, ',\n    ') .. ',\n}'
-    end
-    return '{ ' .. table.concat(entries, ', ') .. ' }'
-end
-
---- 展示值；函数签名显示为 function，未能求值显示为 any。
----@param value? VM.Value
----@param complete boolean
----@return string
-local function viewType(value, complete)
-    if not complete then
-        return 'any'
-    end
-    if ls.vm.isFunctionSignature(value) then
-        return 'function'
-    end
-    local union = ls.vm.asUnion(value)
-    if union then
-        local members = {}
-        for index, member in union:each() do
-            members[index] = viewType(member, true)
-        end
-        return table.concat(members, ' | ')
-    end
-    local structured = viewTableStructure(value, '')
-    if structured then
-        return structured
-    end
-    local abstract = ls.vm.asType(value)
-    if abstract and abstract.tuple and abstract.fields and not abstract.indexer and not abstract.indexers then
-        return ls.vm.viewValue(value, true, true)
-    end
-    if abstract and abstract.type == 'table'
-    and not abstract.arguments and not abstract.array and not abstract.tuple then
-        return viewRecord(abstract, {}, true)
-    end
-    return ls.vm.viewValue(value, true)
-end
-
 ---@param param Feature.Hover.Param
 ---@param signature VM.Signature
 ---@return string
 local function viewHoverSignature(param, signature)
     signature = ls.vm.signatureForDisplay(param.vm, signature)
+    local preview = param.preview
+    local function viewUnion(value)
+        local union = ls.vm.asUnion(value)
+        if not union or preview.types < 0 or union.n <= preview.types then return end
+        return preview:compact(union, true)
+    end
     local uri = signature.uri
     local document = uri and param.scope:getDocument(uri)
     local ast = document?.ast
     if not document or not ast then
-        return ls.vm.viewSignature(signature, true, true)
+        return ls.vm.viewSignature(signature, true, true, nil, viewUnion)
     end
     local genericPacks = {}
     for _, entry in ipairs(signature.parameters) do
@@ -246,8 +90,9 @@ local function viewHoverSignature(param, signature)
         end
         local start, finish = guide.getRange(ast, node)
         return document.text:sub(start + 1, finish)
-    end)
+    end, viewUnion)
 end
+
 --- 调用处只展示匹配的重载。无法确定实参时保留声明签名。
 ---@param param Feature.Hover.Param
 ---@param callee integer
@@ -511,41 +356,68 @@ local function evaluateGlobalFieldPath(vm, uri, root, name, path, offset)
     end)
 end
 
-local formatClassView = docs.classView
+---@param items Feature.Hover.Item[]
+---@param preview Feature.Hover.Preview
+---@param name string
+---@param fields { name: string, value?: VM.Value, view?: string, singleQuoted?: boolean }[]
+local function appendClass(items, preview, name, fields)
+    local count = preview:count(#fields, preview.fields)
+    if count == 0 and #fields > 0 and #items > 0 then return end
+    local lines = { '(class) ' .. name }
+    if count > 0 then
+        local sorted = docs.orderedFields(fields)
+        lines[1] = lines[1] .. ' {'
+        for i = 1, count do
+            local field = sorted[i]
+            local view = field.view or preview:compact(field.value, field.singleQuoted)
+            lines[#lines+1] = '    {}: {},' % { ls.vm.viewFieldName(field.name, true), view }
+        end
+        if count < #fields then lines[#lines+1] = '    ...(+{})' % { #fields - count } end
+        lines[#lines+1] = '}'
+    end
+    items[#items+1] = { label = table.concat(lines, '\n') }
+end
 
 --- 追加类或别名的结构展示行。
 ---@param items Feature.Hover.Item[]
----@param vm VM
+---@param param Feature.Hover.Param
 ---@param value? VM.Value
 ---@param instance? boolean
-local function pushClassView(items, vm, value, instance)
+local function pushClassView(items, param, value, instance)
+    local vm = param.vm
     local abstract = ls.vm.asType(value)
     local classes = abstract?.classes
     if not classes then
         return
     end
     local name = abstract?.type or '?'
-    local fields = vm:getClassFieldViews(classes, abstract?.arguments, instance and 'all' or nil, nil, instance)
-    items[#items+1] = { label = formatClassView(name, fields) }
+    if param.preview.fields == 0 then
+        if not instance then items[#items+1] = { label = '(class) ' .. name } end
+        return
+    end
+    local fields = vm:getClassFieldValues(classes, abstract?.arguments, instance and 'all' or nil, nil, instance)
+    appendClass(items, param.preview, name, fields or {})
 end
 
 --- 追加注解在局部声明上的类结构，合并初始化表的字面量字段。
 ---@param items Feature.Hover.Item[]
----@param vm VM
+---@param param Feature.Hover.Param
 ---@param uri Uri
 ---@param source Uri
 ---@param classNode integer
 ---@param value? VM.Value
 ---@param includeGlobalWrites? boolean
 ---@param classBinding? 'local'|'global'
-local function pushDeclaredClassView(items, vm, uri, source, classNode, value, includeGlobalWrites, classBinding)
+local function pushDeclaredClassView(items, param, uri, source, classNode, value, includeGlobalWrites, classBinding)
+    local vm = param.vm
+    if param.preview.fields == 0 then return end
     local className = vm.files[source]?.data[classNode]
     if not className then
         return
     end
     local declarations = vm:getBoundClasses(uri, source, classNode)
     local writes = includeGlobalWrites and 'global-and-methods' or 'methods'
-    local views = vm:getClassFieldViews(declarations, nil, writes, classBinding) or {}
+    local views = vm:getClassFieldValues(declarations, nil, writes, classBinding) or {}
     if type(value) == 'table' and getmetatable(value) == nil then
         local existing = {}
         for _, field in ipairs(views) do
@@ -553,25 +425,29 @@ local function pushDeclaredClassView(items, vm, uri, source, classNode, value, i
         end
         for key, member in pairs(value) do
             if type(key) == 'string' and not existing[key] then
-                views[#views+1] = { name = key, view = ls.vm.viewValue(member, true) }
+                views[#views+1] = { name = key, value = member, singleQuoted = true }
             end
         end
     end
-    items[#items+1] = { label = formatClassView(className, views) }
+    appendClass(items, param.preview, className, views)
 end
 
 --- 追加别名的展开展示行。
 ---@param items Feature.Hover.Item[]
 ---@param value? VM.Value
-local function pushAliasView(items, value)
+---@param preview Feature.Hover.Preview
+---@param direct? boolean
+local function pushAliasView(items, value, preview, direct)
     local abstract = ls.vm.asType(value)
     local aliases = abstract?.aliases
     if not aliases then
         return
     end
     local expanded, complete = ls.vm.expandAliases(value)
-    if not complete then
-        return
+    if not complete or rawequal(expanded, value) then return end
+    if not direct then
+        preview.maxLevel = math.max(preview.maxLevel, 2)
+        if preview.level < 2 then return end
     end
     local union = ls.vm.asUnion(expanded)
     if union then
@@ -589,8 +465,34 @@ local function pushAliasView(items, value)
         expanded = ordered:result()
     end
     items[#items+1] = {
-        label = '(alias) {} 展开为 {}' % { abstract?.type or '?', ls.vm.viewValue(expanded, true) },
+        label = (direct and '(alias) {} 展开为 {}' or '(alias) {} = {}') % {
+            abstract?.type or '?',
+            preview:compact(expanded, true, direct and 0 or 1),
+        },
     }
+end
+
+---@param param Feature.Hover.Param
+---@param node integer
+---@param value string
+---@param item Feature.Hover.Item
+local function previewString(param, node, value, item)
+    local config = param.scope.config
+    if not config:get(param.uri, 'Lua.hover.viewString') then return end
+    local start, finish = guide.getRange(param.snapshot, node)
+    local quote = param.document.text:sub(start + 1, start + 1)
+    if quote ~= '"' and quote ~= "'" or finish - start <= #value + 2 then return end
+    local limit = config:get(param.uri, 'Lua.hover.viewStringMax')
+    if limit <= 0 then return end
+    local text = ls.util.escapeInvalidUtf8(value)
+    if #text > limit then
+        local boundary = utf8.offset(text, 0, limit + 1)
+        text = text:sub(1, boundary - 1) .. '...'
+    end
+    local markdown = ls.tools.markdown.create()
+    markdown:append('text', text)
+    item.description = markdown:string()
+    item.plaintext = text
 end
 
 ---@param param Feature.Hover.Param
@@ -610,13 +512,17 @@ local function literalItems(param, nodeId)
                 label = bytes == characters and '{} 个字节' % { bytes }
                     or '{} 个字节，{} 个字符' % { bytes, characters },
             }
+            previewString(param, nodeId, value, items[1])
         end
         return items
     end
     if kind == 'integer' or kind == 'float' then
+        if not param.scope.config:get(param.uri, 'Lua.hover.viewNumber') then return items end
         local start, finish = guide.getRange(ast, nodeId)
-        if param.document.text:sub(start + 1, finish):match('^0[xXbB]') then
-            items[1] = { label = tostring(ast.data[nodeId]) }
+        local raw = param.document.text:sub(start + 1, finish)
+        local number = ast.data[nodeId]
+        if type(number) == 'number' and raw:find('[^%d%.%-]') then
+            items[1] = { label = tostring(math.tointeger(number) or number) }
         end
         return items
     end
@@ -639,7 +545,7 @@ local function globalReceiverItems(param, nodeId)
         local items = {
             { label = 'global {}: {}' % { ast.data[nodeId], classAst.data[classNode] } },
         }
-        pushDeclaredClassView(items, vm, uri, source, classNode, binding and vm:getGlobalClassInitializer(source, binding), true)
+        pushDeclaredClassView(items, param, uri, source, classNode, binding and vm:getGlobalClassInitializer(source, binding), true)
         return items
     end
     -- 隐式创建的全局表在赋值左侧也能看到本次写入。
@@ -649,7 +555,7 @@ local function globalReceiverItems(param, nodeId)
         local value, complete = vm:withEvaluation(function (context)
             return ls.vm.evaluateEnvironmentField(context, uri, nodeId, ast.data[nodeId], write.finish)
         end)
-        return { { label = 'global {}: {}' % { ast.data[nodeId], viewType(value, complete) } } }
+        return { { label = 'global {}: {}' % { ast.data[nodeId], param.preview:view(value, complete) } } }
     end
     return nil
 end
@@ -673,7 +579,7 @@ local function annotationItems(param, nodeId)
         if type(name) == 'string' then
             local declarations, isClass = vm:getTypeDeclarations(uri, name)
             if isClass then
-                pushClassView(items, vm, ls.vm.createType(name, declarations))
+                pushClassView(items, param, ls.vm.createType(name, declarations))
             else
                 local typeName, member = name:match('^(.+)%.([^%.]+)$')
                 if typeName and member then
@@ -682,7 +588,7 @@ local function annotationItems(param, nodeId)
                         local value, fieldComplete, status = ls.vm.evaluateTypeField(vm, base, member, uri)
                         if fieldComplete and status == 'found' then
                             items[1] = {
-                                label = '(field) {}: {}' % { name, viewType(value, true) },
+                                label = '(field) {}: {}' % { name, param.preview:view(value, true) },
                             }
                         end
                     end
@@ -696,8 +602,8 @@ local function annotationItems(param, nodeId)
         if not complete then
             return items
         end
-        pushClassView(items, vm, value)
-        pushAliasView(items, value)
+        pushClassView(items, param, value)
+        pushAliasView(items, value, param.preview, true)
         return items
     end
     return items
@@ -739,7 +645,7 @@ local function fieldItems(param, nodeId)
             local prefix = fieldPrefix(graph, ast, vm, uri, fieldNode)
             items[1] = { label = '{} {}: {}' % { prefix, name, classAst.data[classNode] } }
             local value = binding and vm:getGlobalClassInitializer(source, binding)
-            pushDeclaredClassView(items, vm, uri, source, classNode, value, true)
+            pushDeclaredClassView(items, param, uri, source, classNode, value, true)
             return items
         end
         local root, path = ls.vm.fieldPathRoot(ast, fieldNode)
@@ -749,12 +655,13 @@ local function fieldItems(param, nodeId)
             value = ls.vm.displayValue(value)
             local name = fieldName(ast, document, nodeId, fieldNode, value)
             items[1] = {
-                label = 'global {}: {}' % { name, viewType(value, complete) },
+                label = 'global {}: {}' % { name, param.preview:view(value, complete) },
             }
             if complete then
                 pushSignatures(items, value, param, fieldNode)
             end
-            pushClassView(items, vm, value, true)
+            pushClassView(items, param, value, true)
+            if complete then pushAliasView(items, value, param.preview) end
             return items
         end
         local value, complete = vm:evaluateFieldWrite(uri, fieldNode)
@@ -765,12 +672,13 @@ local function fieldItems(param, nodeId)
         value = ls.vm.displayValue(value)
         local name = fieldName(ast, document, nodeId, fieldNode, value)
         items[1] = {
-            label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, viewType(value, complete) },
+            label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, param.preview:view(value, complete) },
         }
         if complete then
             pushSignatures(items, value, param, fieldNode, candidate)
         end
-        pushClassView(items, vm, value, true)
+        pushClassView(items, param, value, true)
+        if complete then pushAliasView(items, value, param.preview) end
         return items
     end
 end
@@ -846,15 +754,22 @@ local function nameItems(param, nodeId)
     end
     local classNode = graph.classTypes?[declaration or nodeId]
     value = ls.vm.displayValue(value)
-    local typeText = viewType(value, complete)
-    if kind == 'read' and not graph.globalWrites?[nodeId]
+    if classNode and complete and graph.implicitMethodReads[nodeId] then
+        local instance = ls.vm.asType(value)
+        if instance?.classes and instance.type ~= ast.data[classNode] then
+            classNode = nil
+        end
+    end
+    local typeText
+    if not classNode and kind == 'read' and not graph.globalWrites?[nodeId]
     and complete and type(value) == 'table' and getmetatable(value) == nil
     and not ls.vm.isFunctionSignature(value) then
-        local view, viewComplete = vm:viewValue(uri, nodeId, true)
-        typeText = viewComplete and view or 'any'
-    end
-    if classNode and ast.data[classNode] then
+        local view, ready = vm:withEvaluation(ls.vm.evaluateTableValue, uri, ast, value, nil, nil, nodeId)
+        typeText = param.preview:view(view, ready, true)
+    elseif classNode and ast.data[classNode] then
         typeText = ast.data[classNode]
+    else
+        typeText = param.preview:view(value, complete)
     end
     local declaredType = graph.declaredTypes[declaration or nodeId]
     if complete and not classNode and declaredType
@@ -879,9 +794,10 @@ local function nameItems(param, nodeId)
         local binding = kind == 'name' and 'local'
                      or prefix == 'global' and graph.globalWrites?[nodeId] and 'global'
                      or nil
-        pushDeclaredClassView(items, vm, uri, uri, classNode, value, binding == 'global', binding)
+        pushDeclaredClassView(items, param, uri, uri, classNode, value, binding == 'global', binding)
     else
-        pushClassView(items, vm, value, true)
+        pushClassView(items, param, value, true)
+        if complete then pushAliasView(items, value, param.preview) end
     end
     return items
 end

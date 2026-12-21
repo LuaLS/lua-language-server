@@ -1,4 +1,4 @@
----@alias VM.FlowComparisonRestriction { included?: table<VM.FlowKey, true>, excluded: table<VM.FlowKey, true> }
+---@alias VM.FlowComparisonRestriction { nonNilOnly?: true, included?: table<VM.FlowKey, true>, excluded: table<VM.FlowKey, true> }
 ---@alias VM.FlowComparisonState table<VM.FlowValueSubject, VM.FlowComparisonRestriction>
 
 local M = {}
@@ -80,19 +80,22 @@ end
 ---@param state VM.FlowComparisonState
 ---@param point VM.FlowPoint
 ---@param edge VM.FlowEdge
----@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowValueSubject): boolean
+---@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowValueSubject): boolean, boolean?
 ---@return VM.FlowComparisonState
 local function stateOnEdge(state, point, edge, invalidates)
     local result = state
     if edge.clear then
         result = {}
     else
-        for subject in pairs(state) do
-            if invalidates(point, subject) then
+        for subject, restriction in pairs(state) do
+            local invalid, nonNilOnly = invalidates(point, subject)
+            if invalid and not (nonNilOnly and restriction.nonNilOnly) then
                 if result == state then
                     result = copyState(state)
                 end
-                result[subject] = nil
+                result[subject] = nonNilOnly and {
+                    included = restriction.included, excluded = restriction.excluded, nonNilOnly = true,
+                } or nil
             end
         end
     end
@@ -139,7 +142,9 @@ local function join(previous, incoming)
         local right = incoming[subject]
         if left ~= right then
             local merged = right and mergeRestrictions(left, right)
+            if merged then merged.nonNilOnly = left.nonNilOnly or right?.nonNilOnly end
             if not merged
+            or left.nonNilOnly ~= merged.nonNilOnly
             or not sameSet(left.included, merged.included)
             or not sameSet(left.excluded, merged.excluded) then
                 if result == previous then
@@ -161,7 +166,7 @@ end
 ---@param entry VM.FlowPoint
 ---@param comparisons VM.FlowComparisons
 ---@param canFollow fun(graph: VM.Graph, point: VM.FlowPoint, edge: VM.FlowEdge): boolean
----@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowValueSubject): boolean
+---@param invalidates fun(point: VM.FlowPoint, subject: VM.FlowValueSubject): boolean, boolean?
 ---@param initial? VM.FlowComparisonState
 ---@return table<VM.FlowPoint, VM.FlowComparisonState>
 function M.solve(graph, entry, comparisons, canFollow, invalidates, initial)
@@ -197,18 +202,23 @@ end
 ---@param field VM.FlowKeyedSubject
 ---@param state? VM.FlowComparisonState
 ---@param comparisons VM.FlowComparisons
+---@param nonNilOnly? boolean
 ---@return VM.FlowCallComparison[]?
-function M.fieldCalls(field, state, comparisons)
+function M.fieldCalls(field, state, comparisons, nonNilOnly)
     if not state then return nil end
     local calls
     for test, restriction in pairs(state) do
-        if type(test) == 'table' and test.fieldCall and test.root == field.root and test.key == field.key then
+        if type(test) == 'table' and test.fieldCall and test.root == field.root
+        and test.global == field.global and test.key == field.key
+        and not (nonNilOnly and test.shortCircuit) then
             for _, comparison in ipairs(comparisons[test]) do
                 local included = restriction.included?[comparison.value]
                 if included or restriction.excluded[comparison.value] then
                     calls = calls or {}
                     calls[#calls+1] = {
                         call = test.fieldCall,
+                        booleanTest = test.booleanTest,
+                        nonNilOnly = restriction.nonNilOnly or nonNilOnly or nil,
                         value = comparison.value,
                         equal = included == true,
                         shortCircuit = test.shortCircuit and 'field' or nil,

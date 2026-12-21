@@ -249,11 +249,16 @@ function math.tointeger(x) end
 
 ---@version 5.3, 5.4, 5.5
 ---#DES 'math.type'
----@param x any
----@return
----| "integer"
----| "float"
----| nil
+---@overload fun(x: integer): 'integer'
+---@overload fun(x: float): 'float'
+---@overload fun(x: nil): nil
+---@overload fun(x: boolean): nil
+---@overload fun(x: string): nil
+---@overload fun(x: table): nil
+---@overload fun(x: function): nil
+---@overload fun(x: thread): nil
+---@overload fun(x: userdata): nil
+---@overload fun(x: lightuserdata): nil
 ---@nodiscard
 function math.type(x) end
 

@@ -184,6 +184,92 @@ return a.id
     local value, ready = vm:getMainReturn('main')
     lt.assertEquals(ready, true)
     lt.assertEquals(value, false)
+    expect([[
+local t = {}
+rawset(t, 'id', false)
+return rawget(t, 'id')
+]], 'false')
+    expect([[
+local function run()
+    local t = {}
+    local a = t
+    rawset(t, 'id', 17)
+    return rawget(a, 'id')
+end
+return run()
+]], '17')
+    local rawWrite = [[
+local sink = { id = 1 }
+local t = setmetatable({}, { __newindex = sink })
+local a = t
+rawset(t, 'id', false)
+]]
+    expect(rawWrite .. 'return a.id', 'false')
+    expect(rawWrite .. 'return sink.id', '1')
+    expect(rawWrite .. "return rawget(t, 'id')", 'false')
+    expect(rawWrite .. "return rawget(a, 'id')", 'false')
+    local inherited = [[
+local sink = { id = 'default' }
+local mt = { __index = sink, __newindex = sink }
+local t = setmetatable({}, mt)
+local other = setmetatable({}, mt)
+local a = t
+]]
+    local changed = inherited .. "rawset(t, 'id', false)\n"
+    expect(inherited .. 'return a.id', '"default"')
+    expect(inherited .. "return rawget(a, 'id')", 'nil')
+    expect(inherited .. [[
+---@writes t name value
+local function put(t, name, value) end
+put(t, 'id', 7)
+return a.id
+]], '7')
+    expect(inherited .. [[
+local function rawset(t, k, v) end
+rawset(t, 'id', false)
+return a.id
+]], '"default"')
+    expect(changed .. 'return a.id', 'false')
+    expect(changed .. "return rawget(a, 'id')", 'false')
+    expect(changed .. 'return other.id', '"default"')
+    expect(changed .. "return rawget(other, 'id')", 'nil')
+    expect(changed .. "rawset(a, 'id', nil)\nreturn t.id", '"default"')
+    expect(changed .. "rawset(a, 'id', nil)\nreturn rawget(t, 'id')", 'nil')
+    expect(changed .. "a.id = 12\nreturn t.id", '12')
+    expect(changed .. "t = {}\nreturn a.id", 'false')
+    expect(changed .. "t = {}\nreturn rawget(t, 'id')", 'nil')
+    expect(inherited .. "if cond then rawset(t, 'id', false) end\nreturn a.id", 'false | "default"')
+    expect(inherited .. "if cond then rawset(t, 'id', false) end\nreturn rawget(a, 'id')", 'false | nil')
+    local cleared = changed .. "if cond then rawset(a, 'id', nil) end\n"
+    expect(cleared .. 'return t.id', 'false | "default"')
+    expect(cleared .. "return rawget(t, 'id')", 'nil | false')
+    expect([[
+local t = setmetatable({ child = { id = 1 } }, { __index = { id = 2 } })
+rawset(t, 'id', 3)
+return t.child.id
+]], '1')
+    local separate = [[
+local function make()
+    return setmetatable({}, { __index = { id = 1 } })
+end
+local first = make()
+local second = make()
+rawset(first, 'id', 18)
+]]
+    local expected = { '18', 'nil', '1', '18' }
+    for _, order in ipairs { { 1, 2, 3, 4 }, { 4, 3, 2, 1 } } do
+        publish('main', separate .. "return first.id, rawget(second, 'id'), second.id, rawget(first, 'id')")
+        local tree = vm.files.main
+        local nodes = { require('test.vm.return-read')(tree) }
+        for i = 2, 4 do nodes[i] = tree.next[nodes[i-1]] end
+        for _, i in ipairs(order) do
+            local result, complete = vm:evaluate('main', nodes[i])
+            assert(complete)
+            result, complete = ls.vm.expandAliases(result)
+            assert(complete)
+            lt.assertEquals(ls.vm.viewValue(result), expected[i])
+        end
+    end
     publish('call', "local t = { id = 1 }\nsave(t, 'id', 7)\nreturn t.id")
     lt.assertEquals((vm:getMainReturn('call')), 1)
     publish('aliases', 'save = rawset')
@@ -197,6 +283,37 @@ return a.id
     expect('return Added.id', '88')
     publish('init', "local _ENV = { rawset = rawset }\nrawset(_ENV, 'Added', {})")
     lt.assertEquals(vm:hasSharedEnvironmentDeclaration('main', 'Added'), false)
+end
+
+do
+    local code = [[
+---@type { item?: string }
+local t = {}
+local fetch = lookup
+if not fetch(t, 'item') then return end
+return t.item
+]]
+    local returnRead = require 'test.vm.return-read'
+    local function checkRead(expected)
+        local ast = vm.files.main
+        local node = returnRead(ast)
+        local read = vm:getGraph('main').flowReads[node]
+        local proof = assert(read.reader)
+        lt.assertEquals(ls.vm.confirmFieldReads(vm, 'main', proof), expected == 'string')
+        local value, ready = vm:evaluate('main', node)
+        lt.assertEquals(ready, true)
+        lt.assertEquals(ls.vm.viewValue(value), expected)
+    end
+    local definition = 'function lookup(t, k) end'
+    publish('lookup', '---@reads t k\n' .. definition)
+    publish('main', code)
+    checkRead('string')
+    publish('lookup', definition)
+    checkRead('string | nil')
+    publish('lookup', '---@reads t k\n' .. definition)
+    checkRead('string')
+    publish('main', code:gsub('lookup', 'rawget'))
+    checkRead('string')
 end
 
 -- 不同线程可能有相同的代次。候选和必经写入的身份可以复用，签名确认结果必须重新判断。

@@ -71,6 +71,125 @@ return read('config/game.lua').id
     assert(scope:awaitSnapshot(first))
     lt.assertEquals(scope.vm:getMainReturn(caller), 44)
     check(code, all, 44)
+    local function updateTarget(text)
+        one:setServerText(text)
+        assert(scope:awaitSnapshot(first))
+    end
+    local function updateCaller(text)
+        assert(ls.file.get(caller)):setServerText(text)
+        local ast = assert(scope:awaitSnapshot(caller))
+        lt.assertEquals(ast.errors, {}, text)
+        return ast
+    end
+    local function checkReturns(ast, expected, variadic)
+        local statement = ast.first[ast.root]
+        while statement and ast.kind[statement] ~= 'return' do
+            statement = ast.next[statement]
+        end
+        local pack, complete = scope.vm:evaluateReturns(caller, ast.first[assert(statement)])
+        assert(complete and pack)
+        local actual = {}
+        for i = 1, pack.n do
+            actual[i] = ls.vm.viewValue(pack[i])
+        end
+        lt.assertEquals(actual, expected)
+        lt.assertEquals(not not pack.variadic, not not variadic)
+    end
+    local direct = "return dofile('config/game.lua')"
+    updateTarget('return 1, 2, nil, false')
+    local call = updateCaller(direct)
+    checkReturns(call, { '1', '2', 'nil', 'false' })
+    updateTarget('return 1, 3, nil, false')
+    local expected = { '1', '3', 'nil', 'false' }
+    checkReturns(call, expected)
+    checkReturns(updateCaller([[
+---@generic T: Lua.FilePath
+---@param path T
+---@return ...Lua.FileReturns<T>
+local function execute(path) end
+return execute('config/game.lua')
+]]), expected)
+    checkReturns(updateCaller([[
+---@generic T: Lua.FilePath
+---@param path T
+---@return Lua.FileReturn<T>
+local function read(path) end
+return read('config/game.lua')
+]]), { '1' })
+    local loaded = updateCaller([[
+local chunk, err = loadfile('config/game.lua')
+if not chunk then return err end
+local successError = err
+return chunk()
+]])
+    local errors = {}
+    for id, kind in ipairs(loaded.kind) do
+        if kind == 'read' and loaded.data[id] == 'err' then
+            local value, complete = scope.vm:evaluate(caller, id)
+            assert(complete)
+            errors[#errors+1] = ls.vm.viewValue(value)
+        end
+    end
+    lt.assertEquals(errors, { 'string', 'nil' })
+    checkReturns(loaded, expected)
+    updateTarget('return 1, 4, nil, false')
+    checkReturns(loaded, { '1', '4', 'nil', 'false' })
+    do
+        local other <close> = ls.scope.create('file-path-other', test.rootUri / 'file-path-other')
+        other:buildRoots({})
+        assert(other:awaitSnapshot(tools.uri))
+        assert(other:awaitSnapshot(basic.uri))
+        local target = other.uri / 'config/game.lua'
+        local source = other.uri / 'main.lua'
+        local module <close> = ls.file.setServerText(target, 'return 1, 99')
+        local main <close> = ls.file.setServerText(source, "local _, id = dofile('config/game.lua') return id")
+        other.roots[1].uriSet[target] = true
+        assert(other:awaitSnapshot(target))
+        assert(other:awaitSnapshot(source))
+        lt.assertEquals(other.vm:getMainReturn(source), 99)
+        checkReturns(updateCaller(direct), { '1', '4', 'nil', 'false' })
+    end
+    updateTarget('local function pair() return 2, 3 end return 1, pair()')
+    call = updateCaller(direct)
+    checkReturns(call, { '1', '2', '3' })
+    updateTarget('return 1, { id = 2 }')
+    updateCaller("local _, item = dofile('config/game.lua') return item.id")
+    lt.assertEquals(scope.vm:getMainReturn(caller), 2)
+    updateTarget('if ... then return true, 1 end return false, 2')
+    updateCaller("local ok, item = dofile('config/game.lua') if not ok then return end return item")
+    lt.assertEquals(scope.vm:getMainReturn(caller), 1)
+    updateTarget('return 1, ...')
+    checkReturns(updateCaller(direct), { '1', 'any' }, true)
+    updateTarget('return')
+    checkReturns(updateCaller(direct), {})
+    updateTarget('local x = 1')
+    call = updateCaller(direct)
+    checkReturns(call, {})
+    updateTarget('return nil')
+    checkReturns(call, { 'nil' })
+    updateTarget(direct)
+    checkReturns(call, { 'any' }, true)
+    updateTarget('return 5, 6')
+    checkReturns(call, { '5', '6' })
+    local function loadedWith(args)
+        return updateCaller("local chunk = loadfile('config/game.lua', " .. args .. ") if not chunk then return end return chunk()")
+    end
+    checkReturns(loadedWith("'t'"), { '5', '6' })
+    checkReturns(loadedWith("'bt', nil"), { '5', '6' })
+    checkReturns(loadedWith("'b'"), { 'any' }, true)
+    checkReturns(updateCaller("return dofile('missing.lua')"), { 'any' }, true)
+    checkReturns(updateCaller([[
+---@type string
+local path
+return dofile(path)
+]]), { 'any' }, true)
+    checkReturns(updateCaller([[
+---@type table
+local env
+local chunk = loadfile('config/game.lua', 't', env)
+if not chunk then return end
+return chunk()
+]]), { 'any' }, true)
     local function remove(uri)
         workspace.uriSet[uri] = nil
         scope.vm:publish(uri, nil)

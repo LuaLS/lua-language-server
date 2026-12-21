@@ -46,8 +46,9 @@ local function testRequire(modname)
         error('cannot open: ' .. path .. '\n' .. (ferr or ''), 2)
         return
     end
-    local src = f:read('*a')
+    local src, readError = f:read('*a')
     f:close()
+    assert(src, readError)
     local chunk, lerr = load(src, '@' .. path, 't')
     if not chunk then
         error(lerr, 2)

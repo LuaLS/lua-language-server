@@ -1,4 +1,5 @@
 local docs = require 'feature.documentation'
+local context = require 'feature.completion.context'
 
 ---@param sources VM.Declarations
 ---@param uri Uri
@@ -18,6 +19,8 @@ end
 ---@field detail? string
 ---@field documentation? string
 ---@field preview? VM.Type
+---@field contextLines? integer
+---@field definition? VM.Signature
 
 ---@param value VM.Value
 ---@return string?
@@ -114,6 +117,21 @@ end
 ---@param documentation boolean
 ---@param markdown? boolean
 local function resolve(scope, info, detail, documentation, markdown)
+    if info.contextLines and not info.definition then
+        for _, value in ipairs(info.values) do
+            if ls.vm.isSignature(value) then
+                ---@cast value VM.Signature
+                info.definition = context.definition(scope, value)
+            elseif ls.vm.isOverloadSet(value) then
+                for _, signature in ipairs(value.signatures) do
+                    info.definition = context.definition(scope, signature)
+                    if info.definition then break end
+                end
+            end
+            if info.definition then break end
+        end
+        if not info.definition then info.contextLines = nil end
+    end
     if detail and #info.values > 0 then
         info.detail = formatDetail(info.values)
         info.values = {}
@@ -121,6 +139,15 @@ local function resolve(scope, info, detail, documentation, markdown)
     if documentation and (info.preview or next(info.sources)) then
         info.documentation = formatDocumentation(scope, info.sources, markdown)
         info.sources = {}
+        if info.definition and info.contextLines then
+            local code = context.read(scope, info.definition, info.contextLines)
+            if code then
+                if markdown then code = ls.tools.markdown.create():append('lua', code):string() end
+                info.documentation = info.documentation and info.documentation .. '\n\n' .. code or code
+            end
+            info.definition = nil
+            info.contextLines = nil
+        end
         local preview = info.preview
         if preview and preview.classes then
             local fields = scope.vm:getClassFieldViews(preview.classes, preview.arguments, 'all', nil, true)

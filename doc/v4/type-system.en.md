@@ -60,6 +60,61 @@ The target type `HasId` uses `shape`. LuaLS checks that the argument has the req
 
 A table literal can initialize a class when the target type is known. A value stored in an ordinary table variable does not gain a class identity by having the right fields. Give the constructor or factory a return type to preserve that identity.
 
+### Inferred instance fields
+
+`find` can return `nil`. In `load`, check the field before using it. Other methods assume initialization succeeded, so `title` has type `string` in `show`.
+
+```lua
+---@class Panel
+local Panel = {}
+
+---@param find fun(): string?
+function Panel:load(find)
+    self.title = find()
+    if self.title then
+        print(self.title:upper())
+    end
+end
+
+function Panel:show()
+    print(self.title:upper())
+end
+```
+
+This assumption applies only to inferred instance fields. The return type of `find` stays the same. If the title is missing, `show` can still fail. LuaLS gives a `type-assumed-initialized` hint at the assignment. To check for `nil` in every method, add this line below the class declaration for `Panel`.
+
+```lua
+---@field title? string
+```
+
+A class factory marked with `@declareclass` can provide defaults on the prototype. Here, `Class` is such a factory.
+
+```lua
+local Log = Class 'Log'
+Log.clock = os.clock
+
+---@param options { clock?: fun(): number }
+function Log:init(options)
+    self.clock = options.clock
+    self.started = self.clock()
+end
+```
+
+If you omit `clock`, assigning `nil` removes the key from the instance. The next read finds `Log.clock`. LuaLS uses a default only when the prototype has a single unconditional top-level assignment with a known non-nil value. Fields declared optional still need a nil check.
+
+### Wrapping a method
+
+At the top level of a module, save the old method before you replace it.
+
+```lua
+local old = Log.write
+function Log.write(message)
+    return old('[app] ' .. message)
+end
+```
+
+`old` keeps the original signature. LuaLS infers the return type of the wrapper from its `return` statement. To reuse the original parameter types, generics and overloads, add `---@type $old` above the new function.
+
 ## Reading and writing fields
 
 Suppose a library takes a time as a string and returns an integer in milliseconds.
@@ -131,6 +186,62 @@ end
 ```
 
 After the call, LuaLS can narrow the local variable passed to the function to `string`. With no type, `@narrow` means the argument is truthy. The annotation must agree with the implementation. For a path that never returns normally, see `never` in the [basic library](../../meta/template/basic.lua).
+
+### Type guards with overloads
+
+If a method returning `true` proves that its receiver belongs to a subclass, use literal overloads on the base method.
+
+```lua
+---@class Unit
+local Unit = {}
+
+---@class Hero: Unit
+---@field attack fun(self: Hero)
+local Hero = {}
+
+---@overload fun(self: Hero): true
+---@overload fun(self: Unit): false
+function Unit:isHero() return false end
+
+function Hero:isHero() return true end
+
+---@param unit Unit
+local function act(unit)
+    if unit:isHero() then
+        unit:attack()
+    end
+end
+```
+
+Inside the `if` block, `unit` has type `Hero`. The second overload allows any `Unit` to return `false`, so the other branch keeps the original type. This also works with a function that takes one argument and with direct comparisons to literal values.
+
+The overloads must cover the input type. For a direct boolean test, each signature must return the literal `true` or `false`. An extra `@return boolean` prevents narrowing. An `@narrow` assertion applies after any normal return, even when the result is `false`.
+
+### Deferred callbacks
+
+An inline callback can use a field you checked or set to a non-nil value before the call. This works for a direct field with a fixed key on a local table or a global table in the default environment. LuaLS checks each field separately. If a function may keep a callback for later, mark that parameter with `(deferred)`. Without this marker, LuaLS may miss a nil access.
+
+```lua
+local queue = {}
+
+---@param (deferred) callback fun()
+local function register(callback)
+    queue[#queue + 1] = callback
+end
+
+---@param button { click?: fun() }
+local function connect(button)
+    if button.click then
+        register(function()
+            if button.click then button.click() end
+        end)
+    end
+end
+```
+
+The outer check only tells us that `click` exists when we register the callback. It may be gone when the callback runs. Check it again inside the callback. The same parameter can appear in a function type as `fun((deferred) callback: fun())`.
+
+`async[f]` means that the call may yield if `f` can yield. `(deferred)` means the callback may run later. You can use both.
 
 ### Type packs
 
@@ -208,6 +319,23 @@ end
 
 Explicit annotations take priority, including `any`. A single direct call or a single use as a callback can supply parameter types for a local function. If LuaLS can prove that a parameter returns unchanged, separate calls can keep different result types.
 
+LuaLS can infer a callback parameter from a single lookup. Here `key` is an `integer` because the only read of `cache` uses `id`.
+
+```lua
+local cache = setmetatable({}, {
+    __index = function(_, key)
+        return tostring(key)
+    end,
+})
+
+---@param id integer
+local function lookup(id)
+    return cache[id]
+end
+```
+
+The library signature uses the same type parameter for the callback parameter and the key of the returned table. Your own factory can do this too. A second read of `cache` turns off this inference.
+
 An inline function also gets its parameter types from the declared callback signature. Here the event name selects the first overload. Completion offers `id` with type `integer`.
 
 ```lua
@@ -264,6 +392,28 @@ V3 also used `runtime.special` for assertions, table access, metatables and prot
 | Write a field using a key from an argument | `@writes` on `rawset` |
 | Read a raw field or use fallback fields | `rawget`, `setmetatable` and the [utility types](../../meta/template/tools.lua) |
 | Forward arguments and preserve several results | Type packs and results in `pcall` and `xpcall` |
+
+### Checking a field through a function
+
+`@reads t key` says the first result comes from the field selected by `key` on `t`. Use `@return` for its type.
+
+```lua
+---@reads t key
+---@param t table
+---@param key string
+---@return any
+local function lookup(t, key)
+    return rawget(t, key)
+end
+
+---@param t { name?: string }
+local function show(t)
+    if not lookup(t, 'name') then return end
+    print(t.name:upper())
+end
+```
+
+If no parameter has the name of the key, LuaLS treats it as a fixed field name. A non-nil result rules out `nil` for the same field. When a raw read returns `nil`, an ordinary field access can still find a value through `__index`.
 
 ## Module declarations
 

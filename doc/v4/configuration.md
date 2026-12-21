@@ -145,7 +145,24 @@ local getLimit = obj -> obj?.limit ?? limit
 
 `...` 指定继承的位置，`- ...` 屏蔽上层。`+ ` 和 `- ` 后面要有一个空格，分别添加和移除一项。`+ ...` 会添加字面量 `...`。重复项只保留第一次添加的位置。
 
+## 悬浮、补全和提示
+
+- `hover.enable` 控制悬浮开关。`hover.viewString` 控制转义字符串的解码预览，`hover.viewStringMax` 按 UTF-8 字节数限制预览长度。`hover.viewNumber` 控制数字预览。
+- `hover.previewFields` 默认预览 20 个字段。设为 `0` 关闭字段预览，设为 `-1` 显示全部字段。
+- `hover.maxTypes` 兼容旧名 `hover.enumsLimit`，默认预览联合类型中的 10 个非 `nil` 成员。`nil` 始终保留，不占名额。设为 `-1` 显示全部成员。
+
+悬浮会提示剩余字段或类型的数量。支持详情级别的客户端可逐级展开和收起。透明别名自动展开，普通别名保留名称，展开时在原类型行下方追加底层类型。`hover.expandAlias` 仅兼容读取，不再生效。
+
+`completion.showParams` 控制补全标签是否显示参数。隐藏参数时，同名的普通函数候选会合并，调用片段仍按 `completion.callSnippet` 插入。`completion.displayContext` 指定要追加到补全文档的函数源码行数，默认 `0` 关闭。meta 声明不显示源码。`completion.autoRequire` 暂未生效。
+
+打开 `hint.enable` 后，还可以分别调整以下两项。
+
+- `hint.arrayIndex` 默认 `Auto`，有四个以上隐式元素或混有显式键时显示下标。`Enable` 也显示短数组的下标，`Disable` 关闭。显式键不参与编号。
+- `hint.semicolon` 默认 `SameLine`，只提示同一行相邻语句之间缺少的分号。`All` 也提示行末和块末，`Disable` 关闭。
+
 ## 诊断
+
+`diagnostics.unusedLocalExclude` 按变量名匹配 glob 模式。例如，`_*` 可让 `unused-local` 忽略以下划线开头的变量名。
 
 ```json
 {

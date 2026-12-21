@@ -143,11 +143,9 @@ function M.color(text)
     if not hex then
         return nil
     end
-    if #hex == 6 then
-        hex = 'FF' .. hex
-    end
+    local argb = #hex == 6 and 'FF' .. hex or hex
     local function channel(i)
-        return tonumber(hex:sub(i, i + 1), 16) / 255
+        return tonumber(argb:sub(i, i + 1), 16) / 255
     end
     return { alpha = channel(1), red = channel(3), green = channel(5), blue = channel(7) }
 end
@@ -159,7 +157,7 @@ local kinds = {
 }
 local keywords = ls.util.arrayToHash { 'local', 'if', 'while', 'for', 'repeat', 'do', 'return', 'break', 'goto', 'function' }
 
-local parameter = ls.util.arrayToHash { 'cat-param', 'cat-param-entry', 'cat-return-entry', 'cat-return', 'cat-writes' }
+local parameter = ls.util.arrayToHash { 'cat-param', 'cat-param-entry', 'cat-return-entry', 'cat-return', 'cat-reads', 'cat-writes' }
 
 ---@param ast LuaParser.Ast
 ---@param node integer
@@ -179,7 +177,7 @@ local function annotationToken(ast, node, parent)
         if ast.data[node] == '...' then return 9 end
         if owner == 'cat-type-parameter' then return 8, 1 end
         if owner == 'cat-alias' or owner == 'cat-declareclass' then return 5, 1 end
-        if parameter[owner] then return 1, owner == 'cat-writes' and 0 or 1 end
+        if parameter[owner] then return 1, (owner == 'cat-writes' or owner == 'cat-reads') and 0 or 1 end
         return 2, 1
     end
     return nil

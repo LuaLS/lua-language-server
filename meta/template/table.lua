@@ -79,11 +79,11 @@ function table.sort(list, comp) end
 
 ---@version 5.2, 5.3, 5.4, 5.5
 ---#DES 'table.unpack'
----@generic T: any[]
+---@generic T: any[], I: integer = 1, J: integer = nil
 ---@param list T
----@param i?   integer
----@param j?   integer
----@return ...T
+---@param i?   I
+---@param j?   J
+---@return ...Lua.Unpack<T, I, J>
 ---@nodiscard
 function table.unpack(list, i, j) end
 

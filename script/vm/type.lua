@@ -642,7 +642,7 @@ function ls.vm.hasNeverFallback(abstract)
     return false
 end
 
-local canCast
+local canCast, compareTypes
 local CAST_CLASS_TOKENS = {}
 
 ---@param parent table<any, any>
@@ -790,7 +790,7 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
             local mismatch
             if not compatible then
                 compatible, mismatch = constructor.field(
-                    canCast, source, targetField.name, sourceField.value, expected, strict, seen, depth + 1
+                    compareTypes, source, targetField.name, sourceField.value, expected, strict, seen, depth + 1
                 )
             end
             if not partialClass and not targetField.readonly then
@@ -798,7 +798,7 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
                     return finish(false)
                 end
                 if sourceField.accessor or targetField.accessor then
-                    local accepts = canCast(targetField.write or targetField.value,
+                    local accepts = compareTypes(targetField.write or targetField.value,
                         sourceField.write or sourceField.value, strict, seen, depth + 1)
                     if accepts == false then
                         return finish(false)
@@ -929,8 +929,7 @@ local function tupleSourceSlot(source, sourceType, index)
 end
 
 local CAST_DEPTH_LIMIT = 64
-local UNION_STEP_LIMIT = 4096
-local compareTypes
+local BRANCH_STEP_LIMIT = 4096
 
 --- 判断源基础类型能否转到目标类型；尚未支持或规则未定时返回 nil。
 ---@param source? VM.Value
@@ -946,7 +945,7 @@ canCast = function (source, target, strict, seen, depth)
         return true
     end
     seen = seen or {}
-    if depth == 0 then seen.unionSteps = nil end
+    if depth == 0 then seen.branchSteps = nil end
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
     local sourceMembers = ls.vm.asUnion(source)
@@ -965,8 +964,8 @@ canCast = function (source, target, strict, seen, depth)
             if not strict and seen.weakNil and basicKind(item, ls.vm.asType(item)) == 'nil' then
                 goto continue
             end
-            seen.unionSteps = (seen.unionSteps or 0) + 1
-            if seen.unionSteps > UNION_STEP_LIMIT then return nil end
+            seen.branchSteps = (seen.branchSteps or 0) + 1
+            if seen.branchSteps > BRANCH_STEP_LIMIT then return nil end
             local compatible = canCast(item, target, strict, seen, depth + 1)
             if weak and compatible then return true end
             if not weak and compatible == false then return false end
@@ -980,8 +979,8 @@ canCast = function (source, target, strict, seen, depth)
         local complete = true
         local failure, ambiguous
         for index = 1, targetMembers.n do
-            seen.unionSteps = (seen.unionSteps or 0) + 1
-            if seen.unionSteps > UNION_STEP_LIMIT then return nil end
+            seen.branchSteps = (seen.branchSteps or 0) + 1
+            if seen.branchSteps > BRANCH_STEP_LIMIT then return nil end
             local compatible, mismatch = canCast(source, targetMembers[index], strict, seen, depth + 1)
             if compatible then
                 return true
@@ -1058,10 +1057,18 @@ canCast = function (source, target, strict, seen, depth)
             return known and found and ls.vm.asType(ls.vm.expandAliases(expected))?.type == 'never'
         end
         if type(source) == 'table' and getmetatable(source) == nil then
+            local first
             for key, value in pairs(source) do
                 if (type(key) == 'string' or type(key) == 'number' or type(key) == 'boolean')
-                and forbidden(key, value) then return false end
+                and forbidden(key, value) then
+                    local node = seen.constructing?[source] and seen.sources[source]?.fields[key]
+                    if not node then return false end
+                    if not first or node < first.node then
+                        first = { node = node, key = key, forbiddenKey = true }
+                    end
+                end
             end
+            if first then return false, first end
         elseif sourceFields then
             for _, field in ipairs(sourceFields) do
                 if not field.optional and forbidden(field.name, field.value) then return false end
@@ -1348,13 +1355,32 @@ compareTypes = function (source, target, strict, seen, depth)
     if depth and depth >= CAST_DEPTH_LIMIT then
         return true
     end
-    local sourceComplete, targetComplete
-    source, sourceComplete = ls.vm.expandAliases(source)
-    target, targetComplete = ls.vm.expandAliases(target)
+    local from, sourceComplete = ls.vm.expandAliases(source)
+    local to, targetComplete = ls.vm.expandAliases(target)
     if not sourceComplete or not targetComplete then
         return nil
     end
-    return canCast(source, target, strict, seen, depth)
+    if not depth or depth == 0 or rawequal(from, source) and rawequal(to, target) then
+        return canCast(from, to, strict, seen, depth)
+    end
+    seen = seen or {}
+    seen.branchSteps = (seen.branchSteps or 0) + 1
+    if seen.branchSteps > BRANCH_STEP_LIMIT then return nil end
+    ---@type { source?: VM.Value, target?: VM.Value, strict: boolean }[]
+    local active = seen.aliasPairs
+    if not active then
+        active = {}
+        seen.aliasPairs = active
+    end
+    for _, pair in ipairs(active) do
+        if pair.strict == strict and sameSlot(source, pair.source) and sameSlot(target, pair.target) then
+            return true
+        end
+    end
+    active[#active+1] = { source = source, target = target, strict = strict }
+    local result, mismatch = canCast(from, to, strict, seen, depth)
+    active[#active] = nil
+    return result, mismatch
 end
 
 --- 判断源类型能否转到目标类型，必要时展开别名。

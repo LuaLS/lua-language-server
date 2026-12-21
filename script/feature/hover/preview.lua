@@ -1,0 +1,249 @@
+local docs = require 'feature.documentation'
+
+---@class Feature.Hover.Preview
+---@field level integer
+---@field maxLevel integer
+---@field fields integer
+---@field types integer
+local M = {}
+M.__index = M
+
+--- 为一次悬浮创建独立的预览状态。
+---@param scope Scope
+---@param uri Uri
+---@param level? integer
+---@return Feature.Hover.Preview
+function M.create(scope, uri, level)
+    return setmetatable({
+        level = math.max(0, type(level) == 'number' and math.tointeger(level) or 1),
+        maxLevel = 0,
+        fields = scope.config:get(uri, 'Lua.hover.previewFields'),
+        types = scope.config:get(uri, 'Lua.hover.maxTypes'),
+    }, M)
+end
+
+--- 按详情级别计算展示数量，记录仍有内容可展开的最高级别。
+---@param count integer
+---@param limit integer
+---@param offset? integer
+---@return integer
+function M:count(count, limit, offset)
+    if count == 0 or limit == 0 then return 0 end
+    offset = offset or 0
+    local last = limit < 0 and 1 or math.ceil(math.sqrt(count / limit))
+    self.maxLevel = math.max(self.maxLevel, last + offset)
+    local level = self.level - offset
+    if level >= last then return count end
+    if level <= 0 then return 0 end
+    return limit * level * level
+end
+
+--- 预览联合类型时保留空值，并仅渲染本级可见的成员。
+---@param union VM.Union
+---@param render fun(member?: VM.Value): string
+---@param offset? integer
+---@return string
+function M:union(union, render, offset)
+    local count = union.n
+    for _, member in union:each() do
+        if member == nil then
+            count = count - 1
+            break
+        end
+    end
+    local max = self.types == 0 and 1 or self.types
+    local visible = count
+    if max > 0 and count > max then
+        visible = self:count(count, max, offset)
+        if self.level == 0 then visible = max end
+    end
+    local names = {}
+    local used = 0
+    for _, member in union:each() do
+        if member == nil then
+            names[#names+1] = 'nil'
+        elseif used < visible then
+            used = used + 1
+            names[#names+1] = render(member)
+        end
+    end
+    if visible < count then names[#names+1] = '...(+{})' % { count - visible } end
+    return table.concat(names, ' | ')
+end
+
+local tableKeyOrder = {
+    number   = 1,
+    string   = 2,
+    boolean  = 3,
+    ['function'] = 4,
+    table    = 5,
+}
+
+local function fieldsText(entries, remaining, multiline)
+    if remaining > 0 then entries[#entries+1] = '...(+{})' % { remaining } end
+    if #entries == 0 then return '{}' end
+    if multiline and #entries > 1 then
+        return '{\n    ' .. table.concat(entries, ',\n    ') .. ',\n}'
+    end
+    return '{ ' .. table.concat(entries, ', ') .. ' }'
+end
+
+--- 按字段结构展示普通表值；非普通表返回 nil。
+---@param value? VM.Value
+---@param preview Feature.Hover.Preview
+---@return string?
+local function viewTableStructure(value, preview)
+    if type(value) ~= 'table' or getmetatable(value) ~= nil then
+        return nil
+    end
+    if preview.fields == 0 then return 'table' end
+    local keys = {}
+    for key in pairs(value) do
+        keys[#keys+1] = key
+    end
+    table.sort(keys, function (left, right)
+        local leftKind = ls.vm.isFunctionSignature(left) and 'function' or type(left)
+        local rightKind = ls.vm.isFunctionSignature(right) and 'function' or type(right)
+        local leftRank, rightRank = tableKeyOrder[leftKind] or 6, tableKeyOrder[rightKind] or 6
+        if leftRank ~= rightRank then
+            return leftRank < rightRank
+        end
+        if type(left) == 'number' and type(right) == 'number'
+        or type(left) == 'string' and type(right) == 'string' then
+            return left < right
+        end
+        if type(left) == 'boolean' and type(right) == 'boolean' then
+            return not left and right
+        end
+        return false
+    end)
+    local count = preview:count(#keys, preview.fields)
+    if #keys > 0 and count == 0 then return 'table' end
+    local entries = {}
+    for i = 1, count do
+        local key = keys[i]
+        local label = type(key) == 'string' and key:match('^[%a_][%w_]*$')
+                   or '[' .. ls.vm.viewValue(key, true) .. ']'
+        local member = value[key]
+        local empty = type(member) == 'table' and getmetatable(member) == nil and not next(member)
+        entries[i] = '{}: {}' % { label, empty and '{}' or preview:compact(member, true) }
+    end
+    return fieldsText(entries, #keys - count, true)
+end
+
+---@param preview Feature.Hover.Preview
+---@param abstract VM.Type
+---@param seen table<table|string, true>
+---@param multiline boolean
+---@param singleQuoted? boolean
+---@param offset? integer
+---@return string
+local function viewRecord(preview, abstract, seen, multiline, singleQuoted, offset)
+    if seen[abstract] then return '{ ... }' end
+    local fields = abstract.fields or {}
+    local indexers = abstract.indexers or {}
+    local tuple = abstract.tuple
+    local size = #fields + #indexers + (abstract.indexer and 1 or 0) + (tuple?.n or 0)
+    if size == 0 then return ls.vm.viewValue(abstract, singleQuoted) end
+    local covered = #fields > 0 and not abstract.indexer and not abstract.indexers
+    for _, field in ipairs(fields) do
+        if not seen[field] then covered = false end
+    end
+    if covered then return '{ ... }' end
+    local count = preview:count(size, preview.fields, offset)
+    if count == 0 then return 'table' end
+    seen[abstract] = true
+    for _, field in ipairs(fields) do
+        seen[field] = true
+    end
+    local function viewMember(member)
+        return preview:compact(member, singleQuoted, offset, seen)
+    end
+    local entries = {}
+    local indexer = abstract.indexer
+    if indexer then
+        entries[1] = '[{}]: {}' % { viewMember(indexer[1]), viewMember(indexer[2]) }
+    end
+    for _, field in ipairs(indexers) do
+        if #entries >= count then break end
+        entries[#entries+1] = '[{}]: {}' % { viewMember(field.key), viewMember(field.value) }
+    end
+    if tuple then
+        for index = 1, math.min(count - #entries, tuple.n) do
+            entries[#entries+1] = '[{}]: {}' % { index, viewMember(tuple[index]) }
+        end
+    end
+    for _, field in ipairs(docs.orderedFields(fields)) do
+        if #entries >= count then break end
+        entries[#entries+1] = '{}{}: {}' % {
+            ls.vm.viewFieldName(field.name, singleQuoted),
+            field.optional and '?' or '',
+            viewMember(field.value),
+        }
+    end
+    return fieldsText(entries, size - count, multiline)
+end
+
+--- 在内联类型中沿用所在预览的层级和递归边界。
+---@param value? VM.Value
+---@param singleQuoted? boolean
+---@param offset? integer
+---@param seen? table<table|string, true>
+---@return string
+function M:compact(value, singleQuoted, offset, seen)
+    if type(value) ~= 'table' then return ls.vm.viewValue(value, singleQuoted) end
+    local abstract = ls.vm.asType(value)
+    if abstract and abstract.type == 'table' and not abstract.arguments and not abstract.tuple
+    and not abstract.array and (abstract.fields or abstract.indexer or abstract.indexers) then
+        return viewRecord(self, abstract, seen or {}, false, singleQuoted, offset)
+    end
+    local union = ls.vm.asUnion(value)
+    local array = abstract?.array
+    local arguments = abstract?.arguments
+    if not union and not array and not arguments then return ls.vm.viewValue(value, singleQuoted) end
+    seen = seen or {}
+    if seen[value] then return abstract?.type or 'table' end
+    seen[value] = true
+    local function render(member)
+        return self:compact(member, singleQuoted, offset, seen)
+    end
+    local text
+    if union then
+        text = self:union(union, render, offset)
+    elseif array then
+        local element = render(array[1])
+        text = ls.vm.asUnion(array[1]) and '(' .. element .. ')[]' or element .. '[]'
+    elseif arguments and arguments.n > 0 then
+        local entries = {}
+        for i = 1, arguments.n do entries[i] = render(arguments[i]) end
+        text = '{}<{}>' % { assert(abstract).type, table.concat(entries, ', ') }
+    else
+        text = ls.vm.viewValue(value, singleQuoted)
+    end
+    seen[value] = nil
+    return text
+end
+
+--- 按当前悬浮级别展示变量的类型与字段。
+---@param value? VM.Value
+---@param complete boolean
+---@param tableRead? boolean
+---@return string
+function M:view(value, complete, tableRead)
+    if not complete then return 'any' end
+    if ls.vm.isFunctionSignature(value) then return 'function' end
+    local union = ls.vm.asUnion(value)
+    if union then
+        return self:union(union, function (member) return self:view(member, true) end)
+    end
+    local structured = viewTableStructure(value, self)
+    if structured then return structured end
+    local abstract = ls.vm.asType(value)
+    if abstract and abstract.type == 'table' and not abstract.arguments and not abstract.array
+    and (not abstract.tuple or abstract.fields or tableRead) then
+        return viewRecord(self, abstract, {}, true, true)
+    end
+    return self:compact(value, true)
+end
+
+return M

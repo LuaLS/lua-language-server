@@ -34,8 +34,11 @@ function m.loadFile(path, keepBom)
     if not f then
         return nil, e
     end
-    local text = f:read 'a'
+    local text, readError = f:read 'a'
     f:close()
+    if not text then
+        return nil, readError
+    end
     if not keepBom then
         if text:sub(1, 3) == '\xEF\xBB\xBF' then
             return text:sub(4)

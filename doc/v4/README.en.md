@@ -228,9 +228,9 @@ V4 no longer reads V3's `LLS_*` environment variables. Pass the options below. `
 
 | Area | Effect and workaround |
 | --- | --- |
-| Hover | `hover.enable`, `hover.viewString`, `hover.viewStringMax`, `hover.viewNumber`, `hover.previewFields`, `hover.enumsLimit` and `hover.expandAlias` have no effect yet. Use the hover switch in your editor |
-| Completion and hints | `completion.displayContext`, `completion.autoRequire`, `completion.showParams`, `hint.arrayIndex` and `hint.semicolon` have no effect yet |
-| Exclusions | `diagnostics.unusedLocalExclude` cannot skip variable names. Disable `unused-local` by path if needed. To skip project files use `workspace.ignoreDir`. Avoid relying on `files.exclude` |
+| Hover | `hover.expandAlias` is accepted but ignored. See [hover settings](configuration.en.md#hover-completion-and-hints) for alias expansion and preview limits |
+| Completion | `completion.autoRequire` has no effect yet |
+| Exclusions | To skip project files use `workspace.ignoreDir`. Avoid relying on `files.exclude` |
 | Other checks | `spell-check`, `name-style-check` and `codestyle-check` do not run yet. `spell.dict` and `nameStyle.config` will not restore them. Keep your previous CI checks if you depend on them |
 | Inference | [Callbacks and overrides](type-system.en.md#parameter-inference) can use declared signatures. Ambiguous overloads and missing type arguments may still give `any`. Add explicit types when needed |
 | Extension | A config refresh can undo a temporary Addon selection. List the library folder in the project config. The FFI reload command remains in the UI but the server cannot run it |

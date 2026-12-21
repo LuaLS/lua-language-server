@@ -1020,14 +1020,6 @@ function ls.vm.evaluateNamedType(vm, uri, name, callUri, seen)
     return alias, true
 end
 
----@param literal string|number|boolean|nil
----@return Custom.Node
-local function customLiteral(literal)
-    local kind = type(literal)
-    assert(kind == 'string' or kind == 'number' or kind == 'boolean' or kind == 'nil')
-    return ls.vm.wrapCustomNode(literal)
-end
-
 ---为每个 Custom 代码块创建独立的全局环境。
 ---@return { path: LuaLS.Path }
 function ls.vm.createCustomEnvironment()
@@ -1047,218 +1039,65 @@ end
 ---@return boolean complete
 ---@param target integer
 local function evaluateCustomAlias(vm, declarationUri, callUri, body, arguments, parameters, seen, target)
+    local inputs, wrap, context <close> = ls.vm.customTypeInputs {
+        vm = vm, uri = declarationUri, callUri = callUri, seen = seen,
+    }
     local args = {}
-    local function wrap(value)
-        return ls.vm.wrapCustomNode(value, seen, vm)
-    end
     for index, name in ipairs(parameters or {}) do
         local node = wrap(arguments?[index])
         args[index] = node
         args[name] = node
     end
-    local function resolve(node)
-        if not ls.vm.isCustomNode(node) then
-            return nil, false
-        end
-        local value, complete = ls.vm.unwrapCustomNode(node)
-        if not complete then
-            return nil, false
-        end
-        return ls.vm.expandAliases(value, seen)
-    end
-    local moduleReturn
+    inputs.args = args
     local resolveModule = vm.resolveModule
     if callUri and resolveModule then
-        moduleReturn = function (name)
+        inputs.moduleReturn = function (name)
             if ls.vm.isCustomNode(name) then
                 name = ls.vm.unwrapCustomNode(name)
             end
-            if type(name) ~= 'string' then
-                return nil
-            end
+            if type(name) ~= 'string' then return nil end
             local uri = resolveModule(name, callUri)
-            if not uri then
-                return nil
-            end
+            if not uri then return nil end
             local value, complete = vm:getModuleReturn(uri)
             return complete and wrap(value) or nil
         end
     end
-    ---@type table<table, VM.RecordField>
-    local handles = {}
-    local function copyField(handle, attribute, enabled)
-        local field = handles[handle] or ls.vm.customFieldValue(handle)
-        if not field then return nil end
-        local result, copy = {}, ls.util.tableMerge({}, field)
-        copy[attribute] = enabled
-        handles[result] = copy
-        return result
+    local function fileTarget(path)
+        if ls.vm.isCustomNode(path) then
+            path = ls.vm.unwrapCustomNode(path)
+        end
+        if not callUri or type(path) ~= 'string' then return nil end
+        local target = vm.metaScope?:findFilesByPath(path, true)?[1]
+        if not target then return nil end
+        vm:observeFile(callUri, target.uri)
+        return target.uri
     end
-    local incompleteFields = false
-    local ok, result = require 'metaprogram.runtime'.alias(vm, declarationUri, target, 'value', body, callUri or declarationUri, {
-        args = args,
-        value = customLiteral,
-        literal = function (node)
-            local value, complete = resolve(node)
-            if complete and (type(value) == 'number' or type(value) == 'string' or type(value) == 'boolean') then
-                return value
-            end
+    inputs.fileReturn = function (path)
+        local uri = fileTarget(path)
+        if not uri then return nil end
+        local value, complete = vm:getModuleReturn(uri)
+        return complete and wrap(value) or nil
+    end
+    inputs.fileReturns = function (path)
+        local uri = fileTarget(path)
+        local sequences = uri and vm:getFileReturns(uri)
+        return sequences and wrap(sequences) or nil
+    end
+    inputs.type = function (name)
+        if ls.vm.isCustomNode(name) then
+            local complete
+            name, complete = ls.vm.unwrapCustomNode(name)
+            if not complete then return nil end
+        end
+        if type(name) ~= 'string' then return nil end
+        if not ls.vm.isBasicType(name) and #vm:getTypeDeclarations(declarationUri, name) == 0 then
             return nil
-        end,
-        moduleReturn = moduleReturn,
-        fileReturn = function (path)
-            if ls.vm.isCustomNode(path) then
-                path = ls.vm.unwrapCustomNode(path)
-            end
-            if not callUri or type(path) ~= 'string' then return nil end
-            local target = vm.metaScope?:findFilesByPath(path, true)?[1]
-            if not target then return nil end
-            vm:observeFile(callUri, target.uri)
-            local value, complete = vm:getModuleReturn(target.uri)
-            return complete and wrap(value) or nil
-        end,
-        type = function (name)
-            if ls.vm.isCustomNode(name) then
-                local complete
-                name, complete = ls.vm.unwrapCustomNode(name)
-                if not complete then
-                    return nil
-                end
-            end
-            if type(name) ~= 'string' then
-                return nil
-            end
-            if not ls.vm.isBasicType(name) and #vm:getTypeDeclarations(declarationUri, name) == 0 then
-                return nil
-            end
-            local value, complete = ls.vm.evaluateNamedType(vm, declarationUri, name, callUri)
-            return complete and wrap(value) or nil
-        end,
-        member = function (node, key)
-            local base, complete = resolve(node)
-            if ls.vm.isCustomNode(key) then
-                key = resolve(key)
-            end
-            if not complete or type(key) ~= 'string' then
-                return nil
-            end
-            local value, ready, status = ls.vm.evaluateTypeField(vm, base, key, declarationUri)
-            if status == 'missing' then
-                local abstract = ls.vm.asType(base)
-                if abstract and abstract.type == 'table' and not abstract.classes
-                and not abstract.fields and not abstract.array and not abstract.tuple
-                and not abstract.indexer and not abstract.indexers then
-                    return nil, 'unknown'
-                end
-            end
-            if not ready or status ~= 'found' then
-                return nil, status
-            end
-            return wrap(value)
-        end,
-        signature = function (node, options)
-            local source, complete = resolve(node)
-            if not complete or not ls.vm.isFunctionSignature(source) then
-                return nil
-            end
-            if not options then
-                return wrap(source)
-            end
-            local returns = {}
-            for index, slot in ipairs(options.returns) do
-                local value, ready = ls.vm.unwrapCustomNode(slot)
-                if not ready then
-                    return nil
-                end
-                returns[index] = { type = ls.vm.valueType(value), value = value }
-            end
-            if ls.vm.isSignature(source) then
-                return wrap(ls.vm.forwardSignature(vm, source, returns, options.omitReceiver))
-            end
-            local signatures = {}
-            for index, signature in ipairs(source.signatures) do
-                signatures[index] = ls.vm.forwardSignature(vm, signature, returns, options.omitReceiver)
-            end
-            return wrap(ls.vm.createOverloadSet(signatures))
-        end,
-        array = ls.vm.customArray,
-        tuple = function (nodes)
-            if type(nodes) ~= 'table' then return nil end
-            local values = { n = #nodes }
-            for index, node in ipairs(nodes) do
-                local value, complete = ls.vm.unwrapCustomNode(node)
-                if not complete then return nil end
-                values[index] = value
-            end
-            return wrap(ls.vm.createTuple(values))
-        end,
-        fallback = function (raw, base)
-            local value, complete = resolve(raw)
-            if not complete then return nil end
-            if base == nil or type(value) ~= 'table' then return raw end
-            local original = ls.vm.asType(value)
-            if original and not original.classes and original.type ~= 'table' then return raw end
-            local parent, resolved = resolve(base)
-            if not resolved then return nil end
-            local result = ls.vm.createFallback(vm, callUri or declarationUri, value, parent)
-            return result and wrap(result)
-        end,
-        raw = function (node)
-            local value, complete = resolve(node)
-            if not complete then return nil end
-            return wrap(ls.vm.asType(value)?.original or value)
-        end,
-        field = ls.vm.customField,
-        table = function (entries)
-            return ls.vm.customTable(entries, seen, vm)
-        end,
-        fields = function (node)
-            local value, complete = ls.vm.unwrapCustomNode(node)
-            local fields = complete and ls.vm.getNamedRecordFields(vm, value, seen)
-            if not fields then
-                incompleteFields = true
-                return function () end
-            end
-            local index = 0
-            ---@return table?
-            local function nextField()
-                index = index + 1
-                local field = fields[index]
-                if field then
-                    local handle = {}
-                    handles[handle] = field
-                    return handle
-                end
-            end
-            return nextField
-        end,
-        optional = function (handle)
-            return copyField(handle, 'optional', true)
-        end,
-        required = function (handle)
-            return copyField(handle, 'optional', nil)
-        end,
-        readonly = function (handle)
-            return copyField(handle, 'readonly', true)
-        end,
-        matchesKey = function (handle, key)
-            local field = handles[handle] or ls.vm.customFieldValue(handle)
-            local expected, complete = resolve(key)
-            if not field or not complete then return false end
-            return ls.vm.isSubtype(field.name, expected)
-        end,
-        record = function (entries)
-            local fields, names = {}, {}
-            for _, handle in ipairs(entries) do
-                local field = handles[handle] or ls.vm.customFieldValue(handle)
-                if not field or names[field.name] then return nil end
-                names[field.name] = true
-                fields[#fields+1] = field
-            end
-            return ls.vm.wrapCustomNode(ls.vm.createRecord(fields), seen)
-        end,
-    })
-    if not ok or incompleteFields or not ls.vm.isCustomNode(result) then
+        end
+        local value, complete = ls.vm.evaluateNamedType(vm, declarationUri, name, callUri)
+        return complete and wrap(value) or nil
+    end
+    local ok, result = require 'metaprogram.runtime'.alias(vm, declarationUri, target, 'value', body, callUri or declarationUri, inputs)
+    if not ok or context.incompleteFields or not ls.vm.isCustomNode(result) then
         return nil, false
     end
     return ls.vm.commitCustomNode(result)

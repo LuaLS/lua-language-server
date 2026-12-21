@@ -43,12 +43,19 @@ end
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
 ---@param target integer
----@return boolean
+---@return boolean|integer
 local function nonNilWrite(ast, graph, target)
     local node = graph.declaredInitializers[target]
-    if not node then return false end
+    if not node or (graph.declaredReturnSlots[target]?.index or 1) ~= 1 then return false end
     while ast.kind[node] == 'paren' do node = ast.first[node] end
+    if ast.kind[node] == 'binary' and ast.data[node] == 'or' then
+        local left = ast.first[node]
+        if ast.kind[left] ~= 'read' or graph.definitions[left] ~= graph.definitions[target] then return false end
+        node = ast.next[left]
+        while ast.kind[node] == 'paren' do node = ast.first[node] end
+    end
     local kind = ast.kind[node]
+    if kind == 'call' and not ls.vm.hasSafeChain(ast, node) then return node end
     if kind == 'read' then
         local source = graph.definitions[node]
         return source ~= nil and requiredParameter(ast, graph, source)
@@ -60,7 +67,7 @@ end
 --- 汇总可能被闭包重绑的局部变量，只有每次写入都确定非空时才保留判空结果。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
----@return table<integer, boolean>?
+---@return table<integer, boolean|integer[]>?
 return function (ast, graph)
     if not next(graph.capturedWrites) then return nil end
     local writes = {}
@@ -68,7 +75,19 @@ return function (ast, graph)
         local declaration = graph.definitions[target]
         if declaration and graph.capturedWrites[declaration] and not graph.castTargets[declaration]
         and writes[declaration] ~= false then
-            writes[declaration] = nonNilWrite(ast, graph, target)
+            local proof = nonNilWrite(ast, graph, target)
+            if type(proof) == 'number' then
+                local sources = writes[declaration]
+                if type(sources) ~= 'table' then sources = {} end
+                if #sources >= 12 then
+                    writes[declaration] = false
+                else
+                    sources[#sources+1] = proof
+                    writes[declaration] = sources
+                end
+            elseif not proof or not writes[declaration] then
+                writes[declaration] = proof
+            end
         end
     end
     return writes

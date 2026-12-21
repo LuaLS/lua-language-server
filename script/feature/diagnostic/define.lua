@@ -352,7 +352,7 @@ M.register {
 ---@param scope Scope
 ---@param uri Uri
 ---@param name string
----@return integer
+---@return LSP.DiagnosticSeverity
 function M.getSeverity(scope, uri, name)
     name = M.canonicalName(name)
     local severity = scope.config:getDiagnostic(uri, 'Lua.diagnostics.severity', name, legacyGroups[name])

@@ -124,7 +124,8 @@ function M.recordArguments(build, point)
     local order = point.firstCall
     if not order then return end
     local ast = build.ast
-    local call = assert(point.events?[order].node)
+    local call = point.events?[order].node
+    if not call then return end
     local callee = ast.first[call]
     for subject in pairs(point.facts or {}) do
         if type(subject) ~= 'table' or not subject.arrayKeys then goto continue end

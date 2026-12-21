@@ -1,4 +1,5 @@
 local guide = require 'parser.guide'
+local preview = require 'feature.hover.preview'
 
 ---@class Feature.Hover.Item
 ---@field label string
@@ -15,6 +16,7 @@ local guide = require 'parser.guide'
 ---@field sources integer[] # 覆盖位置的快照节点，内层在前
 ---@field source? integer
 ---@field hoverNode? integer
+---@field preview Feature.Hover.Preview
 
 ---@type Feature.Provider<Feature.Hover.Param>
 local providers = ls.feature.helper.providers()
@@ -93,14 +95,18 @@ local function findHoverNode(ast, offset)
     end
 end
 
---- 查询悬浮内容。
+---@alias Feature.Hover.Result { items: Feature.Hover.Item[], value: string, start: integer, finish: integer }
+
+--- 按指定的绝对详情级别生成悬浮，并返回可展示的最大级别。
 ---@async
 ---@param uri Uri
 ---@param offset integer # 从零开始的字节偏移
----@return { items: Feature.Hover.Item[], value: string, start: integer, finish: integer }?
-function ls.feature.hover(uri, offset)
+---@param level? integer
+---@return Feature.Hover.Result?
+---@return integer?
+function ls.feature.helper.hoverAtLevel(uri, offset, level)
     local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
-    if not snapshot or not document or not scope then
+    if not snapshot or not document or not scope or not scope.config:get(uri, 'Lua.hover.enable') then
         return nil
     end
     local sources = ls.feature.helper.collectSources(snapshot, offset)
@@ -116,6 +122,7 @@ function ls.feature.hover(uri, offset)
         sources = sources,
         source = sources[1],
         hoverNode = nodeId,
+        preview = preview.create(scope, uri, level),
     }
     local symbol, from, to = require 'metaprogram.editor'.symbol(param)
     local items = providers.runner(param)
@@ -143,7 +150,16 @@ function ls.feature.hover(uri, offset)
             markdown:appendText(require 'metaprogram.markup'.description(item))
         end
     end
-    return { items = items, value = markdown:string(), start = start, finish = finish }
+    return { items = items, value = markdown:string(), start = start, finish = finish }, param.preview.maxLevel
+end
+
+--- 查询默认详情级别的悬浮内容。
+---@async
+---@param uri Uri
+---@param offset integer # 从零开始的字节偏移
+---@return Feature.Hover.Result?
+function ls.feature.hover(uri, offset)
+    return (ls.feature.helper.hoverAtLevel(uri, offset))
 end
 
 ---@param callback fun(param: Feature.Hover.Param, action: Feature.ProviderActions<Feature.Hover.Item>)

@@ -22,6 +22,7 @@ TEST_HOVER(factory .. [[
 local player
 return <?player?>.visible
 ]], function (hover)
+    assert(hover)
     lt.assertEquals(hover.items[1].label, 'local player: Player')
     lt.assertEquals(#hover.items, 2, hover.value)
     assert(hover.items[2].label:find('visible', 1, true), hover.value)
@@ -31,6 +32,7 @@ end)
 TEST_HOVER(factory .. [[
 return <?Player?>
 ]], function (hover)
+    assert(hover)
     assert(hover.value:find('function (id: integer)', 1, true), hover.value)
     local _, count = hover.value:gsub('function %(%)', '')
     lt.assertEquals(count, 1, hover.value)
@@ -42,6 +44,7 @@ TEST_HOVER(factory .. [[
 local player
 return <?player?>
 ]], function (hover)
+    assert(hover)
     assert(hover.value:find('function (flag: boolean)', 1, true), hover.value)
 end)
 
@@ -52,6 +55,7 @@ TEST_HOVER([[
 local f
 return <?f?>
 ]], function (hover)
+    assert(hover)
     assert(hover.value:find('function (id: integer)', 1, true), hover.value)
 end)
 
@@ -65,6 +69,7 @@ TEST_HOVER([[
 local timer
 return <?timer?>
 ]], function (hover)
+    assert(hover)
     assert(hover.value:find('同步创建时会同步回调\n\n---', 1, true), hover.value)
 end)
 
@@ -79,6 +84,7 @@ local Handle = define('Handle')
 local instance
 return <?instance?>
 ]], function (hover)
+    assert(hover)
     assert(hover.value:find('function (', 1, true) and hover.value:find('string', 1, true), hover.value)
 end)
 
@@ -100,6 +106,7 @@ end
 TEST_HOVER(stored .. [[
 return home.<?pet?>
 ]], function (hover)
+    assert(hover)
     assert(hover.items[1].label:find('Dog', 1, true), hover.value)
 end)
 

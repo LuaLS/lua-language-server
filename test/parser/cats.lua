@@ -87,6 +87,28 @@ return function (TEST, expectRange)
 		node('cat-return', nil, node('cat-return-entry', nil, name('A'))),
 		node('cat-return', nil, node('cat-return-entry', 'spread', key('...'))))
 
+	do
+		local deferred = node('cat-attributes', nil, node('cat-attribute', 'deferred'))
+		local callback = func(params())
+		local source = '---@param (deferred) f fun()'
+		local ast = check(source, node('cat-param', nil,
+			node('cat-param-entry', nil, key('f'), callback, deferred)))
+		local entry = ast.first[ast.first[ast.root]]
+		expectRange(ast, entry, 10, #source)
+		expectRange(ast, ast.next[ast.next[ast.first[entry]]], 10, 20)
+		checkType('fun((deferred) f: fun())', func(params(param('f', callback, deferred))))
+		checkType('async[f] fun((deferred) f?: fun(), x: number)', func(
+			node('cat-async-params', nil, node('cat-async-param', 'f')),
+			params(node('cat-param', 'optional', key('f'), callback, deferred), param('x', name('number')))))
+		check('---@param (deferred) ...Args fun()', node('cat-param', nil,
+			node('cat-param-entry', 'variadic', key('...'), node('cat-param-pack', 'Args'), callback, deferred)))
+		TEST('---@param (deferred f? fun()') {
+			tree = node('chunk', nil, node('cat-param', nil,
+				node('cat-param-entry', 'optional', key('f'), callback, deferred))),
+			errors = { { code = 'expected-cat-attribute-end', start = 20 } },
+		}
+	end
+
 	check([[
 ---@param x string
 ---| "first" # first option

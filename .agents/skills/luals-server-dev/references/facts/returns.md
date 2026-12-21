@@ -2,6 +2,12 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 唯一非泛型调用签名与未完成的实参（2026-12-19）
+
+- 证据：`test/vm/evaluation.lua` 的 Factory 只有一个非泛型签名时，未能求值的末位调用在改前使整个结果未完成，改后保留 integer。返回值取决于泛型参数或多个重载时仍未完成。
+- 证据：`test/feature/constructor.lua` 通过仓库的 Class 库和跨文件的 Button 类复现。构造参数来自未知方法，改前局部实例显示 any，改后显示 Button。可空字段在直接赋值后能读取 integer 成员并注册回调。
+- 代码：`script/vm/signature-overload.lua` 在只有一个非泛型候选时复用普通函数签名的返回求值。调用的参数检查仍由原诊断入口执行。
+
 ## 实参末尾的空返回（2026-12-18）
 
 - 断言：末尾的裸调用已确定返回零个值时，不向重载匹配追加实参。之前的固定实参保留。
@@ -520,3 +526,61 @@
 - 证据：`test/vm/evaluation.lua`、`test/feature/diagnostic/signature-pack.lua`、`test/feature/completion-vm.lua`、`test/feature/diagnostic/deprecated-meta.lua`。
 - 代码：`script/vm/signature-overload.lua`、`script/vm/signature-literal.lua`、`script/feature/diagnostic/signature-info.lua`、`meta/template/basic.lua`。
 - 状态：求值、补全、参数诊断和生成标准库的定向测试通过。
+
+## 字符串模式与捕获返回值（2026-12-19）
+
+- 断言：六种运行时中，无捕获的 `gmatch` 迭代元素为字符串，位置捕获为整数，普通捕获为字符串。`match` 和 `find` 对同一调用的首值判空后，稳定的后续读点只保留对应成功分支。纯文本查找的第三值为空。动态纯文本开关在成功后仍保留无捕获的可能。动态模式的起止位置保持可空整数。
+- 反例：将查找起止位置分开声明时，判断起点后终点和文本仍然可空。失败分支若只有一位，直接追加未知变长捕获会让第二位多出 `any`。首尾同时锚定的纯空白模式不能覆盖任意输入，越界或动态起点也不能保证成功。
+- 断言：联合中唯一确定的函数签名能为内联及唯一使用的命名回调提供参数类型。宽函数、`any` 或两个不同的函数签名不能唯一决定上下文。
+- 证据：`test/feature/stdlib.lua`、`test/vm/function-context.lua`、`test/lsp/related.lua`。CLI 悬浮确认逐行迭代为字符串、替换回调的两个参数分别为整数和字符串、查找成功后的终点和文本分别为整数和字符串。
+- 代码：`meta/template/string.lua`、`script/vm/signature-context.lua`。
+- 状态：定向和全量测试通过。
+
+## 标准库参数包切片与读点写入（2026-12-19）
+
+- 断言：六种运行时的生成声明均按位置截取参数包。固定元组保留空槽，空区间的返回数是零。已知范围的数组按项展开。按分支展开仍保留关联。
+- 反例：旧签名忽略起点。迁移到类型表达式后若跳过读点写入，打包后第二项改成 `true`，解包仍会得到修改前的类型。只有显式空位来源的表才能补回中间空槽。
+- 证据：`test/feature/stdlib.lua`、`test/feature/hover/stdlib.lua`、`test/vm/signature-pack.lua`。三套测试通过。
+- 代码：`meta/template/basic.lua`、`meta/template/table.lua`、`meta/template/tools.lua`、`script/vm/field.lua`、`script/vm/signature.lua`。
+
+## 调试信息的字段和栈帧判空（2026-12-19）
+
+- 断言：`debug.getinfo` 按选项与运行时筛选记录。当前线程的 0、1 层和按函数查询返回非空记录。更深层级、负数、动态整数及显式线程的数字查询都可能为空。判空后仍需独立检查 `name` 与 `activelines`。
+- 反例：旧模板对 `S` 返回所有字段。仅筛选记录后，默认结果不能赋给名义类 `Lua.DebugInfo`。改用 `shape` 后默认结果通过，只有 `S` 的结果仍不满足完整类型。
+- 证据：`test/feature/stdlib.lua`、`test/feature/diagnostic/deprecated-meta.lua`。同一 VM 将模板从 Lua 5.5 切到 5.1 再切回时，`extraargs` 跟随版本撤回和恢复。
+- 代码：`meta/template/debug.lua`。DM44 副本 `y3/tools/doctor.lua` 第 173 行先保存 `type` 的返回值，再判断是否为函数，当前未反向收窄原对象。LuaLS 的同型用法在已验证的函数分支中用局部类型断言明确类型。
+
+## 文件完整返回值与读取分支（2026-12-19）
+
+- 旧 `dofile` 对四个返回值只保留第一项，后续退为变长 `any`。`c.fileReturns` 按调用方路径取快照，`Lua.FileReturns` 展开返回序列，`Lua.LoadResult` 分开加载成败。仅更新第二项、循环恢复和独立作用域均可见正确结果，首值接口仍为单值。
+- 证据：`test/feature/file-path.lua`、`test/feature/stdlib.lua`、`test/feature/meta-editor.lua`。代码：`script/vm/semantic.lua`、`script/vm/annotation.lua`、`meta/template/tools.lua`、`meta/template/basic.lua`。
+- 旧整文件读取丢失底层错误，两个数字之间的第二个槽位也可能是错误消息。按成功前缀和底层错误构造元组联合后，首值非空能排除错误。只检查第三个数字不能排除错误码。固定整数类型的长度读出字符串，手动调用迭代器可能结束，循环内排除首值为空的分支。
+- 反例：循环入口直接检查函数签名会漏掉别名。只写参数包的元素类型会丢失格式枚举补全，显式泛型约束能保留首项及后续格式。
+- 证据：`test/feature/stdlib-io.lua`、`test/feature/stdlib.lua`、`test/feature/completion-vm.lua`。代码：`meta/template/io.lua`、`script/vm/signature-overload.lua`。
+
+## 文本与数字字面量、调试库重载（2026-12-20）
+
+- `test/vm/signature-pack.lua` 中给泛型记录的返回值命名，原先丢失嵌套类型表达式。保留槽位后，传入 42 读回的记录字段也是 42。`test/feature/hover/stdlib.lua` 使用实际生成的标准库核对字符串原始长度、负下标字节、码点和十六进制转换。
+- `test/feature/stdlib-text.lua` 按六种运行时生成模板。内嵌零字节不截断，空区间没有返回值，257 个字节或码点退回变长整数。Lua 5.3 接受代理码点，5.4 和 5.5 的严格模式拒绝。宽松标志未知时，同位置失败保留错误位置，结果不同则保留成功与失败两组可能。
+- 同一套件核对数字原值、显式进制、非数字、浮点文本、溢出和动态输入。`test/vm/evaluation.lua` 中浮点变量原先同时命中整数和浮点重载，修复后只选浮点。整数与宽数值的现有组合仍保留两个候选。
+- `test/feature/stdlib.lua` 核对 `debug.getlocal` 的层级与函数形式、判断名称后读取值、`debug.traceback` 的线程与消息重载。表的字段和布尔假值均保留。Lua 5.1 和 LuaJIT 区分省略消息与传入空值。
+- 代码见 `meta/template/tools.lua`、`meta/template/string.lua`、`meta/template/utf8.lua`、`meta/template/basic.lua`、`meta/template/debug.lua`、`meta/template/math.lua`、`script/vm/signature.lua` 和 `script/vm/signature-overload.lua`。
+
+## 非空数字串的捕获与转换（2026-12-20）
+
+- 基线 `dbc20cdc8`。多段十进制捕获在检查首项后，第二项转换仍为可空数字。`test/feature/stdlib-text.lua` 覆盖六种运行时，变更后普通转换得到 `number`，未判断成功、允许空串、包含其他字符或指定二进制时仍可空。
+- `test/feature/stdlib.lua` 核对查找、迭代和替换。带字面起始符的迭代和嵌套的外层捕获仍保留普通字符串。`test/feature/hover/stdlib.lua` 对比同一捕获判空前后的悬浮及方法、拼接结果。`test/feature/meta-format.lua` 验证传入字符串参数、赋值和打包，未判空的参数仍报告。
+- 实现仅在 `meta/template/string.lua` 与 `meta/template/basic.lua`。DM44 固定副本撤回 `MallMgr.lua` 第 1917、2120 行两条参数警告，未新增诊断。
+
+## 唯一索引与回调键类型（2026-12-20）
+
+- 基线 `46fd74553`。`test/vm/function-context.lua` 的自定义工厂在表参数和返回字典中共用键泛型。修复前回调形参为 `any`，修复后形参与读取同为 `number | string`。跨文件改为宽键、移除声明再恢复时，形参依次撤回和恢复。
+- 同一套件核对第二次读取、重绑、写入、动态键、`_ENV`、可选形参、同名内层泛型、同表字段也约束键及重载歧义。这些情况均不反推。无关字段不阻止推断，显式 `any` 与 `boolean` 原样保留。
+- `test/feature/hover/stdlib.lua` 使用实际生成的标准库核对空表回退。键的悬浮为数字或字符串，判断整数后的另一分支可以传给接收数字或字符串的函数。传入布尔值仍报告参数错误。读取原表现有字段时回调形参保持 `any`。
+- 实现见 `meta/template/basic.lua`、`script/vm/ast.lua`、`script/vm/signature-context.lua`、`script/vm/signature-lookup.lua` 和 `script/vm/signature.lua`。
+
+## 原始读写与局部表身份（2026-12-20）
+
+- `test/vm/type-value.lua` 使用标准库签名验证：原表可空整数字段的原始读取为 `integer | nil`，普通读取用后备字符串替换空分支。联合的两个记录分别只在原表提供 `x`、`y`，原始读取分别为 `integer | nil` 和 `nil | boolean`。表构造和后续签名写入中缺少返回值来源时查询都未完成，补入依赖得到 `42`，撤回后再次未完成。随后确定写入同一字段的 `9` 不受较早的未完成写入影响。
+- `test/vm/signature-writes.lua` 中，忽略写入返回值后，普通表的后续原始读取由 `nil` 恢复为 `false`。带后备字段的局部对象经别名读取也保留 `false`，清空后恢复后备值。两次工厂调用互不影响。自定义签名声明写入时生效，同名未声明函数无效。
+- `test/feature/hover/stdlib.lua` 先请求写入后的补全，再回查写入前，最后再次查询写入后。新字段只在写入后出现，后备字段只显示一次。悬浮区分原表缺失、后备值和写入后的假值。

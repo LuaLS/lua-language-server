@@ -54,6 +54,72 @@ local moduleReturnGuard = {
     end,
 }
 
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param statement integer
+---@param single boolean
+---@return VM.ValuePack?
+local function fileReturnPack(context, uri, ast, statement, single)
+    local values = { n = 0 }
+    local node = ast.first[statement]
+    while node do
+        local tail = not ast.next[node]
+        local kind = ast.kind[node]
+        if tail and kind == 'varargs' then
+            return ls.vm.appendCallTail(values, { ls.vm.typeValue('any'), n = 1, variadic = true })
+        end
+        local expand = tail and ls.vm.isCall(kind)
+        local value, complete = ls.vm.evaluateNode(context, uri, node, expand and 0 or nil)
+        if not complete then return nil end
+        if expand then
+            if not value then return nil end
+            ---@cast value VM.ValuePack
+            return ls.vm.appendCallTail(values, value)
+        end
+        value, complete = ls.vm.expandAliases(value)
+        if not complete then return nil end
+        if single and values.n == 0 then
+            value, complete = ls.vm.evaluateModuleValue(context, uri, ast, value, node)
+        else
+            value, complete = ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, node)
+        end
+        if not complete then return nil end
+        values.n = values.n + 1
+        values[values.n] = value
+        node = ast.next[node]
+    end
+    return ls.vm.projectPackReads(context.vm, uri, ast, ast.first[statement], 0, values)
+end
+
+--- 按主块可达的返回路径求取文件的完整返回序列。
+---@param uri Uri
+---@return VM.Value?
+function M:getFileReturns(uri)
+    self.observedModules[uri] = self.observedModules[uri] or true
+    local ast = self:getCurrentSnapshot(uri)
+    if not ast or ast.errors[1] then return nil end
+    return self:withEvaluation(function (context)
+        local active = context.activeModules
+        if active[uri] then return nil end
+        active[uri] = true
+        local guard <close> = setmetatable({ active = active, uri = uri }, moduleReturnGuard)
+        local flow = self:getGraph(uri)?.returnFlows[ast.root]
+        if not flow then return nil end
+        local result = ls.vm.createUnion()
+        local single = not flow.fallsThrough and #flow.returns == 1
+        for _, statement in ipairs(flow.returns) do
+            local pack = fileReturnPack(context, uri, ast, statement, single)
+            if not pack then return nil end
+            for _, branch in ipairs(pack.alternatives or { pack }) do
+                result:add(ls.vm.createTuple(branch))
+            end
+        end
+        if flow.fallsThrough then result:add(ls.vm.createTuple { n = 0 }) end
+        return result:result()
+    end)
+end
+
 --- 求取当前模块快照的首返回值，保留具名字段来源。
 ---@param uri Uri
 ---@return VM.Value? value
@@ -195,8 +261,18 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
     local ast = assert(vm.files[uri])
     for _, fact in ipairs(comparisons) do
         local callee, complete = vm:evaluate(uri, assert(ast.first[fact.call]))
-        if complete and (not fact.guard or ls.vm.isTerminalCall(vm, uri, fact.guard)) then
-            local argument = value
+        if complete and ls.vm.isOverloadSet(callee)
+        and (not fact.guard or ls.vm.isTerminalCall(vm, uri, fact.guard)) then
+            local input = value
+            if graph.implicitMethodReads[nodeId] and type(value) == 'table' and vm.tableSources[value] then
+                local declaration = graph.definitions[nodeId]
+                local class = graph.classTypes[declaration]
+                if class and not graph.reassignedLocals[declaration] then
+                    local instance, resolved = ls.vm.evaluateType(vm, uri, class)
+                    if resolved then input = instance end
+                end
+            end
+            local argument = input
             if fact.shortCircuit then
                 local possible = ls.vm.createUnion()
                 if fact.shortCircuit == 'field' then possible:add(value) end
@@ -204,7 +280,7 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
                 possible:add(false)
                 argument = possible:result()
             end
-            local constraint, matched = ls.vm.comparedCallParameter(callee, argument, fact.value, fact.equal)
+            local constraint, matched = ls.vm.comparedCallParameter(callee, argument, fact.value, fact.equal, fact.booleanTest)
             if matched and fact.shortCircuit then
                 local _, skipped = ls.vm.filterTruth(constraint, false)
                 if skipped ~= false then matched = false end
@@ -213,11 +289,18 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
                 local present, hasValue = ls.vm.filterTruth(value, true)
                 if hasValue then value = present end
             elseif matched then
-                local expanded, resolved = ls.vm.expandAliases(value)
+                local expanded, resolved = ls.vm.expandAliases(input)
                 if resolved then
                     local narrowed = intersectAssertion(expanded, constraint)
-                    if narrowed.n > 0 then
-                        value = narrowed:result()
+                    if fact.nonNilOnly and narrowed.n > 0 then
+                        local _, nullable = ls.vm.filterNil(narrowed:result(), true)
+                        if nullable == false then
+                            local present, matches = ls.vm.filterNil(value, false)
+                            if matches then value = present end
+                        end
+                    elseif narrowed.n > 0 then
+                        local result = narrowed:result()
+                        if not rawequal(result, input) then value = result end
                     end
                 end
             end
@@ -381,6 +464,46 @@ end
 
 ---@param vm VM
 ---@param uri Uri
+---@param source integer
+---@return boolean
+local function nonNilSource(vm, uri, source)
+    if vm.files[uri]?.kind[source] == 'table' then return true end
+    local value, known = vm:evaluate(uri, source)
+    return known and value ~= nil and select(2, ls.vm.filterNil(value, true)) == false
+end
+
+---@param vm VM
+---@param uri Uri
+---@param defaults integer[]
+---@param effects? VM.FieldWrite[]
+---@return boolean
+local function nonNilDefaults(vm, uri, defaults, effects)
+    if effects then
+        local ast = assert(vm.files[uri])
+        for _, write in ipairs(effects) do
+            if ls.vm.confirmSignatureWrite(vm, uri, ast, write) then return false end
+        end
+    end
+    for _, source in ipairs(defaults) do
+        if not nonNilSource(vm, uri, source) then return false end
+    end
+    return true
+end
+
+---@param vm VM
+---@param uri Uri
+---@param read VM.FlowRead
+---@return boolean
+local function nonNilWrite(vm, uri, read)
+    if read.fieldSource and nonNilSource(vm, uri, read.fieldSource) then return true end
+    if read.nonNilDefaults and nonNilDefaults(vm, uri, read.nonNilDefaults, read.nonNilEffects) then return true end
+    local proof = read.reader
+    return proof ~= nil and ls.vm.confirmFieldReads(vm, uri, proof)
+       and nonNilDefaults(vm, uri, proof.nonNilDefaults, proof.nonNilEffects)
+end
+
+---@param vm VM
+---@param uri Uri
 ---@param graph VM.Graph
 ---@param nodeId integer
 ---@param value? VM.Value
@@ -390,17 +513,21 @@ local function narrowRead(vm, uri, graph, nodeId, value)
     value = ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     local types = graph.typeReads[nodeId]
     local narrowed = value
-    local source = graph.flowReads[nodeId]?.fieldSource
-    if source and ls.vm.asUnion(value) then
-        local assigned, known = vm:evaluate(uri, source)
-        if known and assigned ~= nil and select(2, ls.vm.filterNil(assigned, true)) == false then
+    local read = graph.flowReads[nodeId]
+    if read and (read.callback or read.fieldSource or read.nonNilDefaults or read.reader)
+    and (ls.vm.asUnion(value) or ls.vm.asType(value)?.aliases) then
+        local callback = read.callback
+        if callback and ls.vm.isDeferredCallback(vm, uri, callback) then callback = nil end
+        local guarded = callback and not callback.write
+        local stored = not guarded and (nonNilWrite(vm, uri, read)
+                    or callback?.write and nonNilWrite(vm, uri, callback.write))
+        if stored and not graph.definitions[nodeId] then
             local _, _, direction = ls.vm.getFieldExpectedValue(vm, uri, nodeId)
-            if direction ~= 'set' and direction ~= 'readonly' then
-                local present, matches = ls.vm.filterNil(value, false)
-                if matches then
-                    narrowed = present
-                end
-            end
+            stored = direction ~= 'set' and direction ~= 'readonly'
+        end
+        if guarded or stored then
+            local present, matches = ls.vm.filterNil(value, false)
+            if matches then narrowed = present end
         end
     end
     if types and not graph.capturedWrites[graph.definitions[nodeId]] then
@@ -985,6 +1112,23 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     return ls.vm.evaluateNode(context, uri, initializer)
 end
 
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@param fieldKey? string
+---@return VM.Value?
+---@return boolean
+---@return boolean?
+local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
+    local value, complete, skip = evaluateInitializer(context, uri, nodeId, fieldKey)
+    local vm = context.vm
+    local graph = vm.graphs[uri]
+    if complete and not skip and graph?.callWrites and graph.fieldReadWrites[nodeId] and ls.vm.asType(value) then
+        return ls.vm.recordAfterCallWrites(context, uri, vm.files[uri], graph, nodeId, value)
+    end
+    return value, complete, skip
+end
+
 --- 在当前上下文中求指定节点的值，可选取指定返回槽位。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -1076,7 +1220,8 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     end
     context.active[uri] = active
     active[nodeId] = true
-    local ok, value, complete, skipNarrowing = pcall(evaluateInitializer, context, uri, nodeId, fieldKey)
+    local evaluate = kind == 'read' and evaluateWrittenRecord or evaluateInitializer
+    local ok, value, complete, skipNarrowing = pcall(evaluate, context, uri, nodeId, fieldKey)
     active[nodeId] = nil
     if not ok then
         error(value, 0)

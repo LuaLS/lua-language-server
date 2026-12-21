@@ -27,7 +27,7 @@ local function accepts(signature, index, actual, vm, uri, node, comparisons)
     end
     local ok, mismatch = ls.vm.canAssign(vm, uri, node, actual, expect, comparisons)
     if ok == false then
-        return false, view, mismatch
+        return false, view and assignment.typeView(expect, view), mismatch
     end
     return true
 end
@@ -129,7 +129,7 @@ local function returnTypeMismatchProvider(param, callback)
                             if detail then expectedView = fieldView end
                             if rejected and expectedView then
                                 local message = ~'Annotations specify that return value #{} has a type of `{}`, returning value of type `{}` here instead.'
-                                    % { index, expectedView, ls.vm.viewValue(slot.value) }
+                                    % { index, expectedView, assignment.typeView(slot.value) }
                                 callback(assignment.mismatch(ast, 'return-type-mismatch', slot.node, message, detail))
                             end
                         end

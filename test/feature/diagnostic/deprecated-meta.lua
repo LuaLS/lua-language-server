@@ -457,3 +457,72 @@ end
     scope.config:set(scope.uri, 'Lua.runtime.version', nil)
     scope.roots = {}
 end)
+
+TEST_FRAME([[
+---@type Lua.DebugInfo
+local full = debug.getinfo(1)
+---@type Lua.DebugInfo
+local partial = debug.getinfo(1, 'S')
+local zero = debug.getinfo(0, 'S')
+local current = debug.getinfo(1, 'S')
+local caller = debug.getinfo(2, 'S')
+local a = zero.source
+local b = current.<!source!>
+local c = <?caller?>.source
+if caller then
+    local d = caller.source
+end
+---@type thread
+local co
+---@type async fun(): integer
+local f
+local byFunction = debug.getinfo(co, f, 'S')
+local file = byFunction.source
+local named = debug.getinfo(2, 'nL')
+if named then
+    local n = <?named.name?>:sub(1)
+    local line = <?named.activelines?>[1]
+end
+local other = debug.getinfo(co, 1, 'S')
+return <?other?>.source
+]], function (catched, uri, scope)
+    scope:buildRoots({})
+    local meta = assert(scope.roots[2])
+    local debugUri = meta.uri / 'debug.lua'
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local library <close> = test.openBuiltin(scope, debugUri)
+    local offset = catched['!'][1][1]
+    local labels = {}
+    for _, item in ipairs(ls.feature.completion(uri, offset)) do
+        labels[item.label] = true
+    end
+    assert(labels.source and labels.short_src and labels.what)
+    assert(labels.linedefined and labels.lastlinedefined)
+    assert(not labels.func and not labels.currentline)
+
+    local target = assert(ls.feature.definition(uri, offset + 1)[1])
+    lt.assertEquals(target.uri, debugUri)
+    local text = scope:getDocument(debugUri).text
+    lt.assertEquals(text:sub(target.range[1]+1, target.range[2]), 'source')
+    assert(text:sub(1, target.range[1]):find('@field%s+$', 1))
+
+    local warnings, mismatches = {}, {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-need-check-nil' then
+            warnings[#warnings+1] = { diag.start, diag.finish }
+        elseif diag.code == 'type-assign-mismatch' then
+            mismatches[#mismatches+1] = scope:getDocument(uri).text:sub(diag.start+1, diag.finish)
+        end
+        assert(diag.code ~= 'type-param-mismatch', diag.message)
+    end
+    lt.assertEquals(warnings, catched['?'])
+    lt.assertEquals(mismatches, { "debug.getinfo(1, 'S')" })
+    scope.roots = {}
+end, {
+    ['Lua.runtime.version'] = 'Lua 5.5',
+    ['Lua.diagnostics.neededFileStatus'] = {
+        ['type-need-check-nil'] = 'Any',
+        ['type-assign-mismatch'] = 'Any',
+        ['type-param-mismatch'] = 'Any',
+    },
+})

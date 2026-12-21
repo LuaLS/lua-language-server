@@ -4,8 +4,8 @@
 ---@class Lua.DebugLib
 debug = {}
 
----@class Lua.DebugInfo
----@field name            string
+---@class (shape) Lua.DebugInfo
+---@field name?           string
 ---@field namewhat        string
 ---@field source          string
 ---@field short_src       string
@@ -29,7 +29,7 @@ debug = {}
 ---#if VERSION >= 5.5 then
 ---@field extraargs       integer
 ---#end
----@field activelines     table
+---@field activelines?    table
 
 ---#DES 'debug.debug'
 function debug.debug() end
@@ -72,36 +72,80 @@ function debug.gethook(co) end
 ---#end
 ---| "L"     # ---#DESTAIL 'infowhat.L'
 
+--[[@@@ alias(transparent) Lua.DebugInfoFor<W>
+if not cache.fields then
+    local info = c.type 'Lua.DebugInfo'
+    if not info then return nil end
+    local keys = {
+        S = c.value 'source' | c.value 'short_src' | c.value 'what'
+          | c.value 'linedefined' | c.value 'lastlinedefined',
+        l = c.value 'currentline',
+        u = c.value 'nups' | c.value 'nparams' | c.value 'isvararg',
+        n = c.value 'name' | c.value 'namewhat',
+        r = c.value 'ftransfer' | c.value 'ntransfer',
+        t = c.value 'istailcall' | c.value 'extraargs',
+        L = c.value 'activelines',
+        f = c.value 'func',
+    }
+    local fields = {}
+    for field in info:fields() do
+        for flag, names in pairs(keys) do
+            if field:matchesKey(names) then
+                fields[#fields+1] = { flag = flag, field = field }
+                break
+            end
+        end
+    end
+    if #fields == 0 then return nil end
+    cache.fields = fields
+end
+local what = c.args.W:literal()
+local result = {}
+for _, entry in ipairs(cache.fields) do
+    if type(what) ~= 'string' then
+        result[#result+1] = entry.field:optional()
+    elseif what:find(entry.flag, 1, true) then
+        result[#result+1] = entry.field
+    end
+end
+return c.record(result)
+]]
+
 ---#DES 'debug.getinfo'
----@overload fun(f: integer|function, what?: Lua.InfoWhat):Lua.DebugInfo
+---#if VERSION >= 5.4 then
+---@generic W: Lua.InfoWhat = 'flnSrtu'
+---#elseif VERSION >= 5.2 then
+---@generic W: Lua.InfoWhat = 'flnStu'
+---#else
+---@generic W: Lua.InfoWhat = 'flnSu'
+---#end
+---@overload fun(f: function, what?: W): Lua.DebugInfoFor<W>
+---@overload fun(level: 0|1, what?: W): Lua.DebugInfoFor<W>
+---@overload fun(level: integer, what?: W): Lua.DebugInfoFor<W>?
+---@overload fun(thread: thread, f: function, what?: W): Lua.DebugInfoFor<W>
 ---@param thread thread
----@param f      integer|async fun(...):...
----@param what?  Lua.InfoWhat
----@return Lua.DebugInfo
+---@param level  integer
+---@param what?  W
+---@return Lua.DebugInfoFor<W>?
 ---@nodiscard
-function debug.getinfo(thread, f, what) end
+function debug.getinfo(thread, level, what) end
+
+---@alias Lua.LocalValue [string, any] | [nil]
 
 ---#if VERSION <= 5.1 and not JIT then
 ---#DES 'debug.getlocal<5.1'
----@overload fun(level: integer, index: integer):string, any
----@param thread  thread
----@param level   integer
----@param index   integer
----@return string name
----@return any    value
----@nodiscard
-function debug.getlocal(thread, level, index) end
 ---#else
 ---#DES 'debug.getlocal>5.2'
----@overload fun(f: integer|async fun(...):..., index: integer):string, any
----@param thread  thread
----@param f       integer|async fun(...):...
----@param index   integer
----@return string name
----@return any    value
----@nodiscard
-function debug.getlocal(thread, f, index) end
+---@overload fun(f: function, index: integer): string?
+---@overload fun(thread: thread, f: function, index: integer): string?
 ---#end
+---@overload fun(level: integer, index: integer): (...Lua.LocalValue)
+---@param thread thread
+---@param level  integer
+---@param index  integer
+---@return ...Lua.LocalValue
+---@nodiscard
+function debug.getlocal(thread, level, index) end
 
 ---#DES 'debug.getmetatable'
 ---@param object any
@@ -219,14 +263,27 @@ function debug.setuservalue(udata, value, n) end
 function debug.setuservalue(udata, value) end
 ---#end
 
+---@alias Lua.TracebackObject table|boolean|function|userdata|lightuserdata
+---#if JIT then
+---| cdata
+---#end
+
 ---#DES 'debug.traceback'
----@overload fun(message?: any, level?: integer): string
----@param thread   thread
----@param message? any
----@param level?   integer
----@return string  message
+---@overload fun(): string
+---@overload fun(thread: thread): string
+---@overload fun(message: string|number, level?: integer): string
+---@overload fun(thread: thread, message: string|number, level?: integer): string
+---#if VERSION == 5.1 then
+---@overload fun(message: nil, level?: integer): nil
+---@overload fun(thread: thread, message: nil, level?: integer): nil
+---#else
+---@overload fun(message: nil, level?: integer): string
+---@overload fun(thread: thread, message: nil, level?: integer): string
+---#end
+---@overload fun<T: Lua.TracebackObject>(message: T, level?: integer): T
+---@overload fun<T: Lua.TracebackObject|thread>(thread: thread, message: T, level?: integer): T
 ---@nodiscard
-function debug.traceback(thread, message, level) end
+function debug.traceback(...) end
 
 ---@version 5.2, 5.3, 5.4, 5.5, JIT
 ---#DES 'debug.upvalueid'

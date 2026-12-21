@@ -60,6 +60,7 @@ return {
     ["More than 200 local variables are active in this function."] = "More than 200 local variables are active in this function.",
     ["Field `{}` expects `{}`, but got `{}`."] = "Field `{}` expects `{}`, but got `{}`.",
     ["LuaLS assumes `{}` is initialized when the closure runs."] = "LuaLS assumes `{}` is initialized when the closure runs.",
+    ["LuaLS assumes `{}` is non-nil in other methods. Declare the field as optional to check those reads."] = "LuaLS assumes `{}` is non-nil in other methods. Declare the field as optional to check those reads.",
     ["Need check nil."] = "Need check nil.",
     ["No overload accepts `{}` here. Expected one of {} string literals ({})."] = "No overload accepts `{}` here. Expected one of {} string literals ({}).",
     ["No label with this name is visible here."] = "No label with this name is visible here.",

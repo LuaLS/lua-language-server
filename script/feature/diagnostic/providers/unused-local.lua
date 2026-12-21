@@ -18,6 +18,8 @@ local function unusedLocalProvider(param, callback)
     local graph = param.scope.vm:getGraph(param.uri)
     local checkpoint = ls.await.step(500)
     local targets = writeTargets.getAsync(ast, checkpoint)
+    local patterns = param.scope.config:get(param.uri, 'Lua.diagnostics.unusedLocalExclude')
+    local exclude = patterns?[1] and ls.glob.glob(patterns)
     local used = {}
     for _, read in ipairs(param.nodes['read'] or {}) do
         checkpoint()
@@ -37,6 +39,7 @@ local function unusedLocalProvider(param, callback)
             and ast.data[name] ~= '_ENV'
             and not used[name]
             and not hasCloseAttribute(ast, name)
+            and not exclude?:check(ast.data[name])
             then
                 local start, finish = guide.getRange(ast, name)
                 callback {

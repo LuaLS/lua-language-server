@@ -24,6 +24,7 @@ do
     assert(template[first] == template[current])
     assert(rawget(template, first) == nil)
     assert(template['Lua.type.inferParamType'].deprecated)
+    assert(template['Lua.hover.expandAlias'].deprecated)
 
     config:applyClientConfig { fixture = { first = 3.5 } }
     assert(config:get(file, current) == 3)
@@ -42,6 +43,39 @@ do
     assert(ls.fs.write(override, '{"fixture.first":9,"diagnostics.workspaceDelay":10}'))
     config:loadOverride(override)
     assert(config:get(file, current) == 10)
+
+    local maxTypes = 'Lua.hover.maxTypes'
+    local enumsLimit = 'Lua.hover.enumsLimit'
+    assert(config:get(file, maxTypes) == 10)
+    assert(config:get(file, 'Lua.hover.previewFields') == 20)
+    config:applyClientConfig { hover = { enumsLimit = 3, expandAlias = false } }
+    assert(config:get(file, maxTypes) == 3)
+    assert(config:get(file, 'Lua.hover.expandAlias') == false)
+    config:applyClientConfig { [maxTypes] = 4, [enumsLimit] = 5 }
+    assert(config:get(file, enumsLimit) == 4)
+    assert(ls.fs.write(override, '{"hover.enumsLimit":6}'))
+    config:loadOverride(override)
+    assert(config:get(file, maxTypes) == 6)
+    assert(ls.fs.write(override, '{"hover":{"maxTypes":7,"enumsLimit":8}}'))
+    config:loadOverride(override)
+    assert(config:get(file, maxTypes) == 7)
+    assert(config:applyRC(rc, {
+        [enumsLimit] = 9,
+        ['[child]'] = { [enumsLimit] = 11, [maxTypes] = -1 },
+    }))
+    assert(config:get(root, maxTypes) == 9)
+    assert(config:get(file, maxTypes) == -1)
+    assert(config:applyRC(rc, {
+        [maxTypes] = 12, [enumsLimit] = 13,
+        ['[child]'] = { [enumsLimit] = 14 },
+    }))
+    assert(config:get(root, maxTypes) == 12)
+    assert(config:get(file, maxTypes) == 14)
+    config:set(child, 'hover.enumsLimit', 15)
+    assert(config:getRaw(child, maxTypes) == 15)
+    config:set(child, maxTypes, nil)
+    assert(config:removeRC(rc))
+    assert(config:get(file, maxTypes) == 7)
 
     local function checkOldValues(parameter, variants, size)
         lt.assertEquals(config:get(file, 'Lua.type.inferParamType'), parameter)

@@ -81,7 +81,7 @@ I can write some Lua in a declaration file. I'll use just two keys here to keep 
 ---@meta
 
 --[[@@@ alias(transparent) Option<K>
-local key = c.literal(c.args.K)
+local key = c.args.K:literal()
 if key == 'port' then return c.type 'integer' end
 if key == 'name' then return c.type 'string' end
 return c.type 'any'
@@ -184,11 +184,11 @@ If you used the setting for functions like `assert` or `rawset`, check the [libr
 | `completion.showWord`, `completion.workspaceWord` | Set these to `Enable` and `true` to get words from the current file only. `Fallback` doesn't work yet |
 | `docScriptPath` | Run your own script on the output of `--doc` |
 
+I renamed `hover.enumsLimit` to `hover.maxTypes`. The old name still works. You can leave out `hover.expandAlias` now. See [hover settings](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.en.md#hover-completion-and-hints) for details.
+
 I haven't hooked up these settings yet.
 
-- Hover settings. `hover.enable`, `hover.viewString`, `hover.viewStringMax`, `hover.viewNumber`, `hover.previewFields`, `hover.enumsLimit`, `hover.expandAlias`. You can turn off hover in your editor.
-- Completion and hints. `completion.displayContext`, `completion.autoRequire`, `completion.showParams`, `hint.arrayIndex`, `hint.semicolon`.
-- `diagnostics.unusedLocalExclude` can't skip names yet. You can turn off `unused-local` [by path](https://github.com/LuaLS/lua-language-server/blob/4.0.0/doc/v4/configuration.en.md#diagnostics).
+- `completion.autoRequire`.
 - `spell.dict` and `nameStyle.config`. Keep your old spelling, naming and code style checks in CI for now.
 
 </details>

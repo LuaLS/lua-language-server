@@ -11,7 +11,7 @@ local fields = {
     },
     document = { dir = 'string', text = 'string', range = 'fun(start: integer, finish: integer): Range?' },
     node = {
-        viewLiteral = 'fun(): string|number|boolean|nil', viewCode = 'fun(): string?', range = 'fun(): Range',
+        valueType = 'fun(): string?', viewLiteral = 'fun(): string|number|boolean|nil', viewCode = 'fun(): string?', range = 'fun(): Range',
         codeRange = 'fun(first: integer, last: integer): Range?', literalRange = 'fun(first: integer, last: integer): Range?',
         literalSource = 'fun(): Node?', asString = 'fun(): Node?', each = 'fun(): fun(): Node', every = 'function',
     },
@@ -27,15 +27,86 @@ local callTip = '无法确定上界时，max 为 math.huge，请勿直接用作 
 
 local aliasInputs = {
     value = {
-        args = 'table', value = 'function', literal = 'function', moduleReturn = 'function', fileReturn = 'function', type = 'function',
-        member = 'function', signature = 'function', array = 'function', tuple = 'function', fields = 'function',
-        optional = 'function', required = 'function', readonly = 'function',
-        matchesKey = 'function', record = 'function',
+        args = 'table<string|integer, Node>', value = 'fun(value: string|number|boolean|nil): Node?',
+        moduleReturn = 'fun(name: string|Node): Node?', fileReturn = 'fun(path: string|Node): Node?',
+        fileReturns = 'fun(path: string|Node): Node?',
+        type = 'fun(name: string|Node): Node?', tuple = 'fun(nodes: Node[]): Node?',
+        table = 'fun(entries?: table<string, Node>): Node?', field = 'fun(name: string, node: Node): Field?',
+        record = 'fun(fields: Field[]): Node?',
     },
     hover = { node = 'Node', text = 'string', findModules = 'function', findFiles = 'function' },
     completion = { node = 'Node', text = 'string', prefix = 'string', completeModules = 'function', completeFiles = 'function', kind = 'table' },
     definition = { node = 'Node', text = 'string', findModules = 'function', findFiles = 'function', definition = 'function' },
 }
+local legacyValueInputs = {
+    literal = 'function', raw = 'function', fallback = 'function',
+    member = 'function', signature = 'function', array = 'function', fields = 'function',
+    optional = 'function', required = 'function', readonly = 'function', matchesKey = 'function',
+}
+local valueMethods = {
+    Node = {
+        get = "fun(key: string|integer|Node): (Node?, ('missing'|'unknown')?)",
+        valueType = 'fun(): string?', len = 'fun(): integer?', literal = 'fun(): string|number|boolean|nil', raw = 'fun(): Node?',
+        fields = 'fun(): fun(): Field?', signature = 'fun(options?: { omitReceiver?: boolean, returns: Node[] }): Node?',
+        fallback = 'fun(base?: Node): Node?', array = 'fun(): Node', every = 'fun(callback: fun(node: Node): Node): Node',
+        chain = 'fun(): Chain', addField = 'fun(field: Field): boolean',
+    },
+    Chain = {
+        every = 'fun(): Chain', array = 'fun(): Chain', result = 'fun(): Node',
+        eachField = 'fun(callback: fun(field: Field): Field): Chain',
+    },
+    Field = {
+        optional = 'fun(): Field', required = 'fun(): Field', readonly = 'fun(): Field',
+        matchesKey = 'fun(key: Node): boolean',
+    },
+}
+local valueResults = {
+    c = {
+        value = 'Node', moduleReturn = 'Node', fileReturn = 'Node', fileReturns = 'Node', type = 'Node', tuple = 'Node',
+        table = 'Node', field = 'Field', record = 'Node', raw = 'Node', fallback = 'Node', member = 'Node',
+        signature = 'Node', array = 'Node', fields = 'iterator', optional = 'Field', required = 'Field', readonly = 'Field',
+    },
+    Node = {
+        get = 'Node', raw = 'Node', signature = 'Node', fallback = 'Node', array = 'Node',
+        every = 'Node', fields = 'iterator', chain = 'Chain',
+    },
+    Chain = { every = 'Chain', array = 'Chain', eachField = 'Chain', result = 'Node' },
+    Field = { optional = 'Field', required = 'Field', readonly = 'Field' },
+}
+
+local function valueReceiver(ast, graph, id, visited)
+    local kind = ast.kind[id]
+    if kind == 'read' then
+        local name = ast.data[id]
+        local declaration = graph.definitions[id]
+        if not declaration then
+            if name == 'c' or name == 'args' then return name end
+            return nil
+        end
+        if visited[declaration] or graph.reassignedLocals[declaration] then return nil end
+        visited[declaration] = true
+        local loop = graph.loopVariables[declaration]
+        if loop and loop.index == 1 and loop.iterator and valueReceiver(ast, graph, loop.iterator, visited) == 'iterator' then
+            return 'Field'
+        end
+        local source = graph.declaredInitializers[declaration]
+        if not source then return nil end
+        if name == 'c' and ast.kind[source] == 'varargs' then return 'c' end
+        return valueReceiver(ast, graph, source, visited)
+    end
+    local isCall = ls.vm.isCall(kind)
+    local access = isCall and ast.first[id] or id
+    if ast.kind[access] == 'field' or ast.kind[access] == 'method' or ast.kind[access] == 'index' then
+        local base = ast.first[access]
+        local owner = valueReceiver(ast, graph, base, visited)
+        local key = ast.data[ast.next[base]]
+        if isCall then return valueResults[owner]?[key] end
+        if owner == 'c' and key == 'args' then return 'args' end
+        if owner == 'args' then return 'Node' end
+    end
+    return nil
+end
+
 local aliasEditors = setmetatable({}, { __mode = 'k' })
 
 local function active(vm, uri, offset)
@@ -91,7 +162,7 @@ local function addParameters(block, result)
     end
 end
 
-local function visible(vm, entry, offset, receiver)
+local function visible(vm, entry, offset, receiver, includeLegacy)
     local block, uri = entry.block, entry.uri
     local bodyOffset = offset - block.bodyStart
     local options = bodyOffset < 0
@@ -110,9 +181,10 @@ local function visible(vm, entry, offset, receiver)
                 api(host.fields[receiver])
             elseif block.event and receiver == 'c' then
                 api(aliasInputs[block.event])
+                if block.event == 'value' and includeLegacy then api(legacyValueInputs) end
             elseif fields[receiver] then
                 api(fields[receiver])
-            else
+            elseif block.kind ~= 'alias' then
                 api(fields.node)
                 if block.kind == 'diagnostic' then api(call) end
             end
@@ -193,11 +265,24 @@ local function typeSymbols(inner, uri)
     return result
 end
 
-local function typedSymbols(vm, entry, receiver, first)
+local function typedSymbols(vm, entry, receiver, first, member)
     local inner, base = context(vm, entry)
     local uri = entry.uri
     local ast = assert(inner.files[uri])
     for id, kind in ipairs(ast.kind) do
+        if member and entry.block.event == 'value'
+        and (kind == 'read' or kind == 'field' or kind == 'index' or ls.vm.isCall(kind))
+        and select(2, guide.getRange(ast, id)) == first - 1 - base then
+            local owner = valueReceiver(ast, assert(inner:getBindings(uri)), id, {})
+            local methods = valueMethods[owner]
+            if methods then
+                local result = {}
+                for name, signature in pairs(methods) do
+                    result[name] = { label = name .. ': ' .. signature, callable = true }
+                end
+                return result
+            end
+        end
         if not receiver and kind == 'cat-name' and guide.getRange(ast, id) == first - base then
             return typeSymbols(inner, uri)
         end
@@ -220,7 +305,7 @@ local function typedSymbols(vm, entry, receiver, first)
     return nil
 end
 
-local function target(param)
+local function target(param, hover)
     local offset = param.offset
     local entry = active(param.vm, param.uri, offset)
     if not entry then return end
@@ -229,9 +314,10 @@ local function target(param)
     local prefix = left:match('[%w_]*$') or ''
     local first = offset - #prefix
     local last = text:match('^[%w_]*()', offset+1) - 1
-    local receiver = left:sub(1, #left-#prefix):match('([%a_][%w_]*)[.:]$')
-    local typed = typedSymbols(param.vm, entry, receiver, first)
-    return typed or visible(param.vm, entry, offset, receiver), first, last, prefix
+    local before = left:sub(1, #left-#prefix)
+    local receiver = before:match('([%a_][%w_]*)[.:]$')
+    local typed = typedSymbols(param.vm, entry, receiver, first, before:match('[.:]$'))
+    return typed or visible(param.vm, entry, offset, receiver, hover or prefix ~= ''), first, last, prefix
 end
 
 --- 在块内仅补全该入口可见的元编程名字。
@@ -257,7 +343,7 @@ end
 ---@return integer?
 ---@return integer?
 function M.symbol(param)
-    local symbols, first, last = target(param)
+    local symbols, first, last = target(param, true)
     if not symbols then return nil end
     local symbol = symbols[param.document.text:sub(first+1, last)]
     if symbol and not symbol.start then

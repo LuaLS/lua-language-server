@@ -363,10 +363,13 @@ end
 ---@alias VM.ClosureReadProof { declaration: integer, sites: integer[] }
 ---@alias VM.ClosureProofSites table<integer, table<integer, boolean>>
 ---@alias VM.ClosureReadProofs {
+---    fieldEffects?: table<integer, true|table<VM.FlowKey, true>>,
 ---    functions: table<integer, integer>,
 ---    reads: table<integer, VM.ClosureReadProof>,
 ---    sites: VM.ClosureProofSites,
 ---    tableUses?: VM.FlowTableUses,
+---    callbackReads?: table<integer, integer[]>,
+---    selfLinks?: table<integer, true|table<VM.FlowKey, true>>,
 ---    singleDeclarations: table<integer, boolean>,
 ---    castCaptures?: table<integer, table<integer, true>>,
 --- }

@@ -81,8 +81,11 @@ package.searchers[2] = function (name)
     if not f then
         return 'cannot open file:' .. filename
     end
-    local buf = f:read '*a'
+    local buf, readError = f:read '*a'
     f:close()
+    if not buf then
+        return readError or ('cannot read file:' .. filename)
+    end
     local relative = filename:sub(1, #root) == root and filename:sub(#root + 2) or filename
     local init, err = load(buf, '@' .. relative)
     if not init then

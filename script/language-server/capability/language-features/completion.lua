@@ -1,3 +1,4 @@
+local time = require 'bee.time'
 local view = require 'scope.completion-view'
 local resolve = require 'language-server.capability.language-features.completion-resolve'
 local options = require 'language-server.capability.language-features.completion-options'
@@ -52,10 +53,28 @@ ls.capability.register('textDocument/completion', function (server, params, task
     -- 让已经排队的编辑和取消先到达，再取当前快照。
     ls.await.sleep(0)
     local added = 0
+    local interrupted = false
+    local function current()
+        return not task.resolved and ls.scope.findDocument(uri) == document
+           and scope.configRevision == revision and document.file.clientSession == session
+    end
     ---@async
     local function collect(stable)
         local zone <close> = ls.tracy and ls.tracy.zone('completion.response')
+        local vm = scope.vm
+        local generation, input = vm.generation, vm.inputRevision
+        local deadline = time.monotonic() + 8
+        ---@async
+        local function checkpoint()
+            if time.monotonic() < deadline then return true end
+            task:delay()
+            deadline = time.monotonic() + 8
+            interrupted = not current() or document.version ~= version or scope.vm ~= vm
+                       or vm.generation ~= generation or vm.inputRevision ~= input
+            return not interrupted
+        end
         return ls.feature.completion(uri, offset, {
+            checkpoint = checkpoint,
             context = params.context,
             snippetSupport = snippets,
             deferMetadata = true,
@@ -64,10 +83,7 @@ ls.capability.register('textDocument/completion', function (server, params, task
     end
     local items
     while true do
-        if ls.scope.findDocument(uri) ~= document or scope.configRevision ~= revision
-        or document.file.clientSession ~= session then
-            return
-        end
+        if not current() then return end
         if version ~= document.version then
             local growth = prefixGrowth(original, document.text, offset, trigger)
             if not growth or growth <= added then
@@ -79,6 +95,7 @@ ls.capability.register('textDocument/completion', function (server, params, task
         local stable = view.at(document, offset + added)
         if stable then
             items = collect(stable)
+            if interrupted then return end
             if #items > 0 then
                 if ls.tracy then
                     ls.tracy.message('completion.reuse ' .. stable.version)
@@ -94,8 +111,7 @@ ls.capability.register('textDocument/completion', function (server, params, task
             return
         end
     end
-    if #items == 0 or ls.scope.findDocument(uri) ~= document or document.version ~= version
-    or document.file.clientSession ~= session or scope.configRevision ~= revision then
+    if #items == 0 or not current() or document.version ~= version then
         return
     end
     local batch = resolve.begin(server, document, scope, offset + added)

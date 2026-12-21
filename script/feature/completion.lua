@@ -5,12 +5,15 @@ local keywordSnippet = require 'feature.completion.keyword'
 require 'feature.text-scanner'
 
 ---@class Feature.Completion.Options
+---@field checkpoint? async fun(): boolean
 ---@field view? Completion.View
 ---@field context? LSP.CompletionContext
 ---@field deferMetadata? boolean
 ---@field snippetSupport? boolean
 
 ---@class Feature.Completion.Param
+---@field checkpoint? async fun(): boolean
+---@field interrupted? boolean
 ---@field view? Completion.View
 ---@field context? LSP.CompletionContext
 ---@field snippetSupport boolean
@@ -192,6 +195,7 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
         uri = uri,
         offset = offset,
         context = options?.context,
+        checkpoint = options?.checkpoint,
         view = view,
         showParams = scope.config:get(uri, 'Lua.completion.showParams'),
         snippetSupport = options?.snippetSupport ~= false,
@@ -211,6 +215,7 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
         inString = inString,
     }
     local items = (view and stableProviders or providers).runner(param)
+    if param.interrupted then return {} end
     if #items == 0 and not view then
         word.fallback(param, items)
     end
@@ -309,17 +314,22 @@ local function pushCallSnippets(action, name, signatures, mode, info, param, edi
             kind = ls.vm.isMethodSignature(param.vm, signature) and ls.spec.CompletionItemKind.Method
                 or ls.spec.CompletionItemKind.Function
         end
-        local parameters, placeholders = {}, {}
+        local parameters = showParams and {} or nil
+        local placeholders = mode ~= 'Disable' and {} or nil
         for index, entry in ipairs(call.parameters) do
             local parameter = entry.name or ('arg{}' % { index })
-            parameters[#parameters+1] = parameter
-            placeholders[#placeholders+1] = '${' .. index .. ':' .. parameter .. (entry.optional and '?' or '') .. '}'
+            if parameters then parameters[#parameters+1] = parameter end
+            if placeholders then
+                placeholders[#placeholders+1] = '${' .. index .. ':' .. parameter .. (entry.optional and '?' or '') .. '}'
+            end
         end
         if call.variadic then
-            parameters[#parameters+1] = '...'
-            placeholders[#placeholders+1] = '${' .. (#placeholders + 1) .. ':...}'
+            if parameters then parameters[#parameters+1] = '...' end
+            if placeholders then
+                placeholders[#placeholders+1] = '${' .. (#placeholders + 1) .. ':...}'
+            end
         end
-        local label = showParams and name .. '(' .. table.concat(parameters, ', ') .. ')' or name
+        local label = parameters and name .. '(' .. table.concat(parameters, ', ') .. ')' or name
         if mode ~= 'Replace' and not labels?[label] then
             if labels then labels[label] = true end
             action.push {
@@ -331,7 +341,7 @@ local function pushCallSnippets(action, name, signatures, mode, info, param, edi
                 metadata = info,
             }
         end
-        if mode ~= 'Disable' then
+        if placeholders then
             local snippet = name .. '(' .. table.concat(placeholders, ', ') .. ')'
             if not snippets?[snippet] then
                 if snippets then snippets[snippet] = true end
@@ -542,10 +552,10 @@ ls.feature.provider.completion(function (param, action)
 end)
 
 --- 只让能区分当前文本与语义位置的提供器读取稳定快照。
----@param callback fun(param: Feature.Completion.Param, action: Feature.ProviderActions<CompletionItem>)
+---@param callback async fun(param: Feature.Completion.Param, action: Feature.ProviderActions<CompletionItem>)
 ---@param priority? integer
 local function stableProvider(callback, priority)
-    ls.feature.provider.completion(callback, priority)
+    providers.queue:insert(callback, priority)
     stableProviders.queue:insert(callback, priority)
 end
 
@@ -572,7 +582,7 @@ local function members(param, receiver, trigger)
         return previous.names, previous.records, previous.numeric
     end
     local numeric = trigger == '.' and {} or nil
-    local names, records = param.vm:getFieldCompletionNames(param.uri, receiver, numeric)
+    local names, records = param.vm:getFieldCompletionList(param.uri, receiver, numeric)
     if view then
         view.members = {
             receiver = receiver,
@@ -625,6 +635,7 @@ stableProvider(function (param, action)
                 end
             end
             local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
+            local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
             local isFunctionWrite = param.vm:fieldCompletionPredicate(param.uri, receiverId)
             local root = ls.vm.fieldPathRoot(param.snapshot, receiverId)
             local global = root and param.snapshot.kind[root] == 'read'
@@ -642,7 +653,7 @@ stableProvider(function (param, action)
                         goto NEXT_COMPLETION_FIELD
                     end
                     local fields = name == writtenName and writtenFields or records[name]
-                    local info, signatures = metadata.getFieldCompletionMetadata(fields)
+                    local info, signatures = metadata.getFieldCompletionMetadata(fields, param.vm)
                     info.memberName = name
                     info.symbol = path .. name
                     local isFunction = not quotedField
@@ -664,7 +675,8 @@ stableProvider(function (param, action)
                     end
                     if trigger == '.' and not quotedField and isFunction then
                         for _, field in ipairs(records[name] or {}) do
-                            if ls.vm.canCast(ls.vm.typeValue('function'), field.value) == false then
+                            local preview = ls.vm.isSignature(field.value) and field.value?.completionWrite
+                            if not preview and ls.vm.canCast(ls.vm.typeValue('function'), field.value) == false then
                                 action.push {
                                     label = name,
                                     kind = ls.spec.CompletionItemKind.Field,
@@ -701,12 +713,10 @@ stableProvider(function (param, action)
                             metadata = info,
                         }
                     elseif #signatures > 0 then
-                        local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
                         ---@type TextEdit
                         local edit = { start = param.offset - #word, finish = finish, newText = name }
                         pushCallSnippets(action, name, signatures, mode, info, param, edit, nil, trigger == ':')
                     elseif isFunction then
-                        local mode = param.snippetSupport and param.scope.config:get(param.uri, 'Lua.completion.callSnippet') or 'Disable'
                         if mode ~= 'Replace' then
                             action.push {
                                 label = param.showParams and name .. '()' or name,
@@ -793,7 +803,7 @@ stableProvider(function (param, action)
     end
 end)
 
-stableProvider(function (param, action)
+stableProvider(function (param, action) ---@async
     if param.inComment or param.inString then
         return
     end
@@ -851,6 +861,11 @@ stableProvider(function (param, action)
                     }
                 end
                 goto NEXT_GLOBAL
+            end
+            if param.checkpoint and not param.checkpoint() then
+                param.interrupted = true
+                action.skip()
+                return
             end
             local candidates = param.vm:getGlobalCompletionInfo(param.uri, param.offset, name)
             if #candidates == 0 then goto NEXT_GLOBAL end

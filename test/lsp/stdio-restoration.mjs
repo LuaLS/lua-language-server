@@ -920,6 +920,25 @@ empty()`
     assert.equal(events.activeSignature, 1)
     assert.equal(event.activeParameter, 1)
     assert.equal(event.label.slice(...event.parameters[1].label), 'callback: function')
+
+    const partial = "game:event('物品-获得🎯', "
+    for (const [version, description] of [[6, 'Before.'], [7, 'After.']]) {
+        change([
+            '--- ' + description,
+            '---@class Game',
+            "---@field event fun(self: self, event: 'start', callback: fun())",
+            "---@field event fun(self: self, event: '物品-获得🎯', callback: fun())",
+            'local game = {}',
+            partial,
+            'missing.flag = true',
+        ].join('\n'), version)
+        const help = await query('signatureHelp', 5, partial.length)
+        assert.equal(help.activeSignature, 1)
+        assert.equal(help.activeParameter, 1)
+        assert.deepEqual(help.signatures.map(s => s.documentation), [description, description])
+        const active = help.signatures[help.activeSignature]
+        assert.equal(active.label.slice(...active.parameters[1].label), 'callback: function')
+    }
 })
 
 await session('utf-16', 'meta-types', async ({ request, change, textDocument, root }) => {

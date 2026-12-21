@@ -40,6 +40,7 @@ int storeGraphData(lua_State* L);
 int readGraphData(lua_State* L);
 int retainGraphData(lua_State* L);
 int openGraphData(lua_State* L);
+int encodeJSON(lua_State* L);
 int packSnapshotColumn(lua_State* L);
 int openSnapshotColumn(lua_State* L);
 #if defined(_WIN32)
@@ -488,6 +489,7 @@ extern "C" int luaopen_luals_native(lua_State* L) {
         { "processAlive", processAlive },
         { "interactiveOutput", interactiveOutput },
 #endif
+        { "encodeJSON", encodeJSON },
         { "processMemory", processMemory },
         { "commonPrefixes", commonPrefixes },
         { "packIndices", packIndices },

@@ -111,10 +111,13 @@ end
 local function formatDocumentation(scope, sources, markdown)
     local documentationSet = {}
     for uri, nodes in pairs(sources) do
+        local runs = markdown and #nodes > 1 and {} or nil
         for _, node in ipairs(nodes) do
-            local comment = docs.raw(scope, uri, node)
-            if comment and markdown then
-                comment = docs.description(scope, uri, node, comment)
+            local comment
+            if markdown then
+                comment = docs.markdown(scope, uri, node, runs)
+            else
+                comment = docs.raw(scope, uri, node)
             end
             if comment then
                 documentationSet[comment] = true
@@ -129,6 +132,21 @@ local function formatDocumentation(scope, sources, markdown)
     return #documentation > 0 and table.concat(documentation, '\n\n') or nil
 end
 
+---@param vm VM
+---@param value VM.Value
+---@return VM.Value
+local function resolveFunction(vm, value)
+    if ls.vm.isSignature(value) then
+        ---@cast value VM.Signature
+        if value.completionWrite then
+            local resolved, complete = vm:evaluateFieldWrite(assert(value.uri), value.completionWrite)
+            if complete and resolved ~= nil then return resolved end
+            return ls.vm.typeValue('function')
+        end
+    end
+    return value
+end
+
 --- 同一名称的普通候选和片段共享来源。消费后释放值或位置，空结果也不重复求取。
 ---@param scope Scope
 ---@param info Feature.Completion.Metadata
@@ -138,6 +156,11 @@ end
 ---@param uri? Uri
 local function resolve(scope, info, detail, documentation, markdown, uri)
     if not detail and not documentation then return end
+    if #info.values == 1 then
+        local value = resolveFunction(scope.vm, info.values[1])
+        info.values[1] = value
+        if info.preview ~= nil then info.preview = value end
+    end
     if info.contextLines and not info.definition then
         for _, value in ipairs(info.values) do
             if ls.vm.isSignature(value) then
@@ -238,11 +261,34 @@ local function fieldWrite(vm, uri, ast, sources, receiver)
     end
 end
 
+---@param sources VM.Declarations
+---@param field VM.RecordField
+local function addFieldSources(sources, field)
+    for uri, nodes in pairs(field.sources or {}) do
+        for _, node in ipairs(nodes) do
+            addCompletionSource(sources, uri, node)
+        end
+    end
+end
+
 --- 汇总字段候选的类型与文档。
 ---@param fields VM.RecordField[]?
+---@param vm VM
 ---@return Feature.Completion.Metadata
 ---@return VM.Signature[]
-local function getFieldCompletionMetadata(fields)
+local function getFieldCompletionMetadata(fields, vm)
+    if fields and #fields == 1 then
+        local field = fields[1]
+        local signature = field.value
+        if ls.vm.isSignature(signature) then
+            ---@cast signature VM.Signature
+            if signature.completionWrite then
+                local sources = { [assert(signature.uri)] = { assert(signature.node) } }
+                addFieldSources(sources, field)
+                return { values = { signature }, sources = sources }, { signature }
+            end
+        end
+    end
     local values, sources = {}, {}
     local signatures, seen = {}, {}
     ---@param signature VM.Signature
@@ -267,6 +313,7 @@ local function getFieldCompletionMetadata(fields)
     for _, field in ipairs(fields or {}) do
         if field.value ~= nil then
             local value = ls.vm.displayValue(field.value)
+            if #fields > 1 then value = resolveFunction(vm, value) end
             values[#values+1] = value
             if ls.vm.isSignature(value) then
                 addSignature(value)
@@ -276,11 +323,7 @@ local function getFieldCompletionMetadata(fields)
                 end
             end
         end
-        for uri, nodes in pairs(field.sources or {}) do
-            for _, node in ipairs(nodes) do
-                addCompletionSource(sources, uri, node)
-            end
-        end
+        addFieldSources(sources, field)
     end
     return { values = values, sources = sources }, signatures
 end
@@ -451,8 +494,10 @@ end
 ---@param snapshot LuaParser.Ast
 ---@param offset integer
 ---@param name string
+---@param single boolean
 ---@return Feature.Completion.Metadata?
-local function refreshMember(cache, document, snapshot, offset, name)
+local function refreshMember(cache, document, snapshot, offset, name, single)
+    local vm = assert(document.scope).vm
     local records = cache.records
     if not records then
         local scanner = New 'Feature.TextScanner' (document.text, offset)
@@ -460,16 +505,15 @@ local function refreshMember(cache, document, snapshot, offset, name)
         if not trigger then return nil end
         local id = receiver(document, snapshot, objEnd)
         if not id then return nil end
-        local vm = assert(document.scope).vm
         local uri = document.file.uri
-        local _, fields = vm:getFieldCompletionNames(uri, id)
+        local _, fields = vm:getFieldCompletionList(uri, id, nil, single and name or nil)
         local written, value = fieldWrite(vm, uri, snapshot, ls.feature.helper.collectSources(snapshot, offset), id)
         if written then fields[written] = value end
-        cache.records = fields
+        if not single then cache.records = fields end
         records = fields
     end
     if not records[name] then return nil end
-    return (getFieldCompletionMetadata(records[name]))
+    return (getFieldCompletionMetadata(records[name], vm))
 end
 
 --- 快照更新后按原候选的名称重查当前值。同一批次共享字段来源和已生成的详情。
@@ -487,7 +531,9 @@ local function refresh(cache, document, snapshot, start, offset, previous, ancho
     local scope = assert(document.scope)
     local uri = document.file.uri
     if previous.memberName then
-        info = refreshMember(cache, document, snapshot, offset, previous.memberName)
+        local value = previous.values[1]
+        local single = ls.vm.isSignature(value) and value.completionWrite ~= nil
+        info = refreshMember(cache, document, snapshot, offset, previous.memberName, single)
     elseif previous.localName then
         local name = previous.localName
         if not word.matchesWord(name, document.text:sub(start + 1, offset)) then return nil end

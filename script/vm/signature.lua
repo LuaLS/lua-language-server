@@ -1,6 +1,7 @@
 ---@alias VM.SignatureEntry { bound?: true, name?: string, type: string, value?: VM.Value, optional?: true, deferred?: true, variadic?: boolean, spread?: boolean, generic?: true, genericPack?: true, typeNameExpression?: integer, expression?: integer, sourceType?: integer|false, pack?: VM.ValuePack }
 
 ---@class VM.Signature
+---@field completionWrite? integer # 仅补全列表使用，详情按此写入重新求值
 ---@field [table] boolean?
 ---@field fieldDepth? integer # 合并函数字段时相对首个声明的继承深度
 ---@field uri? Uri
@@ -2144,6 +2145,63 @@ function ls.vm.evaluateFunction(vm, uri, ast, graph, nodeId, bindings)
         bindAsync(signature, graph, ast, nodeId, ast.asyncFunctions?[nodeId])
     end
     return signature, complete
+end
+
+--- 从唯一的函数实现提取补全形参，需解释注解才能确定参数列表时走完整求值。
+---@param vm VM
+---@param writes VM.Declarations
+---@return VM.Signature?
+function ls.vm.completionSignature(vm, writes)
+    local uri, targets = next(writes)
+    if not uri or not targets or targets[2] or next(writes, uri) then return nil end
+    local target = targets[1]
+    local graph = assert(vm:getBindings(uri))
+    local write = graph.fieldWritesByNode[target]
+    local node = write?.initializer
+    local ast = assert(vm.files[uri])
+    if type(node) ~= 'number' or ast.kind[node] ~= 'function'
+    or graph.classTypes[target] or write?.returnIndex or write?.declaredType then
+        return nil
+    end
+    local annotation = graph.signatures[node]
+    local optional
+    if annotation then
+        local group = ast.annotationGroups[annotation]
+        while annotation and ast.annotationGroups[annotation] == group do
+            local kind = ast.kind[annotation]
+            if kind == 'cat-overload' or kind == 'cat-reference' or kind == 'cat-function' then
+                return nil
+            end
+            if kind == 'cat-param' and not ast.trailingAnnotations[annotation] then
+                local entry = ast.first[annotation]
+                local name = ast.first[entry]
+                if ast.kind[ast.next[name]] == 'cat-param-pack' then return nil end
+                if ast.data[entry] == 'optional' and ast.data[name] then
+                    optional = optional or {}
+                    optional[ast.data[name]] = true
+                end
+            end
+            annotation = ast.next[annotation]
+        end
+    end
+    local parameters = {}
+    local param = ast.first[ast.first[node]]
+    while ast.kind[param] == 'param' do
+        local name = ast.data[param]
+        parameters[#parameters+1] = { name = name, type = 'any', optional = optional?[name] }
+        param = ast.next[param]
+    end
+    return {
+        [signatureKind] = true,
+        completionWrite = target,
+        uri = uri,
+        node = node,
+        name = graph.functionNames?[node],
+        parameters = parameters,
+        variadic = param ~= nil,
+        returns = {},
+        generics = {},
+    }
 end
 
 --- 普通变参和具名变参都从实现的固定参数之后开始。

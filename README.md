@@ -132,5 +132,6 @@ Software that the language server (or the development of it) uses:
 * [utility](https://github.com/LuaLS/utility)
 * [vscode-lua-doc](https://github.com/actboy168/vscode-lua-doc)
 * [json.lua](https://github.com/actboy168/json.lua)
+* [yyjson](https://github.com/ibireme/yyjson)
 * [EmmyLuaCodeStyle](https://github.com/CppCXY/EmmyLuaCodeStyle)
 * [inspect.lua](https://github.com/kikito/inspect.lua)

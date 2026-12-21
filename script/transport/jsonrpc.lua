@@ -1,3 +1,5 @@
+local encode = require 'transport.encode'
+
 ---@class JSONRPC
 local M = {}
 
@@ -5,7 +7,7 @@ local M = {}
 ---@return string
 function M.encode(luaTable)
     luaTable['jsonrpc'] = '2.0'
-    local json = ls.json.encode(luaTable)
+    local json = encode(luaTable)
     log.verb('jsonrpc encode:', json)
     local buf = {}
     buf[#buf+1] = "Content-Length: "

@@ -2314,6 +2314,111 @@ local function classWriteSources(vm, owner)
     return sources
 end
 
+---@alias VM.ClassWriteBindings table<string, { uri: Uri, target: integer, finish?: integer }>
+
+---@param self VM
+---@param source Uri
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param receiver integer?
+---@param target integer
+---@param includeGlobalPaths? boolean
+---@param bindings? VM.ClassWriteBindings
+---@return Uri?
+---@return integer?
+local function classWriteBinding(self, source, ast, graph, receiver, target, includeGlobalPaths, bindings)
+    local bindingSource, binding
+    if receiver and ast.kind[receiver] == 'read' then
+        bindingSource, binding = source, graph.definitions[receiver]
+        if graph.implicitMethodReads[receiver] and binding and graph.environments[binding] == true then
+            bindingSource, binding = getDirectGlobalBinding(self, source, binding, ast.data[binding], true)
+        elseif not binding and graph.environments[receiver] == true then
+            local name = ast.data[receiver]
+            local previous = bindings?[name]
+            if previous and (not previous.finish or guide.getRange(ast, receiver) >= previous.finish) then
+                return previous.uri, previous.target
+            end
+            bindingSource, binding = getDirectGlobalBinding(self, source, receiver, name, true)
+            if bindings and bindingSource and binding then
+                local writes = directGlobalWrites(self, name)?[source]
+                if not writes then
+                    bindings[name] = { uri = bindingSource, target = binding }
+                elseif not writes[2] and bindingSource == source and binding == writes[1] then
+                    bindings[name] = { uri = source, target = binding, finish = graph.globalWrites[binding].finish }
+                end
+            end
+        end
+    elseif receiver and includeGlobalPaths and graph.globalFieldWritesByNode?[target] then
+        local pathSource, pathTarget, field = self:getGlobalFieldSource(source, receiver)
+        if not field then
+            bindingSource, binding = pathSource, pathTarget
+        end
+    end
+    return bindingSource, binding
+end
+
+---@alias VM.ClassWriteIndex table<VM.TypeDeclaration, table<string, VM.Declarations>>
+
+--- 在一次合并类补全中按实际绑定分发写入，保留各声明的全部同名来源。
+---@param classes VM.TypeDeclaration[]
+---@return VM.ClassWriteIndex
+function VM:indexClassCompletionWrites(classes)
+    local owners, sources = {}, {}
+    ---@type VM.ClassWriteIndex
+    local index = {}
+    for _, class in ipairs(classes) do
+        local uri = class.uri
+        local ast = assert(self.files[uri])
+        if class.binding or ast.kind[class.node] ~= 'class' or classInitializer.isExact(ast, class.node) then
+            goto continue
+        end
+        local _, fileLocal = annotationName(ast, class.node, class.node)
+        local shared = not fileLocal and not self:getLocalClassDeclarations(class) and classWriteSources(self, uri) or nil
+        sources[uri] = true
+        for source in pairs(shared or {}) do sources[source] = true end
+        owners[uri] = owners[uri] or {}
+        owners[uri][class.node] = { class = class, shared = shared }
+        index[class] = {}
+        ::continue::
+    end
+    for source in pairs(sources) do
+        local ast = assert(self.files[source])
+        local graph
+        ---@type VM.ClassWriteBindings
+        local bindings = {}
+        for key, nodes in pairs(self.fileDeclarations[source] or {}) do
+            if key:sub(1, 12) ~= 'field-write:' then goto nextKey end
+            for _, target in ipairs(nodes) do
+                local receiver = ast.first[target]
+                if ast.kind[receiver] ~= 'read' then goto nextTarget end
+                graph = graph or assert(self:getBindings(source))
+                if not graph.fieldWritesByNode[target] then goto nextTarget end
+                local uri, binding = classWriteBinding(self, source, ast, graph, receiver, target, nil, bindings)
+                local declarations = owners[uri]
+                if not uri or not declarations or not binding then goto nextTarget end
+                local owner = declarations[assert(self:getBindings(uri)).classTypes[binding]]
+                if not owner then goto nextTarget end
+                if source ~= uri then
+                    local name = ast.data[receiver]
+                    if not owner.shared?[source] or not name
+                    or name ~= 'self' and not self.fileDeclarations[uri]?['global:' .. name] then
+                        goto nextTarget
+                    end
+                end
+                local byKey = index[owner.class]
+                local writes = byKey[key] or {}
+                byKey[key] = writes
+                local list = writes[source] or {}
+                writes[source] = list
+                list[#list+1] = target
+                ::nextTarget::
+            end
+            ::nextKey::
+        end
+    end
+    return index
+end
+
 ---@param self VM
 ---@param class VM.TypeDeclaration
 ---@param name string
@@ -2357,20 +2462,7 @@ local function classFieldWrites(self, class, name, includeGlobalPaths, prototype
                 if graph.fieldWritesByNode[target]
                 and not (prototype and graph.implicitMethodReads[receiver])
                 and (not exact or ast.kind[target] == 'method' and not graph.implicitMethodReads[receiver]) then
-                    local bindingSource, binding
-                    if receiver and ast.kind[receiver] == 'read' then
-                        bindingSource, binding = source, graph.definitions[receiver]
-                        if graph.implicitMethodReads[receiver] and binding and graph.environments[binding] == true then
-                            bindingSource, binding = getDirectGlobalBinding(self, source, binding, ast.data[binding], true)
-                        elseif not binding and graph.environments[receiver] == true then
-                            bindingSource, binding = getDirectGlobalBinding(self, source, receiver, ast.data[receiver], true)
-                        end
-                    elseif receiver and includeGlobalPaths and graph.globalFieldWritesByNode?[target] then
-                        local pathSource, pathTarget, field = self:getGlobalFieldSource(source, receiver)
-                        if not field then
-                            bindingSource, binding = pathSource, pathTarget
-                        end
-                    end
+                    local bindingSource, binding = classWriteBinding(self, source, ast, graph, receiver, target, includeGlobalPaths)
                     if bindingSource == class.uri and binding
                     and (binding == class.binding or self:getBindings(class.uri)?.classTypes[binding] == class.node) then
                         results[source] = results[source] or {}

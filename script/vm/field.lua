@@ -2810,9 +2810,10 @@ end
 ---@param value? VM.Value
 ---@param uri? Uri
 ---@param records? table<string, VM.RecordField>
----@return table<string, true>
 ---@param receiver? integer
-local function typeFieldCompletionNames(vm, value, uri, records, receiver)
+---@param preview? { name?: string }
+---@return table<string, true>
+local function typeFieldCompletionNames(vm, value, uri, records, receiver, preview)
     local names = {}
     local expanded, complete = ls.vm.expandAliases(value)
     if not complete then
@@ -2833,14 +2834,18 @@ local function typeFieldCompletionNames(vm, value, uri, records, receiver)
             end
         end
         -- 只为当前类及其基类实际贡献的写入求值，跳过工作区中的无关字段。
-        local allNames, writeOwners = classFieldNames(vm, classes, abstract?.arguments, nil, nil, 'all')
-        local plan = allNames and #allNames > 2 and {} or nil
+        local nameFilter = preview?.name
+        local index = not nameFilter and #classes > 1 and not abstract?.prototype
+                  and vm:indexClassCompletionWrites(classes) or nil
+        local plan = { writes = index, preview = preview ~= nil, name = nameFilter }
+        local allNames, writeOwners = classFieldNames(vm, classes, abstract?.arguments, nil, nil, 'all', nil, plan)
         for _, name in ipairs(allNames or {}) do
-            if not names[name] and (not receiver or vm:canAccessMember(uri, receiver, name)) then
+            if (not nameFilter or name == nameFilter) and not names[name]
+            and (not receiver or vm:canAccessMember(uri, receiver, name)) then
                 local owner = writeOwners?[name]
                 local field, status = classField.record(
                     vm, owner and { owner } or classes, name, abstract?.arguments,
-                    nil, nil, nil, abstract?.prototype, nil, not owner and plan or nil
+                    nil, nil, nil, abstract?.prototype, nil, plan
                 )
                 if field and status == 'found' then
                     names[name] = true
@@ -3278,9 +3283,10 @@ end
 ---@param uri Uri
 ---@param receiverId integer
 ---@param numericKeys? table<number, true> # 点号补全同时收集数字键，共用接收者和类声明。
+---@param preview? { name?: string }
 ---@return table<string, true> names
 ---@return table<string, VM.RecordField[]> records
-local function getFieldCompletionNames(context, uri, receiverId, numericKeys)
+local function getFieldCompletionNames(context, uri, receiverId, numericKeys, preview)
     local zone <close> = ls.tracy and ls.tracy.zone('completion.fields')
     local vm = context.vm
     local ast = vm.files[uri]
@@ -3513,7 +3519,7 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys)
                 local classes = abstract?.classes or basicTypeClasses(vm, uri, member)
                 if classes then
                     local inferred = {}
-                    local memberNames = typeFieldCompletionNames(vm, member, uri, inferred, receiverId)
+                    local memberNames = typeFieldCompletionNames(vm, member, uri, inferred, receiverId, preview)
                     if classValue and ls.vm.sameTypeMember(member, classValue) then
                         classNames, classFields = memberNames, inferred
                     end
@@ -3544,13 +3550,16 @@ local function getFieldCompletionNames(context, uri, receiverId, numericKeys)
     if classes then
         -- 模块导出和显式声明可能是同一类型。保留写入冲突检查，复用已查到的字段。
         local inferred = classFields or {}
-        for name in pairs(classNames or typeFieldCompletionNames(vm, classValue, uri, inferred, receiverId)) do
+        for name in pairs(classNames or typeFieldCompletionNames(vm, classValue, uri, inferred, receiverId, preview)) do
             local fields = records[name]
             local conflicting
             local hasSignature
             for _, field in ipairs(fields or {}) do
+                if ls.vm.isFunctionSignature(field.value) then
+                    hasSignature = true
+                    break
+                end
                 conflicting = conflicting or ls.vm.canCast(ls.vm.typeValue('function'), field.value) == false
-                hasSignature = hasSignature or ls.vm.isFunctionSignature(field.value)
             end
             if not fields or conflicting and not hasSignature
             and not vm:isFieldCompletionFunction(uri, receiverId, name) then
@@ -3670,6 +3679,17 @@ end
 ---@return table<string, VM.RecordField[]> records
 function M:getFieldCompletionNames(uri, receiverId, numericKeys)
     return self:withEvaluation(getFieldCompletionNames, uri, receiverId, numericKeys)
+end
+
+--- 为补全列表收集字段，明确的函数实现仅取形参，详情按写入位置求值。
+---@param uri Uri
+---@param receiverId integer
+---@param numericKeys? table<number, true>
+---@param name? string # 刷新已选中的候选时只查询对应类字段的写入
+---@return table<string, true> names
+---@return table<string, VM.RecordField[]> records
+function M:getFieldCompletionList(uri, receiverId, numericKeys, name)
+    return self:withEvaluation(getFieldCompletionNames, uri, receiverId, numericKeys, { name = name })
 end
 
 --- 查询接收者静态数字索引候选。

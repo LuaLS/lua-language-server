@@ -11,10 +11,11 @@ ls.feature.calls = M
 ---@param ast LuaParser.Ast
 ---@param callee integer
 ---@param allowCandidate? boolean
+---@param incompleteArgument? integer
 ---@return VM.Signature[]
 ---@return integer
 ---@return boolean? candidate
-local function signatures(scope, uri, ast, callee, allowCandidate)
+local function signatures(scope, uri, ast, callee, allowCandidate, incompleteArgument)
     return scope.vm:withEvaluation(function (context)
         local value, complete = ls.vm.evaluateNode(context, uri, callee)
         local fallback = allowCandidate and not complete
@@ -47,9 +48,15 @@ local function signatures(scope, uri, ast, callee, allowCandidate)
         else
             return {}, 1
         end
-        local args = ls.vm.evaluateCallArguments(context, uri, ast, callee)
+        local pending = #candidates > 1 and incompleteArgument or nil
+        local args = ls.vm.evaluateCallArguments(context, uri, ast, callee, pending)
         if not args then
             return candidates, 1, fallback
+        end
+        if pending then
+            args.arguments[pending] = nil
+            args.arguments.n = pending - 1
+            args.incompleteTail = true
         end
         local matches = #candidates > 1 and ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, candidates, args)
         local active = 1
@@ -112,10 +119,16 @@ function M.helpWithLabels(scope, uri, ast, text, offset, parameterLabels)
             goto continue
         end
         local index = 0
+        local incompleteArgument
         local arg = ast.next[callee]
         while arg do
             local first, last = guide.getRange(ast, arg)
-            if first >= cursor or last >= cursor then
+            if last >= cursor then
+                if index > 0 and first > cursor and last == finish
+                and text:sub(cursor + 1, first):find('[\r\n]') then
+                    local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
+                    incompleteArgument = index + (method and 2 or 1)
+                end
                 break
             end
             if text:sub(last + 1, cursor):find(',', 1, true) then
@@ -123,16 +136,17 @@ function M.helpWithLabels(scope, uri, ast, text, offset, parameterLabels)
             end
             arg = ast.next[arg]
         end
-        local candidates, active, fallback = signatures(scope, uri, ast, callee, true)
+        local candidates, active, fallback = signatures(scope, uri, ast, callee, true, incompleteArgument)
         if #candidates == 0 then
             return nil
         end
         local items = {}
         local viewOverload = #candidates > 1 and viewLiteral or nil
+        local runs = viewOverload and {} or nil
         for i, candidate in ipairs(candidates) do
             local signature = displaySignature(scope.vm, ast, callee, ls.vm.signatureForDisplay(scope.vm, candidate))
             local parameters = {}
-            local description, comments = docs.signature(scope, candidate, true)
+            local description, comments = docs.signature(scope, candidate, true, runs)
             local label, prefix, parts = ls.vm.viewSignatureParts(signature, true, true, nil, viewOverload)
             local labels = parameterLabels?(prefix, parts)
             for index, entry in ipairs(signature.parameters) do

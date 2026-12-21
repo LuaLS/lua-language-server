@@ -20,12 +20,55 @@ local function isCommentBeforeFunction(gap)
         or prefix:match('^[%w_%.]+%s*=%s*$') ~= nil
 end
 
+---@alias Feature.CommentRuns table<LuaParser.Ast, table<integer, integer>> # 注释序号到最近正文的映射，0 表示当前块只有注解
+
+---@param ast LuaParser.Ast
+---@param text string
+---@param index integer
+---@return boolean
+local function adjacent(ast, text, index)
+    if index <= 1 then return false end
+    local start = guide.getRange(ast, ast.comments[index])
+    local _, finish = guide.getRange(ast, ast.comments[index - 1])
+    return isAdjacentCommentGap(text:sub(finish + 1, start))
+end
+
+---@param ast LuaParser.Ast
+---@param text string
+---@param last integer
+---@param runs Feature.CommentRuns
+---@return integer
+local function descriptionEnd(ast, text, last, runs)
+    local cache = runs[ast] or {}
+    runs[ast] = cache
+    local index = last
+    while not cache[index] do
+        local start, finish = guide.getRange(ast, ast.comments[index])
+        local line = text:sub(start + 1, finish)
+        if not line:find('^%-%-%-?%s*[@|]') or line:find('[\r\n]') then
+            cache[index] = index
+            break
+        end
+        if not adjacent(ast, text, index) then
+            cache[index] = 0
+            break
+        end
+        index = index - 1
+    end
+    local body = cache[index]
+    for i = index + 1, last do
+        cache[i] = body
+    end
+    return body
+end
+
 ---@param ast LuaParser.Ast
 ---@param text string
 ---@param node integer
+---@param runs? Feature.CommentRuns
 ---@return integer?
 ---@return integer?
-local function commentRange(ast, text, node)
+local function commentRange(ast, text, node, runs)
     local nodeStart = guide.getRange(ast, node)
     local comments = ast.comments
     local low, high = 1, #comments + 1
@@ -49,13 +92,11 @@ local function commentRange(ast, text, node)
             return nil
         end
     end
+    if runs then
+        lastIndex = descriptionEnd(ast, text, lastIndex, runs)
+    end
     local firstIndex = lastIndex
-    while firstIndex > 1 do
-        local currentStart = guide.getRange(ast, comments[firstIndex])
-        local _, previousFinish = guide.getRange(ast, comments[firstIndex - 1])
-        if not isAdjacentCommentGap(text:sub(previousFinish + 1, currentStart)) then
-            break
-        end
+    while adjacent(ast, text, firstIndex) do
         firstIndex = firstIndex - 1
     end
     return firstIndex, lastIndex
@@ -86,10 +127,12 @@ end
 ---@param ast LuaParser.Ast
 ---@param text string
 ---@param node integer
+---@param runs? Feature.CommentRuns
 ---@return string?
-local function getRawCommentBlock(ast, text, node)
-    local firstIndex, lastIndex = commentRange(ast, text, node)
+local function getRawCommentBlock(ast, text, node, runs)
+    local firstIndex, lastIndex = commentRange(ast, text, node, runs)
     if not firstIndex or not lastIndex then return nil end
+    if lastIndex == 0 then return '' end
     local comments = ast.comments
     local lines = {}
     for index = firstIndex, lastIndex do
@@ -102,23 +145,32 @@ local function getRawCommentBlock(ast, text, node)
     return #lines > 0 and table.concat(lines, '\n') or nil
 end
 
+---@param scope Scope
+---@param uri Uri
+---@param node integer
+---@param runs? Feature.CommentRuns
+---@return string?
+local function readComments(scope, uri, node, runs)
+    local ast = scope.vm.files[uri]
+    local document = scope.documents[uri] or ls.scope.findDocument(uri)
+    if not ast or not document or not ast.kind[node] then return nil end
+    if document.ast == ast then
+        return getRawCommentBlock(ast, document.text, node, runs)
+    end
+    local stable = completionView.current(document)
+    if stable then
+        return getRawCommentBlock(ast, stable.text, node, runs)
+    end
+    return nil
+end
+
 --- 按声明所属的语法快照取原始注释，连续补全期间使用同一版本的文本。
 ---@param scope Scope
 ---@param uri Uri
 ---@param node integer
 ---@return string?
 function M.raw(scope, uri, node)
-    local ast = scope.vm.files[uri]
-    local document = scope.documents[uri] or ls.scope.findDocument(uri)
-    if not ast or not document or not ast.kind[node] then return nil end
-    if document.ast == ast then
-        return getRawCommentBlock(ast, document.text, node)
-    end
-    local stable = completionView.current(document)
-    if stable then
-        return getRawCommentBlock(ast, stable.text, node)
-    end
-    return nil
+    return readComments(scope, uri, node)
 end
 
 ---@param ast LuaParser.Ast
@@ -165,21 +217,35 @@ function M.description(scope, uri, node, raw)
     return require 'feature.symbol-link'.render(scope, uri, node, text)
 end
 
+--- 按声明位置渲染补全说明，同一批候选可复用连续注解的范围。
+---@param scope Scope
+---@param uri Uri
+---@param node integer
+---@param runs? Feature.CommentRuns
+---@return string?
+function M.markdown(scope, uri, node, runs)
+    local raw = readComments(scope, uri, node, runs)
+    if not raw or raw == '' then return nil end
+    return M.description(scope, uri, node, raw)
+end
+
 --- 提取签名所属声明的正文和参数说明，保留正文里的 Markdown 与手册链接。
 ---@param scope Scope
 ---@param signature VM.Signature
 ---@param withParameters? boolean
+---@param runs? Feature.CommentRuns
 ---@return string?
 ---@return table<string, string>?
-function M.signature(scope, signature, withParameters)
+function M.signature(scope, signature, withParameters, runs)
     local uri, node = signature.uri, signature.node
     if not uri or not node then return nil end
     local ast = scope.vm.files[uri]
     if not ast then return nil end
     local annotation = scope.vm:getBindings(uri)?.signatures[node]
-    local raw = M.raw(scope, uri, annotation or node)
+    local raw = readComments(scope, uri, annotation or node, runs)
     if not raw then return nil end
     local params = withParameters and annotation and parameters(ast, annotation) or nil
+    if raw == '' then return nil, params end
     return M.description(scope, uri, annotation or node, raw), params
 end
 

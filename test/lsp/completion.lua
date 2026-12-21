@@ -715,5 +715,147 @@ settings.debug = true
     lt.assertEquals(query('zephyr'), {})
 end
 
+do
+    local editor = client({ 'detail', 'documentation' }, true, true)
+    editor.client.capabilities.textDocument.completion.completionItem.snippetSupport = true
+    scope.config:set(scope.uri, 'Lua.completion.showParams', true)
+    scope.config:set(scope.uri, 'Lua.completion.callSnippet', 'Both')
+    local api = [[
+---@class DeferredAPI
+Remote = {}
+--- 按编号读取。
+---@param id? integer
+---@return string
+function Remote.lookup(id, ...) end
+function Remote:send(message) end
+function Remote.clear() end
+]]
+    other:setServerText(api)
+    assert(scope:awaitSnapshot(other.uri))
+    file:setClientText('return Remote.', file.clientVersion + 1)
+    ---@async
+    ---@return table<string, LSP.CompletionItem>
+    local function query()
+        local list = harness.invoke('textDocument/completion', {
+            textDocument = { uri = uri },
+            position = { line = 0, character = #'return Remote.' },
+            context = { triggerKind = 2, triggerCharacter = '.' },
+        }, 'utf-16', editor)
+        ---@type table<string, LSP.CompletionItem>
+        local items = {}
+        for _, entry in ipairs(list.items) do items[entry.textEdit.newText] = entry end
+        return items
+    end
+    local items = query()
+    lt.assertEquals(items.lookup.label, 'lookup(id, ...)')
+    lt.assertEquals(assert(items.lookup.labelDetails).description, 'function')
+    assert(items['lookup(${1:id?}, ${2:...})'] and items['send(${1:self}, ${2:message})'])
+    local lookup = resolve(editor, items.lookup)
+    lt.assertEquals(lookup.detail, 'function Remote.lookup(id?: integer, ...: any)')
+    assert(lookup.documentation.value:find('按编号读取。', 1, true))
+    assert(lookup.documentation.value:find('-> string', 1, true))
+    scope.config:set(scope.uri, 'Lua.completion.callSnippet', 'Disable')
+    local plain = query()
+    lt.assertEquals(plain.lookup.label, items.lookup.label)
+    assert(not plain['lookup(${1:id?}, ${2:...})'])
+    lt.assertEquals(resolve(editor, plain.lookup).documentation, lookup.documentation)
+    scope.config:set(scope.uri, 'Lua.completion.showParams', false)
+    scope.config:set(scope.uri, 'Lua.completion.callSnippet', 'Replace')
+    local snippets = query()
+    assert(not snippets.lookup)
+    lt.assertEquals(snippets['lookup(${1:id?}, ${2:...})'].label, 'lookup')
+    scope.config:set(scope.uri, 'Lua.completion.showParams', true)
+    scope.config:set(scope.uri, 'Lua.completion.callSnippet', 'Both')
+    local pending = query()
+    other:setServerText((api:gsub('integer', 'number')))
+    assert(scope:awaitSnapshot(other.uri))
+    lt.assertEquals(resolve(editor, pending.lookup).detail, 'function Remote.lookup(id?: number, ...: any)')
+    assert(resolve(editor, pending.send).detail:find('message', 1, true))
+    other:setServerText((api:gsub('function Remote.clear%(%) end', '')))
+    assert(scope:awaitSnapshot(other.uri))
+    lt.assertEquals(resolve(editor, pending.clear), pending.clear)
+end
+
+do
+    local thread = require 'bee.thread'
+    local vm = scope.vm
+    local source = 'GlobalSliceA = 1\nGlobalSliceB = 2\nGlobalSliceC = 3'
+    other:setServerText(source)
+    assert(scope:awaitSnapshot(other.uri))
+    local prefix = 'GlobalSlice'
+    local params = {
+        textDocument = { uri = uri },
+        position = { line = 0, character = #prefix },
+        context = { triggerKind = 1 },
+    }
+
+    ---@async
+    ---@param interrupt? fun(task: Task)
+    ---@param stable? boolean
+    ---@return LSP.CompletionItem[]?
+    ---@return any err
+    local function query(interrupt, stable)
+        file:setClientText(stable and '' or prefix, file.clientVersion + 1)
+        assert(scope:awaitSnapshot(uri))
+        if stable then
+            local start = { line = 0, character = 0 }
+            file:applyClientChanges({ {
+                range = { start = start, ['end'] = start },
+                text = prefix,
+            } }, file.clientVersion + 1, 'utf-16')
+            assert(scope:getDocument(uri)?.completionView)
+        end
+        local request = ls.task.create()
+        local reads = 0
+        local lookup = vm.getGlobalCompletionInfo
+        local previous = rawget(vm, 'getGlobalCompletionInfo')
+        local restore <close> = ls.gc.node(function ()
+            rawset(vm, 'getGlobalCompletionInfo', previous)
+        end)
+        rawset(vm, 'getGlobalCompletionInfo', function (self, path, offset, name)
+            local candidates = lookup(self, path, offset, name)
+            reads = reads + 1
+            if reads == 1 then
+                -- 让第一项查询跨过时间片，下一轮调度时处理编辑或取消。
+                thread.sleep(12)
+                if interrupt then
+                    ls.task.wake(function () interrupt(request) end)
+                end
+            end
+            return candidates
+        end)
+        request:executeSync(function (task) ---@async
+            ls.capability.registered['textDocument/completion'].callback(server, params, task)
+        end)
+        local result, err = request:await()
+        ls.await.sleep(0)
+        lt.assertEquals(scope.activeCompletions, 0)
+        lt.assertEquals(reads, interrupt and 1 or 3)
+        return result, err
+    end
+
+    local list = assert(query())
+    lt.assertEquals(#list, 3)
+    lt.assertEquals(list[1].label, 'GlobalSliceA')
+    lt.assertEquals(list[3].label, 'GlobalSliceC')
+    local canceled, err = query(function (task) task:cancel() end)
+    lt.assertEquals(canceled, nil)
+    lt.assertEquals(err, ls.task.CANCELED)
+    lt.assertEquals(query(function ()
+        file:setClientText(prefix .. 'A', file.clientVersion + 1)
+    end), nil)
+    lt.assertEquals(query(function ()
+        local version = file.clientVersion
+        file:removeByClient()
+        file:setClientText(prefix, version)
+    end), nil)
+    lt.assertEquals(query(function ()
+        scope.configRevision = scope.configRevision + 1
+    end), nil)
+    lt.assertEquals(query(function ()
+        other:setServerText(source .. '\nGlobalSliceD = 4')
+    end, true), nil)
+end
+
 scope.config:set(scope.uri, 'Lua.completion.enable', false)
 lt.assertEquals(complete(server), nil)

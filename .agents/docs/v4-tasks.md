@@ -92,6 +92,8 @@
 - [x] [补全类型与详情](../skills/luals-server-dev/references/facts/view.md#补全详情与单词回退2026-12-21)。DM44 实测全局 `y3` 显示 `Y3`，不再把其他文件的局部名和参数当作全局候选。点号后的 76 项均有类型。选中后按悬浮规则展示签名、类字段和文档。
 - [x] [透明模块别名](../../test/feature/definition/init.lua)在补全中按悬浮规则展开，模块找不到时保留别名及实参。DM44 的 `config`、`const` 显示 `Config`、`y3.Const`，两项详情均与 Hover 一致。
 - [x] [签名帮助区分字面量重载](../../openspec/specs/snapshot-hover/spec.md#scenario-签名帮助区分字面量重载)。核对事件名、数字和布尔字面量、宽类型兜底、活动签名及后续参数的 UTF-16 高亮范围。
+- [x] [未闭合调用与重载说明](../../openspec/specs/snapshot-hover/spec.md#scenario-未闭合调用的逗号后请求参数提示)。[签名回归](../../test/feature/partial-signature.lua)核对隐式接收者、实参数量、多行调用、符号链接和参数说明。[stdio 回归](../../test/lsp/stdio-restoration.mjs)核对声明编辑后活动签名和高亮。
+- [x] [合并类的函数列表与延迟详情](../../openspec/specs/snapshot-hover/spec.md#scenario-合并类的函数列表与延迟详情)。[VM 回归](../../test/vm/cache.lua)比较逐字段查询与批量索引，覆盖局部遮蔽、继承及写入撤回。[协议回归](../../test/lsp/completion.lua)核对片段、跨快照详情与声明移除。 新增同文件初始化前后、全局重赋值、继承同名字段和调用片段开关的回归。保留全量成员缓存，见 [DM44 对照](../skills/luals-server-dev/references/facts/view.md)。
 - [x] [事件重载的补全去重](../../openspec/specs/snapshot-hover/spec.md#scenario-事件重载仅字面量不同)。覆盖形参名显示开关、三种片段模式、不同参数列表和事件字面量补全。
 - [x] [切换补全候选](../../openspec/specs/snapshot-hover/spec.md#scenario-在同一列表内切换候选)时跨快照重查成员、局部名和全局函数。核对空闲发布后选回原项、声明撤回和编辑范围。
 - [x] [全局名首批补全详情](../../openspec/specs/snapshot-hover/spec.md#scenario-客户端在输入全局名时沿用第一批候选)。覆盖快照在列表生成前、继续输入前和继续输入后发布，以及声明更新、撤回和文件关闭。
@@ -265,6 +267,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ## LSP 与配置
 
+- [x] LSP 和后台会话共用[原生 JSON 编码](../../script/transport/encode.lua)。[协议编码回归](../../test/tools/transport-json.lua)覆盖空对象、空数组、空值、控制字符、数值和回退路径。[DM44 实测](../skills/luals-server-dev/references/facts/view.md)分别记录编码耗时和完整请求耗时。
 - [ ] 按[类型检查严格度与推断](./v4-design.md#类型检查严格度与推断)核对诊断开关。用未知具体值的数字传给整数形参，切换和撤销严格度设置，验证相应诊断更新。对照[相容性和子类型断言](../../test/vm/type-compatibility.lua#L31)，核对重载选择、泛型实参、返回类型、收窄、悬浮与补全不变。交换查询顺序，比较复用缓存和全新分析。
 - [x] 按[稳定推断统一启用](./v4-design.md#稳定推断统一启用)废弃 `Lua.type.inferParamType`。[兼容回归](../../test/feature/diagnostic/compatibility.lua#L198)覆盖省略、关闭和开启时的唯一直接调用、回调参数、原样返回和显式 `any`。[配置生成](../../test/tools/configuration.lua#L73)核对扩展和目录配置的废弃标记。
 - [x] 确认[内核管理推断预算](./v4-design.md#内核管理推断预算)，废弃 `type.maxUnionVariants` 和 `type.inferTableSize` 两个公开配置，保留旧键输入兼容。
@@ -521,7 +524,8 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [ ] V4 上线并运行一段时间后，结合第三方库的使用反馈，复评开始提供大版本内兼容保证的时机，明确受保证的公开接口与实验性接口。
 
 - [ ] 继续验证下列未勾选项目的完整条件。优先检查块内类型诊断、等待中的旧求值、真实调试器以及受限和受信任客户端渲染。未引入节点依赖图。
-- [ ] 验证长补全能在让出点处理客户端取消。交错发送补全、悬浮和定义请求，未收到取消时分别响应，收到指定 ID 的取消时只取消对应请求。回归文档更新时的过期结果过滤。
+- [ ] 复查 DM44 的 `y3.game:event` 字面量候选延迟。用户在 Insiders 实测输入左括号后，首参数的事件名列表（如“steam-创建房间成功”）仍弹出很慢。分别复现左括号、引号和自动配对，记录从按键到候选可见的耗时，区分客户端触发、服务端排队、补全计算和列表显示。以实际弹出的候选为准，不能用签名帮助或仅测协议往返代替。
+- [x] 验证长补全能在让出点处理客户端取消。DM44 实际 stdio 请求交错发送全局补全、悬浮和定义，未取消时分别响应，按 ID 取消时只中断对应补全。`test/lsp/completion.lua` 回归连续编辑及跨文件更新时的过期结果过滤。
 
 ## 元编程环境与作用域
 

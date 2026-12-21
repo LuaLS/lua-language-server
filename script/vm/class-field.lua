@@ -374,9 +374,10 @@ end
 ---@param aliasVisits? table<Uri, table<integer, true?>>
 ---@param includeWrites? VM.ClassViewWrites
 ---@param hideInheritedPrivate? boolean
+---@param plan? VM.ClassCompletionPlan
 ---@return string[]?
 ---@return table<string, VM.TypeDeclaration>? writeOwners 简单合并类中首个贡献写入的声明
-local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits, includeWrites, hideInheritedPrivate)
+local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits, includeWrites, hideInheritedPrivate, plan)
     local names, seen, visited, active = {}, {}, {}, {}
     -- 无继承、索引签名和泛型实参时，写入的枚举顺序与字段查询顺序一致。
     local writeOwners = includeWrites == 'all' and not arguments and #classes > 1 and {} or nil
@@ -433,8 +434,9 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                 if includeWrites and not recordsOnly and (declaration.binding or ast.kind[declaration.node] == 'class') then
                     local writeNames = {}
                     local prefix = 'field-write:'
-                    local index = vm:getLocalClassDeclarations(declaration)
-                    local matches
+                    local matches = plan?.writes?[declaration]
+                    local index = plan?.name and { [prefix .. plan.name] = true }
+                               or matches or vm:getLocalClassDeclarations(declaration)
                     if not index and (includeWrites == 'all' or not declaration.binding) then
                         matches = vm:getClassCompletionWrites(declaration, seen, includeWrites == 'global-and-methods')
                     end
@@ -543,6 +545,10 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
 end
 
 ---@class VM.ClassCompletionPlan
+---@field writes? VM.ClassWriteIndex
+---@field direct? table<string, VM.Declarations|false> # 首组声明独占的字段写入，多个声明贡献时为 false
+---@field name? string
+---@field preview? boolean
 ---@field targets? (VM.ClassFieldTarget|false)[]
 ---@field declared? table<string, true>
 
@@ -566,6 +572,18 @@ local function cacheWriteTargets(vm, plan, targets, key)
     end
     plan.targets = targets
     plan.declared = declared
+    if not plan.preview or not plan.writes then return end
+    ---@type table<string, VM.Declarations|false>
+    local direct = {}
+    for _, target in ipairs(targets) do
+        if not target or target.group ~= 1 then break end
+        local byKey = plan.writes[target.declaration]
+        if not byKey or target.bindings then return end
+        for key, writes in pairs(byKey) do
+            direct[key] = direct[key] == nil and writes or false
+        end
+    end
+    plan.direct = direct
 end
 
 ---@alias VM.ClassFieldSource 'declarations'|'writes'|'annotations'|'initialization'
@@ -877,11 +895,19 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             owner, prior, offset = initializer.prototypeRead(vm, pendingIndexes, readUri, readNode, key)
         end
         local targets = owner and prior and { owner } or pendingIndexes
+        local indexed = completion?.writes
+        local writeKey = indexed and 'field-write:' .. key
         for _, target in ipairs(targets) do
             if selected and target and target.group ~= selected.group then break end
             local declaration = target and (viewWrites ~= 'inherited-methods' or target.parent) and target.declaration
             if target and declaration and (declaration.binding or vm.files[declaration.uri]?.kind[declaration.node] == 'class') then
-                local writes = vm:getClassFieldWrites(declaration, key, viewWrites == 'global-and-methods', options?.prototype)
+                local byKey = indexed?[declaration]
+                local writes
+                if byKey then
+                    writes = byKey[writeKey]
+                else
+                    writes = vm:getClassFieldWrites(declaration, key, viewWrites == 'global-and-methods', options?.prototype)
+                end
                 if writes and target == owner and offset then
                     local uri = declaration.uri
                     local ast = assert(vm.files[uri])
@@ -953,6 +979,10 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             end
             if queryStatus then
                 return nil, false, 'found'
+            end
+            if completion?.preview and not annotated and not selected.bindings then
+                local signature = ls.vm.completionSignature(vm, selectedWrites)
+                if signature then return signature, true, 'found' end
             end
             local defaultWrite, default
             local initialization = options?.source == 'initialization'
@@ -1269,6 +1299,17 @@ end
 ---@param publicOnly? boolean
 ---@param completion? VM.ClassCompletionPlan
 local function record(vm, classes, name, arguments, aliasVisits, source, both, prototype, publicOnly, completion)
+    if completion?.direct and not completion.declared?[name] then
+        local writes = completion.direct['field-write:' .. name]
+        local signature = writes and ls.vm.completionSignature(vm, writes)
+        if signature then
+            local uri = assert(signature.uri)
+            local ast = assert(vm.files[uri])
+            local target = assert(signature.completionWrite)
+            local sources = { [uri] = { ast.next[ast.first[target]] } }
+            return { name = name, value = signature, sources = sources }, 'found'
+        end
+    end
     local sources, optional, accessor, readonly
     local value, resolved, status, hidden = evaluateClassField(vm, classes, name, false, arguments, {
         completion = completion,

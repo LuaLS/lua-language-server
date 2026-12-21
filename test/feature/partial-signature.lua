@@ -167,6 +167,96 @@ Registry = {
     vm:flushPublications()
 end)
 
+-- 相邻注解可以跳过，正文和符号链接仍按每个声明的位置渲染。
+TEST_FRAME([[
+local function helper() end
+--- [帮助](lua://helper)
+---@class Events
+---@field on fun(kind: 'start')
+---@field on fun(kind: 'gain')
+--- 扩展说明
+---@field on fun(kind: 'end')
+local events = {}
+--- 不相邻的说明
+
+---@param value integer # 参数说明
+---@return integer
+local function echo(value) return value end
+return <?echo?>
+]], function (marks, uri, scope)
+    local docs = require 'feature.documentation'
+    local doc = assert(scope:getDocument(uri))
+    local ast = assert(doc.ast)
+    local runs = {}
+    for i = #ast.comments, 1, -1 do
+        local node = ast.comments[i]
+        local raw = assert(docs.raw(scope, uri, node))
+        local expected = docs.description(scope, uri, node, raw)
+        lt.assertEquals(docs.markdown(scope, uri, node, runs), expected)
+    end
+    local first = assert(docs.markdown(scope, uri, ast.comments[3], runs))
+    assert(first:find('[帮助](' .. uri .. '#1)', 1, true), first)
+    assert(not first:find('扩展说明', 1, true), first)
+    local extended = assert(docs.markdown(scope, uri, ast.comments[6], runs))
+    assert(extended:find('扩展说明', 1, true), extended)
+    assert(not docs.markdown(scope, uri, ast.comments[#ast.comments], runs))
+    local name = assert(doc:findSnapshotNode(marks['?'][1][1] + 1, 'read'))
+    local signature = scope.vm:evaluate(uri, name)
+    ---@cast signature VM.Signature
+    local description, params = docs.signature(scope, signature, true, runs)
+    assert(not description)
+    lt.assertEquals(assert(params).value, '参数说明')
+end)
+
+-- 未闭合的调用不能让下一行语句覆盖光标之前已经确定的字面量。
+for _, call in ipairs { "game:event('gain',", "game.event(game, 'gain'," } do
+    TEST_FRAME([[
+---@class EventHost
+---@field event fun(self: self, kind: 'start', cb: fun())
+---@field event fun(self: self, kind: 'gain', cb: fun())
+local game = {}
+]] .. call .. [[
+
+missing.flag = true
+]], function (_, uri, scope)
+        local doc = assert(scope:getDocument(uri))
+        local _, finish = doc.text:find(call, 1, true)
+        local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, assert(finish)))
+        lt.assertEquals(#help.signatures, 2)
+        lt.assertEquals(help.activeParameter, call:find(':', 1, true) and 1 or 2)
+        lt.assertEquals(help.activeSignature, 1)
+    end)
+end
+
+-- 下一行不算多传的参数，保留按当前实参数量匹配的声明。
+TEST_FRAME([[
+---@overload fun(kind: 'start')
+---@overload fun(kind: 'gain')
+local function trigger(...) end
+trigger('gain',
+missing.flag = true
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local _, finish = doc.text:find("trigger('gain',", 1, true)
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, assert(finish)))
+    lt.assertEquals(help.activeSignature, 1)
+end)
+
+-- 完整多行调用仍用光标之后的参数选择重载。
+TEST_FRAME([[
+---@overload fun(kind: 'gain', mode: 'all')
+---@overload fun(kind: 'gain', mode: 'one')
+local function listen(...) end
+listen('gain',
+    'one')
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local _, finish = doc.text:find("listen('gain',", 1, true)
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, assert(finish)))
+    lt.assertEquals(help.activeParameter, 1)
+    lt.assertEquals(help.activeSignature, 1)
+end)
+
 -- 冒号方法重载可以省略接收者，也可以只写 self。点号调用保留它，冒号调用只展示书写实参。
 TEST_FRAME([[
 ---@class Host

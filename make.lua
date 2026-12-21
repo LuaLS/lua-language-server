@@ -68,6 +68,19 @@ lm:source_set 'lpeglabel' {
     deps = "source_lua",
 }
 
+lm:source_set 'luals_json' {
+    cxx = 'c++20',
+    includes = { "3rd/bee.lua/3rd/lua55", "3rd/yyjson/src" },
+    sources = { "make/json.cpp", "3rd/yyjson/src/yyjson.c" },
+    defines = {
+        "YYJSON_DISABLE_READER=1",
+        "YYJSON_DISABLE_FILE=1",
+        "YYJSON_DISABLE_UTILS=1",
+        "YYJSON_DISABLE_NON_STANDARD=1",
+    },
+    deps = "source_lua",
+}
+
 lm:source_set 'luals_native' {
     cxx = 'c++20',
     defines = fastLua and "LUALS_FAST_INDEX" or nil,
@@ -87,6 +100,7 @@ lm:executable "luals" {
         "lpeglabel",
         "source_bootstrap",
         "luals_native",
+        "luals_json",
         includeCodeFormat and "code_format" or nil,
     },
     includes = {

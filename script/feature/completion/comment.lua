@@ -191,7 +191,7 @@ ls.feature.provider.completion(function (param, action)
             local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
             for name in pairs(names) do
                 if name:sub(1, #indexedPrefix) == indexedPrefix then
-                    local info = metadata.getFieldCompletionMetadata(records[name])
+                    local info = metadata.getFieldCompletionMetadata(records[name], param.vm)
                     action.push {
                         label = name,
                         kind = ls.spec.CompletionItemKind.Field,
@@ -221,7 +221,7 @@ ls.feature.provider.completion(function (param, action)
             local names, records = param.vm:getFieldCompletionNames(param.uri, receiverId)
             for name in pairs(names) do
                 if name:sub(1, #prefix) == prefix then
-                    local info = metadata.getFieldCompletionMetadata(records[name])
+                    local info = metadata.getFieldCompletionMetadata(records[name], param.vm)
                     action.push {
                         label = name,
                         kind = ls.spec.CompletionItemKind.Field,

@@ -702,6 +702,123 @@ do
     assert(not compare()['field-write:value'])
 end
 
+-- 同一来源文件的全局写入只在绑定稳定的区间内复用，不能跨过初始化或重赋值。
+do
+    local vm = newVM()
+    vm:publish('api.lua', snapshot.parse [[
+function Remote.before() end
+---@class API
+Remote = {}
+function Remote.first() end
+function Remote.second() end
+]])
+    vm:publish('other.lua', snapshot.parse [[
+---@class API
+local ext = {}
+function Remote.external() end
+function Remote.another() end
+]])
+    local function check(reassigned)
+        local value = assert(ls.vm.evaluateNamedType(vm, 'api.lua', 'API'))
+        local index = vm:indexClassCompletionWrites(value.classes)
+        for _, class in ipairs(value.classes) do
+            local writes = assert(index[class])
+            for _, key in ipairs { 'before', 'first', 'second', 'external', 'another', 'after' } do
+                lt.assertEquals(writes['field-write:' .. key], vm:getClassFieldWrites(class, key))
+            end
+            if class.uri == 'api.lua' then
+                assert(writes['field-write:first'] and writes['field-write:second'])
+                assert(not writes['field-write:before'] and not writes['field-write:after'])
+                if not reassigned then
+                    assert(writes['field-write:external'] and writes['field-write:another'])
+                end
+            end
+        end
+    end
+    check(false)
+    vm:publish('api.lua', snapshot.parse [[
+---@class API
+Remote = {}
+function Remote.first() end
+function Remote.second() end
+Remote = {}
+function Remote.after() end
+]])
+    check(true)
+end
+
+-- 合并类只在列表查询时延迟单一函数。普通求值和已声明重载保持完整。
+do
+    local vm = newVM()
+    local uri = 'main.lua'
+    local _, receiver = publishCode(vm, uri, 'return Remote')
+    vm:publish('api.lua', snapshot.parse [[
+---@class RemoteAPI
+Remote = {}
+---@param id? integer
+---@return string
+function Remote.lookup(id, ...) end
+---@overload fun(key: string): boolean
+---@overload fun(id: integer): string
+function Remote.read(key) end
+---@type fun(label: string): boolean
+Remote.typed = function (input) end
+function Remote.shared(x) end
+function Remote.fromParent(actual) end
+]])
+    vm:publish('other.lua', snapshot.parse [[
+---@class Parent
+---@field fromParent fun(code: integer): boolean
+local parent = {}
+function parent:base() end
+function parent:send(old) end
+---@class RemoteAPI: Parent
+local other = {}
+function other:send(value) end
+function other.shared(y) end
+]])
+    vm:publish('extend.lua', snapshot.parse [[
+function Remote.extra(text) end
+local Remote = {}
+function Remote.shadow() end
+]])
+    local function check()
+        local value = assert(ls.vm.evaluateNamedType(vm, uri, 'RemoteAPI'))
+        local index = vm:indexClassCompletionWrites(value.classes)
+        for _, class in ipairs(value.classes) do
+            local writes = assert(index[class])
+            for _, key in ipairs { 'lookup', 'read', 'send', 'extra', 'shadow', 'base' } do
+                lt.assertEquals(writes['field-write:' .. key], vm:getClassFieldWrites(class, key))
+            end
+        end
+        return vm:getFieldCompletionList(uri, receiver)
+    end
+    local names, records = check()
+    assert(names.lookup and names.send and names.extra and names.base and not names.shadow)
+    local head = checkSignature(records.lookup[1].value)
+    assert(head.completionWrite and head.variadic and head.parameters[1].optional)
+    lt.assertEquals(head.parameters[1].name, 'id')
+    assert(ls.vm.isOverloadSet(records.read[1].value))
+    local _, full = vm:getFieldCompletionNames(uri, receiver)
+    for _, key in ipairs { 'lookup', 'base', 'send', 'shared', 'typed', 'extra', 'fromParent' } do
+        local listed = records[key][1]
+        local resolved = full[key][1]
+        lt.assertEquals(listed.sources, resolved.sources)
+        local preview = checkSignature(listed.value)
+        local parameter = checkSignature(resolved.value).parameters[1]
+        lt.assertEquals(preview.parameters[1]?.name, parameter?.name)
+    end
+    assert(not checkSignature(records.typed[1].value).completionWrite)
+    assert(not checkSignature(records.fromParent[1].value).completionWrite)
+    lt.assertEquals(checkSignature(records.send[1].value).parameters[1].name, 'value')
+    local signature = checkSignature(full.lookup[1].value)
+    assert(not signature.completionWrite)
+    lt.assertEquals(signature.parameters[1].type, 'integer')
+    lt.assertEquals(signature.returns[1].type, 'string')
+    vm:publish('extend.lua', nil)
+    assert(not check().extra)
+end
+
 -- 合并类的补全记录要与完整字段查询选中相同的声明和写入。
 do
     local vm = newVM()

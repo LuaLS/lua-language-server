@@ -180,13 +180,14 @@ local function pushSignatures(items, value, param, target, candidate)
     end
     local seen = {}
     local labels = #signatures > 1 and {} or nil
+    local runs = labels and {} or nil
     for _, signature in ipairs(signatures) do
         if signature.constructorView and receiver?.classes and not receiver.prototype
         and not receiver.callSignatures then
             goto continue
         end
         local label = viewHoverSignature(param, signature)
-        local description = docs.signature(param.scope, signature)
+        local description = docs.signature(param.scope, signature, nil, runs)
         if labels then
             if labels[label] and (not description or seen[description]) then
                 goto continue

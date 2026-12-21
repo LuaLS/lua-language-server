@@ -2,6 +2,7 @@ local socket = require 'bee.socket'
 local select = require 'bee.select'
 local time = require 'bee.time'
 local registry = require 'service.registry'
+local encode = require 'transport.encode'
 
 local M = {}
 
@@ -27,7 +28,7 @@ function M.request(root, id, request, emit, timeout)
         return nil, 'Session is not available: #' .. id
     end
     local wait <close> = select.create()
-    local data = ls.json.encode(request) .. '\n'
+    local data = encode(request) .. '\n'
     local limit = timeout or 600000
     local deadline = time.monotonic() + limit
     local parts = {}
@@ -103,7 +104,7 @@ local function accept(fd, dispatch)
     local function emit(event)
         if not fd then return end
         tail = tail + 1
-        queue[tail] = ls.json.encode(event) .. '\n'
+        queue[tail] = encode(event) .. '\n'
         if head == tail then flush() end
     end
     local function onReady(mask)

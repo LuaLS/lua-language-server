@@ -2,9 +2,13 @@
 
 2026-12-19 查看了 [23 个模板](../../meta/template)，并对照[六种运行时的既有实测](v4-stdlib-2026-12-16.md)。下文分别记录已接入的声明、测试和后续候选。
 
+## 工具类型的参数约束
+
+工具类型在声明头约束输入。模式分支由 `Lua.PatternMode` 限定，字节长度还接收 `rawlen` 使用的表。`Lua.Unpack` 的结束下标允许省略时传来的 `nil`。读取格式、选择参数与加载结果接收元组或数组。`Lua.NonEmptyArray` 不限制元素类型。`Lua.WithFallback` 还支持调试库为任意值设置元表，`Lua.NumberFromText` 需要对非字符串输入推断转换失败，`Lua.RawMember` 保留任意键，因此这些位置不增加限制。
+
 ## 已实现的字符串模式
 
-[`Lua.PatternCaptures`](../../meta/template/string.lua#L40) 用一次有界扫描读出捕获。模板只分析模式结构，绝不把用户输入交给匹配器执行。字面量上限 4096 字节，捕获上限 32 个。
+[`Lua.PatternCaptures`](../../meta/template/tools-lua.lua#L138) 用一次有界扫描读出捕获。模板只分析模式结构，绝不把用户输入交给匹配器执行。字面量上限 4096 字节，捕获上限 32 个。
 
 | 用法 | 静态结果 |
 | --- | --- |
@@ -13,7 +17,7 @@
 | `find` | 先给起止位置，再给显式捕获。纯文本搜索只给位置。判断首值后收窄同组返回值 |
 | 模式未知、超过上限或结构不完整 | 迭代元素为字符串或整数，未知捕获为变长 `any`。动态查找保留前两个整数位置及失败分支 |
 
-[`Lua.DigitString`](../../meta/template/string.lua#L5) 作为 `string` 的子类传递非空十进制数字串这一条信息。捕获组只含 `%d`、`%d+`、`[0-9]` 或 `[0-9]+` 时成立。没有显式捕获时，对整个匹配作同样判断。`gmatch` 的起始 `^` 作为匹配文本的一部分。带有其他内容的外层捕获不继承内部标记。普通 `tonumber` 只对确定为该类型的参数排除失败，不保证整数范围，指定进制时沿用原有检查。
+[`Lua.DigitString`](../../meta/template/tools-lua.lua#L135) 作为 `string` 的子类传递非空十进制数字串这一条信息。捕获组只含 `%d`、`%d+`、`[0-9]` 或 `[0-9]+` 时成立。没有显式捕获时，对整个匹配作同样判断。`gmatch` 的起始 `^` 作为匹配文本的一部分。带有其他内容的外层捕获不继承内部标记。普通 `tonumber` 只对确定为该类型的参数排除失败，不保证整数范围，指定进制时沿用原有检查。
 
 一个实际边界是先匹配花括号，再在回调里重复匹配。回调拿到的是普通字符串，第二次匹配依然可能被判断为空。直接捕获内部文本就能保留类型，且省去一次匹配。
 
@@ -52,7 +56,7 @@ end
 
 ## 已共用二进制格式解析
 
-[`luaPackFormat`](../../meta/template/string.lua#L242) 只解析格式，不打包用户数据。[打包诊断](../../meta/template/format.lua)按格式项检查转换和范围，解包别名按同一顺序构造返回元组。只要启用任一函数就生成解析函数。单独关闭另一项的回归分别在[格式诊断](../../test/feature/meta-format.lua)和[标准库](../../test/feature/stdlib.lua)。
+[`luaPackFormat`](../../meta/template/tools-lua.lua#L260) 只解析格式，不打包用户数据。[打包诊断](../../meta/template/format.lua)按格式项检查转换和范围，解包别名按同一顺序构造返回元组。格式解析函数随字符串工具类型一起加载，即使禁用 `string` 库也可复用。单独关闭另一项的回归分别在[格式诊断](../../test/feature/meta-format.lua)和[标准库](../../test/feature/stdlib.lua)。
 
 ```lua
 local data = string.pack('I2c4', 7, 'Lua!')
@@ -89,11 +93,11 @@ else
 end
 ```
 
-[现有首值查询](../../script/vm/annotation.lua)和 [`Lua.FileReturn`](../../meta/template/tools.lua) 保持兼容。[加载器测试](../../test/feature/file-path.lua)验证两个加载器只改第二项也能更新，并核对自定义加载器、循环恢复、缺失路径、空元组、中间空值、尾调用和工作区隔离。
+[现有首值查询](../../script/vm/annotation.lua)和 [`Lua.FileReturn`](../../meta/template/tools-lua.lua) 保持兼容。[加载器测试](../../test/feature/file-path.lua)验证两个加载器只改第二项也能更新，并核对自定义加载器、循环恢复、缺失路径、空元组、中间空值、尾调用和工作区隔离。
 
 ## 已实现的参数包切片
 
-[`select`](../../meta/template/basic.lua) 保留计数重载。整数下标按每组参数的长度处理，支持从末尾倒数。Lua 5.1 和 LuaJIT 的全局 `unpack` 与 Lua 5.2 至 5.5 的 [`table.unpack`](../../meta/template/table.lua) 共用 [Lua.Unpack](../../meta/template/tools.lua)。解包按表下标读取，缺失项补 `nil`。两种负下标的区别可对照 [Lua 5.1 源码](https://www.lua.org/source/5.1/lbaselib.c.html#luaB_unpack)。
+[`select`](../../meta/template/basic.lua) 保留计数重载。整数下标按每组参数的长度处理，支持从末尾倒数。Lua 5.1 和 LuaJIT 的全局 `unpack` 与 Lua 5.2 至 5.5 的 [`table.unpack`](../../meta/template/table.lua) 共用 [Lua.Unpack](../../meta/template/tools-lua.lua)。解包按表下标读取，缺失项补 `nil`。两种负下标的区别可对照 [Lua 5.1 源码](https://www.lua.org/source/5.1/lbaselib.c.html#luaB_unpack)。
 
 [六版本回归](../../test/feature/stdlib.lua)覆盖空区间、尾部空值、数组、动态起点、超大范围和打包后修改。动态终点暂按已知元组长度估算，普通数组保持变长。用 `table.pack` 保存 `pcall` 结果后，解包到 `n` 仍能按成功标志收窄。
 
@@ -108,17 +112,17 @@ if id ~= nil and score ~= nil then
 end
 ```
 
-[Lua.ReadResults](../../meta/template/io.lua#L46) 逐项构造成功前缀、首次失败和底层错误分支。迭代器不返回底层错误组合，直接调用可以结束，进入循环时排除结束分支。文件名迭代从 5.4 起保留第四个关闭值。[六版本用例](../../test/feature/stdlib-io.lua)还覆盖动态长度读取和默认格式。格式数量未知或超过 32 项时保留变长结果。
+[Lua.ReadResults](../../meta/template/tools-lua.lua#L464) 逐项构造成功前缀、首次失败和底层错误分支。迭代器不返回底层错误组合，直接调用可以结束，进入循环时排除结束分支。文件名迭代从 5.4 起保留第四个关闭值。[六版本用例](../../test/feature/stdlib-io.lua)还覆盖动态长度读取和默认格式。格式数量未知或超过 32 项时保留变长结果。
 
 ## 文本、进制转换与调试库
 
-[`Lua.ByteLength`](../../meta/template/tools.lua#L49) 只计算已知字符串的字节数，表的 `rawlen` 保留整数类型。[`Lua.StringBytes`](../../meta/template/string.lua#L376) 按字节下标处理负数、裁剪边界和空区间。[`Lua.Utf8Results`](../../meta/template/utf8.lua#L33) 先检查区间和编码，再提取码点。返回元组最多 256 项，UTF-8 区间最多 4096 字节。只求长度时允许超过 256 个码点。
+[`Lua.ByteLength`](../../meta/template/tools-lua.lua#L5) 只计算已知字符串的字节数，表的 `rawlen` 保留整数类型。[`Lua.StringBytes`](../../meta/template/tools-lua.lua#L328) 按字节下标处理负数、裁剪边界和空区间。[`Lua.Utf8Results`](../../meta/template/tools-lua.lua#L505) 先检查区间和编码，再提取码点。返回元组最多 256 项，UTF-8 区间最多 4096 字节。只求长度时允许超过 256 个码点。
 
 [Lua 5.3 的解码器](https://www.lua.org/source/5.3/lutf8lib.c.html#utf8_decode)接受代理码点，拒绝超过 U+10FFFF 的值。[Lua 5.5 的解码器](../../3rd/bee.lua/3rd/lua55/lutf8lib.c)默认拒绝代理码点。宽松标志未知时，严格和宽松模式在同一位置失败才能确定错误位置。
 
-[`Lua.NumberFromText`](../../meta/template/basic.lua#L346) 保留直接传入的数字，接受带符号的十进制整数和显式 2 至 36 进制。只展开 64 字节以内、绝对值不超过 `0xffffff` 的文本。其他字符串保留可空结果，避免依赖宿主浮点格式和溢出行为。[`math.type`](../../meta/template/math.lua) 通过字面量重载区分整数、浮点数和非数字。见[六版本用例](../../test/feature/stdlib-text.lua)及[悬浮回归](../../test/feature/hover/stdlib.lua)。
+[`Lua.NumberFromText`](../../meta/template/tools-lua.lua#L368) 保留直接传入的数字，接受带符号的十进制整数和显式 2 至 36 进制。只展开 64 字节以内、绝对值不超过 `0xffffff` 的文本。其他字符串保留可空结果，避免依赖宿主浮点格式和溢出行为。[`math.type`](../../meta/template/math.lua) 通过字面量重载区分整数、浮点数和非数字。见[六版本用例](../../test/feature/stdlib-text.lua)及[悬浮回归](../../test/feature/hover/stdlib.lua)。
 
-[`debug.getlocal`](../../meta/template/debug.lua#L133) 按栈层级取名称和值，不存在时只返回 `nil`。从 Lua 5.2 起和 [LuaJIT](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_debug.c#L153) 也接受函数，此时只返回可空名称。`debug.traceback` 保留非文本错误对象。[Lua 5.1](https://www.lua.org/source/5.1/ldblib.c.html#db_errorfb) 和 [LuaJIT](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_debug.c#L364) 显式传 `nil` 时原样返回，省略消息时生成字符串。[Lua 5.2 起](https://www.lua.org/source/5.2/ldblib.c.html#db_traceback) 两种调用都生成字符串。见[带线程和不带线程的回归](../../test/feature/stdlib.lua)。
+[`debug.getlocal`](../../meta/template/debug.lua#L70) 按栈层级取名称和值，不存在时只返回 `nil`。从 Lua 5.2 起和 [LuaJIT](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_debug.c#L153) 也接受函数，此时只返回可空名称。`debug.traceback` 保留非文本错误对象。[Lua 5.1](https://www.lua.org/source/5.1/ldblib.c.html#db_errorfb) 和 [LuaJIT](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_debug.c#L364) 显式传 `nil` 时原样返回，省略消息时生成字符串。[Lua 5.2 起](https://www.lua.org/source/5.2/ldblib.c.html#db_traceback) 两种调用都生成字符串。见[带线程和不带线程的回归](../../test/feature/stdlib.lua)。
 
 ## 其余模板
 

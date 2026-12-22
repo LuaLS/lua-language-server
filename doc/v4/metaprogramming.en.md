@@ -6,6 +6,8 @@ A declaration file can use Lua to compute a type. This helps when the result dep
 
 **Compatibility** — Metaprogramming APIs may change during the preview and early V4 releases. When shipping declarations, record the LuaLS version you tested and check the examples again after an update.
 
+**Upgrading from the 4.0.0 preview** — The alias context is now called `lua`. LuaLS no longer provides `c`. Update references in value, hover, definition and completion sections. You can keep your own local names.
+
 ## Results based on a key
 
 Suppose a project reads an integer port and a string name through the same function. Save this as `options.lua` in a project directory or a folder listed in `workspace.library`.
@@ -14,10 +16,10 @@ Suppose a project reads an integer port and a string name through the same funct
 ---@meta
 
 --[[@@@ alias(transparent) Option<K>
-local key = c.args.K:literal()
-if key == 'port' then return c.type 'integer' end
-if key == 'name' then return c.type 'string' end
-return c.type 'any'
+local key = K:literal()
+if key == 'port' then return lua.type 'integer' end
+if key == 'name' then return lua.type 'string' end
+return lua.type 'any'
 ]]
 
 ---@generic K
@@ -35,12 +37,18 @@ local name = getOption('name')  -- string
 
 1. `@meta` marks a declaration file. The empty function body describes the API. The application does not need to load this file.
 2. When the caller passes `'port'`, `K` keeps the string literal type. The return annotation asks for `Option<K>`.
-3. LuaLS runs the code in the long comment. `c.args.K` is a type node (`Node`). Its `literal` method extracts the literal value. The matching branch returns the integer type. `transparent` shows the result directly in hover.
+3. LuaLS runs the code in the long comment. `K` is a type node (`Node`). Its `literal` method extracts the literal value. The matching branch returns the integer type. `transparent` shows the result directly in hover.
 4. If LuaLS only knows the key is a string, or no key matches, the last line returns `any`. To catch misspelled keys, restrict the parameter to the allowed names.
 
 If LuaLS cannot evaluate a `transparent` alias, hover and completion also show `any`. This only affects the display. The last line above explicitly returns the `any` type.
 
 Lua skips the long comment. LuaLS runs it in a restricted environment. A block can use its type arguments to build new types. It cannot rewrite the project's AST. The declaration supplies the name `Option`. Evaluation cannot register new type names on demand.
+
+## Using type parameters
+
+In the alias body (`@value`), `K`, `lua.args.K` and `lua.args[1]` refer to the same `Node` in this example. Completion lists the parameters and their methods. Hover shows the type. Go to Definition takes you to the parameter in the alias header.
+
+A local variable can shadow a type parameter. If a name is already in use by the host, such as `lua` or `string`, use `lua.args` to look up the argument by name or position. Shared functions and other sections do not inherit these locals.
 
 ## Implementing Partial
 
@@ -49,14 +57,14 @@ The built-in `Partial` uses the same mechanism. To avoid a name clash, call this
 ```lua
 --[[@@@ alias(transparent) Patch<T>
 local fields = {}
-for field in c.args.T:fields() do
+for field in T:fields() do
     fields[#fields+1] = field:optional()
 end
-return c.record(fields)
+return lua.record(fields)
 ]]
 ```
 
-The `fields` method yields each field (`Field`) of the input node. The `optional` method creates an optional copy of the field. `c.record` builds a record from the new list. In the calling file, define the type to update.
+The `fields` method yields each field (`Field`) of the input node. The `optional` method creates an optional copy of the field. `lua.record` builds a record from the new list. In the calling file, define the type to update.
 
 ```lua
 ---@class Settings
@@ -75,12 +83,12 @@ local volume = change.volume  -- number | nil
 The `get` method looks up one type node by key. The key can be a string, an integer or a node representing either. This tuple has two slots, with an explicit `nil` in the second.
 
 ```lua
-local t = c.tuple { c.type 'integer', c.value(nil) }
+local t = lua.tuple { lua.type 'integer', lua.value(nil) }
 local count = t:len()           -- 2
 local second = t:get(2)         -- Node (nil)
 local value, reason = t:get(3)  -- nil, 'missing'
 
-local item = c.table { id = c.type 'integer' }
+local item = lua.table { id = lua.type 'integer' }
 local items = item:array()
 local id = items:get(1):get('id')  -- integer
 ```
@@ -91,7 +99,7 @@ local id = items:get(1):get('id')  -- integer
 
 `raw` returns a node without field fallbacks. For a union, it takes the original table from each branch. A key found only in a fallback table is missing from the original. Fields keep their `false` values and any possible `nil`.
 
-Nodes also provide `signature` (which accepts an optional table of options), `fallback` (which takes a base type) and `array`. The context `c` provides type arguments in `c.args`, the constructors `c.type`, `c.value`, `c.table`, `c.tuple`, `c.record` and `c.field`, and module and file queries. Existing context functions still work. `c.member` accepts string keys only. Use `get` for integer indices.
+Nodes also provide `signature` (which accepts an optional table of options), `fallback` (which takes a base type) and `array`. The context `lua` provides type arguments in `lua.args`, the constructors `lua.type`, `lua.value`, `lua.table`, `lua.tuple`, `lua.record` and `lua.field`, and module and file queries. Existing context functions still work. `lua.member` accepts string keys only. Use `get` for integer indices.
 
 ## Multiple results
 
@@ -110,7 +118,7 @@ local first, nextPos = string.unpack('I2', data)
 -- first: integer, nextPos: integer
 ```
 
-The [library template](../../meta/template/string.lua#L348) uses this signature, shown without the documentation, version and result-use annotations.
+The [library template](../../meta/template/string.lua#L166) uses this signature, shown without the documentation, version and result-use annotations.
 
 ```lua
 ---@generic F: string
@@ -121,9 +129,9 @@ The [library template](../../meta/template/string.lua#L348) uses this signature,
 function string.unpack(fmt, s, pos) end
 ```
 
-`Lua.UnpackResults<F>` reads the format and builds a list of result types. It appends an integer for the next position. `c.tuple` creates a fixed tuple. The leading `...` in the return annotation expands it in order.
+`Lua.UnpackResults<F>` reads the format and builds a list of result types. It appends an integer for the next position. `lua.tuple` creates a fixed tuple. The leading `...` in the return annotation expands it in order.
 
-The [`select` declaration](../../meta/template/basic.lua) takes its variadic arguments as a tuple. [`Lua.Unpack`](../../meta/template/tools.lua) reads a range of table keys. A negative index counts from the end for `select` and is a literal table key for `unpack`.
+The [`select` declaration](../../meta/template/basic.lua) takes its variadic arguments as a tuple. [`Lua.Unpack`](../../meta/template/tools-lua.lua) reads a range of table keys. A negative index counts from the end for `select` and is a literal table key for `unpack`.
 
 ```lua
 local a, b = select(-2, 1, nil, 'end')       -- nil, 'end'
@@ -163,7 +171,7 @@ local function run(path)
 end
 ```
 
-`c.fileReturns` checks the first matching file in the caller's workspace. It reads the current snapshot without running the file. It preserves all slots, including a `nil` between two values. No results give an empty tuple. If the file cannot be resolved, the alias allows any number of results. Use `Lua.FileReturn<T>` or `c.fileReturn` for the first value only.
+`lua.fileReturns` checks the first matching file in the caller's workspace. It reads the current snapshot without running the file. It preserves all slots, including a `nil` between two values. No results give an empty tuple. If the file cannot be resolved, the alias allows any number of results. Use `Lua.FileReturn<T>` or `lua.fileReturn` for the first value only.
 
 `loadfile` returns a function on success. Call it to get the file's results. If loading fails, the second result holds the error message.
 
@@ -176,7 +184,7 @@ if id ~= nil and score ~= nil then
 end
 ```
 
-A read can stop after any successful field. An I/O error returns `nil`, a message and an integer error code. Checking only `score` could accept that error code. Even a whole-file read can fail. Use `*n` and `*l` on Lua 5.1 and 5.2. [Lua.ReadResults](../../meta/template/io.lua#L46) tracks up to 32 formats. For a longer list or an unknown count, the result has variable length.
+A read can stop after any successful field. An I/O error returns `nil`, a message and an integer error code. Checking only `score` could accept that error code. Even a whole-file read can fail. Use `*n` and `*l` on Lua 5.1 and 5.2. [Lua.ReadResults](../../meta/template/tools-lua.lua#L464) tracks up to 32 formats. For a longer list or an unknown count, the result has variable length.
 
 ## Results from literals
 
@@ -211,6 +219,8 @@ Empty parentheses capture a position. Other captures give you text. Here `pos` i
 
 `Lua.PatternCaptures` uses a union of tuples to keep success and failure separate. `match` works the same way. Pass `true` as the fourth argument to `find` to search for plain text. Parentheses then have no special meaning and a match only returns the two positions.
 
+`Lua.PatternCaptures` accepts a string or number as its pattern. `Lua.PatternMode` offers four choices, `'find'`, `'match'`, `'iterate'` and `'replace'`. The optional plain search flag defaults to `false`. The starting index defaults to `1`.
+
 If a capture contains only `%d`, `%d+`, `[0-9]` or `[0-9]+`, a match gives you a `Lua.DigitString`. It inherits the methods of `string`.
 
 ```lua
@@ -229,17 +239,21 @@ Checking `count` also tells LuaLS that `cap` contains at least one digit and not
 - `workspace:readServerText` reads the text seen by LuaLS, including unsaved edits. `workspace:readDiskBytes` reads raw bytes from disk. Check the result for a failed read.
 - In a [virtual workspace](configuration.en.md#virtual-workspaces), relative paths start at the current project root. Reads may reach other files under the root opened by the editor. Reading a resource does not add Lua files to the project. External libraries can also read resources under their own root.
 - Check the block that reported a syntax or runtime error. A static type diagnostic alone does not stop execution. Test with a known literal and then with an unknown key.
+- `Lua.codeLens.metaprogram` shows execution counts and timing above each block. CPU time counts active work. Wall time also includes waits. Viewing the numbers does not run the code.
 
 ## Examples in the standard library
+
+You can use [global tools](../../meta/template/tools.lua) and [tools with the `Lua.` prefix](../../meta/template/tools-lua.lua) in your annotations. For example, `Lua.DebugInfoFor` still works when `debug` is off. This does not enable `debug.getinfo`. The fields and results still follow your Lua version.
 
 | Task | Example |
 | --- | --- |
 | Visit, select or change fields | [`Partial`, `Pick` and `Readonly`](../../meta/template/tools.lua) |
-| Resolve modules, definitions and hover | [`Lua.Module` and `Lua.ModName`](../../meta/template/tools.lua) |
-| Load files by path | [`Lua.FilePath` and `Lua.FileReturns<T>`](../../meta/template/tools.lua) use `c.findFiles`, `c.completeFiles` and `c.fileReturns` |
-| Look up missing fields in another type | [`Lua.WithFallback`](../../meta/template/tools.lua) |
-| Build results from a format string | [`Lua.UnpackResults`](../../meta/template/string.lua#L348) |
-| Infer captures and callback parameters | [`Lua.PatternCaptures`](../../meta/template/string.lua#L40) |
-| Select fields by `debug.getinfo` options | [`Lua.DebugInfoFor`](../../meta/template/debug.lua#L75) |
-| Build a tuple from a byte range | [`Lua.StringBytes`](../../meta/template/string.lua#L376), [`Lua.Utf8Results`](../../meta/template/utf8.lua#L33) |
-| Read an integer in a given base | [`Lua.NumberFromText`](../../meta/template/basic.lua#L346) |
+| Resolve modules, definitions and hover | [`Lua.Module` and `Lua.ModName`](../../meta/template/tools-lua.lua) |
+| Load files by path | [`Lua.FilePath` and `Lua.FileReturns<T>`](../../meta/template/tools-lua.lua) use `lua.findFiles`, `lua.completeFiles` and `lua.fileReturns` |
+| Look up missing fields in another type | [`Lua.WithFallback`](../../meta/template/tools-lua.lua) |
+| Select the remaining arguments | [`Lua.Select`](../../meta/template/tools-lua.lua#L346) |
+| Build results from a format string | [`Lua.UnpackResults`](../../meta/template/tools-lua.lua#L317) |
+| Infer captures and callback parameters | [`Lua.PatternCaptures`](../../meta/template/tools-lua.lua#L138) |
+| Select fields by `debug.getinfo` options | [`Lua.DebugInfoFor`](../../meta/template/tools-lua.lua#L425) |
+| Build a tuple from a byte range | [`Lua.StringBytes`](../../meta/template/tools-lua.lua#L328), [`Lua.Utf8Results`](../../meta/template/tools-lua.lua#L505) |
+| Read an integer in a given base | [`Lua.NumberFromText`](../../meta/template/tools-lua.lua#L368) |

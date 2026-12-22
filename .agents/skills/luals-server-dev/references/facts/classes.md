@@ -339,3 +339,10 @@
 - 局部类由未知工厂初始化，给访问器表中的成员赋值时，中间字段能显示类声明的表类型并跳转到字段注解。改写局部变量后，悬浮显示新表中的整数，未知赋值后不再跳回旧声明。
 - 同一模块返回类原型时，赋给同名实例的诊断标出 `(prototype)`。改为返回实例后诊断消失。
 - 证据：`test/feature/definition/field.lua`、`test/feature/hover.lua`、`test/feature/diagnostic-vm.lua`。
+
+## 同类原型与实例的类型检查
+
+- 本轮结果替代此前关于同名原型赋值报错及显式接收者回调为 `any` 的结论。`test/feature/diagnostic-vm.lua` 中模块直接或经泛型函数导出同名原型和实例均可赋值，换成无关类后有一条不匹配。子类原型可以传给要求基类的形参，反向返回仍有诊断。
+- `test/vm/function-context.lua` 的事件回调在冒号和显式点号调用中都得到 `integer`。`test/vm/class-factory.lua` 验证原型与实例双向相容，联合交换顺序时仍保留两份成员视图，只展示一次类名，原型上查不到仅实例持有的 `y`。
+- `test/vm/type-value.lua` 在标准库签名下验证 `@declareclass` 原型自引用、独立元表指向原型、额外构造重载和局部表的别名写入。返回值展示 `Entity`，保留原表的 `false` 和实例 getter 的整数类型。去掉 `__index` 时原表的 `flag` 仍为 `false`。
+- `test/vm/evaluation.lua` 中仅含空具名字段表的元组显示为 `[number, integer]`，附带具名字段的元组仍展示交集。

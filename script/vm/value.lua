@@ -117,6 +117,9 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
         end
         return '{}<{}>' % { assert(abstract).type, table.concat(entries, ', ') }
     end
+    if abstract?.fallback and abstract.classes then
+        return abstract.type
+    end
     local array = abstract?.array
     if array then
         return '{}[]' % { viewValue(array[1], seen, singleQuoted, multiline, true) }
@@ -164,7 +167,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
         return viewFields(entries, multiline)
     end
     local tuple = abstract?.tuple
-    if fields then
+    if fields and (not tuple or #fields > 0) then
         local entries = {}
         if multiline and tuple then
             for index = 1, tuple.n do

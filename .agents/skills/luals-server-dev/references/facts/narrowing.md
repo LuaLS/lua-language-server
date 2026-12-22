@@ -3,6 +3,19 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 开放类型排除具体类型
+
+- 断言：单参数字面量返回重载反向排除 `table` 时，`any` 保持开放；排除 `nil` 后为 `unknown`。原本可确定的联合仍会移除不可能的成员。
+- 反例：原先标准库类型测试的负分支展开为包含 `nil` 的有限联合，导致向数值转换函数传参时误报。显式含 `nil` 的联合仍需检查。
+- 证据：`test/feature/stdlib.lua`、`test/feature/diagnostic-vm.lua`、`test/vm/type-compatibility.lua`。
+
+## 终止守卫与多返回值
+
+- 断言：同一次调用返回 `[string, integer] | [nil]`，首项为假时调用外部终止函数或其局部别名，第二项由 `integer | nil` 收窄为 `integer`。反向守卫保留 `nil`。把外部声明改成普通函数或混入可返回的重载，第二项恢复 `integer | nil`。改回后再次收窄。改写首项会使关联失效。
+- 证据：`test/vm/narrowing.lua` 在同一 VM 替换外部声明。`test/feature/stdlib-text.lua` 用 Lua 5.1 至 5.5 及 LuaJIT 的标准库检查四捕获匹配和 `error` 局部别名。
+- 代码：`script/vm/flow.lua`、`script/vm/signature-pack.lua`。
+- 状态：成立。
+
 ## DM44 工厂补值与表构造器（2026-12-19）
 
 - `cdb53190f` 的固定副本中 `y3/object/runtime_object/timer.lua` 第 168 行悬浮为 `Timer | truly`，执行方法后第 171 行为 `nil | Timer | truly`。按读点核实重赋值来源后，两处均为 `Timer | truly`，只少第 171 行的一条判空。`test/feature/diagnostic-vm.lua` 中清空、可空工厂、第二个可空返回槽、未知调用及 `any` 的反例仍报告。
@@ -1392,3 +1405,10 @@
 
 - 证据见 `test/vm/narrowing.lua` 和 `test/feature/stdlib-text.lua`。输入为可空数字时，整数、浮点和空值三个重载原先不足以证明覆盖。现在按对应标签分别收窄为整数或浮点，去掉浮点重载则保留原类型。代码见 `script/vm/signature-overload.lua`。
 - `test/feature/diagnostic-vm.lua` 中给 Bucket 增加独立的重置方法后，整数与可空数字下标两处读取都额外报告判空。`script/vm/field.lua` 核对相同的隐式接收者绑定后，两条撤回，同名字段属于 Empty 时仍报告。DM44 固定副本对应的 `SpawnMonster.lua` 第 279 行与 `RaidComponent.lua` 第 267 行也撤回。
+
+## 表构造式中的前置回调
+
+- 具名回调放在表构造式的字段值中，表直接作为实参时，修复前回调捕获的前置函数仍带 `nil`。修复后，具名字段、索引字段和数组项均采用后续唯一赋值的签名，匿名回调同样生效。错误实参仍报类型不匹配。
+- 在键或值表达式中当场调用、局部函数直接调用传入表的具名成员或数组项、注册后又提前显式调用时，仍保留判空检查。
+- 实测 utility 的两个构造函数恢复联合声明后，声明、回调内调用和导出三处签名一致。判空警告从两条降至零，两个声明各保留一条 `type-assumed-initialized` 提示。
+- 证据：`test/vm/narrowing.lua`、`test/feature/diagnostic-vm.lua`。

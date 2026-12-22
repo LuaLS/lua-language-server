@@ -4,7 +4,7 @@ TEST_FRAME('', function (_, caller, scope)
     scope:buildRoots({})
     local workspace = assert(scope.roots[1])
     local meta = assert(scope.roots[2])
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local basic <close> = test.openBuiltin(scope, meta.uri / 'basic.lua')
     local first = workspace.uri / 'z/config/game.lua'
     local second = workspace.uri / 'a/config/game.lua'

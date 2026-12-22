@@ -1,6 +1,9 @@
 local jsonrpc = require 'transport.jsonrpc'
 
+---@alias Transport.Stream { read: async fun(self: table, size: 'L'|integer): string?, write: fun(self: table, data: string) }
+
 ---@class Transport
+---@field io Transport.Stdio|Transport.Socket|Transport.Stream
 local M = Class 'Transport'
 
 M.requestID = 0

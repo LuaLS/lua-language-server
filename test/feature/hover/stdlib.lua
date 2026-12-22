@@ -5,7 +5,7 @@ TEST_HOVER([[
 local function <?unpack?>(t) end
 ]], {
     'local unpack: function',
-    'function unpack<T: any[]>(t: T)\n  -> ...: T',
+    'function unpack<T: any[]>(t: T)\n  -> ...T',
 })
 
 TEST_HOVER([[
@@ -52,7 +52,7 @@ end
     local tables <close> = test.openBuiltin(scope, dir / 'table.lua')
     local strings <close> = test.openBuiltin(scope, dir / 'string.lua')
     local utf <close> = test.openBuiltin(scope, dir / 'utf8.lua')
-    local tools <close> = test.openBuiltin(scope, dir / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
     assert(scope:awaitSnapshot(uri))
     for i, label in ipairs {
         "first: 'b'", "second: nil", "middle: 'ok'",
@@ -79,7 +79,7 @@ local <?id?> = alias.id
     scope:buildRoots({})
     local dir = scope.roots[2].uri
     local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
-    local tools <close> = test.openBuiltin(scope, dir / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
     assert(scope:awaitSnapshot(uri))
     for _, i in ipairs { 2, 1, 2 } do
         local labels = {}
@@ -138,7 +138,7 @@ end
     local dir = scope.roots[2].uri
     local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
     local mathLib <close> = test.openBuiltin(scope, dir / 'math.lua')
-    local tools <close> = test.openBuiltin(scope, dir / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
     assert(scope:awaitSnapshot(uri))
     local mismatches = {}
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do

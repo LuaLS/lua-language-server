@@ -1228,12 +1228,7 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     end
     if complete and kind == 'read' and self.graphs[uri]?.implicitMethodReads[nodeId] then
         local class = ls.vm.asType(value)
-        if class?.prototype then
-            local instance = ls.vm.createType(class.type, class.classes)
-            instance.owner, instance.generation = self, self.valueGeneration
-            instance.arguments = class.arguments
-            value = instance
-        end
+        if class then value = ls.vm.instanceView(class) end
     end
     if complete and kind == 'read' and not skipNarrowing then
         local graph = assert(self:getGraph(uri))

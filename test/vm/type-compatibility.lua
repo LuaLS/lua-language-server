@@ -527,6 +527,9 @@ local function value() end
 return value
 ]]
 lt.assertEquals(ls.vm.valueType(anyMinusString.returns[1].value), 'any')
+lt.assertEquals(ls.vm.valueType(ls.vm.subtractTypes(any, nil)), 'unknown')
+lt.assertEquals(ls.vm.viewValue(ls.vm.subtractTypes(any, truly)), 'false | nil')
+lt.assertEquals(ls.vm.valueType(ls.vm.subtractTypes(any, ls.vm.falsyValue())), 'truly')
 
 local nonNilNumberFunctionType = functionValue [[
 ---@type fun(): number - nil

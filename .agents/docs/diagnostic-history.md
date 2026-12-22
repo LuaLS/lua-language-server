@@ -1,5 +1,39 @@
 # 诊断实践纪要
 
+## 泛型别名与开放类型排除
+
+`utility` 的 `big-number-y3.lua` 第 902、905 行在排除表后，曾将未注解的操作数展开成含 `nil` 的七类值。修复后两处悬浮均为 `any`，Insiders 面板这两行没有警告。工作区前后均为 57 条 Information 及以上诊断，旧 CLI 结果没有包含这两行。另以标准库与自定义重载测试正反分支和显式可空参数。Insiders 在生成的 `string.lua` 第 142 行补全模式实参，返回 `find`、`iterate`、`match` 和 `replace`。
+
+新增 `doc-type-argument-mismatch`，覆盖声明默认值、跨文件约束更新和同名别名。ZL1、DM44 客户端及 utility 的 Insiders 会话均未发现这条新警告。
+
+## 生成标准库的悬浮与返回组合
+
+utility 里从 `big-number-y3.lua` 第 247 行跳转到生成的 `string.lua` 第 268 行，原先悬浮为空。改为只在标准库文件取不到悬浮配置时使用所属工作区的设置，声明处可以看到签名和说明。试过把标准库整目录挂载到配置里，额外出现 `basic.lua` 第 258 行和 `io.lua` 第 115、116 行的三条注解诊断，故未保留。最终面板与 CLI 均为 57 条，和上轮逐条一致。
+
+调用处按整组显示 `...[string, string, string, string] | nil`。这一展示取代下节的四行可空类型，读点收窄和函数体检查不变。
+
+## 终止分支与返回值展开
+
+utility 的 `big-number-y3.lua` 第 247 行匹配四个捕获值。Insiders 悬浮按位置列出四个 `string | nil`，第 251、252、257 行分别读取 `fracPart`、`intPart`、`expPart` 时均为 `string`。未修改工程。对照同一批 86 个文件，Information 及以上诊断从 59 条变为 57 条，只移除第 251 和 257 行的 `type-need-check-nil`。重载、签名变更及反向条件见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#终止守卫与多返回值)。固定元组和变长尾项见[返回值台账](../skills/luals-server-dev/references/facts/returns.md#返回元组展开与重复元素)。
+
+## 工厂返回值和固定数字下标
+
+[结构检查的正反例](../skills/luals-server-dev/references/facts/type-check.md#工厂返回的普通表与固定数字键)覆盖普通表与 `shape` 的返回宽限、数字下标及反向元组比较。未新增配置。三个项目未改源码或配置。按 Information 以上（含本级）的文件、行列、代码和重数比较，Insiders 面板与同一会话 CLI 一致。
+
+- utility 从 62 条降为 59 条。`big-number-y3.lua` 第 150 行、`path-recoder.lua` 第 34 行和 `remote-table.lua` 第 129 行的返回值警告消失。
+- ZL1 从 36 条降为 35 条。`bob.lua` 第 1095 行可以按返回注解交付队伍信息。
+- DM44 客户端使用 `7d21dc647` 与本轮源码分别从磁盘检查相同的 1,166 个文件，343 条降为 341 条，仅减少登录响应和 `Vec3` 两处普通表返回警告。更早的 345 条快照跨过了原型修复，不能用作本轮基线。
+
+## 原型与实例共用类型身份
+
+复查[原型、实例和表形式的后备字段](../skills/luals-server-dev/references/facts/classes.md#同类原型与实例的类型检查)。原型构造的两种写法都能取得实例身份。传输层在类字段推断变完整后只显示了标准输入实现，已把外部注入的 socket 和按字节读写的适配器补到声明中。
+
+按 Insiders 同一会话对照 CLI 与问题面板，Information 以上（含本级）的文件、行、列、代码和重数一致。utility 回退业务改写后的 62 条仍在，只有 `big-number-y3.lua` 第 150 行的实际类型从 `[number, integer] & {}` 简化为 `[number, integer]`。该元表没有 `__index`。ZL1 两个工作区的 36 条未变，云端 `game.lua` 第 48 行向 `CustomEvent` 传入 `Game` 仍有警告，需另查继承声明和事件重载。
+
+## 直接传入回调表的前置局部变量
+
+utility 的构造函数已在唯一赋值处标注参数与返回值。恢复联合声明后，两个闭包读点错误地保留了初始空值。将表构造式的直接字段值关联到对应实参，沿用已有的提前执行检查和提示。详见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#表构造式中的前置回调)。
+
 ## 三个项目的 V4 迁移复查
 
 按编辑器工作区的实际设置，用同一后台会话的 `diagnostic` 对照 Insiders 问题面板。按文件、行、列、代码及重数核对 Information 以上（含本级）。utility 从 899 条降至 0，ZL1 双工作区从 165 条降至 36，DM44 客户端从 673 条降至 345，剩余均为警告。数字包含项目配置、注解、源码与服务端修复的共同影响，不能作为引擎误报率。两个客户端共 29 对警告的相对位置、代码与消息相同。

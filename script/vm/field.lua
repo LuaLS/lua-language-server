@@ -448,6 +448,9 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
             return true
         end
         local abstract = ls.vm.asType(writtenBase)
+        if abstract?.prototype and not rawequal(writtenBase, base) and context.vm.tableSources[base] then
+            return true
+        end
         if write.methodVisibility and abstract?.classes then
             local owner = graph.definitions[receiver]
             if owner and graph.classTypes[owner] and not graph.declaredInitializers[owner] and not graph.reassignedLocals[owner] then
@@ -3018,8 +3021,9 @@ end
 ---@param vm VM
 ---@param value? VM.Value
 ---@param aliasVisits? table<Uri, table<integer, true?>>
+---@param includeNumbers? boolean
 ---@return VM.RecordField[]?
-function ls.vm.getNamedRecordFields(vm, value, aliasVisits)
+function ls.vm.getNamedRecordFields(vm, value, aliasVisits, includeNumbers)
     local expanded, complete = ls.vm.expandAliases(value, aliasVisits)
     local abstract = complete and ls.vm.asType(expanded)
     if not abstract or abstract.indexer or abstract.indexers or abstract.tuple or abstract.array then
@@ -3035,12 +3039,13 @@ function ls.vm.getNamedRecordFields(vm, value, aliasVisits)
         end
         return abstract.fields
     end
-    local names = classFieldNames(vm, classes, abstract.arguments, true, aliasVisits)
-    if not names then
+    local names, _, numericKeys = classFieldNames(vm, classes, abstract.arguments, true, aliasVisits)
+    if not names or numericKeys and not includeNumbers then
         return nil
     end
     local fields = {}
-    for index, name in ipairs(names) do
+    for index = 1, #names + (numericKeys and #numericKeys or 0) do
+        local name = names[index] or numericKeys[index - #names]
         local field = classField.record(vm, classes, name, abstract.arguments, aliasVisits, nil, true, abstract.prototype)
         if not field then
             return nil

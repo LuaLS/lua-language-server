@@ -139,12 +139,13 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
     local view = options?.view
     local scope = assert(document.scope)
     local uri = document.file.uri
+    local lines, configUri = ls.feature.helper.setting(scope, uri, 'Lua.completion.displayContext')
     local text = document.text
     -- 完整关键字的片段需要最新语法树来判断块是否闭合、函数是否为声明。
     if view and not view.trigger and options?.snippetSupport ~= false then
         local word = text:sub(view.start + 1, offset)
         if (word == 'then' or word == 'function')
-        and scope.config:get(uri, 'Lua.completion.keywordSnippet') ~= 'Disable' then
+        and scope.config:get(configUri, 'Lua.completion.keywordSnippet') ~= 'Disable' then
             return {}
         end
     end
@@ -190,7 +191,7 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
     end
     local comment = not view and inComment(snapshot, offset)
     if options?.context?.triggerCharacter == '/' and not inString and not comment
-    and scope.config:get(uri, 'Lua.completion.postfix') ~= '/' then
+    and scope.config:get(configUri, 'Lua.completion.postfix') ~= '/' then
         return {}
     end
     ---@type Feature.Completion.Param
@@ -201,7 +202,7 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
         checkpoint = options?.checkpoint,
         onIncomplete = options?.onIncomplete,
         view = view,
-        showParams = scope.config:get(uri, 'Lua.completion.showParams'),
+        showParams = scope.config:get(configUri, 'Lua.completion.showParams'),
         snippetSupport = options?.snippetSupport ~= false,
         realTextOffset = offset,
         sourceTextOffset = sourceTextOffset,
@@ -223,7 +224,6 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
     if #items == 0 and not view then
         word.fallback(param, items)
     end
-    local lines = scope.config:get(uri, 'Lua.completion.displayContext')
     if lines > 0 then
         for _, item in ipairs(items) do
             if item.metadata then item.metadata.contextLines = lines end

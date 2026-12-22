@@ -633,12 +633,15 @@ return result, package.searchpath(42, '?.lua')
 
 ## S33 Custom 只读类型查询随快照更新
 
-- 断言：`c.type` 按别名声明文件解析非参数化类型。缺失与显式 `nil` 区分；递归保持未完成，声明发布、替换与撤销后不复用旧结果。
+- 断言：`lua.type` 按别名声明文件解析非参数化类型。缺失与显式 `nil` 区分；递归保持未完成，声明发布、替换与撤销后不复用旧结果。
 - 证据：`test/vm/type-value.lua`。专项与全量测试通过；目标工程语义诊断基线不可测。
 
 ## S34 Custom 值段与定义段独立执行
 
-- 断言：同一别名的值段与定义段独立保存，字符串和注释中的标记不切段。动态值段可直接读取局部 `c`；静态类型照常参与收窄。当前可信快照的定义段按顺序一次返回跳转目标，未授权、失败或无结果时不返回部分目标。
+- 断言：求值段的类型参数直接指向 `lua.args` 中同一节点。默认类型参数可引用前项。闭包保留捕获的参数，局部声明遮蔽同名参数，宿主名称不被覆盖。共享函数及其他分段不继承这些局部变量。
+- 证据：`test/vm/custom-node.lua`、`test/feature/meta-editor.lua`。`test/lsp/stdio-completion.mjs` 两次打开内置工具文件，核对 `Lua.StringBytes` 的参数悬浮、方法补全和声明位置。
+
+- 断言：同一别名的值段与定义段独立保存，字符串和注释中的标记不切段。动态值段可直接读取局部 `lua`；静态类型照常参与收窄。别名块内有同名共享函数时，求值和悬浮仍优先解析局部上下文。`c` 不再由宿主提供。见 `test/vm/custom-node.lua`、`test/feature/meta-editor.lua`。当前可信快照的定义段按顺序一次返回跳转目标，未授权、失败或无结果时不返回部分目标。
 - 证据：`test/parser/snapshot.lua`、`test/vm/type-value.lua`、`test/vm/narrowing.lua`、`test/feature/definition/init.lua`。改前分段快照用例产生解析错误；接入后专项和全量测试通过。目标工程语义诊断基线不可测。
 
 ## S35 真值泛型与空返回路径

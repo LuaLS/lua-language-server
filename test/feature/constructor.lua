@@ -24,7 +24,7 @@ builder(true)
 return item.id
 ]], function (_, uri, scope)
     scope:buildRoots({})
-    local builtin = scope.roots[2].uri / 'tools.lua'
+    local builtin = scope.roots[2].uri / 'tools-lua.lua'
     local library <close> = ls.file.setServerText(builtin, assert(ls.afs.read(builtin)))
     assert(scope:awaitSnapshot(builtin))
     local document = assert(scope:getDocument(uri))
@@ -142,7 +142,7 @@ return made.id
 ]], function (_, uri, scope)
     scope:buildRoots({})
     local root = scope.roots[1]
-    local builtin = scope.roots[2].uri / 'tools.lua'
+    local builtin = scope.roots[2].uri / 'tools-lua.lua'
     local packageUri = scope.roots[2].uri / 'package.lua'
     local library <close> = ls.file.setServerText(builtin, assert(ls.afs.read(builtin)))
     local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))

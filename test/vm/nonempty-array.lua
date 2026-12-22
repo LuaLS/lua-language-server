@@ -8,7 +8,7 @@ local function publish(uri, source)
     return ast
 end
 
-for _, name in ipairs { 'tools', 'table' } do
+for _, name in ipairs { 'tools-lua', 'table' } do
     local path = 'meta/template/' .. name .. '.lua'
     publish(path, assert(ls.fs.read(ls.env.ROOT_URI / path)))
 end

@@ -159,6 +159,7 @@ M.register {
     'unknown-cast-variable',
     'undefined-doc-name',
     'doc-type-argument-count',
+    'doc-type-argument-mismatch',
     'undefined-doc-class',
     'doc-field-no-class',
     'circle-doc-class',

@@ -81,10 +81,10 @@ I can write some Lua in a declaration file. I'll use just two keys here to keep 
 ---@meta
 
 --[[@@@ alias(transparent) Option<K>
-local key = c.args.K:literal()
-if key == 'port' then return c.type 'integer' end
-if key == 'name' then return c.type 'string' end
-return c.type 'any'
+local key = K:literal()
+if key == 'port' then return lua.type 'integer' end
+if key == 'name' then return lua.type 'string' end
+return lua.type 'any'
 ]]
 
 ---@generic K

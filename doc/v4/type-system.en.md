@@ -60,6 +60,19 @@ The target type `HasId` uses `shape`. LuaLS checks that the argument has the req
 
 A table literal can initialize a class when the target type is known. A value stored in an ordinary table variable does not gain a class identity by having the right fields. Give the constructor or factory a return type to preserve that identity.
 
+A factory can return a plain table or a `shape` instance. LuaLS checks known fields against the return type, including fixed numeric keys.
+
+```lua
+---@param id integer
+---@return Player
+local function createPlayer(id)
+    local data = { id = id }
+    return data
+end
+```
+
+Callers get a `Player`. Inside the function, `data` is still a plain table. Returning an unrelated class such as `Order` still gives a warning, even if all fields match.
+
 ### Inferred instance fields
 
 `find` can return `nil`. In `load`, check the field before using it. Other methods assume initialization succeeded, so `title` has type `string` in `show`.
@@ -101,6 +114,8 @@ end
 ```
 
 If you omit `clock`, assigning `nil` removes the key from the instance. The next read finds `Log.clock`. LuaLS uses a default only when the prototype has a single unconditional top-level assignment with a known non-nil value. Fields declared optional still need a nil check.
+
+A prototype and its instances have the same type for assignments, arguments and return values. Member access still differs. You can read `Log.clock` directly, but only instances have `started`. If the metatable passed to `setmetatable` has `__index` set to `Log`, LuaLS infers a `Log` instance.
 
 ### Wrapping a method
 
@@ -255,6 +270,24 @@ local one, two = pass(1, 'abc')  -- 1, 'abc'
 
 `T` stands for one type. `...R` in the generic list declares a sequence of types. The parameters capture the sequence and the results expand it in order. An array has an unknown length and can only expand at the end. A fixed tuple can expand in the middle. See [`string.unpack`](metaprogramming.en.md#multiple-results).
 
+A colon after `...` changes how the result type is used.
+
+```lua
+---@alias Pair fun(): ...[1, 2]
+---@alias Ones fun(): ...: 1
+---@alias Pairs fun(): ...: [1, 2]
+```
+
+`Pair` returns exactly two values, `1` followed by `2`. `Ones` returns zero or more copies of `1`. `Pairs` returns zero or more tuples. Each tuple takes one position.
+
+```lua
+local sign, digits = text:match('^([+-]?)(%d+)$')
+if not sign then error('bad input') end
+print(digits)
+```
+
+Hover over `match` to see `...[string, Lua.DigitString] | nil`. A match returns both captures. A failed match returns just `nil`. Each branch with multiple results has its own `...`. A single result shows only its type. The failure branch calls a function that never returns. By the time execution reaches `print`, both captures are present.
+
 ## Generics and utility types
 
 Use a generic when the result depends on the argument type. Each call here keeps its own type.
@@ -277,6 +310,16 @@ You can omit trailing type arguments with defaults on classes and aliases. Here 
 ---@type Pair<string>
 local names
 ```
+
+Both regular and metaprogrammed aliases can constrain type parameters. The check preserves literal types. Completion offers both choices for `Mode`.
+
+```lua
+---@alias Request<Mode: 'read' | 'write', N: integer = 1> { mode: Mode, count: N }
+---@type Request<'read'>
+local request
+```
+
+The type of `request.mode` is `'read'`. The type of `request.count` is `1`. `doc-type-argument-mismatch` marks the argument that breaks a constraint. If a default value already breaks the constraint, the warning appears on that default.
 
 If you pass too many or too few type arguments, `doc-type-argument-count` shows the expected and actual counts on the type name. Use `table` for a plain table. For an indexed table, give both the key and value types, as in `table<string, integer>`. Add the diagnostic name to `diagnostics.disable` to turn off this check.
 
@@ -390,7 +433,7 @@ V3 also used `runtime.special` for assertions, table access, metatables and prot
 | --- | --- |
 | Narrow a parameter after a normal return | `@narrow` on `assert` |
 | Write a field using a key from an argument | `@writes` on `rawset` |
-| Read a raw field or use fallback fields | `rawget`, `setmetatable` and the [utility types](../../meta/template/tools.lua) |
+| Read a raw field or use fallback fields | `rawget`, `setmetatable` and the [utility types](../../meta/template/tools-lua.lua) |
 | Forward arguments and preserve several results | Type packs and results in `pcall` and `xpcall` |
 
 ### Checking a field through a function

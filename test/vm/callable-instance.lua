@@ -1,8 +1,8 @@
 local parser = require 'parser'
 local vm = ls.vm.create(true)
 local uri = 'instance.lua'
-local library <close> = assert(io.open('meta/template/tools.lua', 'rb'))
-vm:publish('tools.lua', parser.parse(assert(library:read('a'))))
+local library <close> = assert(io.open('meta/template/tools-lua.lua', 'rb'))
+vm:publish('tools-lua.lua', parser.parse(assert(library:read('a'))))
 
 local function evaluate(code)
     local ast = parser.parse(code)

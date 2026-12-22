@@ -775,7 +775,8 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
                 if ast.kind[entry] ~= 'cat-return-entry' then
                     goto NEXT_RETURN_ENTRY
                 end
-                if not ast.data[entry] then
+                local mode = ast.data[entry]
+                if not mode then
                     local nameNode = ast.first[entry]
                     local typeNode = nameNode
                     if ast.kind[nameNode] == 'cat-entry-name' then
@@ -794,7 +795,7 @@ local function declaredSignature(vm, uri, ast, nodeId, annotation, bindings, vie
                         typed.name = ast.data[nameNode]
                     end
                     returns[#returns+1] = typed
-                elseif ast.data[entry] == 'spread' or ast.data[entry] == 'spread-optional' then
+                elseif mode == 'spread' or mode == 'spread-optional' or mode == 'variadic' or mode == 'variadic-optional' then
                     local typed = signatureEntry(vm, uri, ast, entry, generics, nil, outerBindings)
                     if not typed then
                         return nil, false
@@ -2657,11 +2658,13 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
     return results, resolved
 end
 
+---@alias VM.SignatureUnionView fun(value?: VM.Value, render?: fun(member?: VM.Value): string): string?
+
 --- 展示函数名、泛型和形参，供补全标题和完整签名复用。
 ---@param signature VM.Signature
 ---@param singleQuoted? boolean
 ---@param viewConstraint? fun(node: integer): string?
----@param viewUnion? fun(value?: VM.Value): string?
+---@param viewUnion? VM.SignatureUnionView
 ---@return string head
 ---@return string prefix
 ---@return string[] parameters
@@ -2743,12 +2746,40 @@ function ls.vm.viewSignatureHead(signature, singleQuoted, viewConstraint, viewUn
     return start .. table.concat(parameters, ', ') .. ')', start, parameters
 end
 
+---@param alternatives VM.ValuePack[]
+---@param singleQuoted? boolean
+---@param viewUnion? VM.SignatureUnionView
+---@return string
+local function viewReturnGroup(alternatives, singleQuoted, viewUnion)
+    local function render(value)
+        local tuple = ls.vm.asType(value)?.tuple
+        if not tuple then return 'nil' end
+        if tuple.n == 1 then return ls.vm.viewValue(tuple[1], singleQuoted) end
+        return '...' .. ls.vm.viewValue(value, singleQuoted)
+    end
+    local choices = ls.vm.createUnion()
+    for _, branch in ipairs(alternatives) do
+        if branch.n == 1 and branch[1] == nil then
+            choices:add(nil)
+        else
+            choices:add(ls.vm.createTuple(branch))
+        end
+    end
+    local preview = viewUnion?(choices, render)
+    if preview then return preview end
+    local parts = {}
+    for index, value in choices:each() do
+        parts[index] = render(value)
+    end
+    return table.concat(parts, ' | ')
+end
+
 --- 同时生成签名、首个形参前的文本和各形参的完整展示文本。
 ---@param signature VM.Signature
 ---@param singleQuoted? boolean
 ---@param showEmptyTable? boolean
 ---@param viewConstraint? fun(node: integer): string?
----@param viewUnion? fun(value?: VM.Value): string?
+---@param viewUnion? VM.SignatureUnionView
 ---@return string label
 ---@return string prefix
 ---@return string[] parameters
@@ -2758,10 +2789,17 @@ function ls.vm.viewSignatureParts(signature, singleQuoted, showEmptyTable, viewC
         return head, start, parameters
     end
     local lines = { head }
-    for index, entry in ipairs(signature.returns) do
+    local index = 1
+    for _, entry in ipairs(ls.vm.returnEntries(signature, true)) do
         local prefix = index == 1 and '  -> '
             or index < 10 and '  {}. ' % { index }
             or '  {} ' % { index }
+        local pack = entry.spread and entry.pack
+        if pack and pack.alternatives then
+            lines[#lines+1] = prefix .. viewReturnGroup(pack.alternatives, singleQuoted, viewUnion)
+            index = index + pack.n
+            goto CONTINUE
+        end
         local value = entry.value
         local empty = showEmptyTable and type(value) == 'table' and getmetatable(value) == nil and next(value) == nil
         local expression = entry.expression and viewConstraint and viewConstraint(entry.expression)
@@ -2770,8 +2808,12 @@ function ls.vm.viewSignatureParts(signature, singleQuoted, showEmptyTable, viewC
             or value ~= nil and ls.vm.viewValue(value, singleQuoted)
             or expression
             or entry.type
-        local label = entry.name and '{}: {}' % { entry.name, typeText } or typeText
+        local label = entry.spread and (entry.generic or entry.expression) and '...' .. typeText
+                   or entry.name and '{}: {}' % { entry.name, typeText }
+                   or typeText
         lines[#lines+1] = prefix .. label
+        index = index + 1
+        ::CONTINUE::
     end
     return table.concat(lines, '\n'), start, parameters
 end
@@ -2781,7 +2823,7 @@ end
 ---@param singleQuoted? boolean
 ---@param showEmptyTable? boolean
 ---@param viewConstraint? fun(node: integer): string?
----@param viewUnion? fun(value?: VM.Value): string?
+---@param viewUnion? VM.SignatureUnionView
 ---@return string
 function ls.vm.viewSignature(signature, singleQuoted, showEmptyTable, viewConstraint, viewUnion)
     local label = ls.vm.viewSignatureParts(signature, singleQuoted, showEmptyTable, viewConstraint, viewUnion)

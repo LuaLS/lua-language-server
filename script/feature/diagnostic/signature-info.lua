@@ -163,7 +163,7 @@ function M.returnsCount(signature)
         return nil
     end
     local count = 0
-    for _, entry in ipairs(signature.returns) do
+    for _, entry in ipairs(ls.vm.returnEntries(signature)) do
         if entry.variadic or entry.spread then
             return nil
         end
@@ -182,12 +182,13 @@ function M.returnSlots(signature)
     if signature.canInferReturns or signature.variadicReturns then
         return nil
     end
-    for _, entry in ipairs(signature.returns) do
+    local entries = ls.vm.returnEntries(signature)
+    for _, entry in ipairs(entries) do
         if entry.variadic or entry.spread then
             return nil
         end
     end
-    return #signature.returns
+    return #entries
 end
 
 --- 返回函数必须返回的数量，无法确定时为 `nil`。
@@ -199,10 +200,8 @@ function M.requiredReturns(signature)
         return nil
     end
     local count = 0
-    local limit = signature.variadicReturnPrefix or #signature.returns
-    for index = 1, limit do
-        local entry = signature.returns[index]
-        if not entry or entry.variadic or entry.spread then
+    for _, entry in ipairs(ls.vm.returnEntries(signature)) do
+        if entry.variadic or entry.spread then
             break
         end
         if not entry.optional and not M.nilable(entry) then

@@ -83,7 +83,8 @@ function M:add(value)
         literals[value] = true
     else
         for index, member in self:each() do
-            if ls.vm.sameTypeMember(member, value) then
+            if  ls.vm.sameTypeMember(member, value)
+            and (member == value or ls.vm.asType(member)?.prototype == ls.vm.asType(value)?.prototype) then
                 self[index] = ls.vm.mergeEqualFieldSources(member, value)
                 return
             end

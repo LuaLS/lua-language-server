@@ -1374,7 +1374,7 @@ return read
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local root = scope.roots[1]
-    local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools-lua.lua')
     local target = assert(ls.file.get(uri))
     ls.file.setClientText(uri, target.serverText, target.clientVersion + 1)
     local source = root.uri / 'lookup.lua'
@@ -1753,6 +1753,36 @@ expectDiagnostics([[
 ---@class Map<K, V>
 ---@type Map<string, <?Unknown?>>
 ]], { 'doc-undefined-name' }, nil, 'doc-undefined-name', true)
+
+do
+    local code = 'doc-type-argument-mismatch'
+    expectDiagnostics([[
+---@alias Wrong<T: 'open' = <?'bad'?>> true
+]], { code }, nil, code, true)
+    expectDiagnostics([[
+---@alias Invalid<T: number = <?string?>> T
+---@alias Valid<T: number = 42, U: number = T> U
+---@type Invalid | Valid
+]], { code }, nil, code, true)
+    expectDiagnostics([[
+---@alias Mode 'find'|'match'
+---@alias Capture<P: string|number, M: Mode, B: boolean = false> P
+---@type Capture<'text', 'match'> | Capture<42, 'find', true>
+---@type Capture<<?false?>, 'find'>
+---@type Capture<string, <?'typo'?>>
+---@type Capture<string, 'match', <?1?>>
+---@type Capture<any, any> | Capture<Missing, 'match'> | Capture<string>
+---@generic T
+---@param arg Capture<T, 'find'>
+]], { code, code, code }, nil, code, true)
+    expectDiagnostics([[
+---@alias Choose<T: number> T
+---@alias Choose<T: boolean> T
+---@type Choose<1> | Choose<false> | Choose<<?string?>>
+---@alias Same<T, U: T = T> U
+---@type Same<string> | Same<string, 'ok'> | Same<integer, <?false?>>
+]], { code, code }, nil, code, true)
+end
 
 do
     local code = 'doc-type-argument-count'
@@ -3202,6 +3232,15 @@ f(1)
 
 expectDiagnostics([[
 --!include type
+---@param v number|string
+local function convert(v) end
+local function compare(a)
+    if type(a) ~= 'table' then convert(a) end
+end
+]], {}, nil, 'type-param-mismatch')
+
+expectDiagnostics([[
+--!include type
 local type = type
 _ENV = nil
 
@@ -3219,7 +3258,7 @@ end
 
 local function unchecked(value)
     if type(value) ~= 'string' then
-        value = <?value?>.name or value
+        value = value.name or value
     end
     return value
 end
@@ -3230,11 +3269,18 @@ local function recast(value)
     end
     ---@cast value any
     if type(value) ~= 'string' then
-        return <?value?>.name
+        return value.name
     end
     return value
 end
-]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+---@param value string|{name: string}|nil
+local function declared(value)
+    if type(value) ~= 'string' then
+        return <?value?>.name
+    end
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 expectDiagnostics([[
 --!include type
@@ -8469,6 +8515,38 @@ f()
 ]], {})
 
 expectDiagnostics([[
+---@return ...[1, 2]
+local function f()
+    return 1, 2
+end
+f()
+]], {})
+
+expectDiagnostics([[
+---@return ...[1, 2]
+local function f()
+    return 1, <?3?>
+end
+f()
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
+expectDiagnostics([[
+---@return ...[1, 2]
+local function f()
+    <?return?> 1
+end
+f()
+]], { 'type-missing-return-value' }, nil, 'type-missing-return-value', true)
+
+expectDiagnostics([[
+---@return ...: 1
+local function f()
+    return 1, 1, <?2?>
+end
+f()
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+
+expectDiagnostics([[
 ---@return string
 ---@return ... any
 local function f()
@@ -9278,16 +9356,15 @@ do
 function Define(name) end
 local prototype = Define('Service')
 ---@type Service
-local instance = <?prototype?>
+local instance = prototype
 ---@type fun(value: string)
 local callback
 ---@type fun(value: number)
 local wrong = <?callback?>
-]], { 'type-assign-mismatch', 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
+]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
     assert(diagnostics)
-    assert(diagnostics[1].message:find('(prototype) Service', 1, true))
-    assert(diagnostics[2].message:find('string', 1, true))
-    assert(diagnostics[2].message:find('number', 1, true))
+    assert(diagnostics[1].message:find('string', 1, true))
+    assert(diagnostics[1].message:find('number', 1, true))
 end
 
 TEST_FRAME([[
@@ -9297,7 +9374,7 @@ local instance = <?require 'service'?>
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local root = scope.roots[1]
-    local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools-lua.lua')
     local source = root.uri / 'service.lua'
     root.uriSet[source] = true
     root.uriSet[uri] = true
@@ -9313,6 +9390,12 @@ local function Define(name) end
 local prototype = Define('Service')
 ---@type Service
 local instance
+---@class Unrelated
+local unrelated = {}
+---@generic T
+---@param value T
+---@return T
+local function forward(value) return value end
 return ]] .. export)
         assert(scope:awaitSnapshot(source))
         local messages = {}
@@ -9325,16 +9408,51 @@ return ]] .. export)
         lt.assertEquals(#messages, expected, export)
         if expected > 0 then
             local message = assert(messages[1])
-            assert(message:find('(prototype) Service', 1, true), message)
+            assert(message:find('Service', 1, true), message)
         end
     end
-    check('prototype', 1)
+    check('prototype', 0)
     check('instance', 0)
+    check('unrelated', 1)
+    check('forward(prototype)', 0)
+    check('forward(instance)', 0)
+    check('forward(unrelated)', 1)
+    check('prototype', 0)
     root.uriSet[source] = nil
     root.uriSet[uri] = nil
     scope.vm:publish(source, nil)
     scope.roots = {}
 end)
+
+do
+    local classes = [[
+---@declareclass name
+---@param name string
+local function define(name) end
+---@class Base
+---@field (get) id integer
+local Base = define('Base')
+---@class Service: Base
+local Service = define('Service')
+---@class Other
+local Other = define('Other')
+]]
+    expectDiagnostics(classes .. [[
+---@param target Base
+local function take(target) end
+take(Base)
+take(Service)
+take(<?Other?>)
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+    expectDiagnostics(classes .. [[
+---@return Base
+local function base() return Service end
+---@return Service
+local function self() return Service end
+---@return Service
+local function wrong() return <?Base?> end
+]], { 'type-return-mismatch' }, nil, 'type-return-mismatch', true)
+end
 
 expectDiagnostics([[
 ---@class EventBase
@@ -9486,6 +9604,25 @@ local function setup()
     run = function () end
 end
 ]], {}, nil, 'type-need-check-nil')
+
+do
+    local source = [[
+local fromNumber, fromString
+local function lookup() return fromNumber(1) end
+register({}, { lookup = lookup, parse = function () return fromString('ok') end })
+---@param n number
+---@return string
+fromNumber = function (n) return '' end
+---@param text string
+---@return string
+fromString = function (text) return text end
+]]
+    expectDiagnostics(source, {}, nil, 'type-need-check-nil')
+    expectDiagnostics(source:gsub('fromNumber, fromString', '<?fromNumber?>, <?fromString?>'),
+        { 'type-assumed-initialized', 'type-assumed-initialized' }, nil, 'type-assumed-initialized', true)
+    expectDiagnostics(source:gsub('fromNumber%(1%)', "fromNumber(<?'bad'?>)"),
+        { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+end
 
 expectDiagnostics([[
 local decode

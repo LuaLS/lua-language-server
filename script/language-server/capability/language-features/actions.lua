@@ -242,7 +242,8 @@ ls.capability.register('textDocument/codeLens', function (server, params, task) 
     end
     local converter = document:makeLSPConverter(server.positionEncoding)
     local results = {}
-    if scope.config:get(uri, 'Lua.codeLens.metaprogram') then
+    local performance, configUri = ls.feature.helper.enabled(scope, uri, 'Lua.codeLens.metaprogram')
+    if performance then
         require 'metaprogram.registry'.get(scope.vm)
         require 'metaprogram.performance'.lenses(scope.vm, uri, function (offset, title)
             results[#results+1] = {
@@ -251,7 +252,7 @@ ls.capability.register('textDocument/codeLens', function (server, params, task) 
             }
         end)
     end
-    if not scope.config:get(uri, 'Lua.codeLens.enable') then
+    if not scope.config:get(configUri, 'Lua.codeLens.enable') then
         if #results > 0 then task:resolve(results) end
         return
     end

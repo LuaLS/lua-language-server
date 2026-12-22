@@ -197,7 +197,7 @@ table.sort(ids, fun<??>)
     assert(metaRoot)
     local metaFiles = {}
     local metaUris = {
-        metaRoot.uri / 'tools.lua',
+        metaRoot.uri / 'tools-lua.lua',
         metaRoot.uri / 'basic.lua',
         metaRoot.uri / 'io.lua',
         metaRoot.uri / 'os.lua',
@@ -304,7 +304,7 @@ require 'p<??>'
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local packageUri = meta.uri / 'package.lua'
     local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
     assert(scope:awaitSnapshot(packageUri))
@@ -2212,6 +2212,38 @@ for _, declaration in ipairs {
     end)
 end
 
+for _, example in ipairs {
+    { "Capture<string, <??>>", "'find'", "'match'" },
+    { "Capture<string, 'fi<??>'>", "'find'" },
+    { "Capture<string, 'fi<??>", "'find'" },
+    { "Capture<string, '<??>", "'find'", "'match'" },
+    { "Capture<[integer, string], <??>", "'find'", "'match'" },
+    { "Capture<string, 'match', <??>>", 'false', 'true' },
+} do
+    TEST_FRAME([[
+---@alias Mode 'find' | 'match'
+---@alias Capture<P, M: Mode, B: boolean = false> P
+---@type ]] .. example[1], function (marks, uri)
+        local labels = {}
+        for _, item in ipairs(ls.feature.completion(uri, marks['?'][1][1])) do
+            if item.kind == ls.spec.CompletionItemKind.EnumMember then
+                labels[#labels+1] = item.label
+            end
+        end
+        lt.assertEquals(labels, { table.unpack(example, 2) }, example[1])
+    end)
+end
+
+TEST_FRAME([[
+---@alias Action<T: 'file', Op: 'open'|'close'> T
+---@alias Action<T: 'text', Op: 'edit'> T
+---@type Action<'text', "<??>">
+]], function (marks, uri)
+    local items = ls.feature.completion(uri, marks['?'][1][1])
+    lt.assertEquals(#items, 1)
+    lt.assertEquals(items[1].textEdit.newText, '"edit"')
+end)
+
 TEST_FRAME([[
 ---@alias Candidate string
 ---@type Can<??>didate
@@ -2882,7 +2914,7 @@ api.<??>
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local root, meta = scope.roots[1], scope.roots[2]
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local packageUri = meta.uri / 'package.lua'
     local moduleUri = root.uri / 'demo.lua'
     root.uriSet[moduleUri] = true
@@ -6617,7 +6649,7 @@ end)
 TEST_FRAME('', function (_, _, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local packageUri = meta.uri / 'package.lua'
     local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
     assert(scope:awaitSnapshot(packageUri))

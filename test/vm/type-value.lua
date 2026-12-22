@@ -354,9 +354,9 @@ return value
 expectReturnView([=[
 --[[@@@ alias Sectioned<T>
 @definition
-return c.findModules(c.text):map(c.definition)
+return lua.findModules(lua.text):map(lua.definition)
 @value
-return c.args.T
+return lua.args.T
 ]]
 ---@type Sectioned<false>
 local value
@@ -365,8 +365,8 @@ return value
 
 local dynamicTypeAlias = [=[
 --[[@@@ alias Lookup<T>
-local c = ...
-return c.type(c.args.T)
+local lua = ...
+return lua.type(lua.args.T)
 ]]
 ]=]
 
@@ -396,8 +396,8 @@ return value
     lookup('"Loop"', nil, false)
     vm:publish('types.lua', snapshot.parse [=[
 --[[@@@ alias Loop
-local c = ...
-return c.type('Loop')
+local lua = ...
+return lua.type('Loop')
 ]]
 ]=])
     lookup('"Loop"', nil, false)
@@ -425,15 +425,15 @@ end
 
 local partialAlias = [=[
 --[[@@@ alias Partial<T>
-local c = ...
+local lua = ...
 local result = {}
-for field in c.fields(c.args.T) do
-    result[#result + 1] = c.optional(field)
+for field in lua.fields(lua.args.T) do
+    result[#result + 1] = lua.optional(field)
 end
 if #result == 0 then
-    return c.args.T
+    return lua.args.T
 end
-return c.record(result)
+return lua.record(result)
 ]]
 ]=]
 
@@ -500,15 +500,15 @@ return value
 end
 
 for _, operation in ipairs {
-    'c.fields(c.args.T & c.value(nil))',
-    'c.fields(c.value(false))',
+    'lua.fields(lua.args.T & lua.value(nil))',
+    'lua.fields(lua.value(false))',
 } do
     local value, bound = evaluateReturn([=[
 ---@alias RecursiveFields RecursiveFields
 --[[@@@ alias IgnoreFields<T>
-local c = ...
+local lua = ...
 for field in {operation} do end
-return c.value(true)
+return lua.value(true)
 ]]
 ---@type IgnoreFields<RecursiveFields>
 local value
@@ -525,8 +525,8 @@ do
     local classUri = 'partial-class.lua'
     local ast = publishCode(vm, [=[
 --[[@@@ alias Partial<T>
-local c = ...
-return c.args.T
+local lua = ...
+return lua.args.T
     : chain()
         : eachField(function (field)
             return field:optional()
@@ -568,8 +568,8 @@ end
 
 local chainAlias = [=[
 --[[@@@ alias Chained<T>
-local c = ...
-return c.args.T
+local lua = ...
+return lua.args.T
     : chain()
         : every()
         : eachField(function (field)
@@ -595,9 +595,9 @@ return value
 
 expectReturnView([=[
 --[[@@@ alias Nested<A, B>
-local c = ...
-return c.args.A:every(function (node)
-    local nested = c.args.B
+local lua = ...
+return lua.args.A:every(function (node)
+    local nested = lua.args.B
         : chain()
             : every()
             : array()
@@ -611,12 +611,12 @@ return value
 ]=], '(1 | false[] | nil[])[] | (2 | false[] | nil[])[]', nil, true)
 
 for _, expression in ipairs {
-    'c.args.T:chain()',
-    'c.args.T:chain():every():eachField(function (field) return field:optional() end):result()',
+    'lua.args.T:chain()',
+    'lua.args.T:chain():every():eachField(function (field) return field:optional() end):result()',
 } do
     local value, bound = evaluateReturn([=[
 --[[@@@ alias InvalidChain<T>
-local c = ...
+local lua = ...
 return {expression}
 ]]
 ---@type InvalidChain<{input}>
@@ -631,12 +631,12 @@ end
 
 local customArrays = [=[
 --[[@@@ alias ArrayOf<T>
-local c = ...
-return c.array(c.args.T)
+local lua = ...
+return lua.array(lua.args.T)
 ]]
 --[[@@@ alias ArrayEach<T>
-local c = ...
-return c.args[1]:every(c.array)
+local lua = ...
+return lua.args[1]:every(lua.array)
 ]]
 ]=]
 
@@ -651,11 +651,11 @@ expectCustomArray('ArrayEach<nil | false>', 'nil[] | false[]')
 
 expectReturnView([=[
 --[[@@@ alias Context<T>
-local c = ...
-if array or _G or getmetatable or c.args.T.__index or c.args.T.__bor then
+local lua = ...
+if array or _G or getmetatable or lua.args.T.__index or lua.args.T.__bor then
     return value(false)
 end
-return c.array(c.value(false))
+return lua.array(lua.value(false))
 ]]
 ---@type Context<1>
 local value
@@ -663,21 +663,21 @@ return value
 ]=], 'false[]', nil, true)
 
 local incompleteArrayChecks = {
-    { 'RecursiveArrayOperand', 'c.array(c.args.T)' },
-    { '10 | RecursiveArrayOperand', 'c.args.T:every(c.array)' },
-    { '10 | 20', [[c.args.T:every(function (member)
+    { 'RecursiveArrayOperand', 'lua.array(lua.args.T)' },
+    { '10 | RecursiveArrayOperand', 'lua.args.T:every(lua.array)' },
+    { '10 | 20', [[lua.args.T:every(function (member)
     if first then
         first = false
-        return c.array(member)
+        return lua.array(member)
     end
-    return c.array(c.args.U & c.value(10))
+    return lua.array(lua.args.U & lua.value(10))
 end)]] },
 }
 for _, check in ipairs(incompleteArrayChecks) do
     local code = [=[
 ---@alias RecursiveArrayOperand IncompleteArray<RecursiveArrayOperand, nil>
 --[[@@@ alias IncompleteArray<T, U>
-local c = ...
+local lua = ...
 local first = true
 return {operation}
 ]]
@@ -713,7 +713,7 @@ do
     local code = [=[
 ---@alias UserId integer
 --[[@@@ alias(transparent, local) Identity<T>
-return c.args.T
+return lua.args.T
 ]]
 ---@type Identity<UserId>
 local result
@@ -727,7 +727,7 @@ return result
     local disabled = evaluateReturn(code)
     lt.assertEquals(ls.vm.viewValue(disabled), 'any')
     lt.assertEquals(ls.vm.viewBoundValue(disabled), 'Identity<UserId>')
-    local unresolved = evaluateReturn((code:gsub('return c.args.T', 'return nil')), nil, true)
+    local unresolved = evaluateReturn((code:gsub('return lua.args.T', 'return nil')), nil, true)
     lt.assertEquals(ls.vm.viewValue(unresolved), 'any')
     lt.assertEquals(ls.vm.viewBoundValue(unresolved), 'Identity<UserId>')
     local _, resolved = ls.vm.expandAliases(unresolved)
@@ -1547,17 +1547,17 @@ return value
 
 local treeAlias = [=[
 --[[@@@ alias Schema<T>
-local c = ...
+local lua = ...
 if cache.node then
-    if cache.node:addField(c.field('late', c.type 'string')) then return c.type 'boolean' end
+    if cache.node:addField(lua.field('late', lua.type 'string')) then return lua.type 'boolean' end
     return cache.root
 end
-local node = c.table { id = c.type 'integer' }
-local other = c.table { id = c.type 'string', owner = node }
-node:addField(c.field('children', c.array(node)))
-node:addField(c.field('order', other))
+local node = lua.table { id = lua.type 'integer' }
+local other = lua.table { id = lua.type 'string', owner = node }
+node:addField(lua.field('children', lua.array(node)))
+node:addField(lua.field('order', other))
 cache.node = node
-cache.root = c.table { User = node, Order = other }
+cache.root = lua.table { User = node, Order = other }
 return cache.root
 ]]
 ]=]
@@ -1588,7 +1588,7 @@ end
 
 local fallback = [=[
 --[[@@@ alias(transparent) Inherit<T, F>
-return c.fallback(c.args.T, c.args.F)
+return lua.fallback(lua.args.T, lua.args.F)
 ]]
 ---@generic T, F
 ---@param first T
@@ -1623,7 +1623,7 @@ do
     local template = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/basic.lua'))
     local basic = New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(template)
     vm:publish('basic', snapshot.parse(basic))
-    local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools.lua'))
+    local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools-lua.lua'))
     vm:publish('tools', snapshot.parse(tools))
     local function checkResult(expected, expression)
         local value, ready = vm:getMainReturn('main')
@@ -1687,7 +1687,14 @@ local t
         return result
     end
     local measured = titles()
-    lt.assertEquals(#measured, 2)
+    local executed = performance.aliasEntries(vm, 'tools')
+    lt.assertEquals(#executed, 2)
+    local active = 0
+    for _, title in ipairs(measured) do
+        if not title:find('Executions 0 |', 1, true) then active = active + 1 end
+    end
+    lt.assertEquals(active, #executed)
+    assert(#measured > active)
     require 'metaprogram.registry'.invalidate(vm)
     lt.assertEquals(titles(), measured)
     vm:publish('table-extension', snapshot.parse [[
@@ -1759,6 +1766,52 @@ return cmd
     local command, ready = vm:getMainReturn('proto')
     lt.assertEquals(ready, true)
     lt.assertEquals(ls.vm.canCast(command, (ls.vm.evaluateNamedType(vm, 'proto', 'Command'))), true)
+    local function checkFactory(body, expected, overload)
+        local code = [[
+---@generic T
+---@declareclass name
+---@param name `T`
+---@return T
+local function define(name) end
+---@class Other
+local Other = {}
+---@class Entity
+---@field (get) id integer
+]] .. (overload or '') .. [[
+local E = define('Entity')
+]] .. body
+        vm:publish('main', snapshot.parse(code))
+        local value, complete = vm:getMainReturn('main')
+        assert(complete, code)
+        local result, resolved = ls.vm.expandAliases(value)
+        local class = ls.vm.asType(result)
+        assert(resolved and class and not class.prototype, code)
+        lt.assertEquals(ls.vm.viewValue(value), expected, code)
+        lt.assertEquals(ls.vm.evaluateTypeField(vm, result, 'flag', 'main'), false)
+        if expected == 'Entity' then
+            local entity = ls.vm.evaluateNamedType(vm, 'main', 'Entity')
+            local other = ls.vm.evaluateNamedType(vm, 'main', 'Other')
+            lt.assertEquals(ls.vm.canCast(result, entity), true, code)
+            lt.assertEquals(ls.vm.canCast(result, other), false, code)
+            lt.assertEquals(ls.vm.viewValue((ls.vm.evaluateTypeField(vm, result, 'id', 'main'))), 'integer')
+        end
+    end
+    local selfIndex = [[
+E.__index = E
+return setmetatable({ flag = false }, E)
+]]
+    checkFactory(selfIndex, 'Entity')
+    checkFactory('return setmetatable({ flag = false }, { __index = E })', 'Entity')
+    checkFactory('return setmetatable({ flag = false }, E)', '{ flag: false }')
+    checkFactory([[
+E.__index = E
+local original = { flag = true }
+local alias = original
+alias.flag = false
+return setmetatable(original, E)
+]], 'Entity')
+    checkFactory(selfIndex, 'Entity', '---@overload fun(): Entity\n')
+    checkFactory(selfIndex, 'Entity')
     local function instance(expression, expected)
         local code = [[
 ---@class Vector
@@ -1844,7 +1897,7 @@ end
 
 local generatedTuple = [=[
 --[[@@@ alias(transparent) Results<T>
-return c.tuple { c.args.T, c.value(nil), c.type 'string' }
+return lua.tuple { lua.args.T, lua.value(nil), lua.type 'string' }
 ]]
 ---@type fun<T>(v: T): (...Results<T>, boolean)
 local decode
@@ -1857,9 +1910,11 @@ end
 
 do
     local vm = ls.vm.create(true)
-    local template = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/string.lua'))
-    local code = New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(template)
-    vm:publish('lib', snapshot.parse(code))
+    local builder = New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8')
+    for _, name in ipairs { 'string', 'tools-lua' } do
+        local template = assert(ls.fs.read(ls.env.ROOT_URI / ('meta/template/{}.lua' % { name })))
+        vm:publish(name, snapshot.parse(builder:compileFile(template)))
+    end
     local ast = publishCode(vm, [[
 local i, f, s, z, offset = string.unpack('<!4I2xXifc4z', bytes)
 local j, nextPos = string.unpack('d', bytes)

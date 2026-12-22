@@ -17,9 +17,12 @@ local function accepts(signature, index, actual, vm, uri, node, comparisons)
     if signature.canInferReturns then
         return true
     end
-    local entry = signature.returns[index]
+    local entries = signature.returns
+    local entry = entries[index]
     if not entry then
-        return true
+        local tail = entries[#entries]
+        if not tail?.variadic and not tail?.spread then return true end
+        entry = tail
     end
     local expect, view, hasExpected = info.expectedSlot(vm, uri, signature, entry)
     if not hasExpected then
@@ -89,6 +92,7 @@ end
 local function returnTypeMismatchProvider(param, callback)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
+    local comparisons = ls.util.tableMerge({ returnSlot = true }, param.comparisons or {})
     local checkpoint = ls.await.step(500)
     local beforeQuery = ls.await.step(1)
     for _, node in ipairs(param.nodes['function'] or {}) do
@@ -97,6 +101,11 @@ local function returnTypeMismatchProvider(param, callback)
         local value = vm:evaluate(uri, node)
         local signatures = {}
         info.each(value, function (signature)
+            local entries = ls.vm.returnEntries(signature)
+            if entries ~= signature.returns then
+                signature = ls.util.tableMerge({}, signature)
+                signature.returns = entries
+            end
             signatures[#signatures+1] = signature
         end)
         if #signatures > 0 then
@@ -114,7 +123,7 @@ local function returnTypeMismatchProvider(param, callback)
                             local expectedView, detail, fieldView, ambiguous
                             for _, signature in ipairs(signatures) do
                                 checkpoint()
-                                local accepted, view, mismatch = accepts(signature, index, slot.value, vm, uri, slot.node, param.comparisons)
+                                local accepted, view, mismatch = accepts(signature, index, slot.value, vm, uri, slot.node, comparisons)
                                 if accepted then
                                     rejected = false
                                     break

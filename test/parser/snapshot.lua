@@ -821,9 +821,9 @@ return args[1] | args[2]
 }
 
 TEST [=[--[[@@@ alias(local, transparent) VisibleResult
-return c.value(false)
+return lua.value(false)
 ]]]=] {
-    tree = { kind = 'chunk', { kind = 'cat-alias', data = '\nreturn c.value(false)\n',
+    tree = { kind = 'chunk', { kind = 'cat-alias', data = '\nreturn lua.value(false)\n',
         { kind = 'cat-attributes',
             { kind = 'cat-attribute', data = 'local' },
             { kind = 'cat-attribute', data = 'transparent' },
@@ -833,7 +833,7 @@ return c.value(false)
 }
 
 TEST [=[--[[@@@ alias(unknown, transparent) Ignored
-return c.value(false)
+return lua.value(false)
 ]]]=] {
     tree = { kind = 'chunk', { kind = 'cat-block' } },
 }
@@ -857,7 +857,7 @@ local text = [[
 --[[
 @definition
 ]]
-return c.value(text)
+return lua.value(text)
 @definition
 return {}
 ]=]
@@ -875,7 +875,7 @@ return { { label = 'item' } }
     local both = assert(ast.first[ast.root])
     local static = assert(ast.next[both])
     lt.assertEquals(ast.kind[both], 'cat-alias')
-    lt.assertEquals(ast.data[both], 'local text = [[\n@definition\n]]\n--[[\n@definition\n]]\nreturn c.value(text)\n')
+    lt.assertEquals(ast.data[both], 'local text = [[\n@definition\n]]\n--[[\n@definition\n]]\nreturn lua.value(text)\n')
     lt.assertEquals(ast.customSections[both]?.definition, 'return {}\n')
     lt.assertEquals(ast.kind[static], 'cat-alias')
     lt.assertEquals(ast.data[static], nil)
@@ -888,10 +888,10 @@ return { { label = 'item' } }
 end
 
 for _, block in ipairs {
-    'alias Static string\nreturn c.value(1)',
-    'alias Static string\n@value\nreturn c.value(1)',
-    'alias Mixed\nreturn c.value(1)\n@definition\nreturn {}',
-    'alias Duplicate\n@value\nreturn c.value(1)\n@value\nreturn c.value(2)',
+    'alias Static string\nreturn lua.value(1)',
+    'alias Static string\n@value\nreturn lua.value(1)',
+    'alias Mixed\nreturn lua.value(1)\n@definition\nreturn {}',
+    'alias Duplicate\n@value\nreturn lua.value(1)\n@value\nreturn lua.value(2)',
 } do
     local ast = snapshot.parse('--[[@@@ ' .. block .. '\n]]')
     lt.assertEquals(ast.errors[1].code, 'invalid-custom-alias-section')

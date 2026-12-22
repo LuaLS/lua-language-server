@@ -297,7 +297,7 @@ local function define(name) end
 local bus = define('Bus')
 ]]
     expectInput(events .. "bus:on('ready', function(input) return input end)", 'integer')
-    expectInput(events .. "bus.on(bus, 'ready', function(input) return input end)", 'any')
+    expectInput(events .. "bus.on(bus, 'ready', function(input) return input end)", 'integer')
     local direct = events:gsub('Bus: BaseBus', 'Bus\n---@field on fun(self: self, event: "reset", callback: fun(data: boolean))')
     expectInput(direct .. "bus:on('reset', function(input) return input end)", 'boolean')
 end

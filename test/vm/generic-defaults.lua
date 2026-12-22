@@ -50,7 +50,7 @@ check(typed('Pair<string, false>', '---@alias Pair<A, B = A> B'), 'false')
 check(typed('Empty', '---@alias Empty<T = never> T'), 'never')
 check(typed('Box', [=[
 --[[@@@ alias Box<A = false, B = A>
-return c.args.B
+return lua.args.B
 ]]
 ]=]), 'false')
 check(typed('Box', [=[
@@ -110,7 +110,7 @@ check(typed('Result<integer, string>', [[
 local ordinary = '---@alias Choice<T, U = string> U\n'
 local custom = [=[
 --[[@@@ alias Choice<T, U = false>
-return c.args.U
+return lua.args.U
 ]]
 ]=]
 for _, declarations in ipairs { ordinary .. custom, custom .. ordinary } do

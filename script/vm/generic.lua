@@ -52,29 +52,34 @@ end
 
 ---@param ast LuaParser.Ast
 ---@param group? integer
----@param allowConstraints? boolean
+---@param mode? 'allow'|'collect'
 ---@return string[]? parameters
 ---@return table<integer, integer>? defaults
-local function genericParameterNames(ast, group, allowConstraints)
+---@return table<integer, integer>? constraints
+local function genericParameterNames(ast, group, mode)
     if ast.kind[group] ~= 'cat-generics' then
         return nil
     end
     local parameters = {}
-    local defaults
+    local defaults, constraints
     local entry = ast.first[group]
     while entry do
         local name, constraint, default = ls.vm.genericParameter(ast, entry)
-        if ast.kind[ast.first[entry]] ~= 'cat-entry-name' or constraint and not allowConstraints then
+        if ast.kind[ast.first[entry]] ~= 'cat-entry-name' or constraint and not mode then
             return nil
         end
         parameters[#parameters+1] = name
+        if constraint and mode == 'collect' then
+            constraints = constraints or {}
+            constraints[#parameters] = constraint
+        end
         if default then
             defaults = defaults or {}
             defaults[#parameters] = default
         end
         entry = ast.next[entry]
     end
-    return parameters, defaults
+    return parameters, defaults, constraints
 end
 
 local function acceptsArity(parameters, defaults, arity)
@@ -129,7 +134,7 @@ end
 local function genericParameters(vm, declaration)
     local ast = assert(vm.files[declaration.uri])
     local group = declarationBody(ast, declaration.node)
-    return genericParameterNames(ast, group, true)
+    return genericParameterNames(ast, group, 'allow')
 end
 
 ---@param vm VM
@@ -139,10 +144,10 @@ end
 local function genericAliasParameters(vm, declaration)
     local ast = assert(vm.files[declaration.uri])
     local group = genericAliasBody(ast, declaration.node)
-    return genericParameterNames(ast, group)
+    return genericParameterNames(ast, group, 'allow')
 end
 
----@alias VM.TypeArgumentRange { min: integer, max: integer }
+---@alias VM.TypeArgumentRange { min: integer, max: integer, constrained?: boolean }
 
 --- 取得可见类型声明允许的实参数量，未定义时返回 nil，无法确定时返回空列表。
 ---@param vm VM
@@ -163,19 +168,21 @@ function ls.vm.typeArgumentRanges(vm, uri, name)
             group = genericAliasBody(ast, declaration.node)
         end
         local min, max = 0, 0
+        local constrained
         if ast.kind[group] == 'cat-generics' then
             local entry = ast.first[group]
             while entry do
                 if ast.data[entry] == 'pack' or ast.kind[ast.first[entry]] ~= 'cat-entry-name' then
                     return {}
                 end
-                local default = select(3, ls.vm.genericParameter(ast, entry))
+                local _, constraint, default = ls.vm.genericParameter(ast, entry)
+                if not isClass and constraint then constrained = true end
                 max = max + 1
                 if not default then min = max end
                 entry = ast.next[entry]
             end
         end
-        ranges[#ranges+1] = { min = min, max = max }
+        ranges[#ranges+1] = { min = min, max = max, constrained = constrained }
     end
     return ranges
 end
@@ -197,7 +204,7 @@ local function genericClassDeclaration(vm, uri, name)
     return declaration, genericParameterNames(ast, declarationBody(ast, declaration.node))
 end
 
----@alias VM.GenericAliasDeclaration { declaration: VM.TypeDeclaration, parameters: string[], defaults?: table<integer, integer> }
+---@alias VM.GenericAliasDeclaration { declaration: VM.TypeDeclaration, parameters: string[], defaults?: table<integer, integer>, constraints?: table<integer, integer> }
 
 --- 解析泛型别名声明及其形参名称。
 ---@param vm VM
@@ -215,31 +222,250 @@ local function genericAliasDeclarations(vm, uri, name, arity, declarations)
         end
     end
     local result = {}
-    local best
     for _, declaration in ipairs(declarations) do
         local ast = assert(vm.files[declaration.uri])
         local group = genericAliasBody(ast, declaration.node)
-        local parameters, defaults
+        local parameters, defaults, constraints
         if group then
-            parameters, defaults = genericParameterNames(ast, group)
+            parameters, defaults, constraints = genericParameterNames(ast, group, 'collect')
         elseif arity == 0 then
             parameters = {}
         end
         if parameters and acceptsArity(parameters, defaults, arity) then
-            local cost = #parameters - arity
-            if not best or cost < best then
-                best = cost
-                result = {}
-            end
-            if cost == best then
-                result[#result+1] = { declaration = declaration, parameters = parameters, defaults = defaults }
-            end
+            result[#result+1] = {
+                declaration = declaration, parameters = parameters, defaults = defaults, constraints = constraints,
+            }
         end
     end
     if #result == 0 then
         return nil
     end
     return result
+end
+
+---@alias VM.AliasMismatch { index: integer, expected?: VM.Value, actual?: VM.Value }
+
+local function unbound(value)
+    local t = ls.vm.asType(value)
+    if t then
+        return not t.classes and not t.aliases and not ls.vm.isBasicType(t.type)
+    end
+    local members = ls.vm.asUnion(value)
+    if members then
+        for _, member in members:each() do
+            if unbound(member) then return true end
+        end
+    end
+    return false
+end
+
+local function mismatchAt(index, actual, expected, seen)
+    local source, known = ls.vm.expandAliases(actual, seen)
+    if not known or unbound(source) then return nil end
+    local target, resolved = ls.vm.expandAliases(expected, seen)
+    if not resolved or unbound(target) then return nil end
+    if ls.vm.canCast(source, target) == false then
+        return { index = index, actual = actual, expected = expected }
+    end
+    return nil
+end
+
+---@param vm VM
+---@param candidate VM.GenericAliasDeclaration
+---@param arguments VM.ValuePack
+---@param seen table
+---@param callUri? Uri
+---@param signature? VM.Signature
+---@return boolean?
+---@return VM.AliasMismatch?
+local function checkAlias(vm, candidate, arguments, seen, callUri, signature)
+    local declaration = candidate.declaration
+    local uri, id = declaration.uri, declaration.node
+    local visited = seen[uri] or {}
+    if visited[id] then return nil end
+    seen[uri] = visited
+    visited[id] = true
+    local bindings, values = bindTypeArguments(vm, uri, candidate.parameters, candidate.defaults, arguments, seen, callUri)
+    if not bindings or not values then
+        visited[id] = nil
+        return nil
+    end
+    for index = 1, values.n do
+        local constraint = candidate.constraints?[index]
+        if constraint then
+            local expected, complete = ls.vm.evaluateType(vm, uri, constraint, seen, bindings, callUri)
+            if not complete then
+                visited[id] = nil
+                return nil
+            end
+            local mismatch = mismatchAt(index, values[index], expected, seen)
+            if mismatch then
+                visited[id] = nil
+                return false, mismatch
+            end
+            if signature and index <= arguments.n then
+                signature.parameters[index] = { type = ls.vm.valueType(expected), value = expected }
+            end
+        end
+    end
+    visited[id] = nil
+    return true
+end
+
+--- 按类型实参及默认值筛选同名别名，约束只参与匹配，保留实参原值。
+---@param vm VM
+---@param candidates VM.GenericAliasDeclaration[]
+---@param arguments VM.ValuePack
+---@param seen? table<Uri, table<integer, true?>>
+---@param callUri? Uri
+---@return VM.GenericAliasDeclaration[]?
+---@return VM.AliasMismatch?
+local function filterAliases(vm, candidates, arguments, seen, callUri)
+    if #candidates == 1 then
+        local only = candidates[1]
+        if only.constraints then
+            local valid, mismatch = checkAlias(vm, only, arguments, seen or {}, callUri)
+            if not valid then return nil, mismatch end
+        end
+        return candidates
+    end
+    seen = seen or {}
+    local signatures, owners = {}, {}
+    local best, mismatch
+    for _, candidate in ipairs(candidates) do
+        local cost = #candidate.parameters - arguments.n
+        if best and cost > best then goto continue end
+        ---@type VM.Signature
+        local signature = { parameters = {}, returns = {}, generics = {} }
+        if candidate.constraints then
+            local valid, failure = checkAlias(vm, candidate, arguments, seen, callUri, signature)
+            if valid == nil then return nil end
+            if not valid then
+                if failure and (not mismatch or failure.index > mismatch.index) then mismatch = failure end
+                goto continue
+            end
+        end
+        if best and cost < best then signatures = {} end
+        best = cost
+        for i = 1, arguments.n do
+            signature.parameters[i] = signature.parameters[i] or { type = 'any', value = ls.vm.typeValue('any') }
+        end
+        signatures[#signatures+1] = signature
+        owners[signature] = candidate
+        ::continue::
+    end
+    if #signatures == 0 then return nil, mismatch end
+    local selected = ls.vm.selectOverloadSignatures(signatures, arguments)
+    if not selected then return nil end
+    local result = {}
+    for i, signature in ipairs(selected) do
+        result[i] = owners[signature]
+    end
+    return result
+end
+
+local function selectAliases(vm, candidates, arguments, seen, callUri)
+    local selected, mismatch = filterAliases(vm, candidates, arguments, seen, callUri)
+    if not selected then return nil, mismatch end
+    local declarations = {}
+    for index, candidate in ipairs(selected) do
+        declarations[index] = candidate.declaration
+    end
+    return declarations
+end
+
+--- 检查声明中可独立确定的默认类型，依赖实参的约束在实例化时检查。
+---@param vm VM
+---@param uri Uri
+---@param alias integer
+---@param report fun(node: integer, name: string, mismatch: VM.AliasMismatch)
+function ls.vm.checkAliasDefaults(vm, uri, alias, report)
+    local ast = assert(vm.files[uri])
+    local group = genericAliasBody(ast, alias)
+    if not group then return end
+    local entry, index = ast.first[group], 0
+    while entry do
+        local _, constraint, default = ls.vm.genericParameter(ast, entry)
+        index = index + 1
+        if constraint and default then
+            local seen = { [uri] = { [alias] = true } }
+            local actual, known = ls.vm.evaluateType(vm, uri, default, seen)
+            local expected, resolved = ls.vm.evaluateType(vm, uri, constraint, seen)
+            if known and resolved then
+                local mismatch = mismatchAt(index, actual, expected, seen)
+                if mismatch then
+                    local name = ast.first[alias]
+                    if ast.kind[name] == 'cat-attributes' then name = ast.next[name] end
+                    report(default, ast.data[name], mismatch)
+                end
+            end
+        end
+        entry = ast.next[entry]
+    end
+end
+
+--- 检查已写全的别名实参，只有全部可用声明都不匹配时才返回差异。
+---@param vm VM
+---@param uri Uri
+---@param head integer
+---@param arity integer
+---@return VM.AliasMismatch?
+---@return integer? node
+function ls.vm.aliasArgumentMismatch(vm, uri, head, arity)
+    local ast = assert(vm.files[uri])
+    local candidates = genericAliasDeclarations(vm, uri, ast.data[head], arity)
+    if not candidates then return nil end
+    local arguments = { n = arity }
+    local node = ast.next[head]
+    for index = 1, arity do
+        local value, complete = ls.vm.evaluateType(vm, uri, node)
+        if not complete then return nil end
+        arguments[index] = value
+        node = ast.next[node]
+    end
+    local _, mismatch = filterAliases(vm, candidates, arguments)
+    if not mismatch or mismatch.index > arity then return nil end
+    node = head
+    for _ = 1, mismatch.index do node = ast.next[node] end
+    return mismatch, node
+end
+
+--- 按已填写的实参解析当前别名参数的约束，供注解补全使用。
+---@param vm VM
+---@param uri Uri
+---@param head integer
+---@param index integer
+---@return VM.Union?
+function ls.vm.aliasArgumentConstraints(vm, uri, head, index)
+    local ast = assert(vm.files[uri])
+    local declarations, isClass = vm:getTypeDeclarations(uri, ast.data[head])
+    if isClass then return nil end
+    local values = ls.vm.createUnion()
+    for _, declaration in ipairs(declarations) do
+        local target = assert(vm.files[declaration.uri])
+        local group = genericAliasBody(target, declaration.node)
+        local names, _, constraints = genericParameterNames(target, group, 'collect')
+        if not names or not constraints?[index] then goto continue end
+        local bindings = {}
+        local node = ast.next[head]
+        for i = 1, index - 1 do
+            local value, complete = ls.vm.evaluateType(vm, uri, node)
+            if not complete then goto continue end
+            if constraints[i] then
+                local expected, known = ls.vm.evaluateType(vm, declaration.uri, constraints[i], {}, bindings)
+                if known and mismatchAt(i, value, expected, {}) then goto continue end
+            end
+            bindings[names[i]] = { value, n = 1 }
+            node = ast.next[node]
+        end
+        local value, complete = ls.vm.evaluateType(vm, declaration.uri, constraints[index], {}, bindings)
+        if complete then
+            local expanded, resolved = ls.vm.expandAliases(value)
+            if resolved then values:add(expanded) end
+        end
+        ::continue::
+    end
+    if values.n > 0 then return values end
 end
 
 --- 取得泛型类唯一索引字段中的键和值形参名。
@@ -441,6 +667,8 @@ end
 ---@field genericClassDeclaration fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?, table<integer, integer>?
 ---@field genericParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?, table<integer, integer>?
 ---@field genericClassIndexField fun(vm: VM, declaration: VM.TypeDeclaration): string?, string?
+---@field filterAliases fun(vm: VM, candidates: VM.GenericAliasDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.GenericAliasDeclaration[]?, VM.AliasMismatch?
+---@field selectAliases fun(vm: VM, candidates: VM.GenericAliasDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.TypeDeclaration[]?, VM.AliasMismatch?
 ---@field genericAliasDeclarations fun(vm: VM, uri: Uri, name: string, arity: integer, declarations?: VM.TypeDeclaration[]): VM.GenericAliasDeclaration[]?
 ---@field genericAliasParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?, table<integer, integer>?
 return {
@@ -453,6 +681,8 @@ return {
     genericClassDeclaration = genericClassDeclaration,
     genericParameters = genericParameters,
     genericClassIndexField = genericClassIndexField,
+    filterAliases = filterAliases,
+    selectAliases = selectAliases,
     genericAliasDeclarations = genericAliasDeclarations,
     genericAliasParameters = genericAliasParameters,
 }

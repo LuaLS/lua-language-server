@@ -169,7 +169,7 @@ return function (TEST, expectRange)
 	checkType('async fun<T1: table, T2>(a: T1, ...: T2): (T2[], desc: string, ...: T1)',
 		asyncFunc(node('cat-generics', nil, generic('T1', name('table')), generic('T2')),
 			params(param('a', name('T1')), vararg(name('T2'))),
-			results(result(array('T2')), result(key('desc'), name('string')), spread(name('T1')))))
+			results(result(array('T2')), result(key('desc'), name('string')), node('cat-return', 'variadic', key('...'), name('T1')))))
 
 	do
 		local group = [[

@@ -143,9 +143,9 @@ for _, cost in ipairs { 60000, 110000, 60000 } do
 end
 local results = diagnostics()
 lt.assertEquals(results[1].start, 3)
-lt.assertEquals(results[1].message, '初始化单次协程运行时间最高 50.001 ms，超过 50 ms 共 1 次。')
+lt.assertEquals(results[1].message, 'Initialization peak CPU time was 50.001 ms. Executions over 50 ms: 1.')
 lt.assertEquals(results[2].start, 9)
-lt.assertEquals(results[2].message, '回调单次协程运行时间最高 110.000 ms，超过 50 ms 共 3 次。')
+lt.assertEquals(results[2].message, 'Callback peak CPU time was 110.000 ms. Executions over 50 ms: 3.')
 measure('callback', 0)
 lt.assertEquals(diagnostics(), results)
 

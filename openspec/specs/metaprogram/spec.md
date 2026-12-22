@@ -82,7 +82,23 @@
 
 ### Requirement: 类型节点统一提供查询与变换方法
 
-别名求值时，宿主 SHALL 以 `Node` 提供类型实参、构造结果和查询结果。`Node` SHALL 提供 `get`、`len`、`literal`、`valueType`、`fields`、`array`、`raw`、`fallback` 和 `signature`。`Field` SHALL 提供 `optional`、`required`、`readonly` 和 `matchesKey`。上下文 `c` SHALL 保留类型实参、节点构造、类型名解析和工作区查询，以及原有查询与变换函数的兼容入口。
+别名求值时，宿主 SHALL 以 `Node` 提供类型实参、构造结果和查询结果。`Node` SHALL 提供 `get`、`len`、`literal`、`valueType`、`fields`、`array`、`raw`、`fallback` 和 `signature`。`Field` SHALL 提供 `optional`、`required`、`readonly` 和 `matchesKey`。上下文 `lua` SHALL 保留类型实参、节点构造、类型名解析和工作区查询，以及原有查询与变换函数的兼容入口。
+
+#### Scenario: 别名上下文使用唯一的注入名称
+- **WHEN** 作者编辑或执行别名的求值、定义、悬浮或补全分段
+- **THEN** 宿主 SHALL 注入 `lua` 并按分段提供成员。执行、补全与悬浮 SHALL 优先使用该局部上下文而非同名共享函数
+- **AND** 宿主 SHALL NOT 注入或建议旧上下文名 `c`。用户显式声明的局部变量仍按正常词法规则解析
+
+#### Scenario: 别名求值段直接使用类型参数
+- **WHEN** 作者在别名求值段使用可作为 Lua 标识符且不与宿主名称冲突的类型参数
+- **THEN** 该名称 SHALL 作为局部 `Node` 绑定到本次实参或默认值，与 `lua.args` 按名称和按位置读取的节点相同
+- **AND** 同名局部声明 SHALL 按词法作用域遮蔽该名称。其他分段及共享函数 SHALL NOT 继承该局部绑定
+- **AND** 宿主保留名称 SHALL 维持原有含义，同名类型参数 SHALL 仍可通过 `lua.args` 访问
+
+#### Scenario: 编辑求值段中的类型参数
+- **WHEN** 作者在项目声明文件或生成的内置工具文件中编辑别名求值段
+- **THEN** 编辑器 SHALL 按作用域补全类型参数及其节点方法，悬浮 SHALL 显示 `Node`，跳转定义 SHALL 定位到别名头中的参数
+- **AND** 工作区外的内置文件缺少自身配置时，补全 SHALL 使用所属工作区的设置
 
 #### Scenario: 按键读取元组、数组和记录
 - **GIVEN** 一个含有整数和显式 `nil` 的二元组、一个整数数组和一个具有 `get` 字段的记录
@@ -98,7 +114,7 @@
 - **AND** 已知的空值 SHALL 以字符串 `nil` 表示。无法完成求值时 SHALL 返回空值
 
 #### Scenario: 变换字段并复用结果
-- **WHEN** 对 `fields` 枚举或 `c.field` 构造的字段连续应用只读、可选和必填变换
+- **WHEN** 对 `fields` 枚举或 `lua.field` 构造的字段连续应用只读、可选和必填变换
 - **THEN** 每次变换 SHALL 返回保留其余属性及定义来源的副本，输入字段 SHALL 保持不变
 - **AND** 方法与旧上下文函数生成的字段 SHALL 能交给同一记录构造器使用
 
@@ -131,6 +147,12 @@
 - **THEN** 两者 SHALL 按相同的原表优先规则提供字段类型和定义来源
 - **AND** 构造返回类型本身 SHALL NOT 向原实参及其别名写入后备字段
 
+#### Scenario: 元表与普通字段后备来源独立
+- **GIVEN** 一张元表提供元方法和普通工厂方法，原表没有这些成员
+- **WHEN** 元表未提供 `__index` 或其 `__index` 指向另一张表
+- **THEN** 返回类型 SHALL 保留元表本身作为元方法来源。普通字段读取和补全 SHALL NOT 仅因工厂方法存在于元表上而提供该成员
+- **AND** 普通字段查询 SHALL 仍以原表优先，按 `__index` 查找缺少的成员。原始读取 SHALL 只查询原表
+
 #### Scenario: 普通交集保留原有行为
 - **GIVEN** 两个记录的同名字段分别为 `boolean` 和 `string`
 - **WHEN** 一个声明显式返回两者的交集，另一个用前者作原表、后者作后备类型
@@ -145,6 +167,12 @@
 - **WHEN** 分别用这两个元表调用 `setmetatable`，并将两个返回值传给要求 `Player` 实例的形参
 - **THEN** 两次传参 SHALL 均通过类身份检查
 - **AND** 原始普通表及其已有别名 SHALL NOT 因调用本身获得 `Player` 身份
+
+#### Scenario: 类工厂的原型作为字段后备来源
+- **GIVEN** `@declareclass` 工厂返回类原型，元表的 `__index` 指向该原型
+- **WHEN** 用新建的表或已经写入字段的局部表构造对象
+- **THEN** 返回值 SHALL 展示该类名，提供实例读取属性和原表字段。对原型的写入 SHALL NOT 使另一张表的求值退化为 `any`，通过原表别名完成的写入仍 SHALL 生效
+- **AND** 原型自带构造重载时 SHALL NOT 额外匹配函数形式的 `__index`。确定缺少 `__index` 时 SHALL 保留原表字段，不引入普通后备成员
 
 #### Scenario: 同形的普通后备表不提供类身份
 - **GIVEN** `__index` 指向一张与非 `shape` 类 `Player` 字段相同的普通表
@@ -209,6 +237,17 @@
 #### Scenario: 嵌套恢复其他协程
 - **WHEN** 协程 A 在执行入口期间同步恢复协程 B，直到 B 让出或结束才继续执行
 - **THEN** B 运行期间的耗时 SHALL 计入 A 的 wall 时间，SHALL NOT 计入 A 的协程运行时间
+
+#### Scenario: 内置文档和项目文档使用相同的统计开关
+- **WHEN** 内置文件在项目目录之外且没有自己的功能配置
+- **THEN** 性能和引用 CodeLens SHALL 分别沿用所属工作区的开关
+- **AND** 性能标题 SHALL 使用客户端语言。中文依次显示执行次数、CPU 耗时和真实时间。CPU 耗时沿用累计运行区间，真实时间包含等待
+
+#### Scenario: 查看入口和重新解析文件
+- **WHEN** 客户端查看已启用但尚未执行的入口
+- **THEN** CodeLens SHALL 显示零次，SHALL NOT 为了读取统计而调用回调
+- **WHEN** 同一文件重新解析且别名声明头唯一、对应分段正文未变
+- **THEN** 该分段 SHALL 保留累计值并使用新位置。声明撤回、声明头更改或分段正文改变后 SHALL NOT 沿用旧统计
 
 #### Scenario: 单次协程运行时间超限
 - **WHEN** 同一入口的同一阶段多次超过单次协程运行时间阈值

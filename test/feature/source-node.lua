@@ -79,10 +79,10 @@ end
 TEST_FRAME([=[
 --[[@@@ alias(local) Format string
 @hover
-local first, last = c.text:find('%%s')
-return { label = 'Format', description = c.node:source(c.node:stringRange(first, last)) }
+local first, last = lua.text:find('%%s')
+return { label = 'Format', description = lua.node:source(lua.node:stringRange(first, last)) }
 @completion
-return { { label = 'placeholder', detail = c.node:source() } }
+return { { label = 'placeholder', detail = lua.node:source() } }
 ]]
 ---@param fmt Format
 local function log(fmt) end

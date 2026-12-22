@@ -141,7 +141,7 @@ Update only the type names that refer to old library declarations. Leave global 
 | `ffi.VLA*` | `Lua.FfiVLA` |
 | `ffi.VLS*` | `Lua.FfiVLS` |
 
-Basic types such as `string`, `table` and `integer` keep their names. Strings still use methods from `Lua.StringLib`. LuaLS loads `Partial`, `Required`, `Readonly`, `Pick` and `Omit` separately. Check for name clashes with your own types. See the [library templates](../../meta/template) and [utility types](../../meta/template/tools.lua).
+Basic types such as `string`, `table` and `integer` keep their names. Strings still use methods from `Lua.StringLib`. LuaLS loads `Partial`, `Required`, `Readonly`, `Pick` and `Omit` separately. Check for name clashes with your own types. See the [library templates](../../meta/template), [global tools](../../meta/template/tools.lua) and [tools with the `Lua.` prefix](../../meta/template/tools-lua.lua).
 
 ## Diagnostics
 

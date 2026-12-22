@@ -91,9 +91,9 @@ Limit = 2 * base
     require 'metaprogram.performance'.lenses(scope.vm, uri, function (_, title)
         titles[#titles+1] = title
     end)
-    assert(titles[1]:find('初始化 1 次', 1, true))
-    assert(titles[2]:find('回调 2 次', 1, true))
-    assert(titles[2]:find('协程运行', 1, true) and titles[2]:find('wall'))
+    assert(titles[1]:find('Initialization · Executions 1', 1, true))
+    assert(titles[2]:find('Callback · Executions 2 | CPU time', 1, true))
+    assert(titles[2]:find(' | Wall time ', 1, true))
     local cache, child = entry.cache, { saved = true }
     cache.child = child
     local other = scope.uri / 'unrelated.lua'
@@ -448,8 +448,8 @@ return 'other'
         require 'metaprogram.performance'.lenses(vm, uri, function (_, title)
             titles[#titles+1] = title
         end)
-        local init = '初始化 1 次 · 协程运行 51.000 ms（均 51.000） · wall 51.000 ms（均 51.000）'
-        local call = '回调 3 次 · 协程运行 90.000 ms（均 30.000） · wall 90.000 ms（均 30.000）'
+        local init = 'Initialization · Executions 1 | CPU time 51.000 ms (avg 51.000 ms) | Wall time 51.000 ms (avg 51.000 ms)'
+        local call = 'Callback · Executions 3 | CPU time 90.000 ms (avg 30.000 ms) | Wall time 90.000 ms (avg 30.000 ms)'
         lt.assertEquals(titles, { init, init, call, call })
 
         local document = assert(scope:getDocument(uri))
@@ -628,4 +628,45 @@ error('alias failure')
     check(text)
     vm:publish(uri, require('parser').parse('\n\n' .. text))
     check('\n\n' .. text)
+end)
+
+TEST_FRAME([=[
+--[[@@@alias Example
+return 42
+]]
+]=], function (_, uri, scope)
+    local vm = scope.vm
+    local performance = require 'metaprogram.performance'
+    local parse = require 'parser'.parse
+    local text = scope:getDocument(uri).text
+    local function check(expected)
+        local titles = {}
+        performance.lenses(vm, uri, function (_, title)
+            titles[#titles+1] = title
+        end)
+        lt.assertEquals(#titles, 1)
+        assert(titles[1]:find('Evaluation · Executions ' .. expected .. ' |', 1, true), titles[1])
+    end
+    check(0)
+    local ast = assert(vm.files[uri])
+    assert(not vm.metaAliases?[ast])
+    local id = assert(next(ast.customOffsets))
+    assert(require('metaprogram.runtime').alias(vm, uri, id, 'value', ast.data[id], uri, {}))
+    check(1)
+    vm:publish(uri, parse('local unrelated = true\n' .. text))
+    check(1)
+    local moved = assert(vm.files[uri])
+    local movedId = assert(next(moved.customOffsets))
+    local retained = assert(vm.metaAliases)[moved]['value' .. movedId]
+    assert(not retained.fn and not next(retained.cache))
+    assert(require('metaprogram.runtime').alias(vm, uri, movedId, 'value', moved.data[movedId], uri, {}))
+    check(2)
+    vm:publish(uri, parse((text:gsub('42', '43'))))
+    check(0)
+    local changed = assert(vm.files[uri])
+    local changedId = assert(next(changed.customOffsets))
+    assert(require('metaprogram.runtime').alias(vm, uri, changedId, 'value', changed.data[changedId], uri, {}))
+    check(1)
+    vm:publish(uri, parse((text:gsub('42', '43'):gsub('Example', 'Another'))))
+    check(0)
 end)

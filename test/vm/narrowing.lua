@@ -851,7 +851,7 @@ return GlobalObject.nested.value
 expectFieldReturnType([=[
 --[[@@@ alias ModName string
 @definition
-return c.findModules(c.text):map(c.definition)
+return lua.findModules(lua.text):map(lua.definition)
 ]]
 ---@class Box
 ---@field name ModName?
@@ -2155,6 +2155,65 @@ local overloadDeclaration = [[
 local function check() end
 ]]
 
+do
+    local vm = newVM()
+    local function check(declaration, expected, reversed)
+        vm:publish('declaration.lua', snapshot.parse(declaration .. '\nfunction fatal() end'))
+        for _, name in ipairs { 'fatal', 'raise', 'reverse' } do
+            local uri = name .. '.lua'
+            local value, complete = vm:evaluate(uri, returnRead(vm.files[uri]))
+            lt.assertEquals(complete, true)
+            lt.assertEquals(ls.vm.viewValue(value), name == 'reverse' and reversed or expected, declaration .. ' ' .. name)
+        end
+    end
+    for name, guard in pairs {
+        fatal   = 'if not sign then fatal() end',
+        raise   = 'if not sign then raise() end',
+        reverse = 'if sign then raise() end',
+    } do
+        local ast = snapshot.parse([[
+---@return ...([string, integer] | [nil])
+local function parse() end
+local raise = fatal
+local sign, digits = parse()
+]] .. guard .. '\nreturn digits')
+        lt.assertEquals(ast.errors, {})
+        vm:publish(name .. '.lua', ast)
+    end
+    check('---@return never', 'integer', 'nil')
+    check('---@return string', 'integer | nil', 'integer | nil')
+    check('---@overload fun(): string\n---@return never', 'integer | nil', 'integer | nil')
+    check('---@return never', 'integer', 'nil')
+end
+
+expectReadTypes(overloadDeclaration .. [[
+---@return never
+local function fail() end
+local raise = fail
+local ok, err = check()
+if not ok then raise() end
+return err
+]], { 'nil' }, nil, 'err')
+
+expectReadTypes(overloadDeclaration .. [[
+---@return never
+local function fail() end
+local raise = fail
+local ok, err = check()
+if err then raise() end
+return ok
+]], { 'true' }, nil, 'ok')
+
+expectReadTypes(overloadDeclaration .. [[
+---@return never
+local function fail() end
+local raise = fail
+local ok, err = check()
+ok = replacement
+if not ok then raise() end
+return err
+]], { 'nil | string' }, nil, 'err')
+
 local overloadFlow = overloadDeclaration .. [[
 local ok, err = check()
 if ok then
@@ -2803,6 +2862,14 @@ function later(value) return read() end
 ]]
     check(prefix .. definition, false)
     check(prefix .. 'register(read)\n' .. definition, false)
+    check(prefix .. 'register({}, { lookup = read })\n' .. definition, false)
+    check(prefix .. 'register { ["lookup"] = (read) }\n' .. definition, false)
+    check(prefix .. 'register { read }\n' .. definition, false)
+    check(prefix .. 'register { lookup = read() }\n' .. definition, true)
+    check(prefix .. 'register { [read()] = true }\n' .. definition, true)
+    check(prefix .. 'local function invoke(t) t.lookup() end\ninvoke { lookup = read }\n' .. definition, true)
+    check(prefix .. 'local function invoke(t) t[1]() end\ninvoke { read }\n' .. definition, true)
+    check(prefix .. 'register { lookup = read }\nread()\n' .. definition, true)
     check(prefix .. 'register(read)\nread()\n' .. definition, true)
     check(prefix .. 'register(read)\n' .. definition, false)
 end

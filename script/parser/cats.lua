@@ -244,7 +244,8 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         elseif token == '...' then
             key = identifier('cat-entry-name')
             finish = offset + position + #token
-            mode = (kind == 'cat-return-entry' or kind == 'cat-return') and 'spread' or 'variadic'
+            local isReturn = kind == 'cat-return-entry' or kind == 'cat-return'
+            mode = isReturn and tokens:peek() ~= ':' and 'spread' or 'variadic'
             local packName, packKind, packStart = tokens:peek()
             if  (kind == 'cat-param-entry' or kind == 'cat-param')
             and packKind == 'Word'
@@ -753,6 +754,8 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 else
                     if next(starts) then
                         for name, pos in pairs(starts) do starts[name] = offset + #text + pos - 1 end
+                        ast.customHeaders = ast.customHeaders or {}
+                        ast.customHeaders[annotation] = text
                         ast.customOffsets = ast.customOffsets or {}
                         ast.customOffsets[annotation] = starts
                     end

@@ -242,7 +242,7 @@ async function session(encoding, mode, scenario) {
         const initializationOptions = mode === 'preload' ? { addonsPath: library } : extended ? { statusBar: true, languageConfiguration: true, fixIndents: true, useSemanticByRange: true, codeLensViewReferences: true } : undefined
         const workspaceFolders = mode === 'multi' ? [{ uri: folder, name: 'first' }, { uri: uriOf(second), name: 'second' }]
             : mode === 'ignored' ? [{ uri: folder, name: 'workspace' }] : undefined
-        const locale = mode.startsWith('fault-') ? 'zh-CN' : undefined
+        const locale = mode.startsWith('fault-') || mode === 'meta-markdown' ? 'zh-CN' : undefined
         const clientInfo = mode === 'multi' ? { name: 'Visual Studio Code - Insiders' } : undefined
         const init = await request('initialize', { processId: process.pid, capabilities, rootUri,
             initializationOptions: mode === 'ignored' ? { statusBar: true } : initializationOptions, workspaceFolders, locale, clientInfo })
@@ -966,7 +966,7 @@ if offset == 0 then return loadSkill() end
 return workspace:readDiskBytes('skill.type')
 ]]
 --[[@@@alias(transparent) Skill
-return c.type(loadSkill())
+return lua.type(loadSkill())
 ]]
 `, 2)
     const hover = async (line, column) => {
@@ -1015,8 +1015,14 @@ return markdown.concat(cache.label, ' ', markdown.link('manual', markdown.links.
         writeFileSync(path, '\uFEFF' + raw)
         const value = await expect('ExampleMarker')
         const lenses = await request('textDocument/codeLens', { textDocument })
-        assert.ok(lenses.some(lens => /初始化 1 次 · 协程运行 .*（均 .*） · wall .*（均 .*）/.test(lens.command.title)))
-        assert.ok(lenses.some(lens => /回调 \d+ 次 · 协程运行 .*（均 .*） · wall .*（均 .*）/.test(lens.command.title)))
+        const titles = lenses.map(lens => lens.command?.title)
+        if (mode === 'meta-markdown') {
+            assert.ok(titles.some(title => /初始化 · 执行次数 1 \| CPU 耗时 .*（平均 .*） \| 真实时间 .*（平均 .*）/.test(title)))
+            assert.ok(titles.some(title => /回调 · 执行次数 [1-9]\d* \| CPU 耗时 .*（平均 .*） \| 真实时间 .*（平均 .*）/.test(title)))
+        } else {
+            assert.ok(titles.some(title => /Initialization · Executions 1 \| CPU time .* \| Wall time /.test(title)))
+            assert.ok(titles.some(title => /Callback · Executions [1-9]\d* \| CPU time .* \| Wall time /.test(title)))
+        }
         if (mode === 'meta-plain') {
             assert.ok(value.includes(raw + ' manual'))
             assert.ok(!value.includes(target))

@@ -16,6 +16,32 @@ function ls.feature.helper.unresolvedSignature(label)
     return label:sub(1, first - 1) .. ' -- unresolved' .. label:sub(first)
 end
 
+--- 读取功能设置及其配置位置，工作区之外的内置文档沿用所属工作区的设置。
+---@param scope Scope
+---@param uri Uri
+---@param key string
+---@return any value
+---@return Uri configUri
+function ls.feature.helper.setting(scope, uri, key)
+    local value = scope.config:get(uri, key)
+    if value == nil and scope:findRoot(uri)?.kind == 'builtin' then
+        uri = scope.uri
+        value = scope.config:get(uri, key)
+    end
+    return value, uri
+end
+
+--- 读取功能开关及其配置位置，工作区之外的内置文档沿用所属工作区的设置。
+---@param scope Scope
+---@param uri Uri
+---@param key string
+---@return boolean enabled
+---@return Uri configUri
+function ls.feature.helper.enabled(scope, uri, key)
+    local value, configUri = ls.feature.helper.setting(scope, uri, key)
+    return value == true, configUri
+end
+
 --- 取得文档当前版本的解析快照与作用域，版本不一致时返回 nil。
 ---@async
 ---@param uri Uri

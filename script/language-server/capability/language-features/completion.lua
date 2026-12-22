@@ -30,13 +30,13 @@ ls.capability.register('textDocument/completion', function (server, params, task
 
     local uri = params.textDocument.uri
     local document, scope = ls.scope.findDocument(uri)
-    if not document or not scope or not scope.config:get(uri, 'Lua.completion.enable') then
-        return
-    end
+    if not document or not scope then return end
+    local enabled, configUri = ls.feature.helper.enabled(scope, uri, 'Lua.completion.enable')
+    if not enabled then return end
 
     local trigger = params.context?.triggerCharacter
     if (trigger == '\n' or trigger == '{' or trigger == ',')
-    and scope.config:get(uri, 'editor.acceptSuggestionOnEnter') ~= 'off' then
+    and scope.config:get(configUri, 'editor.acceptSuggestionOnEnter') ~= 'off' then
         return
     end
     local capabilities = server.client.capabilities.textDocument?.completion?.completionItem

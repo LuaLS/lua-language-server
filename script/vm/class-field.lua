@@ -377,8 +377,10 @@ end
 ---@param plan? VM.ClassCompletionPlan
 ---@return string[]?
 ---@return table<string, VM.TypeDeclaration>? writeOwners 简单合并类中首个贡献写入的声明
+---@return number[]? numericKeys 固定数字键仅供结构比较使用
 local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits, includeWrites, hideInheritedPrivate, plan)
     local names, seen, visited, active = {}, {}, {}, {}
+    local numericKeys
     -- 无继承、索引签名和泛型实参时，写入的枚举顺序与字段查询顺序一致。
     local writeOwners = includeWrites == 'all' and not arguments and #classes > 1 and {} or nil
     ---@param declarations VM.TypeDeclaration[]
@@ -413,12 +415,17 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                                 return false
                             end
                             local name, complete = ls.vm.evaluateType(vm, declaration.uri, keyNode, nil, bindings)
-                            if not complete or type(name) ~= 'string' then
+                            if not complete or type(name) ~= 'string' and type(name) ~= 'number' then
                                 return false
                             end
                             if not seen[name] then
                                 seen[name] = true
-                                names[#names+1] = name
+                                if type(name) == 'number' then
+                                    numericKeys = numericKeys or {}
+                                    numericKeys[#numericKeys+1] = name
+                                else
+                                    names[#names+1] = name
+                                end
                             end
                         end
                     elseif keyNode and ast.kind[keyNode] == 'cat-entry-name' then
@@ -541,7 +548,7 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
     if not enqueue(classes, arguments) then
         return nil
     end
-    return names, writeOwners
+    return names, writeOwners, numericKeys
 end
 
 ---@class VM.ClassCompletionPlan
@@ -1137,7 +1144,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     assert(type(field) == 'number' or field == false)
                     value, resolved = ls.vm.evaluateType(vm, declaration.uri, field, nil, target.bindings)
                 end
-                if resolved and optional then
+                if onOptional then
+                    onOptional(optional == true)
+                elseif resolved and optional then
                     local members = ls.vm.createUnion()
                     members:add(value)
                     members:add(nil)
@@ -1193,7 +1202,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             assert(type(field) == 'number' or field == false)
             value, resolved = ls.vm.evaluateType(vm, owner.target.declaration.uri, field, nil, owner.target.bindings)
         end
-        if resolved and owner.optional then
+        if onOptional then
+            onOptional(owner.optional == true)
+        elseif resolved and owner.optional then
             local members = ls.vm.createUnion()
             members:add(value)
             members:add(nil)
@@ -1288,7 +1299,7 @@ end
 --- 记录字段的可选性单独保留，避免把可选标记直接并入字段值。
 ---@param vm VM
 ---@param classes VM.TypeDeclaration[]
----@param name string
+---@param name string|number
 ---@param arguments? VM.ValuePack
 ---@param aliasVisits? table<Uri, table<integer, true?>>
 ---@param source? VM.ClassFieldSource
@@ -1367,7 +1378,7 @@ end
 
 --- 为结构比较按名读取公开成员，包括由赋值推断的字段和方法。
 ---@param source VM.Type
----@param name string
+---@param name string|number
 ---@return VM.RecordField?
 ---@return boolean complete
 function ls.vm.getPublicRecordField(source, name)
@@ -1375,7 +1386,7 @@ function ls.vm.getPublicRecordField(source, name)
     if not owner or owner.valueGeneration ~= source.generation or not source.classes then
         return nil, false
     end
-    local field, status = record(owner, source.classes, name, source.arguments, nil, nil, true, source.prototype, true)
+    local field, status = record(owner, source.classes, name, source.arguments, nil, nil, true, nil, true)
     return field, field ~= nil or status == 'missing'
 end
 

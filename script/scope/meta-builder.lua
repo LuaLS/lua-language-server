@@ -144,11 +144,16 @@ local function filterBuiltins(builder, text, library)
     return table.concat(output, '\n')
 end
 
+local toolLibraries = {
+    tools = true,
+    ['tools-lua'] = true,
+}
+
 ---@param script string
 ---@return string
 function M:compileFile(script)
     local library = self.library or script:match('%-%-%-@meta%s+([%w_%.]+)') or '_'
-    if library ~= 'tools' and self.builtin?[library] == 'disable' then return '' end
+    if not toolLibraries[library] and self.builtin?[library] == 'disable' then return '' end
     local disabled = false
     local middleBuf = {}
     local compileBuf = {}
@@ -247,7 +252,7 @@ function M:compileFile(script)
     end
     if disabled then return '' end
     local text = table.concat(compileBuf)
-    if library == 'tools' then return text end
+    if toolLibraries[library] then return text end
     return filterBuiltins(self, text, library)
 end
 
@@ -331,8 +336,7 @@ function API.compile(version, language, encoding, builtin)
 
         builder.library = fileName:gsub('^/+', ''):gsub('%.lua$', '')
         local compiledContent = builder:compileFile(content)
-        local isTool = sourceFile == (sourceDir / 'tools.lua')
-        if isTool or sourceFile == (sourceDir / 'string.lua') then
+        if toolLibraries[builder.library] then
             toolSources[targetFile] = compiledContent
         end
         if compiledContent ~= '' then

@@ -545,7 +545,7 @@ local function refresh(cache, document, snapshot, start, offset, previous, ancho
     end
     if not info then return nil end
     info.symbol = previous.symbol
-    local lines = scope.config:get(uri, 'Lua.completion.displayContext')
+    local lines = ls.feature.helper.setting(scope, uri, 'Lua.completion.displayContext')
     if lines > 0 then info.contextLines = lines end
     cache.items[previous] = info
     return info

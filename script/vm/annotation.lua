@@ -321,6 +321,15 @@ function ls.vm.subtractTypes(left, right)
     if rightType?.type == 'never' or rightType?.type == 'any' then
         return left
     end
+    if leftType?.type == 'any' then
+        if right == nil then return ls.vm.typeValue('unknown') end
+        if rightType?.type == 'truly' then return ls.vm.falsyValue() end
+        local union = ls.vm.asUnion(right)
+        if union and union.n == 2 and (union[1] == nil and union[2] == false or union[2] == nil and union[1] == false) then
+            return ls.vm.typeValue('truly')
+        end
+        return left
+    end
     local sourceMembers = ls.vm.asUnion(left) or { left, n = 1 }
     local remaining = ls.vm.createUnion()
     for index = 1, sourceMembers.n do
@@ -633,7 +642,8 @@ local function annotationIndex(vm, uri, base, key)
             if exact then return value, complete end
         end
     end
-    local value, complete = ls.vm.evaluateTypeField(vm, base, key, uri)
+    local value, complete, status = ls.vm.evaluateTypeField(vm, base, key, uri)
+    if status == 'missing' then return nil, true end
     return value, complete
 end
 
@@ -775,12 +785,10 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             end
             arguments[index] = value
         end
-        local declarations = {}
-        for index, alias in ipairs(aliasDeclarations) do
-            declarations[index] = alias.declaration
-        end
+        local aliases = generic.selectAliases(vm, aliasDeclarations, arguments, seen, callUri)
+        if not aliases then return nil, false end
         local result = ls.vm.createType(name)
-        result.aliases = declarations
+        result.aliases = aliases
         result.arguments = arguments
         result.owner = vm
         result.generation = vm.valueGeneration
@@ -1008,10 +1016,8 @@ function ls.vm.evaluateNamedType(vm, uri, name, callUri, seen)
     if not selected then
         return nil, false
     end
-    local aliases = {}
-    for index, candidate in ipairs(selected) do
-        aliases[index] = candidate.declaration
-    end
+    local aliases = generic.selectAliases(vm, selected, { n = 0 }, seen, callUri)
+    if not aliases then return nil, false end
     local alias = ls.vm.createType(name)
     alias.aliases = aliases
     alias.owner = vm

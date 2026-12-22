@@ -78,10 +78,16 @@ end
 ---@param ranges VM.TypeArgumentRange[]
 ---@param count integer
 ---@return string?
+---@return boolean? constrained
 local function expectedCounts(ranges, count)
+    local accepted = false
     for _, range in ipairs(ranges) do
-        if range.min <= count and count <= range.max then return nil end
+        if range.min <= count and count <= range.max then
+            if range.constrained then return nil, true end
+            accepted = true
+        end
     end
+    if accepted then return nil end
     if #ranges == 0 then return nil end
     local allowed = {}
     for _, range in ipairs(ranges) do
@@ -98,7 +104,7 @@ local closeAngle = string.byte '>'
 ---@param param Feature.Diagnostic.Param
 ---@param callback fun(diag: Feature.Diagnostic)
 local function undefinedDocNameProvider(param, callback)
-    if not param.nodes['cat-name'] then return end
+    if not param.nodes['cat-name'] and not param.nodes['cat-alias'] then return end
     local ast = param.ast
     local vm, uri = param.scope.vm, param.uri
     local types = docType.fileTypes(ast)
@@ -118,12 +124,27 @@ local function undefinedDocNameProvider(param, callback)
         return isGenericVisible(blocks, generics, blockScope.ownerOf(blocks, start, finish), name, start)
     end
 
+    local function reportMismatch(argument, name, mismatch)
+        local first, last = guide.getRange(ast, argument)
+        callback {
+            code    = 'doc-type-argument-mismatch',
+            level   = 0,
+            start   = first,
+            finish  = last,
+            message = ~'Type argument {} of `{}` must match `{}`, got `{}`.' % {
+                mismatch.index, name, ls.vm.viewValue(mismatch.expected), ls.vm.viewValue(mismatch.actual),
+            },
+        }
+    end
+
     local skipRanges = {}
     local checkpoint = ls.await.step(500)
     for _, node in ipairs(param.nodes.annotations) do
         local kind = ast.kind[node]
         checkpoint()
-        if kind == 'class' then
+        if kind == 'cat-alias' then
+            ls.vm.checkAliasDefaults(vm, uri, node, reportMismatch)
+        elseif kind == 'class' then
             for _, base in ipairs(docType.classBases(ast, node)) do
                 local start, finish = guide.getRange(ast, base)
                 skipRanges[#skipRanges+1] = { start, finish }
@@ -165,7 +186,7 @@ local function undefinedDocNameProvider(param, callback)
         end
     end
 
-    for _, node in ipairs(param.nodes['cat-name']) do
+    for _, node in ipairs(param.nodes['cat-name'] or {}) do
         checkpoint()
         local name = ast.data[node]
         if compactParts[node] or name == '...' or name == '_' or name == 'self'
@@ -193,7 +214,13 @@ local function undefinedDocNameProvider(param, callback)
                 message = ~'Undefined type or alias `{}`.' % { name },
             }
         elseif count ~= false then
-            local expected = expectedCounts(ranges, count or 0)
+            local expected, constrained = expectedCounts(ranges, count or 0)
+            if constrained and count and not isGeneric(name, node) then
+                local mismatch, argument = ls.vm.aliasArgumentMismatch(vm, uri, node, count)
+                if mismatch and argument then
+                    reportMismatch(argument, name, mismatch)
+                end
+            end
             if not expected or isGeneric(name, node) then goto continue end
             local start, finish = guide.getRange(ast, node)
             if not count and shorthand[name] and insideRanges(shorthand[name], start, finish) then

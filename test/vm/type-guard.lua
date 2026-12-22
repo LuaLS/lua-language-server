@@ -44,6 +44,17 @@ local function check(source, expected)
 end
 
 check([[
+---@overload fun(v: number): 'num'
+---@overload fun(v: string): 'text'
+local function classify(v) end
+---@param value any
+local function test(value)
+    if classify(value) ~= 'num' then return value end
+    return value
+end
+]], { 'any', 'number' })
+
+check([[
 function Unit:test(other)
     if self:isHero() and other == nil then
         return self

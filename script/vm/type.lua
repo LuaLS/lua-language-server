@@ -1,7 +1,7 @@
 local constructor = require 'vm.constructor-check'
 
 ---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, factoryGeneric?: string, classBindings?: table<string, VM.ValuePack> }
----@alias VM.RecordField { name: string, value: VM.Value?, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
+---@alias VM.RecordField { name: string|number, value: VM.Value?, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
 ---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, sources?: VM.Declarations }
 
 ---@class VM.Type
@@ -401,7 +401,7 @@ end
 ---@param seen table<VM.Type, table<VM.Type, true>>
 ---@return boolean
 local function sameAbstractType(leftType, rightType, seen)
-    if leftType.truthyOrigin ~= rightType.truthyOrigin or leftType.prototype ~= rightType.prototype then
+    if leftType.truthyOrigin ~= rightType.truthyOrigin then
         return false
     end
     if leftType.type == 'imaginary' then
@@ -595,7 +595,7 @@ local function recordFields(value, abstract, asSource)
             if not owner or abstract.generation ~= owner.valueGeneration then
                 return nil
             end
-            return ls.vm.getNamedRecordFields(owner, value)
+            return ls.vm.getNamedRecordFields(owner, ls.vm.instanceView(abstract), nil, true)
         end
         if abstract.type ~= 'table' then
             return nil
@@ -669,7 +669,6 @@ local function comparisonKey(value, seen)
     local tokens = childMap(seen, CAST_CLASS_TOKENS)
     local ownerTokens = childMap(tokens, abstract?.owner or false)
     local token = childMap(ownerTokens, abstract?.generation or false)
-    token = childMap(token, abstract?.prototype or false)
     -- 递归展开会创建新的类型对象。合并类由有序的全部声明共同标识。
     token = childMap(token, #classes)
     for _, declaration in ipairs(classes) do
@@ -729,6 +728,27 @@ local function comparisonFields(value, abstract, seen, asSource, required)
 end
 
 ---@param source? VM.Value
+---@param target? VM.Value
+---@param key number
+---@return VM.RecordField?
+---@return boolean complete
+local function numericSourceField(source, target, key)
+    local abstract = ls.vm.asType(source)
+    local value
+    if not abstract then
+        if type(source) == 'table' then value = rawget(source, key) end
+    elseif not abstract.classes or abstract.fallback then
+        local owner = ls.vm.asType(target)?.owner
+        if not owner then return nil, false end
+        local complete, status
+        value, complete, status = ls.vm.evaluateTypeField(owner, abstract, key)
+        if not complete and status ~= 'missing' then return nil, false end
+    end
+    if value == nil then return nil, true end
+    return { name = key, value = value }, true
+end
+
+---@param source? VM.Value
 ---@param sourceFields VM.RecordField[]
 ---@param target? VM.Value
 ---@param targetFields VM.RecordField[]
@@ -737,9 +757,10 @@ end
 ---@param emptyClassValue boolean
 ---@param seen table<any, any>
 ---@param depth integer
+---@param returnSlot? boolean
 ---@return boolean?
 ---@return VM.FieldMismatch?
-local function compareRecordFields(source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth)
+local function compareRecordFields(source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth, returnSlot)
     local sourceKey = comparisonKey(source, seen)
     local targetKey = comparisonKey(target, seen)
     local targets = seen[sourceKey]
@@ -766,7 +787,16 @@ local function compareRecordFields(source, sourceFields, target, targetFields, s
     end
     local missing, overlaps, complete = false, 0, true
     for _, targetField in ipairs(targetFields) do
-        local sourceField = fieldsByName[targetField.name]
+        local key = targetField.name
+        local sourceField = fieldsByName[key]
+        if not sourceField and type(key) == 'number' then
+            local known
+            sourceField, known = numericSourceField(source, target, key)
+            if not known then return finish(nil) end
+            if returnSlot and not sourceField and not targetField.optional then
+                return finish(false)
+            end
+        end
         if not sourceField then
             if not targetField.optional and not (partialClass and targetField.accessor) then
                 missing = true
@@ -917,6 +947,12 @@ local function tupleSourceSlot(source, sourceType, index)
         return found and value or nil, true
     end
     if sourceType then
+        if sourceType.classes then
+            local owner = sourceType.owner
+            if not owner or owner.valueGeneration ~= sourceType.generation then return nil, false end
+            local value, complete, status = ls.vm.evaluateTypeField(owner, sourceType, index)
+            return value, complete or status == 'missing'
+        end
         if recordFields(source, sourceType, true) then
             return nil, true
         end
@@ -937,15 +973,19 @@ local BRANCH_STEP_LIMIT = 4096
 ---@param strict boolean
 ---@param seen? table<any, any>
 ---@param depth? integer
+---@param returnSlot? boolean
 ---@return boolean?
 ---@return VM.FieldMismatch?
-canCast = function (source, target, strict, seen, depth)
+canCast = function (source, target, strict, seen, depth, returnSlot)
     depth = depth or 0
     if depth >= CAST_DEPTH_LIMIT then
         return true
     end
     seen = seen or {}
-    if depth == 0 then seen.branchSteps = nil end
+    if depth == 0 then
+        seen.branchSteps = nil
+        returnSlot = seen.returnSlot
+    end
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
     local sourceMembers = ls.vm.asUnion(source)
@@ -966,7 +1006,7 @@ canCast = function (source, target, strict, seen, depth)
             end
             seen.branchSteps = (seen.branchSteps or 0) + 1
             if seen.branchSteps > BRANCH_STEP_LIMIT then return nil end
-            local compatible = canCast(item, target, strict, seen, depth + 1)
+            local compatible = canCast(item, target, strict, seen, depth + 1, returnSlot)
             if weak and compatible then return true end
             if not weak and compatible == false then return false end
             if compatible == nil then complete = false end
@@ -981,7 +1021,7 @@ canCast = function (source, target, strict, seen, depth)
         for index = 1, targetMembers.n do
             seen.branchSteps = (seen.branchSteps or 0) + 1
             if seen.branchSteps > BRANCH_STEP_LIMIT then return nil end
-            local compatible, mismatch = canCast(source, targetMembers[index], strict, seen, depth + 1)
+            local compatible, mismatch = canCast(source, targetMembers[index], strict, seen, depth + 1, returnSlot)
             if compatible then
                 return true
             end
@@ -1163,10 +1203,15 @@ canCast = function (source, target, strict, seen, depth)
         end
         local constructing = seen.constructing?[source] == true
         local shape = ls.vm.classAttribute(targetType, 'shape')
+        local base = not shape and sourceType?.classes and ls.vm.classBase(sourceType, targetType)
+        if  returnSlot and not strict and not constructing
+        and not shape and not base and not ls.vm.primitiveBase(targetType) then
+            shape = from == 'table'
+                 or sourceType?.classes and ls.vm.classAttribute(sourceType, 'shape')
+        end
         if not shape then
             if sourceType?.classes then
-                local base = ls.vm.classBase(sourceType, targetType)
-                if not base or sourceType.prototype ~= targetType.prototype then
+                if not base then
                     return false
                 end
                 local a, b = base.arguments, targetType.arguments
@@ -1215,7 +1260,7 @@ canCast = function (source, target, strict, seen, depth)
             emptyClassValue = next(source) == nil
         end
         return compareRecordFields(
-            source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth
+            source, sourceFields, target, targetFields, strict, partialClass, emptyClassValue, seen, depth, returnSlot
         )
     end
     if targetType?.fields then
@@ -1299,6 +1344,9 @@ canCast = function (source, target, strict, seen, depth)
     end
     if not from and sourceType?.classes then
         from = ls.vm.primitiveBase(sourceType)
+    end
+    if not from and sourceType?.classes and seen.matchGeneric and ls.vm.isFunctionSignature(target) then
+        return false
     end
     if not from and sourceType?.classes and basicTypes[to] and to ~= 'function' then
         return to == 'any' or to == 'unknown' or to == 'table'
@@ -1431,6 +1479,7 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
             sources = vm.tableSources,
             ast = ast,
             graph = graph,
+            returnSlot = comparisons?.returnSlot,
             strictInteger = comparisons?.strictInteger,
             weakUnion = comparisons?.weakUnion,
             weakNil = comparisons?.weakNil,

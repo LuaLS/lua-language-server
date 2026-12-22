@@ -53,6 +53,25 @@ LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: f
 - **WHEN** 使用 `table`、`table<string>` 和 `table<string, integer>`
 - **THEN** 只有第二处 SHALL 报告数量错误
 
+### Requirement: 普通别名与元编程别名检查泛型约束
+
+别名 SHALL 在声明文件中按实参绑定求约束和默认值。匹配 SHALL 保留实参的原始类型和字面量。类型参数引用、声明换代与补全 SHALL 共享声明可见性规则。
+
+#### Scenario: 同名声明按类型和默认值筛选
+- **WHEN** 多个同名别名接受当前的实参数量
+- **THEN** VM SHALL 排除已确定违反约束的声明，再优先选择需要较少默认值的声明，并按参数宽窄筛选。等价候选 SHALL 保留原有联合行为
+- **AND** 反推时已知的类型实参 SHALL 参与选择，尚未绑定的类型参数 SHALL NOT 被判为违反约束
+
+#### Scenario: 实参和默认值的错误定位
+- **WHEN** 一组数量正确的类型实参不满足任何可用声明的约束
+- **THEN** 服务端 SHALL 在不匹配的实参上报告 `doc-type-argument-mismatch`。默认严重性为 Warning，检查未打开的文件。独立可判定的错误默认值 SHALL 在声明处报告
+- **AND** 数量错误、未闭合的实参列表和未解析的直接类型名 SHALL NOT 触发重复的约束警告。跨文件更正声明后 SHALL 撤回原警告
+
+#### Scenario: 补全受约束的类型参数
+- **WHEN** 编辑别名的类型实参
+- **THEN** 编辑器 SHALL 根据前面已提供的实参筛选候选，并补全可枚举的字面量，保留当前引号
+- **AND** 禁用运行时库时 `Lua.PatternCaptures` 的模式仍 SHALL 提供 `find`、`match`、`iterate` 和 `replace`
+
 ### Requirement: 泛型迭代器从未注解的状态表推断键和值
 
 当迭代器的状态形参为泛型索引表或数组时，VM SHALL 从普通表构造式及读点前可确定的写入推断类型。字符串键 SHALL 在预算内保留字面量，超出预算时整体宽化为 `string`。数字键、布尔键与标量值 SHALL 按基础类型合并。显式表类型 SHALL 优先。规则 SHALL 同样适用于用户声明的迭代器。
@@ -88,6 +107,22 @@ LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: f
 - **WHEN** 一个形参直接声明为固定元组，调用处请求签名提示
 - **THEN** 签名 SHALL 显示方括号和各槽的类型，保留嵌套元组和显式 `nil`，整个元组只占一个活动参数位置
 - **AND** 裸名称调用能定位到唯一、未重赋值的普通函数声明，但元组形参无法求值时，签名提示 MAY 显示该形参的注解原文并标记 `-- unresolved`。此展示结果 SHALL NOT 参与求值或诊断
+
+#### Scenario: 展开返回元组与重复元素
+
+- **WHEN** 函数返回类型为 `...[1, 2]`
+- **THEN** 悬浮、签名帮助和函数体返回检查 SHALL 依次使用 `1`、`2` 两个返回位置，后续固定项继续编号
+- **WHEN** 函数返回类型为 `...: 1` 或 `...: [1, 2]`
+- **THEN** 变长尾部 SHALL 分别表示零个或多个 `1`、零个或多个完整元组，每个重复值均占一个返回位置
+- **AND** 未实例化的展开参数 `...T` SHALL 保留展开写法，已解析的末尾数组展开 SHALL 使用其元素类型作为变长尾部
+
+#### Scenario: 显示多组候选的返回位置
+
+- **WHEN** 展开得到 `[string, integer] | [nil]`
+- **THEN** 悬浮和签名帮助 SHALL 显示 `...[string, integer] | nil`。多值分支各带紧贴元组的 `...`，恰好一个值的分支只显示该值的类型
+- **AND** `[true, integer] | [false, string]` SHALL 显示为 `...[true, integer] | ...[false, string]`
+- **AND** 悬浮按分支数量折叠时 SHALL 保留单个 `nil` 的分支，展开后恢复完整的分组
+- **AND** 展示 SHALL NOT 改变求值时的关联或函数体逐项检查使用的类型
 
 #### Scenario: 元组展开成固定数量的形参
 - **GIVEN** 别名 `Pair` 表示元组 `[integer, string]`

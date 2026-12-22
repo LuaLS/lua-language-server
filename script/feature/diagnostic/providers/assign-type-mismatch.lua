@@ -7,10 +7,6 @@ local function assignmentMessage(actual, expected)
     actual = ls.vm.displayValue(actual)
     expected = ls.vm.displayValue(expected)
     local source, destination = assignment.typeView(actual), assignment.typeView(expected)
-    if source == destination then
-        if ls.vm.asType(actual)?.prototype then source = '(prototype) ' .. source end
-        if ls.vm.asType(expected)?.prototype then destination = '(prototype) ' .. destination end
-    end
     return ~'Cannot assign `{}` to `{}`.' % { source, destination }
 end
 
@@ -28,10 +24,6 @@ local function checkAssignment(param, callback, valueNode, declared)
     end
     local expect, expectComplete = ls.vm.evaluateType(vm, uri, declared)
     if not expectComplete or expect == nil then
-        return
-    end
-    if ast.kind[declared] == 'class' and ls.vm.asType(actual)?.prototype
-    and ls.vm.asType(actual)?.type == ast.data[declared] then
         return
     end
     local expression = valueNode

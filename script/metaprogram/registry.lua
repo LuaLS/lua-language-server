@@ -325,7 +325,11 @@ end
 ---@param ast? LuaParser.Ast
 function M.update(vm, uri, ast)
     local blocks = ast?.metaBlocks
-    if not (vm.enableCustomAliases or ast and vm.trustedCustomSnapshots[ast]) then blocks = nil end
+    if not (vm.enableCustomAliases or ast and vm.trustedCustomSnapshots[ast]) then
+        blocks = nil
+    elseif vm.metaAliases and ast?.customOffsets then
+        performance.retainAliases(vm, uri, ast)
+    end
     if not blocks and not vm.meta?.files[uri] then
         if vm.metaFaults then require 'metaprogram.faults'.update(vm, uri, {}) end
         return

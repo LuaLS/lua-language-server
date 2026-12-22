@@ -2,6 +2,13 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 返回元组展开与重复元素
+
+- 断言：`...[1, 2]` 声明两个返回位置。返回 `1, 2` 不报错，第二项为 `3` 时定位到该项，缺少该项时报缺少返回值。`...: 1` 的第三个值仍要求为 `1`。`...: [1, 2]` 的第二个值是完整元组。
+- 证据：`test/parser/cats.lua`、`test/vm/evaluation.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/parser/cats.lua`、`script/vm/signature.lua`、`script/vm/signature-pack.lua`、`script/feature/diagnostic/signature-info.lua`、`script/feature/diagnostic/providers/return-type-mismatch.lua`。
+- 状态：成立。
+
 ## 唯一非泛型调用签名与未完成的实参（2026-12-19）
 
 - 证据：`test/vm/evaluation.lua` 的 Factory 只有一个非泛型签名时，未能求值的末位调用在改前使整个结果未完成，改后保留 integer。返回值取决于泛型参数或多个重载时仍未完成。
@@ -541,7 +548,7 @@
 - 断言：六种运行时的生成声明均按位置截取参数包。固定元组保留空槽，空区间的返回数是零。已知范围的数组按项展开。按分支展开仍保留关联。
 - 反例：旧签名忽略起点。迁移到类型表达式后若跳过读点写入，打包后第二项改成 `true`，解包仍会得到修改前的类型。只有显式空位来源的表才能补回中间空槽。
 - 证据：`test/feature/stdlib.lua`、`test/feature/hover/stdlib.lua`、`test/vm/signature-pack.lua`。三套测试通过。
-- 代码：`meta/template/basic.lua`、`meta/template/table.lua`、`meta/template/tools.lua`、`script/vm/field.lua`、`script/vm/signature.lua`。
+- 代码：`meta/template/basic.lua`、`meta/template/table.lua`、`meta/template/tools-lua.lua`、`script/vm/field.lua`、`script/vm/signature.lua`。
 
 ## 调试信息的字段和栈帧判空（2026-12-19）
 
@@ -552,8 +559,8 @@
 
 ## 文件完整返回值与读取分支（2026-12-19）
 
-- 旧 `dofile` 对四个返回值只保留第一项，后续退为变长 `any`。`c.fileReturns` 按调用方路径取快照，`Lua.FileReturns` 展开返回序列，`Lua.LoadResult` 分开加载成败。仅更新第二项、循环恢复和独立作用域均可见正确结果，首值接口仍为单值。
-- 证据：`test/feature/file-path.lua`、`test/feature/stdlib.lua`、`test/feature/meta-editor.lua`。代码：`script/vm/semantic.lua`、`script/vm/annotation.lua`、`meta/template/tools.lua`、`meta/template/basic.lua`。
+- 旧 `dofile` 对四个返回值只保留第一项，后续退为变长 `any`。`lua.fileReturns` 按调用方路径取快照，`Lua.FileReturns` 展开返回序列，`Lua.LoadResult` 分开加载成败。仅更新第二项、循环恢复和独立作用域均可见正确结果，首值接口仍为单值。
+- 证据：`test/feature/file-path.lua`、`test/feature/stdlib.lua`、`test/feature/meta-editor.lua`。代码：`script/vm/semantic.lua`、`script/vm/annotation.lua`、`meta/template/tools-lua.lua`、`meta/template/basic.lua`。
 - 旧整文件读取丢失底层错误，两个数字之间的第二个槽位也可能是错误消息。按成功前缀和底层错误构造元组联合后，首值非空能排除错误。只检查第三个数字不能排除错误码。固定整数类型的长度读出字符串，手动调用迭代器可能结束，循环内排除首值为空的分支。
 - 反例：循环入口直接检查函数签名会漏掉别名。只写参数包的元素类型会丢失格式枚举补全，显式泛型约束能保留首项及后续格式。
 - 证据：`test/feature/stdlib-io.lua`、`test/feature/stdlib.lua`、`test/feature/completion-vm.lua`。代码：`meta/template/io.lua`、`script/vm/signature-overload.lua`。
@@ -564,7 +571,7 @@
 - `test/feature/stdlib-text.lua` 按六种运行时生成模板。内嵌零字节不截断，空区间没有返回值，257 个字节或码点退回变长整数。Lua 5.3 接受代理码点，5.4 和 5.5 的严格模式拒绝。宽松标志未知时，同位置失败保留错误位置，结果不同则保留成功与失败两组可能。
 - 同一套件核对数字原值、显式进制、非数字、浮点文本、溢出和动态输入。`test/vm/evaluation.lua` 中浮点变量原先同时命中整数和浮点重载，修复后只选浮点。整数与宽数值的现有组合仍保留两个候选。
 - `test/feature/stdlib.lua` 核对 `debug.getlocal` 的层级与函数形式、判断名称后读取值、`debug.traceback` 的线程与消息重载。表的字段和布尔假值均保留。Lua 5.1 和 LuaJIT 区分省略消息与传入空值。
-- 代码见 `meta/template/tools.lua`、`meta/template/string.lua`、`meta/template/utf8.lua`、`meta/template/basic.lua`、`meta/template/debug.lua`、`meta/template/math.lua`、`script/vm/signature.lua` 和 `script/vm/signature-overload.lua`。
+- 代码见 `meta/template/tools-lua.lua`、`meta/template/string.lua`、`meta/template/utf8.lua`、`meta/template/basic.lua`、`meta/template/debug.lua`、`meta/template/math.lua`、`script/vm/signature.lua` 和 `script/vm/signature-overload.lua`。
 
 ## 非空数字串的捕获与转换（2026-12-20）
 

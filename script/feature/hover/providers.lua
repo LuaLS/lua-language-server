@@ -47,9 +47,10 @@ end
 local function viewHoverSignature(param, signature)
     signature = ls.vm.signatureForDisplay(param.vm, signature)
     local preview = param.preview
-    local function viewUnion(value)
+    local function viewUnion(value, render)
         local union = ls.vm.asUnion(value)
         if not union or preview.types < 0 or union.n <= preview.types then return end
+        if render then return preview:union(union, render) end
         return preview:compact(union, true)
     end
     local uri = signature.uri
@@ -530,11 +531,11 @@ end
 ---@param item Feature.Hover.Item
 local function previewString(param, node, value, item)
     local config = param.scope.config
-    if not config:get(param.uri, 'Lua.hover.viewString') then return end
+    if not config:get(param.configUri, 'Lua.hover.viewString') then return end
     local start, finish = guide.getRange(param.snapshot, node)
     local quote = param.document.text:sub(start + 1, start + 1)
     if quote ~= '"' and quote ~= "'" or finish - start <= #value + 2 then return end
-    local limit = config:get(param.uri, 'Lua.hover.viewStringMax')
+    local limit = config:get(param.configUri, 'Lua.hover.viewStringMax')
     if limit <= 0 then return end
     local text = ls.util.escapeInvalidUtf8(value)
     if #text > limit then
@@ -569,7 +570,7 @@ local function literalItems(param, nodeId)
         return items
     end
     if kind == 'integer' or kind == 'float' then
-        if not param.scope.config:get(param.uri, 'Lua.hover.viewNumber') then return items end
+        if not param.scope.config:get(param.configUri, 'Lua.hover.viewNumber') then return items end
         local start, finish = guide.getRange(ast, nodeId)
         local raw = param.document.text:sub(start + 1, finish)
         local number = ast.data[nodeId]

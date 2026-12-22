@@ -107,11 +107,88 @@ ls.feature.provider.completion(function (param, action)
     end
 end)
 
+---@param param Feature.Completion.Param
+---@param head integer
+---@return integer? index
+---@return integer? start
+---@return integer? finish
+local function argumentSlot(param, head)
+    local ast, offset = param.snapshot, param.offset
+    local _, previous = guide.getRange(ast, head)
+    if offset <= previous then return end
+    local index, node = 1, ast.next[head]
+    local start, finish = offset, offset
+    while node do
+        local first, last = guide.getRange(ast, node)
+        if offset < first then break end
+        if offset <= last then
+            local kind = ast.kind[node]
+            if kind ~= 'cat-name' and kind ~= 'cat-string' and kind ~= 'cat-integer' and kind ~= 'cat-boolean' then
+                return
+            end
+            start, finish = first, last
+            break
+        end
+        previous = last
+        index = index + 1
+        node = ast.next[node]
+    end
+    local separator = param.document.text:sub(previous + 1, start)
+    if separator:match(index == 1 and '^%s*<%s*$' or '^%s*,%s*$') then
+        return index, start, finish
+    end
+end
+
+local function pushTypeLiterals(param, action, constraints, start, finish)
+    local prefix = param.document.text:sub(start + 1, param.offset)
+    local quote = prefix:match("^(['\"])")
+    local literals = true
+    local function push(label)
+        if not label or label:sub(1, #prefix) ~= prefix then return end
+        action.push {
+            label = label,
+            kind = ls.spec.CompletionItemKind.EnumMember,
+            textEdit = { start = start, finish = finish, newText = label },
+        }
+    end
+    for _, value in constraints:each() do
+        if ls.vm.asType(value)?.type == 'boolean' then
+            push('false')
+            push('true')
+        elseif type(value) == 'string' then
+            push(ls.util.viewString(value, quote or "'"))
+        elseif type(value) ~= 'table' then
+            push(ls.util.viewLiteral(value))
+        else
+            literals = false
+        end
+    end
+    return literals
+end
+
+local function completeTypeArgument(param, action)
+    if not param.lineLeft:find('<', 1, true) then return false end
+    local ast = param.snapshot
+    for _, node in ipairs(param.sources) do
+        local head = ast.first[node]
+        if ast.kind[node] ~= 'cat-generic' or not head or ast.kind[head] ~= 'cat-name' then goto continue end
+        local index, start, finish = argumentSlot(param, head)
+        if not index or not start or not finish then goto continue end
+        local constraints = ls.vm.aliasArgumentConstraints(param.vm, param.uri, head, index)
+        if constraints then
+            return pushTypeLiterals(param, action, constraints, start, finish)
+        end
+        ::continue::
+    end
+    return false
+end
+
 --- 补全 LuaDoc 中的类名和别名。
 ls.feature.provider.completion(function (param, action)
     if not param.inLuaDoc then
         return
     end
+    if completeTypeArgument(param, action) then return end
     local line = param.lineLeft
     local owner, expression = line:match('^%s*%-%-%-@class%s+([%w_%.]+)%s*:%s*(.*)$')
     local seeExpression = line:match('^%s*%-%-%-@see%s+([%w_%.]*)$')

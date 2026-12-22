@@ -207,6 +207,7 @@ string.pack('B', 999)
         scope:buildRoots({})
         local meta = assert(scope.roots[2])
         local strings <close> = test.openBuiltin(scope, meta.uri / 'string.lua')
+        local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
         local format <close> = test.openBuiltin(scope, meta.uri / 'format.lua')
         local actual, parameters = {}, {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do

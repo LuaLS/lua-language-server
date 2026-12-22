@@ -430,7 +430,7 @@ end
 
     local basicUri = metaRoot.uri / 'basic.lua'
     local ioUri = metaRoot.uri / 'io.lua'
-    local tools <close> = test.openBuiltin(scope, metaRoot.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, metaRoot.uri / 'tools-lua.lua')
     local packageUri = metaRoot.uri / 'package.lua'
     local basicFile <close> = ls.file.setServerText(basicUri, assert(ls.afs.read(basicUri)))
     local ioFile <close> = ls.file.setServerText(ioUri, assert(ls.afs.read(ioUri)))
@@ -489,7 +489,7 @@ return <?other?>.source
     scope:buildRoots({})
     local meta = assert(scope.roots[2])
     local debugUri = meta.uri / 'debug.lua'
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local library <close> = test.openBuiltin(scope, debugUri)
     local offset = catched['!'][1][1]
     local labels = {}
@@ -501,8 +501,8 @@ return <?other?>.source
     assert(not labels.func and not labels.currentline)
 
     local target = assert(ls.feature.definition(uri, offset + 1)[1])
-    lt.assertEquals(target.uri, debugUri)
-    local text = scope:getDocument(debugUri).text
+    lt.assertEquals(target.uri, tools.uri)
+    local text = scope:getDocument(tools.uri).text
     lt.assertEquals(text:sub(target.range[1]+1, target.range[2]), 'source')
     assert(text:sub(1, target.range[1]):find('@field%s+$', 1))
 

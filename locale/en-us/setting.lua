@@ -4,7 +4,7 @@ return {
     ["config.addonManager.repositoryPath"] = "Repository used by the addon manager.",
     ["config.addonRepositoryPath"] = "Path to the addon repository.",
     ["config.codeLens.enable"] = "Enable CodeLens.",
-    ["config.codeLens.metaprogram"] = "Show cumulative CPU and wall time for metaprograms in CodeLens.",
+    ["config.codeLens.metaprogram"] = "Show metaprogram execution counts, CPU time and wall time in CodeLens.",
     ["config.completion.autoRequire"] = "(Not yet restored) Automatic imports are unavailable. Type `require` to complete module paths.",
     ["config.completion.callSnippet"] = "Offer function call snippets in completions.",
     ["config.completion.callSnippet.Both"] = "Offer both plain text and a snippet.",

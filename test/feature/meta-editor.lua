@@ -41,12 +41,15 @@ return workspace:readServerText('x')
 end)
 
 TEST_FRAME([=[
+--[[@@@function lua()
+return false
+]]
 --[[@@@alias Label string
 @hover
-local found = c.findModules(c.text)
+local found = lua.findModules(lua.text)
 return found
 @completion
-local choices = c.completeModules(c.prefix)
+local choices = lua.completeModules(lua.prefix)
 return choices
 ]]
 ]=], function (_, uri, scope)
@@ -61,10 +64,12 @@ return choices
         for _, item in ipairs(ls.feature.completion(uri, pos)) do names[item.label] = true end
         return names
     end
-    assert(labels('c.find', 2).findModules and not labels('c.find', 2).completeModules)
-    assert(labels('c.complete', 2).completeModules and not labels('c.complete', 2).findModules)
+    assert(labels('lua.find', 4).findModules and not labels('lua.find', 4).completeModules)
+    assert(labels('lua.complete', 4).completeModules and not labels('lua.complete', 4).findModules)
+    local context = assert(ls.feature.hover(uri, assert(text:find('lua.complete', 1, true))))
+    assert(context.value:find('lua: table', 1, true), context.value)
     local visible = labels('return choices', 0)
-    assert(visible.choices and visible.c and not visible.found and not visible.push)
+    assert(visible.choices and visible.lua and not visible.c and not visible.found and not visible.push)
     local offset = assert(text:find('return choices', 1, true)) + 8
     local result = assert(ls.feature.definition(uri, offset)[1])
     lt.assertEquals(text:sub(result.range[1]+1, result.range[2]), 'choices')
@@ -73,14 +78,14 @@ end)
 TEST_FRAME([=[
 --[[@@@alias Inspect<T>
 @value
-local c = ...
-local t = c.args.T
-local child = c.args.T:get('id')
-c.member(t, 'id')
+local lua = ...
+local t = lua.args.T
+local child = lua.args.T:get('id')
+lua.member(t, 'id')
 for field in t:fields() do
     field:optional()
 end
-local other = c.args[1]:raw()
+local other = lua.args[1]:raw()
 other = {}
 other:unknown()
 t:chain():every():result()
@@ -90,7 +95,7 @@ a = b
 a:cycle()
 return child:array()
 @hover
-return c.text:sub(1)
+return lua.text:sub(1)
 ]]
 ]=], function (_, uri, scope)
     local text = scope:getDocument(uri).text
@@ -128,17 +133,64 @@ return c.text:sub(1)
 end)
 
 TEST_FRAME([=[
---[[@@@alias Inspect<T>
-local t = c.args.T
-return t:
+--[[@@@ alias(transparent) Inspect<S, I = 1>
+@value
+local text = S:literal()
+local first = I:literal()
+local copy = S
+local item = copy:get(1)
+local S = { own = 1 }
+return S.own
+@hover
+return lua.text
 ]]
 ]=], function (_, uri, scope)
     local text = scope:getDocument(uri).text
-    local _, offset = text:find('return t:', 1, true)
-    local names = {}
-    for _, item in ipairs(ls.feature.completion(uri, assert(offset))) do names[item.label] = true end
-    assert(names.get)
+    local function at(token)
+        return assert(text:find(token, 1, true)) - 1
+    end
+    ---@async
+    ---@param token string
+    ---@return table<string, string?>
+    local function labels(token)
+        local result = {}
+        for _, item in ipairs(ls.feature.completion(uri, at(token))) do
+            result[item.label] = item.detail
+        end
+        return result
+    end
+    local names = labels('S:literal')
+    lt.assertEquals(names.S, 'S: Node')
+    lt.assertEquals(names.I, 'I: Node')
+    assert(labels('literal()').literal and labels('get(1)').get)
+    local hover = assert(ls.feature.hover(uri, at('I:literal')))
+    assert(hover.value:find('I: Node', 1, true), hover.value)
+    local function range(token)
+        local start = at(token)
+        return { start, start + 1 }
+    end
+    ---@async
+    local function target(token)
+        return assert(ls.feature.definition(uri, at(token))[1]).range
+    end
+    lt.assertEquals(target('S:literal'), range('S, I'))
+    lt.assertEquals(target('I:literal'), range('I = 1'))
+    lt.assertEquals(target('S.own'), range('S = {'))
+    local locals = labels('own\n')
+    assert(locals.own and not locals.literal)
+    local other = labels('return lua.text')
+    assert(not other.S and not other.I)
 end)
+
+for _, body in ipairs { 'local t = lua.args.T\nreturn t:', 'return T:' } do
+    TEST_FRAME('--[[@@@alias Inspect<T>\n' .. body .. '\n]]', function (_, uri, scope)
+        local text = scope:getDocument(uri).text
+        local _, offset = text:find(body, 1, true)
+        local names = {}
+        for _, item in ipairs(ls.feature.completion(uri, assert(offset))) do names[item.label] = true end
+        assert(names.get)
+    end)
+end
 
 TEST_FRAME([=[
 --[[@@@hover example

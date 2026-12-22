@@ -514,6 +514,15 @@ end
 ---@return table<integer, true>
 local function deferredCallbackSites(ast, graph, proofs)
     local invoked, passed = {}, {}
+    ---@param value integer
+    ---@param iterator integer
+    ---@param param? integer
+    local function pass(value, iterator, param)
+        local site = callbackRoot(ast, value)
+        if proofs.sites[site] then
+            passed[site] = { iterator = iterator, param = param }
+        end
+    end
     ---@param iterator integer
     ---@param callee integer
     ---@param argument? integer
@@ -522,9 +531,18 @@ local function deferredCallbackSites(ast, graph, proofs)
         local fn = ast.kind[callee] == 'function' and callee or proofs.functions[graph.definitions[callee]]
         local param = fn and ast.first[ast.first[fn]]
         while argument and ast.kind[argument] ~= 'block' do
-            local site = callbackRoot(ast, argument)
-            if proofs.sites[site] then
-                passed[site] = { iterator = iterator, param = param }
+            local container = argument
+            while ast.kind[container] == 'paren' do container = ast.first[container] end
+            if ast.kind[container] == 'table' then
+                local field = ast.first[container]
+                while field do
+                    local value = ast.first[field]
+                    if ast.kind[field] == 'table-index' then value = ast.next[value] end
+                    if value then pass(value, iterator, param) end
+                    field = ast.next[field]
+                end
+            else
+                pass(container, iterator, param)
             end
             argument = ast.next[argument]
             param = ast.next[param]

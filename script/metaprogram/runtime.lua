@@ -1,4 +1,3 @@
-local guide = require 'parser.guide'
 local performance = require 'metaprogram.performance'
 local registry = require 'metaprogram.registry'
 local faults = require 'metaprogram.faults'
@@ -122,7 +121,7 @@ function M.run(vm, entry, uri, input, setup)
     local timer <close> = performance.start(entry, 'callback')
     local ok, result = xpcall(entry.fn, function (message)
         return faults.capture(vm, entry, message)
-    end, env, input.c)
+    end, env, input.lua)
     performance.finish(timer)
     if interrupt and not active then interrupt(false) end
     if expired() then return false end
@@ -145,10 +144,10 @@ end
 ---@param event string
 ---@param body string
 ---@param uri Uri
----@param c table
+---@param lua table
 ---@return boolean
 ---@return any
-function M.alias(vm, source, id, event, body, uri, c)
+function M.alias(vm, source, id, event, body, uri, lua)
     local ast = vm.files[source]
     if not ast then return false end
     local aliases = vm.metaAliases or ls.util.weakKTable()
@@ -157,27 +156,32 @@ function M.alias(vm, source, id, event, body, uri, c)
     aliases[ast] = entries
     local key = event .. id
     local entry = entries[key]
-    if not entry then
+    if not entry?.fn then
         if not load(body, '=meta', 't', {}) then return false end
+        entry = entry or performance.aliasEntry(ast, id, event, body)
         local chunkName = '@' .. (ls.uri.decode(source) or source)
-        local first, last = guide.getRange(ast, id)
-        local offset = ast.customOffsets?[id]?[event] or first
-        local firstLine = math.max(2, ast.customLines?[offset] or 2)
+        local firstLine = math.max(2, ast.customLines?[entry.block.bodyStart] or 2)
+        local bindings = ''
+        if event == 'value' then
+            local locals = {}
+            for name in pairs(host.aliasParameters(ast, id) or {}) do
+                locals[#locals+1] = ' local ' .. name .. ' = args.' .. name
+            end
+            bindings = table.concat(locals)
+        end
         local factory = load(('\n'):rep(firstLine - 2)
-            .. 'return function(_ENV, ...) local args, value, moduleReturn = c.args, c.value, c.moduleReturn\n'
+            .. 'return function(_ENV, ...) local lua = ... '
+            .. 'local args, value, moduleReturn = lua.args, lua.value, lua.moduleReturn' .. bindings .. '\n'
             .. body .. '\nend', chunkName, 't', {})
         if not factory then return false end
-        entry = { fn = factory(), uri = source, event = event, cache = {}, source = chunkName,
-            firstLine = firstLine, lineCount = select(2, body:gsub('\n', '')) + 1 }
-        entry.block = {
-            alias = true, body = body,
-            start = event == 'value' and first or offset,
-            bodyStart = offset,
-            finish = math.max(last, offset + #body),
-        }
+        entry.fn = factory()
+        entry.uri = source
+        entry.source = chunkName
+        entry.firstLine = firstLine
+        entry.lineCount = select(2, body:gsub('\n', '')) + 1
         entries[key] = entry
     end
-    return M.run(vm, entry, uri, { c = c })
+    return M.run(vm, entry, uri, { lua = lua })
 end
 
 return M

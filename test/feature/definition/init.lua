@@ -227,7 +227,7 @@ end)
 TEST_FRAME('', function (_, uri, scope)
     scope:buildRoots({})
     local root, meta = scope.roots[1], scope.roots[2]
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local packageUri = meta.uri / 'package.lua'
     local library <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
     assert(scope:awaitSnapshot(packageUri))
@@ -350,7 +350,7 @@ return api
     lt.assertEquals(missing[1].label, 'local api: any')
     local targets = ls.feature.typeDefinition(caller, assert(missingCode:find('api', 1, true)))
     lt.assertEquals(#targets, 1)
-    lt.assertEquals(targets[1].uri, meta.uri / 'tools.lua')
+    lt.assertEquals(targets[1].uri, meta.uri / 'tools-lua.lua')
     lt.assertEquals(hover(rootCode .. 'return App.absent', 'absent')[1].label, 'global App.absent: any')
     local codeWithoutExport = "local api = require 'contract'"
     file:setServerText(prefix)
@@ -493,7 +493,7 @@ end)
 TEST_FRAME('', function (_, _, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local packageUri = meta.uri / 'package.lua'
     local packageText = assert(ls.afs.read(packageUri))
     local packageFile <close> = ls.file.setServerText(packageUri, packageText)
@@ -727,7 +727,7 @@ if flag then return { x = 1 } end
     leafFile:setServerText('return { x = false }')
     assert(scope:awaitSnapshot(leaf))
     local toolsText = assert(ls.afs.read(tools.uri))
-    local changedTools = toolsText:gsub('return c%.moduleReturn%(c%.args%.T%)', "return c.moduleReturn('leaf')")
+    local changedTools = toolsText:gsub('return lua%.moduleReturn%(T%)', "return lua.moduleReturn('leaf')")
     assert(changedTools ~= toolsText)
     tools.file:setServerText(changedTools)
     assert(scope:awaitSnapshot(tools.uri))
@@ -805,17 +805,17 @@ end
     end
     assert(declaration)
     ls.feature.helper.customAlias(ast, declaration)
-        : onDefinition(function (c)
-            local match = c.findModules(c.text)[1]
+        : onDefinition(function (lua)
+            local match = lua.findModules(lua.text)[1]
             return match and { uri = match.uri, range = { 0, 0 } }
         end)
-        : onHover(function (c)
-            local match = c.findModules(c.text)[1]
+        : onHover(function (lua)
+            local match = lua.findModules(lua.text)[1]
             return match and (match.uri .. ' `' .. match.searcher .. '`')
         end)
-        : onCompletion(function (c)
+        : onCompletion(function (lua)
             local items = {}
-            for i, match in ipairs(c.completeModules(assert(c.prefix))) do
+            for i, match in ipairs(lua.completeModules(assert(lua.prefix))) do
                 items[i] = { label = match.name, detail = match.path, kind = ls.spec.CompletionItemKind.Module }
             end
             return items
@@ -894,13 +894,13 @@ function open(path) end
         assert(scope:awaitSnapshot(library))
     end
     publish([[
-return c.findModules(c.text):map(c.definition)
+return lua.findModules(lua.text):map(lua.definition)
 @hover
-return { label = 'Destination', description = c.text }
+return { label = 'Destination', description = lua.text }
 @completion
 return {
-    { label = c.prefix .. 'selected', kind = c.kind.Keyword },
-    { label = c.prefix .. 'reset', kind = c.kind.Value },
+    { label = lua.prefix .. 'selected', kind = lua.kind.Keyword },
+    { label = lua.prefix .. 'reset', kind = lua.kind.Value },
 }
 ]])
     local hover = assert(ls.feature.hover(caller, offset))
@@ -925,9 +925,9 @@ return {
     lt.assertEquals(results[1].uri, target)
 
     publish([[
-return c.findModules(path.basename('src' / c.text)):map(c.definition)
+return lua.findModules(path.basename('src' / lua.text)):map(lua.definition)
 @hover
-local name = path.basename('lib' / c.text)
+local name = path.basename('lib' / lua.text)
 path.basename = nil
 return { label = 'Path', description = name }
 @completion
@@ -943,11 +943,11 @@ return { { label = path.basename('lib/choice') } }
         local text = [=[
 --[[@@@ alias(local) LocalDestination string
 @definition
-local range = c.node:stringRange(2, 3)
-if not range or c.node:source(range) ~= 'path' then
+local range = lua.node:stringRange(2, 3)
+if not range or lua.node:source(range) ~= 'path' then
     return nil
 end
-return c.findModules(c.text):map(c.definition)
+return lua.findModules(lua.text):map(lua.definition)
 ]]
 ---@type LocalDestination
 local path = {}
@@ -978,8 +978,8 @@ open(path)
 
     for _, body in ipairs {
         'return {}',
-        'return c.findModules(c.text):map(function (module) c.definition(module); error() end)',
-        'return c.findModules(c.text):map(function () return {} end)',
+        'return lua.findModules(lua.text):map(function (module) lua.definition(module); error() end)',
+        'return lua.findModules(lua.text):map(function () return {} end)',
         'return +',
     } do
         publish(body)

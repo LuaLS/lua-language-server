@@ -3,7 +3,7 @@ local vm = ls.vm.create(true)
 local uri = 'forward.lua'
 local alias = [=[
 --[[@@@ alias Factory<T, K>
-return c.signature(c.member(c.args.T, c.args.K), { omitReceiver = true, returns = { c.args.T } })
+return lua.signature(lua.member(lua.args.T, lua.args.K), { omitReceiver = true, returns = { lua.args.T } })
 ]]
 ]=]
 
@@ -105,7 +105,7 @@ lt.assertEquals(ordinary.parameters[1].name, 'x')
 
 local custom = signature [=[
 --[[@@@ alias Redirect<T>
-return c.signature(c.member(c.args.T, 'test'), { returns = { c.type('boolean'), c.args.T } })
+return lua.signature(lua.member(lua.args.T, 'test'), { returns = { lua.type('boolean'), lua.args.T } })
 ]]
 ---@class Item
 ---@field test fun(self: Item, x: number): string

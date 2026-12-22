@@ -6,6 +6,8 @@
 
 **兼容范围**　预览版及 V4 发布初期的元编程 API 仍可能调整。分发声明的库应记录验证过的 LuaLS 版本，并在升级后复查示例。
 
+**从 4.0.0 预览版迁移**　别名上下文已从 `c` 改为 `lua`，旧名称不再注入。请更新求值、悬浮、跳转和补全分段中对上下文的引用。自己声明的局部变量不需要改名。
+
 ## 在声明文件里计算类型
 
 假设项目用同一个函数读取配置。键名决定返回类型，端口号是整数，名称是字符串。
@@ -16,10 +18,10 @@
 ---@meta
 
 --[[@@@ alias(transparent) Option<K>
-local key = c.args.K:literal()
-if key == 'port' then return c.type 'integer' end
-if key == 'name' then return c.type 'string' end
-return c.type 'any'
+local key = K:literal()
+if key == 'port' then return lua.type 'integer' end
+if key == 'name' then return lua.type 'string' end
+return lua.type 'any'
 ]]
 
 ---@generic K
@@ -39,12 +41,18 @@ local name = getOption('name')  -- string
 
 1. `@meta` 表示这是声明文件。函数末尾的空函数体只用来描述 API。业务程序不用加载这个文件。
 2. 调用时，泛型参数 `K` 保留了字符串字面量 `'port'` 的类型，返回注解要求计算 `Option<K>`。
-3. LuaLS 执行长注释里的 Lua 代码。`c.args.K` 是类型节点（`Node`），它的 `literal` 方法取出字面量。匹配后返回整数类型，`transparent` 让悬浮直接展示计算结果。
+3. LuaLS 执行长注释里的 Lua 代码。`K` 是类型节点（`Node`），它的 `literal` 方法取出字面量。匹配后返回整数类型，`transparent` 让悬浮直接展示计算结果。
 4. 这里的最后一行决定了其他键的行为。若传入的键只能确定是字符串，或者键名没有匹配任何分支，本例返回 `any`。要检查拼错的键，可以另外给参数限制可选名称。
 
 如果 `transparent` 别名算不出类型，悬浮和补全也会显示 `any`。这只影响显示。上例最后一行则明确返回了 `any` 类型。
 
 普通 Lua 会跳过这段长注释。LuaLS 在受限的元编程环境中执行它。块内可以根据类型参数构造新类型，不能改写项目 AST。类型名 `Option` 来自声明，计算时不会向项目动态注册新名字。
+
+## 直接使用类型参数
+
+在上例的别名求值段（`@value`）中，`K`、`lua.args.K` 和 `lua.args[1]` 指向同一个 `Node`。编辑器可以补全参数名和节点方法。悬浮可查看类型，跳转定义会定位到别名头里的参数。
+
+同名局部变量会遮蔽类型参数。参数名与 `lua`、`string` 等宿主名称冲突时，请通过 `lua.args` 按名称或位置取值。共享函数和其他分段看不到求值段里的局部参数。
 
 ## 自己写一个 Partial
 
@@ -53,14 +61,14 @@ local name = getOption('name')  -- string
 ```lua
 --[[@@@ alias(transparent) Patch<T>
 local fields = {}
-for field in c.args.T:fields() do
+for field in T:fields() do
     fields[#fields+1] = field:optional()
 end
-return c.record(fields)
+return lua.record(fields)
 ]]
 ```
 
-节点的 `fields` 方法逐个返回字段（`Field`），字段的 `optional` 方法生成可选字段，`c.record` 用这些字段构造一个新的表类型。在调用方定义要更新的类型。
+节点的 `fields` 方法逐个返回字段（`Field`），字段的 `optional` 方法生成可选字段，`lua.record` 用这些字段构造一个新的表类型。在调用方定义要更新的类型。
 
 ```lua
 ---@class Settings
@@ -79,12 +87,12 @@ local volume = change.volume  -- number | nil
 节点的 `get` 方法按键读取一个类型节点。键可以是字符串、整数，或表示这类键的节点。下面的元组有两个槽位，第二个显式存放了 `nil`。
 
 ```lua
-local t = c.tuple { c.type 'integer', c.value(nil) }
+local t = lua.tuple { lua.type 'integer', lua.value(nil) }
 local count = t:len()           -- 2
 local second = t:get(2)         -- Node (nil)
 local value, reason = t:get(3)  -- nil, 'missing'
 
-local item = c.table { id = c.type 'integer' }
+local item = lua.table { id = lua.type 'integer' }
 local items = item:array()
 local id = items:get(1):get('id')  -- integer
 ```
@@ -95,7 +103,7 @@ local id = items:get(1):get('id')  -- integer
 
 `raw` 返回跳过字段回退的节点。对联合类型，它分别取出各分支的原表。因此只在后备表中存在的键会被视为缺失，原表上的 `false` 和可空字段的 `nil` 都会保留。
 
-节点还提供 `signature`（可传选项表）、`fallback`（接收基础类型）和 `array` 方法。上下文 `c` 提供类型参数 `c.args`、构造函数 `c.type`、`c.value`、`c.table`、`c.tuple`、`c.record`、`c.field`，以及模块和文件查询。旧的上下文函数仍然可用。`c.member` 只接受字符串键，数字下标请用 `get`。
+节点还提供 `signature`（可传选项表）、`fallback`（接收基础类型）和 `array` 方法。上下文 `lua` 提供类型参数 `lua.args`、构造函数 `lua.type`、`lua.value`、`lua.table`、`lua.tuple`、`lua.record`、`lua.field`，以及模块和文件查询。旧的上下文函数仍然可用。`lua.member` 只接受字符串键，数字下标请用 `get`。
 
 ## 一个类型可以展开成多个返回值
 
@@ -114,7 +122,7 @@ local first, nextPos = string.unpack('I2', data)
 -- first: integer, nextPos: integer
 ```
 
-[标准库声明](../../meta/template/string.lua#L348)里负责这件事的签名如下，省略了版本、文档和返回值使用要求的注解。
+[标准库声明](../../meta/template/string.lua#L166)里负责这件事的签名如下，省略了版本、文档和返回值使用要求的注解。
 
 ```lua
 ---@generic F: string
@@ -125,9 +133,9 @@ local first, nextPos = string.unpack('I2', data)
 function string.unpack(fmt, s, pos) end
 ```
 
-`Lua.UnpackResults<F>` 读取格式串，把每个结果的类型依次放进列表，再追加位置的整数类型。`c.tuple` 将列表组成固定长度的元组。返回注解前的 `...` 按顺序展开元组，所以每个接收变量都能得到自己的类型。
+`Lua.UnpackResults<F>` 读取格式串，把每个结果的类型依次放进列表，再追加位置的整数类型。`lua.tuple` 将列表组成固定长度的元组。返回注解前的 `...` 按顺序展开元组，所以每个接收变量都能得到自己的类型。
 
-[`select` 的声明](../../meta/template/basic.lua)把变参作为元组传给元编程。[`Lua.Unpack`](../../meta/template/tools.lua) 按表键取出一段值。负下标在 `select` 里从末尾倒数，在 `unpack` 里直接作为表键。
+[`select` 的声明](../../meta/template/basic.lua)把变参作为元组传给元编程。[`Lua.Unpack`](../../meta/template/tools-lua.lua) 按表键取出一段值。负下标在 `select` 里从末尾倒数，在 `unpack` 里直接作为表键。
 
 ```lua
 local a, b = select(-2, 1, nil, 'end')       -- nil, 'end'
@@ -167,7 +175,7 @@ local function run(path)
 end
 ```
 
-`c.fileReturns` 按调用方工作区的搜索顺序选取第一个匹配文件。它读取当前语义快照，不执行文件。两个值之间的 `nil` 也占一个位置。文件没有返回值时得到空元组。找不到文件时，别名保留数量未知的返回值。只需要首值时可用 `Lua.FileReturn<T>` 或 `c.fileReturn`。
+`lua.fileReturns` 按调用方工作区的搜索顺序选取第一个匹配文件。它读取当前语义快照，不执行文件。两个值之间的 `nil` 也占一个位置。文件没有返回值时得到空元组。找不到文件时，别名保留数量未知的返回值。只需要首值时可用 `Lua.FileReturn<T>` 或 `lua.fileReturn`。
 
 `loadfile` 成功时返回函数，调用这个函数才会得到文件的返回值。加载失败时，第二项是错误消息。
 
@@ -180,7 +188,7 @@ if id ~= nil and score ~= nil then
 end
 ```
 
-读取可能中途停止。底层 I/O 出错时会返回 `nil`、错误消息和整数错误码。只检查 `score` 可能把错误码当成分数。整文件读取也可能失败。Lua 5.1 和 5.2 需要使用 `*n` 和 `*l`。[Lua.ReadResults](../../meta/template/io.lua#L46) 最多追踪 32 个格式，超出上限或数量未知时回退到变长返回值。
+读取可能中途停止。底层 I/O 出错时会返回 `nil`、错误消息和整数错误码。只检查 `score` 可能把错误码当成分数。整文件读取也可能失败。Lua 5.1 和 5.2 需要使用 `*n` 和 `*l`。[Lua.ReadResults](../../meta/template/tools-lua.lua#L464) 最多追踪 32 个格式，超出上限或数量未知时回退到变长返回值。
 
 ## 从字面量计算结果
 
@@ -215,6 +223,8 @@ end
 
 `Lua.PatternCaptures` 把成功和失败写成两个元组的联合。`match` 也用这个办法。传给 `find` 的第四个参数为 `true` 时，括号只是普通字符，成功也只有两个位置。
 
+`Lua.PatternCaptures` 的模式参数接受字符串或数字。第二个参数 `Lua.PatternMode` 可以补全 `'find'`、`'match'`、`'iterate'` 和 `'replace'`。后两个可选参数分别是纯文本查找开关和起始位置，默认为 `false` 和 `1`。
+
 当一个捕获只含 `%d`、`%d+`、`[0-9]` 或 `[0-9]+` 时，成功结果是 `Lua.DigitString`。它继承 `string`，可以直接调用字符串方法。
 
 ```lua
@@ -233,17 +243,21 @@ end
 - 可使用 `workspace:readServerText` 读取语言服务看到的文本，包括尚未保存的编辑。`workspace:readDiskBytes` 读取磁盘原始字节。读取失败时检查返回值。
 - 在[虚拟工作区](configuration.md#服务端和客户端一起开发)中，相对路径从当前子项目根目录起算。读取范围可以覆盖编辑器打开的整个根目录。读取资源不会把目录里的 Lua 文件加入当前项目。外部库还可以读取其自身根目录内的资源。
 - 语法或运行错误应定位到对应块检查。静态类型诊断本身不会阻止块运行。调试时先用具体字面量核对返回类型，再测试无法确定参数时的分支。
+- `Lua.codeLens.metaprogram` 控制入口上方的性能统计。CPU 耗时只累计执行时间，真实时间还包括等待。查看统计不会执行代码。
 
 ## 从内置声明查找示例
+
+[全局工具](../../meta/template/tools.lua)和[`Lua.` 前缀工具](../../meta/template/tools-lua.lua)都能直接用于项目注解。比如禁用 `debug` 后，仍能使用 `Lua.DebugInfoFor`，但不会引入 `debug.getinfo`。字段和返回值仍按项目的 Lua 版本计算。
 
 | 目标 | 示例 |
 | --- | --- |
 | 遍历、筛选或修改字段 | [`Partial`、`Pick`、`Readonly`](../../meta/template/tools.lua) |
-| 从模块名计算返回类型，提供跳转和悬浮 | [`Lua.Module`、`Lua.ModName`](../../meta/template/tools.lua) |
-| 按路径加载文件 | [`Lua.FilePath`、`Lua.FileReturns<T>`](../../meta/template/tools.lua) 分别使用 `c.findFiles`、`c.completeFiles` 和 `c.fileReturns` |
-| 缺失字段从另一类型读取 | [`Lua.WithFallback`](../../meta/template/tools.lua) |
-| 按格式串构造返回值 | [`Lua.UnpackResults`](../../meta/template/string.lua#L348) |
-| 按模式串推断捕获和回调参数 | [`Lua.PatternCaptures`](../../meta/template/string.lua#L40) |
-| 按 `debug.getinfo` 的选项筛选字段 | [`Lua.DebugInfoFor`](../../meta/template/debug.lua#L75) |
-| 按字节区间构造返回元组 | [`Lua.StringBytes`](../../meta/template/string.lua#L376), [`Lua.Utf8Results`](../../meta/template/utf8.lua#L33) |
-| 按进制转换整数字面量 | [`Lua.NumberFromText`](../../meta/template/basic.lua#L346) |
+| 从模块名计算返回类型，提供跳转和悬浮 | [`Lua.Module`、`Lua.ModName`](../../meta/template/tools-lua.lua) |
+| 按路径加载文件 | [`Lua.FilePath`、`Lua.FileReturns<T>`](../../meta/template/tools-lua.lua) 分别使用 `lua.findFiles`、`lua.completeFiles` 和 `lua.fileReturns` |
+| 缺失字段从另一类型读取 | [`Lua.WithFallback`](../../meta/template/tools-lua.lua) |
+| 从指定位置取出剩余参数 | [`Lua.Select`](../../meta/template/tools-lua.lua#L346) |
+| 按格式串构造返回值 | [`Lua.UnpackResults`](../../meta/template/tools-lua.lua#L317) |
+| 按模式串推断捕获和回调参数 | [`Lua.PatternCaptures`](../../meta/template/tools-lua.lua#L138) |
+| 按 `debug.getinfo` 的选项筛选字段 | [`Lua.DebugInfoFor`](../../meta/template/tools-lua.lua#L425) |
+| 按字节区间构造返回元组 | [`Lua.StringBytes`](../../meta/template/tools-lua.lua#L328), [`Lua.Utf8Results`](../../meta/template/tools-lua.lua#L505) |
+| 按进制转换整数字面量 | [`Lua.NumberFromText`](../../meta/template/tools-lua.lua#L368) |

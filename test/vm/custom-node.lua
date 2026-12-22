@@ -12,17 +12,74 @@ local function expect(code, expected)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 
+expect([=[
+--[[@@@function lua()
+return false
+]]
+--[[@@@ alias(transparent) Context<T>
+return lua.args.T
+]]
+---@type Context<42>
+local value
+return value
+]=], '42')
+
+expect([=[
+--[[@@@function checkScope()
+return X == nil
+]]
+--[[@@@ alias(transparent) Direct<X, Y = X>
+assert(checkScope())
+assert(X == lua.args.X and X == lua.args[1])
+assert(Y == lua.args.Y and Y == lua.args[2])
+local function read()
+    return X:literal()
+end
+local X = lua.value(false)
+assert(X:literal() == false and read() == 42)
+return Y
+]]
+---@type Direct<42>
+local value
+return value
+]=], '42')
+
+expect([=[
+--[[@@@ alias(transparent) Conflict<lua, api, args, string, _ENV>
+assert(lua == api.lua and args == lua.args)
+assert(type(string) == 'table' and string.sub('ok', 1) == 'ok')
+assert(lua.args.lua == lua.args[1] and lua.args.api == lua.args[2])
+assert(lua.args.args == lua.args[3] and lua.args.string == lua.args[4])
+return lua.args._ENV
+]]
+---@type Conflict<1, 2, 3, 4, 5>
+local value
+return value
+]=], '5')
+
+expect([=[
+---@alias Mode 'find'|'match'
+--[[@@@ alias(transparent) Capture<P: string|number, M: Mode, B: boolean = false, I: integer = 1>
+assert(P:literal() == 'text' and M:literal() == 'match')
+assert(B:literal() == false and I:literal() == 1)
+return P
+]]
+---@type Capture<'text', 'match'>
+local value
+return value
+]=], '"text"')
+
 local selectTypes = [=[
 --[[@@@ alias(transparent) Slice<I, T>
-local start = c.args.I:literal()
-local t = c.args.T
+local start = lua.args.I:literal()
+local t = lua.args.T
 local n = t:len()
-if not n then return c.type('any'):array() end
+if not n then return lua.type('any'):array() end
 local result = {}
 for i = start, n do
     result[#result+1] = t:get(i)
 end
-return c.tuple(result)
+return lua.tuple(result)
 ]]
 ---@type fun<I: integer, ...T>(start: I, ...T): (...Slice<I, T>)
 local slice
@@ -35,7 +92,7 @@ expect(selectTypes .. 'return d', '"last"')
 local function query(input, expression, expected, result)
     expect([=[
 --[[@@@ alias(transparent) Query<T>
-local t = c.args.T
+local t = lua.args.T
 ]=] .. expression .. [=[
 
 ]]
@@ -44,33 +101,34 @@ local value
 return ]=] .. (result or 'value'), expected)
 end
 
-query('[1, nil, nil]', 'return c.value(t:len())', '3')
-query('integer[]', 'return c.value(t:len())', 'nil')
+query('integer', 'return lua.value(lua == api.lua and c == nil and api.c == nil)', 'true')
+query('[1, nil, nil]', 'return lua.value(t:len())', '3')
+query('integer[]', 'return lua.value(t:len())', 'nil')
 query('integer[]', 'return t:get(12)', 'integer')
-query('integer[]', "local _, status = t:get(c.type 'integer') return c.value(status)", '"unknown"')
-query('[1, nil]', 'return t:get(2) or c.value(false)', 'nil')
-query('[1, nil]', 'local _, reason = t:get(3) return c.value(reason)', '"missing"')
-query('table', "local _, reason = t:get('id') return c.value(reason)", '"unknown"')
+query('integer[]', "local _, status = t:get(lua.type 'integer') return lua.value(status)", '"unknown"')
+query('[1, nil]', 'return t:get(2) or lua.value(false)', 'nil')
+query('[1, nil]', 'local _, reason = t:get(3) return lua.value(reason)', '"missing"')
+query('table', "local _, reason = t:get('id') return lua.value(reason)", '"unknown"')
 query('{ get: false, id?: integer }', "return t:get('get')", 'false')
-query('{ get: false, id?: integer }', "return t:get(c.value('id'))", 'integer | nil')
-query('boolean', 'return c.value(c.tuple {}:len())', '0')
-query('boolean', 'return c.tuple { t }:get(c.value(1))', 'boolean')
-query('boolean', "return c.table { inner = c.table { id = t } }:get('inner'):get('id')", 'boolean')
+query('{ get: false, id?: integer }', "return t:get(lua.value('id'))", 'integer | nil')
+query('boolean', 'return lua.value(lua.tuple {}:len())', '0')
+query('boolean', 'return lua.tuple { t }:get(lua.value(1))', 'boolean')
+query('boolean', "return lua.table { inner = lua.table { id = t } }:get('inner'):get('id')", 'boolean')
 query('boolean', "return t:array():get(1)", 'boolean')
-query('boolean', "return c.value(false):fallback(t):literal() == false and t or c.value(0)", 'boolean')
+query('boolean', "return lua.value(false):fallback(t):literal() == false and t or lua.value(0)", 'boolean')
 query('{id: 1}', [=[
-local value = t:fallback(c.table { name = c.value('item') })
+local value = t:fallback(lua.table { name = lua.value('item') })
 local _, reason = value:raw():get('name')
 if reason == 'missing' then return value:get('name') end
 ]=], '"item"')
 query('{ id: integer, name: string }', [=[
 local result = {}
 for field in t:fields() do
-    if field:matchesKey(c.value('id')) then
+    if field:matchesKey(lua.value('id')) then
         result[1] = field:readonly():optional():required()
     end
 end
-return c.record(result):get('id')
+return lua.record(result):get('id')
 ]=], 'integer')
 query('[1] | [2]', [=[
 return t:every(function (branch)
@@ -78,31 +136,31 @@ return t:every(function (branch)
 end)
 ]=], '1 | 2')
 query('integer', [=[
-local record = c.record { c.field('a', t):optional() }
+local record = lua.record { lua.field('a', t):optional() }
 return record:get('a')
 ]=], 'integer | nil')
 
 query('{ id: integer, name: string }', [=[
 local result = {}
-for field in c.fields(t) do
-    if c.matchesKey(field, c.value('id')) then
-        result[1] = c.required(c.optional(c.readonly(field)))
+for field in lua.fields(t) do
+    if lua.matchesKey(field, lua.value('id')) then
+        result[1] = lua.required(lua.optional(lua.readonly(field)))
     end
 end
-return c.member(c.raw(c.record(result)), c.value('id'))
+return lua.member(lua.raw(lua.record(result)), lua.value('id'))
 ]=], 'integer')
-query('false', 'return c.value(c.literal(t))', 'false')
-query('[1]', 'local value, reason = c.member(t, 1) return c.value(value == nil and reason == nil)', 'true')
-query('{ run: fun(): string }', "return c.signature(c.member(t, 'run'))", 'string', 'value()')
+query('false', 'return lua.value(lua.literal(t))', 'false')
+query('[1]', 'local value, reason = lua.member(t, 1) return lua.value(value == nil and reason == nil)', 'true')
+query('{ run: fun(): string }', "return lua.signature(lua.member(t, 'run'))", 'string', 'value()')
 query('{ run: fun(): string }', "return t:get('run'):signature()", 'string', 'value()')
 
 expect([=[
 --[[@@@ alias(transparent) Inner
-return c.table { key = c.value('id') }
+return lua.table { key = lua.value('id') }
 ]]
 --[[@@@ alias(transparent) Outer<T>
-local key = c.type('Inner'):get('key')
-return c.args.T:get(key)
+local key = lua.type('Inner'):get('key')
+return lua.args.T:get(key)
 ]]
 ---@type Outer<{ id: 17 }>
 local result
@@ -113,13 +171,13 @@ do
     local ast = parse([=[
 --[[@@@ alias(transparent) Cached<T>
 if not cache.node then
-    cache.node = c.value(false)
-    return c.value(1)
+    cache.node = lua.value(false)
+    return lua.value(1)
 end
 for field in cache.node:fields() do
-    return c.value(2)
+    return lua.value(2)
 end
-return c.value(3)
+return lua.value(3)
 ]]
 ---@type Cached<1>
 local first

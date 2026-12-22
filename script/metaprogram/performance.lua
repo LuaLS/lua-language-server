@@ -1,3 +1,4 @@
+local guide = require 'parser.guide'
 local clock = require 'luals.native'
 ---@type table<thread, Meta.TimingFrame>
 local active = setmetatable({}, { __mode = 'k' })
@@ -93,16 +94,92 @@ function M.finish(frame)
     end
 end
 
-local phases = { { 'initialization', '初始化' }, { 'callback', '回调' } }
+local phases = { { 'initialization', 'Initialization' }, { 'callback', 'Callback' } }
+local events = { value = 'Evaluation', hover = 'Hover', definition = 'Definition', completion = 'Completion' }
 
---- 按源码位置收集当前快照中已执行的别名回调。
+--- 为一个别名分段定位统计和诊断范围，不编译回调。
+---@param ast LuaParser.Ast
+---@param id integer
+---@param event string
+---@param body string
+---@return table
+function M.aliasEntry(ast, id, event, body)
+    local first, last = guide.getRange(ast, id)
+    local offset = ast.customOffsets?[id]?[event] or first
+    return {
+        event = event, cache = {},
+        block = {
+            alias = true, body = body,
+            start = event == 'value' and first or offset,
+            bodyStart = offset,
+            finish = math.max(last, offset + #body),
+        },
+    }
+end
+
+---@param headers table<integer, string>
+---@return table<string, integer|false>
+local function uniqueHeaders(headers)
+    local ids = {}
+    for id, header in pairs(headers) do
+        if ids[header] == nil then
+            ids[header] = id
+        else
+            ids[header] = false
+        end
+    end
+    return ids
+end
+
+--- 快照替换时只为声明与正文均未变的别名分段保留累计值。
 ---@param vm VM
 ---@param uri Uri
----@return table[]
-function M.aliasEntries(vm, uri)
+---@param ast LuaParser.Ast
+function M.retainAliases(vm, uri, ast)
+    local old = vm.files[uri]
+    local aliases = vm.metaAliases
+    if not old or not aliases then return end
+    local previous = aliases[old]
+    if not previous then return end
+    local before, after, offsets = old.customHeaders, ast.customHeaders, ast.customOffsets
+    if not before or not after or not offsets then return end
+    local oldIds = uniqueHeaders(before)
     local entries = {}
-    for _, entry in pairs(vm.metaAliases?[vm.files[uri]] or {}) do
-        entries[#entries+1] = entry
+    for header, id in pairs(uniqueHeaders(after)) do
+        local prior = oldIds[header]
+        if id and prior then
+            for event in pairs(offsets[id]) do
+                local entry = previous[event .. prior]
+                local body = event == 'value' and ast.data[id] or ast.customSections[id]?[event]
+                if entry?.callback and body and body == entry.block.body then
+                    local retained = M.aliasEntry(ast, id, event, body)
+                    retained.callback = entry.callback
+                    entries[event .. id] = retained
+                end
+            end
+        end
+    end
+    if next(entries) then aliases[ast] = entries end
+end
+
+--- 按源码位置收集当前快照中的别名回调，展示时可包含还未求值的入口。
+---@param vm VM
+---@param uri Uri
+---@param includeIdle? boolean
+---@return table[]
+function M.aliasEntries(vm, uri, includeIdle)
+    local entries = {}
+    local ast = vm.files[uri]
+    local executed = vm.metaAliases?[ast]
+    if includeIdle and ast?.customOffsets and (vm.enableCustomAliases or vm.trustedCustomSnapshots[ast]) then
+        for id, sections in pairs(ast.customOffsets) do
+            for event, offset in pairs(sections) do
+                local start = event == 'value' and guide.getRange(ast, id) or offset
+                entries[#entries+1] = executed?[event .. id] or { event = event, block = { start = start } }
+            end
+        end
+    elseif executed then
+        for _, entry in pairs(executed) do entries[#entries+1] = entry end
     end
     table.sort(entries, function (a, b)
         if a.block.start == b.block.start then return a.event < b.event end
@@ -111,25 +188,36 @@ function M.aliasEntries(vm, uri)
     return entries
 end
 
+---@param label string
+---@param stats? Meta.Timing
+---@return string
+local function title(label, stats)
+    if not stats then
+        return ~'{} · Executions 0 | CPU time 0 ms | Wall time 0 ms' % { label }
+    end
+    return ~'{} · Executions {} | CPU time {%.3f} ms (avg {%.3f} ms) | Wall time {%.3f} ms (avg {%.3f} ms)' % {
+        label, stats.count,
+        stats.running / 1000, stats.running / stats.count / 1000,
+        stats.wall / 1000, stats.wall / stats.count / 1000,
+    }
+end
+
 --- 输出元编程入口分阶段的累计耗时与均值。
 ---@param vm VM
 ---@param uri Uri
 ---@param emit function
 function M.lenses(vm, uri, emit)
-    local function show(entry)
-        for _, phase in ipairs(phases) do
-            local stats = entry[phase[1]]
-            if stats then
-                emit(entry.block.start, '{} {} 次 · 协程运行 {%.3f} ms（均 {%.3f}） · wall {%.3f} ms（均 {%.3f}）' % {
-                    entry.block.alias and entry.event or phase[2], stats.count,
-                    stats.running / 1000, stats.running / stats.count / 1000,
-                    stats.wall / 1000, stats.wall / stats.count / 1000,
-                })
-            end
+    for _, entry in ipairs(vm.meta?.files[uri] or {}) do
+        if entry.initialization then
+            emit(entry.block.start, title(~'Initialization', entry.initialization))
+        end
+        if entry.fn then
+            emit(entry.block.start, title(~'Callback', entry.callback))
         end
     end
-    for _, entry in ipairs(vm.meta?.files[uri] or {}) do show(entry) end
-    for _, entry in ipairs(M.aliasEntries(vm, uri)) do show(entry) end
+    for _, entry in ipairs(M.aliasEntries(vm, uri, true)) do
+        emit(entry.block.start, title(ls.locale.get(events[entry.event]), entry.callback))
+    end
 end
 
 --- 按阶段报告单次协程运行时间超过阈值的最慢执行。
@@ -148,8 +236,8 @@ function M.diagnostics(entry, accept)
                 code = 'slow-metaprogram',
                 start = index == 1 and block.start or block.bodyStart,
                 finish = finish,
-                message = '{}单次协程运行时间最高 {%.3f} ms，超过 50 ms 共 {} 次。' % {
-                    phase[2], stats.peak / 1000, stats.slow,
+                message = ~'{} peak CPU time was {%.3f} ms. Executions over 50 ms: {}.' % {
+                    ls.locale.get(phase[2]), stats.peak / 1000, stats.slow,
                 },
             }
         end

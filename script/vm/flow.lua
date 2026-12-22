@@ -18,7 +18,7 @@ local comparisonFlow = require 'vm.flow-comparison'
 ---@alias VM.FlowCallAssertion { call: integer, index: integer, wrapper?: true }
 ---@alias VM.FlowTerminalFact { call: integer, fact: integer }
 ---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean }
----@alias VM.PackCondition { fact?: integer, restriction?: VM.FlowComparisonRestriction }
+---@alias VM.PackCondition { fact?: integer, restriction?: VM.FlowComparisonRestriction, terminalFacts?: VM.FlowTerminalFact[] }
 ---@alias VM.FlowRead { reader?: VM.ReadProof, root?: integer, nonEmpty?: true, nonEmptyArguments?: table<integer, true>, fieldSource?: integer, nonNilDefaults?: integer[], nonNilEffects?: VM.FieldWrite[], callback?: VM.FlowCallback, fieldTest?: true, fact?: integer, nonNilSources?: table<integer, true>, initialCallComparisons?: VM.FlowCallComparison[], comparisons?: { included?: VM.FlowKey[], excluded?: VM.FlowKey[] }, fieldComparisons?: VM.FlowFieldComparison[], callComparisons?: VM.FlowCallComparison[], callAssertions?: VM.FlowCallAssertion[], terminalFacts?: VM.FlowTerminalFact[], fieldFacts?: VM.FlowFieldFact[], returnFacts?: table<integer, VM.PackCondition> }
 ---@alias VM.FlowEdge { target: VM.FlowPoint, subject?: VM.FlowSubject, fact?: integer, clear?: boolean, checkFacts?: boolean, comparisonEqual?: boolean }
 ---@alias VM.FlowCastAction { node: integer, key: string, mode: 'replace'|'add'|'remove' }
@@ -1387,7 +1387,7 @@ local function recordTerminalGuardFacts(build)
         local reached = solveFacts(build.graph, guard.entry, { [guard.callEntry] = true, [guard.skipped] = true })
         local assertions
         for root, fact in pairs(guard.skipped.facts or {}) do
-            if type(root) == 'number' and fact & nilBit == 0 then
+            if type(root) == 'number' and (fact & nilBit == 0 or ls.vm.packPosition(build.graph, root)) then
                 local retained = fact
                 if build.graph.capturedWrites[root] then
                     retained = nonNilAfterCall(build.graph, root, fact)
@@ -1521,7 +1521,7 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                         return facts[index], index
                     end
                     for related, relatedFact in pairs(point.facts or {}) do
-                        if relatedFact & all ~= all then
+                        if relatedFact & all ~= all and type(related) == 'number' then
                             local item, index = condition(related)
                             if item then
                                 if item.fact and item.fact ~= relatedFact then
@@ -1531,6 +1531,13 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
                                 else
                                     item.fact = relatedFact
                                 end
+                            end
+                        elseif type(related) == 'table' and related.noReturn and related.call then
+                            local item = condition(related.root)
+                            if item and not mutatesBefore(point, related, order) then
+                                local guards = item.terminalFacts or {}
+                                guards[#guards+1] = { call = related.call, fact = relatedFact }
+                                item.terminalFacts = guards
                             end
                         end
                     end

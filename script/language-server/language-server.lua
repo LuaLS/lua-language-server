@@ -73,6 +73,7 @@ function M:startTransport()
                 io.stderr:write(message, '\n')
                 os.exit(1, true)
             end
+            ---@cast channel -nil
             self.transport.io = channel
         end
         for task in self.transport:listen() do

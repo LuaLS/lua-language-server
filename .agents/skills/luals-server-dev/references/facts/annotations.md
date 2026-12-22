@@ -8,6 +8,12 @@
 - 代码：`script/vm/signature.lua`、`script/vm/signature-overload.lua`、`script/vm/field.lua`、`script/vm/class-field.lua`。
 - 状态：成立。
 
+## 泛型别名约束
+
+- 断言：类型和默认值不匹配时，`doc-type-argument-mismatch` 定位到实参或默认值。同名声明先排除不兼容候选，支持带约束的元组反推，字面量保留原值。依赖声明切换后，使用处的警告可撤回。
+- 反例：未绑定的类型参数、未定义名称和参数数量错误不产生额外约束警告。禁用运行时库后，模式名补全仍可用。
+- 证据：`test/vm/evaluation.lua`、`test/vm/custom-node.lua`、`test/feature/diagnostic-vm.lua`、`test/feature/diagnostic/push.lua`、`test/feature/completion-vm.lua`、`test/feature/definition/builtin-tools.lua`。
+
 ## 泛型实参数量（2026-12-18）
 
 - 断言：普通类接收多余实参、泛型类缺少必填实参、别名实参数量不匹配和单实参索引表均在类型名上报告 `doc-type-argument-count`。切换为带默认值的声明后，使用文件的诊断刷新。
@@ -117,7 +123,7 @@
 
 - 断言：`Constructor<T, Method>` 通过通用成员查询和签名变换转发方法的参数，省略接收者，返回目标类型。冒号方法的隐式接收者不占参数槽，点号方法或函数类型可以显式提供首槽 `self`。未知方法或循环引用不生成签名。
 - 证据：`test/vm/forward-signature.lua` 验证可选参数、变参、重载、跨文件泛型约束及其替换和撤销。`test/feature/constructor.lua` 使用生成的内置库检查悬浮、签名帮助、参数数量和错误类型位置。
-- 代码：`script/vm/annotation.lua` 提供 `c.member` 和 `c.signature`。`script/vm/signature.lua` 重建独立返回槽，`script/vm/signature-overload.lua` 处理重载及可调用值。原始调用诊断直接拒绝包裹签名的别名，改为通过 VM 解析后，错误参数会被报告。
+- 代码：`script/vm/annotation.lua` 提供 `lua.member` 和 `lua.signature`。`script/vm/signature.lua` 重建独立返回槽，`script/vm/signature-overload.lua` 处理重载及可调用值。原始调用诊断直接拒绝包裹签名的别名，改为通过 VM 解析后，错误参数会被报告。
 - 状态：成立。
 
 ## 运算符声明（2026-12-14）

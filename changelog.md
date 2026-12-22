@@ -2,15 +2,16 @@
 
 ## Unreleased
 
+* `BREAKING` In metaprogramming aliases, replace `c` with `lua`. You can use `T` directly instead of `lua.args.T`.
 * `CHANGED` Lua 5.5 is now the default. Set `Lua.runtime.version` if you use another version.
 * `CHANGED` CodeLens and inlay hints are on by default. Turn on `Lua.language.completeAnnotation` to continue doc comments on Enter.
 * `CHANGED` Warnings now cover unopened files.
-* `FIX` Fixed bugs in workspace progress and completion.
+* `FIX` Fixed false warnings and bugs in hover, completion and workspace diagnostics.
 
 ## 4.0.0 (Preview)
 `2026-12-21`
 
-I rewrote LuaLS. Here are a few things to try.
+LuaLS has been rewritten.
 
 * `NEW` Keep your server and client in one folder. Give each its own globals, types and Lua version.
 * `NEW` The new type system tracks field types after nil checks and infers parameter types for more callbacks.

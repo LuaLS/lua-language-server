@@ -471,6 +471,29 @@ TEST_FRAME('return 1', function (_, uri, scope)
 end)
 
 ---@async
+TEST_FRAME("---@type Filter<'open'>\nlocal value\nreturn value", function (_, uri, scope)
+    local vm = scope.vm
+    local source = scope.uri / 'filter.lua'
+    local parse = require 'parser'.parse
+    local file = New 'Feature.Diagnostic.File' (scope, uri)
+    ---@async
+    local function check(constraint, count)
+        vm:publish(source, parse("---@alias Filter<T: " .. constraint .. "> T"))
+        local diagnostics = assert(file:refreshNow():await())
+        lt.assertEquals(diagnostics, ls.feature.diagnostic(uri))
+        local invalid = 0
+        for _, item in ipairs(diagnostics) do
+            if item.code == 'doc-type-argument-mismatch' then invalid = invalid + 1 end
+        end
+        lt.assertEquals(invalid, count)
+    end
+    check('string', 0)
+    check("'close'", 1)
+    check("'open'|'close'", 0)
+    vm:publish(source, nil)
+end)
+
+---@async
 TEST_FRAME('---@type FutureRecord\nlocal t\nreturn t', function (_, uri, scope)
     local vm = scope.vm
     scope:buildRoots({})

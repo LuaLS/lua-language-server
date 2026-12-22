@@ -13,6 +13,7 @@ local preview = require 'feature.hover.preview'
 
 ---@class Feature.Hover.Param: Feature.Hover.Context
 ---@field uri Uri
+---@field configUri Uri
 ---@field offset integer
 ---@field snapshot LuaParser.Ast
 ---@field document Document
@@ -127,14 +128,17 @@ end
 ---@return integer?
 function ls.feature.helper.hoverAtLevel(uri, offset, level)
     local snapshot, document, scope = ls.feature.helper.awaitSnapshot(uri)
-    if not snapshot or not document or not scope or not scope.config:get(uri, 'Lua.hover.enable') then
+    if not snapshot or not document or not scope then
         return nil
     end
+    local enabled, configUri = ls.feature.helper.enabled(scope, uri, 'Lua.hover.enable')
+    if not enabled then return nil end
     local sources = ls.feature.helper.collectSources(snapshot, offset)
     local nodeId, start, finish = findHoverNode(snapshot, offset)
     ---@type Feature.Hover.Param
     local param = {
         uri = uri,
+        configUri = configUri,
         offset = offset,
         scope = scope,
         vm = scope.vm,
@@ -143,7 +147,7 @@ function ls.feature.helper.hoverAtLevel(uri, offset, level)
         sources = sources,
         source = sources[1],
         hoverNode = nodeId,
-        preview = preview.create(scope, uri, level),
+        preview = preview.create(scope, configUri, level),
     }
     local symbol, from, to = require 'metaprogram.editor'.symbol(param)
     local items = providers.runner(param)

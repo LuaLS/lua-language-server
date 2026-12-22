@@ -115,13 +115,7 @@ function ls.vm.classCallOverloads(vm, value)
                 local isCall = ast.kind[current] == 'cat-operator' and ast.data[current] == 'call'
                 if ast.kind[current] == 'cat-overload' or isCall then
                     if not callBindings then
-                        local instance = abstract
-                        if abstract.prototype then
-                            instance = ls.vm.createType(abstract.type, abstract.classes)
-                            instance.owner, instance.generation = vm, vm.valueGeneration
-                            instance.arguments = abstract.arguments
-                        end
-                        callBindings = { self = { n = 1, instance } }
+                        callBindings = { self = { n = 1, ls.vm.instanceView(abstract) } }
                         if bindings then ls.util.tableMerge(callBindings, bindings) end
                     end
                     local node = isCall and ast.next[ast.first[current]] or ast.first[current]
@@ -543,6 +537,15 @@ end
 ---@return boolean complete
 function ls.vm.comparedCallParameter(callee, argument, literal, equal, booleanTest)
     local allowed, matched = ls.vm.createUnion(), ls.vm.createUnion()
+    local excluded
+    if not equal and not booleanTest then
+        local input, resolved = ls.vm.expandAliases(argument)
+        local kind = resolved and ls.vm.asType(input)?.type
+        if kind == 'any' or kind == 'unknown' or kind == 'truly' then
+            argument = input
+            excluded = ls.vm.createUnion()
+        end
+    end
     local integer, float = false, false
     local complete = eachLiteralOverload(callee, function (parameter, result, basic)
         if basic == 'integer' then integer = true end
@@ -550,11 +553,17 @@ function ls.vm.comparedCallParameter(callee, argument, literal, equal, booleanTe
         allowed:add(parameter)
         if (result == literal) == equal then
             matched:add(parameter)
+        elseif excluded then
+            excluded:add(parameter)
         end
     end, true, booleanTest)
     if integer and float then allowed:add(ls.vm.typeValue('number')) end
     if not complete or matched.n == 0 or ls.vm.isSubtype(argument, allowed:result()) ~= true then
         return nil, false
+    end
+    if excluded then
+        if excluded.n == 0 then return nil, false end
+        return ls.vm.subtractTypes(argument, excluded:result()), true
     end
     return matched:result(), true
 end
@@ -1360,7 +1369,7 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
         if not complete then
             return nil, requiresNonEmpty
         end
-        local compatible = ls.vm.canCast(actual, expected)
+        local compatible = ls.vm.canCast(actual, expected, { matchGeneric = true })
         if compatible and hasUnknownRecordField(actual, expected, {}) then
             return nil, requiresNonEmpty
         end

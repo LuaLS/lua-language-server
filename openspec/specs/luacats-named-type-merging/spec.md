@@ -99,10 +99,25 @@
 - **AND** 字段回退、原表成员查询和构造签名转发 SHALL 分别使用 `Lua.WithFallback`、`Lua.RawMember` 和 `Lua.Constructor`
 - **AND** 联合、交集和差集 SHALL 沿用原生类型运算，标准库 SHALL NOT 为已有差集运算另行声明同义工具类型 `Exclude`
 
+#### Scenario: 工具声明按公开名称分为两份
+- **WHEN** 用户查询公共工具类型的声明位置
+- **THEN** 全局工具 SHALL 来自 `tools.lua`，带 `Lua.` 前缀的工具 SHALL 来自 `tools-lua.lua`。同一工具 SHALL 只提供一份内置声明
+
 #### Scenario: 公共工具类型独立加载
 - **WHEN** 项目通过 `Lua.runtime.builtin` 禁用全部运行时库
 - **THEN** 全局和 `Lua.` 前缀的公共工具类型 SHALL 仍可用于项目注解、补全和类型求值
 - **AND** 加载工具类型 SHALL NOT 引入被禁用的库表或函数
+
+#### Scenario: 字符串工具独立于运行时库与版本
+- **WHEN** 项目禁用 `string` 库或选择没有 `string.unpack` 的运行时
+- **THEN** `Lua.DigitString`、`Lua.PatternCaptures`、`Lua.StringBytes`、`Lua.UnpackResults` 及其格式解析函数 SHALL 从 `tools-lua.lua` 加载
+- **AND** 工具文件 SHALL NOT 改变运行时库表和函数的可用性，也不得使同名项目文件自动获得内置信任
+
+#### Scenario: 运行时库不承载元编程实现
+- **WHEN** 服务端生成某一版本的标准库
+- **THEN** 自定义别名和元编程入口 SHALL 位于独立的工具或诊断文件，运行时库声明仅引用所需工具
+- **AND** `Lua.Select`、`Lua.NumberFromText`、`Lua.DebugInfoFor`、`Lua.ReadResults`、`Lua.Utf8Results` SHALL 在对应库禁用后仍能求值
+- **AND** `Lua.DebugInfo` 的字段及 UTF-8 结果 SHALL 继续遵守目标版本，SHALL NOT 因工具可见而引入对应的库表或函数
 
 #### Scenario: 二级工具类型与项目声明隔离
 - **WHEN** 项目声明 `WithFallback` 并引用 `Lua.WithFallback`
@@ -151,9 +166,9 @@
 - **AND** 目标文件的后续返回值发生变化时，依赖它的查询 SHALL 更新，即使首个返回值没有变化
 
 #### Scenario: 区分文件没有返回值与无法求值
-- **WHEN** 别名通过 `c.fileReturns` 请求目标文件的返回序列
+- **WHEN** 别名通过 `lua.fileReturns` 请求目标文件的返回序列
 - **THEN** 无返回值的主块 SHALL 给出空元组，显式返回一个空值 SHALL 保留一个槽位。末尾的调用 SHALL 按其返回序列展开
-- **AND** 自定义加载器 SHALL 能通过 `Lua.FileReturns<T>` 复用相同的语义。动态路径、缺失文件或循环依赖 SHALL 保守回退为未知序列。旧的 `c.fileReturn` 和 `Lua.FileReturn<T>` SHALL 仍只查询首值
+- **AND** 自定义加载器 SHALL 能通过 `Lua.FileReturns<T>` 复用相同的语义。动态路径、缺失文件或循环依赖 SHALL 保守回退为未知序列。旧的 `lua.fileReturn` 和 `Lua.FileReturn<T>` SHALL 仍只查询首值
 
 #### Scenario: 加载结果与执行结果分别建模
 - **WHEN** 调用 `loadfile` 加载文件

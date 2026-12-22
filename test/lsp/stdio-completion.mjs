@@ -317,6 +317,48 @@ async function run() {
     child.stdin.write(changeFrame(3, keyOffset, keyOffset + 'integer, '.length, ''))
     assert.equal(await signature(), legacy)
     notify('textDocument/didClose', { textDocument })
+    open(100, "return string.match('abc', '(%a+)()')")
+    const [definition] = await request('textDocument/definition', { textDocument, position: { line: 0, character: 16 } })
+    const builtin = { uri: definition.targetUri ?? definition.uri }
+    const position = (definition.targetSelectionRange ?? definition.range).start
+    assert.match(builtin.uri, /\/string\.lua$/)
+    const builtinText = readFileSync(new URL(builtin.uri), 'utf8')
+    notify('textDocument/didOpen', { textDocument: { ...builtin, languageId: 'lua', version: 1, text: builtinText } })
+    const builtinHover = await request('textDocument/hover', { textDocument: builtin, position })
+    assert.match(builtinHover.contents.value, /function string\.match[<(]/)
+    assert.deepEqual(builtinHover.range.start, position)
+    notify('textDocument/didClose', { textDocument: builtin })
+    const tools = { uri: new URL('tools-lua.lua', builtin.uri).href }
+    const toolsText = readFileSync(new URL(tools.uri), 'utf8')
+    const toolLines = toolsText.split(/\r?\n/)
+    const lensAt = async name => {
+        const line = toolLines.findIndex(text => text.includes(name))
+        assert.ok(line >= 0)
+        const lenses = await request('textDocument/codeLens', { textDocument: tools })
+        const found = lenses?.filter(item => item.range.start.line === line && item.command)
+        assert.equal(found?.length, 1, JSON.stringify({ name, lenses }))
+        return found[0].command.title
+    }
+    const header = toolLines.findIndex(text => text.includes('Lua.StringBytes<'))
+    const usage = { line: header + 1, character: toolLines[header + 1].indexOf('S:literal') }
+    const parameter = { textDocument: tools, position: usage }
+    for (const version of [1, 2]) {
+        notify('textDocument/didOpen', { textDocument: { ...tools, languageId: 'lua', version, text: toolsText } })
+        assert.match(await lensAt('Lua.StringBytes<'), /Executions 0 \| CPU time 0 ms \| Wall time 0 ms/)
+        const paramHover = await request('textDocument/hover', parameter)
+        assert.match(paramHover.contents.value, /S: Node/)
+        const [target] = await request('textDocument/definition', parameter)
+        assert.deepEqual(target.range.start, { line: header, character: toolLines[header].indexOf('<S') + 1 })
+        const methods = await request('textDocument/completion', {
+            textDocument: tools, position: { line: usage.line, character: usage.character + 2 },
+            context: { triggerKind: 2, triggerCharacter: ':' },
+        })
+        assert.ok(methods.items.some(item => item.label === 'literal'))
+        if (version === 1) await query('hover', 0, 16)
+        assert.match(await lensAt('Lua.PatternCaptures<'), /Executions [1-9]\d* \| CPU time .* \| Wall time /)
+        notify('textDocument/didClose', { textDocument: tools })
+    }
+    notify('textDocument/didClose', { textDocument })
     postfix = '!'
     notify('workspace/didChangeConfiguration', { settings: {} })
     const removed = await waitFor('client/unregisterCapability', p => p.unregisterations[0].method === 'textDocument/completion')

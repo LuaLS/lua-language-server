@@ -4,7 +4,7 @@ local registry = require 'metaprogram.registry'
 
 TEST_FRAME([=[
 --[[@@@ alias(transparent) SkillName
-return c.value(loadSkill())
+return lua.value(loadSkill())
 ]]
 --[[@@@function loadSkill()
 return workspace:readServerText('data/../skills.json')
@@ -299,10 +299,17 @@ push(workspace:readServerText('delayed.json'))
     assert(start():await())
     assert(start():await())
     local titles = {}
+    local locale = ls.args.LOCALE
+    local restoreLocale <close> = ls.gc.node(function ()
+        ls.args.LOCALE = locale
+        ls.locale.select()
+    end)
+    ls.args.LOCALE = 'zh-cn'
+    ls.locale.select()
     require 'metaprogram.performance'.lenses(scope.vm, uri, function (_, title)
         titles[#titles+1] = title
     end)
-    lt.assertEquals(titles, { '回调 3 次 · 协程运行 63.000 ms（均 21.000） · wall 153.000 ms（均 51.000）' })
+    lt.assertEquals(titles, { '回调 · 执行次数 3 | CPU 耗时 63.000 ms（平均 21.000 ms） | 真实时间 153.000 ms（平均 51.000 ms）' })
     for _, diag in ipairs(ls.feature.diagnostic(uri)) do
         assert(diag.code ~= 'slow-metaprogram', diag.message)
     end

@@ -281,6 +281,18 @@ if not ok then return end
 if type(reason) ~= 'table' then return end
 return reason
 ]], { 'table' })
+    check([[
+---@type any
+local value
+if type(value) == 'table' then return end
+return value
+]], { 'any' })
+    check([[
+---@type any
+local value
+if type(value) == 'nil' then return end
+return value
+]], { 'unknown' })
     check("return select('#', 1, nil, false)", { 'integer' })
     check("return select(2, 1, false, nil, 'last')", { 'false', 'nil', '"last"' })
     check('return select(-2, 1, nil, false)', { 'nil', 'false' })
@@ -448,11 +460,13 @@ end
 do
     local vm = ls.vm.create(true)
     local template = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/debug.lua'))
+    local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools-lua.lua'))
     vm:publish('usage', parse('return debug.getinfo(1)'))
     for _, index in ipairs { 5, 1, 5 } do
         local version = runtimes[index]
-        local generated = New 'MetaBuilder' (version, 'en-us', 'utf-8'):compileFile(template)
-        vm:publish('debug', parse(generated, { version = version }))
+        local compiler = New 'MetaBuilder' (version, 'en-us', 'utf-8')
+        vm:publish('tools-lua', parse(compiler:compileFile(tools), { version = version }))
+        vm:publish('debug', parse(compiler:compileFile(template), { version = version }))
         local value, ready = vm:getMainReturn('usage')
         assert(ready, version)
         local fields = {}
@@ -471,6 +485,8 @@ do
     compiler.builtin = { ['string.pack'] = 'disable' }
     local library = compiler:compileFile(template)
     assert(not library:find('function string.pack(', 1, true))
+    local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools-lua.lua'))
+    vm:publish('tools-lua', parse(compiler:compileFile(tools)))
     vm:publish('strings', parse(library))
     checkReturns(vm, 'Lua 5.5', "string.unpack('z', '')", 'string', 'integer')
     for _, fmt in ipairs { ('i'):rep(257), ('x'):rep(4097) } do
@@ -529,7 +545,7 @@ for i, v in ipairs(t) do end
 local t = { a = true }
 for k, v in pairs(t) do end
 for k, v in pairs({}) do end
-]], { 'string', 'boolean', 'any', 'any' })
+]], { 'string', 'boolean', 'any', 'unknown' })
         checkIteration(vm, [[
 ---@type fun<K, V>(state: table<K, V>, key?: K): (K, V)
 local step
@@ -548,7 +564,7 @@ end
 local t = { a = 1 }
 if flag then t.b = true end
 for k, v in pairs(t) do end
-]], { 'any', 'any' })
+]], { 'any', 'unknown' })
         checkIteration(vm, [[
 ---@class IterationItem
 local item
@@ -685,6 +701,7 @@ local extra = io.stdin:read('*n','<??>')
         end
         local dir = assert(root).uri
         local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+        local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
         local debugLib <close> = test.openBuiltin(scope, dir / 'debug.lua')
         local ioLib <close> = test.openBuiltin(scope, dir / 'io.lua')
         local file = assert(ls.file.get(uri))

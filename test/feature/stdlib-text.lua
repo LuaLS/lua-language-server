@@ -56,7 +56,7 @@ return ]] .. expression, options)
         end
     end
 
-    publish('tools')
+    publish('tools-lua')
     publish('string')
     check([[string.len('a\0中')]], { '5' })
     check("string.len('')", { '0' })
@@ -72,6 +72,20 @@ return ]] .. expression, options)
     check("string.byte('{}', 1, -1)" % { long }, { 'integer' }, true)
 
     publish('basic')
+    local captures = parse([[
+---@type string
+local text
+local raise = error
+local sign, whole, frac, exp = text:match('^%s*([+-]?)(%d*)(%.?%d*)([eE]?[+-]?%d*)%s*$')
+if not sign then raise('bad') end
+return exp
+]], options)
+    lt.assertEquals(captures.errors, {}, version)
+    vm:publish('captures', captures)
+    local exponent, complete = vm:getMainReturn('captures')
+    lt.assertEquals(complete, true, version)
+    lt.assertEquals(ls.vm.viewValue(exponent), 'string', version)
+
     local function converted(pattern, expected, guarded)
         local source = [[
 ---@type string

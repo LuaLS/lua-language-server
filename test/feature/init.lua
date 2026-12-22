@@ -130,6 +130,7 @@ test.require 'test.feature.diagnostic.compatibility'
 test.require 'test.feature.diagnostic.member-names'
 
 test.require 'test.feature.diagnostic.closed-table'
+test.require 'test.feature.diagnostic.class-return'
 test.require 'test.feature.diagnostic.nil-field'
 test.require 'test.feature.diagnostic.signature-pack'
 test.require 'test.feature.diagnostic.version'

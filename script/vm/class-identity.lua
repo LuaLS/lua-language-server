@@ -5,6 +5,17 @@ local generic = require 'vm.generic'
 ---@field prototype? boolean
 ---@field bases? VM.Type[]
 
+--- 按实例查看类的成员，保留原型本身的可见性。
+---@param class VM.Type
+---@return VM.Type
+function ls.vm.instanceView(class)
+    if not class.prototype then return class end
+    local instance = ls.vm.createType(class.type, class.classes)
+    instance.owner, instance.generation = class.owner, class.generation
+    instance.arguments = class.arguments
+    return instance
+end
+
 --- 检查类声明是否带有指定属性。
 ---@param value? VM.Type
 ---@param name string

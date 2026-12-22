@@ -61,7 +61,7 @@ local valueMethods = {
     },
 }
 local valueResults = {
-    c = {
+    lua = {
         value = 'Node', moduleReturn = 'Node', fileReturn = 'Node', fileReturns = 'Node', type = 'Node', tuple = 'Node',
         table = 'Node', field = 'Field', record = 'Node', raw = 'Node', fallback = 'Node', member = 'Node',
         signature = 'Node', array = 'Node', fields = 'iterator', optional = 'Field', required = 'Field', readonly = 'Field',
@@ -74,34 +74,35 @@ local valueResults = {
     Field = { optional = 'Field', required = 'Field', readonly = 'Field' },
 }
 
-local function valueReceiver(ast, graph, id, visited)
+local function valueReceiver(ast, graph, id, visited, parameters)
     local kind = ast.kind[id]
     if kind == 'read' then
         local name = ast.data[id]
         local declaration = graph.definitions[id]
         if not declaration then
-            if name == 'c' or name == 'args' then return name end
+            if parameters?[name] then return 'Node' end
+            if name == 'lua' or name == 'args' then return name end
             return nil
         end
         if visited[declaration] or graph.reassignedLocals[declaration] then return nil end
         visited[declaration] = true
         local loop = graph.loopVariables[declaration]
-        if loop and loop.index == 1 and loop.iterator and valueReceiver(ast, graph, loop.iterator, visited) == 'iterator' then
+        if loop and loop.index == 1 and loop.iterator and valueReceiver(ast, graph, loop.iterator, visited, parameters) == 'iterator' then
             return 'Field'
         end
         local source = graph.declaredInitializers[declaration]
         if not source then return nil end
-        if name == 'c' and ast.kind[source] == 'varargs' then return 'c' end
-        return valueReceiver(ast, graph, source, visited)
+        if name == 'lua' and ast.kind[source] == 'varargs' then return 'lua' end
+        return valueReceiver(ast, graph, source, visited, parameters)
     end
     local isCall = ls.vm.isCall(kind)
     local access = isCall and ast.first[id] or id
     if ast.kind[access] == 'field' or ast.kind[access] == 'method' or ast.kind[access] == 'index' then
         local base = ast.first[access]
-        local owner = valueReceiver(ast, graph, base, visited)
+        local owner = valueReceiver(ast, graph, base, visited, parameters)
         local key = ast.data[ast.next[base]]
         if isCall then return valueResults[owner]?[key] end
-        if owner == 'c' and key == 'args' then return 'args' end
+        if owner == 'lua' and key == 'args' then return 'args' end
         if owner == 'args' then return 'Node' end
     end
     return nil
@@ -126,6 +127,7 @@ local function active(vm, uri, offset)
                 aliasEditors[ast] = editors
                 editors[start] = editors[start] or { uri = uri, block = {
                     kind = 'alias', event = event, finish = start, bodyStart = start, body = body,
+                    typeParameters = event == 'value' and host.aliasParameters(ast, id) or nil,
                 } }
                 return editors[start]
             end
@@ -177,9 +179,10 @@ local function visible(vm, entry, offset, receiver, includeLegacy)
             if receiver == 'api' then
                 api(host.common)
                 api(host.inputs(entry))
+                if block.event then api { lua = 'table' } end
             elseif host.fields[receiver] then
                 api(host.fields[receiver])
-            elseif block.event and receiver == 'c' then
+            elseif block.event and receiver == 'lua' then
                 api(aliasInputs[block.event])
                 if block.event == 'value' and includeLegacy then api(legacyValueInputs) end
             elseif fields[receiver] then
@@ -197,11 +200,8 @@ local function visible(vm, entry, offset, receiver, includeLegacy)
             api(host.common)
             api { api = 'table' }
             api(host.inputs(entry))
-            if block.event then
-                api { c = 'table' }
-                if block.event == 'value' then
-                    api { args = 'table', value = 'function', moduleReturn = 'function' }
-                end
+            if block.event == 'value' then
+                api { args = 'table', value = 'function', moduleReturn = 'function' }
             end
         end
         local function collect(group)
@@ -224,6 +224,13 @@ local function visible(vm, entry, offset, receiver, includeLegacy)
         end
     end
     if not options then
+        if block.event then api { lua = 'table' } end
+        if block.typeParameters then
+            for name, node in pairs(block.typeParameters) do
+                local first, last = guide.getRange(vm.files[uri], node)
+                result[name] = { label = name .. ': Node', start = first, finish = last }
+            end
+        end
         addParameters(block, result)
         local inner, base = context(vm, entry)
         local ast = inner.files[uri]
@@ -273,7 +280,7 @@ local function typedSymbols(vm, entry, receiver, first, member)
         if member and entry.block.event == 'value'
         and (kind == 'read' or kind == 'field' or kind == 'index' or ls.vm.isCall(kind))
         and select(2, guide.getRange(ast, id)) == first - 1 - base then
-            local owner = valueReceiver(ast, assert(inner:getBindings(uri)), id, {})
+            local owner = valueReceiver(ast, assert(inner:getBindings(uri)), id, {}, entry.block.typeParameters)
             local methods = valueMethods[owner]
             if methods then
                 local result = {}

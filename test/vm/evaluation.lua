@@ -1317,6 +1317,12 @@ return value[key]
 ]], 'nil | false | string')
 
 expectReturnType([[
+---@type [number, integer] & {}
+local value
+return value
+]], '[number, integer]')
+
+expectReturnType([[
 ---@type [1, 'second'] & { n: false }
 local value
 return value
@@ -3758,10 +3764,72 @@ local value
 return value
 ]], 'integer')
 
-expectIncomplete [[
+expectReturnType([[
 ---@alias Alias<T: number> T
 ---@alias Alias<K, V> V
 ---@type Alias<integer>
+local value
+return value
+]], 'integer')
+
+expectReturn([[
+---@alias Alias<T: number> T
+---@alias Alias<T: string> boolean
+---@type Alias<42>
+local value
+return value
+]], 42)
+
+expectReturn([[
+---@alias Choose<T: string> number
+---@alias Choose<T: 'start'> T
+---@type Choose<'start'>
+local value
+return value
+]], 'start')
+
+expectReturn([[
+---@alias Limit<T: number = 42, U: T = T> U
+---@type Limit
+local value
+return value
+]], 42)
+
+expectIncomplete [[
+---@alias Limit<T: number> T
+---@type Limit<string>
+local value
+return value
+]]
+
+expectIncomplete [[
+---@alias Limit<T: number = string> T
+---@type Limit
+local value
+return value
+]]
+
+expectReturn([[
+---@alias Route<T: number> T
+---@alias Route<T: string, U = T> U
+---@type Route<'file'>
+local value
+return value
+]], 'file')
+
+expectReturnType([[
+---@alias Row<K: 'id', T> [T, string]
+---@alias Row<K: 'name', T> [integer, T]
+---@type fun<T>(value: Row<'id', T>): T
+local function id(value) end
+---@type [integer, string]
+local row
+return id(row)
+]], 'integer')
+
+expectIncomplete [[
+---@alias Limit<T: Limit<T>> T
+---@type Limit<1>
 local value
 return value
 ]]
@@ -5348,6 +5416,20 @@ local left
 local right
 return choose(left, right)
 ]], '1 | 2')
+
+expectReturnType([[
+---@return ...: [1, 2]
+local function repeated() end
+local _, second = repeated()
+return second
+]], '[1, 2]')
+
+expectReturn([[
+---@type fun(): ...: 1
+local repeated
+local _, _, third = repeated()
+return third
+]], 1)
 
 do
     local vm = newVM()

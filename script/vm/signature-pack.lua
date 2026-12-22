@@ -47,6 +47,31 @@ local function appendEntries(entries, pack, deferred)
     end
 end
 
+--- 按位置展开签名中已知的返回序列，供展示和逐项检查使用。
+---@param signature VM.Signature
+---@param grouped? boolean # 展示时保留固定元组的联合
+---@return VM.SignatureEntry[]
+function ls.vm.returnEntries(signature, grouped)
+    local returns = signature.returns
+    if not returns[1] or not returns[2] and not returns[1].pack then
+        return returns
+    end
+    local entries
+    for index, entry in ipairs(returns) do
+        local pack = entry.spread and entry.pack
+        if pack and not (grouped and not pack.variadic and pack.alternatives and #pack.alternatives > 1) then
+            entries = entries or table.move(returns, 1, index-1, 1, {})
+            appendEntries(entries, pack)
+            if pack.variadic and pack.n > 0 then
+                entries[#entries].name = '...'
+            end
+        elseif entries then
+            entries[#entries+1] = entry
+        end
+    end
+    return entries or returns
+end
+
 --- 展开签名中的确定序列，保留联合形参的每一个完整分支。
 ---@param signature VM.Signature
 ---@return VM.Signature?
@@ -157,11 +182,19 @@ local function alternativesOf(vm, uri, graph, origin, parameter)
     return alternatives
 end
 
-local function allowed(pack, facts)
+local function allowed(vm, uri, pack, facts)
     if not facts then return true end
     for index, condition in pairs(facts) do
-        if not ls.vm.matchesPackCondition(ls.vm.selectPackValue(pack, index), condition) then
+        local value = ls.vm.selectPackValue(pack, index)
+        if not ls.vm.matchesPackCondition(value, condition) then
             return false
+        end
+        if condition.terminalFacts then
+            for _, guard in ipairs(condition.terminalFacts) do
+                if not ls.vm.matchesPackCondition(value, guard) and ls.vm.isTerminalCall(vm, uri, guard.call) then
+                    return false
+                end
+            end
         end
     end
     return true
@@ -185,7 +218,7 @@ function ls.vm.narrowOverloadReturn(vm, uri, graph, nodeId, value)
     local members = ls.vm.createUnion()
     local count = 0
     for _, pack in ipairs(alternatives) do
-        if allowed(pack, facts) then
+        if allowed(vm, uri, pack, facts) then
             count = count + 1
             members:add(ls.vm.selectPackValue(pack, index))
         end
@@ -235,7 +268,7 @@ function ls.vm.projectPackReads(vm, uri, ast, first, offset, values)
         local projected
         for _, position in ipairs(positions) do
             local nodeId = position.read
-            if not allowed(pack, graph.flowReads[nodeId]?.returnFacts) then
+            if not allowed(vm, uri, pack, graph.flowReads[nodeId]?.returnFacts) then
                 projected = nil
                 break
             end

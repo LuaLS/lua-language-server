@@ -3,7 +3,7 @@
 TEST_FRAME("return require <!'sample'!>", function (marks, uri, scope)
     scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local packageUri = meta.uri / 'package.lua'
     local library <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
     assert(scope:awaitSnapshot(packageUri))
@@ -155,7 +155,7 @@ return require 'sample'
 ]], function (_, uri, scope)
     scope:buildRoots({})
     local root, meta = scope.roots[1], scope.roots[2]
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local packageUri = meta.uri / 'package.lua'
     local library <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
     assert(scope:awaitSnapshot(packageUri))

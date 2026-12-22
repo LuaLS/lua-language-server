@@ -115,8 +115,18 @@ end)
 
 TEST_FRAME('', function (_, _, scope)
     scope:buildRoots({})
+    local uri = scope.roots[2].uri / 'basic.lua'
+    local basic <close> = test.openBuiltin(scope, uri)
+    local text = assert(scope:getDocument(uri)).text
+    local pos = assert(text:find('function print(', 1, true)) + #'function '
+    lt.assertEquals(scope.config:get(scope.uri, 'Lua.hover.enable'), false)
+    lt.assertEquals(ls.feature.hover(uri, pos), nil)
+end, { ['Lua.hover.enable'] = false })
+
+TEST_FRAME('', function (_, _, scope)
+    scope:buildRoots({})
     local workspace, meta = scope.roots[1], scope.roots[2]
-    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools.lua')
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
     local packageUri = meta.uri / 'package.lua'
     local moduleUri = workspace.uri / 'test.lua'
     local packageFile <close> = ls.file.setServerText(packageUri, assert(ls.afs.read(packageUri)))
@@ -175,11 +185,11 @@ end, {
 TEST_FRAME([=[
 --[[@@@ alias Option string
 @hover
-return { label = 'Option', description = c.text }
+return { label = 'Option', description = lua.text }
 ]]
 --[[@@@ alias Count integer
 @hover
-return { label = 'Count', description = c.text }
+return { label = 'Count', description = lua.text }
 ]]
 local <?untyped?> = 'hello<??>'
 ---@type string, Option
@@ -855,6 +865,108 @@ local function <?f?>() end
 ]], {
     'local f: function',
     'function f()\n  -> string\n  2. integer',
+})
+
+TEST_FRAME([[
+---@type fun(): ...[1, 2]
+local f
+<?f?>(<??>)
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][2][1]))
+    for _, label in ipairs { hover.value, help.signatures[1].label } do
+        assert(label:find('  -> 1\n  2. 2', 1, true), label)
+    end
+end)
+
+TEST_HOVER([[
+---@return ...[1, 2]
+local function <?f?>() end
+]], {
+    'local f: function',
+    'function f()\n  -> 1\n  2. 2',
+})
+
+TEST_HOVER([[
+---@alias Captures [string, integer, string] | [nil]
+---@type fun(): ...Captures
+local <?f?>
+]], {
+    'local f: function',
+    'function ()\n  -> ...[string, integer, string] | nil',
+})
+
+TEST_FRAME([[
+---@type fun(): (boolean, ...([1, 2] | [nil]), string)
+local f
+<?f?>(<??>)
+]], function (marks, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local hover = assert(ls.feature.hover(uri, marks['?'][1][1]))
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, marks['?'][2][1]))
+    for _, label in ipairs { hover.value, help.signatures[1].label } do
+        assert(label:find('  -> boolean\n  2. ...[1, 2] | nil\n  4. string', 1, true), label)
+    end
+end)
+
+TEST_HOVER([[
+---@return ...([1, 2, 3, 4] | [nil])
+local function <?f?>() end
+]], {
+    'local f: function',
+    'function f()\n  -> ...[1, 2, 3, 4] | nil',
+})
+
+TEST_HOVER([[
+---@return ...([true, integer] | [false, string])
+local function <?f?>() end
+]], {
+    'local f: function',
+    'function f()\n  -> ...[true, integer] | ...[false, string]',
+})
+
+TEST_HOVER([=[
+---@return ...([ [integer, string] ] | [false] | [nil])
+local function <?f?>() end
+]=], {
+    'local f: function',
+    'function f()\n  -> [integer, string] | false | nil',
+})
+
+TEST_FRAME([[
+---@return ...([1, 2] | [3, 4] | [nil])
+local function <?f?>() end
+]], function (marks, uri)
+    local offset = marks['?'][1][1]
+    local compact, level = ls.feature.helper.hoverAtLevel(uri, offset, 1)
+    assert(compact and compact.value:find('...[1, 2] | nil | ...(+1)', 1, true), compact?.value)
+    local full = assert(ls.feature.helper.hoverAtLevel(uri, offset, level))
+    assert(full.value:find('...[1, 2] | ...[3, 4] | nil', 1, true), full.value)
+end, { ['Lua.hover.maxTypes'] = 1 })
+
+TEST_HOVER([[
+---@return boolean, ...[false, nil], string name
+local function <?f?>() end
+]], {
+    'local f: function',
+    'function f()\n  -> boolean\n  2. false\n  3. nil\n  4. name: string',
+})
+
+TEST_HOVER([[
+---@return ...integer[]
+local function <?f?>() end
+]], {
+    'local f: function',
+    'function f()\n  -> ...: integer',
+})
+
+TEST_HOVER([[
+---@type fun(): ...: [1, 2]
+local <?f?>
+]], {
+    'local f: function',
+    'function ()\n  -> ...: [1, 2]',
 })
 
 TEST_HOVER([[

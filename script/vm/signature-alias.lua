@@ -57,8 +57,16 @@ function Inference:inferGenericAliasArgument(scope, nodeId, actual, tableLiteral
         argument = ast.next[argument]
     end
     local aliases = annotation.genericAliasDeclarations(vm, scope.uri, ast.data[nameNode], #argumentNodes)
-    if not aliases then
-        return false
+    if not aliases then return false end
+    if #aliases > 1 or aliases[1].constraints then
+        local arguments = { n = #argumentNodes }
+        for index, node in ipairs(argumentNodes) do
+            local value, complete = ls.vm.evaluateType(vm, scope.uri, node, nil, scope.bindings)
+            if not complete then return false end
+            arguments[index] = value
+        end
+        aliases = annotation.filterAliases(vm, aliases, arguments)
+        if not aliases then return false end
     end
     for _, alias in ipairs(aliases) do
         local declaration = alias.declaration

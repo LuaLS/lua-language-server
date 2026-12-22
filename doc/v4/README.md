@@ -141,7 +141,7 @@ V3 的 `@module` 变量注解在预览版中可能缺失模块类型和跳转。
 | `ffi.VLA*` | `Lua.FfiVLA` |
 | `ffi.VLS*` | `Lua.FfiVLS` |
 
-基础类型由引擎直接提供，`string`、`table`、`integer` 等沿用原名。字符串仍可使用 `Lua.StringLib` 提供的方法。`Partial`、`Required`、`Readonly`、`Pick`、`Omit` 单独加载。检查项目是否已声明同名类型。完整定义见[标准库模板](../../meta/template)和[工具类型](../../meta/template/tools.lua)。
+基础类型由引擎直接提供，`string`、`table`、`integer` 等沿用原名。字符串仍可使用 `Lua.StringLib` 提供的方法。`Partial`、`Required`、`Readonly`、`Pick`、`Omit` 单独加载。检查项目是否已声明同名类型。完整定义见[标准库模板](../../meta/template)、[全局工具](../../meta/template/tools.lua)和[`Lua.` 前缀工具](../../meta/template/tools-lua.lua)。
 
 ## 诊断
 

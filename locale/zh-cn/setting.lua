@@ -4,7 +4,7 @@ return {
     ["config.addonManager.repositoryPath"] = "扩展库管理器使用的仓库。",
     ["config.addonRepositoryPath"] = "扩展库仓库路径。",
     ["config.codeLens.enable"] = "启用 CodeLens。",
-    ["config.codeLens.metaprogram"] = "在 CodeLens 中显示元编程累计 CPU 时间和墙钟时间。",
+    ["config.codeLens.metaprogram"] = "在 CodeLens 中显示元编程的执行次数、CPU 耗时和真实时间。",
     ["config.completion.autoRequire"] = "（尚未恢复）暂不自动导入。输入 `require` 后仍可补全模块路径。",
     ["config.completion.callSnippet"] = "补全函数时提供调用片段。",
     ["config.completion.callSnippet.Both"] = "同时提供纯文本和代码片段。",

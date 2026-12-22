@@ -45,7 +45,7 @@ local function f() end
         lt.assertEquals(#lenses, (meta and 1 or 0) + (references and 1 or 0))
         if meta then
             lt.assertEquals(lenses[1].range.start, { line = 0, character = 13 })
-            assert(lenses[1].command.title:find('回调 1 次 · 协程运行', 1, true))
+            assert(lenses[1].command.title:find('Callback · Executions 1 | CPU time', 1, true))
         end
         if references then
             lt.assertEquals(lenses[#lenses].range.start.line, 3)

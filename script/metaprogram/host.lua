@@ -1,3 +1,4 @@
+local identifier = require 'feature.identifier'
 local common = {
     cache = 'table', scriptDir = 'string', document = 'Document', workspace = 'Workspace',
     path = 'Path', markdown = 'Markdown', string = 'table', math = 'table', table = 'table',
@@ -43,6 +44,32 @@ for name, list in pairs(names) do
 end
 M.fields = fields
 M.common = common
+
+local reserved = {
+    _ENV = true, _G = true, api = true, lua = true,
+    args = true, value = true, moduleReturn = true,
+}
+
+--- 取得求值段可直接引用的类型参数名及其在别名头中的声明节点。
+---@param ast LuaParser.Ast
+---@param id integer
+---@return table<string, integer>?
+function M.aliasParameters(ast, id)
+    local group = require 'vm.generic'.genericAliasBody(ast, id)
+    if not group then return nil end
+    local names = {}
+    local entry = ast.first[group]
+    while entry do
+        local key = ast.first[entry]
+        local name = ast.data[key]
+        if ast.kind[key] == 'cat-entry-name' and type(name) == 'string'
+        and not reserved[name] and not common[name] and identifier.valid(name, 'Lua 5.5') then
+            names[name] = key
+        end
+        entry = ast.next[entry]
+    end
+    return names
+end
 
 --- 创建每次调用独享的标准库副本。
 ---@param env table

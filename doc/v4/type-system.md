@@ -60,6 +60,19 @@ showId(order)
 
 **先看目标类型，再看值从哪里来。** 在声明或注解给出的上下文中直接构造表时，可以按目标类初始化。先把值放进普通表变量再传给函数，不能单凭字段齐全获得普通类的身份。需要保留身份时，给构造点或工厂返回值写出类型。
 
+工厂可以返回普通表或 `shape` 实例。LuaLS 会用返回注解检查能确定的字段，包括固定数字下标。
+
+```lua
+---@param id integer
+---@return Player
+local function createPlayer(id)
+    local data = { id = id }
+    return data
+end
+```
+
+调用者得到 `Player`。函数里的 `data` 仍是普通表。若返回另一个无继承关系的普通类 `Order`，即使字段相同也会报警。
+
 ### 未声明的实例字段
 
 `find` 可能返回 `nil`。在 `load` 中给 `self` 的字段赋值后，读取这个字段仍需判空。其他方法默认按初始化成功推断，所以 `show` 中的 `title` 是 `string`。
@@ -101,6 +114,8 @@ end
 ```
 
 没传 `clock` 时，给实例写入 `nil` 会删除这个键。读取时就会用到 `Log.clock`。LuaLS 要求原型的默认值来自唯一一次无条件的顶层赋值，且能确定它非空。显式声明为可选的字段仍需判空。
+
+同一个类的原型和实例在赋值、传参和返回时使用同一个类型。查成员时仍有区别。上例中 `Log.clock` 可以直接读取，`started` 只在实例上可见。如果 `setmetatable` 使用的元表把 `__index` 指向 `Log`，LuaLS 会把返回值推断为 `Log` 实例。
 
 ### 包装已有方法
 
@@ -255,6 +270,24 @@ local one, two = pass(1, 'abc')  -- 1, 'abc'
 
 `T` 表示一个类型，`...R` 在泛型列表中声明一串类型。在形参里捕获这串类型后，返回列表按原顺序展开。只有一个可变长度数组时，只能在末尾展开。固定长度元组可在中间展开。实际用例见 [`string.unpack`](metaprogramming.md#一个类型可以展开成多个返回值)。
 
+返回值里的冒号决定如何处理后面的类型。
+
+```lua
+---@alias Pair fun(): ...[1, 2]
+---@alias Ones fun(): ...: 1
+---@alias Pairs fun(): ...: [1, 2]
+```
+
+`Pair` 固定返回两个值，先是 `1`，再是 `2`。`Ones` 返回零个或多个 `1`。`Pairs` 返回零个或多个元组，每个元组占一个位置。
+
+```lua
+local sign, digits = text:match('^([+-]?)(%d+)$')
+if not sign then error('bad input') end
+print(digits)
+```
+
+悬浮时，`...[string, Lua.DigitString] | nil` 表示匹配成功返回两个值，失败只返回一个 `nil`。有多组结果时，每个多值分支都有自己的 `...`，单值分支直接写类型。匹配失败的分支调用了永不返回的函数。执行到 `print` 时，两个捕获值都已确定存在。
+
 ## 泛型和工具类型
 
 如果返回值与实参有关，用泛型写出这层关系。下面两次调用分别保留数字和字符串类型。
@@ -277,6 +310,16 @@ return identity(42), identity('hello')
 ---@type Pair<string>
 local names
 ```
+
+普通别名和元编程别名都可以约束类型参数。约束检查实参，求值时仍保留字面量。下面的 `Mode` 可以补全两个选项。
+
+```lua
+---@alias Request<Mode: 'read' | 'write', N: integer = 1> { mode: Mode, count: N }
+---@type Request<'read'>
+local request
+```
+
+`request.mode` 的类型是 `'read'`，`request.count` 的类型是 `1`。不符合约束的实参会标出 `doc-type-argument-mismatch`。声明里的默认值若已能确定不符合约束，警告会标在默认值上。
 
 缺少必填类型实参或实参过多时，`doc-type-argument-count` 会在类型名上标出允许的数量和实际数量。普通表可以写 `table`。指定索引类型时要同时写键和值，例如 `table<string, integer>`。需要单独关闭此检查时，将诊断名加入 `diagnostics.disable`。
 
@@ -390,7 +433,7 @@ V3 的 `runtime.special` 还能指定断言、读写表字段、设置元表和�
 | --- | --- |
 | 正常返回后收窄某个参数 | `assert` 的 `@narrow` |
 | 按参数指定的键写入字段 | `rawset` 的 `@writes` |
-| 读取原始字段或提供后备字段 | `rawget`、`setmetatable` 以及[工具类型](../../meta/template/tools.lua) |
+| 读取原始字段或提供后备字段 | `rawget`、`setmetatable` 以及[工具类型](../../meta/template/tools-lua.lua) |
 | 把参数传入回调并保留多个结果 | `pcall`、`xpcall` 的泛型参数包和返回签名 |
 
 ### 用函数检查字段

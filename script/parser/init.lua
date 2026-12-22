@@ -36,6 +36,7 @@ local blockEnd = { ['end'] = true, ['elseif'] = true, ['else'] = true, ['until']
 ---@field numberSuffixes table<integer, string?>
 ---@field comments integer[]
 ---@field metaBlocks? LuaParser.MetaBlock[]
+---@field customHeaders? table<integer, string>
 ---@field customOffsets? table<integer, table<string, integer>>
 ---@field customLines? table<integer, integer>
 ---@field annotationComments table<integer, integer?>

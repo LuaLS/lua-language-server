@@ -4,9 +4,10 @@
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param fieldKey? string 只求该名称对应的成员
+---@param preview? boolean
 ---@return table? value
 ---@return boolean complete
-function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
+local function evaluateTable(context, uri, ast, nodeId, fieldKey, preview)
     local result = {}
     local fields = {}
     context.vm.tableSources[result] = { uri = uri, node = nodeId, fields = fields }
@@ -23,6 +24,7 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
             index = index + 1
             key = index
             if not ast.next[field] and ast.kind[child] == 'varargs' then
+                if preview then return result, false end
                 local element, complete = ls.vm.evaluateVarargs(context, uri, ast, assert(child))
                 if not complete or element == nil then
                     return nil, false
@@ -32,6 +34,7 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
             if not ast.next[field] and ls.vm.isCall(ast.kind[child]) then
                 local results, complete = ls.vm.evaluateNode(context, uri, child, 0)
                 if not complete or type(results) ~= 'table' then
+                    if preview then return result, false end
                     return nil, false
                 end
                 for position = 1, results.n do
@@ -50,6 +53,7 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
                 key, complete = ls.vm.expandAliases(key)
             end
             if not complete or key == nil or key ~= key then
+                if preview then goto continue end
                 return nil, false
             end
             child = ast.next[child]
@@ -57,7 +61,13 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
         if not fieldKey or key == fieldKey then
             local value, complete = ls.vm.evaluateNode(context, uri, child)
             if not complete then
-                return nil, false
+                if not preview then return nil, false end
+                if ast.kind[child] == 'table' then
+                    local nested = evaluateTable(context, uri, ast, child, nil, true)
+                    value = nested and next(nested) ~= nil and nested or ls.vm.typeValue('table')
+                else
+                    value = ls.vm.typeValue('any')
+                end
             end
             result[key] = value
             fields[key] = kind == 'table-index' and ast.first[field] or field
@@ -68,6 +78,44 @@ function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
         field = ast.next[field]
     end
     return result, true
+end
+
+--- 求值表构造式。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param fieldKey? string
+---@return table? value
+---@return boolean complete
+function ls.vm.evaluateTable(context, uri, ast, nodeId, fieldKey)
+    return evaluateTable(context, uri, ast, nodeId, fieldKey)
+end
+
+--- 保留追加的表构造式中已知的字段，未知字段值按 any 处理。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@return table?
+function ls.vm.appendedTable(context, uri, ast, node)
+    return (evaluateTable(context, uri, ast, node, nil, true))
+end
+
+--- 仅为悬浮还原未完成求值的局部表构造式。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param node integer
+---@return table?
+function ls.vm.previewTableInitializer(context, uri, node)
+    local ast = assert(context.vm.files[uri])
+    local graph = assert(context.vm:getGraph(uri))
+    local declaration = ast.kind[node] == 'name' and node or graph.definitions[node]
+    if not declaration or graph.declaredTypes[declaration] or graph.castTargets[declaration]
+    or node ~= declaration and graph.reassignedLocals[declaration] then return nil end
+    local initializer = graph.declaredInitializers[declaration]
+    if type(initializer) ~= 'number' or ast.kind[initializer] ~= 'table' then return nil end
+    return (evaluateTable(context, uri, ast, initializer, nil, true))
 end
 
 ---@param types table<string, true>

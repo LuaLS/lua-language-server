@@ -35,6 +35,71 @@ local function expect(code, expected, checkEffects)
     lt.assertEquals(ls.vm.viewValue(value), expected, code)
 end
 publish('lib', declarations)
+local useAppend = [[
+local list = {}
+enqueue(list, 'abc')
+return list[1]
+]]
+publish('queue', [[
+---@writes list [] value
+function enqueue(list, value) end
+]])
+expect(useAppend, 'string')
+publish('queue', [[
+function enqueue(list, value) end
+]])
+lt.assertEquals(ls.vm.viewValue((vm:getMainReturn('main'))), 'nil')
+expect([[
+local t = {}
+t[#t+1] = 'a'
+put(t, 'label', 42)
+return t.label
+]], '42')
+expect([[
+---@writes queue [] item
+local function push(item, queue) end
+local queue = {}
+push(42, queue)
+return queue[1]
+]], 'integer')
+expect([[
+---@overload fun(value: string, list: table)
+---@param list table
+---@param index integer
+---@param value string
+---@writes list [] value
+local function putItem(list, index, value) end
+local t = {}
+putItem('a', t)
+return t[1]
+]], 'string')
+expect([[
+---@writes list [] value
+local function push(list, value) end
+local t = {}
+local function push(list, value) end
+push(t, 1)
+return t[1]
+]], 'nil')
+expect([[
+local t = {}
+t[#t+1] = { id = 1 }
+t[#t+1] = { id = 2 }
+return t[1].id
+]], 'integer')
+expect([[
+local t = {}
+t[#t+1] = nil
+t[#t+1] = { false, 2 }
+return t[1][2]
+]], 'integer')
+expect([[
+---@type integer?
+local item
+local t = {}
+t[#t+1] = item
+return t[1]
+]], 'integer')
 expect([[
 local t = {}
 local a = t

@@ -115,7 +115,7 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
     local function identifier(kind, aliasDeclaration)
         local name, tokenKind, position = peek()
         if position and (kind == 'class' or aliasDeclaration) then
-            local pattern = aliasDeclaration and '^[%a_\128-\255][%w_\128-\255%.%-]*'
+            local pattern = aliasDeclaration and '^[%a_\128-\255][%w_\128-\255%.%-]*%*?'
                                           or '^[%a_\128-\255][%w_\128-\255%.%*%-]*'
             local spelling = text:match(pattern, position + 1)
             if spelling then
@@ -822,10 +822,22 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
         parseCast()
     elseif tag == 'reads' or tag == 'writes' then
         addChild(identifier('cat-entry-name'))
-        addChild(identifier('cat-entry-name'))
+        local opening = tag == 'writes' and consume('[')
+        if opening then
+            local closing = expect(']', 'expected-cat-close-bracket', opening)
+            addChild(add('cat-write-element', opening - 1, closing, '[]'))
+        else
+            addChild(identifier('cat-entry-name'))
+        end
         if tag == 'writes' then addChild(expression(1)) end
     elseif tag == 'declareclass' then
         addChild(identifier('cat-entry-name'))
+        local colon = consume(':')
+        if colon then
+            local base = identifier('cat-name')
+            if not base then report('expected-cat-type', nil, colon) end
+            addChild(base)
+        end
     elseif tag == 'async' then
         finish, previous = list(annotation, previous, finish, function () return identifier('cat-async-param') end)
     elseif tag == 'narrow' then

@@ -96,7 +96,18 @@
 - **WHEN** 用户请求 `table` 的成员补全
 - **THEN** 默认内置候选 SHALL NOT 包含 Lua 5.5 引入的 `create`
 - **WHEN** 用户手动引用 `table.create`
-- **THEN** 语言服务 SHALL 提示该成员在 Lua 5.5 中可用，SHALL NOT 为这次引用提供直接改写工作区运行时版本的快速修复
+- **THEN** 语言服务 SHALL 以 `version-mismatch` 提示该成员在 Lua 5.5 中可用，SHALL NOT 为这次引用提供直接改写工作区运行时版本的快速修复
+
+#### Scenario: 区分版本不符和未知名称
+- **WHEN** 当前运行时缺少其他版本提供的标准库全局名或成员，用户直接读取或调用它
+- **THEN** 语言服务 SHALL 默认在打开和未打开的文件中报告 Warning 级 `version-mismatch`，说明当前运行时和可用版本
+- **AND** 同一读点 SHALL NOT 再报告 `undefined-global` 或 `type-undefined-field`，两类诊断可独立配置和抑制
+
+#### Scenario: 同时兼容多个 Lua 版本
+- **WHEN** 用户将标准库成员作为 `or` 的直接备选值、检查它是否存在，或在检查已经保证它存在的分支中使用它
+- **THEN** 语言服务 SHALL NOT 为这些读点报告标准库版本不匹配
+- **AND** 对调用结果使用回退、在缺失分支中调用或在保护范围之外直接引用时 SHALL 仍检查版本
+- **AND** 该豁免 SHALL NOT 改变普通未定义名称或第三方库版本条件的检查
 
 #### Scenario: 当前工作区已提供同名成员
 - **WHEN** 项目提供当前版本缺少的同名成员，或当前工作区的有效标准库声明已提供该成员

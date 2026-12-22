@@ -13,6 +13,21 @@ local function declarationBody(ast, node)
     return child
 end
 
+--- 默认父类的名字绑定在工厂声明文件，显式继承始终使用类自身的声明。
+---@param vm VM
+---@param declaration VM.TypeDeclaration
+---@return LuaParser.Ast ast
+---@return integer? body
+---@return Uri source
+local function classBody(vm, declaration)
+    if declaration.defaultBase then
+        local source = assert(declaration.factory).uri
+        return assert(vm.files[source]), declaration.defaultBase, source
+    end
+    local ast = assert(vm.files[declaration.uri])
+    return ast, declarationBody(ast, declaration.node), declaration.uri
+end
+
 --- 取得别名声明的形参组和定义体。
 ---@param ast LuaParser.Ast
 ---@param node integer
@@ -663,6 +678,7 @@ end
 ---@field bindTypeArguments fun(vm: VM, uri: Uri, names: string[], defaults: table<integer, integer>?, arguments: VM.ValuePack, seen: table<Uri, table<integer, true?>>, callUri?: Uri): table<string, VM.ValuePack>?, VM.ValuePack?
 ---@field instantiateClass fun(vm: VM, name: string, declarations: VM.TypeDeclaration[], arguments: VM.ValuePack, seen?: table<Uri, table<integer, true?>>, callUri?: Uri): VM.Type?, boolean
 ---@field declarationBody fun(ast: LuaParser.Ast, node: integer): integer?
+---@field classBody fun(vm: VM, declaration: VM.TypeDeclaration): (LuaParser.Ast, integer?, Uri)
 ---@field genericAliasBody fun(ast: LuaParser.Ast, node: integer): integer?, integer?
 ---@field genericClassDeclaration fun(vm: VM, uri: Uri, name: string): VM.TypeDeclaration?, string[]?, table<integer, integer>?
 ---@field genericParameters fun(vm: VM, declaration: VM.TypeDeclaration): string[]?, table<integer, integer>?
@@ -677,6 +693,7 @@ return {
     bindTypeArguments = bindTypeArguments,
     instantiateClass = instantiateClass,
     declarationBody = declarationBody,
+    classBody = classBody,
     genericAliasBody = genericAliasBody,
     genericClassDeclaration = genericClassDeclaration,
     genericParameters = genericParameters,

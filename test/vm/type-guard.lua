@@ -44,6 +44,98 @@ local function check(source, expected)
 end
 
 check([[
+---@overload fun(value: string): 'text'
+---@overload fun(value: table): 'object'
+local function kind(value) end
+---@param s string
+local function explicit(s)
+    if kind(s) == 'object' then return s end
+    return s
+end
+---@generic T
+---@param name `T`
+local function fromName(name)
+    if kind(name) == 'object' then return name end
+    return name
+end
+---@param value string | Hero
+local function mixed(value)
+    if kind(value) == 'object' then return value end
+    return value
+end
+local function variables()
+    ---@type string
+    local text = 'hi'
+    if kind(text) == 'object' then return text end
+    local inferred = 'hi'
+    if kind(inferred) == 'object' then return inferred end
+end
+]], { 'never', 'string', 'never', 'string', 'Hero', 'string', 'never', '"hi"' })
+
+check([[
+---@class BigNumber
+---@field [1] number
+---@class Handle: userdata
+---@class File: Handle
+---@class Callable: table
+---@overload fun(): number
+local Callable = {}
+---@overload fun(value: table): 'object'
+---@overload fun(value: userdata): 'handle'
+---@overload fun(value: function): 'fn'
+---@overload fun(value: number): 'num'
+---@overload fun(value: string): 'text'
+local function kind(value) end
+---@param key number | string | BigNumber
+local function parse(key)
+    if kind(key) == 'object' then return key end
+    if kind(key) == 'text' then return key end
+    return key
+end
+---@param x Callable | File | function
+local function inspect(x)
+    if kind(x) == 'fn' then return x end
+    if kind(x) ~= 'object' then return x end
+    return x
+end
+---@param x BigNumber
+local function object(x)
+    if kind(x) == 'fn' then return x end
+    return x
+end
+]], { 'BigNumber', 'string', 'number', 'function', 'File', 'Callable', 'never', 'BigNumber' })
+
+check([[
+---@overload fun(value: string): 'text'
+---@overload fun(value: table): 'object'
+local function kind(value) end
+---@class Box
+---@field name string
+---@param box Box
+---@param record { name: string }
+local function fields(box, record)
+    if kind(box.name) == 'object' then return box.name end
+    if kind(record.name) == 'object' then return record.name end
+    local obj = { name = 'hi' }
+    if kind(obj.name) == 'object' then return obj.name end
+end
+---@generic T
+---@param name `T`
+---@param unit Unit?
+local function new(name, unit)
+    local class = unit
+    if not class then
+        if kind(name) == 'object' then
+            class = name
+        else
+            return name
+        end
+    end
+    return class
+end
+]], { 'never', 'never', '"hi"', 'string', 'Unit' })
+
+check([[
 ---@overload fun(v: number): 'num'
 ---@overload fun(v: string): 'text'
 local function classify(v) end
@@ -53,6 +145,100 @@ local function test(value)
     return value
 end
 ]], { 'any', 'number' })
+
+local tagFunction = [[
+---@overload fun(v: number): 'num'
+---@overload fun(v: string): 'text'
+---@overload fun(v: table): 'object'
+local function identify(v) end
+]]
+
+check(tagFunction .. [[
+---@param obj string | number | table
+local function inspect(obj)
+    local tag = identify(obj)
+    if tag == 'num' then return obj end
+    if 'text' ~= tag then return obj end
+    return obj
+end
+local function open(obj)
+    local tag = identify(obj)
+    if tag == 'object' then return obj end
+    return obj
+end
+]], { 'number', 'table', 'string', 'table', 'any' })
+
+check([[
+---@overload fun(unit: Hero): 'hero'
+---@overload fun(unit: Pet): 'pet'
+local function identify(unit) end
+---@param unit Hero | Pet
+local function inspect(unit)
+    local tag = identify(unit)
+    if tag == 'hero' then return unit end
+    return unit
+end
+]], { 'Hero', 'Pet' })
+
+for _, change in ipairs {
+    'tag = other()',
+    'obj = other()',
+    'local function update() tag = other() end',
+    'local function update() obj = other() end',
+} do
+    check(tagFunction .. [[
+---@param obj string | number
+local function inspect(obj)
+    local tag = identify(obj)
+    ]] .. change .. [[
+
+    if tag == 'num' then return obj end
+    return obj
+end
+]], { 'number | string', 'number | string' })
+end
+
+check(tagFunction .. [[
+---@param obj number | string
+local function inspect(obj)
+    local label = identify(obj)
+    if label == 'num' then use(obj) end
+    return obj
+end
+---@param obj number | string
+local function extra(obj)
+    local label = identify(obj, 1)
+    if label == 'num' then return obj end
+end
+---@param obj number | string
+local function indirect(obj)
+    local label = identify(obj)
+    local other = label
+    if other == 'num' then return obj end
+end
+---@param obj number | string
+local function shadow(obj)
+    local label = identify(obj)
+    ---@type boolean
+    local obj
+    if label == 'num' then return obj end
+end
+]], { 'number | string', 'number | string', 'number | string', 'boolean' })
+
+check(tagFunction .. [[
+---@param obj number | string
+local function inspect(obj)
+    local tag = identify(obj)
+    if tag == 'num' or tag == 'text' then return obj end
+end
+---@return string
+local function plain(v) end
+---@param obj string | number
+local function compare(obj)
+    local tag = plain(obj)
+    if tag == 'num' then return obj end
+end
+]], { 'number | string', 'number | string' })
 
 check([[
 function Unit:test(other)

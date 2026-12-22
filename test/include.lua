@@ -133,6 +133,7 @@ table = {}
 ---@param list T[]
 ---@param pos integer
 ---@param value T
+---@writes list [] value
 function table.insert(list, pos, value) end
 ]]
 

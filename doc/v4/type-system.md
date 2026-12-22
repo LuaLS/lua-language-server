@@ -33,6 +33,24 @@ end
 
 ## 类和普通表
 
+类默认用表表示。显式继承 `table` 和省略基础类型使用相同的构造与赋值规则。如果 C 库返回的是 `userdata`，请在类声明上写明，子类会继承这一信息。
+
+```lua
+---@class MockFile
+---@class Handle: userdata
+---@class File: Handle
+
+---@param f MockFile | File
+local function read(f)
+    if type(f) == 'table' then
+        return f -- MockFile
+    end
+    return f -- File
+end
+```
+
+类型判断保留具体类名。给表添加 `__call` 后可以调用它，运行时类型仍是 `table`。标准库的 `Lua.File`、LuaJIT 的 `Lua.FfiNamespace` 和 `Lua.StringBuffer` 都已声明为 `userdata`。
+
 假设项目里同时有玩家和订单。它们都有整数 `id`。显示编号的函数可以接受二者，扣除玩家体力的函数只能接受玩家。
 
 ```lua
@@ -59,6 +77,20 @@ showId(order)
 `HasId` 标了 `shape`，调用时按目标要求的字段检查。普通表类型也按字段检查。如果把形参改成 `Player`，已有的 `Order` 实例即使字段完全一样，也不能作为 `Player` 传入。满足要求的 `Player` 子类可以传入。
 
 **先看目标类型，再看值从哪里来。** 在声明或注解给出的上下文中直接构造表时，可以按目标类初始化。先把值放进普通表变量再传给函数，不能单凭字段齐全获得普通类的身份。需要保留身份时，给构造点或工厂返回值写出类型。
+
+如果只知道一个值是 `table`，它可能是任意表类的实例。LuaLS 允许把它赋给普通类或传给要求类实例的函数。显式声明的 `table` 和从 `any` 经类型判断得到的表都适用。需要检查是否传错类时，请声明具体类型。已知结构的记录、数组、元组和字典仍按各自的类型检查。
+
+可以先填充局部表，再把它登记到有类约束的位置。
+
+```lua
+---@type Player[]
+local players = {}
+local data = {}
+data.id = 1
+players[1] = data
+```
+
+在同一函数里，如果局部变量直接用表构造式初始化，且没有被重新赋值，第一次赋给具体类时可以暂缺字段。LuaLS 会检查已经写入的字段。显式声明的记录和 `shape` 按声明字段检查。登记后 `data` 仍保留原来的类型，再次登记和传参仍要求类身份。
 
 工厂可以返回普通表或 `shape` 实例。LuaLS 会用返回注解检查能确定的字段，包括固定数字下标。
 
@@ -100,7 +132,20 @@ end
 ---@field title? string
 ```
 
-如果类工厂用 `@declareclass` 标出了原型，实例字段还可以有默认值。下面的 `Class` 是这样的工厂。
+类工厂可以为创建的类指定默认父类。下面的注解让 `Class` 创建的类默认继承 `Class.Base`。
+
+```lua
+---@class Class.Base
+---@field(protected, package) __getter table
+
+---@declareclass name: Class.Base
+---@param name string
+function Class(name) end
+```
+
+子类和声明这个字段的文件都能访问 `__getter`。普通实例在外部补全时看不到它。如果类已经用 `@class` 指定了父类，LuaLS 只沿显式继承链查找。这个注解不会改变运行时的继承关系。
+
+类工厂返回的原型还能为实例字段提供默认值。
 
 ```lua
 local Log = Class 'Log'
@@ -202,6 +247,18 @@ end
 
 调用后，LuaLS 可以在后续路径上将传入的局部变量收窄为 `string`。不写目标类型时，`@narrow` 表示该参数为真值。注解需要与实际实现一致。不能正常返回的函数可以用 `never` 描述，示例见[基础库](../../meta/template/basic.lua)。
 
+不带目标类型的断言也可以检查一级字段或字面量下标。下面两种访问方式指向同一字段。
+
+```lua
+---@param root { info: string? }
+local function size(root)
+    assert(root.info)
+    return #root['info']
+end
+```
+
+断言字段为真会排除 `nil` 和 `false`。只断言字段不等于 `nil` 时，仍允许 `false`。改写字段或重新赋值给 `root` 后，原断言失效。
+
 ### 用重载写类型守卫
 
 如果一个方法返回 `true` 就能证明接收者属于某个子类，可以在基类方法上用字面量重载描述这个条件。
@@ -230,7 +287,21 @@ end
 
 在 `if` 内，`unit` 的类型收窄为 `Hero`。第二条重载允许任何 `Unit` 返回 `false`，所以失败时仍保留原类型。直接判断单参数函数或将调用结果与字面量比较时，也能使用这种关系。
 
+如果条件成立时的类型与显式注解确定没有交集，分支内会显示 `never`。例如，参数声明只接收字符串，实现却检查它是否为表。如果函数两种输入都接受，请在签名中写明。已有联合类型中符合条件的具体成员会保留。
+
 重载需要覆盖输入类型。直接判断真假时，每条签名都应返回 `true` 或 `false` 字面量。额外保留宽泛的 `@return boolean` 会让两个分支都无法确定来源。`@narrow` 在正常返回后生效，即便返回值是 `false`。
+
+也可以先把单参数函数的返回值存到局部变量，再与字面量比较。悬浮在条件里的 `tp` 上可以看到 `obj` 会收窄为什么类型。在分支里悬浮 `obj` 可以看到判断来自哪一行。
+
+```lua
+local tp = type(obj)
+if tp == 'function' then
+    local info = debug.getinfo(obj, 'S')
+    print(info.what)
+end
+```
+
+自定义函数也可以通过字面量重载提供这种关系。结果和实参都要保持原来的绑定。再次赋值或把结果转存到另一个变量后，LuaLS 不再从新值反推原实参。
 
 ### 延迟执行的回调
 
@@ -433,8 +504,34 @@ V3 的 `runtime.special` 还能指定断言、读写表字段、设置元表和�
 | --- | --- |
 | 正常返回后收窄某个参数 | `assert` 的 `@narrow` |
 | 按参数指定的键写入字段 | `rawset` 的 `@writes` |
+| 向列表插入元素 | [`table.insert`](../../meta/template/table.lua) 的 `@writes` |
 | 读取原始字段或提供后备字段 | `rawget`、`setmetatable` 以及[工具类型](../../meta/template/tools-lua.lua) |
 | 把参数传入回调并保留多个结果 | `pcall`、`xpcall` 的泛型参数包和返回签名 |
+
+### 从追加的元素推断数组
+
+从未注解的局部空表开始，直接追加元素或调用 `table.insert`，LuaLS 都能推断数组的元素类型。
+
+```lua
+local rows = {}
+rows[#rows + 1] = { id = 1 }
+table.insert(rows, { id = 2 })
+local id = rows[1].id  -- integer
+```
+
+在声明处悬浮可以预览构造完成的数组。其他位置只考虑运行到这里之前可能发生的写入。混用具名字段、任意下标或给变量重新赋值时，LuaLS 保留普通表的推断。需要指定元素类型时，直接给变量写 `@type`。
+
+自己的函数也可以声明这个行为。`[]` 表示插入一个元素，`list` 和 `value` 对应所选重载中的形参名。这个注解不指定插入位置，也不保证数组非空。
+
+```lua
+---@writes list [] value
+local function push(list, value)
+    list[#list + 1] = value
+end
+
+local names = {}
+push(names, 'Lua')  -- names: string[]
+```
 
 ### 用函数检查字段
 
@@ -547,6 +644,21 @@ local function start() end
 ## 在声明文件里计算类型
 
 需要从字面量、字段或项目资源计算结果时，参见[元编程](metaprogramming.md)。其中包括按键选择返回类型、[实现可选字段](metaprogramming.md#自己写一个-partial)和[计算多个返回值](metaprogramming.md#一个类型可以展开成多个返回值)。
+
+## 兼容多个 Lua 版本
+
+直接使用当前 Lua 版本不提供的标准库函数时，`version-mismatch` 会列出可用版本。以前用 `undefined-global` 或 `type-undefined-field` 调整这类警告的项目，请改用 `version-mismatch`。
+
+可以先选择当前版本提供的函数，或在确认函数存在后调用。下面两种写法都不会触发标准库版本警告。
+
+```lua
+local unpack = table.unpack or unpack
+if table.create then
+    return table.create(10)
+end
+```
+
+先调用函数再用 `or` 处理返回值，仍会检查调用处的版本。
 
 ## 给第三方库标明版本
 

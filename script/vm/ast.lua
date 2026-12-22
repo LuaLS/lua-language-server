@@ -58,7 +58,7 @@ local MAX_ACTIVE_LOCALS = 200
 ---@field castTargets table<integer, true?>
 ---@field environmentCastNames table<string, true?>
 ---@field capturedWrites table<integer, true?>
----@field nonNilCapturedWrites? table<integer, boolean|integer[]|nil>
+---@field capturedWriters? table<integer, VM.CapturedWrites>
 ---@field reassignedLocals table<integer, true?>
 ---@field localWriteTargets table<integer, true>
 ---@field outerLocals? table<string, integer|false>
@@ -527,19 +527,32 @@ end
 ---@type fun(ast: LuaParser.Ast, nodeId: integer, locals: table<string, integer|false>, graph: VM.Graph, conditional?: boolean)
 local bindCast
 
+local function isSignatureAnnotation(kind)
+    return kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload'
+        or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard'
+        or kind == 'cat-declareclass' or kind == 'cat-reads' or kind == 'cat-writes'
+end
+
 ---@param ast LuaParser.Ast
 ---@param nodeId? integer
+---@param graph? VM.Graph
+---@param locals? table<string, integer|false>
 ---@return integer?
-local function functionLiteral(ast, nodeId)
+local function functionLiteral(ast, nodeId, graph, locals)
+    local wrapped = false
     while nodeId do
         local kind = ast.kind[nodeId]
         if kind == 'function' then
+            if wrapped and ast.argumentReturns[nodeId] then return nil end
             return nodeId
-        end
-        if kind ~= 'paren' then
+        elseif kind == 'paren' then
+            nodeId = ast.first[nodeId]
+        elseif kind == 'call' and graph and locals then
+            wrapped = true
+            nodeId = ls.vm.wrappedFunctionArgument(ast, graph, locals, nodeId)
+        else
             return nil
         end
-        nodeId = ast.first[nodeId]
     end
 end
 
@@ -633,9 +646,9 @@ local function bindExpression(ast, nodeId, locals, graph, implicitSelf)
     if annotations then
         local value = ast.first[nodeId]
         if ast.kind[nodeId] == 'table-index' then value = ast.next[value] end
-        local fn = functionLiteral(ast, value)
+        local fn = functionLiteral(ast, value, graph, locals)
         for _, annotation in ipairs(annotations) do
-            if fn and ast.kind[annotation] == 'cat-param' then
+            if fn and isSignatureAnnotation(ast.kind[annotation]) then
                 graph.signatures[fn] = annotations[1]
             elseif fn and ast.kind[annotation] == 'cat-tag' and ast.data[annotation] then
                 local list = graph.functionTags[fn] or {}
@@ -982,7 +995,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 end
             end
             local initializer = value
-            local functionNode = functionLiteral(ast, value)
+            local functionNode = functionLiteral(ast, value, graph, signatureGroup and locals)
             if functionNode then
                 local attached = signature or signatureGroup
                 if kind == 'local' and attached then
@@ -1159,7 +1172,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                 bindExpression(ast, functionNode, locals, graph, implicitSelf)
             end
         elseif ast.kind[statement] == 'return' then
-            local functionNode = child and not ast.next[child] and functionLiteral(ast, child)
+            local functionNode = child and not ast.next[child] and functionLiteral(ast, child, graph, signatureGroup and locals)
             if functionNode then
                 graph.signatures[functionNode] = signature or signatureGroup
                 graph.functionTags[functionNode] = tags
@@ -1231,7 +1244,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
                     value = ast.next[value]
                 end
                 while value do
-                    local functionNode = functionLiteral(ast, value)
+                    local functionNode = functionLiteral(ast, value, graph, signatureGroup and locals)
                     if functionNode then
                         graph.functionTags[functionNode] = tags
                         graph.signatures[functionNode] = attached
@@ -1332,11 +1345,7 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
         if not group or group ~= ast.annotationGroups[signatureGroup] then
             signatureGroup = nil
         end
-        if  not signatureGroup
-        and (kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-overload'
-          or kind == 'cat-vararg' or kind == 'cat-async' or kind == 'cat-nodiscard' or kind == 'cat-declareclass'
-          or kind == 'cat-reads' or kind == 'cat-writes')
-        and not ast.trailingAnnotations[statement] then
+        if not signatureGroup and isSignatureAnnotation(kind) and not ast.trailingAnnotations[statement] then
             signatureGroup = statement
         end
         statement = ast.next[statement]
@@ -3260,7 +3269,10 @@ local function collectVisibleLocals(ast, parent, offset, visible, declarations)
                 local node = table.remove(pending)
                 local nodeStart, nodeFinish = guide.getRange(ast, node)
                 if nodeStart <= offset and offset < nodeFinish then
-                    if ast.kind[node] == 'function' then
+                    if ast.kind[node] == 'block' then
+                        collectVisibleLocals(ast, node, offset, visible, declarations)
+                        return
+                    elseif ast.kind[node] == 'function' then
                         local parameters = ast.first[node]
                         local body = parameters and ast.next[parameters]
                         if body and guide.getRange(ast, body) <= offset then

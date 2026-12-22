@@ -102,11 +102,11 @@ function ls.vm.classCallOverloads(vm, value)
         local declaration = target.declaration
         local ast = vm.files[declaration.uri]
         if ast then
-            local base = annotation.declarationBody(ast, declaration.node)
+            local baseAst, base, source = annotation.classBody(vm, declaration)
             local bindings
-            if ast.kind[base] == 'cat-generics' then
+            if baseAst.kind[base] == 'cat-generics' then
                 bindings = annotation.classBindings(vm, declaration, target.arguments)
-                base = ast.next[base]
+                base = baseAst.next[base]
             end
             local group = ast.annotationGroups[declaration.node]
             local current = ast.next[declaration.node]
@@ -135,9 +135,9 @@ function ls.vm.classCallOverloads(vm, value)
                 current = ast.next[current]
             end
             while base do
-                local kind = ast.kind[base]
+                local kind = baseAst.kind[base]
                 if kind == 'cat-name' or kind == 'cat-generic' then
-                    local parent, parentComplete = ls.vm.evaluateType(vm, declaration.uri, base, nil, bindings)
+                    local parent, parentComplete = ls.vm.evaluateType(vm, source, base, nil, bindings)
                     if parentComplete then
                         parent, parentComplete = ls.vm.expandAliases(parent)
                     end
@@ -149,7 +149,7 @@ function ls.vm.classCallOverloads(vm, value)
                         enqueue(parentDecl, parentType?.arguments)
                     end
                 end
-                base = ast.next[base]
+                base = baseAst.next[base]
             end
         end
     end
@@ -344,6 +344,7 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
     local generics, genericPacks, defaults = ls.vm.collectSignatureGenerics(ast, annotation)
     local signatures = {}
     local hasBaseSignature = false
+    local elementWrites
     local current = annotation
     while current and ast.annotationGroups[current] == group do
         local kind = ast.kind[current]
@@ -351,6 +352,9 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
             if not appendOverload(signatures, vm, uri, ast.first[current], bindings, generics, genericPacks, defaults) then
                 return nil, false
             end
+        elseif kind == 'cat-writes' and ast.kind[ast.next[ast.first[current]]] == 'cat-write-element' then
+            elementWrites = elementWrites or {}
+            elementWrites[#elementWrites+1] = current
         elseif kind == 'cat-param' or kind == 'cat-return' or kind == 'cat-vararg' then
             hasBaseSignature = true
         end
@@ -404,6 +408,9 @@ function ls.vm.evaluateOverloadFunction(vm, uri, ast, graph, nodeId, annotation,
     for _, signature in ipairs(signatures) do
         signature.name = graph.functionNames?[nodeId]
         signature.narrowArguments = graph.narrowSignatures[nodeId]
+        if elementWrites and not signature.effects then
+            signature.effects = ls.vm.signatureWrites(uri, ast, elementWrites, signature.parameters)
+        end
     end
     return { [overloadSetKind] = true, signatures = signatures }, true
 end
@@ -1565,56 +1572,6 @@ function ls.vm.mergeReturnPacks(packs)
         merged[index] = members:result()
     end
     return merged
-end
-
---- 根据可选调用目标合并正常返回与短路路径。
----@param context VM.Evaluation
----@param uri Uri
----@param ast LuaParser.Ast
----@param nodeId integer
----@param signature? VM.Value
----@return VM.ValuePack? results
----@return boolean complete
-function ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
-    local hasValue, hasNil, complete
-    signature, hasValue, hasNil, complete = ls.vm.splitNil(signature)
-    if not complete then
-        return nil, false
-    end
-    if not hasValue then
-        return { n = 1 }, true
-    end
-    local callee = ast.first[nodeId]
-    local signatures = ls.vm.asUnion(signature) or { signature, n = 1 }
-    local packs = {}
-    for index = 1, signatures.n do
-        local member = signatures[index]
-        local results
-        if ls.vm.isOverloadSet(member) then
-            ---@cast member VM.OverloadSet
-            results, complete = ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, member)
-        elseif ls.vm.isSignature(member) then
-            ---@cast member VM.Signature
-            results, complete = ls.vm.evaluateSignatureCall(context, uri, ast, callee, member)
-        else
-            local overloads, ok = ls.vm.classCallOverloads(context.vm, member)
-            if not ok or not overloads then
-                return nil, false
-            end
-            results, complete = ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, overloads)
-        end
-        if not complete or not results then
-            return nil, false
-        end
-        packs[#packs+1] = results
-    end
-    if hasNil then
-        packs[#packs+1] = { n = 1 }
-    end
-    if #packs == 1 then
-        return packs[1], true
-    end
-    return ls.vm.mergeReturnPacks(packs), true
 end
 
 ---@param context VM.Evaluation

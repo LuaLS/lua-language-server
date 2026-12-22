@@ -38,6 +38,7 @@ local track = require 'feature.diagnostic.generation'
 ---@field unreachable? table<integer, boolean>
 ---@field unreachableReads? table<integer, boolean>
 ---@field globals? Feature.Diagnostic.GlobalScope
+---@field builtinChecks? Feature.Diagnostic.BuiltinChecks
 ---@field errors { code: string, start: integer, finish: integer, related?: { start: integer, finish: integer } }[]
 ---@field text string
 

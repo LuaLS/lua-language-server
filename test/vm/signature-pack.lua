@@ -59,6 +59,16 @@ local ok, value = read()
 expect(result .. 'if ok then return value end', 'integer')
 expect(result .. 'if ok then return end return value', 'string')
 
+local readers = [[
+---@alias Reader (fun(): (true, string)) | (fun(): (false, integer))
+---@type Reader
+local read
+local ok, value = read()
+]]
+expect(readers .. 'return value', 'string | integer')
+expect(readers .. 'if ok then return value end', 'string')
+expect(readers .. 'if ok then return end return value', 'integer')
+
 local status = [[
 ---@alias Status ['ok', integer] | ['error', string]
 ---@type fun(): (...Status)

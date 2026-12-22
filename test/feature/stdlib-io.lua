@@ -6,12 +6,20 @@ local tools = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/tools-lua.lua')
 ---@type ('Lua 5.1' | 'Lua 5.2' | 'Lua 5.3' | 'Lua 5.4' | 'Lua 5.5' | 'LuaJIT')[]
 local runtimes = { 'Lua 5.1', 'Lua 5.2', 'Lua 5.3', 'Lua 5.4', 'Lua 5.5', 'LuaJIT' }
 
+do
+    local builder = New 'MetaBuilder' ('LuaJIT', 'en-us', 'utf-8')
+    builder.builtin = { ['string.buffer'] = 'disable' }
+    assert(not builder:compileFile(template):find('Lua.StringBuffer', 1, true))
+end
+
 for _, version in ipairs(runtimes) do
     local vm = ls.vm.create(true)
     local options = { version = version, jit = version == 'LuaJIT' }
     local builder = New 'MetaBuilder' (version, 'en-us', 'utf-8')
     vm:publish('tools-lua', parse(builder:compileFile(tools), options))
     local generated = builder:compileFile(template)
+    lt.assertEquals(generated:find('Lua.StringBuffer', 1, true) ~= nil, version == 'LuaJIT')
+    assert(not generated:find('file*', 1, true))
     local library = parse(generated, options)
     lt.assertEquals(library.errors, {}, version)
     vm:publish('io', library)

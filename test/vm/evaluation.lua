@@ -960,6 +960,58 @@ local value = 1
 return value
 ]], 'string')
 
+expectReturnType([[
+local function split(t)
+    return t.first, t.second
+end
+local _, second = split(source)
+return second
+]], 'any')
+
+expectReturn([[
+local function split(t)
+    return t.first, t.second
+end
+local _, _, third = split(source)
+return third
+]], nil)
+
+expectReturn([[
+local function single() return 1 end
+local _, second = single()
+return second
+]], nil)
+
+expectReturn([[
+local owner = { methods = { id = 1 } }
+function owner.methods:read()
+    return self.id
+end
+return owner.methods:read()
+]], 1)
+
+expectReturnType([[
+---@class DiskPath
+---@field string fun(self: DiskPath): string
+---@class MemoryPath
+---@field string fun(self: MemoryPath): string
+---@type DiskPath|MemoryPath
+local path
+return path:string()
+]], 'string')
+
+expectIncomplete([[
+---@type (fun(): string) | integer
+local target
+return target()
+]])
+
+expectIncomplete([[
+---@type (fun(): string)?
+local target
+return target()
+]])
+
 do
     local options = { nonestandardSymbols = { '?.', '?[', '?(', '?:' } }
     expectReturnType([[

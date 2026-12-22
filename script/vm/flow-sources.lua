@@ -1,5 +1,52 @@
----@alias VM.FieldProof { effects?: VM.FieldWrite[], requiresTable?: true }
+---@alias VM.FieldProof { effects?: VM.FieldWrite[], requiresTable?: true, factories?: integer[] }
 local M = {}
+
+---@param result VM.CapturedWrites
+---@param writes VM.CapturedWrites
+local function mergeWrites(result, writes)
+    for id, proof in pairs(writes) do
+        local previous = result[id]
+        if previous == nil or previous == true or proof == false then
+            result[id] = proof
+        elseif type(previous) == 'table' and type(proof) == 'table' then
+            if #previous + #proof > 12 then
+                result[id] = false
+            else
+                result[id] = table.move(proof, 1, #proof, #previous + 1, { table.unpack(previous) })
+            end
+        end
+    end
+end
+
+--- 合并直接调用和回调的捕获写入。仅多个写入者同时出现时复制记录。
+---@param build VM.FlowBuild
+---@param node integer
+---@param callee? integer
+---@param stableFunction fun(build: VM.FlowBuild, node?: integer): integer?
+---@return VM.CapturedWrites?
+function M.callWrites(build, node, callee, stableFunction)
+    local writers = assert(build.graph.capturedWriters)
+    local writes = writers[callee]
+    local combined
+    local ast = build.ast
+    local argument = ast.next[ast.first[node]]
+    while argument do
+        local callback = writers[stableFunction(build, argument)]
+        if callback and callback ~= writes then
+            if not writes then
+                writes = callback
+            else
+                if not combined then
+                    combined = {}
+                    mergeWrites(combined, writes)
+                end
+                mergeWrites(combined, callback)
+            end
+        end
+        argument = ast.next[argument]
+    end
+    return combined or writes
+end
 
 --- 只识别隐式默认环境中的全局表名。
 ---@param ast LuaParser.Ast
@@ -41,12 +88,16 @@ function M.callbackReads(build, closure)
 end
 
 --- 判断已知调用是否改写字段或替换整个全局表。
----@param effects? true|table<VM.FlowKey, true>
+---@param effects? VM.FlowFieldEffects
 ---@param subject VM.FlowKeyedSubject
+---@param nonNilOnly? boolean
 ---@return boolean
-function M.affectsField(effects, subject)
-    return effects == true or effects?[subject.key] == true
-        or subject.global ~= nil and effects?[subject.global] == true
+function M.affectsField(effects, subject, nonNilOnly)
+    if not effects or effects == true then return effects == true end
+    return effects.keys?[subject.key] == true
+        or subject.global ~= nil and effects.keys?[subject.global] == true
+        or effects.numeric == true and type(subject.key) == 'number'
+        or effects.nonNil == true and (not nonNilOnly or subject.global ~= nil)
 end
 
 ---@param build VM.FlowBuild
@@ -171,7 +222,14 @@ local function lastWriteSource(build, point, subject, checks, limit)
         local event = events[i]
         if event.kind == 'call' then
             if type(subject) == 'number' then
-                if not build.graph.nonNilCapturedWrites?[subject] then return false end
+                local proof = event.capturedWrites?[subject]
+                if proof == false then return false end
+                if type(proof) == 'table' then
+                    checks = checks or {}
+                    local factories = checks.factories or {}
+                    if #factories + #proof > 12 then return false end
+                    checks.factories = table.move(proof, 1, #proof, #factories + 1, factories)
+                end
             elseif build.graph.capturedWrites[subject.root] or event.effects and M.affectsField(event.effects, subject) then
                 return false
             end
@@ -181,7 +239,7 @@ local function lastWriteSource(build, point, subject, checks, limit)
                 local target = event.source
                 local source = build.graph.declaredInitializers[target]
                 if type(source) == 'number' and (build.graph.declaredReturnSlots[target]?.index or 1) == 1 then
-                    return source
+                    return source, crossedCall, checks
                 end
                 return false
             end
@@ -221,19 +279,13 @@ local function lastWriteSource(build, point, subject, checks, limit)
     return nil, crossedCall, checks
 end
 
----@param graph VM.Graph
----@param subject VM.FlowValueSubject
 ---@param defaults integer[]
----@param crossedCall? boolean
+---@param checks? VM.FieldProof
 ---@return integer[]
-local function includeCapturedWrites(graph, subject, defaults, crossedCall)
-    if crossedCall and type(subject) == 'number' then
-        local sources = graph.nonNilCapturedWrites?[subject]
-        if type(sources) == 'table' then
-            for _, source in ipairs(sources) do
-                if source ~= defaults[1] then defaults[#defaults+1] = source end
-            end
-        end
+local function includeCapturedWrites(defaults, checks)
+    local factories = checks?.factories
+    if factories then
+        table.move(factories, 1, #factories, #defaults + 1, defaults)
     end
     return defaults
 end
@@ -324,7 +376,7 @@ function M.writeSources(build, point, subject, predecessors, entry, guardedPath,
                 if not defaults then
                     if checks?.requiresTable and build.ast.kind[source] ~= 'table' then return nil end
                     if crossedCall or checks then
-                        return nil, includeCapturedWrites(build.graph, subject, { source }, crossedCall), checks?.effects
+                        return nil, includeCapturedWrites({ source }, checks), checks?.effects
                     end
                     return source
                 end
@@ -352,7 +404,7 @@ function M.writeSources(build, point, subject, predecessors, entry, guardedPath,
                 end
             end
             if defaults and #defaults > 0 then
-                return nil, includeCapturedWrites(build.graph, subject, defaults, crossedCall), checks?.effects
+                return nil, includeCapturedWrites(defaults, checks), checks?.effects
             end
             if guarded and (checks?.effects or calls and #calls > 0) then return nil, {}, checks?.effects end
             return nil

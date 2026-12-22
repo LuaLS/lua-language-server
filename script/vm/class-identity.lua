@@ -1,7 +1,7 @@
 local generic = require 'vm.generic'
 
 ---@class VM.Type
----@field primitive? string|false
+---@field primitive? string
 ---@field prototype? boolean
 ---@field bases? VM.Type[]
 
@@ -53,13 +53,12 @@ local function bases(value)
     end
     local result = {}
     for _, decl in ipairs(value.classes or {}) do
-        local ast = vm.files[decl.uri]
-        local base = ast.kind[decl.node] == 'class' and generic.declarationBody(ast, decl.node)
+        local ast, base, source = generic.classBody(vm, decl)
         while base do
             local kind = ast.kind[base]
             if kind == 'cat-name' or kind == 'cat-generic' then
                 local args = generic.classBindings(vm, decl, value.arguments)
-                local parent, complete = ls.vm.evaluateType(vm, decl.uri, base, nil, args)
+                local parent, complete = ls.vm.evaluateType(vm, source, base, nil, args)
                 if complete then
                     parent, complete = ls.vm.expandAliases(parent)
                 end
@@ -122,7 +121,7 @@ function ls.vm.classBase(source, target)
     return findBase(source, target, {})
 end
 
---- 沿继承链获取派生类型的基础值类型。
+--- 沿继承链查找类的基础类型，没有显式基础类型时按表处理。
 ---@param value? VM.Value
 ---@return string?
 function ls.vm.primitiveBase(value)
@@ -132,7 +131,7 @@ function ls.vm.primitiveBase(value)
     end
     if class.primitive == nil then
         local base = findBase(class, nil, {})
-        class.primitive = base?.type or false
+        class.primitive = base?.type or 'table'
     end
-    return class.primitive or nil
+    return class.primitive
 end

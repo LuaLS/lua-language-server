@@ -1027,6 +1027,16 @@ end
 
 ---@alias VM.CallbackSlot 'parameters' | 'returns'
 
+---@param count integer
+---@return VM.ValuePack
+local function unknownReturnSlots(count)
+    local pack = { n = count }
+    for index = 1, count do
+        pack[index] = ls.vm.typeValue('any')
+    end
+    return pack
+end
+
 --- 区分已确认的空返回与尚不能确定长度的回调返回序列。
 ---@param signature VM.Signature
 ---@return VM.ValuePack?
@@ -1034,8 +1044,8 @@ function ls.vm.unresolvedCallbackReturns(signature)
     if not signature.canInferReturns or signature.returnsInferred then
         return nil
     end
-    if signature.inferredReturnCount == 0 then
-        return { n = 0 }
+    if signature.inferredReturnCount then
+        return unknownReturnSlots(signature.inferredReturnCount)
     end
     return { ls.vm.typeValue('any'), n = 1, variadic = true }
 end
@@ -1805,6 +1815,7 @@ local function instantiateSignature(vm, signature, bindings, packs, typeBindings
         asyncParameters = signature.asyncParameters,
         nodiscard = signature.nodiscard,
         narrowArguments = signature.narrowArguments,
+        effects = signature.effects,
     }
     for _, key in ipairs { 'parameters', 'returns' } do
         local slots = instance[key]
@@ -1846,6 +1857,11 @@ end
 ---@param signature VM.Signature
 ---@return VM.ValuePack
 local function getReturnPack(signature)
+    if signature.inferredReturnCount and signature.inferredReturnCount > 1 then
+        local results = unknownReturnSlots(signature.inferredReturnCount)
+        results.signature = signature
+        return results
+    end
     local results = {
         n = 0,
         signature = signature,
@@ -2429,8 +2445,24 @@ local function inferReturns(context, uri, ast, graph, nodeId, signature, display
     end
     inferring[nodeId] = nil
     if not complete then
+        local count = 0
+        for _, statement in ipairs(flow.returns) do
+            local child = ast.first[statement]
+            local width = 0
+            while child do
+                local following = ast.next[child]
+                if not following and (ls.vm.isCall(ast.kind[child]) or ast.kind[child] == 'varargs') then
+                    return
+                end
+                width = width + 1
+                child = following
+            end
+            count = math.max(count, width)
+        end
+        signature.inferredReturnCount = count
         return
     end
+    signature.inferredReturnCount = nil
     for source, points in pairs(returnedTables) do
         source.returns = points
     end
@@ -2613,22 +2645,15 @@ function ls.vm.evaluateParameter(vm, uri, ast, graph, nodeId)
     return parameterInput(vm, signature, entry)
 end
 
---- 根据被调函数的签名求取调用返回值。
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
+---@param signature? VM.Value
 ---@return VM.ValuePack? results
 ---@return boolean complete
-function ls.vm.evaluateCall(context, uri, ast, nodeId)
+local function evaluateCallTarget(context, uri, ast, nodeId, signature)
     local callee = ast.first[nodeId]
-    local signature, complete = ls.vm.evaluateNode(context, uri, callee)
-    if not complete then
-        return nil, false
-    end
-    if ast.kind[nodeId] == 'safe-call' or ls.vm.hasSafeChain(ast, callee) then
-        return ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
-    end
     local callable = ls.vm.resolveCallable(context.vm, signature)
     if not callable then
         return nil, false
@@ -2656,6 +2681,83 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
         end
     end
     return results, resolved
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param signature? VM.Value
+---@param hasNil boolean
+---@return VM.ValuePack? results
+---@return boolean complete
+local function evaluateCallTargets(context, uri, ast, nodeId, signature, hasNil)
+    local union = ls.vm.asUnion(signature)
+    if not union and not hasNil then
+        return evaluateCallTarget(context, uri, ast, nodeId, signature)
+    end
+    if union?.n == 0 then
+        return nil, false
+    end
+    local targets = union or { signature, n = 1 }
+    local packs = {}
+    for index = 1, targets.n do
+        local results, complete = evaluateCallTarget(context, uri, ast, nodeId, targets[index])
+        if not complete or not results then
+            return nil, false
+        end
+        packs[index] = results
+    end
+    if hasNil then
+        packs[#packs+1] = { n = 1 }
+    end
+    return ls.vm.mergeReturnPacks(packs), true
+end
+
+--- 根据可选调用目标合并正常返回与短路路径。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@param signature? VM.Value
+---@return VM.ValuePack? results
+---@return boolean complete
+function ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
+    local hasValue, hasNil, complete
+    signature, hasValue, hasNil, complete = ls.vm.splitNil(signature)
+    if not complete then
+        return nil, false
+    end
+    if not hasValue then
+        return { n = 1 }, true
+    end
+    return evaluateCallTargets(context, uri, ast, nodeId, signature, hasNil)
+end
+
+--- 根据被调函数的签名求取调用返回值。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return VM.ValuePack? results
+---@return boolean complete
+function ls.vm.evaluateCall(context, uri, ast, nodeId)
+    local callee = ast.first[nodeId]
+    local signature, complete = ls.vm.evaluateNode(context, uri, callee)
+    if not complete then
+        return nil, false
+    end
+    if ast.kind[nodeId] == 'safe-call' or ls.vm.hasSafeChain(ast, callee) then
+        return ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
+    end
+    if ls.vm.isFunctionSignature(signature) then
+        return evaluateCallTarget(context, uri, ast, nodeId, signature)
+    end
+    signature, complete = ls.vm.expandAliases(signature)
+    if not complete then
+        return nil, false
+    end
+    return evaluateCallTargets(context, uri, ast, nodeId, signature, false)
 end
 
 ---@alias VM.SignatureUnionView fun(value?: VM.Value, render?: fun(member?: VM.Value): string): string?

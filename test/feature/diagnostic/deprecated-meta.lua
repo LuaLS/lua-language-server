@@ -313,7 +313,8 @@ return values, table.<?create?>(<?'invalid'?>, 2)
 
         local missing, mismatches = {}, {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-            if diag.code == 'type-undefined-field' then
+            assert(diag.code ~= 'type-undefined-field')
+            if diag.code == 'version-mismatch' then
                 missing[#missing+1] = { diag.start, diag.finish }
             elseif diag.code == 'type-param-mismatch' then
                 mismatches[#mismatches+1] = { diag.start, diag.finish }

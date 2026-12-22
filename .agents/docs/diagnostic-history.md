@@ -1,5 +1,85 @@
 # 诊断实践纪要
 
+## utility 类型名悬浮（2026-12-22）
+
+验收中有一次同时重启两个 Insiders 窗口并运行全量测试，utility 会话查询超时，最后一条日志为创建第三个快照线程的请求通道。LuaLS 自举索引停在 526/527。全量测试完成后分开重启两个窗口恢复，旧进程退出。此前同一批改动的两次重启能正常完成，尚未确定触发条件。
+
+在 utility 的 `class.lua` 中验证类声明、工厂默认父类和参数注解，三者都显示 Class.Object 的字段。工具说明和元编程缩进调整后，Insiders 的 utility 面板保留 26 条原有 Warning，LuaLS 自举面板没有 Information 及以上诊断。见[类型声明与引用的悬浮](../skills/luals-server-dev/references/facts/classes.md#类型声明与引用的悬浮2026-12-22)。
+
+## utility 类工厂默认父类（2026-12-22）
+
+`class.lua` 只调整注解。Insiders 完成 utility 的 87/87 份诊断后，26 条 Warning 逐条不变。LuaLS 自举工作区完成 556/556 份诊断，Information 及以上为 0。目录测试前后均为 74 个项目文件、36 条诊断，仅一条原有 Hint 的字节位置随注解移动。见[类工厂的默认父类](../skills/luals-server-dev/references/facts/classes.md#类工厂的默认父类2026-12-22)。
+
+## utility 局部包装函数（2026-12-22）
+
+未修改 utility。Insiders 中 `doctor.lua` 的 `compare`、`ignoreMainThread`、`toString` 和 `enableCache` 已采用外层显式签名。工作区 87/87 份诊断完成，27 条 Warning 未变化。宽泛的表参数仍没有声明 `root` 的元素类型。见[局部包装后的匿名函数签名](../skills/luals-server-dev/references/facts/annotations.md#局部包装后的匿名函数签名2026-12-22)。
+
+## utility 局部数组推断（2026-12-22）
+
+未改动 utility。Insiders 完成 87/87 份诊断，Warning 从 31 条降到 27 条。撤回的四条是 `test/cltable.lua` 第 55 至 58 行对键值元组的判空提示。独立扫描加载 74 个项目文件，诊断从 41 条降到 37 条，工作区诊断墙钟 4.667 秒，诊断后 GC 的 Lua 堆 76.47 MiB。见[追加数组的声明与读点](../skills/luals-server-dev/references/facts/view.md#追加数组的声明与读点2026-12-22)。
+
+## utility 固定字段断言（2026-12-22）
+
+未改动 utility。Insiders 完成 87/87 份诊断，Warning 从 34 条降到 31 条。撤回的三条均为 `doctor.lua` 中断言后的 `type-need-check-nil`。第 512 行实参仍显示可空，后续三个读点均为非空表。两次独立扫描各加载 74 个项目文件，诊断均为 41 条，工作区诊断墙钟分别为 4.859 秒和 4.576 秒，诊断后 GC 的 Lua 堆分别为 76.40 MiB 和 76.41 MiB。见[一级固定字段的真值断言](../skills/luals-server-dev/references/facts/narrowing.md#一级固定字段的真值断言2026-12-22)。
+
+## utility 保存调用结果后的收窄（2026-12-22）
+
+未改动 utility。Insiders 完成 87/87 份诊断，Warning 从 35 条降到 34 条，唯一消失的是 `doctor.lua` 第 171 行的 `type-need-check-nil`。第 169、170 行的[双向悬浮](../skills/luals-server-dev/references/facts/view.md#保存调用结果后的双向悬浮2026-12-22)与[实参收窄](../skills/luals-server-dev/references/facts/narrowing.md#保存调用结果后的字面量比较2026-12-22)一致。两次独立快照各加载 74 个项目文件，诊断均为 44 条，诊断墙钟分别为 4.479 秒和 4.449 秒，诊断后 GC 的 Lua 堆均为 76.41 MiB。
+
+## utility 条件赋值与悬浮（2026-12-22）
+
+未改动 utility。Insiders 完成 87/87 份诊断，Warning 从 36 条降到 35 条，唯一消失的是 `doctor.lua` 第 79 行的参数警告。独立快照两次加载 74 个项目文件，工作区诊断墙钟分别为 4.422 秒和 4.450 秒，诊断后 GC 的 Lua 堆均为 76.38 MiB。快照的 35 条 Warning 和 10 条 Hint 与编辑器按文件和诊断代码核对一致。编辑器另外 4 条 Hint 只在打开文件时检查，分别为 `big-number-y3.lua` 的两条 `type-assumed-initialized` 和 `class.lua` 的 `unreachable-code`、`unused-vararg`。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#单次条件赋值的关联收窄2026-12-22)和[悬浮台账](../skills/luals-server-dev/references/facts/view.md#赋值目标与间接收窄说明2026-12-22)。
+
+## 标准库版本检查（2026-12-22）
+
+Insiders 的 utility 工作区完成 87/87 份诊断，问题面板从 37 条降到 36 条。`doctor.lua` 保留了调试库的兼容回退，原先针对 `debug.getfenv` 的未定义字段警告消失。其余五条诊断随该文件行号前移，内容未变。本轮未修改 utility。LuaLS 工作区完成 551/551 份诊断，问题面板为零。回归见[版本检查台账](../skills/luals-server-dev/references/facts/annotations.md#标准库兼容写法2026-12-22)。
+
+## 类的运行时类型与标准库（2026-12-22）
+
+Insiders 的 utility 工作区完成 87/87 份诊断，问题面板从 40 条降到 37 条。减少的是 `big-number-y3.lua` 第 135 行和 `fs-utility.lua` 第 536、540 行。大数源码不变，路径类的元数据补充原生基础类型。逐行核对见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#类在运行时类型守卫中的归属2026-12-22)，构造和运行时核对见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#表类构造与原生对象2026-12-22)。
+
+## utility 宽泛表与类型守卫复核（2026-12-22）
+
+以用户修正 `M.new` 参数后的工作树对比 `90f1dc29c` 与本轮脚本。CLI 检查 74 个文件，Insiders 完成 87/87 份诊断，两边均从 43 条降到 40 条。减少的三项都是宽泛表传给 Class.Base 的参数警告，位于 `class.lua` 第 853、885 行及 `test/class.lua` 第 830 行。未修改 utility。见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#显式输入与类型守卫冲突2026-12-22)和[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#宽泛表与普通类2026-12-22)。
+
+## utility 分步构造复核（2026-12-22）
+
+使用同一宿主对比 `af6673b6c` 和本轮脚本。三轮串行 CLI 检查各 74 个文件，耗时中位数分别为 8.305 秒和 8.207 秒。Insiders 工作区完成 87/87 份诊断。两边均从 45 条降到 44 条，只少了 `class.lua` 第 358 行登记到 `Class.Base` 的赋值警告。本轮未改 utility。错误字段和重复登记的反例见[类型检查台账](../skills/luals-server-dev/references/facts/type-check.md#局部表首次赋给具体类2026-12-22)。
+
+## utility 捕获变量判空复核（2026-12-22）
+
+以当时的 utility 工作树重新取基线。CLI 检查 74 个文件，Insiders 会话诊断 87 个文件，两边均从 54 条降到 51 条。逐项比较，只有 `class.lua` 第 155、156 行的判空和第 158 行的参数类型警告消失。本轮未改 utility。循环后的动态键无法完整展开，悬浮已保留表类型。反例与实测位置见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#捕获变量在普通调用后的非空性2026-12-22)。
+
+## utility 警告复核（2026-12-21）
+
+暂停 V4 迁移，撤回测试中补写的批量注解。用户回退 `hex.lua` 后的 Insiders 面板有 59 条诊断。复核后磁盘 74 个文件和 Insiders 会话 87 个文件均为 45 条 Warning，按相对路径、行、列、代码与重数一致。LuaLS 自身面板为零。utility 的 Lua 5.5 测试在副本运行，序列化采样分支和非法格式也单独通过。
+
+另用 utility 提交 `0038479` 的原版作对照，改前有 883 条，其中 `test/bench-spatial.lua` 占 671 条。该文件保持原文，现为零。`hex.lua` 只在匹配失败时报告格式错误，未补全编解码功能。相关回归见[收窄台账](../skills/luals-server-dev/references/facts/narrowing.md#隐式接收者返回数组与非空断言)和[返回值台账](../skills/luals-server-dev/references/facts/returns.md#未完成推断中的固定返回位置)。
+
+### utility 待逐项讨论的警告
+
+以下是剩余读点和需要核对的行为，尚未判定哪些应改项目。
+
+| 文件 | 行号 | 条数 | 待核对 |
+| --- | --- | ---: | --- |
+| `class.lua` | 156、157、159、179、227、332、334、339、340 | 9 | 压缩键映射在闭包中延迟构造，重置时清空 |
+| `class.lua` | 361 | 1 | 工厂建出的普通表写入 `Class.Base` 注册表 |
+| `class.lua` | 420、425 | 2 | 类名和直接传入类表两条路径合并后的配置 |
+| `doctor.lua` | 15、80、172、514、521、535 | 6 | 跨版本调试接口、还原元表及注册表根节点 |
+| `proxy.lua` | 67、83、99 | 3 | 代理和原表之间的映射 |
+| `recursive.lua`、`remote-table.lua` | 58、23 | 2 | 栈顶和已注册接口的存在性 |
+| `without-check-nil.lua` | 104 | 1 | 外部可选的 `watch` 回调 |
+| `test/aes.lua`、`test/big-number-y3.lua` | 8、286 | 2 | 十六进制转换的可空结果、刻意用非法指数测试拒绝路径 |
+| `test/class.lua` | 830 | 1 | getter 的实际接收者与 `Class.Base` |
+| `test/cltable.lua` | 55–58 | 4 | 长度断言后读取动态填充的数组 |
+| `test/sandbox.lua` | 8–11 | 4 | 沙盒内脚本写入的 `RESULTS` |
+| `test/serialization.lua` | 389、391、454、455、476 | 8 | 类型比较断言和自定义解码回调的实参 |
+| `test/trecursive.lua` | 19、27 | 2 | 递归调用经参数写入字段 |
+
+## 联合方法调用后的路径转换
+
+utility 的 `fs-utility.lua` 第 28、58 行在转换路径后仍报 `type-param-mismatch`。分支内已经正确排除了字符串，普通调用无法求出两个同名方法的返回值。改为逐成员求值后，[合流读点](../skills/luals-server-dev/references/facts/narrowing.md#联合方法调用后的分支合流)保留字符串。Insiders 与 CLI 的 Information 及以上诊断均由 57 条降到 55 条，磁盘检查只移除了这两条。
+
 ## 泛型别名与开放类型排除
 
 `utility` 的 `big-number-y3.lua` 第 902、905 行在排除表后，曾将未注解的操作数展开成含 `nil` 的七类值。修复后两处悬浮均为 `any`，Insiders 面板这两行没有警告。工作区前后均为 57 条 Information 及以上诊断，旧 CLI 结果没有包含这两行。另以标准库与自定义重载测试正反分支和显式可空参数。Insiders 在生成的 `string.lua` 第 142 行补全模式实参，返回 `find`、`iterate`、`match` 和 `replace`。

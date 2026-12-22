@@ -37,19 +37,23 @@ local function undefinedFieldProvider(param, callback)
                 if receiver and vm:getFieldStatus(uri, node) == 'missing' then
                     local base, complete = vm:evaluate(uri, receiver)
                     if complete and isCheckable(base, kind) then
+                        local version = builtinVersion.field(param, receiver, ast.data[key])
+                        if version and builtinVersion.isGuarded(param, node) then
+                            goto continue
+                        end
                         local start, finish = guide.getRange(ast, key)
                         callback {
-                            code    = 'undefined-field',
+                            code    = version and 'version-mismatch' or 'undefined-field',
                             level   = 0,
                             start   = start,
                             finish  = finish,
-                            message = builtinVersion.field(param, receiver, ast.data[key])
-                                   or ~'Undefined field `{}`.' % { ast.data[key] },
+                            message = version or ~'Undefined field `{}`.' % { ast.data[key] },
                         }
                     end
                 end
             end
         end
+        ::continue::
     end
 end
 

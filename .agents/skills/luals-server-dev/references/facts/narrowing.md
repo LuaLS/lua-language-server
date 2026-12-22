@@ -3,6 +3,65 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 一级固定字段的真值断言（2026-12-22）
+
+- 断言：无目标类型的 `@narrow` 在正常返回后排除一级固定字段的 `nil` 和 `false`。与 `nil` 比较不等时只排除 `nil`。点号和等价的固定下标共享结果，断言实参仍显示检查前的类型。
+- 反例：普通函数、遮蔽同名函数、错误的实参位置、动态下标、析取、绕过断言、接收者重绑和可能清空该字段的写入均不提供保证。断言函数本身清空字段时不套用旧值的真值结论。局部函数向数组末尾追加元素仍可能影响数字键。
+- 证据：`test/vm/narrowing.lua`、`test/feature/hover/flow.lua`、`test/feature/diagnostic-vm.lua`。utility 的 `doctor.lua` 第 512 行保留空值，第 514、521、535 行均排除空值。初次只接入字段断言时第 514 行已生效，后两处仍受辅助函数动态写入影响。
+- 代码：`script/vm/flow.lua` 记录字段断言并按写入撤销，`script/vm/flow-sources.lua` 区分数组追加与可能清空任意字段的写入。经过普通调用只延续非空性。
+
+## 保存调用结果后的字面量比较（2026-12-22）
+
+- 断言：同一函数内将单实参调用的结果存入稳定局部变量，在字面量比较的分支中，原实参按调用签名的重载收窄。自定义重载、字面量在左侧、反向判断与提前返回均可用。
+- 反例：任一绑定被重新赋值或被闭包写入、再次转存结果、传入额外实参、只有宽返回类型或合流后有多个可选标签时，不据此缩小原实参的类型。
+- 证据：`test/vm/type-guard.lua`、`test/feature/type-guard.lua`。utility 的 `doctor.lua` 第 170、179、194 行的 `obj` 分别为 `function`、`table`、`userdata`。第 171 行的 `info` 为 `table`，原判空警告撤回。
+- 代码：`script/vm/flow-linked.lua` 关联标签和实参，`script/vm/flow.lua` 沿用读点有效的比较条件，`script/vm/semantic.lua` 复用直接调用的重载反推。
+
+## 单次条件赋值的关联收窄（2026-12-22）
+
+- 断言：局部变量初始为空，唯一赋值在稳定参数为真时发生。之后对局部变量判真或判假提前返回，原参数从可空表收窄为表。反向分支和无条件合流后仍可空。
+- 反例：增加写入、重绑来源、闭包可能写入任一变量，或循环外的标记在下一轮对应了新的局部变量，均不沿用原条件。
+- 证据：`test/vm/flow.lua`、`test/feature/hover/flow.lua`。utility 的 `doctor.lua` 第 79 行原为 `table | nil`，现为 `table`，该行参数警告撤回。
+- 代码：`script/vm/flow-linked.lua` 在本轮流分析中关联唯一写入点和已有的真值条件，`script/vm/flow.lua` 只在条件仍成立的局部读点应用。
+
+## 类在运行时类型守卫中的归属（2026-12-22）
+
+- 断言：未指定基础类型的类默认按表收窄。显式继承表的结果相同。对象可调用不代表其运行时类型为函数。
+- 证据：`test/vm/type-guard.lua` 用自定义字面量重载验证提前返回后只剩数字，`test/vm/type-compatibility.lua` 覆盖父类替换、撤回和恢复。utility 的 `big-number-y3.lua` 第 129、132、133、135 行在 Insiders 依次为 `BigNumberY3`、`number | string`、`string`、`number`。
+- 反例：两个类都未指定基础类型时，utility 的 `fs-utility.lua` 第 540 行会得到 `never`。按本地 bee.lua 绑定在 `meta/filesystem.lua` 为 `fs.path` 声明 `userdata` 后，第 536 行为 `fsu.dummyfs`，第 540 行为 `fs.path`。
+- 代码：`script/vm/class-identity.lua` 在继承链查找结束后取默认值，`script/vm/semantic.lua` 对基础类型的守卫按严格子类型求交。
+
+## 显式输入与类型守卫冲突（2026-12-22）
+
+- 证据：`test/vm/type-guard.lua` 的字符串形参、反引号泛型、注解局部、类字段与记录字段在互斥分支中得到 never。无注解的字符串局部和推断出的字段保留原字面量。联合中的 Hero 仍保留，分支内的 never 与 Unit 合并后得到 Unit。
+- 实测：utility 的 `class.lua` 副本中，`M.new` 的类名参数只声明反引号泛型时，第 408 行从 string 变为 never，第 416 行得到 Class.Base。加入 table 分支后，Insiders 第 408 行为 table，第 416 行为 Class.Base | table，第 417 行的 config 为 any。副本传入已知类名 Sample 时，两种签名的返回值分别为 Sample | function 和 any | function，联合内的泛型推断仍待核对。
+- 代码：`script/vm/semantic.lua` 只在签名比较成功且交集为空时核对输入声明，跨调用只保留非空性的读点不使用此规则。
+
+## 捕获变量在普通调用后的非空性（2026-12-22）
+
+- 断言：已判空或已赋表的捕获变量经过普通调用仍排除 `nil`。可空布尔值判真后经过调用只保留 `boolean`。在其他位置声明清空函数不会影响此处。
+- 反例：直接清空、调用可定位的清空函数、把清空闭包作为参数传入、可空工厂和第二返回槽仍报告。多个回调的次序不改变结果。
+- 证据：`test/vm/narrowing.lua`、`test/feature/diagnostic-vm.lua`、`test/feature/diagnostic/nil-field.lua` 和 `test/feature/hover.lua`。utility 的 `class.lua` 第 149 行仍为 `nil | {}`，第 155、156 行均为 `{}`，第 158 行为 `table`，第 178 行仍带 `nil`。
+- 代码：`script/vm/flow-captured-writes.lua`、`script/vm/flow.lua`、`script/vm/flow-sources.lua` 和 `script/feature/hover/providers.lua`。
+- 状态：成立。
+
+## 隐式接收者、返回数组与非空断言
+
+- 断言：普通方法表自作 `__index` 时，缺少实例字段信息不会把接收者字段判为空。直接读原表、类声明可空和当前方法清空字段仍按原规则检查。嵌套表的冒号方法能读到接收者字段的字面量。
+- 反例：循环填充后返回的表存在可能的动态写入，调用方此前将其元素当作 `nil`。读取确实为空的本地表仍报告。
+- 断言：带真值契约的函数断言局部不等于 `nil` 时，只排除 `nil`，仍允许 `false`。普通函数与重新赋值的读点不沿用该事实。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/vm/evaluation.lua`、`test/vm/narrowing.lua`。utility 原版空间测试 `bench-spatial.lua` 未添加注解，671 条警告降为零。
+- 代码：`script/vm/field.lua`、`script/vm/semantic.lua`、`script/vm/flow.lua`。
+- 状态：成立。
+
+## 联合方法调用后的分支合流
+
+- 断言：字符串与两个路径类的联合参数经 `type` 排除字符串后，在分支内只剩两个类。两个同名方法都返回字符串时，用调用结果重写参数，合流读点可传给字符串形参。
+- 反例：转换前或其中一个方法返回整数时，仍报 `type-param-mismatch`。普通调用的目标含 `nil` 或整数时，求值保持未完成。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/vm/evaluation.lua`、`test/vm/signature-pack.lua`。utility 的 `fs-utility.lua` 第 28、58 行在 Insiders 中从 `fsu.path` 变为 `string | ''`。
+- 代码：`script/vm/signature.lua` 逐个求值，`script/vm/signature-overload.lua` 合并返回值组合。
+- 状态：成立。
+
 ## 开放类型排除具体类型
 
 - 断言：单参数字面量返回重载反向排除 `table` 时，`any` 保持开放；排除 `nil` 后为 `unknown`。原本可确定的联合仍会移除不可能的成员。
@@ -117,7 +176,7 @@
 - 反例：子类列表未覆盖基类、额外的宽布尔返回、直接判断含字符串的重载、保存结果再判断和 65 条布尔重载都保留原类型。重绑、捕获写入和字段覆盖不沿用旧结论。
 - 证据：`test/feature/type-guard.lua`。改前，判断成功和未保证成功的分支各有一条方法可空警告。初次实现消除前者后，悬浮仍显示基类。改后只有成功分支显示 Hero 并提供专属方法 counter，另一支仍提示方法可能为空。
 - DM44 固定副本的独立 stdio 会话中，只在内存文档替换 `_base.lua` 中 `IsHero` 的宽返回声明，分别声明英雄返回真、基础实体返回假。`CBaseUnit.lua` 第 1144 行的 self 从 CBaseUnit 变为 CBaseUnit_Hero，冒号补全从 99 项变为 151 项，新增 SetSeatBillboard，反击方法不再可空。额外保留宽返回或撤销重载后，基类悬浮和原警告均恢复。撤销后补全恢复 99 项。
-- 状态：下节中直接调用的字面量重载反推已接入。泛型索引反查、多参数标签选择和保存结果后的判断仍未接入。
+- 状态：下节中直接调用的字面量重载反推已接入。后续支持了[保存调用结果后的字面量比较](#保存调用结果后的字面量比较2026-12-22)。泛型索引反查、多参数标签选择和保存布尔方法结果后直接判真仍未接入。
 
 ## 三种类型标签声明与方法判断（2026-12-19）
 
@@ -493,7 +552,7 @@
 - 反例：加入写空值的闭包、把来源改为可选或可空形参、无注解值、调用结果、重载形参或已重绑形参，均保留 `nil`。同一表达式内的调用前后分别判断。
 - 证据：`test/vm/narrowing.lua` 和 `test/feature/diagnostic-vm.lua`。LSP 连续编辑中添加和撤销清空函数，调用点悬浮和判空警告同步变化。DM44 试改副本 `y3/tools/await.lua` 第 24 行仍为 `function | nil`，第 32 行为 `function`。
 - 代码：`script/vm/flow-captured-writes.lua` 和 `script/vm/flow.lua`。
-- 状态：成立。
+- 状态：已废弃。普通调用改按[当前调用可见的写入](#捕获变量在普通调用后的非空性2026-12-22)判断。
 
 ## S19a.2 当前函数写入外层局部
 

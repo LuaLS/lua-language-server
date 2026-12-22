@@ -33,6 +33,24 @@ end
 
 ## Classes and tables
 
+Classes use tables by default. Writing `table` as the base gives the same rules for construction and assignment. If a C library returns userdata, declare that base once. Subclasses inherit it.
+
+```lua
+---@class MockFile
+---@class Handle: userdata
+---@class File: Handle
+
+---@param f MockFile | File
+local function read(f)
+    if type(f) == 'table' then
+        return f -- MockFile
+    end
+    return f -- File
+end
+```
+
+Type checks keep the class name. A table with `__call` is still a table. The standard library declares `Lua.File` and the LuaJIT types `Lua.FfiNamespace` and `Lua.StringBuffer` as userdata.
+
 Both players and orders have an integer ID. An API that displays an ID can take either one. An API that spends a player's energy should only accept a player.
 
 ```lua
@@ -100,7 +118,20 @@ This assumption applies only to inferred instance fields. The return type of `fi
 ---@field title? string
 ```
 
-A class factory marked with `@declareclass` can provide defaults on the prototype. Here, `Class` is such a factory.
+A factory can give its classes a default base. Here, classes made by `Class` inherit from `Class.Base` by default.
+
+```lua
+---@class Class.Base
+---@field(protected, package) __getter table
+
+---@declareclass name: Class.Base
+---@param name string
+function Class(name) end
+```
+
+Subclasses and code in the file that declares the field can use `__getter`. It stays out of completion lists for instances elsewhere. If `@class` names a base, LuaLS follows only the explicit inheritance chain. The annotation has no effect at runtime.
+
+The prototype returned by a factory can also provide defaults for instance fields.
 
 ```lua
 local Log = Class 'Log'
@@ -202,6 +233,18 @@ end
 
 After the call, LuaLS can narrow the local variable passed to the function to `string`. With no type, `@narrow` means the argument is truthy. The annotation must agree with the implementation. For a path that never returns normally, see `never` in the [basic library](../../meta/template/basic.lua).
 
+A truth assertion also works on a single field or a literal index. Both accesses below refer to the same field.
+
+```lua
+---@param root { info: string? }
+local function size(root)
+    assert(root.info)
+    return #root['info']
+end
+```
+
+Asserting that the field is truthy rules out both `nil` and `false`. Checking only for a non-nil value still allows `false`. Writing to the field or reassigning `root` invalidates the assertion.
+
 ### Type guards with overloads
 
 If a method returning `true` proves that its receiver belongs to a subclass, use literal overloads on the base method.
@@ -231,6 +274,18 @@ end
 Inside the `if` block, `unit` has type `Hero`. The second overload allows any `Unit` to return `false`, so the other branch keeps the original type. This also works with a function that takes one argument and with direct comparisons to literal values.
 
 The overloads must cover the input type. For a direct boolean test, each signature must return the literal `true` or `false`. An extra `@return boolean` prevents narrowing. An `@narrow` assertion applies after any normal return, even when the result is `false`.
+
+You can save the result of a one-argument function in a local and compare it with a literal. Hover over `tp` in the condition to see how it narrows `obj`. Hover over `obj` in the branch to find the check.
+
+```lua
+local tp = type(obj)
+if tp == 'function' then
+    local info = debug.getinfo(obj, 'S')
+    print(info.what)
+end
+```
+
+This also works with your own literal overloads. Keep both variables unchanged. LuaLS does not follow the result through another local.
 
 ### Deferred callbacks
 
@@ -433,8 +488,34 @@ V3 also used `runtime.special` for assertions, table access, metatables and prot
 | --- | --- |
 | Narrow a parameter after a normal return | `@narrow` on `assert` |
 | Write a field using a key from an argument | `@writes` on `rawset` |
+| Insert an element into a list | `@writes` on [`table.insert`](../../meta/template/table.lua) |
 | Read a raw field or use fallback fields | `rawget`, `setmetatable` and the [utility types](../../meta/template/tools-lua.lua) |
 | Forward arguments and preserve several results | Type packs and results in `pcall` and `xpcall` |
+
+### Inferring an array from inserts
+
+Start with an empty local table. LuaLS can infer its element type from both direct appends and `table.insert`.
+
+```lua
+local rows = {}
+rows[#rows + 1] = { id = 1 }
+table.insert(rows, { id = 2 })
+local id = rows[1].id  -- integer
+```
+
+Hover over the declaration to preview the finished array. At each read, LuaLS only uses writes that can reach it. If you also write named fields or arbitrary keys, or reassign the variable, LuaLS keeps the usual table inference. Use `@type` to specify the element type yourself.
+
+Use `@writes` on your own helper to describe the same operation. The `[]` means an element is inserted. The names `list` and `value` refer to parameters of the selected overload. This annotation specifies neither a position nor a non-empty guarantee.
+
+```lua
+---@writes list [] value
+local function push(list, value)
+    list[#list + 1] = value
+end
+
+local names = {}
+push(names, 'Lua')  -- names: string[]
+```
 
 ### Checking a field through a function
 
@@ -547,6 +628,21 @@ local function start() end
 ## Computing types in a declaration file
 
 See [metaprogramming](metaprogramming.en.md) for results based on literal values, fields and project files. The examples cover [optional fields](metaprogramming.en.md#implementing-partial) and [multiple results](metaprogramming.en.md#multiple-results).
+
+## Supporting multiple Lua versions
+
+If you use a standard library function that your Lua version lacks, `version-mismatch` lists the versions that provide it. If you configured `undefined-global` or `type-undefined-field` for these warnings, use `version-mismatch` instead.
+
+You can pick an available function or check that it exists before calling it. Both examples avoid the version warning.
+
+```lua
+local unpack = table.unpack or unpack
+if table.create then
+    return table.create(10)
+end
+```
+
+If you call the function first and use `or` on its result, LuaLS still checks the call.
 
 ## Library versions
 

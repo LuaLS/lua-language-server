@@ -1,12 +1,13 @@
 local constructor = require 'vm.constructor-check'
 
----@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, factoryGeneric?: string, classBindings?: table<string, VM.ValuePack> }
+---@alias VM.TypeDeclaration { uri: Uri, node: integer, filename: string, priority?: integer, viewUri?: Uri, binding?: integer, factory?: VM.TypeDeclaration, defaultBase?: integer, factoryGeneric?: string, classBindings?: table<string, VM.ValuePack> }
 ---@alias VM.RecordField { name: string|number, value: VM.Value?, optional?: true, sources?: VM.Declarations, accessor?: boolean, readonly?: boolean, writeOnly?: boolean, write?: VM.Value }
 ---@alias VM.IndexField { key: VM.Value?, value: VM.Value?, sources?: VM.Declarations }
 
 ---@class VM.Type
 ---@field type string
 ---@field array? VM.ValuePack
+---@field appended? VM.ValuePack # 合并前各追加点的元素，区分单次写入的联合与多次不同写入
 ---@field declaredContainer? true # 注解明确声明了数组元素或字典条目的类型
 ---@field nonEmpty? VM.Type # 非空约束对应的普通数组类型
 ---@field tuple? VM.ValuePack
@@ -14,7 +15,7 @@ local constructor = require 'vm.constructor-check'
 ---@field indexerSources? VM.Declarations
 ---@field indexers? VM.IndexField[]
 ---@field fields? VM.RecordField[]
----@field inferredFields? true # 共享表按写入汇总的成员，不构成封闭的写入契约
+---@field inferredFields? true|'append' # 按写入汇总的成员，不构成封闭的写入契约
 ---@field exportRecord? VM.Type # 模块导出原表的额外成员，不参与类身份比较
 ---@field typeSources? VM.Declarations
 ---@field completionCode? string
@@ -1134,7 +1135,26 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         return false
     end
     if sourceArray and targetArray then
-        return compareTypes(sourceArray[1], targetArray[1], strict, seen, depth + 1)
+        local items = sourceType?.appended
+        if not items or strict then
+            return compareTypes(sourceArray[1], targetArray[1], strict, seen, depth + 1)
+        end
+        local building, weak = seen.appended, seen.weakUnion
+        seen.appended = true
+        local result, mismatch = compareTypes(sourceArray[1], targetArray[1], false, seen, depth + 1)
+        if result == false and returnSlot and not weak then
+            seen.weakUnion = true
+            result = nil
+            for i = 1, items.n do
+                if compareTypes(items[i], targetArray[1], false, seen, depth + 1) == false then
+                    result = false
+                    break
+                end
+            end
+            if result == nil then mismatch = nil end
+        end
+        seen.appended, seen.weakUnion = building, weak
+        return result, mismatch
     end
     if (sourceArray or sourceTuple) and targetIndexer then
         local keyCompatible = canCast(integerType, targetIndexer[1], strict)
@@ -1201,11 +1221,22 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         if from and from ~= 'table' then
             return false
         end
+        local tableClass = ls.vm.primitiveBase(targetType) == 'table'
+        if  tableClass and not strict and from == 'table' and sourceType
+        and not sourceType.fields and not sourceArray and not sourceTuple
+        and not sourceIndexer and not sourceIndexers and not sourceType.fallback then
+            return true
+        end
         local constructing = seen.constructing?[source] == true
+                          or not strict and seen.appended and sourceType?.inferredFields == 'append'
         local shape = ls.vm.classAttribute(targetType, 'shape')
         local base = not shape and sourceType?.classes and ls.vm.classBase(sourceType, targetType)
-        if  returnSlot and not strict and not constructing
-        and not shape and not base and not ls.vm.primitiveBase(targetType) then
+        local constructingShape = constructing and sourceType?.classes and not base and not shape
+            and tableClass and ls.vm.classAttribute(sourceType, 'shape')
+        if constructingShape then
+            shape = true
+        elseif returnSlot and not strict and not constructing
+        and not shape and not base and tableClass then
             shape = from == 'table'
                  or sourceType?.classes and ls.vm.classAttribute(sourceType, 'shape')
         end
@@ -1226,10 +1257,10 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
                         end
                     end
                 end
-                if ls.vm.sameTypeMember(sourceType, targetType) or ls.vm.primitiveBase(targetType) then
+                if ls.vm.sameTypeMember(sourceType, targetType) or not tableClass then
                     return true
                 end
-            elseif not constructing or ls.vm.primitiveBase(targetType) then
+            elseif not constructing or not tableClass then
                 return false
             end
         end
@@ -1245,7 +1276,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             return false
         end
         local sourceClasses = sourceType?.classes
-        local partialClass = constructing and not sourceClasses and not sourceArray
+        local partialClass = constructing and (not sourceClasses or constructingShape) and not sourceArray
                              and not sourceTuple and not sourceIndexer and not sourceIndexers
         local emptyClassValue = false
         if sourceType then
@@ -1344,12 +1375,11 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
     end
     if not from and sourceType?.classes then
         from = ls.vm.primitiveBase(sourceType)
-    end
-    if not from and sourceType?.classes and seen.matchGeneric and ls.vm.isFunctionSignature(target) then
-        return false
-    end
-    if not from and sourceType?.classes and basicTypes[to] and to ~= 'function' then
-        return to == 'any' or to == 'unknown' or to == 'table'
+        if from == 'table' then
+            if seen.matchGeneric and ls.vm.isFunctionSignature(target) then return false end
+            if not basicTypes[to] or not strict and to == 'function' then return nil end
+            return to == 'table' or to == 'any' or to == 'unknown'
+        end
     end
     if not from or not to then
         return nil
@@ -1473,9 +1503,18 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
         target = ls.vm.arrayParameter(target, true)
     end
     if constructor.isInteger(ast, node, value, graph) and constructor.acceptsInteger(target) then return true end
+    local literal, written
     if ast.kind[node] == 'table' and type(value) == 'table' then
-        return compareTypes(value, target, false, {
-            constructing = { [value] = true },
+        literal = value
+    elseif comparisons?.classAssignments and ast.kind[node] == 'read' and type(value) == 'table' then
+        literal, written = constructor.localTable(vm, uri, node, value, target, comparisons.classAssignments)
+    end
+    if literal then
+        return compareTypes(literal, target, false, {
+            constructing = { [literal] = true },
+            localTable = written and literal,
+            initialTable = written and value,
+            written = written,
             sources = vm.tableSources,
             ast = ast,
             graph = graph,

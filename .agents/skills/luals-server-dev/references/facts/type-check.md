@@ -2,6 +2,34 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 推断数组的返回检查（2026-12-22）
+
+- 断言：追加的记录构造式能够按数组元素的类检查字段。声明的返回元素类型与单次写入的联合有交集时保留不确定结果。
+- 反例：记录的已知字段类型不符，或独立的两次追加中一次明确不符，仍报告返回值不匹配。取出的记录不能直接当作未声明的类实例赋值。
+- 证据：`test/feature/diagnostic/class-return.lua`、`test/vm/nonempty-array.lua`。非空性仍在取走元素后失效。
+- 代码：`script/vm/type.lua`、`script/vm/array-builder.lua`。
+- 状态：成立。
+
+## 表类构造与原生对象（2026-12-22）
+
+- 证据：`test/feature/diagnostic/class-return.lua` 覆盖显式继承表的类及子类、表构造、首次登记、宽泛表和工厂返回。修改前将大数类显式标为表会在第 147、229、237 行报错，修改后原声明与显式继承表的副本均无警告。
+- 反例：元数据中用于声明方法的空表不构成原生实例。`@type` 初始化、随后对同一变量赋表以及给原生类形参传表仍报错。星号结尾的别名与其目标类型相容。
+- 实测：本机 lua-debug 的 Lua 5.1 至 5.5 和 LuaJIT 2.1 均将标准输出识别为 `userdata`。LuaJIT 的 FFI 命名空间、字符串缓冲区也是 `userdata`。缓冲区可作为 `put`、`putf` 格式参数和文件写入的数据，直接用于 `set` 和 `encode` 失败。见 `test/feature/stdlib.lua` 和 `test/feature/stdlib-io.lua`。
+- 边界：LuaJIT 的函数原型是单个内部 `proto` 值。保留 `Lua.JitProto` 名字并用 `unknown` 表达其基础类型，不新增内核标签。跟踪编号使用整数别名。参见 [LuaJIT 的实现](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_jit.c)与[缓冲区文档](https://luajit.org/ext_buffer.html)。
+
+## 宽泛表与普通类（2026-12-22）
+
+- 证据：`test/feature/diagnostic/class-return.lua` 中未注解参数在表判断前后均能赋给 Player。显式 table 和 any 收窄后的表也能传入或赋值。Item、已有记录和元组仍报告不匹配，宽泛表不能赋给整数派生类。
+- 证据：`test/vm/type-compatibility.lua` 中宽泛表能赋给 Mutable，严格子类型结果为 false。数组和字典仍不能赋给 Mutable。
+- 代码：`script/vm/type.lua` 在普通相容性检查中区分宽泛表与结构已知的表，不要求追踪宽泛表来自注解还是类型判断。
+
+## 局部表首次赋给具体类（2026-12-22）
+
+- 证据：`test/feature/diagnostic/class-return.lua` 覆盖先写字段再登记、部分字段、空表、无关字段、数字下标、覆盖写入和重复登记。显式 `shape` 的错误字段、泛型父类实参冲突、无关类、闭包、别名及重新赋值仍有诊断。传参检查未用掉首次赋值的宽限。
+- 证据：`test/feature/diagnostic/closed-table.lua` 中同一局部表先写进整数键字典，再写进同类型元素的数组，只有第二次报告。两次使用 any 键时仍跳过。此结果更新下方 2026-12-19 的容器写入记录。
+- 实测：utility 的 `class.lua` 第 138 行创建表，第 358 行登记。设置元表放在登记前后都能通过。副本将第 143 行的 `__name` 写成数字后，诊断范围指向数字，字段期望类型为 string。在登记前改用 `@cast` 的对照副本漏掉了同一错误。
+- 代码：`script/vm/constructor-check.lua` 识别直接构造和声明归属，`script/vm/field.lua` 按读点汇总固定键及确定写入的位置，`script/vm/type.lua` 复用构造字段检查。首次赋值记录只属于本轮赋值诊断。
+
 ## 子类实现基类可选方法（2026-12-19）
 
 - `f009d1a2c` 的 DM44 固定副本，`CBaseUnit.lua` 第 83 行将 `GetFirstCounterAttackTarget` 声明为可选函数，`CBaseUnit_Hero.lua` 第 479 行实现该方法。第 551 行的 `self` 悬浮为 `CBaseUnit_Hero`，方法却仍为 `function | nil`。

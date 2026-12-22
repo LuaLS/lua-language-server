@@ -31,6 +31,13 @@
 - 代码：`script/vm/field.lua` 的字段分派和 `script/vm/class-field.lua` 的类字段写入求值。
 - 状态：成立（2026-12-12）。
 
+## 类型声明与引用的悬浮（2026-12-22）
+
+- 断言：类名与别名声明可以悬浮，选区不包含属性、泛型参数和父类。泛型引用按实参展开，约束不满足时展示声明签名。枚举保留专用标签，普通字段名不会误认成别名。
+- 证据：`test/feature/hover/types.lua` 覆盖带点的类名、默认父类、参数、泛型和工具库的中英文说明。原模板与生成文件都逐项验证别名说明、带注释的 Lua 示例及其悬浮渲染，示例由解析器检查。`test/feature/hover.lua` 对照普通别名 Plain 和枚举 Values、Keys、Pending。
+- 代码：`script/feature/hover.lua`、`script/feature/hover/providers.lua` 和 `script/feature/documentation.lua`。
+- 状态：定向测试通过。Insiders 的 utility 会话已核对 Class.Object 的声明与使用处、Class.Instance 的别名声明和 Lua.Constructor 的中文说明。
+
 ## VM 类字段枚举（悬浮用）
 
 - 断言：`VM:getClassFieldViews` 按类声明顺序列出具名字段，合并 `---@field`、`---@class X: { ... }` 基表与继承链，泛型实参按声明绑定；任一声明无法枚举时返回 nil，调用方不再展示类条目。注解类型名与类值悬浮据此追加 `(class) Name { field: type, }` 条目。
@@ -183,6 +190,13 @@
 - 证据：`test/project/type-visibility.lua` 实际加载 `builtin.lua` 与 `string.lua`，验证 `string` 继承 `stringlib` 时的补全、字段定义、覆盖和撤销。`test/feature/diagnostic-vm.lua` 中两个 Box 表的反例仍报告 `itme` 与 `extra` 两处 undefined-field。
 - 代码：`script/vm/type-visibility.lua` 选择声明，`script/vm/class-field.lua` 处理继承，`script/vm/field.lua` 将局部表的写入查询限定在原绑定。
 - 状态：成立。
+
+## 类工厂的默认父类（2026-12-22）
+
+- 断言：工厂指定的默认父类在工厂文件中绑定。任一可见的同名类声明提供显式父类时，默认父类不参与成员查找和类型兼容。撤销该声明后恢复。子类可以使用受保护字段，外部实例不能访问。
+- 证据：`test/vm/class-factory.lua` 覆盖局部遮蔽、跨文件扩展、继承与撤回。`test/feature/class-factory.lua` 验证访问权限、传参、悬浮、定义和补全。`test/vm/callable-instance.lua` 核对无参回退和具体初始化签名。
+- 代码：`script/vm/type-visibility.lua` 在合并声明后选取默认父类，`script/vm/generic.lua` 的 `classBody` 返回对应快照、类型节点和来源。
+- 状态：定向测试通过。utility 的 `GCNode` 类表补全显示三个受保护字段，外部实例补全不显示。将宽泛的生命周期声明放到内部注册表类型后，方法补全保留 `onDel` 形参。
 
 ## 类工厂的声明与注入字段
 

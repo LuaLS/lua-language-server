@@ -67,6 +67,53 @@ local function expectReadViews(code, expected, options)
     lt.assertEquals(index, #expected, code)
 end
 
+expectReadViews([[
+---@param value table?
+local function f(value)
+    local flag
+    if value then flag = fetch(value) end
+    if flag then use(value) else use(value) end
+    use(value)
+end
+]], { 'table | nil', 'table', 'table', 'table | nil', 'table | nil' })
+
+expectReadViews([[
+---@param value table?
+local function f(value)
+    local flag = nil
+    if value then flag = fetch() end
+    if not flag then return end
+    use(value)
+end
+]], { 'table | nil', 'table' })
+
+for _, change in ipairs {
+    'flag = other()',
+    'value = other()',
+    'local function change() value = nil end',
+    'local function change() flag = true end',
+} do
+    expectReadViews([[
+---@param value table?
+local function f(value)
+    local flag
+    if value then flag = fetch() end
+    {}
+    if flag then use(value) end
+end
+]] % { change }, { 'table | nil', 'table | nil' })
+end
+
+expectReadViews([[
+local flag
+while running do
+    ---@type table?
+    local value = get()
+    if value then flag = fetch() end
+    if flag then use(value) end
+end
+]], { 'table | nil', 'table | nil' })
+
 do
     local vm = newVM()
     local ast = snapshot.parse([[

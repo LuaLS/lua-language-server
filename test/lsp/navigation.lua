@@ -6,6 +6,8 @@ require 'language-server.capability.document-synchronization.did-close-text-docu
 require 'language-server.capability.document-synchronization.did-change-text-document'
 require 'language-server.capability.language-features.go-to-type-definition'
 require 'language-server.capability.language-features.go-to-definition'
+require 'language-server.capability.language-features.go-to-declaration'
+require 'language-server.capability.language-features.go-to-implementation'
 require 'language-server.capability.language-features.go-to-references'
 require 'language-server.capability.language-features.actions'
 require 'language-server.capability.language-features.document-highlight'
@@ -32,6 +34,43 @@ for _, encoding in ipairs(encodings) do
     ---@async
     local function close(uri)
         harness.invoke('textDocument/didClose', { textDocument = { uri = uri } }, encoding)
+    end
+
+    do
+        local uri = root / 'forward.lua'
+        local text, marks = test.catch([[
+local f = 1
+do
+    local unused, <!f!>
+    local function run(<!arg!>)
+        return "中文😀", <?f?>(<?arg?>)
+    end
+    <~f~> = <~function(n) return n end~>
+end
+local t = {}
+t.run = function(<!self!>) return <?self?> end
+]], '!?~')
+        local converter = open(uri, text)
+        local declared = converter:location(marks['!'][1])
+        local implemented = converter:location(marks['~'][1])
+        local params = {
+            textDocument = { uri = uri },
+            position = converter:position(marks['?'][1][1]),
+        }
+        lt.assertEquals(harness.invoke('textDocument/declaration', params, encoding), { declared })
+        lt.assertEquals(harness.invoke('textDocument/implementation', params, encoding), { implemented })
+        lt.assertEquals(harness.invoke('textDocument/definition', params, encoding), {
+            declared, converter:location(marks['~'][2]),
+        })
+        params.position = implemented.range.start
+        lt.assertEquals(harness.invoke('textDocument/declaration', params, encoding), { declared })
+        for index = 2, 3 do
+            params.position = converter:position(marks['?'][index][1])
+            lt.assertEquals(harness.invoke('textDocument/declaration', params, encoding), {
+                converter:location(marks['!'][index]),
+            })
+        end
+        close(uri)
     end
 
     do

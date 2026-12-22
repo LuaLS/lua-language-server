@@ -1,7 +1,7 @@
 ---#LIBRARY('JIT', true)
 ---@meta ffi
 
----@class Lua.FfiNamespace: table
+---@class Lua.FfiNamespace: userdata
 ---@field [string] function
 
 ---@class Lua.FfiCType: cdata

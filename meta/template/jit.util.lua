@@ -1,13 +1,14 @@
 ---#LIBRARY('JIT', true)
 ---@meta jit.util
 
----@class Lua.JitTrace
----@class Lua.JitProto
+---@alias Lua.JitTrace integer
+---@class Lua.JitProto: unknown
 
 ---@class Lua.JitUtilLib
 local util = {}
 
 ---@class Lua.JitLuaFuncInfo
+---@field proto Lua.JitProto
 local funcinfo = {
     linedefined = 0,
     lastlinedefined = 0,
@@ -22,8 +23,6 @@ local funcinfo = {
     children = false,
     source = "",
     loc = "",
-    ---@type Lua.JitProto[]
-    proto = {}
 }
 
 ---@class Lua.JitCFuncInfo
@@ -34,23 +33,23 @@ local funcinfo2 = {
 }
 
 
----@param func function
+---@param func function|Lua.JitProto
 ---@param pc? integer
 ---@return Lua.JitCFuncInfo|Lua.JitLuaFuncInfo info
 function util.funcinfo(func, pc) end
 
----@param func function
+---@param func function|Lua.JitProto
 ---@param pc integer
 ---@return integer? ins
 ---@return integer? m
 function util.funcbc(func, pc) end
 
----@param func function
+---@param func function|Lua.JitProto
 ---@param idx integer
 ---@return any? k
 function util.funck(func, idx) end
 
----@param func function
+---@param func function|Lua.JitProto
 ---@param idx integer
 ---@return string? name
 function util.funcuvname(func, idx) end

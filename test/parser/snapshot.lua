@@ -1285,12 +1285,17 @@ TEST [[
 ---@class n-Foo-2
 ---@class n.Foo.2
 ---@class Foo*
+---@alias Handle* Foo*
 ---@param names n-`T`-2[]
 ]] {
     tree = { kind = 'chunk',
         { kind = 'class', data = 'n-Foo-2' },
         { kind = 'class', data = 'n.Foo.2' },
         { kind = 'class', data = 'Foo*' },
+        { kind = 'cat-alias',
+            { kind = 'cat-entry-name', data = 'Handle*' },
+            { kind = 'cat-name', data = 'Foo*' },
+        },
         { kind = 'cat-param', { kind = 'cat-param-entry',
             { kind = 'cat-entry-name', data = 'names' },
             { kind = 'cat-array',

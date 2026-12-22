@@ -77,6 +77,32 @@ local function addFactoryClasses(vm, classes, name, source, bindings, priority, 
 end
 
 ---@param vm VM
+---@param classes VM.TypeDeclaration[]
+local function applyFactoryBase(vm, classes)
+    local owner, base
+    for _, class in ipairs(classes) do
+        local factory = class.factory
+        if factory then
+            local ast = assert(vm.files[factory.uri])
+            local node = ast.next[ast.first[factory.node]]
+            if ast.kind[node] == 'cat-name' then
+                owner, base = class, node
+                break
+            end
+        end
+    end
+    if not owner then return end
+    local generic = require 'vm.generic'
+    for _, class in ipairs(classes) do
+        local ast = assert(vm.files[class.uri])
+        local node = generic.declarationBody(ast, class.node)
+        if ast.kind[node] == 'cat-generics' then node = ast.next[node] end
+        if node and ast.kind[node] ~= 'cat-tail' then return end
+    end
+    owner.defaultBase = base
+end
+
+---@param vm VM
 ---@param name string
 ---@param view? Uri
 ---@return VM.TypeDeclaration[]
@@ -91,8 +117,9 @@ local function globalClasses(vm, name, view)
             collect(classes, source, nodes, priority, priority < limit and view or nil)
         end
     end
-    if vm.declarations['factory:declaration'] then
-        for source, bindings in pairs(vm.declarations['factory-call:' .. name] or {}) do
+    local factories = vm.declarations['factory:declaration'] and vm.declarations['factory-call:' .. name]
+    if factories then
+        for source, bindings in pairs(factories) do
             local priority = rootOf(vm, source).priority
             if priority <= limit then
                 pending = addFactoryClasses(vm, classes, name, source, bindings, priority) or pending
@@ -100,6 +127,7 @@ local function globalClasses(vm, name, view)
         end
     end
     table.sort(classes, comesBefore)
+    if factories then applyFactoryBase(vm, classes) end
     return classes, pending
 end
 
@@ -139,6 +167,7 @@ function VM:getTypeDeclarations(uri, name)
         local bindings = self.fileDeclarations[uri]?['factory-call:' .. name]
         if #classes > 0 and bindings then
             pending = addFactoryClasses(self, classes, name, uri, bindings, rootOf(self, uri).priority, true)
+            applyFactoryBase(self, classes)
         end
         return #classes > 0 and classes or aliases, #classes > 0, pending
     end
@@ -232,12 +261,11 @@ function VM:findAncestor(actual, target, visited)
         if not seen[declaration.node] then
             seen[declaration.node] = true
             visited[declaration.uri] = seen
-            local ast = assert(self.files[declaration.uri])
-            local node = generic.declarationBody(ast, declaration.node)
+            local ast, node, source = generic.classBody(self, declaration)
             local bindings = generic.classBindings(self, declaration, actual.arguments)
             while node do
                 if ast.kind[node] == 'cat-name' or ast.kind[node] == 'cat-generic' then
-                    local base, complete = ls.vm.evaluateType(self, declaration.uri, node, nil, bindings)
+                    local base, complete = ls.vm.evaluateType(self, source, node, nil, bindings)
                     if complete then
                         local parent = ls.vm.asType(ls.vm.expandAliases(base))
                         if parent then

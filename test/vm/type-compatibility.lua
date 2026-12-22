@@ -299,6 +299,8 @@ lt.assertEquals(canCast(classTarget, createType 'table'), true)
 lt.assertEquals(canCast(classTarget, any), true)
 lt.assertEquals(canCast(classTarget, unknown), true)
 lt.assertEquals(canCast(classTarget, createType 'function'), nil)
+lt.assertEquals(ls.vm.isSubtype(classTarget, createType 'function'), false)
+lt.assertEquals(ls.vm.isSubtype(classTarget, createType 'table'), true)
 lt.assertEquals(canCast(unionOf(classTarget, any), string), true)
 
 -- 合并类经回调参数递归引用自身，回边之后仍须比较第二处声明的字段。
@@ -702,6 +704,11 @@ do
     lt.assertEquals(canCast(named 'Guest', named 'Mutable'), false)
     lt.assertEquals(canCast({ id = 1 }, named 'View'), true)
     lt.assertEquals(canCast({ id = 1 }, named 'Mutable'), false)
+    local broad = createType 'table'
+    lt.assertEquals(canCast(broad, named 'Mutable'), true)
+    lt.assertEquals(ls.vm.isSubtype(broad, named 'Mutable'), false)
+    lt.assertEquals(canCast(ls.vm.createArray(integer), named 'Mutable'), false)
+    lt.assertEquals(canCast(ls.vm.createIndexTable(string, integer), named 'Mutable'), false)
 end
 
 do
@@ -788,12 +795,16 @@ return id + 1
         lt.assertEquals(ls.vm.primitiveBase(id), kind)
         lt.assertEquals(canCast(id, string), kind == 'string')
         lt.assertEquals(canCast(id, number), kind == 'integer')
+        lt.assertEquals(ls.vm.isSubtype(id, createType 'table'), kind == 'table')
+        lt.assertEquals(ls.vm.isSubtype(id, createType 'userdata'), kind == 'userdata')
     end
     base('integer', 'integer')
     local value, ready = vm:getMainReturn('child')
     lt.assertEquals(ready, true)
     lt.assertEquals(ls.vm.viewValue(value), 'integer')
     base('string', 'string')
-    base(nil, nil)
+    base('userdata', 'userdata')
+    base(nil, 'table')
+    base('table', 'table')
     base('integer', 'integer')
 end

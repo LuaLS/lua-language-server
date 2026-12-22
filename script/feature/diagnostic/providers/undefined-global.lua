@@ -54,14 +54,17 @@ local function undefinedGlobalProvider(param, callback)
                 goto continue
             end
         end
+        local version = builtinVersion.global(param.scope, name)
+        if version and builtinVersion.isGuarded(param, node) then
+            goto continue
+        end
         local start, finish = guide.getRange(ast, node)
         callback {
-            code    = 'undefined-global',
+            code    = version and 'version-mismatch' or 'undefined-global',
             level   = 0,
             start   = start,
             finish  = finish,
-            message = builtinVersion.global(param.scope, name)
-                   or ~'Undefined global `{}`.' % { name },
+            message = version or ~'Undefined global `{}`.' % { name },
         }
         ::continue::
     end

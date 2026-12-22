@@ -1,5 +1,5 @@
 ---@class Log
----@field private file? file*
+---@field private file? Lua.File
 ---@field private startup? string[]
 ---@field private option Log.Option
 ---@field private logLevel table<Log.Level, integer>
@@ -69,7 +69,7 @@ end
 ---@field captureStartup? boolean # 保留本进程初始化前的日志，供工作区选定后迁移
 ---@field maxSize? integer # 日志文件的最大大小
 ---@field path? string # 日志文件的路径，与file二选一
----@field file? file* # 日志文件对象，与path二选一
+---@field file? Lua.File # 日志文件对象，与path二选一
 ---@field print? fun(timeStamp: string, level: string, sourceStr: string, message: string): boolean? # 额外的打印回调，返回true可以阻止原来的日志输出
 ---@field level? Log.Level # 日志等级，低于此等级的日志将不会被记录
 ---@field logLevel? table<Log.Level, integer> # 自定义日志等级

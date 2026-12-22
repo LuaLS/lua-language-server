@@ -50,7 +50,7 @@ api['start']()
 ]], { sdk = '1' }, { "'start'" })
 
 ---@async
-local function checkRuntime(version, options, text, expected)
+local function checkRuntime(version, options, text, expected, expectedUnknown)
     TEST_FRAME(text, function (_, uri, scope)
         scope:buildRoots({})
         local root
@@ -60,17 +60,26 @@ local function checkRuntime(version, options, text, expected)
         local dir = assert(root).uri
         local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
         local lib <close> = test.openBuiltin(scope, dir / 'table.lua')
+        local debugger <close> = test.openBuiltin(scope, dir / 'debug.lua')
         local file = assert(ls.file.get(uri))
         ls.file.setClientText(uri, file.serverText, file.clientVersion + 1)
         assert(scope:awaitSnapshot(uri))
-        local actual = {}
+        local actual, unknown = {}, {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-            if diag.message:find('Lua 5.', 1, true) then
+            if diag.code == 'version-mismatch' then
+                lt.assertEquals(diag.level, ls.spec.DiagnosticSeverity.Warning)
+                assert(diag.message:find(version, 1, true))
                 actual[#actual+1] = text:sub(diag.start + 1, diag.finish)
+            elseif diag.code == 'undefined-global' or diag.code == 'type-undefined-field' then
+                unknown[#unknown+1] = text:sub(diag.start + 1, diag.finish)
             end
         end
         table.sort(actual)
         lt.assertEquals(actual, expected)
+        if expectedUnknown then
+            table.sort(unknown)
+            lt.assertEquals(unknown, expectedUnknown)
+        end
         scope.roots = {}
     end, {
         ['Lua.runtime.version'] = version,
@@ -85,6 +94,48 @@ local table = {}
 table.create(1)
 ]], { 'create', 'getfenv' })
 checkRuntime('Lua 5.5', {}, 'table.create(1)', {})
+local fallback = [[
+local getuservalue = debug.getuservalue or debug.getfenv
+local unpack = (table.unpack) or unpack
+]]
+checkRuntime('Lua 5.5', {}, fallback, {}, {})
+checkRuntime('Lua 5.1', {}, fallback, {}, {})
+checkRuntime('Lua 5.5', {}, [[
+local get = debug.getfenv
+local result = debug.getfenv(1) or {}
+local old = getfenv
+---@diagnostic disable-next-line: version-mismatch
+debug.getfenv(1)
+---@diagnostic disable-next-line: type-undefined-field
+debug.getfenv(1)
+local typo = debug.getfenx or getfenx
+]], { 'getfenv', 'getfenv', 'getfenv', 'getfenv' }, { 'getfenx', 'getfenx' })
+checkRuntime('Lua 5.4', {}, [[
+if table.create then table.create(10) end
+local lib = table
+if lib.create ~= nil then lib.create(10) end
+if getfenv then getfenv(1) end
+if not getfenv then print(1) else getfenv(1) end
+if print and table.create then table.create(10) end
+if getfenv and print then getfenv(1) end
+if print and getfenv then getfenv(1) end
+local env = getfenv and getfenv(1)
+local t = table.create and table.create(10)
+]], {}, {})
+checkRuntime('Lua 5.4', {}, [[
+if not table.create then table.create(10) end
+if getfenv == nil then getfenv(1) end
+if table.create or getfenv then table.create(10) end
+if table.create or getfenv then getfenv(1) end
+getfenv(1)
+table.create(10)
+]], { 'create', 'create', 'create', 'getfenv', 'getfenv', 'getfenv' }, {})
+
+checkVersions([[
+---@version sdk >=2
+local function title() end
+local name = title or tostring
+]], { sdk = '1' }, { 'title' })
 checkRuntime('Lua 5.4', {}, 'jit.on()\nffi.new()', { 'jit' })
 checkRuntime('Lua 5.4', { jit = 'disable' }, 'jit.on()', {})
 checkRuntime('Lua 5.4', { table = 'disable' }, 'table.create(1)', {})
@@ -172,7 +223,7 @@ function engine.draw() end
         local snapshot = assert(scope:awaitSnapshot(uri))
         local actual = {}
         for _, diag in ipairs(ls.feature.diagnostic(uri)) do
-            if diag.code == 'version-mismatch' or diag.message:find('Lua 5.5', 1, true) then
+            if diag.code == 'version-mismatch' then
                 actual[#actual+1] = source:sub(diag.start + 1, diag.finish)
             end
         end

@@ -172,6 +172,18 @@ local <?nested?>
 ]])
 assert(has(nested(1), 'a: string') and not has(nested(1), 'z: integer'))
 assert(has(nested(2), 'z: integer'))
+local similar = sample([[
+local function choose(k)
+    if k then return { a = 1, b = 2 } end
+    return { a = 1, c = 3 }
+end
+local <?value?> = choose(key)
+]])
+local summary = similar(1)
+lt.assertEquals(summary.maxLevel, 2)
+assert(has(summary, 'a: 1') and not has(summary, ' | '), summary.contents.value)
+local details = similar(2)
+assert(has(details, 'b: 2') and has(details, 'c: 3'), details.contents.value)
 set('previewFields', 20)
 
 local choice = sample([[
@@ -183,6 +195,31 @@ lt.assertEquals(first.maxLevel, 2)
 assert(has(first, "'nil'") and has(first, ' | nil') and has(first, '...(+2)'))
 assert(has(choice(2), ' | 11') and not has(choice(2), '...(+'))
 set('maxTypes', 1)
+local repeated = sample([[
+local function choose(k)
+    if k then return {} end
+    if other then return {} end
+    return nil
+end
+local <?value?> = choose(key)
+]])
+local unique = repeated(1)
+assert(has(unique, '{} | nil') and not has(unique, '...(+'), unique.contents.value)
+assert((unique.maxLevel or 0) <= 1)
+set('previewFields', 1)
+local extra = sample([[
+local function choose(k)
+    if k then return {} end
+    if other then return {} end
+    return { a = 1, b = 2, c = 3, d = 4, e = 5 }
+end
+local <?value?> = choose(key)
+]])
+lt.assertEquals(extra(1).maxLevel, 2)
+assert(has(extra(1), '{} | ...(+1)'))
+lt.assertEquals(extra(2).maxLevel, 3)
+assert(has(extra(3), 'e: 5'))
+set('previewFields', 20)
 assert(has(choice(1), '...(+11)') and has(choice(1), ' | nil'))
 local signature = sample([[
 ---@param mode 'a'|'b'|'c'|nil

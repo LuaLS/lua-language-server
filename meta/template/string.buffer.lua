@@ -12,7 +12,7 @@ local buffer = {}
 
 ---#DES('string.buffer.object', false)
 ---@version JIT
----@class Lua.StringBuffer : table
+---@class Lua.StringBuffer: userdata
 local buf = {}
 
 ---#DES('string.buffer.data', false)
@@ -20,15 +20,15 @@ local buf = {}
 
 
 ---#DES('string.buffer:put', false)
----@param data Lua.StringBufferData
----@param ...? Lua.StringBufferData
+---@param data Lua.StringBufferData|Lua.StringBuffer
+---@param ...? Lua.StringBufferData|Lua.StringBuffer
 ---@return Lua.StringBuffer
 function buf:put(data, ...) end
 
 
 ---#DES('string.buffer:putf', false)
 ---@param format string
----@param ...    Lua.StringBufferData
+---@param ...    Lua.StringBufferData|Lua.StringBuffer
 ---@return Lua.StringBuffer
 function buf:putf(format, ...) end
 

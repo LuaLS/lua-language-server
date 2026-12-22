@@ -220,7 +220,7 @@ local function intersectAssertionMember(value, constraint)
         return constraint, true
     end
     if ls.vm.asType(value)?.classes and ls.vm.isBasicType(right) then
-        return value, ls.vm.canCast(value, constraint) ~= false
+        return value, ls.vm.isSubtype(value, constraint) ~= false
     end
     if not ls.vm.isBasicType(left) or not ls.vm.isBasicType(right) then
         return value, true
@@ -244,6 +244,29 @@ local function intersectAssertion(value, constraint)
         end
     end
     return members
+end
+
+---@param vm VM
+---@param uri Uri
+---@param graph VM.Graph
+---@param node integer
+---@return boolean
+local function hasDeclaredInput(vm, uri, graph, node)
+    local binding = graph.definitions[node]
+    if binding then
+        if graph.declaredTypes[binding] or graph.classTypes[binding] then return true end
+        local slot = graph.parameters[binding]
+        if not slot then return false end
+        if slot.typeNode or slot.grouped then return true end
+        local annotation = graph.signatures[slot.functionNode]
+        return annotation ~= nil and ls.vm.hasOverloads(assert(vm.files[uri]), annotation)
+    end
+    local kind = assert(vm.files[uri]).kind[node]
+    if kind == 'field' or kind == 'index' then
+        local _, _, direction = ls.vm.getFieldExpectedValue(vm, uri, node)
+        return direction ~= nil
+    end
+    return false
 end
 
 ---@param vm VM
@@ -301,12 +324,36 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
                     elseif narrowed.n > 0 then
                         local result = narrowed:result()
                         if not rawequal(result, input) then value = result end
+                    elseif not fact.nonNilOnly and hasDeclaredInput(vm, uri, graph, nodeId) then
+                        return ls.vm.typeValue('never')
                     end
                 end
             end
         end
     end
     return value
+end
+
+--- 按保存标签的比较条件预览实参的类型变化。
+---@param vm VM
+---@param uri Uri
+---@param fact VM.FlowCallComparison
+---@return integer? binding
+---@return VM.Value? before
+---@return VM.Value? after
+function ls.vm.previewTagComparison(vm, uri, fact)
+    local ast = vm.files[uri]
+    local graph = vm:getGraph(uri)
+    if not ast or not graph or not fact.tag then return nil end
+    local argument = ast.next[ast.first[fact.call]]
+    while ast.kind[argument] == 'paren' do argument = ast.first[argument] end
+    local binding = graph.definitions[argument]
+    if not binding then return nil end
+    local value, complete = vm:evaluate(uri, argument)
+    if not complete then return nil end
+    local narrowed = narrowCallComparisons(vm, uri, graph, argument, value, { fact })
+    if rawequal(value, narrowed) then return nil end
+    return binding, value, narrowed
 end
 
 ---@param value? VM.Value
@@ -449,7 +496,12 @@ local function narrowCallAssertions(vm, uri, graph, nodeId, value)
                 end
             end
         else
-            local narrowed, matches = ls.vm.filterTruth(value, true)
+            local narrowed, matches
+            if assertion.nonNilOnly then
+                narrowed, matches = ls.vm.filterNil(value, false)
+            else
+                narrowed, matches = ls.vm.filterTruth(value, true)
+            end
             if matches ~= nil and not (matches and rawequal(narrowed, value)) then
                 local callee, complete = vm:evaluate(uri, assert(ast.first[assertion.call]))
                 if complete and hasTruthAssertion(callee, assertion.index) then
@@ -875,12 +927,17 @@ local function evaluateInitializer(context, uri, nodeId, fieldKey)
     if sources == false then
         return ls.vm.typeValue('any'), true
     end
-    if not sources and declaration and graph.implicitMethodReads[nodeId] and ast.kind[declaration] == 'read' then
-        local source, class = vm:getClassTypeDeclaration(uri, declaration)
-        if source and class then
-            return ls.vm.evaluateType(vm, source, class)
+    if not sources and declaration and graph.implicitMethodReads[nodeId] then
+        if ast.kind[declaration] == 'read' then
+            local source, class = vm:getClassTypeDeclaration(uri, declaration)
+            if source and class then
+                return ls.vm.evaluateType(vm, source, class)
+            end
+            return ls.vm.evaluateNode(context, uri, declaration)
         end
-        return ls.vm.evaluateNode(context, uri, declaration)
+        if ast.kind[declaration] == 'field' then
+            return ls.vm.evaluateNode(context, uri, declaration)
+        end
     end
     if sources then
         local members = ls.vm.createUnion()
@@ -1123,6 +1180,11 @@ local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
     local value, complete, skip = evaluateInitializer(context, uri, nodeId, fieldKey)
     local vm = context.vm
     local graph = vm.graphs[uri]
+    if complete and not skip and graph?.arrayPlans and type(value) == 'table'
+    and getmetatable(value) == nil and not next(value) then
+        local array = ls.vm.arrayAtRead(context, uri, graph, nodeId)
+        if array then return array, true end
+    end
     if complete and not skip and graph?.callWrites and graph.fieldReadWrites[nodeId] and ls.vm.asType(value) then
         return ls.vm.recordAfterCallWrites(context, uri, vm.files[uri], graph, nodeId, value)
     end

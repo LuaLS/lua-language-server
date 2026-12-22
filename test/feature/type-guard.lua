@@ -1,4 +1,72 @@
 TEST_FRAME([[
+--!include type
+local kind = type
+---@overload fun(v: function): table
+---@overload fun(v: integer): table?
+local function info(v) end
+local function inspect(obj)
+    local tp = kind(obj)
+    if tp == 'nil' then return end
+    if <?tp?> == 'function' then
+        local result = info(<?obj?>)
+        use(<?tp?>, result.what)
+    elseif tp == 'table' then
+        use(<?obj?>)
+    end
+end
+]], function (marks, uri)
+    ---@async
+    local function hover(index)
+        return assert(ls.feature.hover(uri, marks['?'][index][1])).items[1]
+    end
+    local test = hover(1)
+    assert(test.description and test.description:find('obj', 1, true) and test.description:find('function', 1, true))
+    local value = hover(2)
+    lt.assertEquals(value.label, '(parameter) obj: function')
+    assert(value.description and value.description:find('tp', 1, true) and value.description:find('9', 1, true))
+    lt.assertEquals(hover(3).label, "local tp: 'function'")
+    lt.assertEquals(hover(4).label, '(parameter) obj: table')
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diag.code ~= 'type-need-check-nil', diag.message)
+    end
+end)
+
+TEST_FRAME([[
+---@overload fun(x: number): 'num'
+---@overload fun(x: string): 'text'
+local function classify(x) end
+---@param value number | string
+local function show(value)
+    local tag = classify(value)
+    local spare
+    if 'text' ~= <?tag?> then
+        use(<?value?>)
+    else
+        use(<?value?>)
+    end
+end
+]], function (marks, uri, scope)
+    ---@async
+    local function hover(index)
+        return assert(ls.feature.hover(uri, marks['?'][index][1])).items[1]
+    end
+    local test = hover(1)
+    assert(test.description and test.description:find('value', 1, true) and test.description:find('number', 1, true))
+    lt.assertEquals(hover(2).label, '(parameter) value: number')
+    lt.assertEquals(hover(3).label, '(parameter) value: string')
+    for index = 2, 3 do
+        local item = hover(index)
+        assert(item.description and item.description:find('tag', 1, true) and item.description:find('8', 1, true))
+    end
+    local text = scope:getDocument(uri).text
+    ls.file.setServerText(uri, (text:gsub('local spare', 'tag = other')))
+    assert(scope:awaitSnapshot(uri))
+    for index = 1, 3 do
+        lt.assertEquals(hover(index).description, nil)
+    end
+end)
+
+TEST_FRAME([[
 ---@class Base
 local Base = {}
 ---@overload fun(self: Hero): true

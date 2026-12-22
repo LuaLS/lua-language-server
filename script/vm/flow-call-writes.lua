@@ -433,7 +433,7 @@ end
 ---@param graph VM.Graph
 ---@param blocks table<integer, VM.FlowLocalCallBlock>
 ---@param functions table<integer, integer>
----@param writers table<integer, table<integer, true>>
+---@param writers table<integer, VM.CapturedWrites>
 ---@return table<integer, VM.FlowFunctionSite[]> observations
 ---@return table<integer, VM.FlowFunctionSite> creations
 local function collectFunctionSites(ast, graph, blocks, functions, writers)
@@ -635,22 +635,13 @@ end
 function ls.vm.applyLocalCallWrites(ast, graph, blocks, proofs)
     ---@type table<integer, table<integer, boolean>>
     local summaries = {}
-    local writers = {}
-    for target in pairs(graph.localWriteTargets) do
-        local owner = graph.readOwners[target]
-        local declaration = graph.definitions[target]
-        if owner and declaration and graph.capturedWrites[declaration] then
-            local written = writers[owner] or {}
-            written[declaration] = true
-            writers[owner] = written
-        end
-    end
+    local writers = graph.capturedWriters or {}
 
     ---@param callee integer
     ---@param declaration integer
     ---@return boolean
     local function callWrites(callee, declaration)
-        if not writers[callee]?[declaration] then
+        if writers[callee]?[declaration] == nil then
             return false
         end
         local known = summaries[callee] or {}

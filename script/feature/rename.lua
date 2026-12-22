@@ -254,16 +254,23 @@ end
 ---@param task Task
 ---@return Location[]?
 function M.locations(scope, uri, target, name, task)
-    if not identifier.valid(name, scope.config:get(uri, 'Lua.runtime.version'), scope.config:get(uri, 'Lua.runtime.unicodeName')) then
-        return nil
-    end
+    local version = scope.config:get(uri, 'Lua.runtime.version')
+    local unicodeName = scope.config:get(uri, 'Lua.runtime.unicodeName')
     local locations
     if target.annotation then
+        for part in (name .. '.'):gmatch('(.-)%.') do
+            if not identifier.valid(part, version, unicodeName) then
+                return nil
+            end
+        end
         if scope.vm:getAliasDeclarations(name) or scope.vm:getClassDeclarations(name) then
             return nil
         end
         locations = annotations(scope, uri, target.name, task)
     else
+        if not identifier.valid(name, version, unicodeName) then
+            return nil
+        end
         locations = ls.feature.referencesInScope(scope, uri, target.first, true)
         local document = scope.documents[uri]
         if target.field and not fieldDocs(scope, locations, target.name, name) then

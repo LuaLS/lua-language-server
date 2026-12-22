@@ -1,4 +1,9 @@
 return {
+    ["When `{}` equals `{}`, `{}` narrows to `{}`."] = "当 `{}` 等于 `{}` 时，`{}` 收窄为 `{}`。",
+    ["When `{}` differs from `{}`, `{}` narrows to `{}`."] = "当 `{}` 不等于 `{}` 时，`{}` 收窄为 `{}`。",
+    ["When `{}` is truthy, `{}` narrows to `{}`."] = "当 `{}` 为真时，`{}` 收窄为 `{}`。",
+    ["Narrowed by the check of `{}` on line {}."] = "根据对 `{}` 的判断收窄（第 {} 行）。",
+    ["Narrowed by the check of `{}`."] = "根据对 `{}` 的判断收窄。",
     ["Initialization"] = "初始化",
     ["Callback"] = "回调",
     ["Evaluation"] = "求值",

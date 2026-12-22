@@ -3,6 +3,43 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 追加数组的声明与读点（2026-12-22）
+
+- 断言：未注解的局部空表在声明处预览整个构造过程，读取只合并可达的追加点。记录中未知的成员显示为 `any`，位置型表保留元组下标。
+- 证据：`test/feature/hover/flow.lua`、`test/vm/signature-writes.lua`。Insiders 的 utility 会话中，`doctor.lua` 第 737 行由空表变为 `{ new: any, old: any }[]`，第 743、749 行与第 735 行的函数返回值一致。
+- 反例：首次追加之前读取仍为空表，互斥分支中的局部读取各自保留自己的元素类型。带普通字段、动态键或显式注解的表不覆盖原有类型。
+- 代码：`script/vm/flow-append.lua`、`script/vm/array-builder.lua`、`script/feature/hover/providers.lua`。
+- 状态：成立。
+
+## 联合类型的悬浮去重（2026-12-22）
+
+- 断言：不同来源的四个空表与空值一起返回时，字段悬浮中只出现一次空表和一次空值。预览上限为一时，重复的空表不会触发额外展开。
+- 反例：两个表的首个字段相同，其余字段不同。字段上限为一时首屏只显示一项，展开后分别显示两个表，不能在 VM 中提前丢弃成员。
+- 证据：`test/feature/hover.lua`、`test/lsp/hover.lua`。Insiders 的 utility 会话中，`doctor.lua` 第 513 行的 `root.info` 原来显示四个空表，加入断言后原语句移至第 514 行，两处悬浮均只显示一个空表。断言后的可空警告仍存在。
+- 代码：`script/feature/hover/preview.lua`。
+
+## 保存调用结果后的双向悬浮（2026-12-22）
+
+- 断言：在比较处悬浮结果变量可查看条件成立时原实参的类型。在分支内悬浮原实参可查看判断所用的变量和行号。
+- 反例：类型显示无变化或原实参被同名变量遮蔽时，比较处不追加说明。编辑后增加结果变量的第二次写入，两个方向的说明均撤回。
+- 证据：`test/feature/type-guard.lua`。Insiders 的 utility 会话中，`doctor.lua` 第 169 行的 `tp` 提示 `obj` 收窄为 `function`，第 170 行的 `obj` 指回第 169 行的 `tp`。
+- 代码：`script/feature/hover/linked.lua`、`script/vm/semantic.lua`。
+
+## 赋值目标与间接收窄说明（2026-12-22）
+
+- 断言：`test/feature/hover/flow.lua` 验证局部变量和形参在赋值左侧展示写入值，交换时右侧和左侧下标仍显示原值。多返回值按位置取值，缺位显示 `nil`。
+- 反例：嵌套分支的可见变量查询曾漏掉分支内局部声明，导致条件处无提示。修复后第 78 行提示关联变量及新类型，第 79 行指回第 78 行。重复判断时不猜行号，同名遮蔽和类型没有变化时不追加无关说明。编辑后出现第二次赋值时，说明和收窄一起撤回。
+- 证据：Insiders 的 utility 会话中，`doctor.lua` 第 72 行落笔处由 `nil` 改为 `any`，与第 73 行读取一致。第 78、79 行均经同一会话的 CLI 悬浮核对。
+- 代码：`script/feature/hover/providers.lua`、`script/vm/ast.lua`。
+
+## 普通表的部分字段预览（2026-12-22）
+
+- 断言：普通表能列举出部分字段时，保留固定键及当前读点的覆盖结果。条件写入的字段可显示为可选，已清空的键不再出现。仅有未知键时显示 `table`，确定为空时显示 `{}`。
+- 证据：`test/feature/hover.lua` 验证全局别名、局部表、嵌套成员、稀疏数字键、自引用和未解析的构造式。悬浮前后原表保持不变，条件写入的严格整表求值仍返回未完成。
+- 实测：utility 的 `class.lua` 第 358 行，Insiders 中的 `class` 从 `any` 变为含八个字段的表。第 158 行的 `keyMap` 显示 `table`，第 138 行新建的 `class` 显示 `{}`。
+- 代码：`script/vm/field.lua`、`script/vm/table.lua`、`script/feature/hover/preview.lua`、`script/feature/hover/providers.lua`。
+- 状态：成立。
+
 ## 外部生成的标准库悬浮
 
 - 断言：工作区外的标准库路径无法直接取到配置。跳转并打开生成的 `string.lua` 后，原先请求 `match` 声明返回空。使用所属工作区的悬浮配置后返回函数签名、描述和正确的函数名范围。显式关闭悬浮仍有效。

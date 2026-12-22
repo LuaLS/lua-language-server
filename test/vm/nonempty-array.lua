@@ -142,7 +142,7 @@ local function callback()
     table.remove(q, 1)
 end
 if #q > 0 and changed() then table.remove(q, 1) end
-]], { 'any?', 'any?' })
+]], { 'any?', 'integer?' })
 
 check([[
 local q = {}
@@ -172,7 +172,7 @@ if #queue > 0 then
     table.remove(queue, 1)
 end
 while #queue > 0 do table.remove(queue, 1) end
-]], { 'any', 'any?', 'any' })
+]], { 'integer', 'integer?', 'integer' })
 
 check([[
 ---@class Boxes

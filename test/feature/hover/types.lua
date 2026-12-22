@@ -13,3 +13,121 @@ TEST_HOVER([[
 local function f(v) end
 local <?x?> = f(false)
 ]], 'local x: never')
+
+TEST_FRAME([[
+---保存公共字段。
+---@class <?Class.Object?>
+---@field id integer
+
+---@class <?Class.Base?>: <?Class.Object?>
+---@field enabled boolean
+
+---@declareclass name: <?Class.Object?>
+---@param name string
+function Class(name) end
+
+---@param obj <?Class.Object?>
+function flush(obj) end
+]], function (marks, uri)
+    for i, mark in ipairs(marks['?']) do
+        local hover = assert(ls.feature.hover(uri, mark[1] + 2), i)
+        lt.assertEquals({ hover.start, hover.finish }, mark)
+        if i == 2 then
+            lt.assertEquals(hover.items[1].label, '(class) Class.Base {\n    enabled: boolean,\n    id: integer,\n}')
+        else
+            lt.assertEquals(hover.items[1].label, '(class) Class.Object {\n    id: integer,\n}')
+            lt.assertEquals(hover.items[1].description, '保存公共字段。')
+        end
+    end
+end)
+
+TEST_HOVER([[
+---@class <?Box?><T>
+---@field value T
+]], '(class) Box<T> {\n    value: T,\n}')
+
+TEST_HOVER([[
+---@class Box<T>
+---@field value T
+---@type <?Box?><string>
+local item
+]], '(class) Box<string> {\n    value: string,\n}')
+
+TEST_HOVER([[
+---@alias <?Values?><T: table> T[]
+]], '(alias) Values<T: table> = T[]')
+
+TEST_HOVER([[
+---@alias Values<T> T[]
+---@type <?Values?><string>
+local items
+]], '(alias) Values<string> 展开为 string[]')
+
+TEST_HOVER([[
+---@alias Values<T: table> T[]
+---@type <?Values?><string>
+local items
+]], '(alias) Values<T: table> = T[]')
+
+TEST_HOVER([=[
+---保留原类型。
+--[[@@@ alias(transparent) <?Identity?><T>
+    return T
+]]
+]=], function (hover)
+    assert(hover)
+    lt.assertEquals(hover.items[1].label, '(alias) Identity<T>')
+    lt.assertEquals(hover.items[1].description, '保留原类型。')
+end)
+
+TEST_HOVER([[
+---@class Other
+---@field <?value?> integer
+]], {})
+
+TEST_FRAME([[
+---@type <?Partial?><{ id: integer }>
+local options
+---@type <?Lua.StringBytes?><'AB', 1, 2>
+local bytes
+]], function (marks, uri, scope)
+    local builder = require 'scope.meta-builder'
+    local parser = require 'parser'
+    local guide = require 'parser.guide'
+    local generic = require 'vm.generic'
+    for _, language in ipairs { 'en-us', 'zh-cn', 'auto' } do
+        local dir = language == 'auto' and ls.env.ROOT_URI / 'meta' / 'template'
+                 or builder.compile('Lua 5.5', language, 'utf-8')
+        for i, file in ipairs { 'tools.lua', 'tools-lua.lua' } do
+            local source = scope.uri / file
+            local generated <close> = ls.file.setServerText(source, assert(ls.afs.read(dir / file)))
+            local ast = assert(scope:awaitSnapshot(source))
+            local names = {}
+            for id, kind in ipairs(ast.kind) do
+                if kind == 'cat-alias' then
+                    local entry = assert(generic.declarationBody(ast, id))
+                    local name = ast.data[entry]
+                    local start, finish = guide.getRange(ast, entry)
+                    local hover = assert(ls.feature.hover(source, start), name)
+                    lt.assertEquals({ hover.start, hover.finish }, { start, finish }, name)
+                    local description = ls.locale.get(name, language)
+                    assert(description ~= name, name)
+                    if language == 'zh-cn' then
+                        assert(description ~= ls.locale.get(name, 'en-us'), name)
+                    end
+                    lt.assertEquals(hover.items[1].description, description, name)
+                    local example = assert(description:match('```lua\n(.-)\n```'), name)
+                    assert(example:find('-- ', 1, true), name)
+                    lt.assertEquals(#parser.parse(example).errors, 0, name)
+                    assert(hover.value:find(description, 1, true), name)
+                    names[name] = description
+                end
+            end
+            local name = i == 1 and 'Partial' or 'Lua.StringBytes'
+            local use = assert(ls.feature.hover(uri, marks['?'][i][1]), name)
+            lt.assertEquals(use.items[1].description, assert(names[name]), name)
+            assert(use.value:find(names[name], 1, true), name)
+            scope.vm:publish(source, nil)
+        end
+    end
+end)

@@ -79,6 +79,63 @@ end
 expect('source.lua', 'Example')
 expect('read.lua', 'integer')
 do
+    local declaration = [[
+---@class Shared.Base
+---@field inherited integer
+---@declareclass name: Shared.Base
+---@field tag string
+---@param name string
+function MakeClass(name) end
+]]
+    publish('make.lua', declaration)
+    publish('make-use.lua', [[
+---@class(local) Shared.Base
+---@field inherited string
+local Shadow = {}
+local Item = MakeClass 'Item'
+---@class Explicit
+local Explicit = MakeClass 'Explicit'
+---@class(local) HiddenItem
+local HiddenItem = MakeClass 'HiddenItem'
+---@class Child: Item
+local Child = MakeClass 'Child'
+---@class Other
+---@field inherited boolean
+local Other = {}
+---@class Override: Other
+local Override = MakeClass 'Override'
+return Item.inherited
+]])
+    local function check(name, expected, inherits)
+        local value = assert(ls.vm.asType(ls.vm.evaluateNamedType(vm, 'make-use.lua', name)))
+        local field, complete = ls.vm.evaluateTypeField(vm, value, 'inherited', 'make-use.lua')
+        assert(complete, name)
+        lt.assertEquals(ls.vm.viewValue(field), expected, name)
+        local base = vm:getTypeDeclarations('make.lua', 'Shared.Base')[1]
+        lt.assertEquals(vm:findAncestor(value, base) ~= nil, inherits, name)
+        local parent = ls.vm.evaluateNamedType(vm, 'make.lua', 'Shared.Base')
+        lt.assertEquals(ls.vm.classBase(value, parent) ~= nil, inherits, name)
+        assert(vm:getClassFieldDefinitions('make-use.lua', name, 'tag')?['make.lua'])
+    end
+    expect('make-use.lua', 'integer')
+    check('Item', 'integer', true)
+    check('Explicit', 'integer', true)
+    check('HiddenItem', 'integer', true)
+    count('HiddenItem', 0)
+    check('Child', 'integer', true)
+    check('Override', 'boolean', false)
+    assert(vm:getClassFieldDefinitions('make-use.lua', 'Item', 'inherited')?['make.lua'])
+    publish('make-extension.lua', '---@class Item: Other\nlocal Item = {}')
+    check('Item', 'boolean', false)
+    check('Child', 'boolean', false)
+    vm:publish('make-extension.lua', nil)
+    check('Item', 'integer', true)
+    publish('make.lua', (declaration:gsub('name: Shared.Base', 'name')))
+    assert(not vm:getClassFieldDefinitions('make-use.lua', 'Item', 'inherited'))
+    vm:publish('make.lua', nil)
+    vm:publish('make-use.lua', nil)
+end
+do
     local original = [[
 ---@class Widget
 local M = Define('ignored', 'Widget')

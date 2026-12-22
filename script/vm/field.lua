@@ -409,9 +409,10 @@ end
 ---@param requireCertain? boolean
 ---@param sequence? boolean
 ---@param callOrigin? integer
+---@param allowPartial? boolean 预览时允许保留其余可解析的写入
 ---@return VM.ReachableFieldWrite[]? writes
 ---@return boolean complete
-local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunctionOnly, requireCertain, sequence, callOrigin)
+local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunctionOnly, requireCertain, sequence, callOrigin, allowPartial)
     local graph = assert(context.vm:getGraph(uri))
     local offset = guide.getRange(ast, nodeId)
     local readScope = graph.fieldReadScopes[nodeId] or ast.root
@@ -541,13 +542,16 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
         end
         return true
     end
+    local complete = true
     local reachable = graph.fieldReadWrites[nodeId]
     if reachable then
         for _, entry in ipairs(reachable) do
             if not add(entry.write, entry.conditional, entry.rank, entry.coveredBy, entry.rebindings) then
-                return nil, false
+                if not allowPartial then return nil, false end
+                complete = false
             end
         end
+        if currentFunctionOnly then return writes, complete end
     end
     ---@type VM.FieldWrite[]
     local fieldWrites = graph.fieldWrites or {}
@@ -575,12 +579,13 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
             then
                 local conditional = write.conditional or inLoop or graph.fieldScopeHasJumps[write.scope]
                 if not add(write, conditional) then
-                    return nil, false
+                    if not allowPartial then return nil, false end
+                    complete = false
                 end
             end
         end
     end
-    return writes, true
+    return writes, complete
 end
 
 ---@param context VM.Evaluation
@@ -670,6 +675,62 @@ local function hasOtherFieldWriter(context, uri, ast, node, base, key)
     return other
 end
 
+---@param ast LuaParser.Ast
+---@param node integer
+---@param write VM.FieldWrite
+---@return boolean
+local function isPreviousIterationClear(ast, node, write)
+    if not write.loop or type(write.initializer) ~= 'number' or ast.kind[write.initializer] ~= 'nil' then
+        return false
+    end
+    local offset = guide.getRange(ast, node)
+    return write.finish > offset and guide.getRange(ast, write.loop) <= offset
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param key? VM.Value
+---@return boolean
+local function hasCapturedTableWriter(context, uri, ast, node, key)
+    local receiver = ast.first[node]
+    if not receiver or ast.kind[receiver] ~= 'read' or key == nil then return false end
+    local graph = assert(context.vm:getGraph(uri))
+    local binding = graph.definitions[receiver]
+    local scope = graph.fieldReadScopes[node]
+    if  not binding or not scope or scope == ast.root or graph.localOwners[binding] == scope
+    or graph.declaredTypes[binding] or graph.classTypes[binding]
+    or graph.implicitMethodReads[receiver] or graph.reassignedLocals[binding] or graph.capturedWrites[binding] then
+        return false
+    end
+    local keyBinding = graph.definitions[ast.next[receiver]]
+    if keyBinding and not graph.reassignedLocals[keyBinding] and not graph.capturedWrites[keyBinding] then
+        for _, entry in ipairs(graph.fieldReadWrites[node] or {}) do
+            local write = entry.write
+            local owner = ast.first[write.target]
+            if  graph.definitions[owner] == binding and graph.definitions[ast.next[owner]] == keyBinding
+            and type(write.initializer) == 'number' and ast.kind[write.initializer] == 'nil'
+            and not isPreviousIterationClear(ast, node, write) then
+                return false
+            end
+        end
+    end
+    for _, write in ipairs(graph.fieldWrites or {}) do
+        local owner = ast.first[write.target]
+        if  write.scope ~= scope and ast.kind[owner] == 'read' and graph.definitions[owner] == binding
+        and not graph.implicitMethodReads[owner]
+        and type(write.initializer) == 'number' and ast.kind[write.initializer] ~= 'nil'
+        and not insideScope(graph, scope, write.scope) and not insideScope(graph, write.scope, scope) then
+            local index, resolved = evaluateFieldKey(context, uri, ast, owner)
+            if not resolved or matchesDynamicField(key, index) ~= false then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 ---@alias VM.RawFieldOptions {
 ---    writes?: VM.ReachableFieldWrite[],
 ---    definitions?: VM.Declarations,
@@ -677,6 +738,7 @@ end
 ---    atReturn?: boolean,
 ---    captured?: boolean,
 ---    declared?: VM.Value,
+---    initializers?: table<any, integer>,
 ---}
 
 ---@param context VM.Evaluation
@@ -884,6 +946,9 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
                     return nil, false, true, false
                 end
             elseif type(initializer) == 'number' then
+                if options?.initializers and not uncertain then
+                    options.initializers[candidate] = initializer
+                end
                 local complete
                 value, complete = ls.vm.evaluateNode(context, uri, initializer, cover.returnIndex)
                 if not complete then
@@ -1008,8 +1073,26 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
         end
     end
     if values.n == 0 then
+        local origin, returns = returnedTablePoints(context, uri, ast, nodeId, base)
+        if origin and returns then
+            local originAst = assert(context.vm.files[origin])
+            for _, point in ipairs(returns) do
+                local candidates = relevantFieldWrites(context, origin, originAst, point, base)
+                if not candidates then return nil, false, 'unknown' end
+                for _, write in ipairs(candidates) do
+                    if  canMatch(key, write.key) ~= false
+                    and (type(write.initializer) ~= 'number' or originAst.kind[write.initializer] ~= 'nil') then
+                        return nil, false, 'unknown'
+                    end
+                end
+            end
+        end
+        if next(base) then return nil, true, 'unknown' end
         local receiver = ast.first[nodeId]
-        if ast.kind[receiver] == 'field' and not next(base) then
+        if hasCapturedTableWriter(context, uri, ast, nodeId, key) then
+            return nil, false, 'unknown'
+        end
+        if ast.kind[receiver] == 'field' then
             local graph = assert(context.vm:getGraph(uri))
             local root = ast.first[receiver]
             local name = ast.data[ast.next[root]]
@@ -1036,6 +1119,15 @@ local function evaluateRawField(context, uri, ast, nodeId, base, key, queryStatu
             end
         end
         return nil, true, 'unknown'
+    elseif values.n == 1 and values[1] == nil and not next(base) then
+        for _, entry in ipairs(writes) do
+            if canMatch(key, entry.key) and not isPreviousIterationClear(ast, nodeId, entry.write) then
+                return nil, true, 'unknown'
+            end
+        end
+        if hasCapturedTableWriter(context, uri, ast, nodeId, key) then
+            return nil, false, 'unknown'
+        end
     end
     return values:result(), true, 'unknown'
 end
@@ -1126,6 +1218,97 @@ function ls.vm.sequenceAtRead(context, uri, ast, node, pack)
     end
     if #updated == 1 then return updated[1] end
     return ls.vm.mergeReturnPacks(updated)
+end
+
+---@param writes VM.ReachableFieldWrite[]
+---@return table<any, VM.ReachableFieldWrite[]>
+---@return boolean
+local function groupFixedWrites(writes)
+    local complete = true
+    ---@type table<any, VM.ReachableFieldWrite[]>
+    local groups = {}
+    for _, write in ipairs(writes) do
+        local key = write.key
+        if not write.unknownBase then
+            if type(key) == 'string' or type(key) == 'number' and key == key or type(key) == 'boolean' then
+                local group = groups[key] or {}
+                groups[key] = group
+                group[#group+1] = write
+            else
+                complete = false
+            end
+        end
+    end
+    return groups, complete
+end
+
+--- 按首次赋值读点合并局部表的固定键写入，保留错误值的位置。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param node integer
+---@param base table
+---@return table?
+---@return table<any, integer>?
+function ls.vm.constructionAtRead(context, uri, node, base)
+    local ast = assert(context.vm.files[uri])
+    local writes = relevantFieldWrites(context, uri, ast, node, base, true, nil, true)
+    if not writes then return nil end
+    if #writes == 0 then return base end
+    local groups = groupFixedWrites(writes)
+    local fields, written = {}, {}
+    for key, value in pairs(base) do fields[key] = value end
+    for key, group in pairs(groups) do
+        written[key] = node
+        local value, ready = evaluateRawField(context, uri, ast, node, base, key, false, {
+            writes = group,
+            initializers = written,
+        })
+        if ready then
+            fields[key] = value
+        else
+            fields[key] = ls.vm.typeValue('unknown')
+        end
+    end
+    return fields, written
+end
+
+--- 收集普通表在读点可预览的字段，不将部分结果作为求值或类型检查的依据。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param node integer
+---@param base table
+---@param partial? boolean 预览表来自尚未完成求值的构造式
+---@return table? fields 没有可列举的字段且存在不确定写入时返回 nil
+---@return table<any, true>? optional
+function ls.vm.tablePreviewFields(context, uri, node, base, partial)
+    local ast = assert(context.vm.files[uri])
+    local writes, complete = relevantFieldWrites(context, uri, ast, node, base, nil, nil, partial, nil, true)
+    if not writes then return nil end
+    local groups, fixed = groupFixedWrites(writes)
+    local fields, optional = {}, nil
+    for key, value in pairs(base) do
+        if not dynamicRawKey(key) and not ls.vm.asUnion(key) then
+            fields[key] = value
+        else
+            complete = false
+        end
+    end
+    for key, group in pairs(groups) do
+        local value, ready = evaluateRawField(context, uri, ast, node, base, key, false, { writes = group })
+        if not ready then
+            value = ls.vm.typeValue('any')
+        elseif ls.vm.asUnion(value) then
+            local present, hasValue, hasNil = ls.vm.splitNil(value)
+            if hasValue and hasNil then
+                optional = optional or {}
+                optional[key] = true
+                value = present
+            end
+        end
+        fields[key] = value
+    end
+    if (partial or not complete or not fixed) and not next(fields) then return nil end
+    return fields, optional
 end
 
 --- 将当前读点的普通表值及可确定字段写入抽象为记录或固定元组。
@@ -1393,7 +1576,11 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus, uri, node)
         return evaluateTupleField(abstract.tuple, key, queryStatus)
     end
     if abstract.fields then
-        return evaluateRecordField(abstract.fields, key, queryStatus)
+        local value, complete, status = evaluateRecordField(abstract.fields, key, queryStatus)
+        if status == 'missing' and abstract.inferredFields == 'append' then
+            return nil, false, 'unknown'
+        end
+        return value, complete, status
     end
     local classes = abstract.classes or basicTypeClasses(vm, uri, abstract)
     if classes then
@@ -1627,6 +1814,11 @@ local function evaluateFieldMember(context, uri, ast, nodeId, base, key, querySt
     local abstract = ls.vm.asType(base)
     if abstract then
         local value, complete, status = evaluateAbstractField(context.vm, abstract, key, queryStatus, uri, nodeId)
+        if  status == 'missing' and abstract.fields and #abstract.fields == 0
+        and not abstract.classes and not abstract.indexer and not abstract.indexers and not abstract.tuple
+        and isDynamicFieldKey(key) and hasCapturedTableWriter(context, uri, ast, nodeId, key) then
+            return nil, false, 'unknown'
+        end
         if not queryStatus and complete then
             local graph = context.vm:getGraph(uri)
             local castValues = ls.vm.createUnion()
@@ -2044,6 +2236,23 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
             value, resolved, status = member, memberComplete, memberStatus
         end
     end
+    if  (status == 'missing' or status == 'unknown' and resolved and value == nil)
+    and not binding and not classes and type(key) == 'string'
+    and type(base) == 'table' and context.vm.tableSources[base]
+    and context.vm:getGraph(uri)?.implicitMethodReads[receiver] then
+        local writes = relevantFieldWrites(context, uri, ast, nodeId, base)
+        if writes then
+            for _, write in ipairs(writes) do
+                if write.key == key then
+                    return value, resolved, status, skipNarrowing
+                end
+            end
+            local index, known = evaluateRawField(context, uri, ast, nodeId, base, '__index', false, { writes = writes })
+            if known and rawequal(index, base) then
+                return ls.vm.typeValue('any'), true, 'unknown'
+            end
+        end
+    end
     if status == 'unknown' and not resolved and ls.vm.asType(base)?.type == 'any' then
         local vm = context.vm
         local graph = vm:getGraph(uri)
@@ -2372,19 +2581,19 @@ function M:getClassNestedFieldDefinitions(value, path)
         if #locations > 0 then
             return { [class.uri] = locations }
         end
-        local base = annotation.declarationBody(ast, class.node)
+        local baseAst, base, source = annotation.classBody(self, class)
         local bindings
-        if ast.kind[base] == 'cat-generics' then
+        if baseAst.kind[base] == 'cat-generics' then
             bindings = annotation.classBindings(self, class, target.arguments)
             if not bindings then
                 return nil
             end
-            base = ast.next[base]
+            base = baseAst.next[base]
         end
         while base do
-            local kind = ast.kind[base]
+            local kind = baseAst.kind[base]
             if kind == 'cat-name' or kind == 'cat-generic' then
-                local parent, parentComplete = ls.vm.evaluateType(self, class.uri, base, nil, bindings)
+                local parent, parentComplete = ls.vm.evaluateType(self, source, base, nil, bindings)
                 if parentComplete then
                     parent, parentComplete = ls.vm.expandAliases(parent)
                 end
@@ -2396,7 +2605,7 @@ function M:getClassNestedFieldDefinitions(value, path)
                     queue[#queue+1] = { declaration = declaration, arguments = parentType?.arguments }
                 end
             end
-            base = ast.next[base]
+            base = baseAst.next[base]
         end
         ::continue::
     end
@@ -3286,16 +3495,16 @@ local function collectNumericKeys(vm, keys, value, classValue)
                     end
                 end
             end
-            local base = annotation.declarationBody(ast, class.node)
+            local baseAst, base, source = annotation.classBody(vm, class)
             while base do
-                local kind = ast.kind[base]
+                local kind = baseAst.kind[base]
                 if kind == 'cat-name' or kind == 'cat-generic' or kind == 'cat-table' then
-                    local parent, parentComplete = ls.vm.evaluateType(vm, class.uri, base, nil, bindings)
+                    local parent, parentComplete = ls.vm.evaluateType(vm, source, base, nil, bindings)
                     if parentComplete then
                         collect(parent)
                     end
                 end
-                base = ast.next[base]
+                base = baseAst.next[base]
             end
             ::nextClass::
         end

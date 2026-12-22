@@ -7,6 +7,81 @@
 ---@field projectedField? string
 ---@field assertedType? VM.Value
 
+local function unwrap(ast, node)
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    return node
+end
+
+local function forwardedParameter(ast, graph, fn)
+    local params = ast.first[fn]
+    local annotation = graph.signatures[fn]
+    if not annotation then
+        local statement = ast.first[ast.next[params]]
+        if ast.kind[statement] ~= 'return' or ast.next[statement] then return nil end
+        local read = unwrap(ast, ast.first[statement])
+        local param = graph.parameters[graph.definitions[read]]
+        if param and param.functionNode == fn then return param.index end
+        return nil
+    end
+    if ls.vm.hasOverloads(ast, annotation) then return nil end
+    local group = ast.annotationGroups[annotation]
+    local current = annotation
+    while current and ast.annotationGroups[current] == group do
+        if ast.kind[current] == 'cat-return' then
+            local entry = ast.first[current]
+            if ast.kind[entry] ~= 'cat-return-entry' or ast.data[entry] then return nil end
+            local result = ast.first[entry]
+            if ast.kind[result] == 'cat-entry-name' then result = ast.next[result] end
+            if ast.kind[result] ~= 'cat-name' then return nil end
+            local name = ast.data[result]
+            if not ls.vm.collectSignatureGenerics(ast, annotation)[name] then return nil end
+            local index
+            local param = ast.first[params]
+            while param do
+                local info = graph.parameters[param]
+                local node = info?.typeNode
+                if info and ast.kind[node] == 'cat-name' and ast.data[node] == name then
+                    if index then return nil end
+                    index = info.index
+                end
+                param = ast.next[param]
+            end
+            return index
+        end
+        current = ast.next[current]
+    end
+end
+
+--- 在词法绑定阶段找出局部包装函数原样返回的实参。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param locals table<string, integer|false>
+---@param call integer
+---@return integer?
+function ls.vm.wrappedFunctionArgument(ast, graph, locals, call)
+    local callee = ast.first[call]
+    local read = unwrap(ast, callee)
+    if ast.kind[read] ~= 'read' then return nil end
+    local binding = locals[ast.data[read]]
+    for _ = 1, 12 do
+        if not binding or graph.reassignedLocals[binding] or graph.capturedWrites[binding]
+        or graph.declaredTypes[binding] or graph.castTargets[binding] then return nil end
+        local init = unwrap(ast, graph.declaredInitializers[binding])
+        if ast.kind[init] == 'function' then
+            local index = forwardedParameter(ast, graph, init)
+            if not index then return nil end
+            local argument = callee
+            for _ = 1, index do
+                argument = ast.next[argument]
+                if not argument then return nil end
+            end
+            return argument
+        end
+        if ast.kind[init] ~= 'read' then return nil end
+        binding = graph.definitions[init]
+    end
+end
+
 --- 记录未注解局部函数直接返回的字段或断言关系，不在绑定阶段解析调用目标。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph

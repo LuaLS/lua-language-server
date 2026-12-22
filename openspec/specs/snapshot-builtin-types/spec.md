@@ -24,6 +24,11 @@ VM SHALL 直接提供基础类型及其类型关系。没有加载标准库 meta
 - **THEN** 服务端 SHALL 在标准 Lua 的八种标签之外提供 `cdata`。比较成立和不成立时 SHALL 按重载筛选原有联合成员，保留匹配的 FFI 类身份
 - **AND** 标准 Lua 5.1 至 5.5 的类型标签 SHALL 仍为八种。替换为普通同名函数后 SHALL NOT 依据名称推导收窄
 
+#### Scenario: 标准库的原生对象
+- **WHEN** 查询标准 Lua 或 LuaJIT 的文件句柄，或 LuaJIT 的 FFI 库命名空间和字符串缓冲区实例
+- **THEN** 标准库声明 SHALL 提供 `userdata` 基础类型，保留各自的具体类名和方法。对应的库表 SHALL 仍是 `table`
+- **AND** 禁用字符串缓冲区模块后，文件写入签名 SHALL NOT 引入对该模块的类型引用
+
 #### Scenario: 扩展声明的生命周期
 - **WHEN** 项目为 `string` 添加方法，随后撤回该声明
 - **THEN** 添加时字符串实例 SHALL 能查到该方法，撤回后 SHALL 不再提供该声明贡献的成员

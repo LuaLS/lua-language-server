@@ -598,6 +598,8 @@ for k, v in pairs(t) do end
     check("os.date('%Y')", 'string')
     check("type('text')", '"string"')
     check('type(1)', '"number"')
+    check('type(io)', '"table"')
+    check('type(io.stdout)', '"userdata"')
     if index == 6 then
         check('type(42LL)', '"cdata"')
         check('type(0xffULL)', '"cdata"')
@@ -787,6 +789,25 @@ do
         end
         lt.assertEquals(actual, expected, code)
     end
+    checkJit([[
+local ffi = require 'ffi'
+local buffer = require 'string.buffer'
+local function namespace() return type(ffi.C) end
+local function loaded() return type(ffi.load('test')) end
+local function object() return type(buffer.new()) end
+return type(buffer)
+]], { '"userdata"', '"userdata"', '"userdata"', '"table"' })
+    checkJit([[
+---@param info Lua.JitLuaFuncInfo
+local function prototype(info) return info.proto end
+---@param trace Lua.JitTrace
+local function traceId(trace) return type(trace) end
+---@param obj Lua.StringBuffer | Lua.StringBufferLib
+local function inspect(obj)
+    if type(obj) == 'userdata' then return obj end
+    return obj
+end
+]], { 'Lua.JitProto', '"number"', 'Lua.StringBuffer', 'Lua.StringBufferLib' })
     checkJit([[
 local tag = type
 ---@param x string|number|userdata|cdata

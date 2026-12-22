@@ -20,6 +20,101 @@ local function check(text, expected)
 end
 
 check([[
+---@generic T
+---@param f T
+---@return T
+local function wrap(f) return f end
+local m = {}
+---@param name string
+---@return integer
+m.size = wrap(function (name)
+    return 'bad'
+end)
+m.size(42)
+]], { "type-return-mismatch/'bad'", 'type-param-mismatch/42' })
+
+check([[
+---@class Item
+---@field count integer
+---@return Item[]
+local function create()
+    local items = {}
+    items[#items+1] = { count = 1 }
+    ---@type Item
+    local notConstructing = items[1]
+    return items
+end
+---@return Item[]
+local function invalid()
+    local bad = {}
+    bad[#bad+1] = { count = 'invalid' }
+    return bad
+end
+---@param value string | integer
+---@return string[]
+local function collect(value)
+    local result = {}
+    result[#result+1] = value
+    return result
+end
+---@return string[]
+local function mixed()
+    local list = {}
+    list[#list+1] = 's'
+    list[#list+1] = 2
+    return list
+end
+]], { 'type-assign-mismatch/items[1]', 'type-return-mismatch/bad', 'type-return-mismatch/list' })
+
+check([[
+---@meta _
+---@class Native: userdata
+local Native = {}
+function Native:close() end
+---@type Native
+local wrong = { }
+Native = {  }
+]], { 'type-assign-mismatch/{ }', 'type-assign-mismatch/{  }' })
+
+check([[
+---@class Handle: userdata
+---@alias handle* Handle
+---@param f handle*
+local function use(f) end
+---@param handle Handle
+local function read(handle)
+    use(handle)
+    use({})
+end
+]], { 'type-param-mismatch/{}' })
+
+check([[
+---@class Pair: table
+---@field [1] number
+---@field [2] integer
+---@class Child: Pair
+---@class Handle: userdata
+---@param pair Pair
+local function accept(pair) end
+---@param n number
+---@param i integer
+---@param t table
+---@return Child
+local function build(n, i, t)
+    accept(t)
+    accept({ n, i })
+    local p = {}
+    p[1] = n
+    p[2] = i
+    ---@type Child
+    local child = p
+    ---@type Handle
+    local handle = t
+    return setmetatable({ n, i }, {})
+end
+]], { 'type-assign-mismatch/t' })
+
+check([[
 ---@class Player
 ---@field id integer
 ---@class (shape) HasId
@@ -47,8 +142,160 @@ local function create(view, item, t)
 end
 ]], {
     'type-param-mismatch/obj', 'type-param-mismatch/view',
-    'type-assign-mismatch/obj', 'type-assign-mismatch/view',
+    'type-assign-mismatch/view',
     'type-return-mismatch/item', 'type-return-mismatch/bad',
+})
+
+check([[
+---@class Base
+---@field name string
+---@field parent Base
+---@type table<string, Base>
+local classes = {}
+---@param name string
+local function declare(name)
+    local class = {}
+    class.name = name
+    function class:run() end
+    setmetatable(class, { __call = function () end })
+    classes[name] = class
+    class.parent = classes[name]
+    classes.other = class
+end
+local bad = {}
+bad.name = 42
+classes.bad = bad
+local fixed = { name = false }
+fixed.name = 'ok'
+classes.fixed = fixed
+local changed = { name = 'ok' }
+changed.name = false
+classes.changed = changed
+changed.name = 'later'
+local unrelated = {}
+unrelated.other = 1
+classes.unknown = unrelated
+local repeated = {}
+repeated.name = 'ok'
+repeated.name = 43
+classes.repeated = repeated
+local empty = {}
+classes.empty = empty
+]], {
+    'type-assign-mismatch/class', 'type-assign-mismatch/42',
+    'type-assign-mismatch/false', 'type-assign-mismatch/unrelated', 'type-assign-mismatch/43',
+})
+
+check([[
+---@class Player
+---@field id integer
+---@class Item
+---@field id integer
+---@type Player[]
+local list = {}
+local outer = { id = 1 }
+local function register()
+    list[1] = outer
+end
+local replaced = {}
+replaced = { id = 1 }
+list[2] = replaced
+---@type Item
+local item = { id = 1 }
+list[3] = item
+local alias = outer
+list[4] = alias
+local p = {}
+p.id = 1
+---@type Player?
+local first = (p)
+list[5] = p
+---@type Player
+local nextPlayer
+local q = {}
+q.id = 2
+nextPlayer = q
+]], {
+    'type-assign-mismatch/outer', 'type-assign-mismatch/replaced',
+    'type-assign-mismatch/item', 'type-assign-mismatch/alias', 'type-assign-mismatch/p',
+})
+
+check([[
+---@class Pair
+---@field [1] string
+---@field [2] integer
+---@type Pair[]
+local list = {}
+local good = {}
+good[1] = 'first'
+list[1] = good
+local bad = {}
+bad[2] = 'wrong'
+list[2] = bad
+]], { "type-assign-mismatch/'wrong'" })
+
+check([[
+---@class Player
+---@field id integer
+---@field name string
+---@class (shape) HasId
+---@field id integer
+---@class (shape) WrongId
+---@field id string
+---@type Player[]
+local list = {}
+---@type HasId
+local data = { id = 1 }
+list[1] = (data)
+list[2] = data
+---@type WrongId
+local wrong = { id = '1' }
+list[3] = wrong
+---@class Token<K>
+---@class (shape) PlayerToken: Token<'player'>
+---@type PlayerToken
+local token = {}
+---@type Token<'item'>
+local item = token
+]], {
+    'type-assign-mismatch/data', 'type-assign-mismatch/wrong', 'type-assign-mismatch/token',
+})
+
+check([[
+---@class Player
+---@field id integer
+---@class Item
+---@field id integer
+---@class Id: integer
+---@param value Player
+local function take(value) end
+---@type Player
+local player
+local function untyped(x)
+    player = x
+    if type(x) == 'table' then
+        player = x
+        take(x)
+    end
+end
+---@param value table
+---@param open any
+---@param known Item | string
+---@param record { id: integer }
+---@param tuple [integer]
+local function assign(value, open, known, record, tuple)
+    player = value
+    take(value)
+    if type(open) == 'table' then player = open end
+    if type(known) == 'table' then player = known end
+    player = record
+    player = tuple
+    ---@type Id
+    local id = value
+end
+]], {
+    'type-assign-mismatch/known', 'type-assign-mismatch/record',
+    'type-assign-mismatch/tuple', 'type-assign-mismatch/value',
 })
 
 check([[

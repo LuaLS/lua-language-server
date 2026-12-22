@@ -499,11 +499,7 @@ ls.feature.provider.implementation(function (param, action)
     local push = localLocations(param, nodeId, action)
     local declaration = declarationKinds[kind] and nodeId or graph?.definitions?[nodeId]
     if declaration then
-        local alias = graph?.receiverAliases?[declaration]
-        if alias then
-            declaration = alias
-        end
-        if graph?.initializers[declaration] ~= nil then
+        if graph?.declaredInitializers[declaration] or graph?.declaredReturnSlots[declaration] then
             push(guide.getRange(ast, declaration))
         end
         for node, nodeKind in ipairs(ast.kind) do

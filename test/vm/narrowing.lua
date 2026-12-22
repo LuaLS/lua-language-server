@@ -1201,9 +1201,47 @@ local function set() value = function() end end
         '---@param f fun()\nlocal function set(f) value = f end\nlocal function clear() value = nil end',
         'local function set() value = get() end',
     } do
-        checkSetter(setter, 'function | nil')
+        checkSetter(setter, 'function')
     end
 end
+
+expectReadTypes([[
+local map
+local function reset() map = nil end
+local function build(list)
+    if map then return end
+    map = {}
+    for i, k in ipairs(list()) do
+        map[k] = i
+    end
+    consume(map)
+    local after = map
+    return after
+end
+]], { 'table' }, nil, 'after')
+
+expectReadTypes([[
+---@type boolean?
+local value
+local function clear() value = nil end
+local function use(run)
+    if value then
+        consume(run(), value, clear(), value)
+    end
+end
+]], { 'boolean | nil', 'boolean | nil', 'boolean', 'boolean | nil' })
+
+expectReadTypes([[
+---@type string?
+local value
+local function clear() value = nil end
+if value then
+    run()
+    consume(value)
+    run(clear)
+    consume(value)
+end
+]], { 'string | nil', 'string | nil', 'string', 'string | nil' })
 
 expectReadTypes([[
 ---@type boolean?
@@ -1804,6 +1842,55 @@ local result = condition and mutate()
 return box.uri
 ]], 'string')
 
+do
+    local fields = [[
+---@type { value: string | false | nil, other: string? }
+local box
+---@narrow checked
+local function check(ignored, checked) end
+]]
+    local optional = 'string | false | nil'
+    expectFieldReturnType(fields .. [[
+check(nil, box.value)
+return box['value']
+]], 'string')
+    expectFieldReturnType(fields .. [[
+check(nil, nil ~= box['value'])
+return box.value
+]], 'string | false')
+    expectFieldReturnType(fields .. [[
+check(nil, box.value and box.other)
+return box.other
+]], 'string')
+    expectFieldReturnType(fields .. [[
+---@narrow old
+local function clear(old)
+    box.value = nil
+end
+clear(box.value)
+return box.value
+]], optional)
+    local list = fields .. [[
+---@type (string?)[]
+local list
+local function append(t, item) t[#t+1] = item end
+check(nil, list[1])
+]]
+    expectFieldReturnType(list .. 'return list[1]', 'string')
+    expectFieldReturnType(list .. 'append(list, item)\nreturn list[1]', 'string | nil')
+    for _, code in ipairs {
+        'check(box.value, true)',
+        'check(nil, box.value or box.other)',
+        'if condition then check(nil, box.value) end',
+        'check(nil, box.value) box.value = nil',
+        'check(nil, box.value) box = replacement',
+        'check(nil, box.value) box[key] = nil',
+        'check(nil, box[key])',
+    } do
+        expectFieldReturnType(fields .. code .. '\nreturn box.value', optional)
+    end
+end
+
 local maybeTruthy = [[
 ---@alias Maybe string
 ---@alias Maybe falsy
@@ -1812,6 +1899,16 @@ local value
 ---@narrow checked
 local function check(ignored, checked) end
 ]]
+
+expectReadTypes(maybeTruthy .. [[
+check(nil, value ~= nil)
+return value
+]], { 'string | false | nil', 'string | false' })
+
+expectReadTypes(maybeTruthy .. [[
+check(nil, nil ~= value)
+return value
+]], { 'string | false | nil', 'string | false' })
 
 expectReadTypes(maybeTruthy .. [[
 local verify = check

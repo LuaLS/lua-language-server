@@ -2307,8 +2307,21 @@ end
 local function set(f) waker = f end
 ]]
     expectDiagnostics(wake, {}, nil, 'type-need-check-nil')
-    expectDiagnostics(wake .. 'local function clear() waker = nil end',
-        { 'type-need-check-nil' }, nil, 'type-need-check-nil')
+    expectDiagnostics(wake .. 'local function clear() waker = nil end', {}, nil, 'type-need-check-nil')
+    expectDiagnostics([[
+---@return never
+local function stop() end
+---@type fun()?
+local waker
+local function clear() waker = nil end
+local function sleep()
+    if not waker then stop() end
+    Consume()
+    waker()
+    clear()
+    <?waker?>()
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 end
 
 expectDiagnostics([[
@@ -3401,6 +3414,43 @@ end
 
 expectDiagnostics([[
 --!include type
+---@class DiskPath
+local disk = {}
+---@return string
+function disk:string() end
+
+---@class MemoryPath
+local memory = { path = '' }
+function memory:string() return self.path end
+
+---@alias Path string|DiskPath|MemoryPath
+---@param value string
+local function consume(value) end
+
+---@param path Path
+local function open(path)
+    consume(<?path?>)
+    if type(path) ~= 'string' then
+        path = path:string()
+    end
+    consume(path)
+end
+
+---@class NumericPath
+local numeric = {}
+function numeric:string() return 1 end
+
+---@param path string|DiskPath|NumericPath
+local function invalid(path)
+    if type(path) ~= 'string' then
+        path = path:string()
+    end
+    consume(<?path?>)
+end
+]], { 'type-param-mismatch', 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
+expectDiagnostics([[
+--!include type
 ---@param value string
 local function consume(value) end
 
@@ -4005,6 +4055,76 @@ env.later = 1
 env.alias = {}
 Consume(env.alias.<?item?>)
 ]], { 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+--!include setmetatable
+local prototype = {}
+prototype.__index = prototype
+function prototype.new()
+    return setmetatable({ items = {} }, prototype)
+end
+function prototype:first()
+    local items = self.items
+    return items[1]
+end
+Consume(prototype.<?items?>)
+local plain = {}
+function plain:read()
+    return self.<?missing?>
+end
+---@class Declared
+local declared = {}
+declared.__index = declared
+function declared:read()
+    return self.<?missing?>
+end
+]], { 'type-undefined-field', 'type-undefined-field', 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+local function collect(n)
+    local rows = {}
+    for i = 1, n do
+        rows[i] = { id = i }
+    end
+    return rows
+end
+local function first(n)
+    local rows = collect(n)
+    local item = rows[n]
+    return item.id
+end
+local empty = {}
+local missing = empty[1]
+Consume(<?missing?>.id)
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+local owner = { methods = {} }
+function owner.methods:read()
+    return self.value
+end
+local prototype = {}
+prototype.__index = prototype
+function prototype:reset()
+    self.items = {}
+end
+function prototype:first()
+    local items = self.items
+    return items[1]
+end
+function prototype:clear()
+    self.items = nil
+    local cleared = self.items
+    return <?cleared?>[1]
+end
+---@class Declared
+---@field items? string[]
+local declared = {}
+declared.__index = declared
+function declared:first()
+    return <?self.items?>[1]
+end
+]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
 
 expectDiagnostics([[
 ---@class Owner
@@ -4934,7 +5054,8 @@ local function lookup()
     if not cache then
         cache = {}
     end
-    Consume(cache.item, Refresh(), <?cache?>.item)
+    Consume(cache.item, Refresh(), cache.item)
+    Consume(cache.item, clear(), <?cache?>.item)
     Consume(<?cache?>.item)
 end
 ]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
@@ -9311,6 +9432,115 @@ local _ = missing
 ]], {}, nil, 'undefined-env-child')
 
 expectDiagnostics([[
+local stack = {}
+local function run(n)
+    for _ = 1, n do
+        local i = #stack
+        local missing = stack[i]
+        if <?missing?>.st == 0 then return end
+        stack[i] = nil
+    end
+end
+return run
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+local stackLoop = [[
+local stack = {}
+local function push()
+    stack[#stack+1] = { st = 0 }
+end
+local function run(n)
+    push()
+    for _ = 1, n do
+        local i = #stack
+        local top = stack[i]
+        if top.st == 0 then return end
+        if i == 1 then return end
+        stack[i] = nil
+    end
+end
+return run
+]]
+expectDiagnostics(stackLoop, {}, nil, 'type-need-check-nil')
+expectDiagnostics('---@type { st: integer }?[]\n' .. stackLoop, { 'type-need-check-nil' }, nil, 'type-need-check-nil')
+
+for _, initializer in ipairs { '{}', "setmetatable({}, { __mode = 'k' })" } do
+    TEST_FRAME('local cache = ' .. initializer .. '\n' .. [[
+---@param value table
+local function consume(value) return value end
+local function read(key)
+    local raw = cache[key]
+    raw.value = 1
+    consume(raw)
+    return raw.value
+end
+local function write(key, value)
+    cache[key] = value
+end
+local function clear(key)
+    cache[key] = nil
+    local missing = cache[key]
+    return missing.value
+end
+local function pop(n)
+    for _ = 1, n do
+        local i = #cache
+        local top = cache[i]
+        if top.value then return end
+        cache[i] = nil
+        local removed = cache[i]
+        consume(removed)
+    end
+end
+return read, write, clear, pop
+]], function (_, uri, scope)
+        scope:buildRoots({})
+        local dir = scope.roots[2].uri
+        local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+        local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
+        local source = scope:getDocument(uri).text
+        local found = {}
+        for _, d in ipairs(ls.feature.diagnostic(uri)) do
+            if d.code == 'type-need-check-nil' or d.code == 'type-param-mismatch' then
+                found[#found+1] = d.code .. '/' .. source:sub(d.start + 1, d.finish)
+            end
+        end
+        table.sort(found)
+        lt.assertEquals(found, { 'type-need-check-nil/missing', 'type-param-mismatch/removed' }, initializer)
+    end)
+end
+
+expectDiagnostics([[
+local empty, cleared, numeric, rebound, late = {}, {}, {}, {}, {}
+---@type {}
+local declared = {}
+local function write(k)
+    local empty = {}
+    empty[k] = {}
+    cleared[k] = nil
+    numeric[1] = {}
+    rebound[k] = {}
+    declared[k] = {}
+end
+rebound = {}
+---@param key string
+local function read(key)
+    local a = empty[key]
+    local b = cleared[key]
+    local c = numeric[key]
+    local d = rebound[key]
+    local e = declared[key]
+    local f = late[key]
+    return <?a?>.x, <?b?>.x, <?c?>.x, <?d?>.x, <?e?>.x, <?f?>.x
+end
+late.x = {}
+return read, write
+]], {
+    'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil',
+    'type-need-check-nil', 'type-need-check-nil', 'type-need-check-nil',
+}, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
 ---@declareclass name
 ---@generic T
 ---@param name `T`
@@ -10596,6 +10826,33 @@ end
 end
 
 expectDiagnostics([[
+--!include assert
+---@param item {id: integer}?
+local function run(item)
+    print(item ~= nil)
+    Consume(<?item?>.id)
+    assert(item ~= nil)
+    Consume(item.id)
+    item = nil
+    Consume(<?item?>.id)
+end
+]], { 'type-need-check-nil', 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
+--!include assert
+---@param root { info: table? }
+local function build(root)
+    assert(root.info)
+    if ready then
+        root.info[#root.info+1] = create()
+    end
+    root.info[#root.info+1] = create()
+    root.info = nil
+    return <?root.info?>.id
+end
+]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)
+
+expectDiagnostics([[
 ---@narrow v
 local function ensure(v) end
 ---@narrow v string
@@ -11016,6 +11273,8 @@ local function stop() timer = nil end
 register(function()
     if not timer then timer = create() end
     timer:step()
+    if finished then timer:remove() end
+    stop()
     if finished then <?timer?>:remove() end
 end)
 timer = timer or create()
@@ -11027,6 +11286,8 @@ timer = timer or create()
 register(function()
     if not timer then timer = create() end
     timer:step()
+    timer:remove()
+    reset()
     <?timer?>:remove()
 end)
 ]], { 'type-need-check-nil' }, nil, 'type-need-check-nil', true)

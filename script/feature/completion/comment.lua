@@ -194,6 +194,7 @@ ls.feature.provider.completion(function (param, action)
     local seeExpression = line:match('^%s*%-%-%-@see%s+([%w_%.]*)$')
     if not expression then
         expression = line:match('^%s*%-%-%-@type%s+(.*)$')
+                  or line:match('^%s*%-%-%-@declareclass%s+[%w_]+%s*:%s*([%w_%.]*)$')
                   or line:match('^%s*%-%-%-@param%s+[%w_%.]+%??%s+(.*)$')
                   or seeExpression
     end

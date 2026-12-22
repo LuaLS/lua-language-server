@@ -249,7 +249,7 @@ local function write(store, id, unknown)
     store.entries[id] = { id = id }
     store.ordered[id] = { id = id }
 end
-]], { 'type-assign-mismatch/entry', 'type-assign-mismatch/entry' })
+]], { 'type-assign-mismatch/entry' })
 
 check([[
 ---@param nums integer[]

@@ -1,4 +1,9 @@
 return {
+    ["When `{}` equals `{}`, `{}` narrows to `{}`."] = "When `{}` equals `{}`, `{}` narrows to `{}`.",
+    ["When `{}` differs from `{}`, `{}` narrows to `{}`."] = "When `{}` differs from `{}`, `{}` narrows to `{}`.",
+    ["When `{}` is truthy, `{}` narrows to `{}`."] = "When `{}` is truthy, `{}` narrows to `{}`.",
+    ["Narrowed by the check of `{}` on line {}."] = "Narrowed by the check of `{}` on line {}.",
+    ["Narrowed by the check of `{}`."] = "Narrowed by the check of `{}`.",
     ["This entry cannot provide `{}` to `{}`."] = "This entry cannot provide `{}` to `{}`.",
     ["<break> not inside a loop."] = "<break> not inside a loop.",
     ["<continue> not inside a loop."] = "<continue> not inside a loop.",

@@ -311,6 +311,60 @@ end
 ]], { 'optional', 'second', 'current' })
 
 check([[
+local map, reverse
+local function reset()
+    map = nil
+    reverse = nil
+end
+local function build(list)
+    if map then return end
+    map = {}
+    reverse = {}
+    for i, k in ipairs(list()) do
+        map[k] = i
+        reverse[i] = k
+    end
+    use(map.id)
+    reset()
+    return reverse.id
+end
+]], { 'reverse' })
+
+check([[
+---@param make fun(): Item
+---@param maybe fun(): Item?
+local function setup(make, maybe)
+    local good, bad
+    local function clear() good, bad = nil, nil end
+    local function use()
+        if not good then good = make() end
+        if not bad then bad = maybe() end
+        update()
+        return good.id, bad.id
+    end
+    return use, clear
+end
+]], { 'bad' })
+
+check([[
+---@param run fun(a: fun(), b: fun())
+local function setup(run)
+    ---@type Item?
+    local current
+    local function clear() current = nil end
+    local function fill() current = { id = 1 } end
+    if not current then return end
+    run(fill, clear)
+    use(current.id)
+    if not current then return end
+    fill()
+    use(current.id)
+    run(clear, fill)
+    use(current.id)
+end
+]], { 'current', 'current' })
+
+check([[
 ---@class Button
 ---@field root { show: fun(self: table) }
 ---@field enable fun(self: Button)

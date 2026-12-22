@@ -64,18 +64,23 @@ local function nonNilWrite(ast, graph, target)
         or kind == 'integer' or kind == 'float' or kind == 'boolean'
 end
 
---- 汇总可能被闭包重绑的局部变量，只有每次写入都确定非空时才保留判空结果。
+---@alias VM.CapturedWrites table<integer, boolean|integer[]|nil>
+
+--- 按函数记录捕获变量的写入。布尔值表示能否确定非空，调用来源留到读取时核实。
 ---@param ast LuaParser.Ast
 ---@param graph VM.Graph
----@return table<integer, boolean|integer[]>?
+---@return table<integer, VM.CapturedWrites>?
 return function (ast, graph)
     if not next(graph.capturedWrites) then return nil end
-    local writes = {}
+    local writers = {}
     for target in pairs(graph.localWriteTargets) do
+        local owner = graph.readOwners[target]
         local declaration = graph.definitions[target]
-        if declaration and graph.capturedWrites[declaration] and not graph.castTargets[declaration]
-        and writes[declaration] ~= false then
-            local proof = nonNilWrite(ast, graph, target)
+        if owner and declaration and graph.capturedWrites[declaration] then
+            local writes = writers[owner] or {}
+            writers[owner] = writes
+            if writes[declaration] == false then goto continue end
+            local proof = not graph.castTargets[declaration] and nonNilWrite(ast, graph, target)
             if type(proof) == 'number' then
                 local sources = writes[declaration]
                 if type(sources) ~= 'table' then sources = {} end
@@ -89,6 +94,7 @@ return function (ast, graph)
                 writes[declaration] = proof
             end
         end
+        ::continue::
     end
-    return writes
+    return writers
 end

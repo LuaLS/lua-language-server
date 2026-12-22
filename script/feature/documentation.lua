@@ -217,6 +217,33 @@ function M.description(scope, uri, node, raw)
     return require 'feature.symbol-link'.render(scope, uri, node, text)
 end
 
+--- 读取紧邻类型声明的说明，排除别名的元编程正文和前一个类型的注解。
+---@param scope Scope
+---@param uri Uri
+---@param node integer
+---@return string?
+function M.typeDescription(scope, uri, node)
+    local ast = scope.vm.files[uri]
+    local doc = scope.documents[uri]
+    if not ast or not doc or doc.ast ~= ast then return nil end
+    local first, last = commentRange(ast, doc.text, node)
+    if not first or not last or ast.comments[last] ~= ast.annotationComments[node] then return nil end
+    local start, finish
+    for index = last - 1, first, -1 do
+        local from, to = guide.getRange(ast, ast.comments[index])
+        local line = doc.text:sub(from + 1, to)
+        if not line:find('^%-%-%-') or line:find('^%-%-%-%s*@') then break end
+        if line:find('^%-%-%-#') then
+            local key = line:match("^%-%-%-#DES[ (]*'([^']+)'")
+            if key then return ls.locale.get(key) end
+            break
+        end
+        start, finish = from, finish or to
+    end
+    if not start then return nil end
+    return M.description(scope, uri, node, doc.text:sub(start + 1, finish))
+end
+
 --- 按声明位置渲染补全说明，同一批候选可复用连续注解的范围。
 ---@param scope Scope
 ---@param uri Uri

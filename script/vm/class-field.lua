@@ -294,8 +294,9 @@ end
 ---@param vm VM
 ---@param uri? Uri
 ---@param value? VM.Value
+---@param inherited? boolean
 ---@return VM.TypeDeclaration[]?
-local function basicTypeClasses(vm, uri, value)
+local function basicTypeClasses(vm, uri, value, inherited)
     local abstract = ls.vm.asType(value)
     if abstract then
         if abstract.classes or abstract.aliases or abstract.fields or abstract.indexer
@@ -311,6 +312,7 @@ local function basicTypeClasses(vm, uri, value)
     if isClass then
         return declarations
     end
+    if inherited then return {} end
 end
 
 ---@param vm VM
@@ -319,8 +321,8 @@ end
 ---@return VM.TypeDeclaration[]?
 local function inheritedClasses(vm, declaration, value)
     local abstract = ls.vm.asType(value)
-    local bases = abstract?.classes or basicTypeClasses(vm, declaration.uri, value)
-    if bases and declaration.viewUri and not abstract?.arguments then
+    local bases = abstract?.classes or basicTypeClasses(vm, declaration.uri, value, true)
+    if bases?[1] and declaration.viewUri and not abstract?.arguments then
         return vm:getBoundClasses(declaration.viewUri, bases[1].uri, bases[1].node)
     end
     return bases
@@ -490,14 +492,14 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                     end
                 end
                 if ast.kind[declaration.node] ~= 'cat-table' then
-                    local base = annotation.declarationBody(ast, declaration.node)
+                    local baseAst, base, source = annotation.classBody(vm, declaration)
                     if base then
                         writeOwners = nil
                     end
                     while base do
-                        local kind = ast.kind[base]
+                        local kind = baseAst.kind[base]
                         if kind == 'cat-name' or kind == 'cat-generic' then
-                            local value, complete = ls.vm.evaluateType(vm, declaration.uri, base, aliasVisits, bindings)
+                            local value, complete = ls.vm.evaluateType(vm, source, base, aliasVisits, bindings)
                             if complete then
                                 value, complete = ls.vm.expandAliases(value, aliasVisits)
                             end
@@ -505,7 +507,7 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                             if recordsOnly and abstract and (abstract.indexer or abstract.indexers or abstract.array or abstract.tuple) then
                                 return false
                             end
-                            local baseClasses = inheritedClasses(vm, declaration, value)
+                            local baseClasses = complete and inheritedClasses(vm, declaration, value)
                             local baseFields = abstract?.fields
                             if baseClasses then
                                 if not enqueue(baseClasses, abstract?.arguments, true) then
@@ -537,7 +539,7 @@ local function classFieldNames(vm, classes, arguments, recordsOnly, aliasVisits,
                         elseif kind ~= 'cat-tail' and kind ~= 'cat-generics' then
                             return false
                         end
-                        base = ast.next[base]
+                        base = baseAst.next[base]
                     end
                 end
                 active[visitKey] = nil
@@ -753,8 +755,10 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             local source = declaration.uri
             local ast = assert(vm.files[source])
             local field, optional, nameNode, overloads, nonPublic, accessor, mode
-            local base = not target.shape and ast.kind[declaration.node] == 'class'
-                and annotation.declarationBody(ast, declaration.node)
+            local baseAst, base, baseSource = ast, nil, source
+            if not target.shape and (declaration.defaultBase or ast.kind[declaration.node] == 'class') then
+                baseAst, base, baseSource = annotation.classBody(vm, declaration)
+            end
             local shapeField
             pendingIndexes[#pendingIndexes+1] = target
             if type(key) == 'string' then
@@ -845,9 +849,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
             end
             ::bases::
             while base do
-                local kind = ast.kind[base]
+                local kind = baseAst.kind[base]
                 if kind == 'cat-name' or kind == 'cat-generic' then
-                    local value, complete = ls.vm.evaluateType(vm, source, base, aliasVisits, target.bindings)
+                    local value, complete = ls.vm.evaluateType(vm, baseSource, base, aliasVisits, target.bindings)
                     if complete then
                         value, complete = ls.vm.expandAliases(value, aliasVisits)
                     end
@@ -860,7 +864,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                             enqueue(bases, abstract?.arguments, target)
                         elseif abstract and (abstract.fields or abstract.indexer or abstract.indexers) then
                             queue[#queue+1] = {
-                                declaration = { uri = source, node = base, filename = declaration.filename },
+                                declaration = { uri = baseSource, node = base, filename = declaration.filename },
                                 shape = abstract,
                                 parent = target,
                             }
@@ -873,7 +877,7 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                 elseif kind ~= 'cat-tail' and kind ~= 'cat-generics' then
                     queue[#queue+1] = false
                 end
-                base = ast.next[base]
+                base = baseAst.next[base]
             end
         end
         ::continue::
@@ -1227,8 +1231,7 @@ local function getClassFieldValues(context, classes, arguments, includeWrites, c
     local inheritedView = classBinding == 'global'
     if classBinding == 'local' then
         for _, declaration in ipairs(classes) do
-            local ast = assert(vm.files[declaration.uri])
-            local base = annotation.declarationBody(ast, declaration.node)
+            local ast, base = annotation.classBody(vm, declaration)
             while base do
                 local kind = ast.kind[base]
                 if kind == 'cat-name' or kind == 'cat-generic' then

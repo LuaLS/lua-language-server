@@ -139,6 +139,12 @@ function ls.vm.restoreFunctionFlow(old, graph, owner, reads)
     local remapped = {}
     local coverIndex
     for _, node in ipairs(reads) do
+        local binding = graph.definitions[node]
+        local plan = binding and old.arrayPlans?[binding]
+        if plan then
+            graph.arrayPlans = graph.arrayPlans or {}
+            graph.arrayPlans[binding] = plan
+        end
         graph.flowReads[node] = old.flowReads[node]
         graph.typeReads[node] = old.typeReads[node]
         graph.castReads[node] = old.castReads[node]

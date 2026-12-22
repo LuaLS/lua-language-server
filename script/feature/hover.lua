@@ -1,5 +1,6 @@
 local guide = require 'parser.guide'
 local preview = require 'feature.hover.preview'
+local generic = require 'vm.generic'
 
 ---@class Feature.Hover.Item
 ---@field label string
@@ -34,6 +35,8 @@ local hoverKinds = {
     ['vararg-param'] = true,
     ['varargs']      = true,
     ['function']     = true,
+    ['class']        = true,
+    ['cat-alias']    = true,
     ['cat-name']     = true,
     ['cat-see-name'] = true,
     ['string']       = true,
@@ -51,15 +54,22 @@ local declarationKinds = {
 --- 查找覆盖指定位置的最内层可悬浮节点。
 ---@param ast LuaParser.Ast
 ---@param offset integer
+---@param sources integer[]
 ---@return integer? nodeId
 ---@return integer? start
 ---@return integer? finish
-local function findHoverNode(ast, offset)
+local function findHoverNode(ast, offset, sources)
     local found, foundStart, foundFinish
-    for nodeId, kind in ipairs(ast.kind) do
-        local body = kind == 'cat-entry-name' and ast.kind[ast.next[nodeId]]
-        if hoverKinds[kind] or body == 'cat-enum-values' or body == 'cat-enum-keys' then
-            local start, finish = guide.getRange(ast, nodeId)
+    for _, nodeId in ipairs(sources) do
+        local kind = ast.kind[nodeId]
+        if hoverKinds[kind] then
+            local symbol = nodeId
+            if kind == 'cat-alias' then
+                symbol = generic.declarationBody(ast, nodeId)
+                if ast.kind[symbol] ~= 'cat-entry-name' then goto continue end
+            end
+            local start, finish = guide.getRange(ast, symbol)
+            if kind == 'class' then finish = start + #ast.data[nodeId] end
             if start <= offset and offset <= finish then
                 if kind == 'function' then
                     local params = ast.first[nodeId]
@@ -81,8 +91,8 @@ local function findHoverNode(ast, offset)
     if found then
         return found, foundStart, foundFinish
     end
-    for nodeId, kind in ipairs(ast.kind) do
-        if declarationKinds[kind] then
+    for _, nodeId in ipairs(sources) do
+        if declarationKinds[ast.kind[nodeId]] then
             local start, finish = guide.getRange(ast, nodeId)
             if start <= offset and offset <= finish then
                 local target = ast.first[nodeId]
@@ -134,7 +144,7 @@ function ls.feature.helper.hoverAtLevel(uri, offset, level)
     local enabled, configUri = ls.feature.helper.enabled(scope, uri, 'Lua.hover.enable')
     if not enabled then return nil end
     local sources = ls.feature.helper.collectSources(snapshot, offset)
-    local nodeId, start, finish = findHoverNode(snapshot, offset)
+    local nodeId, start, finish = findHoverNode(snapshot, offset, sources)
     ---@type Feature.Hover.Param
     local param = {
         uri = uri,

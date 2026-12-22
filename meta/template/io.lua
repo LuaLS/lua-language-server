@@ -121,7 +121,11 @@ function io.tmpfile() end
 function io.type(file) end
 
 ---#DES 'io.write'
+---#if AVAILABLE('string.buffer', 'JIT', true) then
+---@param ... string|number|Lua.StringBuffer
+---#else
 ---@param ... string|number
+---#end
 ---#if VERSION == 5.1 then
 ---@return boolean? success
 ---#else
@@ -132,7 +136,7 @@ function io.type(file) end
 function io.write(...) end
 
 ---#DES 'file'
----@class Lua.File
+---@class Lua.File: userdata
 local file = {}
 
 ---@alias Lua.ReadMode integer
@@ -207,7 +211,11 @@ function file:seek(whence, offset) end
 function file:setvbuf(mode, size) end
 
 ---#DES 'file:write'
+---#if AVAILABLE('string.buffer', 'JIT', true) then
+---@param ... string|number|Lua.StringBuffer
+---#else
 ---@param ... string|number
+---#end
 ---#if VERSION == 5.1 then
 ---@return boolean? success
 ---#else

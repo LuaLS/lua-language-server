@@ -1,4 +1,5 @@
 local assignment = require 'feature.diagnostic.assignment'
+local meta = require 'feature.diagnostic.meta'
 
 ---@param actual? VM.Value
 ---@param expected? VM.Value
@@ -15,9 +16,16 @@ end
 ---@param callback fun(diag: Feature.Diagnostic)
 ---@param valueNode integer
 ---@param declared integer
-local function checkAssignment(param, callback, valueNode, declared)
+---@param comparisons table
+local function checkAssignment(param, callback, valueNode, declared, comparisons)
     local ast, uri = param.ast, param.uri
     local vm = param.scope.vm
+    if  ast.kind[declared] == 'class'
+    and ast.kind[valueNode] == 'table' and not ast.first[valueNode]
+    and vm.graphs[uri]?.tableClassBindings[valueNode]
+    and meta.isFile(param.scope, uri) then
+        return
+    end
     local actual, actualComplete = vm:evaluate(uri, valueNode)
     if not actualComplete or actual == nil then
         return
@@ -40,7 +48,7 @@ local function checkAssignment(param, callback, valueNode, declared)
             valueNode, actual = source.node, original
         end
     end
-    local ok, mismatch = ls.vm.canAssign(vm, uri, valueNode, actual, expect, param.comparisons)
+    local ok, mismatch = ls.vm.canAssign(vm, uri, valueNode, actual, expect, comparisons)
     if ok ~= false then
         return
     end
@@ -59,6 +67,7 @@ local function assignTypeMismatchProvider(param, callback)
     end
     local checkpoint = ls.await.step(500)
     local beforeQuery = ls.await.step(1)
+    local comparisons = ls.util.tableMerge({ classAssignments = {} }, param.comparisons or {})
     for _, node in ipairs(param.nodes.assignments) do
         checkpoint()
         local kind = ast.kind[node]
@@ -70,7 +79,7 @@ local function assignTypeMismatchProvider(param, callback)
                 local value = values[index]
                 if declared and value then
                     beforeQuery()
-                    checkAssignment(param, callback, value, declared)
+                    checkAssignment(param, callback, value, declared, comparisons)
                 end
             end
         elseif kind == 'assign' then
@@ -96,7 +105,7 @@ local function assignTypeMismatchProvider(param, callback)
                 end
                 if declared and value then
                     beforeQuery()
-                    checkAssignment(param, callback, value, declared)
+                    checkAssignment(param, callback, value, declared, comparisons)
                 end
                 if not declared and value and ast.first[current] and graph.fieldWritesByNode[current] then
                     beforeQuery()
@@ -112,7 +121,7 @@ local function assignTypeMismatchProvider(param, callback)
                                 local present, hasValue, hasNil = ls.vm.splitNil(actual)
                                 if hasNil and hasValue then assigned = present end
                             end
-                            ok, mismatch = ls.vm.canAssign(vm, param.uri, value, assigned, expected, param.comparisons)
+                            ok, mismatch = ls.vm.canAssign(vm, param.uri, value, assigned, expected, comparisons)
                         end
                         if blocked or ok == false then
                             local message = blocked and ~'Cannot assign to a read-only field.'

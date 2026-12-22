@@ -22,6 +22,13 @@ function M.create(scope, uri, level)
     }, M)
 end
 
+local function visibleCount(count, limit, level)
+    local last = limit < 0 and 1 or math.ceil(math.sqrt(count / limit))
+    if level >= last then return count, last end
+    if level <= 0 then return 0, last end
+    return limit * level * level, last
+end
+
 --- 按详情级别计算展示数量，记录仍有内容可展开的最高级别。
 ---@param count integer
 ---@param limit integer
@@ -30,44 +37,46 @@ end
 function M:count(count, limit, offset)
     if count == 0 or limit == 0 then return 0 end
     offset = offset or 0
-    local last = limit < 0 and 1 or math.ceil(math.sqrt(count / limit))
+    local visible, last = visibleCount(count, limit, self.level - offset)
     self.maxLevel = math.max(self.maxLevel, last + offset)
-    local level = self.level - offset
-    if level >= last then return count end
-    if level <= 0 then return 0 end
-    return limit * level * level
+    return visible
 end
 
---- 预览联合类型时保留空值，并仅渲染本级可见的成员。
+--- 按当前层级的显示文本去重，保留空值，遇到首个放不下的新成员后停止渲染。
 ---@param union VM.Union
 ---@param render fun(member?: VM.Value): string
 ---@param offset? integer
 ---@return string
 function M:union(union, render, offset)
-    local count = union.n
-    for _, member in union:each() do
-        if member == nil then
-            count = count - 1
-            break
-        end
-    end
     local max = self.types == 0 and 1 or self.types
-    local visible = count
-    if max > 0 and count > max then
-        visible = self:count(count, max, offset)
-        if self.level == 0 then visible = max end
+    local visible = union.n
+    if max > 0 and visible > max then
+        visible = visibleCount(visible, max, math.max(1, self.level - (offset or 0)))
     end
-    local names = {}
-    local used = 0
+    local names, seen = {}, {}
+    local used, remaining = 0, 0
     for _, member in union:each() do
         if member == nil then
             names[#names+1] = 'nil'
-        elseif used < visible then
-            used = used + 1
-            names[#names+1] = render(member)
+        elseif remaining > 0 then
+            remaining = remaining + 1
+        else
+            local level = self.maxLevel
+            local name = render(member)
+            if not seen[name] and used == visible then
+                self.maxLevel = level
+                remaining = 1
+            elseif not seen[name] then
+                seen[name] = true
+                used = used + 1
+                names[#names+1] = name
+            end
         end
     end
-    if visible < count then names[#names+1] = '...(+{})' % { count - visible } end
+    if remaining > 0 then
+        self:count(used + remaining, max, offset)
+        names[#names+1] = '...(+{})' % { remaining }
+    end
     return table.concat(names, ' | ')
 end
 
@@ -88,17 +97,30 @@ local function fieldsText(entries, remaining, multiline)
     return '{ ' .. table.concat(entries, ', ') .. ' }'
 end
 
+---@alias Feature.Hover.TableRead { context: VM.Evaluation, uri: Uri, node: integer, seen: table<table, true>, partial?: table }
+
 --- 按字段结构展示普通表值；非普通表返回 nil。
 ---@param value? VM.Value
 ---@param preview Feature.Hover.Preview
+---@param read? Feature.Hover.TableRead
+---@param nested? boolean
 ---@return string?
-local function viewTableStructure(value, preview)
+local function viewTableStructure(value, preview, read, nested)
     if type(value) ~= 'table' or getmetatable(value) ~= nil then
         return nil
     end
     if preview.fields == 0 then return 'table' end
+    local fields, optional
+    if read then
+        if read.seen[value] then return '{ ... }' end
+        read.seen[value] = true
+        fields, optional = ls.vm.tablePreviewFields(read.context, read.uri, read.node, value, value == read.partial)
+        if not fields then return 'table' end
+    else
+        fields = value
+    end
     local keys = {}
-    for key in pairs(value) do
+    for key in pairs(fields) do
         keys[#keys+1] = key
     end
     table.sort(keys, function (left, right)
@@ -108,8 +130,11 @@ local function viewTableStructure(value, preview)
         if leftRank ~= rightRank then
             return leftRank < rightRank
         end
-        if type(left) == 'number' and type(right) == 'number'
-        or type(left) == 'string' and type(right) == 'string' then
+        if type(left) == 'string' and type(right) == 'string' then
+            if read then return ls.util.stringLess(left, right) end
+            return left < right
+        end
+        if type(left) == 'number' and type(right) == 'number' then
             return left < right
         end
         if type(left) == 'boolean' and type(right) == 'boolean' then
@@ -124,11 +149,36 @@ local function viewTableStructure(value, preview)
         local key = keys[i]
         local label = type(key) == 'string' and key:match('^[%a_][%w_]*$')
                    or '[' .. ls.vm.viewValue(key, true) .. ']'
-        local member = value[key]
-        local empty = type(member) == 'table' and getmetatable(member) == nil and not next(member)
-        entries[i] = '{}: {}' % { label, empty and '{}' or preview:compact(member, true) }
+        local member = fields[key]
+        local text
+        if read and not ls.vm.isFunctionSignature(member) then
+            text = viewTableStructure(member, preview, read, true)
+        elseif type(member) == 'table' and getmetatable(member) == nil and not next(member) then
+            text = '{}'
+        end
+        entries[i] = '{}{}: {}' % { label, optional?[key] and '?' or '', text or preview:compact(member, true) }
     end
-    return fieldsText(entries, #keys - count, true)
+    return fieldsText(entries, #keys - count, not nested)
+end
+
+--- 只展开当前读点可见的普通表字段，独立处理无法完整求值的成员。
+---@param vm VM
+---@param uri Uri
+---@param node integer
+---@param value? VM.Value
+---@param complete boolean
+---@return string
+function M:viewRead(vm, uri, node, value, complete)
+    if complete and (type(value) ~= 'table' or getmetatable(value) ~= nil or ls.vm.isFunctionSignature(value)) then
+        return self:view(value, true)
+    end
+    return vm:withEvaluation(function (context)
+        local partial = not complete and ls.vm.previewTableInitializer(context, uri, node) or nil
+        if not complete and not partial then return 'any' end
+        return viewTableStructure(partial or value, self, {
+            context = context, uri = uri, node = node, seen = {}, partial = partial,
+        }) or 'table'
+    end)
 end
 
 ---@param preview Feature.Hover.Preview

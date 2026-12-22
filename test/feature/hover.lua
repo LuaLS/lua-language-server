@@ -13,6 +13,19 @@ print('value')
     lt.assertEquals(#otherDeclarations[scope.uri / '__test_include.lua'], 1)
 end)
 
+TEST_HOVER([[
+local map
+local function reset() map = nil end
+local function build(list)
+    if map then return end
+    map = {}
+    for i, k in ipairs(list()) do
+        map[k] = i
+    end
+    consume(<?map?>)
+end
+]], 'local map: table')
+
 TEST_FRAME([[
 local decode
 register(function () return <?decode?>(1) end)
@@ -409,7 +422,125 @@ if flag then
     mt.x = 1
 end
 return <?MT?>
-]], 'global MT: any')
+]], 'global MT: { x?: 1 }')
+
+TEST_HOVER([[
+local function build(key)
+    local t = { name = 'old', dead = true }
+    t[key] = 1
+    t.name = 'new'
+    t.dead = nil
+    t.ok = false
+    function t:run() end
+    consume(<?t?>)
+    t.later = true
+end
+]], [[
+local t: {
+    name: 'new',
+    ok: false,
+    run: function,
+}]])
+
+TEST_HOVER([[
+local function build(key)
+    local t = {}
+    t[key] = 1
+    return <?t?>
+end
+]], 'local t: table')
+
+TEST_HOVER([[
+local function find(k)
+    if k == 0 then return nil end
+    if k == 1 then return {} end
+    if k == 2 then return {} end
+    if k == 3 then return {} end
+    return {}
+end
+local root = { info = find(key) }
+return root.<?info?>
+]], '(field) root.info: nil | {}')
+
+TEST_HOVER([[
+local t = { id = 1, data = missing() }
+t.new = false
+return <?t?>
+]], [[
+local t: {
+    data: any,
+    id: 1,
+    new: false,
+}]])
+
+TEST_HOVER([[
+local t = { id = 1 }
+t = missing()
+return <?t?>
+]], 'local t: any')
+
+TEST_HOVER([[
+local t = { nested = { [missing()] = 1 } }
+return <?t?>
+]], 'local t: { nested: table }')
+
+TEST_HOVER([[
+local function build(key)
+    local t = { id = 1, child = {} }
+    t.child[key] = true
+    t.self = t
+    return <?t?>
+end
+]], [[
+local t: {
+    child: table,
+    id: 1,
+    self: { ... },
+}]])
+
+TEST_HOVER([[
+local t = { child = { id = 1 } }
+t.child.id = nil
+t.child.name = 'now'
+if flag then t.child.enabled = false end
+return t.<?child?>
+]], [[
+(field) t.child: {
+    enabled?: false,
+    name: 'now',
+}]])
+
+TEST_HOVER([[
+local t = { [1000000] = 2, ok = false }
+return <?t?>
+]], [[
+local t: {
+    [1000000]: 2,
+    ok: false,
+}]])
+
+TEST_FRAME([[
+local t = {}
+consume(<?t?>)
+if flag then t.x = 1 end
+return <?t?>
+]], function (marks, uri, scope)
+    local first, last = marks['?'][1][1], marks['?'][2][1]
+    local vm = scope.vm
+    local ast = assert(vm.files[uri])
+    local read = assert(scope:getDocument(uri):findSnapshotNode(last, 'read'))
+    local value, complete = vm:evaluate(uri, read)
+    assert(complete and type(value) == 'table')
+    local function verify()
+        local _, ready = vm:withEvaluation(ls.vm.evaluateTableValue, uri, ast, value, nil, nil, read)
+        lt.assertEquals(ready, false)
+        lt.assertEquals(next(value), nil)
+    end
+    verify()
+    lt.assertEquals(ls.feature.hover(uri, last)?.items[1].label, 'local t: { x?: 1 }')
+    lt.assertEquals(ls.feature.hover(uri, first)?.items[1].label, 'local t: {}')
+    verify()
+end)
 
 TEST_HOVER([[
 ---@type string | integer
@@ -1912,7 +2043,7 @@ TEST_HOVER([[
 
 TEST_HOVER([[
 ---@alias <?Plain?> 1|2
-]], {})
+]], '(alias) Plain 展开为 1 | 2')
 
 TEST_HOVER([[
 ---@type A

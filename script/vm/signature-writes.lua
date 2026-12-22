@@ -1,9 +1,10 @@
 local guide = require 'parser.guide'
 
----@alias VM.WriteEffect { uri: Uri, node: integer, name?: string, receiver: integer, key?: integer, fixed?: string, value?: integer, expression: integer }
+---@alias VM.WriteEffect { uri: Uri, node: integer, name?: string, receiver: integer, key?: integer, fixed?: string, element?: true, value?: integer, expression: integer }
 ---@class VM.Signature
 ---@field effects? VM.WriteEffect[]
 ---@class VM.Graph
+---@field arrayCalls? table<integer, table<integer, integer>>
 ---@field callWrites? table<integer, VM.FieldWrite[]>
 ---@field definiteCalls? table<VM.FieldWrite, boolean>
 ---@field confirmedGlobals? table<integer, VM.FieldWrite>
@@ -32,9 +33,11 @@ function ls.vm.signatureWrites(uri, ast, group, params)
             if target and value and ast.data[key] then
                 effects = effects or {}
                 local slot = positions[ast.data[key]]
+                local element = ast.kind[key] == 'cat-write-element'
                 effects[#effects+1] = {
                     uri = uri, node = node, receiver = target,
-                    key = slot, fixed = not slot and ast.data[key] or nil,
+                    key = slot, fixed = not element and not slot and ast.data[key] or nil,
+                    element = element or nil,
                     value = ast.kind[value] == 'cat-name' and positions[ast.data[value]] or nil,
                     expression = value,
                 }
@@ -42,6 +45,42 @@ function ls.vm.signatureWrites(uri, ast, group, params)
         end
     end
     return effects
+end
+
+local function collectShapes(list, uri, ast, graph, fn, annotation, nodes)
+    local receivers = {}
+    local function collect(param, overload)
+        local params = {}
+        while param do
+            local key = overload and ast.first[param] or param
+            local name
+            if not overload or ast.kind[key] == 'cat-entry-name' then name = ast.data[key] end
+            params[#params+1] = { name = name, type = 'any' }
+            param = ast.next[param]
+        end
+        for _, effect in ipairs(ls.vm.signatureWrites(uri, ast, nodes, params) or {}) do
+            if effect.element then
+                if not effect.value or receivers[effect.receiver] then goto continue end
+                receivers[effect.receiver] = true
+            elseif overload then
+                goto continue
+            end
+            effect.name = graph.functionNames[fn]
+            list[#list+1] = effect
+            ::continue::
+        end
+    end
+    collect(ast.first[ast.first[fn]], false)
+    local current = annotation
+    while current and ast.annotationGroups[current] == ast.annotationGroups[annotation] do
+        if ast.kind[current] == 'cat-overload' then
+            local signature = ast.first[current]
+            local group = ast.first[signature]
+            while group and ast.kind[group] ~= 'cat-params' do group = ast.next[group] end
+            if group then collect(ast.first[group], true) end
+        end
+        current = ast.next[current]
+    end
 end
 
 local function shapes(vm)
@@ -61,16 +100,7 @@ local function shapes(vm)
         for fn, annotation in pairs(graph.signatures) do
             local nodes = groups[ast.annotationGroups[annotation]]
             if nodes and ast.kind[fn] == 'function' then
-                local params = {}
-                local param = ast.first[ast.first[fn]]
-                while param do
-                    params[#params+1] = { name = ast.data[param], type = 'any' }
-                    param = ast.next[param]
-                end
-                for _, effect in ipairs(ls.vm.signatureWrites(uri, ast, nodes, params) or {}) do
-                    effect.name = graph.functionNames[fn]
-                    list[#list+1] = effect
-                end
+                collectShapes(list, uri, ast, graph, fn, annotation, nodes)
             end
         end
     end
@@ -156,6 +186,20 @@ function ls.vm.prepareSignatureWrites(vm, ast, graph)
         local name = candidateName(ast, graph, ast.first[call])
         for _, effect in ipairs(candidates) do
             if not matchesName(vm, name, effect) then goto continue end
+            if effect.element then
+                if not argument(ast, call, 2) then goto continue end
+                local receiver = argument(ast, call, effect.receiver)
+                local binding = ast.kind[receiver] == 'read' and graph.definitions[receiver]
+                local init = binding and graph.declaredInitializers[binding]
+                if ast.kind[init] == 'table' and not ast.first[init] then
+                    local arrays = graph.arrayCalls or {}
+                    local slots = arrays[call] or {}
+                    slots[effect.receiver] = binding
+                    arrays[call] = slots
+                    graph.arrayCalls = arrays
+                end
+                goto continue
+            end
             local receiver, key, value = writeArguments(ast, call, effect)
             if receiver then
                 local _, finish = guide.getRange(ast, call)

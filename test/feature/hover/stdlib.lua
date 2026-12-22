@@ -37,6 +37,12 @@ if count then
     local <?part?> = cap:sub(1)
     local <?joined?> = cap .. '-'
 end
+local <?names?> = {}
+table.insert(names, 'Lua')
+local insert = table.insert
+local rows = {}
+insert(rows, 1, { id = 42 })
+local <?id?> = rows[1].id
 ]], function (marks, uri, scope)
     scope.config:set(scope.uri, 'Lua.runtime.version', 'Lua 5.5')
     scope:buildRoots({})
@@ -58,6 +64,7 @@ end
         "first: 'b'", "second: nil", "middle: 'ok'",
         'size: 3', 'byte: 98', 'point: 20013', 'value: 43',
         'before: number | nil', 'after: number', 'part: string', 'joined: string',
+        'names: string[]', 'id: integer',
     } do
         local hover = assert(ls.feature.hover(uri, marks['?'][i][1]))
         assert(hover.value:find(label, 1, true), hover.value)

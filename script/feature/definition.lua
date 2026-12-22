@@ -1,4 +1,7 @@
 local guide = require 'parser.guide'
+local navigation = require 'feature.navigation'
+local declarationKinds = navigation.declarationKinds
+local classMemberKinds = navigation.fieldKinds
 
 ---@class Feature.Definition.Param
 ---@field uri Uri
@@ -17,13 +20,6 @@ local providers = ls.feature.helper.providers()
 
 ---@type fun(param: Feature.Definition.Param): integer?
 local findLexicalNode
-
-local classMemberKinds = {
-    ['field'] = true,
-    ['safe-field'] = true,
-    ['method'] = true,
-    ['safe-method'] = true,
-}
 
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
@@ -390,7 +386,7 @@ local typeKinds = {
     ['cat-entry-name'] = true,
 }
 
---- 查询类成员的注解声明位置。
+--- 查询局部变量、形参或类成员的声明位置。
 ---@async
 ---@param uri Uri
 ---@param offset integer
@@ -400,9 +396,19 @@ function ls.feature.declaration(uri, offset)
     if not snapshot or not document or not scope then
         return {}
     end
-    for _, kind in ipairs { 'field', 'safe-field', 'method', 'safe-method' } do
-        local node = document:findSnapshotNode(offset, kind)
-        if node then
+    for _, node in ipairs(ls.feature.helper.collectSources(snapshot, offset)) do
+        local kind = snapshot.kind[node]
+        if kind == 'read' or declarationKinds[kind] then
+            local graph = scope.vm:getBindings(uri)
+            local binding = declarationKinds[kind] and node or graph?.definitions[node]
+            if binding and graph?.localOwners[binding] then
+                return { {
+                    uri = uri,
+                    range = { guide.getRange(snapshot, binding) },
+                    originRange = { guide.getRange(snapshot, node) },
+                } }
+            end
+        elseif classMemberKinds[kind] then
             local declarations = scope.vm:getClassFieldNavigation(uri, node)
             local results = {}
             ls.feature.helper.pushNavigationSources(scope.vm, uri, node, declarations, function (location)
@@ -597,12 +603,6 @@ local function eachValueSource(value, includeTypeSources, callback, namedTypes)
         end
     end
 end
-
-local declarationKinds = {
-    ['name']         = true,
-    ['param']        = true,
-    ['vararg-param'] = true,
-}
 
 --- 查询读点的类型声明，保留普通别名，透明模块沿导出类型跳转。
 ---@async

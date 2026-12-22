@@ -569,6 +569,8 @@ function lazyrequire(name) end
     local selected = assert(ls.feature.rename.target(scope, assert(document.ast), document.text, assert(document.text:find('Lua.ModName', 1, true))))
     local edits = assert(ls.feature.rename.locations(scope, loader, selected, 'ProjectName', ls.task.create()))
     lt.assertEquals(#edits, 2)
+    local qualified = assert(ls.feature.rename.locations(scope, loader, selected, 'Project.ModName', ls.task.create()))
+    lt.assertEquals(qualified, edits)
     for _, edit in ipairs(edits) do
         lt.assertEquals(edit.uri, loader)
     end

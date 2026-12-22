@@ -1,5 +1,7 @@
 local guide = require 'parser.guide'
 local docs = require 'feature.documentation'
+local generic = require 'vm.generic'
+local linkedDescription = require 'feature.hover.linked'
 
 ---@type table<string, true>
 local fieldKinds = {
@@ -386,14 +388,15 @@ end
 ---@param param Feature.Hover.Context
 ---@param value? VM.Value
 ---@param instance? boolean
-local function pushClassView(items, param, value, instance)
+---@param title? string
+local function pushClassView(items, param, value, instance, title)
     local vm = param.vm
     local abstract = ls.vm.asType(value)
     local classes = abstract?.classes
     if not classes then
         return
     end
-    local name = abstract?.type or '?'
+    local name = title or abstract?.type or '?'
     if param.preview.fields == 0 then
         if not instance then items[#items+1] = { label = '(class) ' .. name } end
         return
@@ -455,7 +458,8 @@ end
 ---@param value? VM.Value
 ---@param preview Feature.Hover.Preview
 ---@param direct? boolean
-local function pushAliasView(items, value, preview, direct)
+---@param title? string
+local function pushAliasView(items, value, preview, direct, title)
     local abstract = ls.vm.asType(value)
     local aliases = abstract?.aliases
     if not aliases then
@@ -484,7 +488,7 @@ local function pushAliasView(items, value, preview, direct)
     end
     items[#items+1] = {
         label = (direct and '(alias) {} 展开为 {}' or '(alias) {} = {}') % {
-            abstract?.type or '?',
+            title or abstract?.type or '?',
             preview:compact(expanded, true, direct and 0 or 1),
         },
     }
@@ -623,10 +627,6 @@ local function annotationItems(param, nodeId)
     local kind = ast.kind[nodeId]
     ---@type Feature.Hover.Item[]
     local items = {}
-    if kind == 'cat-entry-name' then
-        items[1] = { label = '(enum) ' .. ast.data[nodeId] }
-        return items
-    end
     if kind == 'cat-see-name' then
         local name = ast.data[nodeId]
         if type(name) == 'string' then
@@ -650,15 +650,68 @@ local function annotationItems(param, nodeId)
         end
         return items
     end
+    local nameNode = kind == 'cat-alias' and generic.declarationBody(ast, nodeId) or nodeId
+    local name = ast.data[nameNode]
+    local declarations, isClass = vm:getTypeDeclarations(uri, name)
+    local source, declaration
     if kind == 'cat-name' then
-        local value, complete = ls.vm.evaluateType(vm, uri, nodeId)
-        if not complete then
-            return items
-        end
-        pushClassView(items, param, value)
-        pushAliasView(items, value, param.preview, true)
-        return items
+        source, declaration = declarations[1]?.uri, declarations[1]?.node
+    else
+        source, declaration = uri, nodeId
     end
+    if not source or not declaration then return items end
+    local target = assert(vm.files[source])
+    local document = param.scope.documents[source]
+    local text = document?.ast == target and document?.text or nil
+    local group, body
+    if isClass then
+        group = generic.declarationBody(target, declaration)
+    else
+        group, body = generic.genericAliasBody(target, declaration)
+    end
+    if kind == 'cat-alias' and (target.kind[body] == 'cat-enum-values' or target.kind[body] == 'cat-enum-keys') then
+        items[1] = { label = '(enum) ' .. name }
+    else
+        local expression = nameNode
+        for _, node in ipairs(param.sources) do
+            if ast.kind[node] == 'cat-generic' and ast.first[node] == nameNode then
+                expression = node
+                break
+            end
+        end
+        if expression ~= nameNode then
+            local start, finish = guide.getRange(ast, expression)
+            local title = param.document.text:sub(start + 1, finish)
+            local value, complete = ls.vm.evaluateType(vm, uri, expression)
+            if complete then
+                if isClass then
+                    pushClassView(items, param, value, nil, title)
+                else
+                    pushAliasView(items, value, param.preview, true, title)
+                end
+            end
+        elseif not isClass and not group then
+            local value, complete = ls.vm.evaluateNamedType(vm, uri, name)
+            if complete then pushAliasView(items, value, param.preview, true) end
+        end
+        if not items[1] then
+            local title = name
+            if text and target.kind[group] == 'cat-generics' then
+                local start, finish = guide.getRange(target, group)
+                title = title .. text:sub(start + 1, finish)
+            end
+            if isClass then
+                pushClassView(items, param, ls.vm.createType(name, declarations), nil, title)
+            else
+                if text and body and target.kind[body] ~= 'cat-tail' then
+                    local start, finish = guide.getRange(target, body)
+                    title = title .. ' = ' .. text:sub(start + 1, finish)
+                end
+                items[1] = { label = '(alias) ' .. title }
+            end
+        end
+    end
+    items[1].description = docs.typeDescription(param.scope, source, declaration)
     return items
 end
 
@@ -724,8 +777,9 @@ local function fieldItems(param, nodeId)
         end
         value = ls.vm.displayValue(value)
         local name = fieldName(ast, document, nodeId, fieldNode, value)
+        local typeText = param.preview:viewRead(vm, uri, fieldNode, value, complete)
         items[1] = {
-            label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, param.preview:view(value, complete) },
+            label = '{} {}: {}' % { fieldPrefix(graph, ast, vm, uri, fieldNode), name, typeText },
         }
         if complete then
             pushSignatures(items, value, param, fieldNode, candidate)
@@ -756,8 +810,9 @@ local function nameItems(param, nodeId)
     local items = {}
     local value, complete, name
     local declaration
+    local localWrite = graph.localWriteTargets[nodeId]
     if kind == 'read' then
-        if graph.globalWrites?[nodeId] then
+        if graph.globalWrites?[nodeId] or localWrite then
             value, complete = vm:evaluateDeclaration(uri, nodeId)
         else
             value, complete = vm:evaluateForNavigation(uri, nodeId)
@@ -801,11 +856,14 @@ local function nameItems(param, nodeId)
             prefix = 'local'
         end
     end
-    if not complete and declaration then
+    if not complete and declaration and not localWrite then
         local preview = vm:getIndexReadPreview(uri, declaration)
         if preview ~= nil then value, complete = preview, true end
     end
-    local classNode = graph.classTypes?[declaration or nodeId]
+    local classNode = not localWrite and graph.classTypes?[declaration or nodeId]
+    if kind == 'name' and graph.arrayPlans?[nodeId] then
+        value = vm:withEvaluation(ls.vm.arrayAtRead, uri, graph, nodeId) or value
+    end
     value = ls.vm.displayValue(value)
     if classNode and complete and graph.implicitMethodReads[nodeId] then
         local instance = ls.vm.asType(value)
@@ -814,18 +872,15 @@ local function nameItems(param, nodeId)
         end
     end
     local typeText
-    if not classNode and kind == 'read' and not graph.globalWrites?[nodeId]
-    and complete and type(value) == 'table' and getmetatable(value) == nil
-    and not ls.vm.isFunctionSignature(value) then
-        local view, ready = vm:withEvaluation(ls.vm.evaluateTableValue, uri, ast, value, nil, nil, nodeId)
-        typeText = param.preview:view(view, ready, true)
-    elseif classNode and ast.data[classNode] then
+    if classNode and ast.data[classNode] then
         typeText = ast.data[classNode]
+    elseif kind == 'read' and not graph.globalWrites?[nodeId] and not localWrite or kind == 'name' and not complete then
+        typeText = param.preview:viewRead(vm, uri, nodeId, value, complete)
     else
         typeText = param.preview:view(value, complete)
     end
     local declaredType = graph.declaredTypes[declaration or nodeId]
-    if complete and not classNode and declaredType
+    if complete and not localWrite and not classNode and declaredType
     and ast.kind[declaredType] == 'cat-generic' then
         local key, mappedValue = ls.vm.indexTableNodes(ast, declaredType)
         if key and mappedValue then
@@ -840,6 +895,10 @@ local function nameItems(param, nodeId)
         label = '{} {}: {}' % { prefix, name, typeText }
     end
     items[1] = { label = label }
+    local read = graph.flowReads[nodeId]
+    if read and (read.implies or read.impliedBy or read.tagTest or read.callComparisons) then
+        items[1].description = linkedDescription(param, read, name)
+    end
     if complete then
         pushSignatures(items, value, param, nodeId)
     end
@@ -870,7 +929,7 @@ local function registerHover(kinds, collect)
 end
 
 registerHover({ string = true, integer = true, float = true }, literalItems)
-registerHover({ ['cat-name'] = true, ['cat-entry-name'] = true, ['cat-see-name'] = true }, annotationItems)
+registerHover({ class = true, ['cat-name'] = true, ['cat-alias'] = true, ['cat-see-name'] = true }, annotationItems)
 registerHover({ ['function'] = true }, functionItems)
 registerHover({ ['field-name'] = true }, fieldItems)
 registerHover({
@@ -900,11 +959,11 @@ ls.feature.provider.hover(function (param, action)
         text = tostring(text)
     end
     local source = ls.feature.sourceNode(param.snapshot, param.document.text, node)
+    ---@type string|Feature.Hover.Item?
     local item = callback(ls.feature.helper.customArgumentContext(param.scope, param.uri, text, nil, source))
     if type(item) == 'string' then
-        item = { label = '模块', description = item }
-    end
-    if item then
+        action.push({ label = '模块', description = item })
+    elseif item then
         action.push(item)
     end
 end)

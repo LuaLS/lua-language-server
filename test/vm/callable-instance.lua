@@ -25,6 +25,31 @@ assert(ready and ls.vm.isSignature(fallback))
 lt.assertEquals(#fallback.parameters, 0)
 lt.assertEquals(fallback.returns[1].type, 'Empty')
 
+do
+    local classes = [[
+---@class Registered: Base
+---@field __init? fun(self: any, ...)
+---@class Base
+---@field(protected, package) __getter table
+---@declareclass name: Base
+---@param name string
+function Class(name) end
+local Empty = Class 'Empty'
+local Node = Class 'Node'
+---@param onDel function
+function Node:__init(onDel) end
+]]
+    local plain, ok = constructor(classes, "Empty, '__init', fun(): Empty")
+    assert(ok and ls.vm.isSignature(plain))
+    lt.assertEquals(#plain.parameters, 0)
+    local node, found = constructor(classes, "Node, '__init', fun(): Node")
+    assert(found and ls.vm.isSignature(node))
+    lt.assertEquals(#node.parameters, 1)
+    lt.assertEquals(node.parameters[1].name, 'onDel')
+    lt.assertEquals(node.parameters[1].type, 'function')
+    lt.assertEquals(node.returns[1].type, 'Node')
+end
+
 local function incomplete(declarations, parameters)
     local value, complete = constructor(declarations, parameters)
     assert(not complete, declarations .. ' ' .. ls.vm.viewValue(value))

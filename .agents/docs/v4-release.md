@@ -6,10 +6,12 @@
 
 ## 预览与默认分支安排
 
-- 扩展和服务端共用版本号。`4.0.0` 起的 `4.0.x` 用于预览，正式版从 `4.1.0` 开始。预览阶段向 Visual Studio Marketplace 预发布通道和扩展仓库的 GitHub Pre-release 提供相同的五个 VSIX。GitHub Latest 和 Open VSX 保留正式版。服务端推送代码，不打版本标签、不发布 GitHub Release。
+- 扩展和服务端共用版本号。`4.0.0` 起的 `4.0.x` 用于预览，正式版从 `4.1.0` 开始。预览阶段向 Visual Studio Marketplace 预发布通道和扩展仓库的 GitHub Pre-release 提供相同的各平台 VSIX。GitHub Latest 和 Open VSX 保留正式版。服务端推送代码，不打版本标签、不发布 GitHub Release。
 - [x] 两个仓库的默认分支已切到 `main`，保留 `master` 维护 V3。服务端保留 `4.0.0` 供已有手册链接访问，扩展从 `codex/v4-release` 原生改名并更新工作流和文档。切换时服务端 `main` 受保护，扩展 `main` 沿用原分支设置，未启用分支保护。
 - [x] [扩展 `a7c5ab2` 五平台构建](https://github.com/LuaLS/vscode-lua/actions/runs/50764184190)通过，锁定服务端 `ea9916fe0`。打包时生成 80 项窗口设置、英中各 124 条译文、两份目录 Schema 和 38 条语义着色映射。解包后重新生成并比对，缺项或不一致时停止发布。
 - [x] [`v4.0.0-preview` 标签任务](https://github.com/LuaLS/vscode-lua/actions/runs/50765146815)发布到 [Marketplace](https://marketplace.visualstudio.com/items?itemName=sumneko.lua)。首次从该任务提取五个 VSIX 发布到[扩展 GitHub Pre-release](https://github.com/LuaLS/vscode-lua/releases/tag/v4.0.0-preview)。逐个平台下载两个渠道的包，核对 SHA-256 一致，版本均为 `4.0.0` 且带有预发布标记。GitHub Latest 与 Open VSX 仍为 `3.19.4`。扩展 `235300b` 已接入后续预览标签自动发布到 GitHub 的步骤。
+- [x] [`v4.0.1-preview` 标签任务](https://github.com/LuaLS/vscode-lua/actions/runs/51078381658)使用扩展 `486a784` 和服务端 `415f2442b`。Windows x64、Linux x64 / ARM64、macOS Intel 通过包内测试并发布。从两个渠道下载四对 VSIX，逐一验证 SHA-256 相同、预发布标记正确、服务端版本与两份更新日志一致。GitHub 未能为 macOS ARM64 分配运行器，本次未发布该平台。标签推送后已在主分支恢复五个平台。
+- [x] 从下一个标签开始，预览版与正式版均由[扩展工作流](https://github.com/LuaLS/vscode-lua/blob/main/.github/workflows/build.yml)按平台独立构建、验包和发布。各平台共用一个 GitHub Release。一个平台排队或失败不阻塞其他平台，允许短时间存在版本差异。重跑失败的平台，无需重推标签。操作见[扩展发布手册](https://github.com/LuaLS/vscode-lua/blob/main/package/README.md)。
 
 ## 新闻和手册
 

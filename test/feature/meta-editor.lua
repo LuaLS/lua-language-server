@@ -1,4 +1,30 @@
 TEST_FRAME([=[
+--[[@@@diagnostic count-args
+for call in callsWithTag('Test') do
+    local min, max = call:argCount()
+end
+]]
+]=], function (_, uri, scope)
+    local text = scope:getDocument(uri).text
+    local offset = assert(text:find('argCount', 1, true))
+    local previous = ls.locale.resolve()
+    for language, expected in pairs { ['en-us'] = 'loop limit', ['zh-cn'] = '循环上限' } do
+        ls.locale.select(language)
+        local hover = assert(ls.feature.hover(uri, offset)).value
+        local help
+        for _, item in ipairs(ls.feature.completion(uri, offset)) do
+            if item.label == 'argCount' then
+                help = item.documentation
+                break
+            end
+        end
+        ls.locale.select(previous)
+        assert(hover:find('math.huge', 1, true) and hover:find(expected, 1, true), hover)
+        lt.assertEquals(help, assert(hover:match('\n```\n(.+)$')))
+    end
+end)
+
+TEST_FRAME([=[
 local outside = 1
 --[[@@@function(local) plus(amount: integer)
 local temp = amount

@@ -44,6 +44,36 @@ check('return', '')
 check('return nil, false', '\n  -> nil\n  2. false')
 
 TEST_FRAME([[
+---@param t table
+local function inspect(t) end
+<?inspect?>({})
+]], function (marks, uri)
+    local _, level = ls.feature.helper.hoverAtLevel(uri, marks['?'][1][1], 1)
+    assert(level < 2)
+end)
+
+TEST_FRAME([[
+---@param (readonly) t table
+---@param (readonly, deferred) ... any
+local function inspect(t, ...) end
+<?inspect?>({}, 1)
+]], function (marks, uri, scope)
+    local offset = marks['?'][1][1]
+    local doc = assert(scope:getDocument(uri))
+    local hover = assert(ls.feature.hover(uri, offset))
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, offset + 8))
+    for _, label in ipairs { hover.value, help.signatures[1].label } do
+        assert(label:find('function inspect(t: table, ...: any)', 1, true), label)
+    end
+    local compact = assert(ls.feature.helper.hoverAtLevel(uri, offset, 0))
+    assert(not compact.value:find('(readonly', 1, true) and not compact.value:find('(deferred', 1, true))
+    local _, level = ls.feature.helper.hoverAtLevel(uri, offset, 1)
+    lt.assertEquals(level, 2)
+    local expanded = assert(ls.feature.helper.hoverAtLevel(uri, offset, 2))
+    assert(expanded.value:find('function inspect((readonly) t: table, (readonly, deferred) ...: any)', 1, true), expanded.value)
+end)
+
+TEST_FRAME([[
 ---@param (deferred) f fun()
 local function schedule(f) end
 <?schedule?>(function () end)
@@ -53,8 +83,14 @@ local function schedule(f) end
     local hover = assert(ls.feature.hover(uri, offset))
     local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), doc.text, offset + 9))
     for _, label in ipairs { hover.value, help.signatures[1].label } do
-        assert(label:find('function schedule((deferred) f: ', 1, true), label)
+        assert(label:find('function schedule(f: ', 1, true), label)
     end
+    local compact = assert(ls.feature.helper.hoverAtLevel(uri, offset, 0))
+    assert(not compact.value:find('(readonly', 1, true) and not compact.value:find('(deferred', 1, true))
+    local _, level = ls.feature.helper.hoverAtLevel(uri, offset, 1)
+    lt.assertEquals(level, 2)
+    local expanded = assert(ls.feature.helper.hoverAtLevel(uri, offset, 2))
+    assert(expanded.value:find('function schedule((deferred) f: ', 1, true), expanded.value)
 end)
 
 TEST_FRAME([[

@@ -140,6 +140,25 @@ for _, example in ipairs {
 end
 
 for _, example in ipairs {
+    { 'while not done ', 'then', 'do' },
+    { 'for i = 1, 10 ', 'then', 'do' },
+    { 'for k, v in iter() ', 'then', 'do' },
+    { 'if ok ', 'do', 'then' },
+    { 'if ok then f() elseif retry ', 'do', 'then' },
+} do
+    local prefix, wrong, expected = table.unpack(example)
+    local suffix = '\n    local x = 1\n    use(x)\nend\nreturn done'
+    local recovered = parser.parse(prefix .. wrong .. suffix)
+    local valid = parser.parse(prefix .. expected .. suffix)
+    lt.assertEquals(valid.errors, {})
+    lt.assertEquals(#recovered.errors, 1, prefix)
+    expectError(recovered, 1, 'expected-' .. expected, prefix, wrong)
+    for _, key in ipairs { 'kind', 'first', 'next', 'data' } do
+        lt.assertEquals(recovered[key], valid[key], prefix .. key)
+    end
+end
+
+for _, example in ipairs {
     { 'local ', '中文', '', 'unicode-name' },
     { [[s = ']], [[\c]], [[']], 'invalid-string-escape' },
     { 't = {1 ', '2', '}', 'expected-table-separator' },

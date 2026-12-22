@@ -122,12 +122,15 @@ accept((pair()))
 accept(pair(), 0)
 accept(none())
 accept(maybe(unknown))
+accept(nil)
+accept(1, (...))
 accept(0, ...)
 ]])
     local iter = env.callsWithTag('Test')
     local function check(low, high)
         local call = iter()
         local min, max = call:argCount()
+        lt.assertEquals(math.type(min), 'integer', call.code)
         lt.assertEquals(min, low, call.code)
         lt.assertEquals(max, high, call.code)
         assert(not call:arg(0))
@@ -145,8 +148,32 @@ accept(0, ...)
     check(0, 0)
     local maybe = check(1, 2)
     assert(maybe:arg(2).code == 'maybe(unknown)')
+    local explicit = check(1, 1)
+    local empty = assert(explicit:arg(1))
+    assert(empty.complete and empty.value == nil and empty.code == 'nil')
+    local single = check(2, 2)
+    lt.assertEquals(single:arg(2).code, '(...)')
     local open = check(1, math.huge)
     assert(open:arg(10).code == '...' and not iter())
+end
+
+do
+    local env = setup([[
+---@tag Test
+local function accept(...) end
+---@type fun(t: integer[]): ...integer[]
+local unpack
+---@type integer[]
+local list
+accept(1, 'prefix', unpack(list))
+]])
+    local call = assert(env.callsWithTag('Test')())
+    local low, high = call:argCount()
+    lt.assertEquals(low, 2)
+    lt.assertEquals(high, math.huge)
+    lt.assertEquals(call:arg(1).value, 1)
+    lt.assertEquals(call:arg(2).value, 'prefix')
+    lt.assertEquals(call:arg(10).code, 'unpack(list)')
 end
 
 do

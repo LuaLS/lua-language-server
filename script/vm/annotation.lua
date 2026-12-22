@@ -305,11 +305,16 @@ function ls.vm.intersectTypes(left, right, seen)
     return intersectTypes(left, right, seen, {})
 end
 
---- 求两个注解类型的差集，保留无法确认应移除的成员。
+local function keepMember(member, excluded)
+    local kind = ls.vm.asType(member)?.type
+    return kind == 'any' or kind == 'unknown' or ls.vm.isSubtype(member, excluded) ~= true
+end
+
 ---@param left VM.Value?
 ---@param right VM.Value?
+---@param seen? table<Uri, table<integer, true?>>
 ---@return VM.Value?
-function ls.vm.subtractTypes(left, right)
+local function subtractTypes(left, right, seen)
     local leftType = ls.vm.asType(left)
     local rightType = ls.vm.asType(right)
     if leftType?.type == 'never' then
@@ -334,9 +339,23 @@ function ls.vm.subtractTypes(left, right)
     local remaining = ls.vm.createUnion()
     for index = 1, sourceMembers.n do
         local member = sourceMembers[index]
-        local memberType = ls.vm.asType(member)
-        if memberType?.type == 'any' or memberType?.type == 'unknown'
-        or ls.vm.isSubtype(member, right) ~= true then
+        if ls.vm.asType(member)?.aliases then
+            local expanded, complete = ls.vm.expandAliases(member, seen)
+            local parts = complete and ls.vm.asUnion(expanded)
+            if parts then
+                local filtered = ls.vm.createUnion()
+                for _, part in parts:each() do
+                    if keepMember(part, right) then filtered:add(part) end
+                end
+                if filtered.n == parts.n then
+                    remaining:add(member)
+                elseif filtered.n > 0 then
+                    remaining:add(filtered:result())
+                end
+            elseif not complete or keepMember(expanded, right) then
+                remaining:add(member)
+            end
+        elseif keepMember(member, right) then
             remaining:add(member)
         end
     end
@@ -344,6 +363,14 @@ function ls.vm.subtractTypes(left, right)
         return ls.vm.createType('never')
     end
     return remaining:result()
+end
+
+--- 求两个注解类型的差集，保留无法确认应移除的成员。
+---@param left VM.Value?
+---@param right VM.Value?
+---@return VM.Value?
+function ls.vm.subtractTypes(left, right)
+    return subtractTypes(left, right)
 end
 
 ---@alias VM.RecordFieldNode { name: string, nameNode: integer, type: integer, optional?: true }
@@ -375,20 +402,54 @@ function ls.vm.indexTableFieldNodes(ast, nodeId)
     end
 end
 
---- 取得单索引表的键和值节点。
+---@param vm VM
+---@param uri Uri
+---@param name string
+---@return boolean
+local function isIndexAlias(vm, uri, name)
+    local cache = vm.indexAliases?[name]
+    if cache and cache[uri] ~= nil then return cache[uri] end
+    local declarations, isClass, pending = vm:getTypeDeclarations(uri, name, true)
+    if pending then return false end
+    local direct = false
+    if not isClass and #declarations == 1 then
+        local alias = declarations[1]
+        local source = assert(vm.files[alias.uri])
+        local _, body = generic.genericAliasBody(source, alias.node)
+        local key, value = ls.vm.indexTableNodes(source, body)
+        if key and value and source.data[source.first[body]] == 'index'
+        and source.kind[key] == 'cat-name' and source.kind[value] == 'cat-name' then
+            local params = generic.genericAliasDeclarations(vm, uri, name, 2, declarations)?[1]
+            if params and not params.constraints and not params.defaults then
+                local k, v = params.parameters[1], params.parameters[2]
+                direct = k ~= v and source.data[key] == k and source.data[value] == v
+            end
+        end
+    end
+    if not cache then
+        cache = {}
+        vm.indexAliases = vm.indexAliases or {}
+        vm.indexAliases[name] = cache
+    end
+    cache[uri] = direct
+    return direct
+end
+
+--- 取得单索引表的键和值节点，有声明上下文时也匹配基础类型的索引别名。
 ---@param ast LuaParser.Ast
 ---@param nodeId? integer
+---@param vm? VM
+---@param uri? Uri
 ---@return integer? key
 ---@return integer? value
-function ls.vm.indexTableNodes(ast, nodeId)
+function ls.vm.indexTableNodes(ast, nodeId, vm, uri)
     if ast.kind[nodeId] == 'cat-generic' then
         local name = ast.first[nodeId]
-        if ast.kind[name] == 'cat-name' and ast.data[name] == 'table' then
-            local key = ast.next[name]
-            local value = ast.next[key]
-            if key and value and not ast.next[value] then
-                return key, value
-            end
+        local key = ast.next[name]
+        local value = ast.next[key]
+        if vm and uri and key and value and not ast.next[value] and ast.kind[name] == 'cat-name'
+        and ls.vm.isBasicType(ast.data[name]) and isIndexAlias(vm, uri, ast.data[name]) then
+            return key, value
         end
         return
     end
@@ -733,11 +794,8 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             return nil, false
         end
         local name = ast.data[nameNode]
-        if name == 'table' then
-            local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId)
-            if not keyNode or not valueNode then
-                return nil, false
-            end
+        local keyNode, valueNode = ls.vm.indexTableNodes(ast, nodeId, vm, uri)
+        if keyNode and valueNode then
             local key, keyComplete = ls.vm.evaluateType(vm, uri, keyNode, seen, bindings, callUri, generics)
             if not keyComplete then
                 return nil, false
@@ -750,7 +808,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             result.declaredContainer = true
             return result, true
         end
-        local declarations, isClass, pending = vm:getTypeDeclarations(uri, name)
+        local declarations, isClass, pending = vm:getTypeDeclarations(uri, name, true)
         if pending then return nil, false end
         if isClass then
             local arguments = { n = 0 }
@@ -941,7 +999,7 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
             end
         end
         if kind == 'cat-subtract' then
-            return ls.vm.subtractTypes(left, right), true
+            return subtractTypes(left, right, seen), true
         end
         if kind == 'cat-intersection' and nodeId then
             local value, complete = ls.vm.intersectTypes(left, right, seen)

@@ -115,7 +115,7 @@ function io.tmpfile() end
 ---| nil         # ---#DESTAIL 'filetype.nil'
 
 ---#DES 'io.type'
----@param file any
+---@param (readonly) file any
 ---@return Lua.FileType
 ---@nodiscard
 function io.type(file) end

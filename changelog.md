@@ -28,6 +28,7 @@ For `n`, only `nil` is a guess. You can use `n` as an integer without a warning.
 * `CHANGED` Warnings now cover unopened files. Standard library version warnings now use `version-mismatch`.
 * `CHANGED` Type guards treat classes as tables by default. For native handles, inherit from `userdata`.
 * `NEW` LuaLS infers array types from appends. Checking a saved result can narrow the original argument.
+* `NEW` Mark table parameters `(readonly)` to catch writes. Expand the hover to see `(readonly)` and `(deferred)`.
 * `FIX` Fixed false warnings and bugs in hover, completion, navigation and workspace diagnostics.
 
 ## 4.0.0 (Preview)

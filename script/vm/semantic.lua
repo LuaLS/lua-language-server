@@ -269,6 +269,26 @@ local function hasDeclaredInput(vm, uri, graph, node)
     return false
 end
 
+---@param callee? VM.Value
+---@param index integer
+---@return boolean
+local function hasTruthAssertion(callee, index)
+    if ls.vm.isSignature(callee) then
+        ---@cast callee VM.Signature
+        return callee.narrowArguments?[index]?.truthy == true
+    end
+    if not ls.vm.isOverloadSet(callee) then
+        return false
+    end
+    ---@cast callee VM.OverloadSet
+    for _, signature in ipairs(callee.signatures) do
+        if not signature.narrowArguments?[index]?.truthy then
+            return false
+        end
+    end
+    return #callee.signatures > 0
+end
+
 ---@param vm VM
 ---@param uri Uri
 ---@param graph VM.Graph
@@ -283,6 +303,10 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
     end
     local ast = assert(vm.files[uri])
     for _, fact in ipairs(comparisons) do
+        if fact.assertion then
+            local assertion, ready = vm:evaluate(uri, assert(ast.first[fact.assertion]))
+            if not ready or not fact.argument or not hasTruthAssertion(assertion, fact.argument) then goto continue end
+        end
         local callee, complete = vm:evaluate(uri, assert(ast.first[fact.call]))
         if complete and ls.vm.isOverloadSet(callee)
         and (not fact.guard or ls.vm.isTerminalCall(vm, uri, fact.guard)) then
@@ -333,6 +357,7 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
                 end
             end
         end
+        ::continue::
     end
     return value
 end
@@ -451,26 +476,6 @@ local function applyCastReads(vm, uri, graph, nodeId, value)
         members:add(result)
     end
     return members:result(), true
-end
-
----@param callee? VM.Value
----@param index integer
----@return boolean
-local function hasTruthAssertion(callee, index)
-    if ls.vm.isSignature(callee) then
-        ---@cast callee VM.Signature
-        return callee.narrowArguments?[index]?.truthy == true
-    end
-    if not ls.vm.isOverloadSet(callee) then
-        return false
-    end
-    ---@cast callee VM.OverloadSet
-    for _, signature in ipairs(callee.signatures) do
-        if not signature.narrowArguments?[index]?.truthy then
-            return false
-        end
-    end
-    return #callee.signatures > 0
 end
 
 ---@param vm VM

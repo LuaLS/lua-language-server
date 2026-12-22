@@ -16,6 +16,118 @@ local function expect(text, expected)
     lt.assertEquals(ls.vm.viewValue(value), expected, text)
 end
 
+local recursive = [[
+local function build(depth, width)
+    if depth == 0 then return 1 end
+    local t = {}
+    for i = 1, width do
+        t[i] = build(depth - 1, width)
+    end
+    return t
+end
+local data = build(5, 8)
+local leaf = build(0, 8)
+]]
+expect(recursive .. 'return data', 'table')
+expect(recursive .. 'return leaf', '1')
+expect(recursive .. 'return build(0, missing())', '1')
+local second = [[
+local function pick(_, depth)
+    if depth == 0 then return 1 end
+    return 2
+end
+]]
+expect(second .. 'return pick(missing(), 0)', '1')
+expect(second .. 'local function pair() return 8, 0 end return pick(pair())', '1')
+
+local choose = [[
+local function choose(value)
+    if 'ok' ~= value then return false, 'missing' end
+    return true, 42
+end
+]]
+expect(choose .. "local _, x = choose('ok') return x", '42')
+expect(choose .. "local _, x = choose('bad') return x", '"missing"')
+expect(choose .. "---@type string\nlocal key\nlocal _, x = choose(key) return x", '"missing" | 42')
+expect(choose .. "local key = 'ok' return choose(key)", 'true')
+expect(choose:gsub("'ok'", "'no'") .. "return choose('ok')", 'false')
+expect(choose .. "return choose('ok')", 'true')
+expect([[
+local function f(v)
+    if v == false then return 2 end
+end
+return f(false)
+]], '2')
+expect([[
+local function f(v)
+    if v == false then return 2 end
+end
+local x = f(true)
+return x
+]], 'nil')
+expect([[
+local function f(v, other)
+    v = other
+    if v == 0 then return 2 end
+    return 3
+end
+return f(0, 1)
+]], '2 | 3')
+expect([[
+---@return integer
+local function f(v)
+    if v == 0 then return 2 end
+    return 3
+end
+return f(0)
+]], 'integer')
+expect([[
+local obj = {}
+function obj:read(v)
+    if v == -1 then return 2 end
+    return 3
+end
+return obj:read(-1)
+]], '2')
+
+expect([[
+local function pick(k, value)
+    if k == 'stop' then return 0, value end
+    if k == 'start' then return 1, value end
+    return 2, value
+end
+local code, data = pick('start', 'go')
+return data
+]], '"go"')
+expect([[
+local function pick(k, flag)
+    if k == 'stop' then return 0 end
+    if flag then return 1 end
+    return 2
+end
+---@type boolean
+local flag
+return pick('start', flag)
+]], '1 | 2')
+expect([[
+local function f(v)
+    local function reset() v = 0 end
+    reset()
+    if v == 0 then return 2 end
+    return 3
+end
+return f(1)
+]], '2 | 3')
+expect([[
+local function f(v)
+    if v == 'a' then return 2 end
+    return 3
+end
+---@type any
+local v
+return f(v)
+]], '2 | 3')
+
 local getter = [[
 local function get(data) return data.id end
 local a = get { id = 42 }

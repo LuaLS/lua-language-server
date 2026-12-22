@@ -402,15 +402,17 @@ end
 ---@param callee integer
 ---@param signatures VM.Signature[]
 ---@param position integer
+---@param test fun(vm: VM, signature: VM.Signature, position: integer): boolean
 ---@return boolean
-local function deferredOverload(context, uri, ast, callee, signatures, position)
-    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, position)
+local function overloadEffect(context, uri, ast, callee, signatures, position, test)
+    local incomplete = test == deferredSlot and position or nil
+    local call, complete = ls.vm.evaluateCallArguments(context, uri, ast, callee, incomplete)
     if not complete or not call or call.arguments.alternatives then return true end
-    call.contextArgument = position
+    call.contextArgument = incomplete
     local matches = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signatures, call)
     if not matches or #matches == 0 then return true end
     for _, match in ipairs(matches) do
-        if deferredSlot(context.vm, match, position) then return true end
+        if test(context.vm, match, position) then return true end
     end
     return false
 end
@@ -421,21 +423,90 @@ end
 ---@param callee integer
 ---@param position integer
 ---@param value? VM.Value
+---@param test fun(vm: VM, signature: VM.Signature, position: integer): boolean
 ---@return boolean
-local function deferredValue(vm, uri, ast, callee, position, value)
+local function argumentEffect(vm, uri, ast, callee, position, value, test)
     local callable = ls.vm.resolveCallable(vm, value)
-    if not callable then return false end
+    if not callable then return test ~= deferredSlot end
     local signatures = callable.signatures
-    if not signatures then return deferredSlot(vm, callable, position) end
-    local deferred
+    if not signatures then return test(vm, callable, position) end
+    local result
     for _, signature in ipairs(signatures) do
-        local current = deferredSlot(vm, signature, position)
-        if deferred ~= nil and deferred ~= current then
-            return vm:withEvaluation(deferredOverload, uri, ast, callee, signatures, position)
+        local current = test(vm, signature, position)
+        if result ~= nil and result ~= current then
+            return vm:withEvaluation(overloadEffect, uri, ast, callee, signatures, position, test)
         end
-        deferred = current
+        result = current
     end
-    return deferred == true
+    return result == true
+end
+
+---@param signature VM.Signature
+---@param slot integer
+---@return boolean
+local function writesSlot(signature, slot)
+    if not signature.effects then return false end
+    for _, effect in ipairs(signature.effects) do
+        if effect.receiver == slot then return true end
+    end
+    return false
+end
+
+local function canSkipWrite(vm, signature, position)
+    if ls.vm.hasImplicitReceiver(vm, signature) then position = position - 1 end
+    return not writesSlot(signature, position)
+end
+
+--- 只有所有匹配签名都承诺写入该实参时才认定调用违反只读约束。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param position integer
+---@return boolean
+function ls.vm.writesArgument(vm, uri, ast, callee, position)
+    local value, ready = vm:evaluate(uri, callee)
+    return ready and argumentEffect(vm, uri, ast, callee, position, value, canSkipWrite) == false
+end
+
+local function mayAddFields(vm, signature, position)
+    local slot = position
+    if ls.vm.hasImplicitReceiver(vm, signature) then slot = slot - 1 end
+    if slot > 0 and ls.vm.signatureParameterAt(signature, slot)?.readonly then return false end
+    return not writesSlot(signature, slot)
+end
+
+--- 仅在局部空表缺少字段时检查可达调用是否可能补充未知字段。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param receiver? integer
+---@return boolean
+function ls.vm.mayWriteTableArgument(context, uri, ast, receiver)
+    if ast.kind[receiver] ~= 'read' then return false end
+    local vm = context.vm
+    local plan = vm:getGraph(uri)?.tableArguments?[receiver]
+    while plan do
+        for index, step in ipairs(plan.steps) do
+            if plan.mask & (1 << (index - 1)) == 0 then goto continue end
+            local callee, position = step.callee, step.position
+            local value, complete = ls.vm.evaluateNode(context, uri, callee)
+            if not complete then return true end
+            local expanded, resolved = ls.vm.expandAliases(value)
+            if not resolved then return true end
+            local union = ls.vm.asUnion(expanded)
+            if union then
+                for member in union:each() do
+                    if member and argumentEffect(vm, uri, ast, callee, position, member, mayAddFields) then return true end
+                end
+            elseif argumentEffect(vm, uri, ast, callee, position, expanded, mayAddFields) then
+                return true
+            end
+            ::continue::
+        end
+        plan = plan.previous
+    end
+    return false
 end
 
 --- 按调用实际匹配的形参检查内联回调是否可能延迟执行。
@@ -452,9 +523,9 @@ function ls.vm.isDeferredCallback(vm, uri, site)
     local expanded, resolved = ls.vm.expandAliases(value)
     if not resolved then return false end
     local union = ls.vm.asUnion(expanded)
-    if not union then return deferredValue(vm, uri, ast, site.callee, position, expanded) end
+    if not union then return argumentEffect(vm, uri, ast, site.callee, position, expanded, deferredSlot) end
     for _, member in union:each() do
-        if member and deferredValue(vm, uri, ast, site.callee, position, member) then return true end
+        if member and argumentEffect(vm, uri, ast, site.callee, position, member, deferredSlot) then return true end
     end
     return false
 end

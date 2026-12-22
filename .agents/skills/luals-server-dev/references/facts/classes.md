@@ -300,6 +300,23 @@
 - 代码：`script/vm/global-preference.lua`、`script/vm/environment-field.lua`、`script/vm/ast.lua`。
 - 状态：定向测试和 Insiders 会话复查通过。
 
+## 挂到类字段后继续填充的局部表（2026-12-22）
+
+- 断言：方法先把局部表挂到类字段再填充，外部读取已知键得到具体值。未列出的键返回 `any` 和 `unknown`。局部读取看不到未来写入。
+- 证据：`test/vm/class-table.lua`、`test/feature/diagnostic/class-return.lua`。
+- 实测：utility 的 `test/sandbox.lua` 四处读取 `RESULTS` 不再报告未定义字段，`math.abs` 可补全。
+- 反例：显式字段、局部类型声明、局部重绑和其他表的写入均不打开该表。撤回后续写入后恢复 `missing`，释放求值缓存后重新查询保留嵌套字段。
+- 代码：`script/vm/class-table.lua`、`script/vm/class-field.lua`、`script/vm/field.lua`。
+- 状态：成立。
+
+## 模块闭包读取外部回调（2026-12-22）
+
+- 断言：闭包读取未注解模块表上未提供的 `watch` 时，VM 返回 `any` 和 `unknown`。同一读点撤回模块返回语句后恢复 `nil` 和 `missing`。外部写入回调不报错，读错导出字段时报告 `type-undefined-field`。
+- 证据：`test/vm/evaluation.lua`、`test/feature/diagnostic-vm.lua`。Insiders 的 utility 会话完成 87 个文件的诊断，`without-check-nil.lua` 第 104 行的字段和局部变量均显示 `any`，该行警告消失。
+- 反例：主块直接读取、同名局部表、第二返回值、带类或记录注解的表均保留原检查。显式清空字段后读出 `nil`，通过值为固定字符串的局部变量清空亦然。回调先注册、后定义方法的用例仍报告该方法可能缺失。
+- 代码：`script/vm/field.lua`、`script/feature/diagnostic/providers/undefined-field.lua`。
+- 状态：成立。
+
 ## 模块导出表的字段类型（2026-12-18）
 
 - 断言：字段赋值上的显式类型适用于该次写入的读取。空表初值不抹掉字典的索引类型。普通表后续的确定覆盖仍按新写入求值。

@@ -110,10 +110,11 @@ local bytes
                     local start, finish = guide.getRange(ast, entry)
                     local hover = assert(ls.feature.hover(source, start), name)
                     lt.assertEquals({ hover.start, hover.finish }, { start, finish }, name)
-                    local description = ls.locale.get(name, language)
-                    assert(description ~= name, name)
+                    local key = name == 'table' and 'table<K, V>' or name
+                    local description = ls.locale.get(key, language)
+                    assert(description ~= key, name)
                     if language == 'zh-cn' then
-                        assert(description ~= ls.locale.get(name, 'en-us'), name)
+                        assert(description ~= ls.locale.get(key, 'en-us'), name)
                     end
                     lt.assertEquals(hover.items[1].description, description, name)
                     local example = assert(description:match('```lua\n(.-)\n```'), name)

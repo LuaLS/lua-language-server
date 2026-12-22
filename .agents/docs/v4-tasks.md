@@ -242,6 +242,8 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 同一 Scope 的并行研究优先解决未注解函数的签名推断。完成[签名盲测](./v4-trial-2026-12-16.md#未注解函数的签名盲测)，对照直接调用、函数体转交和保留形参注解的返回值推断，记录条件调用的反例。
 - [x] [断言包装与字段返回的后台推断实验](./v4-trial-2026-12-16.md#断言包装与字段返回的后台推断)核对省略消息、调用后收窄、同名遮蔽、不同调用点泛型实例及批量发布成本。当时仅用于独立实验。
 - [x] 在主线程按需推断未注解函数的直接字段返回、断言包装、一致调用参数及首句转发参数。后台复用当前 VM 分段预热。用 [V4 与 V3 双项目盲测](./v4-trial-2026-12-16.md#主线程签名推断与文件大小倍率)核对随机隐藏一半签名后的恢复情况、查询顺序、耗时与内存相对输入文件大小的倍率。
+- [x] 返回表的局部声明与读取预览保留返回点的可达写入。已核对动态键、固定键、多个出口、调用方覆盖及构造处的空表。
+- [x] 无显式返回契约的函数按稳定形参与字面量的比较筛选返回路径。覆盖递归建表、多返回值、自然结束、未知实参、方法接收者及形参改写，核对 utility 的悬浮和诊断。
 - [x] 完成 [C 层共享快照与绑定图实验](./v4-shared-storage.md)，对照共享存储、按需恢复、前台补全和后台退出时解除映射。正式服务未接入。
 - [x] 在正式 LSP 接入[共享列、双 VM 首诊、前台调度和辅助线程回收](./v4-parallel-diagnostics.md)。核对拉取报告、跨文件依赖、版本提示、打开会话、撤销、普通构建和加速构建。
 - [x] 评估[跨 VM 求值缓存与只读共享](./v4-eval-sharing.md)。区分已完成结果与未完成求值，测量重叠时段、可回收堆、只读声明索引和多来源短路顺序。仅限独立实验。
@@ -357,6 +359,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 由服务端提供[文件完整返回值查询](../../openspec/specs/luacats-named-type-merging/spec.md#scenario-文件加载器复用完整返回值查询)，供 `dofile`、`loadfile` 和自定义加载器复用。验证加载失败时的关联判空、中间空值、无返回与未知返回的区别、仅修改第二项后的失效、循环依赖、工作区隔离和旧首值接口兼容。
 - [x] 在 [I/O 模板](../../meta/template/io.lua)落实[读取结果与错误分支](../../openspec/specs/luacats-function-signatures/spec.md#requirement-文件读取保留格式结果和底层错误分支)。核对六种运行时的格式和迭代器差异，更新整文件读取的非空预期，覆盖部分读取、错误码与第三个数字重叠、关联判空及迭代器关闭值。复查 LuaLS 和 DM44 中直接使用整文件读取结果的调用。
 
+- [x] 按[基础表类型与泛型索引表的分工](../../openspec/specs/luacats-named-type-merging/spec.md#scenario-基础表类型与泛型索引表分别解析)，在 [tools.lua](../../meta/template/tools.lua) 声明只接受两个必填参数的 `table<K, V>`。保留内核裸 `table`。对照关闭运行时库、类型实参数量、索引读写、类相容、泛型反推、迭代器、悬浮及声明跳转，比较迁移前后的求值耗时和内存。
 - [x] 确认[工具类型的公开名称](./v4-design.md#工具类型的公开名称)。保留字段回退的名称 `WithFallback`，通过 `Lua.` 前缀与用户的短名称区分。差集沿用减号。
 - [x] 将 [basic](../../meta/template/basic.lua)、[debug](../../meta/template/debug.lua) 和 [builtin](../../meta/template/builtin.lua) 模板中的工具类型及引用迁为 `Lua.WithFallback`、`Lua.RawMember`、`Lua.Constructor`。核对普通注解、重载、补全、悬浮、定义跳转和[构造签名](../../test/feature/constructor.lua)，覆盖项目自定义短名与同名二级类型的隔离。
 - [x] 提供全局工具类型 `Partial`、`Required`、`Readonly`、`Pick`、`Omit`。复用 [Partial 的元编程测试](../../test/vm/type-value.lua#L321)，逐项核对字段类型、定义来源和输入类型保持不变。
@@ -388,7 +391,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 现有翻译语法糖由 [`script/luals.lua`](../../script/luals.lua) 注册字符串的 `__bnot` 元方法。对字符串使用一元 `~` 会调用 [`ls.locale.get`](../../script/tools/locale.lua)，依次查询当前语言、英文及原文。[meta 生成器](../../script/scope/meta-builder.lua)的 `DES` 和 `DESTAIL` 通过同一个查询接口显式指定生成器创建时选定的语言。
 
 - [x] [扁平翻译表](../../script/tools/locale.lua)与[整理工具](../../tools/locale.lua)支持完整字符串键、英文回退、旧格式导入和多行模板往返。[语言测试](../../test/tools/locale.lua)与中文客户端 stdio 测试通过。
-- [ ] 核对[语法诊断](../../script/feature/diagnostic/providers/syntax.lua#L126)使用的英文原句和[标准库文档链接](../../test/config/init.lua#L197)使用的固定标识。迁移时按完整键核对各语言缺失项和模板参数，覆盖不同语言调整参数顺序的情况。
+- [x] [语言测试](../../test/tools/locale.lua)直接检查所有已注册语法诊断的中英文完整键、Lua 5.1 至 5.5 和 LuaJIT 的网页与编辑器文档链接模板，以及翻译中具名参数重排。
 
 ### 主动打开被忽略文件与独立文件展示
 
@@ -400,7 +403,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ### 诊断取舍备忘
 
-- [ ] 参照 V3 恢复 `do` 与 `then` 混用时的定向语法提示。核对 `while`、`for` 误用 `then` 以及 `if`、`elseif` 误用 `do` 的情况，定位到用错的关键字并提示预期写法，避免后续语句连带报错。复现见 utility 的 `task.lua` 编辑过程。本轮仅备忘。
+- [x] 已恢复 `do` 和 `then` 混用时的定向语法提示。`while`、两类 `for`、`if`、`elseif` 均保留块体和后续语句，错误范围只覆盖错写的关键字。见[语法快照测试](../../test/parser/snapshot-grammar.lua)。
 - [x] [移除 `redundant-return`](../../openspec/specs/diagnostic-configuration/spec.md#requirement-移除冗余空返回提示并标明失效的抑制注解)。旧配置继续接受该名称，抑制注解通过 `unknown-diag-code` 提示该诊断已移除，诊断补全及生成的配置不再推荐它。保留必需返回值、额外返回值和隐式返回检查。
 
 ### 诊断前缀与 glob 配置
@@ -500,6 +503,10 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ## 简单泛型与唯一使用位置
 
+- [x] 验证[挂到类字段后继续填充的局部表](./v4-design.md#挂到类字段后继续填充的局部表)。检查外部脚本写入、嵌套补全、局部读点、显式注解、重绑与撤回写入。
+- [x] 验证[只读形参与空表传参](../../openspec/specs/luacats-function-signatures/spec.md#requirement-只读参数与局部空表的字段读取)。覆盖只读变参、重载、循环与分支、跨文件撤回、标准库和 utility 递归调用。
+- [x] 验证只读形参的直接写入、别名、重绑定、方法、变参、重载及 `@writes`。默认隐藏只读和延迟属性，展开悬浮再显示。
+- [x] 验证[模块闭包中的外部回调](./v4-design.md#模块闭包中的外部回调)。覆盖未注解的导出表、加载期读取、同名遮蔽、已知写入和外部通过 `require` 写入回调与读取缺失字段。
 - [x] 将[接收者推测](./v4-design.md#推测类型与可空性)扩展到用户类。验证单方法唯一匹配、多方法消歧、继承、跨文件可见性、查询顺序和声明撤回，覆盖 32 个写入点的边界。验证悬浮、补全和参数提示，保留显式注解的检查。
 - [x] 实现并验证[推测类型与可空性](./v4-design.md#推测类型与可空性)。区分 `string?~`、`string~?` 和 `string | nil~`，验证 `nil~` 单例复用、基础类型查询、与普通 `nil` 的双向合流、判空、真假分支和显式写入 `nil`。确保缓存与元编程能区分推测空值、确定空值和缺失结果。对照未注解接收者的方法参数提示、回调形参及连续调用结果的推测传播、同名方法和显式注解。核对查询顺序、推测撤回、普通类型查询耗时和内存。
 - [x] 对照 3.2b 的旧预期，验证原样返回、交换顺序、重复返回同一形参和可证明的局部转发。覆盖独立调用、显式注解、重赋值、不同分支来源和正常退出时缺值。验证读取字段不会自动生成泛型约束。
@@ -658,9 +665,9 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [ ] 验证元编程 Node 默认读取 `each()` 的第一项。值、原文和范围均取自同一候选，缺失信息时不从后续项补取。单一结果只迭代一次，覆盖首项为 `nil` 或 `false`、多个不同值和 `every` 逐项变换后合并的情况。
 - [ ] 验证 `asString` 保留实参位置，`literalSource` 显式查询来源。覆盖字符串内容未知、无来源、单一来源和一次赋值中两个分支解码后同值的情况。验证默认读取后仍可用 `each()` 取得各来源，对照 `range`、`codeRange` 和 `literalRange` 检查完整节点、原始字节和转义后的字节定位。
 - [ ] 元编程诊断注册、查询与结果提交。验证按形参类型声明查询调用时的参数位置、别名身份和泛型约束。补测外部签名、外部格式串和诊断贡献变化对未编辑调用文件的影响。
-- [ ] 在已覆盖的实参展开上补显式 `nil`、末位带括号的变参和固定前缀。核对 `argCount` 最小值为整数、最大值允许正无穷，按各条路径合并上下界。
-- [ ] 核对 `argCount` 的返回值说明和悬浮提示，明确 `max` 可能是 `math.huge`，不能直接作为循环上限。覆盖末尾 `unpack` 展开数量未知时保留固定前缀、按需查询有限位置的情况。
-- [ ] 验证 `arg` 能区分显式 `nil` 的节点和确定越界时的 `nil` 返回值。末位调用可能返回 `1` 或 `1, 'hello'` 时，检查 `argCount()` 返回 `1, 2`，第二个节点经 `each()` 可遍历 `nil` 和 `'hello'`，第三个位置越界。
+- [x] [实参展开](../../test/feature/meta-calls.lua)覆盖显式 `nil`、末位带括号的变参和固定前缀。`argCount` 下限为整数，上限可为正无穷。
+- [x] [元编程编辑提示](../../test/feature/meta-editor.lua)在中英文悬浮和补全中说明 `max` 可能是 `math.huge`，不能直接作为循环上限。末尾 `unpack` 数量未知时保留固定前缀，可按需查询有限位置。
+- [x] [元编程诊断](../../test/feature/metaprogram.lua)验证末位调用可能返回一个或两个值时，第二个位置可遍历两个分支，第三个位置越界。`arg` 可区分显式 `nil` 与越界。
 - [ ] 支持 `@tag` 和按 Tag 查询调用点。验证完整名称区分大小写、跨 Root 同名标记无需声明且互不遮蔽、单函数多个标记、多个 provider 共享标记及没有消费者时不报错。覆盖 `string.format` 与自定义函数共用标记、通过局部变量调用、同名未标记函数不命中，以及跨文件增删标记后的诊断更新。
 - [ ] 分别注册格式串的声明诊断和调用诊断。将 `fmt` 误写成 `@tag $Format ftm`，在零次调用和多个跨文件调用时均只在声明处报告一次。修正为 `fmt` 后，撤回声明错误，未编辑的调用文件仅在缺参调用处报告。验证各自的诊断 ID 可以独立禁用和抑制，结果不依赖两者的执行顺序。
 - [ ] 核对内置 Tag 统一使用 `$` 前缀，自定义函数可以复用内置 Tag。验证查询 `$Format` 不会命中 `Format` 或 `MyLib.Format`。验证无参数和带参数两种写法，消费者收到的参数原文保留连续空格、制表符、标点、`#`、`@` 和行尾空白。覆盖同一 Tag 在不同函数上携带不同参数的情况。
@@ -839,6 +846,10 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 修复计时器说明文字被放大加粗的问题。截图为 `y3.ltimer`，复现于 game2/ts_lib/manager/ApiManager2.lua 第 199 行。另在 game2/ts_lib/lualib_extend/bezier_trajectory.lua 第 252 行核对了 `y3.timer`。Markdown 悬浮在说明段落后紧接一行 `---`，导致末段被解释成二级标题。分隔段落时留出空行，验证多行说明、单行“玩家”、代码块与纯文本响应。
 - [x] 排查 `LOCAL_PLAYER` 实例的悬浮内容。ApiManager2.lua 第 198 行实测类型为 Player，出现两条带参数的类调用签名、三条重复的无参签名，类预览还列出 LOCAL_PLAYER 自身。对照 global_main.lua 第 34 行的赋值与 y3/object/runtime_object/player.lua 的类重载，核对实例、原型、继承重载及字段来源，保留真正可调用的实例签名。
 
+## 断言中的类型守卫与回调的非空契约
+
+- [x] 覆盖带真值断言的局部函数和标准库声明、字面量比较、布尔守卫、字段写入和重绑。验证联合别名差集保留未排除的成员。utility 的序列化测试在 Insiders 中从 8 条警告降至 0 条。
+
 ## 命名类的断言收窄
 
 - [x] 核对现有 `@narrow` 对命名类的正常返回收窄。独立 LSP 用例中，Summon 继承 Unit，稳定局部函数的形参 u 声明为 Unit，并用 `@narrow u Summon` 约束实参。直接调用后读取实参，原类型为 Unit、Summon 或 any 时悬浮均为 never。检查命名类型解析与交集计算，避免错误的 never 掩盖后续诊断。此项只涉及已有断言语义。
@@ -862,7 +873,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 - [x] 单独修正调研中复现的[类型索引空键](../../openspec/specs/ast-snapshot/spec.md#scenario-类型索引保留显式的空类型键)正向求值，保留运行时表的查找规则。
 - [x] [正向判断与显式注解冲突时收窄为 never](../../openspec/specs/snapshot-local-nil-narrowing/spec.md#scenario-正向类型判断与输入注解冲突)。[类型守卫回归](../../test/vm/type-guard.lua)对照反引号泛型、普通形参、局部、字段、联合类型和分支合流。
 - [x] [宽泛表赋给普通类](../../test/feature/diagnostic/class-return.lua)覆盖未注解参数、`any` 经表判断、显式 `table`、无关类和结构已知的表。[类型比较](../../test/vm/type-compatibility.lua)区分相容性与严格子类型。
-- [ ] 核对反引号泛型放入联合后按类名推断返回值的能力。utility 的 `M.new` 在类名参数中加入 `table` 分支后，传入已声明类名的返回值丢失具体类。
+- [x] [反引号模板与固定分支组成联合](../../openspec/specs/ast-snapshot/spec.md#scenario-联合形参中的类型名模板)。按 utility 早期 `M.new` 签名验证类或构造函数返回值，并覆盖传表、字面量、已知字符串变量、模板前缀、类型诊断与成员跳转。
 
 ## 普通表的稳定局部键
 

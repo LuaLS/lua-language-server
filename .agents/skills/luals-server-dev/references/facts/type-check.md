@@ -2,6 +2,20 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 只读形参写入与签名展开（2026-12-22）
+
+- 断言：只读形参的字段、动态键、方法、局部别名、闭包和 `@writes` 目标均报告 `type-assign-mismatch`。变参拆给多个局部变量时按返回位置匹配，只有第二个参数只读时只报告第二处写入。固定形参和变参的只读、延迟属性在悬浮第 2 级出现。
+- 反例：新表、子表、遮蔽、传给未知函数、作为写入的值、只读与可写混合重载不报。只读字段与只读形参重叠时只报一次。普通签名不多出展开层级。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/feature/partial-signature.lua`、`test/feature/hover.lua`。
+- 代码：`script/feature/diagnostic/readonly-parameter.lua`、`script/vm/signature-context.lua`、`script/vm/signature.lua`、`script/feature/hover/providers.lua`。
+
+## 空表实参的只读属性（2026-12-22）
+
+- 断言：未注解局部空表传给递归函数和变参闭包后，缺失字段不再报告。只读参数和声明精确写入的参数仍检查其他字段。跨文件去掉只读标记后缺失字段从 `nil` 变为 `any`，恢复标记后回到 `nil`。
+- 反例：调用前、互斥分支、局部遮蔽、显式清空和带类型的记录保留警告。连续 65 次只读调用后仍警告，再传给可写形参时放宽。
+- 证据：`test/feature/diagnostic-vm.lua`、`test/feature/partial-signature.lua`、`test/feature/stdlib.lua`、`test/vm/evaluation.lua`。
+- 代码：`script/vm/flow-append.lua`、`script/vm/signature-context.lua`、`script/vm/field.lua`。
+
 ## 从方法调用推测用户类（2026-12-22）
 
 - 断言：未注解形参只调用 `getAbility`，唯一可见候选为 `Unit` 时，悬浮显示 `Unit~`。重复调用同一个方法保留结果。`Player` 也提供同名方法时，单方法读点回退为 `any`，同时调用 `getOwner` 的读点仍显示 `Unit~`。补全包含其他方法，参数提示保留声明的类型，方法返回的字符串显示为 `string~`。传入错误类型时，只有显式声明为 `Unit` 的对照函数报告 `type-param-mismatch`。
@@ -152,6 +166,13 @@
 - 证据：`test/vm/type-compatibility.lua`、`test/vm/evaluation.lua`；`test/feature/diagnostic-vm.lua` 验证 `tonumber(v) or 0` 可传给 `boolean|integer|nil` 参数且不报告。修改前 `number` 转 `integer` 为 false，动态 `number` 读取数组未完成。
 - 代码：`script/vm/type.lua` 分别判断转换与类型包含；`script/vm/annotation.lua`、`script/vm/signature.lua` 和 `script/vm/signature-overload.lua` 使用包含关系；`script/vm/field.lua` 处理数组与索引字段读取。
 - 状态：成立。目标工程语义诊断入口未恢复，基线不可测。
+
+## 联合别名差集（2026-12-22）
+
+- 断言：别名包含空值、假值、字符串和表时，减去空值保留假值。嵌套泛型别名与普通成员联合后可继续求差，全部移除返回 `never`。
+- 反例：没有成员被移除时保留原别名。解码回调排除空值不影响解码函数本身的可空返回值。
+- 证据：`test/vm/type-compatibility.lua`、`test/feature/type-guard.lua`。utility 序列化测试第 454 和 476 行的 `v` 为 `number | string | boolean | table`。
+- 代码：`script/vm/annotation.lua`。
 
 ## 类型差集按包含关系移除成员
 

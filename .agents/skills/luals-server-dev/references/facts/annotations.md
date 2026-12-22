@@ -1,5 +1,19 @@
 # 事实台账：注解诊断
 
+## 基础表与泛型索引表（2026-12-22）
+
+- 断言：关闭全部运行时库时，泛型表仍可跳转到全局工具声明。字符串键、整数值的表读取具名字段得到整数。裸表不跳转到泛型别名。注解传入一个或三个类型实参都报告数量错误。
+- 反例：在未加载工具的独立 VM 中，裸表仍能求值，双参数应用无法完成。发布索引别名后得到整数值，把别名的值改为固定布尔类型后得到布尔值，撤回声明后再次无法完成。
+- 证据：`test/vm/evaluation.lua`、`test/feature/definition/builtin-tools.lua`、`test/feature/diagnostic-vm.lua`、`test/feature/diagnostic/deprecated-meta.lua`。
+- 代码：`meta/template/tools.lua`、`script/vm/annotation.lua`、`script/vm/type-visibility.lua`、`script/feature/diagnostic/providers/undefined-doc-name.lua`。
+
+## 元编程诊断读取实参（2026-12-22）
+
+- 断言：两个固定实参和不定长末尾调用的数量区间为 2 到正无穷。查询第 10 个位置指向末尾调用，前两个位置仍有各自的值。显式空值有节点，越界没有节点。
+- 反例：带括号的末尾变参仅占一个位置。末位可能返回一个或两个值时，第二个位置可以遍历到空值和字符串，第三个位置才越界。
+- 证据：`test/feature/meta-calls.lua`、`test/feature/metaprogram.lua`、`test/feature/meta-editor.lua`。
+- 代码：`script/metaprogram/calls.lua`、`script/metaprogram/editor.lua`。
+
 ## 局部包装后的匿名函数签名（2026-12-22）
 
 - 断言：把带有签名注解的匿名函数交给原样返回形参的局部包装函数后，函数体和调用方都使用显式签名。表构造中的函数字段只写返回注解也会生效。
@@ -112,6 +126,14 @@
 - 证据：`test/vm/evaluation.lua`、`test/feature/definition/types.lua`。
 - 代码：`script/vm/signature.lua`、`script/vm/annotation.lua`。
 - 状态：成立（2026-12-04）；未解析名称的候选按名义类型处理，组合形态见 F6。
+
+## 联合形参中的类名模板（2026-12-22）
+
+- 断言：固定的表分支与反引号模板组成联合时，两种顺序和两种函数签名均保留字符串到类型名的推断。具体类的成员可跳转，布尔实参仍有类型不匹配诊断。
+- 反例：传表、传类对象或固定分支已经接受该字符串时，不从该值推断类名。没有其他推断来源时返回槽仍为 `any`。
+- 证据：`test/vm/evaluation.lua`、`test/feature/definition/types.lua`、`test/feature/diagnostic-vm.lua`。
+- 代码：`script/vm/signature.lua`。
+- 状态：成立。
 
 ## F6 单占位符类型名模板保留形参结构
 

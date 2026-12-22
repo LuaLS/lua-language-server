@@ -97,7 +97,6 @@ local function expectedCounts(ranges, count)
     return table.concat(ls.util.getTableKeys(allowed, ls.util.stringLess), ', ')
 end
 
-local indexTable = { { min = 2, max = 2 } }
 local closeAngle = string.byte '>'
 
 ---@async
@@ -195,10 +194,8 @@ local function undefinedDocNameProvider(param, callback)
         end
         local count = counts[node]
         local ranges = byName[name]
-        if ls.vm.isBasicType(name) then
-            if name ~= 'table' or not count then goto continue end
-            ranges = indexTable
-        elseif ranges == nil then
+        if ls.vm.isBasicType(name) and not count then goto continue end
+        if ranges == nil then
             ranges = ls.vm.typeArgumentRanges(vm, uri, name) or false
             byName[name] = ranges
         end

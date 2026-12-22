@@ -61,6 +61,20 @@ function ls.feature.helper.awaitSnapshot(uri)
     return snapshot, document, scope
 end
 
+--- 取得类型名称所属的泛型应用，裸引用返回名称本身。
+---@param ast LuaParser.Ast
+---@param sources integer[]
+---@param name integer
+---@return integer
+function ls.feature.helper.typeExpression(ast, sources, name)
+    for _, node in ipairs(sources) do
+        if ast.kind[node] == 'cat-generic' and ast.first[node] == name then
+            return node
+        end
+    end
+    return name
+end
+
 --- 收集覆盖指定位置的全部快照节点，内层在前。
 ---@param ast LuaParser.Ast
 ---@param offset integer

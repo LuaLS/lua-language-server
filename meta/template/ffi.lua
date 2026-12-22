@@ -5,8 +5,8 @@
 ---@field [string] function
 
 ---@class Lua.FfiCType: cdata
----@overload fun(init?: any, ...): Lua.FfiCData
----@overload fun(nelem?: integer, init?: any, ...): Lua.FfiCData
+---@overload fun((readonly) init?: any, (readonly) ...): Lua.FfiCData
+---@overload fun(nelem?: integer, (readonly) init?: any, (readonly) ...): Lua.FfiCData
 local ctype
 
 ---@class Lua.FfiCDecl: string
@@ -25,7 +25,8 @@ local cb
 local ffi = {}
 
 ---@param def     string
----@param params? any
+---@param (readonly) params? any
+---@param (readonly) ... any
 function ffi.cdef(def, params, ...) end
 
 ---@param name    string
@@ -34,28 +35,30 @@ function ffi.cdef(def, params, ...) end
 ---@nodiscard
 function ffi.load(name, global) end
 
----@overload fun(ct: Lua.FfiType, init: any, ...): Lua.FfiCData
+---@overload fun(ct: Lua.FfiType, (readonly) init: any, (readonly) ...): Lua.FfiCData
 ---@param ct     Lua.FfiType
 ---@param nelem? integer
----@param init?  any
+---@param (readonly) init?  any
+---@param (readonly) ... any
 ---@return Lua.FfiCData cdata
 ---@nodiscard
 function ffi.new(ct, nelem, init, ...) end
 
 ---@param ct      Lua.FfiType
----@param params? any
+---@param (readonly) params? any
+---@param (readonly) ... any
 ---@return Lua.FfiCType ctype
 ---@nodiscard
 function ffi.typeof(ct, params, ...) end
 
 ---@param ct   Lua.FfiType
----@param init any
+---@param (readonly) init any
 ---@return Lua.FfiCData cdata
 ---@nodiscard
 function ffi.cast(ct, init) end
 
 ---@param ct        Lua.FfiType
----@param metatable table
+---@param (readonly) metatable table
 ---@return Lua.FfiCType ctype
 function ffi.metatype(ct, metatable) end
 
@@ -84,7 +87,7 @@ function ffi.alignof(ct) end
 function ffi.offsetof(ct, field) end
 
 ---@param ct  Lua.FfiType
----@param obj any
+---@param (readonly) obj any
 ---@return boolean status
 ---@nodiscard
 function ffi.istype(ct, obj) end
@@ -94,20 +97,20 @@ function ffi.istype(ct, obj) end
 ---@nodiscard
 function ffi.errno(newerr) end
 
----@param ptr  any
+---@param (readonly) ptr  any
 ---@param len? integer
 ---@return string str
 function ffi.string(ptr, len) end
 
 ---@overload fun(dst: any, str: string)
 ---@param dst any
----@param src any
+---@param (readonly) src any
 ---@param len integer
 function ffi.copy(dst, src, len) end
 
 ---@param dst any
 ---@param len integer
----@param c?  any
+---@param (readonly) c?  any
 function ffi.fill(dst, len, c) end
 
 ---#DES 'ffi.typeinfo'

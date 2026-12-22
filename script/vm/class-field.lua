@@ -3,6 +3,7 @@ local memberNames = require 'vm.member-names'
 local annotation = require 'vm.annotation'
 local fieldKey = require 'vm.field-key'
 local initializer = require 'vm.class-initializer'
+local classTable = require 'vm.class-table'
 local narrow = require 'vm.field-narrow'
 local fieldOverload = require 'vm.class-overload'
 local matchesDynamicField = fieldKey.matchesDynamicField
@@ -1025,7 +1026,9 @@ local function evaluateClassField(vm, classes, key, queryStatus, arguments, opti
                     else
                         value, resolved = vm:evaluateFieldWrite(source, node, selected.bindings)
                         if resolved and write then
-                            value = initializer.inferredWrite(ast, graph, write, value, source == readUri and readNode or nil)
+                            local read = source == readUri and readNode or nil
+                            value = initializer.inferredWrite(ast, graph, write, value, read)
+                            value = classTable.external(vm, source, ast, graph, write, value, read)
                         end
                     end
                     if not resolved then

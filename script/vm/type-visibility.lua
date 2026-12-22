@@ -150,11 +150,13 @@ end
 --- 按引用文件选择类型声明。局部声明独占名称，全局类保留可见扩展，别名只联合命中层。
 ---@param uri? Uri
 ---@param name string
+---@param applied? boolean # 基础类型带实参时查找工具别名，裸引用只查扩展类
 ---@return VM.TypeDeclaration[] declarations
 ---@return boolean isClass
 ---@return true? pending
-function VM:getTypeDeclarations(uri, name)
+function VM:getTypeDeclarations(uri, name, applied)
     self:observeTypeName(uri, name)
+    local basic = applied ~= nil and ls.vm.isBasicType(name)
     local locals = uri and self.fileDeclarations[uri]?['local-type:' .. name]
     if uri and locals then
         local classes, aliases = {}, {}
@@ -169,12 +171,16 @@ function VM:getTypeDeclarations(uri, name)
             pending = addFactoryClasses(self, classes, name, uri, bindings, rootOf(self, uri).priority, true)
             applyFactoryBase(self, classes)
         end
-        return #classes > 0 and classes or aliases, #classes > 0, pending
+        if not basic or not applied then
+            return #classes > 0 and classes or aliases, #classes > 0, pending
+        end
+        if #aliases > 0 then return aliases, false, pending end
     end
 
     local root = rootOf(self, uri)
     local classes, pending = globalClasses(self, name, uri)
-    local classPriority = classes[1]?.priority
+    if basic and not applied then return classes, #classes > 0, pending end
+    local classPriority = not basic and classes[1]?.priority
     local aliases = {}
     local selected
     for source, nodes in pairs(self:getAliasDeclarations(name) or {}) do

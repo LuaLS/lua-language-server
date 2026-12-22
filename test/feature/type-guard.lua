@@ -1,5 +1,35 @@
 TEST_FRAME([[
 --!include type
+--!include assert
+---@alias Payload number | string | boolean | table | nil
+---@param callback? fun(value: Payload - nil, tag?: string)
+---@return Payload | nil
+local function decode(callback) end
+---@param t table
+local function entries(t) end
+local function dec(v, tag)
+    if tag == 'custom' then return <?v?>.id end
+end
+local result = decode(dec)
+assert(type(<?result?>) == 'table')
+local id = <?result?>.id
+entries(<?result?>)
+]], function (marks, uri)
+    ---@async
+    local function label(index)
+        return assert(ls.feature.hover(uri, marks['?'][index][1])).items[1].label
+    end
+    lt.assertEquals(label(2), 'local result: Payload | nil')
+    lt.assertEquals(label(3), 'local result: table')
+    lt.assertEquals(label(4), 'local result: table')
+    lt.assertEquals(label(1), '(parameter) v: number | string | boolean | table')
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        assert(diag.code ~= 'type-need-check-nil' and diag.code ~= 'type-param-mismatch', diag.message)
+    end
+end)
+
+TEST_FRAME([[
+--!include type
 local kind = type
 ---@overload fun(v: function): table
 ---@overload fun(v: integer): table?

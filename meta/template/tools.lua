@@ -1,5 +1,8 @@
 ---@meta _
 
+---#DES('table<K, V>', false)
+---@alias table<K, V> { [K]: V }
+
 ---#DES('Partial', false)
 --[[@@@ alias(transparent) Partial<T: table>
     local result = {}

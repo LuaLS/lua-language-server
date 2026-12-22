@@ -6,6 +6,20 @@
 
 ## Requirements
 
+### Requirement: 元编程诊断按位置查询实参
+
+`argCount` SHALL 返回调用实参数量的最小值和最大值。最小值是整数，最大值未知时为 `math.huge`。悬浮与补全 SHALL 用当前语言说明该上限不适合直接用作循环上限。
+
+#### Scenario: 固定前缀与不定长尾部
+
+- **WHEN** 调用在固定参数后展开不定长结果
+- **THEN** `arg` SHALL 保留固定前缀，允许按有限下标查询展开位置。带括号的变参 SHALL 只占一个位置
+
+#### Scenario: 空值和越界
+
+- **WHEN** 一个实参显式为 `nil`，或末尾调用只在部分分支返回该位置
+- **THEN** `arg` SHALL 返回相应节点。缺少该位置的分支 SHALL 在 `each` 中提供空值。确定越界时 `arg` SHALL 返回空值而非节点
+
 ### Requirement: 用户代码与项目语义隔离
 
 宿主 SHALL 在独立的元编程 Scope 中分析用户块，按 Lua 5.5 和沙盒实际提供的能力检查。元编程 SHALL 通过只读语义接口访问项目，SHALL NOT 写入宿主 AST 或在求值时注册项目类型名。

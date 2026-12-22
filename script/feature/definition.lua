@@ -106,7 +106,8 @@ end
 ---@param source integer
 ---@return Location[]
 local function typeDefinitions(param, name, source)
-    local declarations = param.vm:getTypeDeclarations(param.uri, name)
+    local applied = ls.feature.helper.typeExpression(param.snapshot, param.sources, source) ~= source
+    local declarations = param.vm:getTypeDeclarations(param.uri, name, applied)
     local results = {}
     for _, declaration in ipairs(declarations) do
         results[#results+1] = typeLocation(param, source, declaration.uri, declaration.node)

@@ -91,13 +91,20 @@
 
 ### Requirement: 通用内置类型按声明来源隔离
 
-内置工具类型 SHALL 使用大驼峰名称。高频通用工具 SHALL 直接以全局名称公开，特定用途或具有 Lua 特色的工具 SHALL 使用 `Lua.` 前缀公开。解析类型引用时 SHALL 优先选择本文件局部声明。用户全局别名 SHALL 依所属 Root 分层查找，同一 Scope 内的用户全局类 SHALL 跨所有可见 Root 合并。标准库内部的类型引用 SHALL NOT 绑定到用户提供的声明。
+内置工具类型 SHALL 使用大驼峰名称，沿用基础类型名称的 `table<K, V>` 除外。高频通用工具 SHALL 直接以全局名称公开，特定用途或具有 Lua 特色的工具 SHALL 使用 `Lua.` 前缀公开。解析类型引用时 SHALL 优先选择本文件局部声明。用户全局别名 SHALL 依所属 Root 分层查找，同一 Scope 内的用户全局类 SHALL 跨所有可见 Root 合并。标准库内部的类型引用 SHALL NOT 绑定到用户提供的声明。
 
 #### Scenario: 工具类型按用途公开
 - **WHEN** 项目在注解中引用工具类型，且没有同名用户声明
 - **THEN** `Partial`、`Required`、`Readonly`、`Pick`、`Omit` SHALL 可直接使用
 - **AND** 字段回退、原表成员查询和构造签名转发 SHALL 分别使用 `Lua.WithFallback`、`Lua.RawMember` 和 `Lua.Constructor`
 - **AND** 联合、交集和差集 SHALL 沿用原生类型运算，标准库 SHALL NOT 为已有差集运算另行声明同义工具类型 `Exclude`
+
+#### Scenario: 基础表类型与泛型索引表分别解析
+- **WHEN** 注解使用不带类型实参的 `table`
+- **THEN** VM SHALL 直接使用内核的[宽泛表类型](../class-fields/spec.md#scenario-宽泛的-table-可以用于要求类实例的位置)，不依赖工具库，也不为它补充键值类型实参
+- **WHEN** 注解使用 `table<K, V>`
+- **THEN** 全局工具库 `tools.lua` SHALL 以普通泛型别名声明该形式，等价于 `{ [K]: V }`。键和值的类型参数均为必填，不提供默认值
+- **AND** 关闭运行时 `table` 库 SHALL NOT 影响该别名，也不能因引入别名而恢复运行时库
 
 #### Scenario: 工具声明按公开名称分为两份
 - **WHEN** 用户查询公共工具类型的声明位置

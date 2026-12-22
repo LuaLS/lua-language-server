@@ -66,6 +66,246 @@ function Consume(...) end
 end
 
 do
+    local code = 'type-assign-mismatch'
+    expectDiagnostics([[
+---@param (readonly) t table
+local function change(t, key)
+    t.<?name?> = 'new'
+    t[<?key?>] = nil
+    local alias = t
+    alias.<?added?> = true
+    local function nested()
+        t.<?nested?> = true
+    end
+    function t:<?run?>() end
+    t.child.ok = 1
+    do
+        local t = {}
+        t.other = 1
+    end
+end
+]], { code, code, code, code, code }, nil, code, true)
+
+    expectDiagnostics([[
+---@param (readonly) t table
+local function replace(t)
+    local alias = t
+    t.<?old?> = true
+    t = {}
+    t.new = true
+    alias.<?old?> = false
+end
+]], { code, code }, nil, code, true)
+
+    expectDiagnostics([[
+---@type fun((readonly) input: table)
+local function edit(t)
+    t.<?id?> = 1
+end
+---@param (readonly) ... table
+local function variadic(...)
+    local first, second = ...
+    first.<?value?> = 3
+    second.<?value?> = 4
+end
+]], { code, code, code }, nil, code, true)
+
+    expectDiagnostics([[
+local object = {}
+---@param (readonly) self table
+function object:edit()
+    self.<?name?> = 'new'
+end
+
+---@overload fun((readonly) input: table, mode: 'a')
+---@overload fun((readonly) input: table, mode: 'b')
+local function both(t, mode)
+    t.<?name?> = mode
+end
+
+---@overload fun((readonly) input: table, mode: 'view')
+---@overload fun(input: table, mode: 'edit')
+local function mixed(t, mode)
+    if mode == 'edit' then
+        t.name = mode
+    end
+end
+]], { code, code }, nil, code, true)
+
+    expectDiagnostics([[
+---@class ReadonlyRecord
+---@field (readonly) id integer
+
+---@param (readonly) t ReadonlyRecord
+local function update(t)
+    local x = 0
+    t.<?id?>, x = 1, 2
+end
+]], { code }, nil, code, true)
+
+    expectDiagnostics([[
+---@type fun((readonly) ...: table)
+local function change(...)
+    local t = ...
+    t.<?key?> = true
+end
+---@type fun(first: table, (readonly) second: table)
+local function pair(...)
+    local first, second = ...
+    first.a = 1
+    second.<?b?> = 2
+end
+]], { code, code }, nil, code, true)
+
+    expectDiagnostics([[
+---@class Store
+local Store = {}
+---@writes self k v
+function Store.put(self, k, v) end
+---@writes t k v
+function Store:save(t, k, v) end
+
+---@param (readonly) t Store
+local function edit(t)
+    <?t?>:put('key', 1)
+    Store:save(<?t?>, 'key', 1)
+    Store:save({}, 'key', t)
+end
+]], { code, code }, nil, code, true)
+
+    expectDiagnostics([[
+--!include tableinsert
+---@writes t k v
+local function store(t, k, v) end
+---@param (readonly) t table
+local function edit(t)
+    local other = {}
+    store(<?t?>, 'key', 1)
+    store(other, 'key', t)
+    table.insert(<?t?>, 1)
+    table.insert(<?t?>, 1, 2)
+    table.insert(other, t)
+    Consume(t)
+end
+]], { code, code, code }, nil, code, true)
+end
+
+do
+    local code = 'type-undefined-field'
+    expectDiagnostics([[
+local function fill(i, t)
+    if i > 0 then
+        t.n = fill(i - 1, t)
+    end
+    return i
+end
+local t = {}
+local before = t.<?n?>
+for _ = 1, 10 do fill(8, t) end
+local after = t.n
+local t = {}
+local shadow = t.<?n?>
+local function wrap(f)
+    return function (...) return f(...) end
+end
+fill = wrap(fill)
+fill(8, t)
+local indirect = t.n
+]], { code, code }, nil, code, true)
+
+    expectDiagnostics([[
+---@param (readonly) source table
+---@param target table
+local function copy(source, target) end
+local a, b = {}, {}
+copy(a, b)
+local x, y = a.<?missing?>, b.missing
+copy(a, a)
+local z = a.missing
+local c = {}
+if flag then
+    copy(a, c)
+else
+    local early = c.<?missing?>
+end
+local late = c.missing
+local d = {}
+d.id = 42
+copy(d, d)
+d.removed = nil
+local deleted = d.<?removed?>
+---@type { id?: integer }
+local typed = {}
+copy(d, typed)
+local bad = typed.<?missing?>
+]], { code, code, code, code }, nil, code, true)
+
+    expectDiagnostics([[
+local lib = {}
+---@overload fun(mode: 'view', (readonly) t: table)
+---@overload fun(mode: 'edit', t: table)
+function lib:run(mode, t) end
+local a, b = {}, {}
+lib:run('view', a)
+lib:run('edit', b)
+local x, y = a.<?missing?>, b.missing
+---@type fun((readonly) ...: any)
+local observe
+local c = {}
+observe(1, (c))
+local z = c.<?missing?>
+]], { code, code }, nil, code, true)
+
+    expectDiagnostics([[
+--!include print
+local t = {}
+local observe = print
+observe(t)
+local x = t.<?missing?>
+local function print(arg) arg.missing = true end
+print(t)
+local y = t.missing
+]], { code }, nil, code, true)
+
+    local repeated = ([[
+---@param (readonly) t table
+local function inspect(t) end
+local t = {}
+]]) .. ('inspect(t)\n'):rep(65)
+    expectDiagnostics(repeated .. [[
+local x = t.<?unknown?>
+Consume(t)
+local y = t.unknown
+]], { code }, nil, code, true)
+    expectDiagnostics([[
+local t = {}
+local function change(x) x.id = 42 end
+change(t)
+local read = t.id
+local other = { known = true }
+change(other)
+local typo = other.<?unknown?>
+]], { code }, nil, code, true)
+
+    TEST_FRAME([[
+local t = {}
+inspect(t)
+return t.<?missing?>
+]], function (marks, uri, scope)
+        local target = scope.uri / 'inspect.lua'
+        local source <close> = ls.file.setServerText(target, '')
+        for _, attr in ipairs { '(readonly) ', '', '(readonly) ' } do
+            source:setServerText('---@param ' .. attr .. 't table\nfunction inspect(t) end')
+            assert(scope:awaitSnapshot(target))
+            local item = assert(ls.feature.hover(uri, marks['?'][1][1])).items[1]
+            local expected = attr == '' and 'any' or 'nil'
+            lt.assertEquals(item.label, '(field) t.missing: ' .. expected)
+        end
+        scope.vm:publish(target, nil)
+    end)
+end
+
+do
     local prefix = [[
 ---@class Exported
 ---@field x integer
@@ -456,11 +696,36 @@ expectDiagnostics([[
 local _ =<??>
 ]], { 'syntax-expected-expression' }, nil, nil, true)
 
+expectDiagnostics([[
+---@class Item
+---@field id integer
+local Item = {}
+---@generic T
+---@param name `T` | table
+---@return T
+local function create(name) end
+
+---@param n integer
+local function take(n) end
+create(Item)
+take(create('Item').id)
+create(<?true?>)
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
+
 local expectedThenDiagnostics = expectDiagnostics([[
 if true do
 end
 ]], { 'syntax-expected-then' }, nil, 'syntax-expected-then')
 lt.assertEquals(expectedThenDiagnostics?[1]?.message, 'Expected `then`.')
+
+local expectedDoDiagnostics = expectDiagnostics([[
+local winner
+while not winner <?then?>
+    winner = true
+end
+return winner
+]], { 'syntax-expected-do' }, nil, nil, true)
+lt.assertEquals(expectedDoDiagnostics?[1]?.message, 'Expected `do`.')
 
 expectDiagnostics([[
 if true then
@@ -1362,6 +1627,82 @@ local function check(first, bypass)
 end
 ]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)
 
+expectDiagnostics([[
+local m = {}
+local duringLoad = m.<?watch?>
+local function read()
+    local watch = m.watch
+    if watch then watch() end
+end
+return m
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+---@class Callbacks
+local m = {}
+local function read() return m.<?watch?> end
+return m
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+expectDiagnostics([[
+---@type { enabled: boolean }
+local m = { enabled = true }
+local function read() return m.<?watch?> end
+return m
+]], { 'type-undefined-field' }, nil, 'type-undefined-field', true)
+
+TEST_FRAME([[
+--!include require
+local m = require 'callbacks'
+m.watch = function () end
+local function run()
+    m.enable()
+    m.<?enabel?>()
+end
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local root = scope.roots[1]
+    local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools-lua.lua')
+    local target = assert(ls.file.get(uri))
+    ls.file.setClientText(uri, target.serverText, target.clientVersion + 1)
+    local source = root.uri / 'callbacks.lua'
+    root.uriSet[source] = true
+    root.uriSet[uri] = true
+    local code = [[
+local m = {}
+function m.enable()
+    local watch = m.watch
+    if watch then watch() end
+end
+return m
+]]
+    local file <close> = ls.file.setServerText(source, code)
+    assert(scope:awaitSnapshot(source))
+    local found = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'type-undefined-field' then
+            found[#found+1] = { diag.start, diag.finish }
+        end
+    end
+    local ast = assert(scope.vm.files[uri])
+    local graph = assert(scope.vm:getGraph(uri))
+    local statuses = {}
+    for node, kind in ipairs(ast.kind) do
+        if kind == 'field' and not graph.fieldWritesByNode[node] then
+            local name = ast.data[ast.next[ast.first[node]]]
+            statuses[name] = scope.vm:getFieldStatus(uri, node)
+        end
+    end
+    lt.assertEquals(statuses, { enable = 'found', enabel = 'missing' })
+    lt.assertEquals(found, { marks['?'][1] })
+    local hover = assert(ls.feature.hover(source, assert(code:find('m.watch', 1, true)) + 2))
+    assert(hover.value:find('m.watch: any', 1, true), hover.value)
+    root.uriSet[source] = nil
+    root.uriSet[uri] = nil
+    scope.vm:publish(source, nil)
+    scope.roots = {}
+end)
+
 TEST_FRAME([[
 --!include require
 local cfg = require 'lookup'
@@ -1374,6 +1715,7 @@ return read
 ]], function (marks, uri, scope)
     scope:buildRoots({})
     local root = scope.roots[1]
+    local globals <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
     local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools-lua.lua')
     local target = assert(ls.file.get(uri))
     ls.file.setClientText(uri, target.serverText, target.clientVersion + 1)

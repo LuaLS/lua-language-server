@@ -5,7 +5,7 @@
 table = {}
 
 ---#DES 'table.concat'
----@param list any[]
+---@param (readonly) list any[]
 ---@param sep? string
 ---@param i?   integer
 ---@param j?   integer
@@ -23,16 +23,16 @@ function table.create(nseq, nrec) end
 
 ---#DES 'table.insert'
 ---@generic T
----@overload fun(list: T[], value: T)
+---@overload fun(list: T[], (readonly) value: T)
 ---@param list T[]
 ---@param pos integer
----@param value T
+---@param (readonly) value T
 ---@writes list [] value
 function table.insert(list, pos, value) end
 
 ---@version 5.1, JIT
 ---#DES 'table.maxn'
----@param table table
+---@param (readonly) table table
 ---@return integer
 ---@nodiscard
 function table.maxn(table) end
@@ -50,7 +50,7 @@ function table.move(a1, f, e, t, a2) end
 
 ---@version 5.2, 5.3, 5.4, 5.5
 ---#DES 'table.pack'
----@param ...T any
+---@param (readonly) ...T any
 ---@return T & { n: integer }
 ---@nodiscard
 function table.pack(...) end
@@ -81,7 +81,7 @@ function table.sort(list, comp) end
 ---@version 5.2, 5.3, 5.4, 5.5
 ---#DES 'table.unpack'
 ---@generic T: any[], I: integer = 1, J: integer = nil
----@param list T
+---@param (readonly) list T
 ---@param i?   I
 ---@param j?   J
 ---@return ...Lua.Unpack<T, I, J>
@@ -91,7 +91,7 @@ function table.unpack(list, i, j) end
 ---@version 5.1, JIT
 ---#DES 'table.foreach'
 ---@generic T
----@param list any
+---@param (readonly) list any
 ---@param callback fun(key: any, value: any):T|nil
 ---@return T|nil
 ---@deprecated
@@ -100,7 +100,7 @@ function table.foreach(list, callback) end
 ---@version 5.1, JIT
 ---#DES 'table.foreachi'
 ---@generic T
----@param list any
+---@param (readonly) list any
 ---@param callback fun(key: integer, value: any):T|nil
 ---@return T|nil
 ---@deprecated
@@ -109,7 +109,7 @@ function table.foreachi(list, callback) end
 ---@version 5.1, JIT
 ---#DES 'table.getn'
 ---@generic T
----@param list T[]
+---@param (readonly) list T[]
 ---@return integer
 ---@nodiscard
 ---@deprecated

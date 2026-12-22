@@ -2,6 +2,13 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 已知实参与分支返回（2026-12-22）
+
+- 断言：递归建表函数在深度为零时返回数字，其他深度返回表。传入非零深度后读取结果只得到表，传零仍得到数字。形参被改写、实参未知或已有显式返回注解时不按该比较筛选。
+- 证据：`test/vm/signature-body.lua`、`test/feature/hover.lua`、`test/feature/diagnostic/signature-pack.lua`。未知全局读值不能当作已知空值。布尔值 `false` 可以是排除集合的唯一键。无关实参未能求值时仍可按已知参数筛选。
+- 代码：`script/vm/flow-comparison.lua`、`script/vm/flow.lua`、`script/vm/signature-body.lua`、`script/vm/signature.lua`。
+- 状态：成立。
+
 ## 未完成推断中的固定返回位置
 
 - 断言：未注解函数返回两个无法求值的字段时，第二个位置读为 `any`，第三个读为 `nil`。已知只返回一项的函数仍在第二个位置补 `nil`。

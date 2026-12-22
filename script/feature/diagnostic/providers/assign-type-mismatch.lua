@@ -1,5 +1,6 @@
 local assignment = require 'feature.diagnostic.assignment'
 local meta = require 'feature.diagnostic.meta'
+local readonly = require 'feature.diagnostic.readonly-parameter'
 
 ---@param actual? VM.Value
 ---@param expected? VM.Value
@@ -67,6 +68,7 @@ local function assignTypeMismatchProvider(param, callback)
     end
     local checkpoint = ls.await.step(500)
     local beforeQuery = ls.await.step(1)
+    local blockedWrites = readonly.check(param, graph, callback)
     local comparisons = ls.util.tableMerge({ classAssignments = {} }, param.comparisons or {})
     for _, node in ipairs(param.nodes.assignments) do
         checkpoint()
@@ -96,6 +98,10 @@ local function assignTypeMismatchProvider(param, callback)
             local value = target
             for _, current in ipairs(targets) do
                 checkpoint()
+                if blockedWrites?[current] then
+                    value = value and ast.next[value]
+                    goto continue
+                end
                 local declared = graph.declaredTypes[current]
                 if not declared and ast.kind[current] == 'read' then
                     local declaration = graph.definitions[current]
@@ -134,6 +140,7 @@ local function assignTypeMismatchProvider(param, callback)
                     end
                 end
                 value = value and ast.next[value]
+                ::continue::
             end
         end
     end

@@ -55,17 +55,20 @@ local function viewHoverSignature(param, signature)
         if render then return preview:union(union, render) end
         return preview:compact(union, true)
     end
-    local uri = signature.uri
-    local document = uri and param.scope:getDocument(uri)
-    local ast = document?.ast
-    if not document or not ast then
-        return ls.vm.viewSignature(signature, true, true, nil, viewUnion)
-    end
     local genericPacks = {}
+    local attributes = signature.variadicReadonly or signature.variadicDeferred
     for _, entry in ipairs(signature.parameters) do
         if entry.genericPack then
             genericPacks[entry.type] = true
         end
+        attributes = attributes or entry.readonly or entry.deferred
+    end
+    if attributes then preview.maxLevel = math.max(preview.maxLevel, 2) end
+    local uri = signature.uri
+    local document = uri and param.scope:getDocument(uri)
+    local ast = document?.ast
+    if not document or not ast then
+        return ls.vm.viewSignature(signature, true, true, nil, viewUnion, preview.level >= 2)
     end
     return ls.vm.viewSignature(signature, true, true, function (node)
         if not ast.kind[node] then
@@ -93,7 +96,7 @@ local function viewHoverSignature(param, signature)
         end
         local start, finish = guide.getRange(ast, node)
         return document.text:sub(start + 1, finish)
-    end, viewUnion)
+    end, viewUnion, preview.level >= 2)
 end
 
 --- 调用处只展示匹配的重载。无法确定实参时保留声明签名。
@@ -652,7 +655,8 @@ local function annotationItems(param, nodeId)
     end
     local nameNode = kind == 'cat-alias' and generic.declarationBody(ast, nodeId) or nodeId
     local name = ast.data[nameNode]
-    local declarations, isClass = vm:getTypeDeclarations(uri, name)
+    local expression = ls.feature.helper.typeExpression(ast, param.sources, nameNode)
+    local declarations, isClass = vm:getTypeDeclarations(uri, name, kind == 'cat-alias' or expression ~= nameNode)
     local source, declaration
     if kind == 'cat-name' then
         source, declaration = declarations[1]?.uri, declarations[1]?.node
@@ -672,13 +676,6 @@ local function annotationItems(param, nodeId)
     if kind == 'cat-alias' and (target.kind[body] == 'cat-enum-values' or target.kind[body] == 'cat-enum-keys') then
         items[1] = { label = '(enum) ' .. name }
     else
-        local expression = nameNode
-        for _, node in ipairs(param.sources) do
-            if ast.kind[node] == 'cat-generic' and ast.first[node] == nameNode then
-                expression = node
-                break
-            end
-        end
         if expression ~= nameNode then
             local start, finish = guide.getRange(ast, expression)
             local title = param.document.text:sub(start + 1, finish)
@@ -874,7 +871,8 @@ local function nameItems(param, nodeId)
     local typeText
     if classNode and ast.data[classNode] then
         typeText = ast.data[classNode]
-    elseif kind == 'read' and not graph.globalWrites?[nodeId] and not localWrite or kind == 'name' and not complete then
+    elseif kind == 'read' and not graph.globalWrites?[nodeId] and not localWrite
+        or kind == 'name' and (not complete or type(value) == 'table' and vm.tableSources[value]?.returns) then
         typeText = param.preview:viewRead(vm, uri, nodeId, value, complete)
     else
         typeText = param.preview:view(value, complete)
@@ -882,7 +880,7 @@ local function nameItems(param, nodeId)
     local declaredType = graph.declaredTypes[declaration or nodeId]
     if complete and not localWrite and not classNode and declaredType
     and ast.kind[declaredType] == 'cat-generic' then
-        local key, mappedValue = ls.vm.indexTableNodes(ast, declaredType)
+        local key, mappedValue = ls.vm.indexTableNodes(ast, declaredType, vm, uri)
         if key and mappedValue then
             local start, finish = guide.getRange(ast, declaredType)
             typeText = document.text:sub(start + 1, finish)

@@ -43,6 +43,64 @@ local function check(source, expected)
     lt.assertEquals(found, expected, source)
 end
 
+do
+    local guard = [[
+---@overload fun(value: string): 'text'
+---@overload fun(value: table): 'object'
+---@overload fun(value: nil): 'empty'
+local function kind(value) end
+---@narrow condition
+local function check(message, condition) end
+local function normal(message, condition) end
+---@param x table | string | nil
+local function run(x)
+]]
+    local function after(code, expected)
+        check(guard .. code .. '\nreturn x\nend', { expected })
+    end
+    local original = 'nil | string | table'
+    after("check(nil, kind(x) == 'object')", 'table')
+    after("check(nil, 'text' == kind(x))", 'string')
+    after("check(nil, kind(x) ~= 'empty')", 'string | table')
+    after("check(nil, true and (kind(x) == 'object'))", 'table')
+    after("check(nil, kind(x) == 'object' or other)", original)
+    after("normal(nil, kind(x) == 'object')", original)
+    after("check(kind(x) == 'object', true)", original)
+    after("if other then check(nil, kind(x) == 'object') end", original)
+    after("x = nil", original)
+    after("check(nil, kind(x) == 'object') x = nil", original)
+    after("check(nil, kind(x) == 'object') local function clear() x = nil end", original)
+    after("local check = normal check(nil, kind(x) == 'object')", original)
+    local function fieldAfter(code, expected)
+        check(guard .. [[
+    local box = { value = x }
+    check(nil, kind(box.value) == 'object')
+]] .. code .. '\nreturn box.value\nend', { expected })
+    end
+    fieldAfter('', 'table')
+    fieldAfter('box.value = nil', 'nil')
+    fieldAfter('box = { value = false }', 'false')
+    check([[
+---@narrow condition
+local function ensure(condition) end
+---@param unit Unit
+local function incomplete(unit)
+    ensure(isHero(unit))
+    return unit
+end
+---@param unit Hero | Pet
+local function covered(unit)
+    ensure(isHero(unit))
+    return unit
+end
+---@param unit Unit
+local function method(unit)
+    ensure(unit:isHero())
+    return unit
+end
+]], { 'Unit', 'Hero', 'Hero' })
+end
+
 check([[
 ---@overload fun(value: string): 'text'
 ---@overload fun(value: table): 'object'

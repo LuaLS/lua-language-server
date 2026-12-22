@@ -8,6 +8,8 @@
 
 2026-12-18 备忘。评估配置中的 `inline` 是否应改为 `inlay`。先核对扩展设置、生成的配置说明和翻译各自使用的名称。服务端[当前配置](../../script/config/template.lua#L381)为 `Lua.hint.*`，对应 [`textDocument/inlayHint`](../../script/language-server/capability/language-features/calls.lua#L57)。区分行内提示、行内补全和调试时的行内值。若涉及公开配置键改名，按长期兼容规则保留映射。本项尚未决定改名。
 
+2026-12-22 服务端核对。[配置模板](../../script/config/template.lua#L383)中的公开键为 `Lua.hint.*`，[英文说明](../../locale/en-us/setting.lua#L63)已使用 “inlay hints”，[中文说明](../../locale/zh-cn/setting.lua#L63)为“行内提示”。[协议注册](../../script/language-server/capability/language-features/calls.lua#L91)使用 `textDocument/inlayHint`。这部分没有要从 `inline` 迁移的键。扩展中行内补全、调试行内值的用词另行核对。
+
 ## 建议优先讨论
 
 | 现名 | 建议名 | 依据 |

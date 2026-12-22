@@ -15,7 +15,7 @@ local constructor = require 'vm.constructor-check'
 ---@field indexerSources? VM.Declarations
 ---@field indexers? VM.IndexField[]
 ---@field fields? VM.RecordField[]
----@field inferredFields? true|'append' # 按写入汇总的成员，不构成封闭的写入契约
+---@field inferredFields? true|'append'|'open' # 按写入汇总的成员，不构成封闭的写入契约
 ---@field exportRecord? VM.Type # 模块导出原表的额外成员，不参与类身份比较
 ---@field typeSources? VM.Declarations
 ---@field completionCode? string
@@ -453,6 +453,7 @@ local function sameAbstractType(leftType, rightType, seen)
         return true
     end
     if leftType.fields or rightType.fields then
+        if (leftType.inferredFields == 'open') ~= (rightType.inferredFields == 'open') then return false end
         local leftFields, rightFields = leftType.fields, rightType.fields
         if not leftFields or not rightFields or #leftFields ~= #rightFields then
             return false

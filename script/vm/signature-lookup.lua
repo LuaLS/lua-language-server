@@ -136,7 +136,7 @@ local function returnsIndex(context, uri, ast, site, signature, call, generic)
     if ls.vm.valueType(map.indexer?[1]) ~= 'any' then return false end
     local origin = assert(signature.uri)
     local source = assert(context.vm.files[origin])
-    local key = ls.vm.indexTableNodes(source, expression)
+    local key = ls.vm.indexTableNodes(source, expression, context.vm, origin)
     if not key then
         local sources = map.indexerSources?[origin]
         if not sources or #sources ~= 1 then return false end

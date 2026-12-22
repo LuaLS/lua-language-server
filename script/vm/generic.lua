@@ -170,7 +170,7 @@ end
 ---@param name string
 ---@return VM.TypeArgumentRange[]?
 function ls.vm.typeArgumentRanges(vm, uri, name)
-    local declarations, isClass = vm:getTypeDeclarations(uri, name)
+    local declarations, isClass = vm:getTypeDeclarations(uri, name, true)
     if #declarations == 0 then return nil end
     local ranges = {}
     for _, declaration in ipairs(declarations) do
@@ -210,7 +210,7 @@ end
 ---@return string[]? parameters
 ---@return table<integer, integer>? defaults
 local function genericClassDeclaration(vm, uri, name)
-    local declarations, isClass = vm:getTypeDeclarations(uri, name)
+    local declarations, isClass = vm:getTypeDeclarations(uri, name, true)
     if not isClass or #declarations ~= 1 then
         return nil, nil
     end
@@ -231,7 +231,7 @@ end
 local function genericAliasDeclarations(vm, uri, name, arity, declarations)
     if not declarations then
         local isClass
-        declarations, isClass = vm:getTypeDeclarations(uri, name)
+        declarations, isClass = vm:getTypeDeclarations(uri, name, true)
         if isClass or #declarations == 0 then
             return nil
         end
@@ -453,7 +453,7 @@ end
 ---@return VM.Union?
 function ls.vm.aliasArgumentConstraints(vm, uri, head, index)
     local ast = assert(vm.files[uri])
-    local declarations, isClass = vm:getTypeDeclarations(uri, ast.data[head])
+    local declarations, isClass = vm:getTypeDeclarations(uri, ast.data[head], true)
     if isClass then return nil end
     local values = ls.vm.createUnion()
     for _, declaration in ipairs(declarations) do

@@ -41,14 +41,14 @@ function jit.attach(callback, event) end
 function jit.security(option) end
 
 ---#DES 'jit.prngstate'
----@param state? integer[]
+---@param (readonly) state? integer[]
 ---@return integer[]
 function jit.prngstate(state) end
 
 ---#if not DISABLED 'jit.opt' then
 jit.opt = {}
 
----@param ... any flags
+---@param (readonly) ... any flags
 function jit.opt.start(...) end
 ---#end
 

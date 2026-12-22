@@ -21,6 +21,19 @@ local function check(text, expected)
 end
 
 check([[
+local function build(depth)
+    if depth == 0 then return 1 end
+    return {}
+end
+---@param t table
+local function create(t) end
+local root = build(5)
+local leaf = build(0)
+create(root)
+create(leaf)
+]], { 'leaf' })
+
+check([[
 ---@param x integer
 ---@return integer
 ---@overload fun(x: string): string

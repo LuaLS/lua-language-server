@@ -156,7 +156,7 @@ function ls.vm.iterationTable(context, uri, ast, node, base, iterator)
     local parameter = iterator.parameters?[1]?.expression
     if not parameter or not signatureAst then return nil end
     local array = signatureAst.kind[parameter] == 'cat-array'
-    if not array and not ls.vm.indexTableNodes(signatureAst, parameter) then return nil end
+    if not array and not ls.vm.indexTableNodes(signatureAst, parameter, context.vm, iterator.uri) then return nil end
     local changes, complete = ls.vm.iterationWrites(context, uri, ast, node, base)
     if not complete then return nil end
     local cache = array and 'iterationArray' or 'iterationIndex'

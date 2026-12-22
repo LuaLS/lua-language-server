@@ -32,6 +32,14 @@
 - 证据：Insiders 的 utility 会话中，`doctor.lua` 第 72 行落笔处由 `nil` 改为 `any`，与第 73 行读取一致。第 78、79 行均经同一会话的 CLI 悬浮核对。
 - 代码：`script/feature/hover/providers.lua`、`script/vm/ast.lua`。
 
+## 返回表的声明与读取预览（2026-12-22）
+
+- 断言：局部普通表只在循环内写入动态键时，构造处显示 `{}`，函数返回处和接收变量的声明与读取都显示 `table`。固定下标保留已知值，部分出口才写入的字段标为可选。
+- 证据：`test/feature/hover.lua` 覆盖动态键、固定下标、空表、分支提前返回、调用方覆盖与清除、反向查询声明和读点。
+- 实测：Insiders 的 utility 会话中，`test/shared-table.lua` 第 455 行为 `{}`，第 459、461、462、490 行均为 `table`。
+- 代码：`script/vm/field.lua`、`script/feature/hover/providers.lua`。
+- 状态：成立。
+
 ## 普通表的部分字段预览（2026-12-22）
 
 - 断言：普通表能列举出部分字段时，保留固定键及当前读点的覆盖结果。条件写入的字段可显示为可选，已清空的键不再出现。仅有未知键时显示 `table`，确定为空时显示 `{}`。

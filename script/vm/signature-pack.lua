@@ -35,13 +35,14 @@ function ls.vm.expandSequence(value, last)
     return nil, true
 end
 
-local function appendEntries(entries, pack, deferred)
+local function appendEntries(entries, pack, entry)
     for index = 1, pack.n do
         local value = pack[index]
         entries[#entries+1] = {
             type = ls.vm.valueType(value),
             value = value, bound = true,
-            deferred = deferred,
+            deferred = entry?.deferred,
+            readonly = entry?.readonly,
             variadic = pack.variadic and index == pack.n or nil,
         }
     end
@@ -92,17 +93,17 @@ function ls.vm.expandSignaturePacks(signature)
                 for _, prefix in ipairs(variants or { entries }) do
                     for _, alternative in ipairs(pack.alternatives) do
                         local expanded = table.move(prefix, 1, #prefix, 1, {})
-                        appendEntries(expanded, alternative, entry.deferred)
+                        appendEntries(expanded, alternative, entry)
                         nextVariants[#nextVariants+1] = expanded
                     end
                 end
                 variants = nextVariants
             elseif variants then
                 for _, sequence in ipairs(variants) do
-                    appendEntries(sequence, pack, entry.deferred)
+                    appendEntries(sequence, pack, entry)
                 end
             end
-            appendEntries(entries, pack, entry.deferred)
+            appendEntries(entries, pack, entry)
         elseif entries then
             entries[#entries+1] = entry
             for _, sequence in ipairs(variants or {}) do

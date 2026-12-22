@@ -331,6 +331,39 @@ end
 
 This also works with your own literal overloads. Keep both variables unchanged. LuaLS does not follow the result through another local.
 
+### Read-only parameters
+
+A function can add fields to an empty table you pass to it. If the table starts as an untyped local and you never reassign it, LuaLS treats missing fields as `any` after the call in the same function. It still checks known fields and explicit types.
+
+Mark a parameter with `(readonly)` to keep missing-field checks after the call.
+
+```lua
+---@param (readonly) t table
+local function inspect(t)
+    print(t)
+end
+
+local t = {}
+inspect(t)
+print(t.id) -- Warning, id is undefined
+```
+
+In a function type, write `fun((readonly) t: table)`. LuaLS reports `type-assign-mismatch` if the function writes a field on the table or passes it to a parameter that `@writes` marks as a write target. It also checks local aliases when it can trace them back to the parameter.
+
+```lua
+---@param (readonly) t table
+local function inspect(t)
+    t.id = 1           -- Warning
+    table.insert(t, 2) -- Warning
+    t = {}             -- You can reassign the parameter
+    t.id = 3           -- This writes to the new table
+end
+```
+
+The check only covers fields on this table. Nested tables can still change. The function can have other side effects. Passing the table to a function with unknown effects does not cause a warning.
+
+Expand the hover to see `(readonly)` and `(deferred)`. Both are hidden in the default hover and in signature help.
+
 ### Deferred callbacks
 
 An inline callback can use a field you checked or set to a non-nil value before the call. This works for a direct field with a fixed key on a local table or a global table in the default environment. LuaLS checks each field separately. If a function may keep a callback for later, mark that parameter with `(deferred)`. Without this marker, LuaLS may miss a nil access.

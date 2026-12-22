@@ -140,6 +140,11 @@ function ls.vm.restoreFunctionFlow(old, graph, owner, reads)
     local coverIndex
     for _, node in ipairs(reads) do
         local binding = graph.definitions[node]
+        local arguments = old.tableArguments?[node]
+        if arguments then
+            graph.tableArguments = graph.tableArguments or {}
+            graph.tableArguments[node] = arguments
+        end
         local plan = binding and old.arrayPlans?[binding]
         if plan then
             graph.arrayPlans = graph.arrayPlans or {}

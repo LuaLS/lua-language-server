@@ -20,15 +20,15 @@ local buf = {}
 
 
 ---#DES('string.buffer:put', false)
----@param data Lua.StringBufferData|Lua.StringBuffer
----@param ...? Lua.StringBufferData|Lua.StringBuffer
+---@param (readonly) data Lua.StringBufferData|Lua.StringBuffer
+---@param (readonly) ...? Lua.StringBufferData|Lua.StringBuffer
 ---@return Lua.StringBuffer
 function buf:put(data, ...) end
 
 
 ---#DES('string.buffer:putf', false)
 ---@param format string
----@param ...    Lua.StringBufferData|Lua.StringBuffer
+---@param (readonly) ...    Lua.StringBufferData|Lua.StringBuffer
 ---@return Lua.StringBuffer
 function buf:putf(format, ...) end
 
@@ -41,7 +41,7 @@ function buf:putcdata(cdata, len) end
 
 
 ---#DES('string.buffer:set', false)
----@param str Lua.StringBufferData
+---@param (readonly) str Lua.StringBufferData
 ---@return Lua.StringBuffer
 ---@overload fun(self:Lua.StringBuffer, cdata:Lua.FfiCData, len:integer):Lua.StringBuffer
 function buf:set(str) end
@@ -90,7 +90,7 @@ function buf:tostring() end
 function buf:ref() end
 
 ---#DES('string.buffer:encode', false)
----@param obj Lua.StringBufferData
+---@param (readonly) obj Lua.StringBufferData
 ---@return Lua.StringBuffer
 function buf:encode(obj) end
 
@@ -101,7 +101,7 @@ function buf:decode() end
 
 
 ---#DES('string.buffer.encode', false)
----@param obj Lua.StringBufferData
+---@param (readonly) obj Lua.StringBufferData
 ---@return string
 function buffer.encode(obj) end
 
@@ -115,7 +115,7 @@ function buffer.decode(str) end
 
 ---#DES('string.buffer.new', false)
 ---@param size? integer
----@param options? Lua.StringBufferOptions
+---@param (readonly) options? Lua.StringBufferOptions
 ---@return Lua.StringBuffer
 function buffer.new(size, options) end
 

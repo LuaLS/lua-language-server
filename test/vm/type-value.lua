@@ -1,5 +1,5 @@
 local snapshot   = require 'parser'
-local newVM      = ls.vm.create
+local newVM      = test.newIndexVM
 local returnRead = require 'test.vm.return-read'
 
 local wrapCustomNode = ls.vm.wrapCustomNode
@@ -1618,7 +1618,7 @@ return t.id
 ]], 'integer', nil, true)
 
 do
-    local vm = ls.vm.create(true)
+    local vm = test.newIndexVM(true)
     require 'scope.meta-builder'
     local template = assert(ls.fs.read(ls.env.ROOT_URI / 'meta/template/basic.lua'))
     local basic = New 'MetaBuilder' ('Lua 5.5', 'auto', 'utf-8'):compileFile(template)

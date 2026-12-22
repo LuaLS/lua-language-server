@@ -1,6 +1,6 @@
 local snapshot   = require 'parser'
 local returnRead = require 'test.vm.return-read'
-local newVM      = ls.vm.create
+local newVM      = test.newIndexVM
 
 local function expectFieldReturnType(code, expected, options)
     local vm = newVM()

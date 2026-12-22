@@ -198,6 +198,45 @@ function M.solve(graph, entry, comparisons, canFollow, invalidates, initial)
     return inputs
 end
 
+---@alias VM.ReturnGuards {
+---    byNode: table<integer, table<integer, VM.FlowComparisonRestriction>>,
+---    parameters: table<integer, true>,
+---    last: integer,
+---}
+
+--- 按返回语句和实参位置保留稳定形参的字面量约束，位置零表示自然结束。
+---@param ast LuaParser.Ast
+---@param graph VM.Graph
+---@param owner integer
+---@param exit VM.FlowPoint
+---@param inputs table<VM.FlowPoint, VM.FlowComparisonState>
+---@return VM.ReturnGuards?
+function M.returnGuards(ast, graph, owner, exit, inputs)
+    local guards
+    local offset = graph.methodSignatures[owner] and 1 or 0
+    for point, state in pairs(inputs) do
+        local node = point == exit and 0 or point.node
+        if node and (node == 0 or ast.kind[node] == 'return') then
+            for subject, restriction in pairs(state) do
+                local param = type(subject) == 'number' and graph.parameters[subject]
+                if param and param.functionNode == owner and not param.grouped
+                and not graph.reassignedLocals[subject] and not graph.capturedWrites[subject]
+                and not graph.castTargets[subject] and not restriction.nonNilOnly
+                and (restriction.included or next(restriction.excluded) ~= nil) then
+                    local index = param.index + offset
+                    guards = guards or { byNode = {}, parameters = {}, last = 0 }
+                    guards.parameters[index] = true
+                    guards.last = math.max(guards.last, index)
+                    local conditions = guards.byNode[node] or {}
+                    conditions[index] = restriction
+                    guards.byNode[node] = conditions
+                end
+            end
+        end
+    end
+    return guards
+end
+
 --- 收集当前固定字段读点仍然有效的调用结果比较。
 ---@param field VM.FlowKeyedSubject
 ---@param state? VM.FlowComparisonState

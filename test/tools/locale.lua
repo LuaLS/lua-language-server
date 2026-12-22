@@ -1,3 +1,24 @@
+for _, language in ipairs { 'en-us', 'zh-cn' } do
+    local root = ls.env.ROOT_PATH .. '/locale/' .. language
+    local translations = dofile(root .. '/script.lua')
+    for name, message in pairs(require 'feature.diagnostic.syntax-messages') do
+        local text = translations[message]
+        assert(text and text ~= '' and text ~= 'Unknown syntax error.', language .. '/' .. name)
+        lt.assertEquals(ls.locale.get(message, language), text)
+    end
+    local meta = dofile(root .. '/meta.lua')
+    assert(meta.HOVER_VIEW_DOCUMENTS and meta.HOVER_VIEW_DOCUMENTS ~= '')
+    for _, version in ipairs { '51', '52', '53', '54', '55', 'JIT' } do
+        for _, prefix in ipairs { 'HOVER_DOCUMENT_LUA', 'HOVER_NATIVE_DOCUMENT_LUA' } do
+            local key = prefix .. version
+            local template = assert(meta[key], language .. '/' .. key)
+            local rendered, count = template:gsub('{}', 'pdf-print')
+            lt.assertEquals(count, 1, key)
+            lt.assertEquals(ls.locale.get(key, language) % { 'pdf-print' }, rendered)
+        end
+    end
+end
+
 local argsLocale = ls.args.LOCALE
 ls.args.LOCALE = 'auto'
 ls.locale.select('zh-CN')
@@ -21,15 +42,17 @@ local files = assert(organize {
     ['en-us'] = [==[
 return {
     ['config.runtime'] = 'Runtime',
+    ['message'] = '{name} is at {line}',
     ['config.runtime.path'] = [=[Paths: {}
 
 {name} "quoted" C:\lua]=],
 }
 ]==],
-    ['zh-cn'] = [[return { ['config.runtime'] = '运行环境' }]],
+    ['zh-cn'] = [[return { ['config.runtime'] = '运行环境', ['message'] = '第 {line} 行的 {name}' }]],
 })
 local entries = assert(load(files['zh-cn'], 'locale', 't', {}))()
 lt.assertEquals(entries['config.runtime'], '运行环境')
+lt.assertEquals(entries.message % { name = 'item', line = 5 }, '第 5 行的 item')
 lt.assertEquals(entries['config.runtime.path'], 'Paths: {}\n\n{name} "quoted" C:\\lua')
 assert(files['zh-cn']:find('TODO', 1, true))
 lt.assertEquals(organize(files), files)

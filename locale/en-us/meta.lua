@@ -12,6 +12,7 @@ return {
     ["HOVER_NATIVE_DOCUMENT_LUA55"] = "command:extension.lua.doc?[\"en-us/55/manual.html/{}\"]",
     ["HOVER_NATIVE_DOCUMENT_LUAJIT"] = "command:extension.lua.doc?[\"en-us/51/manual.html/{}\"]",
     ["HOVER_VIEW_DOCUMENTS"] = "View documentation",
+    ["table<K, V>"] = "Maps keys of type `K` to values of type `V`. Integer keys can have gaps.\n\n```lua\n---@type table<integer, string>\nlocal names = { [2] = \"Lua\", [9] = \"LuaJIT\" } -- Other indices can be skipped\n```",
     ["Partial"] = "Makes every field of `T` optional.\n\n```lua\n---@type Partial<{ id: integer, name: string }>\nlocal patch = { name = 'Lua' } -- id is optional\n```",
     ["Required"] = "Makes every field of `T` required.\n\n```lua\n---@type Required<{ port?: integer }>\nlocal config = { port = 8080 } -- port is now required\n```",
     ["Readonly"] = "Makes the fields of `T` read-only. Fields in nested tables stay unchanged.\n\n```lua\n---@type Readonly<{ port: integer }>\nlocal config = { port = 8080 }\n-- config.port = 80  -- Writing to port triggers a warning\n```",

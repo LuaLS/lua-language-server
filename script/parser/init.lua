@@ -525,6 +525,16 @@ local function parse(text, options, termOnly, destination)
         return finish, closed
     end
 
+    local function blockSeparator(expected)
+        local token, _, start = peek()
+        if token ~= expected then
+            report(expected == 'do' and 'expected-do' or 'expected-then', token, start)
+            if token ~= 'then' and token ~= 'do' then return nil end
+        end
+        tokens:next()
+        return start + #token
+    end
+
     local function branchStatement(start)
         local statement = add('if', start, start + 2)
         local previous
@@ -547,17 +557,7 @@ local function parse(text, options, termOnly, destination)
                     local _, conditionFinish = guide.getRange(ast, condition)
                     finish = conditionFinish
                 end
-                local separator, _, separatorStart = peek()
-                if separator == 'then' then
-                    tokens:next()
-                    finish = separatorStart + #separator
-                else
-                    report('expected-then', separator, separatorStart)
-                    if separator == 'do' then
-                        tokens:next()
-                        finish = separatorStart + #separator
-                    end
-                end
+                finish = blockSeparator('then') or finish
             end
             local body, bodyFinish = bodyBlock(finish)
             finish = bodyFinish
@@ -594,14 +594,12 @@ local function parse(text, options, termOnly, destination)
                 finish = conditionFinish
                 ast.first[statement] = condition
             end
-            local separator, _, separatorStart = peek()
-            if separator ~= 'do' then
-                report('expected-do', separator, separatorStart)
+            local bodyStart = blockSeparator('do')
+            if not bodyStart then
                 closeBlock(statement, start, finish, 'end')
                 return statement
             end
-            tokens:next()
-            local body, bodyFinish = loopBody(separatorStart + #separator)
+            local body, bodyFinish = loopBody(bodyStart)
             if condition then
                 ast.next[condition] = body
             else
@@ -659,18 +657,15 @@ local function parse(text, options, termOnly, destination)
         while last and ast.next[last] do
             last = ast.next[last]
         end
-        local separator, _, separatorStart = peek()
-        if separator == 'do' then
-            tokens:next()
+        local bodyStart = blockSeparator('do')
+        if bodyStart then
             local body
-            body, finish = loopBody(separatorStart + #separator)
+            body, finish = loopBody(bodyStart)
             if last then
                 ast.next[last] = body
             else
                 ast.first[statement] = body
             end
-        else
-            report('expected-do', separator, separatorStart)
         end
         closeBlock(statement, start, finish, 'end')
         return statement

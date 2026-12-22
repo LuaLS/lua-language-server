@@ -3,38 +3,7 @@ local guide = require 'parser.guide'
 ---@class Feature.Diagnostic.Syntax
 local M = {}
 
-local messages = {
-    ['local-limit']            = 'More than 200 local variables are active in this function.',
-    ['redefined-label']        = 'A label with this name is already visible.',
-    ['no-visible-label']       = 'No label with this name is visible here.',
-    ['jump-local-scope']       = 'This jump enters the scope of a local variable.',
-    ['set-const']              = 'Cannot assign to a constant variable.',
-    ['declare-const']          = 'Cannot redeclare a constant variable.',
-    ['global-not-declared']    = 'This global variable has not been declared.',
-    ['break-outside-loop']          = '<break> not inside a loop.',
-    ['continue-outside-loop']       = '<continue> not inside a loop.',
-    ['expected-expression']               = '<exp> expected.',
-    ['expected-end']               = 'Miss corresponding `end`.',
-    ['invalid-string-escape']                = 'Invalid escape sequence.',
-    ['expected-close-pipe']    = 'Expected `|`.',
-    ['expected-arrow']         = 'Expected `->`.',
-    ['expected-colon']         = 'Expected `:`.',
-    ['expected-cat-function-delimiter'] = 'Expected a comma or a closing delimiter in the function type.',
-    ['expected-then']          = 'Expected `then`.',
-    ['expected-close-brace']   = 'Missed symbol `}`.',
-    ['expected-close-bracket'] = 'Missed symbol `]`.',
-    ['expected-close-paren']   = 'Missed symbol `)`.',
-    ['expected-table-separator'] = 'Miss symbol `,` or `;`.',
-    ['expected-field-name']    = 'Unexpected field name.',
-    ['unfinished-string']      = 'Unfinished string.',
-    ['unfinished-comment']     = 'Unfinished comment.',
-    ['malformed-number']       = 'Malformed number.',
-    ['invalid-assignment-target'] = 'Cannot assign to this expression.',
-    ['varargs-outside-function']  = 'Cannot use `...` outside a vararg function.',
-    ['parameter-after-varargs']   = '`...` should be the last arg.',
-    ['statement-after-return']    = '<eof> expected after `return`.',
-    ['branch-after-else']         = 'Unexpected block after `else`.',
-}
+local messages = require 'feature.diagnostic.syntax-messages'
 
 --- 已知的语法诊断码集合，供 `---@diagnostic` 校验。
 ---@type table<string, true>

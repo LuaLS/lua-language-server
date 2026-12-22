@@ -3,6 +3,13 @@
 格式：断言（可判定的一句话）/ 证据（测试或目标工程坐标）/ 代码 / 状态。
 状态取值：成立 / 未满足(open) / 已废弃。
 
+## 断言正常返回后的重载反推（2026-12-22）
+
+- 断言：断言内的读取仍包含空值，正常返回后按比较命中的签名收窄。固定字段、比较两侧交换、布尔重载和不同断言参数位置均有覆盖。
+- 反例：无断言声明、位置错误、条件可绕过、外层析取、捕获写入、重赋值、字段被清空或重载覆盖不足时不保留原结论。
+- 证据：`test/vm/type-guard.lua`、`test/feature/type-guard.lua`。utility 序列化测试第 389 和 391 行的 `nt5` 均显示为 `table`。
+- 代码：`script/vm/flow.lua`、`script/vm/semantic.lua`。
+
 ## 一级固定字段的真值断言（2026-12-22）
 
 - 断言：无目标类型的 `@narrow` 在正常返回后排除一级固定字段的 `nil` 和 `false`。与 `nil` 比较不等时只排除 `nil`。点号和等价的固定下标共享结果，断言实参仍显示检查前的类型。
@@ -97,7 +104,7 @@
 
 - 独立 CLI 会话完成固定副本的 1,170 份诊断。按文件、位置和诊断码复核[原来的 29 处](#dm44-固定字段和回调的判空复核2026-12-19)，先前解决的 15 处未恢复，9 处回调内的判空消失，另 5 处边界保留。`CBaseAbility.lua` 第 1025 行、`CBaseUIComponent.lua` 第 89、102、129、134、561、622 行、`MercSystem.lua` 第 1574、1803 行和 `LongPressRepeatHelper.lua` 第 161 行的回调字段悬浮均为 `function`。
 - `CBaseUIComponent.lua` 第 89、102、134 行各新增两个参数不匹配。第 89、134 行实测悬浮为 `CBaseDragUIComponent | nil` 和 `UI | nil`。全局表 `UIDragHelper` 在 `game2/ts_lib/lib/UIDragHelper.lua` 第 5、6 行将两字段声明为可空。第 86、99 行只检查第一个字段，第 117、118 行给两字段赋值。此次局部接收者的判空传递不涉及全局表。
-- `test/feature/diagnostic/nil-field.lua` 对照普通和延迟形参，覆盖点号、冒号、可选调用、别名、泛型、变参、按字面量选取的重载、嵌套闭包和写入失效。`test/feature/diagnostic-vm.lua` 中同一方法的普通内联调用不再报告，明确延迟时仍报告。`test/feature/partial-signature.lua` 的悬浮和签名帮助都保留 `(deferred)`。
+- `test/feature/diagnostic/nil-field.lua` 对照普通和延迟形参，覆盖点号、冒号、可选调用、别名、泛型、变参、按字面量选取的重载、嵌套闭包和写入失效。`test/feature/diagnostic-vm.lua` 中同一方法的普通内联调用不再报告，明确延迟时仍报告。最初悬浮和签名帮助都展示 `(deferred)`。2026-12-22 更新 `test/feature/partial-signature.lua` 后，默认隐藏，展开悬浮才显示。
 
 ## DM44 固定字段补值与循环回边（2026-12-19）
 

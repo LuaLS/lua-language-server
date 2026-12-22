@@ -21,9 +21,35 @@
 - **THEN** LuaLS SHALL NOT 将外部签名注解套用到任意回调
 - **AND** 紧贴匿名函数实参声明的独立返回注解 SHALL 优先于外部注解
 
+### Requirement: 只读参数与局部空表的字段读取
+
+LuaLS SHALL 支持 `---@param (readonly) t table` 和 `fun((readonly) t: table)`，保留固定形参和变参的只读属性。LuaLS SHALL NOT 假定函数没有其他副作用。
+
+#### Scenario: 只读形参的写入
+- **WHEN** 通过只读形参或来源唯一的直接局部别名写入表的字段、索引或方法，或调用匹配签名均用 `@writes` 声明写入该实参的函数
+- **THEN** LuaLS SHALL 在字段名、索引键或对应实参处报告一次 `type-assign-mismatch` 警告
+- **AND** 重新绑定形参、修改新表或子表、同名遮蔽、仅传给写入行为未知的函数 SHALL NOT 触发只读形参警告
+- **AND** 仅通过重载提供形参属性时，LuaLS SHALL 按实现位置对齐，所有重载都约束该位置时才检查只读写入
+
+#### Scenario: 展开悬浮查看形参属性
+- **WHEN** 签名的固定形参或变参带有 `readonly` 或 `deferred` 属性
+- **THEN** 默认或收起的悬浮与签名帮助 SHALL 隐藏这两种标记。展开悬浮至第 2 级及以上 SHALL 展示对应属性
+- **AND** 即使没有其他可展开内容，带属性的签名也 SHALL 允许展开到第 2 级
+
+#### Scenario: 未注解空表可能由被调用方补充字段
+- **WHEN** 同一作用域内未重绑、未显式注解或转换类型的局部空表作为直接实参传入调用，后续可达读点查询未提供的固定字符串字段
+- **THEN** 若调用可能向该形参写入未知字段，VM SHALL 返回 `any` 和未知字段状态，不报告字段未定义
+- **AND** 调用前的读点、不可达的调用、已知字段、显式清空、不同绑定、带声明的表和非空表构造式 SHALL 保持原有行为
+
+#### Scenario: 按实际形参保留缺失字段检查
+- **WHEN** 参数为只读或签名已用 `@writes` 描述该参数上的写入
+- **THEN** 这个位置 SHALL NOT 使其他未知字段视为可写。已声明的写入仍按原规则生效
+- **AND** VM SHALL 按实际绑定、冒号接收者、重载及变参位置判定。任一可达调用中同一表还有可能写入未知字段的位置时，仍 SHALL 允许未知字段
+- **AND** 更改另一文件的只读标记后，读点悬浮与诊断 SHALL 随之更新
+
 ### Requirement: 延迟执行属性绑定到形参
 
-LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: fun())`，在函数签名、悬浮和签名帮助中保留对应的形参属性。该属性 SHALL NOT 修改函数的异步传播契约。
+LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: fun())`，在函数签名中保留对应的形参属性，按悬浮展开层级展示。该属性 SHALL NOT 修改函数的异步传播契约。
 
 #### Scenario: 延迟属性和异步传播同时声明
 - **WHEN** 签名写成 `async[f] fun((deferred) f?: async fun(), other: fun())`
@@ -66,7 +92,8 @@ LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: f
 
 #### Scenario: 内置索引表
 - **WHEN** 使用 `table`、`table<string>` 和 `table<string, integer>`
-- **THEN** 只有第二处 SHALL 报告数量错误
+- **THEN** 只有第二处 SHALL 报告数量错误。第一处使用基础类型，第三处使用[双参数索引表别名](../luacats-named-type-merging/spec.md#scenario-基础表类型与泛型索引表分别解析)
+- **AND** 带实参的索引表 SHALL 恰好接受两个类型实参，顺序为键、值
 
 ### Requirement: 普通别名与元编程别名检查泛型约束
 
@@ -116,6 +143,14 @@ LuaLS SHALL 同时支持 `---@param (deferred) f fun()` 和 `fun((deferred) f: f
 ### Requirement: 无返回注解的函数保留可达返回值组合
 
 函数没有显式返回契约时，VM SHALL 在推断签名时保留各条可达返回路径的返回值组合，供直接转发和[关联收窄](../snapshot-local-nil-narrowing/spec.md#requirement-同一次调用的多个返回值按条件关联收窄)使用。各位置的联合类型 SHALL NOT 取代原始组合。显式返回契约仍 SHALL 优先。
+
+调用点能够确定实参为单一数字、字符串或布尔字面量时，VM SHALL 按本函数未改写形参的字面量相等或不等条件排除矛盾路径。筛选 SHALL 保留整组返回值及可能的自然结束路径。未知实参、被改写的形参和显式返回契约 SHALL NOT 因这项推断缩小范围。不同调用 SHALL NOT 改写共享签名。
+
+#### Scenario: 递归建表时区分根节点与叶子
+- **GIVEN** 未声明返回类型的函数在深度等于零时返回数字 `1`，否则递归填充并返回局部表
+- **WHEN** 分别传入深度 `5`、`0` 和未知深度
+- **THEN** 结果 SHALL 分别为表、数字 `1` 和两者的联合。只有第一种能够确定满足表参数的要求
+- **AND** 求值 SHALL NOT 按传入深度展开递归
 
 #### Scenario: 不同返回语句中的状态码与结果保持对应
 - **GIVEN** 未标注返回类型的函数在两个可达分支分别返回 `'ok', 42` 和 `'error', 'missing'`

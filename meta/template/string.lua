@@ -49,7 +49,7 @@ function string.find(s, pattern, init, plain) end
 ---#DES 'string.format'
 ---@tag $Format s
 ---@param s string|number
----@param ... any
+---@param (readonly) ... any
 ---@return string
 ---@nodiscard
 function string.format(s, ...) end
@@ -85,7 +85,7 @@ function string.gmatch(s, pattern, init) end
 ---@generic P: string|number
 ---@param s       string|number
 ---@param pattern P
----@param repl    string|number|table|fun(...Lua.PatternCaptures<P, 'replace'>): ...
+---@param (readonly) repl    string|number|table|fun(...Lua.PatternCaptures<P, 'replace'>): ...
 ---@param n?      integer
 ---@return string
 ---@return integer count
@@ -118,7 +118,7 @@ function string.match(s, pattern, init) end
 ---#DES 'string.pack'
 ---@tag $Pack fmt
 ---@param fmt string
----@param ... any
+---@param (readonly) ... any
 ---@return string binary
 ---@nodiscard
 function string.pack(fmt, ...) end

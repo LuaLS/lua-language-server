@@ -9,7 +9,7 @@ function debug.debug() end
 
 ---@version 5.1, JIT
 ---#DES 'debug.getfenv'
----@param o any
+---@param (readonly) o any
 ---@return table
 ---@nodiscard
 function debug.getfenv(o) end
@@ -82,7 +82,7 @@ function debug.getinfo(thread, level, what) end
 function debug.getlocal(thread, level, index) end
 
 ---#DES 'debug.getmetatable'
----@param object any
+---@param (readonly) object any
 ---@return table? metatable
 ---@nodiscard
 function debug.getmetatable(object) end
@@ -128,7 +128,7 @@ function debug.setcstacklimit(limit) end
 ---@version 5.1, JIT
 ---@generic T
 ---@param object T
----@param env    table
+---@param (readonly) env    table
 ---@return T object
 function debug.setfenv(object, env) end
 
@@ -148,11 +148,11 @@ function debug.setfenv(object, env) end
 function debug.sethook(thread, hook, mask, count) end
 
 ---#DES 'debug.setlocal'
----@overload fun(level: integer, index: integer, value: any):string
+---@overload fun(level: integer, index: integer, (readonly) value: any):string
 ---@param thread thread
 ---@param level  integer
 ---@param index  integer
----@param value  any
+---@param (readonly) value  any
 ---@return string name
 function debug.setlocal(thread, level, index, value) end
 
@@ -163,13 +163,13 @@ function debug.setlocal(thread, level, index, value) end
 ---#end
 ---#if VERSION == 5.1 then
 ---@param value any
----@param meta table|nil
+---@param (readonly) meta table|nil
 ---@return boolean
 ---#else
 ---@generic T, MT: table|nil
 ---@overload fun(value: T): T
 ---@param value T
----@param meta MT
+---@param (readonly) meta MT
 ---@return Lua.WithFallback<T, MT['__index']>
 ---#end
 function debug.setmetatable(value, meta) end
@@ -177,14 +177,14 @@ function debug.setmetatable(value, meta) end
 ---#DES 'debug.setupvalue'
 ---@param f     async fun(...):...
 ---@param up    integer
----@param value any
+---@param (readonly) value any
 ---@return string name
 function debug.setupvalue(f, up, value) end
 
 ---#if VERSION >= 5.4 then
 ---#DES 'debug.setuservalue>5.4'
 ---@param udata userdata
----@param value any
+---@param (readonly) value any
 ---@param n?    integer
 ---@return userdata? udata
 function debug.setuservalue(udata, value, n) end
@@ -192,7 +192,7 @@ function debug.setuservalue(udata, value, n) end
 ---@version 5.2, 5.3
 ---#DES 'debug.setuservalue<5.3'
 ---@param udata userdata
----@param value any
+---@param (readonly) value any
 ---@return userdata udata
 function debug.setuservalue(udata, value) end
 ---#end
@@ -214,8 +214,8 @@ function debug.setuservalue(udata, value) end
 ---@overload fun(message: nil, level?: integer): string
 ---@overload fun(thread: thread, message: nil, level?: integer): string
 ---#end
----@overload fun<T: Lua.TracebackObject>(message: T, level?: integer): T
----@overload fun<T: Lua.TracebackObject|thread>(thread: thread, message: T, level?: integer): T
+---@overload fun<T: Lua.TracebackObject>((readonly) message: T, level?: integer): T
+---@overload fun<T: Lua.TracebackObject|thread>(thread: thread, (readonly) message: T, level?: integer): T
 ---@nodiscard
 function debug.traceback(...) end
 

@@ -1,6 +1,6 @@
 local snapshot   = require 'parser'
 local guide      = require 'parser.guide'
-local newVM      = ls.vm.create
+local newVM      = test.newIndexVM
 local returnRead = require 'test.vm.return-read'
 
 local function signatureEntriesShape(entries)
@@ -20,6 +20,41 @@ local function publishCode(vm, uri, code, options)
     lt.assertEquals(#ast.errors, 0, code)
     vm:publish(uri, ast)
     return ast
+end
+
+do
+    local vm = ls.vm.create()
+    local uri = 'use.lua'
+    local ast = publishCode(vm, uri, [[
+---@type table<string, integer>
+local dict
+]])
+    local application
+    for id, kind in ipairs(ast.kind) do
+        if kind == 'cat-generic' then application = id end
+    end
+    local function check(expected)
+        local bare = ls.vm.evaluateNamedType(vm, uri, 'table')
+        lt.assertEquals(bare, ls.vm.typeValue('table'))
+        local value, complete = ls.vm.evaluateType(vm, uri, assert(application))
+        lt.assertEquals(complete, expected ~= nil)
+        if complete then
+            local expanded, ready = ls.vm.expandAliases(value)
+            lt.assertEquals(ready, true)
+            local indexer = assert(expanded.indexer)
+            lt.assertEquals(ls.vm.viewValue(indexer[1]), 'string')
+            lt.assertEquals(ls.vm.viewValue(indexer[2]), expected)
+        end
+    end
+    check(nil)
+    publishCode(vm, 'tools', test.includeCodes.indexTable)
+    check('integer')
+    publishCode(vm, 'tools', '---@alias table<K, V> { [K]: boolean }')
+    check('boolean')
+    vm:publish('tools', nil)
+    check(nil)
+    publishCode(vm, 'tools', test.includeCodes.indexTable)
+    check('integer')
 end
 
 local function evaluateReturn(code, options)
@@ -841,6 +876,48 @@ local container = {
 local instance
 return instance.value
 ]], 'string')
+
+for _, signature in ipairs {
+    '---@generic T\n---@param name `T` | table\n---@return T\nlocal function resolve(name) end',
+    '---@type fun<T>(name: table | `T`): T\nlocal resolve',
+} do
+    local code = '---@class Sample\nlocal Sample = {}\n' .. signature .. '\n'
+    expectReturnType(code .. "return resolve('Sample')", 'Sample')
+    expectReturnType(code .. "local name = 'Sample'\nreturn resolve(name)", 'Sample')
+    expectReturnType(code .. 'return resolve(Sample)', 'any')
+    expectReturnType(code .. 'return resolve({})', 'any')
+    expectReturnType(code .. "return resolve('MissingType')", 'MissingType')
+    local signatureValue = assert(evaluateReturn(code .. 'return resolve'))
+    local parameter = assert(signatureValue.parameters[1].value)
+    lt.assertEquals(ls.vm.viewValue(parameter), 'string | table')
+end
+
+expectReturnType([[
+---@class Sample
+local Sample = {}
+---@generic T
+---@param name `T` | table
+---@return T | fun(...): T
+local function new(name) end
+return new('Sample')
+]], 'Sample | function')
+
+expectReturn([[
+---@alias Kind.Answer 42
+---@type fun<T>(name: Kind.`T` | table | nil): T
+local resolve
+return resolve('Answer')
+]], 42)
+
+expectReturnType([[
+---@class Sample
+local Sample = {}
+---@generic T
+---@param name `T` | string
+---@return T
+local function resolve(name) end
+return resolve('Sample')
+]], 'any')
 
 expectReturn([[
 ---@alias Answer 42
@@ -1690,6 +1767,71 @@ local function expectFieldStatuses(code, results)
             read = assert(ast.next[read])
         end
     end
+end
+
+do
+    local vm = newVM()
+    local uri = 'callbacks.lua'
+    local function check(code, status, view)
+        local ast = publishCode(vm, uri, code)
+        local graph = assert(vm:getGraph(uri))
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'field' and not graph.fieldWritesByNode[node] then
+                lt.assertEquals(vm:getFieldStatus(uri, node), status, code)
+                local value, complete = vm:evaluate(uri, node)
+                lt.assertEquals(complete, true, code)
+                lt.assertEquals(ls.vm.viewValue(value), view, code)
+                return
+            end
+        end
+        assert(false, code)
+    end
+    local read = 'local m = {}\nlocal function run() return m.watch end\n'
+    check(read, 'missing', 'nil')
+    check(read .. 'return m', 'unknown', 'any')
+    check(read .. 'return (m)', 'unknown', 'any')
+    check('---@class table\n---@field watch integer\n\n' .. read .. 'return m', 'found', 'integer')
+    check(read .. 'local other = {}\nother.watch = false\nreturn m', 'unknown', 'any')
+    check(read .. 'return {}', 'missing', 'nil')
+    check(read .. 'return {}, m', 'missing', 'nil')
+    check(read .. 'local m = {}\nreturn m', 'missing', 'nil')
+    check(read .. 'return m', 'unknown', 'any')
+    check(read, 'missing', 'nil')
+    check([[
+local m = {}
+local function run() return m['watch'] end
+return m
+]], 'unknown', 'any')
+    check([[
+local m = { watch = false }
+local function run() return m.watch end
+return m
+]], 'found', 'false')
+    check([[
+local m = {}
+local function run()
+    local key = 'watch'
+    m[key] = nil
+    return m.watch
+end
+return m
+]], 'missing', 'nil')
+    check([[
+local m = {}
+local function run()
+    m['watch'] = nil
+    return m.watch
+end
+return m
+]], 'missing', 'nil')
+    check([[
+local m = {}
+local function run()
+    m.watch = nil
+    return m.watch
+end
+return m
+]], 'missing', 'nil')
 end
 
 expectFieldStatuses([[
@@ -6698,9 +6840,17 @@ setmetatable(object, { __index = { flag = true, count = 8 } })
 return object.flag
 ]], false)
 
-expectReturn([[
+expectReturnType([[
 local object = {}
 setmetatable(object, { __index = { count = 8 } })
+return object.count
+]], 'any')
+
+expectReturn([[
+---@param (readonly) t table
+local function inspect(t) end
+local object = {}
+inspect(object)
 return object.count
 ]], nil)
 

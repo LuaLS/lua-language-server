@@ -5,8 +5,8 @@
 arg = {}
 
 ---#DES 'assert'
----@overload fun<T: truly, ...R>(v: T, ...R): (T, ...R)
----@overload fun(v: falsy, msg?: any, ...): never
+---@overload fun<T: truly, ...R>((readonly) v: T, (readonly) ...R): (T, ...R)
+---@overload fun(v: falsy, (readonly) msg?: any, (readonly) ...): never
 ---@narrow v
 function assert(v, ...) end
 
@@ -75,7 +75,7 @@ function collectgarbage(opt, ...) end
 function dofile(filename) end
 
 ---#DES 'error'
----@param message any
+---@param (readonly) message any
 ---@param level?  integer
 ---@return never
 function error(message, level) end
@@ -102,15 +102,15 @@ function getfenv(f) end
 ---#if not DISABLED 'string' then
 ---@overload fun(object: string): table
 ---#end
----@param object any
+---@param (readonly) object any
 ---@return table? metatable
 ---@nodiscard
 function getmetatable(object) end
 
 ---#DES 'ipairs'
 ---@generic T: table, V
----@param t T
----@return fun<V>(table: V[], i?: integer): (integer, V - nil)
+---@param (readonly) t T
+---@return fun<V>((readonly) table: V[], i?: integer): (integer, V - nil)
 ---@return T
 ---@return integer i
 function ipairs(t) end
@@ -133,7 +133,7 @@ function load(func, chunkname) end
 ---@param chunk      string|function
 ---@param chunkname? string
 ---@param mode?      Lua.LoadMode
----@param env?       table
+---@param (readonly) env?       table
 ---@return function?
 ---@return string?   error_message
 ---@nodiscard
@@ -150,7 +150,7 @@ function loadfile(filename) end
 ---#else
 ---#DES 'loadfile'
 ---@generic T: Lua.FilePath, M: Lua.LoadMode = 'bt'
----@overload fun(filename: T?, mode: Lua.LoadMode?, env: table): (...Lua.LoadResult<any[]>)
+---@overload fun(filename: T?, mode: Lua.LoadMode?, (readonly) env: table): (...Lua.LoadResult<any[]>)
 ---@param filename? T
 ---@param mode? M
 ---@param env? nil
@@ -169,7 +169,7 @@ function loadfile(filename, mode, env) end
 function loadstring(text, chunkname) end
 
 ---@version 5.1, JIT
----@param proxy? boolean|table|userdata
+---@param (readonly) proxy? boolean|table|userdata
 ---@return userdata
 ---@nodiscard
 function newproxy(proxy) end
@@ -182,8 +182,8 @@ function module(name, ...) end
 
 ---#DES 'next'
 ---@generic K, V
----@param table table<K, V>
----@param index? K
+---@param (readonly) table table<K, V>
+---@param (readonly) index? K
 ---@return K?
 ---@return V?
 ---@nodiscard
@@ -191,8 +191,8 @@ function next(table, index) end
 
 ---#DES 'pairs'
 ---@generic T: table
----@param t T
----@return fun<K, V>(table: table<K, V>, index?: K): (K, V - nil)
+---@param (readonly) t T
+---@return fun<K, V>((readonly) table: table<K, V>, (readonly) index?: K): (K, V - nil)
 ---@return T
 ---@return nil
 function pairs(t) end
@@ -221,20 +221,20 @@ function pcall(f, arg1, ...) end
 ---#end
 
 ---#DES 'print'
----@param ... any
+---@param (readonly) ... any
 function print(...) end
 
 ---#DES 'rawequal'
----@param v1 any
----@param v2 any
+---@param (readonly) v1 any
+---@param (readonly) v2 any
 ---@return boolean
 ---@nodiscard
 function rawequal(v1, v2) end
 
 ---#DES 'rawget'
 ---@generic T: table, K
----@param table T
----@param index K
+---@param (readonly) table T
+---@param (readonly) index K
 ---@reads table index
 ---@return Lua.RawMember<T, K>
 ---@nodiscard
@@ -243,7 +243,7 @@ function rawget(table, index) end
 ---@version 5.2, 5.3, 5.4, 5.5
 ---#DES 'rawlen'
 ---@generic T: table|string
----@param v T
+---@param (readonly) v T
 ---@return Lua.ByteLength<T> len
 ---@nodiscard
 function rawlen(v) end
@@ -251,17 +251,17 @@ function rawlen(v) end
 ---#DES 'rawset'
 ---@generic T: table
 ---@param table T
----@param index any
----@param value any
+---@param (readonly) index any
+---@param (readonly) value any
 ---@return T
 ---@writes table index value
 function rawset(table, index, value) end
 
 ---#DES 'select'
 ---@generic I: integer
----@overload fun(index: "#", ...): integer
+---@overload fun(index: "#", (readonly) ...): integer
 ---@param index I
----@param ...T any
+---@param (readonly) ...T any
 ---@return ...Lua.Select<I, T>
 ---@nodiscard
 function select(index, ...) end
@@ -269,7 +269,7 @@ function select(index, ...) end
 ---@version 5.1, JIT
 ---#DES 'setfenv'
 ---@param f     async fun(...):...|integer
----@param table table
+---@param (readonly) table table
 ---@return function
 function setfenv(f, table) end
 
@@ -315,22 +315,22 @@ function setfenv(f, table) end
 
 ---#DES 'setmetatable'
 ---@generic T: table, MT: table|nil, V
----@overload fun<K>(table: T, metatable: { __index: fun(self: T, key: K): V }): Lua.WithFallback<T, { [K]: V }>
+---@overload fun<K>(table: T, (readonly) metatable: { __index: fun(self: T, key: K): V }): Lua.WithFallback<T, { [K]: V }>
 ---@param table      T
----@param metatable  MT
+---@param (readonly) metatable  MT
 ---@return Lua.WithFallback<T, MT['__index']>
 function setmetatable(table, metatable) end
 
 ---#DES 'tonumber'
 ---@generic S
 ---@overload fun<T: string, B: integer>(e: T, base: B):Lua.NumberFromText<T, B>
----@param e S
+---@param (readonly) e S
 ---@return Lua.NumberFromText<S>
 ---@nodiscard
 function tonumber(e) end
 
 ---#DES 'tostring'
----@param v any
+---@param (readonly) v any
 ---@return string
 ---@nodiscard
 function tostring(v) end
@@ -353,7 +353,7 @@ function tostring(v) end
 ---@overload fun(v: boolean): 'boolean'
 ---@overload fun(v: number): 'number'
 ---@overload fun(v: string): 'string'
----@overload fun(v: table): 'table'
+---@overload fun((readonly) v: table): 'table'
 ---@overload fun(v: function): 'function'
 ---@overload fun(v: thread): 'thread'
 ---@overload fun(v: userdata): 'userdata'
@@ -410,7 +410,7 @@ function xpcall(f, msgh, arg1, ...) end
 ---@version 5.1, JIT
 ---#DES 'unpack'
 ---@generic T: any[], I: integer = 1, J: integer = nil
----@param list T
+---@param (readonly) list T
 ---@param i?   I
 ---@param j?   J
 ---@return ...Lua.Unpack<T, I, J>

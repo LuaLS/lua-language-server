@@ -23,7 +23,7 @@ local fields = {
         isAbsolute = 'function', extname = 'function' },
 }
 local call = { arg = 'fun(key: integer|string): Node?, integer?', argCount = 'fun(): integer, number' }
-local callTip = '无法确定上界时，max 为 math.huge，请勿直接用作 for 循环上限。'
+local callTip = 'Returns the minimum and maximum argument counts. If the maximum is unknown, max is `math.huge`. Do not use it directly as a loop limit.'
 
 local aliasInputs = {
     value = {
@@ -171,7 +171,7 @@ local function visible(vm, entry, offset, receiver, includeLegacy)
     local result = {}
     local function api(values)
         for name, signature in pairs(values or {}) do
-            result[name] = { label = name .. ': ' .. signature, detail = name == 'argCount' and callTip or nil }
+            result[name] = { label = name .. ': ' .. signature, detail = name == 'argCount' and ~callTip or nil }
         end
     end
     if receiver then

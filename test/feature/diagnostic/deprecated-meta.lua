@@ -212,6 +212,7 @@ end
         end
     end
     assert(metaRoot, 'meta root not built')
+    local globals <close> = test.openBuiltin(scope, metaRoot.uri / 'tools.lua')
     local baseUri = metaRoot.uri / 'basic.lua'
     local content = assert(ls.afs.read(baseUri))
     local metaFile <close> = ls.file.setServerText(baseUri, content)

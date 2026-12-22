@@ -143,7 +143,7 @@ local snapshot = require 'parser'
 local returnRead = require 'test.vm.return-read'
 
 local function returnedValue(code)
-    local vm = ls.vm.create()
+    local vm = test.newIndexVM()
     local ast = snapshot.parse(code)
     lt.assertEquals(#ast.errors, 0, code)
     vm:publish('test.lua', ast)
@@ -515,6 +515,31 @@ local function value() return 1.5 end
 return value
 ]]
 lt.assertEquals(ls.vm.valueType(floatMinusInteger.returns[1].value), 'float')
+
+do
+    local signature = functionValue [[
+---@alias Payload string | false | table | nil
+---@alias Other string | table
+---@return Payload - nil, Payload - table, Other - nil
+local function decode() end
+return decode
+]]
+    lt.assertEquals(ls.vm.viewValue(signature.returns[1].value), 'string | false | table')
+    lt.assertEquals(ls.vm.viewValue(signature.returns[2].value), 'string | false | nil')
+    lt.assertEquals(ls.vm.viewValue(signature.returns[3].value), 'Other')
+end
+
+do
+    local signature = functionValue [[
+---@alias Maybe<T> T | nil
+---@alias Nested Maybe<string>
+---@return (Nested | false) - nil, Maybe<string> - (string | nil)
+local function decode() end
+return decode
+]]
+    lt.assertEquals(ls.vm.viewValue(signature.returns[1].value), 'string | false')
+    lt.assertEquals(ls.vm.viewValue(signature.returns[2].value), 'never')
+end
 
 local unionRemainder = functionValue [[
 ---@return (number | string) - number

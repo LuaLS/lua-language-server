@@ -1,3 +1,41 @@
+TEST_FRAME([[
+---@class Sandbox
+local Sandbox = {}
+function Sandbox:setup()
+    local env = {}
+    self.env = env
+    env.print = function (text) end
+    env.math = {}
+    env.math.abs = function (n) return n end
+end
+
+---@type Sandbox
+local box
+local external = box.env.RESULTS
+local known = box.env.print
+local nested = box.env.math.abs
+local typo = box.<?enw?>
+]], function (marks, uri, scope)
+    local source = scope:getDocument(uri).text
+    local found = {}
+    for _, d in ipairs(ls.feature.diagnostic(uri)) do
+        if d.code == 'type-undefined-field' then found[#found+1] = { d.start, d.finish } end
+    end
+    lt.assertEquals(found, { marks['?'][1] })
+    local hover = assert(ls.feature.hover(uri, assert(source:find('RESULTS', 1, true))))
+    assert(hover.value:find('RESULTS: any', 1, true), hover.value)
+    ---@async
+    local function checkMembers(prefix, expected)
+        local offset = assert(source:find(prefix, 1, true)) + #prefix - 1
+        for _, item in ipairs(ls.feature.completion(uri, offset)) do
+            expected[item.label:match('^[%w_]+') or item.label] = nil
+        end
+        lt.assertEquals(expected, {})
+    end
+    checkMembers('box.env.', { math = true, print = true })
+    checkMembers('box.env.math.', { abs = true })
+end)
+
 ---@async
 local function check(text, expected)
     TEST_FRAME(text, function (_, uri, scope)

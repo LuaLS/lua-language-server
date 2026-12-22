@@ -8,6 +8,10 @@ local builtinVersion = require 'feature.diagnostic.builtin-version'
 ---@return boolean
 local function isCheckable(value, kind)
     local abstract = ls.vm.asType(value)
+    if abstract?.aliases then
+        value = ls.vm.displayValue(value)
+        abstract = ls.vm.asType(value)
+    end
     if abstract then
         return abstract.classes ~= nil or abstract.fields ~= nil
     end

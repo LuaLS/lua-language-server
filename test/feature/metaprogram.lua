@@ -108,6 +108,41 @@ Limit = 2 * base
 end)
 
 TEST_FRAME([=[
+--[[@@@diagnostic inspect-tail { status = 'Any' }
+for call in callsWithTag('Tail') do
+    local min, max = call:argCount()
+    assert(min == 1 and max == 2)
+    local arg = call:arg(2)
+    local count = 0
+    local missing, present = false, false
+    for value in arg:each() do
+        count = count + 1
+        if value:valueType() == 'nil' then missing = true end
+        if value:viewLiteral() == 'hello' then present = true end
+    end
+    assert(missing and present and count == 2, count)
+    assert(not call:arg(3))
+    push(arg:range(), 'checked')
+end
+]]
+---@tag Tail
+local function accept(...) end
+local function maybe(x)
+    if x then return 1 end
+    return 1, 'hello'
+end
+accept(maybe(...))
+]=], function (_, uri)
+    local messages = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code == 'inspect-tail' or diag.code == 'metaprogram' then
+            messages[#messages+1] = diag.message
+        end
+    end
+    lt.assertEquals(messages, { 'checked' })
+end)
+
+TEST_FRAME([=[
 --[[@@@diagnostic format-argument(Options)
 for call, tag in callsWithTag('$Format') do
     local arg, index = call:arg(tag.text)

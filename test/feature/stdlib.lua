@@ -514,6 +514,19 @@ for index, version in ipairs(runtimes) do
     end
     vm:flushPublications()
     checkMembers(vm, version, index)
+    for _, call in ipairs {
+        'print(1, t)', 'type(t)', 'next(t)', 'rawget(t, "key")', 'pairs(t)', 'ipairs(t)',
+        'tostring(t)', 'getmetatable(t)', 'select(1, t)', 'assert(t)', 'assert(true, t)',
+        'table.insert({}, t)', 'table.insert({}, 1, t)', 'table.concat(t)', 'rawequal({}, t)',
+        'rawset(t, "other", true)', 'rawset({}, t, t)', 'string.format("%s", t)', 'io.type(t)',
+    } do
+        local source = 'local t = {}\n' .. call .. '\nreturn t.missing'
+        vm:publish('readonly', parse(source))
+        local value, ready = vm:getMainReturn('readonly')
+        lt.assertEquals(ready, true, version .. ' ' .. call)
+        lt.assertEquals(value, nil, version .. ' ' .. call)
+    end
+    vm:publish('readonly', nil)
     checkPatterns(vm, version)
     checkDebugInfo(vm, version, index)
     if index >= 3 and index <= 5 then

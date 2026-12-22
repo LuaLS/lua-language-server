@@ -21,7 +21,7 @@ return value.x
     local vm = scope.vm
     local names = vm:getTypeCompletionNames(uri)
     for _, name in ipairs {
-        'Partial', 'Required', 'Readonly', 'Pick', 'Omit',
+        'table', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit',
         'Lua.NonEmptyArray', 'Lua.WithFallback', 'Lua.RawMember', 'Lua.Constructor', 'Lua.Module', 'Lua.ModName',
     } do
         assert(names[name], name)
@@ -38,7 +38,27 @@ return value.x
         lt.assertEquals(ls.afs.read(meta.uri / (name .. '.lua')), '', name)
     end
     local globals = vm:getGlobalCompletionNames()
-    assert(not globals.require and not globals.package and not globals.setmetatable)
+    assert(not globals.require and not globals.package and not globals.setmetatable and not globals.table)
+    local dictUri = workspace.uri / 'dict.lua'
+    local text, positions = test.catch([[
+---@type <?table?><string, integer>
+local dict
+---@type <?table?>
+local plain
+return dict.key
+]], '!?')
+    local dict <close> = ls.file.setServerText(dictUri, text)
+    assert(scope:awaitSnapshot(dictUri))
+    local applied = positions['?'][1][1]
+    local bare = positions['?'][2][1]
+    lt.assertEquals(ls.feature.definition(dictUri, applied)[1]?.uri, globalsFile.uri)
+    lt.assertEquals(#ls.feature.definition(dictUri, bare), 0)
+    assert(ls.feature.hover(dictUri, applied)?.items[1]?.label:find('table', 1, true))
+    assert(not ls.feature.hover(dictUri, bare)?.items[1]?.label:find('alias', 1, true))
+    local field, known = vm:getMainReturn(dictUri)
+    lt.assertEquals(known, true)
+    lt.assertEquals(ls.vm.viewValue(field), 'integer')
+    vm:publish(dictUri, nil)
     local target = workspace.uri / 'sample.lua'
     local module <close> = ls.file.setServerText(target, 'return { x = 42 }')
     workspace.uriSet[uri] = true

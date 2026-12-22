@@ -1,5 +1,12 @@
 # 事实台账：绑定阶段诊断
 
+## 循环和条件分支错用关键字（2026-12-22）
+
+- 断言：`while` 和两种 `for` 错用 `then`，或 `if`、`elseif` 错用 `do` 时，只在错误关键字上报告预期项。保留块体、局部变量与后续返回语句。
+- 反例：其他缺失分隔符不消费下一个记号。真正缺失的 `end` 仍单独报告。
+- 证据：`test/parser/snapshot-grammar.lua`、`test/feature/diagnostic-vm.lua`、`test/tools/locale.lua`。
+- 代码：`script/parser/init.lua`、`script/feature/diagnostic/syntax-messages.lua`。
+
 ## 未打开文件的默认警告（2026-12-21）
 
 - 断言：默认启用的内置警告覆盖未打开的工作区源码。磁盘文件未被客户端打开时，传入错误类型的参数仍由拉取诊断报告 `type-param-mismatch`，定位到实参。

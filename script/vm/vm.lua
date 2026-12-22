@@ -16,6 +16,7 @@ local native = require 'luals.native'
 
 ---@class VM
 ---@field files table<Uri, LuaParser.Ast?>
+---@field indexAliases? table<string, table<Uri, boolean>>
 ---@field diagnosticGraphs? table<Uri, userdata>
 ---@field metaScope? Scope
 ---@field memberPermissions table<Uri, VM.MemberPermissions?>
@@ -135,6 +136,8 @@ end
 
 ---@param vm VM
 local function clearValues(vm)
+    vm.indexAliases = nil
+    vm.classTables = nil
     vm.receiverHints = nil
     vm.sharedFieldValues = {}
     vm.externalFieldPlans = {}

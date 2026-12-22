@@ -1,5 +1,5 @@
 local parse = require 'parser'.parse
-local vm = ls.vm.create()
+local vm = test.newIndexVM()
 
 local function expect(code, expected)
     local ast = parse(code)

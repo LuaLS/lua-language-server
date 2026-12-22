@@ -224,6 +224,78 @@ function ls.vm.projectArgumentField(vm, value, field, literal)
     return ls.vm.typeValue('any')
 end
 
+---@alias VM.ReturnCases { flow: VM.ReturnFlow, packs: VM.ValuePack[] }
+
+--- 只求值返回分支依赖的实参，不要求其他实参已经可解。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param callee integer
+---@param cases VM.ReturnCases
+---@return VM.ValuePack
+function ls.vm.bodyCallArguments(context, uri, ast, callee, cases)
+    local guards = assert(cases.flow.guards)
+    local method = ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method'
+    local arguments = { n = method and 1 or 0 }
+    local node = ast.next[callee]
+    while node and arguments.n < guards.last do
+        local following = ast.next[node]
+        if not following and ls.vm.isCall(ast.kind[node]) then
+            local tail, complete = ls.vm.evaluateNode(context, uri, node, 0)
+            if complete and type(tail) == 'table' and tail.n then
+                return ls.vm.appendCallTail(arguments, tail)
+            end
+            break
+        end
+        arguments.n = arguments.n + 1
+        if guards.parameters[arguments.n] and (following or ast.kind[node] ~= 'varargs') then
+            local value, complete = ls.vm.evaluateNode(context, uri, node)
+            if complete then arguments[arguments.n] = value end
+        end
+        node = following
+    end
+    return arguments
+end
+
+---@param guards table<integer, VM.FlowComparisonRestriction>
+---@param arguments VM.ValuePack
+---@return boolean
+local function acceptsArguments(guards, arguments)
+    for index, restriction in pairs(guards) do
+        local value = arguments[index]
+        if value ~= nil and type(value) ~= 'table'
+        and not (arguments.variadic and index >= arguments.n)
+        and (restriction.excluded[value] or restriction.included and not restriction.included[value]) then
+            return false
+        end
+    end
+    return true
+end
+
+--- 用已知字面量实参排除不可能的返回路径，保留每条路径的整组结果。
+---@param cases VM.ReturnCases
+---@param arguments VM.ValuePack
+---@return VM.ValuePack?
+function ls.vm.filterBodyReturns(cases, arguments)
+    local flow = cases.flow
+    local guards = assert(flow.guards).byNode
+    local selected
+    for index, pack in ipairs(cases.packs) do
+        local guard = guards[flow.returns[index] or 0]
+        if guard and not acceptsArguments(guard, arguments) then
+            selected = selected or table.move(cases.packs, 1, index - 1, 1, {})
+        elseif selected then
+            selected[#selected+1] = pack
+        end
+    end
+    if not selected or #selected == 0 then return nil end
+    if #selected == 1 then
+        local pack = selected[1]
+        return table.move(pack, 1, pack.n, 1, { n = pack.n, alternatives = pack.alternatives })
+    end
+    return ls.vm.mergeReturnPacks(selected)
+end
+
 --- 在已完成流分析的快照中分段预热尚未缓存的函数签名。
 ---@async
 ---@param vm VM

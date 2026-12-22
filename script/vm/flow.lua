@@ -17,7 +17,7 @@ local linkedFlow = require 'vm.flow-linked'
 ---@alias VM.FlowComparisons table<VM.FlowValueSubject, VM.FlowComparison[]>
 ---@alias VM.FlowSubject VM.FlowValueSubject|VM.FlowComparison
 ---@alias VM.FlowFieldComparison { key: VM.FlowKey, value: VM.FlowKey, equal: boolean }
----@alias VM.FlowCallComparison { call: integer, value: VM.FlowKey, equal: boolean, tag?: integer, booleanTest?: true, guard?: integer, nonNilOnly?: true, shortCircuit?: 'receiver'|'field' }
+---@alias VM.FlowCallComparison { call: integer, value: VM.FlowKey, equal: boolean, tag?: integer, booleanTest?: true, guard?: integer, assertion?: integer, argument?: integer, nonNilOnly?: true, shortCircuit?: 'receiver'|'field' }
 ---@alias VM.FlowCallAssertion { call: integer, index: integer, wrapper?: true, nonNilOnly?: true }
 ---@alias VM.FlowTerminalFact { call: integer, fact: integer }
 ---@alias VM.FlowFieldFact { key: VM.FlowKey, truthy: boolean }
@@ -30,7 +30,7 @@ local linkedFlow = require 'vm.flow-linked'
 ---@alias VM.FlowCastState table<VM.FlowSubject, VM.FlowCastAlternatives>
 ---@alias VM.FlowPredecessor { point: VM.FlowPoint, edge: VM.FlowEdge }
 ---@alias VM.FlowInitialCallGuard { edge: VM.FlowEdge, comparison: VM.FlowCallComparison }
----@alias VM.ReturnFlow { returns: integer[], fallsThrough: boolean, fallthroughCalls?: integer[] }
+---@alias VM.ReturnFlow { returns: integer[], fallsThrough: boolean, fallthroughCalls?: integer[], guards?: VM.ReturnGuards }
 ---@alias VM.FlowCreationFact {
 ---    truth: table<integer, integer?>,
 ---    calls: table<integer, table<VM.FlowComparison, boolean>>,
@@ -59,6 +59,7 @@ local linkedFlow = require 'vm.flow-linked'
 ---    unreachable?: table<integer, boolean>,
 ---    hasIsolatedWrites?: true,
 ---    hasAppends?: true,
+---    tableArguments?: VM.TableArgumentBuild[],
 ---    hasWriteCandidates?: true,
 ---}
 
@@ -323,6 +324,44 @@ end
 ---@param node integer
 ---@param index integer
 ---@param call? integer
+local function collectAssertedGuard(build, facts, node, index, call)
+    local ast = build.ast
+    local tested, value, equal, booleanTest
+    if ast.kind[node] == 'call' then
+        tested, value, equal, booleanTest = node, true, true, true
+    else
+        local left = ast.first[node]
+        local right = ast.next[left]
+        tested, value = left, literalOf(ast, right)
+        if value == nil then
+            tested, value = right, literalOf(ast, left)
+        end
+        if value == nil then return end
+        equal = ast.data[node] == '=='
+    end
+    local target = comparisonSubjectOf(build, tested, value)
+    if type(target) ~= 'table' or target.shortCircuit or build.graph.capturedWrites[target.root] then return end
+    local inner = target.call or target.fieldCall
+    if not inner then return end
+    local field
+    if target.fieldCall then
+        field = build.fields[target.global or target.root][target.key]
+        field.hasFieldAssertions = true
+    end
+    facts[{
+        root = target.root, key = inner, call = inner, assertedField = field,
+        guardedComparison = {
+            call = inner, value = value, equal = equal, booleanTest = booleanTest,
+            assertion = call, argument = index,
+        },
+    }] = truthy
+end
+
+---@param build VM.FlowBuild
+---@param facts table<VM.FlowSubject, integer>
+---@param node integer
+---@param index integer
+---@param call? integer
 local function collectArgumentTruth(build, facts, node, index, call)
     local ast = build.ast
     while ast.kind[node] == 'paren' do
@@ -337,8 +376,13 @@ local function collectArgumentTruth(build, facts, node, index, call)
         end
         return
     end
+    local operator = ast.kind[node] == 'binary' and ast.data[node]
+    if operator == '==' or ast.kind[node] == 'call' then
+        collectAssertedGuard(build, facts, node, index, call)
+        return
+    end
     local fact = truthy
-    if ast.kind[node] == 'binary' and ast.data[node] == '~=' then
+    if operator == '~=' or operator == '!=' then
         local left = ast.first[node]
         local right = ast.next[left]
         if ast.kind[left] == 'nil' then
@@ -346,6 +390,7 @@ local function collectArgumentTruth(build, facts, node, index, call)
         elseif ast.kind[right] == 'nil' then
             node = left
         else
+            collectAssertedGuard(build, facts, node, index, call)
             return
         end
         fact = nonNil
@@ -1522,6 +1567,20 @@ end
 ---@param subject VM.FlowKeyedSubject
 ---@param mask integer
 local function addCallAssertion(read, subject, mask)
+    if subject.guardedComparison then
+        local comparison = subject.guardedComparison
+        if mask & all == nonNil then
+            comparison = {
+                call = comparison.call, value = comparison.value, equal = comparison.equal,
+                assertion = comparison.assertion, argument = comparison.argument,
+                booleanTest = comparison.booleanTest, nonNilOnly = true,
+            }
+        end
+        local comparisons = read.callComparisons or {}
+        comparisons[#comparisons+1] = comparison
+        read.callComparisons = comparisons
+        return
+    end
     local calls = read.callAssertions or {}
     calls[#calls+1] = {
         call = subject.call,
@@ -2363,8 +2422,9 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
         if build.hasWriteCandidates and point.firstCall then
             ls.vm.recordTableArguments(ast, graph, point, tableReads)
         end
-        if build.arrays and point.firstCall then
-            arrayFlow.recordArguments(build, point)
+        if point.firstCall then
+            if build.arrays then arrayFlow.recordArguments(build, point) end
+            appendFlow.recordArguments(build, owner, point)
         end
         if point.casts and not castPredecessors then
             castPredecessors = {}
@@ -2466,6 +2526,10 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     local comparisonInputs = comparisonFlow.solve(
         graph, entry, build.comparisons, canFollow, invalidatesComparison, guards
     )
+    if owner ~= ast.root and next(comparisonInputs)
+    and (#returns > 1 or fallsThrough and #returns > 0) then
+        graph.returnFlows[owner].guards = comparisonFlow.returnGuards(ast, graph, owner, exit, comparisonInputs)
+    end
     local castInputs
     if castPredecessors then
         castInputs = solveCastStates(graph, entry, reached, castPredecessors, inherited)
@@ -2490,6 +2554,7 @@ local function analyzeBlock(ast, graph, root, owner, proofs, creationFacts, call
     ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proofs,
         not clearsFacts and nonNilGuards or {}, not clearsFacts and callGuards or {}, creationFacts)
     if build.hasAppends then appendFlow.collect(build, owner, entry, reached) end
+    if build.tableArguments then appendFlow.collectArguments(build, entry) end
     if owner ~= ast.root then
         for _, statement in ipairs(returns) do
             local expression = ast.first[statement]

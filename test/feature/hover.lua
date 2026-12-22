@@ -385,13 +385,17 @@ function BoundGeneric(a, b) end
     lt.assertEquals(hover.items[2]?.label, 'function BoundGeneric<T: number, U>(a: T, b: U)\n  -> U')
 end)
 
-TEST_HOVER([[
+TEST_FRAME([[
 --!include print
 <?print?>('value')
-]], {
-    'global print: function',
-    'function print(...: any)',
-})
+]], function (marks, uri)
+    local offset = marks['?'][1][1]
+    local hover = assert(ls.feature.hover(uri, offset))
+    lt.assertEquals(hover.items[1].label, 'global print: function')
+    lt.assertEquals(hover.items[2].label, 'function print(...: any)')
+    local expanded = assert(ls.feature.helper.hoverAtLevel(uri, offset, 2))
+    lt.assertEquals(expanded.items[2].label, 'function print((readonly) ...: any)')
+end)
 
 TEST_FRAME('', function (_, _, scope)
     lt.assertEquals(scope.vm:getDeclarations('global:print'), nil)
@@ -449,6 +453,114 @@ local function build(key)
     return <?t?>
 end
 ]], 'local t: table')
+
+TEST_HOVER([[
+local function fill(key)
+    local t = {}
+    t[key] = true
+    return t
+end
+local <?data?> = fill(key)
+data.later = 1
+]], 'local data: table')
+
+TEST_FRAME([[
+local function fill()
+    local <?t?> = {}
+    t.x = 1
+    return t
+end
+local <?data?> = fill()
+data.x = 2
+return <?data?>
+]], function (marks, uri)
+    ---@async
+    local function label(index)
+        return assert(ls.feature.hover(uri, marks['?'][index][1])).items[1].label
+    end
+    lt.assertEquals(label(2), 'local data: { x: 1 }')
+    lt.assertEquals(label(3), 'local data: { x: 2 }')
+    lt.assertEquals(label(1), 'local t: {}')
+    lt.assertEquals(label(2), 'local data: { x: 1 }')
+end)
+
+TEST_HOVER([[
+local function build(depth, width)
+    if depth == 0 then return 1 end
+    local t = {}
+    for i = 1, width do
+        t[i] = build(depth - 1, width)
+    end
+    return t
+end
+local data = build(5, 8)
+return <?data?>
+]], 'local data: table')
+
+TEST_HOVER([[
+local function create(key)
+    local t = { removed = 1 }
+    t[key] = 1
+    t.name = 'inside'
+    t.keep = false
+    return t
+end
+local data = create(key)
+data.name = 'outside'
+data.removed = nil
+return <?data?>
+]], [[
+local data: {
+    keep: false,
+    name: 'outside',
+}]])
+
+TEST_HOVER([[
+local function create(flag)
+    local t = {}
+    t.a = 1
+    if flag then return t end
+    t.b = 2
+    return t
+end
+local data = create(flag)
+return <?data?>
+]], [[
+local data: {
+    a: 1,
+    b?: 2,
+}]])
+
+TEST_HOVER([[
+local function create(flag)
+    local t = {}
+    if flag then return t end
+    t.b = 2
+    return t
+end
+local data = create(flag)
+return <?data?>
+]], 'local data: { b?: 2 }')
+
+TEST_HOVER([[
+local function build(depth)
+    if depth == 0 then return 1 end
+    local t = {}
+    t[1] = build(depth - 1)
+    return t
+end
+local data = build(5)
+return <?data?>
+]], 'local data: { [1]: 1 | table }')
+
+TEST_HOVER([[
+local function empty()
+    local t = {}
+    return t
+end
+local data = empty()
+return <?data?>
+]], 'local data: {}')
 
 TEST_HOVER([[
 local function find(k)

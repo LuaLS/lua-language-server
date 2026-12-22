@@ -12,6 +12,7 @@ return {
     ["HOVER_NATIVE_DOCUMENT_LUA55"] = "command:extension.lua.doc?[\"en-us/55/manual.html/{}\"]",
     ["HOVER_NATIVE_DOCUMENT_LUAJIT"] = "command:extension.lua.doc?[\"en-us/51/manual.html/{}\"]",
     ["HOVER_VIEW_DOCUMENTS"] = "查看文档",
+    ["table<K, V>"] = "键的类型为 `K`，值的类型为 `V`。整数键不必连续。\n\n```lua\n---@type table<integer, string>\nlocal names = { [2] = \"Lua\", [9] = \"LuaJIT\" } -- 可以跳过其他下标\n```",
     ["Partial"] = "把 `T` 的所有字段改为可选字段。\n\n```lua\n---@type Partial<{ id: integer, name: string }>\nlocal patch = { name = 'Lua' } -- 可以省略 id\n```",
     ["Required"] = "把 `T` 的所有字段改为必填字段。\n\n```lua\n---@type Required<{ port?: integer }>\nlocal config = { port = 8080 } -- 现在必须填 port\n```",
     ["Readonly"] = "把 `T` 的所有字段改为只读。嵌套表的字段保持不变。\n\n```lua\n---@type Readonly<{ port: integer }>\nlocal config = { port = 8080 }\n-- config.port = 80  -- 给只读字段赋值会收到警告\n```",

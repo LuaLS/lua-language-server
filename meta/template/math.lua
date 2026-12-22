@@ -242,7 +242,7 @@ function math.tanh(x) end
 
 ---@version 5.3, 5.4, 5.5
 ---#DES 'math.tointeger'
----@param x any
+---@param (readonly) x any
 ---@return integer?
 ---@nodiscard
 function math.tointeger(x) end
@@ -254,7 +254,7 @@ function math.tointeger(x) end
 ---@overload fun(x: nil): nil
 ---@overload fun(x: boolean): nil
 ---@overload fun(x: string): nil
----@overload fun(x: table): nil
+---@overload fun((readonly) x: table): nil
 ---@overload fun(x: function): nil
 ---@overload fun(x: thread): nil
 ---@overload fun(x: userdata): nil

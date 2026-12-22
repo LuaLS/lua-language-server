@@ -48,6 +48,12 @@ VM SHALL 直接提供基础类型及其类型关系。没有加载标准库 meta
 
 VM 的共享类型解析 SHALL 识别 `any`、`unknown`、`truly`、`falsy` 和 `never`。`any` 表示任意值类型，`unknown` 排除 `nil`，`truly` 排除 `nil` 和 `false`；这三者 SHALL 保持独立的开放类型，不展开成具体类型列表。`falsy` SHALL 表示 `false | nil`；`never` SHALL 表示空类型，而非 `nil` 或未完成。
 
+#### Scenario: 联合别名参与类型差集
+
+- **WHEN** 差集左侧包含可以展开的联合别名
+- **THEN** VM SHALL 逐个排除确定属于右侧类型的成员。排除 `nil` 时仍保留 `false`，全部排除时返回 `never`
+- **AND** 未排除任何成员时 SHALL 保留别名身份。无法完成展开时 SHALL NOT 猜测成员并删除
+
 #### Scenario: 排除具体类型后开放类型保持开放
 - **WHEN** 从 `any` 减去普通具体类型，或通过单参数字面量返回重载的反向比较排除该类型
 - **THEN** 结果 SHALL 仍为 `any`，不得将其枚举为其他重载的形参联合。正向命中和已有有限联合的筛选 SHALL 保持有效

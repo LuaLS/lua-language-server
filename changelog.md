@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 4.0.1 (Preview)
+`2026-12-22`
 
 ### Maybe types
 

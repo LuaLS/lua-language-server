@@ -331,20 +331,24 @@ async function run() {
     const tools = { uri: new URL('tools-lua.lua', builtin.uri).href }
     const toolsText = readFileSync(new URL(tools.uri), 'utf8')
     const toolLines = toolsText.split(/\r?\n/)
+    const aliasLine = name => {
+        const line = toolLines.findIndex(text => text.startsWith('--[[@@@ alias') && text.includes(' ' + name + '<'))
+        assert.ok(line >= 0, 'Missing alias ' + name)
+        return line
+    }
     const lensAt = async name => {
-        const line = toolLines.findIndex(text => text.includes(name))
-        assert.ok(line >= 0)
+        const line = aliasLine(name)
         const lenses = await request('textDocument/codeLens', { textDocument: tools })
         const found = lenses?.filter(item => item.range.start.line === line && item.command)
         assert.equal(found?.length, 1, JSON.stringify({ name, lenses }))
         return found[0].command.title
     }
-    const header = toolLines.findIndex(text => text.includes('Lua.StringBytes<'))
+    const header = aliasLine('Lua.StringBytes')
     const usage = { line: header + 1, character: toolLines[header + 1].indexOf('S:literal') }
     const parameter = { textDocument: tools, position: usage }
     for (const version of [1, 2]) {
         notify('textDocument/didOpen', { textDocument: { ...tools, languageId: 'lua', version, text: toolsText } })
-        assert.match(await lensAt('Lua.StringBytes<'), /Executions 0 \| CPU time 0 ms \| Wall time 0 ms/)
+        assert.match(await lensAt('Lua.StringBytes'), /Executions 0 \| CPU time 0 ms \| Wall time 0 ms/)
         const paramHover = await request('textDocument/hover', parameter)
         assert.match(paramHover.contents.value, /S: Node/)
         const [target] = await request('textDocument/definition', parameter)
@@ -355,7 +359,7 @@ async function run() {
         })
         assert.ok(methods.items.some(item => item.label === 'literal'))
         if (version === 1) await query('hover', 0, 16)
-        assert.match(await lensAt('Lua.PatternCaptures<'), /Executions [1-9]\d* \| CPU time .* \| Wall time /)
+        assert.match(await lensAt('Lua.PatternCaptures'), /Executions [1-9]\d* \| CPU time .* \| Wall time /)
         notify('textDocument/didClose', { textDocument: tools })
     }
     notify('textDocument/didClose', { textDocument })

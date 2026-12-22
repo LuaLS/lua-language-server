@@ -713,12 +713,14 @@ while true do
 end
 ]], {})
 
-expectDiagnostics([[
+local loopAfterBreak = [[
 for i = 1, 10 do
     break
     <?i = i + 1?>
 end
-]], { 'unreachable-code' }, nil, nil, true)
+]]
+expectDiagnostics(loopAfterBreak, { 'unreachable-code' }, { ['Lua.runtime.version'] = 'Lua 5.4' }, nil, true)
+expectDiagnostics(loopAfterBreak, { 'syntax-set-const', 'unreachable-code' }, nil, nil, true)
 
 expectDiagnostics([[
 ---@diagnostic disable: unknown-rule-xyz
@@ -9287,6 +9289,52 @@ local wrong = <?callback?>
     assert(diagnostics[2].message:find('string', 1, true))
     assert(diagnostics[2].message:find('number', 1, true))
 end
+
+TEST_FRAME([[
+--!include require
+---@type Service
+local instance = <?require 'service'?>
+]], function (marks, uri, scope)
+    scope:buildRoots({})
+    local root = scope.roots[1]
+    local tools <close> = test.openBuiltin(scope, scope.roots[2].uri / 'tools.lua')
+    local source = root.uri / 'service.lua'
+    root.uriSet[source] = true
+    root.uriSet[uri] = true
+    local file <close> = ls.file.setServerText(source, '')
+    local function check(export, expected)
+        file:setServerText([[
+---@declareclass name
+---@generic T
+---@param name `T`
+---@return T
+local function Define(name) end
+---@class Service
+local prototype = Define('Service')
+---@type Service
+local instance
+return ]] .. export)
+        assert(scope:awaitSnapshot(source))
+        local messages = {}
+        for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+            if diag.code == 'type-assign-mismatch' then
+                lt.assertEquals({ diag.start, diag.finish }, marks['?'][1])
+                messages[#messages+1] = diag.message
+            end
+        end
+        lt.assertEquals(#messages, expected, export)
+        if expected > 0 then
+            local message = assert(messages[1])
+            assert(message:find('(prototype) Service', 1, true), message)
+        end
+    end
+    check('prototype', 1)
+    check('instance', 0)
+    root.uriSet[source] = nil
+    root.uriSet[uri] = nil
+    scope.vm:publish(source, nil)
+    scope.roots = {}
+end)
 
 expectDiagnostics([[
 ---@class EventBase

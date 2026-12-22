@@ -74,7 +74,7 @@ do
     local statement = configured.first[configured.root]
     lt.assertEquals(configured.kind[statement], 'global')
     lt.assertEquals(#configured.errors, 0)
-    lt.assertEquals(snapshot.parse(versionedCode).errors[1].code, 'unsupported-version-symbol')
+    lt.assertEquals(snapshot.parse(versionedCode, { version = 'Lua 5.4' }).errors[1].code, 'unsupported-version-symbol')
 
     local functions = ([[
 ---@param n integer

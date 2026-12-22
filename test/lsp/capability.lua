@@ -52,6 +52,8 @@ local function f() end
             lt.assertEquals(lenses[#lenses].data.uri, uri)
         end
     end
+    check(true, true)
+    scope.config:set(scope.uri, 'Lua.codeLens.enable', false)
     check(true, false)
     scope.config:set(scope.uri, 'Lua.codeLens.enable', true)
     check(true, true)
@@ -63,6 +65,42 @@ end
 
 local languageServer = require 'language-server.language-server'
 assert(type(languageServer.create) == 'function')
+
+do
+    local server = languageServer.create()
+    local scope <close> = ls.scope.create('config-change', test.rootUri / 'config-change')
+    server.scopes[1] = scope
+    server.client.capabilities = {}
+    ---@async
+    local function configure(settings)
+        harness.invoke('workspace/didChangeConfiguration', { settings = settings }, 'utf-16', server)
+    end
+    local changes = 0
+    function scope:reload()
+        changes = changes + 1
+        self.configRevision = self.configRevision + 1
+    end
+    configure({})
+    configure({})
+    lt.assertEquals(changes, 1)
+    configure({ Lua = { runtime = { path = { 'a/?.lua' } } } })
+    configure({ Lua = { runtime = { path = { 'a/?.lua' } } } })
+    lt.assertEquals(changes, 2)
+    configure({})
+    lt.assertEquals(changes, 3)
+    server.client.capabilities = { workspace = { configuration = true } }
+    server.client.params = {}
+    local associations = { ['*.luax'] = 'lua' }
+    function server.client:awaitRequest()
+        return { {}, associations }
+    end
+    configure({})
+    configure({})
+    lt.assertEquals(changes, 4)
+    associations = {}
+    configure({})
+    lt.assertEquals(changes, 5)
+end
 
 require 'language-server.capability.lifecycle-messages.cancel-request'
 do

@@ -940,7 +940,9 @@ end
 
 local function split(str)
     local r = {}
-    str:gsub("[^\n]+", function (w) r[#r+1] = w end)
+    for word in str:gmatch("[^\n]+") do
+        r[#r+1] = word
+    end
     return r
 end
 
@@ -1223,18 +1225,19 @@ local function execFunction(failures, name, classInstance, methodInstance, mark)
         printTestSuccess()
         return true
     else
-        if type(err) == "string" then
-            err = { msg = err, name = name, trace = "" }
-        else
-            ---@cast err -nil
+        local failure
+        if type(err) == "table" then
             err.name = name
             err.trace = pretty_trace(name, err.trace)
             if type(err.msg) ~= "string" then
                 err.msg = stringify(err.msg)
             end
+            failure = err
+        else
+            failure = { msg = tostring(err), name = name, trace = "" }
         end
-        failures[#failures+1] = err
-        printTestFailed(err.msg)
+        failures[#failures+1] = failure
+        printTestFailed(failure.msg)
         return false
     end
 end

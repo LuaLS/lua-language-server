@@ -857,5 +857,39 @@ do
     end, true), nil)
 end
 
+do
+    local editor = client({ 'detail', 'documentation' }, true, true)
+    local source = [[
+GlobalEventName = 'started'
+local localEvent = 'stopped'
+---@param name 'started'|'stopped'
+local function event(name) end
+]]
+    ---@async
+    local function query(target, prefix, kind)
+        local text = 'event(' .. prefix
+        file:setClientText(source .. text .. ')', file.clientVersion + 1)
+        return harness.invoke('textDocument/completion', {
+            textDocument = { uri = uri },
+            position = { line = 4, character = #text },
+            context = { triggerKind = kind },
+        }, 'utf-16', target)
+    end
+    local function find(list, name)
+        for _, item in ipairs(list.items or list) do
+            if item.label == name then return item end
+        end
+    end
+    local initial = query(editor, '', 1)
+    assert(find(initial, '"started"') and find(initial, '"stopped"'))
+    assert(initial.isIncomplete and not find(initial, 'GlobalEventName'))
+    assert(find(initial, 'localEvent'))
+    local nextList = query(editor, 'GlobalEv', 3)
+    local global = assert(find(nextList, 'GlobalEventName'))
+    assert(global.labelDetails and resolve(editor, global).documentation)
+    local full = query(client(), '', 1)
+    assert(not full.isIncomplete and find(full, 'GlobalEventName') and find(full, '"started"'))
+end
+
 scope.config:set(scope.uri, 'Lua.completion.enable', false)
 lt.assertEquals(complete(server), nil)

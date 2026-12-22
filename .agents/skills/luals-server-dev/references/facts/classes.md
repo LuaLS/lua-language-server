@@ -333,3 +333,9 @@
 - 实测：移除 `script/tools/gc.lua` 的两处手动转换后，Insiders 会话中 `bindGC` 的 `obj` 在第 21 行为 `table | function`，第 33 行为 `function`，第 35 行为 `table | GCNode`。手动转换会使初值比较守卫失效，现有赋值合流逻辑无需更改。
 - 代码：`script/vm/signature.lua`、`script/vm/signature-context.lua`、`script/vm/flow.lua`。
 - 状态：成立。
+
+## 工厂调用的局部类字段与透明导入
+
+- 局部类由未知工厂初始化，给访问器表中的成员赋值时，中间字段能显示类声明的表类型并跳转到字段注解。改写局部变量后，悬浮显示新表中的整数，未知赋值后不再跳回旧声明。
+- 同一模块返回类原型时，赋给同名实例的诊断标出 `(prototype)`。改为返回实例后诊断消失。
+- 证据：`test/feature/definition/field.lua`、`test/feature/hover.lua`、`test/feature/diagnostic-vm.lua`。

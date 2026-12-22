@@ -36,7 +36,7 @@ For setup or migration from V3, ask your AI assistant to start with this guide.
     --doc-out-path=<directory>   Documentation directory (default: current directory)
   --doc-update[=<directory>]     Regenerate docs using the project path in doc.json
   --visualize=<file>             Write the Lua syntax tree as Graphviz DOT
-    --lua-ver=<version>          Lua 5.1 through Lua 5.5 or LuaJIT (default: Lua 5.4)
+    --lua-ver=<version>          Lua 5.1 through Lua 5.5 or LuaJIT (default: Lua 5.5)
   --build-config[=<directory>]   Generate VS Code settings and luarc schemas
   --test[=<suite>]               Run tests in a source checkout
 

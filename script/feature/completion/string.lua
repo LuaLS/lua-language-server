@@ -242,6 +242,9 @@ return function (param, action, callAnchor)
                 return
             end
             seen[expanded] = true
+            if documentationByValue and not stringNode and not tableNode and codePrefix == '' then
+                param.argumentLiteral = true
+            end
             local label = quote .. escaped .. quote
             action.push {
                 label = label,

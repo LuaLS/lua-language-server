@@ -216,6 +216,38 @@ end
 TEST_FRAME('WorkspacePullDependency()\nbreak', checkDocument)
 TEST_FRAME('break', checkWorkspace)
 
+local mismatch = [[
+---@param body string
+local function send(body) end
+send(42)
+]]
+
+---@async
+---@param uri Uri
+---@return boolean
+local function hasParameterMismatch(uri)
+    local file = assert(ls.file.get(uri))
+    assert(not file:isOpenedByClient())
+    local report = invoke('textDocument/diagnostic', { textDocument = { uri = uri } }, 'utf-8')
+    for _, item in ipairs(report.items) do
+        if item.code == 'type-param-mismatch' then
+            lt.assertEquals(item.severity, ls.spec.DiagnosticSeverity.Warning)
+            lt.assertEquals(item.range.start, { line = 2, character = 5 })
+            return true
+        end
+    end
+    return false
+end
+
+---@async
+TEST_FRAME(mismatch, function (_, uri)
+    assert(hasParameterMismatch(uri))
+end)
+---@async
+TEST_FRAME(mismatch, function (_, uri)
+    assert(not hasParameterMismatch(uri))
+end, { ['Lua.diagnostics.neededFileStatus'] = { ['type-param-mismatch'] = 'Opened' } })
+
 -- 只改变打开状态也会影响 Opened 诊断，不需要重建同一份快照。
 ---@async
 TEST_FRAME('MissingWhenOpened()', function (_, uri, scope)

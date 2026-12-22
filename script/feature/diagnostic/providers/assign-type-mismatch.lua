@@ -4,6 +4,8 @@ local assignment = require 'feature.diagnostic.assignment'
 ---@param expected? VM.Value
 ---@return string
 local function assignmentMessage(actual, expected)
+    actual = ls.vm.displayValue(actual)
+    expected = ls.vm.displayValue(expected)
     local source, destination = assignment.typeView(actual), assignment.typeView(expected)
     if source == destination then
         if ls.vm.asType(actual)?.prototype then source = '(prototype) ' .. source end

@@ -1026,6 +1026,19 @@ end
 
 ---@alias VM.CallbackSlot 'parameters' | 'returns'
 
+--- 区分已确认的空返回与尚不能确定长度的回调返回序列。
+---@param signature VM.Signature
+---@return VM.ValuePack?
+function ls.vm.unresolvedCallbackReturns(signature)
+    if not signature.canInferReturns or signature.returnsInferred then
+        return nil
+    end
+    if signature.inferredReturnCount == 0 then
+        return { n = 0 }
+    end
+    return { ls.vm.typeValue('any'), n = 1, variadic = true }
+end
+
 ---@param scope VM.SignatureInferenceScope
 ---@param nodeId integer
 ---@param actual? VM.Value
@@ -1147,7 +1160,11 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
                 end
                 if not isParameter and mode == 'spread'
                 and ast.kind[child] == 'cat-name' and generics[ast.data[child]] then
-                    local pack = { n = 0 }
+                    local pack = ls.vm.unresolvedCallbackReturns(expanded)
+                    if pack then
+                        return self:bindPack(ast.data[child], pack)
+                    end
+                    pack = { n = 0 }
                     for position = index, #slots do
                         local item = slots[position]
                         if item.pack then

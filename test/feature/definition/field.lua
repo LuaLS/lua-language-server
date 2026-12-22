@@ -3,6 +3,21 @@
 local guide = require 'parser.guide'
 
 TEST_DEF [[
+---@class TreeNode
+---@field private <!getters!> table
+local Node = Define('TreeNode')
+Node.<?getters?>.name = function () end
+]]
+
+TEST_DEF [[
+---@class TreeNode
+---@field private getters table
+local Node = Define('TreeNode')
+Node = Other()
+Node.<?getters?>.name = function () end
+]]
+
+TEST_DEF [[
 X.<!y!> = 1
 
 print(X.<?y?>)

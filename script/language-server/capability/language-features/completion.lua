@@ -39,7 +39,16 @@ ls.capability.register('textDocument/completion', function (server, params, task
     and scope.config:get(uri, 'editor.acceptSuggestionOnEnter') ~= 'off' then
         return
     end
-    local snippets = server.client.capabilities.textDocument?.completion?.completionItem?.snippetSupport == true
+    local capabilities = server.client.capabilities.textDocument?.completion?.completionItem
+    local snippets = capabilities?.snippetSupport == true
+    local incomplete = false
+    local onIncomplete
+    if params.context and capabilities?.labelDetailsSupport
+    and ls.util.arrayHas(capabilities.resolveSupport?.properties or {}, 'documentation') then
+        onIncomplete = function ()
+            incomplete = true
+        end
+    end
     local converter = document:makeLSPConverter(server.positionEncoding)
     local offset = converter:at(params.position)
     local original = document.text
@@ -73,7 +82,9 @@ ls.capability.register('textDocument/completion', function (server, params, task
                        or vm.generation ~= generation or vm.inputRevision ~= input
             return not interrupted
         end
+        incomplete = false
         return ls.feature.completion(uri, offset, {
+            onIncomplete = onIncomplete,
             checkpoint = checkpoint,
             context = params.context,
             snippetSupport = snippets,
@@ -208,7 +219,7 @@ ls.capability.register('textDocument/completion', function (server, params, task
     end
 
     if  batch.labelDetails and batch.documentation
-    and (trigger == '.' or trigger == ':' or params.context?.triggerKind == 3) then
+    and (incomplete or trigger == '.' or trigger == ':' or params.context?.triggerKind == 3) then
         task:resolve { items = lspItems, isIncomplete = true }
     else
         task:resolve(lspItems)

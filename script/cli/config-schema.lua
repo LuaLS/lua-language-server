@@ -185,7 +185,7 @@ local rootOnly = {
     ['Lua.workspace.shared'] = true,
 }
 
-local function settingsObject(rule)
+local function settingsObject(rule, definitions)
     local root, sections = object(), {}
     root.patternProperties = {}
     for name in pairs(config) do
@@ -196,7 +196,7 @@ local function settingsObject(rule)
     for alias in pairs(compatibility.keys) do
         local current = compatibility.resolve(compatibility.keys, alias)
         if config[current] and (not rule or not rootOnly[current]) then
-            addSetting(root, sections, alias, current, true)
+            addSetting(root, sections, alias, definitions[alias] and alias or current, true)
         end
     end
     local prefix = rule and '#/definitions/rule/properties/' or '#/properties/'
@@ -230,15 +230,27 @@ end
 ---@param messages table<string, string>
 ---@return table
 function M.luarc(messages)
-    local root = settingsObject(false)
+    local definitions = {}
+    for name, source in pairs(config) do
+        definitions[name] = localize(name, property(name, source), messages)
+    end
+    for alias in pairs(compatibility.keys) do
+        local current = compatibility.resolve(compatibility.keys, alias)
+        local description = messages['config.' .. alias:sub(5)]
+        if description and definitions[current] then
+            local legacy = util.tableMerge({}, definitions[current])
+            legacy.description = description
+            legacy.doNotSuggest = true
+            definitions[alias] = legacy
+        end
+    end
+    local root = settingsObject(false, definitions)
     root['$schema'] = 'http://json-schema.org/draft-07/schema#'
     root.title = 'LuaLS'
     root.properties['$schema'] = { type = 'string' }
     root.patternProperties['^\\[.+\\]$'] = { ['$ref'] = '#/definitions/rule' }
-    root.definitions = { rule = settingsObject(true) }
-    for name, source in pairs(config) do
-        root.definitions[name] = localize(name, property(name, source), messages)
-    end
+    definitions.rule = settingsObject(true, definitions)
+    root.definitions = definitions
     return root
 end
 

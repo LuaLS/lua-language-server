@@ -197,6 +197,18 @@ do
         lt.assertEquals(define.getFileStatus(scope, source, name), expectedStatus)
     end
 
+    for _, code in ipairs {
+        'type-undefined-field', 'type-need-check-nil', 'type-assign-mismatch',
+        'type-param-mismatch', 'type-return-mismatch', 'type-missing-return-value',
+        'type-redundant-return-value', 'type-cast-local', 'type-cast-mismatch',
+        'type-inject-field', 'duplicate-set-field',
+    } do
+        check(code, level.Warning, 'Any')
+    end
+    check('unused-local', level.Hint, 'Opened')
+    for _, code in ipairs { 'doc-missing-local-export', 'doc-missing-global', 'doc-incomplete-signature' } do
+        check(code, level.Warning, 'None')
+    end
     config:setClient(severity, { ['unused-local'] = 'Information' })
     config:set(project, severity, { ['unused-local'] = 'Error', ['unused-*'] = 'Warning' })
     config:set(project, status, { ['unused-local'] = 'Any' })
@@ -242,7 +254,14 @@ do
     local oldSeverity = 'Lua.diagnostics.groupSeverity'
     local oldStatus = 'Lua.diagnostics.groupFileStatus'
     config:set(project, oldSeverity, { unused = 'Error', ['type-check'] = 'Information' })
-    config:set(project, oldStatus, { unused = 'None', ['type-check'] = 'Any' })
+    config:set(project, oldStatus, { unused = 'None', ['type-check'] = 'Any', luadoc = 'Any' })
+    check('doc-missing-local-export', level.Warning, 'Any')
+    check('doc-missing-global', level.Warning, 'Any')
+    check('doc-incomplete-signature', level.Warning, 'Any')
+    config:set(project, status, { ['doc-missing-*'] = 'None!', ['doc-incomplete-signature'] = 'None!' })
+    check('doc-missing-local-export', level.Warning, 'None')
+    check('doc-missing-global', level.Warning, 'None')
+    check('doc-incomplete-signature', level.Warning, 'None')
     check('type-assign-mismatch', level.Information, 'Any')
     check('assign-type-mismatch', level.Information, 'Any')
     config:set(vendor, severity, { ['type-*'] = 'Hint' })

@@ -59,8 +59,9 @@ local function specialize(context, uri, ast, callee, signature, call, forwarding
     for _, candidate in ipairs(signatures) do
         local result = ls.vm.evaluateSignatureCall(context, uri, ast, callee, candidate, inner)
         if result then
-            returns[#returns+1] = result
-            selected = selected or result.signature or candidate
+            local resolved = result.signature or candidate
+            selected = selected or resolved
+            returns[#returns+1] = ls.vm.unresolvedCallbackReturns(resolved) or result
         end
     end
     local declaration = ls.vm.signatureForCall(context.vm, signatures[1], false)

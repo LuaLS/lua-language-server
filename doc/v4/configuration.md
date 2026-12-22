@@ -79,7 +79,7 @@ VS Code 设置使用 `Lua.runtime.version` 等全名，作用于整个窗口。�
 
 ## Lua 版本和标准库
 
-在项目根目录指定 Lua 版本。默认使用 Lua 5.4。可以按库或单个函数调整内置声明。
+在项目根目录指定 Lua 版本。默认使用 Lua 5.5。可以按库或单个函数调整内置声明。
 
 ```json
 {
@@ -157,7 +157,9 @@ local getLimit = obj -> obj?.limit ?? limit
 
 `completion.showWord` 默认为 `Fallback`。普通代码中没有语义候选时，才会根据输入的前缀补全单词。`Enable` 与 `Fallback` 相同，`Disable` 关闭单词补全。`completion.workspaceWord` 默认为 `true`，允许从同一作用域的其他文件取词。设为 `false` 时只使用当前文件。
 
-打开 `hint.enable` 后，还可以分别调整以下两项。
+`language.completeAnnotation` 默认关闭。开启后，在 VS Code 中按回车会续写当前 Lua 注解或文档注释的前缀。这个开关不影响注解候选列表。
+
+`codeLens.enable` 和 `hint.enable` 默认开启。行内提示还可以分别调整以下两项。
 
 - `hint.arrayIndex` 默认 `Auto`，有四个以上隐式元素或混有显式键时显示下标。`Enable` 也显示短数组的下标，`Disable` 关闭。显式键不参与编号。
 - `hint.semicolon` 默认 `SameLine`，只提示同一行相邻语句之间缺少的分号。`All` 也提示行末和块末，`Disable` 关闭。
@@ -176,6 +178,10 @@ local getLimit = obj -> obj?.limit ?? limit
   }
 }
 ```
+
+默认启用的内置警告也检查未打开的工作区源码。要让某条规则只检查打开的文件，在 `diagnostics.neededFileStatus` 中将它设为 `Opened`。设为 `None` 可关闭该规则。单独调整严重程度不会改变检查范围。
+
+`doc-missing-local-export`、`doc-missing-global` 和 `doc-incomplete-signature` 默认关闭。旧配置中的 `diagnostics.groupFileStatus` 如果将 `luadoc` 设为 `Any`，会启用这三项检查。可以在同一层的 `diagnostics.neededFileStatus` 中将不需要的检查设为 `None!`，用末尾的 `!` 覆盖旧分组。
 
 `diagnostics.severity` 和 `diagnostics.neededFileStatus` 可以逐个 ID 覆盖。`diagnostics.disable` 和源码抑制注解支持 `*`。普通的无参数抑制不会隐藏编译期错误。确实需要抑制某个语法错误时，写出带 `syntax-` 前缀的 ID。旧名见[迁移表](README.md#普通诊断-id-对照)。
 

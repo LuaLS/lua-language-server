@@ -14,8 +14,9 @@ function M.run()
     if type(path) ~= 'string' or path == '' then
         return 2, 'Expected a file for --visualize'
     end
-    local version = ls.args.LUA_VER or 'Lua 5.4'
-    if not require 'config.template'['Lua.runtime.version']:checker(version) then
+    local runtime = require 'config.template'['Lua.runtime.version']
+    local version = ls.args.LUA_VER or runtime.default
+    if not runtime:checker(version) then
         return 2, 'Invalid Lua version for --lua-ver'
     end
     local text, err = ls.util.loadFile(path)

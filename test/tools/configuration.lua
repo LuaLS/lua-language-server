@@ -29,6 +29,16 @@ for name, unit in pairs(template) do
             local definition = localized.definitions[name]
             lt.assertEquals(definition.deprecated, unit.deprecated)
             assert(definition.doNotSuggest and definition.description, name)
+            local prefix = localized == cn
+                and (unit.deprecated and '（废弃）' or '（尚未恢复）')
+                or (unit.deprecated and '(Deprecated)' or '(Not yet restored)')
+            assert(ls.util.stringStartWith(definition.description, prefix), name)
+            lt.assertEquals(definition.description, (localized == cn and zh or en)['config.' .. key])
+            if unit.deprecated then
+                lt.assertEquals(definition.deprecationMessage, definition.description)
+            else
+                assert(not definition.deprecationMessage, name)
+            end
             for _, object in ipairs { localized, localized.definitions.rule } do
                 assert(not object.properties[key])
                 lt.assertEquals(object.patternProperties['^' .. pattern .. '$'], ref)
@@ -46,6 +56,8 @@ for name, unit in pairs(template) do
         local id = 'config.' .. key
         local def = rc.definitions[name]
         assert(def and en[id] and zh[id], name)
+        assert(not zh[id]:match '^（废弃）' and not zh[id]:match '^（尚未恢复）', name)
+        assert(not en[id]:match '^%(Deprecated%)' and not en[id]:match '^%(Not yet restored%)', name)
         lt.assertEquals(def.description, en[id])
         lt.assertEquals(cn.definitions[name].description, zh[id])
         lt.assertEquals(rc.properties[key]['$ref'], '#/definitions/' .. name)

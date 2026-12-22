@@ -64,7 +64,7 @@ async function session(encoding, mode, scenario) {
             'workspace.ignoreDir': ['vendor'],
             'workspace.library': [library],
             'workspace.shared': [second],
-            'runtime.version': 'Lua 5.5',
+            'runtime.version': 'Lua 5.4',
             'runtime.nonstandardSymbol': ['?.'],
             'runtime.builtin': { package: 'disable' },
             'diagnostics.ignoredFiles': 'Enable',
@@ -88,7 +88,7 @@ async function session(encoding, mode, scenario) {
             'workspace.folders': ['./server', './client', './server/'],
             'workspace.shared': ['./shared'],
             'workspace.dofileRoots': ['../library'],
-            '[./server]': { 'runtime.version': 'Lua 5.5' },
+            '[./server]': { 'runtime.version': 'Lua 5.4' },
         }))
         writeFileSync(join(root, 'server', 'types.lua'), '---@alias PlayerId integer\nGame = 101\nServerOnly = true\n')
         writeFileSync(join(root, 'client', 'types.lua'), '---@alias PlayerId string\nGame = 202\n')
@@ -508,19 +508,31 @@ async function editing({ request, notify, change, uri, folder, textDocument, wai
     const memoryLines = tooltip.split('\n').filter(line => line.endsWith(' MiB'))
     assert.equal(memoryLines.length, 1, tooltip)
     assert.match(memoryLines[0], /^内存占用：\d+ MiB$/)
-    assert.doesNotMatch(tooltip, /主线程|工作线程/)
+    assert.match(tooltip, /^文件数量：\d+\/\d+$/m)
+    assert.doesNotMatch(tooltip, /主线程|工作线程|文档数量|语法树数量/)
     const roots = tooltip.split('\n').filter(line => line.startsWith('  - ')).map(line => line.slice(4))
     assert.ok(roots.includes(root), tooltip)
     const bundled = uriOf(library).startsWith(uriOf(resolve('.')) + '/')
     assert.ok(roots.includes(bundled ? 'library' : library), tooltip)
     assert.ok(roots.includes('bee.lua'), tooltip)
     assert.match(tooltip, /^  - Lua 5\.\d (?:zh-cn|en-us) utf-8 web$/m)
-    await waitFor('$/languageConfiguration', p => p.id === 'lua' && p.configuration.onEnterRules.length > 3)
+    const withoutContinuation = p => p.id === 'lua' && p.configuration.onEnterRules.every(rule => !rule.action.appendText)
+    await waitFor('$/languageConfiguration', withoutContinuation)
+    assert.equal(await run('getConfig', { key: 'Lua.language.completeAnnotation' }), false)
+    notify('workspace/didChangeConfiguration', { settings: { Lua: { language: { completeAnnotation: true } } } })
+    const { configuration } = await waitFor('$/languageConfiguration', p => p.id === 'lua' && p.configuration.onEnterRules.some(rule => rule.action.appendText))
+    const continuation = line => configuration.onEnterRules.find(rule => new RegExp(rule.beforeText).test(line))?.action.appendText
+    assert.equal(continuation('    ---@param x string'), '---@')
+    assert.equal(continuation('--- docs'), '--- ')
+    assert.equal(continuation('-- comment'), undefined)
+    assert.equal(await run('getConfig', { key: 'Lua.codeLens.enable' }), true)
+    assert.equal(await run('getConfig', { key: 'Lua.hint.enable' }), true)
     assert.equal(await run('getConfig', { key: 'Lua.runtime.unicodeName' }), false)
     assert.equal(await run('getConfig', { key: 'Lua.window.progressBar' }), false)
     notify('workspace/didChangeConfiguration', { settings: { Lua: {
-        hint: { enable: true, setType: true }, codeLens: { enable: true }, diagnostics: { workspaceDelay: 10 },
+        hint: { setType: true }, language: { completeAnnotation: false }, diagnostics: { workspaceDelay: 10 },
     } } })
+    await waitFor('$/languageConfiguration', withoutContinuation)
     await request('workspace/symbol', { query: 'answer' })
     change(source, 2)
     const symbols = await doc('documentSymbol')
@@ -1141,11 +1153,11 @@ await session('utf-16', 'ignored', async ({ request, folder, events, notify, wai
     change('local a = LocalOne\nreturn LocalTwo', 2)
     await check(a, 41)
     await check(b, 52)
-    assert.equal(await config(a, 'runtime.version'), 'Lua 5.5')
+    assert.equal(await config(a, 'runtime.version'), 'Lua 5.4')
     assert.ok((await config(b, 'runtime.nonstandardSymbol')).includes('?.'))
     assert.equal(await config(a, 'diagnostics.ignoredFiles'), 'Disable')
     assert.equal(await config(b, 'diagnostics.ignoredFiles'), 'Enable')
-    assert.equal(await config(outside, 'runtime.version'), 'Lua 5.4')
+    assert.equal(await config(outside, 'runtime.version'), 'Lua 5.5')
     assert.equal(await lookup(outside, 0), null)
     assert.equal(await query(uri, 'definition', 0, 12), null)
     assert.equal(await lookup(uri, 1), null)
@@ -1199,11 +1211,11 @@ await session('utf-16', 'split', async ({ request, folder, library, second, even
     const run = (command, arg = {}) => request('workspace/executeCommand', { command: 'lua.' + command, arguments: [{ uri, ...arg }] })
     const contexts = await run('workspaceContexts')
     assert.deepEqual(contexts.map(c => c.name), ['server', 'client'])
-    assert.equal(await run('getConfig', { key: 'Lua.runtime.version' }), 'Lua 5.5')
+    assert.equal(await run('getConfig', { key: 'Lua.runtime.version' }), 'Lua 5.4')
     const lookup = () => request('textDocument/definition', { textDocument: { uri }, position: pos(2, 8) })
     assert.equal((await lookup())[0].targetUri, folder + '/server/types.lua')
     assert.equal(await run('selectWorkspace', { workspace: folder + '/client' }), true)
-    assert.equal(await run('getConfig', { key: 'Lua.runtime.version' }), 'Lua 5.4')
+    assert.equal(await run('getConfig', { key: 'Lua.runtime.version' }), 'Lua 5.5')
     assert.equal((await lookup())[0].targetUri, folder + '/client/types.lua')
     await waitFor('textDocument/publishDiagnostics', p => p.uri === uri && unknown(p))
     events.splice(0)

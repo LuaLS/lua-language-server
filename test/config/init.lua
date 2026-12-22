@@ -6,7 +6,7 @@ local snapshot = require 'parser'
 
 do
     -- 配置模板：默认值、校验器与加载器
-    assert(template['Lua.runtime.version'].default == 'Lua 5.4')
+    assert(template['Lua.runtime.version'].default == 'Lua 5.5')
     assert(template['Lua.runtime.version']:checker 'Lua 5.1')
     assert(not template['Lua.runtime.version']:checker 'Lua 4.0')
 
@@ -31,7 +31,9 @@ do
     assert(template['Lua.diagnostics.groupSeverity']:checker { unused = 'Fallback' })
     assert(not template['Lua.diagnostics.groupSeverity']:checker { unused = 'Whatever' })
 
-    assert(template['Lua.hint.enable'].default == false)
+    assert(template['Lua.hint.enable'].default == true)
+    assert(template['Lua.codeLens.enable'].default == true)
+    assert(template['Lua.language.completeAnnotation'].default == false)
     assert(template['Lua.diagnostics.workspaceDelay'].default == 3000)
     assert(template['Lua.diagnostics.workspaceDelay']:loader(3.5) == 3)
     assert(template['files.exclude'].default['**/.git'] == true)
@@ -44,11 +46,12 @@ local config = ls.config.create(test.rootUri)
 
 do
     -- 作用域配置的继承、校验与回退
-    assert(config:get(test.fileUri, 'Lua.runtime.version') == 'Lua 5.4')
+    assert(config:get(test.fileUri, 'Lua.runtime.version') == 'Lua 5.5')
     assert(config:get(test.fileUri, 'Lua.completion.showWord') == 'Fallback')
     assert(config:get(test.fileUri, 'Lua.workspace.ignoreDir')[1] == '.vscode')
     assert(config:get(test.fileUri, 'Lua.completion.workspaceWord') == true)
-    assert(config:get(test.fileUri, 'Lua.hint.enable') == false)
+    assert(config:get(test.fileUri, 'Lua.hint.enable') == true)
+    assert(config:get(test.fileUri, 'Lua.codeLens.enable') == true)
     assert(config:get('', 'Lua.runtime.path')[2] == '?/init.lua')
     local noUri ---@type Uri?
     assert(config:get(noUri, 'Lua.completion.requireSeparator') == '.')
@@ -58,7 +61,7 @@ do
     assert(config:get(test.fileUri, 'Lua.runtime.version') == 'Lua 5.1')
 
     config:set(test.rootUri, 'Lua.runtime.version', 'Lua 4.0')
-    assert(config:get(test.fileUri, 'Lua.runtime.version') == 'Lua 5.4')
+    assert(config:get(test.fileUri, 'Lua.runtime.version') == 'Lua 5.5')
 
     config:set(test.rootUri, 'Lua.diagnostics.workspaceDelay', 3.5)
     assert(config:get(test.fileUri, 'Lua.diagnostics.workspaceDelay') == 3)
@@ -150,7 +153,7 @@ do
             enable = false,
         },
     }) == true)
-    assert(config:get(test.fileUri, 'Lua.runtime.version') == 'Lua 5.4')
+    assert(config:get(test.fileUri, 'Lua.runtime.version') == 'Lua 5.5')
     assert(config:get(test.fileUri, 'Lua.diagnostics.enable') == false)
 
     assert(config:removeRC(rcUri) == true)
@@ -163,6 +166,7 @@ local scope <close> = ls.scope.create('config-test', test.rootUri)
 do
     -- 编译选项来自运行时版本、JIT 与非标准符号配置
     assert(scope:makeCompileOptions(test.fileUri) == nil)
+    assert(snapshot.parse('', scope:makeCompileOptions(test.fileUri)).version == 'Lua 5.5')
 
     scope.config:set(test.rootUri, 'Lua.runtime.version', 'LuaJIT')
     local options = scope:makeCompileOptions(test.fileUri)
@@ -174,9 +178,9 @@ do
     assert(options and options.version == 'Lua 5.3' and options.jit == nil)
     scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
 
-    scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.5')
+    scope.config:set(test.rootUri, 'Lua.runtime.version', 'Lua 5.4')
     options = scope:makeCompileOptions(test.fileUri)
-    assert(options and options.version == 'Lua 5.5' and options.jit == nil)
+    assert(options and options.version == 'Lua 5.4' and options.jit == nil)
     scope.config:set(test.rootUri, 'Lua.runtime.version', nil)
 
     scope.config:set(test.rootUri, 'Lua.runtime.unicodeName', true)

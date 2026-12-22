@@ -6,6 +6,7 @@ local restore <close> = ls.gc.node(function ()
 end)
 
 local sent = {}
+local values = {}
 local response
 local client = {
     capabilities = { window = {} },
@@ -18,6 +19,7 @@ local client = {
     notify = function (_, method, params)
         assert(method == '$/progress')
         sent[#sent+1] = params.value.kind
+        values[#values+1] = params.value
         return true
     end,
 }
@@ -55,3 +57,14 @@ local linked <close> = ls.progress.request(task, nil, 'linked', 1)
 assert(sent[6] == 'begin')
 ls.progress.cancel('client')
 assert(task.resolved and linked:isRemoved() and sent[7] == 'end')
+
+local count <close> = ls.progress.create(nil, 'files', 0)
+count:setCount(0, 3)
+count:setCount(1, 3)
+response(nil)
+lt.assertEquals(values[#values].message, '1/3')
+lt.assertEquals(values[#values].percentage, 33)
+count:setCount(3, 3)
+lt.assertEquals(values[#values].kind, 'report')
+lt.assertEquals(values[#values].message, '3/3')
+lt.assertEquals(values[#values].percentage, 100)

@@ -233,7 +233,7 @@ M.register {
     'redundant-return-value',
 } {
     severity = 'Warning',
-    status   = 'Opened',
+    status   = 'Any',
 }
 
 M.register {
@@ -277,7 +277,7 @@ M.register {
     'inject-field',
 } {
     severity = 'Warning',
-    status   = 'Opened',
+    status   = 'Any',
 }
 
 M.register {
@@ -338,7 +338,7 @@ M.register {
     'duplicate-set-field',
 } {
     severity = 'Warning',
-    status   = 'Opened',
+    status   = 'Any',
 }
 
 M.register {

@@ -26,7 +26,9 @@ ls.capability.register('workspace/didChangeConfiguration', function (server, par
         server.settings = params.settings.Lua or params.settings
     end
     for _, scope in ipairs(server.scopes) do
-        if server:loadClientConfig(scope) and class.isValid(scope) then
+        local previous = scope.configRevision > 0 and ls.util.deepCopy(scope.config.clientMap)
+        if server:loadClientConfig(scope) and class.isValid(scope)
+        and not ls.util.equal(previous, scope.config.clientMap) then
             scope:reload({})
         end
     end

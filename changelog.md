@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* `CHANGED` Lua 5.5 is now the default. Set `Lua.runtime.version` if you use another version.
+* `CHANGED` CodeLens and inlay hints are on by default. Turn on `Lua.language.completeAnnotation` to continue doc comments on Enter.
+* `CHANGED` Warnings now cover unopened files.
+* `FIX` Fixed bugs in workspace progress and completion.
+
 ## 4.0.0 (Preview)
 `2026-12-21`
 

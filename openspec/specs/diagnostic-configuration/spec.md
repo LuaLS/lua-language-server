@@ -6,6 +6,24 @@
 
 ## Requirements
 
+### Requirement: 已启用的内置警告默认覆盖未打开的工作区源码
+
+内置诊断默认等级为 `Warning` 且默认启用时，检查范围 SHALL 为 `Any`。用户配置的等级和检查范围各自独立生效。
+
+#### Scenario: 未打开的源码存在类型问题
+- **GIVEN** 项目没有覆盖诊断范围，客户端未打开该源码文件
+- **WHEN** 语言服务执行工作区诊断或拉取该文件的诊断
+- **THEN** 字段、判空、赋值、参数、返回值、类型转换和重复字段的已启用警告 SHALL 对该文件生效
+
+#### Scenario: 保留用户指定的检查范围和默认关闭项
+- **WHEN** 用户将 `type-param-mismatch` 的检查范围设为 `Opened` 或 `None`
+- **THEN** 未打开的文件 SHALL 不报告该诊断
+- **AND** 默认关闭的文档完整性检查、仅打开文件时启用的提示、库文件和忽略文件的独立范围 SHALL 保持原有行为
+
+#### Scenario: 旧分组兼容说明
+- **WHEN** 生成 `diagnostics.neededFileStatus` 和 `diagnostics.severity` 的设置说明
+- **THEN** 说明 SHALL 标明 `!` 仅用于覆盖同一层的旧分组配置，并建议新配置使用诊断代码通配符
+
 ### Requirement: 赋值诊断定位到出错的值或键
 
 赋值类型不匹配时，诊断 SHALL 指向对应的右值表达式。若错误来自禁止写入的键或只读字段，诊断 SHALL 指向左侧的键表达式或字段名。定位 SHALL NOT 改变类型检查的范围、诊断码或等级。
@@ -138,6 +156,12 @@
 - **GIVEN** 项目通过元编程注册 `myproject-invalid-event` 和 `myproject-invalid-path`，均未声明 `group`
 - **WHEN** 用户在配置或抑制注解中使用 `myproject-*`
 - **THEN** 两条诊断 SHALL 均可匹配该模式，不需要预先注册组名
+
+#### Scenario: 缺少文档的诊断默认关闭
+- **WHEN** 没有配置诊断生效范围
+- **THEN** `doc-missing-local-export`、`doc-missing-global` 和 `doc-incomplete-signature` 的生效范围 SHALL 为 `None`
+- **WHEN** 旧配置将 `luadoc` 组的文件范围显式设为 `Any`
+- **THEN** 三项检查 SHALL 遵循旧组的设置，同层 `diagnostics.neededFileStatus` 中的 `None!` SHALL 覆盖该分组
 
 #### Scenario: 通过兼容层读取旧分组设置
 - **GIVEN** 旧项目设置了 `Lua.diagnostics.groupSeverity` 或 `Lua.diagnostics.groupFileStatus`

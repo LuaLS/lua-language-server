@@ -211,7 +211,7 @@ local BuiltIn = {
 
 ---@format disable-next
 local template = {
-    ['Lua.runtime.version']                 = Type.String >> 'Lua 5.4' << {
+    ['Lua.runtime.version']                 = Type.String >> 'Lua 5.5' << {
                                                 'Lua 5.1',
                                                 'Lua 5.2',
                                                 'Lua 5.3',
@@ -380,7 +380,7 @@ local template = {
     ['Lua.semantic.variable']               = Type.Boolean >> true,
     ['Lua.semantic.annotation']             = Type.Boolean >> true,
     ['Lua.semantic.keyword']                = Type.Boolean >> false,
-    ['Lua.hint.enable']                     = Type.Boolean >> false,
+    ['Lua.hint.enable']                     = Type.Boolean >> true,
     ['Lua.hint.paramType']                  = Type.Boolean >> true,
     ['Lua.hint.setType']                    = Type.Boolean >> false,
     ['Lua.hint.paramName']                  = Type.String  >> 'All' << {
@@ -402,7 +402,7 @@ local template = {
                                             },
     ['Lua.window.statusBar']                = Type.Boolean >> true,
     ['Lua.window.progressBar']              = Type.Boolean >> true,
-    ['Lua.codeLens.enable']                 = Type.Boolean >> false,
+    ['Lua.codeLens.enable']                 = Type.Boolean >> true,
     ['Lua.codeLens.metaprogram']            = Type.Boolean >> true,
     ['Lua.format.enable']                   = Type.Boolean >> true,
     ['Lua.format.defaultConfig']            = Type.Hash(Type.String, Type.String)
@@ -419,7 +419,7 @@ local template = {
     ['Lua.misc.parameters']                 = Type.Array(Type.String),
     ['Lua.misc.executablePath']             = Type.String,
     ['Lua.language.fixIndent']              = Type.Boolean >> true,
-    ['Lua.language.completeAnnotation']     = Type.Boolean >> true,
+    ['Lua.language.completeAnnotation']     = Type.Boolean >> false,
     ['Lua.type.castNumberToInteger']        = Type.Boolean >> true,
     ['Lua.type.weakUnionCheck']             = Type.Boolean >> false,
     ['Lua.type.maxUnionVariants']           = Type.Integer >> 0,

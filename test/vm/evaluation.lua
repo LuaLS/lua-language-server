@@ -5297,6 +5297,39 @@ local first = values({ 1, 2 })
 return first[2]
 ]], 2)
 
+do
+    local function check(signature, body, count, variadic)
+        local vm = newVM()
+        local ast = publishCode(vm, 'forward.lua', [[
+---@type {}
+local function invoke(callback) end
+{}
+return invoke(callback)
+]] % { signature, body })
+        local pack, complete = vm:evaluateReturns('forward.lua', returnRead(ast))
+        assert(complete and pack, body)
+        lt.assertEquals(pack.n, count, signature)
+        lt.assertEquals(not not pack.variadic, variadic, signature)
+    end
+    local unknown = [[
+---@type any
+local source
+local function callback() return source() end]]
+    local fixed = [[
+---@return any
+local function callback() end]]
+    local empty = 'local function callback() end'
+    local plain = 'fun<...R>(callback: fun(): (...R)): (...R)'
+    local forward = 'async[callback] fun<...P, ...R>(callback: async fun(...P): (...R), ...P): (true, ...R)'
+    check(plain, unknown, 1, true)
+    check(plain, fixed, 1, false)
+    check(plain, empty, 0, false)
+    check(forward, unknown, 2, true)
+    check(forward, fixed, 2, false)
+    check(forward, empty, 1, false)
+    check(forward, 'local function callback() return 1 end', 2, false)
+end
+
 expectReturn([[
 ---@type fun<...R: number>(callback: fun(): (...R)): (...R)
 local function invoke(callback) end

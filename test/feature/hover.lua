@@ -308,6 +308,21 @@ N.xxx = 1
 end)
 
 TEST_HOVER([[
+---@class TreeNode
+---@field private getters table<string, fun(self: TreeNode): string>
+local Node = Define('TreeNode')
+Node.<?getters?>.name = function (self) return 'name' end
+]], '(field) Node.getters: { [string]: function }')
+
+TEST_HOVER([[
+---@class TreeNode
+---@field private getters table
+local Node = Define('TreeNode')
+Node = { getters = 42 }
+return Node.<?getters?>
+]], '(field) Node.getters: 42')
+
+TEST_HOVER([[
 local M = {}
 ---@generic T
 ---@param input T

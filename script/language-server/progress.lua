@@ -116,6 +116,14 @@ function M:setMessage(message)
     self:update()
 end
 
+--- 同时更新文件计数和百分比，避免节流时两者错位。
+---@param current integer
+---@param total integer
+function M:setCount(current, total)
+    self._percentage = total > 0 and current * 100 // total or 0
+    self:setMessage('{}/{}' % { current, total })
+end
+
 ---@param per number
 function M:setPercentage(per)
     if self._percentage == per then
@@ -192,7 +200,7 @@ function M:update()
         self:remove()
         return
     end
-    if now - self._updated < 50 then
+    if self._percentage < 100 and now - self._updated < 50 then
         return
     end
     self._dirty   = false

@@ -269,6 +269,18 @@ local function checkSlices(vm, version, unpackName)
         lt.assertEquals(actual, expected, version .. ' ' .. code)
         lt.assertEquals(not not pack.variadic, not not variadic, version .. ' ' .. code)
     end
+    check([[
+---@type any
+local source
+---@type fun(err: any): string
+local handler
+local ok, sent, reason = xpcall(function()
+    return source()
+end, handler)
+if not ok then return end
+if type(reason) ~= 'table' then return end
+return reason
+]], { 'table' })
     check("return select('#', 1, nil, false)", { 'integer' })
     check("return select(2, 1, false, nil, 'last')", { 'false', 'nil', '"last"' })
     check('return select(-2, 1, nil, false)', { 'nil', 'false' })

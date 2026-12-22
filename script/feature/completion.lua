@@ -9,11 +9,14 @@ require 'feature.text-scanner'
 ---@field view? Completion.View
 ---@field context? LSP.CompletionContext
 ---@field deferMetadata? boolean
+---@field onIncomplete? fun()
 ---@field snippetSupport? boolean
 
 ---@class Feature.Completion.Param
 ---@field checkpoint? async fun(): boolean
 ---@field interrupted? boolean
+---@field onIncomplete? fun()
+---@field argumentLiteral? boolean
 ---@field view? Completion.View
 ---@field context? LSP.CompletionContext
 ---@field snippetSupport boolean
@@ -196,6 +199,7 @@ function ls.feature.helper.completionAt(document, snapshot, offset, options)
         offset = offset,
         context = options?.context,
         checkpoint = options?.checkpoint,
+        onIncomplete = options?.onIncomplete,
         view = view,
         showParams = scope.config:get(uri, 'Lua.completion.showParams'),
         snippetSupport = options?.snippetSupport ~= false,
@@ -828,6 +832,10 @@ stableProvider(function (param, action) ---@async
     end
     local version = param.snapshot.version
     local unicodeName = param.scope.config:get(param.uri, 'Lua.runtime.unicodeName')
+    if param.onIncomplete and param.argumentLiteral and word == '' and finish == param.offset then
+        param.onIncomplete()
+        return
+    end
     local names = param.vm:getGlobalCompletionNames()
     if word ~= '' then
         local fields = param.vm:getSharedEnvironmentFieldCompletionNames(param.uri, start - 1, word, function (name)

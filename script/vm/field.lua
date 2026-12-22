@@ -2559,6 +2559,28 @@ function M:getIndexReadPreview(uri, declaration)
     return members:result()
 end
 
+---@param vm VM
+---@param uri Uri
+---@param receiver? integer
+---@param base? VM.Value
+---@param complete? boolean
+---@return VM.TypeDeclaration[]?
+local function unresolvedLocalClasses(vm, uri, receiver, base, complete)
+    if complete and ls.vm.asType(base)?.type ~= 'any' then return nil end
+    local ast = vm.files[uri]
+    if not ast or not receiver or ast.kind[receiver] ~= 'read' then return nil end
+    local graph = vm:getBindings(uri)
+    if not graph then return nil end
+    local binding = graph.definitions[receiver]
+    if not binding then return nil end
+    local class = graph.classTypes[binding]
+    if not class or graph.reassignedLocals[binding] or graph.capturedWrites[binding]
+    or graph.castTargets[binding] or ast.kind[graph.declaredInitializers[binding]] ~= 'call' then
+        return nil
+    end
+    return vm:getBoundClasses(uri, uri, class)
+end
+
 --- 导航允许从唯一的静态写入取得展示值。共享表的其他文件仍可能补写成员，
 --- 因而不能把该初始化值当作完整的读点值存入流分析缓存。
 ---@param uri Uri
@@ -2585,8 +2607,16 @@ function M:evaluateForNavigation(uri, nodeId, forHover)
     end
     if forHover then
         local receiver = ast.first[nodeId]
-        local declaration = ast.kind[receiver] == 'read' and self:getBindings(uri)?.definitions[receiver]
-        if declaration and ast.kind[nodeId] == 'field' then
+        local graph = ast.kind[receiver] == 'read' and self:getBindings(uri)
+        local declaration = graph and graph.definitions[receiver]
+        if graph and receiver and declaration and ast.kind[nodeId] == 'field' then
+            local classes = graph.classTypes[declaration]
+                and unresolvedLocalClasses(self, uri, receiver, self:evaluate(uri, receiver))
+            if classes then
+                local key = ast.data[ast.next[receiver]]
+                local member, ready = evaluateClassField(self, classes, key, false, nil, { source = 'declarations' }, uri, nodeId)
+                if ready then return member, true end
+            end
             local preview = self:getIndexReadPreview(uri, declaration)
             if preview then
                 local base = ls.vm.splitNil(preview)
@@ -2641,14 +2671,15 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
         else
             base, complete = ls.vm.evaluateNode(context, uri, receiver)
         end
-        if not complete then
+        local declared = navigation and unresolvedLocalClasses(self, uri, receiver, base, complete)
+        if not complete and not declared then
             return nil
         end
         local key, keyComplete = evaluateFieldKey(context, uri, ast, receiver)
         if not keyComplete then
             return nil
         end
-        local classes = globalReceiverClasses(context, uri, ast, receiver)
+        local classes = declared or globalReceiverClasses(context, uri, ast, receiver)
         if classes then
             local classDefinitions
             evaluateClassField(self, classes, key, true, nil, {
@@ -2657,7 +2688,7 @@ function M:getFieldDefinitions(uri, nodeId, navigation)
                     classDefinitions = ls.vm.mergeFieldSources(classDefinitions, locations)
                 end,
             })
-            if classDefinitions then
+            if classDefinitions or not complete then
                 return classDefinitions
             end
         end

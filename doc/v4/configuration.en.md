@@ -79,7 +79,7 @@ The server no longer expands `${workspaceFolder}`, `${workspaceFolder:name}`, `$
 
 ## Lua version and built-ins
 
-Set the Lua version at the project root. The default is Lua 5.4. You can control built-in declarations for a whole library or one function.
+Set the Lua version at the project root. The default is Lua 5.5. You can control built-in declarations for a whole library or one function.
 
 ```json
 {
@@ -157,7 +157,9 @@ Hover shows how many fields or types remain. Clients that support detail levels 
 
 `completion.showWord` defaults to `Fallback`. In code, LuaLS suggests words that match the typed prefix only when no semantic suggestions are available. `Enable` works like `Fallback`. `Disable` turns word suggestions off. `completion.workspaceWord` defaults to `true` and includes other files in the same scope. Set it to `false` to use only the current file.
 
-When `hint.enable` is on, you can adjust two more settings.
+`language.completeAnnotation` is off by default. Turn it on to repeat the current Lua annotation or doc comment prefix when you press Enter in VS Code. This setting does not affect annotation suggestions.
+
+`codeLens.enable` and `hint.enable` are on by default. Two more settings control inlay hints.
 
 - `hint.arrayIndex` defaults to `Auto`. It shows indices for four or more list items or when the table also has explicit keys. `Enable` includes short lists. `Disable` hides indices. Explicit keys do not count toward the index.
 - `hint.semicolon` defaults to `SameLine`. It shows missing semicolons between statements on the same line. `All` includes the ends of lines and blocks. `Disable` hides these hints.
@@ -176,6 +178,10 @@ When `hint.enable` is on, you can adjust two more settings.
   }
 }
 ```
+
+Built-in warnings enabled by default also cover unopened workspace files. To check only open files, set the rule to `Opened` in `diagnostics.neededFileStatus`. Use `None` to turn it off. Changing the severity alone does not change which files are checked.
+
+`doc-missing-local-export`, `doc-missing-global` and `doc-incomplete-signature` are off by default. Older projects that set `luadoc` to `Any` in `diagnostics.groupFileStatus` enable all three. To turn off individual checks, set them to `None!` in `diagnostics.neededFileStatus` at the same level. The `!` overrides the old group setting.
 
 Use `diagnostics.severity` and `diagnostics.neededFileStatus` for individual checks. `diagnostics.disable` and suppression comments accept `*`. Suppressions without names leave compile errors visible. To suppress a syntax error, specify its current `syntax-` ID. See the [diagnostic ID map](README.en.md#diagnostic-id-map).
 

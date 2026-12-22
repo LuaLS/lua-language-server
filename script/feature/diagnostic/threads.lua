@@ -11,11 +11,13 @@ package.path = path
 local out = require 'bee.channel'.query(name)
 local clock = require 'bee.time'.monotonic
 local nextReport = 0
+local processed
 local function report(completed)
+    processed = completed or processed
     local now = clock()
     if now < nextReport then return end
-    nextReport = now + 200
-    out:push('memory', slot, collectgarbage('count'), completed)
+    nextReport = now + 100
+    out:push('memory', slot, collectgarbage('count'), processed)
 end
 local ok, err = xpcall(function ()
     report()
@@ -23,7 +25,7 @@ local ok, err = xpcall(function ()
         out:push('modules', slot, files)
     end)
     if single then require 'luals.native'.endGraphTransfer(id) end
-    out:push(true, slot, response)
+    out:push(true, slot, response, response and #jobs)
 end, debug.traceback)
 if not ok then out:push(false, slot, err) end
 ]]
@@ -99,6 +101,12 @@ function M.launch(options, queues, work, release)
         while true do
             local received, event, slot, value, current = out:pop()
             if not received then return end
+            local progress = work.onProgress
+            if current and progress and current > (completed[slot] or 0) then
+                used = used + current - (completed[slot] or 0)
+                completed[slot] = current
+                progress(used)
+            end
             if event == 'closed' then
                 running[name]()
                 if IsValid(promise) then promise:resolve(reports == count and answers or false) end
@@ -106,13 +114,8 @@ function M.launch(options, queues, work, release)
             elseif event == 'monitor' then
                 memory.report(monitor, value)
             elseif event == 'memory' then
-                local worker, progress = names[slot], work.onProgress
+                local worker = names[slot]
                 if worker then memory.report(worker, value) end
-                if current and progress then
-                    used = used + current - (completed[slot] or 0)
-                    completed[slot] = current
-                    progress(used)
-                end
             elseif event == 'modules' then
                 if value and preview and IsValid(preview) then
                     for uri, loads in pairs(value) do modules[uri] = loads end

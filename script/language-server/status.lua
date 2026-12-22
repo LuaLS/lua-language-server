@@ -26,15 +26,12 @@ local function rootLabel(root)
 end
 
 local function makeToolTips()
-    local document = require 'scope.document'
     local lines = {}
     local residentBytes = native.processMemory?()
     if residentBytes then
         lines[#lines+1] = '内存占用：{%.0f} MiB' % { residentBytes / 1048576 }
     end
     lines[#lines+1] = '文件数量：{}/{}' % { ls.util.countTable(ls.file.all), ls.util.countTable(ls.file.traceMap) }
-    lines[#lines+1] = '文档数量：{}' % { ls.util.countTable(document.traceDocumentMap) }
-    lines[#lines+1] = '语法树数量：{}' % { ls.scope.countSnapshots() }
 
     lines[#lines+1] = '工作区：'
     local projects = 0

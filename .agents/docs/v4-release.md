@@ -6,9 +6,10 @@
 
 ## 预览与默认分支安排
 
-- 扩展和服务端共用版本号。`4.0.0` 起的 `4.0.x` 用于预览，正式版从 `4.1.0` 开始。预览阶段只向 Visual Studio Marketplace 的预发布通道提供扩展，服务端推送代码，不打版本标签、不发布 GitHub Release。
-- [ ] 等维护者推送压缩后的提交，核对远端分支确实包含目标提交后，再从 V4 建立 `main` 并切换默认分支。保留 `master` 维护 V3。切换前核对两个仓库的工作流分支过滤、默认分支保护、文档链接和 V3 安装入口。
-- [ ] 发布预览前将扩展的 `server` 子模块锁定在已推送的 V4 提交，核对生成配置和五平台构建。扩展预发布与正式发布须分开。发布构建从锁定的服务端自动生成设置、英中语言资源、目录 Schema 和语义着色映射。解包后逐项比对，缺项或不一致时停止发布。
+- 扩展和服务端共用版本号。`4.0.0` 起的 `4.0.x` 用于预览，正式版从 `4.1.0` 开始。预览阶段向 Visual Studio Marketplace 预发布通道和扩展仓库的 GitHub Pre-release 提供相同的五个 VSIX。GitHub Latest 和 Open VSX 保留正式版。服务端推送代码，不打版本标签、不发布 GitHub Release。
+- [x] 两个仓库的默认分支已切到 `main`，保留 `master` 维护 V3。服务端保留 `4.0.0` 供已有手册链接访问，扩展从 `codex/v4-release` 原生改名并更新工作流和文档。切换时服务端 `main` 受保护，扩展 `main` 沿用原分支设置，未启用分支保护。
+- [x] [扩展 `a7c5ab2` 五平台构建](https://github.com/LuaLS/vscode-lua/actions/runs/50764184190)通过，锁定服务端 `ea9916fe0`。打包时生成 80 项窗口设置、英中各 124 条译文、两份目录 Schema 和 38 条语义着色映射。解包后重新生成并比对，缺项或不一致时停止发布。
+- [x] [`v4.0.0-preview` 标签任务](https://github.com/LuaLS/vscode-lua/actions/runs/50765146815)发布到 [Marketplace](https://marketplace.visualstudio.com/items?itemName=sumneko.lua)。首次从该任务提取五个 VSIX 发布到[扩展 GitHub Pre-release](https://github.com/LuaLS/vscode-lua/releases/tag/v4.0.0-preview)。逐个平台下载两个渠道的包，核对 SHA-256 一致，版本均为 `4.0.0` 且带有预发布标记。GitHub Latest 与 Open VSX 仍为 `3.19.4`。扩展 `235300b` 已接入后续预览标签自动发布到 GitHub 的步骤。
 
 ## 新闻和手册
 
@@ -24,9 +25,9 @@
 - [x] 清除 15 个失效的子模块引用和未使用的 JSON 子模块，保留内置 JSON 实现的许可。核对递归子模块、Windows x64 构建、单独组包及 CLI 和 LSP 启动。`script/debugger.lua` 由整个 `script` 目录带入包。
 - [x] **版本来源**。仓库根 [VERSION](../../VERSION) 保存服务端版本。CLI、初始化响应和日志共同读取该文件。CI 检查标签和宿主输出，将文件带入构建产物与发布包。[变更日志](../../changelog.md)只记录历史。
 - [ ] **每次发布**。在待发布提交中把 `VERSION` 写成目标版本，例如 `4.0.0`，再给该提交打同名或带 `v` 前缀的标签。检查解压后 `luals --version`、`serverInfo.version` 和日志版本一致。开发期使用带 `-dev` 的版本，正式标签不能匹配开发版。
-- [ ] [旧版服务端 CI](https://github.com/LuaLS/lua-language-server/actions/runs/50075398724) 在 `8db559016` 六项构建均通过，但没有核对二进制架构。`8a94f7ccf` 将两个 macOS 构建分配到对应原生机器，并对六平台增加宿主架构校验。本机 x64 正例和两个错标反例通过，最终提交仍需六平台 CI。
+- [x] [旧版服务端 CI](https://github.com/LuaLS/lua-language-server/actions/runs/50075398724) 在 `8db559016` 六项构建均通过，但没有核对二进制架构。`8a94f7ccf` 将两个 macOS 构建分配到对应原生机器，并对六平台增加宿主架构校验。本机 x64 正例和两个错标反例通过，[`ea9916fe0` 六平台 CI](https://github.com/LuaLS/lua-language-server/actions/runs/50762754308)通过。
 - [x] **扩展架构修正**。[旧流水线](https://github.com/LuaLS/vscode-lua/actions/runs/50081796619) 的 Intel Mac 包内为 ARM64。`0cc3fba` 使用原生机器并在组包前校验架构。[新流水线](https://github.com/LuaLS/vscode-lua/actions/runs/50092171296) 的五个平台均通过。重新下载 Intel VSIX，CRC 通过，Mach-O 头的 CPU 类型为 `0x01000007`。
-- [ ] **包和客户端**。上述扩展 CI 固定服务端 `8db559016`。本机 Windows x64 已验证新功能包的 343 个 Lua 文件、客户端脚本、双语配置与 Schema、解压启动、补全和导出。待最终版本重跑矩阵，另核对标签归档、独立源码包、自定义路径、覆盖安装和回退。未打标签或发市场。
+- [ ] **包和客户端**。上述扩展 CI 固定服务端 `8db559016`。本机 Windows x64 已验证新功能包的 343 个 Lua 文件、客户端脚本、双语配置与 Schema、解压启动、补全和导出。预览版发布验证见上文。正式发布前另核对标签归档、独立源码包、自定义路径、覆盖安装和回退。
 - [x] **命令行**。CR-030 至 CR-033 已修复。配置生成支持通用选项前置，非法套接字编号正常返回用法错误，双语兼容说明及帮助链接已核对。
 - [ ] **数据与编辑安全**。续审打开、修改、关闭、删除、取消、重载和工作区移除时的快照版本。继续检查两路诊断发布顺序。共享重命名等待期间的文档平移、关闭重开和参与工作区增减已通过协议回归。结合 `test/lsp/stdio-restoration.mjs` 与相关模块测试核对。
 - [ ] **发布说明**。在干净目录验证两条咒语、双语手册各章节和新闻中的链接。正式 Release 置顶迁移表，列出可执行名、旧配置脚本、插件、诊断和标准库类型名的变化。发布说明同时提供上一稳定版的回退入口。未对外发布。

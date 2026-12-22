@@ -64,6 +64,11 @@ try {
             assert.equal(def.doNotSuggest, true, name)
             assert.equal(def.description, settings['config.' + name.slice(4)])
         }
+        const oldName = schema.definitions['Lua.hover.enumsLimit']
+        assert.equal(oldName.description, settings['config.hover.enumsLimit'])
+        assert.match(oldName.description, suffix ? /^（废弃）/ : /^\(Deprecated\)/)
+        assert.match(oldName.description, /hover\.maxTypes/)
+        assert.deepEqual(oldName, { ...schema.definitions['Lua.hover.maxTypes'], description: oldName.description, doNotSuggest: true })
         assert.match(schema.definitions['Lua.type.checkTableShape'].description, /shape/)
         assert.match(schema.definitions['Lua.runtime.meta'].description, /--meta-path/)
         for (const group of ['nameStyle', 'spell']) {
@@ -74,8 +79,8 @@ try {
             const hover = object.properties.hover
             assert.equal(hover.properties.expandAlias, undefined)
             assert.equal(hover.properties.enumsLimit, undefined)
-            assert.deepEqual(hover.patternProperties['^enumsLimit$'], hover.properties.maxTypes)
-            assert.equal(object.patternProperties['^hover\\.enumsLimit$'].$ref, '#/definitions/Lua.hover.maxTypes')
+            assert.equal(hover.patternProperties['^enumsLimit$'].$ref, '#/definitions/Lua.hover.enumsLimit')
+            assert.deepEqual(object.patternProperties['^hover\\.enumsLimit$'], hover.patternProperties['^enumsLimit$'])
         }
         for (const key of ['docScriptPath', 'workspace.checkThirdParty', 'workspace.userThirdParty']) {
             const message = settings['config.' + key]

@@ -153,6 +153,8 @@ refreshWorkspace = function (self, resume)
             end)
 
             local uris = self:collectUris()
+            local total = #uris
+            prog:setCount(0, total)
             local prepare = ls.await.step(64)
             for _, uri in ipairs(uris) do
                 prepare()
@@ -165,25 +167,23 @@ refreshWorkspace = function (self, resume)
             self.runningGeneration = scope.vm.generation
             local batch = require 'feature.diagnostic.batch'.start(scope, uris, task)
             local checkpoint = ls.await.step(16)
-            local total = #uris
             local status = { current = 0, total = total, state = 'running' }
             scope.diagnosticStatus = status
             local finishStatus <close> = ls.gc.node(function ()
                 status.state = status.current == total and 'done' or 'cancelled'
             end)
             local refreshed = 0
-            local reported = 0
-            prog:setMessage('{}/{}' % { 0, total })
+            local localDone, workerDone = 0, 0
             local function progress(count)
-                if count <= reported then return end
-                reported = count
-                prog:setMessage('{}/{}' % { count, total })
-                prog:setPercentage(count / total * 100)
+                if count <= status.current then return end
+                status.current = count
+                prog:setCount(count, total)
             end
             if batch.worker then
                 batch.worker.onProgress = function (completed)
+                    workerDone = completed
                     -- 全部报告仍要在主线程核对版本后才能显示完成。
-                    progress(math.min(total - 1, completed))
+                    progress(math.min(total - 1, localDone + workerDone))
                 end
             end
 
@@ -236,8 +236,12 @@ refreshWorkspace = function (self, resume)
                     task:cancel()
                     return
                 end
-                status.current = i
-                progress(i)
+                if batch.worker and i < total and not batch.worker.versions[uri] then
+                    localDone = localDone + 1
+                    progress(math.min(total - 1, localDone + workerDone))
+                else
+                    progress(i)
+                end
                 if pause > 0 then
                     ls.await.sleep((time.monotonic() - start) * pause / 1000)
                 end

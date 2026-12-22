@@ -10,6 +10,12 @@
 
 合并客户端配置与启动参数指定的配置时，启动配置提供的同名配置项 SHALL 整体替换客户端的值。客户端独有的配置项 SHALL 保留。
 
+#### Scenario: 客户端重复通知相同配置
+- **GIVEN** 工作区已加载客户端配置
+- **WHEN** 客户端再次发送配置变更通知，重新取得的配置与文件关联内容均相同
+- **THEN** 服务 SHALL NOT 仅因这条通知重新加载工作区
+- **AND** 首次加载、修改或移除配置项、改变文件关联时 SHALL 正常应用配置
+
 #### Scenario: 启动配置与客户端提供不同的数组
 - **GIVEN** 客户端设置 `diagnostics.disable` 为 `["unused-local"]`，并设置 `diagnostics.enable` 为 `false`
 - **WHEN** 启动配置只设置 `diagnostics.disable` 为 `["unused-function"]`
@@ -370,6 +376,12 @@ LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举�
 - **THEN** `type.checkTableShape`、`runtime.meta`、`runtime.plugin`、`runtime.pluginArgs`、`workspace.checkThirdParty`、`workspace.userThirdParty` 和 `docScriptPath` SHALL 遵循废弃键的隐藏和输入兼容规则
 - **AND** 设置说明 SHALL 标明当前行为，有替代办法时给出迁移入口
 
+#### Scenario: 在已有配置中区分废弃和暂未恢复的设置
+- **WHEN** 生成扩展清单、设置译文和目录配置 Schema
+- **THEN** VS Code 设置页 SHALL 不注册废弃键、改名前的旧键和暂未恢复的设置。目录配置 SHALL 接受已有值且不推荐补全这些键
+- **AND** 中文描述 SHALL 分别以“（废弃）”或“（尚未恢复）”开头，英文分别使用“(Deprecated)”或“(Not yet restored)”
+- **AND** `hover.enumsLimit` 的旧名说明 SHALL 指向 `hover.maxTypes`，新名称的说明 SHALL 不带废弃标记，两个名称的取值规则 SHALL 相同
+
 #### Scenario: 暂未启用的设置
 - **WHEN** 当前版本不支持自动导入、拼写和命名检查
 - **THEN** 设置页 SHALL 隐藏 `completion.autoRequire`、`spell.dict`、`nameStyle.config`，目录配置 Schema SHALL 接受旧写法且不推荐这些键或空分类
@@ -408,3 +420,17 @@ LuaLS SHALL 提供可独立于编辑器使用的 Addon 搜索、安装、列举�
 - **WHEN** `hint.semicolon` 为 `SameLine`
 - **THEN** 服务端 SHALL 只提示同一行相邻语句间缺少的分号
 - **AND** `All` SHALL 包含行末和块末，`Disable` SHALL 关闭分号提示，已有分隔符的位置 SHALL 不重复提示
+
+### Requirement: 编辑器默认配置
+
+服务端、生成的 VS Code 配置和目录配置 Schema SHALL 使用同一套默认值。用户显式配置 SHALL 优先于默认值。
+
+#### Scenario: 未指定运行时和编辑器提示
+- **WHEN** 工作区未设置 `runtime.version`、`codeLens.enable`、`hint.enable` 和 `language.completeAnnotation`
+- **THEN** 工作区 SHALL 使用 Lua 5.5 语法和标准库，默认开启 CodeLens 和行内提示，默认关闭注解回车续行
+
+#### Scenario: 注解续行开关
+- **WHEN** 支持语言配置的客户端打开 `language.completeAnnotation`
+- **THEN** 服务端 SHALL 下发注解和文档注释的回车续行规则
+- **WHEN** 关闭该项
+- **THEN** 服务端 SHALL 撤回续行规则，保留自动闭合与缩进规则。此选项 SHALL NOT 改变注解候选补全

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Maybe types
+
+A `~` after a type means LuaLS is making a guess.
+
+```lua
+local function parseHex(s)
+    local digits = s:sub(2)        -- s: string~
+    local n = tonumber(digits, 16) -- n: integer | nil~
+    return n
+end
+```
+
+You get string completions and parameter hints for `s`. A table with its own `sub` method still works. LuaLS can also guess a class from a unique method name.
+
+For `n`, only `nil` is a guess. You can use `n` as an integer without a warning. Other type checks still apply. Conversion can still fail at runtime.
+
+[Using `~` in your own annotations](https://github.com/LuaLS/lua-language-server/blob/main/doc/v4/type-system.en.md#inferred-hints)
+
+### Other changes
+
 * `BREAKING` In metaprogramming aliases, replace `c` with `lua`. You can use `T` directly instead of `lua.args.T`.
 * `CHANGED` Lua 5.5 is now the default. Set `Lua.runtime.version` if you use another version.
 * `CHANGED` CodeLens and inlay hints are on by default. Turn on `Lua.language.completeAnnotation` to continue doc comments on Enter.

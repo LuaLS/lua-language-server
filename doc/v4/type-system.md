@@ -31,6 +31,50 @@ end
 
 `note` 是可选字段。第一个分支提前返回后，剩余路径中的 `note` 可以按字符串使用。`T?` 表示类型也允许 `nil`。集合中，`T[]` 表示元素类型为 `T` 的数组，`table<K, V>` 描述键和值，`[string, integer]` 按位置描述两个元素。
 
+## 推测类型
+
+`~` 表示这个类型成员来自推测。LuaLS 会用它提供补全、悬浮和参数提示。赋值、传参和返回值检查只依据来源中已确定的成员。
+
+```lua
+local function trim(s)
+    return s:sub(2)
+end
+```
+
+缺少注解和明确的调用信息时，LuaLS 可以从方法名推测 `s` 是 `string~`。只凭这个线索得到的返回值也是 `string~`。实现了同名方法的其他对象仍可以传给 `trim`。要按字符串检查，请给 `s` 添加 `string` 注解。
+
+一个方法名也能帮助 LuaLS 推测用户类。
+
+```lua
+local function inspect(obj)
+    return obj:getAbility(1)
+end
+```
+
+如果只有 `Unit` 提供公开方法 `getAbility`，悬浮会显示 `obj: Unit~`，补全也会列出 `Unit` 的其他方法。如果 `Player` 也提供这个方法，LuaLS 就不猜了。此时若 `obj` 还调用了只有 `Unit` 提供的 `getOwner`，LuaLS 就能再次推测出 `Unit~`。
+
+LuaLS 从方法定义或赋值查找候选类。超过 32 个写入点的名字和只有 `@field` 声明的方法可以用来确认候选，无法单独找出候选。
+
+后缀按从左到右的顺序生效。
+
+| 写法 | 检查规则 |
+|---|---|
+| `string?` | 字符串和空值都要检查 |
+| `string?~` | 等同于 `(string \| nil)~`，两个成员都是推测 |
+| `string~?` | 字符串是推测，空值需要检查 |
+| `string \| nil~` | 只对推测的空值放宽检查 |
+
+```lua
+---@param text string
+local function readByte(text)
+    local n = tonumber(text, 16) -- integer | nil~
+    if n == nil then return end
+    return string.char(n)        -- n 是整数
+end
+```
+
+动态字符串转换仍可能失败。省略判空时，LuaLS 允许将上面的 `n` 传给要求整数的函数。若要求字符串，整数部分仍会触发类型不匹配。显式声明或写入的 `nil` 与 `nil~` 合并后保留 `nil`。
+
 ## 类和普通表
 
 类默认用表表示。显式继承 `table` 和省略基础类型使用相同的构造与赋值规则。如果 C 库返回的是 `userdata`，请在类声明上写明，子类会继承这一信息。

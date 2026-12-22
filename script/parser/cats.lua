@@ -550,10 +550,10 @@ local function parse(text, offset, ast, add, report, minor, castTarget, customBo
                 nesting = nesting - 1
                 guide.setRange(ast, nodeId, start, finish)
                 left = nodeId
-            elseif token == '?' then
+            elseif token == '?' or token == '~' then
                 tokens:next()
                 finish = offset + position + 1
-                local nodeId = add('cat-optional', start, finish)
+                local nodeId = add(token == '?' and 'cat-optional' or 'cat-maybe', start, finish)
                 ast.first[nodeId] = left
                 left = nodeId
             else

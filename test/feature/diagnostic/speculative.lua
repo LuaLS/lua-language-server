@@ -1,0 +1,248 @@
+local guide = require 'parser.guide'
+
+---@async
+local function check(text, expected, views, config)
+    TEST_FRAME(text, function (_, uri, scope)
+        scope:buildRoots({})
+        local dir = scope.roots[2].uri
+        local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+        local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
+        local strings <close> = test.openBuiltin(scope, dir / 'string.lua')
+        local found = {}
+        local source = scope:getDocument(uri).text
+        for _, d in ipairs(ls.feature.diagnostic(uri)) do
+            if d.code:match('^type%-') then
+                found[#found+1] = d.code .. '/' .. source:sub(d.start+1, d.finish)
+            end
+        end
+        table.sort(found)
+        table.sort(expected)
+        lt.assertEquals(found, expected, text)
+        local vm = scope.vm
+        local ast = assert(vm.files[uri])
+        local seen = {}
+        for node, kind in ipairs(ast.kind) do
+            if kind == 'read' and views?[ast.data[node]] then
+                local value, complete = vm:evaluate(uri, node)
+                assert(complete, text)
+                local view = ls.vm.viewValue(value)
+                seen[ast.data[node]] = view
+                local hover = assert(ls.feature.hover(uri, guide.getRange(ast, node) + 1))
+                assert(hover.value:find(view, 1, true), hover.value)
+            end
+        end
+        lt.assertEquals(seen, views or {}, text)
+        scope.roots = {}
+    end, config)
+end
+
+TEST_FRAME([[
+---@class Unit
+local Unit = {}
+---@return string
+function Unit:getOwner() end
+---@param id integer
+function Unit:getAbility(id) end
+function Unit:attack() end
+
+local function solo(obj)
+    obj:getAbility(false)
+end
+
+local function guess(obj)
+    obj:getAbility(false)
+    local owner = obj:getOwner()
+    return owner
+end
+
+---@param obj Unit
+local function strict(obj)
+    obj:getAbility(false)
+    return obj:getOwner()
+end
+]], function (_, uri, scope)
+    local doc = assert(scope:getDocument(uri))
+    local text = doc.text
+    local offset = assert(text:find('obj:getAbility', 1, true))
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, offset + 3)) do
+        if item.label == 'attack' or item.label:match('^attack%(') then found = true end
+    end
+    assert(found, 'attack completion')
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), text, offset + #'obj:getAbility'))
+    local label = help.signatures[1].label
+    assert(label:find('id: integer', 1, true), label)
+    local hover = assert(ls.feature.hover(uri, offset))
+    assert(hover.value:find('Unit~', 1, true), hover.value)
+    local second = assert(text:find('obj:getAbility', offset + 1, true))
+    local combined = assert(ls.feature.hover(uri, second))
+    assert(combined.value:find('Unit~', 1, true), combined.value)
+    local owner = assert(ls.feature.hover(uri, assert(text:find('owner =', 1, true))))
+    assert(owner.value:find('string~', 1, true), owner.value)
+    local foundMismatch = {}
+    for _, diag in ipairs(ls.feature.diagnostic(uri)) do
+        if diag.code:match('^type%-') then
+            foundMismatch[#foundMismatch+1] = { diag.code, diag.start }
+        end
+    end
+    local strict = assert(text:find('function strict', 1, true))
+    lt.assertEquals(foundMismatch, { { 'type-param-mismatch', text:find('false', strict, true) - 1 } })
+end)
+
+TEST_FRAME([[
+local function hex(s)
+    return s:gsub('%x%x', function (b)
+        local n = tonumber(b, 16)
+        return string.char(n)
+    end)
+end
+hex(record.text)
+hex('af')
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local dir = scope.roots[2].uri
+    local basic <close> = test.openBuiltin(scope, dir / 'basic.lua')
+    local tools <close> = test.openBuiltin(scope, dir / 'tools-lua.lua')
+    local strings <close> = test.openBuiltin(scope, dir / 'string.lua')
+    local doc = assert(scope:getDocument(uri))
+    local text = doc.text
+    local offset = assert(text:find('s:gsub', 1, true))
+    local found = false
+    for _, item in ipairs(ls.feature.completion(uri, offset + 1)) do
+        if item.label == 'gsub' or item.label:match('^gsub%(') then found = true end
+    end
+    assert(found, 'gsub completion')
+    local help = assert(ls.feature.calls.help(scope, uri, assert(doc.ast), text, offset + 6))
+    local label = help.signatures[1].label
+    assert(label:find('pattern', 1, true) and not label:find('~', 1, true), label)
+    ---@async
+    local function hover(key, expected)
+        local result = assert(ls.feature.hover(uri, assert(text:find(key, 1, true))))
+        assert(result.value:find(expected, 1, true), result.value)
+    end
+    hover('s:gsub', 'string~')
+    hover('b, 16', 'string~')
+    hover('n)', 'integer | nil~')
+    scope.roots = {}
+end)
+
+check([[
+local function hex(s)
+    return (s:gsub('%x%x', function (b)
+        local n = tonumber(b, 16)
+        return string.char(n)
+    end))
+end
+]], {}, { s = 'string~', b = 'string~', n = 'integer | nil~' })
+
+local optional = { ['Lua.runtime.nonstandardSymbol'] = { '?.', '?:', '?(', '?[' } }
+
+check([[
+---@alias Slots table<string, integer[]>
+---@class Store
+local Store = {}
+---@return Slots?
+function Store:getSlots() end
+
+local function guess(obj)
+    local guessed = obj:getSlots()?['a']
+    return guessed[1]
+end
+
+---@param obj Store
+local function strict(obj)
+    local declared = obj:getSlots()?['a']
+    return declared[1]
+end
+]], { 'type-need-check-nil/declared' }, { guessed = 'integer[]~ | nil~', declared = 'integer[] | nil' }, optional)
+
+check([[
+---@param f (fun(): string) | nil~
+---@param g (fun(): string) | nil
+local function run(f, g)
+    local soft = f?()
+    local hard = g?()
+    return soft:sub(1), hard:sub(1)
+end
+]], { 'type-need-check-nil/hard' }, { soft = 'string | nil~', hard = 'string | nil' }, optional)
+
+check([[
+local function inferred(s)
+    return s:sub(false)
+end
+---@param text string
+local function declared(text)
+    return text:sub(false)
+end
+]], { 'type-param-mismatch/false' })
+
+check([[
+---@param value integer | nil~
+---@return integer
+local function f(value)
+    local ok = value ---@type integer
+    local bad = value ---@type string
+    string.char(value)
+    return value
+end
+---@param value integer | nil~
+---@return string
+local function invalid(value)
+    return value
+end
+]], { 'type-assign-mismatch/value', 'type-return-mismatch/value' })
+
+check([[
+---@param s string | nil~
+local function f(s)
+    return s:sub(2)
+end
+---@param s string~?
+local function strict(s)
+    return s:sub(2)
+end
+]], { 'type-need-check-nil/s' })
+
+check([[
+---@param value integer | nil~
+local function f(value)
+    if value == nil then
+        string.char(value)
+    end
+end
+---@param hard integer | nil~ | nil
+local function strict(hard)
+    string.char(hard)
+end
+]], { 'type-param-mismatch/value', 'type-param-mismatch/hard' })
+
+check([[
+---@param value integer | nil~
+---@param clear boolean
+local function f(value, clear)
+    if clear then value = nil end
+    string.char(value)
+end
+]], { 'type-param-mismatch/value' })
+
+check([[
+---@param value integer | nil~
+---@param clear boolean
+local function f(value, clear)
+    if clear then
+        value = nil
+        return
+    end
+    string.char(value)
+end
+]], {})
+
+check([[
+local function f(s)
+    s:sub(1)
+    if type(s) == 'table' then
+        local narrowed = s
+        return narrowed
+    end
+end
+]], {}, { narrowed = 'table' })

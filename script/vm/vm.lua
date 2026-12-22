@@ -135,6 +135,7 @@ end
 
 ---@param vm VM
 local function clearValues(vm)
+    vm.receiverHints = nil
     vm.sharedFieldValues = {}
     vm.externalFieldPlans = {}
     vm.values = {}

@@ -2,6 +2,24 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 从方法调用推测用户类（2026-12-22）
+
+- 断言：未注解形参只调用 `getAbility`，唯一可见候选为 `Unit` 时，悬浮显示 `Unit~`。重复调用同一个方法保留结果。`Player` 也提供同名方法时，单方法读点回退为 `any`，同时调用 `getOwner` 的读点仍显示 `Unit~`。补全包含其他方法，参数提示保留声明的类型，方法返回的字符串显示为 `string~`。传入错误类型时，只有显式声明为 `Unit` 的对照函数报告 `type-param-mismatch`。
+- 证据：`test/vm/speculative-class.lua`、`test/feature/diagnostic/speculative.lua`。
+- 可选链：推测接收者的可空方法返回值经过可选索引后，求值和悬浮均显示 `integer[]~ | nil~`，显式声明接收者时为 `integer[] | nil`。只有后者继续索引时报告 `type-need-check-nil`。可选调用同样保留短路空值的标记。
+- 反例：两个类同时匹配、私有方法、只有 `@field` 声明均不推测用户类。局部类所在文件得到 `Unit~`，其他文件得到 `any`，交换查询顺序结果不变。两个方法名各有 33 个写入点时放弃推测且未绑定额外来源文件。只有一个名字超限时仍能通过另一个名字找到符合的类。
+- 代码：`script/vm/speculative.lua`、`script/vm/declaration-archive.lua`、`script/vm/vm.lua`、`script/vm/union.lua`、`script/vm/field.lua`、`script/vm/signature.lua`、`script/feature/hover/preview.lua`。
+- 状态：成立。
+
+## 推测类型与可空检查（2026-12-22）
+
+- 断言：未注解形参仅通过方法名推测出基础类型时，方法补全与签名提示可用，回调形参和返回值带 `~`。单独的 `nil~` 不引起传参不匹配，已知的非空成员照常检查。显式判空后，空值分支恢复确定的 `nil`。
+- 证据：`test/parser/cats.lua`、`test/vm/speculative.lua`、`test/feature/diagnostic/speculative.lua`、`test/feature/stdlib-text.lua`。
+- Insiders 的 utility 会话中，`test/aes.lua` 第 7、8 行的 `s` 和 `b` 均显示 `string~`，第 8 行的转换返回 `integer | nil~`，原参数警告消失。
+- 反例：显式注解和已有的共同实参类型优先。两个基础类型有同名方法时不猜。可达的明确空值写入恢复检查，已经退出的写入不参与合流。撤回方法声明后读点恢复 `any`。
+- 代码：`script/vm/speculative.lua`、`script/vm/signature-context.lua`、`script/vm/union.lua`、`meta/template/tools-lua.lua`。
+- 状态：成立。
+
 ## 推断数组的返回检查（2026-12-22）
 
 - 断言：追加的记录构造式能够按数组元素的类检查字段。声明的返回元素类型与单次写入的联合有交集时保留不确定结果。

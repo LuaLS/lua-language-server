@@ -22,6 +22,7 @@ local declaredTypeKinds = {
     ['cat-index'] = true,
     ['cat-tuple'] = true,
     ['cat-optional'] = true,
+    ['cat-maybe'] = true,
     ['cat-function'] = true,
 }
 

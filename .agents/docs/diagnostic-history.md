@@ -1,5 +1,17 @@
 # 诊断实践纪要
 
+## 单方法推测与可选索引（2026-12-22）
+
+放宽为单个方法后，在 Insiders 的 server 会话中只调用 `getClassDeclarations` 就能补全 `getCurrentSnapshot` 并看到文档。全局诊断发现 `test/feature/diagnostic/parallel.lua` 第 113 行新增一条判空警告。形参 `reader` 已推测为 `VM~`，可选索引合流时却补回了确定的空值。保留短路路径的原始空值后警告消失。另补了悬浮对照，验证数组和空值各自的推测标记。见[从方法调用推测用户类](../skills/luals-server-dev/references/facts/type-check.md#从方法调用推测用户类2026-12-22)。
+
+## 用户类的方法提示（2026-12-22）
+
+在 Insiders 的 server 会话中，通过 CLI 模拟未注解形参调用 `getClassDeclarations`。只调用这一个方法时没有 `getCurrentSnapshot` 补全。增加 `getAliasDeclarations` 后，补全显示 `getCurrentSnapshot` 的参数、可空返回值和中文说明。见[从方法调用推测用户类](../skills/luals-server-dev/references/facts/type-check.md#从方法调用推测用户类2026-12-22)。
+
+## 推测接收者与转换结果（2026-12-22）
+
+在 Insiders 的 utility 会话复现了 `test/aes.lua` 第 8 行的 `type-param-mismatch`。第一次接入后警告消失，但形参仍显示 `any`。多处调用包含字段读取和字面量时，共同实参求值没有结论。允许继续查看已索引的方法名后，重新加载 87 个文件，验证了回调参数、方法签名和补全。原测试文件未修改。见[推测类型与可空检查](../skills/luals-server-dev/references/facts/type-check.md#推测类型与可空检查2026-12-22)。
+
 ## utility 类型名悬浮（2026-12-22）
 
 验收中有一次同时重启两个 Insiders 窗口并运行全量测试，utility 会话查询超时，最后一条日志为创建第三个快照线程的请求通道。LuaLS 自举索引停在 526/527。全量测试完成后分开重启两个窗口恢复，旧进程退出。此前同一批改动的两次重启能正常完成，尚未确定触发条件。

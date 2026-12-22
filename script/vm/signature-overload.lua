@@ -207,6 +207,7 @@ function ls.vm.resolveCallable(vm, value)
             return nil
         end
     end
+    value = ls.vm.accessValue(value)
     if ls.vm.isFunctionSignature(value) then
         ---@cast value VM.Signature|VM.OverloadSet
         if value.parameterAlternatives then

@@ -105,6 +105,16 @@ local id = items:get(1):get('id')  -- integer
 
 节点还提供 `signature`（可传选项表）、`fallback`（接收基础类型）和 `array` 方法。上下文 `lua` 提供类型参数 `lua.args`、构造函数 `lua.type`、`lua.value`、`lua.table`、`lua.tuple`、`lua.record`、`lua.field`，以及模块和文件查询。旧的上下文函数仍然可用。`lua.member` 只接受字符串键，数字下标请用 `get`。
 
+## 返回推测的类型成员
+
+`Node:maybe()` 对当前节点的每个成员应用 [`~` 后缀](type-system.md#推测类型)，原节点保持不变。只想对转换失败产生的空值放宽检查时，可以只标记空值。
+
+```lua
+return lua.type('integer') | lua.value(nil):maybe()
+```
+
+结果为 `integer | nil~`。传参时仍会检查整数部分，判空分支也仍然可达。
+
 ## 一个类型可以展开成多个返回值
 
 从 Lua 5.3 开始，`string.unpack` 会根据格式串返回若干个值，最后再返回下一次读取的位置。

@@ -63,6 +63,24 @@ function M.defer(data, uris, count)
     return values
 end
 
+--- 取不超过指定节点数的声明，来源文件过多时保持索引压缩。
+---@param sources? VM.Declarations
+---@param limit integer
+---@return VM.Declarations?
+---@return integer?
+function M.limited(sources, limit)
+    if not sources then return nil end
+    local row = rows[sources]
+    if row and row.count > limit then return nil end
+    local lists = M.open(sources)
+    local count = 0
+    for _, nodes in pairs(lists) do
+        count = count + #nodes
+        if count > limit then return nil end
+    end
+    return lists, count
+end
+
 --- 移除已存在或加入尚不存在的来源，返回该名字是否还有声明。
 ---@param sources VM.Declarations
 ---@param uri Uri

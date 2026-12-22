@@ -101,6 +101,16 @@ local id = items:get(1):get('id')  -- integer
 
 Nodes also provide `signature` (which accepts an optional table of options), `fallback` (which takes a base type) and `array`. The context `lua` provides type arguments in `lua.args`, the constructors `lua.type`, `lua.value`, `lua.table`, `lua.tuple`, `lua.record` and `lua.field`, and module and file queries. Existing context functions still work. `lua.member` accepts string keys only. Use `get` for integer indices.
 
+## Marking a type member as a guess
+
+`Node:maybe()` applies the [`~` suffix](type-system.en.md#inferred-hints) to each member. It leaves the original node unchanged. To relax checks for a possible conversion failure, mark only the `nil` member.
+
+```lua
+return lua.type('integer') | lua.value(nil):maybe()
+```
+
+The result is `integer | nil~`. LuaLS still checks the integer part and keeps the `nil` branch reachable.
+
 ## Multiple results
 
 In Lua 5.3 and later, `string.unpack` returns the values described by the format string, followed by the next position.

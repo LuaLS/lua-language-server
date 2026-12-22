@@ -396,7 +396,9 @@
     end
     local base = plain and 10 or math.tointeger(B:literal())
     local function fallback()
-        return lua.type(plain and 'number' or 'integer') | lua.value(nil)
+        local failed = lua.value(nil)
+        if type(text) ~= 'string' then failed = failed:maybe() end
+        return lua.type(plain and 'number' or 'integer') | failed
     end
     if type(text) ~= 'string' or #text > 64 or not base or base < 2 or base > 36 then
         return fallback()

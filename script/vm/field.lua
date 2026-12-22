@@ -1721,6 +1721,7 @@ function ls.vm.evaluateTypeField(vm, base, key, uri)
     if not complete then
         return nil, false, 'unknown'
     end
+    expanded = ls.vm.accessValue(expanded)
     local union = ls.vm.asUnion(expanded)
     if union then
         local values = ls.vm.createUnion()
@@ -1783,6 +1784,13 @@ end
 local function evaluateFieldMember(context, uri, ast, nodeId, base, key, queryStatus, localClass)
     if type(base) ~= 'table' then
         return evaluateValueField(context.vm, uri, base, key, queryStatus)
+    end
+    if ls.vm.isSpeculative(base) then
+        local value, complete, status = evaluateFieldMember(context, uri, ast, nodeId,
+            ls.vm.speculativeBase(base), key, queryStatus, localClass)
+        if status ~= 'found' then return nil, false, 'unknown' end
+        if complete and not queryStatus then value = ls.vm.speculate(value) end
+        return value, complete, status
     end
     local union = ls.vm.asUnion(base)
     if union then
@@ -2158,16 +2166,17 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     local base, complete = ls.vm.evaluateNode(context, uri, receiver, nil, fieldKey)
     local kind = ast.kind[nodeId]
     local safe = kind == 'safe-field' or kind == 'safe-method' or ls.vm.hasSafeChain(ast, receiver)
-    local hasNil = false
+    local hasNil, nilMember
     if complete then
         if safe then
             local hasValue
-            base, hasValue, hasNil, complete = ls.vm.splitNil(base)
+            base, hasValue, hasNil, complete, nilMember = ls.vm.splitOptional(base)
             if complete and not hasValue then
-                return nil, true, 'unknown'
+                return nilMember, true, 'unknown'
             end
         else
             base, complete = ls.vm.expandAliases(base)
+            base = ls.vm.accessValue(base)
         end
     end
     if not complete then
@@ -2273,7 +2282,7 @@ function ls.vm.evaluateField(context, uri, ast, nodeId, queryStatus)
     if resolved and hasNil and not queryStatus then
         local members = ls.vm.createUnion()
         members:add(value)
-        members:add(nil)
+        members:add(nilMember)
         value = members:result()
     end
     return value, resolved, status, skipNarrowing

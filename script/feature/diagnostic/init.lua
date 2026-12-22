@@ -251,7 +251,9 @@ local function checkBlocks(param, accept, opened)
         uri = uri, document = param.document, text = param.text,
         ast = ast, nodes = indexNodes(ast), errors = ast.errors, positionConverter = param.positionConverter,
         getCallable = function (node)
-            return ls.vm.resolveCallable(inner, inner:evaluate(uri, node))
+            local value = inner:evaluate(uri, node)
+            if ls.vm.isSpeculative(value) then return nil end
+            return ls.vm.resolveCallable(inner, value)
         end,
     }
     local ranges = disable.buildRanges(ast, param.positionConverter)
@@ -309,6 +311,10 @@ local function diagnose(uri, partialPush, moduleFiles)
         end
         beforeQuery()
         local value = scope.vm:evaluate(uri, node)
+        if ls.vm.isSpeculative(value) then
+            callees[node] = false
+            return nil
+        end
         local callable = ls.vm.resolveCallable(scope.vm, value)
         callable = ls.vm.callSiteParameters(scope.vm, uri, snapshot, node, callable)
         callees[node] = callable or false

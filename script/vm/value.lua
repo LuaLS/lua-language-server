@@ -82,7 +82,7 @@ local function viewTableValue(value, seen, singleQuoted, multiline)
         local names, shown = {}, {}
         for _, member in union:each() do
             local abstract = ls.vm.asType(member)
-            local structured = abstract?.array or abstract?.tuple or abstract?.indexer
+            local structured = ls.vm.isSpeculative(member) or abstract?.array or abstract?.tuple or abstract?.indexer
                             or abstract?.indexers or abstract?.fields or abstract?.arguments or abstract?.aliases
                             or abstract?.type == 'imaginary'
             local name = structured and viewValue(member, seen, singleQuoted, multiline)
@@ -263,6 +263,9 @@ end
 ---@return string
 function viewValue(value, seen, singleQuoted, multiline, arrayElement)
     if type(value) == 'table' then
+        if ls.vm.isSpeculative(value) then
+            return viewValue(ls.vm.speculativeBase(value), seen, singleQuoted, multiline, true) .. '~'
+        end
         if seen?[value] then
             local abstract = ls.vm.asType(value)
             if multiline and abstract?.type == 'table' then

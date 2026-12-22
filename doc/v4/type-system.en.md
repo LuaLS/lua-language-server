@@ -31,6 +31,50 @@ end
 
 `note` is optional. The first branch returns early. On the remaining path, `note` is a string. `T?` allows `nil` as well as `T`. Use `T[]` for an array of `T`, `table<K, V>` for keys and values, and `[string, integer]` for a tuple with two positions.
 
+## Inferred hints
+
+The suffix `~` marks a type member as a guess. LuaLS uses it for completion, hover and signature help. When checking assignments, arguments and return values, LuaLS checks the known members of the source type.
+
+```lua
+local function trim(s)
+    return s:sub(2)
+end
+```
+
+Without an annotation or a clear type from a call, LuaLS may infer `string~` for `s` from the method name. The result is also `string~`. You can still pass other objects with a `sub` method to `trim`. Annotate `s` as `string` to check it as a string.
+
+A single method call can also help LuaLS identify a user-defined class.
+
+```lua
+local function inspect(obj)
+    return obj:getAbility(1)
+end
+```
+
+If only `Unit` has a public `getAbility` method, hover shows `obj: Unit~`. Completion also lists other methods of `Unit`. If `Player` has the same method, LuaLS drops the guess. If `obj` also calls `getOwner` and only `Unit` has both methods, LuaLS suggests `Unit~` again.
+
+LuaLS finds candidate classes through method definitions and assignments. A method with more than 32 writes or only an `@field` declaration can help check a candidate, but cannot identify one on its own.
+
+Suffixes apply from left to right.
+
+| Type | What LuaLS checks |
+|---|---|
+| `string?` | Both the string and `nil` |
+| `string?~` | Both members are guesses, as in `(string \| nil)~` |
+| `string~?` | The string is a guess. LuaLS checks `nil` |
+| `string \| nil~` | LuaLS checks the string. Only `nil` is a guess |
+
+```lua
+---@param text string
+local function readByte(text)
+    local n = tonumber(text, 16) -- integer | nil~
+    if n == nil then return end
+    return string.char(n)        -- n is an integer
+end
+```
+
+Conversion can still fail at runtime. If you skip the check, LuaLS accepts `n` as an integer. Passing it to a function that expects a string still gives a warning. An explicit `nil` from a declaration or a write takes priority over `nil~`.
+
 ## Classes and tables
 
 Classes use tables by default. Writing `table` as the base gives the same rules for construction and assignment. If a C library returns userdata, declare that base once. Subclasses inherit it.

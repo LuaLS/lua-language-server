@@ -242,6 +242,9 @@ end
 ---@return string
 function M:compact(value, singleQuoted, offset, seen)
     if type(value) ~= 'table' then return ls.vm.viewValue(value, singleQuoted) end
+    if ls.vm.isSpeculative(value) then
+        return self:compact(ls.vm.speculativeBase(value), singleQuoted, offset, seen) .. '~'
+    end
     local abstract = ls.vm.asType(value)
     if abstract?.aliases and not seen?[abstract.type] then
         local displayed = ls.vm.displayValue(value)
@@ -292,6 +295,9 @@ end
 function M:view(value, complete, tableRead)
     if not complete then return 'any' end
     if ls.vm.isFunctionSignature(value) then return 'function' end
+    if ls.vm.isSpeculative(value) then
+        return self:view(ls.vm.speculativeBase(value), true, tableRead) .. '~'
+    end
     local union = ls.vm.asUnion(value)
     if union then
         return self:union(union, function (member) return self:view(member, true) end)

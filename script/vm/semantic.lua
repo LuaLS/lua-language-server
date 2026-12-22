@@ -295,6 +295,9 @@ local function narrowCallComparisons(vm, uri, graph, nodeId, value, comparisons)
                     if resolved then input = instance end
                 end
             end
+            if ls.vm.isSpeculative(input) and not ls.vm.isNilMember(input) then
+                input = ls.vm.typeValue('any')
+            end
             local argument = input
             if fact.shortCircuit then
                 local possible = ls.vm.createUnion()
@@ -837,6 +840,7 @@ local function narrowDeclaredLocalAtRead(context, uri, graph, read, declaration,
     if not sources or #sources == 0 then
         return declared
     end
+    declared = ls.vm.confirmNilWrites(context, uri, graph, read, declaration, declared, sources)
     if not comparisons then
         return narrowDefaultAssignment(context, uri, graph, sources, declaration, declared)
     end

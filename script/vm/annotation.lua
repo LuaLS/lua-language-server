@@ -18,7 +18,7 @@ function ls.vm.resolveCompactTypeName(vm, uri, node, isGeneric)
     local right = ast.next[left]
     local suffixes = {}
     while ast.kind[right] == 'cat-array' or ast.kind[right] == 'cat-optional'
-    or ast.kind[right] == 'cat-described' do
+    or ast.kind[right] == 'cat-maybe' or ast.kind[right] == 'cat-described' do
         suffixes[#suffixes+1] = ast.kind[right]
         right = ast.first[right]
     end
@@ -872,6 +872,11 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
         end
         return result, true
     end
+    if kind == 'cat-maybe' then
+        local value, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri, generics)
+        if not complete then return nil, false end
+        return ls.vm.speculate(value), true
+    end
     if kind == 'cat-array' then
         local element, complete = ls.vm.evaluateType(vm, uri, ast.first[nodeId], seen, bindings, callUri, generics)
         if not complete then
@@ -910,6 +915,8 @@ function ls.vm.evaluateType(vm, uri, nodeId, seen, bindings, callUri, generics)
                     local suffix = suffixes[index]
                     if suffix == 'cat-array' then
                         value = ls.vm.createArray(value)
+                    elseif suffix == 'cat-maybe' then
+                        value = ls.vm.speculate(value)
                     elseif suffix == 'cat-optional' then
                         local members = ls.vm.createUnion()
                         members:add(value)
@@ -1171,6 +1178,13 @@ local function expandAliases(value, seen, mode)
     local alias = ls.vm.asType(value)
     if not alias or not alias.aliases then
         return value, true
+    end
+    if ls.vm.isSpeculative(alias) then
+        local base = ls.vm.speculativeBase(alias)
+        local expanded, complete = expandAliases(base, seen, mode)
+        if not complete then return nil, false end
+        if expanded == base then return alias, true end
+        return ls.vm.speculate(expanded), true
     end
     local declarations = assert(alias.aliases)
     local vm = assert(alias.owner)

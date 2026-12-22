@@ -252,11 +252,13 @@ local function filterComparison(value, literal, equal)
     for _, member in members:each() do
         if equal then
             local compatible = ls.vm.canCast(literal, member)
-            if compatible == true then
+            if compatible == true or ls.vm.isSpeculative(expanded) then
                 retained:add(literal)
             elseif compatible == nil then
                 retained:add(member)
             end
+        elseif ls.vm.isSpeculative(member) then
+            if ls.vm.speculativeBase(member) ~= literal then retained:add(member) end
         elseif type(member) ~= 'table' then
             if member ~= literal then
                 retained:add(member)

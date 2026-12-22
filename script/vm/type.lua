@@ -402,6 +402,10 @@ end
 ---@param seen table<VM.Type, table<VM.Type, true>>
 ---@return boolean
 local function sameAbstractType(leftType, rightType, seen)
+    if ls.vm.isSpeculative(leftType) or ls.vm.isSpeculative(rightType) then
+        return ls.vm.isSpeculative(leftType) and ls.vm.isSpeculative(rightType)
+           and ls.vm.sameTypeMember(ls.vm.speculativeBase(leftType), ls.vm.speculativeBase(rightType), seen)
+    end
     if leftType.truthyOrigin ~= rightType.truthyOrigin then
         return false
     end
@@ -987,6 +991,12 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         seen.branchSteps = nil
         returnSlot = seen.returnSlot
     end
+    if ls.vm.isSpeculative(source) then
+        if not strict then return true end
+        if not ls.vm.isNilMember(source) then return nil end
+        source = nil
+    end
+    target = ls.vm.speculativeBase(target)
     local sourceType = ls.vm.asType(source)
     local targetType = ls.vm.asType(target)
     local sourceMembers = ls.vm.asUnion(source)
@@ -1000,8 +1010,13 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         end
         local complete = true
         local weak = not strict and seen.weakUnion
+        local checked = false
         for index = 1, sourceMembers.n do
             local item = sourceMembers[index]
+            if not strict and sourceMembers.speculative and ls.vm.isSpeculative(item) then
+                goto continue
+            end
+            checked = true
             if not strict and seen.weakNil and basicKind(item, ls.vm.asType(item)) == 'nil' then
                 goto continue
             end
@@ -1013,7 +1028,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             if compatible == nil then complete = false end
             ::continue::
         end
-        if complete then return not weak end
+        if complete then return not checked or not weak end
         return nil
     end
     if targetMembers then

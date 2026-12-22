@@ -1,6 +1,7 @@
 ---@class VM.Union
 ---@field n integer
----@field literals? table<string|number, true>
+---@field speculative? true
+---@field literals? table<string|number, integer>
 ---@field [integer] VM.Value?
 local M = Class 'VM.Union'
 
@@ -52,6 +53,7 @@ function M:add(value)
         if self.n == 0 then
             table.move(union, 1, union.n, 1, self)
             self.n = union.n
+            self.speculative = union.speculative
         elseif union ~= self then
             for _, member in union:each() do
                 self:add(member)
@@ -63,29 +65,43 @@ function M:add(value)
     if isNever and self.n > 0 then
         return
     end
+    local base = ls.vm.speculativeBase(value)
+    if base ~= value then self.speculative = true end
     if not isNever and self.n == 1 and ls.vm.asType(self[1])?.type == 'never' then
         self[1] = value
         return
     end
-    if self.n >= 16 and (type(value) == 'string' or type(value) == 'number' and value == value) then
+    if self.n >= 16 and (type(base) == 'string' or type(base) == 'number' and base == base) then
         local literals = self.literals
         if not literals then
             literals = {}
             for index = 1, self.n do
-                local member = self[index]
+                local member = ls.vm.speculativeBase(self[index])
                 if type(member) == 'string' or type(member) == 'number' and member == member then
-                    literals[member] = true
+                    literals[member] = index
                 end
             end
             self.literals = literals
         end
-        if literals[value] then return end
-        literals[value] = true
+        local existing = literals[base]
+        if existing then
+            if base == value then self[existing] = value end
+            return
+        end
+        literals[base] = self.n + 1
     else
+        local speculative = self.speculative
         for index, member in self:each() do
-            if  ls.vm.sameTypeMember(member, value)
-            and (member == value or ls.vm.asType(member)?.prototype == ls.vm.asType(value)?.prototype) then
-                self[index] = ls.vm.mergeEqualFieldSources(member, value)
+            local previous = member
+            if speculative then previous = ls.vm.speculativeBase(member) end
+            if  ls.vm.sameTypeMember(previous, base)
+            and (previous == base or ls.vm.asType(previous)?.prototype == ls.vm.asType(base)?.prototype) then
+                if value ~= base then return end
+                if previous ~= member then
+                    self[index] = value
+                else
+                    self[index] = ls.vm.mergeEqualFieldSources(member, value)
+                end
                 return
             end
         end
@@ -112,30 +128,34 @@ function M:result()
     return self
 end
 
---- 分离可能的 nil 与非 nil 成员。
+--- 分离可选链的接收者，保留短路时的空值及其推测标记。
 ---@param value? VM.Value
 ---@return VM.Value? nonNil
 ---@return boolean hasValue
 ---@return boolean hasNil
 ---@return boolean complete
-function ls.vm.splitNil(value)
+---@return VM.Value? nilMember
+function ls.vm.splitOptional(value)
     local expanded, complete = ls.vm.expandAliases(value)
     if not complete then
         return nil, false, false, false
     end
     local union = ls.vm.asUnion(expanded)
     if not union then
-        if expanded == nil then
-            return ls.vm.createUnion(), false, true, true
+        if ls.vm.isNilMember(expanded) then
+            return ls.vm.createUnion(), false, true, true, expanded
         end
         return expanded, true, ls.vm.asType(expanded)?.type == 'any', true
     end
     local result = ls.vm.createUnion()
+    result.speculative = union.speculative
     local hasNil = false
+    local nilMember
     for index = 1, union.n do
         local member = union[index]
-        if member == nil then
+        if ls.vm.isNilMember(member) then
             hasNil = true
+            nilMember = member
         else
             if ls.vm.asType(member)?.type == 'any' then
                 hasNil = true
@@ -144,5 +164,16 @@ function ls.vm.splitNil(value)
             result[result.n] = member
         end
     end
-    return result:result(), result.n > 0, hasNil, true
+    return result:result(), result.n > 0, hasNil, true, nilMember
+end
+
+--- 分离可能的 nil 与非 nil 成员。
+---@param value? VM.Value
+---@return VM.Value? nonNil
+---@return boolean hasValue
+---@return boolean hasNil
+---@return boolean complete
+function ls.vm.splitNil(value)
+    local nonNil, hasValue, hasNil, complete = ls.vm.splitOptional(value)
+    return nonNil, hasValue, hasNil, complete
 end

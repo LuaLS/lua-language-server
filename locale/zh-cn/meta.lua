@@ -34,7 +34,7 @@ return {
     ["Lua.UnpackResults"] = "按格式串 `F` 推断 `string.unpack` 的返回类型。最后一项是下次读取的起始位置。\n\n```lua\n---@alias Pair Lua.UnpackResults<'c2'>\nlocal text, pos = string.unpack('c2', 'abc')\n-- text 是 'ab'，下一个字节的位置是 3\n```",
     ["Lua.StringBytes"] = "推断 `string.byte` 从 `I` 到 `J` 返回的各个字节值。负下标从字符串末尾算起。\n\n```lua\n---@alias Bytes Lua.StringBytes<'ABC', 2, -1>\nlocal b, c = string.byte('ABC', 2, -1)\n-- -1 表示末尾，Bytes 是 [66, 67]\n```",
     ["Lua.Select"] = "从参数元组 `T` 的第 `I` 项起保留后面的所有值。负下标从末尾算起。\n\n```lua\n---@alias Tail Lua.Select<2, [string, integer, boolean]>\nlocal n, ok = select(2, 'Lua', 42, true)\n-- 跳过 'Lua'，Tail 是 [integer, boolean]\n```",
-    ["Lua.NumberFromText"] = "推断 `tonumber` 将 `S` 按进制 `B` 转换后的结果。转换可能失败时，结果包含 `nil`。\n\n```lua\n---@alias Red Lua.NumberFromText<'ff', 16>\nlocal red = tonumber('ff', 16) -- 十六进制的 ff 等于 255\n```",
+    ["Lua.NumberFromText"] = "推断 `tonumber` 将 `S` 按进制 `B` 转换后的结果。动态文本转换可能失败。`nil~` 保留判空分支，允许直接使用数值结果。\n\n```lua\n---@alias Red Lua.NumberFromText<'ff', 16>\nlocal red = tonumber('ff', 16) -- 十六进制的 ff 等于 255\n```",
     ["Lua.DebugInfoFor"] = "按选项串 `W` 选出 `debug.getinfo` 返回的字段。选项不确定时，字段均为可选。\n\n```lua\n---@alias Info Lua.DebugInfoFor<'Sl'>\nlocal info = debug.getinfo(1, 'Sl')\n-- S 提供 source，l 提供 currentline\n```",
     ["Lua.ReadResults"] = "根据格式元组 `F` 推断读取结果，包括提前读到文件末尾的情况。`Iterate` 为真时使用行迭代器的返回形式。\n\n```lua\n---@alias Line Lua.ReadResults<['*l']>\nlocal line = io.read('*l') -- 读到一行时是字符串，到达文件末尾时是 nil\n```",
     ["Lua.Utf8Results"] = "推断 `S` 在字节区间 `I` 到 `J` 内的 UTF-8 码点。`Count` 为真时改为计算字符数，`Lax` 控制是否放宽校验。\n\n```lua\n---@alias Count Lua.Utf8Results<'猫', 1, 3, false, true>\nlocal n = utf8.len('猫', 1, 3) -- 3 个字节，1 个字符\n```",

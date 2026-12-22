@@ -942,10 +942,11 @@ function ls.vm.readLocalWrites(build, owner, entry, reached, predecessors, proof
             if not graph.reassignedLocals[declaration] then
                 goto continue
             end
+            local parameter = graph.parameters[declaration]
             local sources, origin, origins = localSourcesAtRead(
                 point, order, entry, predecessors, declaration,
                 graph.capturedWrites[declaration] == true, implicit,
-                callGuards[declaration] ~= nil and graph.parameters[declaration] ~= nil
+                parameter ~= nil and (parameter.typeNode ~= nil or callGuards[declaration] ~= nil)
             )
             if origin and sources and #sources > 1 and sources[1] == declaration then
                 if guardExcludesInitialSource(build, origin, point, declaration, unwrittenPaths) then

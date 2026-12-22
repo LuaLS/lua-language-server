@@ -2682,8 +2682,19 @@ end
 ---@return VM.Value? value
 ---@return boolean matches
 local function narrowMember(value, fact)
-    local name = ls.vm.asType(value)?.type
     local allowed = fact & all
+    if ls.vm.isSpeculative(value) then
+        local base = ls.vm.speculativeBase(value)
+        local narrowed, matches = narrowMember(base, fact)
+        if not matches then return value, false end
+        if allowed == nilBit or allowed == falseBit
+        or allowed == falsy and (base == nil or base == false) then
+            return narrowed, true
+        end
+        if narrowed ~= base then return ls.vm.speculate(narrowed), true end
+        return value, true
+    end
+    local name = ls.vm.asType(value)?.type
     if name == 'any' or name == 'unknown' then
         if name == 'unknown' then
             allowed = allowed & nonNil
@@ -2725,7 +2736,11 @@ end
 local function filterExpandedValue(value, fact)
     local members = ls.vm.asUnion(value)
     if not members then
-        return narrowMember(value, fact)
+        local result, matches = narrowMember(value, fact)
+        if not matches and ls.vm.isSpeculative(value) then
+            return narrowMember(ls.vm.typeValue('any'), fact)
+        end
+        return result, matches
     end
     local retained = ls.vm.createUnion()
     local changed = false

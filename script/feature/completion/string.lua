@@ -30,6 +30,7 @@ local function collectDescribedStrings(ast, node, values, descriptions)
     and kind ~= 'cat-intersection'
     and kind ~= 'cat-subtract'
     and kind ~= 'cat-optional'
+    and kind ~= 'cat-maybe'
     and kind ~= 'cat-paren' then
         return
     end

@@ -37,6 +37,8 @@ return function (TEST, expectRange)
 ]], node('class', 'A'), field('a', name('string')), field('b', node('cat-integer', 1)))
 	check('---@alias A 1', node('cat-alias', nil, key('A'), node('cat-integer', 1)))
 	checkType('A, B, C', name('A'), name('B'), name('C'))
+	checkType('A?~ | B~?[]', union(node('cat-maybe', nil, node('cat-optional', nil, name('A'))),
+		node('cat-array', nil, node('cat-optional', nil, node('cat-maybe', nil, name('B'))))))
 	checkType([[
 {
 --- x: number,

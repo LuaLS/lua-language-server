@@ -259,6 +259,15 @@ function customMethods.every(self, callback)
     return wrap(result:result(), context)
 end
 
+--- 标记此节点的每个类型成员为推测。
+---@param self Custom.Node
+---@return Custom.Node
+function customMethods.maybe(self)
+    local value, complete = ls.vm.unwrapCustomNode(self)
+    if not complete then return self end
+    return wrap(ls.vm.speculate(value), contextOf(self))
+end
+
 --- 将整个节点作为数组元素。
 ---@param self Custom.Node
 ---@return Custom.Node

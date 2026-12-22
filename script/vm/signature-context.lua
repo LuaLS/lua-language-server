@@ -3,6 +3,7 @@ local classField = require 'vm.class-field'
 
 ---@class VM.Graph
 ---@field uniqueCalls? table<integer, VM.UniqueCall>
+---@field parameterMethods? table<integer, table<integer, VM.ReceiverMethods>>
 ---@field directCalls? table<integer, integer[]>
 ---@field entryCalls? table<integer, integer>
 ---@field capturedTableWrites? table<integer, true>
@@ -95,6 +96,27 @@ local function indexUses(ast, graph)
             end
         else
             local callee = ast.first[call]
+            if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
+                local receiver = ast.first[callee]
+                local declaration = graph.definitions[receiver]
+                local slot = graph.parameters[declaration]
+                if slot and not slot.typeNode and not graph.reassignedLocals[declaration] then
+                    local key = ast.data[ast.next[receiver]]
+                    if type(key) == 'string' then
+                        graph.parameterMethods = graph.parameterMethods or {}
+                        local methods = graph.parameterMethods[slot.functionNode] or {}
+                        graph.parameterMethods[slot.functionNode] = methods
+                        local previous = methods[slot.index]
+                        if not previous then
+                            methods[slot.index] = key
+                        elseif type(previous) == 'table' then
+                            previous[key] = true
+                        elseif previous ~= key then
+                            methods[slot.index] = { [previous] = true, [key] = true }
+                        end
+                    end
+                end
+            end
             local current, index = callee, 0
             while current do
                 local argument = current
@@ -533,6 +555,7 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
     end
     local sites = graph.uniqueCalls or indexUses(ast, graph)
     local site = sites[fn]
+    local method = graph.parameterMethods?[fn]?[index]
     if not site then
         local lookup = graph.lookupCallbacks?[fn]
         if lookup then
@@ -540,22 +563,22 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
         end
         local calls = graph.directCalls?[fn]
         if calls then
-            return commonArgument(vm, uri, ast, graph, calls, index)
+            local common = commonArgument(vm, uri, ast, graph, calls, index)
+            if common ~= nil then return common end
         end
         local entry = graph.entryCalls?[fn]
         if entry then
-            return forwardedInput(vm, uri, ast, graph, fn, entry, index)
+            local forwarded = forwardedInput(vm, uri, ast, graph, fn, entry, index)
+            if forwarded ~= nil then return forwarded end
         end
-        return nil
-    end
-    if site.position == 0 then
+    elseif site.position == 0 then
         local node = site.callee
         for _ = 1, index do
             node = ast.next[node]
         end
         if node then
             local value, complete = vm:evaluate(uri, node)
-            if complete then
+            if complete and not (method and ls.vm.asType(value)?.type == 'any') then
                 local declaration = graph.definitions[node]
                 if declaration and graph.capturedTableWrites?[declaration]
                 and type(value) == 'table' and not getmetatable(value) then
@@ -582,10 +605,13 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
             if not callable then return nil end
             local callback = vm:withEvaluation(callbackSignature, uri, ast, site.callee, callable, site.position + offset)
             if callback then
-                return parameterValue(callback.parameters[index])
+                local value = parameterValue(callback.parameters[index])
+                if value ~= nil and ls.vm.isSpeculative(callee) then return ls.vm.speculate(value) end
+                return value
             end
         end
     end
+    if method then return ls.vm.speculateReceiver(vm, uri, method) end
     return nil
 end
 

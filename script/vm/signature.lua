@@ -172,7 +172,7 @@ end
 local function typeNameParameter(ast, nodeId, generics)
     nodeId = unwrapSignatureType(ast, nodeId)
     local kind = ast.kind[nodeId]
-    if kind == 'cat-array' or kind == 'cat-optional' then
+    if kind == 'cat-array' or kind == 'cat-optional' or kind == 'cat-maybe' then
         local value = typeNameParameter(ast, ast.first[nodeId], generics)
         if not value then
             return nil
@@ -180,6 +180,7 @@ local function typeNameParameter(ast, nodeId, generics)
         if kind == 'cat-array' then
             return ls.vm.createArray(value)
         end
+        if kind == 'cat-maybe' then return ls.vm.speculate(value) end
         local members = ls.vm.createUnion()
         members:add(value)
         members:add(nil)
@@ -209,6 +210,7 @@ local function isFixedSignatureType(ast, nodeId)
         or ls.vm.indexTableNodes(ast, nodeId) ~= nil
         or kind == 'cat-function'
         or kind == 'cat-optional'
+        or kind == 'cat-maybe'
         or kind == 'cat-union'
         or kind == 'cat-intersection'
         or kind == 'cat-subtract'
@@ -263,7 +265,7 @@ local function usesGeneric(ast, nodeId, generics)
         end
         return false
     end
-    if kind == 'cat-array' or kind == 'cat-optional' then
+    if kind == 'cat-array' or kind == 'cat-optional' or kind == 'cat-maybe' then
         return usesGeneric(ast, ast.first[nodeId], generics)
     end
     if kind == 'cat-tuple' then
@@ -1064,6 +1066,9 @@ function Inference:inferCompoundArgument(scope, nodeId, actual, tableLiteral, si
     local ast = assert(vm.files[uri])
     nodeId = assert(unwrapSignatureType(ast, nodeId))
     local kind = ast.kind[nodeId]
+    if kind == 'cat-maybe' then
+        return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), actual, tableLiteral, side, typeName)
+    end
     if typeName then
         if kind == 'cat-optional' then
             return self:inferCompoundArgument(scope, assert(ast.first[nodeId]), actual, tableLiteral, side, typeName)
@@ -2658,6 +2663,11 @@ local function evaluateCallTarget(context, uri, ast, nodeId, signature)
     if not callable then
         return nil, false
     end
+    if ls.vm.isSpeculative(signature) then
+        local pack, complete = evaluateCallTarget(context, uri, ast, nodeId, ls.vm.speculativeBase(signature))
+        if not complete or not pack then return nil, false end
+        return ls.vm.speculatePack(pack), true
+    end
     if ls.vm.isOverloadSet(callable) then
         ---@cast callable VM.OverloadSet
         return ls.vm.evaluateOverloadCall(context, uri, ast, nodeId, callable)
@@ -2688,12 +2698,12 @@ end
 ---@param ast LuaParser.Ast
 ---@param nodeId integer
 ---@param signature? VM.Value
----@param hasNil boolean
+---@param shortCircuit? VM.ValuePack
 ---@return VM.ValuePack? results
 ---@return boolean complete
-local function evaluateCallTargets(context, uri, ast, nodeId, signature, hasNil)
+local function evaluateCallTargets(context, uri, ast, nodeId, signature, shortCircuit)
     local union = ls.vm.asUnion(signature)
-    if not union and not hasNil then
+    if not union and not shortCircuit then
         return evaluateCallTarget(context, uri, ast, nodeId, signature)
     end
     if union?.n == 0 then
@@ -2708,8 +2718,8 @@ local function evaluateCallTargets(context, uri, ast, nodeId, signature, hasNil)
         end
         packs[index] = results
     end
-    if hasNil then
-        packs[#packs+1] = { n = 1 }
+    if shortCircuit then
+        packs[#packs+1] = shortCircuit
     end
     return ls.vm.mergeReturnPacks(packs), true
 end
@@ -2723,15 +2733,16 @@ end
 ---@return VM.ValuePack? results
 ---@return boolean complete
 function ls.vm.evaluateOptionalCall(context, uri, ast, nodeId, signature)
-    local hasValue, hasNil, complete
-    signature, hasValue, hasNil, complete = ls.vm.splitNil(signature)
+    local hasValue, hasNil, complete, nilMember
+    signature, hasValue, hasNil, complete, nilMember = ls.vm.splitOptional(signature)
     if not complete then
         return nil, false
     end
     if not hasValue then
-        return { n = 1 }, true
+        return { nilMember, n = 1 }, true
     end
-    return evaluateCallTargets(context, uri, ast, nodeId, signature, hasNil)
+    local shortCircuit = hasNil and { nilMember, n = 1 } or nil
+    return evaluateCallTargets(context, uri, ast, nodeId, signature, shortCircuit)
 end
 
 --- 根据被调函数的签名求取调用返回值。
@@ -2757,7 +2768,7 @@ function ls.vm.evaluateCall(context, uri, ast, nodeId)
     if not complete then
         return nil, false
     end
-    return evaluateCallTargets(context, uri, ast, nodeId, signature, false)
+    return evaluateCallTargets(context, uri, ast, nodeId, ls.vm.accessValue(signature))
 end
 
 ---@alias VM.SignatureUnionView fun(value?: VM.Value, render?: fun(member?: VM.Value): string): string?

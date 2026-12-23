@@ -1,0 +1,32 @@
+name: Deepseek Code Review
+
+on:
+  pull_request_target:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  setup-deepseek-review:
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request && contains(github.event.comment.body, '@github-actions'))
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    name: Code Review
+    steps:
+      - name: DeepSeek Code Review
+        uses: hustcer/deepseek-review@15a228bf15e01ef1f4d195eab4febbd7809dd2ed # v1
+        with:
+          chat-token: ${{ secrets.DEEPSEEK_CHAT_TOKEN }}
+          sys-prompt: >-
+            You are a professional code review assistant. Review pull request changes for
+            bugs, security vulnerabilities, regressions, and maintainability issues. Report
+            only actionable, evidence-based findings. For every finding and review summary,
+            write both Simplified Chinese and English, with equivalent meaning, in this format:
+            中文：<review comment>\nEnglish: <equivalent review comment>
+          watch-mention: "@github-actions"
+          allowed-associations: 'OWNER,MEMBER,COLLABORATOR,CONTRIBUTOR'

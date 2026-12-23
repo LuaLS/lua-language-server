@@ -52,6 +52,15 @@ end
 ]], { 'integer', 'integer?', 'integer', 'integer?', 'integer?', 'integer?', 'integer', 'integer?' })
 
 check([[
+local items = {}
+items[#items+1] = 'x'
+if #items > 0 then
+    items[1] = nil
+    table.remove(items, 1)
+end
+]], { 'string?' })
+
+check([[
 ---@param a false[]
 ---@param sparse integer?[]
 ---@param maybe string[]?

@@ -2,6 +2,14 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 普通表与类的赋值相容性（2026-12-23）
+
+- 断言：已有普通表与 shape 来源默认可以按字段满足普通表类。严格模式要求类身份，目标为 shape 时仍按字段检查。
+- 证据：`test/feature/diagnostic/class-return.lua` 在两种模式下比较传参、数组写入、嵌套返回及首次登记。分步写入后，默认模式只接受已补齐且类型正确的那次传参。`test/feature/diagnostic/closed-table.lua` 对照同一张表的多次登记。
+- 反例：无关普通类、泛型实参冲突、必填字段缺失、整数键字典缺少具名字段和普通表传给原生对象仍有诊断。`test/vm/type-compatibility.lua` 证明允许按字段赋值不会改变严格子类型关系。
+- 代码：`script/feature/diagnostic/init.lua`、`script/vm/type.lua`、`script/vm/constructor-check.lua`。
+- 状态：`Lua.type.strictClassCheck` 默认关闭。下文早期记录的类身份限制以当时的检查模式为准。
+
 ## 可用整数索引读取的宿主对象（2026-12-23）
 
 - 断言：整数键必须能赋给类声明的索引键类型。泛型数组的元素可以来自继承的索引，迭代器返回的元素不含结束标志 `nil`。
@@ -62,6 +70,14 @@
 - 反例：元数据中用于声明方法的空表不构成原生实例。`@type` 初始化、随后对同一变量赋表以及给原生类形参传表仍报错。星号结尾的别名与其目标类型相容。
 - 实测：本机 lua-debug 的 Lua 5.1 至 5.5 和 LuaJIT 2.1 均将标准输出识别为 `userdata`。LuaJIT 的 FFI 命名空间、字符串缓冲区也是 `userdata`。缓冲区可作为 `put`、`putf` 格式参数和文件写入的数据，直接用于 `set` 和 `encode` 失败。见 `test/feature/stdlib.lua` 和 `test/feature/stdlib-io.lua`。
 - 边界：LuaJIT 的函数原型是单个内部 `proto` 值。保留 `Lua.JitProto` 名字并用 `unknown` 表达其基础类型，不新增内核标签。跟踪编号使用整数别名。参见 [LuaJIT 的实现](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lib_jit.c)与[缓冲区文档](https://luajit.org/ext_buffer.html)。
+
+## 宽泛 userdata 与原生类
+
+- 断言：显式 `userdata` 与从 `any` 收窄得到的 `userdata` 可赋给或传给以它为基础类型的类，包含沿父类继承的情形。
+- 证据：`test/vm/type-compatibility.lua` 的 CurrentId 随父类变化重新判定。严格子类型判断仍为假。`test/feature/diagnostic/class-return.lua` 的 Object 接受宽泛来源。
+- 反例：同一原生父类下的 Stream 不能传给 Object。普通类不接受宽泛 `userdata`，原生类仍不接受 `lightuserdata` 和普通表。
+- 代码：`script/vm/type.lua`、`script/vm/class-identity.lua`。
+- 状态：成立。见 [ZL1 容器复测](../../../../docs/diagnostic-history.md#zl1-的-python-容器)。
 
 ## 宽泛表与普通类（2026-12-22）
 
@@ -534,6 +550,22 @@
 - 在 `3ff24de10` 的 DM44 单文件对照中，`serialization.lua` 第 917 行前置声明 `decode`，第 1226 行以 `decodeMethods` 作为迭代器状态，把回调逐项写入 `decodeByte`，第 1263 行才为 `decode` 赋值。16 条 `type-need-check-nil` 中有 13 条在回调表内，3 条在这些回调使用的 `decodeRowArray` 内。只把函数定义及其注解移到 `decodeByte` 创建后、首个循环前，结果为 0 条。
 - `script/vm/flow-read.lua` 的 `collectClosureReadProofs` 把局部回调表的读取记为可能的调用或传出位置。对照最小用例，赋值前用标准迭代器搬运回调、直接调用回调、由自定义迭代器立即调用回调，三者均报告。Lua 5.4.8 和 5.5 运行时只有后两者尝试调用空值。前置声明加非可空函数类型后三者均不再报告，后两者运行仍失败。
 - 反例见 `test/feature/diagnostic-vm.lua` 中的 `methods.start` 与 `Consume(methods)`。仅凭函数最终有定义或循环体只搬运回调，无法排除初始化前已执行回调。
+
+## 短路兜底保留唯一的派生类
+
+- [表达式读点](../../../../../test/vm/narrowing.lua)中，可空 `PlayerId` 用零兜底后仍为 `PlayerId`，可空 `ResourceKey` 用空字符串兜底后仍为 `ResourceKey`。可达的显式局部常量和括号内的负数符合相同规则。启用 LuaJIT 扩展时，`||` 与 `or` 一致，`??` 保留原联合。
+- 左侧同时可能为 `PlayerId` 和 `ItemId` 时仍保留两个类及零。普通变量、运算结果及不同基础类型的兜底不能构造该类。[传参反例](../../../../../test/feature/diagnostic-vm.lua)中，同级类和普通变量仍不匹配。
+- [逻辑表达式求值](../../../../../script/vm/expression.lua)复用左右操作数的求值结果，仅在两条路径均可达时检查[字面量来源](../../../../../script/vm/constructor-check.lua)。
+
+## 字符串派生类的构造来源
+
+- [诊断用例](../../../../../test/feature/diagnostic-vm.lua)中，空字符串、中文、长字符串及其直接初始化的显式局部常量能构造间接继承 `string` 的 `ResourceKey`。可空的资源键用空字符串兜底也通过。普通变量、拼接结果、经变量初始化的常量、同级类和整数仍报告不匹配。
+- [重载用例](../../../../../test/vm/narrowing.lua)同时声明字符串和整数派生类形参。直接传字符串、字符串常量或仅能返回空字符串的短路表达式得到 `boolean`，直接传整数得到 `number`。[构造检查](../../../../../script/vm/constructor-check.lua)和[候选筛选](../../../../../script/vm/signature-overload.lua)共用字面量的基础类型。
+
+## 整数派生类的短路兜底
+
+- [诊断用例](../../../../../test/feature/diagnostic-vm.lua)中，可空的 `PlayerId` 用整数、括号内的负数、十六进制整数或直接初始化的 `<const>` 整数兜底均通过。左侧为可空的同级类或普通整数时仍报告不匹配。右侧为普通变量、浮点数或加法表达式时也报告不匹配。
+- 即使普通变量 `saved` 的值为零，`saved or 0` 也不能传给 `PlayerId` 形参。[构造检查](../../../../../script/vm/constructor-check.lua)区分左侧真值和可达的右侧。[重载用例](../../../../../test/vm/narrowing.lua)中，左侧为 `nil` 或可空的 `PlayerId` 时，用零兜底都能选中返回 `boolean` 的候选。
 
 ## 整数派生类和表构造式的错误位置（2026-12-19）
 

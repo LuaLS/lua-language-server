@@ -59,7 +59,7 @@ Keep `workspace.dofileRoots`. LuaLS searches the [listed directories](configurat
 | `diagnostics.groupSeverity`, `diagnostics.groupFileStatus` | Folder configs still accept groups. VS Code no longer lists them. Use `diagnostics.severity` and `diagnostics.neededFileStatus` with IDs or patterns |
 | `type.inferParamType` | LuaLS infers parameter types where possible. Explicit `@param` types take priority |
 | `type.maxUnionVariants`, `type.inferTableSize` | The engine sets its own limits and ignores the old values |
-| `type.checkTableShape` | The target type controls matching. Use a record or a `shape` class to check fields |
+| `type.checkTableShape` | Plain tables match classes by field by default. Enable `type.strictClassCheck` to require class identity |
 | `runtime.plugin`, `runtime.pluginArgs` | V3 plugins no longer run. See [plugins and libraries](#plugins-and-libraries) |
 | `workspace.checkThirdParty`, `workspace.userThirdParty` | Keyword detection has stopped. Add the paths to `workspace.library` |
 | `addonRepositoryPath` | Only the client or startup config can set the Addon root. See [Addons](configuration.en.md#addons) |
@@ -69,7 +69,7 @@ Keep `workspace.dofileRoots`. LuaLS searches the [listed directories](configurat
 
 ## Types and declarations
 
-- **Classes and tables**. A table literal can initialize the expected class. An existing table with the same fields does not gain that class identity. Ordinary classes use their names, base classes and type arguments. For field checks use [`shape`](type-system.en.md#classes-and-tables). Edit the original declaration. Classes with the same name merge.
+- **Classes and tables**. Plain tables and shapes can match a table-based class by field. Enable `type.strictClassCheck` to require class identity for existing values. Two ordinary classes still need an inheritance link and compatible type arguments. Use [`shape`](type-system.en.md#classes-and-tables) for a protocol. Edit the original declaration. Classes with the same name merge.
 - **Function types**. In a list such as `@type`, put multiple results in parentheses. In the example below, `count` is an `integer`. Without the parentheses, the second type can apply to another variable.
 - **Overloads and versions**. A literal argument can select a different overload even when two calls have the same number of arguments. Standard library signatures depend on the Lua version. Check `runtime.version`, then the option and arguments. For other libraries use [`runtime.libraryVersions`](type-system.en.md#library-versions).
 

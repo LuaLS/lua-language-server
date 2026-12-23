@@ -48,12 +48,22 @@ local function seedFieldTree(tree, value)
     return true
 end
 
+local classKey = {}
+
 --- 沿写入路径取下层节点；遇到基础表值的叶节点时展开为子节点。
+---@param vm VM
+---@param uri Uri
 ---@param node table
 ---@param key string|number|boolean
 ---@return table?
-local function descendFieldTree(node, key)
+local function descendFieldTree(vm, uri, node, key)
     local child = node[key]
+    if not child and node[classKey] then
+        local value, known, status = ls.vm.evaluateTypeField(vm, node[classKey], key, uri)
+        if known and status == 'found' then
+            child = { value = value, leaf = true }
+        end
+    end
     if not child then
         child = {}
         node[key] = child
@@ -63,18 +73,50 @@ local function descendFieldTree(node, key)
         return child
     end
     local value = child.value
-    if type(value) ~= 'table' or getmetatable(value) ~= nil then
+    if type(value) ~= 'table' then
         return nil
     end
     local expanded = {}
-    for innerKey, innerValue in pairs(value) do
-        if type(innerKey) ~= 'string' and type(innerKey) ~= 'number' then
+    if getmetatable(value) ~= nil then
+        local base, known = ls.vm.expandAliases(value)
+        if not known then return nil end
+        local class = ls.vm.asType(base)
+        if not class?.classes or class.fallback then
             return nil
         end
-        expanded[innerKey] = { value = innerValue, leaf = true }
+        expanded[classKey] = class
+    elseif not seedFieldTree(expanded, value) then
+        return nil
     end
     node[key] = expanded
     return expanded
+end
+
+---@param class VM.Type
+---@param node table
+---@param fields VM.RecordField[]
+---@param indexers VM.IndexField[]
+---@return VM.Type
+local function withClassWrites(class, node, fields, indexers)
+    local copy = ls.util.tableMerge(ls.vm.createType(class.type), class)
+    local record = ls.vm.createRecord(fields)
+    local extra = class.exportRecord
+    if extra then
+        for _, field in ipairs(extra.fields or {}) do
+            if not node[field.name] then
+                fields[#fields+1] = field
+            end
+        end
+        for _, field in ipairs(extra.indexers or {}) do
+            if not node[field.key] then
+                indexers[#indexers+1] = field
+            end
+        end
+        record.tuple = extra.tuple
+    end
+    if #indexers > 0 then record.indexers = indexers end
+    copy.exportRecord = record
+    return copy
 end
 
 local ownerKey = {}
@@ -425,7 +467,7 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
             local source, entry = pending.source, pending.entry
             local node = tree
             for index = 1, #entry.path - 1 do
-                local child = descendFieldTree(node, entry.path[index])
+                local child = descendFieldTree(vm, uri, node, entry.path[index])
                 if not child then
                     return nil, false
                 end
@@ -477,12 +519,14 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
         for key in pairs(node) do
             if type(key) == 'string' then
                 names[#names+1] = key
-            else
+            elseif type(key) == 'number' then
                 indexes[#indexes+1] = key
             end
         end
         table.sort(names, ls.util.stringLess)
         table.sort(indexes)
+        if node[false] then indexes[#indexes+1] = false end
+        if node[true] then indexes[#indexes+1] = true end
         local fields = {}
         local indexers = {}
         for _, key in ipairs(indexes) do
@@ -496,6 +540,9 @@ local function evaluateGlobalFieldTable(context, uri, plan, fieldKey)
                 name = key,
                 value = childValue(node[key]),
             }
+        end
+        if node[classKey] then
+            return withClassWrites(node[classKey], node, fields, indexers)
         end
         local result
         if #indexers > 0 then

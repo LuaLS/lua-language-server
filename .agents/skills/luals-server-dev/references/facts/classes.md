@@ -2,6 +2,17 @@
 
 格式同 `narrowing.md`：断言 / 证据 / 代码 / 状态。
 
+## 表身份与同名字段（2026-12-23）
+
+- `test/feature/hover/flow.lua` 中，原先写入回调参数表的动态键后，模块方法调用结果显示为 `any`。修复后结果为 Config，随后写入参数表的同名字段仍可读到方法。
+- `test/vm/field-key.lua` 覆盖直接写入、别名重绑及分支合流。一个分支指向目标表、另一个指向参数表时，读点保留 1 和 2。仅修改无关表时只保留 1。`test/vm/evaluation.lua` 中给另一变量写入同名数字下标后原表仍返回 100。
+- `test/vm/function-context.lua` 中，其他对象覆盖同名方法时，继承方法的回调参数为 Child。经 Child 的别名替换方法时，参数回到 `any`。`test/feature/diagnostic-vm.lua` 覆盖同一局部环境中裸名和显式环境字段的写入。
+
+## 跨文件替换导出类的成员（2026-12-23）
+
+- `test/vm/global-preference.lua` 中，另一文件替换方法后，原先读取整个子表无法完成求值。修复后类名仍为 Players，被替换方法返回 2，其他导出路径仍返回 1。撤回写入后恢复 1。具名子类、标注类的工厂返回值、数字和布尔键同时保留。
+- `test/feature/diagnostic/nil-field.lua` 中，替换导入模块的一个方法，原先另两个方法提供默认值后都报可空。修复后只在返回值声明为可空的方法上保留警告。
+
 ## 实例读取及继承重载的接收者（2026-12-23）
 
 - `test/feature/diagnostic-vm.lua` 核对独立元表用具名键或方括号字符串键指向局部方法表。隐式接收者允许实例提供字段，直接读方法表、同名的其他局部表和显式类仍报告缺失。
@@ -21,6 +32,14 @@
 - 证据：`test/feature/definition/init.lua` 的 Registry、Configuration、Service 和 Channel 用例覆盖定义范围、悬浮、重绑、遮蔽和类型冲突。`test/feature/hover.lua` 的 GlobalConfig 分别点选根和字段。实机从 `main.lua` 第 12 行三个标识符分别跳转到 `script/luals.lua` 第 12 行、`script/runtime/make-args.lua` 第 6 行和第 52 行。
 - 代码：`script/vm/ast.lua` 的 getGlobalFieldSource、getDefinitions 和 getClassTypeDeclaration，`script/vm/field.lua` 的 evaluateForNavigation，以及 `script/feature/hover/providers.lua` 的展示分派。
 - 状态：成立。自项目 308 份源码快照，test-project 诊断 22.012 秒，0 Error、0 Warning、0 Information、70 Hint。
+
+## 工厂结果未知时的同文件类成员读取
+
+- 断言：主块局部变量以调用初始化，有显式公开类声明且绑定稳定。全局工厂冲突或局部工厂为 `any` 时，同文件内点号、冒号调用仍保留方法参数、结果和定义。
+- 证据：`test/feature/class-factory.lua` 的 `LocalService` 检查悬浮、补全、跳转和错误实参，`KnownResult` 保留工厂所声明的记录字段。实机对照见[诊断记录](../../../../docs/diagnostic-history.md#同文件内的类工厂成员)。
+- 反例：重绑后不恢复原类，见 `test/feature/definition/init.lua` 的 `FactoryExport`。工厂名字不参与判断。
+- 代码：`script/vm/global-preference.lua`、`script/vm/semantic.lua`。
+- 状态：成立。
 
 ## 局部类表的字段读取与模块导出
 
@@ -52,7 +71,7 @@
 
 ## VM 无初值局部的 `---@class` 声明类型
 
-- 断言：`---@class C` 注解组紧跟的、没有初值的 `local x` 声明按类类型求值（`local x: C` 加 `(class)` 条目）；有初值的局部变量本身保留初始化值。显式字段读取和模块导出规则见上文。
+- 断言：`---@class C` 注解组紧跟的、没有初值的 `local x` 声明按类类型求值（`local x: C` 加 `(class)` 条目）；有初值的局部变量保留可确定的初始化值。工厂结果未知、显式字段读取和模块导出规则见上文。
 - 证据：`test/feature/hover.lua` 的 `---@class Class` + `---@field` + `local t` 用例；`test/vm/type-value.lua` 的类加字面量表用例保持通过。
 - 代码：`script/vm/ast.lua` 的 `bindBlock` 在注解组内记录 `class` 注解并写入 `graph.declaredTypes`；`script/vm/annotation.lua` 的 `evaluateType` 接受 `class` 节点。
 - 状态：成立（2026-12-03）。

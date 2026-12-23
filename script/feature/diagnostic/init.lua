@@ -139,6 +139,7 @@ end
 local function comparisons(config, uri)
     return {
         strictInteger = config:get(uri, 'Lua.type.castNumberToInteger') == false,
+        structuralClasses = not config:get(uri, 'Lua.type.strictClassCheck'),
         weakUnion = config:get(uri, 'Lua.type.weakUnionCheck'),
         weakNil = config:get(uri, 'Lua.type.weakNilCheck'),
     }

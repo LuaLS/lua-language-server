@@ -39,6 +39,8 @@ try {
     const manifest = JSON.parse(readFileSync(join(output, 'package.json'), 'utf8'))
     const properties = manifest.contributes.configuration.properties
     assert.equal(properties['Lua.runtime.version'].scope, 'window')
+    assert.equal(properties['Lua.type.strictClassCheck'].default, false)
+    assert.equal(properties['Lua.type.strictClassCheck'].type, 'boolean')
     assert.equal(properties['Lua.hover.maxTypes'].default, 10)
     assert.equal(properties['Lua.hover.previewFields'].default, 20)
     const deprecated = [
@@ -53,6 +55,10 @@ try {
         const read = file => JSON.parse(readFileSync(join(output, file), 'utf8'))
         const settings = read('package.nls' + suffix + '.json')
         const schema = read('luarc' + suffix + '.schema.json')
+        const strictClass = schema.definitions['Lua.type.strictClassCheck']
+        assert.equal(strictClass.default, false)
+        assert.ok(settings['config.type.strictClassCheck'])
+        assert.equal(strictClass.description, settings['config.type.strictClassCheck'])
         for (const field of ['maxTypes', 'previewFields', 'viewString', 'viewStringMax', 'viewNumber', 'expandAlias']) {
             const message = settings['config.hover.' + field]
             assert.ok(message)

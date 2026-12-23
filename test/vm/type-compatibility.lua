@@ -729,6 +729,10 @@ do
     lt.assertEquals(canCast(named 'Guest', named 'Mutable'), false)
     lt.assertEquals(canCast({ id = 1 }, named 'View'), true)
     lt.assertEquals(canCast({ id = 1 }, named 'Mutable'), false)
+    local diagnostics = { structuralClasses = true }
+    lt.assertEquals(canCast({ id = 1 }, named 'Mutable', diagnostics), true)
+    lt.assertEquals(ls.vm.isSubtype({ id = 1 }, named 'Mutable', diagnostics), false)
+    lt.assertEquals(canCast(named 'Guest', named 'Mutable', diagnostics), false)
     local broad = createType 'table'
     lt.assertEquals(canCast(broad, named 'Mutable'), true)
     lt.assertEquals(ls.vm.isSubtype(broad, named 'Mutable'), false)
@@ -821,7 +825,11 @@ return id + 1
         lt.assertEquals(canCast(id, string), kind == 'string')
         lt.assertEquals(canCast(id, number), kind == 'integer')
         lt.assertEquals(ls.vm.isSubtype(id, createType 'table'), kind == 'table')
-        lt.assertEquals(ls.vm.isSubtype(id, createType 'userdata'), kind == 'userdata')
+        local raw = createType 'userdata'
+        lt.assertEquals(ls.vm.isSubtype(id, raw), kind == 'userdata')
+        lt.assertEquals(canCast(raw, id), kind == 'userdata')
+        lt.assertEquals(ls.vm.isSubtype(raw, id), false)
+        lt.assertEquals(canCast(createType 'lightuserdata', id), false)
     end
     base('integer', 'integer')
     local value, ready = vm:getMainReturn('child')

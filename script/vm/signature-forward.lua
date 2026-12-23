@@ -40,8 +40,8 @@ local function forwardedCall(call, first)
     if call.tableLiterals then
         table.move(call.tableLiterals, first, values.n, 1, literals)
     end
-    local integers = call.integerLiterals and table.move(call.integerLiterals, first, values.n, 1, {})
-    return { arguments = tail, tableLiterals = literals, integerLiterals = integers, tableValueNodes = call.tableValueNodes }
+    local bases = call.literalBases and table.move(call.literalBases, first, values.n, 1, {})
+    return { arguments = tail, tableLiterals = literals, literalBases = bases, tableValueNodes = call.tableValueNodes }
 end
 
 local function specialize(context, uri, ast, callee, signature, call, forwarding)

@@ -2931,6 +2931,96 @@ local function outer(source, value)
         { 'string | nil', 'string | nil', 'string | nil', 'string' })
 end
 
+do
+    local types = [[
+---@class EntityId: integer
+---@class PlayerId: EntityId
+---@class ItemId: EntityId
+---@class ResourceKey: string
+---@alias UserId PlayerId
+---@return PlayerId?
+local function findPlayer() end
+---@return ResourceKey?
+local function findKey() end
+]]
+    expectReadTypes(types .. [[
+local value = findPlayer() or 0
+return value
+]], { 'PlayerId' })
+    expectReadTypes(types .. [[
+local value = findKey() or ''
+return value
+]], { 'ResourceKey' })
+    expectReadTypes(types .. [[
+local missing <const> = (-1)
+---@param id UserId | false | nil
+local function check(id)
+    local value = id or (missing)
+    return value
+end
+]], { 'PlayerId' })
+    expectReadTypes(types .. [[
+---@type string
+local fallback <const> = 'gold'
+local value = findKey() or fallback
+return value
+]], { 'ResourceKey' })
+    expectReadTypes(types .. [[
+---@param id PlayerId | ItemId | nil
+local function check(id)
+    local value = id or 0
+    return value
+end
+]], { 'PlayerId | ItemId | 0' })
+    expectReadTypes(types .. [[
+local saved = 0
+local value = findPlayer() or saved
+return value
+]], { 'PlayerId | 0' })
+    expectReadTypes(types .. [[
+local value = findPlayer() or (1 + 2)
+return value
+]], { 'PlayerId | 3' })
+    expectReadTypes(types .. [[
+local value = findPlayer() or 'unknown'
+return value
+]], { 'PlayerId | "unknown"' })
+    expectReadTypes(types .. [[
+local value = findKey() or 'g' .. 'old'
+return value
+]], { 'ResourceKey | string' })
+    local options = { version = 'Lua 5.1', jit = true, enableLuaJITExtensions = true }
+    expectReadTypes(types .. 'local value = findPlayer() || 0\nreturn value', { 'PlayerId' }, options)
+    expectReadTypes(types .. 'local value = findPlayer() ?? 0\nreturn value', { 'PlayerId | 0' }, options)
+    expectReadTypes(types .. [[
+local value = nil or 0
+return value
+]], { '0' })
+end
+
+expectReadTypes([[
+---@class ResourceKey: string
+---@class ItemId: integer
+---@overload fun(key: ResourceKey): boolean
+---@overload fun(key: ItemId): number
+local function lookup(key) end
+local key <const> = 'gold'
+do
+    local value = lookup('gold')
+    print(value)
+end
+do
+    local value = lookup(key)
+    print(value)
+end
+do
+    local value = lookup(nil or '')
+    print(value)
+end
+local value = lookup(1)
+return value
+]], { 'boolean', 'boolean', 'boolean', 'number' })
+
 expectReadTypes([[
 ---@class PlayerId: integer
 
@@ -2942,9 +3032,20 @@ do
     local value = lookup(123)
     print(value)
 end
-local value = lookup(id)
-return value
-]], { 'boolean', 'boolean' })
+do
+    local value = lookup(id)
+    print(value)
+end
+do
+    local value = lookup(nil or 0)
+    print(value)
+end
+---@param candidate PlayerId?
+local function choose(candidate)
+    local value = lookup(candidate or 0)
+    return value
+end
+]], { 'boolean', 'boolean', 'boolean', 'boolean' })
 
 expectReadTypes([[
 ---@class EntityId: integer

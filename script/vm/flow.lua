@@ -1624,8 +1624,8 @@ local function recordReadFacts(build, comparisonInputs, reached, castOverridden,
             and graph.localOwners[subject] ~= graph.readOwners[read]
             and not graph.castTargets[subject] then
                 local prefix = callMayRebindLocal(graph, point, subject, order) and order or nil
-                local _, defaults = sourceFlow.writeSources(build, point, subject, predecessors, reached[1], guardedPath, prefix)
-                flowRead.nonNilDefaults = defaults
+                flowRead.fieldSource, flowRead.nonNilDefaults =
+                    sourceFlow.writeSources(build, point, subject, predecessors, reached[1], guardedPath, prefix)
             end
             if type(subject) == 'number' then
                 local known = types[subject]

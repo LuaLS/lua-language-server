@@ -231,7 +231,7 @@ end, {
     ['Lua.diagnostics.neededFileStatus'] = { ['type-param-mismatch'] = 'Any' },
 })
 
-check([[
+local entries = [[
 ---@class Entry
 ---@field id integer
 ---@class Store
@@ -249,7 +249,9 @@ local function write(store, id, unknown)
     store.entries[id] = { id = id }
     store.ordered[id] = { id = id }
 end
-]], { 'type-assign-mismatch/entry' })
+]]
+check(entries, {})
+check(entries, { 'type-assign-mismatch/entry' }, { ['Lua.type.strictClassCheck'] = true })
 
 check([[
 ---@param nums integer[]

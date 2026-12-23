@@ -421,6 +421,7 @@ local template = {
     ['Lua.language.fixIndent']              = Type.Boolean >> true,
     ['Lua.language.completeAnnotation']     = Type.Boolean >> false,
     ['Lua.type.castNumberToInteger']        = Type.Boolean >> true,
+    ['Lua.type.strictClassCheck']           = Type.Boolean >> false,
     ['Lua.type.weakUnionCheck']             = Type.Boolean >> false,
     ['Lua.type.maxUnionVariants']           = Type.Integer >> 0,
     ['Lua.type.weakNilCheck']               = Type.Boolean >> false,

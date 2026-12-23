@@ -104,6 +104,7 @@ return {
     ["config.type.inferParamType"] = "（废弃）V4 自动推断参数类型，此开关不再生效。",
     ["config.type.inferTableSize"] = "（废弃）V4 自动管理表类型的推断预算，忽略此项。",
     ["config.type.maxUnionVariants"] = "（废弃）V4 自动管理联合类型的推断预算，忽略此项。",
+    ["config.type.strictClassCheck"] = "要求赋给普通类的值具有该类或其子类的身份。关闭时，普通表和 shape 也可以按字段匹配。保留构造和工厂返回时的例外。",
     ["config.type.weakNilCheck"] = "放宽对可能为空的值的检查。",
     ["config.type.weakUnionCheck"] = "放宽联合类型的兼容性检查。",
     ["config.typeFormat.config"] = "输入代码时使用的格式化选项。",

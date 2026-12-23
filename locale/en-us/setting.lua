@@ -104,6 +104,7 @@ return {
     ["config.type.inferParamType"] = "(Deprecated) V4 infers parameter types automatically. This switch has no effect.",
     ["config.type.inferTableSize"] = "(Deprecated) V4 manages the table inference budget automatically and ignores this setting.",
     ["config.type.maxUnionVariants"] = "(Deprecated) V4 manages the union inference budget automatically and ignores this setting.",
+    ["config.type.strictClassCheck"] = "Require an instance of the target class or a subclass. When disabled, plain tables and shapes can also match by field. Construction and factory returns keep their exceptions.",
     ["config.type.weakNilCheck"] = "Relax checks for possibly nil values.",
     ["config.type.weakUnionCheck"] = "Relax compatibility checks for union types.",
     ["config.typeFormat.config"] = "Formatting options applied while typing.",

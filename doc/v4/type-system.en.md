@@ -120,7 +120,18 @@ showId(order)
 
 The target type `HasId` uses `shape`. LuaLS checks that the argument has the required fields. Plain record types also use field checks. Change the parameter type to `Player` and an existing `Order` no longer matches. A subclass of `Player` can still match.
 
-A table literal can initialize a class when the target type is known. A value stored in an ordinary table variable does not gain a class identity by having the right fields. Give the constructor or factory a return type to preserve that identity.
+By default, you can assign a plain table or a shape to a table-based class. You can also pass it as an argument. LuaLS checks required fields and their types. The variable keeps its original type.
+
+```lua
+---@param player Player
+local function join(player) end
+
+local data = { id = 1 }
+join(data)         -- OK by default. Strict mode warns here.
+join({ id = 1 })   -- A new table works in both modes.
+```
+
+Set `type.strictClassCheck` to `true` in `.luarc.json` to require the target class or a subclass for existing values. You can still build a table in steps and assign it to a class for the first time. A factory can still return a table directly. A `shape` target always checks fields. A plain table cannot create a `userdata` instance. The setting does not change type narrowing.
 
 A factory can return a plain table or a `shape` instance. LuaLS checks known fields against the return type, including fixed numeric keys.
 

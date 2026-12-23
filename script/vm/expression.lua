@@ -1,3 +1,5 @@
+local constructor = require 'vm.constructor-check'
+
 local aliases = { ['&&'] = 'and', ['||'] = 'or', ['!'] = 'not', ['!='] = '~=' }
 
 local unaryOperators = {
@@ -26,12 +28,13 @@ local binaryOperators = {
 
 ---@param context VM.Evaluation
 ---@param uri Uri
+---@param ast LuaParser.Ast
 ---@param rightNode? integer
 ---@param operator string
 ---@param left? VM.Value
 ---@return VM.Value? value
 ---@return boolean complete
-local function evaluateLogical(context, uri, rightNode, operator, left)
+local function evaluateLogical(context, uri, ast, rightNode, operator, left)
     local filter = operator == '??' and ls.vm.filterNil or ls.vm.filterTruth
     local wantTruthy = operator == 'or'
     local kept, maySkip = filter(left, wantTruthy)
@@ -56,6 +59,9 @@ local function evaluateLogical(context, uri, rightNode, operator, left)
         return right, complete
     end
     if ls.vm.valueType(right) == 'never' then
+        return kept, true
+    end
+    if wantTruthy and rightNode and constructor.acceptsFallback(ast, rightNode, right, kept, context.vm.graphs[uri]) then
         return kept, true
     end
     local members = ls.vm.createUnion()
@@ -210,7 +216,7 @@ function ls.vm.evaluateOperation(context, uri, ast, nodeId, kind)
     end
     operator = aliases[operator] or operator
     if operator == 'and' or operator == 'or' or operator == 'not' or operator == '??' then
-        return evaluateLogical(context, uri, ast.next[child], operator, left)
+        return evaluateLogical(context, uri, ast, ast.next[child], operator, left)
     end
     left, complete = ls.vm.expandAliases(left)
     if not complete then

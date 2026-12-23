@@ -2717,6 +2717,77 @@ return value
 ]], {}, nil, 'type-return-mismatch')
 
 do
+    local keys = [[
+---@class Key: string
+---@class ResourceKey: Key
+---@class SkillKey: Key
+---@class ItemId: integer
+---@class Options
+---@field key ResourceKey
+---@param key ResourceKey
+local function take(key) end
+---@param id ItemId
+local function byId(id) end
+---@param options Options
+local function add(options) end
+]]
+    expectDiagnostics(keys .. [=[
+local empty <const> = ''
+---@type string
+local typed <const> = ('金币')
+local stored = 'gold'
+local computed <const> = 'go' .. 'ld'
+local ref <const> = empty
+---@type SkillKey
+local skill <const> = 'gold'
+---@param key ResourceKey?
+---@param text string
+---@param other SkillKey?
+local function check(key, text, other)
+    take('')
+    take(('金币'))
+    take([[gold]])
+    take(empty)
+    take(typed)
+    take(key or '')
+    take((key or typed))
+    take(false or 'gold')
+    add { key = 'gold' }
+    add { key = key or empty }
+    take(<?text?>)
+    take(<?stored?>)
+    take(<?stored or 'gold'?>)
+    take(<?computed?>)
+    take(<?ref?>)
+    take(<?skill?>)
+    take(<?other or ''?>)
+    take(<?key or stored?>)
+    take(<?key or 'go' .. 'ld'?>)
+    take(<?0?>)
+    byId(<?'1'?>)
+    add { key = <?other or ''?> }
+end
+]=], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch',
+    'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch',
+    'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' },
+        nil, 'type-param-mismatch', true)
+    expectDiagnostics(keys .. [[
+---@type ResourceKey
+local key = 'gold'
+---@type ResourceKey | boolean
+local optional = ''
+local text = 'gold'
+key = <?text?>
+]], { 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
+    expectDiagnostics(keys .. [[
+---@return ResourceKey?
+local function find() end
+---@return ResourceKey
+local function get() return find() or '' end
+]], {}, nil, 'type-return-mismatch')
+end
+
+do
     local ids = [[
 ---@class EntityId: integer
 ---@class PlayerId: EntityId
@@ -2790,6 +2861,58 @@ local data = { key = id }
 local id <const> = 123
 ---@return PlayerId
 local function getId() return id end
+]], {}, nil, 'type-return-mismatch')
+    expectDiagnostics(ids .. [[
+---@param id PlayerId?
+---@param other ItemId?
+---@param numberId integer?
+local function use(id, other, numberId)
+    local fallback <const> = -1
+    local saved = 0
+    take(id or 0)
+    take((id or (-1)))
+    take(id or fallback)
+    take(nil or 1)
+    take(false or 1)
+    add { key = id or 0xff }
+    take(<?other or 0?>)
+    take(<?numberId or 0?>)
+    take(<?id or saved?>)
+    take(<?saved or 0?>)
+    take(<?id or 0.0?>)
+    take(<?id or 1 + 2?>)
+    add { key = <?other or 0?> }
+end
+]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch',
+    'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' },
+        nil, 'type-param-mismatch', true)
+    expectDiagnostics(ids .. [[
+---@param id PlayerId?
+local function use(id)
+    ---@type PlayerId
+    local selected = id or 0
+end
+]], {}, nil, 'type-assign-mismatch')
+    expectDiagnostics(ids .. [[
+---@return PlayerId?
+local function findPlayer() end
+---@return ItemId?
+local function findItem() end
+local id = findPlayer() or 0
+local item = findItem() or 0
+local saved = 0
+local fromVariable = findPlayer() or saved
+take(id)
+take(<?item?>)
+take(<?fromVariable?>)
+take(<?saved?>)
+]], { 'type-param-mismatch', 'type-param-mismatch', 'type-param-mismatch' },
+        nil, 'type-param-mismatch', true)
+    expectDiagnostics(ids .. [[
+---@return PlayerId?
+local function find() end
+---@return PlayerId
+local function selectId() return find() or 0 end
 ]], {}, nil, 'type-return-mismatch')
     local fields = assert(expectDiagnostics(ids .. [[
 ---@param id integer
@@ -11630,7 +11753,7 @@ local function accept(p) end
 accept { child = { id = 1 } }
 local existing = { id = 2 }
 accept { child = <?existing?> }
-]], { 'type-param-mismatch' }, nil, 'type-param-mismatch')
+]], { 'type-param-mismatch' }, { ['Lua.type.strictClassCheck'] = true }, 'type-param-mismatch')
 
 expectDiagnostics([[
 ---@generic T
@@ -11647,7 +11770,7 @@ local b = <?keep(old)?>
 ---@class Invalid
 ---@field id integer
 local c = keep { id = <?'wrong'?> }
-]], { 'type-assign-mismatch', 'type-assign-mismatch' }, nil, 'type-assign-mismatch', true)
+]], { 'type-assign-mismatch', 'type-assign-mismatch' }, { ['Lua.type.strictClassCheck'] = true }, 'type-assign-mismatch', true)
 
 expectDiagnostics([[
 ---@class Frozen
@@ -11770,3 +11893,26 @@ local function reset() local first; first, timer = pair() end]])
 local function untyped() end
 local function reset() timer = untyped() end]])
 end
+
+expectDiagnostics([[
+---@param word string
+local function score(word) end
+---@param n integer
+local function count(n) end
+---@param words string[]
+local function filter(words)
+    local list = {}
+    for i = 1, #words do
+        local word = words[i]
+        if word ~= '' then list[#list+1] = word end
+    end
+    if #list == 0 then return list end
+    score(list[1])
+    for i = 1, #list do
+        score(list[i])
+        if list[i] == 'skip' then list[i] = nil end
+    end
+    count(<?list[1]?>)
+    return list
+end
+]], { 'type-param-mismatch' }, nil, 'type-param-mismatch', true)

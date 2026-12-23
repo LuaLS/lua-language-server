@@ -6645,13 +6645,13 @@ values[key] = 300
 return values[1]
 ]], table.pack(100, 300))
 
-expectIncomplete [[
+expectReturn([[
 ---@type any
 local other
 local values = { 100 }
 other[1] = 300
 return values[1]
-]]
+]], 100)
 
 expectMembers([[
 ---@type boolean

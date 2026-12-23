@@ -1,17 +1,6 @@
 local parser = require 'parser'
 
-local function check(typ, body, expected)
-    local code = [[
----@class Object
----@param a ]] .. typ .. '\n---@param b ' .. typ .. [[
-
-local function read(a, b, condition)
-    local cache = {}
-]] .. body .. [[
-
-    return cache[a]
-end
-]]
+local function checkRead(code, expected)
     local ast = parser.parse(code)
     lt.assertEquals(#ast.errors, 0, code)
     local vm = ls.vm.create()
@@ -27,6 +16,21 @@ end
     for i = 1, values.n do views[i] = ls.vm.viewValue(values[i]) end
     table.sort(views)
     lt.assertEquals(views, expected, code)
+end
+
+local function check(typ, body, expected)
+    local code = [[
+---@class Object
+---@param a ]] .. typ .. '\n---@param b ' .. typ .. [[
+
+local function read(a, b, condition)
+    local cache = {}
+]] .. body .. [[
+
+    return cache[a]
+end
+]]
+    checkRead(code, expected)
 end
 
 for _, typ in ipairs { 'fun()', 'fun(value: integer)', 'Object', 'function', 'table', 'string', 'integer' } do
@@ -45,3 +49,24 @@ check('string', 'cache[a] = 42; cache.fixed = 3', { '3', '42' })
 check('string', 'cache.fixed = 42; cache[a] = 3', { '3' })
 check('integer', 'cache[1] = 42; cache[a] = 3', { '3' })
 check('string', 'cache[a] = 42; cache = {}; cache[a] = 3', { '3' })
+
+local function checkReceiver(write, expected)
+    checkRead([[
+local target = { id = 1 }
+---@param key string
+local function read(other, key, flag)
+    ]] .. write .. [[
+
+    return target.id
+end
+]], expected)
+end
+
+checkReceiver('target.id = 2', { '2' })
+checkReceiver('local alias = target; alias.id = 2', { '2' })
+checkReceiver('local alias = target; alias[key] = 2', { '1', '2' })
+checkReceiver('local alias = {}; if flag then alias = target end; alias.id = 2', { '1', '2' })
+checkReceiver('local alias = other; if flag then alias = target end; alias.id = 2', { '1', '2' })
+checkReceiver('other.id = 2', { '1' })
+checkReceiver('other[key] = 2', { '1' })
+checkReceiver('local alias = target; alias = other; alias.id = 2', { '1' })

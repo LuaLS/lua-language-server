@@ -1241,7 +1241,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             return true
         end
         if from and from ~= 'table' then
-            return false
+            return from == 'userdata' and not strict and ls.vm.primitiveBase(targetType) == 'userdata'
         end
         local tableClass = ls.vm.primitiveBase(targetType) == 'table'
         if  tableClass and not strict and from == 'table' and sourceType
@@ -1257,7 +1257,7 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
             and tableClass and ls.vm.classAttribute(sourceType, 'shape')
         if constructingShape then
             shape = true
-        elseif returnSlot and not strict and not constructing
+        elseif (returnSlot or seen.structuralClasses) and not strict and not constructing
         and not shape and not base and tableClass then
             shape = from == 'table'
                  or sourceType?.classes and ls.vm.classAttribute(sourceType, 'shape')
@@ -1292,10 +1292,14 @@ canCast = function (source, target, strict, seen, depth, returnSlot)
         end
         local sourceFields = comparisonFields(source, sourceType, seen, true, shape and targetFields or nil)
         if not sourceFields then
-            if from == 'table' then
-                return nil
+            if from ~= 'table' then return false end
+            if not strict and shape and seen.structuralClasses ~= nil then
+                if missesRequiredFieldDueToDynamicStringKey(source, targetFields)
+                or missesRequiredFieldDueToIndexKeyDomain(sourceType, targetFields) then
+                    return false
+                end
             end
-            return false
+            return nil
         end
         local sourceClasses = sourceType?.classes
         local partialClass = constructing and (not sourceClasses or constructingShape) and not sourceArray
@@ -1530,12 +1534,21 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
     if graph?.flowReads[node]?.nonEmpty then
         target = ls.vm.arrayParameter(target, true)
     end
-    if constructor.isInteger(ast, node, value, graph) and constructor.acceptsInteger(target) then return true end
+    local base, kept = constructor.literalSource(vm, uri, ast, node, value)
+    if base and constructor.acceptsLiteral(target, base) then
+        if kept == nil then return true end
+        value = kept
+    end
     local literal, written
     if ast.kind[node] == 'table' and type(value) == 'table' then
         literal = value
-    elseif comparisons?.classAssignments and ast.kind[node] == 'read' and type(value) == 'table' then
-        literal, written = constructor.localTable(vm, uri, node, value, target, comparisons.classAssignments)
+    elseif comparisons and ast.kind[node] == 'read' and type(value) == 'table' then
+        local fields, writes, constructing = constructor.localTable(vm, uri, node, value, target, comparisons)
+        if constructing then
+            literal, written = fields, writes
+        elseif fields then
+            value = fields
+        end
     end
     if literal then
         return compareTypes(literal, target, false, {
@@ -1545,9 +1558,11 @@ function ls.vm.canAssign(vm, uri, node, value, target, comparisons)
             written = written,
             sources = vm.tableSources,
             ast = ast,
-            graph = graph,
+            vm = vm,
+            uri = uri,
             returnSlot = comparisons?.returnSlot,
             strictInteger = comparisons?.strictInteger,
+            structuralClasses = comparisons?.structuralClasses,
             weakUnion = comparisons?.weakUnion,
             weakNil = comparisons?.weakNil,
         })

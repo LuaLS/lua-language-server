@@ -60,6 +60,14 @@
 - 代码：`script/vm/table.lua`、`script/vm/field.lua`、`script/vm/signature-overload.lua`。
 - 状态：成立。
 
+## 直接赋给字段的匿名回调
+
+- 断言：工厂返回的实例上，点号和字符串下标赋值的匿名函数都按位置取得字段声明的形参类型。可选泛型字段的形参使用实际类型参数。跨文件修改或撤回声明后，函数签名和函数体读点同步更新。
+- 反例：显式 `any` 和 `boolean` 保持不变。只有旧赋值或有两个不同的函数候选时，未标注的形参仍为 `any`。
+- 证据：`test/vm/function-context.lua`。ZL1 的 `game/py_event_subscribe.lua` 第 293、329 行，字段与参数悬浮均显示 `trigger` 为 `table`、`event` 为 `string`，其余两个参数为 `any`。
+- 代码：`script/vm/signature-context.lua`、`script/vm/field.lua`。
+- 状态：成立。
+
 ## 从明确的签名读取未标注形参（2026-12-18）
 
 - 断言：内联回调与唯一读点的命名回调都能从接收方取得参数类型。选择重载时跳过回调，事件名无匹配或多个回调候选无法区分时保留 `any`。显式 `any` 不会被覆盖。可选方法的空值分支不传给形参，跨文件变更或移除声明后，子类的读点和参数声明一起更新。

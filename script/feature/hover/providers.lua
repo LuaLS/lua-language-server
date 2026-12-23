@@ -120,7 +120,7 @@ local function callSignatures(param, callee, signatures, overload)
                 local candidates = ls.vm.selectCallOverloadSignatures(context, param.uri, ast, callee, signatures, {
                     arguments = arguments,
                     tableLiterals = call.tableLiterals,
-                    integerLiterals = call.integerLiterals,
+                    literalBases = call.literalBases,
                     tableValueNodes = call.tableValueNodes,
                 })
                 if not candidates then

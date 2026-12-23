@@ -1,4 +1,5 @@
 local indexGuard = require 'vm.index-guard'
+local globalPreference = require 'vm.global-preference'
 
 ---@alias VM.Value number|boolean|string|table
 ---@alias VM.ValuePack {
@@ -59,6 +60,23 @@ local moduleReturnGuard = {
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
+---@param node integer
+---@param asModule boolean
+---@return VM.Value?
+---@return boolean
+local function returnValue(context, uri, ast, node, asModule)
+    local value, complete = ls.vm.evaluateNode(context, uri, node)
+    if complete then value, complete = ls.vm.expandAliases(value) end
+    if not complete then return nil, false end
+    if asModule then
+        return ls.vm.evaluateModuleValue(context, uri, ast, value, node)
+    end
+    return ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, node)
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
 ---@param statement integer
 ---@param single boolean
 ---@return VM.ValuePack?
@@ -71,21 +89,13 @@ local function fileReturnPack(context, uri, ast, statement, single)
         if tail and kind == 'varargs' then
             return ls.vm.appendCallTail(values, { ls.vm.typeValue('any'), n = 1, variadic = true })
         end
-        local expand = tail and ls.vm.isCall(kind)
-        local value, complete = ls.vm.evaluateNode(context, uri, node, expand and 0 or nil)
-        if not complete then return nil end
-        if expand then
-            if not value then return nil end
-            ---@cast value VM.ValuePack
-            return ls.vm.appendCallTail(values, value)
+        if tail and ls.vm.isCall(kind) then
+            local pack, complete = ls.vm.evaluateNode(context, uri, node, 0)
+            if not complete or not pack then return nil end
+            ---@cast pack VM.ValuePack
+            return ls.vm.appendCallTail(values, pack)
         end
-        value, complete = ls.vm.expandAliases(value)
-        if not complete then return nil end
-        if single and values.n == 0 then
-            value, complete = ls.vm.evaluateModuleValue(context, uri, ast, value, node)
-        else
-            value, complete = ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, node)
-        end
+        local value, complete = returnValue(context, uri, ast, node, single and values.n == 0)
         if not complete then return nil end
         values.n = values.n + 1
         values[values.n] = value
@@ -154,15 +164,7 @@ function M:getModuleReturn(uri)
         if not result then
             return nil, false
         end
-        local value, complete = ls.vm.evaluateNode(context, uri, result)
-        if not complete then
-            return nil, false
-        end
-        value, complete = ls.vm.expandAliases(value)
-        if not complete then
-            return nil, false
-        end
-        return ls.vm.evaluateModuleValue(context, uri, ast, value, result)
+        return returnValue(context, uri, ast, result, true)
     end)
 end
 
@@ -1256,9 +1258,20 @@ end
 ---@return boolean
 local function evaluateRead(context, uri, nodeId, fieldKey)
     local value, complete, skip = evaluateWrittenRecord(context, uri, nodeId, fieldKey)
-    if not complete then return value, false end
     local vm = context.vm
-    if vm.graphs[uri]?.implicitMethodReads[nodeId] then
+    local graph = vm.graphs[uri]
+    if not skip and graph?.classTypes[graph.definitions[nodeId]] then
+        local class, initializer = globalPreference.stableLocalClass(assert(vm.files[uri]), graph, nodeId)
+        if class and ls.vm.isCall(initializer) then
+            local expanded, known = ls.vm.expandAliases(value)
+            local kind = ls.vm.asType(expanded)?.type
+            if not complete or not known or kind == 'any' or kind == 'unknown' then
+                value, complete = ls.vm.evaluateType(vm, uri, class)
+            end
+        end
+    end
+    if not complete then return value, false end
+    if graph?.implicitMethodReads[nodeId] then
         local class = ls.vm.asType(value)
         if class then value = ls.vm.instanceView(class) end
     end

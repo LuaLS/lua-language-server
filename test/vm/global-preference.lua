@@ -180,3 +180,52 @@ do
     check(reader .. 'Object = "updated"', { '"updated"' })
     check(reader, { 'nil' })
 end
+
+do
+    local vm = ls.vm.create()
+    publish(vm, 'engine.lua', [[
+---@class Engine
+engine = {}
+---@class Directory
+---@field name string
+local directory = {}
+---@class Players
+---@field directory Directory
+local players = {}
+---@return Player
+function players.find() end
+function players.current() return 1 end
+---@class Settings
+---@field enabled boolean
+players.settings = makeSettings()
+---@class Player
+---@field id integer
+local Player = {}
+engine.players = players
+engine.original = players
+]])
+    local function check(current)
+        lt.assertEquals(read(vm, 'engine.players'), 'Players')
+        lt.assertEquals(read(vm, 'engine.players.find()'), 'Player')
+        lt.assertEquals(read(vm, 'engine.players.find().id'), 'integer')
+        lt.assertEquals(read(vm, 'engine.players.current()'), current)
+        lt.assertEquals(read(vm, 'engine.original.current()'), '1')
+    end
+    check('1')
+    publish(vm, 'test.lua', [[
+engine.players.current = function() return 2 end
+engine.players.directory.active = true
+engine.players.settings.level = 2
+engine.players[1] = 42
+engine.players[false] = 'guest'
+]])
+    check('2')
+    lt.assertEquals(read(vm, 'engine.players.directory.name'), 'string')
+    lt.assertEquals(read(vm, 'engine.players.directory.active'), 'true')
+    lt.assertEquals(read(vm, 'engine.players.settings.enabled'), 'boolean')
+    lt.assertEquals(read(vm, 'engine.players.settings.level'), '2')
+    lt.assertEquals(read(vm, 'engine.players[1]'), '42')
+    lt.assertEquals(read(vm, 'engine.players[false]'), '"guest"')
+    vm:publish('test.lua', nil)
+    check('1')
+end

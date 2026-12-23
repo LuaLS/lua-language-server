@@ -10,6 +10,21 @@ local function checkLabels(text, expected)
     end)
 end
 
+checkLabels([[
+---@class Config
+---@class Methods
+local M = {}
+---@param name string
+---@return Config
+function M.getConfig(name) end
+local function update(other, key)
+    other[key] = {}
+    local <?config?> = M.<?getConfig?>(key)
+    other.getConfig = false
+    return M.<?getConfig?>(key)
+end
+]], { 'local config: Config', '(field) M.getConfig: function', '(field) M.getConfig: function' })
+
 local wrapper = [[
 local seen = {}
 ---@generic T
@@ -161,6 +176,31 @@ else
 end
 return <?t?>
 ]], { 'local t: (integer | string)[]', 'local number: integer', 'local text: string', 'local t: (integer | string)[]' })
+
+checkLabels([[
+--!include tableinsert
+local <?items?> = {}
+items[#items+1] = 'x'
+for i = 1, #items do
+    local <?word?> = items[i]
+    items[i] = nil
+end
+local <?values?> = {}
+table.insert(values, 42)
+values[1] = (nil)
+return <?items?>, <?values?>
+]], {
+    'local items: string[]', 'local word: string', 'local values: integer[]',
+    'local items: string[]', 'local values: integer[]',
+})
+
+checkLabels([[
+local <?empty?> = {}
+empty[1] = nil
+local <?mixed?> = {}
+mixed[#mixed+1] = 'x'
+mixed.label = nil
+]], { 'local empty: {}', 'local mixed: {}' })
 
 checkLabels([[
 local <?t?> = {}

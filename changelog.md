@@ -5,6 +5,18 @@
 * `NEW` Use `Is<T, C>` to narrow an object in both branches of a type test by class name or tag.
 * `NEW` Repeated function declarations in one `@meta` file now work as overloads for globals and table fields.
 * `NEW` In Lua 5.3–5.5, `ipairs` infers elements from userdata classes with an integer index.
+* `CHG` An `or` expression now keeps the integer- or string-based class of its left side when the fallback is a matching literal or literal constant.
+* `CHG` String literals and `<const>` locals initialized with them can now be used for string-based classes.
+* `CHG` Plain tables and shapes can now match a class by field. Enable `Lua.type.strictClassCheck` to require class identity for existing values.
+* `CHG` A plain `userdata` value can now be used where a class derived from `userdata` is expected.
+* `FIX` Updating one module field in another file no longer hides the types of other fields.
+* `FIX` Writing to an unrelated table no longer turns known fields and method results into `any`.
+* `FIX` Anonymous functions assigned to fields now infer parameter types from the field declaration.
+* `FIX` Fixed false `nil` warnings after assigning a non-nil result to a captured variable.
+* `FIX` Fixed false type errors when using an integer literal as an `or` fallback for an integer-based class.
+* `FIX` Class methods now keep their signatures when a factory is ambiguous, both in the defining file and through `require`.
+* `FIX` Conditional field assignments no longer hide other fields in imported modules.
+* `FIX` Deleting array elements no longer breaks element type inference for lists built by appending values.
 * `FIX` Restored V3 support for trailing `...` in `@return` annotations.
 * `FIX` Fixed missing return values in nested `fun` types. Wrap the function type in parentheses if the next type belongs to the outer list.
 * `FIX` Fixed type narrowing for local copies of annotated fields.

@@ -347,6 +347,27 @@ end
 ]], { 'bad' })
 
 check([[
+---@param make fun(): Item
+---@param maybe fun(): Item?
+local function setup(make, maybe)
+    ---@type Item?, Item?, Item?
+    local current, cleared, optional
+    local function clear() current, cleared = nil, nil end
+    local function start()
+        if current then return end
+        current = make()
+        local id = current.id
+        cleared = make()
+        clear()
+        local after = cleared.id
+        optional = maybe()
+        return optional.id
+    end
+    return start, clear
+end
+]], { 'cleared', 'optional' })
+
+check([[
 ---@param run fun(a: fun(), b: fun())
 local function setup(run)
     ---@type Item?
@@ -1071,3 +1092,59 @@ function Logger:init(option)
     self.clock()
 end
 ]], { 'self.custom' })
+
+TEST_FRAME([[
+---@class Options
+---@field owner? Player
+---@param data Options
+local function create(data)
+    if not data.owner then data.owner = engine.players.find() end
+    return data.owner.id
+end
+---@param other Options
+local function tryCreate(other)
+    if not other.owner then other.owner = engine.players.tryFind() end
+    return other.owner.id
+end
+]], function (_, uri, scope)
+    scope:buildRoots({})
+    local root, meta = scope.roots[1], scope.roots[2]
+    local tools <close> = test.openBuiltin(scope, meta.uri / 'tools-lua.lua')
+    local packageLib <close> = test.openBuiltin(scope, meta.uri / 'package.lua')
+    local module = root.uri / 'players.lua'
+    local main = root.uri / 'engine.lua'
+    local mock = root.uri / 'mock.lua'
+    local players <close> = ls.file.setServerText(module, [[
+---@class Player
+---@field id integer
+local M = {}
+---@return Player
+function M.find() end
+---@return Player?
+function M.tryFind() end
+function M.current() return 1 end
+return M
+]])
+    local engine <close> = ls.file.setServerText(main, [[
+---@class Engine
+engine = {}
+engine.players = require 'players'
+]])
+    local patch <close> = ls.file.setServerText(mock, 'engine.players.current = function() return 2 end')
+    for _, source in ipairs { module, main, mock } do
+        root.uriSet[source] = true
+        assert(scope:awaitSnapshot(source))
+    end
+    local source = scope:getDocument(uri).text
+    local warnings = {}
+    for _, d in ipairs(ls.feature.diagnostic(uri)) do
+        if d.code == 'type-need-check-nil' then
+            warnings[#warnings+1] = source:sub(d.start+1, d.finish)
+        end
+    end
+    lt.assertEquals(warnings, { 'other.owner' })
+    for _, file in ipairs { module, main, mock } do
+        root.uriSet[file] = nil
+        scope.vm:publish(file, nil)
+    end
+end)

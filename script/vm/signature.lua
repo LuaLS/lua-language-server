@@ -2072,7 +2072,7 @@ local function evaluateSignature(context, uri, ast, callee, signature, call)
             local pack, complete = evaluateSignature(context, uri, ast, callee, signature, {
                 arguments = alternative,
                 tableLiterals = call.tableLiterals,
-                integerLiterals = call.integerLiterals,
+                literalBases = call.literalBases,
                 tableValueNodes = call.tableValueNodes,
             })
             if not complete or not pack then

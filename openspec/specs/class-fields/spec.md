@@ -8,7 +8,7 @@
 
 ### Requirement: 类与普通表按目标类型检查相容性
 
-普通表类型和 `shape` 类作为目标时，检查 SHALL 按目标要求的字段判断相容性。构造阶段之外，将结构或类身份已知的值赋给非 `shape` 类或作为该类形参传入时，来源 SHALL 具备该类或其子类的类型身份。返回值检查 SHALL 允许普通表或 `shape` 类在返回槽的最外层按字段满足以表为实例的类。符合继承关系的来源仍 SHALL 满足泛型实参和显式读写属性的方向约束。
+普通表类型和 `shape` 类作为目标时，检查 SHALL 按目标要求的字段判断相容性。`Lua.type.strictClassCheck` SHALL 默认为 `false`。赋值、传参和嵌套字段的相容性诊断 SHALL 默认允许已有普通表、记录和 `shape` 实例按字段匹配以表为实例的普通类。开启该设置后，这些位置 SHALL 要求已知结构的来源具有目标类或其子类的身份。两种模式均 SHALL 保留构造宽限。普通类之间 SHALL 始终检查继承关系。此设置 SHALL NOT 改变严格子类型关系、类型差集、`Is`、流收窄或重载选择。返回值检查 SHALL 允许普通表或 `shape` 类在返回槽的最外层按字段满足以表为实例的类。符合继承关系的来源仍 SHALL 满足泛型实参和显式读写属性的方向约束。
 
 #### Scenario: 宽泛的 table 可以用于要求类实例的位置
 - **GIVEN** 来源只有 `table` 类型，没有已知结构或类身份，包括显式声明和从开放类型经类型判断得到的表
@@ -16,29 +16,41 @@
 - **THEN** 相容性检查 SHALL 接受该值，严格子类型检查 SHALL NOT 据此认定来源属于目标类
 - **AND** 数组、元组、字典、记录、有具体类身份的值及非表基础类型派生类 SHALL 保留原有检查
 
+#### Scenario: 宽泛的 userdata 可以用于要求原生类实例的位置
+- **GIVEN** 来源只有 `userdata` 类型，包括从开放类型经类型判断得到的值
+- **WHEN** 将其赋给或传给直接或间接继承 `userdata` 的类
+- **THEN** 普通相容性检查 SHALL 接受该值，严格子类型检查 SHALL NOT 据此认定来源属于目标类
+- **AND** 来源已有具体类身份时 SHALL 继续检查类之间的相容性。此规则 SHALL NOT 放行 `lightuserdata`、普通表或其他基础类型，也不得把宽泛 `userdata` 赋给以表为实例的类
+
 #### Scenario: 字段相同的两个普通类
 - **GIVEN** `Player` 和 `Item` 都只声明整数字段 `id`，两者均未标记 `shape`，也没有继承关系
 - **WHEN** 将 `Item` 实例传给要求 `Player` 的形参
 - **THEN** 参数检查 SHALL 报告类型不匹配，交换来源和目标后也 SHALL 报告类型不匹配
 - **AND** `Player` 自身及满足读写约束的派生类实例 SHALL 通过该参数检查
 
-#### Scenario: 只有目标类的 shape 属性开放字段匹配
+#### Scenario: 严格模式下由目标类的 shape 属性开放字段匹配
 - **GIVEN** 普通类 `Player` 和 `shape` 类 `HasId` 均只要求整数字段 `id`，两者没有继承关系
-- **WHEN** 分别以这两个类为目标检查赋值
+- **WHEN** 开启 `Lua.type.strictClassCheck` 并分别以这两个类为目标检查已有值的赋值
 - **THEN** `Player` 实例 SHALL 可以赋给 `HasId`，仅具有 `HasId` 类型的值 SHALL NOT 赋给 `Player`
 
 #### Scenario: 已有普通表和 shape 类按相同规则参与比较
 - **GIVEN** 已有普通表、普通类 `Player` 和 `shape` 类 `HasId` 都只有整数字段 `id`
 - **WHEN** 目标要求 `Player` 实例
-- **THEN** 传入或赋入普通表或 `HasId` 实例 SHALL 报告类型不匹配。将二者作为声明为 `Player` 的返回值时 SHALL 通过字段检查
+- **THEN** 传入或赋入已有普通表或 `HasId` 实例默认 SHALL 通过检查，开启严格模式后 SHALL 报告类型不匹配。将二者作为声明为 `Player` 的返回值时 SHALL 在两种模式下通过字段检查
 - **AND** 目标为 `HasId` 或要求同一字段的普通表类型时，三种来源 SHALL 均通过检查。已有值缺少必填字段或字段类型不相容时 SHALL 不通过
+
+#### Scenario: 传参时只使用当前可达的字段写入
+- **GIVEN** 同一函数内的新局部表先写入 `id`，再写入 `path`，最后把 `path` 从字符串改为布尔值
+- **WHEN** 每次写入后都传给要求整数字段 `id` 和字符串字段 `path` 的普通类参数
+- **THEN** 默认模式 SHALL 只接受第二次传参。严格模式 SHALL 拒绝三次传参
+- **AND** 若参数改为要求相同字段的 `shape`，两种模式 SHALL 都只接受第二次传参
 
 #### Scenario: 工厂返回值仅在当前槽位按结构检查
 - **GIVEN** 函数声明返回 `Player`，该类要求整数字段 `id`
 - **WHEN** 函数返回局部普通表、带元表的表、`shape` 实例或仅知类型为 `table` 的值
 - **THEN** 检查 SHALL 保留可确定的字段约束，SHALL NOT 仅因缺少类身份而报错。不能确定字段时不据此报错
 - **AND** 无关的非 `shape` 类、错误的字段类型、联合中不相容的分支及非表的基础类型派生类 SHALL 继续检查
-- **AND** 此规则 SHALL NOT 改写来源变量、放宽已有嵌套字段的类身份，或影响重载选择、赋值与传参
+- **AND** 工厂宽限 SHALL NOT 改写来源变量或影响重载选择、赋值与传参。已有嵌套字段 SHALL 遵循 `Lua.type.strictClassCheck`
 
 #### Scenario: 固定数字键参与类的字段检查
 - **GIVEN** 目标类声明 `[1] number`、`[2] integer` 和可选的 `[3]? boolean`
@@ -117,6 +129,26 @@
 - **WHEN** 赋值、传参、返回值或表构造式中的字段需要 `PlayerId`
 - **THEN** 直接写出的整数字面量 SHALL 通过检查，包括十六进制整数、括号和一元负号。重载筛选 SHALL 接受对应的整数派生类形参
 - **AND** 浮点字面量、普通整数变量和其他同级派生类的值 SHALL NOT 获得此宽限。即使能推断出普通变量的具体整数值，也 SHALL 按已有值检查
+
+#### Scenario: 字符串字面量构造字符串派生类
+- **GIVEN** `ResourceKey` 直接或间接继承 `string`
+- **WHEN** 赋值、传参、表字段、返回值或重载筛选需要 `ResourceKey`
+- **THEN** 直接写出的字符串字面量和直接用字符串字面量初始化的普通字符串 `<const>` 局部常量 SHALL 通过检查，包括空字符串、长字符串和带括号的字面量
+- **AND** 可达的 `or` 右侧 SHALL 沿用该规则，左侧可能返回的真值仍须匹配目标。左侧恒真时 SHALL NOT 借用右侧的构造能力
+- **AND** 普通变量、拼接结果、经其他变量初始化的常量和同级派生类的值 SHALL NOT 因能确定具体字符串而通过。整数与字符串的构造规则 SHALL NOT 混用
+
+#### Scenario: 整数派生类接受短路表达式中的整数兜底
+- **GIVEN** 赋值、传参、表字段或返回值需要整数派生类 `PlayerId`
+- **WHEN** `or` 右侧可达，且是整数字面量或可按整数字面量使用的显式局部常量
+- **THEN** 右侧 SHALL 保留构造能力。左侧可能返回的真值 SHALL 仍按已有值检查，`PlayerId?` 可以通过，普通整数或同级的 `ItemId` 不能通过
+- **AND** 右侧为普通整数变量、浮点数或运算结果时 SHALL NOT 获得此宽限。左侧恒真时也 SHALL NOT 借用右侧的构造能力
+
+#### Scenario: 短路表达式保留左侧唯一的派生类
+- **GIVEN** `or` 的两条路径均可达，排除假值并展开别名后，左侧只剩一个整数或字符串派生类
+- **WHEN** 右侧是可直接构造该类的字面量或显式局部常量
+- **THEN** 整个表达式 SHALL 保留左侧的派生类类型。存入普通局部变量后，悬浮和传参 SHALL 使用该类型，不再单列兜底的字面量
+- **AND** 多个候选类、基础类型不匹配、普通变量和运算结果 SHALL 沿用原来的合并规则。左侧恒假时 SHALL 使用右侧本身的类型
+- **AND** 启用的 `||` SHALL 与 `or` 一致。空值合并运算符 `??` SHALL NOT 应用此规则
 
 #### Scenario: 显式局部常量保留整数字面量的构造能力
 - **GIVEN** 带 `<const>` 的局部变量在声明时直接由整数字面量初始化，未声明其他类型或显式声明为 `integer`
@@ -427,8 +459,8 @@ SHALL NOT 报「未定义字段」。
 #### Scenario: 部分字段的字面量
 - **GIVEN** 非 `shape` 类 `C` 声明字符串字段 `kind` 和整数字段 `n`，函数的形参类型为 `C`
 - **WHEN** 直接传入只提供字符串字段 `kind` 的表构造式
-- **THEN** 检查 SHALL NOT 仅因暂缺 `n` 报告 `param-type-mismatch`，导出时的缺字段检查 SHALL 仍按 `missing-fields` 的规则执行
-- **AND** 若先将相同内容保存为普通表再传入，检查 SHALL 报告 `param-type-mismatch`，即使补齐 `n` 也 SHALL 仍报告该诊断
+- **THEN** 检查 SHALL NOT 仅因暂缺 `n` 报告 `type-param-mismatch`，导出时的缺字段检查 SHALL 仍按 `missing-fields` 的规则执行
+- **AND** 若先将相同内容保存为普通表再传入，检查 SHALL 报告 `type-param-mismatch`。补齐 `n` 后默认 SHALL 通过，开启严格模式后仍 SHALL 报告该诊断
 
 #### Scenario: 已出现字段的类型仍要比
 - **WHEN** 构造 `C` 实例时提供了整数字段 `kind` 和 `n`，但 `C` 要求 `kind` 为字符串

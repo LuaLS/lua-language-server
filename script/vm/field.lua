@@ -468,8 +468,7 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
             for _, member in members:each() do
                 if rawequal(member, base) then
                     memberMatch = true
-                elseif ls.vm.asType(member) or ls.vm.asUnion(member) then
-                    unknownBase = true
+                    break
                 end
             end
             matches = memberMatch
@@ -507,11 +506,14 @@ local function relevantFieldWrites(context, uri, ast, nodeId, base, currentFunct
             local direct = binding and graph.definitions[receiver] == binding and not graph.reassignedLocals[binding]
             if not direct and not rawequal(writtenBase, base) then return true end
             matches, unknownBase = true, false
+        elseif not matches and unknownBase and graph.environmentBindings[nodeId] then
+            local binding = environmentWrite and graph.environmentBindings[write.target] or graph.definitions[receiver]
+            matches = binding == graph.environmentBindings[nodeId]
         end
-        if unknownBase or matches then
+        if matches then
             local writtenKey, complete
             if write.effect then
-                if not matches or not ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then
+                if not ls.vm.confirmSignatureWrite(context.vm, uri, ast, write) then
                     return true
                 end
                 if write.keyNode then
@@ -1404,7 +1406,6 @@ function ls.vm.tablePreviewFields(context, uri, node, base, partial)
     return fields, optional
 end
 
---- 将当前读点的普通表值及可确定字段写入抽象为记录或固定元组。
 ---@param context VM.Evaluation
 ---@param uri Uri
 ---@param ast LuaParser.Ast
@@ -1414,15 +1415,16 @@ end
 ---@param readPoint? integer
 ---@param includeNilWrites? boolean
 ---@param callOrigin? integer 已确认指向当前原表的局部调用结果
+---@param moduleExport? { partial?: boolean }
 ---@return VM.Value? value
 ---@return boolean complete
-function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint, includeNilWrites, callOrigin)
+local function evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint, includeNilWrites, callOrigin, moduleExport)
     local union = ls.vm.asUnion(value)
     if union then
         local members = ls.vm.createUnion()
         for _, member in union:each() do
-            local abstract, complete = ls.vm.evaluateTableValue(
-                context, uri, ast, member, nodes, seen, readPoint, includeNilWrites
+            local abstract, complete = evaluateTableValue(
+                context, uri, ast, member, nodes, seen, readPoint, includeNilWrites, nil, moduleExport
             )
             if not complete then
                 return nil, false
@@ -1461,7 +1463,11 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
             return nil, false
         end
         for _, write in ipairs(writes) do
-            if write.unknownBase or write.conditional and not write.write.effect then return nil, false end
+            if write.unknownBase then return nil, false end
+            if write.conditional and not write.write.effect
+            and not (moduleExport and type(write.key) == 'string') then
+                return nil, false
+            end
             local unionKey = ls.vm.asUnion(write.key)
             if unionKey or isDynamicFieldKey(write.key) then
                 return nil, false
@@ -1510,12 +1516,18 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
         })
         if complete and status == 'unknown' then
             for _, entry in ipairs(writesByKey[key] or {}) do
-                if entry.conditional and entry.write.effect then
+                if entry.conditional and (entry.write.effect or moduleExport) then
                     return fieldValue, true, fieldValue ~= nil
                 end
             end
         end
-        if not complete or status == 'unknown' then return nil, false, false end
+        if not complete or status == 'unknown' then
+            if moduleExport and type(key) == 'string' then
+                moduleExport.partial = true
+                return ls.vm.typeValue('any'), true, true
+            end
+            return nil, false, false
+        end
         return fieldValue, true, status == 'found'
     end
     local fields = {}
@@ -1533,8 +1545,8 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
                     definitions[source.uri] = { target }
                 end
             end
-            member, complete = ls.vm.evaluateTableValue(
-                context, uri, ast, member, nodes, seen, nodeId, includeNilWrites
+            member, complete = evaluateTableValue(
+                context, uri, ast, member, nodes, seen, nodeId, includeNilWrites, nil, moduleExport
             )
             if not complete then
                 return nil, false
@@ -1556,8 +1568,8 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
             end
             if found then
                 hasNumericValue = true
-                member, complete = ls.vm.evaluateTableValue(
-                    context, uri, ast, member, nodes, seen, readPoint, includeNilWrites
+                member, complete = evaluateTableValue(
+                    context, uri, ast, member, nodes, seen, readPoint, includeNilWrites, nil, moduleExport
                 )
                 if not complete then
                     return nil, false
@@ -1591,6 +1603,22 @@ function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoi
         end
     end
     return abstract, true
+end
+
+--- 将当前读点的普通表值及可确定字段写入抽象为记录或固定元组。
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param value? VM.Value
+---@param nodes? table<table, integer>
+---@param seen? table<table, VM.Type>
+---@param readPoint? integer
+---@param includeNilWrites? boolean
+---@param callOrigin? integer 已确认指向当前原表的局部调用结果
+---@return VM.Value? value
+---@return boolean complete
+function ls.vm.evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint, includeNilWrites, callOrigin)
+    return evaluateTableValue(context, uri, ast, value, nodes, seen, readPoint, includeNilWrites, callOrigin)
 end
 
 ---@param abstract VM.Type
@@ -1642,6 +1670,12 @@ local function evaluateAbstractField(vm, abstract, key, queryStatus, uri, node)
             return evaluateFieldKeyUnion(union, queryStatus, function (member)
                 return evaluateAbstractField(vm, abstract, member, queryStatus, uri)
             end)
+        end
+        if record.indexers and type(key) ~= 'string' then
+            local value, complete, status = evaluateIndexTableField(record, key, queryStatus)
+            if status == 'found' then
+                return value, complete, status
+            end
         end
         if type(key) == 'number' and record.tuple then
             return evaluateTupleField(record.tuple, key, queryStatus)
@@ -2224,6 +2258,8 @@ end
 ---@return boolean
 function ls.vm.evaluateModuleValue(context, uri, ast, value, result)
     local binding = localReceiverClass(context, uri, ast, result, value)
+    local moduleExport = {}
+    local fields, complete = evaluateTableValue(context, uri, ast, value, nil, nil, result, nil, nil, moduleExport)
     if binding then
         local name = ast.data[binding.node]
         if type(name) == 'string' then
@@ -2232,17 +2268,16 @@ function ls.vm.evaluateModuleValue(context, uri, ast, value, result)
             class.owner = context.vm
             class.generation = context.vm.valueGeneration
             -- 类声明覆盖同名初始化项，其他成员保留具体值和跳转来源。
-            local fields, complete = ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, result)
             local record = ls.vm.asType(fields)
             attachExportRecord(context.vm, class, record)
             -- 部分字段尚在求值时仍可展示类名，但不能固化缺少成员的导出记录。
-            if complete and not next(context.active[uri] or {}) then
+            if complete and not moduleExport.partial and not next(context.active[uri] or {}) then
                 context.vm.observedModules[uri] = class
             end
             return class, true
         end
     end
-    return ls.vm.evaluateTableValue(context, uri, ast, value, nil, nil, result)
+    return fields, complete
 end
 
 --- 对字段读取节点求值；仅查询命中状态时，值和完成标记不用于判断结果。

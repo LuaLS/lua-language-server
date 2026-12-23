@@ -24,6 +24,12 @@ function M.isAppendIndex(ast, receiver)
        and ast.kind[right] == 'integer' and ast.data[right] == 1
 end
 
+local function deletesElement(ast, key, value)
+    if type(value) ~= 'number' or key ~= nil and type(key) ~= 'number' then return false end
+    while ast.kind[value] == 'paren' do value = ast.first[value] end
+    return ast.kind[value] == 'nil'
+end
+
 local function eligible(ast, graph, owner, binding)
     local init = graph.declaredInitializers[binding]
     return ast.kind[init] == 'table' and not ast.first[init]
@@ -156,7 +162,7 @@ function M.collect(build, owner, entry, reached)
                 local write = event.write
                 local receiver = ast.first[write.target]
                 local binding = ast.kind[receiver] == 'read' and graph.definitions[receiver]
-                if binding then
+                if binding and not deletesElement(ast, event.key, write.initializer) then
                     local value = write.initializer
                     local append = type(value) == 'number' and (write.returnIndex or 1) == 1
                                and M.isAppendIndex(ast, receiver)

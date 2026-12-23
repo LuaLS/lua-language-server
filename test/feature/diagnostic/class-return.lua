@@ -37,7 +37,7 @@ local typo = box.<?enw?>
 end)
 
 ---@async
-local function check(text, expected)
+local function checkMode(text, expected, settings)
     TEST_FRAME(text, function (_, uri, scope)
         scope:buildRoots({})
         local dir = scope.roots[2].uri
@@ -54,7 +54,15 @@ local function check(text, expected)
         table.sort(expected)
         scope.roots = {}
         lt.assertEquals(found, expected, text)
-    end)
+    end, settings)
+end
+
+---@async
+local function check(text, expected, strictExpected)
+    checkMode(text, expected)
+    if strictExpected then
+        checkMode(text, strictExpected, { ['Lua.type.strictClassCheck'] = true })
+    end
 end
 
 check([[
@@ -102,7 +110,9 @@ local function mixed()
     list[#list+1] = 2
     return list
 end
-]], { 'type-assign-mismatch/items[1]', 'type-return-mismatch/bad', 'type-return-mismatch/list' })
+]], { 'type-return-mismatch/bad', 'type-return-mismatch/list' }, {
+    'type-assign-mismatch/items[1]', 'type-return-mismatch/bad', 'type-return-mismatch/list',
+})
 
 check([[
 ---@meta _
@@ -113,6 +123,30 @@ function Native:close() end
 local wrong = { }
 Native = {  }
 ]], { 'type-assign-mismatch/{ }', 'type-assign-mismatch/{  }' })
+
+check([[
+---@class Handle: userdata
+---@class Object: Handle
+---@class Stream: Handle
+---@class Plain
+---@param obj Object
+local function use(obj) end
+---@param raw userdata
+---@param value any
+---@param other Stream
+local function read(raw, value, other)
+    ---@type Object
+    local obj = raw
+    use(raw)
+    if type(value) == 'userdata' then
+        use(value)
+    end
+    use(other)
+    local alias = raw
+    ---@type Plain
+    local plain = alias
+end
+]], { 'type-assign-mismatch/alias', 'type-param-mismatch/other' })
 
 check([[
 ---@class Handle: userdata
@@ -178,7 +212,7 @@ local function create(view, item, t)
     local b = view
     return obj, view, obj, item, bad, t
 end
-]], {
+]], { 'type-return-mismatch/item', 'type-return-mismatch/bad' }, {
     'type-param-mismatch/obj', 'type-param-mismatch/view',
     'type-assign-mismatch/view',
     'type-return-mismatch/item', 'type-return-mismatch/bad',
@@ -220,6 +254,9 @@ classes.repeated = repeated
 local empty = {}
 classes.empty = empty
 ]], {
+    'type-assign-mismatch/42', 'type-assign-mismatch/false',
+    'type-assign-mismatch/unrelated', 'type-assign-mismatch/43',
+}, {
     'type-assign-mismatch/class', 'type-assign-mismatch/42',
     'type-assign-mismatch/false', 'type-assign-mismatch/unrelated', 'type-assign-mismatch/43',
 })
@@ -253,7 +290,7 @@ local nextPlayer
 local q = {}
 q.id = 2
 nextPlayer = q
-]], {
+]], { 'type-assign-mismatch/item' }, {
     'type-assign-mismatch/outer', 'type-assign-mismatch/replaced',
     'type-assign-mismatch/item', 'type-assign-mismatch/alias', 'type-assign-mismatch/p',
 })
@@ -321,19 +358,24 @@ end
 ---@param known Item | string
 ---@param record { id: integer }
 ---@param tuple [integer]
-local function assign(value, open, known, record, tuple)
+---@param dict table<integer, string>
+local function assign(value, open, known, record, tuple, dict)
     player = value
     take(value)
     if type(open) == 'table' then player = open end
     if type(known) == 'table' then player = known end
     player = record
     player = tuple
+    player = dict
     ---@type Id
     local id = value
 end
 ]], {
+    'type-assign-mismatch/known', 'type-assign-mismatch/tuple',
+    'type-assign-mismatch/value', 'type-assign-mismatch/dict',
+}, {
     'type-assign-mismatch/known', 'type-assign-mismatch/record',
-    'type-assign-mismatch/tuple', 'type-assign-mismatch/value',
+    'type-assign-mismatch/tuple', 'type-assign-mismatch/value', 'type-assign-mismatch/dict',
 })
 
 check([[
@@ -348,7 +390,7 @@ local function wrap(child)
     local nested = { child = child }
     return nested, {}
 end
-]], { 'type-return-mismatch/nested', 'type-return-mismatch/{}' })
+]], { 'type-return-mismatch/{}' }, { 'type-return-mismatch/nested', 'type-return-mismatch/{}' })
 
 check([[
 ---@class Pair
@@ -467,3 +509,69 @@ local function copy(obj)
     local missing = obj
 end
 ]], { 'type-assign-mismatch/obj', 'type-assign-mismatch/obj' })
+
+TEST_FRAME([[
+---@class Request
+---@field id integer
+---@field path string
+---@class (shape) Payload
+---@field id integer
+---@field path string
+---@param req Request
+local function send(req) end
+---@param payload Payload
+local function log(payload) end
+local data = {}
+data.id = 1
+send(<?data?>)
+log(<?data?>)
+data.path = 'ok'
+send(<!data!>)
+log(data)
+data.path = false
+send(<?data?>)
+log(<?data?>)
+---@param entries table<integer, string>
+local function checkKeys(entries)
+    log(<?entries?>)
+end
+]], function (marks, uri, scope)
+    for _, strict in ipairs { false, true, false } do
+        scope.config:set(scope.uri, 'Lua.type.strictClassCheck', strict)
+        local found = {}
+        for _, d in ipairs(ls.feature.diagnostic(uri)) do
+            if d.code == 'type-param-mismatch' then found[#found+1] = { d.start, d.finish } end
+        end
+        local expected = { table.unpack(marks['?']) }
+        if strict then table.insert(expected, 3, marks['!'][1]) end
+        lt.assertEquals(found, expected)
+    end
+end, { ['Lua.type.strictClassCheck'] = false })
+
+check([[
+---@class (shape) Signal
+---@field id integer
+---@class Event
+---@field id integer
+---@class Other
+---@field id integer
+---@class Native: userdata
+---@field id integer
+---@param signal Signal
+local function receive(signal) end
+---@param event Event
+local function emit(event) end
+---@param native Native
+local function attach(native) end
+local data = {}
+data.id = 1
+receive(data)
+attach(data)
+---@type Other
+local other = { id = 1 }
+receive(other)
+emit(other)
+emit({ id = 1 })
+]], { 'type-param-mismatch/data', 'type-param-mismatch/other' }, {
+    'type-param-mismatch/data', 'type-param-mismatch/other',
+})

@@ -243,8 +243,8 @@ TEST_FRAME('', function (_, uri, scope)
 local t = { extra = 8 }
 local alias = t
 ]]
-    local function check(body, expression, expected)
-        file:setServerText(prefix .. body)
+    local function check(body, expression, expected, header)
+        file:setServerText((header or prefix) .. body)
         local code = "local result = require 'contract'\nreturn " .. expression
         user:setServerText(code)
         assert(scope:awaitSnapshot(source))
@@ -256,6 +256,42 @@ local alias = t
         lt.assertEquals(ls.vm.viewValue(value), expected, body)
         return code
     end
+    local factory = [[
+---@type any
+local factory
+---@class FactoryExport
+local api = factory('FactoryExport')
+]]
+    check('return api', 'result', 'FactoryExport', factory)
+    lt.assertEquals(ls.vm.viewValue(scope.vm:getFileReturns(source)), '[FactoryExport]')
+    local call = check([[
+---@return integer
+function api.version() end
+return api]], 'result.version()', 'integer', factory)
+    local methods = ls.feature.definition(caller, assert(call:find('version', 1, true)))
+    lt.assertEquals(#methods, 1)
+    lt.assertEquals(methods[1].uri, source)
+    check('api = { x = 2 }\nreturn api', 'result.x', '2', factory)
+    local conditional = [[
+local api = {}
+if fast then api.token = 'x' else api.token = 'y' end
+local codec = {}
+if fast then codec.mode = 1 end
+api.codec = codec
+]]
+    local result = check('codec.version = 1\nreturn api', 'result.codec.version', '1', conditional)
+    local locations = ls.feature.definition(caller, assert(result:find('version', 1, true)))
+    lt.assertEquals(#locations, 1)
+    lt.assertEquals(locations[1].uri, source)
+    file:setServerText(conditional .. 'codec.version = 2\nreturn api')
+    assert(scope:awaitSnapshot(source))
+    local updated, complete = scope.vm:getMainReturn(caller)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(updated), '2')
+    check('return api', 'result.codec.mode', '1 | nil', conditional)
+    check('if fast then t.flag = true end\nreturn t', 'result.extra', '8')
+    check('if fast then t.x = 1 end\nreturn t', 'result.x', 'integer')
+    check('local cfg = {}\nif fast then cfg.flag = true end\nt.cfg = cfg\nreturn t', 'result.cfg.flag', 'true | nil')
     check('return t.x', 'result', 'integer')
     check('t.x = nil\nreturn t.x', 'result', 'integer')
     check('t.x = 3\nreturn alias.x', 'result', 'integer')

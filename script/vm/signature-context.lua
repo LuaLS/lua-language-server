@@ -6,6 +6,7 @@ local classField = require 'vm.class-field'
 ---@field parameterMethods? table<integer, table<integer, VM.ReceiverMethods>>
 ---@field directCalls? table<integer, integer[]>
 ---@field entryCalls? table<integer, integer>
+---@field assignedCallbacks? table<integer, integer>
 ---@field capturedTableWrites? table<integer, true>
 
 ---@alias VM.UniqueCall { callee: integer, position: integer }
@@ -147,6 +148,14 @@ local function indexUses(ast, graph)
         local receiver = ast.first[write.target]
         local declaration = receiver and graph.definitions[receiver]
         local key = receiver and ast.kind[ast.next[receiver]]
+        local fn = write.initializer
+        if type(fn) == 'number' and (ast.kind[write.target] == 'field' or ast.kind[write.target] == 'index') then
+            while ast.kind[fn] == 'paren' do fn = ast.first[fn] end
+            if ast.kind[fn] == 'function' and not graph.methodOwners[fn] then
+                graph.assignedCallbacks = graph.assignedCallbacks or {}
+                graph.assignedCallbacks[fn] = write.target
+            end
+        end
         if declaration and ast.kind[write.target] == 'field'
         and key ~= 'field-name' and key ~= 'string' and key ~= 'integer'
         and graph.localOwners[declaration] ~= graph.readOwners[receiver] then
@@ -661,6 +670,15 @@ function ls.vm.contextParameter(vm, uri, ast, graph, fn, index)
     local site = sites[fn]
     local method = graph.parameterMethods?[fn]?[index]
     if not site then
+        local target = graph.assignedCallbacks?[fn]
+        if target then
+            local field, complete, direction = ls.vm.getFieldExpectedValue(vm, uri, target)
+            if complete and direction then
+                local signature = fixedSignature(field)
+                local value = parameterValue(signature?.parameters[index])
+                if value ~= nil then return value end
+            end
+        end
         local lookup = graph.lookupCallbacks?[fn]
         if lookup then
             return vm:withEvaluation(ls.vm.lookupCallbackInput, uri, ast, lookup, index)

@@ -11,7 +11,10 @@
 - [x] 默认启用的内置警告检查未打开的工作区源码。保留显式范围、提示和默认关闭项，说明旧分组兼容与通配符。已对照双工作区的编辑器面板和同版本 CLI，并复测首轮诊断开销。
 - [ ] ZL1 这轮警告核对结束后，再用当时的 LuaLS 复测 `utility`。对照 Insiders 的工作区诊断、CLI 磁盘检查和迭代器悬浮。2026-12-23 在 `c7a83f718` 上复测，Insiders 完成 87 项，问题面板无 Information 及以上诊断，CLI 检查 74 个文件无诊断。`sortPairs` 的两个返回槽归迭代器，优先队列的 `pairs` 也不再把分数列为外层第二个返回值。
 - [x] ZL1 树节点的访问器表可按未改写的局部类声明悬浮并跳转。透明模块导出的同类原型、实例均可赋值，改为无关类时仍有诊断。
-- [ ] 对照项目包装的全局模块加载器与普通导入。给包装器标上同样的透明模块返回类型后，部分接收者失去类型。以已知字段保留类型、模块依赖和诊断为验收条件，不能只看警告数量。
+- [x] 核对 [ZL1 的 Python 容器](diagnostic-history.md#zl1-的-python-容器)与普通 Lua 表之间的服务器回调上下文。24 个请求的 `context` 统一声明为 `py.Table`，17 条警告消失。
+- [ ] 继续核对 `py.Dict` 与 Lua 表边界的其余 7 条警告，分别涉及启动参数、事件、触发器和请求头。
+- [ ] 继续复核 [ZL1 同文件成员恢复后的诊断](diagnostic-history.md#同文件内的类工厂成员)。对照组差异包括 `game/lobby/bob.lua` 第 232、235、236 行读取的回调字段（分别在第 300、316 行写入）及 `tools/log.lua` 第 135 行时钟调用的判空。
+- [x] 保留模块导出时的显式类身份及条件写入表的已知字段。已验证方法与嵌套字段跳转、仅修改被导入文件后的更新，以及 [ZL1 原工作区对照](diagnostic-history.md#模块导入对照2026-12-23)。
 - [x] 复查云端基类方法接收者。[统一类型身份后](./diagnostic-history.md#原型与实例共用类型身份)遗留的 `game.lua` 第 48 行已通过，同名事件重载保留基类接收者约定。
 - [x] 同一显式 `@meta` 文件的全局函数和字段函数按重载匹配。云端 `RegisterEvent` 的 10 个定义保留，`_roomloaded` 回调在声明和读取处均为宿主实测的 `userdata`。
 - [x] Lua 5.3 至 5.5 的 `ipairs` 支持有整数索引的 `userdata` 类，已在 ZL1 云端验证 `PlayerGuids` 的循环元素为 `integer`。
@@ -46,6 +49,20 @@
 - [x] [恢复 V3 的 TCP 连接方向](v4-design.md#事件等待与文件监听)，本地监听单列为 `--listen-local`。用[套接字测试](../../test/lsp/socket.mjs)核对 TCP 连接、本地监听、分段收发及断连。扩展客户端库联调见 [CR-041](code-review-tasks.md#cr-041-手动指定套接字时客户端与服务端分别监听)。
 - [ ] 按[发布清单](v4-release.md)验收最终代码的跨平台包、覆盖安装与回退。保留 Wiki 和官网的 V3 入口。
 
+## 文档与注解诊断备忘
+
+### 文档待补充
+
+- [ ] 在[类型系统手册](../../doc/v4/type-system.md)补充入门知识。假设读者第一次接触联合类型（union）和交叉类型（intersection），用简单的 Lua 示例说明“满足其中一种”和“同时满足”的区别。
+- [ ] 扩充 [CLI 手册](../../doc/v4/cli.md)，按命令逐一说明每个位置参数和选项的用途、是否必填、可用值及省略时的行为。
+- [ ] 在[配置手册](../../doc/v4/configuration.md)列出全部配置项。若暂时无法列全，至少提供可直接查看完整配置的 JSON Schema 链接。
+
+### 待讨论
+
+- [ ] 是否将[手册](../../doc/v4/README.md)从 `doc/v4/` 移到 `doc/`，去掉版本目录？核对 README、CLI 帮助、扩展和已发布链接的影响。
+- [ ] 注解相关诊断的前缀是否从 `doc-` 改为 `cats-`？评估已有诊断配置和行内抑制的兼容性。
+- [ ] 是否移除[中文公告稿](../../doc/v4/announcement.md)？一并核对[英文稿](../../doc/v4/announcement.en.md)的保留需求及现有引用。
+
 ## 不依赖 IDE 的后台查询服务
 
 - [x] 完成 [Windows 与 Linux 空闲内存回收实验](./v4-idle-trim.md)。对比系统堆回收、主线程小对象池重排及两者组合，核对编辑后的页数、延长空闲与首次补全。实验后已在 Windows、使用 glibc 的 Linux 和 macOS 启用系统堆回收，保留原有小对象池分配顺序。[空闲回收测试](../../test/lsp/idle-gc.lua)覆盖触发时机、调用失败和旧宿主兼容。
@@ -53,6 +70,9 @@
 - [x] [会话内存统计](v4-design.md#会话内存统计)覆盖所有常驻线程和临时诊断线程。状态栏、日志和 CLI 采用相同的 Lua 堆合计，进程指标单列。[会话测试](../../test/tools/session.mjs)核对逐线程求和，[诊断测试](../../test/feature/diagnostic/parallel.lua)覆盖完成与取消后的清理。
 - [x] 状态栏中的 Lua 内存和进程常驻内存按整数 MiB 显示，保留原始统计精度。
 - [x] [全局类表](../../openspec/specs/ast-snapshot/spec.md#scenario-全局表跨文件保留绑定的类)在跨文件引用、重复入口和嵌套字段中保留类型。直接绑定类声明的目标免于小写全局诊断。
+- [x] [跨文件嵌套写入](../../openspec/specs/ast-snapshot/spec.md#scenario-全局类的嵌套成员)保留模块导出的类及同级方法，覆盖工厂初始化、替换与撤回、不同导出路径和非空返回值收窄。
+- [x] [其他表的写入与已知字段](../../openspec/specs/vm-field-lookup/spec.md#scenario-其他表的写入与已知字段)按接收者来源判断写入，已覆盖动态键、同名键、已知别名和分支合流。ZL1 两端的 `M.getConfig` 方法与调用结果均恢复类型。
+- [ ] [表身份修复后的诊断](./diagnostic-history.md#表身份与无关写入)分别核对 ZL1 新增的 14 条和自举项目的 35 条警告。首先区分字典键类型、动态填表和真实的参数或返回类型冲突。
 - [x] [跨文件全局声明](../../openspec/specs/ast-snapshot/spec.md#scenario-跨文件全局声明的类型优先级)优先采用明确的类型。项目模块加载函数仅声明返回 `unknown` 时保留标准库的 `Lua.Module<T>` 签名。同文件的覆盖仍按读点生效，VM 不按函数名分派。
 - [x] 按规则和源码位置[复核客户端全量诊断](diagnostic-history.md#2026-12-18-客户端全量诊断复核)。修复共享环境声明、嵌套普通表连续写入、类接收者、注解尾注和可证明的读点误报。复测时间与内存。
 - [x] [继承的同名函数字段共同提供重载](../../openspec/specs/luacats-named-type-merging/spec.md#requirement-继承的同名函数字段共同提供重载)。专用事件命中后保留子类的回调约束，其他事件使用父类签名。
@@ -432,9 +452,13 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 - [x] [局部表分步构造](../../test/feature/diagnostic/class-return.lua)覆盖首次登记、重复登记、显式 `shape`、固定数字键、覆盖写入、闭包、别名、重新赋值和泛型冲突。结合[容器写入](../../test/feature/diagnostic/closed-table.lua)核对宽限范围。
 
-- [x] [整数字面量构造派生类](../../openspec/specs/class-fields/spec.md#scenario-整数字面量直接构造整数派生类)与[表构造式的错误定位](../../openspec/specs/diagnostic-configuration/spec.md#requirement-表构造式的类型不匹配定位到字段值)已覆盖重载筛选、赋值、传参和返回值。另行验证[显式局部常量](../../openspec/specs/class-fields/spec.md#scenario-显式局部常量保留整数字面量的构造能力)的直接初值和闭包读取，对照普通整数变量、计算结果、同级类和多个候选指向不同字段的情况。
+- [x] 验证[短路表达式保留左侧唯一的派生类](../../openspec/specs/class-fields/spec.md#scenario-短路表达式保留左侧唯一的派生类)。核对暂存后的类型、同级类检查、字面量和显式常量、多个候选类及不同短路运算符。
+- [x] 验证[字符串字面量构造派生类](../../openspec/specs/class-fields/spec.md#scenario-字符串字面量构造字符串派生类)。覆盖显式常量、空字符串兜底、整数和字符串重载，以及普通变量、拼接、同级类反例。
+- [x] [整数字面量构造派生类](../../openspec/specs/class-fields/spec.md#scenario-整数字面量直接构造整数派生类)与[表构造式的错误定位](../../openspec/specs/diagnostic-configuration/spec.md#requirement-表构造式的类型不匹配定位到字段值)已覆盖重载筛选、赋值、传参和返回值。另行验证[显式局部常量](../../openspec/specs/class-fields/spec.md#scenario-显式局部常量保留整数字面量的构造能力)的直接初值和闭包读取，对照普通整数变量、计算结果、同级类和多个候选指向不同字段的情况。已验证[短路表达式中的整数兜底](../../openspec/specs/class-fields/spec.md#scenario-整数派生类接受短路表达式中的整数兜底)，包括左侧恒真且两侧值相同的反例。
 - [x] [跨文件终止调用](../../test/vm/narrowing.lua)可排除同组失败返回。[悬浮与签名帮助](../../test/feature/hover.lua)保留每组候选，单值分支省略展开标记；[函数体检查](../../test/feature/diagnostic-vm.lua)按位置处理。
 - [x] [标准库定义悬浮](../../test/lsp/stdio-completion.mjs)已覆盖从调用点跳转到工作区外生成的声明文件，沿用工作区的悬浮配置。
+- [x] [追加数组删除元素](../../openspec/specs/luacats-function-signatures/spec.md#scenario-删除元素保留追加推断)保留元素类型，核对循环下标、固定下标、签名追加、参数错误定位和删除后的非空性。
+- [x] [普通表与类的赋值相容性](../../openspec/specs/class-fields/spec.md#requirement-类与普通表按目标类型检查相容性)默认按字段检查。验证 `Lua.type.strictClassCheck`、分步填充、协议目标、无关类、原生对象和严格子类型。
 - [x] [工厂返回与数字下标](../../test/feature/diagnostic/class-return.lua)验证普通表和 `shape` 来源的返回宽限、嵌套字段与无关类的限制、泛型继承、联合、多返回值、局部表和元表回退。固定数字下标检查必填、可选、类型冲突和错误位置。
 - [x] [相容性测试](../../test/vm/type-compatibility.lua#L627)已区分普通表传给 `shape` 和非 `shape` 目标、同级派生类以及子类收紧写入权限。[构造检查](../../test/feature/diagnostic-vm.lua#L9227)覆盖嵌套新表、已有表和透传。
 - [ ] 用字段完全相同的 `Player`、`Item` 和 `shape` 类 `HasId` 交换方向。按[目标类型](./v4-design.md#类与普通表的相容性)核对赋值、传参和返回值，包括同类、直接和间接继承、无关类以及子类收紧写入权限。
@@ -512,6 +536,7 @@ Linux x64 在 WSL 的 GCC 13.3 上验证。bee.lua 的 Unix socket 和文件监�
 
 ## 简单泛型与唯一使用位置
 
+- [x] 验证[赋给字段的匿名函数](../../openspec/specs/luacats-function-signatures/spec.md#scenario-赋给字段的匿名函数沿用字段声明的参数)按位置推断形参。覆盖工厂返回值、可选字段、显式注解、歧义和跨文件撤回，并复查 ZL1 两处 `on_event` 悬浮。
 - [x] 验证[挂到类字段后继续填充的局部表](./v4-design.md#挂到类字段后继续填充的局部表)。检查外部脚本写入、嵌套补全、局部读点、显式注解、重绑与撤回写入。
 - [x] 验证[只读形参与空表传参](../../openspec/specs/luacats-function-signatures/spec.md#requirement-只读参数与局部空表的字段读取)。覆盖只读变参、重载、循环与分支、跨文件撤回、标准库和 utility 递归调用。
 - [x] 验证只读形参的直接写入、别名、重绑定、方法、变参、重载及 `@writes`。默认隐藏只读和延迟属性，展开悬浮再显示。

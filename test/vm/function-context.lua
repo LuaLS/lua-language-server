@@ -236,6 +236,11 @@ expectInput(initialized .. [[
 local other = unknown()
 other.work = false
 Child:work(function(input) return input end)
+]], 'Child')
+expectInput(initialized .. [[
+local alias = Child
+alias.work = false
+Child:work(function(input) return input end)
 ]], 'any')
 
 local explicit = initialized:gsub('Parent:work%(callback%)', 'Parent.work(self, callback)') .. [[
@@ -391,6 +396,70 @@ local child = {}
 ---@param input any
 function child:f(input) return input end
 ]], 'any')
+
+do
+    local factory = [[
+---@class EventSink: userdata
+---@field on_event fun(sender: table, event: string, data)
+---@return EventSink
+local function create() end
+local sink = create()
+]]
+    expectInput(factory .. 'sink.on_event = function(sender, input) print(input) end', 'string')
+    expectInput(factory .. 'sink.on_event = function(input, event) print(input) end', 'table')
+    expectInput(factory .. 'sink.on_event = function(sender, event, input) print(input) end', 'any')
+    expectInput(factory .. '---@param input any\nsink.on_event = function(sender, input) print(input) end', 'any')
+    expectInput(factory .. '---@param input boolean\nsink.on_event = function(sender, input) print(input) end', 'boolean')
+    expectInput(factory .. 'sink.on_event = function(sender, input) return input end', 'string')
+    expectInput(factory .. "sink['on_event'] = function(sender, input) print(input) end", 'string')
+    expectInput([[
+---@class Channel<T>
+---@field notify? fun(message: T)
+---@type Channel<integer>
+local channel
+channel.notify = function(input) print(input) end
+]], 'integer')
+    expectInput([[
+---@type { receive: fun(data: string) }
+local channel
+channel.receive = function(input) print(input) end
+]], 'string')
+    expectInput([[
+local sink = {}
+---@param msg integer
+sink.receive = function(msg) end
+sink.receive = function(input) print(input) end
+]], 'any')
+    expectInput([[
+---@class Bus
+---@field receive (fun(data: integer)) | (fun(data: string))
+---@type Bus
+local sink
+sink.receive = function(input) print(input) end
+]], 'any')
+end
+
+do
+    local tree = publish [[
+---@type RemoteBus
+local bus
+bus.emit = function(input) print(input) end
+]]
+    for _, field in ipairs { 'string', 'integer', false, 'string' } do
+        local member = field and ('---@field emit fun(value: {})\n' % { field }) or ''
+        vm:publish('remote.lua', parse('---@class RemoteBus\n' .. member .. 'local bus = {}'))
+        local expected = field or 'any'
+        for node, kind in ipairs(tree.kind) do
+            if kind == 'function' then
+                local fn = vm:evaluate(uri, node)
+                local view = ls.vm.signatureForDisplay(vm, fn)
+                lt.assertEquals(view.parameters[1].type, expected)
+            elseif kind == 'read' and tree.data[node] == 'input' then
+                lt.assertEquals(ls.vm.viewValue(vm:evaluate(uri, node)), expected)
+            end
+        end
+    end
+end
 
 local events = [[
 ---@overload fun(event: 'login', cb: fun(data: integer))

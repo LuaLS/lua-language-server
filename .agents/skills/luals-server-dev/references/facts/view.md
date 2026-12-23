@@ -11,11 +11,27 @@
 - 代码：`script/feature/completion/metadata.lua`、`script/feature/hover/providers.lua`、`script/vm/class-field.lua`、`script/vm/field.lua`。
 - 状态：成立。
 
+## 模块返回类与条件字段（2026-12-23）
+
+- 断言：工厂类型不明时，直接返回的稳定局部变量仍向导入方提供其显式公开类和方法。模块表及子表的具名条件写入不丢失已知字段和定义位置。
+- 证据：在 `8f34a77bc` 上用原配置及 247 份 Lua 源文件独立复现。只把测试的 `_G.Class` 赋值换成局部绑定，44 处导入恢复类名。它们都有直接绑定的类声明，变量没有重绑，文件末尾返回该变量。仅在一个返回点显式断言已声明的类，也能恢复对应的导出类型和方法签名。见[模块导入对照](../../../../docs/diagnostic-history.md#模块导入对照2026-12-23)。
+- 反例：修复前只将另一份引用相同函数的全局赋值局部化，或只将加载包装函数局部化，计时器仍为 `any`。修复后重新绑定的变量不沿用原类，三个无顶层返回的文件仍为 `any`。
+- 代码：`script/vm/global-preference.lua`、`script/vm/semantic.lua`、`script/vm/field.lua`、`test/feature/definition/init.lua`。
+- 状态：成立。保留原全局模拟，在 ZL1 的 68 处导入中恢复 44 个类和一个匿名表。仅编辑被导入文件的回归用例验证了嵌套字段更新。
+
+## 追加数组中的元素删除（2026-12-23）
+
+- 断言：对局部追加数组的数字或动态下标直接赋空值，不会使已有追加点失效。只有删除的局部空表没有元素类型。
+- 证据：`test/feature/hover/flow.lua` 验证直接追加与签名追加、数字下标与循环下标、带括号的空值。`test/feature/diagnostic-vm.lua` 中两次字符串传参通过，传给整数形参仍定位到对应读点。
+- 反例：`test/vm/nonempty-array.lua` 在长度判断后删除首项，指定位置取出的类型仍含空值。具名字段、其他动态写入和显式注解保留原先的处理。
+- 代码：`script/vm/flow-append.lua`。
+- 状态：已在 [ZL1 控制台](../../../../docs/diagnostic-history.md#控制台补全列表删除元素2026-12-23)验证。
+
 ## 追加数组的声明与读点（2026-12-22）
 
 - 断言：未注解的局部空表在声明处预览整个构造过程，读取只合并可达的追加点。记录中未知的成员显示为 `any`，位置型表保留元组下标。
 - 证据：`test/feature/hover/flow.lua`、`test/vm/signature-writes.lua`。Insiders 的 utility 会话中，`doctor.lua` 第 737 行由空表变为 `{ new: any, old: any }[]`，第 743、749 行与第 735 行的函数返回值一致。
-- 反例：首次追加之前读取仍为空表，互斥分支中的局部读取各自保留自己的元素类型。带普通字段、动态键或显式注解的表不覆盖原有类型。
+- 反例：首次追加之前读取仍为空表，互斥分支中的局部读取各自保留自己的元素类型。带普通字段、其他动态键写入或显式注解的表不覆盖原有类型。
 - 代码：`script/vm/flow-append.lua`、`script/vm/array-builder.lua`、`script/feature/hover/providers.lua`。
 - 状态：成立。
 

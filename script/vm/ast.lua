@@ -1272,9 +1272,12 @@ function bindBlock(ast, parent, locals, graph, localCount, localCounter)
             local target = ast.first[statement]
             if classDeclared and target and not graph.definitions[target] then
                 local initializer = graph.fieldWritesByNode[target]?.initializer
-                if ast.kind[target] == 'field' and type(initializer) == 'number' and ast.kind[initializer] == 'table' then
+                if ast.kind[target] == 'field' and type(initializer) == 'number'
+                and (ast.kind[initializer] == 'table' or ls.vm.isCall(ast.kind[initializer])) then
                     graph.classTypes[target] = classDeclared
-                    graph.tableClassBindings[initializer] = target
+                    if ast.kind[initializer] == 'table' then
+                        graph.tableClassBindings[initializer] = target
+                    end
                 elseif graph.globalWrites?[target] or graph.globalFieldWritesByNode?[target]
                 or graph.implicitEnvironmentWrites[target] then
                     graph.classTypes[target] = classDeclared

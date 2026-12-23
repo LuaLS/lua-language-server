@@ -68,6 +68,14 @@
 - 实测：utility 的 `class.lua` 副本中，`M.new` 的类名参数只声明反引号泛型时，第 408 行从 string 变为 never，第 416 行得到 Class.Base。加入 table 分支后，Insiders 第 408 行为 table，第 416 行为 Class.Base | table，第 417 行的 config 为 any。副本传入已知类名 Sample 时，两种签名的返回值分别为 Sample | function 和 any | function，联合内的泛型推断仍待核对。
 - 代码：`script/vm/semantic.lua` 只在签名比较成功且交集为空时核对输入声明，跨调用只保留非空性的读点不使用此规则。
 
+## 捕获变量在直接赋值后的非空性
+
+- 断言：闭包把非空工厂的返回值直接赋给有可空注解的捕获变量，紧随其后的读取不带 `nil`，声明和其他闭包入口仍可空。
+- 反例：调用能清空该变量的函数后，或工厂本身可能返回空值时，仍报告判空警告。
+- 证据：`test/feature/diagnostic/nil-field.lua` 中 `current`、`cleared`、`optional` 三处读取仅后两处报告。ZL1 两处计时器创建后的直接调用见[诊断记录](../../../../docs/diagnostic-history.md#闭包内直接赋值后读取计时器)。
+- 代码：`script/vm/flow.lua`、`script/vm/flow-sources.lua`、`script/vm/semantic.lua`。
+- 状态：成立。
+
 ## 捕获变量在普通调用后的非空性（2026-12-22）
 
 - 断言：已判空或已赋表的捕获变量经过普通调用仍排除 `nil`。可空布尔值判真后经过调用只保留 `boolean`。在其他位置声明清空函数不会影响此处。

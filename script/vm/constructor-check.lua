@@ -8,92 +8,168 @@ local M = {}
 ---@field cause? VM.FieldMismatch
 ---@field forbiddenKey? true
 
+---@alias VM.LiteralBase 'integer' | 'string'
+
 ---@param target? VM.Value
+---@param base VM.LiteralBase
 ---@return boolean
-local function integerClass(target)
+local function derivedClass(target, base)
     local abstract = ls.vm.asType(target)
-    return abstract?.classes ~= nil and not abstract?.prototype and ls.vm.primitiveBase(target) == 'integer'
+    return abstract?.classes ~= nil and not abstract?.prototype and ls.vm.primitiveBase(target) == base
 end
 
---- 识别整数字面量和由它直接初始化的显式局部常量。
 ---@param ast LuaParser.Ast
 ---@param node integer
----@param value? VM.Value
----@param graph? VM.Graph
----@return boolean
-function M.isInteger(ast, node, value, graph)
-    while ast.kind[node] == 'paren' do node = ast.first[node] end
-    if ast.kind[node] == 'read' then
-        local declaration = graph?.definitions[node]
-        if not declaration or not graph.constantLocals[declaration] or graph.reassignedLocals[declaration] then
-            return false
-        end
-        if math.type(value) ~= 'integer' then
-            local abstract = ls.vm.asType(value)
-            if abstract?.type ~= 'integer' or abstract.classes or abstract.aliases then return false end
-        end
-        local initializer = graph.declaredInitializers[declaration]
-        if not initializer then return false end
-        node = initializer
-        while ast.kind[node] == 'paren' do node = ast.first[node] end
-    elseif math.type(value) ~= 'integer' then
-        return false
-    end
+---@return VM.LiteralBase?
+local function literalBase(ast, node)
+    if ast.kind[node] == 'string' then return 'string' end
     if ast.kind[node] == 'unary' and ast.data[node] == '-' then
         node = ast.first[node]
         while ast.kind[node] == 'paren' do node = ast.first[node] end
     end
-    return ast.kind[node] == 'integer' and not ast.numberSuffixes[node]
+    if ast.kind[node] == 'integer' and not ast.numberSuffixes[node] then return 'integer' end
+    return nil
 end
 
---- 判断整数派生类或其联合是否接受直接写出的整数。
+---@param ast LuaParser.Ast
+---@param node integer
+---@param value? VM.Value
+---@param graph? VM.Graph
+---@return VM.LiteralBase?
+local function directLiteral(ast, node, value, graph)
+    local constant = ast.kind[node] == 'read'
+    if constant then
+        local declaration = graph?.definitions[node]
+        if not declaration or not graph.constantLocals[declaration] or graph.reassignedLocals[declaration] then
+            return nil
+        end
+        local initializer = graph.declaredInitializers[declaration]
+        if not initializer then return nil end
+        node = initializer
+        while ast.kind[node] == 'paren' do node = ast.first[node] end
+    end
+    local base = literalBase(ast, node)
+    if not base then return nil end
+    if base == 'integer' and math.type(value) == 'integer' or base == 'string' and type(value) == 'string' then
+        return base
+    end
+    if constant then
+        local abstract = ls.vm.asType(value)
+        if abstract?.type == base and not abstract.classes and not abstract.aliases then return base end
+    end
+    return nil
+end
+
+--- 识别构造派生类的字面量来源，保留短路表达式中仍须检查的左侧真值。
+---@param vm VM
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param node integer
+---@param value? VM.Value
+---@return VM.LiteralBase? base
+---@return VM.Value? remaining
+function M.literalSource(vm, uri, ast, node, value)
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    local graph = vm.graphs[uri]
+    if ast.kind[node] ~= 'binary' or ast.data[node] ~= 'or' and ast.data[node] ~= '||' then
+        return directLiteral(ast, node, value, graph)
+    end
+    local left = ast.first[node]
+    local right = ast.next[left]
+    while ast.kind[right] == 'paren' do right = ast.first[right] end
+    local base = literalBase(ast, right)
+    if not base and (ast.kind[right] ~= 'read' or not graph?.constantLocals[graph.definitions[right]]) then
+        return nil
+    end
+    local input, complete = vm:evaluate(uri, left)
+    if not complete then return nil end
+    local _, fallsBack = ls.vm.filterTruth(input, false)
+    if not fallsBack then return nil end
+    if not base then
+        local fallback, known = vm:evaluate(uri, right)
+        if not known then return nil end
+        base = directLiteral(ast, right, fallback, graph)
+        if not base then return nil end
+    end
+    local kept, present = ls.vm.filterTruth(input, true)
+    if present then return base, kept end
+    if present == false then return base end
+    return nil
+end
+
+--- 仅当左侧真值唯一确定派生类时，用它构造右侧的字面量兜底。
+---@param ast LuaParser.Ast
+---@param node integer
+---@param value? VM.Value
 ---@param target? VM.Value
+---@param graph? VM.Graph
 ---@return boolean
-function M.acceptsInteger(target)
+function M.acceptsFallback(ast, node, value, target, graph)
+    local class = ls.vm.asType(target)
+    if not class?.classes and not class?.aliases then return false end
+    while ast.kind[node] == 'paren' do node = ast.first[node] end
+    local base = directLiteral(ast, node, value, graph)
+    if not base then return false end
+    local expanded, complete = ls.vm.expandAliases(target)
+    return complete and derivedClass(expanded, base)
+end
+
+--- 判断目标类型中是否有继承对应基础类型的类。
+---@param target? VM.Value
+---@param base VM.LiteralBase
+---@return boolean
+function M.acceptsLiteral(target, base)
     local expanded, complete = ls.vm.expandAliases(target)
     if not complete then return false end
     local union = ls.vm.asUnion(expanded)
-    if not union then return integerClass(expanded) end
+    if not union then return derivedClass(expanded, base) end
     for index = 1, union.n do
-        if integerClass(union[index]) then return true end
+        if derivedClass(union[index], base) then return true end
     end
     return false
 end
 
 ---@param target? VM.Value
----@return boolean
+---@return 'class'|'shape'|nil
 local function tableClass(target)
     local class = ls.vm.asType(target)
-    return class?.classes ~= nil and not ls.vm.classAttribute(class, 'shape')
-       and ls.vm.primitiveBase(class) == 'table'
+    if not class?.classes or ls.vm.primitiveBase(class) ~= 'table' then return nil end
+    return ls.vm.classAttribute(class, 'shape') and 'shape' or 'class'
 end
 
 ---@param target? VM.Value
----@return boolean
-local function acceptsTable(target)
+---@return 'class'|'shape'|nil
+local function tableTarget(target)
     local expanded, complete = ls.vm.expandAliases(target)
-    if not complete then return false end
+    if not complete then return nil end
     local union = ls.vm.asUnion(expanded)
     if not union then return tableClass(expanded) end
+    local shape
     for _, member in union:each() do
-        if tableClass(member) then return true end
+        local kind = tableClass(member)
+        if kind == 'class' then return kind end
+        if kind == 'shape' then shape = kind end
     end
-    return false
+    return shape
 end
 
---- 识别本函数新建局部表第一次赋给具体类的读点。
+--- 读取局部表在当前位置的字段，只有首次登记到具体类时允许分步构造。
 ---@param vm VM
 ---@param uri Uri
 ---@param node integer
 ---@param value table
 ---@param target? VM.Value
----@param assigned table<integer, true>
+---@param comparisons table
 ---@return table?
 ---@return table<any, integer>?
-function M.localTable(vm, uri, node, value, target, assigned)
+---@return boolean? constructing
+function M.localTable(vm, uri, node, value, target, comparisons)
+    local assigned = comparisons.classAssignments
+    local origin = vm.tableSources[value]
+    if not assigned and not origin then return nil end
     local graph = vm.graphs[uri]
     local declaration = graph?.definitions[node]
-    if not graph or not declaration or assigned[declaration]
+    if not graph or not declaration
     or graph.localOwners[declaration] ~= graph.readOwners[node]
     or graph.reassignedLocals[declaration] or graph.capturedWrites[declaration]
     or graph.classTypes[declaration] then
@@ -103,8 +179,15 @@ function M.localTable(vm, uri, node, value, target, assigned)
     local init = graph.declaredInitializers[declaration]
     if type(init) ~= 'number' then return nil end
     while ast.kind[init] == 'paren' do init = ast.first[init] end
-    if ast.kind[init] ~= 'table' or not acceptsTable(target) then return nil end
+    if ast.kind[init] ~= 'table' then return nil end
+    local kind = tableTarget(target)
+    if not kind then return nil end
+    local constructing = kind == 'class' and assigned and not assigned[declaration]
+    if not constructing and kind == 'class' and not comparisons.structuralClasses and not comparisons.returnSlot then
+        return nil
+    end
     if graph.declaredTypes[declaration] then
+        if not constructing then return nil end
         local declared = ls.vm.asType(ls.vm.expandAliases(value))
         if not declared or declared.prototype then return nil end
         if declared.classes then
@@ -113,12 +196,12 @@ function M.localTable(vm, uri, node, value, target, assigned)
             return nil
         end
         assigned[declaration] = true
-        return declared
+        return declared, nil, true
     end
-    local origin = vm.tableSources[value]
     if not origin or origin.node ~= init or origin.uri ~= uri or getmetatable(value) then return nil end
-    assigned[declaration] = true
-    return vm:withEvaluation(ls.vm.constructionAtRead, uri, node, value)
+    if constructing then assigned[declaration] = true end
+    local fields, written = vm:withEvaluation(ls.vm.constructionAtRead, uri, node, value)
+    return fields, written, constructing
 end
 
 ---@param seen table
@@ -158,7 +241,11 @@ function M.field(compare, source, key, value, expected, strict, seen, depth)
         return compare(value, expected, strict, seen, depth)
     end
     local ast = seen.ast
-    if M.isInteger(ast, node, value, seen.graph) and M.acceptsInteger(expected) then return true end
+    local base, kept = M.literalSource(seen.vm, seen.uri, ast, node, value)
+    if base and M.acceptsLiteral(expected, base) then
+        if kept == nil then return true end
+        value = kept
+    end
     local child = node
     while ast.kind[child] == 'paren' do child = ast.first[child] end
     if ast.kind[child] == 'table' and type(value) == 'table' and seen.sources[value]?.node == child then

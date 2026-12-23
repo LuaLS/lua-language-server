@@ -156,3 +156,73 @@ end
     lt.assertEquals(refs[1].uri, source)
     scope.vm:publish(source, nil)
 end)
+
+for _, factory in ipairs { 'Create', 'unknownFactory' } do
+    local code = [[
+---@type any
+local unknownFactory
+---@class LocalService
+local M = ]] .. factory .. [[('LocalService')
+
+---@param id integer
+---@return string
+function M.lookup(id) end
+---@return integer
+function M:count() end
+
+function M.run()
+    local name = M.lookup(1)
+    local count = M:count()
+    M.lookup('bad')
+    return name, count
+end
+return M
+]]
+    TEST_FRAME(code, function (_, uri, scope)
+        local first = scope.uri / 'first.lua'
+        local second = scope.uri / 'second.lua'
+        local original <close> = ls.file.setServerText(first, 'function Create(name) return {} end')
+        local mock <close> = ls.file.setServerText(second, 'function Create(name) return nil end')
+        assert(scope:awaitSnapshot(first))
+        assert(scope:awaitSnapshot(second))
+        ---@async
+        local function expect(at, label)
+            local pos = assert(code:find(at, 1, true))
+            local hover = assert(ls.feature.hover(uri, pos))
+            assert(hover.value:find(label, 1, true), factory .. ' ' .. hover.value)
+            return pos
+        end
+        local pos = expect('lookup(1)', 'integer')
+        local detail
+        for _, item in ipairs(ls.feature.completion(uri, pos - 1)) do
+            if item.filterText == 'lookup' then detail = item.detail end
+        end
+        assert(detail and detail:find('id: integer', 1, true), detail)
+        expect('count =', 'integer')
+        expect('name =', 'string')
+        local definitions = ls.feature.definition(uri, pos)
+        lt.assertEquals(#definitions, 1)
+        lt.assertEquals(definitions[1].uri, uri)
+        local errors = {}
+        for _, d in ipairs(ls.feature.diagnostic(uri)) do
+            if d.code == 'type-param-mismatch' then
+                errors[#errors+1] = code:sub(d.start + 1, d.finish)
+            end
+        end
+        lt.assertEquals(errors, { "'bad'" })
+        scope.vm:publish(first, nil)
+        scope.vm:publish(second, nil)
+    end)
+end
+
+TEST_FRAME([[
+---@return { id: integer }
+local function create() end
+---@class KnownResult
+local M = create()
+return M.id
+]], function (_, uri, scope)
+    local value, complete = scope.vm:getMainReturn(uri)
+    lt.assertEquals(complete, true)
+    lt.assertEquals(ls.vm.viewValue(value), 'integer')
+end)

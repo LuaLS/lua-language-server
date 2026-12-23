@@ -8,7 +8,7 @@
 ---@field contextArgument? integer # 仅用其他实参确定此位置的回调签名
 ---@field arguments VM.ValuePack
 ---@field tableLiterals table<integer, true?>
----@field integerLiterals? table<integer, true>
+---@field literalBases? table<integer, VM.LiteralBase>
 ---@field tableValueNodes table<table, integer>
 
 local constructor = require 'vm.constructor-check'
@@ -852,7 +852,7 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
     local tableValueNodes = {}
     local arguments = { n = 0 }
     local tableLiterals = {}
-    local integerLiterals
+    local literalBases
     if ast.kind[callee] == 'method' or ast.kind[callee] == 'safe-method' then
         local receiverNode = assert(ast.first[callee])
         local receiver, complete = ls.vm.evaluateNode(context, uri, receiverNode)
@@ -904,9 +904,10 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
                 arguments.variadic = true
             end
             tableLiterals[arguments.n] = isTableLiteral(ast, argument)
-            if constructor.isInteger(ast, argument, value, context.vm.graphs[uri]) then
-                integerLiterals = integerLiterals or {}
-                integerLiterals[arguments.n] = true
+            local base, kept = constructor.literalSource(context.vm, uri, ast, argument, value)
+            if base and kept == nil then
+                literalBases = literalBases or {}
+                literalBases[arguments.n] = base
             end
             recordTableValue(ast, tableValueNodes, value, argument)
         end
@@ -918,7 +919,7 @@ function ls.vm.evaluateCallArguments(context, uri, ast, callee, incompleteArgume
     return {
         arguments = arguments,
         tableLiterals = tableLiterals,
-        integerLiterals = integerLiterals,
+        literalBases = literalBases,
         tableValueNodes = tableValueNodes,
     }, true
 end
@@ -986,10 +987,10 @@ end
 ---@param strict? boolean
 ---@param contextArgument? integer
 ---@param nonEmpty? table<integer, true>
----@param integerLiterals? table<integer, true>
+---@param literalBases? table<integer, VM.LiteralBase>
 ---@return boolean
 ---@return VM.ArgumentMatch special
-local function matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument, nonEmpty, integerLiterals)
+local function matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument, nonEmpty, literalBases)
     local special = {}
     local count = arguments.n
     if arguments.variadic then
@@ -1044,7 +1045,8 @@ local function matchesArguments(signature, arguments, checkExpression, resolveGe
                     compatible, requiresNonEmpty = checkExpression(signature, parameter, member, proven)
                     if compatible == false then goto nextMember end
                 end
-                local forward = not strict and integerLiterals?[index] and constructor.acceptsInteger(expected)
+                local base = not strict and literalBases?[index]
+                local forward = base and constructor.acceptsLiteral(expected, base)
                              or ls.vm.canCast(member, expected)
                 if forward == true then
                     matched = true
@@ -1200,9 +1202,9 @@ end
 ---@param incompleteTail? boolean
 ---@param contextArgument? integer
 ---@param nonEmpty? table<integer, true>
----@param integerLiterals? table<integer, true>
+---@param literalBases? table<integer, VM.LiteralBase>
 ---@return VM.Signature[]?
-local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric, strict, incompleteTail, contextArgument, nonEmpty, integerLiterals)
+local function selectOverloadSignatures(signatures, arguments, checkExpression, resolveGeneric, strict, incompleteTail, contextArgument, nonEmpty, literalBases)
     local feasible = {}
     local argumentMin = arguments.variadic and arguments.n - 1 or arguments.n
     for _, signature in ipairs(signatures) do
@@ -1222,7 +1224,7 @@ local function selectOverloadSignatures(signatures, arguments, checkExpression, 
     local specialBySignature = {}
     for _, signature in ipairs(feasible) do
         if #feasible > 8 and differentLiteral(signature, arguments, contextArgument) then goto continue end
-        local matched, special = matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument, nonEmpty, integerLiterals)
+        local matched, special = matchesArguments(signature, arguments, checkExpression, resolveGeneric, strict, contextArgument, nonEmpty, literalBases)
         if matched then
             candidates[#candidates+1] = signature
             specialBySignature[signature] = special
@@ -1399,7 +1401,7 @@ function ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, signature
     end
     local selected = selectOverloadSignatures(
         projected or signatures, call.arguments, checkExpression, resolveGeneric, strict, call.incompleteTail,
-        call.contextArgument, context.vm.graphs[uri]?.flowReads[callee]?.nonEmptyArguments, call.integerLiterals
+        call.contextArgument, context.vm.graphs[uri]?.flowReads[callee]?.nonEmptyArguments, call.literalBases
     )
     if originals and selected then
         for index, signature in ipairs(selected) do
@@ -1490,7 +1492,7 @@ local function evaluateCallParameterValues(context, uri, ast, callNode, argument
             incompleteTail = incompleteArgument == arguments.n,
             arguments = arguments,
             tableLiterals = call.tableLiterals,
-            integerLiterals = call.integerLiterals,
+            literalBases = call.literalBases,
             tableValueNodes = call.tableValueNodes,
         }
         for _, group in ipairs(groups) do
@@ -1599,7 +1601,7 @@ local function evaluateCallableValue(context, uri, ast, callee, callable, call)
             local selected = ls.vm.selectCallOverloadSignatures(context, uri, ast, callee, overloads, {
                 arguments = alternative,
                 tableLiterals = call.tableLiterals,
-                integerLiterals = call.integerLiterals,
+                literalBases = call.literalBases,
                 tableValueNodes = call.tableValueNodes,
             })
             if not selected then
@@ -1620,7 +1622,7 @@ local function evaluateCallableValue(context, uri, ast, callee, callable, call)
                 {
                     arguments = alternative,
                     tableLiterals = call.tableLiterals,
-                    integerLiterals = call.integerLiterals,
+                    literalBases = call.literalBases,
                     tableValueNodes = call.tableValueNodes,
                 }
             )

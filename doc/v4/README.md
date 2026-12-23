@@ -59,7 +59,7 @@
 | `diagnostics.groupSeverity`、`diagnostics.groupFileStatus` | 旧组配置从 VS Code 设置页移除，目录配置仍可读取。改用 `diagnostics.severity`、`diagnostics.neededFileStatus`，按 ID 或通配符配置 |
 | `type.inferParamType` | 可确定的参数类型统一推断，显式 `@param` 优先 |
 | `type.maxUnionVariants`、`type.inferTableSize` | 推断上限由引擎管理，旧值不再影响结果 |
-| `type.checkTableShape` | 按目标类型决定。需要按字段匹配时使用记录类型或 `shape` 类 |
+| `type.checkTableShape` | 普通表默认按字段匹配类。需要类身份检查时启用 `type.strictClassCheck` |
 | `runtime.plugin`、`runtime.pluginArgs` | 不加载 V3 插件。参见[插件和第三方库](#插件和第三方库) |
 | `workspace.checkThirdParty`、`workspace.userThirdParty` | 不再按关键词检测库。通过 `workspace.library` 显式挂载 |
 | `addonRepositoryPath` | 仅客户端或启动配置可指定 Addon 根目录。见 [Addon](configuration.md#addon) |
@@ -69,7 +69,7 @@
 
 ## 类型和声明
 
-- **类与表**。直接构造的表可按参数要求初始化。已有普通表不能仅凭字段相同传给普通类。普通类检查声明身份、继承和泛型实参。只关心字段时使用 [`shape`](type-system.md#类和普通表)。同名类声明会合并，迁移时应修改原声明。
+- **类与表**。普通表和 `shape` 默认可以按字段匹配以表为实例的类。启用 `type.strictClassCheck` 后，已有值需要相应的类身份。普通类之间始终检查继承和泛型实参。表示协议时使用 [`shape`](type-system.md#类和普通表)。同名类声明会合并，迁移时应修改原声明。
 - **函数类型**。在 `@type` 等可包含多个类型的位置，用括号标明一个函数的多个返回项。下例中 `count` 的类型为 `integer`。省略括号后，第二项可能被解析为另一个变量的类型。
 - **重载和版本**。字面量匹配影响重载选择，参数数量相同的调用可能选择不同签名。标准库签名按版本区分。先核对 `runtime.version`，再检查选项和实参。第三方库使用 [`runtime.libraryVersions`](type-system.md#给第三方库标明版本)。
 

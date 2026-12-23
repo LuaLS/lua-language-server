@@ -1171,6 +1171,37 @@ local function expectReadTypes(code, expected, options, name)
     lt.assertEquals(index, #expected, code)
 end
 
+for _, case in ipairs {
+    { 'value + item.score', 'integer | nil' },
+    { '1', 'integer' },
+} do
+    expectReadTypes(([[
+---@param value integer?
+local function run(value, items)
+    return function ()
+        if not value then
+            value = 0
+            for _, item in ipairs(items) do
+                value = {}
+            end
+            value = value // 3
+        end
+        local after = value
+        return after
+    end
+end
+]]) % { case[1] }, { case[2] }, nil, 'after')
+end
+
+expectFieldReturnType([[
+---@type { score: integer? }
+local item
+for i = 1, 3 do
+    item.score = item.score + i
+end
+return item.score
+]], 'integer | nil')
+
 do
     local function checkSetter(setter, expected)
         expectReadTypes([[

@@ -3,6 +3,7 @@
 ## Unreleased
 
 * `FIX` Fixed missing method completions for function aliases and missing instance fields in hovers.
+* `FIX` Fixed missing standard libraries in multi-root workspaces and a stack overflow during diagnostics.
 
 ## 4.0.1 (Preview)
 `2026-12-22`

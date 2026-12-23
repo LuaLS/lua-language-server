@@ -271,6 +271,9 @@ API.generated = {}
 ---@type table<Uri, string>
 local toolSources = {}
 
+---@type table<string, Task>
+local generating = {}
+
 --- 按生成路径和完整内容核对提供内置元编程别名的源码。
 ---@param uri Uri
 ---@param text string
@@ -303,27 +306,43 @@ function API.compile(version, language, encoding, builtin)
         end
         key = key .. ' ' .. tostring(hash)
     end
-    local sourceDir = ls.env.ROOT_URI / 'meta' / 'template'
     local targetDir = ls.uri.normalize(ls.env.META_URI / key)
 
     if API.compiled[key] then
         return targetDir
     end
-    API.compiled[key] = true
+    local task = generating[key]
+    if not task then
+        task = ls.task.create()
+        generating[key] = task
+        task:executeSync(function ()
+            local release <close> = ls.gc.node(function () generating[key] = nil end)
+            API.compiled[key] = builder:generate(targetDir)
+        end)
+    end
+    task:await()
+    return targetDir
+end
 
+--- 完成整套标准库的生成后再发布文件清单和版本信息。
+---@async
+---@param targetDir Uri
+---@return boolean
+function M:generate(targetDir)
+    local sourceDir = ls.env.ROOT_URI / 'meta' / 'template'
     local sourceFiles = ls.afs.getChilds(sourceDir)
     if not sourceFiles then
         log.error('Failed to read meta template:', sourceDir)
-        return targetDir
+        return false
     end
 
-    local files = {}
-    API.generated[targetDir] = files
-    API.unavailable[targetDir] = builder.unavailable
+    local files, tools = {}, {}
+    local complete = true
     for _, sourceFile in ipairs(sourceFiles) do
         local fileName = ls.fs.relative(sourceFile, sourceDir)
         if not fileName then
             log.error('Failed to resolve meta template path:', sourceFile)
+            complete = false
             goto continue
         end
         local targetFile = targetDir / fileName
@@ -331,26 +350,32 @@ function API.compile(version, language, encoding, builtin)
         local content = ls.afs.read(sourceFile)
         if not content then
             log.error('Failed to read meta template file:', sourceFile)
+            complete = false
             goto continue
         end
 
-        builder.library = fileName:gsub('^/+', ''):gsub('%.lua$', '')
-        local compiledContent = builder:compileFile(content)
-        if toolLibraries[builder.library] then
-            toolSources[targetFile] = compiledContent
+        self.library = fileName:gsub('^/+', ''):gsub('%.lua$', '')
+        local compiledContent = self:compileFile(content)
+        -- 多个服务与项目测试共享标准库目录。避免重复写入触发其他工作区的文件监听。
+        if ls.afs.read(targetFile) ~= compiledContent and not ls.afs.write(targetFile, compiledContent) then
+            log.error('Failed to write meta file:', targetFile)
+            complete = false
+            goto continue
+        end
+        if toolLibraries[self.library] then
+            tools[targetFile] = compiledContent
         end
         if compiledContent ~= '' then
             files[#files+1] = targetFile
-        end
-        -- 多个服务与项目测试共享标准库目录。避免重复写入触发其他工作区的文件监听。
-        if ls.afs.read(targetFile) ~= compiledContent then
-            ls.afs.write(targetFile, compiledContent)
         end
 
         ::continue::
     end
 
-    return targetDir
+    for uri, text in pairs(tools) do toolSources[uri] = text end
+    API.generated[targetDir] = files
+    API.unavailable[targetDir] = self.unavailable
+    return complete
 end
 
 return API

@@ -1200,6 +1200,37 @@ local function evaluateWrittenRecord(context, uri, nodeId, fieldKey)
     return value, complete, skip
 end
 
+---@param context VM.Evaluation
+---@param uri Uri
+---@param nodeId integer
+---@param fieldKey? string
+---@return VM.Value?
+---@return boolean
+local function evaluateRead(context, uri, nodeId, fieldKey)
+    local value, complete, skip = evaluateWrittenRecord(context, uri, nodeId, fieldKey)
+    if not complete then return value, false end
+    local vm = context.vm
+    if vm.graphs[uri]?.implicitMethodReads[nodeId] then
+        local class = ls.vm.asType(value)
+        if class then value = ls.vm.instanceView(class) end
+    end
+    if skip then return value, true end
+    return narrowRead(vm, uri, assert(vm:getGraph(uri)), nodeId, value)
+end
+
+---@param context VM.Evaluation
+---@param uri Uri
+---@param ast LuaParser.Ast
+---@param nodeId integer
+---@return VM.Value?
+---@return boolean
+local function evaluateFieldRead(context, uri, ast, nodeId)
+    local value, complete, _, skip = ls.vm.evaluateField(context, uri, ast, nodeId)
+    if not complete or skip then return value, complete end
+    local vm = context.vm
+    return narrowRead(vm, uri, assert(vm:getGraph(uri)), nodeId, value)
+end
+
 --- 在当前上下文中求指定节点的值，可选取指定返回槽位。
 ---@param context VM.Evaluation
 ---@param uri Uri
@@ -1250,13 +1281,10 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
         end
         context.active[uri] = active
         active[nodeId] = true
-        local ok, value, complete, _, skipNarrowing = pcall(ls.vm.evaluateField, context, uri, ast, nodeId)
+        local ok, value, complete = pcall(evaluateFieldRead, context, uri, ast, nodeId)
         active[nodeId] = nil
         if not ok then
             error(value, 0)
-        end
-        if complete and not skipNarrowing then
-            value, complete = narrowRead(self, uri, assert(self:getGraph(uri)), nodeId, value)
         end
         if complete and value ~= nil then
             local values = self.values[uri] or {}
@@ -1291,19 +1319,11 @@ function ls.vm.evaluateNode(context, uri, nodeId, returnIndex, fieldKey)
     end
     context.active[uri] = active
     active[nodeId] = true
-    local evaluate = kind == 'read' and evaluateWrittenRecord or evaluateInitializer
-    local ok, value, complete, skipNarrowing = pcall(evaluate, context, uri, nodeId, fieldKey)
+    local evaluate = kind == 'read' and evaluateRead or evaluateInitializer
+    local ok, value, complete = pcall(evaluate, context, uri, nodeId, fieldKey)
     active[nodeId] = nil
     if not ok then
         error(value, 0)
-    end
-    if complete and kind == 'read' and self.graphs[uri]?.implicitMethodReads[nodeId] then
-        local class = ls.vm.asType(value)
-        if class then value = ls.vm.instanceView(class) end
-    end
-    if complete and kind == 'read' and not skipNarrowing then
-        local graph = assert(self:getGraph(uri))
-        value, complete = narrowRead(self, uri, graph, nodeId, value)
     end
     if complete and value ~= nil and not fieldKey then
         values = self.values[uri] or {}

@@ -396,14 +396,29 @@ end
 
 do
     local builder = require 'scope.meta-builder'
-    local restricted = builder.compile('Lua 5.5', 'auto', 'utf-8', {
+    local policy = {
         debug = 'disable',
         ['os.execute'] = 'disable',
         ['os.exit'] = 'deprecated',
         math = 'deprecated',
         ['math.floor'] = 'disable',
         ['math.ceil'] = 'enable',
-    })
+    }
+    ---@async
+    local function compile()
+        local dir = builder.compile('Lua 5.5', 'auto', 'utf-8', policy)
+        local files = builder.generated[dir]
+        return { dir = dir, files = files, count = files and #files, unavailable = builder.unavailable[dir] }
+    end
+    local results = ls.await.waitAll { compile, compile }
+    local restricted = results[1][2].dir
+    for _, result in ipairs(results) do
+        local loaded = result[2]
+        assert(result[1] and loaded.dir == restricted)
+        assert(loaded.files and loaded.files == builder.generated[restricted])
+        lt.assertEquals(loaded.count, #builder.generated[restricted])
+        assert(loaded.unavailable and loaded.unavailable == builder.unavailable[restricted])
+    end
     local ordinary = builder.compile('Lua 5.5', 'auto', 'utf-8')
     assert(restricted ~= ordinary)
     local mathText = assert(ls.fs.read(restricted / 'math.lua'))

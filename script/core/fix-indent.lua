@@ -65,7 +65,7 @@ local function getIndent(state, row)
     return indent
 end
 
----@param state parser.state
+---@param state parser.file.state
 ---@param pos integer
 ---@return parser.object
 local function getBlock(state, pos)

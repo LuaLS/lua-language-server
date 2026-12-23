@@ -130,6 +130,7 @@ function mt:resolve(uri, args)
             return
         end
         if object.type == 'doc.type.array' then
+            ---@cast object parser.object
             -- If the argument contains a doc.type.sign (generic class like
             -- list<T> extending { [integer]: V }), resolve element type
             -- exclusively through class generic map. This directly maps
@@ -185,6 +186,7 @@ function mt:resolve(uri, args)
                         -- ---@field [integer]: number -> T[]
                         ---@cast n vm.global
                         vm.getClassFields(uri, n, vm.declareGlobal('type', 'integer'), function (field)
+                            ---@cast object parser.doc.type.array
                             resolve(object.node, vm.compileNode(field.extends))
                         end)
                     elseif n.type == 'table' and #n >= 1 then
@@ -235,6 +237,7 @@ function mt:resolve(uri, args)
             return
         end
         if object.type == 'doc.type.function' then
+            ---@cast object parser.doc.type.function
             for i, arg in ipairs(object.args) do
                 if arg.extends then
                     for n in node:eachObject() do

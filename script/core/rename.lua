@@ -214,7 +214,7 @@ end
 
 ---@async
 local function ofGlobal(source, newname, callback)
-    local key = guide.getKeyName(source)
+    local key = source[1]
     if not key then
         return
     end

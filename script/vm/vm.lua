@@ -22,7 +22,7 @@ function m.getSpecial(source)
 end
 
 ---@param source parser.object
----@return string?
+---@return (string|number|boolean)?
 function m.getKeyName(source)
     if not source then
         return nil

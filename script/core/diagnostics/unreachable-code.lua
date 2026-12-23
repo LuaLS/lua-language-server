@@ -9,14 +9,16 @@ local define = require 'proto.define'
 ---@return boolean
 local function allLiteral(source)
     local result = true
-    guide.eachSource(source, function (src)
-        if  src.type ~= 'unary'
-        and src.type ~= 'binary'
-        and not guide.isLiteral(src) then
-            result = false
-            return false
-        end
-    end)
+    guide.eachSource(source,
+        ---@return false?
+        function (src)
+            if  src.type ~= 'unary'
+            and src.type ~= 'binary'
+            and not guide.isLiteral(src) then
+                result = false
+                return false
+            end
+        end)
     return result
 end
 

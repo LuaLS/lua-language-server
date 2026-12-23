@@ -15,6 +15,7 @@ local function getDocReturns(func)
     if func.bindDocs then
         for _, doc in ipairs(func.bindDocs) do
             if doc.type == 'doc.return' then
+                ---@cast doc parser.doc.return
                 for _, ret in ipairs(doc.returns) do
                     returns[ret.returnIndex]:merge(vm.compileNode(ret))
                 end

@@ -223,5 +223,5 @@ end
 return function ()
     local self = setmetatable({}, mt)
     self:reset()
-    return self
+    return self --[[@as linked-table]]
 end

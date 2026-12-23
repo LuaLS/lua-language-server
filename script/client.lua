@@ -12,9 +12,16 @@ local inspect   = require 'inspect'
 local jsone     = require 'json-edit'
 local jsonc     = require 'jsonc'
 
+---@class client
+---@field _client? string
+---@field _isvscode? boolean
+---@field _offsetEncoding? 'utf-8'|'utf-16'
+---@field _ready? true
 local m = {}
 m._eventList = {}
 
+---@param newClient? string
+---@return string? # 当前客户端名称；设置名称时无返回值。
 function m.client(newClient)
     if newClient then
         m._client = newClient
@@ -44,6 +51,19 @@ function m.getOption(name)
     local option = m.info.initializationOptions[name]
     nonil.disable()
     return option
+end
+
+---@return boolean? # nil when the client does not manage workspace trust.
+function m.getWorkspaceTrust()
+    local trusted = m.getOption('workspaceTrusted')
+    if trusted ~= nil then
+        return trusted == true
+    end
+    -- Older clients sent trustByClient even in Restricted Mode.
+    if m.getOption('trustByClient') then
+        return false
+    end
+    return nil
 end
 
 function m.getAbility(name)

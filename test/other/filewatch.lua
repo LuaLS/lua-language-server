@@ -14,6 +14,7 @@ fsu.saveFile(path / 'test.txt', 'test')
 
 local events
 fw.event(function (ev, filename)
+    ---@cast events string[][]
     events[#events+1] = {ev, filename}
 end)
 

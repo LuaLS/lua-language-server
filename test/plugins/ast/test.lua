@@ -2,6 +2,22 @@ local parser  = require 'parser'
 local guide   = require 'parser.guide'
 local helper  = require 'plugins.astHelper'
 
+do
+    local previous = parser.compile('local previous', 'Lua', 'Lua 5.4')
+    parser.luadoc(previous)
+
+    local invalid = parser.compile('local value', 'Lua', 'Lua 5.4')
+    helper.addDoc(invalid.ast, invalid.ast[1], 'class', '')
+    assert(#invalid.errs == 1 and invalid.errs[1].type == 'LUADOC_MISS_CLASS_NAME')
+    assert(#previous.errs == 0)
+
+    local valid = parser.compile('local value', 'Lua', 'Lua 5.4')
+    local doc = helper.addDoc(valid.ast, valid.ast[1], 'type', 'string')
+    assert(doc and doc.type == 'doc.type')
+    parser.luadoc(valid)
+    assert(valid.ast[1].bindDocs[1] == doc)
+end
+
 ---@diagnostic disable: await-in-sync
 ---@param ... function checkers
 local function TestPlugin(script, plugin, ...)
@@ -42,7 +58,7 @@ local function plugin_AddClass(uri, ast)
         if not classnameNode then
             return
         end
-        local classname = guide.getKeyName(classnameNode)
+        local classname = classnameNode[1]
         if classname then
             helper.addClassDoc(ast, classnameNode, classname)
         end
@@ -96,7 +112,7 @@ local function plugin_AddMultipleDocs(uri, ast)
         if not classnameNode then
             return
         end
-        local classname = guide.getKeyName(classnameNode)
+        local classname = classnameNode[1]
         if classname then
             local group = {}
             helper.addClassDoc(ast, classnameNode, classname, group)

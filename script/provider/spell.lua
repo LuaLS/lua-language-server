@@ -7,6 +7,8 @@ local fs = require 'bee.filesystem'
 local config = require 'config'
 local pformatting = require 'provider.formatting'
 
+---@class provider.spell
+---@field _dictionaryLoaded? true
 local m = {}
 
 function m.loadDictionaryFromFile(filePath)
@@ -32,6 +34,7 @@ function m.spellCheck(uri, text)
     return codeFormat.spell_analysis(uri, text, tempDict)
 end
 
+---@return string[]?
 function m.getSpellSuggest(word)
     local status, result = codeFormat.spell_suggest(word)
     if status then

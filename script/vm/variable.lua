@@ -139,6 +139,7 @@ local leftSwitch = util.switch()
     : case 'field'
     : case 'method'
     : call(function (source)
+        ---@cast getLoc -nil
         return getLoc(source.parent)
     end)
     : case 'getfield'
@@ -148,6 +149,7 @@ local leftSwitch = util.switch()
     : case 'getindex'
     : case 'setindex'
     : call(function (source)
+        ---@cast getLoc -nil
         return getLoc(source.node)
     end)
     : case 'getlocal'
@@ -382,7 +384,7 @@ local function compileSelf(source)
                     insertVariableID(myID, field, variableNode.base)
                 end
                 if globalNode then
-                    local myID = globalNode:getName() .. vm.ID_SPLITE .. key
+                    local myID = vm.getGlobalFieldID(globalNode:getName(), key)
                     local myGlobal = vm.declareGlobal('variable', myID, guide.getUri(node))
                     myGlobal:addSet(guide.getUri(node), field)
                 end

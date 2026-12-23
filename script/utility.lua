@@ -427,8 +427,9 @@ function m.unpack(t)
 end
 
 --- 反序列化
+---@overload fun(t: { [1]: table }): table
 ---@param t table
----@return table
+---@return any # 根槽为空时返回 nil；非表根值原样返回。
 function m.pack(t)
     local cache = {}
     local function pack(id)
@@ -1018,9 +1019,9 @@ m.MODE_K  = { __mode = 'k' }
 m.MODE_V  = { __mode = 'v' }
 m.MODE_KV = { __mode = 'kv' }
 
----@generic T: fun(param: any):any
----@param func T
----@return T
+---@generic K, V
+---@param func fun(param: K): V
+---@return fun(param: K): V # 只缓存首项结果；参数必须是有效的表键。
 function m.cacheReturn(func)
     local cache = {}
     return function (param)

@@ -87,6 +87,7 @@ function vm.getValidVersions(doc)
     if doc.type ~= 'doc.version' then
         return
     end
+    ---@cast doc parser.doc.version
     if doc._validVersions then
         return doc._validVersions
     end

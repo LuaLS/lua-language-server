@@ -336,12 +336,14 @@ local accepts = {
 }
 
 local function checkPostFix(state, word, wordPosition, position, symbol, results)
-    local source = guide.eachSourceContain(state.ast, wordPosition, function (source)
-        if  accepts[source.type]
-        and source.finish == wordPosition then
-            return source
-        end
-    end)
+    local source = guide.eachSourceContain(state.ast, wordPosition,
+        ---@return parser.object?
+        function (source)
+            if  accepts[source.type]
+            and source.finish == wordPosition then
+                return source
+            end
+        end)
     if not source then
         return
     end

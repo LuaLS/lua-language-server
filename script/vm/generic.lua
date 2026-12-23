@@ -16,6 +16,7 @@ mt.type = 'generic'
 ---@param source    table?
 ---@param resolved? table<string, vm.node>
 ---@return vm.object?
+---@overload fun(source: table, resolved?: table<string, vm.node>): vm.object
 local function cloneObject(source, resolved)
     if not resolved or not source then
         return source

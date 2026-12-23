@@ -71,7 +71,9 @@ local function formatValue(v)
     return sformat('%q', v)
 end
 
----@param info {[1]: table, [2]: integer, [3]: table?}
+---@alias lazytable.Info { [1]: table, [2]: integer, [3]: table? }
+
+---@param info lazytable.Info
 ---@return string
 local function dump(info)
     local codeBuf = {}
@@ -118,8 +120,9 @@ end
 ---@param obj table|function|userdata|thread
 ---@return integer
 function mt:getObjectID(obj)
-    if self.dumpMark[obj] then
-        return self.dumpMark[obj]
+    local knownID = self.dumpMark[obj]
+    if knownID then
+        return knownID
     end
     local id = self.tableID
     self.tableID = self.tableID + 1
@@ -187,7 +190,7 @@ function mt:entry()
     local tableID = self.tableID
     ---@type table<table, integer>
     local idMap   = {}
-    ---@type table<table, table[]>
+    ---@type table<table, lazytable.Info>
     local infoMap = setmt({}, {
         __mode = 'v',
         __index = function (map, t)

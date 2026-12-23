@@ -66,7 +66,7 @@ local defaultClientOptions = {
     initializationOptions = {
         changeConfiguration = true,
         viewDocument = true,
-        trustByClient = true,
+        workspaceTrusted = true,
         useSemanticByRange = true,
     },
     capabilities = {
@@ -90,7 +90,8 @@ local defaultClientOptions = {
 
 ---@async
 function mt:initialize(params)
-    local initParams = util.tableMerge(params or {}, defaultClientOptions)
+    local initParams = util.tableMerge({}, defaultClientOptions)
+    util.tableMerge(initParams, params or {})
     self:awaitRequest('initialize', initParams)
     self:notify('initialized', initParams)
 end

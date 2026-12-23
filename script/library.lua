@@ -20,6 +20,7 @@ local m = {}
 
 m.metaPaths = {}
 
+---@return string?
 local function getDocFormater(uri)
     local version = config.get(uri, 'Lua.runtime.version')
     if client.getOption('viewDocument') then
@@ -307,6 +308,9 @@ end
 ---@param libraryDir fs.path
 ---@return table?
 local function loadSingle3rdConfigFromLua(libraryDir)
+    if client.getWorkspaceTrust() == false then
+        return nil
+    end
     local path = libraryDir / 'config.lua'
     local configText = fsu.loadFile(path)
     if not configText then
@@ -410,6 +414,10 @@ local function load3rdConfig(uri)
     configs = {}
     scp:set('thirdConfigsCache', configs)
     load3rdConfigInDir(innerThirdDir, configs, true)
+    -- Restricted workspaces can use bundled JSON definitions only.
+    if client.getWorkspaceTrust() == false then
+        return configs
+    end
     local thirdDirs = config.get(uri, 'Lua.workspace.userThirdParty')
     for _, thirdDir in ipairs(thirdDirs) do
         load3rdConfigInDir(fs.path(thirdDir), configs)
@@ -474,6 +482,7 @@ end
 
 local hasAsked = {}
 ---@async
+---@return nil
 local function askFor3rd(uri, cfg, checkThirdParty)
     if hasAsked[cfg.name] then
         return nil

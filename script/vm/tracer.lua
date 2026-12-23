@@ -98,6 +98,7 @@ function mt:collectLocal()
     local finishPos = 0
 
     local variable = self.source
+    ---@cast variable vm.variable
 
     if  variable.base.type ~= 'local'
     and variable.base.type ~= 'self' then
@@ -138,11 +139,13 @@ function mt:collectLocal()
 end
 
 function mt:collectGlobal()
-    self.assigns[#self.assigns+1] = self.source
-    self.assignMap[self.source] = true
+    local source = self.source
+    ---@cast source parser.object
+    self.assigns[#self.assigns+1] = source
+    self.assignMap[source] = true
 
-    local uri    = guide.getUri(self.source)
-    local globalVar = self.source['global']
+    local uri    = guide.getUri(source)
+    local globalVar = source['global']
     local link   = globalVar.links[uri]
 
     for _, set in ipairs(link.sets) do

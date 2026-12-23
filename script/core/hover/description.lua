@@ -9,6 +9,7 @@ local rpath    = require 'workspace.require-path'
 local furi     = require 'file-uri'
 local wssymbol = require 'core.workspace-symbol'
 
+---@return markdown?
 local function collectRequire(mode, literal, uri)
     local result, searchers
     if     mode == 'require' then
@@ -38,6 +39,7 @@ local function collectRequire(mode, literal, uri)
     end
 end
 
+---@return markdown?
 local function asStringInRequire(source, literal)
     local parent = source.parent
     if parent and parent.type == 'callargs' then
@@ -55,6 +57,7 @@ local function asStringInRequire(source, literal)
     end
 end
 
+---@return markdown?
 local function asStringView(source, literal)
     -- 内部包含转义符？
     if not source[2] then
@@ -213,6 +216,7 @@ local function lookUpDocComments(source)
     return table.concat(lines, '\n')
 end
 
+---@return string?
 local function tryDocClassComment(source)
     for _, def in ipairs(vm.getDefs(source)) do
         if def.type == 'doc.class'
@@ -325,6 +329,7 @@ local function getBindEnums(source, docGroup)
     return table.concat(chunks, '\n\n')
 end
 
+---@return string?
 local function tryDocFieldComment(source)
     if source.type ~= 'doc.field' then
         return
@@ -425,6 +430,7 @@ local function tryDocComment(source, raw)
 end
 
 ---@async
+---@return string?
 local function tryDocOverloadToComment(source, raw)
     if source.type ~= 'doc.type.function' then
         return
@@ -440,6 +446,7 @@ local function tryDocOverloadToComment(source, raw)
     end
 end
 
+---@return string?
 local function tyrDocParamComment(source)
     if source.type == 'setlocal'
     or source.type == 'getlocal' then

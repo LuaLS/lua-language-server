@@ -26,6 +26,7 @@ local function checkDisableByLuaDocExits(uri, row, mode, code)
             state.ast.docs,
             guide.positionOf(row, 0),
             guide.positionOf(row + 1, 0),
+            ---@return { start: integer, finish: integer, newText: string }?
             function (doc)
                 if  doc.type == 'doc.diagnostic'
                 and doc.mode == mode then
@@ -404,6 +405,9 @@ local function solveSpell(uri, diag, results)
     }
 
     local suggests = spell.getSpellSuggest(word)
+    if not suggests then
+        return
+    end
     for _, suggest in ipairs(suggests) do
         results[#results+1] = {
             title = suggest,
@@ -465,6 +469,7 @@ local function checkSwapParams(results, uri, start, finish)
     if not state or not text then
         return
     end
+    ---@type { source: parser.object, index: integer, node: string }[]
     local args = {}
     guide.eachSourceBetween(state.ast, start, finish, function (source)
         if source.type == 'callargs'

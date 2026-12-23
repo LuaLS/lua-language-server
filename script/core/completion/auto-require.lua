@@ -16,7 +16,7 @@ local m = {}
 ---@type table<uri, true>
 m.validUris = {}
 
----@param state parser.state
+---@param state parser.file.state
 ---@return parser.object?
 function m.getTargetSource(state)
     local targetReturns = state.ast.returns

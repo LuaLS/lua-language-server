@@ -4,7 +4,7 @@ local vm       = require 'vm'
 local buildName
 
 local function asLocal(source)
-    local name = guide.getKeyName(source)
+    local name = source[1]
     if not source.attrs then
         return name
     end
@@ -40,11 +40,11 @@ local function asTableField(source)
     if not source.field then
         return
     end
-    return guide.getKeyName(source.field)
+    return source.field[1]
 end
 
 local function asGlobal(source)
-    return guide.getKeyName(source)
+    return source[1]
 end
 
 local function asDocFunction(source, oop)

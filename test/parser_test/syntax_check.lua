@@ -28,6 +28,7 @@ local function eq(a, b)
     return a == b
 end
 
+---@return integer?
 local function getLine(offset, lns)
     for i = 0, #lns do
         if  offset >= lns[i]
@@ -37,6 +38,7 @@ local function getLine(offset, lns)
     end
 end
 
+---@return integer?
 local function getPosition(offset, lns)
     for i = 0, #lns do
         if  offset >= lns[i]
@@ -48,6 +50,8 @@ end
 
 ---@param script string
 ---@param sep string
+---@return string
+---@return integer[][]
 local function catchTarget(script, sep)
     local pattern = ('()<%%%s.-%%%s>()'):format(sep, sep)
     local lns = {}
@@ -60,8 +64,11 @@ local function catchTarget(script, sep)
     local pos   = 1
     local list = {}
     local cuted = 0
+    ---@type integer?
     local lastLine = 0
-    for a, b in script:gmatch(pattern) do
+    for startCapture, finishCapture in script:gmatch(pattern) do
+        local a = startCapture --[[@as integer]]
+        local b = finishCapture --[[@as integer]]
         codes[#codes+1] = script:sub(pos, a - 1)
         codes[#codes+1] = script:sub(a + 2, b - 3)
         pos = b

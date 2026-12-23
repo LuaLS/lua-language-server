@@ -1,6 +1,8 @@
 local error        = error
 local type         = type
 
+---@class(partial) parser.partial : parser.object
+
 ---@class parser.object
 ---@field bindDocs              parser.object[]
 ---@field bindGroup             parser.object[]
@@ -11,7 +13,7 @@ local type         = type
 ---@field special               string
 ---@field tag                   string
 ---@field args                  { [integer]: parser.object, start: integer, finish: integer, type: string }
----@field locals                parser.object[]
+---@field locals?               parser.object[]
 ---@field returns?              parser.object[]
 ---@field breaks?               parser.object[]
 ---@field exps                  parser.object[]
@@ -51,7 +53,7 @@ local type         = type
 ---@field enum                  parser.object
 ---@field vararg                parser.object
 ---@field param                 parser.object
----@field overload              parser.object
+---@field overload              parser.doc.type.function
 ---@field docParamMap           table<string, integer>
 ---@field upvalues              table<string, string[]>
 ---@field ref                   parser.object[]
@@ -60,7 +62,9 @@ local type         = type
 ---@field docIndex              integer
 ---@field docs                  parser.object
 ---@field state                 table
----@field comment               table
+---@field comment               string|table
+---@field text?                 string
+---@field mark?                 string
 ---@field optional              boolean
 ---@field max                   parser.object
 ---@field init                  parser.object
@@ -686,6 +690,7 @@ end
 ---@param position integer
 ---@param callback fun(src: parser.object): any
 function m.eachSourceContain(ast, position, callback)
+    ---@type parser.object[]
     local list = { ast }
     local mark = {}
     while true do
@@ -1004,6 +1009,7 @@ function m.getSpecial(source)
     return source.special
 end
 
+---@return (string|number|boolean)?
 function m.getKeyNameOfLiteral(obj)
     if not obj then
         return nil
@@ -1023,7 +1029,7 @@ function m.getKeyNameOfLiteral(obj)
     end
 end
 
----@return string?
+---@return (string|number|boolean)?
 function m.getKeyName(obj)
     if not obj then
         return nil
@@ -1078,6 +1084,7 @@ function m.getKeyName(obj)
     return m.getKeyNameOfLiteral(obj)
 end
 
+---@return ('string'|'number'|'integer'|'boolean')?
 function m.getKeyTypeOfLiteral(obj)
     if not obj then
         return nil
@@ -1201,12 +1208,14 @@ function m.isGlobal(source)
 end
 
 function m.isInString(ast, position)
-    return m.eachSourceContain(ast, position, function (source)
-        if  source.type == 'string'
-        and source.start < position then
-            return true
-        end
-    end)
+    return m.eachSourceContain(ast, position,
+        ---@return true?
+        function (source)
+            if  source.type == 'string'
+            and source.start < position then
+                return true
+            end
+        end)
 end
 
 function m.isInComment(ast, offset)

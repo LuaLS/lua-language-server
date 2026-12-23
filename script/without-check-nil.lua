@@ -1,3 +1,5 @@
+---@class nonil
+---@field watch? fun(event: string, ...): boolean?, any
 local m = {}
 
 local mt = {}

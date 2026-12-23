@@ -175,11 +175,13 @@ local function findParent(state, position)
             return nil, nil
         end
         local anyPos = guide.offsetToPosition(state, anyOffset)
-        local parent = guide.eachSourceContain(state.ast, anyPos, function (source)
-            if source.finish == anyPos then
-                return source
-            end
-        end)
+        local parent = guide.eachSourceContain(state.ast, anyPos,
+            ---@return parser.object?
+            function (source)
+                if source.finish == anyPos then
+                    return source
+                end
+            end)
         if parent then
             return parent, oop
         end
@@ -243,6 +245,7 @@ local function buildDetail(source)
     end
 end
 
+---@return string?
 local function getSnip(source)
     local context = config.get(guide.getUri(source), 'Lua.completion.displayContext')
     if context <= 0 then
@@ -688,13 +691,15 @@ local function checkField(state, word, start, position, parent, oop, results)
 end
 
 local function checkTableField(state, word, start, results)
-    local source = guide.eachSourceContain(state.ast, start, function (source)
-        if  source.start == start
-        and source.parent
-        and source.parent.type == 'table' then
-            return source
-        end
-    end)
+    local source = guide.eachSourceContain(state.ast, start,
+        ---@return parser.object?
+        function (source)
+            if  source.start == start
+            and source.parent
+            and source.parent.type == 'table' then
+                return source
+            end
+        end)
     if not source then
         return
     end
@@ -804,6 +809,7 @@ local function checkCommon(state, word, position, results)
     end
 end
 
+---@return true? stop
 local function checkKeyWord(state, start, position, word, hasSpace, afterLocal, results)
     local text = state.lua
     local snipType = config.get(state.uri, 'Lua.completion.keywordSnippet')
@@ -913,11 +919,13 @@ local function checkProvideLocal(state, word, start, results)
 end
 
 local function checkFunctionArgByDocParam(state, word, startPos, results)
-    local func = guide.eachSourceContain(state.ast, startPos, function (source)
-        if source.type == 'function' then
-            return source
-        end
-    end)
+    local func = guide.eachSourceContain(state.ast, startPos,
+        ---@return parser.object?
+        function (source)
+            if source.type == 'function' then
+                return source
+            end
+        end)
     if not func then
         return
     end
@@ -1185,7 +1193,7 @@ local function cleanEnums(enums, source)
     return enums
 end
 
----@param state     parser.state
+---@param state     parser.file.state
 ---@param pos       integer
 ---@param doc       vm.node.object
 ---@param enums     table[]
@@ -1306,7 +1314,7 @@ function (%s)\
 end"):format(table.concat(args, ', '))
 end
 
----@param state     parser.state
+---@param state      parser.file.state
 ---@param pos       integer
 ---@param src       vm.node.object
 ---@param enums     table[]
@@ -1389,11 +1397,13 @@ local function checkEqualEnumLeft(state, position, source, results, isInArray)
     if not source then
         return
     end
-    local str = guide.eachSourceContain(state.ast, position, function (src)
-        if src.type == 'string' then
-            return src
-        end
-    end)
+    local str = guide.eachSourceContain(state.ast, position,
+        ---@return parser.object?
+        function (src)
+            if src.type == 'string' then
+                return src
+            end
+        end)
     local defs = vm.getDefs(source)
     checkTypingEnum(state, position, defs, str, results, isInArray)
 end
@@ -1463,11 +1473,13 @@ local function checkEqualEnumInString(state, position, results)
 end
 
 local function isFuncArg(state, position)
-    return guide.eachSourceContain(state.ast, position, function (source)
-        if source.type == 'funcargs' then
-            return true
-        end
-    end)
+    return guide.eachSourceContain(state.ast, position,
+        ---@return true?
+        function (source)
+            if source.type == 'funcargs' then
+                return true
+            end
+        end)
 end
 
 local function trySpecial(state, position, results)
@@ -1558,6 +1570,7 @@ local function tryWord(state, position, triggerCharacter, results)
 end
 
 ---@async
+---@return nil
 local function trySymbol(state, position, results)
     local text = state.lua
     local symbol, start = lookBackward.findSymbol(text, guide.positionToOffset(state, position))
@@ -1606,6 +1619,7 @@ local function getCallArgInfo(call, position)
     return #call.args + 1, nil
 end
 
+---@return boolean? added
 local function checkTableLiteralField(state, position, tbl, fields, results)
     local text = state.lua
     if not text then

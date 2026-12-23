@@ -176,6 +176,9 @@ function m.delay()
     return coroutine.yield()
 end
 
+---@class await.throttledDelayer
+---@field factor integer
+---@field calls integer
 local throttledDelayer = {}
 throttledDelayer.__index = throttledDelayer
 
@@ -191,6 +194,7 @@ function throttledDelayer:delay()
     end
 end
 
+---@param factor integer
 function m.newThrottledDelayer(factor)
     return setmetatable({
         factor = factor,
@@ -227,9 +231,15 @@ end
 
 --- 步进
 function m.step()
-    for i = #m.needClose, 1, -1 do
-        coroutine.close(m.needClose[i])
-        m.needClose[i] = nil
+    if #m.needClose > 0 then
+        local pending = m.needClose
+        m.needClose = {}
+        for i = #pending, 1, -1 do
+            local co = pending[i]
+            if co then
+                m.checkResult(co, coroutine.close(co))
+            end
+        end
     end
 
     local resume = m.delayQueue[m.delayQueueIndex]
@@ -248,7 +258,7 @@ function m.step()
             m.delayQueue[i] = nil
         end
         m.delayQueueIndex = 1
-        return false
+        return #m.needClose > 0
     end
 end
 

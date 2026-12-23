@@ -235,6 +235,7 @@ export.makeDocObject['tableindex'] = function(source, obj, has_seen)
     obj.name = source.index[1]
 end
 
+---@return false? # Reject the type when no definition can be exported.
 export.makeDocObject['type'] = function(source, obj, has_seen)
     if export.makeDocObject['variable'](source, obj, has_seen) == false then
         return false
@@ -252,6 +253,7 @@ export.makeDocObject['type'] = function(source, obj, has_seen)
     table.sort(obj.fields, export.sortDoc)
 end
 
+---@return false? # Reject the variable when no definition can be exported.
 export.makeDocObject['variable'] = function(source, obj, has_seen)
     obj.defines = {}
     for _, set in ipairs(source:getSets(ws.rootUri)) do

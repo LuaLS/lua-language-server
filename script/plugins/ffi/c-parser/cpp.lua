@@ -1,7 +1,16 @@
+---@class ffi.cpp
+---@field parse_file fun(filename: string, fd?: file*, ctx?: ffi.cpp.context): ffi.cpp.context?, string?
 local cpp = {}
 
 local typed = require("plugins.ffi.c-parser.typed")
 local c99 = require("plugins.ffi.c-parser.c99")
+
+---@class ffi.cpp.context
+---@field incdirs { quote?: string[], system?: string[] }
+---@field defines table<string, table>
+---@field ifmode (boolean|'skip')[]
+---@field output string[]
+---@field current_dir string[]
 
 local SEP = package.config:sub(1,1)
 
@@ -60,6 +69,7 @@ do
         if not pd then
             return {}
         end
+        ---@type ffi.cpp.context
         local blank_ctx = {
             incdirs = {},
             defines = {},
@@ -68,7 +78,10 @@ do
             current_dir = {},
         }
         typed.set_type(blank_ctx, "Ctx")
-        local ctx = cpp.parse_file("-", pd, blank_ctx)
+        local ctx, err = cpp.parse_file("-", pd, blank_ctx)
+        if not ctx then
+            error(err or "failed to parse GCC built-in defines")
+        end
 
         ctx.defines["__builtin_va_list"] = { "char", "*" }
         ctx.defines["__extension__"] = {}
